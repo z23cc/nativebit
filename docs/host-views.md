@@ -50,7 +50,7 @@ let (node, id) = views.host_view(
 
 ## 在 Web 接入一个文本框
 
-让画布和镜像容器在同一个相对定位的父元素内铺满相同的区域，沿用模板的 HTML 和 CSS。应用入口从 `./js/host_views.mjs` 导入适配器。打包器只为导入它的应用复制该文件。
+让画布和镜像容器在同一个相对定位的父元素内铺满相同的区域，沿用模板的 HTML 和 CSS。接入适配器后，页面每帧都会重绘整个画布。应用入口从 `./js/host_views.mjs` 导入适配器。打包器只为导入它的应用复制该文件。
 
 ```js
 import { connectHostViews } from "./js/host_views.mjs";

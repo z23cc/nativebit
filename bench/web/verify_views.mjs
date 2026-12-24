@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
@@ -12,7 +12,8 @@ execFileSync("moon", ["build", "--target", "wasm-gc", "--release", "--strip", "t
 const wasm = await readFile(new URL("_build/wasm-gc/release/build/z23cc/nativebit_tests/views_web/views_web.wasm", root));
 const entry = await readFile(new URL("_build/wasm-gc/release/build/z23cc/nativebit_tests/views_entry_web/views_entry_web.wasm", root));
 const modules = new Map();
-for (const path of ["host_views.mjs", ...["canvas_renderer", "text_shaper", "box_fill", "wire", "web_host", "aria_mirror", "input_ime"].map(n => "js/nb_" + n + ".mjs")]) {
+const renderer = (await readdir(new URL("platform/web/js/", root))).filter(name => /^nb_.*\.mjs$/.test(name));
+for (const path of ["host_views.mjs", ...renderer.map(name => "js/" + name)]) {
   modules.set("/" + path, await readFile(new URL("platform/web/" + path, root)));
 }
 const server = createServer((req, res) => {
@@ -37,7 +38,8 @@ async function run(browser, dpr) {
     const { connectHostViews } = await import("/host_views.mjs");
     const canvas = document.querySelector("canvas"), mirror = document.querySelector("#mirror");
     const renderer = createRenderer(canvas, { accept() {} });
-    const events = [], life = [];
+    const events = [], life = [], reports = [];
+    window.reportError = error => reports.push(error.message);
     const input = createInput(canvas, (...args) => {
       events.push(args);
       // The app keymap claims every forwarded key.
@@ -51,8 +53,15 @@ async function run(browser, dpr) {
         '<span style="position:absolute;left:26px;top:263px;font-size:46px">2.48 m</span>' +
         '<span style="position:absolute;left:28px;top:329px;font-weight:400">High tide at 09:42</span>';
       el.addEventListener("click", () => events.push(["native"]));
-      return { element: el, suspend: asleep => life.push(asleep), destroy: () => life.push("released") };
-    }]]), ["p"]);
+      return {
+        element: el,
+        suspend(asleep) {
+          life.push(asleep);
+          if (!asleep) throw new Error("resume");
+        },
+        destroy() { life.push("released"); throw new Error("destroy"); },
+      };
+    }], ["peer", () => ({ element: document.createElement("div"), destroy() { life.push("peer"); } })]]), ["p"]);
     const host = { ...renderer.imports, ...adapter.imports, publish_ax_snapshot: mirrorHost.publish_ax_snapshot };
     let refuse = false;
     host.view_begin = (id, scale) => adapter.imports.view_begin(refuse ? id + 1 : id, scale);
@@ -60,7 +69,11 @@ async function run(browser, dpr) {
       { builtins: ["js-string"], importedStringConstants: "_" });
     const app = (await WebAssembly.instantiate(mod, { host })).exports;
     const results = [app.step(devicePixelRatio, 0), app.step(devicePixelRatio, 200)];
-    window.test = { app, adapter, renderer, input, mirrorHost, events, life, refuse: v => { refuse = v; } };
+    const hits = canvas.previousElementSibling, before = [...hits.querySelectorAll("div")];
+    const same = app.step(devicePixelRatio, 200);
+    const after = [...hits.querySelectorAll("div")];
+    const reused = before.length > 1 && before.length === after.length && before.every((el,i) => el === after[i]);
+    window.test = { same, reused, reports, app, adapter, renderer, input, mirrorHost, events, life, refuse: v => { refuse = v; } };
     const edge = canvas.getContext("2d").getImageData(40*devicePixelRatio,46*devicePixelRatio,24*devicePixelRatio,24*devicePixelRatio);
     const coverage = new Set([...edge.data].filter((_, i) => i%4===3));
     return [coverage.size,results, document.querySelector("button")?.getBoundingClientRect().y, mirror.querySelectorAll("[data-nb-id]").length];
@@ -125,7 +138,8 @@ async function run(browser, dpr) {
   });
   assert.deepEqual(focused,{ focus:true, action:2, keys:[true,true,false,true,true,false], wheel:1 });
   const shutdown = await page.evaluate(() => {
-    const { app,adapter,input,mirrorHost,renderer,life,refuse } = window.test;
+    const { app,adapter,input,mirrorHost,renderer,life,refuse,reports,reused,same } = window.test;
+    adapter.imports.view_create("peer", 42n, 1n, 2n, 99n);
     const button = document.querySelector("button");
     refuse(true);
     const rejected = app.step(devicePixelRatio, 50);
@@ -140,7 +154,9 @@ async function run(browser, dpr) {
     app.hide(1); app.hide(1); app.hide(0);
     hidden = false;
     document.dispatchEvent(new Event("visibilitychange"));
-    app.step(devicePixelRatio, 50);
+    const resumed = app.step(devicePixelRatio, 50);
+    button.focus = () => { throw new Error("focus"); };
+    app.tab(0);
     app.unmount();
     const held = button.isConnected;
     const covered = app.step(devicePixelRatio, 50);
@@ -148,10 +164,11 @@ async function run(browser, dpr) {
     renderer.dispose(); input.dispose(); mirrorHost.dispose(); adapter.dispose();
     const restored = document.querySelector("canvas").style.touchAction === "" &&
       document.querySelector("#mirror").style.opacity === "";
-    return { rejected, y, accepted, newY, held, covered, removed, life, restored };
+    return { rejected, y, accepted, newY, held, covered, removed, life, restored, reports, same, reused, resumed };
   });
   assert.deepEqual(shutdown, { rejected:2, y:-154, accepted:0, newY:-4, held:true, covered:0,
-    removed:true, restored:true, life:[true,false,"released"] });
+    removed:true, restored:true, life:[true,false,"released","peer"], reports:["resume","focus","destroy"],
+    same:0, reused:true, resumed:0 });
   console.log(browser.browserType().name(), "DPR", dpr, "intermediate pixels", samples[0]);
   await page.close();
 }

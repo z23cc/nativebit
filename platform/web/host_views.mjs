@@ -39,6 +39,25 @@ function shields(parent, regions, scale) {
   for (const cut of cuts) block(cut, cut.rounds.map(r => '"' + curve(r, cut, scale) + '"'));
 }
 
+function sameRect(a, b) {
+  return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+}
+
+function sameRegions(a, b) {
+  return a?.length === b.length && a.every((r, i) => {
+    const other = b[i];
+    return sameRect(r, other) && r.rounds.length === other.rounds.length &&
+      r.rounds.every((round, j) => sameRect(round, other.rounds[j]) &&
+        round.radii.every((v, k) => v === other.rounds[j].radii[k]));
+  });
+}
+
+// A failing application callback must not unwind a Wasm submission or teardown.
+function callApp(fn) {
+  try { return fn(); }
+  catch (error) { reportError(error); }
+}
+
 function stops(root) {
   return [root, ...root.querySelectorAll("a[href],button,input,select,textarea,iframe,[tabindex],[contenteditable]")]
     .filter(e => (e.tabIndex >= 0 || e.isContentEditable) && !e.matches(":disabled") &&
@@ -95,7 +114,7 @@ export function connectHostViews({ canvas, renderer, mirror, mirrorHost, input }
     const asleep = slot.suspended || doc.hidden;
     if (slot.asleep === asleep || slot.retired) return;
     slot.asleep = asleep;
-    slot.control.suspend?.(asleep);
+    callApp(() => slot.control.suspend?.(asleep));
   }
   function visibility() {
     for (const slot of slots.values()) syncSleep(slot);
@@ -130,16 +149,16 @@ export function connectHostViews({ canvas, renderer, mirror, mirrorHost, input }
     slot.retired = true;
     if (slot.group?.getAttribute("aria-owns") === slot.mount.id) slot.group.removeAttribute("aria-owns");
     slot.mount.remove();
-    slot.control.destroy?.();
+    slot.shield.remove();
+    callApp(() => slot.control.destroy?.());
   }
 
   const imports = {
     view_create(name, session, window, instance, packed) {
       const id = key(session, window, instance), factory = factories.get(name);
       if (!factory || slots.has(id)) return -1;
-      let control;
-      try { control = factory(); } catch { return -1; }
-      const el = control?.element ?? control;
+      const control = callApp(factory);
+      const el = callApp(() => control?.element ?? control);
       if (!(el instanceof doc.defaultView.HTMLElement) || el.parentNode) return -1;
       const focusable = stops(el).length > 0;
       const mount = doc.createElement("div");
@@ -149,7 +168,8 @@ export function connectHostViews({ canvas, renderer, mirror, mirrorHost, input }
       el.style.boxSizing = "border-box";
       mount.appendChild(el);
       const ax = BigInt.asUintN(32, packed >> 32n) + ":" + BigInt.asUintN(32, packed);
-      const slot = { el, mount, ax, control, suspended: false, asleep: false };
+      const shield = hits.appendChild(doc.createElement("div"));
+      const slot = { el, mount, shield, ax, control, suspended: false, asleep: false };
       slots.set(id, slot);
       listen(slot);
       mirror.appendChild(mount);
@@ -171,12 +191,12 @@ export function connectHostViews({ canvas, renderer, mirror, mirrorHost, input }
         // Keep that particular child. A wrapping Tab explicitly enters again.
         if (slot.nativeOrigin && mount.contains(doc.activeElement)) return;
         movingFocus = true;
-        try { stops(el).at(action === 4 ? 0 : -1)?.focus({ preventScroll: true }); }
+        try { callApp(() => stops(el).at(action === 4 ? 0 : -1)?.focus({ preventScroll: true })); }
         finally { movingFocus = false; }
       }
       if (action === 6) {
         slot.nativeOrigin = false;
-        if (mount.contains(doc.activeElement)) input.focus();
+        if (mount.contains(doc.activeElement)) callApp(() => input.focus());
       }
     },
     view_begin(id, scale) {
@@ -209,7 +229,6 @@ export function connectHostViews({ canvas, renderer, mirror, mirrorHost, input }
   }
   function publish(holes, scale) {
     const visible = new Set();
-    const blockers = doc.createDocumentFragment();
     for (const row of holes.values()) {
       const { slot, zoom, regions: [clip] } = row, { el, mount } = slot;
       visible.add(slot);
@@ -220,11 +239,17 @@ export function connectHostViews({ canvas, renderer, mirror, mirrorHost, input }
       el.style.transform = `scale(${zoom})`;
       mount.hidden = false;
       mount.inert = Boolean(row.inert);
-      if (!row.inert) shields(blockers, row.regions, scale);
+      slot.shield.hidden = Boolean(row.inert);
+      if (!row.inert && (slot.scale !== scale || !sameRegions(slot.regions, row.regions))) {
+        slot.shield.replaceChildren();
+        shields(slot.shield, row.regions, scale);
+        slot.regions = row.regions;
+        slot.scale = scale;
+      }
     }
-    while (hits.lastChild !== backdrop) hits.lastChild.remove();
-    hits.appendChild(blockers);
-    for (const slot of slots.values()) if (!visible.has(slot)) slot.mount.hidden = true;
+    for (const slot of slots.values()) {
+      if (!visible.has(slot)) slot.mount.hidden = slot.shield.hidden = true;
+    }
     current = pending = null;
   }
   const mask = doc.createElement("canvas").getContext("2d");

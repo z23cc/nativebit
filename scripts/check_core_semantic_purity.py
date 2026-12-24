@@ -31,6 +31,8 @@ PURE_PACKAGES = (
     f"{SDK}/host/clip_codec",
     f"{SDK}/host/dialog_codec",
     f"{SDK}/task",
+    f"{SDK}/services",
+    f"{SDK}/services/links",
     f"{SDK}/signal",
     f"{SDK}/signal_work",
     "tests/regression",

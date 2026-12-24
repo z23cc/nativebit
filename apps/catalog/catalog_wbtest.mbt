@@ -57,6 +57,7 @@ test "all catalog pages render with unique nonzero keys in both layouts and them
           "color" => 30301UL
           "backgrounds" => 30601UL
           "effects" => 31101UL
+          "system" => 31301UL
           "charts" => 3021UL
           "video" => 30901UL
           "media" => 304010UL
@@ -367,4 +368,34 @@ test "an edit replaces only its lines" {
   assert_eq(put_lines("a\nb\nc\n", at(2, 2), "x\ny"), "a\nx\ny\nc\n")
   assert_eq(put_lines("a\nb\nc\n", at(1, 2), ""), "c\n")
   assert_eq(put_lines("a\nb", at(2, 2), "c"), "a\nc")
+}
+
+///|
+test "page 313 exercises all four simulated operations without a native adapter" {
+  let app = Catalog::load(platform="test", page="313", height=900.0)
+  defer app.host().close() |> ignore
+  assert_eq(app.host().mount(), 0)
+  let driver = app.host().driver()
+  let scene = driver.scene()
+  catalog_frame(app, 960.0)
+  for
+    (key, expected) in [
+      (31301UL, "URL · https://example.org"),
+      (31302UL, "Open · /demo/notes.txt"),
+      (31303UL, "Reveal · /demo/notes.txt"),
+      (31304UL, "Trash · /demo/notes.txt"),
+    ] {
+    assert_true(driver.focus_id(scene.find_unique_by_key(key)))
+    driver.push_key(@signal.KeyInput::key(@engine.vk_return)) |> ignore
+    catalog_frame(app, 960.0)
+    let stack = [scene.root_id()]
+    let mut seen = false
+    while stack.pop() is Some(id) {
+      if scene.text_of(id) is Some((text, _)) && text == expected {
+        seen = true
+      }
+      stack.append(scene.children_ids(id))
+    }
+    assert_true(seen, msg=expected)
+  }
 }

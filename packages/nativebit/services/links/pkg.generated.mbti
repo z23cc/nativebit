@@ -1,0 +1,38 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/services/links"
+
+import {
+  "z23cc/nativebit/services",
+}
+
+// Values
+pub fn fake((String, String) -> Unit) -> Links
+
+pub fn valid_target(String) -> Bool
+
+// Errors
+
+// Types and methods
+pub(all) struct Links {
+  open_url : @services.Op[Url, Receipt]
+  open : @services.Op[String, Receipt]
+  reveal : @services.Op[String, Receipt]
+  trash : @services.Op[String, Receipt]
+}
+pub fn Links::absent() -> Self
+
+pub(all) enum Receipt {
+  Submitted
+}
+
+pub(all) struct Url {
+  value : String
+  allow : Array[String]
+}
+pub fn Url::checked(@services.Op[Self, Receipt]) -> @services.Op[Self, Receipt]
+pub fn Url::new(String, allow? : Array[String]) -> Self
+pub fn Url::valid(Self) -> Bool
+
+// Type aliases
+
+// Traits

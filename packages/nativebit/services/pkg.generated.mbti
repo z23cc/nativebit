@@ -1,0 +1,42 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/services"
+
+// Values
+
+// Errors
+
+// Types and methods
+pub(all) struct Events[E] {
+  listen : ((E) -> Unit) -> () -> Unit
+}
+
+pub(all) enum Failure {
+  Absent(Status)
+  Invalid
+  Blocked
+  Busy
+  Closed
+  Os(Int32)
+}
+
+pub(all) struct Op[Q, R] {
+  status : () -> Status
+  call : (Q, (Result[R, Failure]) -> Unit) -> () -> Unit
+}
+pub fn[Q, R] Op::absent(reason? : Status) -> Self[Q, R]
+
+type Pump
+pub fn Pump::close(Self) -> Unit
+pub fn Pump::finish(Self, Int32, Int32, post? : (() -> Unit) -> Unit) -> Unit
+pub fn Pump::new() -> Self
+pub fn[R] Pump::submit(Self, (Int32) -> Unit, (Int32) -> Result[R, Failure], (Result[R, Failure]) -> Unit) -> () -> Unit
+
+pub(all) enum Status {
+  Available
+  Unsupported
+  NeedsPackage
+}
+
+// Type aliases
+
+// Traits

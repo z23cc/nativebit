@@ -142,8 +142,14 @@ export async function startApp(canvas, mirror, wasmURL, {
     }, ms);
   }
   // A picture that rests while motion is reduced has no deadline, and a panel over a still page has
-  // none either, so a change of these has to wake them.
+  // none either, so a change of these has to wake them. An app asks for the transparency in every
+  // step that has a blur, and one that has not asked since the last change does not care.
   const [motion, transparency] = ["motion", "transparency"].map(name => view.matchMedia(`(prefers-reduced-${name}:reduce)`));
+  let caresForTransparency = false;
+  function onTransparency() {
+    if (caresForTransparency) wake();
+    caresForTransparency = false;
+  }
   function step(now) {
     pending = 0;
     if (disposed) return;
@@ -224,7 +230,8 @@ export async function startApp(canvas, mirror, wasmURL, {
       if (pending) view.cancelAnimationFrame(pending);
       pending = 0;
       view.clearTimeout(timer);
-      for (const setting of [motion, transparency]) setting.removeEventListener("change", wake);
+      motion.removeEventListener("change", wake);
+      transparency.removeEventListener("change", onTransparency);
       observer?.disconnect();
       scaleQuery?.removeEventListener("change", onScale);
       fonts.removeEventListener("loading", onFontsLoading);
@@ -247,7 +254,10 @@ export async function startApp(canvas, mirror, wasmURL, {
       monotonic_ms: () => view.performance.now(),
       device_scale: () => view.devicePixelRatio || 1,
       reduced_motion: () => Number(motion.matches),
-      reduced_transparency: () => Number(transparency.matches),
+      reduced_transparency() {
+        caresForTransparency = true;
+        return Number(transparency.matches);
+      },
       wake_after: wakeAfter,
       publish_ax_snapshot: mirrorHost.publish_ax_snapshot,
       ax_stage_value: mirrorHost.ax_stage_value,
@@ -299,7 +309,8 @@ export async function startApp(canvas, mirror, wasmURL, {
     observer = new view.ResizeObserver(resize);
     observer.observe(canvas);
     watchScale();
-    for (const setting of [motion, transparency]) setting.addEventListener("change", wake);
+    motion.addEventListener("change", wake);
+    transparency.addEventListener("change", onTransparency);
     fonts.addEventListener("loading", onFontsLoading);
     Object.freeze(handle);
     if (debugGlobal) Object.defineProperty(view, debugGlobal, { value: handle, configurable: true });

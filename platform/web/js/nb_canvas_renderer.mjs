@@ -1,4 +1,4 @@
-import { drawBlur, fillWithBlur, growDamage, readBlurs, reuseBlurs } from "./nb_backdrop_blur.mjs";
+import { drawBlur, fillWithBlur, readBlurs, reuseBlurs } from "./nb_backdrop_blur.mjs";
 import { fillPath } from "./nb_box_fill.mjs";
 import { drawStrokes, sameStrokes } from "./nb_strokes.mjs";
 import { decodeExt, decodeFrame, unpackU16Bytes } from "./nb_wire.mjs";
@@ -18,6 +18,7 @@ const roundedClip = 1;
 const iconQuad = 2;
 const surfaceQuad = 3;
 const blurredQuad = 5;
+const noBlurs = Object.freeze([]);
 const pageSize = 1024;
 const mayHaveColorEmoji = /[\p{Extended_Pictographic}\p{Emoji_Presentation}\u20e3]/u;
 
@@ -223,7 +224,7 @@ function drawQuad(ctx, q, patch, paint) {
     }
   }
   if (paint?.blur) {
-    fillWithBlur(ctx, inner, paint, cssColor);
+    fillWithBlur(ctx, inner, q, paint, cssColor);
   } else if (paint && !paint.onBorder) {
     fillPath(ctx, inner, q, paint);
   } else if (fill >>> 24) {
@@ -291,7 +292,7 @@ function paintList(frame, entries, shaper, surfaceFor) {
         if (surface && !surface.owned) return null;
         paint = [...paint, surface?.rev];
       } else if (entry?.kind === blurredQuad) {
-        // Not its key, which says that something behind it changed. That is damage of its own.
+        // Not its key: `planDamage` looks at that.
         paint = paint.slice(0, 7);
       }
       for (let j = words[1]; j < words[1] + words[2]; ++j) {
@@ -311,7 +312,8 @@ function samePaint(a, b) {
     (a.strokes && b.strokes ? sameStrokes(a.strokes, b.strokes) : a.strokes === b.strokes);
 }
 
-function planDamage(previous, next, blurs, keptBlurs) {
+// `drawn` says which of the `blurs` are known.
+function planDamage(previous, next, blurs, drawn) {
   const { width, height, items } = next;
   const full = reason => ({ kind: "full", reason, rect: { x: 0, y: 0, w: width, h: height } });
   if (!items) return full("unbounded");
@@ -345,8 +347,10 @@ function planDamage(previous, next, blurs, keptBlurs) {
     for (let i = start; i < a; ++i) include(old[i]);
     for (let i = start; i < b; ++i) include(items[i]);
   }
+  // The canvas shows a panel where a new blur reads what lies behind it.
+  for (let i = 0; i < blurs.length; ++i) if (!drawn[i]) include({ box: blurs[i] });
   if (right <= x || bottom <= y) return { kind: "unchanged", reason: "no-damage", rect: null };
-  const rect = growDamage({ x, y, w: right - x, h: bottom - y }, blurs, keptBlurs);
+  const rect = { x, y, w: right - x, h: bottom - y };
   if (!(rect.w * rect.h <= width * height * 0.6)) return full("area");
   return { kind: "partial", reason: "changed", rect };
 }
@@ -374,7 +378,7 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
   const owner = {};
   let previousPaint = null, views;
   // What `drawBlur` made of the blurs in the accepted frame.
-  let keptBlurs = [];
+  let keptBlurs = noBlurs;
   const staging = makeCanvas(1, 1);
   const ctx = staging.getContext("2d");
   let maskAtlas, colorAtlas, tintScratch, tintCtx, surfaceScratch, surfaceCtx;
@@ -846,7 +850,7 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
           const n = blurIndex++;
           if (visible()) {
             drawn[n] ??= drawBlur(staging, blurs[n]);
-            drawQuad(ctx, q, null, drawn[n]);
+            drawQuad(ctx, q, null, drawn[n].ctx ? drawn[n] : null);
           }
         } else {
           for (let j = words[1]; j < words[1] + words[2]; ++j) {
@@ -880,7 +884,7 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
 
     const { width, height, scale, clear } = frame;
     const entries = ext?.entries ?? [];
-    const blurs = readBlurs(entries, width, height);
+    const blurs = ext?.caps & 64 ? readBlurs(entries, width, height, clear) : noBlurs;
     if (!blurs) return unsupportedFeature;
     const items = paintList(frame, entries, shaper, surfaceFor);
     const next = { width, height, scale, clear, epoch: shaper.epoch, items };
@@ -889,10 +893,10 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
     const holes = views?.prepare(frame);
     if (views && !holes) return needFull;
     // A key does not count what a page draws on its own surfaces.
-    if (keptBlurs.some(({ ctx }) => isLost(ctx)) || entries.some(({ kind, p }) =>
-      kind === surfaceQuad && surfaceFor(p[0], p[1])?.owned !== true)) keptBlurs = [];
-    const plan = planDamage(intact && !views ? previousPaint : null, next, blurs, keptBlurs);
-    const drawn = reuseBlurs(plan.kind === "full" ? null : plan.rect ?? { x: 0, y: 0, w: 0, h: 0 }, blurs, keptBlurs);
+    if (blurs.length > 0 && (keptBlurs.some(({ ctx }) => ctx && isLost(ctx)) || entries.some(({ kind, p }) =>
+      kind === surfaceQuad && surfaceFor(p[0], p[1])?.owned !== true))) keptBlurs = noBlurs;
+    const drawn = blurs.length > 0 ? reuseBlurs(blurs, keptBlurs) : noBlurs;
+    const plan = planDamage(intact && !views ? previousPaint : null, next, blurs, drawn);
     let nextSurfaceRect = null;
     // A failed draw must never become the basis of a subsequent partial frame.
     previousPaint = null;
@@ -903,8 +907,7 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
         const partial = plan.kind === "partial";
         const { x, y, w, h } = plan.rect;
         nextSurfaceRect = render(frame, entries, plan.rect, partial ? items : null, holes, blurs, drawn);
-        if (isLost(ctx) || isLost(output) || scratchIsLost() ||
-            drawn.some(blur => blur && isLost(blur.ctx))) return retry;
+        if (isLost(ctx) || isLost(output) || scratchIsLost()) return retry;
         if (canvas.width !== width) canvas.width = width;
         if (canvas.height !== height) canvas.height = height;
         output.save();
@@ -925,7 +928,7 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
     views?.publish(holes, scale);
     canvasOwners.set(canvas, owner);
     if (items) previousPaint = next;
-    keptBlurs = drawn.filter(Boolean);
+    keptBlurs = drawn;
     const inspector = inspections.get(canvas);
     if (inspector) {
       inspector.count++;
@@ -956,7 +959,7 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
   function invalidateCanvas() {
     if (canvasOwners.get(canvas) === owner) canvasOwners.delete(canvas);
     previousPaint = null;
-    keptBlurs = [];
+    keptBlurs = noBlurs;
   }
   canvas.addEventListener?.("contextlost", invalidateCanvas);
   canvas.addEventListener?.("contextrestored", restoreCanvas);

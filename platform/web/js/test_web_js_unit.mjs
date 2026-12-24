@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { setImmediate as nextTick } from "node:timers/promises";
 import { createMirror, readMirrorTree } from "./nb_aria_mirror.mjs";
-import { growDamage, readBlurs, reuseBlurs } from "./nb_backdrop_blur.mjs";
+import { readBlurs, reuseBlurs } from "./nb_backdrop_blur.mjs";
 import { boxFill } from "./nb_box_fill.mjs";
 import { drawStrokes, sameStrokes } from "./nb_strokes.mjs";
 import { createRenderer } from "./nb_canvas_renderer.mjs";
@@ -710,9 +710,12 @@ function testBackdropBlur() {
     entries.forEach((p, i) => u32.set([i, 5, ...p], 8 + 12 * i));
     return decodeExt(new Uint8Array(u32.buffer)).entries;
   };
-  const read = (...entries) => readBlurs(packet(...entries), 640, 480);
+  const read = (...entries) => readBlurs(packet(...entries), 640, 480, 0xff000000);
   assert.deepEqual(read(words()), [{ sigma: 12, step: 4, x: 64, y: 60, w: 208, h: 176,
-    tint: 0x40ffffff, opacity: 0x8000 / 65535, key: "9:7" }]);
+    tint: 0x40ffffff, opacity: 0x8000 / 65535, key: "9:7", left: 64, top: 60, cols: 52, rows: 44 }]);
+  assert.equal(readBlurs(packet(words()), 640, 480, 0xfe000000), null);
+  assert.equal(read(words({ 0: bits(2) })).length, 1);
+  assert.equal(read(words({ 0: bits(1.9) })), null);
   for (const change of [{ 0: 0 }, { 0: bits(-1) }, { 0: bits(NaN) }, { 0: bits(33) }, { 0: bits(129), 5: 16 },
     { 1: 65 }, { 2: 62 }, { 3: 0 }, { 4: 0 }, { 3: 577 }, { 4: 421 }, { 1: 0xfffffffc }, { 5: 0 }, { 5: 3 },
     { 5: 32 }, { 9: 1 }]) assert.equal(read(words(change)), null, JSON.stringify(change));
@@ -721,20 +724,24 @@ function testBackdropBlur() {
   const whole = { 0: bits(40), 1: 0, 2: 0, 3: 640, 4: 480, 5: 16 };
   assert.equal(read(words(whole), words(whole)).length, 2);
   assert.equal(read(words(whole), words(whole), words()), null);
-  // So large a source that it is read in larger texels, up to the edge of the window.
-  const large = readBlurs(packet(words({ 0: bits(9), 1: 4, 2: 4, 3: 3837, 4: 2157, 5: 4 })), 3841, 2161)[0];
-  assert.deepEqual([large.step, large.x, large.y, large.w, large.h], [8, 0, 0, 3841, 2161]);
+  // So large a source that it is read in larger texels, and still from no pixel outside it. With a
+  // small deviation those would blur too much, and with a wide one they never are too many.
+  const texels = (sigma, step) => {
+    const source = words({ 0: bits(sigma), 1: 4 * step, 2: 4 * step, 3: 3841 - 4 * step, 4: 2161 - 4 * step, 5: step });
+    const [{ step: size, x, y, w, h, left, top, cols, rows }] = readBlurs(packet(source), 3841, 2161, 0xffffffff);
+    assert.deepEqual([x, y, w, h], source.slice(1, 5));
+    return size && [size, left, top, cols, rows];
+  };
+  assert.deepEqual(texels(9, 4), [8, 16, 16, 479, 269]);
+  assert.deepEqual(texels(4, 1), [8, 0, 0, 481, 271]);
+  for (const [sigma, step] of [[0.5, 1], [1, 1], [3.9, 1], [3.9, 2]]) assert.equal(texels(sigma, step), 0);
 
-  // A change behind a panel repaints all it is blurred from, and what that touches in turn.
-  const at = (x, key, w = 100) => ({ sigma: 4, x, y: 0, w, h: 100, key });
-  const kept = [at(0, "a"), at(90, "b"), at(300, "c")].map(blur => ({ blur }));
-  const spot = { x: 10, y: 10, w: 5, h: 5 };
-  assert.deepEqual(growDamage(spot, [at(0, "a"), at(90, "b")], kept), spot);
-  assert.deepEqual(growDamage(spot, [at(0, "d"), at(90, "e"), at(300, "f")], kept), { x: 0, y: 0, w: 190, h: 100 });
-  assert.deepEqual(growDamage(spot, [at(400, "d")], kept), { x: 10, y: 0, w: 490, h: 100 });
-  const known = (rect, blurs) => reuseBlurs(rect, blurs, kept).map(old => old?.blur.key ?? null);
-  assert.deepEqual(known(spot, [at(0, "d"), at(90, "e"), at(300, "c"), at(400, "a")]), [null, "e", "c", null]);
-  assert.deepEqual(known(null, [at(0, "a"), at(90, "e")]), ["a", null]);
+  // What was blurred holds for the very same blur and no other.
+  const blur = { key: "a", sigma: 4, step: 1, x: 0, y: 0, w: 100, h: 100, tint: 1 }, kept = [{ blur, ctx: "it" }];
+  assert.deepEqual(reuseBlurs([{ ...blur, tint: 2 }], kept), [{ blur: { ...blur, tint: 2 }, ctx: "it" }]);
+  for (const change of [{ key: "b" }, { sigma: 5 }, { step: 2 }, { x: 1 }, { y: 1 }, { w: 99 }, { h: 99 }]) {
+    assert.deepEqual(reuseBlurs([{ ...blur, ...change }], kept), [undefined]);
+  }
 }
 
 function testStrokes() {
@@ -2946,6 +2953,10 @@ async function testWebHostWakesWhenReducedMotionOrTransparencyChanges() {
       return [found[0], host["reduced_" + name]];
     });
     assert.equal(handle.pendingFrame, false);
+    // An app without a blur never asks for the transparency, and sleeps on.
+    dispatch(settings[1][0], "change");
+    assert.equal(frames.size, 0);
+    settings[1][1]();
     for (const [query, answer] of settings) for (const reduced of [true, false]) {
       query.matches = reduced;
       dispatch(query, "change");

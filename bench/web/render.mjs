@@ -710,7 +710,9 @@ export async function checkRender(scale) {
   // Every pixel of a panel by a Gaussian summed here over what lies behind it. The native renderers
   // have the same in `backdrop_blur_pixels.h`.
   function checkBlurs() {
-    const width = 160, height = 120, w = width * scale, h = height * scale;
+    const failures = [], expect = (ok, reason) => ok || failures.push(reason);
+    const white = 0xffffffff, black = 0xff000000;
+    let w = 160 * scale, h = 120 * scale, clear = white;
     const canvas = document.createElement("canvas"), frames = inspectFrames(canvas);
     const painter = createRenderer(canvas, createShaper());
     const keys = new Map(), keyOf = what => keys.get(what) ?? keys.set(what, keys.size + 1).size;
@@ -747,7 +749,7 @@ export async function checkRender(scale) {
         }
         before.push(part.box, entries.at(-1));
       });
-      return [encodeFrame(parts.map((_, i) => [2, i, 1]), parts.map(part => part.box), { width, height, clear: 0xffffffff }),
+      return [encodeFrame(parts.map((_, i) => [2, i, 1]), parts.map(part => part.box), { width: w / scale, height: h / scale, clear }),
         entries.length ? encodeExtensions(entries, 1, 64) : null];
     };
     const show = (parts, target = painter) => submit(target, ...pack(parts));
@@ -755,51 +757,81 @@ export async function checkRender(scale) {
       check(show(parts) === 0, "blur submit");
       return read(canvas);
     };
-    const sumAlong = (from, { sigma, x, y, w: sw, h: sh }, dx, dy) => {
+    // One direction of the Gaussian over the source, for every pixel of the window. The first and
+    // the last texel go on past the source, before the blur and after it: beyond their middle
+    // nothing changes, and what lies beyond the source is the mean of the pixels they cover.
+    const sumAlong = (from, { sigma, step, x, y, w: sw, h: sh }, along) => {
       const to = new Float64Array(from.length), reach = Math.ceil(4 * sigma);
-      const weights = Array.from({ length: 2 * reach + 1 }, (_, i) => Math.exp(-((i - reach) ** 2) / (2 * sigma ** 2)));
-      const total = weights.reduce((a, b) => a + b);
-      for (let py = y; py < y + sh; ++py) for (let px = x; px < x + sw; ++px) for (let c = 0; c < 3; ++c) {
-        let sum = 0;
-        for (let i = -reach; i <= reach; ++i) {
-          const qx = Math.min(x + sw - 1, Math.max(x, px + dx * i)), qy = Math.min(y + sh - 1, Math.max(y, py + dy * i));
-          sum += from[4 * (qy * w + qx) + c] * weights[i + reach];
+      const [low, size, length, lines, next, over] = along ? [x, sw, w, h, 1, w] : [y, sh, h, w, w, 1];
+      const high = low + size, last = Math.floor((high - 1) / step) * step;
+      const sums = Array.from({ length }, (_, i) => {
+        const middle = Math.min(last + step / 2, Math.max(low + step / 2, i + 0.5)) - 0.5, first = Math.floor(middle) - reach;
+        const weights = Array.from({ length: 2 * reach + 2 }, (_, j) => Math.exp(-((first + j - middle) ** 2) / (2 * sigma ** 2)));
+        const total = weights.reduce((a, b) => a + b);
+        return { first, weights: weights.map(v => v / total) };
+      });
+      const mean = (values, a, b) => values.slice(a, b).reduce((sum, v) => sum + v) / (b - a);
+      for (let line = 0; line < lines; ++line) for (let c = 0; c < 3; ++c) {
+        const values = Array.from({ length }, (_, i) => from[4 * (line * over + i * next) + c]);
+        const before = mean(values, low, Math.min(high, low + step)), after = mean(values, last, high);
+        for (let i = 0; i < length; ++i) {
+          const { first, weights } = sums[i];
+          let sum = 0;
+          for (let j = 0; j < weights.length; ++j) {
+            const at = first + j;
+            sum += (at < low ? before : at >= high ? after : values[at]) * weights[j];
+          }
+          to[4 * (line * over + i * next) + c] = sum;
         }
-        to[4 * (py * w + px) + c] = sum / total;
       }
       return to;
     };
-    // How far `shown` is from the sum over `behind` inside the panel, in the middle and within a
-    // texel of the edge of the source, where a texel repeats and not a pixel. Outside the panel
-    // nothing may change.
-    const off = (shown, behind, blur) => {
-      const sum = sumAlong(sumAlong(behind, blur, 1, 0), blur, 0, 1);
+    const gaussian = (behind, blur) => sumAlong(sumAlong(behind, blur, true), blur, false);
+    // Holds `shown` against the Gaussian over `behind` inside the panel. Outside nothing may change.
+    const close = (name, shown, behind, blur) => {
+      const sum = gaussian(behind, blur);
       const [x, y, bw, bh] = new Float32Array(Uint32Array.from(blur.box.slice(0, 4)).buffer);
-      const { tint, opacity, step } = blur, over = (tint >>> 24) / 255, most = [0, 0];
+      const { tint, opacity } = blur, over = (tint >>> 24) / 255;
+      let most = 0;
       for (let i = 0; i < w * h; ++i) {
         const px = i % w, py = Math.floor(i / w), inside = px >= x && px < x + bw && py >= y && py < y + bh;
-        const edge = Number(px < blur.x + step || py < blur.y + step || px >= blur.x + blur.w - step || py >= blur.y + blur.h - step);
         for (let c = 0; c < 3; ++c) {
           const under = behind[4 * i + c], color = sum[4 * i + c] * (1 - over) + (tint >>> 8 * c & 255) * over;
           const want = inside ? color * opacity + under * (1 - opacity) : under;
-          if (!inside) check(shown[4 * i + c] === want, `a panel drew outside its box at (${px},${py})`);
-          most[edge] = Math.max(most[edge], Math.abs(shown[4 * i + c] - want));
+          if (!inside) check(shown[4 * i + c] === want, `blur ${name} drew outside its box at (${px},${py})`);
+          most = Math.max(most, Math.abs(shown[4 * i + c] - want));
         }
       }
-      return most;
-    };
-    const close = (name, shown, behind, blur) => {
-      const [middle, edge] = off(shown, behind, blur);
-      check(middle <= 4 && edge <= 12, `blur ${name} is off by ${middle.toFixed(2)}, ${edge.toFixed(2)} at the edge`);
+      expect(most <= 4, `blur ${name} is off by ${most.toFixed(2)}`);
     };
 
-    const plain = draw(page(false)), opposite = draw(page(true));
-    for (const sigma of [0.4, 1.5, 4, 7, 12, 20, 30, 48]) {
-      for (const box of [[44, 32, 56, 44], [0, 0, 38, 30], [113, 75, 47, 45]]) {
-        const blur = panel(...box, sigma);
-        close(`sigma ${sigma} over ${box}`, draw([...page(false), blur]), plain, blur);
+    // A window whose sides are odd ends in texels that are cut off.
+    for (const cut of [[9, 7], [0, 0]]) {
+      [w, h] = [160 * scale - cut[0], 120 * scale - cut[1]];
+      const pixel = 1 / scale, rim = [at(0, 0, pixel, 120, black), at((w - 1) / scale, 0, pixel, 120, black)];
+      for (const behind of [page(false), [at(0, 0, 160, 120, white), ...rim]]) {
+        const under = draw(behind);
+        for (const sigma of [0.4, 1.5, 4, 7, 12, 20, 30, 48]) {
+          for (const box of [[44, 32, 56, 44], [0, 0, 38, 30], [113, 75, 47, 45]]) {
+            const blur = panel(...box, sigma);
+            close(`sigma ${sigma} over ${box} of ${w} by ${h}`, draw([...behind, blur]), under, blur);
+          }
+        }
       }
     }
+    // White stays white, whatever the texels cover.
+    for (const size of [1001, 1023, 1024]) {
+      [w, h] = [size, 95];
+      for (const sigma of [2, 5, 12, 24, 40]) {
+        const shown = draw([panel(0, 0, w / scale, h / scale, sigma)]);
+        expect(shown.every(v => v === 255), `white of ${size} px at sigma ${sigma} is ${shown.reduce((a, b) => Math.min(a, b))}`);
+      }
+    }
+    [w, h] = [160 * scale, 120 * scale];
+    const plain = draw(page(false)), opposite = draw(page(true));
+    // A source smaller than the box ends inside it, and goes on there.
+    const inner = { ...panel(44, 32, 56, 44, 5), x: 60 * scale, y: 40 * scale, w: 20 * scale, h: 12 * scale };
+    close("of a small source", draw([...page(false), inner]), plain, inner);
     const tinted = panel(44, 32, 56, 44, 9, { tint: 0x80f0e0d0, opacity: 0.5 });
     close("tint and opacity", draw([...page(false), tinted]), plain, tinted);
 
@@ -808,7 +840,7 @@ export async function checkRender(scale) {
     const keyed = key => panel(44, 32, 56, 44, 9, { key });
     draw([...page(false), keyed(9001)]);
     const kept = draw([...page(true), keyed(9001)]), sample = 4 * (54 * scale * w + 72 * scale);
-    const wanted = [plain, opposite].map(behind => sumAlong(sumAlong(behind, keyed(1), 1, 0), keyed(1), 0, 1));
+    const wanted = [plain, opposite].map(behind => gaussian(behind, keyed(1)));
     const apart = (shown, want) => Math.max(...[0, 1, 2].map(c => Math.abs(shown[sample + c] - want[sample + c])));
     check(apart(kept, wanted[0]) <= 4 && apart(kept, wanted[1]) > 12, "a blur with the key it had was drawn again");
     draw([...page(false), keyed(9001)]);
@@ -822,9 +854,11 @@ export async function checkRender(scale) {
 
     // What a frame repaints is what a fresh renderer draws, wherever the change lies: behind one
     // panel, behind two that overlap, in front of them, away from them, or in a panel itself.
+    // Whatever changes below a panel, near or far, has it blurred again.
     const small = scale * 1.5, spot = (x, y, color = green) => at(x, y, 6, 6, color, 2);
     const a = panel(20, 20, 40, 30, small, { radius: 8 }), b = panel(50, 40, 40, 30, small, { tint: 0x60ffffff });
     const frame = (behind, front, panels = [a, b]) => [...page(false), ...behind, ...panels, ...front];
+    const c = panel(0, 0, 40, 30, small, { tint: 0x60ffffff }), stacked = tint => [c, { ...c, tint }];
     let last = null;
     for (const [name, parts, kind, most] of [
       ["first", frame([spot(24, 24)], [spot(30, 30, blue)])],
@@ -833,12 +867,18 @@ export async function checkRender(scale) {
       ["behind both", frame([spot(52, 44)], [spot(30, 30, blue)]), "partial"],
       ["in front", frame([spot(52, 44)], [spot(33, 30, blue)]), "partial", 14 * 11],
       ["away", frame([spot(140, 100)], [spot(33, 30, blue)])],
-      ["further away", frame([spot(143, 100)], [spot(33, 30, blue)]), "partial", 14 * 11],
+      ["further away", frame([spot(143, 100)], [spot(33, 30, blue)])],
       ["a tint", frame([spot(143, 100)], [], [a, { ...b, tint: 0x60000000 }]), "partial"],
       ["a new one", frame([spot(143, 100)], [], [a, b, panel(100, 80, 30, 20, small)]), "partial"],
       ["one moves", frame([spot(143, 100)], [], [panel(23, 20, 40, 30, small), b, panel(100, 80, 30, 20, small)]), "partial"],
       ["one goes", frame([spot(143, 100)], [], [b]), "partial"],
       ["the order", frame([spot(143, 100)], [], [b, a]), "partial"],
+      ["two in one place", frame([], [spot(143, 100)], stacked(0))],
+      ["the upper one's tint", frame([], [spot(140, 100, blue)], stacked(0x40000000))],
+      ["the lower one's tint", frame([], [spot(143, 100)], [{ ...c, tint: 0x60000000 }, stacked(0x40000000)[1]])],
+      ["one", frame([], [], [c])],
+      ["its step", frame([], [], [{ ...c, step: 2 }])],
+      ["its deviation", frame([], [], [{ ...c, step: 2, sigma: small + 1 }])],
     ]) {
       const shown = draw(parts), { damage } = frames;
       check(!kind || damage.last.kind === kind, `blur, ${name}: ${JSON.stringify(damage.last)}`);
@@ -855,21 +895,48 @@ export async function checkRender(scale) {
 
     // Four in a packet, two windows of source, and only whole steps.
     const row = Array.from({ length: 5 }, (_, i) => panel(4 + 30 * i, 8, 20, 20, 2));
-    const whole = panel(0, 0, width, height, 60);
+    const whole = panel(0, 0, 160, 120, 60);
     check(show(row.slice(0, 4)) === 0 && show(row) === 4, "five blurs in a packet");
     check(show([whole, whole]) === 0 && show([whole, whole, row[0]]) === 4, "too much source");
-    for (const wrong of [{ step: 3 }, { x: 1, step: 2 }, { sigma: 9, step: 1 }, { w: w + 1 }, { sigma: NaN }]) {
+    for (const wrong of [{ step: 3 }, { x: 1, step: 2 }, { sigma: 9, step: 1 }, { x: 0, y: 0, sigma: 1, step: 4 },
+      { w: w + 1 }, { sigma: NaN }]) {
       check(show([{ ...row[1], ...wrong }]) === 4, `a blur with ${JSON.stringify(wrong)}`);
     }
+    // A window that shows through has no ground to blur.
+    clear = 0xfeffffff;
+    check(show(row.slice(0, 1)) === 4 && show([row[0].box].map(box => ({ box }))) === 0, "a blur over nothing");
+    clear = white;
 
-    // A canvas that holds an image of another origin cannot be read back, and the panel is flat.
-    const types = [globalThis.OffscreenCanvasRenderingContext2D, CanvasRenderingContext2D].filter(Boolean);
-    const readers = types.map(type => type.prototype.getImageData);
-    draw(page(false));
-    for (const { prototype } of types) prototype.getImageData = () => { throw new DOMException("", "SecurityError"); };
-    const status = show([...page(true), panel(44, 32, 56, 44, 4, { fill: blue })]);
-    types.forEach(({ prototype }, i) => { prototype.getImageData = readers[i]; });
-    check(status === 0 && new Uint32Array(read(canvas).buffer)[sample / 4] === blue, "a panel over an unreadable page");
+    // A canvas that holds an image of another origin cannot be read back, and a browser may have no
+    // more canvases or memory to give: the panel is flat, and the frame is taken as it is.
+    const flat = [...page(true), panel(43, 31, 56, 44, 12, { fill: blue })];
+    const failing = (prototype, name, fail, want = blue) => {
+      const own = prototype[name];
+      let calls = 0, status;
+      prototype[name] = function (...args) { return fail(calls++) ?? own.apply(this, args); };
+      try {
+        status = [show(flat), show(flat)].join();
+      } catch (error) {
+        status = error;
+      }
+      prototype[name] = own;
+      const pixel = new Uint32Array(read(canvas).buffer)[sample / 4];
+      expect(status === "0,0" && (pixel === blue) === (want === blue), `${name} failed: ${status}, ${pixel.toString(16)}`);
+      draw(page(false));
+      return calls;
+    };
+    const kind = globalThis.OffscreenCanvas ?? HTMLCanvasElement;
+    const paint = (globalThis.OffscreenCanvasRenderingContext2D ?? CanvasRenderingContext2D).prototype;
+    failing(paint, "getImageData", () => { throw new DOMException("", "SecurityError"); });
+    failing(paint, "getImageData", () => { throw new RangeError("Out of memory"); });
+    failing(paint, "putImageData", () => { throw new DOMException("", "InvalidStateError"); });
+    // Each of its canvases in turn.
+    const made = failing(kind.prototype, "getContext", () => null, null);
+    for (let n = 0; n < made; ++n) {
+      failing(kind.prototype, "getContext", call => { if (call === n) throw new RangeError(); });
+      failing(kind.prototype, "getContext", call => call === n ? { drawImage() {} } : null);
+    }
+    check(!failures.length, `${failures.length} failures: ${failures.join("; ")}`);
     painter.dispose();
   }
 

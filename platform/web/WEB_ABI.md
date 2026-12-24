@@ -78,7 +78,7 @@ Entries made with `SignalWebEntry::with_surfaces` or `SignalWebExtEntry::with_su
 - `host.surface_upload(surface_id: UInt32, surface_gen: UInt32, x: Int32, y: Int32, w: Int32, h: Int32, packed_bgra_u16: String) -> Int32`
   Replaces a rectangle with `w * h` premultiplied BGRA8 pixels, packed without row padding. JS converts them to straight RGBA for `putImageData`. The caller has checked the rectangle.
 - `host.surface_release(surface_id: UInt32, surface_gen: UInt32) -> Unit`
-- `host.device_scale() -> Double` reads `devicePixelRatio`, and `host.reduced_motion() -> Int32` whether `prefers-reduced-motion` asks for less. `host.reduced_transparency() -> Int32` says the same of `prefers-reduced-transparency`, and `0` where the browser does not know that query. The host asks for a frame when either preference changes.
+- `host.device_scale() -> Double` reads `devicePixelRatio`, and `host.reduced_motion() -> Int32` whether `prefers-reduced-motion` asks for less. `host.reduced_transparency() -> Int32` says the same of `prefers-reduced-transparency`, and `0` where the browser does not know that query. The host asks for a frame when the first changes, and when the second does and the app has asked for it since the last change, as it does before every frame with a blur.
 - `host.wake_after(ms: Int32) -> Unit` asks for a frame after `ms` milliseconds. Of several requests the earliest one counts, and disposing the host cancels it.
 - `host.frame_cost() -> Double` is how many milliseconds the page lately took to draw a frame, averaged over about five. A canvas that moves by itself redraws less often when that is long.
 
@@ -594,19 +594,29 @@ above zero. The fill of that quad is `bg`, which a blur replaces.
 - The inside of the quad shows what the packet drew up to this command, blurred
   with a Gaussian, the tint over it, and both at the opacity. Corners, border,
   shadow and clips stay as they are.
-- A host reads nothing outside the source, and past its edges the edge pixels
-  repeat. It averages the source by halves until a texel is `step` pixels wide,
-  blurs that and stretches it back. `x` and `y` are multiples of `step`, and the
-  deviation is at most `8 * step`. A host may choose a step of its own.
+- A host reads nothing outside the source. It averages the source to texels of
+  `step` by `step` pixels, blurs those and stretches them back. A texel is the
+  mean of the pixels it covers, also in the last column and row, which may be
+  cut off. Past the edges of the source the outermost texel repeats, before the
+  blur and after it.
+- `x` and `y` are multiples of `step`. The deviation is at most `8 * step`, and
+  at least half of `step` where that is above `1`, for averaging and stretching
+  blur that much by themselves.
 - The averages are taken over sRGB values, as CSS does.
+- The clear colour of the packet is opaque. A window that shows through has no
+  ground to blur, and its panels are sent flat.
 - Two entries with the same key, deviation, source and step show the same
   pixels, in one packet or in two that follow each other. The host then keeps
   the last result, also when the tint, the opacity or the quad changed.
 - A packet has at most four entries and two viewport areas of source. A host
   checks every rule before it draws and answers `UnsupportedFeature` to an entry
   that breaks one, as for a fill.
-- Canvas repaints the whole source when anything in it changed. When the canvas
-  cannot be read, because the page drew an image of another origin on it, the
-  quad shows its fill.
+- Canvas repaints the whole source of a blur it draws again. It blurs at most
+  160,000 texels, and doubles the step for a source with more while the
+  deviation allows it.
+- A blur that cannot be made leaves the quad its fill, and the packet is
+  accepted. That is one with too many texels, one on a canvas that cannot be
+  read because the page drew an image of another origin on it, and one the
+  browser has no canvas or memory for.
 - No entry is sent for a panel whose source touches a view of section 15: the
   packet holds a hole there and not what the view shows.

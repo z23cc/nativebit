@@ -53,6 +53,12 @@ ui.text(
 
 三端共用同一个断行算法，按各自字体的宽度计算。支持以单个半角空格分词、以换行符分段的纯文本。不同段落的书写方向相反时，保留原分段并由宿主折行。带样式区间、行数限制、省略号、空行、连续空格、超宽单词或没有断行机会的文本沿用宿主折行。原文、选区、光标和复制使用相同的 UTF-16 偏移。
 
+### 静态分栏
+
+`ui.text_columns(sc, parent, key, text, columns=2, gap=16, size=15, color=p => p.text_primary)` 返回和 `ui.selectable` 一样的节点与选区。按栏宽排一遍整段文字，只在实际行间分栏，等高行的余数从第一栏起分配，行高不同时按剩余高度就近分配。按栏从上往下点选、复制或用读屏浏览。原文换行保留，软折行和分栏不会插入换行。
+
+在安装了 `WorkbenchExt` 的窗口中，宽度或字体版本变化会重排，选区随原文移动。最多 16 栏，放不下时自动减少。普通单栏窗口没有安装扩展时照常显示整段。用于等字号的静态短文，格式请勿设置行数上限。
+
 ### 字间距
 
 `TextFormat::new(letter_spacing=1.5)` 设置整段文字。`RichRun::new("标题", letter_spacing=2)` 和 `TextRun::new(0, 2, letter_spacing=2)` 可以覆盖段落值，传入零恢复自然间距。片段的 `scale` 同时缩放字号和间距。
@@ -264,6 +270,12 @@ ui.rich_text(sc, area.node, () => body.get(), size=15.0, color=p => p.text_prima
 | Web ARIA 镜像 | 同上 | 不提供 |
 
 NBAX v7 只为文本框传递选区，所以辅助技术能读到完整文字，但读不到只读文字的选区。全选和复制的快捷键不受影响。
+
+## macOS 文本替换
+
+在界面线程调用 `@mac.text_replacements(field)` 为一个普通 `TextBuffer` 开启系统快捷短语。词尾输入空格或常用标点时按原样查找刚输入的词，只有输入过滤器能完整接受替换结果时才展开。快捷短语和分隔符作为一步撤销。不会写入系统词典，也不处理组字、粘贴或 `set_text`。密码框不支持此功能。
+
+可传 `lookup=word => words.get(word)` 代替系统查询，其他平台直接使用 `field.set_replacements(Some(lookup))`。回调只做查询，不改写输入框。`field.set_replacements(None)` 关闭替换。
 
 ## 字体顺序和缺字
 

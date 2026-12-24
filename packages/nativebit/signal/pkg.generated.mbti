@@ -1264,6 +1264,7 @@ pub fn TextBuffer::select_all_on_focus(Self) -> Unit
 pub fn TextBuffer::selected_text(Self) -> String
 pub fn TextBuffer::selection(Self) -> (Int32, Int32)
 pub fn TextBuffer::set_marked(Self, String, sel_start? : Int32, sel_len? : Int32, clauses? : Array[@engine.MarkedClause]) -> Bool
+pub fn TextBuffer::set_replacements(Self, ((String) -> String?)?) -> Unit
 pub fn TextBuffer::set_text(Self, String, dirty? : Bool) -> Bool
 pub fn TextBuffer::state(Self) -> @engine.TextEditState
 pub fn TextBuffer::text(Self) -> String

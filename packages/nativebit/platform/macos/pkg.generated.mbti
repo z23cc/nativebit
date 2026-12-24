@@ -52,6 +52,8 @@ pub fn test_clipboard_set_rich(String, String) -> Bool
 
 pub fn test_clipboard_set_text(String) -> Bool
 
+pub fn text_replacements(@signal.TextBuffer, lookup? : (String) -> String?) -> Unit
+
 // Errors
 #derive(Eq, @debug.Debug)
 pub suberror HostError {

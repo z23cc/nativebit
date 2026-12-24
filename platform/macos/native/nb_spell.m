@@ -47,3 +47,14 @@ int32_t nb_spell_poll(int64_t h, void *out) {
 }
 
 void nb_spell_drop(int64_t h) { if (h) CFRelease((CFTypeRef)h); }
+
+int32_t nb_mac_replacement(const uint16_t *text, int32_t n, void *out, int32_t capacity) {
+  @autoreleasepool {
+    NSString *word = [NSString stringWithCharacters:text length:n];
+    NSString *replacement = NSSpellChecker.sharedSpellChecker.userReplacementsDictionary[word];
+    NSData *data = [replacement dataUsingEncoding:NSUTF8StringEncoding];
+    if (data.length > (NSUInteger)capacity) return 0;
+    [data getBytes:out length:data.length];
+    return (int32_t)data.length;
+  }
+}

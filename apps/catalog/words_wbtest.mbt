@@ -908,6 +908,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Mixed scripts
       #|Parcel labels
       #|Regular · 400
+      #|Dispatch notes
       #|Light and shade
       #|MW 8049   Paris
       #|Aa Bb 0123 {} =>
@@ -916,11 +917,13 @@ test "only application text remains in Latin script across the catalog" {
       #|Width, grade and ligatures
       #|wdth 151 · GRAD 150 · liga off
       #|Compare with the interface font
+      #|Select across columns or resize the window.
       #|A monospaced family bundled with the catalog.
       #|First available family, then system fallback.
       #|A sharp offset and a soft glow on the last word.
       #|A damaged file leaves the interface font in place.
       #|Latin on demand · system fallback for Han and emoji
+      #|The last train from Kyoto arrives at dusk. Scan each parcel before it leaves the platform and set aside any torn labels. The Paris shipment is due at noon tomorrow. Keep it in the blue crates by the west door until the courier signs for it.
       #|== charts ==
       #|Fri
       #|Mon

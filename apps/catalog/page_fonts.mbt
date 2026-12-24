@@ -65,6 +65,25 @@ fn fonts_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
       }
     },
   )
+  d.section(
+    sc,
+    page,
+    "Dispatch notes",
+    "Select across columns or resize the window.",
+    body => {
+      ui.text_columns(
+        sc,
+        body,
+        31411UL,
+        "The last train from Kyoto arrives at dusk. Scan each parcel before it leaves the platform and set aside any torn labels. The Paris shipment is due at noon tomorrow. Keep it in the blue crates by the west door until the courier signs for it.",
+        columns=2,
+        gap=22,
+        size=15,
+        color=p => p.text_primary,
+      )
+      |> ignore
+    },
+  )
   d.section(sc, page, "Roboto Flex", "Width, grade and ligatures", body => {
     let face = @fonts.roboto_flex()
     for

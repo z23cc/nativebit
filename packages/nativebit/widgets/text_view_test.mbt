@@ -739,3 +739,73 @@ test "virtual text list uses the complete list even after an append" {
     assert_eq((items[0].row_index, items[0].row_count), (1, total))
   }
 }
+
+///|
+test "TextView exports backwards selections with clipped links, list numbers and table headers" {
+  let r = reader(
+    Markdown(
+      "3. **hello** [world](https://example.org)\n\n|City|Zone|\n|----|----|\n|Rome|East|\n|York|West|",
+    ),
+    true,
+  )
+  let v = r.view
+  let region = v.region.unwrap()
+  assert_eq(v.selected_html(), "")
+  let items = region.text_items()
+  assert_true(
+    region.select({ key: (items.key)(4), offset: 2, }, {
+      key: (items.key)(0),
+      offset: 2,
+    }),
+  )
+  let out = v.selected_markdown()
+  assert_true(out.contains("3. **llo** [world](https://example.org)"))
+  assert_true(
+    out.contains("City") &&
+    out.contains("Rome") &&
+    out.contains("Ea") &&
+    !out.contains("East") &&
+    !out.contains("York"),
+  )
+  let html = v.selected_html()
+  assert_true(
+    html.contains("<strong>llo</strong>") &&
+    html.contains("<a href=") &&
+    html.contains("<th"),
+  )
+  assert_true(
+    region.select({ key: (items.key)(5), offset: 1, }, {
+      key: (items.key)(5),
+      offset: 3,
+    }),
+  )
+  let one = v.selected_markdown()
+  assert_true(
+    one.contains("City") &&
+    one.contains("or") &&
+    !one.contains("Rome") &&
+    !one.contains("York"),
+  )
+}
+
+///|
+test "export clips a link on both sides and escapes markup" {
+  let r = reader(Markdown("[hello <& world](https://example.org)"), false)
+  let region = r.view.region.unwrap()
+  let key = (region.text_items().key)(0)
+  assert_true(region.select({ key, offset: 1, }, { key, offset: 11, }))
+  assert_eq(region.selected_text(), "ello <& wo")
+  assert_true(r.view.selected_html().contains("ello &lt;&amp; wo"))
+  assert_true(r.view.selected_markdown().contains("](https://example.org)"))
+}
+
+///|
+test "wide Markdown tables retain the last selected cell beyond one rich table" {
+  let header = Array::make(66, "Title").join("|")
+  let divider = Array::make(66, "---").join("|")
+  let data = Array::make(65, "cell").join("|") + "|Last"
+  let r = reader(Markdown(header + "\n" + divider + "\n" + data), true)
+  r.view.region.unwrap().select_all()
+  assert_true(r.view.selected_html().contains("Last"))
+  assert_true(r.view.selected_markdown().contains("Last"))
+}

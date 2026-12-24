@@ -232,6 +232,9 @@ moon run --target native apps/catalog_mac
 | 阶梯与帧率 | 有 | [Steps](animation.md#阶梯与帧率) 支持四种跳变位置。单次动画可用 `max_fps` 限帧，共用最近的唤醒时间。 |
 | 关键帧与布局动画 | 有 | [关键帧](animation.md#关键帧与颜色)支持分段缓动、重复、往返和颜色插值。[布局动画](animation.md#布局动画)支持位置与尺寸过渡、新增淡入。[普通节点退出](animation.md#退出)支持淡出与同键返回。 |
 | 共享元素动画 | 有 | [共享元素](animation.md#共享元素)按图层、`shared_group` 和非零 `shared` 键配对，支持两端内容交叉淡化、等比缩放、裁剪、圆角和中途反向 |
+| 静态分栏 | 有 | [按行均分文字](text.md#静态分栏)，跨栏选择，随栏宽重排 |
+| 选区导出 | 有 | [文本视图](text-view.md#选择与复制) 的 `selected_markdown()`、`selected_html()` 保留标记、链接、列表和表头 |
+| 系统快捷短语 | 部分 | [macOS 文本替换](text.md#macos-文本替换) 由普通输入框逐个开启，其他平台可传查询函数 |
 | 系统字体 | 部分 | [按顺序回退、应用默认字体、已安装字体目录与缺字订阅](text.md#字体顺序和缺字)。桌面监听字体变更。Web 目录需要浏览器支持和授权，Canvas 不提供缺字信息。 |
 | 应用字体 | 有 | macOS、Windows、Web 支持[注册 TTF、OTF、WOFF、WOFF2 和已安装字体](text.md#应用字体)，含多个字重和可变字重。`FontSlices` 可按字符范围加载。枚举 `FontFamily` 新增 `App(_)`。用 `FontFace::with_settings` 为段落或片段选择 OpenType 特性和可变轴。Web 取决于浏览器对字体描述符的支持 |
 | 画布文字 | 有 | [`text_cache` 和 `Canvas::text`](vector.md#画布文字) 量字、写字和描边文字，可随画布旋转。彩色表情不支持 |

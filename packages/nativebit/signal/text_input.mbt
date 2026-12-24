@@ -408,6 +408,7 @@ fn utf16_len(s : String) -> Int32 {
 ///|
 /// A managed, filter-guarded text draft.
 struct TextBuffer {
+  mut shortcut : ((TextBuffer, Int32, String) -> (Int32, EditPlan)?)?
   mut history : FieldHistory?
   mut select_on_entry : Bool
   submit_composition : Bool
@@ -437,6 +438,7 @@ pub fn TextBuffer::new(
     state: @engine.TextEditState::new(text=initial),
     select_on_entry: false,
     history: None,
+    shortcut: None,
     filter,
     multiline,
     submit_composition,
@@ -505,7 +507,18 @@ fn TextBuffer::edit(
   } else {
     @engine.sanitize_single_line(text)
   }
+  let mut start_of_edit = s
   let mut plan = self.plan(s, e, typed, mark)
+  if self.shortcut is Some(expand) &&
+    !mark &&
+    !st.has_marked() &&
+    start < 0 &&
+    s == e &&
+    self.history is Some({ paste: false, .. }) &&
+    expand(self, s, typed) is Some((from, replacement)) {
+    start_of_edit = from
+    plan = replacement
+  }
   if !mark && !typed.is_empty() && plan.kept.is_empty() && !plan.cut {
     let (lo, hi) = if st.has_marked() {
       (s.max(st.marked_start), e.min(st.marked_start + st.marked_len))
@@ -528,7 +541,11 @@ fn TextBuffer::edit(
   let base = @engine.TextEditState::new(text=plan.text)
   // The range is in the shown text. A composition has already taken the place of the committed text
   // it began over, so what it ends with replaces that.
-  let replaced = if st.has_marked() { self.replaced } else { Some((s, e)) }
+  let replaced = if st.has_marked() {
+    self.replaced
+  } else {
+    Some((start_of_edit, e))
+  }
   let changed = self.install(
     if mark {
       base.apply_set_marked_text(

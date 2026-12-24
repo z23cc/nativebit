@@ -134,6 +134,17 @@ const cases = {
     assert.equal((await state())[2], initial[2]);
   },
 
+  async "keys in a row: a modifier between strokes does not cancel a shortcut"({ enter, page, settle, node, text }, how) {
+    await enter("Name", how);
+    for (const key of ["k", "c"]) {
+      await page.keyboard.down("Control");
+      await page.keyboard.press(key);
+      await page.keyboard.up("Control");
+    }
+    await settle();
+    assert.equal(await node("Sequence complete").count(), 1);
+    assert.equal(await text("Name"), "ada");
+  },
   // A mirrored secret has only its mask. An edit of that text is no edit of the secret.
   async "a secret takes the keys and shows its mask"({ enter, press, read, text, focused, page, hold, settle }, how, { cdp, area }) {
     await enter("PIN", how);

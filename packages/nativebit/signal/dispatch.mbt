@@ -1329,13 +1329,13 @@ fn SceneDriver::apply_key_inner(
   }
   if self.focus_hook is Some(h) && h.continuation is Some(f) {
     if !ev.repeat {
-      f(
-        if ev.key_code == @engine.vk_escape {
-          0U
-        } else {
-          @engine.normalize_chord(ev.key_code, ev.mods, ev.chars)
-        },
-      )
+      let chord = @engine.normalize_chord(ev.key_code, ev.mods, ev.chars)
+      // Web sends UNKNOWN_KEY (0x100) without text for a modifier pressed alone.
+      if ev.key_code == @engine.vk_escape {
+        f(0U)
+      } else if chord != 0U && !(ev.key_code == 0x100U && ev.chars.is_empty()) {
+        f(chord)
+      }
     }
     self.log.record(L3)
     return L3

@@ -616,3 +616,24 @@ test "secret replacements distinguish insertion, AX replacement and deletion at 
   secret.clear()
   assert_true(secret.replaced() is None)
 }
+
+///|
+test "a Web modifier between strokes is consumed without finishing the sequence" {
+  for code in [0x100U, @engine.key_code_synthetic_ime] {
+    let (d, b, node) = field_fixture(initial="")
+    let hits = []
+    let ctrl = @engine.mod_ctrl
+    let first = @engine.chord_char(ctrl, 'k')
+    let root = d.root().unwrap()
+    let wait = () => d.continue_keys(root.scope(), chord => hits.push(chord))
+    assert_true(d.on_keys(root, () => [(first, wait)]))
+    watch_frame(d, 1UL)
+    assert_true(d.focus_id(node.id()))
+    assert_eq(d.push_key(@signal.KeyInput::chord(ctrl, 'k')), L3)
+    assert_eq(d.push_key(@signal.KeyInput::key(code, mods=ctrl)), L3)
+    assert_true(hits.is_empty())
+    assert_eq(d.push_key(@signal.KeyInput::chord(ctrl, 'c')), L3)
+    assert_eq(hits, [@engine.chord_char(ctrl, 'c')])
+    assert_eq(b.text(), "")
+  }
+}

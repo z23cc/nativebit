@@ -41,6 +41,24 @@ impl @runtime_abi.BundlePort for App with fn mount(self, _, _) {
   let ui = @widgets.Ui::new(driver, sc)
   let rows = sc.signal([1UL, 2UL, name_key, 3UL])
   order.val = Some(rows)
+  let message = sc.signal("Row 1")
+  let ctrl = @engine.mod_ctrl
+  let commands = @widgets.CommandRegistry::new(
+    sc,
+    text => message.set(text),
+    driver~,
+  )
+  commands.register(sc, [
+    @widgets.Command::new(
+      1U,
+      "Sequence",
+      "Sequence complete",
+      shortcut=@widgets.Shortcut::primary(ctrl, 'k', 1U).unwrap(),
+      second=@engine.chord_char(ctrl, 'c'),
+    ),
+  ])
+  |> ignore
+  driver.on_keys(root, () => commands.bindings()) |> ignore
   let list = ui.surface(sc, root)
   @signal.for_each_in(sc, list, () => rows.get(), (sc, key) => {
     let body = ui.new_box(sc, 0UL)
@@ -54,7 +72,14 @@ impl @runtime_abi.BundlePort for App with fn mount(self, _, _) {
       )
       |> ignore
     } else {
-      ui.button(sc, body, 50UL, () => "Row \{key}", () => ()) |> ignore
+      ui.button(
+        sc,
+        body,
+        50UL,
+        () => if key == 1UL { message.get() } else { "Row \{key}" },
+        () => (),
+      )
+      |> ignore
     }
     body
   })

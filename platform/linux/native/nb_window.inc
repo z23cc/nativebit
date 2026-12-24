@@ -21,6 +21,8 @@ void main() {
 )glsl";
 
 struct Window {
+  Snapshot ax;
+  std::vector<float> drag;
   App *app;
   uint32_t id, generation = 1;
   GtkWindow *shell = nullptr;

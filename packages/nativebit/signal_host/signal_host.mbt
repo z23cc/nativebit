@@ -1580,3 +1580,14 @@ fn SignalHost::publish_drag_regions(self : SignalHost, gen : UInt32) -> Unit {
   self.window.set_drag_rects(gen, rects)
   self.published_drag = Some((gen, rects))
 }
+
+///|
+/// Whether a window still has a deadline when the platform can wake the loop for external work.
+pub fn SignalHost::has_deadline(self : SignalHost) -> Bool {
+  let now = self.window.now_ns()
+  if self.needs_frame_at(now) || self.ax_wait_ns(now) is Some(_) {
+    return true
+  }
+  let d = self.host.driver()
+  d.picture_wait_ms(d.work_wait_ms(now / 1_000_000UL, -1)) >= 0
+}

@@ -1,4 +1,5 @@
 #include "../nb_linux.h"
+#include "../../../common/nb_ax_test_packet.h"
 #include <gtk/gtk.h>
 #include <cassert>
 #include <cstring>
@@ -111,6 +112,18 @@ int main() {
   assert(!nb_host_window_create_ex(app,NB_WINDOW_ROLE_AUXILIARY_NONACTIVATING,0,0,nullptr,0,320,200));
   auto window = nb_host_window_create(app,nullptr,0,320,200);
   assert(window && nb_host_window_resource_domain(window)==app);
+  assert(nb_host_shell_caps(app)&NB_SHELLCAP_NBAX_V7);
+  assert(!nb_host_window_ax_is_active(window));
+  uint8_t packet[NB_TEST_AX_SIZE];
+  nb_test_ax_packet(packet,1,0);
+  assert(nb_host_window_publish_ax_snapshot(window,packet,sizeof(packet)));
+  for (int fault=1;fault<=NB_TEST_AX_BAD;++fault) {
+    nb_test_ax_packet(packet,2,fault);
+    assert(!nb_host_window_publish_ax_snapshot(window,packet,sizeof(packet)));
+  }
+  nb_test_ax_packet(packet,2,0);
+  assert(nb_host_window_publish_ax_snapshot(window,packet,sizeof(packet)));
+  assert(!nb_host_window_publish_ax_snapshot(window,packet,sizeof(packet)));
   auto id = nb_host_window_id(window);
   double v[14]{};
   assert(id && nb_host_window_op(app,0,0,v,nullptr,0) && v[2]>0 && v[9]>=1);

@@ -1,0 +1,140 @@
+///|
+priv struct Dialogs {}
+
+///|
+impl @host.DialogPort for Dialogs with fn begin_file_dialog(_, _, _, _) {
+  Err("unsupported")
+}
+
+///|
+impl @host.DialogPort for Dialogs with fn cancel_file_dialog(_, _) {
+  false
+}
+
+///|
+/// Run peer windows on GTK's UI thread. Only the shared desktop loop owns application turns.
+pub fn run_signal_windows(
+  start : (@signal_desktop.SignalWindowManager) -> Unit raise,
+  on_turn? : (@signal_desktop.SignalWindowManager) -> Unit raise,
+  on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit,
+  services? : (Int64) -> (() -> Unit, () -> Unit),
+) -> Unit raise {
+  @host.check_host_protocol(@native.host_protocol_versions())
+  let app = @native.AppContext::new()
+  defer app.destroy()
+  @host.check_nbax_v7(app.shell_caps())
+  let drain = services.map(f => app.attach_services(f))
+  let live : Map[UInt32, @signal_host.SignalHost] = Map([])
+  @signal_desktop.drive(
+    start,
+    on_turn=m => {
+      if drain is Some(f) {
+        f()
+      }
+      if on_turn is Some(f) {
+        f(m)
+      }
+    },
+    create=req => open(app, req, live),
+    poll=(ms, _) => {
+      let idle = ms == 250 &&
+        !live.is_empty() &&
+        !live.values().any(h => h.has_deadline())
+      app.poll_dispatch(wait_ms=if idle { -1 } else { ms })
+    },
+    window_port=app.window_port(),
+    ack=s => app.ack_barrier(s),
+    cancel_quit=_ => (),
+    pace_in_loop=true,
+    on_window_error?,
+  )
+}
+
+///|
+fn open(
+  app : @native.AppContext,
+  req : @signal_desktop.WindowRequest,
+  live : Map[UInt32, @signal_host.SignalHost],
+) -> @signal_desktop.NativeWindowOps raise {
+  let win = @native.NativeWindow::open(app, {
+    title_utf8: @utf8.encode(req.title),
+    width_pt: req.width,
+    height_pt: req.height,
+    role: Peer,
+    domain_policy: MainShared,
+    owner_window_id: match req.role {
+      Peer => 0U
+      AuxPanel(owner) => owner
+    },
+  })
+  let shaper = @native.WinTextShaper::for_window(app, win)
+  let driver = req.host.driver()
+  driver.set_primary_mod(app.primary_mod())
+  let metrics = () => {
+    let (w, h, s) = win.metrics()
+    (Float::from_int(w) / s, Float::from_int(h) / s, s)
+  }
+  driver.set_surface_host(
+    Some(
+      @signal.SurfaceHost::new(
+        @native.WinSurfacePort::new(app, scale=() => metrics().2),
+        caps=app.caps(),
+        icons=@native.WinIconPort::for_window(app, win),
+        fonts=app.fonts(),
+        outlines=app.outlines(),
+        reduced_motion=@native.prefers_reduced_motion,
+        reduced_transparency=@native.prefers_reduced_transparency,
+      ),
+    ),
+  )
+  let id = win.window_id()
+  {
+    window_id: id,
+    port: @binding.SignalWinWindow::new(win),
+    dialogs: Dialogs::{ },
+    show: () => win.show(),
+    metrics,
+    step: sig => {
+      live[id] = sig
+      sig.step_paced(
+        shaper,
+        generation=win.metrics_gen(),
+        frame_ns=16_666_667UL,
+      )
+    },
+    set_frame_demand: demand => win.set_frame_demand(demand),
+    release_shapes: scene => scene.release_all_shapes(shaper),
+    destroy: () => {
+      live.remove(id)
+      win.destroy()
+    },
+    toolbar_action: None,
+    sync_chrome: () => (),
+  }
+}
+
+///|
+pub fn run_signal(
+  host : @runtime_abi.RuntimeHost,
+  title~ : String = "NativeBit",
+  width~ : Int32 = 900,
+  height~ : Int32 = 600,
+  on_close? : () -> Bool,
+  services? : (Int64) -> (() -> Unit, () -> Unit),
+) -> Unit raise {
+  run_signal_windows(
+    m => {
+      m.open(
+        () => host,
+        title~,
+        width~,
+        height~,
+        primary=true,
+        on_close?,
+        extended_packets=true,
+      )
+      |> ignore
+    },
+    services?,
+  )
+}

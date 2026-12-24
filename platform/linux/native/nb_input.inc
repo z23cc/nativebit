@@ -93,6 +93,16 @@ void Window::listen() {
     if (b>3) return;
     auto signal = g_signal_get_invocation_hint(g)->signal_id;
     bool down = signal==g_signal_lookup("pressed",GTK_TYPE_GESTURE_CLICK);
+    auto event = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(g));
+    if (down && b==1 && event) {
+      for (size_t i=0;i<w->drag.size();i+=4) {
+        auto r = w->drag.data()+i;
+        if (x<r[0] || y<r[1] || x>=r[0]+r[2] || y>=r[1]+r[3]) continue;
+        auto top = GDK_TOPLEVEL(gtk_native_get_surface(GTK_NATIVE(w->shell)));
+        gdk_toplevel_begin_move(top,gdk_event_get_device(event),b,x,y,gdk_event_get_time(event));
+        return;
+      }
+    }
     w->pointer(GTK_EVENT_CONTROLLER(g),down ? 0 : 2,b==3 ? 1 : b==2 ? 2 : 0,x,y);
   };
   g_signal_connect(click,"pressed",G_CALLBACK(button),this);

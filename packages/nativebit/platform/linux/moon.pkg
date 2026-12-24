@@ -1,0 +1,13 @@
+// The two existing binding packages describe the native host ABI. Linux links only its own C++ host.
+import {
+  "moonbitlang/core/encoding/utf8",
+  "z23cc/nativebit/host",
+  "z23cc/nativebit/runtime_abi",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/signal_host",
+  "z23cc/nativebit/signal_desktop",
+  "z23cc/nativebit/platform/windows/core" @native,
+  "z23cc/nativebit/platform/windows/signal" @binding,
+}
+
+supported_targets = "-all+native"

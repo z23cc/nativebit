@@ -38,6 +38,7 @@ pub fn SignalHost::enable_extended_packets(Self) -> Bool
 pub fn SignalHost::exit_requested(Self) -> Bool
 pub fn SignalHost::handle_events(Self, Array[@engine.HostEvent]) -> Unit
 pub fn SignalHost::has_close_guard(Self) -> Bool
+pub fn SignalHost::has_deadline(Self) -> Bool
 pub fn SignalHost::host(Self) -> @runtime_abi.RuntimeHost
 pub fn SignalHost::last_unaccepted(Self) -> @engine.SubmitResult?
 pub fn SignalHost::metrics_gen(Self) -> UInt32

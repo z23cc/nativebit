@@ -6,7 +6,7 @@ test "dashes keep their phase around a corner and leave the center clear" {
   let outer = f.ui.bordered(
     f.scope,
     f.root,
-    @widgets.Border::all(4, red).dashed(6, 6),
+    _ => @widgets.Border::all(4, red).dashed(6, 6),
     layout=@engine.LayoutStyle::default().with_w(Pt(59)).with_h(Pt(39)),
   )
   f.picture_frames()
@@ -27,7 +27,7 @@ test "dots are round, the color and width of their edge and separated by the gap
   let outer = f.ui.bordered(
     f.scope,
     f.root,
-    @widgets.Border::all(6, color).dotted(6),
+    _ => @widgets.Border::all(6, color).dotted(6),
     layout=@engine.LayoutStyle::default().with_w(Pt(66)).with_h(Pt(42)),
   )
   f.picture_frames()
@@ -50,7 +50,7 @@ test "a rounded dash crosses the top tangent without restarting" {
   let outer = f.ui.bordered(
     f.scope,
     f.root,
-    @widgets.Border::all(4, red).dashed(8, 8),
+    _ => @widgets.Border::all(4, red).dashed(8, 8),
     layout=@engine.LayoutStyle::default().with_w(Pt(80)).with_h(Pt(56)),
     paint=_ => {
       ..@engine.PaintStyle::default(),

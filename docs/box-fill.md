@@ -210,12 +210,12 @@ Web 入口从 `./js/box_effects.mjs` 导入 `boxEffects`，传给 `startApp` 的
 
 ## 四边边框
 
-`Ui::bordered` 接收一个 `Border`。传 `Border::all(2, blue)` 得到等宽同色的普通方块，
+`Ui::bordered` 接收 `(Palette) -> Border`。传 `p => Border::all(2, p.accent)` 得到等宽同色的普通方块，
 帧包与 `Ui::surface` 相同。也可分别指定 `(宽度, 颜色)`，未指定的边宽为零。
-宽度用点，负值和非有限值按零处理。
+宽度用点，负值和非有限值按零处理。构建时固定宽度、样式和是否四边相同，换肤时只更新颜色。
 
 ```moonbit nocheck
-let edges = @widgets.Border::new(top=(4, blue), left=(8, red))
+let edges = (p : @widgets.Palette) => @widgets.Border::new(top=(4, p.accent), left=(8, p.border_error))
 let outer = ui.bordered(sc, parent, edges, content=body => {
   ui.text(sc, body, () => "NativeBit", size=14, color=p => p.text_primary) |> ignore
 })

@@ -1,10 +1,15 @@
 // Optional startApp hook. One transparent layer per renderer, reused across sibling groups.
 export function boxEffects(makeCanvas) {
-  let layer, transform;
+  let layer, transform, target;
   return {
     picture(surface, { f, p }) {
       try {
-        transform ??= pictureFilter(makeCanvas(1, 1));
+        if (!target) {
+          target = makeCanvas(1, 1);
+          target.addEventListener("webglcontextlost", event => event.preventDefault());
+          target.addEventListener("webglcontextrestored", () => { transform = null; });
+        }
+        transform ??= pictureFilter(target);
         return transform && transform(surface, f, p) || surface.canvas;
       } catch {
         return surface.canvas;

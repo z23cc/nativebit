@@ -5,7 +5,12 @@ test "equal sides are a plain box, including its wire bytes" {
     let color = @nb.Color::rgba(60, 120, 180, 192)
     let layout = @engine.LayoutStyle::default().with_w(Pt(80)).with_h(Pt(50))
     let node = if bordered {
-      f.ui.bordered(f.scope, f.root, @widgets.Border::all(4, color), layout~)
+      f.ui.bordered(
+        f.scope,
+        f.root,
+        _ => @widgets.Border::all(4, color),
+        layout~,
+      )
     } else {
       f.ui.surface(f.scope, f.root, layout={ ..layout, border_width: 4, }, paint=_ => {
         ..@engine.PaintStyle::default(),
@@ -36,12 +41,14 @@ test "different edges meet on the miter, clip their contents and leave the outer
   let outer = f.ui.bordered(
     f.scope,
     f.root,
-    @widgets.Border::new(
-      top=(4, red),
-      left=(8, blue),
-      right=(3, blue),
-      bottom=(6, red),
-    ),
+    _ => {
+      @widgets.Border::new(
+        top=(4, red),
+        left=(8, blue),
+        right=(3, blue),
+        bottom=(6, red),
+      )
+    },
     layout=@engine.LayoutStyle::default().with_w(Pt(90)).with_h(Pt(50)),
     paint=_ => {
       ..@engine.PaintStyle::default(),
@@ -94,4 +101,42 @@ test "negative and nonfinite edge widths cannot eat into layout" {
     right=(1.0 / 0.0, c),
   )
   assert_eq((b.left.0, b.top.0, b.right.0, b.bottom.0), (0, 0, 0, 0))
+}
+
+///|
+test "changing palettes recolors solid and canvas borders without changing their widths" {
+  let (f, pixels) = picture_fx()
+  let light = @widgets.Palette::light()
+  let dark = @widgets.Palette::dark()
+  f.ui.set_palette(light)
+  let layout = @engine.LayoutStyle::default().with_w(Pt(48)).with_h(Pt(32))
+  let width = (p : @widgets.Palette) => if p == light { 4.0F } else { 8.0F }
+  let plain = f.ui.bordered(
+    f.scope,
+    f.root,
+    p => @widgets.Border::all(width(p), p.text_primary),
+    layout~,
+  )
+  let outer = f.ui.bordered(
+    f.scope,
+    f.root,
+    p => {
+      @widgets.Border::new(top=(width(p), p.text_primary), left=(3, p.success))
+    },
+    layout~,
+  )
+  assert_true(light.text_primary != dark.text_primary)
+  for palette in [light, dark] {
+    f.ui.set_palette(palette)
+    f.picture_frames()
+    let s = f.scene()
+    let color = palette.text_primary
+    assert_eq(s.resolved_paint(plain.id()).unwrap().border_color, color)
+    let id = s.node_surface(outer.id()).unwrap().surface
+    assert_eq(
+      pixels.pixel(id, 16, 2).unwrap(),
+      (color.b().to_byte(), color.g().to_byte(), color.r().to_byte(), b'\xff'),
+    )
+    assert_eq(pixels.pixel(id, 16, 5).unwrap().3, b'\x00')
+  }
 }

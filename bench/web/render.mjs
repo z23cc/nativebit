@@ -283,9 +283,32 @@ export async function checkRender(scale) {
     const e = encodeExtensions([[0,3,1,1,65535,256,1,...[0.75,0.5,1].map(x => bits(x/scale))]],1,4100);
     check(submit(draw,f,e) === 0,"picture matrix");
     const rgba = read(target).slice(4*scale*(20*target.width+10),4*scale*(20*target.width+10)+12);
-    const gl = document.createElement("canvas").getContext("webgl2");
+    const gl = document.createElement("canvas").getContext("webgl2", {preserveDrawingBuffer:true});
     const expected = gl ? [84,84,84,255, 132,132,132,128, 0,0,0,0] : [255,0,0,255, 0,255,0,128, 0,0,0,0];
     check(rgba.every((v,i) => Math.abs(v-expected[i])<=3), "matrix pixel " + rgba + " expected " + expected);
+    const loss = gl?.getExtension("WEBGL_lose_context");
+    if (loss && scale === 1) {
+      const hooks = boxEffects(() => gl.canvas);
+      const filter = () => hooks.picture({canvas:src, owned:true, rev:1}, {p:[1,1], f:[0,0,0,0,1,0.75,0.5,1]});
+      const red = () => {
+        const pixel = document.createElement("canvas").getContext("2d");
+        pixel.drawImage(filter(), 0, 0);
+        return pixel.getImageData(0,0,1,1).data[0];
+      };
+      const event = name => new Promise((resolve,reject) => {
+        const timer = setTimeout(() => reject(new Error(name)), 5000);
+        gl.canvas.addEventListener(name, () => { clearTimeout(timer); setTimeout(resolve,0); }, {once:true});
+      });
+      check(Math.abs(red()-84)<=3,"filter before loss");
+      const lost = event("webglcontextlost");
+      loss.loseContext();
+      await lost;
+      check(filter() === src,"lost filter must return source");
+      const restored = event("webglcontextrestored");
+      loss.restoreContext();
+      await restored;
+      check(Math.abs(red()-84)<=3,"filter after restore");
+    }
     const plain = createRenderer(target, createShaper());
     plain.registerSurface(1,1,src,1);
     check(submit(plain,f,e) === 0 && read(target)[4*scale*(20*target.width+10)] === 255,"no matrix hook");

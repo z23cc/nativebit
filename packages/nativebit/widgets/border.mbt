@@ -48,24 +48,26 @@ fn Border::inner(self : Border, r : @nb.Corners) -> @nb.Corners {
 ///|
 /// The returned box owns focus, hit testing, background and shadows. Put the contents in
 /// the box passed to `content`. Equal solid sides use a plain surface, with no second node.
+/// Widths, pattern and uniformity are fixed at build time. Colors follow the palette.
 pub fn Ui::bordered(
   self : Ui,
   sc : @signal.Scope,
   parent : @signal.NodeHandle,
-  border : Border,
+  border : (Palette) -> Border,
   content~ : (@signal.NodeHandle) -> Unit = _ => (),
   layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
   paint~ : (Palette) -> @engine.PaintStyle = _ => @engine.PaintStyle::default(),
   key~ : UInt64 = 0UL,
 ) -> @signal.NodeHandle {
-  let { top, right, bottom, left, pattern, } = border
+  let initial = border(self.palette.peek())
+  let { top, right, bottom, left, pattern, } = initial
   if pattern is Solid && top == right && top == bottom && top == left {
     let box = self.surface(
       sc,
       parent,
       key~,
       layout={ ..layout, border_width: top.0, },
-      paint=p => { ..paint(p), border_color: top.1, },
+      paint=p => { ..paint(p), border_color: border(p).top.1, },
     )
     content(box)
     return box
@@ -90,10 +92,13 @@ pub fn Ui::bordered(
     },
     paint~,
   )
-  let inner = p => border.inner(paint(p).radius)
+  let inner = p => initial.inner(paint(p).radius)
   self.driver.bind_canvas(
     outer,
-    size => border.draw(size, inner(self.palette.get())),
+    size => {
+      let p = self.palette.get()
+      initial.draw(size, inner(p), border(p))
+    },
     keep=false,
   )
   let body = self.surface(
@@ -127,6 +132,7 @@ fn Border::draw(
   self : Border,
   size : @signal.CanvasSize,
   inner : @nb.Corners,
+  colors : Border,
 ) -> @engine.PixelBuffer {
   let buffer = size.buffer()
   let scale = size.scale().to_double()
@@ -189,10 +195,10 @@ fn Border::draw(
       return @nb.Color::transparent()
     }
     match edge {
-      0 => self.top.1
-      1 => self.right.1
-      2 => self.bottom.1
-      _ => self.left.1
+      0 => colors.top.1
+      1 => colors.right.1
+      2 => colors.bottom.1
+      _ => colors.left.1
     }
   }
   for j in 0..<buffer.height_px {

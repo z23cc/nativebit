@@ -3,7 +3,6 @@
 /// shows their source, and nothing about formulas is linked.
 struct TextMath {
   syntax : @markdown.MathSyntax
-  measure : (@markdown.Formula, Float) -> TextBox?
   show : (
     Ui,
     @signal.Scope,
@@ -14,8 +13,8 @@ struct TextMath {
     ((TextBox) -> Unit)?,
   ) -> @signal.NodeHandle
   // Held here and not called by name, so that a view without formulas does not link them.
-  run : (Int32, Float, Float, Float) -> @engine.TextRun
-  place : (@signal.SceneDriver, @signal.Scope, @signal.NodeHandle, () -> Int32) -> @signal.NodeHandle
+  rooms : () -> FormulaRooms
+  formulas : (@signal.Scope, Float) -> TextFormulas
 }
 
 ///|
@@ -52,12 +51,65 @@ pub fn TextMath::new(
 ) -> TextMath {
   {
     syntax,
-    measure,
     show,
-    run: (at, width, ascent, descent) => {
-      @engine.TextRun::inline_box(at, width, ascent, descent)
+    rooms: () => FormulaRooms::new(measure),
+    formulas: (sc, size) => TextFormulas::new(sc, size, measure, show),
+  }
+}
+
+///|
+/// The room for the formulas of one view.
+priv struct FormulaRooms {
+  /// What a formula takes in a text of a size, if it can be shown.
+  box : (@markdown.Formula, Float) -> TextBox?
+  /// Whether it shows within such a text, with so much room beside the text.
+  within : (@markdown.Formula, Float, Float) -> Bool
+  /// Begins another text. The answers for the one before go, but for what is in both.
+  renew : () -> Unit
+  /// Takes the width of the view, and says whether another formula than before is too wide for it.
+  set_width : (Float) -> Bool
+}
+
+///|
+fn FormulaRooms::new(
+  measure : (@markdown.Formula, Float) -> TextBox?,
+) -> FormulaRooms {
+  // By what is written and the size of the text.
+  let mut known : Map[(String, Float), TextBox?] = Map([])
+  let mut old = known
+  let mut width = any_width
+  // The most of it that a text needs for a formula, and the least that was too much.
+  let mut fits : Float = 0.0
+  let mut over = any_width
+  let box = (formula : @markdown.Formula, size) => {
+    let name = (formula.source, size)
+    known.get_or_init(name, () => {
+      old.get(name).unwrap_or_else(() => measure(formula, size))
+    })
+  }
+  {
+    box,
+    within: (formula, size, beside) => {
+      guard box(formula, size) is Some(box) else { return false }
+      let needs = box.width + beside
+      if needs <= width {
+        fits = fits.max(needs)
+        true
+      } else {
+        over = over.min(needs)
+        false
+      }
     },
-    place: (driver, sc, text, at) => driver.inline_box_place(sc, text, at),
+    renew: () => {
+      old = known
+      known = Map([])
+      fits = 0.0
+      over = any_width
+    },
+    set_width: now => {
+      width = now
+      now < fits || now >= over
+    },
   }
 }
 
@@ -101,88 +153,124 @@ priv struct TextFormula {
 ///|
 /// The formulas within one text.
 priv struct TextFormulas {
-  math : TextMath
-  scope : @signal.Scope
-  size : Float
-  /// By what is written, whether it is in a link, and how many like it stand before it.
-  mut known : Map[(String, Bool, Int32), TextFormula]
-  mut next : UInt64
-  keys : @signal.Signal[Array[UInt64]]
+  /// Takes the pieces of the text, and gives the run of each formula in it by where that starts.
+  update : (Array[@markdown.Inline]) -> Array[(Int32) -> @engine.TextRun]
+  /// Puts the formulas on their places in the text, which is in the node, and names the text. One in
+  /// a cell has the name of the cell.
+  mount : (
+    Ui,
+    @signal.NodeHandle,
+    @signal.NodeHandle,
+    () -> Array[@markdown.Inline],
+    (Palette) -> @nb.Color,
+    Bool,
+  ) -> Unit
 }
 
 ///|
 /// Formulas that are written alike look alike, so the first of them takes over the nodes of the
 /// first one before. Another formula is a new one, and nothing measured for one is used for another.
-fn TextFormulas::update(
-  self : TextFormulas,
-  inlines : Array[@markdown.Inline],
-) -> Array[TextFormula] {
-  let now = Map([])
-  let seen : Map[(String, Bool), Int32] = Map([])
-  let shown = []
-  let mut at = 0
-  for inline in inlines {
-    match inline {
-      Text(span) => at += span.text.length()
-      Image(image) => at += image.alt.length()
-      Math(formula) => {
-        let like = (formula.source, formula.link is Some(_))
-        let n = seen.get(like).unwrap_or(0)
-        seen[like] = n + 1
-        let name = (like.0, like.1, n)
-        let it = match self.known.get(name) {
-          Some(old) => { ..old, at, }
-          None => {
-            self.next += 1UL
-            let none : TextBox = { width: 0.0, ascent: 0.0, descent: 0.0, }
-            let room = (self.math.measure)(formula, self.size).unwrap_or(none)
-            { key: self.next, formula, at, room: self.scope.signal(room), }
+fn TextFormulas::new(
+  scope : @signal.Scope,
+  size : Float,
+  measure : (@markdown.Formula, Float) -> TextBox?,
+  show : (
+    Ui,
+    @signal.Scope,
+    @signal.NodeHandle,
+    @markdown.Formula,
+    Float,
+    (Palette) -> @nb.Color,
+    ((TextBox) -> Unit)?,
+  ) -> @signal.NodeHandle,
+) -> TextFormulas {
+  // By what is written, whether it is in a link, and how many like it stand before it.
+  let mut known : Map[(String, Bool, Int32), TextFormula] = Map([])
+  let mut next = 0UL
+  let keys = scope.signal([])
+  let find = key => known.values().find_first(it => it.key == key)
+  let update = (inlines : Array[@markdown.Inline]) => {
+    let now = Map([])
+    let seen : Map[(String, Bool), Int32] = Map([])
+    let shown : Array[TextFormula] = []
+    let mut at = 0
+    for inline in inlines {
+      match inline {
+        Text(span) => at += span.text.length()
+        Image(image) => at += image.alt.length()
+        Math(formula) => {
+          let like = (formula.source, formula.link is Some(_))
+          let n = seen.get(like).unwrap_or(0)
+          seen[like] = n + 1
+          let name = (like.0, like.1, n)
+          let it = match known.get(name) {
+            Some(old) => { ..old, at, }
+            None => {
+              next += 1UL
+              let none : TextBox = { width: 0.0, ascent: 0.0, descent: 0.0, }
+              let room = measure(formula, size).unwrap_or(none)
+              { key: next, formula, at, room: scope.signal(room), }
+            }
           }
+          now[name] = it
+          shown.push(it)
+          at += object_character.length()
         }
-        now[name] = it
-        shown.push(it)
-        at += object_character.length()
       }
     }
-  }
-  self.known = now
-  self.keys.set(shown.map(it => it.key))
-  shown
-}
-
-///|
-/// Puts the formulas of a text on their places in it.
-fn TextFormulas::mount(
-  self : TextFormulas,
-  ui : Ui,
-  node : @signal.NodeHandle,
-  text : @signal.NodeHandle,
-  color : (Palette) -> @nb.Color,
-) -> Unit {
-  let find = key => self.known.values().find_first(it => it.key == key)
-  @signal.for_each_in(self.scope, node, () => self.keys.get(), (sc, key) => {
-    let place = (self.math.place)(ui.driver, sc, text, () => {
-      find(key).map_or(-1, it => it.at)
+    known = now
+    keys.set(shown.map(it => it.key))
+    shown.map(it => {
+      (start : Int32) => {
+        let room = it.room.get()
+        @engine.TextRun::inline_box(
+          start,
+          room.width,
+          room.ascent,
+          room.descent,
+        )
+      }
     })
-    if find(key) is Some({ formula, room, .. }) {
-      let color = if formula.link is Some(_) {
-        (p : Palette) => p.accent
-      } else {
-        color
+  }
+  let mount = (
+    ui : Ui,
+    node,
+    text,
+    inlines : () -> Array[@markdown.Inline],
+    color,
+    in_cell,
+  ) => {
+    @signal.for_each_in(scope, node, () => keys.get(), (sc, key) => {
+      let place = ui.driver.inline_box_place(sc, text, () => {
+        find(key).map_or(-1, it => it.at)
+      })
+      if find(key) is Some({ formula, room, .. }) {
+        let color = if formula.link is Some(_) {
+          (p : Palette) => p.accent
+        } else {
+          color
+        }
+        show(ui, sc, place, formula, size, color, Some(now => room.set(now)))
+        |> ignore
       }
-      (self.math.show)(
-        ui,
-        sc,
-        place,
-        formula,
-        self.size,
-        color,
-        Some(now => room.set(now)),
-      )
-      |> ignore
-    }
-    // The name of the text has their TeX, where it stands.
-    ui.driver.set_ax_hidden(place, true) |> ignore
-    place
-  })
+      // The name of the text has their TeX, where it stands.
+      ui.driver.set_ax_hidden(place, true) |> ignore
+      place
+    })
+    let mut had = false
+    scope.effect(() => {
+      let inlines = inlines()
+      let some = inlines.any(inline => inline is Math(_))
+      // A text that is told nothing is left out of a cell that has the same name.
+      guard some || had else { return }
+      had = some
+      if in_cell {
+        ui.driver.set_ax_hidden(text, some) |> ignore
+      } else {
+        let name = if some { text_with(inlines, f => f.tex) } else { "" }
+        ui.driver.set_ax_label(text, name) |> ignore
+      }
+    })
+  }
+  { update, mount, }
 }

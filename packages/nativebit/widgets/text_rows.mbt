@@ -395,9 +395,7 @@ fn trim_run(
 /// Which images and formulas of a paragraph have rows of their own.
 priv struct TextApart {
   picture : (@markdown.Image) -> @signal.ImageSource?
-  formula : (@markdown.Formula) -> Bool
-  /// Whether one shows within a text of a size, with so much room beside the text.
-  within : (@markdown.Formula, Float, Float) -> Bool
+  rooms : FormulaRooms?
 }
 
 ///|
@@ -412,8 +410,14 @@ fn TextApart::pieces(
   guard inlines.any(inline => inline is Math(_)) else { return inlines }
   inlines.map(inline => {
     match inline {
-      Math(formula) if !(self.within)(formula, size, beside) =>
-        Text(@markdown.Span::new(formula.source, code=true, link?=formula.link))
+      Math(formula) =>
+        if self.rooms is Some(rooms) && (rooms.within)(formula, size, beside) {
+          inline
+        } else {
+          Text(
+            @markdown.Span::new(formula.source, code=true, link?=formula.link),
+          )
+        }
       _ => inline
     }
   })
@@ -455,9 +459,10 @@ fn add_rows(
                 .contains(true)
               Picture({ image, source, aside, })
             })
-          Math({ display: true, link: None, .. } as formula) if (apart.formula)(
-              formula,
-            ) => Some(Formula(soft=place.soft, formula))
+          Math({ display: true, link: None, .. } as formula) if apart.rooms
+            is Some(rooms) &&
+            (rooms.box)(formula, text_size) is Some(_) =>
+            Some(Formula(soft=place.soft, formula))
           _ => None
         }
       })
@@ -616,13 +621,8 @@ priv struct TextRows {
   math : TextMath?
   /// What it said for the images of the text, by their address.
   mut asked : Map[String, Array[(@markdown.Image, @signal.ImageSource?)]]
-  /// What `math` said of the formulas of the text, by what is written and the size of the text.
-  mut boxes : Map[(String, Float), TextBox?]
-  /// How wide the view is, once it is laid out.
-  mut width : Float
-  /// The most of it that a text needs for a formula, and the least that was too much.
-  mut fits : Float
-  mut over : Float
+  /// What `math` said of the formulas of the text.
+  rooms : FormulaRooms?
   mut stream : @markdown.Stream
   /// Whether the rows are those of `stream`.
   mut streamed : Bool
@@ -653,10 +653,7 @@ fn TextRows::new(
     ask,
     math,
     asked: Map([]),
-    boxes: Map([]),
-    width: any_width,
-    fits: 0.0,
-    over: any_width,
+    rooms: math.map(m => (m.rooms)()),
     stream: @markdown.Stream::new(math?=math.map(m => m.syntax)),
     streamed: false,
     rows: [],
@@ -672,24 +669,11 @@ fn TextRows::new(
 }
 
 ///|
-/// The room that a formula takes in a text of `size` points, if it can be shown.
-fn TextRows::text_box(
-  self : TextRows,
-  formula : @markdown.Formula,
-  size : Float,
-) -> TextBox? {
-  guard self.math is Some(math) else { return None }
-  self.boxes.get_or_init((formula.source, size), () => {
-    (math.measure)(formula, size)
-  })
-}
-
-///|
-/// Takes the width of the view, and says whether another formula than before is too wide for it. Then
-/// the source has to be read again.
+/// Takes the width of the view, and says whether the source has to be read again.
 fn TextRows::set_width(self : TextRows, width : Float) -> Bool {
-  self.width = width
-  guard width < self.fits || width >= self.over else { return false }
+  guard self.rooms is Some(rooms) && (rooms.set_width)(width) else {
+    return false
+  }
   self.streamed = false
   true
 }
@@ -725,12 +709,11 @@ fn TextRows::update(self : TextRows, source : TextSource) -> Unit {
   let place = { levels: [], tasks: [], soft: false, struck: false, lists: 0, }
   // The answers for a text that is replaced go with it, but for what is in both.
   let old = self.asked
-  let old_boxes = self.boxes
   if !grew {
     self.asked = Map([])
-    self.boxes = Map([])
-    self.fits = 0.0
-    self.over = any_width
+    if self.rooms is Some(rooms) {
+      (rooms.renew)()
+    }
   }
   let picture = (image : @markdown.Image) => {
     let of_url = self.asked.get_or_init(image.url, () => [])
@@ -747,28 +730,7 @@ fn TextRows::update(self : TextRows, source : TextSource) -> Unit {
     of_url.push((image, source))
     source
   }
-  let box = (formula : @markdown.Formula, size : Float) => {
-    let name = (formula.source, size)
-    if old_boxes.get(name) is Some(known) {
-      self.boxes[name] = known
-    }
-    self.text_box(formula, size)
-  }
-  let apart : TextApart = {
-    picture,
-    formula: formula => box(formula, text_size) is Some(_),
-    within: (formula, size, beside) => {
-      guard box(formula, size) is Some(box) else { return false }
-      let needs = box.width + beside
-      if needs <= self.width {
-        self.fits = self.fits.max(needs)
-        true
-      } else {
-        self.over = self.over.min(needs)
-        false
-      }
-    },
-  }
+  let apart : TextApart = { picture, rooms: self.rooms, }
   let mut before = None
   for i, block in blocks {
     self.blocks.push(from + now.length())

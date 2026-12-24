@@ -464,14 +464,7 @@ fn TextViewBuild::words(
     }
   }
   let links : TextLinks = { known: [], next: 0UL, }
-  let formulas = self.rows.math.map(math => TextFormulas::{
-    math,
-    scope: sc,
-    size,
-    known: Map([]),
-    next: 0UL,
-    keys: sc.signal([]),
-  })
+  let formulas = self.rows.math.map(math => (math.formulas)(sc, size))
   let (node, text) = ui.rich_paragraph(
     sc,
     parent,
@@ -488,22 +481,7 @@ fn TextViewBuild::words(
     layout=@engine.LayoutStyle::default(),
   )
   if formulas is Some(formulas) {
-    formulas.mount(ui, node, text, color)
-    let mut had = false
-    sc.effect(() => {
-      let inlines = inlines()
-      let some = inlines.any(inline => inline is Math(_))
-      // A text that is told nothing is left out of a cell that has the same name.
-      guard some || had else { return }
-      had = some
-      if cell || header {
-        // The cell has the same name.
-        ui.driver.set_ax_hidden(text, some) |> ignore
-      } else {
-        let name = if some { text_with(inlines, f => f.tex) } else { "" }
-        ui.driver.set_ax_label(text, name) |> ignore
-      }
-    })
+    (formulas.mount)(ui, node, text, inlines, color, cell || header)
   }
   self.add_leaf(sc, key, node)
   node
@@ -617,7 +595,7 @@ fn TextViewBuild::runs(
   struck : Bool,
 ) -> Array[RichRun] {
   links.update(inlines)
-  let shown = formulas.map_or([], f => f.update(inlines))
+  let boxes = formulas.map_or([], f => (f.update)(inlines))
   let mut formulas_seen = 0
   let runs = []
   let mut at = -1
@@ -656,17 +634,9 @@ fn TextViewBuild::runs(
       joined~,
     )
     runs.push(
-      if inline is Math(formula) && self.rows.math is Some(math) {
-        let room = shown[formulas_seen].room
+      if inline is Math(formula) && boxes.get(formulas_seen) is Some(box) {
         formulas_seen += 1
-        {
-          ..run,
-          said: formula.tex,
-          style: (start, _, _, _) => {
-            let room = room.get()
-            (math.run)(start, room.width, room.ascent, room.descent)
-          },
-        }
+        { ..run, said: formula.tex, style: (start, _, _, _) => box(start), }
       } else {
         run
       },
@@ -885,7 +855,9 @@ fn TextRows::column_widths(
       let mut whole = guess_width(text_with(cell, _ => ""), cell_size)
       let mut formula : Float = 0.0
       for inline in cell {
-        if inline is Math(f) && self.text_box(f, cell_size) is Some(box) {
+        if inline is Math(f) &&
+          self.rooms is Some(rooms) &&
+          (rooms.box)(f, cell_size) is Some(box) {
           whole += box.width
           formula = formula.max(box.width)
         }

@@ -83,7 +83,7 @@ ui.image(
 
 ## SVG
 
-SVG 在所有平台上都由 `vector` 包绘制，画面和上限相同，要在每个窗口里启用一次。不调用就不会链接这部分代码，只显示 PNG 的应用不包含解析器和滤镜。启用之前已经失败的 SVG 不会自动重试，启用后要用 `ImageCache::reload` 重新加载。
+SVG 在所有平台上都由 `vector` 包绘制，除文字外画面相同，上限也相同，要在每个窗口里启用一次。不调用就不会链接这部分代码，只显示 PNG 的应用不包含解析器和滤镜。Web 应用启用后约增加 311 KB，gzip 后 132 KB。启用之前已经失败的 SVG 不会自动重试，启用后要用 `ImageCache::reload` 重新加载。
 
 ```moonbit
 @graphics.install_svg(ui.driver) |> ignore

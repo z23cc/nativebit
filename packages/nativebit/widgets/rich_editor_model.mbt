@@ -9,6 +9,9 @@ struct RichEditor {
   host : HostText
   /// Bumped with every change of the document and of the selection.
   rev : @signal.Signal[Int32]
+  /// The rows that came and went, for the list of the view.
+  log : @signal.Signal[@engine.VarListEditLog]
+  mut view : RichView?
   /// How many settled values the document had, and whether the composition changed it since the last.
   mut settled : UInt64
   mut unsettled : Bool
@@ -34,6 +37,8 @@ pub fn RichEditor::new(
     doc,
     host: HostText(doc),
     rev: scope.signal(0),
+    log: scope.signal(@engine.VarListEditLog::empty()),
+    view: None,
     settled: 0UL,
     unsettled: false,
     rejected: 0,
@@ -199,6 +204,15 @@ fn RichEditor::show(self : RichEditor, update : @richdoc.Update) -> Unit {
   if changed && !self.unsettled && !update.took_back {
     self.settled += 1UL
   }
+  if !update.splices.is_empty() {
+    // All of them are kept for the list to see, or it would start anew.
+    let max_keep = update.splices.length().max(64)
+    self.log.update(log => {
+      update.splices.fold(init=log, (log, splice) => {
+        log.push(Splice(splice.0, splice.1, splice.2), max_keep~)
+      })
+    })
+  }
   self.wake()
 }
 
@@ -246,6 +260,7 @@ fn RichEditor::target(self : RichEditor) -> @signal.TextTarget {
       // The app hears of it once all of it is done.
       if update is Some(update) {
         self.show(update)
+        self.reveal()
         self.send(update)
       }
     },
@@ -266,6 +281,7 @@ fn RichEditor::target(self : RichEditor) -> @signal.TextTarget {
         self.wake()
       } else {
         self.run(Paste(read.to_slice())) |> ignore
+        self.reveal()
       }
     },
     read: () => self.host.read(),
@@ -287,7 +303,7 @@ fn RichEditor::target(self : RichEditor) -> @signal.TextTarget {
       }
     },
     revision: () => self.settled,
-    overlay: () => None,
+    overlay: () => self.view.bind(view => view.caret()),
   }
 }
 
@@ -297,8 +313,16 @@ fn RichEditor::key(self : RichEditor, ev : @signal.KeyInput) -> Bool {
   match ev.selector {
     s if s == @engine.sel_delete_backward => self.run(Backspace) |> ignore
     s if s == @engine.sel_delete_forward => self.run(Delete) |> ignore
-    s if s == @engine.sel_insert_newline => self.run(Enter) |> ignore
-    _ => return false
+    s if s == @engine.sel_insert_newline => {
+      let shift = (ev.mods & @engine.mod_shift) != 0U
+      self.run(if shift { HardBreak } else { Enter }) |> ignore
+    }
+    _ =>
+      return match self.view {
+        Some(view) => view.key(ev)
+        None => false
+      }
   }
+  self.reveal()
   true
 }

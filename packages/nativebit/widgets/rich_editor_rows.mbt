@@ -1,0 +1,792 @@
+///|
+/// The rows of an editor that have nodes. A row is a block, under its id.
+priv struct RichRows {
+  ui : Ui
+  editor : RichEditor
+  padding : Float
+  placeholder : String
+  image : ((@richdoc.Picture) -> @signal.ImageSource?)?
+  highlight : ((@markdown.CodeBlock, Palette) -> Array[@engine.TextRun])?
+  focused : () -> Bool
+  /// What each of them shows.
+  cells : Map[UInt64, @signal.Signal[RichRow]]
+  /// The node with the text of each, or all of an atom.
+  leaves : Map[UInt64, @engine.StableId]
+}
+
+///|
+#derive(Eq)
+priv struct RichRow {
+  block : @richdoc.Block
+  levels : Array[TextLevel]
+  /// Text of a quote.
+  soft : Bool
+  /// Text of a task that is done.
+  done : Bool
+  /// The room above and below it.
+  top : Float
+  bottom : Float
+}
+
+///|
+/// What needs other nodes when it changes.
+#derive(Eq)
+priv enum RichShape {
+  /// A paragraph at level 0, else a heading.
+  Words(Int32)
+  Code
+  Divider
+  Picture(@richdoc.Picture)
+  Custom(@richdoc.Custom)
+}
+
+///|
+fn RichShape::of(body : @richdoc.Body) -> RichShape {
+  match body {
+    Paragraph(_) => Words(0)
+    Heading(level, _) => Words(level.to_int())
+    Code(_, _) => Code
+    Divider => Divider
+    Picture(picture) => Picture(picture)
+    Custom(custom) => Custom(custom)
+  }
+}
+
+///|
+/// The rows from `from` to before `to`, which are read together as the markers of a list need the
+/// items before them.
+fn RichRows::read(self : RichRows, from : Int32, to : Int32) -> Array[RichRow] {
+  let doc = self.editor.doc
+  let start = (from - 1).max(0)
+  let outline = doc.outline(start, to)
+  let rows = []
+  for i in from..<to {
+    guard doc.block(i) is Some(block) else { break }
+    let around = outline[i - start]
+    let before = if i > 0 && doc.block(i - 1) is Some(before) {
+      Some((before.body, outline[i - 1 - start]))
+    } else {
+      None
+    }
+    let mut lists = 0
+    let mut soft = false
+    let mut done = false
+    let levels = around.map(level => {
+      match level.level {
+        Quote(_) => {
+          soft = true
+          {
+            width: quote_width,
+            bar: if level.first {
+              Below
+            } else {
+              Through
+            },
+            marker: None,
+          }
+        }
+        Item(_, marker) => {
+          let (width, sign) = match marker {
+            Bullet => (bullet_width, TextMarker::Sign(bullet_sign(lists)))
+            Ordered(_) => (number_width(level.number), Sign("\{level.number}."))
+            Task(checked) => (bullet_width, Task(checked))
+          }
+          lists += 1
+          done = marker is Task(true)
+          {
+            width,
+            bar: NoBar,
+            marker: if level.first {
+              Some(sign)
+            } else {
+              None
+            },
+          }
+        }
+      }
+    })
+    rows.push({
+      block,
+      levels,
+      soft,
+      done,
+      top: match before {
+        Some((body, levels)) => rich_gap(body, levels, block.body, around)
+        None => self.padding
+      },
+      bottom: if i + 1 == doc.count() {
+        self.padding
+      } else {
+        0.0
+      },
+    })
+  }
+  rows
+}
+
+///|
+/// The room between two rows, as a text view has it. A list has no blank lines between its items.
+fn rich_gap(
+  before : @richdoc.Body,
+  around_before : Array[@richdoc.OutlineLevel],
+  body : @richdoc.Body,
+  around : Array[@richdoc.OutlineLevel],
+) -> Float {
+  let mut shared = 0
+  while shared < around.length() &&
+        shared < around_before.length() &&
+        !around[shared].first {
+    shared += 1
+  }
+  let level = (levels : Array[@richdoc.OutlineLevel], i : Int32) => {
+    levels.get(i).map(level => level.level)
+  }
+  let is_tight = match (level(around_before, shared), level(around, shared)) {
+    // Another item of the list.
+    (Some(Item(_, a)), Some(Item(_, b))) =>
+      match (a, b) {
+        (Bullet, Bullet) | (Ordered(_), Ordered(_)) | (Task(_), Task(_)) => true
+        _ => false
+      }
+    // The first one of a list in the item.
+    (None, Some(Item(_, _))) => level(around, shared - 1) is Some(Item(_, _))
+    _ => false
+  }
+  match (before, body) {
+    (Heading(_, _), _) => 9.0
+    (Divider, _) | (_, Divider) => 16.0
+    (_, Heading(level, _)) => heading_metrics(level.to_int()).2
+    _ => if is_tight { tight_gap } else { block_gap }
+  }
+}
+
+///|
+/// Reads the rows that have nodes again. After an edit the text, the markers or the room above it
+/// may differ in any of them, and there are no more than a screen has.
+fn RichRows::refresh(self : RichRows) -> Unit {
+  let places = []
+  for id, _ in self.cells {
+    if self.editor.doc.index_of(id) is Some(i) {
+      places.push(i)
+    }
+  }
+  places.sort()
+  let mut a = 0
+  while a < places.length() {
+    let mut b = a + 1
+    while b < places.length() && places[b] == places[b - 1] + 1 {
+      b += 1
+    }
+    for row in self.read(places[a], places[b - 1] + 1) {
+      if self.cells.get(row.block.id) is Some(cell) {
+        cell.set_if_changed(row) |> ignore
+      }
+    }
+    a = b
+  }
+}
+
+///|
+/// One box in `parent` with what `build` puts there for a value. Another value gets another box.
+fn[T : Eq] Ui::switch_box(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  layout : @engine.LayoutStyle,
+  value : () -> T,
+  build : (@signal.Scope, @signal.NodeHandle, T) -> Unit,
+) -> Unit {
+  let value = sc.memo(value)
+  let mut key = 0UL
+  @signal.for_each_in(
+    sc,
+    parent,
+    () => {
+      value.get() |> ignore
+      key += 1UL
+      [key]
+    },
+    (sc, _) => {
+      let box = self.new_box(sc, 0UL, layout~)
+      build(sc, box, value.peek())
+      box
+    },
+  )
+}
+
+///|
+/// Fills `parent` with row `i`.
+fn RichRows::row(
+  self : RichRows,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  i : Int32,
+) -> Unit {
+  let ui = self.ui
+  guard self.read(i, i + 1) is [first] else { return }
+  let id = first.block.id
+  let cell = sc.signal(first)
+  self.cells[id] = cell
+  sc.on_cleanup(() => {
+    // The row that comes for the same block is there already.
+    if self.cells.get(id) is Some(now) && physical_equal(now, cell) {
+      self.cells.remove(id)
+    }
+  })
+  let line = ui.add_box(sc, parent, 0UL, layout={
+    ..column_layout(),
+    direction: Row,
+    pad_l: self.padding,
+    pad_r: self.padding,
+  })
+  let top = () => cell.get().top
+  ui.switch_box(
+    sc,
+    line,
+    { ..column_layout(), direction: Row, },
+    () => cell.get().levels,
+    (sc, box, levels) => {
+      for level in levels {
+        ui.text_level(
+          sc,
+          box,
+          level,
+          top,
+          () => {
+            cell.get().block.body
+            .inlines()
+            .map_or("", text => text.plain_text())
+          },
+          on_task?=if level.marker is Some(Task(done)) {
+            Some(() => self.editor.run(SetChecked(id, !done)) |> ignore)
+          } else {
+            None
+          },
+        )
+      }
+    },
+  )
+  let content = ui.add_box(sc, line, 0UL)
+  content.bind_layout(() => {
+    let { top, bottom, .. } = cell.get()
+    { ..rest_layout(), pad_t: top, pad_b: bottom, }
+  })
+  ui.switch_box(
+    sc,
+    content,
+    // A picture in it is no wider than this.
+    column_layout().with_w(Pct(100.0)),
+    () => RichShape::of(cell.get().block.body),
+    (sc, box, shape) => {
+      match shape {
+        Words(level) => self.words(sc, box, id, cell, level)
+        Code => self.code(sc, box, id, cell)
+        Divider | Picture(_) | Custom(_) => {
+          self.add_leaf(sc, id, box)
+          let atom = match shape {
+            Picture(picture) => self.picture(sc, box, picture)
+            Custom(custom) => self.stand_in(sc, box, custom.kind, custom.text)
+            _ => self.divider(sc, box)
+          }
+          self.ring(sc, box, id, atom)
+        }
+      }
+    },
+  )
+}
+
+///|
+/// Says which node has the text of a block, or is an atom.
+fn RichRows::add_leaf(
+  self : RichRows,
+  sc : @signal.Scope,
+  id : UInt64,
+  node : @signal.NodeHandle,
+) -> Unit {
+  let leaves = self.leaves
+  leaves[id] = node.id()
+  sc.on_cleanup(() => if leaves.get(id) == Some(node.id()) { leaves.remove(id) })
+}
+
+///|
+fn RichRows::text(self : RichRows, id : UInt64) -> String {
+  self.editor.doc.shown(id).map_or("", shown => shown.text)
+}
+
+///|
+/// A paragraph or a heading.
+fn RichRows::words(
+  self : RichRows,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  id : UInt64,
+  cell : @signal.Signal[RichRow],
+  level : Int32,
+) -> Unit {
+  let ui = self.ui
+  let (size, line_height) = if level > 0 {
+    let (size, line_height, _) = heading_metrics(level)
+    (size, line_height)
+  } else {
+    (text_size, 1.7)
+  }
+  let format = @engine.TextFormat::new(
+    weight=if level > 0 { Semibold } else { Regular },
+    line_height~,
+  )
+  let node = ui.text(
+    sc,
+    parent,
+    () => {
+      cell.get() |> ignore
+      self.text(id)
+    },
+    size~,
+    color=p => {
+      let row = cell.get()
+      if row.soft || row.done {
+        p.text_muted
+      } else {
+        p.text_primary
+      }
+    },
+    wrap=true,
+    format~,
+  )
+  node.bind_text_runs(() => {
+    let row = cell.get()
+    let palette = ui.palette.get()
+    match self.editor.doc.shown(id) {
+      Some(shown) => rich_runs(shown, palette, row.done)
+      None => []
+    }
+  })
+  self.add_text(sc, id, node)
+  if level > 0 {
+    ui.driver.set_ax_role(node, Some(Heading(level))) |> ignore
+  }
+  // On its line.
+  let above = -size * line_height
+  if self.placeholder != "" {
+    @signal.show_in(
+      sc,
+      parent,
+      () => {
+        self.editor.rev.get() |> ignore
+        cell.get().levels.is_empty() &&
+        self.editor.doc.count() == 1 &&
+        self.text(id).is_empty()
+      },
+      sc => {
+        let box = ui.new_box(sc, 0UL, layout={
+          ..column_layout(),
+          margin_t: above,
+        })
+        ui.text(
+          sc,
+          box,
+          () => self.placeholder,
+          size~,
+          color=p => p.text_disabled,
+          format~,
+        )
+        |> ignore
+        box
+      },
+    )
+  }
+  // Without text there is nothing for the selection to be drawn behind.
+  @signal.show_in(
+    sc,
+    parent,
+    () => {
+      self.editor.rev.get() |> ignore
+      (self.focused)() && cell.get().block.extent() == 0 && self.is_passed(id)
+    },
+    sc => {
+      ui.surface_box(
+        sc,
+        {
+          ..column_layout().with_w(Pt(5.0)).with_h(Pt(-above)),
+          margin_t: above,
+          align_self: Start,
+        },
+        _ => {
+          ..@engine.PaintStyle::default(),
+          bg: @engine.TextOverlayStyle::default().selection_bg,
+        },
+      )
+    },
+  )
+}
+
+///|
+/// A box that is not in a parent yet, for `show_in`.
+fn Ui::surface_box(
+  self : Ui,
+  sc : @signal.Scope,
+  layout : @engine.LayoutStyle,
+  paint : (Palette) -> @engine.PaintStyle,
+) -> @signal.NodeHandle {
+  let box = self.new_box(sc, 0UL, layout~)
+  box.bind_paint(() => Some(paint(self.palette.get())))
+  box
+}
+
+///|
+/// Whether the selection goes over the end of a block.
+fn RichRows::is_passed(self : RichRows, id : UInt64) -> Bool {
+  let doc = self.editor.doc
+  guard doc.selection() is Range(a, b) &&
+    a.text != b.text &&
+    doc.selected_in(id) is Some(_) &&
+    doc.index_of(id) is Some(i) else {
+    return false
+  }
+  doc.index_of(a.text) is Some(a) &&
+  doc.index_of(b.text) is Some(b) &&
+  i < a.max(b)
+}
+
+///|
+/// Makes a text node one that the caret can be in.
+fn RichRows::add_text(
+  self : RichRows,
+  sc : @signal.Scope,
+  id : UInt64,
+  node : @signal.NodeHandle,
+) -> Unit {
+  self.ui.scene().set_control_flags(node.id(), @engine.ctrl_editable_text)
+  |> ignore
+  self.add_leaf(sc, id, node)
+}
+
+///|
+/// Code under its language. Long lines scroll sideways.
+fn RichRows::code(
+  self : RichRows,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  id : UInt64,
+  cell : @signal.Signal[RichRow],
+) -> Unit {
+  let ui = self.ui
+  let frame = ui.text_frame(sc, parent)
+  let language = sc.memo(() => {
+    match cell.get().block.body {
+      Code(language, _) => language
+      _ => ""
+    }
+  })
+  @signal.show_in(sc, frame, () => language.get() != "", sc => {
+    let bar = ui.new_box(sc, 0UL, layout={
+      ..column_layout(),
+      pad_l: 14.0,
+      pad_t: 8.0,
+    })
+    ui.text(sc, bar, () => language.get(), size=12.0, color=p => p.text_muted)
+    |> ignore
+    bar
+  })
+  let view = ui.add_box(sc, frame, 0UL, layout={
+    ..column_layout(),
+    direction: Row,
+    overflow: Clip,
+  })
+  let node = ui.text(
+    sc,
+    view,
+    () => {
+      cell.get() |> ignore
+      self.text(id)
+    },
+    size=13.0,
+    color=p => p.text_primary,
+    format=@engine.TextFormat::new(family=Mono, line_height=1.6),
+    layout={
+      ..@engine.LayoutStyle::default(),
+      flex_shrink: 0.0,
+      margin_l: 14.0,
+      margin_r: 14.0,
+      margin_t: 10.0,
+      margin_b: 12.0,
+    },
+  )
+  if self.highlight is Some(highlight) {
+    node.bind_text_runs(() => {
+      let language = language.get()
+      cell.get() |> ignore
+      highlight(
+        { language, code: self.text(id), open: false, },
+        ui.palette.get(),
+      )
+    })
+  }
+  self.add_text(sc, id, node)
+  let scroll = ui.driver.watch_scroll(view)
+  let wide = sc.memo(() => scroll.content().0 > scroll.viewport().0 + 0.5)
+  ui.scrollbar(sc, frame, scroll, horizontal=true, enabled=() => wide.get())
+  |> ignore
+}
+
+///|
+/// Draws a ring around `atom`, the last thing in `parent`, while its block is selected.
+fn RichRows::ring(
+  self : RichRows,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  id : UInt64,
+  atom : @signal.NodeHandle,
+) -> Unit {
+  let ui = self.ui
+  let size = ui.driver.watch_node_size(atom)
+  @signal.show_in(
+    sc,
+    parent,
+    () => {
+      self.editor.rev.get() |> ignore
+      (self.focused)() &&
+      self.editor.doc.selected_in(id) is Some((from, to)) &&
+      from < to
+    },
+    sc => {
+      let ring = ui.surface_box(sc, column_layout(), p => {
+        ..@engine.PaintStyle::default(),
+        border_color: p.accent,
+        radius: @nb.Corners::all(8.0),
+      })
+      ring.bind_layout(() => {
+        let (w, h) = size()
+        // Around it, as a picture is drawn over all boxes.
+        {
+          ..column_layout().with_w(Pt(w + 8.0)).with_h(Pt(h + 8.0)),
+          margin_t: -h - 4.0,
+          margin_b: -4.0,
+          margin_l: -4.0,
+          align_self: Start,
+          border_width: 2.0,
+        }
+      })
+      ring
+    },
+  )
+}
+
+///|
+fn RichRows::divider(
+  self : RichRows,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+) -> @signal.NodeHandle {
+  let ui = self.ui
+  // There is more to press than the line.
+  let box = ui.add_box(sc, parent, 0UL, layout={
+    ..column_layout(),
+    pad_t: 7.0,
+    pad_b: 7.0,
+  })
+  let rule = ui.surface(sc, box, layout=column_layout().with_h(Pt(1.0)), paint=p => {
+    ..@engine.PaintStyle::default(),
+    bg: p.border,
+  })
+  ui.driver.set_ax_role(rule, Some(Separator)) |> ignore
+  box
+}
+
+///|
+fn RichRows::picture(
+  self : RichRows,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  picture : @richdoc.Picture,
+) -> @signal.NodeHandle {
+  let source = self.image.bind(ask => ask(picture))
+  guard source is Some(source) else {
+    let text = if picture.alt == "" { picture.url } else { "" }
+    return self.stand_in(sc, parent, picture.alt, text)
+  }
+  let layout = {
+    ..@engine.LayoutStyle::default().with_max_w(Pct(100.0)),
+    align_self: Start,
+    flex_shrink: 0.0,
+  }
+  self.ui.image(
+    sc,
+    parent,
+    () => source,
+    alt=picture.alt,
+    radius=8.0,
+    layout=match picture.width {
+      Some(width) => layout.with_w(Pt(Float::from_int(width)))
+      None => layout
+    },
+  )
+}
+
+///|
+/// What stands for a block that cannot be shown.
+fn RichRows::stand_in(
+  self : RichRows,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  title : String,
+  text : String,
+) -> @signal.NodeHandle {
+  let ui = self.ui
+  let box = ui.surface(
+    sc,
+    parent,
+    layout={
+      ..column_layout(),
+      pad_l: 14.0,
+      pad_r: 14.0,
+      pad_t: 10.0,
+      pad_b: 10.0,
+      gap: 2.0,
+    },
+    paint=p => {
+      ..@engine.PaintStyle::default(),
+      bg: p.bg_input,
+      radius: @nb.Corners::all(8.0),
+    },
+  )
+  for part in [(title, true), (text, false)] {
+    let (text, is_title) = part
+    if text != "" {
+      ui.text(
+        sc,
+        box,
+        () => text,
+        size=13.0,
+        color=p => if is_title { p.text_muted } else { p.text_primary },
+        wrap=true,
+        format=@engine.TextFormat::new(line_height=1.5),
+      )
+      |> ignore
+    }
+  }
+  box
+}
+
+///|
+/// The styles of a text, over what is drawn of it.
+fn rich_runs(
+  shown : @richdoc.Shown,
+  palette : Palette,
+  done : Bool,
+) -> Array[@engine.TextRun] {
+  let runs = []
+  for run in shown.runs {
+    let { style, atom, .. } = run
+    guard run.start < run.end &&
+      (done || atom is Some(_) || style != @richdoc.Style::plain()) else {
+      continue
+    }
+    let is_link = style.link is Some(_)
+    let ink = match style.color {
+      Some(ink) => Some(palette.ink(ink))
+      None =>
+        if is_link || atom is Some(Mention(_)) {
+          Some(palette.accent)
+        } else if atom is Some(_) {
+          Some(palette.text_muted)
+        } else {
+          None
+        }
+    }
+    let background = match style.highlight {
+      Some(ink) => mix_color(palette.bg_elevated, palette.ink(ink), 56)
+      None =>
+        if style.code {
+          mix_color(palette.bg_hover, palette.bg_input, 128)
+        } else if atom is Some(Mention(_)) {
+          mix_color(palette.bg_elevated, palette.accent, 28)
+        } else {
+          @nb.Color::transparent()
+        }
+    }
+    runs.push(
+      @engine.TextRun::new(
+        run.start,
+        run.end,
+        color?=ink,
+        background~,
+        weight?=if style.bold { Some(Semibold) } else { None },
+        italic?=if style.italic || atom is Some(Picture(_)) {
+          Some(true)
+        } else {
+          None
+        },
+        family?=if style.code { Some(Mono) } else { None },
+        scale=if style.code { 0.88 } else { 1.0 },
+        underline=style.underline || is_link,
+        strikethrough=style.strike || done,
+      ),
+    )
+  }
+  runs
+}
+
+///|
+/// A color of the document. A tone is one that can be read on the background of the theme.
+fn Palette::ink(self : Palette, ink : @richdoc.Ink) -> @nb.Color {
+  let rgb = (r, g, b) => @nb.Color::rgb(r, g, b)
+  match ink {
+    Rgb({ r, g, b, }) => rgb(r.to_int(), g.to_int(), b.to_int())
+    Tone(tone) =>
+      if contrast_ratio(self.text_primary, rgb(0, 0, 0)) >
+        contrast_ratio(self.text_primary, rgb(255, 255, 255)) {
+        match tone {
+          Gray => rgb(148, 163, 184)
+          Red => rgb(248, 113, 113)
+          Orange => rgb(251, 146, 60)
+          Yellow => rgb(250, 204, 21)
+          Green => rgb(74, 222, 128)
+          Blue => rgb(96, 165, 250)
+          Purple => rgb(192, 132, 252)
+          Pink => rgb(244, 114, 182)
+        }
+      } else {
+        match tone {
+          Gray => rgb(100, 116, 139)
+          Red => rgb(185, 28, 28)
+          Orange => rgb(194, 65, 12)
+          Yellow => rgb(133, 77, 14)
+          Green => rgb(21, 128, 61)
+          Blue => rgb(29, 78, 216)
+          Purple => rgb(126, 34, 206)
+          Pink => rgb(190, 24, 93)
+        }
+      }
+  }
+}
+
+///|
+/// The texts for the pointer and the caret. A block that is an atom is one character.
+fn RichRows::items(
+  self : RichRows,
+  reveal : (Int32) -> Unit,
+) -> @signal.TextItems {
+  let doc = self.editor.doc
+  let id = (i : Int32) => doc.block(i).map_or(0UL, block => block.id)
+  {
+    count: () => doc.count(),
+    key: id,
+    index: id => doc.index_of(id),
+    text: i => doc.shown(id(i)).map_or("\u{FFFC}", shown => shown.text),
+    // A copy is of the document.
+    copied: None,
+    shown: () => {
+      let shown = []
+      for id, node in self.leaves {
+        if doc.index_of(id) is Some(i) {
+          shown.push((i, node))
+        }
+      }
+      shown.sort_by_key(item => item.0)
+      shown
+    },
+    joint: _ => "\n",
+    reveal,
+  }
+}

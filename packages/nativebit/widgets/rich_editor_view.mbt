@@ -1,0 +1,495 @@
+///|
+/// What a key does in an editor.
+#derive(Eq, Debug)
+pub(all) enum RichAction {
+  Run(@richdoc.Command)
+  Undo
+  Redo
+}
+
+///|
+/// What shows an editor, and what its keys work on.
+priv struct RichView {
+  editor : RichEditor
+  rows : RichRows
+  places : @signal.DocView
+  keys : Map[UInt32, RichAction]
+}
+
+///|
+/// The keys that `Ui::rich_editor` has unless it is given others: for each chord of
+/// `@engine.chord_char` or `@engine.chord_key` what it does. `primary` is Command on macOS and
+/// Control elsewhere (`SceneDriver::primary_mod`).
+///
+/// The keys that move the caret, select, delete, break lines and use the clipboard are not among
+/// them. Every platform has its own for those.
+pub fn rich_keys(primary : UInt32) -> Array[(UInt32, RichAction)] {
+  let shift = primary | @engine.mod_shift
+  let alt = primary | @engine.mod_alt
+  let out : Array[(UInt32, RichAction)] = []
+  let add = (mods : UInt32, key : Char, action : RichAction) => {
+    out.push((@engine.chord_char(mods, key), action))
+  }
+  add(primary, 'z', Undo)
+  add(shift, 'z', Redo)
+  if primary == @engine.mod_ctrl {
+    add(primary, 'y', Redo)
+  }
+  add(primary, 'b', Run(Toggle(Bold)))
+  add(primary, 'i', Run(Toggle(Italic)))
+  add(primary, 'u', Run(Toggle(Underline)))
+  add(primary, 'e', Run(Toggle(Code)))
+  add(shift, 's', Run(Toggle(Strike)))
+  add(alt, '0', Run(SetKind(Paragraph)))
+  add(alt, '1', Run(SetKind(Heading(H1))))
+  add(alt, '2', Run(SetKind(Heading(H2))))
+  add(alt, '3', Run(SetKind(Heading(H3))))
+  // A host may say what Shift makes of a digit.
+  for
+    keys in (
+      [('7', '&', Ordered), ('8', '*', Bullet), ('9', '(', Task)] :
+      Array[(Char, Char, @richdoc.ListKind)]) {
+    add(shift, keys.0, Run(ToggleList(keys.2)))
+    add(shift, keys.1, Run(ToggleList(keys.2)))
+  }
+  let alt_shift = @engine.mod_alt | @engine.mod_shift
+  out.push((@engine.chord_key(alt_shift, @engine.vk_up), Run(MoveUp)))
+  out.push((@engine.chord_key(alt_shift, @engine.vk_down), Run(MoveDown)))
+  out
+}
+
+///|
+/// An editor in a frame that is `height` high and scrolls. It builds only the blocks near the
+/// screen, so a document may have any number of them. It needs a window with a `SurfaceHost`, as
+/// pictures do. An `editor` has one view at a time.
+///
+/// `label` names it for assistive technology. `placeholder` shows while the document is empty.
+/// `image` gives the picture for one in the document. It is asked once for each and should only
+/// name the source: `ImageSource` does the loading. Where it gives none, the alternative text
+/// stands for it. `highlight` colors code: ranges in order, over the text of the block. `keys` says
+/// what else the keyboard does.
+///
+/// Returns the node that has the focus. A change reaches the app as `TextEdited(key)`, and
+/// `RichEditor::on_edits` has what changed.
+pub fn Ui::rich_editor(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+  editor : RichEditor,
+  height~ : () -> Float,
+  padding~ : Float = 16.0,
+  label~ : String = "",
+  placeholder~ : String = "",
+  image? : (@richdoc.Picture) -> @signal.ImageSource?,
+  highlight? : (@markdown.CodeBlock, Palette) -> Array[@engine.TextRun],
+  keys? : Array[(UInt32, RichAction)],
+) -> @signal.NodeHandle {
+  let driver = self.driver
+  let group = self.add_box(sc, parent, key)
+  group.bind_layout(() => {
+    ..column_layout().with_h(Pt(height())),
+    overflow: Clip,
+  })
+  driver.set_ax_role(group, Some(Group)) |> ignore
+  // The field is behind the rows and not around them: on the Web it is one editable element, whose
+  // text the rows in it would be.
+  let field = self.surface(
+    sc,
+    group,
+    key=part_key(key, 0x4649454CUL),
+    paint=p => {
+      ..@engine.PaintStyle::default(),
+      bg: p.bg_elevated,
+      border_color: p.border,
+      radius: @nb.Corners::all(self.metrics.get().radius(Md)),
+    },
+    deltas=p => {
+      [
+        {
+          mask: @engine.StateMask::focus_visible(),
+          patch: @engine.patch().outline(2.0, p.focus_ring, offset_pt=-2.0),
+        },
+      ]
+    },
+  )
+  field.bind_layout(() => {
+    ..column_layout().with_h(Pt(height())),
+    border_width: 1.0,
+  })
+  driver.set_ax_role(field, Some(TextArea)) |> ignore
+  if label != "" {
+    driver.set_ax_label(field, label) |> ignore
+  }
+  let focused = driver.watch_focus(field)
+  let rows : RichRows = {
+    ui: self,
+    editor,
+    padding,
+    placeholder,
+    image,
+    highlight,
+    focused,
+    cells: Map([]),
+    leaves: Map([]),
+  }
+  // The border stays in sight.
+  let inside = () => (height() - 2.0).max(0.0)
+  let front = self.add_box(sc, group, 0UL)
+  front.bind_layout(() => {
+    ..column_layout().with_h(Pt(inside())),
+    margin_t: 1.0 - height(),
+    margin_l: 1.0,
+    margin_r: 1.0,
+  })
+  let list = @signal.mount_var_list(
+    driver.surface_ext(),
+    sc,
+    front,
+    part_key(key, 0x524F5753UL),
+    viewport_h=sc.graph().untrack(inside).to_double(),
+    () => {
+      editor.log.get() |> ignore
+      editor.doc.count()
+    },
+    (sc, row, i) => rows.row(sc, row, i),
+    edit_log=() => editor.log.get(),
+    initial_est_pt=40.0,
+    overscan_pt=400.0,
+    row_key=i => editor.doc.block(i).map_or(0UL, block => block.id),
+  )
+  sc.effect(() => list.set_viewport_h(inside().to_double()) |> ignore)
+  // The field is the one stop of Tab.
+  self.scene().set_control_flags(list.node().id(), @engine.ctrl_virtual_list)
+  |> ignore
+  driver.set_ax_role(list.node(), Some(Group)) |> ignore
+  driver.bind_cursor(list.node(), _ => Some(IBeam)) |> ignore
+  let scroll = driver.watch_scroll(list.node())
+  self.scrollbar(sc, front, scroll) |> ignore
+  let items = rows.items(i => scroll.variable_row(list, i))
+  let places = driver.doc_view(
+    group,
+    field,
+    items=() => items,
+    selection=() => {
+      let (anchor, focus) = editor.ends()
+      (editor.shown_point(anchor), editor.shown_point(focus))
+    },
+    select=(anchor, focus) => {
+      editor.select(editor.source_pos(anchor), editor.source_pos(focus))
+      |> ignore
+    },
+  )
+  let table = Map([])
+  for entry in keys.unwrap_or(rich_keys(driver.primary_mod())) {
+    table[entry.0] = entry.1
+  }
+  let view : RichView = { editor, rows, places, keys: table, }
+  sc.effect(() => {
+    editor.rev.get() |> ignore
+    sc.graph().untrack(() => sc.graph().batch(() => view.rows.refresh()))
+  })
+  if editor.adopt(field, key) {
+    editor.view = Some(view)
+    sc.on_cleanup(() => {
+      if editor.view is Some(now) && physical_equal(now, view) {
+        editor.view = None
+      }
+    })
+  }
+  field
+}
+
+///|
+/// The anchor and the focus. A selected atom is all of its block.
+fn RichEditor::ends(self : RichEditor) -> (@richdoc.Pos, @richdoc.Pos) {
+  match self.doc.selection() {
+    Range(anchor, focus) => (anchor, focus)
+    Atom(id) => ({ text: id, offset: 0, }, { text: id, offset: 1, })
+  }
+}
+
+///|
+/// A place in what is drawn of its block.
+fn RichEditor::shown_point(
+  self : RichEditor,
+  pos : @richdoc.Pos,
+) -> @signal.TextPoint {
+  {
+    key: pos.text,
+    offset: match self.doc.shown(pos.text) {
+      Some(shown) => shown.from_source(pos.offset)
+      None => pos.offset
+    },
+  }
+}
+
+///|
+fn RichEditor::source_pos(
+  self : RichEditor,
+  point : @signal.TextPoint,
+) -> @richdoc.Pos {
+  {
+    text: point.key,
+    offset: match self.doc.shown(point.key) {
+      Some(shown) => shown.to_source(point.offset)
+      None => point.offset
+    },
+  }
+}
+
+///|
+/// Scrolls to the caret, when it is shown.
+fn RichEditor::reveal(self : RichEditor) -> Unit {
+  if self.view is Some(view) {
+    view.places.reveal()
+  }
+}
+
+///|
+/// Where the caret is drawn.
+fn RichView::caret(self : RichView) -> @signal.TextCaret? {
+  let editor = self.editor
+  let marked = editor.doc
+    .composition()
+    .map(range => {
+      (editor.shown_point(range.0).offset, editor.shown_point(range.1).offset)
+    })
+  self.places
+  .caret(marked)
+  .map(caret => {
+    let (text, edit) = caret
+    let (anchor, focus) = editor.ends()
+    {
+      text,
+      edit,
+      offset: if anchor.text == focus.text {
+        edit.focus
+      } else {
+        editor.host.current().selection.1
+      },
+      revision: editor.rev.peek(),
+    }
+  })
+}
+
+///|
+/// Whether it took a selector or a chord.
+fn RichView::key(self : RichView, ev : @signal.KeyInput) -> Bool {
+  let shift = (ev.mods & @engine.mod_shift) != 0U
+  let places = self.places
+  match ev.selector {
+    0U => return self.chord(ev)
+    s if s == @engine.sel_move_left => self.step(false, extends=false)
+    s if s == @engine.sel_move_right => self.step(true, extends=false)
+    s if s == @engine.sel_move_left_and_modify_selection =>
+      self.step(false, extends=true)
+    s if s == @engine.sel_move_right_and_modify_selection =>
+      self.step(true, extends=true)
+    s if s == @engine.sel_move_word_left =>
+      self.step(false, extends=shift, word=true)
+    s if s == @engine.sel_move_word_right =>
+      self.step(true, extends=shift, word=true)
+    s if s == @engine.sel_move_up => places.line(false, extends=false)
+    s if s == @engine.sel_move_down => places.line(true, extends=false)
+    s if s == @engine.sel_move_up_and_modify_selection =>
+      places.line(false, extends=true)
+    s if s == @engine.sel_move_down_and_modify_selection =>
+      places.line(true, extends=true)
+    s if s == @engine.sel_move_to_beginning_of_line =>
+      places.line_end(false, extends=shift)
+    s if s == @engine.sel_move_to_end_of_line =>
+      places.line_end(true, extends=shift)
+    s if s == @engine.sel_move_to_beginning_of_line_and_modify_selection =>
+      places.line_end(false, extends=true)
+    s if s == @engine.sel_move_to_end_of_line_and_modify_selection =>
+      places.line_end(true, extends=true)
+    s if s == @engine.sel_delete_word_backward => self.delete_word(false)
+    s if s == @engine.sel_delete_word_forward => self.delete_word(true)
+    s if s == @engine.sel_delete_to_beginning_of_line =>
+      self.delete_to(
+        places.line_edge(false).map(p => self.editor.source_pos(p)),
+      )
+    s if s == @engine.sel_insert_tab => return self.tab(false)
+    s if s == @engine.sel_insert_backtab => return self.tab(true)
+    _ => return false
+  }
+  self.editor.reveal()
+  true
+}
+
+///|
+/// Tab changes the level in a list and types itself in code. Else it is for the window.
+fn RichView::tab(self : RichView, back : Bool) -> Bool {
+  let { doc, .. } = self.editor
+  let (anchor, focus) = self.editor.ends()
+  guard doc.index_of(anchor.text) is Some(i) && doc.block(i) is Some(block) else {
+    return false
+  }
+  if anchor.text == focus.text && block.body is Code(_, _) {
+    if !back {
+      self.editor.change(doc => {
+        doc.insert("\t", at_ms=self.editor.driver.frame_ms())
+      })
+      |> ignore
+    }
+  } else if block.levels.iter().any(level => level is Item(_, _)) {
+    self.editor.run(if back { Outdent } else { Indent }) |> ignore
+  } else {
+    return false
+  }
+  self.editor.reveal()
+  true
+}
+
+///|
+fn RichView::chord(self : RichView, ev : @signal.KeyInput) -> Bool {
+  let editor = self.editor
+  let chord = @engine.normalize_chord(ev.key_code, ev.mods, ev.chars)
+  if self.keys.get(chord) is Some(action) {
+    match action {
+      Run(command) => editor.run(command) |> ignore
+      Undo => editor.undo() |> ignore
+      Redo => editor.redo() |> ignore
+    }
+    editor.reveal()
+    return true
+  }
+  let extends = (ev.mods & @engine.mod_shift) != 0U
+  let mods = ev.mods & 0xFU & (@engine.mod_shift ^ 0xFFFFFFFFU)
+  let primary = mods == editor.driver.primary_mod()
+  // On macOS Home and End are for the whole document, and elsewhere for the line.
+  let whole = primary || editor.driver.primary_mod() == @engine.mod_meta
+  match ev.key_code {
+    k if k == @engine.vk_page_up && mods == 0U =>
+      self.places.page(false, extends~)
+    k if k == @engine.vk_page_down && mods == 0U =>
+      self.places.page(true, extends~)
+    k if (k == @engine.vk_up && primary) || (k == @engine.vk_home && whole) =>
+      self.go(self.edge(false), extends~)
+    k if (k == @engine.vk_down && primary) || (k == @engine.vk_end && whole) =>
+      self.go(self.edge(true), extends~)
+    k if k == @engine.vk_left && extends && is_word_mod(mods) =>
+      self.step(false, extends=true, word=true)
+    k if k == @engine.vk_right && extends && is_word_mod(mods) =>
+      self.step(true, extends=true, word=true)
+    _ => return false
+  }
+  editor.reveal()
+  true
+}
+
+///|
+fn is_word_mod(mods : UInt32) -> Bool {
+  mods == @engine.mod_alt || mods == @engine.mod_ctrl
+}
+
+///|
+/// The first or the last place of the document.
+fn RichView::edge(self : RichView, last : Bool) -> @richdoc.Pos {
+  let doc = self.editor.doc
+  // A document has a block.
+  let block = doc.block(if last { doc.count() - 1 } else { 0 }).unwrap()
+  { text: block.id, offset: if last { block.extent() } else { 0 }, }
+}
+
+///|
+/// Puts the caret at a place, or only the end of the selection that moves. A block that is an atom
+/// is selected.
+fn RichView::go(self : RichView, pos : @richdoc.Pos, extends~ : Bool) -> Unit {
+  let doc = self.editor.doc
+  let is_atom = doc.shown(pos.text) is None
+  let (anchor, focus) = if extends {
+    (self.editor.ends().0, pos)
+  } else if is_atom {
+    ({ ..pos, offset: 0, }, { ..pos, offset: 1, })
+  } else {
+    (pos, pos)
+  }
+  self.editor.select(anchor, focus) |> ignore
+}
+
+///|
+/// Moves the caret by a character or a word. A selection ends on the side that it moves to.
+fn RichView::step(
+  self : RichView,
+  forward : Bool,
+  extends~ : Bool,
+  word~ : Bool = false,
+) -> Unit {
+  let doc = self.editor.doc
+  let (anchor, focus) = self.editor.ends()
+  let order = (pos : @richdoc.Pos) => {
+    (doc.index_of(pos.text).unwrap_or(0), pos.offset)
+  }
+  let from = if extends || (order(focus) > order(anchor)) == forward {
+    focus
+  } else {
+    anchor
+  }
+  let is_text = doc.selection() is Range(_, _)
+  let to = if !extends && !word && is_text && anchor != focus {
+    from
+  } else {
+    self.beside(from, forward, word)
+  }
+  self.go(to, extends~)
+}
+
+///|
+/// The place after or before another one. It is in the text of the document, where a mention is one
+/// character.
+fn RichView::beside(
+  self : RichView,
+  pos : @richdoc.Pos,
+  forward : Bool,
+  word : Bool,
+) -> @richdoc.Pos {
+  let doc = self.editor.doc
+  guard doc.index_of(pos.text) is Some(i) && doc.block(i) is Some(block) else {
+    return pos
+  }
+  if pos.offset != (if forward { block.extent() } else { 0 }) {
+    let text = block.body.inlines().map_or("\u{FFFC}", text => text.text())
+    let next = match (forward, word) {
+      (true, true) => @engine.next_word_boundary
+      (true, false) => @graphemes.next_boundary
+      (false, true) => @engine.prev_word_boundary
+      (false, false) => @graphemes.prev_boundary
+    }
+    return { ..pos, offset: next(text, pos.offset), }
+  }
+  match doc.block(if forward { i + 1 } else { i - 1 }) {
+    Some(next) => {
+      let is_far = next.body.inlines() is None
+      {
+        text: next.id,
+        offset: if forward == is_far {
+          next.extent()
+        } else {
+          0
+        },
+      }
+    }
+    None => pos
+  }
+}
+
+///|
+fn RichView::delete_word(self : RichView, forward : Bool) -> Unit {
+  let (_, focus) = self.editor.ends()
+  self.delete_to(Some(self.beside(focus, forward, true)))
+}
+
+///|
+/// Deletes what is selected or, without a selection, the text from the caret to a place.
+fn RichView::delete_to(self : RichView, pos : @richdoc.Pos?) -> Unit {
+  let (anchor, focus) = self.editor.ends()
+  if anchor != focus {
+    self.editor.run(Delete) |> ignore
+  } else if pos is Some(pos) && pos != focus {
+    let at_ms = self.editor.driver.frame_ms()
+    self.editor.change(doc => doc.insert("", range=(focus, pos), at_ms~))
+    |> ignore
+  }
+}

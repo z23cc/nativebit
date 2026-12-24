@@ -290,6 +290,23 @@ let quote_width : Float = 16.0
 let bullet_width : Float = 24.0
 
 ///|
+/// The width of the items of a numbered list. There is room for two digits at least, so that the
+/// text does not move when the tenth item comes.
+fn number_width(last : Int32) -> Float {
+  11.0 + Float::from_int(last.to_string().length().max(2)) * 9.0
+}
+
+///|
+/// The bullet of a list in so many others.
+fn bullet_sign(lists : Int32) -> String {
+  match lists % 3 {
+    0 => "•"
+    1 => "◦"
+    _ => "▪"
+  }
+}
+
+///|
 /// The size of a heading, its lines, and the room above it.
 fn heading_metrics(level : Int32) -> (Float, Float, Float) {
   match level {
@@ -567,9 +584,7 @@ fn add_rows(
       let last = list.start.unwrap_or(0) + list.items.length()
       let width : Float = match list.start {
         None => bullet_width
-        // Room for two digits at least, so that the text does not move when the tenth item comes.
-        Some(_) =>
-          11.0 + Float::from_int(last.to_string().length().max(2)) * 9.0
+        Some(_) => number_width(last)
       }
       let mut top = top
       let mut around = place
@@ -579,14 +594,7 @@ fn add_rows(
           None =>
             match list.start {
               Some(n) => Sign("\{n + i}.")
-              None =>
-                Sign(
-                  match place.lists % 3 {
-                    0 => "•"
-                    1 => "◦"
-                    _ => "▪"
-                  },
-                )
+              None => Sign(bullet_sign(place.lists))
             }
         }
         let first = out.length()
@@ -785,7 +793,9 @@ fn TextRows::update(self : TextRows, source : TextSource) -> Unit {
     }
   }
   let code = (block : @markdown.CodeBlock) => {
-    guard self.fence is Some(fence) && !block.open else { return Code(block) }
+    guard self.fence is Some(fence) && !block.open else {
+      return TextBody::Code(block)
+    }
     if answers.get(key(block)) is Some(i) &&
       old[i].body is (Code(b) | Fence({ block: b, .. }) as body) &&
       b == block {

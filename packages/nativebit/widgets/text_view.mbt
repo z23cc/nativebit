@@ -281,7 +281,7 @@ fn TextViewBuild::row(
     ui.driver.set_ax_role(line, Some(Group)) |> ignore
   }
   for i, level in first.levels {
-    self.level(sc, line, level, top, () => cell.get().tasks[i])
+    ui.text_level(sc, line, level, top, () => cell.get().tasks[i])
   }
   let content = ui.add_box(sc, line, 0UL)
   content.bind_layout(() => { ..rest_layout(), pad_t: top(), })
@@ -347,16 +347,18 @@ fn TextViewBuild::row(
 }
 
 ///|
-/// What a quote or an item draws beside the row: its bar, its bullet or number, or its box.
-fn TextViewBuild::level(
-  self : TextViewBuild,
+/// What a quote or an item draws beside the row: its bar, its bullet or number, or its box, which
+/// `on_task` makes one to press.
+fn Ui::text_level(
+  self : Ui,
   sc : @signal.Scope,
   line : @signal.NodeHandle,
   level : TextLevel,
   top : () -> Float,
   task : () -> String,
+  on_task? : () -> Unit,
 ) -> Unit {
-  let ui = self.ui
+  let ui = self
   let slot = ui.add_box(
     sc,
     line,
@@ -432,6 +434,9 @@ fn TextViewBuild::level(
       }
       ui.driver.set_ax_role(box, Some(CheckBox(done))) |> ignore
       ui.bind_ax_label(sc, box, task)
+      if on_task is Some(press) {
+        ui.driver.on_action(box, press) |> ignore
+      }
     }
   }
 }
@@ -660,7 +665,7 @@ fn TextViewBuild::code(
   code : () -> @markdown.CodeBlock,
 ) -> Unit {
   let ui = self.ui
-  let frame = self.frame(sc, parent)
+  let frame = ui.text_frame(sc, parent)
   let bar = ui.add_box(sc, frame, 0UL, layout={
     ..column_layout(),
     direction: Row,
@@ -706,12 +711,12 @@ fn TextViewBuild::code(
 
 ///|
 /// The rounded box of code and of a table.
-fn TextViewBuild::frame(
-  self : TextViewBuild,
+fn Ui::text_frame(
+  self : Ui,
   sc : @signal.Scope,
   parent : @signal.NodeHandle,
 ) -> @signal.NodeHandle {
-  let ui = self.ui
+  let ui = self
   let frame = ui.surface(
     sc,
     parent,
@@ -891,7 +896,7 @@ fn TextViewBuild::table(
   table : () -> @markdown.Table,
 ) -> Unit {
   let ui = self.ui
-  let frame = self.frame(sc, parent)
+  let frame = ui.text_frame(sc, parent)
   let view = self.sideways(sc, frame, () => "")
   sc.effect(() => {
     let t = table()

@@ -7,7 +7,7 @@ priv struct View {
   content : (@sg.Scope, @sg.NodeHandle, String) -> Unit
   pill_tabs : Bool
   groups : @sg.Memo[Array[(String, Int32)]]
-  zones : Array[() -> @nb.Rect?]
+  zones : Array[() -> @engine.ShownNode?]
 }
 
 ///|
@@ -18,14 +18,13 @@ fn View::send(self : View, event : DockEvent) -> Unit {
 ///|
 fn View::target(self : View, ev : @sg.DragEvent) -> DropTarget? {
   for i, read in self.zones {
-    if read() is Some(r) &&
-      ev.window_x >= r.x &&
-      ev.window_y >= r.y &&
-      ev.window_x < r.x + r.w &&
-      ev.window_y < r.y + r.h {
+    guard read() is Some(zone) else { continue }
+    let (x, y) = zone.local_point(ev.window_x, ev.window_y)
+    let { w, h, .. } = zone.layout_rect
+    if x >= 0.0 && y >= 0.0 && x < w && y < h {
       let (group, count) = self.groups.get()[i]
-      let slot = if ev.window_y < r.y + tab_bar_height && count > 0 {
-        ((ev.window_x - r.x) / tab_width(r.w, count) + 0.5).to_int().min(count)
+      let slot = if y < tab_bar_height && count > 0 {
+        (x / tab_width(w, count) + 0.5).to_int().min(count)
       } else {
         count
       }
@@ -251,7 +250,7 @@ fn View::group(
   let root = box(ui, sc, parent, () => {
     fixed(bounds().w, bounds().h, center=tabs().is_empty())
   })
-  self.zones.push(ui.driver.track_drag_bounds(root))
+  self.zones.push(ui.driver.track_window_bounds(root))
   root.bind_paint(() => {
     let p = ui.palette.get()
     Some({

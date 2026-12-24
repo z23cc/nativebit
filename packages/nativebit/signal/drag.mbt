@@ -4,7 +4,7 @@
 /// are in the coordinates the node was laid out in, like its absolute rect `rect` in the accepted
 /// frame the press landed on. Inside a transform those are not the window's: a distance is one of
 /// the node's own points, at any zoom. `window_x` and `window_y` are the pointer in the window, to
-/// find or place something else (`SceneDriver::drop_path`).
+/// find or place something else (`drop_path`, `track_window_bounds`).
 ///
 /// `record` is the record key that frame published for the node, or else for the closest node
 /// around it with one (`bind_record_key`): the record the user meant, wherever it is now. `None`
@@ -276,18 +276,31 @@ pub fn SceneDriver::dragging(self : SceneDriver) -> Bool {
 }
 
 ///|
-/// Track a drag container or drop zone without making it a drag source.
-/// The reader returns its last accepted window rectangle while eligible.
+/// Track a drag container without making it a drag source. The reader returns its box in the
+/// accepted frame while eligible, in the coordinates it was laid out in: those of `x`, `y` and
+/// `rect` of a drag on a node in it. For the pointer in the window there is `track_window_bounds`.
 pub fn SceneDriver::track_drag_bounds(
   self : SceneDriver,
   node : NodeHandle,
 ) -> () -> @nb.Rect? {
+  let shown = self.track_window_bounds(node)
+  () => shown().map(at => at.layout_rect)
+}
+
+///|
+/// Track a drop zone without making it a drag source. The reader returns how the accepted frame
+/// shows it while eligible: `window_rect` is what a drag's `window_x` and `window_y` are compared
+/// with, and `local_point` makes them the zone's own points.
+pub fn SceneDriver::track_window_bounds(
+  self : SceneDriver,
+  node : NodeHandle,
+) -> () -> @engine.ShownNode? {
   guard physical_equal(node.scene(), self.scene) && node.is_alive() else {
     return () => None
   }
   () => {
     if node.is_alive() && self.pointer_ok(node.id()) {
-      self.scene.accepted_node(node.id()).map(at => at.window_rect)
+      self.scene.accepted_node(node.id())
     } else {
       None
     }

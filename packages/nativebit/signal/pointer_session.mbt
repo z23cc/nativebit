@@ -353,10 +353,10 @@ pub fn SceneDriver::input_record(self : SceneDriver) -> UInt64? {
 /// event's `window_x` and `window_y`.
 pub fn SceneDriver::drop_path(
   self : SceneDriver,
-  x : Float,
-  y : Float,
+  window_x : Float,
+  window_y : Float,
 ) -> Array[@engine.StableId] {
-  let top = self.hit_accepted(x, y, false)
+  let top = self.hit_accepted(window_x, window_y, false)
   let path = []
   if top.is_present() && self.layer_ok(top) {
     self.scene.ax_live_is_hidden(top, p => {

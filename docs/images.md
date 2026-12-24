@@ -151,7 +151,7 @@ ui.zoom_pan(
 
 文字只排一次，缩放时按显示大小绘制同一份排版结果，所以换行不变，放大后仍然清晰，光标和选区与字形对齐。图片、图标和画布是拉伸的。
 
-自己处理拖动时，`DragEvent` 的 `x`、`y` 是节点布局时的坐标，`window_x`、`window_y` 是窗口坐标。查找指针下的其他节点（`drop_path`）用窗口坐标。
+自己处理拖动时，`DragEvent` 的 `x`、`y` 是节点布局时的坐标，`window_x`、`window_y` 是窗口坐标。`rect` 和 `track_drag_bounds` 与 `x`、`y` 是同一套坐标。查找指针下的其他节点（`drop_path`）用窗口坐标，判断指针是否在某个区域内用 `track_window_bounds`，它的 `local_point` 把窗口坐标换算成该区域自己的坐标。
 
 浏览器把触控板捏合上报为 Ctrl 加滚轮。Web 应用要用 `SignalWebEntry::with_surfaces`，并调用 `input.captureZoom()`，否则 Ctrl 加滚轮缩放的是整个网页。macOS 和 Windows 宿主目前不上报捏合，将来接入时调用 `ZoomPan::zoom_by(factor, center=...)`。
 

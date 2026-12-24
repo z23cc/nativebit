@@ -533,6 +533,7 @@ pub fn SceneDriver::toggle_maximize_window(Self) -> Bool
 pub fn SceneDriver::tooltip(Self, Scope, UInt64, UInt64, (Scope, NodeHandle) -> Unit, placement? : @engine.Placement, gap_pt? : Float) -> Bool
 pub fn SceneDriver::track_drag_bounds(Self, NodeHandle) -> () -> @nativebit.Rect?
 pub fn SceneDriver::track_virtual_list(Self, VirtualListHandle, cursor? : Signal[Int32]) -> Unit
+pub fn SceneDriver::track_window_bounds(Self, NodeHandle) -> () -> @engine.ShownNode?
 pub fn SceneDriver::tracked_virtual_lists(Self) -> Int32
 pub fn SceneDriver::unchanged_frames(Self) -> Int32
 pub fn SceneDriver::viewport(Self) -> (Float, Float)

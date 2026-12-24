@@ -243,6 +243,7 @@ typedef struct {
 @end
 
 @class NbImageStore;
+@class NbEffect;
 
 // Window/menu/dialog shell fields below are only touched by the OS shell; they are plain
 // Foundation/CF types so this interface stays UI-toolkit free.
@@ -272,6 +273,8 @@ typedef struct {
 @property(nonatomic, assign) uint32_t nextSurfaceId;
 @property(nonatomic, assign) uint32_t nextSurfaceGen;
 @property(nonatomic, strong) NbImageStore *imageStore;  // nil before the first image
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, NbEffect *> *effects;  // nil before the first
+@property(nonatomic, assign) uint32_t lastEffectId;
 @property(nonatomic, strong) NbResourceDomain *mainDomain;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NbWindowContext *> *windows;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NbImeSpillPayload *> *imeSpills;

@@ -2,6 +2,8 @@ import {
   "moonbitlang/core/debug",
   "moonbitlang/core/math",
   "z23cc/nativebit" @nb,
+  "z23cc/nativebit/effect",
+  "z23cc/nativebit/effect/samples",
   "z23cc/nativebit/host",
   "z23cc/nativebit/signal",
   "z23cc/nativebit/runtime_abi",

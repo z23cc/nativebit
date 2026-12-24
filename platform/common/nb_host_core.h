@@ -298,6 +298,18 @@ int32_t nb_host_take_ax_action(
     int32_t utf8_cap,
     int32_t *out_utf8_bytes);
 
+// Programs of `@effect.Effect`, on the UI thread. `open` starts compiling a source and answers its
+// id, 0 without a device; the pump is woken when it is done. `state` answers 0 while it compiles
+// and 1 once it can draw. When it never will, it puts up to `cap` bytes of UTF-8 into `reason` and
+// answers -1 less their count. `draw` fills an NB_SURFACE_STORAGE_PRIVATE surface with straight
+// alpha and answers 0 when it did not: no buffer of the surface is free. A program may be closed
+// at any time.
+uint32_t nb_host_effect_open(int64_t app_handle, const uint8_t *source, int32_t len);
+int32_t nb_host_effect_state(int64_t app_handle, uint32_t id, uint8_t *reason, int32_t cap);
+int32_t nb_host_effect_draw(int64_t app_handle, uint32_t id, uint32_t surface_id,
+                            uint32_t surface_gen, const float *block, int32_t floats);
+void nb_host_effect_close(int64_t app_handle, uint32_t id);
+
 #ifdef __cplusplus
 }
 #endif

@@ -52,6 +52,7 @@ SHARED_SRCS=(
   platform/apple/native/nb_apple_metal.m
   platform/apple/native/nb_apple_image.m
   platform/apple/native/nb_apple_outline.m
+  platform/apple/native/nb_apple_effect.m
 )
 MACOS_SRCS=(
   platform/macos/native/nb_sf_symbol_macos.m

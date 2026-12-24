@@ -16,15 +16,16 @@ let p34_alpha_png : Bytes = b"\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x
 let p34_green_webp : Bytes = b"\x52\x49\x46\x46\x1c\x00\x00\x00\x57\x45\x42\x50\x56\x50\x38\x4c\x0f\x00\x00\x00\x2f\x07\xc0\x00\x00\x07\xd0\xff\x88\xfe\x07\x22\xa2\xff\x01\x00"
 
 ///|
-/// Draws the surface over the whole 32 by 16 target, on white.
+/// Draws the surface over the whole target, 32 by `h`, on white.
 fn p34_show(
   target : @macos_host.OffscreenTarget,
   surface : @engine.SurfaceRef,
+  h~ : Int32 = 16,
 ) -> Unit raise {
   let enc = @engine.PacketEncoder::new(
     1U,
     32,
-    16,
+    h,
     1.0,
     @nb.Color::rgb(255, 255, 255),
   )
@@ -35,7 +36,7 @@ fn p34_show(
       x: 0.0,
       y: 0.0,
       w: 32.0,
-      h: 16.0,
+      h: Float::from_int(h),
       r_tl: 0.0,
       r_tr: 0.0,
       r_br: 0.0,

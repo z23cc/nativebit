@@ -113,6 +113,10 @@ pub(all) struct DomainShapeStats {
   glyph_cache_misses : UInt64
 }
 
+type MacosEffectPort
+pub fn MacosEffectPort::new(AppContext) -> Self
+pub impl @engine.EffectPort for MacosEffectPort
+
 type MacosIconPort
 pub fn MacosIconPort::bump_icon_epoch(Self) -> UInt32
 pub fn MacosIconPort::for_window(AppContext, NativeWindow) -> Self

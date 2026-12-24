@@ -25,19 +25,17 @@ test "install and unload reconcile the current live dock and preserve a user mov
   dock.update(state => state.update(Select("editor")))
   graph.flush() |> ignore
   let moved = dock.peek().layout().root()
+  assert_eq(
+    moved,
+    @dock.DockNode::Tabs("right", ["files", "editor"], Some("editor")),
+  )
   let writes = dock.writes()
   assert_true(host.install("tools", panels=[panel("logs", "Log")]))
   graph.flush() |> ignore
   assert_eq(dock.writes(), writes + 1)
   assert_eq(
     dock.peek().layout().root(),
-    @dock.DockNode::Split(
-      "split",
-      Horizontal,
-      0.25,
-      Tabs("left", ["logs"], Some("logs")),
-      Tabs("right", ["files", "editor"], Some("editor")),
-    ),
+    @dock.DockNode::Tabs("right", ["files", "editor", "logs"], Some("editor")),
   )
   assert_true(host.uninstall("tools"))
   graph.flush() |> ignore

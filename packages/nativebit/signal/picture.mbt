@@ -370,6 +370,11 @@ pub fn SceneDriver::set_surface_host(
   host : SurfaceHost?,
 ) -> Unit {
   guard host is Some(_) || self.pictures is Some(_) else { return }
+  if self.graph.is_write_gate_closed() {
+    self.graph.run_or_defer(() => self.set_surface_host(host))
+    return
+  }
+  self.end_exits()
   let board = self.picture_board()
   if board.host is Some(old) {
     if old.fonts is Some(f) {
@@ -510,9 +515,10 @@ fn SceneDriver::add_picture(
         board.pictures.shrink_to_fit()
       }
     }
+    let owner = board.host
     self.graph.run_or_defer(() => {
       let release = () => {
-        if board.host is Some(host) {
+        if owner is Some(host) {
           (picture.drop)(host)
         }
         self.forget_surface(picture)

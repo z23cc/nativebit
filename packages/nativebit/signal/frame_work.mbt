@@ -73,6 +73,7 @@ pub fn SceneDriver::set_occluded(self : SceneDriver, occluded : Bool) -> Unit {
       w.suspend()
     }
     self.retire_in_flight() |> ignore
+    self.end_exits()
   }
 }
 

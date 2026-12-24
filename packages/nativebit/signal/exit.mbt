@@ -35,7 +35,13 @@ pub fn WorkbenchExt::exit(
   book.glides = Some(g)
   let prev = sc.departure
   sc.departure = Some(() => {
-    if !d.root_scope.is_disposed() && !self.motion_still() {
+    if !d.is_occluded() &&
+      d.workbench is Some(current) &&
+      physical_equal(self, current) &&
+      d.root is Some(root) &&
+      root.is_alive() &&
+      !d.root_scope.is_disposed() &&
+      !self.motion_still() {
       g.leave(id)
     }
     if prev is Some(f) {
@@ -43,4 +49,13 @@ pub fn WorkbenchExt::exit(
     }
   })
   true
+}
+
+///|
+/// Retire even if no subsequent frame can run. Capture the registry before
+/// teardown removes it, but keep slots alive until the packet is released.
+fn SceneDriver::end_exits(self : SceneDriver) -> Unit {
+  if self.workbench is Some({ motion: Some({ glides: Some(g), .. }), .. }) {
+    self.graph.run_or_defer(() => g.finish_exits(true))
+  }
 }

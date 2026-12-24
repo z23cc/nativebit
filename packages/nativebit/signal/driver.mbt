@@ -514,6 +514,7 @@ pub fn SceneDriver::mount_root(
   // `set_root_node` releases the previous root subtree, so mounting during a
   // frame in flight would delete the tree the host is holding.
   guard !self.graph.is_write_gate_closed() else { return None }
+  self.end_exits()
   self.detach_layers()
   let node = NodeHandle::box(self.root_scope, self.scene, key, layout={
     ..layout,
@@ -548,6 +549,7 @@ pub fn SceneDriver::mount_root_in(
   // The new root may not belong to the layer stack it replaces: detaching would take it
   // down with the stack. Refused before anything changes.
   guard !(self.layers is Some(l) && l.holds(owner)) else { return None }
+  self.end_exits()
   self.detach_layers()
   let node = NodeHandle::box(owner, self.scene, key, layout={
     ..layout,
@@ -563,6 +565,7 @@ pub fn SceneDriver::mount_root_in(
   owner.on_cleanup(() => {
     if self.root is Some(r) && physical_equal(r, node) {
       self.root = None
+      self.end_exits()
     }
   })
   Some(node)

@@ -49,6 +49,7 @@ fn WorkbenchExt::motion_book(self : WorkbenchExt) -> MotionBook {
   let values : Array[MotionValue] = []
   let ready : Array[(Scope, () -> Unit)] = []
   let lifetime = d.root_scope.child()
+  lifetime.on_cleanup(() => d.end_exits())
   let timer = d.timer(lifetime, () => {
     if self.motion is Some(m) {
       m.wake = true
@@ -147,9 +148,6 @@ fn WorkbenchExt::motion_book(self : WorkbenchExt) -> MotionBook {
         }
       },
       teardown=() => {
-        if book.glides is Some(g) {
-          g.finish_exits(true)
-        }
         lifetime.dispose()
         for v in values {
           v.live = false

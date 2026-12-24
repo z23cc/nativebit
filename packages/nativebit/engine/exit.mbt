@@ -1,6 +1,6 @@
 ///|
 priv struct Ghost {
-  parent : StableId
+  mut parent : StableId
   key : UInt64
   slots : Array[Int32]
   drops : Array[() -> Unit]
@@ -24,6 +24,59 @@ pub fn Glides::on_exit(self : Glides, id : StableId, curve : Curve) -> Bool {
     { rect: self.scene.rects[id.idx], alpha: 1, clip: false, },
   )
   true
+}
+
+///|
+fn[T] move_exit_entry(
+  table : Map[UInt64, T],
+  old : UInt64,
+  fresh : UInt64,
+) -> Unit {
+  if table.get(old) is Some(value) {
+    table.remove(old)
+    table[fresh] = value
+  }
+}
+
+///|
+/// The detached slot keeps rendering state. Observers, hit snapshots and
+/// animation owners belong to the dead handle, never to the new generation.
+fn Scene::detach_slot(self : Scene, slot : Int32) -> Unit {
+  let old = self.slot_pack(slot)
+  self.slot_gen[slot] = (self.slot_gen[slot] + 1U).max(1U)
+  let fresh = self.slot_pack(slot)
+  if self.cold is Some({ ext: Some(e), .. }) {
+    move_exit_entry(e.surface_specs, old, fresh)
+    move_exit_entry(e.icon_sources, old, fresh)
+    move_exit_entry(e.resolved_icons, old, fresh)
+    move_exit_entry(e.fill_motions, old, fresh)
+    if e.strokes is Some(lines) {
+      move_exit_entry(lines, old, fresh)
+    }
+    e.drawn.remove(old)
+    // Rounds, blur and stroke frames describe a packet, not mutable slot data.
+  }
+  if self.cold is Some({ springs: Some(st), .. }) {
+    // Freeze the shown transform and paint. Direct cleanup prunes the dead
+    // channels and their index together, including interaction and layer state.
+    move_exit_entry(st.base_xforms, old, fresh)
+    if st.accepted_local_xforms.get(old) is Some(xf) {
+      st.base_xforms[fresh] = xf
+    }
+    if st.candidate_paints.get(old) is Some(paint) {
+      self.resolved_paints[slot] = paint
+    }
+    st.accepted_local_xforms.remove(old)
+    st.candidate_local_xforms.remove(old)
+    st.candidate_paints.remove(old)
+    st.accepted_extra.remove(old)
+    st.accepted_animating_xform_ids.remove(old)
+    st.prev_logical_xform.remove(old)
+    st.prev_logical_paint.remove(old)
+    st.specs.remove(old)
+    st.xform_deltas.remove(old)
+    st.exit_done_dispatched.remove(old)
+  }
 }
 
 ///|
@@ -60,9 +113,13 @@ pub fn Glides::leave(self : Glides, id : StableId) -> Unit {
   s.unlink_child(i, p)
   s.cold_release_subtree(i)
   for slot in slots {
-    let old = s.slot_pack(slot)
-    s.slot_gen[slot] = (s.slot_gen[slot] + 1U).max(1U)
-    let pk = s.slot_pack(slot)
+    let old = StableId::{ idx: slot, gen: s.slot_gen[slot], }
+    s.detach_slot(slot)
+    for g in self.ghosts {
+      if g.parent == old {
+        g.parent = { idx: slot, gen: s.slot_gen[slot], }
+      }
+    }
     s.keys[slot] = 0
     s.action_slot[slot] = -1
     s.control_flags[slot] = s.control_flags[slot] & ctrl_clip_rounded
@@ -73,22 +130,6 @@ pub fn Glides::leave(self : Glides, id : StableId) -> Unit {
     }
     if s.captured_pointer().idx == slot {
       s.clear_pointer_capture()
-    }
-    if s.cold is Some({ ext: Some(ext), .. }) {
-      if ext.surface_specs.get(old) is Some(surface) {
-        ext.surface_specs[pk] = surface
-      }
-      if ext.icon_sources.get(old) is Some(icon) {
-        ext.icon_sources[pk] = icon
-      }
-    }
-    if s.cold is Some({ springs: Some(st), .. }) {
-      if st.accepted_local_xforms.get(old) is Some(xf) {
-        st.base_xforms[pk] = xf
-      }
-      if st.candidate_paints.get(old) is Some(paint) {
-        s.resolved_paints[slot] = paint
-      }
     }
   }
   // A Retry can keep the old hit snapshot alive after the scope has died.

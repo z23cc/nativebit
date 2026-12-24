@@ -55,12 +55,17 @@ async fn with_live_navigation(
 async fn wait_live_navigation(
   replay : LifecycleReplay,
   expected : String,
+  timeout_ms~ : Int64 = 60_000L,
   ready : async () -> Bool,
 ) -> Unit {
-  let deadline = @async.now() + 60_000L
+  let deadline = @async.now() + timeout_ms
   while !ready() {
     guard @async.now() < deadline else {
-      fail("Timed out waiting for " + expected)
+      let status = match replay.studio.language {
+        Some(session) => session.status.peek()
+        None => "none"
+      }
+      fail("Timed out waiting for \{expected}, language service: \{status}")
     }
     @async.sleep(15)
     replay.frame()
@@ -417,10 +422,17 @@ async fn preview_live_rename(replay : LifecycleReplay, caret : Int32) -> AxNode 
   replay.key(@engine.vk_return, chars="\r", interps=[
     Selector(@engine.sel_insert_newline),
   ])
-  wait_live_navigation(replay, apply, () => {
-    replay.nodes().any(n => n.label == apply && n.role is Button)
+  // Two fresh servers answer in turn, and Studio gives each up to 55 seconds.
+  let phase = replay.studio.language.unwrap().rename.phase
+  wait_live_navigation(replay, "rename", timeout_ms=120_000L, () => {
+    !(phase.peek() is Pending(_))
   })
+  if phase.peek() is Prompt(reason) {
+    fail("Studio ended the rename: " + reason)
+  }
+  replay.frame()
   assert_live_rename_unchanged(replay.studio, caret)
+  assert_true(replay.node(apply).role is Button)
   replay.node(apply)
 }
 

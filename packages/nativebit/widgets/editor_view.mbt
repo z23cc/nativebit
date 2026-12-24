@@ -151,7 +151,7 @@ pub fn Ui::code_editor(
   let scene = self.scene()
   let field_id = field.id()
   sc.effect(() => {
-    let raw = editor.display_spans()
+    let raw = editor.display_spans(paper=self.palette.get().bg_input)
     let base = text_style().with_runs(guides.map_or(raw, g => g.spacing(raw)))
     let style = if tools is Some(t) {
       base.with_code_gaps(t.assist.gaps())

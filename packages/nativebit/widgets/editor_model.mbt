@@ -591,15 +591,46 @@ pub fn CodeEditor::reveal_range(
 ///|
 /// The document's colour spans as shown now: the syntax, with every match of the query on top
 /// of it. Selection backgrounds and carets are separate decorations. None while composing.
-pub fn CodeEditor::display_spans(self : CodeEditor) -> Array[@engine.TextRun] {
+///
+/// The built-in colours suit a dark field. With `paper`, the colour of the field, they and the
+/// matches move toward black or white until they can be read on it. The colours of `set_syntax`
+/// belong to the app and stay.
+pub fn CodeEditor::display_spans(
+  self : CodeEditor,
+  paper? : @nb.Color,
+) -> Array[@engine.TextRun] {
   self.doc.display() |> ignore
   if self.doc.is_composing() {
     return []
   }
-  let syntax = self.highlight().spans
+  let known : Array[(@nb.Color, @nb.Color)] = []
+  let fit = (ink : @nb.Color) => {
+    guard paper is Some(bg) else { return ink }
+    for pair in known {
+      if pair.0 == ink {
+        return pair.1
+      }
+    }
+    let shown = readable(ink, bg)
+    known.push((ink, shown))
+    shown
+  }
+  let raw = self.highlight().spans
+  let kept = self.rules is Some(_) ||
+    raw.iter().all(run => run.color().map(fit) == run.color())
+  let syntax = if kept {
+    raw
+  } else {
+    raw.map(run => {
+      match run.color() {
+        Some(ink) => @engine.TextRun::colored(run.start, run.end, fit(ink))
+        None => run
+      }
+    })
+  }
   let matches = self.results().get().0
   let highlights : Array[@engine.TextRun] = []
-  let color = @nb.Color::rgb(128, 217, 232)
+  let color = fit(@nb.Color::rgb(128, 217, 232))
   for hit in matches {
     highlights.push(@engine.TextRun::colored(hit.start, hit.end, color))
   }

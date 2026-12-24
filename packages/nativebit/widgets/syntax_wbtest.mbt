@@ -127,3 +127,33 @@ test "syntax patch uses adjacent context and starts afresh after a gap" {
   assert_true(first == row(2))
   assert_true(first != row(5))
 }
+
+///|
+test "built-in code colours and matches can be read on a light and on a dark field" {
+  let f = syntax_fx()
+  let ed = CodeEditor::new(
+    f.driver,
+    f.scope,
+    "let n = \"a\" // xs\n[k]\nn = 1",
+    language=MoonBit,
+  )
+  assert_true(ed.set_query("xs"))
+  let inks = paper => ed.display_spans(paper~).filter_map(run => run.color())
+  for palette in [Palette::light(), Palette::dark()] {
+    let shown = inks(palette.bg_input)
+    assert_true(shown.length() > 3)
+    for ink in shown {
+      assert_true(contrast_ratio(ink, palette.bg_input) >= 4.5)
+    }
+  }
+  assert_eq(
+    ed.display_spans(paper=Palette::dark().bg_input),
+    ed.display_spans(),
+  )
+  // The app's own colours stay as it gave them.
+  let pale = @nb.Color::rgb(250, 250, 250)
+  ed.set_syntax((line, state) => {
+    ([@engine.TextRun::colored(0, line.length(), pale)], state)
+  })
+  assert_true(inks(Palette::light().bg_input).contains(pale))
+}

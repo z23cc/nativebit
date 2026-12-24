@@ -488,7 +488,10 @@ fn Ui::toast_card(
       host,
       part_key(key, 0x434C4F53UL),
       () => "×",
-      () => "Dismiss \{spec().text}",
+      () => {
+        let name = spec().text
+        self.word(Dismiss(name), "Dismiss \{name}")
+      },
       dismiss,
       size=small,
     )

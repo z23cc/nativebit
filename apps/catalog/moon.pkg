@@ -25,3 +25,7 @@ import {
   "z23cc/nativebit/nodegraph",
   "moonbitlang/core/math",
 }
+
+import {
+  "z23cc/nativebit/host",
+} for "wbtest"

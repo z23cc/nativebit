@@ -108,7 +108,7 @@ fn Ui::hold_button(
   parent : @signal.NodeHandle,
   key : UInt64,
   glyph : String,
-  label : String,
+  label : () -> String,
   fire : () -> Unit,
   enabled : () -> Bool,
 ) -> Unit {
@@ -141,7 +141,7 @@ fn Ui::hold_button(
   )
   self.driver.set_ax_hidden(text, true) |> ignore
   self.driver.set_ax_role(node, Some(Button)) |> ignore
-  self.driver.set_ax_label(node, label) |> ignore
+  self.bind_ax_label(sc, node, label)
   let again : Ref[@signal.Timer?] = Ref(None)
   let timer = self.driver.timer(sc, () => {
     if enabled() {
@@ -211,7 +211,7 @@ pub fn Ui::number_input(
   precision? : Int32,
   enabled~ : () -> Bool = always,
   error~ : () -> String = no_error,
-  invalid_message~ : String = "Enter a number",
+  invalid_message? : String,
   show_label~ : Bool = true,
   width~ : Float = 200.0,
 ) -> @signal.NodeHandle {
@@ -271,7 +271,9 @@ pub fn Ui::number_input(
     if refused.get() {
       buffer.display() |> ignore
       if number_parse(buffer.text()) is None {
-        return invalid_message
+        return invalid_message.unwrap_or_else(() => {
+          self.word(InvalidNumber, "Enter a number")
+        })
       }
     }
     error()
@@ -299,7 +301,7 @@ pub fn Ui::number_input(
         row,
         part_key(key, 0x44454352UL),
         "−",
-        "Decrease \{label}",
+        () => self.word(Decrease(label), "Decrease \{label}"),
         () => move_by(-1),
         () => enabled() && !at_min(),
       )
@@ -308,7 +310,7 @@ pub fn Ui::number_input(
         row,
         part_key(key, 0x494E4352UL),
         "+",
-        "Increase \{label}",
+        () => self.word(Increase(label), "Increase \{label}"),
         () => move_by(1),
         () => enabled() && !at_max(),
       )

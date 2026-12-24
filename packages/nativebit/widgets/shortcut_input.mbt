@@ -181,7 +181,7 @@ pub fn Ui::shortcut_input(
   value : () -> UInt32,
   on_change : (UInt32) -> Unit,
   validate~ : (UInt32) -> String = _ => "",
-  placeholder~ : String = "Record shortcut",
+  placeholder? : String,
   enabled~ : () -> Bool = always,
   show_label~ : Bool = true,
   width~ : Float = 200.0,
@@ -264,9 +264,11 @@ pub fn Ui::shortcut_input(
   node.bind_control_flags(() => control_flags(enabled(), 0U))
   let hint = () => {
     if live() {
-      "Press keys…"
+      self.word(PressKeys, "Press keys…")
     } else if caption().is_empty() {
-      placeholder
+      placeholder.unwrap_or_else(() => {
+        self.word(RecordShortcut, "Record shortcut")
+      })
     } else if !enabled() {
       // A key cap has no disabled look, so the chord is plain text in the disabled colour.
       caption()
@@ -293,14 +295,14 @@ pub fn Ui::shortcut_input(
   })
   self.driver.set_ax_role(node, Some(Button)) |> ignore
   self.bind_ax_label(sc, node, () => {
-    let text = if live() {
-      "recording"
+    if live() {
+      self.word(Recording(label), "\{label}, recording")
     } else if caption().is_empty() {
-      "none"
+      self.word(NoShortcut(label), "\{label}, none")
     } else {
-      caption()
+      let text = caption()
+      self.word(ShortcutLabel(label, text), "\{label}, \{text}")
     }
-    "\{label}, \{text}"
   })
   let start = () => {
     refused.set_if_changed("") |> ignore
@@ -356,7 +358,7 @@ pub fn Ui::shortcut_input(
       child,
       part_key(key, 0x434C4541UL),
       "×",
-      () => "Clear \{label}",
+      () => self.word(ClearField(label), "Clear \{label}"),
       () => set(0U),
       enabled,
       size=24.0,

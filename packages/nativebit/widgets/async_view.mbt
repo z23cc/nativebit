@@ -48,17 +48,21 @@ pub fn[T, E] Ui::async_view(
     layout=@engine.LayoutStyle::default().with_w(Pt(0)).with_h(Pt(0)),
   )
   self.driver.set_ax_role(status, Some(Status)) |> ignore
-  let mut said = ""
+  let mut said : () -> String = () => ""
   let announcement = sc.memo(() => {
     said = match value.get() {
-      Idle => ""
-      Loading(None, _) => "Loading"
+      Idle => () => ""
+      Loading(None, _) => () => self.word(Loading, "Loading")
       // The value stays on show. An app that polls must not repeat itself.
       Loading(Some(_), _) => said
-      Ready(_) => "Loaded"
-      Failed(error, _) => "Load failed: " + message(error)
+      Ready(_) => () => self.word(Loaded, "Loaded")
+      Failed(error, _) =>
+        () => {
+          let reason = message(error)
+          self.word(Failure(reason), "Load failed: " + reason)
+        }
     }
-    said
+    said()
   })
   self.bind_ax_label(sc, status, () => announcement.get())
   @signal.show_in(sc, panel, () => value.get() is Loading(None, _), child => {
@@ -98,7 +102,7 @@ pub fn[T, E] Ui::async_view(
         self.callout(
           child,
           box,
-          () => "Load failed",
+          () => self.word(LoadFailed, "Load failed"),
           text=() => message(error()),
           tone=Danger,
           build=body => {
@@ -106,7 +110,7 @@ pub fn[T, E] Ui::async_view(
               child,
               self.row(child, body),
               part_key(key, 0x52545259UL),
-              () => "Retry",
+              () => self.word(Retry, "Retry"),
               () => value.refetch(),
             )
             |> ignore

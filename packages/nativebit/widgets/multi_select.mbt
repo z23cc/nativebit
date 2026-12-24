@@ -43,7 +43,10 @@ fn Ui::tag_box(
         child,
         part_key(key, 0x58425554UL),
         "×",
-        () => "Remove \{label()}",
+        () => {
+          let name = label()
+          self.word(Remove(name), "Remove \{name}")
+        },
         () => if can() { remove() },
         can,
       )
@@ -265,8 +268,8 @@ pub fn Ui::multi_select(
   model : @signal.Signal[SelectModel],
   parts~ : SelectParts = SelectParts::new(),
   placeholder~ : String = "",
-  search_label~ : String = "Search",
-  empty_label~ : String = "No matches",
+  search_label? : String,
+  empty_label? : String,
   max_tags~ : Int32 = 3,
   enabled~ : () -> Bool = always,
   visible_rows~ : Int32 = 8,
@@ -357,7 +360,7 @@ pub fn Ui::multi_select(
       s,
       row,
       part_key(key, 0x4D53414CUL),
-      () => "Select all",
+      () => self.word(SelectAll, "Select all"),
       () => select_all(graph.untrack(matches)),
       enabled=() => {
         let keys = selected()
@@ -372,7 +375,7 @@ pub fn Ui::multi_select(
       s,
       row,
       part_key(key, 0x4D53434CUL),
-      () => "Clear",
+      () => self.word(Clear, "Clear"),
       clear,
       enabled=() => selected().any(removable),
       focusable=false,

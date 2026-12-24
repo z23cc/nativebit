@@ -76,7 +76,10 @@ pub fn Ui::callout(
         border_width: 0.0,
       },
     )
-    self.bind_ax_label(sc, close, () => "Dismiss \{title()}")
+    self.bind_ax_label(sc, close, () => {
+      let name = title()
+      self.word(Dismiss(name), "Dismiss \{name}")
+    })
   }
   node
 }

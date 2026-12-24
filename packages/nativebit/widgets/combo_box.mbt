@@ -65,8 +65,8 @@ pub fn Ui::combo_box(
   model : @signal.Signal[SelectModel],
   parts~ : SelectParts = SelectParts::new(),
   placeholder~ : String = "",
-  search_label~ : String = "Search",
-  empty_label~ : String = "No matches",
+  search_label? : String,
+  empty_label? : String,
   enabled~ : () -> Bool = always,
   visible_rows~ : Int32 = 8,
   width~ : Float = 200.0,
@@ -229,8 +229,8 @@ fn Ui::combo_layer(
   trigger : @signal.NodeHandle,
   key : UInt64,
   label : String,
-  search_label : String,
-  empty_label : String,
+  search_label : String?,
+  empty_label : String?,
   source : @signal.Memo[Array[SelectOption]],
   selected : () -> UInt64,
   model : @signal.Signal[SelectModel],
@@ -275,8 +275,8 @@ fn Ui::combo_popup(
   trigger : @signal.NodeHandle,
   key : UInt64,
   label : String,
-  search_label : String,
-  empty_label : String,
+  search_label : String?,
+  empty_label : String?,
   source : @signal.Memo[Array[SelectOption]],
   selected : () -> UInt64,
   model : @signal.Signal[SelectModel],
@@ -446,12 +446,14 @@ fn Ui::combo_popup(
     search,
     part_key(key, 0x434D425F494E5055UL),
     buffer,
-    label=search_label,
     show_label=false,
     width~,
     input_h=field_h,
     layout=l => { ..l.with_w(Pt(0.0)), flex_grow: 1.0, },
   )
+  self.bind_ax_label(sc, field, () => {
+    search_label.unwrap_or_else(() => self.word(Search, "Search"))
+  })
   @signal.show_in(sc, search, () => source.get().length() > fit.get(), buttons => {
     let pair = self.new_box(buttons, 0UL, layout={
       ..@engine.LayoutStyle::default(),
@@ -553,7 +555,7 @@ fn Ui::combo_popup(
     self.new_text(
       empty_scope,
       part_key(key, 0x434D425F4E4F4E45UL),
-      () => empty_label,
+      () => empty_label.unwrap_or_else(() => self.word(NoMatches, "No matches")),
       size=m => m.font_size_pt,
       color=p => p.text_muted,
       layout={ ..@engine.LayoutStyle::default(), flex_shrink: 0.0, },

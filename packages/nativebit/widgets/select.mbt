@@ -377,13 +377,11 @@ fn Ui::select_pager(
   self.driver.on_action(btn, () => dispatch(Page(if previous { -1 } else { 1 })))
   |> ignore
   self.driver.set_ax_role(btn, Some(Button)) |> ignore
-  self.driver.set_ax_label(
-    btn,
+  self.bind_ax_label(panel_scope, btn, () => {
     if previous {
-      "Previous options"
+      self.word(PreviousOptions, "Previous options")
     } else {
-      "Next options"
-    },
-  )
-  |> ignore
+      self.word(NextOptions, "Next options")
+    }
+  })
 }

@@ -148,7 +148,7 @@ fn Ui::adjust_grip(
   self.bind_ax_slider(
     sc,
     node,
-    label,
+    () => label,
     () => {
       let (l, v, h) = bounds()
       (v - l) / (h - l).max(0.001)

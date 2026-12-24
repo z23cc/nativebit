@@ -1307,6 +1307,7 @@ pub fn Ui::progress_circle(Self, @signal.Scope, @signal.NodeHandle, UInt64, Stri
 pub fn Ui::radio_group(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Choice], () -> UInt64, (UInt64) -> Unit, enabled? : () -> Bool, direction? : @engine.FlexDirection, gap? : Float) -> @signal.NodeHandle
 pub fn Ui::range_calendar(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> DateRange?, (DateRange) -> Unit, min? : CalendarDate, max? : CalendarDate, selectable? : (CalendarDate) -> Bool, week_start? : WeekStart, today? : () -> CalendarDate?, enabled? : () -> Bool, months? : Int32, width? : Float) -> @signal.NodeHandle
 pub fn Ui::range_slider(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> (Double, Double), ((Double, Double)) -> Unit, on_commit? : ((Double, Double)) -> Unit, min? : Double, max? : Double, step? : Double, min_distance? : Double, page_steps? : Int32, enabled? : () -> Bool, vertical? : Bool, logarithmic? : Bool, width_pt? : Float, format_value? : (Double) -> String) -> @signal.NodeHandle
+pub fn Ui::required(Self) -> (String) -> String
 pub fn Ui::responsive_stack(Self, @signal.Scope, @signal.NodeHandle, breakpoint~ : Float, gap? : Float, key? : UInt64, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::rich_bubble(Self, @signal.Scope, UInt64, RichEditor, word? : (String) -> String) -> Bool
 pub fn Ui::rich_editor(Self, @signal.Scope, @signal.NodeHandle, UInt64, RichEditor, height~ : () -> Float, max_height? : () -> Float, padding? : Float, label? : String, placeholder? : String, read_only? : () -> Bool, image? : (@richdoc.Picture) -> @signal.ImageSource?, highlight? : (@markdown.CodeBlock, Palette) -> Array[@engine.TextRun], keys? : Array[(UInt32, RichAction)], on_link? : (@richdoc.Link) -> Unit) -> @signal.NodeHandle
@@ -1364,6 +1365,7 @@ pub fn Ui::video(Self, @signal.Scope, @signal.NodeHandle, @signal.VideoPort, () 
 pub fn Ui::wheel_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[WheelColumn], rows? : Int32, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::with_metrics(Self, @signal.Signal[Metrics]) -> Self
 pub fn Ui::with_theme(Self, @signal.Scope, () -> Theme) -> Self
+pub fn Ui::with_words(Self, (WidgetText, String) -> String) -> Self
 pub fn Ui::zoom_controls(Self, @signal.Scope, @signal.NodeHandle, UInt64, ZoomPan, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::zoom_pan(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, ZoomPan, (@signal.Scope, @signal.NodeHandle) -> Unit, size? : () -> (Float, Float), extent? : () -> @nativebit.Rect, moved_by? : (() -> ZoomPan) -> Unit, navigation_keys? : Bool, enabled? : () -> Bool, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 
@@ -1385,6 +1387,49 @@ pub struct WheelColumn {
   width : Float
 }
 pub fn WheelColumn::new(String, () -> Int32, (Int32) -> String, () -> Int32, (Int32) -> Unit, disabled? : (Int32) -> Bool, wrap? : Bool, width? : Float) -> Self
+
+pub enum WidgetText {
+  CommandTitle
+  SearchPrompt
+  NoCommands
+  Searching
+  Results(String, Int32)
+  Checked(String)
+  Mixed(String)
+  Unchecked(String)
+  Clear
+  ClearField(String)
+  Copy
+  Copied
+  CopyFailed
+  Busy(String)
+  Dismiss(String)
+  More(Int32)
+  Loading
+  Loaded
+  LoadFailed
+  Failure(String)
+  Retry
+  Remove(String)
+  SelectAll
+  Search
+  NoMatches
+  PreviousOptions
+  NextOptions
+  Required
+  InvalidNumber
+  Decrease(String)
+  Increase(String)
+  Minimum(String)
+  Maximum(String)
+  DecimalSeparator
+  Delete
+  RecordShortcut
+  PressKeys
+  Recording(String)
+  NoShortcut(String)
+  ShortcutLabel(String, String)
+}
 
 type ZoomPan
 pub fn ZoomPan::actual_size(Self, center? : (Double, Double)) -> Unit

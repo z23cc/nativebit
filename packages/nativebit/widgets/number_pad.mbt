@@ -15,6 +15,7 @@ priv enum PadDo {
 pub struct PadKey {
   label : String
   name : String
+  priv word : WidgetText?
   priv act : PadDo
 }
 
@@ -26,13 +27,22 @@ pub fn PadKey::insert(
   text~ : String = label,
   name~ : String = label,
 ) -> PadKey {
-  { label, name, act: Insert(text), }
+  { label, name, word: None, act: Insert(text), }
 }
 
 ///|
 /// Empties the text, for those who cannot hold the delete key.
-pub fn PadKey::clear(label~ : String = "C", name~ : String = "Clear") -> PadKey {
-  { label, name, act: Clear, }
+pub fn PadKey::clear(label~ : String = "C", name? : String) -> PadKey {
+  {
+    label,
+    name: name.unwrap_or("Clear"),
+    word: if name is None {
+      Some(Clear)
+    } else {
+      None
+    },
+    act: Clear,
+  }
 }
 
 ///|
@@ -42,7 +52,7 @@ pub fn PadKey::action(
   run : () -> Unit,
   name~ : String = label,
 ) -> PadKey {
-  { label, name, act: Run(run), }
+  { label, name, word: None, act: Run(run), }
 }
 
 ///|
@@ -187,7 +197,10 @@ pub fn Ui::number_pad(
   let separator = spec.separator.to_string()
   let left = match spec.left {
     None if spec.decimals > 0 =>
-      Some(PadKey::insert(separator, name="Decimal separator"))
+      Some({
+        ..PadKey::insert(separator, name="Decimal separator"),
+        word: Some(DecimalSeparator),
+      })
     own => own
   }
   let cells : Array[PadKey?] = Array::makei(9, i => {
@@ -195,7 +208,9 @@ pub fn Ui::number_pad(
   })
   cells.push(left)
   cells.push(Some(PadKey::insert("0")))
-  cells.push(Some({ label: "⌫", name: "Delete", act: Delete, }))
+  cells.push(
+    Some({ label: "⌫", name: "Delete", word: Some(Delete), act: Delete, }),
+  )
   for extra in spec.extra {
     cells.push(Some(extra))
   }
@@ -346,7 +361,11 @@ fn Ui::pad_button(
   )
   self.driver.set_ax_hidden(face, true) |> ignore
   self.driver.set_ax_role(node, Some(Button)) |> ignore
-  self.driver.set_ax_label(node, pad_key.name) |> ignore
+  if pad_key.word is Some(word) {
+    self.bind_ax_label(sc, node, () => self.word(word, pad_key.name))
+  } else {
+    self.driver.set_ax_label(node, pad_key.name) |> ignore
+  }
   if pad_key.act is Delete {
     let timer = self.driver.timer(sc, () => {
       // The release of a press that was held long enough has nothing left to do.

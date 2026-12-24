@@ -426,13 +426,17 @@ pub fn Ui::command_palette(
   model : @signal.Signal[CommandPaletteModel],
   items : () -> Array[CommandItem],
   on_run : (UInt32) -> Unit,
-  title~ : () -> String = () => "Command Palette",
-  placeholder~ : String = "Type a command",
-  empty_text~ : () -> String = () => "No matching commands",
+  title? : () -> String,
+  placeholder? : String,
+  empty_text? : () -> String,
   options? : CommandOptions,
   width~ : Float = 460.0,
   visible_rows~ : Int32 = 8,
 ) -> Bool {
+  let title = title.unwrap_or(() => self.word(CommandTitle, "Command Palette"))
+  let empty_text = empty_text.unwrap_or(() => {
+    self.word(NoCommands, "No matching commands")
+  })
   let details = options.map(o => o.details)
   let external = options.bind(o => o.searching)
   let busy = () => external is Some(read) && read()
@@ -583,9 +587,11 @@ pub fn Ui::command_palette(
         part_key(key, 0x50414C5F48454144UL),
         () => {
           if busy() {
-            "Searching…"
+            self.word(Searching, "Searching…")
           } else {
-            "\{title()} · \{total()} results"
+            let name = title()
+            let count = total()
+            self.word(Results(name, count), "\{name} · \{count} results")
           }
         },
         size=m => m.label_size_pt,
@@ -606,12 +612,16 @@ pub fn Ui::command_palette(
         panel,
         part_key(key, 0x50414C5F494E5055UL),
         buffer,
-        label=placeholder,
         show_label=false,
         width~,
         input_h=palette_field_h,
         layout=l => l.with_w(Pct(100.0)),
       )
+      self.bind_ax_label(s, field, () => {
+        placeholder.unwrap_or_else(() => {
+          self.word(SearchPrompt, "Type a command")
+        })
+      })
       self.driver.on_keys(
         field,
         () => {
@@ -796,9 +806,12 @@ pub fn Ui::command_palette(
             let name = match entry() {
               Some(it) =>
                 match info().checked {
-                  Some(Check(On)) | Some(Radio(true)) => it.title + ", checked"
-                  Some(Check(Mixed)) => it.title + ", mixed"
-                  Some(_) => it.title + ", unchecked"
+                  Some(Check(On)) | Some(Radio(true)) =>
+                    self.word(Checked(it.title), it.title + ", checked")
+                  Some(Check(Mixed)) =>
+                    self.word(Mixed(it.title), it.title + ", mixed")
+                  Some(_) =>
+                    self.word(Unchecked(it.title), it.title + ", unchecked")
                   None => it.title
                 }
               None => ""

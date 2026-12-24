@@ -145,15 +145,16 @@ pub fn Form::reset_validation(self : Form) -> Unit {
 ///|
 /// A validator that rejects empty and whitespace-only text.
 pub fn required(message : String) -> (String) -> String {
-  text => {
-    if text.iter().all(ch => ch.is_whitespace()) {
-      if message.is_empty() {
-        "Required"
-      } else {
-        message
-      }
-    } else {
-      ""
-    }
-  }
+  required_with(() => if message.is_empty() { "Required" } else { message })
+}
+
+///|
+/// A required-field validator that follows the widget language.
+pub fn Ui::required(self : Ui) -> (String) -> String {
+  required_with(() => self.word(Required, "Required"))
+}
+
+///|
+fn required_with(message : () -> String) -> (String) -> String {
+  text => if text.iter().all(ch => ch.is_whitespace()) { message() } else { "" }
 }

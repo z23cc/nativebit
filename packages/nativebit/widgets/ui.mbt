@@ -6,6 +6,7 @@ pub struct Ui {
   driver : @signal.SceneDriver
   palette : @signal.Signal[Palette]
   metrics : @signal.Signal[Metrics]
+  priv words : (WidgetText, String) -> String
   priv auto : Ref[UInt64]
 }
 
@@ -20,6 +21,7 @@ pub fn Ui::new(
     driver,
     palette: scope.signal(palette),
     metrics: scope.signal(metrics),
+    words: (_, english) => english,
     auto: Ref(0x7000_0000_0000_0000UL),
   }
 }
@@ -295,4 +297,61 @@ pub fn Ui::surface(
     node.bind_style_deltas(() => f(self.palette.get()))
   }
   node
+}
+
+///|
+/// Default widget copy, with the arguments needed to translate complete phrases.
+pub enum WidgetText {
+  CommandTitle
+  SearchPrompt
+  NoCommands
+  Searching
+  Results(String, Int32)
+  Checked(String)
+  Mixed(String)
+  Unchecked(String)
+  Clear
+  ClearField(String)
+  Copy
+  Copied
+  CopyFailed
+  Busy(String)
+  Dismiss(String)
+  More(Int32)
+  Loading
+  Loaded
+  LoadFailed
+  Failure(String)
+  Retry
+  Remove(String)
+  SelectAll
+  Search
+  NoMatches
+  PreviousOptions
+  NextOptions
+  Required
+  InvalidNumber
+  Decrease(String)
+  Increase(String)
+  Minimum(String)
+  Maximum(String)
+  DecimalSeparator
+  Delete
+  RecordShortcut
+  PressKeys
+  Recording(String)
+  NoShortcut(String)
+  ShortcutLabel(String, String)
+}
+
+///|
+fn Ui::word(self : Ui, key : WidgetText, english : String) -> String {
+  (self.words)(key, english)
+}
+
+///|
+/// Read the active language in words to update mounted controls.
+/// Return the English argument for any untranslated case.
+pub fn Ui::with_words(self : Ui, words : (WidgetText, String) -> String) -> Ui {
+  { ..self, words, }
 }

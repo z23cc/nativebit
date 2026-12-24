@@ -152,7 +152,7 @@ fn Ui::clear_choice(
       holder,
       part_key(trigger.key(), 0x434C52UL),
       () => "×",
-      () => "Clear",
+      () => self.word(Clear, "Clear"),
       run,
       enabled,
       false,

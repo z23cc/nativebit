@@ -331,7 +331,10 @@ pub fn Ui::avatar_group(
       child,
       0UL,
       size_pt,
-      () => "\{rest()} more",
+      () => {
+        let n = rest()
+        self.word(More(n), "\{n} more")
+      },
       () => "+\{rest()}",
       () => Neutral,
     )

@@ -48,3 +48,21 @@ language.set("zh-Hans")
 | cs | one、few、other |
 | he | one、two、other |
 | ar | zero、one、two、few、many、other |
+
+## 组件的默认文案
+
+`ui.with_words` 返回共享原窗口状态的 Ui。回调接收 `WidgetText` 和英文原文。应用可在这里读语言信号，按需翻译默认文字和读屏标签。显式传给组件的文字优先。带参数的键表示整句话，例如 `Results(title, count)`，译文可以调整顺序和复数形式。
+
+目录示例在各语言表里还定义了 `copy`、`copied` 和 `failed`。
+
+```moonbit
+let localized = ui.with_words((key, english) => match key {
+  Copy => texts.copy()
+  Copied => texts.copied()
+  CopyFailed => texts.failed()
+  _ => english
+})
+localized.copy_button(sc, body, 1118UL, () => texts.files(count=3)) |> ignore
+```
+
+已接入命令面板、表单输入、选项、标签、按钮和反馈组件。必填项用 `localized.required()`，已有的 `@widgets.required("请输入姓名")` 继续使用应用指定的提示。日期、时间等组件暂时保留原文。

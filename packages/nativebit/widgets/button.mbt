@@ -98,7 +98,7 @@ pub fn Ui::busy_button(
   variant~ : ControlVariant = if primary { Solid } else { Outline },
   tone~ : Tone = Accent,
   layout~ : (@engine.LayoutStyle) -> @engine.LayoutStyle = identity_layout,
-  busy_text~ : String = "Busy",
+  busy_text? : String,
   motion? : @signal.WorkbenchExt,
 ) -> @signal.NodeHandle {
   let node = self.button_body(
@@ -106,7 +106,16 @@ pub fn Ui::busy_button(
     parent,
     key,
     label,
-    () => if busy() { "\{label()}, \{busy_text}" } else { label() },
+    () => {
+      let name = label()
+      if !busy() {
+        name
+      } else if busy_text is Some(text) {
+        "\{name}, \{text}"
+      } else {
+        self.word(Busy(name), "\{name}, Busy")
+      }
+    },
     () => if enabled() && !busy() { on_press() },
     enabled,
     focusable,

@@ -433,7 +433,7 @@ pub fn Ui::slider(
   self.bind_ax_slider(
     sc,
     node,
-    label,
+    () => label,
     fraction,
     () => format_value((scale.decode)(slider_clamp(value(), min, max, step))),
     n => apply(Step(n)),
@@ -481,7 +481,7 @@ fn Ui::bind_ax_slider(
   self : Ui,
   sc : @signal.Scope,
   node : @signal.NodeHandle,
-  label : String,
+  label : () -> String,
   position : () -> Float,
   text : () -> String,
   by : (Int32) -> Unit,
@@ -490,8 +490,8 @@ fn Ui::bind_ax_slider(
   span : Double,
   pages : Int32,
 ) -> Unit {
-  self.driver.set_ax_label(node, label) |> ignore
   sc.effect(() => {
+    self.driver.set_ax_label(node, label()) |> ignore
     self.driver.set_ax_role(node, Some(Slider(position()))) |> ignore
     self.driver.set_ax_value(node, text()) |> ignore
   })

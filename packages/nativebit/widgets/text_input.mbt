@@ -251,7 +251,7 @@ fn Ui::text_input_with(
         }
       })
       |> ignore
-      self.driver.set_ax_label(clear, "Clear") |> ignore
+      self.bind_ax_label(child, clear, () => self.word(Clear, "Clear"))
       self.driver.set_ax_hidden(glyph, true) |> ignore
       clear
     })

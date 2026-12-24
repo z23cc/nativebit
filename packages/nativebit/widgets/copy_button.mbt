@@ -9,9 +9,9 @@ pub fn Ui::copy_button(
   parent : @signal.NodeHandle,
   key : UInt64,
   text : () -> String,
-  label~ : String = "Copy",
-  done~ : String = "Copied",
-  failed~ : String = "Copy failed",
+  label? : String,
+  done? : String,
+  failed? : String,
   enabled~ : () -> Bool = always,
   on_result? : (@signal.ClipboardResult) -> Unit,
 ) -> @signal.NodeHandle {
@@ -40,9 +40,10 @@ pub fn Ui::copy_button(
     key,
     () => {
       match result.get() {
-        None => label
-        Some(Done) => done
-        Some(Denied | Unavailable) => failed
+        None => label.unwrap_or_else(() => self.word(Copy, "Copy"))
+        Some(Done) => done.unwrap_or_else(() => self.word(Copied, "Copied"))
+        Some(Denied | Unavailable) =>
+          failed.unwrap_or_else(() => self.word(CopyFailed, "Copy failed"))
       }
     },
     () => {

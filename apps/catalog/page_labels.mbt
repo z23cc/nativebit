@@ -42,6 +42,15 @@ fn labels_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
       |> ignore
       ui.button(sc, row, 1117UL, () => "+", () => count.update(n => n + 1))
       |> ignore
+      let localized = ui.with_words((key, english) => {
+        match key {
+          Copy => texts.copy()
+          Copied => texts.copied()
+          CopyFailed => texts.failed()
+          _ => english
+        }
+      })
+      localized.copy_button(sc, row, 1118UL, files) |> ignore
     },
   )
   let tones : Array[(String, @widgets.Tone)] = [

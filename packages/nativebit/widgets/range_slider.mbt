@@ -239,7 +239,6 @@ pub fn Ui::range_slider(
         []
       }
     })
-    let part = if high { "maximum" } else { "minimum" }
     let move_to = (v : Double) => {
       if drag.peek() is None {
         let now = pair()
@@ -256,7 +255,13 @@ pub fn Ui::range_slider(
     self.bind_ax_slider(
       sc,
       t,
-      "\{label} \{part}",
+      () => {
+        if high {
+          self.word(Maximum(label), "\{label} maximum")
+        } else {
+          self.word(Minimum(label), "\{label} minimum")
+        }
+      },
       () => fraction(of_pair(pair())),
       () => format_value((scale.decode)(of_pair(pair()))),
       n => by(n)(),

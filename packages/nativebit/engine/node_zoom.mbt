@@ -197,3 +197,43 @@ pub fn Scene::window_rect(self : Scene, id : StableId) -> @nb.Rect? {
   guard self.is_valid(id) else { return None }
   Some(self.settled(id.idx, @nb.Rect::zero()).window_rect)
 }
+
+///|
+/// How the layout points of `id` map to the window once every spring has settled: `accepted_map` as
+/// it will be with what has moved since.
+pub fn Scene::window_map(self : Scene, id : StableId) -> Affine2D {
+  guard self.is_valid(id) else { return Affine2D::identity() }
+  self.settled_map(id.idx, @nb.Rect::zero()).0
+}
+
+///|
+/// The map of `slot` to the window, and what the clips around it leave of the window `vp`.
+fn Scene::settled_map(
+  self : Scene,
+  slot : Int32,
+  vp : @nb.Rect,
+) -> (Affine2D, @nb.Rect) {
+  let xforms = match self.cold {
+    Some({ springs: Some(st), .. }) => Some(st.base_xforms)
+    _ => None
+  }
+  let (_, _, m, clip) = self.compose_chain_for_slot(slot, xforms, vp)
+  (m, clip)
+}
+
+///|
+/// The part of `id` that is drawn in the window once every spring has settled: `window_rect` without
+/// what a box around it or an edge of the viewport cuts away, `None` when nothing of it is left.
+pub fn Scene::visible_rect(
+  self : Scene,
+  id : StableId,
+  viewport_w_pt : Float,
+  viewport_h_pt : Float,
+) -> @nb.Rect? {
+  guard self.is_valid(id) else { return None }
+  let (rect, clip) = self.settled_rect(
+    id.idx,
+    @nb.Rect::new(0.0, 0.0, viewport_w_pt, viewport_h_pt),
+  )
+  rect.intersect(clip)
+}

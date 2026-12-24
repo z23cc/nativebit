@@ -1,8 +1,8 @@
 ///|
 /// Questions about the text a node shows: where a point falls in it, and where a range of it is.
 ///
-/// Points and rects are logical pt in the viewport, with scroll offsets applied and layer
-/// animations left out. Answers come from the last layout, so a node whose text changed since then
+/// Points and rects are the layout's: logical pt in the viewport, with scroll offsets applied and
+/// transforms left out, which `accepted_map` and `window_map` bring to the window. Answers come from the last layout, so a node whose text changed since then
 /// has none until it is laid out again. A `TextInput` answers for the text inside it.
 
 ///|
@@ -79,8 +79,8 @@ pub fn Scene::text_range_at(
 
 ///|
 /// `text_position_at` for an end of a selection. It also says which line a position at a soft wrap
-/// is on, and past the end of a cut line it answers the end of what that line hides: the hidden
-/// text belongs to the `…`, which belongs to the last character before it.
+/// is on, and past the end of a cut line it answers the end of what that line hides, before its line
+/// break: the hidden text belongs to the `…`, which belongs to the last character before it.
 pub fn[T : TextLayoutPort] Scene::text_caret_at(
   self : Scene,
   shaper : T,
@@ -108,6 +108,9 @@ pub fn[T : TextLayoutPort] Scene::text_caret_at(
       }
       let mut end = pos
       while end < next && text[end] != 0x0A {
+        if text[end] == 0x0D && end + 1 < text.length() && text[end + 1] == 0x0A {
+          break
+        }
         end += 1
       }
       return Some((end, Downstream))
@@ -170,24 +173,6 @@ pub fn[T : TextLayoutPort] Scene::text_caret_rect(
 }
 
 ///|
-/// The part of the box of `id` that no box around it and no edge of the viewport cuts away,
-/// `None` when nothing of it is left.
-pub fn Scene::visible_rect(
-  self : Scene,
-  id : StableId,
-  viewport_w_pt : Float,
-  viewport_h_pt : Float,
-) -> @nb.Rect? {
-  guard self.abs_rect(id) is Some(rect) else { return None }
-  let (_, _, clip) = self.text_viewport_origin_and_clip(
-    id.idx,
-    viewport_w_pt,
-    viewport_h_pt,
-  )
-  rect.intersect(clip)
-}
-
-///|
 /// Draws `[start, end)` of the text of `id` as selected in `color`, until the overlays are cleared
 /// (`clear_all_text_overlays`) or the text is laid out again. Only the lines inside the viewport
 /// cost anything. A selected line break shows as a short stretch after its line.
@@ -201,14 +186,19 @@ pub fn[T : TextLayoutPort] Scene::paint_text_selection(
   viewport_w_pt : Float,
   viewport_h_pt : Float,
 ) -> Unit {
-  guard start < end && self.laid_out_text(id) is Some((slot, sp, _, _)) else {
+  guard start < end && self.laid_out_text(id) is Some((slot, sp, _, ty)) else {
     return
   }
-  let (_, ty, clip) = self.text_viewport_origin_and_clip(
-    slot, viewport_w_pt, viewport_h_pt,
+  let (map, clip) = self.settled_map(
+    slot,
+    @nb.Rect::new(0.0, 0.0, viewport_w_pt, viewport_h_pt),
   )
   guard clip.w > 0.0 && clip.h > 0.0 else { return }
-  let top = Float::from_double(clip.y.to_double() - ty)
+  // The lines are where layout put them, and the clip is where the window shows them.
+  let (_, clip_top) = map.unmap_point(clip.x, clip.y)
+  let (_, clip_bottom) = map.unmap_point(clip.x, clip.y + clip.h)
+  let top = clip_top - ty
+  let floor = clip_bottom - ty
   let text = self.texts[slot]
   let lo = align_utf16_down(text, start)
   let hi = align_utf16_up(text, end)
@@ -227,7 +217,7 @@ pub fn[T : TextLayoutPort] Scene::paint_text_selection(
   let quads : Array[OverlayQuad] = []
   for li in first..<lines.length() {
     let (y, bottom) = visual_line_band(lines, li)
-    if y >= top + clip.h || lines[li].utf16_start >= hi {
+    if y >= floor || lines[li].utf16_start >= hi {
       break
     }
     let spans = if lines[li].cut is Whole {

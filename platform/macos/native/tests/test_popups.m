@@ -3,6 +3,11 @@
 #include <assert.h>
 #include <stdio.h>
 static int failAt;
+static int tracing;
+#define NB_POPUP_TRACE(path, event) do { \
+  if (tracing) printf("POPUP_RAW %s type=%ld window=%ld at=%.1f,%.1f\n",path, \
+    (long)(event).type,(long)(event).windowNumber,(event).locationInWindow.x,(event).locationInWindow.y); \
+} while (0)
 #define NB_POPUP_FAIL(step) (failAt == (step))
 #import "platform/macos/native/nb_window_macos.m"
 
@@ -27,7 +32,10 @@ static void tick(void) {
   [CATransaction flush];
   NSEvent *event;
   while ((event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:NSDate.distantPast inMode:NSDefaultRunLoopMode dequeue:YES]))
-    [NSApp sendEvent:event];
+    {
+      if (event.type == NSEventTypeMouseMoved) NB_POPUP_TRACE("pump",event);
+      [NSApp sendEvent:event];
+    }
   [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
 }
 
@@ -117,28 +125,60 @@ static void checkHover(int64_t win, NbWindowContext *ctx, NbPopupPanel *panel, f
     puts("::warning::POPUP_HOVER did not run: this Mac does not let the test post pointer events");
     return;
   }
-  for (int offset = -15; offset <= 15; offset += 30) {
-    CGPoint loc = CGPointMake(pt.x + offset, NSMaxY(NSScreen.screens.firstObject.frame) - pt.y);
+  tracing = 1;
+  printf("POPUP_START active=%d key=%ld owner=%ld panel=%ld visible=%d ignores=%d moved=%d "
+         "tracking=%lu bounds=%s center=%.1f,%.1f hit=%ld\n",NSApp.active,(long)NSApp.keyWindow.windowNumber,
+         (long)ctx.nsWindow.windowNumber,(long)panel.windowNumber,panel.visible,panel.ignoresMouseEvents,
+         panel.acceptsMouseMovedEvents,(unsigned long)panel.contentView.trackingAreas.count,
+         NSStringFromRect(panel.contentView.visibleRect).UTF8String,pt.x,pt.y,
+         (long)[NSWindow windowNumberAtPoint:pt belowWindowWithWindowNumber:0]);
+  BOOL (^probe)(NSPoint,int) = ^BOOL(NSPoint target,int offset) {
+    uint64_t first = ctx.app.nextGroupHandle;
+    CGPoint loc = CGPointMake(target.x, NSMaxY(NSScreen.screens.firstObject.frame) - target.y);
     CGEventRef move = CGEventCreateMouseEvent(NULL,kCGEventMouseMoved,loc,kCGMouseButtonLeft);
     CGEventPost(kCGHIDEventTap,move);
     CFRelease(move);
     BOOL found = NO;
-    for (int i = 0; i < 100 && !found; ++i) {
+    for (int i = 0; i < 100; ++i) {
       tick();
-      for (NbEventGroup *group in ctx.app.eventGroups.allValues) {
+      for (; first < ctx.app.nextGroupHandle; ++first) {
+        NbEventGroup *group = ctx.app.eventGroups[@(first)];
         NSData *data = group.wireBytes;
         const uint8_t *p = data.bytes;
-        if (data.length != 32 || p[0] != 1 || p[20] != 1) continue;
-        float xy[2];
-        memcpy(xy,p+24,sizeof(xy));
-        if (fabs(xy[0]-x-40-offset) <= 1 && fabs(xy[1]-27) <= 1) found = YES;
+        if (!data.length) continue;
+        printf("POPUP_RECORD owner=%u bytes=%lu kind=%u",group.windowId,(unsigned long)data.length,p[0]);
+        if (data.length >= 32 && p[0] == 1) {
+          float xy[2];
+          memcpy(xy,p+24,sizeof(xy));
+          printf(" phase=%u pos=%.1f,%.1f",p[20],xy[0],xy[1]);
+          if (group.windowId == ctx.windowId && p[20] == 1 && fabs(xy[0]-x-40-offset) <= 1 &&
+              fabs(xy[1]-27) <= 1) found = YES;
+        }
+        puts("");
       }
+      if ((found || offset == 0) && i >= 4) break;
     }
-    assert(found && ctx.pointerInside && !panel.keyWindow);
-    nb_host_window_set_cursor(win,1);
-    tick();
-    assert(NSCursor.currentCursor == NSCursor.IBeamCursor);
-  }
+    NSPoint now = NSEvent.mouseLocation;
+    printf("POPUP_PROBE target=%.1f,%.1f actual=%.1f,%.1f active=%d key=%ld panelKey=%d "
+           "inside=%d visible=%d found=%d\n",target.x,target.y,now.x,now.y,NSApp.active,
+           (long)NSApp.keyWindow.windowNumber,panel.keyWindow,ctx.pointerInside,panel.visible,found);
+    return found && ctx.pointerInside && !panel.keyWindow;
+  };
+  // Preserve the original single jump in the log, then exercise entry from
+  // the active owner and a second move entirely inside the panel.
+  probe(NSMakePoint(pt.x-15,pt.y),-15);
+  [ctx.nsWindow makeKeyAndOrderFront:nil];
+  [NSApp activateIgnoringOtherApps:YES];
+  for (int i=0; i<100 && (!NSApp.active || !ctx.nsWindow.keyWindow); ++i) tick();
+  probe(NSMakePoint(NSMidX(ctx.nsWindow.frame),NSMidY(ctx.nsWindow.frame)),0);
+  BOOL entered = probe(NSMakePoint(pt.x-15,pt.y),-15);
+  BOOL moved = probe(NSMakePoint(pt.x+15,pt.y),15);
+  nb_host_window_set_cursor(win,1);
+  tick();
+  BOOL beam = NSCursor.currentCursor == NSCursor.IBeamCursor;
+  printf("POPUP_CURSOR beam=%d entered=%d moved=%d\n",beam,entered,moved);
+  tracing = 0;
+  assert(entered && moved && beam && ctx.nsWindow.keyWindow);
   puts("POPUP_HOVER outside owner -> text cursor");
 }
 

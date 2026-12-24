@@ -3,6 +3,10 @@
 #define NB_POPUP_FAIL(step) 0
 #endif
 
+#ifndef NB_POPUP_TRACE
+#define NB_POPUP_TRACE(path, event) ((void)0)
+#endif
+
 @interface NbPopupPanel : NSPanel
 @property(nonatomic,weak) NbWindowContext *owner;
 @property(nonatomic,strong) NbPresentTracker *tracker;
@@ -69,17 +73,29 @@ int32_t nb_popup_take_close(int64_t handle) {
        name:NSWorkspaceActiveSpaceDidChangeNotification object:nil];
 }
 
-- (void)mouseEntered:(NSEvent *)e { [self.owner.metalView mouseEntered:e]; }
+// Tracking areas can dispatch directly to the owner of an area in a non-key
+// panel. Crossing its boundary can also arrive without a separate move.
+- (void)mouseEntered:(NSEvent *)e {
+  NB_POPUP_TRACE("entered", e);
+  if (!self.visible || self.ignoresMouseEvents) return;
+  [self.owner.metalView mouseEntered:e];
+  [self.owner.metalView mouseMoved:e];
+}
+- (void)mouseMoved:(NSEvent *)e {
+  NB_POPUP_TRACE("tracking", e);
+  if (self.visible && !self.ignoresMouseEvents) [self.owner.metalView mouseMoved:e];
+}
 - (void)mouseExited:(NSEvent *)e { [self.owner.metalView mouseExited:e]; }
 - (void)cursorUpdate:(NSEvent *)e { [self.owner.metalView cursorUpdate:e]; }
 
 - (void)sendEvent:(NSEvent *)e {
+  NB_POPUP_TRACE("panel", e);
   NbMetalView *v = self.owner.metalView;
   uint8_t phase;
   switch (e.type) {
     case NSEventTypeLeftMouseDown: case NSEventTypeRightMouseDown: case NSEventTypeOtherMouseDown:
       phase = 0; break;
-    case NSEventTypeMouseMoved:
+    case NSEventTypeMouseMoved: [self mouseMoved:e]; return;
     case NSEventTypeLeftMouseDragged: case NSEventTypeRightMouseDragged: case NSEventTypeOtherMouseDragged:
       phase = 1; break;
     case NSEventTypeLeftMouseUp: case NSEventTypeRightMouseUp: case NSEventTypeOtherMouseUp:
@@ -88,7 +104,7 @@ int32_t nb_popup_take_close(int64_t handle) {
     default: [super sendEvent:e]; return;
   }
   if (self.visible && !self.ignoresMouseEvents)
-    [v enqueuePointerFromEvent:e phase:phase buttonNumber:e.buttonNumber useActiveSeq:e.type != NSEventTypeMouseMoved];
+    [v enqueuePointerFromEvent:e phase:phase buttonNumber:e.buttonNumber useActiveSeq:YES];
 }
 @end
 

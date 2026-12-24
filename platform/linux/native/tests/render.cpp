@@ -7,6 +7,11 @@
 #include "../../../common/tests/matrix_pixels.h"
 #include "../../../common/tests/video_pixels.h"
 #include "../../../common/tests/shadow_pixels.h"
+// llvmpipe rounds nested coverage one channel step apart at (56,39) after a 270 degree turn.
+#define NB_TT_STEPS 1
+#include "../../../common/tests/turn_pixels.h"
+#include "../../../common/tests/group_pixels.h"
+int nb_test_fail_blur(int);
 #include <cassert>
 #include <cstdio>
 #include <cmath>
@@ -381,14 +386,14 @@ int main() {
   paragraph(app, 200);
   paragraph(app, 10000);
   std::printf("%s · %s\n", glGetString(GL_RENDERER), glGetString(GL_VERSION));
-  assert(nb_host_app_caps(app) == (NB_CAP_ROUNDED_CLIP | NB_CAP_SHADOW | NB_CAP_BOX_FILL |
-                                   NB_CAP_OFFSCREEN_SURFACE | NB_CAP_SURFACE_TILE |
-                                   NB_CAP_R8_ICON_ATLAS | NB_CAP_PICTURE_MATRIX | NB_CAP_INK_FILL));
+  assert(nb_host_app_caps(app) == NB_CAP_ALL);
   assert(check_matrix_pixels(app));
   textures(app);
   boxes(app);
   assert(check_shadow_pixels(app));
-  if (nb_host_app_caps(app) & NB_CAP_BACKDROP_BLUR) assert(check_backdrop_blur_pixels(app, nullptr));
+  assert(check_group_pixels(app));
+  assert(check_backdrop_blur_pixels(app, nb_test_fail_blur));
+  assert(check_turn_pixels(app));
   basic(app);
   batch(app);
   nb_host_app_destroy(app);

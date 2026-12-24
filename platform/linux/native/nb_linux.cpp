@@ -25,9 +25,7 @@ namespace {
 using namespace nb_packet;
 using nb_damage::Rect;
 
-constexpr uint32_t caps = NB_CAP_ROUNDED_CLIP | NB_CAP_SHADOW | NB_CAP_BOX_FILL |
-                          NB_CAP_R8_ICON_ATLAS | NB_CAP_OFFSCREEN_SURFACE | NB_CAP_SURFACE_TILE |
-                          NB_CAP_PICTURE_MATRIX | NB_CAP_INK_FILL;
+constexpr uint32_t caps = NB_CAP_ALL;
 
 GLuint program(const char *vs, const char *fs) {
   GLuint id = glCreateProgram();
@@ -64,13 +62,55 @@ GLuint program(const char *vs, const char *fs) {
 #include "nb_layout.h"
 #include "nb_glyphs.h"
 
+#ifdef NB_LINUX_TEST
+int failAt = -1;
+bool failed = false;
+static bool failAllocation() {
+  if (failAt < 0 || failAt-- != 0) return false;
+  return failed = true;
+}
+#else
+static bool failAllocation() { return false; }
+#endif
+
+struct Buffer {
+  GLuint texture = 0, fbo = 0;
+
+  void release() {
+    glDeleteFramebuffers(1, &fbo);
+    glDeleteTextures(1, &texture);
+    *this = {};
+  }
+
+  bool allocate(int w, int h, GLenum format = GL_SRGB8_ALPHA8) {
+    if (format == GL_RGB10_A2 && failAllocation()) return false;
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexStorage2D(GL_TEXTURE_2D, 1, format, w, h);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    if (format == GL_RGB10_A2 && failAllocation()) { release(); return false; }
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+    if (glGetError() == GL_NO_ERROR &&
+        glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) return true;
+    release();
+    return false;
+  }
+};
+
+#include "nb_blur.h"
+
 struct Device : Textures {
+  BlurProgram blur{};
   GlyphCache glyphs;
   EGLDisplay display = EGL_NO_DISPLAY;
   EGLContext context = EGL_NO_CONTEXT;
-  GLuint shader = 0, instances = 0;
+  GLuint shader = 0, instances = 0, clips = 0;
   struct {
-    GLint viewport, inset, shadowOnly, spread, clipCount, clipBox, clipRadii;
+    GLint viewport, inset, shadowOnly, spread, stroke, steps, blurSource, tint;
     GLint mode, opacity, matrix, textOrigin, borderFill;
     GLint fill, fill4, fillKind, offsets, stops, fillCount;
   } u{};
@@ -84,6 +124,7 @@ struct Device : Textures {
     eglDestroyContext(display, context);
     context = EGL_NO_CONTEXT;
     shader = 0;
+    blur = {};
     atlas = 0;
     surfaces.clear();
     glyphs.reset(false);
@@ -121,7 +162,7 @@ struct Device : Textures {
       return false;
     }
     if (shader) return true;
-    shader = program(vertex, fragment);
+    shader = program((std::string(prologue)+vertex).c_str(), (std::string(prologue)+fragment).c_str());
     if (!shader) return false;
     u.textOrigin = glGetUniformLocation(shader, "textOrigin");
     u.borderFill = glGetUniformLocation(shader, "borderFill");
@@ -132,9 +173,12 @@ struct Device : Textures {
     u.inset = glGetUniformLocation(shader, "inset");
     u.shadowOnly = glGetUniformLocation(shader, "shadowOnly");
     u.spread = glGetUniformLocation(shader, "spread");
-    u.clipCount = glGetUniformLocation(shader, "clipCount");
-    u.clipBox = glGetUniformLocation(shader, "clipBox");
-    u.clipRadii = glGetUniformLocation(shader, "clipRadii");
+    u.stroke = glGetUniformLocation(shader, "stroke");
+    u.steps = glGetUniformLocation(shader, "steps");
+    u.blurSource = glGetUniformLocation(shader, "blurSource");
+    u.tint = glGetUniformLocation(shader, "tint");
+    glGenBuffers(1, &clips);
+    glBindBufferBase(GL_UNIFORM_BUFFER, 0, clips);
     u.fill = glGetUniformLocation(shader, "fill");
     u.fill4 = glGetUniformLocation(shader, "fill4");
     u.fillKind = glGetUniformLocation(shader, "fillKind");
@@ -155,48 +199,31 @@ struct App {
   Book book;
 };
 
-struct Buffer {
-  GLuint texture = 0, fbo = 0;
-
-  void release() {
-    glDeleteFramebuffers(1, &fbo);
-    glDeleteTextures(1, &texture);
-    *this = {};
-  }
-
-  bool allocate(int w, int h) {
-    glGenTextures(1, &texture);
-    glBindTexture(GL_TEXTURE_2D, texture);
-    glTexStorage2D(GL_TEXTURE_2D, 1, GL_SRGB8_ALPHA8, w, h);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glGenFramebuffers(1, &fbo);
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
-    if (glGetError() == GL_NO_ERROR &&
-        glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) return true;
-    release();
-    return false;
-  }
-};
-
 struct Target {
   Device &gpu;
   Book &book;
   int w, h;
   unsigned generation = 0;
-  Buffer image{};
+  Buffer image{}, group{};
+  Blur blurs[NB_BLUR_MAX_COUNT]{};
+  uint64_t groupAllocations = 0;
   bool accepted = false;
   nb_damage::Frame previous{};
   uint64_t painted = 0;
 
   ~Target() {
-    if (gpu.current() && generation == gpu.generation) image.release();
+    if (gpu.current() && generation == gpu.generation) {
+      image.release();
+      group.release();
+      for (auto &blur : blurs) blur.release();
+    }
   }
 
   bool ready() {
     if (!gpu.current()) return false;
     if (generation != gpu.generation) {
-      image = {};
+      image = group = {};
+      for (auto &blur : blurs) blur = {};
       accepted = false;
       previous = {};
       generation = gpu.generation;
@@ -231,11 +258,8 @@ void clear(uint32_t rgba) {
 }
 
 void setClip(Device &gpu, const NbClipUniform &clip) {
-  glUniform1i(gpu.u.clipCount, clip.count);
-  if (clip.count) {
-    glUniform4fv(gpu.u.clipBox, clip.count, clip.rects[0]);
-    glUniform4fv(gpu.u.clipRadii, clip.count, clip.radii[0]);
-  }
+  glBindBuffer(GL_UNIFORM_BUFFER, gpu.clips);
+  glBufferData(GL_UNIFORM_BUFFER, sizeof(clip), &clip, GL_STREAM_DRAW);
 }
 
 void setFill(Device &gpu, const Packet &packet, const NbSidecarEntry &e, uint32_t tag) {
@@ -253,7 +277,7 @@ void setFill(Device &gpu, const Packet &packet, const NbSidecarEntry &e, uint32_
 }
 
 // GLES 3.0 has no base instance. Point all four attributes into the same packet upload.
-void draw(Device &gpu, uint32_t first, uint32_t count, const NbSidecarEntry &e) {
+void draw(Device &gpu, uint32_t first, uint32_t count, const NbSidecarEntry &e, int vertices = 4) {
   bool shadow = e.kind == NB_EXT_SHADOW;
   glUniform1i(gpu.u.shadowOnly, shadow);
   glUniform1i(gpu.u.inset, shadow && e.p[1]);
@@ -263,7 +287,7 @@ void draw(Device &gpu, uint32_t first, uint32_t count, const NbSidecarEntry &e) 
     if (i < 2) glVertexAttribPointer(i, 4, GL_FLOAT, GL_FALSE, sizeof(NbQuad), offset);
     else glVertexAttribIPointer(i, 4, GL_UNSIGNED_INT, sizeof(NbQuad), offset);
   }
-  glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, count);
+  glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, vertices, count);
 }
 
 int Target::submit(const Packet &p, bool spill) {
@@ -276,11 +300,30 @@ int Target::submit(const Packet &p, bool spill) {
   if (p.sidecar.required_caps & ~caps) return NB_SUBMIT_UNSUPPORTED_FEATURE;
   if (!ready()) return NB_SUBMIT_RETRY;
   std::vector<NbQuad> prepared;
+  std::unordered_map<unsigned, unsigned> additional;
+  if (p.sidecar.required_caps & (NB_CAP_STROKES | NB_CAP_GROUP | NB_CAP_R8_ICON_ATLAS)) {
+    prepared.resize(h0.quad_count);
+    if (h0.quad_count) std::memcpy(prepared.data(), p.quads, h0.quad_count*sizeof(NbQuad));
+    for (unsigned i=0; i<p.sidecar.entry_count; ++i) {
+      auto e = record<NbSidecarEntry>(p.entries,i);
+      if (e.kind == NB_EXT_GROUP) {
+        additional[e.cmd_ordinal] = prepared.size();
+        auto &q = prepared.emplace_back();
+        std::memcpy(&q,e.p,8*sizeof(float));
+        q.border_width = read_wire<float>(e.p+8);
+      } else if (e.kind == NB_EXT_STROKES) {
+        static_assert(sizeof(NbQuad) == sizeof(NbStroke));
+        auto first = prepared.size();
+        additional[e.cmd_ordinal] = first;
+        prepared.resize(first+e.p[0]);
+        std::memcpy(prepared.data()+first,nb_stroke_records(p.extra,&p.sidecar,e.p[1]),e.p[0]*sizeof(NbStroke));
+      }
+    }
+  }
   if (p.sidecar.icon_epoch) {
     if (p.sidecar.icon_epoch != gpu.epoch) return NB_SUBMIT_NEED_ICON_REFRESH;
     if (!gpu.pack()) return NB_SUBMIT_RETRY;
-    prepared.resize(h0.quad_count);
-    std::memcpy(prepared.data(), p.quads, h0.quad_count * sizeof(NbQuad));
+
     for (unsigned i = 0; i < p.sidecar.entry_count; ++i) {
       auto e = record<NbSidecarEntry>(p.entries, i);
       if (e.kind != NB_EXT_ICON_QUAD) continue;
@@ -328,6 +371,12 @@ int Target::submit(const Packet &p, bool spill) {
     partial = nb_damage::eligible(next);
     if (partial && previous.header.flags) region = nb_damage::plan(previous, next);
   }
+  if ((p.sidecar.required_caps & NB_CAP_GROUP) && !group.fbo) {
+    if (!group.allocate(w,h)) return NB_SUBMIT_RETRY;
+    ++groupAllocations;
+    glBindFramebuffer(GL_FRAMEBUFFER,image.fbo);
+  }
+  unsigned panels = 0;
   painted = region.area();
   if (!painted) return NB_SUBMIT_ACCEPTED;
   glViewport(0, 0, w, h);
@@ -342,7 +391,10 @@ int Target::submit(const Packet &p, bool spill) {
   glUniform2f(gpu.u.viewport, float(w), float(h));
   Rect stack[kMaxClipDepth + 1]{region};
   NbClipMark marks[kMaxClipDepth]{};
-  NbClipUniform clip{};
+  NbClipUniform clip{}, outer{};
+  bool changed = true;
+  size_t groupDepth = 0;
+  unsigned groupQuad = 0;
   size_t depth = 0;
   unsigned ordinal = 0;
   scissor(region);
@@ -356,14 +408,35 @@ int Target::submit(const Packet &p, bool spill) {
     }
     if (c.tag == NB_CMD_PUSH_CLIP) {
       marks[depth] = nb_clip_mark(&clip);
-      nb_clip_push(&clip, &c, &e);
-      stack[depth + 1] = intersect(stack[depth], c);
+      bool visible = nb_clip_push(&clip, &c, &e);
+      stack[depth+1] = !visible ? Rect{} : clip.turns ? stack[depth] : intersect(stack[depth],c);
       scissor(stack[++depth]);
+      if (e.kind == NB_EXT_GROUP) {
+        groupDepth = depth;
+        groupQuad = additional.at(i);
+        outer = clip;
+        clip = {};
+        glBindTexture(GL_TEXTURE_2D,0);
+        glBindFramebuffer(GL_FRAMEBUFFER,group.fbo);
+        clear(0);
+      }
+      changed = true;
     } else if (c.tag == NB_CMD_POP_CLIP) {
+      if (depth == groupDepth) {
+        glBindFramebuffer(GL_FRAMEBUFFER,image.fbo);
+        glBindTexture(GL_TEXTURE_2D,group.texture);
+        glUniform1i(gpu.u.mode,3);
+        clip = outer;
+        setClip(gpu,clip);
+        draw(gpu,groupQuad,1,e);
+        groupDepth = 0;
+      }
+      changed = true;
       scissor(stack[--depth]);
       nb_clip_pop(&clip, &marks[depth]);
     } else if (stack[depth].area()) {
-      setClip(gpu, clip);
+      if (changed) setClip(gpu,clip);
+      changed = false;
       setFill(gpu, p, e, c.tag);
       if (c.tag == NB_CMD_DRAW_SHAPE) {
         glUniform1i(gpu.u.mode, 2);
@@ -375,7 +448,33 @@ int Target::submit(const Packet &p, bool spill) {
         continue;
       }
       int mode = 0;
-      if (e.kind == NB_EXT_ICON_QUAD) {
+      if (e.kind == NB_EXT_STROKES) {
+        auto s = nb_stroke_uniform(p.extra,&p.sidecar,&e,w,h);
+        glUniform1i(gpu.u.mode,-1);
+        glUniform4f(gpu.u.stroke,s.origin[0],s.origin[1],s.scale[0],s.scale[1]);
+        glUniform1i(gpu.u.steps,s.steps);
+        glUniform1f(gpu.u.opacity,s.opacity);
+        draw(gpu,additional.at(i),e.p[0],e,2*(s.steps+1));
+        continue;
+      } else if (e.kind == NB_EXT_BACKDROP_BLUR) {
+        NbBackdropBlur b{};
+        nb_read_backdrop_blur(&e,w,h,&b);
+        GLuint texture = blurs[panels++].render(b,gpu.blur,image.texture);
+        glUseProgram(gpu.shader);
+        glBindFramebuffer(GL_FRAMEBUFFER,image.fbo);
+        glBindTexture(GL_TEXTURE_2D,texture);
+        glViewport(0,0,w,h);
+        glEnable(GL_SCISSOR_TEST);
+        glEnable(GL_BLEND);
+        if (texture) {
+          NbBlurPanel panel{};
+          nb_blur_panel(&b,&panel);
+          glUniform4fv(gpu.u.blurSource,1,panel.source);
+          glUniform4fv(gpu.u.tint,1,panel.tint);
+          glUniform1f(gpu.u.opacity,panel.opacity);
+          mode = -2;
+        }
+      } else if (e.kind == NB_EXT_ICON_QUAD) {
         glBindTexture(GL_TEXTURE_2D, gpu.atlas);
         mode = 1;
         while (ordinal < p.sidecar.entry_count) {
@@ -412,6 +511,8 @@ int Target::submit(const Packet &p, bool spill) {
     gpu.lost = true;
     return NB_SUBMIT_RETRY;
   }
+  for (; panels<NB_BLUR_MAX_COUNT; ++panels)
+    if (blurs[panels].passes[0].fbo) blurs[panels].release();
   previous = partial ? std::move(next) : nb_damage::Frame{};
   accepted = true;
   return NB_SUBMIT_ACCEPTED;
@@ -482,6 +583,15 @@ uint32_t nb_host_offscreen_read_pixel(int64_t handle, int32_t x, int32_t y) {
 #include "nb_outline.inc"
 
 #ifdef NB_LINUX_TEST
+extern "C" uint64_t nb_test_group_allocations(int64_t target) {
+  return reinterpret_cast<Target *>(target)->groupAllocations;
+}
+int nb_test_fail_blur(int n) {
+  failAt = n;
+  bool hit = failed;
+  failed = false;
+  return hit;
+}
 unsigned nb_test_resets(int64_t app) { return reinterpret_cast<App *>(app)->device.glyphs.evictions; }
 std::string nb_test_identity(int64_t app, int slot) {
   return bookFor(app)->pending.at("nb-app-"+std::to_string(slot)).front().name;

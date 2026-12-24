@@ -861,9 +861,9 @@ fn nbax_valid_role_flags(
 
 ///|
 /// Mirrors `nb_ax_valid_relation` in `platform/common/nb_ax_wire.h`: on `TabPanel`/`ListBox`
-/// `row_index` is -1 or an earlier selected `Tab` / expanded `ComboBox`; on a v4 `Tooltip` it is
-/// -1 or any earlier node of role 1..20 or 25..36; on a v5 `ErrorMessage` it is -1 or an earlier
-/// invalid control (`aria-errormessage` is only honored while `aria-invalid` holds). On the v6
+/// `row_index` is -1 or an earlier selected `Tab` / expanded `ComboBox` or text field; on a v4
+/// `Tooltip` it is -1 or any earlier node of role 1..20 or 25..36; on a v5 `ErrorMessage` it is -1
+/// or an earlier invalid control (`aria-errormessage` is only honored while `aria-invalid` holds). On the v6
 /// roles row_index is a 1-based level, a position in basis points (-1 for an indeterminate
 /// `ProgressBar`) or -1. Callers pass 0/0 for the target unless `0 <= idx < current`.
 fn nbax_valid_relation(
@@ -909,8 +909,12 @@ fn nbax_valid_relation(
   if role == ax_role_tab_panel {
     target_role == ax_role_tab && (target_flags & ax_node_flag_selected) != 0U
   } else {
-    target_role == ax_role_combo_box &&
-    (target_flags & ax_node_flag_expanded) != 0U
+    target_role == ax_role_text_field ||
+    target_role == ax_role_text_area ||
+    (
+      target_role == ax_role_combo_box &&
+      (target_flags & ax_node_flag_expanded) != 0U
+    )
   }
 }
 

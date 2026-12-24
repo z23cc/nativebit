@@ -642,15 +642,19 @@ class NbUiaProvider final : public IRawElementProviderSimple,
         SetBool(pRetVal, true);
         break;
       case UIA_LabeledByPropertyId:
-        // A TabPanel is labelled by its selected Tab, a ListBox by its expanded ComboBox.
-        if (nb_has_relation_role(n.role) && n.row_index >= 0) {
+        // A TabPanel is labelled by its selected Tab, a ListBox by its expanded ComboBox. The list of
+        // a text field has a label of its own.
+        if (nb_has_relation_role(n.role) && n.row_index >= 0 &&
+            !nb_ax_role_is_text(snap->nodes[static_cast<size_t>(n.row_index)].role)) {
           pRetVal->vt = VT_UNKNOWN;
           pRetVal->punkVal = static_cast<IRawElementProviderSimple *>(new NbUiaProvider(
               sh_, epoch_, snap->nodes[static_cast<size_t>(n.row_index)].packed_id));
         }
         break;
       case UIA_ControllerForPropertyId:
-        if (n.role == NB_AX_ROLE_TAB || n.role == NB_AX_ROLE_COMBO_BOX) return ControllerFor(*snap, pRetVal);
+        if (n.role == NB_AX_ROLE_TAB || n.role == NB_AX_ROLE_COMBO_BOX || nb_ax_role_is_text(n.role)) {
+          return ControllerFor(*snap, pRetVal);
+        }
         break;
       // The owner of a Tooltip is described by it, and an invalid control by its first
       // ErrorMessage; each clears once the describing node, its relation or the INVALID bit goes.
@@ -1610,15 +1614,16 @@ void nb_raise(const std::shared_ptr<NbAxShared> &sh, NbUiaProvider *root, const 
   }
 }
 
-// The first active option whose ListBox popup belongs to the focused, expanded ComboBox, or the
-// first active item of the focused Tree.
+// The first active option whose ListBox popup belongs to the focused, expanded ComboBox or text field,
+// or the first active item of the focused Tree.
 int32_t nb_effective_focus(const NbAxSnapshot &snap) {
   const int32_t focused = snap.focused_idx;
   if (focused < 0) return focused;
   const NbAxNode &trigger = snap.nodes[static_cast<size_t>(focused)];
   const bool grid = trigger.role == NB_AX_ROLE_GRID;
   const bool tree = grid || trigger.role == NB_AX_ROLE_TREE;
-  if (!tree && (trigger.role != NB_AX_ROLE_COMBO_BOX || !nb_is_expanded(trigger))) return focused;
+  if (!tree && !nb_ax_role_is_text(trigger.role) &&
+      (trigger.role != NB_AX_ROLE_COMBO_BOX || !nb_is_expanded(trigger))) return focused;
   const uint32_t item_role = grid ? NB_AX_ROLE_TABLE_ROW : tree ? NB_AX_ROLE_TREE_ITEM : NB_AX_ROLE_LIST_OPTION;
   for (size_t i = 0; i < snap.nodes.size(); i++) {
     const NbAxNode &item = snap.nodes[i];

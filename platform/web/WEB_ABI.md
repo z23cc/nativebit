@@ -190,7 +190,7 @@ JS loads an entry with `startApp(canvas, mirror, wasmURL, { forceTextarea, initA
 | 13 RadioButton | `radio` | `true`/`false` from `CHECKED` |
 | 14 Switch | `switch` | `true`/`false` from `CHECKED` |
 
-- Roles `17` and `19` use `row_index` as a relation, not a position: `-1` means none; otherwise it must name an earlier node in the same snapshot, a `SELECTED` Tab (`16`) for a TabPanel and an `EXPANDED` ComboBox (`18`) for a ListBox. `decodeAx` reports it as `relation` and gives those nodes `rowIndex` `-1`. The wire adds no other topology rules; the app keeps options under their ListBox, tabs under their TabList and a single active option.
+- Roles `17` and `19` use `row_index` as a relation, not a position: `-1` means none; otherwise it must name an earlier node in the same snapshot, a `SELECTED` Tab (`16`) for a TabPanel and an `EXPANDED` ComboBox (`18`) or a text field (`3`, `4`) for a ListBox. A field keeps the DOM focus, names the active option in `aria-activedescendant` and passes the arrow keys and Enter on while it has one. `decodeAx` reports it as `relation` and gives those nodes `rowIndex` `-1`. The wire adds no other topology rules; the app keeps options under their ListBox, tabs under their TabList and a single active option.
 
 | Role | ARIA role | State attribute |
 | --- | --- | --- |

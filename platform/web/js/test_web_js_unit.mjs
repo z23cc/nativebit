@@ -2415,6 +2415,48 @@ async function testSearchableComboFocusAndKeys() {
   }, { initialAx: axSnapshot({ nodes: [trigger] }) });
 }
 
+async function testTextFieldWithAList() {
+  const area = { role: 4, flags: 11, label: "Notes" };
+  const list = [
+    { role: 10, flags: 1, label: "Insert" },
+    { role: 19, flags: 1, parent: 1, rowIndex: 0, label: "Insert" },
+    { role: 20, flags: 0x485, parent: 2, label: "Heading" },
+  ];
+  await withWebHostFixture(async ({ start, sessions, mirror, document }) => {
+    await start();
+    const [{ host, calls }] = sessions;
+    const field = mirror.firstElementChild;
+    const keys = ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Enter"];
+    const press = (key, fields = {}) =>
+      dispatchAx(mirror, field, "keydown", { key, ...fields }).defaultPrevented;
+    field.focus();
+    for (const key of keys) assert.equal(press(key), false);
+    assert.deepEqual(calls.splice(0), []);
+    publishAx(host, axSnapshot({ revision: 2, nodes: [area, ...list] }));
+    const [box] = mirror.children[1].children;
+    assert.equal(document.activeElement, field);
+    assert.equal(field.getAttribute("aria-controls"), box.id);
+    assert.equal(field.getAttribute("aria-activedescendant"), box.firstElementChild.id);
+    assert.equal(box.getAttribute("aria-label"), "Insert");
+    assert.equal(box.getAttribute("aria-labelledby"), null);
+    for (const key of keys) {
+      assert(press(key), key);
+      assert.deepEqual(calls.splice(0), [["key", keyCode(key), 0, 0, 0, "", "", 1, 0]], key);
+    }
+    // The input method and the browser keep theirs.
+    assert.equal(press("Enter", { isComposing: true }), false);
+    assert.equal(press("Enter", { shiftKey: true }), false);
+    assert.equal(press("a"), false);
+    assert.deepEqual(calls, []);
+    publishAx(host, axSnapshot({ revision: 3, nodes: [area] }));
+    assert.equal(field.getAttribute("aria-activedescendant"), null);
+    assert.equal(press("Enter"), false);
+  }, { initialAx: axSnapshot({ nodes: [area] }) });
+  const field = role => axSnapshot({ nodes: [{ role, flags: 1 }, { role: 19, flags: 1, rowIndex: 0 }] });
+  for (const role of [3, 4]) assert.equal(decodeAx(field(role)).nodes[1].relation, 0);
+  assert.throws(() => decodeAx(field(2)), RangeError);
+}
+
 async function testStandaloneListBox() {
   const nodes = active => [
     { role: 19, flags: 0x003, label: "Hour" },
@@ -3183,6 +3225,7 @@ await testWebHostTabAndComboRelations();
 await testWebHostTabAndComboActions();
 await testWebHostV6Roles();
 await testSearchableComboFocusAndKeys();
+await testTextFieldWithAList();
 await testStandaloneListBox();
 await testCompositionInAMirroredField();
 await testPopoverEscapeFromOpener();

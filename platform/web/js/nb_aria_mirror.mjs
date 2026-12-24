@@ -117,8 +117,8 @@ function stateAttributes(n, value) {
   return aria;
 }
 
-// Relations name owners by snapshot index: a TabPanel's selected Tab, a ListBox's ComboBox,
-// a Tooltip's trigger, or an ErrorMessage's invalid control.
+// Relations name owners by snapshot index: a TabPanel's selected Tab, a ListBox's ComboBox or text
+// field, a Tooltip's trigger, or an ErrorMessage's invalid control.
 function linkRelations(list) {
   const append = (aria, name, id) => { aria[name] = aria[name] ? aria[name] + " " + id : id; };
   for (const record of list) {
@@ -129,14 +129,15 @@ function linkRelations(list) {
       append(owner.aria, "aria-errormessage", record.el.id);
     } else if (owner) {
       append(owner.aria, "aria-controls", record.el.id);
-      record.aria["aria-labelledby"] = owner.el.id;
+      // The list of a text field has a label of its own.
+      if (owner.role > 4) record.aria["aria-labelledby"] = owner.el.id;
     }
     if (record.role === 19 && owner?.role === 18 && record.dialog && owner.dialog !== record.dialog) {
       record.dialog.picker = true;
     }
     const popup = list[record.parent];
     if (record.role === 20 && (record.flags & 0x400) && popup?.role === 19) {
-      // A ComboBox keeps the focus for its popup. A ListBox of its own holds it itself.
+      // A ComboBox or text field keeps the focus for its popup. A ListBox of its own holds it itself.
       (list[popup.relation] ?? popup).aria["aria-activedescendant"] = record.el.id;
     }
     if (record.role === AX_ROLE_TABLE_ROW && record.grid && (record.flags & 0x400)) popup.aria["aria-activedescendant"] = record.el.id;
@@ -211,13 +212,15 @@ export function createMirror(container, push, keyDown) {
       return;
     }
     if (!(flags & 1)) return;
-    // The browser edits the mirrored text. A field gets only the keys that edit nothing.
+    // The browser edits the mirrored text. A field gets only the keys that edit nothing, and those
+    // that its open list takes.
     if (role === 3 || role === 4 || role === AX_ROLE_SPIN_BUTTON && flags & 8) {
-      if (!mods && (key === "Escape" || (role === 3 || role === AX_ROLE_SPIN_BUTTON) &&
+      const list = record.aria["aria-activedescendant"];
+      if (!mods && (key === "Escape" || (role !== 4 || list) &&
           ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Enter"].includes(key))) {
         keyDown(event, record);
         // One line has no line break to insert, whether or not Enter meant something.
-        if (key === "Enter") event.preventDefault();
+        if (key === "Enter" || list) event.preventDefault();
       }
       return;
     }

@@ -837,8 +837,9 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
     return role == NB_AX_ROLE_TAB_LIST;
   }
   if (selector == @selector(accessibilityLinkedUIElements)) {
-    // An invalid control links to its error message, and that message links back to the control.
-    return role == NB_AX_ROLE_TAB || role == NB_AX_ROLE_COMBO_BOX ||
+    // An invalid control links to its error message, and that message links back to the control. A
+    // text field links to the list of its completions.
+    return role == NB_AX_ROLE_TAB || role == NB_AX_ROLE_COMBO_BOX || self.axRelSources.count > 0U ||
            (role == NB_AX_ROLE_ERROR_MESSAGE && self.axRelTarget != nil) ||
            [self nbLiveErrorMessage] != nil;
   }

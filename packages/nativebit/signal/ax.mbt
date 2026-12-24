@@ -904,7 +904,10 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
               out[owner].role
               is (Tab(true) | TabItem(true, _) | NavItem(true, _))
             ) ||
-            (role is ListBox && out[owner].role is ComboBox(true))
+            (
+              role is ListBox &&
+              out[owner].role is (ComboBox(true) | TextField | TextArea)
+            )
           )
         (if ok { owner } else { -1 }, 0)
       }

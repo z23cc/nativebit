@@ -1680,6 +1680,18 @@ int main(void) {
           @[view, NSAccessibilityLayoutChangedNotification], @[field, invalidChanged],
       ]);
 
+      // A text field links to the list of its completions while there is one.
+      NbAxNodeRecord completed[ERROR_RECORD_COUNT + 1];
+      memcpy(completed, cleared, sizeof(cleared));
+      completed[ERROR_RECORD_COUNT] =
+          nb_test_make_rec(1099ULL, -1, NB_AX_ROLE_LIST_BOX, 0, 0, 20, 20, NB_AX_NODE_FLAG_ENABLED);
+      completed[ERROR_RECORD_COUNT].row_index = FIELD;
+      assert(nb_test_publish_nbax_v3(winH, axSerial++, completed, ERROR_RECORD_COUNT + 1, errorPool) == 1);
+      assert([field isAccessibilitySelectorAllowed:linkedSelector]);
+      assert([[field accessibilityLinkedUIElements] isEqualToArray:@[ctx.axElementsById[@1099ULL]]]);
+      assert(nb_test_publish_nbax_v3(winH, axSerial++, cleared, ERROR_RECORD_COUNT, errorPool) == 1);
+      assert(![field isAccessibilitySelectorAllowed:linkedSelector]);
+
       nb_test_publish_and_expect_notifications(
           winH, NB_AX_VERSION_V7, axSerial++, cleared, ERROR_RECORD_COUNT, errorPool, 0);
       posted = g_nb_test_ax_notifications_posted;

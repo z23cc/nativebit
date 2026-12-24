@@ -185,6 +185,21 @@ test "NBAX v3 decoder rejects illegal role and flag combinations" {
 }
 
 ///|
+test "a ListBox may belong to a text field, a TabPanel may not" {
+  for owner in ([TextField, TextArea] : Array[@host.AxRole]) {
+    let linked = (role : @host.AxRole) => {
+      let snap = nbax_v3_snapshot([
+        nbax_v3_node(1UL, owner),
+        nbax_v3_node(2UL, role, row_index=0),
+      ])
+      let bytes = @host.encode_nbax_v7(snap, 1U, Map([])).bytes
+      @host.decode_nbax_v7(bytes).unwrap().nodes[1].row_index
+    }
+    assert_eq((linked(ListBox), linked(TabPanel)), (0, -1))
+  }
+}
+
+///|
 test "NBAX v3 decoder validates TabPanel and ListBox relationships" {
   let snap = nbax_v3_snapshot([
     nbax_v3_node(1UL, Button),
@@ -208,6 +223,7 @@ test "NBAX v3 decoder validates TabPanel and ListBox relationships" {
     (3, 0, "TabPanel links to Button"),
     (3, 1, "TabPanel links to an unselected Tab"),
     (6, 5, "ListBox links to a collapsed ComboBox"),
+    (6, 0, "ListBox links to Button"),
   ]
   for entry in cases {
     let (node, target, description) = entry

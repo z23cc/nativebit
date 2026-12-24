@@ -1,7 +1,8 @@
 ///|
 /// Names the control a `TabPanel` or `ListBox` belongs to. The relation is
-/// published while that control is a selected `Tab` or an expanded `ComboBox`
-/// that precedes the node in the tree; otherwise `row_index` is `-1`. A
+/// published while that control is a selected `Tab`, an expanded `ComboBox` or
+/// a text field that precedes the node in the tree; otherwise `row_index` is
+/// `-1`. A field keeps the focus while its list says which option is active. A
 /// `Tooltip` names the earlier control it describes.
 pub fn SceneDriver::set_ax_owner(
   self : SceneDriver,

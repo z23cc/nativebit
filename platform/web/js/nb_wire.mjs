@@ -171,7 +171,8 @@ const axSizes = {36:8, [AX_ROLE_COLUMN_HEADER]:12, [AX_ROLE_ROW_HEADER]:8,
 const invalidRoles = [3, 4, 11, 13, 14, 18, AX_ROLE_SPIN_BUTTON];
 const flagRoles = { 0x800: invalidRoles, 0x40: [11, 13, 14], 0x80: [16, 20], 0x100: [18], 0x400: [20] };
 const focusableRoles = [11, 12, 13, 14, 16, 18];
-// Roles 17 and 19 carry a relation in row_index: the selected Tab and the expanded ComboBox.
+// Roles 17 and 19 carry a relation in row_index: the selected Tab and the expanded ComboBox, or the
+// text field (3, 4) that a ListBox completes.
 // A v4 Tooltip (21) names its trigger, any earlier node that is no overlay (21..24), whatever its flags.
 const relationTarget = { 17: [16, 0x80], 19: [18, 0x100], 21: [0, 0], 24: [0, 0x800] };
 // v6 roles 25..36: allowed flags, then the least (-1) and greatest (the least) row_index.
@@ -223,7 +224,7 @@ export function decodeAx(bytes, version = AX_VERSION) {
     if (target) {
       const related = nodes[rowIndex];
       check(rowIndex === -1 || (rowIndex >= 0 && rowIndex < n && (target[0] ?
-        related.role === target[0] && (related.flags & target[1]) :
+        related.role === target[0] && (related.flags & target[1]) || role === 19 && (related.role === 3 || related.role === 4) :
         role === 24 ? invalidRoles.includes(related.role) && (related.flags & target[1]) : related.role <= 20 || related.role > 24)),
         "invalid NBAX relation");
     }

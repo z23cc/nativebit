@@ -1146,7 +1146,24 @@ void test_uia_v3(int64_t app) {
   check_relation(panel, tab, false);
   check_relation(list, combo, false);
 
+  // A text field is the same as an expanded ComboBox, but its list has a label of its own.
+  const AxNodeSpec expanded_combo = nodes[combo];
+  nodes[combo].role = NB_AX_ROLE_TEXT_AREA;
+  nodes[combo].flags = enabled | focused;
+  nodes[combo].row_index = 0;
   nodes[list].row_index = combo;
+  publish_nodes(combo);
+  check_focus(other_option);
+  VARIANT list_label{};
+  CHECK(providers[list]->GetPropertyValue(UIA_LabeledByPropertyId, &list_label) == S_OK);
+  CHECK(list_label.vt == VT_EMPTY);
+  VARIANT completions{};
+  CHECK(providers[combo]->GetPropertyValue(UIA_ControllerForPropertyId, &completions) == S_OK);
+  CHECK(completions.vt == (VT_UNKNOWN | VT_ARRAY));
+  check_uia_provider_array(completions.parray, nodes[list].pk);
+  CHECK(VariantClear(&completions) == S_OK);
+  nodes[combo] = expanded_combo;
+
   nodes[other_option].flags &= ~active;
   publish_nodes(combo);
   check_focus(combo);

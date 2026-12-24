@@ -10,6 +10,10 @@ static inline int nb_ax_valid_version(uint16_t version) {
   return version == NB_AX_VERSION_V7;
 }
 
+static inline int nb_ax_role_is_text(uint32_t role) {
+  return role == NB_AX_ROLE_TEXT_FIELD || role == NB_AX_ROLE_TEXT_AREA;
+}
+
 // The v5 controls whose value can be rejected, so NB_AX_NODE_FLAG_INVALID and an ErrorMessage
 // owner relationship are meaningful on them (aria-invalid parity).
 static inline int nb_ax_role_allows_invalid(uint32_t role) {
@@ -114,6 +118,8 @@ static inline int nb_ax_valid_relation(uint32_t role, int32_t idx, uint32_t curr
     return nb_ax_role_allows_invalid(target_role) && (target_flags & NB_AX_NODE_FLAG_INVALID) != 0;
   if (role == NB_AX_ROLE_TAB_PANEL)
     return target_role == NB_AX_ROLE_TAB && (target_flags & NB_AX_NODE_FLAG_SELECTED) != 0;
+  // The list of completions of a text field, which keeps the focus.
+  if (nb_ax_role_is_text(target_role)) return 1;
   return target_role == NB_AX_ROLE_COMBO_BOX && (target_flags & NB_AX_NODE_FLAG_EXPANDED) != 0;
 }
 

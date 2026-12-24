@@ -3,9 +3,17 @@
 pub fn Scroll::snap(
   self : Scroll,
   item_pt? : Double,
+  children? : ScrollAlign,
+  near? : Double,
   vertical~ : Bool = true,
 ) -> Unit {
   let mut seen = self.user_scrolls()
+  if self.driver.wheel_slot(self.node) is Some(slot) {
+    slot.touch = Some(() => {
+      seen = self.user_scrolls()
+      self.timer.stop()
+    })
+  }
   self.node
   .scope()
   .effect(() => {
@@ -15,11 +23,48 @@ pub fn Scroll::snap(
     let axis = (v : (Double, Double)) => if vertical { v.1 } else { v.0 }
     let page = axis(self.viewport())
     let step = item_pt.unwrap_or(page)
-    guard step.is_finite() && step >= 1.0 else { return }
+    guard page > 0 else { return }
     let at = if vertical { y } else { x }
     let end = axis(self.content()) - page
-    let target = (at / step).round() * step
-    let to = if end - at < (target - at).abs() { end } else { target }
+    guard end > 0 else { return }
+    let to = if children is Some(align) {
+      let scene = self.driver.scene
+      let port = self.node.id()
+      let mut best = at
+      let mut distance = end + 1
+      for id in scene.children_ids(port) {
+        guard scene.rect_within(id, port) is Some(r) && !r.is_empty() else {
+          continue
+        }
+        let len = (if vertical { r.h } else { r.w }).to_double()
+        let pos = if vertical {
+          r.y.to_double()
+        } else {
+          self.direction().offset(r.x.to_double(), page - len)
+        }
+        let target = (at + scroll_delta(pos, len, page, align)).clamp(
+          min=0,
+          max=end,
+        )
+        let d = (target - at).abs()
+        if d < distance {
+          best = target
+          distance = d
+        }
+      }
+      best
+    } else {
+      guard step.is_finite() && step >= 1.0 else { return }
+      let target = (at / step).round() * step
+      if end - at < (target - at).abs() {
+        end
+      } else {
+        target
+      }
+    }
+    if near is Some(limit) && (!limit.is_finite() || (to - at).abs() > limit) {
+      return
+    }
     if to != at {
       if vertical {
         self.set_offset(x, to, smooth=true)

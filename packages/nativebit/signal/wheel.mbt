@@ -43,6 +43,7 @@ const SMART : UInt32 = 0x4000U
 
 ///|
 priv struct WheelSlot {
+  mut touch : (() -> Unit)?
   mut rotate : ((RotationEvent) -> Bool)?
   mut pressure : ((PressureEvent) -> Bool)?
   mut wheel : ((WheelEvent) -> Bool)?
@@ -206,6 +207,7 @@ fn SceneDriver::wheel_slot(self : SceneDriver, node : NodeHandle) -> WheelSlot? 
     return Some(slot)
   }
   let slot = WheelSlot::{
+    touch: None,
     wheel: None,
     pinch: None,
     rotate: None,
@@ -318,6 +320,16 @@ fn SceneDriver::make_wheel_hook(self : SceneDriver) -> WheelHook {
     take: (ev, now) => {
       if (ev.mods & (ROTATE | PRESSURE)) != 0U {
         return trackpad(ev)
+      }
+      // A stationary finger can stop snapping without claiming either axis.
+      if ev.precise && ev.phase is Began && ev.mods == 0U {
+        scene.offer_wheel_ext(ev.x, ev.y, id => {
+          if nodes.get(pack_id(id)) is Some({ touch: Some(stop), .. }) {
+            stop()
+            return true
+          }
+          false
+        })
       }
       let unmarked = ev.phase is None && ev.momentum is None
       let goes_on = if unmarked {

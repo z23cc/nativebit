@@ -8,6 +8,10 @@
 - 横排用 `vertical=false`，`item_pt` 是固定宽度，`viewport_h` 是视口高度。用左右键、滚轮或横向触控板手势浏览。两个方向都支持 Home、End、回车和空格。PageUp 和 PageDown 按完整可见的行数翻页，扣除吸顶标题遮挡的部分，至少移动一行。
 - 对独立视口调用一次 `list.scroll.snap(item_pt=40)`，松手且惯性结束后对齐到最近的固定间距。省略间距则按页对齐，横排加 `vertical=false`。开启减少动态效果时直接对齐，不播放动画。
 
+## 按子节点吸附
+
+对普通滚动容器调用 `area.scroll.snap(children=Center, vertical=false, near=18)`，横向滚动结束时若离某张卡片的居中位置不超过 18 点就吸附。省略 `near` 则总是吸附。用 `Start` 对齐起边，`End` 对齐末边。取直接子节点的实际布局，适用于卡片宽度不一、有间隔、尺寸会变化的情况。传入 `children` 时忽略固定间距。等系统惯性结束才移动，手指重新按住即可中断。
+
 ## 行内输入
 
 `Ui::lazy_list` 和可编辑数据表自动保留含焦点的行。固定行高的 `Ui::list`、`mount_virtual_list` 和变高的 `mount_var_list` 在行内有输入框时，挂载后调用一次 `list.keep_focus(driver)`。滚出窗口时最多多留一行，`window()` 不计它。继续输入会把行带回视口，Tab 和 Shift+Tab 走到相邻记录的控件。切换焦点、删除记录后释放屏幕外的旧行。可筛选的列表请绑定记录键，避免编辑落到同一行号的新记录。

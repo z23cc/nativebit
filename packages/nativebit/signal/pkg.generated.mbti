@@ -1160,7 +1160,7 @@ pub fn Scroll::offset(Self) -> (Double, Double)
 pub fn Scroll::pull_refresh(Self, threshold? : Double, (() -> Unit) -> Unit) -> () -> (Double, Bool)
 pub fn Scroll::scroll_by(Self, Double, Double, smooth? : Bool) -> Unit
 pub fn Scroll::set_offset(Self, Double, Double, smooth? : Bool) -> Unit
-pub fn Scroll::snap(Self, item_pt? : Double, vertical? : Bool) -> Unit
+pub fn Scroll::snap(Self, item_pt? : Double, children? : ScrollAlign, near? : Double, vertical? : Bool) -> Unit
 pub fn Scroll::user_scrolls(Self) -> Int32
 pub fn Scroll::variable_row(Self, VarListHandle, Int32, align? : ScrollAlign, smooth? : Bool) -> Unit
 pub fn Scroll::viewport(Self) -> (Double, Double)

@@ -1395,7 +1395,12 @@ fn SceneDriver::apply_key_inner(
       self.log.record(L1)
       return L1
     }
-    if f is Doc(t, _) && self.edit_field(f, _ => (t.chord)(ev)) {
+    if f is Doc(t, _) && (t.chord)(ev) is Some(act) {
+      self.edit_field(f, _ => {
+        act()
+        true
+      })
+      |> ignore
       self.log.record(L3)
       return L3
     }

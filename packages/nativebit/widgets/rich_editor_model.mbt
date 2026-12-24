@@ -290,7 +290,7 @@ fn RichEditor::target(self : RichEditor) -> @signal.TextTarget {
         self.send(update)
       }
     },
-    chord: ev => self.view is Some(view) && view.chord(ev),
+    chord: ev => self.view.bind(view => view.chord(ev)),
     key: ev => self.key(ev),
     select_all: () => self.run(SelectAll) |> ignore,
     copy: cut => {

@@ -251,7 +251,8 @@ pub fn SignalWebDriver::push_scroll(
 ///
 /// Returns the tier that took it: `0`–`7` for `L0`–`L4` and `Unhandled`, `8`
 /// for a key queued behind a frame in flight. A queued Ctrl or Meta chord the
-/// last accepted keymap matches returns `9`: the page claims it now, before
+/// last accepted keymap matches, or a key that the focused field has a meaning
+/// of its own for, returns `9`: the page claims it now, before
 /// the browser acts on it, though it is dispatched once the frame settles.
 /// Plain typing is never claimed while queued.
 ///
@@ -334,15 +335,20 @@ fn SignalWebDriver::push_key_to(
     L4 => 6
     Unhandled => 7
     Queued =>
-      if chord &&
-        selector == 0U &&
-        composing == 0 &&
-        driver
-        .scene()
-        .resolve_keymap_dispatch(
-          @engine.normalize_chord(code, mods, unmod_text),
-        )
-        is Command(_) {
+      if composing == 0 &&
+        (
+          (
+            chord &&
+            selector == 0U &&
+            driver
+            .scene()
+            .resolve_keymap_dispatch(
+              @engine.normalize_chord(code, mods, unmod_text),
+            )
+            is Command(_)
+          ) ||
+          driver.has_key_meaning(ev)
+        ) {
         9
       } else {
         8

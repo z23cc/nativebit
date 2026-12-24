@@ -552,6 +552,7 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::frame_ext(Self, T, viewport_w? :
 pub fn SceneDriver::frame_ext_hook(Self) -> FrameExtHook?
 pub fn SceneDriver::frame_ms(Self) -> UInt64
 pub fn SceneDriver::graph(Self) -> Graph
+pub fn SceneDriver::has_key_meaning(Self, KeyInput) -> Bool
 pub fn SceneDriver::has_pending_action(Self, (HostAction) -> Bool) -> Bool
 pub fn SceneDriver::has_proposal(Self) -> Bool
 pub fn SceneDriver::held_frames(Self) -> Int32
@@ -865,7 +866,7 @@ pub fn TextRegion::takes_press(Self, Float, Float) -> Bool
 pub(all) struct TextTarget {
   mirror : (UInt32) -> TextMirror
   edit : (HostEdit) -> Unit
-  chord : (KeyInput) -> Bool
+  chord : (KeyInput) -> (() -> Unit)?
   key : (KeyInput) -> Bool
   select_all : () -> Unit
   copy : (Bool) -> String?

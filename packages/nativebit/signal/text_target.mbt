@@ -67,9 +67,10 @@ pub(all) struct TextTarget {
   /// What the host is shown in this session.
   mirror : (UInt32) -> TextMirror
   edit : (HostEdit) -> Unit
-  /// A key that means something to this field in particular, asked for before `key`. Whether it took
-  /// it: then nobody else acts on it, a browser neither.
-  chord : (KeyInput) -> Bool
+  /// What a key does that means something to this field in particular, asked for before `key`. Then
+  /// nobody else acts on it, a browser neither, which has to know at once also while the key waits
+  /// for a frame. So asking changes nothing.
+  chord : (KeyInput) -> (() -> Unit)?
   /// A selector of the platform, or a key that it has none for. Whether the field took it.
   key : (KeyInput) -> Bool
   select_all : () -> Unit
@@ -199,6 +200,13 @@ fn SceneDriver::target_edit(
     (target.edit)(edit)
     true
   })
+}
+
+///|
+/// Whether the field with the focus has a meaning of its own for a key. A host asks for one that
+/// waits in the queue. The answer is for the focus as it is now.
+pub fn SceneDriver::has_key_meaning(self : SceneDriver, ev : KeyInput) -> Bool {
+  self.focused_field() is Some(Doc(t, _)) && (t.chord)(ev) is Some(_)
 }
 
 ///|

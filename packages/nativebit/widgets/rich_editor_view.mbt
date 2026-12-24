@@ -397,39 +397,36 @@ fn plain_mods(ev : @signal.KeyInput) -> UInt32 {
 }
 
 ///|
-/// Whether it took a key for which the app or the editor has a meaning of its own, whatever the
-/// platform makes of it.
-fn RichView::chord(self : RichView, ev : @signal.KeyInput) -> Bool {
+/// What a key does for which the app or the editor has a meaning of its own, whatever the platform
+/// makes of it.
+fn RichView::chord(self : RichView, ev : @signal.KeyInput) -> (() -> Unit)? {
   let editor = self.editor
   let chord = @engine.normalize_chord(ev.key_code, ev.mods, ev.chars)
-  if self.keys.get(chord) is Some(action) {
-    match action {
-      Run(command) => editor.run(command) |> ignore
-      Undo => editor.undo() |> ignore
-      Redo => editor.redo() |> ignore
-    }
-    editor.reveal()
-    return true
-  }
   let extends = (ev.mods & @engine.mod_shift) != 0U
   let mods = plain_mods(ev)
   let primary = mods == editor.driver.primary_mod()
   let is_mac = editor.driver.primary_mod() == @engine.mod_meta
   // On macOS Home and End are for the whole document, and elsewhere for the line.
   let whole = primary || is_mac
-  match ev.key_code {
-    k if k == @engine.vk_page_up && mods == 0U =>
-      self.places.page(false, extends~)
-    k if k == @engine.vk_page_down && mods == 0U =>
-      self.places.page(true, extends~)
-    k if (k == @engine.vk_up && primary && is_mac) ||
-      (k == @engine.vk_home && whole) => self.go(self.edge(false), extends~)
-    k if (k == @engine.vk_down && primary && is_mac) ||
-      (k == @engine.vk_end && whole) => self.go(self.edge(true), extends~)
-    _ => return false
+  let act : () -> Unit = match (self.keys.get(chord), ev.key_code) {
+    (Some(Run(command)), _) => () => editor.run(command) |> ignore
+    (Some(Undo), _) => () => editor.undo() |> ignore
+    (Some(Redo), _) => () => editor.redo() |> ignore
+    (_, k) if k == @engine.vk_page_up && mods == 0U =>
+      () => self.places.page(false, extends~)
+    (_, k) if k == @engine.vk_page_down && mods == 0U =>
+      () => self.places.page(true, extends~)
+    (_, k) if (k == @engine.vk_up && primary && is_mac) ||
+      (k == @engine.vk_home && whole) =>
+      () => self.go(self.edge(false), extends~)
+    (_, k) if (k == @engine.vk_down && primary && is_mac) ||
+      (k == @engine.vk_end && whole) => () => self.go(self.edge(true), extends~)
+    _ => return None
   }
-  editor.reveal()
-  true
+  Some(() => {
+    act()
+    editor.reveal()
+  })
 }
 
 ///|

@@ -92,13 +92,14 @@ static void method(GDBusConnection *,const char *,const char *,const char *,cons
     const char *body;
     g_variant_get_child(params,1,"u",&prior);
     g_variant_get_child(params,4,"&s",&body);
-    assert(prior==(shown ? 81u : 0u) && !std::strcmp(body,"&lt;a&gt;"));
+    if (shown>=2) assert(shown==closed+1);
+    assert(prior==(shown==1 ? 81u : 0u) && !std::strcmp(body,"&lt;a&gt;"));
     ++shown;
     g_dbus_method_invocation_return_value(inv,g_variant_new("(u)",81u));
   } else {
     uint32_t id;
     g_variant_get(params,"(u)",&id);
-    assert(id==81);
+    assert(id==81 && shown==closed+2);
     ++closed;
     g_dbus_method_invocation_return_value(inv,nullptr);
   }
@@ -148,6 +149,23 @@ static void services(int64_t app) {
   nb_notify_send(q,6,3,notice,1);
   wait(1);
   assert(shown==2 && closed==1);
+  // At most 64 live tickets per service queue.
+  auto other=nb_services_new(app);
+  for (int i=1;i<=50;++i) {
+    nb_notify_send(q,i,2,notice,7);
+    nb_notify_send(other,i,3,notice,1);
+  }
+  for (auto queue:{q,other}) for (int i=1;i<=50;++i) {
+    int code,ticket;
+    while (!(ticket=nb_services_take(queue,&code))) {
+      NbDispatchEntry entry;
+      nb_host_poll_dispatch(app,50,&entry,1);
+    }
+    assert(ticket==i && code==1);
+  }
+  assert(shown==52 && closed==51);
+  nb_services_close(other);
+  puts("LINUX_NOTIFY_FIFO_PASS");
   nb_notify_close();
   g_dbus_connection_unregister_object(bus,reg);
   g_dbus_node_info_unref(info);

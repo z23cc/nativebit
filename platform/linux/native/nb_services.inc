@@ -126,12 +126,12 @@ void nb_notify_close() { notices.reset(); }
 void nb_notify_send(int64_t q,int ticket,int op,const uint16_t *s,int n) {
   auto job=new Notice(q,ticket,op);
   job->fields=parts(s,n);
-  auto worker=g_thread_try_new("nb-notify",[](void *data) -> void * {
+  // One FIFO consumer owns the replacement IDs across show and withdraw.
+  static auto worker=g_thread_pool_new([](void *data,void *) {
     std::unique_ptr<Notice> request(static_cast<Notice *>(data));
     request->done(request->run());
-    return nullptr;
-  },job,nullptr);
-  if (worker) g_thread_unref(worker);
+  },nullptr,1,TRUE,nullptr);
+  if (worker) g_thread_pool_push(worker,job,nullptr);
   else { job->done(-1); delete job; }
 }
 }

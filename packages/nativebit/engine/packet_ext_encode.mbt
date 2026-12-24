@@ -1056,29 +1056,37 @@ fn Scene::draw_surface(
       if cap_surface_on && spec.surface.is_valid() {
         let ord = enc.push_surface_quad(squad, eff_opacity)
         if ord >= 0 {
+          // The quad is in device pixels before rotation, so a turn cannot change magnification.
+          let flags = if watch is Some(w) && w.enlarged(quad) {
+            spec.wire_flags() | surface_nearest
+          } else {
+            spec.wire_flags()
+          }
+          sidecar.req_caps = sidecar.req_caps | need
           if (effective_caps & host_cap_picture_matrix) != 0U &&
             self.cold is Some({ ext: Some({ matrices: Some(m), .. }), .. }) &&
             m.get(pk) is Some(matrix) {
-            sidecar.req_caps = sidecar.req_caps | need | host_cap_picture_matrix
+            sidecar.req_caps = sidecar.req_caps | host_cap_picture_matrix
             sidecar.entries.push(
               PictureQuad(
                 ord.reinterpret_as_uint(),
                 spec.surface.id,
                 spec.surface.gen,
                 op_u16,
-                spec.wire_flags(),
+                flags,
                 matrix,
               ),
             )
             return
           }
-          sidecar.push_surface_quad(
-            ord.reinterpret_as_uint(),
-            spec.surface.id,
-            spec.surface.gen,
-            op_u16,
-            spec.fit,
-            straight_alpha=spec.straight_alpha,
+          sidecar.entries.push(
+            SurfaceQuad(
+              ord.reinterpret_as_uint(),
+              spec.surface.id,
+              spec.surface.gen,
+              op_u16,
+              flags,
+            ),
           )
         }
       } else {

@@ -87,7 +87,7 @@ pub(all) enum SidecarEntry {
     UInt32, // surface_gen (> 0)
     UInt32, // opacity_u16 (0..65535)
     UInt32,
-  ) // p3: fit (0=Stretch, 1=TopLeft1to1, 2=Tile) | (straight_alpha << 8)
+  ) // p3: fit (0=Stretch, 1=TopLeft1to1, 2=Tile) | (straight_alpha << 8) | (nearest << 9)
   FillQuad(
     UInt32, // cmd_ordinal -> NB_CMD_DRAW_QUAD_RANGE(first, 1)
     FillShape,
@@ -778,7 +778,7 @@ pub fn decode_sidecar_ext(
       if surface_id == 0U ||
         surface_gen == 0U ||
         op_word >> 16 != 0U ||
-        flags_word >> 9 != 0U {
+        flags_word >> 10 != 0U {
         raise InvalidEntryPayload(ei)
       }
       guard SurfaceFit::from_wire(flags_word & 0xFFU) is Some(fit) else {
@@ -976,3 +976,6 @@ pub fn decode_sidecar_ext(
     }),
   )
 }
+
+///|
+let surface_nearest : UInt32 = 0x200U

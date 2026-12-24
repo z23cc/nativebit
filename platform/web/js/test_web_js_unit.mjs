@@ -653,7 +653,7 @@ function testExtensions() {
   assert.deepEqual(Array.from(entries[2].p.slice(0, 4)), [23, 51, 0x9801, 1]);
   assert.throws(() => decodeExt(bytes.subarray(0, -1)), RangeError);
   // A repeated surface and its bit go together.
-  for (const [caps, fit, ok] of [[39, 0x102, true], [39, 2, true], [7, 2, false], [39, 1, false], [39, 3, false], [39, 0x202, false]]) {
+  for (const [caps, fit, ok] of [[39, 0x102, true], [39, 2, true], [7, 2, false], [39, 1, false], [39, 3, false], [39, 0x202, true], [39, 0x402, false]]) {
     u32(12, caps);
     u32(surface + 20, fit);
     if (ok) assert.equal(decodeExt(bytes).entries[2].p[3], fit);

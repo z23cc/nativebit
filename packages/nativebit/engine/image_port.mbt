@@ -9,6 +9,8 @@ pub(all) enum ImageFormat {
   Jpeg
   Webp
   Gif
+  Avif
+  Jxl
   Svg
 }
 
@@ -44,7 +46,7 @@ pub(all) struct ImageHeader {
   /// The EXIF orientation, 1 to 8. `0` when the file carries metadata that only
   /// the decoder reads, so that the picture may turn out sideways.
   orientation : Int32
-  /// How long each frame of an animated GIF shows, in milliseconds; one entry
+  /// How long each frame of an animation shows, in milliseconds; one entry
   /// for a still image.
   delays_ms : Array[Int32]
   /// How many times the animation plays, `0` for forever.
@@ -90,7 +92,7 @@ fn has_tag(b : Bytes, at : Int32, tag : Bytes) -> Bool {
 }
 
 ///|
-/// Reads the size of a PNG, JPEG, WebP or GIF file, and the frames of a GIF,
+/// Reads the size of a raster file and the frame times of GIF, APNG and WebP,
 /// without decoding a pixel. Raises `UnknownFormat`, `Corrupt`, or `TooLarge`
 /// for a file of more than `max_pixels`, so that a small file that unpacks
 /// into gigabytes is refused before any decoder allocates for it. An SVG gets the size 0: only
@@ -107,6 +109,10 @@ pub fn read_image_header(
     gif_header(bytes)
   } else if has_tag(bytes, 0, b"RIFF") && has_tag(bytes, 8, b"WEBP") {
     webp_header(bytes)
+  } else if has_tag(bytes, 0, b"\xff\x0a") {
+    jxl_size(bytes, 0, bytes.length())
+  } else if has_tag(bytes, 4, b"JXL \r\n\x87\n") || avif_brand(bytes) {
+    boxes(bytes, 0, bytes.length(), 0)
   } else if is_svg(bytes) {
     return still(Svg, 0, 0, 0)
   } else {
@@ -189,9 +195,11 @@ fn png_header(b : Bytes) -> ImageHeader raise ImageError {
   let mut turn = 1
   let mut at = 33
   while at + 8 <= b.length() && b[at].to_int() < 0x80 {
+    if has_tag(b, at + 4, b"acTL") {
+      return animation(b, still(Png, be32(b, 16), be32(b, 20), 0))
+    }
     if has_tag(b, at + 4, b"eXIf") {
       turn = 0
-      break
     }
     let next = at.to_int64() +
       12L +
@@ -246,7 +254,12 @@ fn webp_header(b : Bytes) -> ImageHeader raise ImageError {
     let w = le16(b, 24) | (b[26].to_int() << 16)
     let h = le16(b, 27) | (b[29].to_int() << 16)
     let has_exif = (b[20].to_int() & 0x08) != 0
-    still(Webp, w + 1, h + 1, if has_exif { 0 } else { 1 })
+    let header = still(Webp, w + 1, h + 1, if has_exif { 0 } else { 1 })
+    if (b[20].to_int() & 2) != 0 {
+      animation(b, header)
+    } else {
+      header
+    }
   } else if has_tag(b, 12, b"VP8L") && b[20] == b'\x2f' {
     let bits = le16(b, 21).reinterpret_as_uint() |
       (le16(b, 23).reinterpret_as_uint() << 16)

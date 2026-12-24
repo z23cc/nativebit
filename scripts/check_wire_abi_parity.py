@@ -730,6 +730,7 @@ def main() -> int:
         ("NB_EXT_ROUNDED_CLIP", "ext_kind_rounded_clip"),
         ("NB_EXT_ICON_QUAD", "ext_kind_icon_quad"),
         ("NB_EXT_SURFACE_QUAD", "ext_kind_surface_quad"),
+        ("NB_SURFACE_NEAREST", "surface_nearest"),
         ("NB_EXT_FILL_QUAD", "ext_kind_fill_quad"),
         ("NB_FILL_LINEAR", "fill_linear"),
         ("NB_FILL_RADIAL", "fill_radial"),
@@ -767,7 +768,7 @@ def main() -> int:
 
     mismatches: list[str] = []
     wire_js = (REPO_ROOT / "platform/web/js/nb_wire.mjs").read_text(encoding="utf-8")
-    js_vals = dict(re.findall(r"^export const (AX_\w+) = (0x[\da-fA-F]+|\d+);", wire_js, re.MULTILINE))
+    js_vals = dict(re.findall(r"^export const (AX_\w+|surface_nearest) = (0x[\da-fA-F]+|\d+);", wire_js, re.MULTILINE))
     for c_name, mbt_name in parity_pairs:
         cv = c_vals.get(c_name)
         mv = mbt_vals.get(mbt_name)
@@ -777,7 +778,7 @@ def main() -> int:
             mismatches.append(f"missing MoonBit constant {mbt_name}")
         elif cv != mv:
             mismatches.append(f"mismatch {c_name}={cv} vs {mbt_name}={mv}")
-        if mbt_name.startswith("AX_") and int(js_vals.get(mbt_name, "-1"), 0) != cv:
+        if (mbt_name.startswith("AX_") or mbt_name == "surface_nearest") and int(js_vals.get(mbt_name, "-1"), 0) != cv:
             mismatches.append(f"missing or mismatched JS constant {mbt_name} in nb_wire.mjs")
     mismatches += stroke_shape_mismatches()
     mismatches += web_consumer_mismatches(c_vals.get("NB_AX_VERSION_V7"))

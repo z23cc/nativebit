@@ -48,6 +48,8 @@ pub impl @engine.ImagePort for WebImagePort with fn open(self, bytes, format) {
     Png => "image/png"
     Jpeg => "image/jpeg"
     Webp => "image/webp"
+    Avif => "image/avif"
+    Jxl => "image/jxl"
     Gif => "image/gif"
     // `@graphics.install_svg` draws them.
     Svg => return 0

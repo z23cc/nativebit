@@ -752,8 +752,97 @@ void image_pixel(int64_t app, int32_t ticket, const int32_t *wh, int32_t x, int3
   }
 }
 
+// The penultimate patch replaces the whole canvas. Earlier patches have invalid
+// deflate streams but valid CRCs, so replaying even one of them will fail.
+std::vector<uint8_t> seek_png() {
+  std::vector<uint8_t> file(kApng.begin(), kApng.begin() + 33);
+  auto word = [&](uint32_t value) {
+    for (int i = 24; i >= 0; i -= 8)
+      file.push_back(static_cast<uint8_t>(value >> i));
+  };
+  auto finish = [&](size_t n) {
+    uint32_t c = ~0U;
+    for (size_t i = file.size() - n - 4; i < file.size(); ++i) {
+      c ^= file[i];
+      for (int j = 0; j < 8; ++j)
+        c = (c >> 1) ^ ((c & 1) ? 0xedb88320U : 0U);
+    }
+    word(~c);
+  };
+  word(8);
+  word(0x6163544c); // acTL
+  word(10000);
+  word(0);
+  finish(8);
+  file.insert(file.end(), kApng.begin() + 53, kApng.begin() + 124);
+  for (uint32_t i = 1; i < 10000; ++i) {
+    word(26);
+    word(0x6663544c); // fcTL
+    word(i * 2 - 1);
+    const auto from = kApng.begin() + (i == 9998 ? 65 : 136);
+    file.insert(file.end(), from, from + 22);
+    finish(26);
+    const auto data = kApng.begin() + (i == 9998 ? 99 : 174);
+    const uint32_t n = i == 9998 ? 21U : 25U;
+    word(n + 4);
+    word(0x66644154); // fdAT
+    word(i * 2);
+    file.insert(file.end(), data, data + n);
+    if (i < 9998) file[file.size() - n] = 0;
+    finish(n + 4);
+  }
+  file.insert(file.end(), kApng.end() - 12, kApng.end());
+  return file;
+}
+
+void test_more_images(int64_t app) {
+  int32_t wh[4]{};
+  for (const auto *bytes : {&kApng, &kAnimatedWebp}) {
+    const int id = open_image(app, *bytes);
+    const int status = decode_image(app, id, 2, 2048, wh);
+    if (status != NB_IMAGE_UNSUPPORTED || bytes != &kAnimatedWebp) {
+      CHECK(status == NB_IMAGE_READY && wh[0] == 6 && wh[1] == 2);
+      image_pixel(app, id, wh, 0, 0, {0, 0, 255, 255}, 0);
+      image_pixel(app, id, wh, 2, 0, {0, 0, 0, 0}, 0);
+      image_pixel(app, id, wh, 5, 0, {255, 0, 0, 255}, 0);
+      CHECK(decode_image(app, id, 0, 2048, wh) == NB_IMAGE_READY);
+      image_pixel(app, id, wh, 0, 0, {255, 0, 0, 255}, 0);
+    }
+    nb_host_image_close(app, id);
+  }
+  const int seek = open_image(app, seek_png());
+  CHECK(decode_image(app, seek, 9999, 2048, wh) == NB_IMAGE_READY);
+  image_pixel(app, seek, wh, 2, 0, {255, 0, 0, 255}, 0);
+  nb_host_image_close(app, seek);
+  for (const auto *bytes : {&kTinyJxl, &kTinyAvif}) {
+    const int id = open_image(app, *bytes);
+    const int status = decode_image(app, id, 0, 1, wh);
+    CHECK(status == NB_IMAGE_UNSUPPORTED || (status == NB_IMAGE_READY && wh[0] == 1 && wh[1] == 1));
+    nb_host_image_close(app, id);
+  }
+  auto broken = kTestRgb;
+  const char magic[] = "acsp";
+  auto signature = std::search(broken.begin(), broken.end(), magic, magic + 4);
+  CHECK(signature != broken.end());
+  *signature = 0;
+  const int original = open_image(app, broken);
+  CHECK(decode_image(app, original, 0, 8, wh) == NB_IMAGE_READY);
+  image_pixel(app, original, wh, 0, 0, {60, 90, 195, 255}, 4);
+  nb_host_image_close(app, original);
+  const int wide = open_image(app, kTestRgb);
+  CHECK(decode_image(app, wide, 0, 8, wh) == NB_IMAGE_READY);
+  image_pixel(app, wide, wh, 0, 0, {45, 81, 212, 255}, 6);
+  nb_host_image_close(app, wide);
+  const int ink = open_image(app, kTestInk);
+  CHECK(decode_image(app, ink, 0, 8, wh) == NB_IMAGE_READY);
+  image_pixel(app, ink, wh, 0, 0, {132, 132, 132, 255}, 8);
+  nb_host_image_close(app, ink);
+  std::puts("IMAGE_SEEK_ICC_PASS");
+}
+
 // Decodes finish on pool threads, which count into `nb_win_test_surface_changes`: this runs last.
 void test_images(int64_t app) {
+  test_more_images(app);
   int32_t wh[4]{};
   const int32_t jpeg = open_image(app, kTurnedJpeg);
   CHECK(decode_image(app, jpeg, 0, 2048, wh) == NB_IMAGE_READY && wh[0] == 32 && wh[1] == 16);

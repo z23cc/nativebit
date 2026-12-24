@@ -98,7 +98,7 @@ let avatar = pictures.source(url)
 
 | 错误 | 含义 |
 |---|---|
-| `UnknownFormat` | 开头不是 PNG、JPEG、WebP、GIF 或 SVG |
+| `UnknownFormat` | 开头不是 PNG、JPEG、AVIF、JPEG XL、WebP、GIF 或 SVG |
 | `Unsupported(format)` | 系统没有这种格式的解码器 |
 | `TooLarge(width, height)` | 超过像素上限，没有开始解码 |
 | `TooComplex(message)` | SVG 要求的计算或内存超过单个文件的上限，`message` 说明是哪一项 |
@@ -114,6 +114,16 @@ let avatar = pictures.source(url)
 | macOS | ImageIO | 支持 | 先调用 `@graphics.install_svg(ui.driver)` |
 | Windows | WIC | 需要系统安装 WebP 扩展，否则返回 `Unsupported(Webp)` | 先调用 `@graphics.install_svg(ui.driver)` |
 | Web | `createImageBitmap`，动图用 `ImageDecoder` | 支持 | 先调用 `@graphics.install_svg(ui.driver)`，文字要另外启用，见 [SVG](#svg) |
+
+### 查询解码能力
+
+AVIF 和 JPEG XL 取决于当前系统安装的解码器。用 `ui.driver.supports_image(Avif, ok => use_avif.set(ok))` 查询，JPEG XL 用 `Jxl`。结果在窗口的 UI 线程上回调。首次查询用一个 1×1 的小样本实际解码，同进程、同格式的查询合并并复用结果。没有查询就不运行探测。应用仍需处理文件本身损坏或超出限制。两种格式的动图都只显示第一帧。
+
+Windows 用 WIC 把内嵌 RGB、灰度、CMYK 的 ICC 配置转换到 sRGB。没有配置或配置损坏、超过 4 MiB、属于 Lab 或命名颜色等不适用类型时，沿用系统的默认像素转换。
+
+### 像素画
+
+`ui.image(..., pixelated=true)` 在任一方向每个解码像素占用超过一个设备像素时采用最近邻采样。原尺寸和缩小时保留平滑滤波。可以把这张图放进 `zoom_pan`，也可以直接给 `media_viewer` 传 `pixelated=true`。不同视图仍可共用一个解码表面。自定义渲染器读取 `SurfaceQuad`、`PictureQuad` 的标志位 `0x200`（`NB_SURFACE_NEAREST`），布局不变。
 
 ## SVG
 
@@ -158,7 +168,9 @@ Web 上已在 Chromium 和 WebKit 中检查，Firefox 尚未检查。
 
 ## 动图
 
-GIF 只在可见时播放。滚出视口、被隐藏或窗口被遮挡后停在当前帧，再次显示时从这一帧继续。期间表面若已交给预算，则从第一帧重新播放。系统开启“减弱动态效果”时只显示静止画面。截图始终使用第一帧。延迟不超过 10 毫秒的帧按 100 毫秒显示，与浏览器一致。
+GIF、APNG 和 WebP 动图只在可见时播放。滚出视口、被隐藏或窗口被遮挡后停在当前帧，再次显示时从这一帧继续。期间表面若已交给预算，则从第一帧重新播放。系统开启“减弱动态效果”时只显示静止画面。截图始终使用第一帧。延迟不超过 10 毫秒的帧按 100 毫秒显示，与浏览器一致。
+
+APNG 和 WebP 最多 10,000 帧，循环次数 0 表示无限次。缓存保留文件和当前画面，按需解下一帧。macOS 交给 ImageIO，Web 交给浏览器。Windows 从上次合成处继续，跳帧时最多回到最近一张独立的全幅帧。若没有这种帧，代价与经过的帧数成正比。合成在工作线程按约 6 毫秒分批，帧之间让出线程。一次系统解码不能中断。完成前继续显示上一帧，画布和还原用的备份计入缓存。
 
 Web 上播放第一帧以后的画面需要 `ImageDecoder`。没有它的浏览器停在第一帧。
 

@@ -220,13 +220,13 @@ test "p34_push_surface_quad_transparent_not_culled_and_kind3_validation" {
   }
   assert_true(got_bad_ep)
 
-  // Invalid p3 reserved bits (2U, 0x200U), surface_id=0, surface_gen=0, p2 high bits, p4!=0 -> InvalidEntryPayload -> Retry
+  // Invalid p3 reserved bits (2U, 0x400U), surface_id=0, surface_gen=0, p2 high bits, p4!=0 -> InvalidEntryPayload -> Retry
   let bad_cases : Array[(Int32, UInt32)] = [
     (32 + 8, 0U), // surface_id = 0
     (32 + 12, 0U), // surface_gen = 0
     (32 + 16, 0x10000U), // opacity_u16 high bits non-zero
     (32 + 20, 3U), // invalid fit enum
-    (32 + 20, 0x200U), // invalid p3 reserved bit
+    (32 + 20, 0x400U), // invalid p3 reserved bit
     (32 + 24, 1U), // p4 non-zero
     (32 + 44, 1U), // p9 non-zero
   ]

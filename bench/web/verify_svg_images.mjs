@@ -137,6 +137,39 @@ async function run(type) {
     const errors = [];
     page.on("pageerror", error => errors.push(String(error)));
     await page.goto(origin);
+    const formats = await page.evaluate(async files => {
+      const { connectImages } = await import("/image_decoder.mjs");
+      const { packBytesU16 } = await import("/js/nb_wire.mjs");
+      let wake;
+      const hooks = connectImages({ wake() { wake(); } }), p = hooks.imports;
+      const results = [];
+      for (const [mime, encoded] of Object.entries(files)) {
+        const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
+        const id = p.image_open(packBytesU16(bytes), bytes.length, mime);
+        const animated = /png|webp/.test(mime);
+        const frame = animated && await globalThis.ImageDecoder?.isTypeSupported(mime) ? 2 : 0;
+        await new Promise(resolve => { wake = resolve; p.image_decode(id, frame, 128); });
+        const state = p.image_state(id);
+        if (state === 1 && frame) {
+          const row = p.image_pixels(id);
+          if (row.charCodeAt(1) !== 65535 || row.charCodeAt(5) || row.charCodeAt(10) !== 255)
+            throw new Error(mime + ": wrong composition");
+        }
+        results.push([mime, frame, state]);
+        p.image_close(id);
+      }
+      hooks.dispose();
+      return results;
+    }, {
+      "image/png": "iVBORw0KGgoAAAANSUhEUgAAAAYAAAACCAYAAAB7Xa1eAAAACGFjVEwAAAADAAAAAiDj2+wAAAAaZmNUTAAAAAAAAAAGAAAAAgAAAAAAAAAAAAEAFAAAF4RfmAAAABVJREFUeJxjYGD4/x+CUQETugAMAACxsgP/9QCBwwAAABpmY1RMAAAAAQAAAAQAAAACAAAAAAAAAAAAAwAZAACKW3OOAAAAHWZkQVQAAAACeJxj/M/A8J+BgYGBEUIxMIFJJAAAVikDAjKJnmEAAAAaZmNUTAAAAAMAAAAEAAAAAgAAAAIAAAAAAAEABAAAUZ965QAAABdmZEFUAAAABHicY2SAg///QSQTQgACAC05AgJkrOjtAAAAAElFTkSuQmCC",
+      "image/webp": "UklGRrwAAABXRUJQVlA4WAoAAAASAAAABQAAAQAAQU5JTQYAAAAAAAAAAgBBTk1GKAAAAAAAAAAAAAEAAAEAADIAAAJWUDhMDwAAAC8BQAAABxDR//4HIqL/AQBBTk1GLgAAAAAAAAAAAAMAAAEAAHgAAABWUDhMFgAAAC8DQAAADxDzv//zHw4UAgiAgiai//FBTk1GKgAAAAEAAAAAAAMAAAEAAPoAAAJWUDhMEQAAAC8DQAAQDxAx//MfjDJE9D8AAA==",
+      "image/jxl": "/woAEBAJCAABADQASxiLFcJJ2uUBnEBtTw==",
+      "image/avif": "AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAADrbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAAAAAAAOcGl0bQAAAAAAAQAAAB5pbG9jAAAAAEQAAAEAAQAAAAEAAAETAAAAHgAAAChpaW5mAAAAAAABAAAAGmluZmUCAAAAAAEAAGF2MDFDb2xvcgAAAABqaXBycAAAAEtpcGNvAAAAFGlzcGUAAAAAAAAAAQAAAAEAAAAQcGl4aQAAAAADCAgIAAAADGF2MUOBAAwAAAAAE2NvbHJuY2x4AAEADQAGgAAAABdpcG1hAAAAAAAAAAEAAQQBAoMEAAAAJm1kYXQSAAoIGAAGCAhoNCAyEBAAAAAHyC+IW5gcmkeq1G8=",
+    });
+    for (const [mime, frame, state] of formats) {
+      assert.ok(state === 1 || (state === 3 && mime === "image/jxl"), mime + " state " + state);
+      console.log(type.name(), mime, frame, state);
+    }
     const { results, inks, late, ends, odd, fontMs, calls } = await page.evaluate(async ({ cases, texts }) => {
       const { createRenderer } = await import("/js/nb_canvas_renderer.mjs");
       const { connectImages } = await import("/image_decoder.mjs");

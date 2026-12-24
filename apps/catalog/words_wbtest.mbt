@@ -895,7 +895,11 @@ test "only application text remains in Latin script across the catalog" {
       #|TH
       #|Note
       #|Dunes
+      #|AVIF …
+      #|WebP …
       #|Glacier
+      #|JPEG XL …
+      #|Pixel art
       #|Pressed 0
       #|Reviewers
       #|Floor plan
@@ -909,7 +913,9 @@ test "only application text remains in Latin script across the catalog" {
       #|Zoom and pan
       #|Barbara Liskov
       #|Harbour at dawn
+      #|Smoothed lighthouse
       #|Edit me at any scale
+      #|Pixelated lighthouse
       #|Avatar with a picture
       #|In view: 640 × 480 pt from 0, 0
       #|The third picture cannot be loaded.
@@ -917,6 +923,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Arrows change the picture, + and - zoom, Escape closes.
       #|Initials show while it loads and when it cannot be shown.
       #|Drag or scroll to move. Ctrl or Command with the wheel zooms.
+      #|The same animated PNG, enlarged with smoothing and with sharp pixels.
       #|== svg ==
       #|Zoom
       #|80 pt

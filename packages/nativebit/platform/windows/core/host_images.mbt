@@ -139,3 +139,11 @@ pub impl @engine.ImagePort for WinImagePort with fn close(self, ticket) {
     nb_host_image_close(self.app.handle, ticket)
   }
 }
+
+///|
+extern "C" fn nb_win_image_kept(app : Int64, ticket : Int32) -> Int64 = "nb_win_image_kept"
+
+///|
+pub impl @engine.ImagePort for WinImagePort with fn kept_bytes(self, ticket) {
+  nb_win_image_kept(self.app.handle, ticket)
+}

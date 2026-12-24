@@ -95,6 +95,7 @@ priv struct ImageFile {
 priv struct HeldSurface {
   host : SurfaceHost
   surface : @engine.SurfaceRef
+  size : (Int32, Int32)
   cost : Int64
 }
 
@@ -350,7 +351,8 @@ fn ImageFile::seen(self : ImageFile) -> Bool {
 
 ///|
 fn ImageEntry::cost(self : ImageEntry) -> Int64 {
-  self.surface.map_or(0L, s => s.cost)
+  self.surface.map_or(0L, s => s.cost) +
+  self.ticket.map_or(0L, t => t.images.kept_bytes(t.id))
 }
 
 ///|
@@ -909,7 +911,7 @@ fn ImageCache::finish(
       return
     }
   }
-  entry.surface = Some({ host, surface, cost, })
+  entry.surface = Some({ host, surface, cost, size: (w, h), })
   entry.shown = true
   entry.play = Playback::start()
   ticket.taken = true
@@ -1399,6 +1401,7 @@ pub fn SceneDriver::bind_image(
   frame~ : NodeHandle = node,
   auto_size~ : Bool = false,
   ahead~ : Bool = false,
+  pixelated~ : Bool = false,
   size? : () -> (Float, Float),
 ) -> () -> ImageStatus {
   let scope = node.scope()
@@ -1448,7 +1451,14 @@ pub fn SceneDriver::bind_image(
     scope,
     node.id(),
     wants=(d, host, size) => view.wants(d, host, size),
-    paint=(d, host, size, _) => view.paint(d, host, size),
+    paint=(d, host, size, _) => {
+      if pixelated &&
+        view.shows is Some((_, entry)) &&
+        entry.surface is Some(held) {
+        d.scene.pixelated(node.id(), Some(held.size))
+      }
+      view.paint(d, host, size)
+    },
     drop=_ => (),
     left_ns=(d, host, size) => view.left_ns(d, host, size),
   )

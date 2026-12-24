@@ -5,7 +5,8 @@
 const pending = 0, ready = 1, corrupt = 2, unsupported = 3;
 
 async function decodeFrame(job, frame) {
-  if (job.mime === "image/gif" && globalThis.ImageDecoder) {
+  if (globalThis.ImageDecoder && (job.mime === "image/gif" ||
+      (frame > 0 && (job.mime === "image/png" || job.mime === "image/webp")))) {
     job.decoder ??= new ImageDecoder({ data: job.bytes, type: job.mime, preferAnimation: true });
     const { image } = await job.decoder.decode({ frameIndex: frame });
     try {
@@ -15,7 +16,13 @@ async function decodeFrame(job, frame) {
     }
   }
   if (frame > 0) return null;
-  return createImageBitmap(new Blob([job.bytes], { type: job.mime }), { imageOrientation: "from-image" });
+  try {
+    return await createImageBitmap(new Blob([job.bytes], { type: job.mime }), { imageOrientation: "from-image" });
+  } catch (error) {
+    if ((job.mime === "image/avif" || job.mime === "image/jxl") &&
+        !await globalThis.ImageDecoder?.isTypeSupported?.(job.mime)) return null;
+    throw error;
+  }
 }
 
 // createImageBitmap may resize before or after it turns the picture, so the size is read upright.

@@ -49,7 +49,8 @@ struct DrawnWatch {
   need : UInt32
   /// The last frame encoded with the node in it.
   mut encoded : UInt32
-  mut shown : Bool
+  // Low bit: shown. Remaining bits: source size for nearest sampling, zero for smooth.
+  mut state : UInt64
   /// Why the node shows its background instead of its picture, for the audit.
   mut fault : String?
 }
@@ -62,7 +63,7 @@ pub fn Scene::watch_drawn(
   id : StableId,
   need : UInt32,
 ) -> DrawnWatch {
-  let watch : DrawnWatch = { id, need, encoded: 0U, shown: false, fault: None, }
+  let watch : DrawnWatch = { id, need, encoded: 0U, state: 0UL, fault: None, }
   self.ensure_cold().ensure_ext().drawn[pack_stable_id(id)] = watch
   watch
 }
@@ -70,7 +71,7 @@ pub fn Scene::watch_drawn(
 ///|
 pub fn Scene::unwatch_drawn(self : Scene, watch : DrawnWatch) -> Unit {
   watch.encoded = 0U
-  watch.shown = false
+  watch.state = 0UL
   if self.cold is Some({ ext: Some(ext), .. }) {
     let pk = pack_stable_id(watch.id)
     if ext.drawn.get(pk) is Some(w) && physical_equal(w, watch) {
@@ -96,7 +97,7 @@ pub fn Scene::set_picture_fault(
 ///|
 /// Whether the last accepted frame drew the node.
 pub fn DrawnWatch::shown(self : DrawnWatch) -> Bool {
-  self.shown
+  (self.state & 1UL) != 0UL
 }
 
 ///|
@@ -211,5 +212,42 @@ pub fn Scene::picture_px(
     Some((w, h))
   } else {
     None
+  }
+}
+
+///|
+fn DrawnWatch::set_shown(self : DrawnWatch, shown : Bool) -> Unit {
+  self.state = if shown { self.state | 1UL } else { self.state & 1UL.lnot() }
+}
+
+///|
+fn DrawnWatch::enlarged(self : DrawnWatch, quad : NbQuad) -> Bool {
+  guard self.state > 1UL else { return false }
+  let width = (self.state >> 32).to_int()
+  let height = (self.state.to_uint() >> 1).reinterpret_as_int()
+  quad.w > Float::from_int(width) || quad.h > Float::from_int(height)
+}
+
+///|
+/// Source pixel size for nearest sampling of a watched picture, None for smooth.
+pub fn Scene::pixelated(
+  self : Scene,
+  id : StableId,
+  size : (Int32, Int32)?,
+) -> Unit {
+  guard self.is_valid(id) &&
+    self.cold is Some({ ext: Some(ext), .. }) &&
+    ext.drawn.get(pack_stable_id(id)) is Some(watch) else {
+    return
+  }
+  let dimensions = match size {
+    Some((w, h)) if w > 0 && h > 0 =>
+      (w.to_uint64() << 32) | (h.to_uint64() << 1)
+    _ => 0UL
+  }
+  let state = dimensions | (watch.state & 1UL)
+  if watch.state != state {
+    watch.state = state
+    self.mark_slot_paint_dirty(id.idx)
   }
 }

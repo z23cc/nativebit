@@ -218,6 +218,10 @@ vec4 tap(ivec2 p, ivec2 last) {
   return vec4(c.rgb * c.a, c.a);
 }
 vec4 sampleImage(vec2 uv, vec2 size) {
+  if ((mode & 8) != 0) {
+    vec4 c = texelFetch(image, min(ivec2(uv * size), ivec2(size) - 1), 0);
+    return (mode & 256) != 0 ? vec4(c.rgb * c.a, c.a) : c;
+  }
   if ((mode & 256) == 0) return textureLod(image, uv, 0.0);
   vec2 pos = uv * size - 0.5, f = fract(pos);
   ivec2 b = ivec2(floor(pos)), m = ivec2(size) - 1;

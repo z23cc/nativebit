@@ -791,7 +791,7 @@ pub fn SceneDriver::bind_cursor(Self, NodeHandle, (CursorPoint) -> @host.CursorK
 pub fn SceneDriver::bind_direction(Self, Scope, () -> @engine.WritingDirection, root? : NodeHandle) -> Unit
 pub fn SceneDriver::bind_effect(Self, NodeHandle, @effect.Effect, inputs? : () -> Array[@effect.EffectInput], fps? : Double, detail? : Double) -> Unit
 pub fn SceneDriver::bind_ellipsis(Self, NodeHandle, () -> String, EllipsisSide, inset? : Float) -> Unit
-pub fn SceneDriver::bind_image(Self, NodeHandle, () -> ImageSource, cache? : ImageCache, max_side? : Int32, frame? : NodeHandle, auto_size? : Bool, ahead? : Bool, size? : () -> (Float, Float)) -> () -> ImageStatus
+pub fn SceneDriver::bind_image(Self, NodeHandle, () -> ImageSource, cache? : ImageCache, max_side? : Int32, frame? : NodeHandle, auto_size? : Bool, ahead? : Bool, pixelated? : Bool, size? : () -> (Float, Float)) -> () -> ImageStatus
 pub fn SceneDriver::bind_record_key(Self, NodeHandle, () -> UInt64?) -> Bool
 pub fn SceneDriver::bind_squiggles(Self, NodeHandle, () -> Array[@engine.CodeDecoration]) -> Unit
 pub fn SceneDriver::bind_strokes(Self, NodeHandle, () -> Array[@engine.Stroke]) -> Bool
@@ -989,6 +989,7 @@ pub fn SceneDriver::staged_packet(Self) -> FixedArray[Byte]?
 pub fn SceneDriver::staged_packet_digest(Self) -> UInt64
 pub fn SceneDriver::staged_packet_len(Self) -> Int32
 pub fn SceneDriver::style_field(Self, NodeHandle, @engine.TextOverlayStyle) -> Unit
+pub fn SceneDriver::supports_image(Self, @engine.ImageFormat, (Bool) -> Unit) -> Unit
 pub fn SceneDriver::surface_ext(Self) -> WorkbenchExt
 pub fn SceneDriver::surface_host(Self) -> SurfaceHost?
 pub fn SceneDriver::take_actions(Self) -> Array[HostAction]

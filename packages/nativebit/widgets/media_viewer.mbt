@@ -74,6 +74,7 @@ pub fn Ui::media_viewer(
   dismiss_on_outside~ : Bool = true,
   cache? : @signal.ImageCache,
   max_side? : Int32,
+  pixelated~ : Bool = false,
 ) -> Bool {
   let driver = self.driver
   let margin : Float = 12.0
@@ -199,7 +200,7 @@ pub fn Ui::media_viewer(
       })
       @signal.show_in(s, frame, () => count.get() > 0, t => {
         self.media_stage(
-          t, frame, key, view, item, current, name, loaded, cache, max_side,
+          t, frame, key, view, item, current, name, loaded, cache, max_side, pixelated,
         )
       })
       @signal.show_in(s, frame, () => count.get() == 0, t => {
@@ -211,7 +212,9 @@ pub fn Ui::media_viewer(
           None => ""
         }
       })
-      self.media_strip(s, panel, key, item, current, count, go, cache)
+      self.media_strip(
+        s, panel, key, item, current, count, go, cache, pixelated,
+      )
       self.media_footer(s, bar(0x4D564654UL), key, current, count, go)
       driver.on_keys(
         panel,
@@ -252,6 +255,7 @@ fn Ui::media_stage(
   loaded : @signal.Signal[Bool],
   cache : @signal.ImageCache?,
   max_side : Int32?,
+  pixelated : Bool,
 ) -> @signal.NodeHandle {
   let driver = self.driver
   let natural : @signal.Signal[(Float, Float)?] = sc.signal(None)
@@ -278,6 +282,7 @@ fn Ui::media_stage(
           }
         },
         cache?,
+        pixelated~,
         max_side?,
       )
       s.effect(() => {
@@ -509,6 +514,7 @@ fn Ui::media_strip(
   count : @signal.Memo[Int32],
   go : (Int32) -> Unit,
   cache : @signal.ImageCache?,
+  pixelated : Bool,
 ) -> Unit {
   let wide = sc.memo(() => {
     let (w, h) = self.driver.watch_viewport()
@@ -549,6 +555,7 @@ fn Ui::media_strip(
           () => current.get() == at,
           () => go(at),
           cache,
+          pixelated,
         )
       },
     )
@@ -567,6 +574,7 @@ fn Ui::media_thumb(
   current : () -> Bool,
   on_press : () -> Unit,
   cache : @signal.ImageCache?,
+  pixelated : Bool,
 ) -> @signal.NodeHandle {
   let side = media_thumb_pt
   let node = self.new_box(sc, key, layout={
@@ -609,6 +617,7 @@ fn Ui::media_thumb(
       fit=Cover,
       radius=2.0,
       max_side=128,
+      pixelated~,
       cache?,
       layout=@engine.LayoutStyle::default().with_w(Pt(inner)).with_h(Pt(inner)),
     )

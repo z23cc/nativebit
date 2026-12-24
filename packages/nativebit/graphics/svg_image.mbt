@@ -218,6 +218,7 @@ impl @engine.ImagePort for SvgImagePort with fn work(self, budget_ms) {
 impl @engine.ImagePort for SvgImagePort with fn kept_bytes(self, ticket) {
   match self.tickets.get(ticket) {
     Some({ doc: Some(doc), .. }) => doc.svg.bytes + doc.kept
+    None => self.inner.map_or(0L, inner => inner.kept_bytes(ticket))
     _ => 0L
   }
 }

@@ -1,5 +1,7 @@
 import { maxFrameStrokes, readStrokes } from "./nb_strokes.mjs";
 
+export const surface_nearest = 0x200;
+
 export function unpackU16Bytes(str, byteLen) {
   if (!Number.isSafeInteger(byteLen) || byteLen < 0 || str.length !== Math.ceil(byteLen / 2))
     throw new RangeError("invalid packed byte length");
@@ -166,7 +168,7 @@ export function decodeExt(bytes) {
       check(floats[5] >= 0 && floats[5] <= 8 && floats[6] >= 0 && floats[6] <= 8 &&
         floats[7] >= 0 && floats[7] <= 1, "invalid picture matrix");
     }
-    if (kind === 2 || kind === 3) check(p[0] && (kind !== 3 || (p[1] && (p[3] & ~0x100) >>> 0 <= 2)) && p[2] <= 65535 && p.slice(kind === 2 ? 3 : matrix ? 8 : 4).every(v => !v), "invalid extension payload");
+    if (kind === 2 || kind === 3) check(p[0] && (kind !== 3 || (p[1] && (p[3] & ~(0x100 | surface_nearest)) >>> 0 <= 2)) && p[2] <= 65535 && p.slice(kind === 2 ? 3 : matrix ? 8 : 4).every(v => !v), "invalid extension payload");
     entries.push({ ordinal, kind, p, f:floats });
   }
   check(nextStop === stopCount, "unused colour stops", 4);

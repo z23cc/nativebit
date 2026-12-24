@@ -423,6 +423,16 @@ export async function checkRender(scale) {
   paintPicture(fresh.imports, 0xff00ff00);
   check(submit(fresh, pictureBase, pictureExt) === 0 && samePixels(read(pictureCanvas), read(freshCanvas)) &&
     !samePixels(read(pictureCanvas), firstPicture), "partial picture differs from full render");
+  check(pictures.surface_upload(pictureId, pictureGen, 0, 0, 2, 2,
+    pack(new Uint32Array([0xffff0000,0xff0000ff,0xffff0000,0xff0000ff]))) === 1, "two colors");
+  pictureFrame(pictureId, "partial", "smooth");
+  const edgeX = 22 * scale, edgeY = 33 * scale;
+  const redAtEdge = () => read(pictureCanvas)[4 * (edgeY * pictureCanvas.width + edgeX)];
+  check(redAtEdge() > 0 && redAtEdge() < 250, "smoothed boundary");
+  const { surface_nearest } = await import("/platform/web/js/nb_wire.mjs");
+  const sharp = encodeExtensions([[1, 3, pictureId, pictureGen, 65535, surface_nearest]], 1, 4);
+  check(submit(picture, pictureBase, sharp) === 0 && pictureDamage.last.kind === "partial" &&
+    redAtEdge() === 255, "changing just the sampling flag must sharpen the picture");
   pictures.surface_release(pictureId, pictureGen);
   pictureFrame(pictureId, "partial", "released picture");
   picture.registerSurface(9, pictureGen, surface, 1);

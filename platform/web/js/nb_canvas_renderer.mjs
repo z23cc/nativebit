@@ -1,7 +1,7 @@
 import { drawBlur, fillWithBlur, readBlurs, reuseBlurs } from "./nb_backdrop_blur.mjs";
 import { fillPath } from "./nb_box_fill.mjs";
 import { drawStrokes, sameStrokes } from "./nb_strokes.mjs";
-import { decodeExt, decodeFrame, unpackU16Bytes } from "./nb_wire.mjs";
+import { surface_nearest, decodeExt, decodeFrame, unpackU16Bytes } from "./nb_wire.mjs";
 import { configureText, makeCanvas, placeParts, userBox } from "./nb_text_shaper.mjs";
 
 const accepted = 0;
@@ -733,6 +733,7 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects) {
     const srcHeight = topLeft ? height : source.height;
     const opacity = alpha / 65535;
     const paint = (target, left, top) => {
+      target.imageSmoothingEnabled = !(fit & surface_nearest);
       if (!tile) return target.drawImage(source, 0, 0, srcWidth, srcHeight, left, top, width, height);
       target.save();
       target.translate(left, top);

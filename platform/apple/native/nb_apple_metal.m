@@ -657,7 +657,7 @@ struct NbSurfaceUniform {
   uint fill_rgba;       // placeholder bg (already scaled by eff_opacity in base NbQuad)
   float opacity;        // p2 / 65535.0
   uint fit;             // 0 = Stretch, 1 = TopLeft1to1, 2 = Tile
-  uint straight_alpha;  // 0 = premultiplied linear-sRGB, 1 = straight alpha sRGB
+  uint straight_alpha;  // bit 0 straight alpha, bit 1 nearest
   uint pad0;
   uint pad1;
   float4 adjust;
@@ -695,6 +695,10 @@ static inline float4 sample_surface_premul_linear(
     float2 uv,
     float2 tex_size,
     uint straight_alpha) {
+  if (straight_alpha > 1u) {
+    float4 c = tex.read(uint2(min(floor(uv * tex_size), tex_size - 1.0f)));
+    return straight_alpha == 3u ? float4(c.rgb * c.a, c.a) : c;
+  }
   if (straight_alpha == 0u) {
     // Texture already stores premultiplied linear-sRGB; hardware linear filter is exact.
     return tex.sample(samp, uv);
@@ -1729,7 +1733,7 @@ static int32_t nb_validate_ext_packet(
         return NB_SUBMIT_RETRY;
       }
       if (ent.p[0] == 0U || ent.p[1] == 0U || (ent.p[2] >> 16) != 0U ||
-          (ent.p[3] & ~0x100U) > NB_SURFACE_FIT_TILE) {
+          (ent.p[3] & ~(0x100U | NB_SURFACE_NEAREST)) > NB_SURFACE_FIT_TILE) {
         return NB_SUBMIT_RETRY;
       }
       if ((ent.p[3] & 0xFFU) == NB_SURFACE_FIT_TILE) {
@@ -2496,7 +2500,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
             ps.texHeightPx = b.heightPx;
             ps.opacity = (float)(ent.p[2] & 0xFFFFU) / 65535.0f;
             ps.fit = ent.p[3] & 0xFFU;
-            ps.straightAlpha = (ent.p[3] >> 8) & 1U;
+            ps.straightAlpha = (ent.p[3] & (0x100U | NB_SURFACE_NEAREST)) >> 8;
             [pinnedSurfaces addObject:ps];
             surfaceDraws[@(ent.cmd_ordinal)] = ps;
           }

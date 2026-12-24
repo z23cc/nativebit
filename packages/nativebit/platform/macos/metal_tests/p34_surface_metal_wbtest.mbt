@@ -91,7 +91,7 @@ test "p34_metal_kind3_bijective_validation_parity" {
     (32 + 20, 2U), // a repeat that required_caps does not name -> Retry
     (12, 36U), // the bit of a repeat without one -> Retry
     (32 + 20, 3U), // invalid fit -> Retry
-    (32 + 20, 0x200U), // invalid reserved flag bit -> Retry
+    (32 + 20, 0x400U), // invalid reserved flag bit -> Retry
     (32 + 24, 1U), // p4 != 0 -> Retry
     (32 + 44, 1U), // p9 != 0 -> Retry
   ]

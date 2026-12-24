@@ -195,7 +195,7 @@ inline int32_t validate(const uint8_t *base, int32_t base_len, const uint8_t *ex
       caps |= icon ? NB_CAP_R8_ICON_ATLAS : NB_CAP_OFFSCREEN_SURFACE;
       if (cmd.tag != NB_CMD_DRAW_QUAD_RANGE || cmd.w2 != 1 || entry.p[0] == 0 ||
           (entry.p[2] >> 16) != 0 ||
-          (!icon && (entry.p[1] == 0 || (entry.p[3] & ~0x100U) > NB_SURFACE_FIT_TILE))) {
+          (!icon && (entry.p[1] == 0 || (entry.p[3] & ~(0x100U | NB_SURFACE_NEAREST)) > NB_SURFACE_FIT_TILE))) {
         return NB_SUBMIT_RETRY;
       }
       if (!icon && (entry.p[3] & 0xFFU) == NB_SURFACE_FIT_TILE) {

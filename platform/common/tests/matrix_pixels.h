@@ -32,6 +32,14 @@ static int check_matrix_pixels(int64_t app) {
     for (int c = 0; c < 3; ++c) ok &= fabs(p[c] - expected) <= 2;
     if (!ok) fprintf(stderr, "matrix pixel %d = %d %d %d %d\n", x, p[0], p[1], p[2], p[3]);
   }
+  // Reuse the same surface, geometry and revision. Only a flag changes.
+  t.quads[0].w = 9;
+  ok = ok && nb_bt_draw(&t, target, &shot);
+  const int edge = 4 * (20 * nb_bt_w + 12);
+  ok &= shot.px[edge+3] < 250 && shot.px[edge+3] > 128;
+  e->p[3] |= NB_SURFACE_NEAREST;
+  ok = ok && nb_bt_draw(&t, target, &shot);
+  ok &= shot.px[edge+3] == 255 && shot.px[edge+7] == 128;
   e->p[7] = nb_bt_bits(1.5f);
   ok &= nb_bt_submit(&t, target) == NB_SUBMIT_RETRY;
   nb_host_offscreen_destroy(target);

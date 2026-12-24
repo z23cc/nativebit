@@ -384,7 +384,7 @@ pub fn SceneDriver::set_surface_host(
       (p.drop)(old)
       self.forget_surface(p)
     }
-    for w in board.works {
+    for w in board.works.copy() {
       (w.close)()
     }
   }

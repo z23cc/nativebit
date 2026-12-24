@@ -1065,6 +1065,8 @@ pub(all) enum ImageFormat {
   Jpeg
   Webp
   Gif
+  Avif
+  Jxl
   Svg
 }
 
@@ -1669,6 +1671,7 @@ pub fn Scene::on_submit_result_presented(Self, SubmitResult, Float, Float, pt_si
 pub fn Scene::overflow_of(Self, StableId) -> Overflow?
 pub fn[T : TextLayoutPort] Scene::paint_text_selection(Self, T, StableId, Int32, Int32, @nativebit.Color, Float, Float) -> Unit
 pub fn Scene::picture_px(Self, StableId, Float) -> (Int32, Int32)?
+pub fn Scene::pixelated(Self, StableId, (Int32, Int32)?) -> Unit
 pub fn[T : TextLayoutPort] Scene::place_overlay_layers(Self, Float, Float, T) -> Array[(StableId, Int32, Int32)]
 pub fn Scene::popup_packets(Self) -> Array[PopupPacket]
 pub fn Scene::presented_rect(Self, StableId) -> @nativebit.Rect?

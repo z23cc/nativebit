@@ -539,7 +539,7 @@ int Target::submit(const Packet &p, bool spill) {
         auto it = gpu.surfaces.find(e.p[0]);
         if (e.p[1] == gpu.generation && it != gpu.surfaces.end() && it->second.revision > 1) {
           glBindTexture(GL_TEXTURE_2D, it->second.texture);
-          mode = 4 | e.p[3];
+          mode = 4 | e.p[3] | ((e.p[3] & NB_SURFACE_NEAREST) ? 8 : 0);
           glUniform1f(gpu.u.opacity, e.p[2] / 65535.f);
           float m[3];
           std::memcpy(m, e.p + 5, sizeof(m));

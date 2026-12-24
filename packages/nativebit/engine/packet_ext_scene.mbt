@@ -403,7 +403,7 @@ fn Scene::commit_ext_accepted(self : Scene) -> Unit {
       match scold.ext {
         Some(ext) => {
           for _, watch in ext.drawn {
-            watch.shown = self.draws(watch)
+            watch.set_shown(self.draws(watch))
           }
           if ext.candidate_frame_id == self.frame_id && self.frame_id != 0U {
             ext.negotiated_caps = ext.candidate_caps_used

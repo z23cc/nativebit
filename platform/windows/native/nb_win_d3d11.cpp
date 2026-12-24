@@ -575,6 +575,10 @@ float4 surface_tap(int2 xy, int2 limit) {
 }
 float4 sample_surface(float2 uv, Instance q) {
   float4 result = float4(0.0, 0.0, 0.0, 0.0);
+  if ((q.mode & 4u) != 0u) {
+    float4 c = image.Load(int3(min(int2(uv * q.tex_size), int2(q.tex_size) - 1), 0));
+    return (q.mode & 256u) ? float4(c.rgb * c.a, c.a) : c;
+  }
   if ((q.mode & 256u) == 0u) {
     result = image.SampleLevel(linear_clamp, uv, 0.0);
   } else {
@@ -1363,7 +1367,7 @@ bool prepare_draws(NbWinAppContext *app, const Packet &p, FrameDraws &frame,
         draw.texture_size[0] = static_cast<float>(slot.target.width);
         draw.texture_size[1] = static_cast<float>(slot.target.height);
         draw.opacity = opacity(e.p[2]);
-        draw.mode = e.p[3];
+        draw.mode = e.p[3] | ((e.p[3] & NB_SURFACE_NEAREST) ? 4U : 0U);
         if (e.p[4]) {
           std::memcpy(draw.uv, e.p + 5, sizeof(float) * 3);
           draw.uv[3] = 1;

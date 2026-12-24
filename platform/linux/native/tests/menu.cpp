@@ -50,7 +50,8 @@ extern "C" void nb_test_worker(int64_t q,int ticket) {
   auto payload=new std::pair<int64_t,int>(q,ticket);
   g_thread_unref(g_thread_new("test-worker",[](void *p) -> void * {
     auto job=static_cast<std::pair<int64_t,int> *>(p);
-    g_usleep(500000);
+    // Longer than a slow start: only an idle poll shows whether the reply wakes it.
+    g_usleep(2000000);
     sent=g_get_monotonic_time();
     nb_services_done(job->first,job->second,42);
     delete job;

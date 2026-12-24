@@ -225,12 +225,105 @@ let diagram_text : String =
   #|>   E -- fails --x B
   #|> ```
   #|
+  #|Shares of a whole, and when the work happens:
+  #|
+  #|```mermaid
+  #|pie showData title Orders by region
+  #|  "North" : 1204
+  #|  "South" : 986
+  #|  "East" : 431
+  #|  "West" : 278
+  #|```
+  #|
+  #|```mermaid
+  #|gantt
+  #|  title Release plan
+  #|  dateFormat YYYY-MM-DD
+  #|  axisFormat %m/%d
+  #|  section Build
+  #|  Design :done, des, 2025-01-06, 2025-01-10
+  #|  Code :active, after des, 5d
+  #|  Ship :milestone, 2025-01-20, 0d
+  #|  section Later
+  #|  Docs :crit, 2025-01-21, 1w
+  #|```
+  #|
+  #|When things happened, how a day feels, and how ideas hang together:
+  #|
+  #|```mermaid
+  #|timeline
+  #|  title Shop history
+  #|  section Early
+  #|    2019 : First stall
+  #|         : First shop
+  #|    2021 : Web shop opens
+  #|  section Now
+  #|    2024 : Second shop
+  #|```
+  #|
+  #|```mermaid
+  #|journey
+  #|  title A working day
+  #|  section Morning
+  #|    Make tea: 5: Me
+  #|    Go upstairs: 3: Me, Cat
+  #|  section Work
+  #|    Sit down: 4: Me, Cat
+  #|    Ask for laptop: 1: Me
+  #|```
+  #|
+  #|```mermaid
+  #|mindmap
+  #|  root((Shop))
+  #|    Goods
+  #|      Fresh
+  #|      Packed
+  #|    People
+  #|      Staff
+  #|      Guests
+  #|```
+  #|
+  #|How the work grew, and two kinds of measured chart:
+  #|
+  #|```mermaid
+  #|gitGraph
+  #|  commit id: "start" tag: "v1"
+  #|  branch shop
+  #|  checkout shop
+  #|  commit type: HIGHLIGHT
+  #|  checkout main
+  #|  merge shop
+  #|```
+  #|
+  #|```mermaid
+  #|quadrantChart
+  #|  title What to stock first
+  #|  x-axis Cheap --> Pricey
+  #|  y-axis Rarely asked --> Often asked
+  #|  quadrant-1 Stars
+  #|  quadrant-2 Tempting
+  #|  quadrant-3 Leave
+  #|  quadrant-4 Steady
+  #|  Fresh bread: [0.25, 0.85]
+  #|  Truffle oil: [0.9, 0.3]
+  #|```
+  #|
+  #|```mermaid
+  #|xychart-beta
+  #|  title "Orders per month"
+  #|  x-axis [Jan, Feb, Mar, Apr]
+  #|  y-axis "Orders" 0 --> 120
+  #|  bar [40, 70, 95, 110]
+  #|  line [30, 55, 80, 100]
+  #|```
+  #|
   #|What it cannot draw stays as it was written:
   #|
   #|```mermaid
-  #|pie title Orders
-  #|  "North" : 1204
-  #|  "South" : 986
+  #|sankey-beta
+  #|
+  #|Budget,Energy,120
+  #|Energy,Useful,40
   #|```
 
 ///|

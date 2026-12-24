@@ -1159,16 +1159,25 @@ test "only application text remains in Latin script across the catalog" {
       #|Drag nodes to move and ports to connect, or use arrows, Space, Alt with arrows, and C.
       #|== text-view ==
       #|FK
+      #|Me
       #|No
       #|PK
       #|UK
       #|id
       #|no
+      #|v1
+      #|Apr
+      #|Feb
+      #|Jan
+      #|Mar
+      #|Now
       #|Yes
       #|end
       #|int
       #|yes
       #|Cart
+      #|Code
+      #|Docs
       #|Join
       #|Name
       #|Next
@@ -1176,21 +1185,39 @@ test "only application text remains in Latin script across the catalog" {
       #|Prev
       #|SCAN
       #|Ship
+      #|Shop
+      #|Work
       #|code
       #|date
+      #|main
+      #|shop
+      #|Build
+      #|Cheap
       #|Check
       #|Clean
+      #|Early
+      #|Fresh
       #|Go on
+      #|Goods
       #|Group
+      #|Later
+      #|Leave
       #|North
       #|Paid?
       #|South
+      #|Staff
+      #|Stars
       #|Stock
       #|fails
       #|Change
+      #|Design
+      #|Guests
       #|Orders
       #|PARCEL
+      #|Packed
       #|Parcel
+      #|People
+      #|Pricey
       #|Region
       #|Steady
       #|orders
@@ -1200,6 +1227,8 @@ test "only application text remains in Latin script across the catalog" {
       #|Archive
       #|Collect
       #|Formula
+      #|Me, Cat
+      #|Morning
       #|Packing
       #|Publish
       #|Results
@@ -1211,9 +1240,12 @@ test "only application text remains in Latin script across the catalog" {
       #|Diagrams
       #|Dispatch
       #|Formulas
+      #|Make tea
       #|Markdown
       #|Refunded
       #|Shelf<T>
+      #|Sit down
+      #|Tempting
       #|Variance
       #|Web shop
       #|accepted
@@ -1228,30 +1260,46 @@ test "only application text remains in Latin script across the catalog" {
       #|sums to 1
       #|sums to ￼
       #|4. Refused
+      #|First shop
+      #|c2 on shop
+      #|c3 on main
       #|scanned_at
       #|+dispatch()
       #|3. Accepted
+      #|First stall
+      #|Fresh bread
+      #|Go upstairs
+      #|Often asked
       #|Scan parcel
+      #|Second shop
       #|Start again
+      #|Truffle oil
       #|start → 待付款
       #|Cart → Paid?
       #|Clean → Join
       #|Join → Group
       #|Order report
+      #|Rarely asked
+      #|Release plan
+      #|Shop history
       #|What changed
       #|promo active
       #|+String aisle
+      #|A working day
       #|Group → Check
       #|Long document
       #|Shipped → end
       #|Weekly report
       #|alt: in stock
       #|label printed
+      #|start on main
       #|Address valid?
+      #|Ask for laptop
       #|Clearer errors
       #|Find in report
       #|Pack the order
       #|Parcel records
+      #|Web shop opens
       #|alt [in stock]
       #|else: sold out
       #|full dashboard
@@ -1264,49 +1312,86 @@ test "only application text remains in Latin script across the catalog" {
       #|else [sold out]
       #|start → Packing
       #|Collect the data
+      #|Mindmap, 7 nodes
+      #|Orders by region
+      #|Orders per month
       #|Picking a parcel
       #|Read the numbers
       #|Review address ↗
+      #|Ship, 2025-01-20
       #|Streaming report
+      #|West: 278, 9.59%
       #|待付款 → choice: 付款
+      #|2024: Second shop
       #|Approve → Publish
+      #|East: 431, 14.87%
       #|Publish → Archive
+      #|Timeline, 3 times
       #|Write the summary
       #|start → Requested
       #|+String trackingId
       #|+take(int count) T
       #|Find in a document
       #|Links report here.
+      #|South: 986, 34.01%
+      #|West : 278 (9.59%)
       #|2. Create the order
       #|Cards and transfers
+      #|East : 431 (14.87%)
+      #|North: 1204, 41.53%
       #|Packed within a day
+      #|Pie chart, 4 slices
       #|Tracking the return
+      #|What to stock first
+      #|2021: Web shop opens
       #|A delivery exception
       #|Collected → Refunded
+      #|South : 986 (34.01%)
       #|Being fulfilled → end
       #|Ends after 30 minutes
+      #|North : 1204 (41.53%)
       #|Pack the order → Ship
       #|Requested → Collected
+      #|User journey, 4 tasks
+      #|Make tea: score 5 (Me)
       #|Quoted inside a quote.
       #|Send a reminder → Cart
+      #|Shop → Goods, → People
       #|Web shop → 访客: 5. 显示结果
+      #|bar 1: 40, 70, 95, 110
       #|访客 → Web shop: 1. 提交订单
+      #|Goods → Fresh, → Packed
+      #|Truffle oil: [0.9, 0.3]
+      #|line 2: 30, 55, 80, 100
+      #|People → Staff, → Guests
       #|Pick the next experiment
+      #|Quadrant chart, 2 points
+      #|Fresh bread: [0.25, 0.85]
       #|One page instead of three
+      #|XY chart, 2 rows, 4 points
       #|https://example.com/report
       #|A line of text with ￼ in it
       #|Flowchart, 4 nodes, 3 links
       #|Flowchart, 7 nodes, 7 links
       #|Flowchart, 8 nodes, 7 links
       #|Flowchart, 8 nodes, 8 links
+      #|Sit down: score 4 (Me, Cat)
+      #|Ask for laptop: score 1 (Me)
       #|Scan parcel → Address valid?
+      #|2019: First stall, First shop
       #|HTML stays text: <b>bold</b>.
       #|It needs an owner and a date.
       #|Orders → Web shop: 4. Refused
+      #|Code, 2025-01-10 to 2025-01-15
+      #|Docs, 2025-01-21 to 2025-01-28
+      #|Go upstairs: score 3 (Me, Cat)
       #|Orders → Web shop: 3. Accepted
       #|Check → Approve, → Clean: fails
       #|Small steps are easier to undo.
       #|the color of its link a^2 + b^2
+      #|Design, 2025-01-06 to 2025-01-10
+      #|Gantt chart, 2 sections, 4 tasks
+      #|Git graph, 3 commits, 2 branches
       #|Note, 待付款: Ends after 30 minutes
       #|Packing → Shipped: label printed
       #|Select across blocks, then copy.
@@ -1330,10 +1415,13 @@ test "only application text remains in Latin script across the catalog" {
       #|A formula in a quote takes its softer color:
       #|Sequence diagram, 3 participants, 5 messages
       #|What it cannot draw stays as it was written:
+      #|Shares of a whole, and when the work happens:
+      #|sankey-beta
+      #|
+      #|Budget,Energy,120
+      #|Energy,Useful,40
       #|\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}
-      #|pie title Orders
-      #|  "North" : 1204
-      #|  "South" : 986
+      #|How the work grew, and two kinds of measured chart:
       #|Right-click the dashboard link to copy its address.
       #|choice → 待付款: declined, → Being fulfilled: accepted
       #|Address valid? → Dispatch: Yes, → Review address ↗: No
@@ -1345,6 +1433,7 @@ test "only application text remains in Latin script across the catalog" {
       #|What it cannot set stays as it was written: $$\unknown{x}$$
       #|In a list, one that is wider than the view scrolls sideways:
       #|The campaign started here on Monday, two days before the others
+      #|When things happened, how a day feels, and how ideas hang together:
       #|The mean moves with the sample, and its error shrinks with the root of n:
       #|The mean moves with the sample, and its error shrinks with the root of ￼:
       #|Shelf<T>, +String aisle, +take(int count) T – Parcel: o -- 1 → 0..*

@@ -20,6 +20,40 @@ pub(all) enum Said {
   /// A frame around messages or the next part of one: its word in Mermaid, such as `loop` or `else`,
   /// and its condition.
   Frame(String, String)
+  /// A whole pie chart.
+  Pie(slices~ : Int32)
+  /// One part of a pie chart: its name, its value and its share in percent.
+  Slice(String, Double, Double)
+  /// A whole Gantt chart.
+  Gantt(sections~ : Int32, tasks~ : Int32)
+  /// A whole timeline.
+  Timeline(periods~ : Int32)
+  /// A whole user journey.
+  Journey(tasks~ : Int32)
+  /// A whole mindmap.
+  Mindmap(nodes~ : Int32)
+  /// A whole git graph.
+  Git(commits~ : Int32, branches~ : Int32)
+  /// A whole quadrant chart.
+  Quadrant(points~ : Int32)
+  /// A whole xy chart.
+  Xy(series~ : Int32, points~ : Int32)
+  /// A task or a point in time of a Gantt chart, from one day to another, or on one day when
+  /// the second day is "".
+  Dated(String, String, String)
+  /// A time of a timeline, with its events.
+  Period(String, Array[String])
+  /// A task of a user journey, with its score and who takes part.
+  Scored(String, Int32, Array[String])
+  /// A commit of a git graph, on its branch.
+  Commit(String, String)
+  /// A commit that a git graph cherry-picks: its own name, the one it comes from, its branch.
+  Picked(String, String, String)
+  /// A point of a quadrant chart, with its two numbers as they stand in the source.
+  Point(String, String, String)
+  /// A row of an xy chart: bars or a line, its number, its name in the source (or ""),
+  /// and its values.
+  Row(Bool, Int32, String, Array[String])
 }
 
 ///|
@@ -69,6 +103,42 @@ fn in_english(said : Said) -> String {
     Message(from, link) => from + link.in_english()
     Note(names, text) => "Note, \{names.join(", ")}: \{text}"
     Frame(kind, text) => if text == "" { kind } else { "\{kind}: \{text}" }
+    Pie(slices~) => "Pie chart, \{slices} slices"
+    Slice(name, value, share) =>
+      "\{name}: \{show_number(value)}, \{show_number(share)}%"
+    Gantt(sections~, tasks~) =>
+      "Gantt chart, \{sections} sections, \{tasks} tasks"
+    Timeline(periods~) => "Timeline, \{periods} times"
+    Journey(tasks~) => "User journey, \{tasks} tasks"
+    Mindmap(nodes~) => "Mindmap, \{nodes} nodes"
+    Git(commits~, branches~) =>
+      "Git graph, \{commits} commits, \{branches} branches"
+    Quadrant(points~) => "Quadrant chart, \{points} points"
+    Xy(series~, points~) => "XY chart, \{series} rows, \{points} points"
+    Dated(name, from, to) =>
+      if to == "" {
+        "\{name}, \{from}"
+      } else {
+        "\{name}, \{from} to \{to}"
+      }
+    Period(name, events) => "\{name}: \{events.join(", ")}"
+    Scored(name, score, who) =>
+      "\{name}: score \{score}" +
+      (if who.is_empty() { "" } else { " (\{who.join(", ")})" })
+    Commit(id, branch) => "\{id} on \{branch}"
+    Picked(id, from, branch) =>
+      "\{id} cherry-picked from \{from} onto \{branch}"
+    Point(name, x, y) => "\{name}: [\{x}, \{y}]"
+    Row(bar, n, title, values) =>
+      (if title != "" {
+        title
+      } else if bar {
+        "bar " + n.to_string()
+      } else {
+        "line " + n.to_string()
+      }) +
+      ": " +
+      values.join(", ")
   }
 }
 
@@ -112,6 +182,22 @@ pub fn markdown(
         let g = read_classes(reader)
         styles = g.styles
         g.diagram(say, kind="class")
+      } else if reader.has("pie") {
+        read_pie(reader).diagram(say)
+      } else if reader.has("gantt") {
+        read_gantt(reader).diagram(say)
+      } else if reader.has("timeline") {
+        read_timeline(reader).diagram(say)
+      } else if reader.has("journey") {
+        read_journey(reader).diagram(say)
+      } else if reader.has("mindmap") {
+        read_mindmap(block.code).diagram(say)
+      } else if reader.has("gitGraph") {
+        read_git(reader).diagram(say)
+      } else if reader.has("quadrantChart") {
+        read_quadrant(reader).diagram(say)
+      } else if reader.has("xychart") {
+        read_xy(reader).diagram(say)
       } else {
         let g = read_flowchart(reader)
         styles = g.styles

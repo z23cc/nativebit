@@ -1,6 +1,7 @@
 // Diagrams from Mermaid text, drawn with boxes, texts and strokes. Nothing links this package unless
 // the app names it.
 import {
+  "moonbitlang/core/math",
   "z23cc/nativebit" @nb,
   "z23cc/nativebit/engine",
   "z23cc/nativebit/markdown",

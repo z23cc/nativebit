@@ -36,6 +36,22 @@ pub(all) enum Said {
   Message(String, NodeLink)
   Note(Array[String], String)
   Frame(String, String)
+  Pie(slices~ : Int32)
+  Slice(String, Double, Double)
+  Gantt(sections~ : Int32, tasks~ : Int32)
+  Timeline(periods~ : Int32)
+  Journey(tasks~ : Int32)
+  Mindmap(nodes~ : Int32)
+  Git(commits~ : Int32, branches~ : Int32)
+  Quadrant(points~ : Int32)
+  Xy(series~ : Int32, points~ : Int32)
+  Dated(String, String, String)
+  Period(String, Array[String])
+  Scored(String, Int32, Array[String])
+  Commit(String, String)
+  Picked(String, String, String)
+  Point(String, String, String)
+  Row(Bool, Int32, String, Array[String])
 }
 
 // Type aliases

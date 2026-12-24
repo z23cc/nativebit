@@ -24,6 +24,11 @@ DESKTOP_BINARY = b"compiled desktop app"
 
 
 class PackageAppTests(unittest.TestCase):
+    def test_full_page_wheel_boundary(self):
+        for name in nativebit.TEMPLATES:
+            page = nativebit.template_files(name)[Path("web/index.html")]
+            self.assertIn(b"html,body { overscroll-behavior:none }", page, name)
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)

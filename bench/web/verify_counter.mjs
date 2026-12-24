@@ -71,8 +71,10 @@ async function checkRemount(page) {
     const second = cleanup();
 
     const { startApp, pastePng } = await import(new URL("./js/nb_web_host.mjs", document.baseURI).href);
+    const { connectStore } = await import(new URL("./js/store.mjs", document.baseURI).href);
     const next = await startApp(canvas, mirror, new URL("./web.wasm", document.baseURI),
-      { debugGlobal: "__nbWebHost", pastePng });
+      { debugGlobal: "__nbWebHost", pastePng,
+        setup: ctx => connectStore(ctx, "nativebit-dev-state", { devOnly: true }) });
     return { mounted, first, second, remounted: input(), fresh: next !== host && window.__nbWebHost === next };
   });
   assert.equal(Number(lifecycle.mounted.editContext) + lifecycle.mounted.textareas, 1);
@@ -115,6 +117,7 @@ for (const engine of engines) {
     page.on("pageerror", error => errors.push(error.message));
     const response = await page.goto(url);
     assert(response?.ok(), "Counter page did not load");
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).overscrollBehavior), "none");
     await page.locator(button(0)).waitFor({ state: "attached" });
     const initialSize = await drawnCanvas(page);
     await clickCounter(page, 0);

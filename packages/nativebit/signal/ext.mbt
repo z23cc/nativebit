@@ -34,6 +34,7 @@ struct WorkbenchExt {
   /// holds them only while motion is not reduced.
   springs : Map[(Int32, UInt32), Array[@engine.SpringSpec]]
   mut reduced_motion : Bool
+  mut motion : MotionBook?
   parts : Array[ExtPart]
   /// Capabilities the sidecar staged in flight needs, `0` for a base packet.
   mut staged_caps : UInt32
@@ -106,6 +107,7 @@ pub fn WorkbenchExt::new(
     held_back: 0U,
     springs: Map([]),
     reduced_motion: false,
+    motion: None,
     parts: [],
     staged_caps: 0U,
     accepted_base: None,
@@ -302,7 +304,8 @@ pub fn WorkbenchExt::bind_zoom(
 /// values written to it, in place of the ones declared before; an empty array
 /// removes them. Under reduced motion they are kept but do not run.
 ///
-/// `false` for a dead or foreign node, or when there was nothing to remove.
+/// `false` for a dead or foreign node, a property bound to a motion value,
+/// or when there was nothing to remove.
 pub fn WorkbenchExt::set_springs(
   self : WorkbenchExt,
   node : NodeHandle,
@@ -314,6 +317,9 @@ pub fn WorkbenchExt::set_springs(
     return false
   }
   let key = (id.idx, id.gen)
+  if self.motion is Some(m) && (m.conflicts)(id, specs) {
+    return false
+  }
   let known = self.springs.get(key)
   if specs.is_empty() && known is Some([]) {
     return false
@@ -362,6 +368,9 @@ pub fn WorkbenchExt::set_reduced_motion(
   guard self.reduced_motion != reduced else { return }
   self.reduced_motion = reduced
   self.driver.reduced_scroll = reduced
+  if self.motion is Some(m) {
+    m.wake = true
+  }
   // Accepting a frame in flight clears the paint dirt these writes leave, and
   // with it the frame they need, so they wait for the gate.
   self.driver.graph.run_or_defer(() => {
@@ -453,6 +462,8 @@ fn WorkbenchExt::hook(self : WorkbenchExt) -> FrameExtHook {
           (p.teardown)()
         }
       }
+      self.compact_parts()
+      self.motion = None
       d.workbench = None
       self.release_icons()
       self.surface_revs.clear()
@@ -637,6 +648,9 @@ fn WorkbenchExt::prepare_paint(
   let now = (self.clock)()
   scene.sync_spring_targets(now)
   scene.evaluate_springs_and_xforms(now) |> ignore
+  if self.motion is Some(m) {
+    (m.sample)(now)
+  }
   if self.driver.staged_caret is Some((session, caret)) &&
     self.driver.focused_overlay_edit() is Some({ text, .. }) &&
     scene.materialize_presented_caret(text, Some(caret), w, h) is Some(shown) {

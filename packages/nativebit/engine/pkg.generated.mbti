@@ -706,6 +706,11 @@ pub(all) enum CodeDecoration {
   Secondary(Int32, Int32)
 }
 
+pub(all) enum Curve {
+  Spring(SpringConfig)
+  Timed(Int32, Ease)
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) enum DecodedCmd {
   PushClip(Int32, Int32, Int32, Int32, UInt32)
@@ -785,6 +790,14 @@ pub(all) enum Dim {
 
 type DrawnWatch
 pub fn DrawnWatch::shown(Self) -> Bool
+
+pub(all) enum Ease {
+  Linear
+  In
+  Out
+  InOut
+  Bezier(Double, Double, Double, Double)
+}
 
 #derive(Eq, @debug.Debug)
 type EditHistory
@@ -1184,6 +1197,11 @@ pub(all) enum MomentumPhase {
   Ended
 }
 
+type MotionTrack
+pub fn MotionTrack::coast(Double, Double, Double, Double) -> Self?
+pub fn MotionTrack::sample(Self, UInt64) -> (Double, Double, Bool)
+pub fn MotionTrack::to(Double, Double, Double, Curve) -> Self?
+
 #derive(Eq, @debug.Debug)
 pub(all) struct NbQuad {
   x : Float
@@ -1404,6 +1422,7 @@ pub fn Scene::active_surface_refs(Self) -> Array[(StableId, SurfaceRef)]
 pub fn Scene::append_child(Self, StableId, StableId) -> Bool
 pub fn Scene::apply_code_decorations(Self, StableId, Array[CodeDecoration], Float, Float, &TextLayoutPort) -> Unit
 pub fn Scene::apply_key(Self, UInt32, UInt32, KeyPhase, Bool, String) -> Bool
+pub fn Scene::apply_motion_scalar(Self, StableId, SpringProp, Double) -> Unit
 pub fn Scene::apply_pointer(Self, UInt32, PointerPhase, Float, Float) -> PointerOutcome
 pub fn Scene::apply_pointer_ext(Self, UInt32, PointerPhase, Float, Float, preserve_focus? : Bool) -> PointerOutcome
 pub fn Scene::apply_roving_arrow(Self, UInt32, Float, Float) -> Bool

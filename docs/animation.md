@@ -1,0 +1,19 @@
+# 独立动画值
+
+在已安装的 `WorkbenchExt` 上创建 `MotionValue`。一个数值可以同时驱动多个节点的绘制和变换，逐帧取样不触发响应式更新。[Turns 页](../apps/catalog/page_turns.mbt)用同一个值校正小票角度并减淡阴影。
+
+```moonbit
+if ext.motion_value(sc, 0) is Some(v) {
+  v.bind(receipt, Rotate, gain=8, bias=-8) |> ignore
+  v.bind(receipt, ShadowBlur, gain=-10, bias=12) |> ignore
+  v.to(1, Timed(360, InOut)) |> ignore
+}
+```
+
+属性值等于当前值 × `gain` + `bias`，默认系数为 1 和 0。仅支持 `SpringProp` 的数值属性。同一属性只能绑定一个动画值或一个节点弹簧。节点和作用域须属于同一窗口。创建失败返回 `None`，绑定或启动失败返回 `false`，原动画继续。
+
+- `read()` 返回当前位置和每秒速度。`stop()` 停在当前位置，`jump(x)` 立即设值，两者均清零速度。
+- `to(x, Spring(config))` 接续当前速度。`to(x, Timed(ms, ease))` 从当前位置按新曲线起步，不继承速度。可选 `Linear`、`In`、`Out`、`InOut` 或 `Bezier(x1, y1, x2, y2)`，两个横坐标都在 0 到 1 之间。用 `delay_ms` 延后起步，等待时静止。
+- 拖动时用 `jump`，松手后用 `coast(min=0, max=300, speed=120)` 滑行至减速停止或触边。起点必须在区间内。省略 `speed` 时沿用当前速度。
+
+`to` 和 `coast` 可传 `done`。窗口接受终帧后报告 `Finished`，中途被替换、停止或跳转则报告 `Interrupted`。回调在下一次可见帧布局前执行一次。作用域销毁会取消回调和绑定。窗口隐藏时不请求动画帧，恢复后按经过的时间取样。开启减少动态效果后，下一帧直接到终点。

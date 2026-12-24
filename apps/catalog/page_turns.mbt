@@ -58,6 +58,48 @@ fn turns_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
   d.section(
     sc,
     page,
+    "Straighten a scan",
+    "Compare the original receipt with the corrected copy.",
+    body => {
+      let fixed = sc.signal(false)
+      let receipt = sheet(room(body, 24), 210, 116, 1, raised)
+      words(receipt, () => "Station Café", 18)
+      d.note(sc, receipt, () => "2 flat whites  ·  1 croissant")
+      words(receipt, () => "Total    $12.50", 15)
+      let adjust = ui.driver.surface_ext().motion_value(sc, 0)
+      if adjust is Some(v) {
+        v.bind(receipt, Rotate, gain=8, bias=-8) |> ignore
+        v.bind(receipt, ShadowBlur, gain=-10, bias=12) |> ignore
+      } else {
+        ui.turn(receipt, () => if fixed.get() { 0 } else { -8 })
+      }
+      let bar = d.line(sc, body)
+      ui.button(
+        sc,
+        bar,
+        31231UL,
+        () => if fixed.get() { "Show original" } else { "Straighten" },
+        () => {
+          fixed.set(!fixed.peek())
+          if adjust is Some(v) {
+            v.to(if fixed.peek() { 1 } else { 0 }, Timed(360, InOut)) |> ignore
+          }
+        },
+        primary=true,
+      )
+      |> ignore
+      d.note(sc, bar, () => {
+        if fixed.get() {
+          "Corrected · 0°"
+        } else {
+          "Original · −8°"
+        }
+      })
+    },
+  )
+  d.section(
+    sc,
+    page,
     "Turn and lean",
     "What is on the card works where it shows.",
     body => {

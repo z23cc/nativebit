@@ -504,6 +504,19 @@ pub fn[T] Memo::get(Self[T]) -> T
 pub fn[T] Memo::peek(Self[T]) -> T
 pub fn[T] Memo::subscriber_count(Self[T]) -> Int32
 
+pub(all) enum MotionEnd {
+  Finished
+  Interrupted
+}
+
+type MotionValue
+pub fn MotionValue::bind(Self, NodeHandle, @engine.SpringProp, gain? : Double, bias? : Double) -> Bool
+pub fn MotionValue::coast(Self, min~ : Double, max~ : Double, speed? : Double, done? : (MotionEnd) -> Unit) -> Bool
+pub fn MotionValue::jump(Self, Double) -> Bool
+pub fn MotionValue::read(Self) -> (Double, Double)
+pub fn MotionValue::stop(Self) -> Unit
+pub fn MotionValue::to(Self, Double, @engine.Curve, delay_ms? : Int32, done? : (MotionEnd) -> Unit) -> Bool
+
 type NodeHandle
 pub fn NodeHandle::append(Self, Self) -> Bool
 pub fn NodeHandle::bind_action(Self, () -> (Int32, Int32)) -> Unit
@@ -1132,6 +1145,7 @@ pub fn WorkbenchExt::install(Self) -> Bool
 pub fn WorkbenchExt::install_host_views(Self, session~ : UInt64, window~ : UInt64, opacity? : Bool, rounds? : Int32) -> HostViews?
 pub fn WorkbenchExt::last_accepted(Self) -> (FixedArray[Byte], FixedArray[Byte]?, UInt32)?
 pub fn WorkbenchExt::loop_fill_phase(Self, NodeHandle, from~ : Double, to~ : Double, period_ms~ : UInt64) -> Bool
+pub fn WorkbenchExt::motion_value(Self, Scope, Double) -> MotionValue?
 pub fn WorkbenchExt::new(SceneDriver, host_caps? : UInt32, clock? : () -> UInt64, metrics_gen? : () -> UInt32, icon_port? : &@engine.IconPort) -> Self
 pub fn WorkbenchExt::part_count(Self) -> Int32
 pub fn[S : @engine.SurfacePort] WorkbenchExt::poll_surfaces(Self, S) -> Bool

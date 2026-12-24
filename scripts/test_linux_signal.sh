@@ -24,7 +24,7 @@ import {
 }
 supported_targets = "-all+native"
 pkgtype(kind: "executable")
-options(link: {"native": {"cc-link-flags": "$out/host.o $out/menu.o -lstdc++ $(pkg-config --libs gtk4 pangofc x11) -lEGL -lGLESv2"}})
+options(link: {"native": {"cc-link-flags": "$out/host.o $out/menu.o -lstdc++ $(pkg-config --libs gtk4 pangofc libsecret-1 x11) -lEGL -lGLESv2"}})
 PKG
 cd "$project"
 moon build --target native main

@@ -2,7 +2,7 @@
 set -eu
 out=$1
 "${CXX:-g++}" -std=c++17 -O2 -Wall -Wextra -Werror -DNB_LINUX_TEST platform/linux/native/tests/window.cpp \
-  "$out/host.o" $(pkg-config --cflags --libs gtk4 pangofc xtst x11) -lEGL -lGLESv2 -o "$out/window"
+  "$out/host.o" $(pkg-config --cflags --libs gtk4 pangofc libsecret-1 xtst x11) -lEGL -lGLESv2 -o "$out/window"
 sh scripts/test_linux_signal.sh "$out"
 export LC_ALL=C.UTF-8 LIBGL_ALWAYS_SOFTWARE=1 GTK_A11Y=none
 export XDG_RUNTIME_DIR=$(mktemp -d)

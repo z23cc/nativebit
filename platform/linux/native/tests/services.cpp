@@ -174,12 +174,16 @@ static void services(int64_t app) {
   puts("LINUX_LINKS_NOTIFY_PASS");
 }
 
+#include "preferences.h"
+
 int main() {
   g_set_prgname("NativeBit");
   auto app=nb_host_app_create();
   auto win=nb_host_window_create(app,nullptr,0,320,200);
   assert(win);
   nb_host_window_show(win);
+  preferences(app);
+  tray(app);
   services(app);
   dialogs(app,win);
   nb_host_app_destroy(app);

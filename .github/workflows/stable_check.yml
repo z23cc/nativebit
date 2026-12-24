@@ -109,7 +109,7 @@ jobs:
         if: matrix.os == 'ubuntu-24.04'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libegl-dev libgles-dev libegl-mesa0 libgl1-mesa-dri ffmpeg libgtk-4-dev libxtst-dev libatspi2.0-dev at-spi2-core xvfb xauth weston dbus-daemon fonts-dejavu-core fonts-noto-color-emoji
+          sudo apt-get install -y --no-install-recommends libegl-dev libgles-dev libegl-mesa0 libgl1-mesa-dri ffmpeg libgtk-4-dev libsecret-1-dev gnome-keyring libxtst-dev libatspi2.0-dev at-spi2-core xvfb xauth weston dbus-daemon fonts-dejavu-core fonts-noto-color-emoji
           sh scripts/test_linux_host.sh
 
       - name: Compare SVG drawing with reference pictures

@@ -14,7 +14,7 @@ struct TextFinder {
   scroll : @signal.Scroll?
   mut pending : (() -> Unit)?
   items : () -> @signal.TextItems
-  log : @terminal.LogBuffer?
+  log : OutputSource?
   hits : @signal.Signal[Array[TextMatch]]
   active : @signal.Signal[TextMatch?]
   error : @signal.Signal[String]
@@ -26,7 +26,7 @@ fn TextFinder::new(
   sc : @signal.Scope,
   items : () -> @signal.TextItems,
   scroll : @signal.Scroll?,
-  log? : @terminal.LogBuffer,
+  log? : OutputSource,
 ) -> TextFinder {
   let hits = sc.signal([])
   let active = sc.signal(None)

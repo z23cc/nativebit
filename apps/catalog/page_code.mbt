@@ -436,4 +436,34 @@ fn log_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
       |> ignore
     },
   )
+  d.section(
+    sc,
+    page,
+    "Terminal output",
+    "Scroll back through the build. Select any lines to copy them.",
+    body => {
+      let term = @terminal.Terminal::new(4, 64, scrollback=40)
+      for _ in 0..<3 {
+        term.feed(
+          b"\x1b[36m$\x1b[0m moon check\r\n\x1b[32mOK\x1b[0m  No warnings\r\n",
+        )
+      }
+      term.feed(
+        b"\x1b[36m$\x1b[0m moon test\r\n  \x1b[2mRunning tests...\x1b[0m\r\x1b[2K\x1b[32mPASS\x1b[0m  parser\r\n\x1b[32mPASS\x1b[0m  layout\r\n\x1b[32mPASS\x1b[0m  widgets\r\n\x1b[1;32m3 passed\x1b[0m  0 failed",
+      )
+      ui.terminal_view(
+        sc,
+        body,
+        4034UL,
+        term,
+        viewport_h=154.0,
+        palette=@widgets.AnsiPalette::new(indexed=[
+          @nb.Color::rgb(24, 27, 35),
+          @nb.Color::rgb(185, 38, 64),
+          @nb.Color::rgb(20, 142, 89),
+        ]),
+      )
+      |> ignore
+    },
+  )
 }

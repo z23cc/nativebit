@@ -131,8 +131,49 @@ fn log_runs(
 }
 
 ///|
+priv enum OutputSource {
+  Stream(@terminal.LogBuffer)
+  Screen(@terminal.Terminal)
+}
+
+///|
+fn OutputSource::first_key(self : OutputSource) -> UInt64 {
+  match self {
+    Stream(b) => b.first_key()
+    Screen(t) => t.first_key()
+  }
+}
+
+///|
+fn OutputSource::length(self : OutputSource) -> Int32 {
+  match self {
+    Stream(b) => b.length()
+    Screen(t) => t.length()
+  }
+}
+
+///|
+fn OutputSource::line(self : OutputSource, i : Int32) -> @terminal.LogLine? {
+  match self {
+    Stream(b) => b.line(i)
+    Screen(t) => t.output_line(i)
+  }
+}
+
+///|
+fn OutputSource::subscribe(
+  self : OutputSource,
+  changed : () -> Unit,
+) -> () -> Unit {
+  match self {
+    Stream(b) => b.subscribe(changed)
+    Screen(t) => t.subscribe(changed)
+  }
+}
+
+///|
 fn log_rows(
-  buffer : @terminal.LogBuffer,
+  buffer : OutputSource,
   query : String,
   columns : Int32,
   numbers : Bool,
@@ -209,6 +250,63 @@ pub fn Ui::log_view(
   soft_wrap~ : () -> Bool = () => false,
   live~ : Bool = false,
 ) -> LogView {
+  self.output_view(
+    sc,
+    parent,
+    key,
+    Stream(buffer),
+    viewport_h,
+    row_h_pt,
+    palette,
+    line_numbers~,
+    timestamp?,
+    include_line?,
+    filter~,
+    soft_wrap~,
+    live~,
+  )
+}
+
+///|
+/// Read-only history and screen. The application feeds and resizes the terminal.
+pub fn Ui::terminal_view(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+  terminal : @terminal.Terminal,
+  viewport_h~ : Double,
+  row_h_pt~ : Double = default_code_row_h_pt,
+  palette~ : AnsiPalette = AnsiPalette::new(),
+) -> LogView {
+  self.output_view(
+    sc,
+    parent,
+    key,
+    Screen(terminal),
+    viewport_h,
+    row_h_pt,
+    palette,
+  )
+}
+
+///|
+fn Ui::output_view(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+  buffer : OutputSource,
+  viewport_h : Double,
+  row_h_pt : Double,
+  palette : AnsiPalette,
+  line_numbers~ : Bool = false,
+  timestamp? : (UInt64) -> String,
+  include_line? : (@terminal.LogLine) -> Bool,
+  filter~ : () -> String = () => "",
+  soft_wrap~ : () -> Bool = () => false,
+  live~ : Bool = false,
+) -> LogView {
   let root = self.surface(sc, parent, key~, layout={
     ..@engine.LayoutStyle::default(),
     direction: Column,
@@ -237,7 +335,13 @@ pub fn Ui::log_view(
     viewport_h,
     row_h_pt,
     gutter,
-    () => self.word(Log, "Log"),
+    () => {
+      if buffer is Screen(_) {
+        self.word(TerminalOutput, "Terminal output")
+      } else {
+        self.word(Log, "Log")
+      }
+    },
   )
   let following = sc.signal(true)
   let finder = TextFinder::new(
@@ -309,7 +413,12 @@ pub fn Ui::log_view(
           widest = widest.max(code_columns(line.text))
         }
       }
-      scanned = first + (buffer.length() - 1).max(0).to_uint64()
+      // A cursor can rewrite any live row. Only history is immutable.
+      let stable = match buffer {
+        Screen(t) => t.history_length()
+        Stream(b) => (b.length() - 1).max(0)
+      }
+      scanned = first + stable.to_uint64()
     }
     let old = data.peek()
     let next = log_rows(

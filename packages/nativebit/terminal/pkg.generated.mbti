@@ -88,9 +88,14 @@ pub fn Terminal::cursor(Self) -> (Int32, Int32)
 pub fn Terminal::cursor_visible(Self) -> Bool
 pub fn Terminal::feed(Self, Bytes) -> Unit
 pub fn Terminal::finish(Self) -> Unit
-pub fn Terminal::new(Int32, Int32, scrollback? : Int32) -> Self
+pub fn Terminal::first_key(Self) -> UInt64
+pub fn Terminal::history_length(Self) -> Int32
+pub fn Terminal::length(Self) -> Int32
+pub fn Terminal::new(Int32, Int32, scrollback? : Int32, scrollback_bytes? : Int32) -> Self
+pub fn Terminal::output_line(Self, Int32) -> LogLine?
 pub fn Terminal::resize(Self, Int32, Int32) -> Unit
 pub fn Terminal::screen(Self) -> Array[Array[Cell]]
+pub fn Terminal::subscribe(Self, () -> Unit) -> () -> Unit
 pub fn Terminal::transcript(Self) -> Array[String]
 
 // Type aliases

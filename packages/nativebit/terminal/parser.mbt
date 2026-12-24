@@ -48,11 +48,13 @@ pub fn Terminal::feed(self : Terminal, bytes : Bytes) -> Unit {
   for byte in bytes {
     self.decoder.consume(sink, byte.to_int())
   }
+  self.updates.emit()
 }
 
 ///|
 pub fn Terminal::finish(self : Terminal) -> Unit {
   self.decoder.finish(c => self.put(c))
+  self.updates.emit()
 }
 
 ///|
@@ -207,6 +209,7 @@ fn Terminal::reset(self : Terminal) -> Unit {
   self.save_cursor()
   self.visible = true
   self.clear_history()
+  self.first += self.rows.to_uint64()
   self.erase_display(2)
 }
 
@@ -295,8 +298,9 @@ fn Terminal::dispatch_csi(self : Terminal, csi : Csi, command : Char) -> Unit {
 
 ///|
 fn Terminal::clear_history(self : Terminal) -> Unit {
-  self.history.clear()
-  self.history_head = 0
+  while self.count > 0 {
+    self.evict()
+  }
 }
 
 ///|

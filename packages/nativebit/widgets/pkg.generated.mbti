@@ -1382,6 +1382,7 @@ pub fn Ui::table(Self, @signal.Scope, @signal.NodeHandle, UInt64, Array[TableCol
 pub fn Ui::tabs(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Choice], () -> UInt64, (UInt64) -> Unit, enabled? : () -> Bool, vertical? : Bool, gap? : Float, focusable? : Bool) -> @signal.NodeHandle
 pub fn Ui::tag(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, on_remove? : () -> Unit, tone? : Tone, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::tag_group(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[Choice], (UInt64) -> Unit, tone? : Tone, enabled? : () -> Bool) -> @signal.NodeHandle
+pub fn Ui::terminal_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, @terminal.Terminal, viewport_h~ : Double, row_h_pt? : Double, palette? : AnsiPalette) -> LogView
 pub fn Ui::text(Self, @signal.Scope, @signal.NodeHandle, () -> String, size~ : Float, color~ : (Palette) -> @nativebit.Color, wrap? : Bool, format? : @engine.TextFormat, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::text_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, @signal.TextBuffer, label? : String, show_label? : Bool, error? : () -> String, enabled? : () -> Bool, on_submit? : (String) -> Unit, show_clear? : Bool, width? : Float, input_h? : Float, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::text_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> TextSource, options? : TextViewOptions, height? : () -> Float, padding? : Float, follow_end? : Bool, on_link? : (@markdown.Link) -> Unit, image? : (@markdown.Image) -> @signal.ImageSource?, math? : TextMath, fence? : (@markdown.CodeBlock) -> ((Self, @signal.Scope, @signal.NodeHandle, () -> Float) -> Unit)?, highlight? : (@markdown.CodeBlock, Palette) -> Array[@engine.TextRun], selectable? : Bool, label? : String, copy_label? : String, copied_label? : String, select_all_label? : String, on_copy? : (@signal.ClipboardResult) -> Unit) -> TextView
@@ -1531,6 +1532,7 @@ pub enum WidgetText {
   PicturePosition(Int32, Int32)
   CurrentPicture(String)
   Log
+  TerminalOutput
   Following
   Paused
   JumpToLatest

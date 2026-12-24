@@ -406,6 +406,7 @@ pub enum WidgetText {
   PicturePosition(Int32, Int32)
   CurrentPicture(String)
   Log
+  TerminalOutput
   Following
   Paused
   JumpToLatest

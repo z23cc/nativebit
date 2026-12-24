@@ -38,6 +38,20 @@ moon test packages/nativebit/platform/macos/pty --target native --deny-warn
 moon build examples/terminal_demo --target native --deny-warn
 ```
 
+## 只读终端输出
+
+```mbt
+let term = @terminal.Terminal::new(24, 80, scrollback=500, scrollback_bytes=8388608)
+let view = ui.terminal_view(sc, parent, 3UL, term, viewport_h=320.0)
+term.feed(bytes)
+```
+
+应用负责提供字节、改变屏幕大小和结束输入。视图显示历史和当前屏幕，支持选择、复制、查找、暂停跟随和跳到末尾，返回与[日志](diff-log.md)相同的 `LogView`，可传 `palette`。它不创建进程、不处理终端输入，也不显示光标。
+
+`length()` 包括屏幕，`history_length()` 只算历史。`output_line(i)` 按从旧到新的顺序返回带样式的快照，`first_key()` 给出最早行键。屏幕行滚入历史时键不变。`subscribe` 订阅每次输入、结束和实际尺寸变化，返回取消订阅的函数。
+
+历史同时受行数和字节预算约束，行数默认 500，最多 2000。`scrollback_bytes` 默认 8 MiB，最多 32 MiB，任一限制为零就不保留历史。每行按 64 字节加每个 UTF-16 码元 4 字节、每段样式 96 字节计算，和具体运行时的堆占用有差异。按最旧行优先淘汰，单行过大时连同更早的行一起丢弃。当前屏幕独立限制在 120 × 240 个格子内。
+
 ## Embed a terminal
 
 Import `z23cc/nativebit/terminal` for the shared model and `z23cc/nativebit/platform/macos/pty` from the native macOS entry point. Give each terminal its own `Terminal` and `Session`. Use the same initial row and column counts for both.

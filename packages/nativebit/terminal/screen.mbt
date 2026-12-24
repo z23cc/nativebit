@@ -73,8 +73,12 @@ struct Terminal {
   mut columns : Int32
   mut grid : Array[Array[Cell]]
   mut top : Int32
-  history : Array[String]
-  history_limit : Int32
+  history : Array[LogLine?]
+  mut count : Int32
+  mut first : UInt64
+  mut used : Int32
+  budget : Int32
+  updates : Updates
   mut history_head : Int32
   mut row : Int32
   mut col : Int32
@@ -93,6 +97,7 @@ pub fn Terminal::new(
   rows : Int32,
   columns : Int32,
   scrollback~ : Int32 = 500,
+  scrollback_bytes~ : Int32 = 8388608,
 ) -> Terminal {
   let rows = clamp_rows(rows)
   let columns = clamp_columns(columns)
@@ -101,8 +106,12 @@ pub fn Terminal::new(
     columns,
     grid: Array::makei(rows, _ => Array::make(columns, blank(default_style))),
     top: 0,
-    history: [],
-    history_limit: scrollback.clamp(min=0, max=2000),
+    history: Array::make(scrollback.clamp(min=0, max=2000), None),
+    count: 0,
+    first: 1UL,
+    used: 0,
+    budget: scrollback_bytes.clamp(min=0, max=33554432),
+    updates: Updates::new(),
     history_head: 0,
     row: 0,
     col: 0,
@@ -136,17 +145,94 @@ fn line_text(line : Array[Cell]) -> String {
 }
 
 ///|
+fn terminal_line(key : UInt64, cells : Array[Cell]) -> LogLine {
+  let mut end = cells.length()
+  while end > 0 {
+    let c = cells[end - 1]
+    if c.character != ' ' ||
+      c.style.background != Default ||
+      c.style.inverse ||
+      c.style.underline ||
+      c.style.strikethrough {
+      break
+    }
+    end -= 1
+  }
+  styled_line(key, cells, end)
+}
+
+///|
+/// Budget text and runs together so a style change on every cell is charged too.
+fn LogLine::charge(self : LogLine) -> Int32 {
+  64 + 4 * self.text.length() + 96 * self.spans.length()
+}
+
+///|
+fn Terminal::evict(self : Terminal) -> Unit {
+  let slot = self.history_head
+  self.used -= self.history[slot].unwrap().charge()
+  self.history[slot] = None
+  self.count -= 1
+  self.first += 1UL
+  self.history_head = (slot + 1) % self.history.length()
+}
+
+///|
 fn Terminal::remember(self : Terminal, line : Array[Cell]) -> Unit {
-  if self.history_limit == 0 {
+  let cap = self.history.length()
+  if cap == 0 || self.budget == 0 {
+    self.first += 1UL
     return
   }
-  let text = line_text(line)
-  if self.history.length() < self.history_limit {
-    self.history.push(text)
-  } else {
-    self.history[self.history_head] = text
-    self.history_head = (self.history_head + 1) % self.history_limit
+  let row = terminal_line(self.first + self.count.to_uint64(), line)
+  let cost = row.charge()
+  while self.count > 0 && (self.count == cap || self.used + cost > self.budget) {
+    self.evict()
   }
+  if cost > self.budget {
+    self.first += 1UL
+    return
+  }
+  self.history[(self.history_head + self.count) % cap] = Some(row)
+  self.count += 1
+  self.used += cost
+}
+
+///|
+pub fn Terminal::history_length(self : Terminal) -> Int32 {
+  self.count
+}
+
+///|
+pub fn Terminal::first_key(self : Terminal) -> UInt64 {
+  self.first
+}
+
+///|
+pub fn Terminal::length(self : Terminal) -> Int32 {
+  self.count + self.rows
+}
+
+///|
+/// A snapshot from the oldest retained row through the bottom screen row.
+pub fn Terminal::output_line(self : Terminal, index : Int32) -> LogLine? {
+  guard index >= 0 && index < self.length() else { return None }
+  if index < self.count {
+    let line = self.history_line(index)
+    Some({ ..line, spans: line.spans.copy(), })
+  } else {
+    Some(
+      terminal_line(
+        self.first + index.to_uint64(),
+        self.line(index - self.count),
+      ),
+    )
+  }
+}
+
+///|
+pub fn Terminal::subscribe(self : Terminal, changed : () -> Unit) -> () -> Unit {
+  self.updates.add(changed)
 }
 
 ///|
@@ -155,15 +241,19 @@ pub fn Terminal::screen(self : Terminal) -> Array[Array[Cell]] {
 }
 
 ///|
+fn Terminal::history_line(self : Terminal, index : Int32) -> LogLine {
+  self.history[(self.history_head + index) % self.history.length()].unwrap()
+}
+
+///|
 pub fn Terminal::transcript(self : Terminal) -> Array[String] {
-  let count = self.history.length()
-  let lines = Array::makei(count, i => {
-    self.history[(self.history_head + i) % count]
+  Array::makei(self.length(), i => {
+    if i < self.count {
+      self.history_line(i).text.trim_end(chars=" ").to_owned()
+    } else {
+      line_text(self.line(i - self.count))
+    }
   })
-  for row in 0..<self.rows {
-    lines.push(line_text(self.line(row)))
-  }
-  lines
 }
 
 ///|
@@ -227,6 +317,7 @@ pub fn Terminal::resize(self : Terminal, rows : Int32, columns : Int32) -> Unit 
   )
   self.saved_col = saved_col
   self.saved_wrap = saved_wrap
+  self.updates.emit()
 }
 
 ///|

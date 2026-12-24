@@ -1153,41 +1153,44 @@ test "only application text remains in Latin script across the catalog" {
       #|Is 30 seconds enough for a cold start?
       #|Select code to copy. Press or drag on the line numbers to pick lines, then comment on them, accept or revert only those, or edit the new ones.
       #|== log ==
+      #|Clear
       #|Filter
+      #|$ moon test
+      #|$ moon check
       #|Build stream
+      #|PASS  layout
+      #|PASS  parser
+      #|PASS  widgets
+      #|Warnings only
+      #|OK  No warnings
+      #|Terminal output
+      #|3 passed  0 failed
       #|FETCH  Cache ready
       #|PASS   Model tests
       #|WARN   Retry in 2s
       #|DONE   Report saved
       #|PASS   Layout tests
-      #|2 PASS   Model tests
-      #|4 WARN   Retry in 2s
-      #|5 FETCH  Cache ready
       #|10 PASS   Model tests
       #|12 WARN   Retry in 2s
       #|13 FETCH  Cache ready
       #|18 PASS   Model tests
       #|20 WARN   Retry in 2s
       #|21 FETCH  Cache ready
-      #|3 PASS   Layout tests
-      #|7 DONE   Report saved
       #|BUILD  Compiling core
       #|TRACE  Restored state
       #|11 PASS   Layout tests
       #|15 DONE   Report saved
       #|19 PASS   Layout tests
       #|23 DONE   Report saved
-      #|1 BUILD  Compiling core
-      #|6 TRACE  Restored state
       #|9 BUILD  Compiling core
       #|14 TRACE  Restored state
       #|17 BUILD  Compiling core
       #|22 TRACE  Restored state
       #|─────  Waiting for edits
-      #|8 ─────  Waiting for edits
       #|16 ─────  Waiting for edits
       #|24 ─────  Waiting for edits
       #|Scroll up to pause following. Filter by a word such as PASS.
+      #|Scroll back through the build. Select any lines to copy them.
       #|
     ),
   )

@@ -27,8 +27,7 @@ struct LogBuffer {
   mut col : Int32
   mut style : Style
   mut cached : LogLine?
-  listeners : Map[Int32, () -> Unit]
-  mut token : Int32
+  updates : Updates
 }
 
 ///|
@@ -47,8 +46,7 @@ pub fn LogBuffer::new(
     col: 0,
     style: default_style,
     cached: None,
-    listeners: Map([]),
-    token: 0,
+    updates: Updates::new(),
   }
 }
 
@@ -71,21 +69,27 @@ fn LogBuffer::snapshot(self : LogBuffer) -> LogLine {
   if self.cached is Some(line) {
     return line
   }
+  let line = styled_line(self.next, self.cells, self.cells.length())
+  self.cached = Some(line)
+  line
+}
+
+///|
+fn styled_line(key : UInt64, cells : Array[Cell], end : Int32) -> LogLine {
   let spans = []
   let out = StringBuilder()
   let mut offset = 0
   let mut start = 0
-  for i, c in self.cells {
+  for i in 0..<end {
+    let c = cells[i]
     out.write_char(c.character)
     offset += if c.character.to_int() > 65535 { 2 } else { 1 }
-    if i + 1 == self.cells.length() || self.cells[i + 1].style != c.style {
+    if i + 1 == end || cells[i + 1].style != c.style {
       spans.push({ start, end: offset, style: c.style, })
       start = offset
     }
   }
-  let line = LogLine::{ key: self.next, text: out.to_string(), spans, }
-  self.cached = Some(line)
-  line
+  { key, text: out.to_string(), spans, }
 }
 
 ///|
@@ -152,6 +156,29 @@ pub fn LogBuffer::subscribe(
   self : LogBuffer,
   changed : () -> Unit,
 ) -> () -> Unit {
+  self.updates.add(changed)
+}
+
+///|
+priv struct Updates {
+  listeners : Map[Int32, () -> Unit]
+  mut token : Int32
+}
+
+///|
+fn Updates::new() -> Updates {
+  { listeners: Map([]), token: 0, }
+}
+
+///|
+fn Updates::emit(self : Updates) -> Unit {
+  for f in self.listeners.values().to_array() {
+    f()
+  }
+}
+
+///|
+fn Updates::add(self : Updates, changed : () -> Unit) -> () -> Unit {
   let id = self.token
   self.token += 1
   self.listeners[id] = changed
@@ -169,9 +196,7 @@ pub fn LogBuffer::clear(self : LogBuffer) -> Unit {
   self.cached = None
   // Even a partial line erased by CSI K may already have been published.
   self.next += 1UL
-  for f in self.listeners.values().to_array() {
-    f()
-  }
+  self.updates.emit()
 }
 
 ///|
@@ -206,9 +231,7 @@ pub fn LogBuffer::append(self : LogBuffer, bytes : Bytes) -> Unit {
   for byte in bytes {
     self.decoder.consume(sink, byte.to_int())
   }
-  for f in self.listeners.values().to_array() {
-    f()
-  }
+  self.updates.emit()
 }
 
 ///|
@@ -219,7 +242,5 @@ pub fn LogBuffer::append_text(self : LogBuffer, text : String) -> Unit {
 ///|
 pub fn LogBuffer::finish(self : LogBuffer) -> Unit {
   self.decoder.finish(c => self.put(c))
-  for f in self.listeners.values().to_array() {
-    f()
-  }
+  self.updates.emit()
 }

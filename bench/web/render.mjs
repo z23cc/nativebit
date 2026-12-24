@@ -299,81 +299,77 @@ export async function checkRender(scale) {
     check(submit(painter, empty, changed) === 4, "empty fill target not refused for good");
   }
   painter.dispose();
-  checkInkFills({ scale, check, createRenderer, createShaper, inspectFrames, packBytesU16,
-    encodeFrame, submit, read, samePixels, quad, bits });
-}
+  checkInkFills();
 
-// Fills on borders and on text, which need capability 16.
-function checkInkFills({ scale, check, createRenderer, createShaper, inspectFrames, packBytesU16,
-  encodeFrame, submit, read, samePixels, quad, bits }) {
-  const red = 0xff0000ff, blue = 0xffff0000, green = 0xff00ff00;
-  const float = v => new Uint32Array(new Float32Array([v]).buffer)[0];
-  const canvas = document.createElement("canvas");
-  const frames = inspectFrames(canvas);
-  const shaper = createShaper();
-  const renderer = createRenderer(canvas, shaper);
-  const colors = () => new Uint32Array(read(canvas).buffer);
-  // A linear fill from `x` 0 to `width` of the node, whose places are counted from `from`.
-  const packet = (command, onBorder, width, from, stops, caps = 24) => {
-    const words = new Uint32Array(20 + 2 * stops.length);
-    words.set([0x5845424e, 1, 1, caps, 0, 1, words.byteLength, stops.length, command, 4,
-      stops.length << 8, 0, float(from), float(1 / (width * scale)), 0, 0, 0, onBorder, 0, 0]);
-    words.set(stops.flatMap(([offset, color]) => [float(offset), color]), 20);
-    return words;
-  };
-  const ramp = [[0, red], [1, blue]];
-  const near = (got, want, slack) =>
-    want.every((v, c) => Math.abs((got >>> (8 * c) & 255) - v) <= slack);
+  // Fills on borders and on text, which need capability 16.
+  function checkInkFills() {
+    const canvas = document.createElement("canvas");
+    const frames = inspectFrames(canvas);
+    const shaper = createShaper();
+    const renderer = createRenderer(canvas, shaper);
+    const colors = () => new Uint32Array(read(canvas).buffer);
+    // A linear fill from `x` 0 to `width` of the node, whose places are counted from `from`.
+    const packet = (command, onBorder, width, from, stops, caps = 24) => {
+      const words = new Uint32Array(20 + 2 * stops.length);
+      words.set([0x5845424e, 1, 1, caps, 0, 1, words.byteLength, stops.length, command, 4,
+        stops.length << 8, 0, float(from), float(1 / (width * scale)), 0, 0, 0, onBorder, 0, 0]);
+      words.set(stops.flatMap(([offset, color]) => [float(offset), color]), 20);
+      return words;
+    };
+    const ramp = [[0, red], [1, blue]];
+    const near = (got, want, slack) =>
+      want.every((v, c) => Math.abs((got >>> (8 * c) & 255) - v) <= slack);
 
-  // A border of 4 around a green box: the ring has the gradient and the box keeps its colour.
-  const box = quad(8, 8, 32, 32, green, 10);
-  box[9] = green;
-  box[10] = bits(4);
-  const ringed = encodeFrame([[2, 0, 1]], [box], { width: 192, height: 160 });
-  check(submit(renderer, ringed, packet(0, 1, 32, 0.5, ramp)) === 0, "border fill submit");
-  let image = colors();
-  const at = (x, y) => image[Math.round(y * scale) * canvas.width + Math.round(x * scale)];
-  check(!at(8, 8) && at(24, 24) === green && at(14, 24) === green, "border fill covered the box");
-  for (const x of [20, 24, 30]) for (const y of [9, 37]) {
-    const t = (x - 8 + 0.5 / scale) / 32;
-    check(near(at(x, y), [255 * (1 - t), 0, 255 * t, 255], 2), `border at (${x},${y})`);
-  }
-  // A clear border colour does not hide its fill.
-  box[9] = 0;
-  const clear = encodeFrame([[2, 0, 1]], [box], { width: 192, height: 160 });
-  check(submit(renderer, clear, packet(0, 1, 32, 0.5, ramp)) === 0 &&
-    samePixels(colors(), image), "a clear border hid its fill");
+    // A border of 4 around a green box: the ring has the gradient and the box keeps its colour.
+    const box = quad(8, 8, 32, 32, green, 10);
+    box[9] = green;
+    box[10] = bits(4);
+    const ringed = encodeFrame([[2, 0, 1]], [box], { width: 192, height: 160 });
+    check(submit(renderer, ringed, packet(0, 1, 32, 0.5, ramp)) === 0, "border fill submit");
+    let image = colors();
+    const at = (x, y) => image[Math.round(y * scale) * canvas.width + Math.round(x * scale)];
+    check(!at(8, 8) && at(24, 24) === green && at(14, 24) === green, "border fill covered the box");
+    for (const x of [20, 24, 30]) for (const y of [9, 37]) {
+      const t = (x - 8 + 0.5 / scale) / 32;
+      check(near(at(x, y), [255 * (1 - t), 0, 255 * t, 255], 2), `border at (${x},${y})`);
+    }
+    // A clear border colour does not hide its fill.
+    box[9] = 0;
+    const clear = encodeFrame([[2, 0, 1]], [box], { width: 192, height: 160 });
+    check(submit(renderer, clear, packet(0, 1, 32, 0.5, ramp)) === 0 &&
+      samePixels(colors(), image), "a clear border hid its fill");
 
-  // Shape a paragraph, with `[start, end, color]` ranges and at most `limit` lines.
-  const shape = (text, size, width, ranges = [], limit = 0, target = shaper) => {
-    const words = new Uint32Array(2 + 5 * ranges.length);
-    words[1] = limit;
-    ranges.forEach(([start, end, color], i) => words.set([start, end, 16, float(1), color], 2 + 5 * i));
-    // A cut line ends in "…".
-    if (limit) words[0] = 32;
-    const id = target.imports.shape_styled(text, size, width, 1, packBytesU16(new Uint8Array(words.buffer)));
-    return { id, lines: target.get(id).lines };
-  };
-  const draw = (id, from, count, x, y, color) => [3, id, from, count, bits(x), bits(y), color, 65535];
-  const frame = commands => encodeFrame(commands, [], { width: 192, height: 160 });
-  const flatStops = color => [[0, color], [1, color]];
-  // Under a fill of one colour every glyph has the pixels of flat text, whatever its own colour,
-  // and a range with a colour, an ellipsis and an emoji keep theirs.
-  const words = "Gradient words that wrap over lines";
-  const texts = {
-    wrapped: shape(words, 18, 110),
-    range: shape(words, 18, 110, [[2, 12, 0xff00c000]]),
-    ellipsis: shape(words, 18, 110, [], 1),
-    emoji: shape("Hi 👩‍💻 there", 18, 180),
-    rtl: shape("שלום עולם", 18, 180, [[0, 3, 0xff00c000]]),
-    // Too wide for the atlas.
-    oversize: shape("Wide words ".repeat(60), 40, -1),
-  };
-  check(texts.wrapped.lines.length > 1 && texts.ellipsis.lines.length === 1, "bad paragraphs");
-  for (const [name, { id, lines }] of Object.entries(texts)) {
-    // An emoji does not fade with the stops of a fill, as it does with the colour of flat text.
-    // Both are dark, since a browser draws light text heavier where it does not go through a mask.
-    for (const color of name === "emoji" ? [0xff962814] : [0xff962814, 0x8c962814]) {
+    // Shape a paragraph, with `[start, end, color]` ranges and at most `limit` lines.
+    const shape = (text, size, width, ranges = [], limit = 0, target = shaper) => {
+      const words = new Uint32Array(2 + 5 * ranges.length);
+      words[1] = limit;
+      ranges.forEach(([start, end, color], i) => words.set([start, end, 16, float(1), color], 2 + 5 * i));
+      // A cut line ends in "…".
+      if (limit) words[0] = 32;
+      const id = target.imports.shape_styled(text, size, width, 1, packBytesU16(new Uint8Array(words.buffer)));
+      return { id, lines: target.get(id).lines };
+    };
+    const draw = (id, from, count, x, y, color) => [3, id, from, count, bits(x), bits(y), color, 65535];
+    const frame = commands => encodeFrame(commands, [], { width: 192, height: 160 });
+    const flatStops = color => [[0, color], [1, color]];
+    // Under a fill of one colour every glyph has the pixels of flat text, whatever its own colour,
+    // and a range with a colour, an ellipsis and an emoji keep theirs.
+    const dark = 0xff962814, faded = 0x8c962814, light = 0x8c78e6fa;
+    const words = "Gradient words that wrap over lines";
+    // A browser draws light text heavier than dark. Plain text goes through a black mask, flat or
+    // filled, but flat text with ranges or too wide for the atlas does not, so that one is dark.
+    const texts = {
+      wrapped: [shape(words, 18, 110), dark, light],
+      ellipsis: [shape(words, 18, 110, [], 1), dark, light],
+      range: [shape(words, 18, 110, [[2, 12, 0xff00c000]]), dark, faded],
+      rtl: [shape("שלום עולם", 18, 180, [[0, 3, 0xff00c000]]), dark, faded],
+      oversize: [shape("Wide words ".repeat(60), 40, -1), dark, faded],
+      // An emoji does not fade with the stops, as it does with the colour of flat text.
+      emoji: [shape("Hi 👩‍💻 there", 18, 180), dark],
+    };
+    const [{ id, lines }] = texts.wrapped;
+    check(lines.length > 1 && texts.ellipsis[0].lines.length === 1, "bad paragraphs");
+    for (const [name, [{ id, lines }, ...colors]] of Object.entries(texts)) for (const color of colors) {
       check(submit(renderer, frame([draw(id, 0, lines.length, 8.3, 8.6, color)])) === 0, name);
       const want = read(canvas);
       check(want.some(Boolean), `${name}: no ink`);
@@ -388,42 +384,41 @@ function checkInkFills({ scale, check, createRenderer, createShaper, inspectFram
       }
       check(worst <= 3, `${name}: ${worst} levels from flat text`);
     }
+
+    // Each line starts the gradient at the left of the paragraph and none draws outside its glyphs.
+    const whole = draw(id, 0, lines.length, 8, 8, green);
+    check(submit(renderer, frame([whole])) === 0, "flat paragraph");
+    const mask = colors();
+    check(submit(renderer, frame([whole]), packet(0, 0, 110, 0, ramp)) === 0, "gradient paragraph");
+    image = colors();
+    let solid = 0;
+    image.forEach((value, i) => {
+      check(Math.abs((value >>> 24) - (mask[i] >>> 24)) <= 2, "a gradient changed the coverage of text");
+      if (value >>> 24 < 250) return;
+      const t = Math.min(1, Math.max(0, (i % canvas.width + 0.5 - 8 * scale) / (110 * scale)));
+      check(near(value, [255 * (1 - t), 0, 255 * t], 3), `text colour at ${t}`);
+      ++solid;
+    });
+    check(solid > 50, "no solid ink to compare");
+
+    // A moving fill repaints the text and nothing else, and a still one repaints nothing.
+    check(submit(renderer, frame([whole]), packet(0, 0, 110, 0, ramp)) === 0 &&
+      frames.damage.last.kind === "unchanged", "a still text fill repainted");
+    const moved = packet(0, 0, 110, 0.25, ramp);
+    check(submit(renderer, frame([whole]), moved) === 0 && frames.damage.last.kind === "partial",
+      "a moved text fill did not repaint its text alone");
+    check(!samePixels(colors(), image), "a moved text fill is invisible");
+    const reference = document.createElement("canvas"), other = createShaper();
+    const again = shape(words, 18, 110, [], 0, other);
+    check(submit(createRenderer(reference, other),
+      frame([draw(again.id, 0, again.lines.length, 8, 8, green)]), moved) === 0 &&
+      samePixels(read(canvas), read(reference)), "a partial text repaint differs from a full one");
+
+    // What needs 16 is refused for good without it, and 16 without such a fill is no packet at all.
+    check(submit(renderer, frame([whole]), packet(0, 0, 110, 0, ramp, 8)) === 4, "text fill without 16");
+    check(submit(renderer, ringed, packet(0, 1, 32, 0.5, ramp, 8)) === 4, "border fill without 16");
+    check(submit(renderer, frame([whole]), packet(0, 1, 110, 0, ramp)) === 4, "border fill on text");
+    check(submit(renderer, ringed, packet(0, 0, 32, 0.5, ramp)) === 1, "16 without its fill");
+    renderer.dispose();
   }
-
-  // Each line starts the gradient at the left of the paragraph and none draws outside its glyphs.
-  const { id, lines } = texts.wrapped;
-  const whole = draw(id, 0, lines.length, 8, 8, green);
-  check(submit(renderer, frame([whole])) === 0, "flat paragraph");
-  const mask = colors();
-  check(submit(renderer, frame([whole]), packet(0, 0, 110, 0, ramp)) === 0, "gradient paragraph");
-  image = colors();
-  let solid = 0;
-  image.forEach((value, i) => {
-    check(Math.abs((value >>> 24) - (mask[i] >>> 24)) <= 2, "a gradient changed the coverage of text");
-    if (value >>> 24 < 250) return;
-    const t = Math.min(1, Math.max(0, (i % canvas.width + 0.5 - 8 * scale) / (110 * scale)));
-    check(near(value, [255 * (1 - t), 0, 255 * t], 3), `text colour at ${t}`);
-    ++solid;
-  });
-  check(solid > 50, "no solid ink to compare");
-
-  // A moving fill repaints the text and nothing else, and a still one repaints nothing.
-  check(submit(renderer, frame([whole]), packet(0, 0, 110, 0, ramp)) === 0 &&
-    frames.damage.last.kind === "unchanged", "a still text fill repainted");
-  const moved = packet(0, 0, 110, 0.25, ramp);
-  check(submit(renderer, frame([whole]), moved) === 0 && frames.damage.last.kind === "partial",
-    "a moved text fill did not repaint its text alone");
-  check(!samePixels(colors(), image), "a moved text fill is invisible");
-  const reference = document.createElement("canvas"), other = createShaper();
-  const again = shape(words, 18, 110, [], 0, other);
-  check(submit(createRenderer(reference, other),
-    frame([draw(again.id, 0, again.lines.length, 8, 8, green)]), moved) === 0 &&
-    samePixels(read(canvas), read(reference)), "a partial text repaint differs from a full one");
-
-  // What needs 16 is refused for good without it, and 16 without such a fill is no packet at all.
-  check(submit(renderer, frame([whole]), packet(0, 0, 110, 0, ramp, 8)) === 4, "text fill without 16");
-  check(submit(renderer, ringed, packet(0, 1, 32, 0.5, ramp, 8)) === 4, "border fill without 16");
-  check(submit(renderer, frame([whole]), packet(0, 1, 110, 0, ramp)) === 4, "border fill on text");
-  check(submit(renderer, ringed, packet(0, 0, 32, 0.5, ramp)) === 1, "16 without its fill");
-  renderer.dispose();
 }

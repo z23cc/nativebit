@@ -262,6 +262,7 @@ moon run --target native apps/catalog_mac
 | 窗口标签 | 部分 | macOS 普通窗口可按标识[编入原生标签组](README.md#窗口设置)、合并、拆分和切换，Windows 和 Web 没有 |
 | 窗口材质 | 有 | [跟随主题的全窗或局部背景](README.md#窗口材质)支持 macOS 最多八个跟随节点的圆角区域、视觉效果与玻璃、Windows 11 云母与亚克力。减少透明度时显示应用底色 |
 | 浮动面板 | 有 | [桌面窗口](README.md#窗口设置)支持不抢焦点的浮动面板和透明边缘。Windows 分层窗口每个变化帧有一次复制 |
+| 桌面发布 | 有 | [签名与安装包](package-app.md#签名与安装包)支持 macOS 应用和 DMG 签名、公证与票据装订，以及 Windows x64 EXE 和 MSIX 签名。需要发布者自己的证书和公证凭据。 |
 | 网页标题与安全区 | 有 | 运行时标题用 SignalWindow；打包的链接预览文字由 `nativebit.json` 的 `page` 写入 index.html；安全区与键盘边距见 `services/insets`（桌面为 0） |
 | 路由页元数据 | 有 | Web 的 [page_head](system.md) 按页面作用域设置标题、规范网址和搜索信息 |
 | 站点更新 | 有 | Web [等待新版](system.md)，由应用决定何时接管和刷新 |

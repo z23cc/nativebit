@@ -42,7 +42,36 @@ from the last component of the module name in `moon.mod`.
 | `windows` | Windows x64 with MSVC | `counter.exe`, linked with the NativeBit host and using Windows system libraries |
 | `web` | A host that supports the MoonBit `wasm-gc` build | `index.html`, `app.mjs`, `web.wasm`, and the SDK's browser runtime modules under `js/`, plus `files.mjs` and `files-worker.mjs` for Explorer |
 
-On macOS the packager removes local symbols from the executable and signs the finished bundle ad hoc. Ship only `counter.app` and keep the matching unstripped `symbols/counter` from the same output directory for crash reports. Check the UUID with `/usr/bin/dwarfdump --uuid symbols/counter`, then run `atos -o symbols/counter -l <load-address> <address>` using the addresses in the report.
+By default on macOS the packager removes local symbols from the executable and signs the finished bundle ad hoc. Ship only `counter.app` and keep the matching unstripped `symbols/counter` from the same output directory for crash reports. Check the UUID with `/usr/bin/dwarfdump --uuid symbols/counter`, then run `atos -o symbols/counter -l <load-address> <address>` using the addresses in the report.
+
+## 签名与安装包
+
+默认仍生成本地开发包。发布时在相应系统上运行，签名身份只通过命令行指定。单独传 `--identity` 会签署并验证应用。指定安装包时必须提供签名身份。工具缺失、签名或验证失败、公证未获接受、票据装订或验证失败都会返回非零状态并移除这次创建的输出目录。Linux 和 Web 不接受这些选项。
+
+### macOS
+
+```sh
+NATIVEBIT_NOTARY_PROFILE=distribution python3 -B scripts/nativebit.py package ../counter \
+  --target macos --out-dir ../release-mac --identity "Developer ID Application: Example (TEAMID)" --dmg --notarize
+```
+
+用钥匙串中证书的完整通用名或 40 位 SHA-1 指纹。应用使用强化运行时、安全时间戳和已声明的摄像头、麦克风权限。`--dmg` 生成只包含应用的签名磁盘映像，符号文件留在输出目录。`--notarize` 会把该映像上传到 Apple，等待接受后将票据装订到 DMG 并验证。省略它不会提交公证。
+
+优先使用预先通过 `xcrun notarytool store-credentials` 保存的钥匙串配置名 `NATIVEBIT_NOTARY_PROFILE`。也可由 CI 的机密管理器注入 App Store Connect 团队密钥的三个环境变量 `NATIVEBIT_NOTARY_KEY`（完整的多行 PEM 内容）、`NATIVEBIT_NOTARY_KEY_ID` 和 `NATIVEBIT_NOTARY_ISSUER`。打包命令在构建前将这些变量从子进程环境中移除。为满足 notarytool 的路径参数，密钥内容只在提交期间写入系统 /tmp 下权限为 0600 的随机临时文件，退出该步骤即删除。请勿在项目文件、命令行或日志中填写密钥。
+
+### Windows x64
+
+```powershell
+python -B scripts/nativebit.py package ../counter --target windows --out-dir ../release-win `
+  --identity $env:SIGNING_THUMBPRINT --msix --publisher "CN=Example" `
+  --timestamp-url $env:TIMESTAMP_URL
+```
+
+在带有 Windows SDK 的 x64 开发者命令行中运行。指定当前用户个人证书存储区中代码签名证书的 40 位 SHA-1 指纹。发布者须与证书的 Subject 一致。SignTool 使用 SHA-256 先签 EXE，再签 MakeAppx 生成的 MSIX，两次均以 `verify /pa` 校验。证书链须受信任。脚本不会导入证书或更改信任。
+
+正式发布建议把 `TIMESTAMP_URL` 设为证书颁发机构提供的 HTTP 或 HTTPS 时间戳服务地址。`--timestamp-url` 让 [SignTool](https://learn.microsoft.com/windows/win32/seccrypto/signtool) 为 EXE 和 MSIX 请求 RFC 3161 时间戳，摘要算法为 SHA-256。没有默认服务器。省略该选项时，签名证书过期后签名将无法通过验证，MSIX 也将无法安装。
+
+包名取自 `app.identifier`（3 到 50 个字符）。升级时递增 `app.build`，首段 1 到 65535，后两段可省略，每段不超过 65535，补零至四段。例如 `2.3` 生成 `2.3.0.0`。安装包保留应用的图标和资源，省略指向构建目录的 associations.reg。打包不会运行、安装应用或提交商店。
 
 ## 网页静态首屏
 
@@ -155,8 +184,7 @@ and statically linked dependencies. Dynamic libraries require separate packaging
 从 services/launch 导入 @launch。桌面端从 platform/services/launch、Web 从 platform/web_services/launch 导入 @host。调用 `@launch.asset("font/Regular.ttf", info?=@host.app_info().to_option())` 得到可选文件路径或 Web URL，不会检查文件是否存在。直接用 moon run 时省略 info，从工作目录的 assets/ 读取。命令行 run 和 dev 读取配置的目录。
 
 This command creates local build output without launching the application.
-Signing, notarization, installer creation, store submission, and deployment
-are separate steps.
+Store submission and deployment are separate steps.
 
 ### Notification prerequisites
 

@@ -114,6 +114,136 @@ class PackageAppTests(unittest.TestCase):
     def assert_no_output(self):
         self.assertFalse(os.path.lexists(self.output))
 
+    @unittest.skipUnless(sys.platform == "darwin", "Apple signing tools")
+    def test_signer_requirement_on_public_system_binary(self):
+        import hashlib
+        target = Path("/usr/bin/true")
+        subprocess.run(["codesign", "-d", f"--extract-certificates={self.root}/leaf", target], check=True)
+        identity = hashlib.sha1((self.root / "leaf0").read_bytes()).hexdigest()
+        package_app.mac_verify(target, identity)
+        with self.assertRaises(ValueError):
+            package_app.mac_verify(target, "0"*40)
+
+    def test_release_options_require_identity_and_matching_host(self):
+        for target, flags in (
+            ("web", ["--identity", "Developer"]),
+            ("linux", ["--dmg"]),
+            ("macos", ["--identity", "-", "--dmg"]),
+            ("macos", ["--identity", "", "--dmg"]),
+            ("macos", ["--identity", "Developer", "--notarize"]),
+            ("macos", ["--dmg"]),
+            ("macos", ["--identity", "Developer", "--dmg", "--notarize"]),
+            ("windows", ["--msix", "--publisher", "CN=App"]),
+            ("windows", ["--msix", "--identity", "0"*40]),
+            ("windows", ["--identity", "bad"]),
+            ("windows", ["--timestamp-url", "https://tsa.example"]),
+            ("macos", ["--identity", "Developer", "--timestamp-url", "https://tsa.example"]),
+            ("windows", ["--identity", "A"*40, "--timestamp-url", "file:///tmp/key"]),
+            ("windows", ["--identity", "A"*40, "--timestamp-url", "https:///no-host"]),
+        ):
+            with self.subTest(target=target, flags=flags), patch.dict(os.environ, {}, clear=True):
+                self.invoke_mocked(*self.args(target), *flags, ok=False).assert_not_called()
+                self.assert_no_output()
+
+    def release_cli(self, target, flags, run, ok):
+        host = "darwin" if target == "macos" else "win32"
+        output = StringIO()
+        with (patch.object(sys, "argv", [str(CLI), str(self.project), *self.args(target), *flags]),
+              patch.object(sys, "platform", host), patch.object(subprocess, "run", side_effect=run),
+              patch.object(nativebit, "build_app", side_effect=self.desktop_build(target)),
+              redirect_stdout(output), redirect_stderr(output), self.assertRaises(SystemExit) as status):
+            runpy.run_path(str(CLI), run_name="__main__")
+        self.assertNotIn("SENSITIVE", output.getvalue())
+        self.assertEqual(status.exception.code, 0 if ok else 1, output.getvalue())
+        if not ok:
+            self.assert_no_output()
+
+    def test_notarization_private_inputs_and_failure_cleanup(self):
+        def fake(cmd, **kwargs):
+            self.assertFalse(any(k.startswith("NATIVEBIT_NOTARY_") for k in os.environ))
+            if cmd[0] in ("moon", "/usr/bin/strip"):
+                return
+            self.assertTrue(kwargs["capture_output"])
+            step = cmd[1]
+            if step == "create":
+                self.assertEqual([p.name for p in Path(cmd[cmd.index("-srcfolder")+1]).iterdir()], ["counter.app"])
+                cmd[-1].write_bytes(b"image")
+            if step == "-d" and failure != "unsigned":
+                Path(cmd[-2].split("=", 1)[1] + "0").write_bytes(b"leaf")
+            if step == "--verify":
+                self.assertIn('-R=certificate leaf[subject.CN] = "Developer"', cmd)
+            if step == "stapler":
+                step = cmd[2]
+            if step == "notarytool":
+                self.assertIn("--wait", cmd)
+                if profile:
+                    self.assertIn("--keychain-profile", cmd)
+                else:
+                    key = Path(cmd[cmd.index("--key")+1])
+                    paths.append(key)
+                    self.assertEqual(key.read_text(), "SENSITIVE")
+                    self.assertEqual(key.stat().st_mode & 0o777, 0o600)
+                    self.assertNotIn("SENSITIVE", cmd)
+            steps.append(step)
+            if failure == step:
+                raise subprocess.CalledProcessError(1, cmd, stderr=b"SENSITIVE")
+            result = b'{"status":"Accepted"}' if failure != "invalid" else b'{"status":"Invalid"}'
+            return subprocess.CompletedProcess(cmd, 0, result)
+
+        flags = ["--identity", "Developer", "--dmg", "--notarize"]
+        for failure in ("--force", "unsigned", "--verify", "create", "notarytool", "invalid", "staple", "validate", None):
+            steps, paths = [], []
+            profile = "SENSITIVE-profile" if failure in ("notarytool", None) else ""
+            env = dict(NATIVEBIT_NOTARY_KEY="SENSITIVE", NATIVEBIT_NOTARY_KEY_ID="KEYID",
+                       NATIVEBIT_NOTARY_ISSUER="TEAM", NATIVEBIT_NOTARY_PROFILE=profile)
+            with self.subTest(failure=failure), patch.dict(os.environ, env):
+                self.release_cli("macos", flags, fake, not failure)
+                self.assertEqual(os.environ["NATIVEBIT_NOTARY_KEY"], "SENSITIVE")
+                self.assertFalse(any(p.exists() for p in paths))
+                self.assertEqual(steps[-1], {"invalid": "notarytool", "unsigned": "-d"}.get(failure, failure or "validate"))
+        self.assertEqual(steps, ["--force", "-d", "--verify", "create", "--force", "-d", "--verify",
+                                 "notarytool", "staple", "validate"])
+
+    def test_msix_sign_and_verify_both_files(self):
+        from xml.etree import ElementTree as xml
+        def fake(cmd, **kwargs):
+            if cmd[0] == "makeappx.exe":
+                stage = cmd[cmd.index("/d")+1]
+                self.assertTrue((stage / "counter.exe").read_bytes().endswith(b"signed"))
+                manifest = xml.parse(stage / "AppxManifest.xml")
+                identity = manifest.find("{*}Identity")
+                assert identity is not None
+                self.assertEqual(identity.get("Publisher"), "CN=A & B")
+                self.assertEqual(identity.get("Version"), "1.0.0.0")
+                cmd[cmd.index("/p")+1].write_bytes(b"package")
+            if cmd[0] == "signtool.exe":
+                self.assertTrue(kwargs["capture_output"])
+                step, path = cmd[1], cmd[-1]
+                calls.append(step + path.suffix)
+                if step == "sign":
+                    self.assertEqual(cmd[2:-1], ["/fd", "SHA256", "/sha1", "A"*40, *stamp])
+                    if calls[-1] != failure:
+                        path.write_bytes(path.read_bytes() + b"signed")
+                else:
+                    self.assertEqual(cmd[2:-1], ["/pa", "/tw"] if stamp else ["/pa"])
+                    if calls[-1] == failure:
+                        raise subprocess.CalledProcessError(1, cmd)
+            return subprocess.CompletedProcess(cmd, 0)
+
+        flags = ["--identity", "A"*40, "--msix", "--publisher", "CN=A & B"]
+        sequence = ["sign.exe", "verify.exe", "sign.msix", "verify.msix"]
+        stamp = []
+        for failure in [*sequence, None]:
+            calls = []
+            with self.subTest(failure=failure):
+                self.release_cli("windows", flags, fake, not failure)
+        self.assertEqual(calls, sequence)
+        for url in ("http://tsa.example", "https://tsa.example:443/time"):
+            shutil.rmtree(self.output)
+            calls, stamp = [], ["/tr", url, "/td", "SHA256"]
+            self.release_cli("windows", [*flags, "--timestamp-url", url], fake, True)
+            self.assertEqual(calls, sequence)
+
     def test_requires_explicit_target_and_output(self):
         for args in (
             ("--out-dir", str(self.output)),

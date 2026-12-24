@@ -18,6 +18,7 @@ import sys
 import tarfile
 import tempfile
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import nativebit
 import sdk_snapshot
@@ -152,22 +153,126 @@ def stage_launch(output: Path, target: str, name: str, config: dict) -> None:
                         encoding="utf-8")
 
 
-def strip_and_sign(binary: Path, bundle: Path | None = None) -> None:
+def release_tool(tool, *args):
+    # Tools can echo credentials and paths even on failure. Never log their
+    # output, argv or a CalledProcessError containing the command.
+    try:
+        return subprocess.run([tool, *args], check=True, capture_output=True,
+                              stdin=subprocess.DEVNULL).stdout
+    except (OSError, subprocess.SubprocessError) as exc:
+        step = Path(tool).stem + " " + args[0]
+        raise ValueError(f"{step} failed ({getattr(exc, 'returncode', 'unavailable')})") from None
+
+
+def mac_sign(target, identity, grants=None):
+    command = ["--force", "--sign", identity or "-", "--timestamp" if identity else "--timestamp=none"]
+    if target.suffix != ".dmg" and (identity or grants):
+        command += ["--options", "runtime"]
+    with tempfile.TemporaryDirectory() as temp:
+        if grants:
+            entitlements = Path(temp) / "devices.plist"
+            entitlements.write_bytes(plistlib.dumps(grants))
+            command += ["--entitlements", entitlements]
+        release_tool("/usr/bin/codesign", *command, target)
+    mac_verify(target, identity)
+
+
+def mac_verify(target, identity):
+    verify = ["--verify", "--strict"]
+    if identity:
+        requirement = (f'certificate leaf = H"{identity}"' if re.fullmatch("[a-fA-F0-9]{40}", identity)
+                       else f'certificate leaf[subject.CN] = "{identity}"')
+        verify.append("-R=" + requirement)
+        with tempfile.TemporaryDirectory() as temp:
+            release_tool("/usr/bin/codesign", "-d", f"--extract-certificates={temp}/cert", target)
+            if not (Path(temp) / "cert0").is_file():
+                raise ValueError("missing signing certificate")
+    release_tool("/usr/bin/codesign", *verify, target)
+
+
+def disk_image(app, identity, credentials):
+    image = app.with_suffix(".dmg")
+    with tempfile.TemporaryDirectory() as temp:
+        shutil.copytree(app, Path(temp) / app.name, symlinks=True)
+        release_tool("/usr/bin/hdiutil", "create", "-format", "UDZO", "-fs", "HFS+",
+                     "-srcfolder", temp, "-volname", app.stem, image)
+    mac_sign(image, identity)
+    if credentials:
+        profile, key, key_id, issuer = credentials
+        submit = ["/usr/bin/xcrun", "notarytool", "submit", image, "--wait", "--output-format", "json"]
+        if profile:
+            result = release_tool(*submit, "--keychain-profile", profile)
+        else:
+            # xcrun takes a path. Keep the key out of argv, TMPDIR and the project.
+            with tempfile.NamedTemporaryFile(dir="/tmp" if os.name == "posix" else None, suffix=".p8") as p8:
+                p8.write(key.encode())
+                p8.flush()
+                result = release_tool(*submit, "--key", p8.name, "--key-id", key_id, "--issuer", issuer)
+        try:
+            reply = json.loads(result)
+        except ValueError:
+            raise ValueError("invalid notarytool response") from None
+        if not isinstance(reply, dict) or reply.get("status") != "Accepted":
+            raise ValueError("notarization was not accepted")
+        for step in ("staple", "validate"):
+            release_tool("/usr/bin/xcrun", "stapler", step, image)
+
+
+def windows_sign(path, identity, timestamp_url):
+    unsigned_size = path.stat().st_size
+    stamp = ["/tr", timestamp_url, "/td", "SHA256"] if timestamp_url else []
+    release_tool("signtool.exe", "sign", "/fd", "SHA256", "/sha1", identity, *stamp, path)
+    release_tool("signtool.exe", "verify", "/pa", *(["/tw"] if timestamp_url else []), path)
+    if path.stat().st_size == unsigned_size:
+        raise ValueError("missing embedded signature")
+
+
+def windows_package(exe, config, identity, publisher, timestamp_url=None):
+    windows_sign(exe, identity, timestamp_url)
+    if not publisher:
+        return
+    app = config["app"]
+    version = list(map(int, app["build"].split(".")))
+    if not 3 <= len(app["identifier"]) <= 50 or not version[0] or max(version) > 65535:
+        raise ValueError("MSIX needs a 3–50 character identifier and build 1–65535[.minor[.patch]]")
+    v = ".".join(map(str, version + [0] * (4 - len(version))))
+    title, subject = map(html_lib.escape, (app["name"], publisher))
+    manifest = f'''<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+ xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+ xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+ IgnorableNamespaces="uap rescap">
+ <Identity Name="{app['identifier']}" Publisher="{subject}" Version="{v}" ProcessorArchitecture="x64"/>
+ <Properties><DisplayName>{title}</DisplayName><PublisherDisplayName>{subject}</PublisherDisplayName>
+  <Logo>50.png</Logo></Properties>
+ <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.22621.0"/></Dependencies>
+ <Resources><Resource Language="en-us"/></Resources>
+ <Applications><Application Id="App" Executable="{exe.name}" EntryPoint="Windows.FullTrustApplication">
+  <uap:VisualElements DisplayName="{title}" Description="{title}" BackgroundColor="transparent"
+   Square150x150Logo="150.png" Square44x44Logo="44.png"/>
+ </Application></Applications>
+ <Capabilities><rescap:Capability Name="runFullTrust"/></Capabilities>
+</Package>'''
+    package = exe.with_suffix(".msix")
+    with tempfile.TemporaryDirectory() as tmp:
+        stage = Path(tmp) / "app"
+        shutil.copytree(exe.parent, stage)
+        (stage / "associations.reg").unlink(missing_ok=True)
+        (stage / "AppxManifest.xml").write_text(manifest, encoding="utf-8")
+        bundle.win_images(config.get("icon", exe), (44, 50, 150), stage)
+        release_tool("makeappx.exe", "pack", "/d", stage, "/p", package, "/h", "SHA256")
+    windows_sign(package, identity, timestamp_url)
+
+
+def strip_and_sign(binary: Path, bundle: Path | None = None, identity=None) -> None:
     # The MoonBit runtime archive can retain absolute debug paths after moon --strip.
     subprocess.run(["/usr/bin/strip", "-S", "-x", binary], check=True)
     target = bundle or binary
-    sign = ["codesign", "--force", "--sign", "-", "--timestamp=none"]
     info = plistlib.loads((bundle / "Contents/Info.plist").read_bytes()) if bundle else {}
     devices = {"NSMicrophoneUsageDescription": "audio-input", "NSCameraUsageDescription": "camera"}
     grants = {"com.apple.security.device." + device: True for key, device in devices.items() if key in info}
-    if grants:
-        with tempfile.TemporaryDirectory() as temp:
-            entitlements = Path(temp) / "audio.plist"
-            entitlements.write_bytes(plistlib.dumps(grants))
-            subprocess.run([*sign, "--options", "runtime", "--entitlements", entitlements, target], check=True)
-    else:
-        subprocess.run([*sign, target], check=True)
-    subprocess.run(["codesign", "--verify", "--strict", target], check=True)
+    mac_sign(target, identity, grants)
+
+
 def stage_page(output: Path, project: Path, name: str, page: dict) -> None:
     if not page:
         return
@@ -273,7 +378,39 @@ def first_frame_options(value: str) -> tuple[str, str, str]:
 
 
 def package(project: Path, target: str, output: Path, *, locked: bool = False,
-            first_frame: str | None = None) -> Path:
+            first_frame: str | None = None, identity=None, dmg=False, notarize=False,
+            msix=False, publisher=None, timestamp_url=None) -> Path:
+    if identity is not None:
+        if (target not in ("macos", "windows") or not identity.strip()
+                or identity.startswith("-") or not identity.isprintable() or re.search(r'["\\]', identity)):
+            raise ValueError("expected a signing identity on macOS or Windows")
+        if target == "windows" and not re.fullmatch("[0-9a-fA-F]{40}", identity):
+            raise ValueError("Windows requires the certificate's 40-digit SHA1 thumbprint")
+    if timestamp_url is not None:
+        url = urlsplit(timestamp_url)
+        if (target != "windows" or not identity or url.scheme not in ("http", "https")
+                or not url.hostname or url.username is not None or re.search(r"[\\\s]", timestamp_url)):
+            raise ValueError("--timestamp-url requires Windows, --identity and an HTTP or HTTPS server URL")
+    if dmg and (target != "macos" or not identity):
+        raise ValueError("--dmg requires --target macos and --identity")
+    if notarize and not dmg:
+        raise ValueError("--notarize requires --dmg")
+    if msix or publisher is not None:
+        if not (msix and target == "windows" and identity and (publisher or "").strip()):
+            raise ValueError("--msix requires --target windows, --identity and --publisher")
+    # Project build commands must not inherit notarization credentials.
+    keys = ["NATIVEBIT_NOTARY_" + name for name in ("PROFILE", "KEY", "KEY_ID", "ISSUER")]
+    saved = {k: os.environ.pop(k) for k in keys if k in os.environ}
+    try:
+        credentials = [saved.get(k, "") for k in keys] if notarize else None
+        if credentials and not (credentials[0] or all(credentials[1:])):
+            raise ValueError("provide a notary keychain profile or App Store Connect credentials")
+        return _package(project, target, output, locked, first_frame, identity, dmg, credentials, publisher, timestamp_url)
+    finally:
+        os.environ.update(saved)
+
+
+def _package(project, target, output, locked, first_frame, identity, dmg, credentials, publisher, timestamp_url):
     if first_frame is not None and target != "web":
         raise ValueError("--first-frame requires --target web")
     capture = first_frame_options(first_frame) if first_frame is not None else None
@@ -347,7 +484,11 @@ def package(project: Path, target: str, output: Path, *, locked: bool = False,
                 stage_launch(output, target, name, config)
             if target == "macos":
                 app_bundle = output / f"{name}.app"
-                strip_and_sign(app_bundle / "Contents" / "MacOS" / name, app_bundle)
+                strip_and_sign(app_bundle / "Contents" / "MacOS" / name, app_bundle, identity)
+                if dmg:
+                    disk_image(app_bundle, identity, credentials)
+            if target == "windows" and identity:
+                windows_package(output / f"{name}.exe", config, identity, publisher, timestamp_url)
             if target not in DESKTOP_HOSTS:
                 stage_page(output, project, name, nativebit.page_config(project))
                 if capture:
@@ -366,14 +507,26 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--out-dir", required=True, type=Path)
     parser.add_argument("--first-frame", nargs="?", const="390x844,820x1180,1440x900",
                         metavar="WIDTHxHEIGHT,...", help="write the public first Web frame into index.html")
+    parser.add_argument("--identity", help="macOS certificate name or SHA1 thumbprint, Windows SHA1 thumbprint")
+    parser.add_argument("--dmg", action="store_true", help="create a signed macOS disk image")
+    parser.add_argument("--notarize", action="store_true", help="submit the DMG to Apple and staple the ticket")
+    parser.add_argument("--msix", action="store_true", help="create a signed Windows package")
+    parser.add_argument("--timestamp-url", help="Windows RFC 3161 timestamp server (HTTP or HTTPS)")
+    parser.add_argument("--publisher", help="MSIX signing certificate subject")
     parser.add_argument("--locked", action="store_true", help="require a matching nativebit.lock")
+
+
+def package_args(args):
+    return package(args.project, args.target, args.out_dir, locked=args.locked, first_frame=args.first_frame,
+                   identity=args.identity, dmg=args.dmg, notarize=args.notarize, msix=args.msix,
+                   publisher=args.publisher, timestamp_url=args.timestamp_url)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     add_arguments(parser)
     args = parser.parse_args()
-    print(package(args.project, args.target, args.out_dir, locked=args.locked, first_frame=args.first_frame))
+    print(package_args(args))
     return 0
 
 

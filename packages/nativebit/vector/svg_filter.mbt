@@ -144,7 +144,12 @@ fn Box::same(a : Box, b : Box) -> Bool {
 
 ///|
 /// The filters of `n`, or none when something in them is wrong: then `n` is not drawn.
-fn SvgJob::filters(j : SvgJob, n : Node, m : Affine) -> Array[SvgFilter]? {
+fn SvgJob::filters(
+  j : SvgJob,
+  n : Node,
+  m : Affine,
+  v : View,
+) -> Array[SvgFilter]? raise SvgError {
   let list : Array[SvgFilter] = []
   guard n.attrs.get("filter") is Some(value) else { return Some(list) }
   guard filter_ids(value) is Some(ids) else { return Some(list) }
@@ -157,7 +162,8 @@ fn SvgJob::filters(j : SvgJob, n : Node, m : Affine) -> Array[SvgFilter]? {
     if j.svg.filled(target) is Some({ faulty: true, .. }) {
       return Some([])
     }
-    match j.filter(target, m, j => j.object_box(n)) {
+    j.spend(256 + target.cost)
+    match j.filter(target, m, v, j => j.object_box(n, v.at)) {
       Some(f) => list.push(f)
       None => broken = true
     }
@@ -175,6 +181,10 @@ fn SvgJob::filters(j : SvgJob, n : Node, m : Affine) -> Array[SvgFilter]? {
 fn filter_ids(value : String) -> Array[String]? {
   let ids : Array[String] = []
   let mut rest = value
+  // Reading the list takes time that grows with the square of its length.
+  if value.length() > 4096 {
+    return None
+  }
   while rest != "" && rest != "none" {
     guard url(rest) is Some((id, more)) else { return None }
     ids.push(id)
@@ -219,8 +229,9 @@ fn SvgJob::filter(
   j : SvgJob,
   n : Node,
   m : Affine,
+  v : View,
   bounds : Bounds,
-) -> SvgFilter? {
+) -> SvgFilter? raise SvgError {
   let svg = j.svg
   let get = key => attr(svg.setter(n, key).attrs, key)
   let user = get("filterUnits") == "userSpaceOnUse"
@@ -231,7 +242,8 @@ fn SvgJob::filter(
     guard unit_box(bounds(j)) is Some(t) else { return None }
     t
   }
-  let at = (key, fallback) => svg.coordinate(n, key, user, fallback)
+  let view = v.at.space.view
+  let at = (key, fallback) => svg.coordinate(n, key, user, fallback, view)
   let region : VectorRect = {
     x: at("x", "-10%"),
     y: at("y", "-10%"),
@@ -244,6 +256,7 @@ fn SvgJob::filter(
   let region = if user { region } else { box.map_box(region) }
   let limits = Box::of(m, region)
   guard svg.filled(n) is Some(source) else { return None }
+  j.spend(source.cost)
   let kx = m.a * (if relative { box.a } else { 1 })
   let ky = m.d * (if relative { box.d } else { 1 })
   let steps : Array[Primitive] = []
@@ -253,7 +266,7 @@ fn SvgJob::filter(
   for child in source.children {
     let part = (key : String) => {
       let one : VectorRect = { x: 0, y: 0, w: 1, h: 1, }
-      let v = child.length(key, view=if relative { one } else { child.view })
+      let v = child.length(key, view=if relative { one } else { view })
       match key {
         "x" => v.map(x => if relative { box.e + x * box.a } else { x })
         "y" => v.map(y => if relative { box.f + y * box.d } else { y })

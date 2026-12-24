@@ -141,17 +141,22 @@ fn Scanner::pair(t : Scanner, o : Point) -> Point raise SvgError {
 }
 
 ///|
-/// Path data up to the first mistake, as SVG asks for.
-fn path_data(t : Scanner) -> Path {
+/// Path data up to the first mistake, as SVG asks for. `inner` gets the commands that end inside
+/// of an arc.
+fn path_data(t : Scanner, inner : Array[Int32]) -> Path {
   let p = Path::new()
-  t.path_into(p) catch {
+  t.path_into(p, inner) catch {
     _ => ()
   }
   p
 }
 
 ///|
-fn Scanner::path_into(t : Scanner, p : Path) -> Unit raise SvgError {
+fn Scanner::path_into(
+  t : Scanner,
+  p : Path,
+  inner : Array[Int32],
+) -> Unit raise SvgError {
   let mut cmd = 0
   let mut prev = 0
   let mut ctrl = pt(0, 0)
@@ -213,7 +218,12 @@ fn Scanner::path_into(t : Scanner, p : Path) -> Unit raise SvgError {
         let large = t.flag()
         let sweep = t.flag()
         let b = t.pair(o)
+        p.ensure()
+        let first = p.commands.length()
         p.arc_to(rx, ry, angle * Pi / 180, large, sweep, b.x, b.y)
+        for i in first..<(p.commands.length() - 1) {
+          inner.push(i)
+        }
       }
       90 => {
         p.close()

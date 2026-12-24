@@ -122,6 +122,18 @@ fn url(s : String) -> (String, String)? {
 
 ///|
 fn ink(s : String) -> Ink? {
+  if url(s) is Some((id, rest)) {
+    // What follows a paint server is a color, never another one.
+    let other = if url(rest) is None { ink(rest) } else { None }
+    return Some(Server(id, other.unwrap_or(NoInk)))
+  }
+  if s.trim_start().has_prefix("url(") {
+    // Outside of the file, where nothing is read.
+    guard s.find(")") is Some(i) else { return None }
+    let rest = s[i + 1:].to_owned()
+    let other = if rest.contains("url(") { None } else { ink(rest) }
+    return Some(Server("", other.unwrap_or(NoInk)))
+  }
   match s.trim().to_owned() {
     "none" => Some(NoInk)
     "context-fill" => Some(ContextFill)
@@ -129,8 +141,6 @@ fn ink(s : String) -> Ink? {
     v =>
       if v.to_lower() == "currentcolor" {
         Some(Current)
-      } else if url(v) is Some((id, rest)) {
-        Some(Server(id, ink(rest).unwrap_or(NoInk)))
       } else {
         @nb.parse_color(v).map(c => Color(c))
       }
@@ -176,16 +186,24 @@ fn measure(s : String, extent : Double, font : Double) -> Double? {
 
 ///|
 fn font_size(s : String, parent : Double) -> Double {
-  let power = match s {
-    "xx-small" => -3
-    "x-small" => -2
-    "small" | "smaller" => -1
-    "large" | "larger" => 1
-    "x-large" => 2
-    "xx-large" => 3
-    _ => return measure(s, parent, parent).unwrap_or(parent).max(0)
+  match font_size_word(s) {
+    Some(power) => parent * @math.pow(1.2, power.to_double())
+    None => measure(s, parent, parent).unwrap_or(parent).max(0)
   }
-  parent * @math.pow(1.2, power.to_double())
+}
+
+///|
+fn font_size_word(s : String) -> Int32? {
+  match s {
+    "xx-small" => Some(-3)
+    "x-small" => Some(-2)
+    "small" | "smaller" => Some(-1)
+    "medium" => Some(0)
+    "large" | "larger" => Some(1)
+    "x-large" => Some(2)
+    "xx-large" => Some(3)
+    _ => None
+  }
 }
 
 ///|
@@ -194,14 +212,14 @@ fn diagonal(v : VectorRect) -> Double {
 }
 
 ///|
-fn Node::props_of(n : Node, unsupported : Array[String]) -> Array[Prop] {
+fn Node::props_of(n : Node) -> Array[Prop] {
   let props : Array[Prop] = []
   let push = fn(v : Prop?) { if v is Some(p) { props.push(p) } }
   for key, v in n.attrs {
     if v == "inherit" {
       continue
     }
-    let length = () => measure(v, diagonal(n.view), n.font)
+    let length = () => measure(v, diagonal(n.given.view), n.font)
     match key {
       "color" => push(@nb.parse_color(v).map(c => Color(c)))
       "fill" =>
@@ -222,10 +240,7 @@ fn Node::props_of(n : Node, unsupported : Array[String]) -> Array[Prop] {
             },
           ),
         )
-      "stroke-linejoin" => {
-        if v is ("miter-clip" | "arcs") {
-          report(unsupported, "stroke-linejoin: \{v}")
-        }
+      "stroke-linejoin" =>
         props.push(
           Join(
             match v {
@@ -235,7 +250,6 @@ fn Node::props_of(n : Node, unsupported : Array[String]) -> Array[Prop] {
             },
           ),
         )
-      }
       "stroke-miterlimit" => push(ratio(v).map(k => Miter(k.max(1))))
       "stroke-dasharray" => props.push(Dash(n.dashes(v)))
       "stroke-dashoffset" => push(length().map(k => DashOffset(k)))
@@ -273,7 +287,7 @@ fn Node::dashes(n : Node, s : String) -> Array[Double] {
     if part == "" {
       continue
     }
-    guard measure(part, diagonal(n.view), n.font) is Some(v) && v >= 0 else {
+    guard measure(part, diagonal(n.given.view), n.font) is Some(v) && v >= 0 else {
       return []
     }
     sum += v
@@ -321,9 +335,14 @@ fn rule_of(v : String) -> FillRule {
 }
 
 ///|
-/// Add `name` to what this file needs and does not get.
+/// Add `name` to what this file needs and does not get. A file cannot make the list long.
 fn report(unsupported : Array[String], name : String) -> Unit {
-  if !unsupported.contains(name) {
+  let name = if name.length() > 80 {
+    name.iter().take(80).fold(init="", (s, c) => s + c.to_string()) + "…"
+  } else {
+    name
+  }
+  if unsupported.length() < 64 && !unsupported.contains(name) {
     unsupported.push(name)
   }
 }

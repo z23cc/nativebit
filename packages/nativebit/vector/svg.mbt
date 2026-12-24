@@ -1,4 +1,20 @@
 ///|
+/// What relative lengths refer to.
+priv struct Space {
+  view : VectorRect
+  font : Double
+}
+
+///|
+fn Space::same(a : Space, b : Space) -> Bool {
+  a.font == b.font &&
+  a.view.x == b.view.x &&
+  a.view.y == b.view.y &&
+  a.view.w == b.view.w &&
+  a.view.h == b.view.h
+}
+
+///|
 /// An element with everything that can be worked out before it is drawn.
 ///
 /// There is no link to the parent: with counted references it would never be freed. A definition
@@ -7,19 +23,30 @@ priv struct Node {
   name : String
   /// The local name in the SVG namespace, or "" for a foreign element.
   tag : String
+  /// The computed values, as text. Selectors look at `authored`, which is the same map until a
+  /// style writes something.
   attrs : Map[String, String]
+  mut authored : Map[String, String]
   children : Array[Node]
   pos : Int32
-  /// What its percentages refer to.
-  mut view : VectorRect
+  /// The space that `lay_out` was last done for, and the font size of the element in it.
+  mut given : Space
   mut font : Double
+  /// Whether anything depends on that space.
+  mut relative : Bool
+  /// What it costs to read the attributes again.
+  mut cost : Int32
   mut props : Array[Prop]
   mut outer : Array[Prop]
   mut matrix : Affine
   mut shown : Bool
   mut effects : Bool
   mut path : Path?
+  /// Commands of `path` that end inside of a segment of the author, such as an arc.
+  mut inner : Array[Int32]
   mut bounds : VectorRect?
+  /// `pathLength` and the real length, when there is one.
+  mut long : (Double, Double)?
   mut picture : Picture?
   /// A filter that is left out, because something in it is not supported.
   mut faulty : Bool
@@ -36,17 +63,22 @@ fn Node::new(
     name,
     tag,
     attrs,
+    authored: attrs,
     children: [],
     pos,
-    view: { x: 0, y: 0, w: 0, h: 0, },
+    given: { view: { x: 0, y: 0, w: 0, h: 0, }, font: 16, },
     font: 16,
+    relative: false,
+    cost: 0,
     props: [],
     outer: [],
     matrix: Affine::identity(),
     shown: true,
     effects: false,
     path: None,
+    inner: [],
     bounds: None,
+    long: None,
     picture: None,
     faulty: false,
   }
@@ -63,6 +95,8 @@ pub struct Svg {
   pictures : Array[SvgPicture]
   priv root : Node
   priv ids : Map[String, Node]
+  /// Whether anything in it blends with what lies below.
+  priv blends : Bool
   /// Work that is left for drawing.
   priv work : Int64
 }
@@ -78,7 +112,11 @@ fn attr(
 
 ///|
 /// A length that is there and can be read.
-fn Node::length(n : Node, key : String, view~ : VectorRect = n.view) -> Double? {
+fn Node::length(
+  n : Node,
+  key : String,
+  view~ : VectorRect = n.given.view,
+) -> Double? {
   guard n.attrs.get(key) is Some(s) else { return None }
   let extent = match key {
     "x"
@@ -112,10 +150,73 @@ fn Node::num(n : Node, key : String, fallback~ : Double = 0) -> Double {
 }
 
 ///|
+fn is_shape(tag : String) -> Bool {
+  tag
+  is ("path" | "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon")
+}
+
+///|
+/// Work out everything that depends on the space around an element, unless that was done for the
+/// same one. A `use` can show an element in another space than its own, so whoever looks at one
+/// comes through here first. The answer is the space for its children.
+fn Node::lay_out(n : Node, s : Space) -> Space {
+  if n.relative && !n.given.same(s) {
+    n.resolve(s)
+  }
+  { view: s.view, font: if n.relative || n.sized() { n.font } else { s.font }, }
+}
+
+///|
+fn Node::sized(n : Node) -> Bool {
+  n.attrs.contains("font-size")
+}
+
+///|
+fn Node::resolve(n : Node, s : Space) -> Unit {
+  n.given = s
+  n.font = match n.attrs.get("font-size") {
+    Some(v) if v != "inherit" => font_size(v, s.font)
+    _ => s.font
+  }
+  n.props = n.props_of()
+  if n.attrs.contains("transform") || n.attrs.contains("transform-origin") {
+    n.matrix = n.transform("transform")
+  }
+  n.inner = []
+  n.path = n.shape()
+  // The bounds of a long path take too long for a slice of drawing.
+  n.bounds = match n.path {
+    Some(p) if p.commands.length() > 4096 => Some(p.tight_bounds())
+    _ => None
+  }
+  n.long = match (n.path, n.length("pathLength")) {
+    (Some(p), Some(v)) if v >= 0 => Some((v, p.length(tolerance=0.01)))
+    _ => None
+  }
+}
+
+///|
+/// Whether a value has a unit that depends on the space around the element.
+fn is_relative(key : String, v : String) -> Bool {
+  if key is ("href" | "xlink:href" | "d" | "points" | "id" | "class" | "style") {
+    return false
+  }
+  if key == "font-size" && !(v.length() > 0 && digit(v[0].to_int())) {
+    return true
+  }
+  v.contains("%") ||
+  (
+    v.length() > 0 &&
+    (digit(v[0].to_int()) || v[0].to_int() is ('.' | '-' | '+' | ' ')) &&
+    (v.to_lower().contains("em") || v.to_lower().contains("ex"))
+  )
+}
+
+///|
 fn Node::shape(n : Node) -> Path? {
   let p = Path::new()
   match n.tag {
-    "path" => return Some(path_data(scan(attr(n.attrs, "d"))))
+    "path" => return Some(path_data(scan(attr(n.attrs, "d")), n.inner))
     "rect" => {
       let w = n.num("width")
       let h = n.num("height")
@@ -195,11 +296,141 @@ fn Scanner::until(t : Scanner, end : String) -> Unit raise SvgError {
 }
 
 ///|
-/// The view box of an element. One without an area counts as absent.
+/// The view box of an element, unless there is none or it is wrong. One without an area is right,
+/// and nothing in it is drawn.
 fn box_of(a : Map[String, String]) -> VectorRect? {
   guard a.get("viewBox") is Some(s) else { return None }
   match numbers(s) {
-    [x, y, w, h] if w > 0 && h > 0 => Some({ x, y, w, h, })
+    [x, y, w, h] if w >= 0 && h >= 0 => Some({ x, y, w, h, })
+    _ => None
+  }
+}
+
+///|
+/// The viewport that an `svg` or a `symbol` opens.
+priv struct Frame {
+  /// From the space inside to the one around it.
+  matrix : Affine
+  /// In the space around it.
+  clip : VectorRect?
+  view : VectorRect
+}
+
+///|
+/// `size` is what a `use` says about an element that it refers to directly.
+fn Node::frame(
+  n : Node,
+  view : VectorRect,
+  size : (Double?, Double?),
+) -> Frame? {
+  let side = (given : Double?, key : String, all : Double) => {
+    match (given, n.length(key)) {
+      (Some(v), _) if v >= 0 => v
+      (_, Some(v)) if v >= 0 => v
+      _ => all
+    }
+  }
+  let d : VectorRect = {
+    x: n.num("x"),
+    y: n.num("y"),
+    w: side(size.0, "width", view.w),
+    h: side(size.1, "height", view.h),
+  }
+  let (matrix, view) = match box_of(n.attrs) {
+    Some(b) => {
+      if b.w <= 0 || b.h <= 0 {
+        return None
+      }
+      (viewport(b, d, attr(n.attrs, "preserveAspectRatio")), b)
+    }
+    None =>
+      (Affine::translate(d.x, d.y), VectorRect::{ x: 0, y: 0, w: d.w, h: d.h, })
+  }
+  if d.w <= 0 || d.h <= 0 {
+    return None
+  }
+  let open = attr(n.attrs, "overflow") is ("visible" | "auto")
+  Some({ matrix, view, clip: if open { None } else { Some(d) }, })
+}
+
+///|
+/// Where in a document an element is met.
+priv struct At {
+  /// What the lengths of the element refer to.
+  space : Space
+  /// The size that a `use` gives to the element it refers to.
+  size : (Double?, Double?)
+  /// The definitions and named elements around it, to find cycles.
+  chain : Chain
+  depth : Int32
+}
+
+///|
+/// How deep elements may be nested when every `use` is followed.
+const MaxDepth = 512
+
+///|
+/// The place of the children of a definition that is used at `at`. Its lengths refer to the
+/// viewport there, and its text to the font at the definition.
+fn At::within(
+  at : At,
+  n : Node,
+  view~ : VectorRect = at.space.view,
+) -> At raise SvgError {
+  at.check(n)
+  {
+    space: { view, font: n.font, },
+    size: (None, None),
+    chain: Link(n, at.chain),
+    depth: at.depth + 1,
+  }
+}
+
+///|
+fn At::check(at : At, n : Node) -> Unit raise SvgError {
+  if at.depth >= MaxDepth {
+    raise Limit(n.pos, "elements nested deeper than \{MaxDepth}")
+  }
+}
+
+///|
+/// What an element shows in place of a shape, and where. Drawing and measuring both use this.
+priv struct Inside {
+  nodes : Array[Node]
+  matrix : Affine
+  clip : VectorRect?
+  at : At
+}
+
+///|
+fn Svg::inside(svg : Svg, n : Node, at : At) -> Inside? {
+  let space = n.lay_out(at.space)
+  let chain = if n.attrs.contains("id") { Link(n, at.chain) } else { at.chain }
+  let inner : At = { space, size: (None, None), chain, depth: at.depth + 1, }
+  let none = Affine::identity()
+  match n.tag {
+    "svg" if physical_equal(n, svg.root) =>
+      Some({ nodes: n.children, matrix: none, clip: None, at: inner, })
+    "g" | "a" | "switch" =>
+      Some({ nodes: n.children, matrix: none, clip: None, at: inner, })
+    "svg" | "symbol" => {
+      guard n.frame(space.view, at.size) is Some({ matrix, clip, view, }) else {
+        return None
+      }
+      let at = { ..inner, space: { ..space, view, }, }
+      Some({ nodes: n.children, matrix, clip, at, })
+    }
+    "use" => {
+      guard svg.target(n, at.chain) is Some(target) else { return None }
+      let size = if target.tag is ("svg" | "symbol") {
+        (n.length("width"), n.length("height"))
+      } else {
+        (None, None)
+      }
+      let matrix = Affine::translate(n.num("x"), n.num("y"))
+      let at = { ..inner, size, chain: Link(target, at.chain), }
+      Some({ nodes: [target], matrix, clip: None, at, })
+    }
     _ => None
   }
 }
@@ -226,35 +457,47 @@ fn parse_within(s : String, work : Work, depth : Int32) -> Svg raise SvgError {
   if !work.spend(s.length()) {
     raise Limit(0, WorkLimit)
   }
-  let (root, sheet) = read_xml(s, work)
+  let (root, sheets) = read_xml(s, work)
+  let unsupported : Array[String] = []
+  let rules = style_rules(sheets, unsupported)
   let b : Builder = {
-    rules: style_rules(sheet),
+    rules,
+    // One element may be compared with every part of every selector.
+    rule_cost: rules.fold(init=0, (n, r) => {
+      n + r.parts.fold(init=2, (n, p) => n + p.tests.length() / 2)
+    }),
     ids: Map([]),
     path: [],
     work,
-    unsupported: [],
+    unsupported,
     pictures: [],
     depth,
+    blends: false,
   }
-  let a = root.attrs
-  let vb = box_of(a)
+  b.style(root)
+  let vb = box_of(root.attrs)
+  let full = vb is Some(v) && v.w > 0 && v.h > 0
   // Percentages of the root refer to its view box.
-  root.view = vb.unwrap_or({ x: 0, y: 0, w: 300, h: 150, })
+  let basis = if full { vb } else { None }
+  let view = basis.unwrap_or({ x: 0, y: 0, w: 300, h: 150, })
   let given = key => {
-    match root.length(key) {
-      Some(v) if v > 0 => Some(v)
+    match root.length(key, view~) {
+      Some(v) if v >= 0 => Some(v)
       _ => None
     }
   }
-  let (width, height) = match (given("width"), given("height"), vb) {
+  let (width, height) = match (given("width"), given("height"), basis) {
     (Some(w), Some(h), _) => (w, h)
     (Some(w), None, Some(v)) => (w, v.h * w / v.w)
     (None, Some(h), Some(v)) => (v.w * h / v.h, h)
     (None, None, Some(v)) => (v.w, v.h)
     (w, h, None) => (w.unwrap_or(300), h.unwrap_or(150))
   }
-  let view_box = vb.unwrap_or({ x: 0, y: 0, w: width, h: height, })
-  b.build(root, view_box, 16, [])
+  let view_box = basis.unwrap_or({ x: 0, y: 0, w: width, h: height, })
+  b.build(root, { view: view_box, font: 16, }, [])
+  if width <= 0 || height <= 0 || (vb is Some(_) && !full) {
+    root.shown = false
+  }
   let svg : Svg = {
     width,
     height,
@@ -263,6 +506,7 @@ fn parse_within(s : String, work : Work, depth : Int32) -> Svg raise SvgError {
     pictures: b.pictures,
     root,
     ids: b.ids,
+    blends: b.blends,
     work: work.left,
   }
   svg
@@ -271,32 +515,32 @@ fn parse_within(s : String, work : Work, depth : Int32) -> Svg raise SvgError {
 ///|
 priv struct Builder {
   rules : Array[Rule]
+  rule_cost : Int32
   ids : Map[String, Node]
   path : Array[Node]
   work : Work
   unsupported : Array[String]
   pictures : Array[SvgPicture]
   depth : Int32
+  mut blends : Bool
 }
 
 ///|
-fn Builder::build(
-  b : Builder,
-  n : Node,
-  view : VectorRect,
-  font : Double,
-  outer : Array[Prop],
-) -> Unit raise SvgError {
-  if !b.work.spend(64 + b.rules.length() * 2 + b.path.length()) {
+/// Write what style sheets and the parent say over the attributes of `n`.
+fn Builder::style(b : Builder, n : Node) -> Unit raise SvgError {
+  let a = n.attrs
+  let mut size = 0
+  for key, v in a {
+    size += key.length() + v.length()
+  }
+  n.cost = size / 8
+  if !b.work.spend(64 + b.rule_cost + b.path.length() + size / 2) {
     raise Limit(n.pos, WorkLimit)
   }
-  let a = n.attrs
   let parent = b.path.last()
   b.path.push(n)
-  cascade(b.rules, b.path, b.work)
-  if a.get("id") is Some(id) && !b.ids.contains(id) {
-    b.ids[id] = n
-  }
+  cascade(b.rules, b.path, b.work, b.unsupported)
+  ignore(b.path.pop())
   // The inherited properties pass on by themselves. The others take the value of the parent.
   if parent is Some(p) {
     for
@@ -313,13 +557,6 @@ fn Builder::build(
       }
     }
   }
-  n.view = view
-  n.font = if a.get("font-size") is Some(s) && s != "inherit" {
-    font_size(s, font)
-  } else {
-    font
-  }
-  n.props = n.props_of(b.unsupported)
   // One that cannot be used counts as absent, also for those that refer to this element.
   for key in ["gradientTransform", "patternTransform"] {
     if a.get(key) is Some(s) &&
@@ -328,13 +565,62 @@ fn Builder::build(
     }
   }
   // `symbol` takes no transform.
-  if n.tag != "symbol" &&
-    (a.contains("transform") || a.contains("transform-origin")) {
-    n.matrix = n.transform("transform")
+  if n.tag == "symbol" {
+    a.remove("transform")
   }
+  for key, v in a {
+    n.relative = n.relative || is_relative(key, v)
+  }
+}
+
+///|
+/// The elements that only others show, or that nothing shows.
+fn is_never_drawn(tag : String) -> Bool {
+  match tag {
+    "defs"
+    | "clipPath"
+    | "mask"
+    | "pattern"
+    | "marker"
+    | "filter"
+    | "linearGradient"
+    | "radialGradient"
+    | "stop"
+    | "style"
+    | "script"
+    | "title"
+    | "desc"
+    | "metadata"
+    | "" => true
+    _ => false
+  }
+}
+
+///|
+fn Builder::build(
+  b : Builder,
+  n : Node,
+  space : Space,
+  outer : Array[Prop],
+) -> Unit raise SvgError {
+  let a = n.attrs
+  let parent = b.path.last()
+  // The size of the root had to be known before.
+  if parent is Some(_) {
+    b.style(n)
+  }
+  b.path.push(n)
+  if a.get("id") is Some(id) && !b.ids.contains(id) {
+    b.ids[id] = n
+  }
+  n.resolve(space)
   n.shown = attr(a, "display") != "none" &&
     n.matrix.invert() is Some(_) &&
+    !is_never_drawn(n.tag) &&
     allowed(a)
+  if !(attr(a, "mix-blend-mode") is ("" | "normal")) {
+    b.blends = true
+  }
   for
     key in [
       "opacity", "clip-path", "mask", "filter", "mix-blend-mode", "isolation",
@@ -343,7 +629,6 @@ fn Builder::build(
       n.effects = true
     }
   }
-  n.path = n.shape()
   if n.tag == "image" {
     n.picture = b.picture(n)
   }
@@ -359,6 +644,11 @@ fn Builder::build(
       report(b.unsupported, key)
     }
   }
+  for key in ["fill", "stroke"] {
+    if a.get(key) is Some(v) && v.contains("url(") && url(v) is None {
+      report(b.unsupported, "\{key}: not in the file")
+    }
+  }
   for key in ["clip-path", "mask"] {
     if a.get(key) is Some(v) && v != "none" && !(url(v) is Some((_, ""))) {
       report(b.unsupported, "\{key}: \{v}")
@@ -370,22 +660,17 @@ fn Builder::build(
   if n.path is None && !is_known(n.tag) {
     report(b.unsupported, n.tag)
   }
+  if attr(a, "stroke-linejoin") is ("miter-clip" | "arcs") {
+    report(b.unsupported, "stroke-linejoin: \{attr(a, "stroke-linejoin")}")
+  }
   let view = match n.tag {
-    "svg" | "symbol" | "marker" | "pattern" =>
-      match box_of(a) {
-        Some(v) => v
-        None if n.tag == "svg" && parent is Some(_) =>
-          {
-            x: 0,
-            y: 0,
-            w: n.num("width", fallback=view.w),
-            h: n.num("height", fallback=view.h),
-          }
-        _ => view
+    "svg" | "symbol" if parent is Some(_) =>
+      match n.frame(space.view, (None, None)) {
+        Some(f) => f.view
+        None => space.view
       }
-    "clipPath" if attr(a, "clipPathUnits") == "objectBoundingBox" =>
-      { x: 0, y: 0, w: 1, h: 1, }
-    _ => view
+    "marker" | "pattern" => box_of(a).unwrap_or(space.view)
+    _ => space.view
   }
   let outer = if n.props.is_empty() { outer } else { outer + n.props }
   if n.tag
@@ -399,7 +684,13 @@ fn Builder::build(
     n.outer = outer
   }
   for child in n.children {
-    b.build(child, view, n.font, outer)
+    b.build(child, { view, font: n.font, }, outer)
+    if n.tag == "filter" ||
+      n.tag.has_prefix("fe") ||
+      n.tag.has_suffix("Gradient") {
+      // Whoever refers to it reads all of these.
+      n.cost += child.cost + 8
+    }
   }
   if n.tag == "filter" {
     let found = filter_faults(n)
@@ -474,6 +765,9 @@ let left_out : Array[(String, String)] = [
   ("enable-background", ""),
   ("shape-rendering", "crispEdges"),
   ("shape-rendering", "optimizeSpeed"),
+  ("transform-box", "content-box"),
+  ("transform-box", "fill-box"),
+  ("transform-box", "stroke-box"),
 ]
 
 ///|
@@ -485,17 +779,13 @@ fn allowed(a : Map[String, String]) -> Bool {
   if a.contains("requiredExtensions") {
     return false
   }
-  if a.get("requiredFeatures") is Some(s) {
-    for word in s.split(" ") {
-      if !word.has_prefix("http://www.w3.org/TR/SVG11/feature#") {
-        return false
-      }
-    }
-  }
   match a.get("systemLanguage") {
     None => true
     Some(s) =>
-      s.split(",").any(v => v.trim() == "en" || v.trim().has_prefix("en-"))
+      s
+      .to_lower()
+      .split(",")
+      .any(v => v.trim() == "en" || v.trim().has_prefix("en-"))
   }
 }
 
@@ -504,7 +794,7 @@ fn allowed(a : Map[String, String]) -> Bool {
 fn Node::transform(
   n : Node,
   key : String,
-  view~ : VectorRect = n.view,
+  view~ : VectorRect = n.given.view,
   origin~ : String = "",
 ) -> Affine {
   let m = parse_matrix(attr(n.attrs, key)) catch { _ => Affine::identity() }

@@ -28,15 +28,51 @@ fn data_uri(s : String) -> (String, Bytes)? {
     return None
   }
   let mime = head.split(";").head().unwrap_or("").trim().to_lower().to_owned()
-  let body = @percent.decode_lossy(body)
-  let bytes = if head.contains(";base64") {
-    @base64.decode(body, ignore_whitespace=true) catch {
-      _ => return None
-    }
-  } else {
-    @utf8.encode(body)
+  let bytes = unescape(body)
+  if !head.to_lower().contains(";base64") {
+    return Some((mime, bytes))
   }
-  Some((mime, bytes))
+  let text = @utf8.decode_lossy(bytes)
+  Some(
+    (
+      mime,
+      @base64.decode(text, ignore_whitespace=true) catch {
+        _ => return None
+      },
+    ),
+  )
+}
+
+///|
+/// The bytes of a text with percent escapes. They need not be text.
+fn unescape(s : StringView) -> Bytes {
+  let from = @utf8.encode(s)
+  let out = FixedArray::make(from.length(), b'\x00')
+  let hex = (i : Int32) => {
+    guard i < from.length() else { return -1 }
+    let k = from[i].to_int()
+    if digit(k) {
+      k - '0'
+    } else if (k | 32) >= 'a' && (k | 32) <= 'f' {
+      (k | 32) - 'a' + 10
+    } else {
+      -1
+    }
+  }
+  let mut n = 0
+  let mut i = 0
+  while i < from.length() {
+    let (a, b) = (hex(i + 1), hex(i + 2))
+    if from[i] == b'%' && a >= 0 && b >= 0 {
+      out[n] = (a * 16 + b).to_byte()
+      i += 3
+    } else {
+      out[n] = from[i]
+      i += 1
+    }
+    n += 1
+  }
+  Bytes::makei(n, i => out[i])
 }
 
 ///|
@@ -127,7 +163,7 @@ fn SvgJob::image(
   }
   match n.picture {
     Some(Drawing(svg)) =>
-      j.clipped(v, Some(clip.unwrap_or(place.map_box(size))), (j, v) => {
+      j.clipped(v, Some(clip.unwrap_or(place.map_box(size))), true, (j, v) => {
         let outer = j.svg
         let color = j.color
         j.svg = svg
@@ -141,13 +177,13 @@ fn SvgJob::image(
           ..v,
           matrix: v.matrix.multiply(place),
           style: Style::new(j.color),
-          chain: Link(svg.root, End),
           context: None,
+          at: svg.top(v.at.depth + 1),
         }
         j.document(svg, v, size, alpha)
       })
     Some(Pixels({ bitmap: Some(b), .. })) =>
-      j.clipped(v, clip, (j, v) => {
+      j.clipped(v, clip, false, (j, v) => {
         let filter : Filter = if v.style.smooth { Linear } else { Nearest }
         j.bitmap(v, b, size, v.matrix.multiply(place), filter, alpha)
       })
@@ -173,7 +209,7 @@ fn SvgJob::bitmap(
   let p = Path::new()
   p.rect(size)
   for contour in c.flat(p) {
-    c.add_edges(contour.points)
+    ignore(c.add_edges(contour.points))
   }
   let s = c.shape(NonZero, bitmap_shader(b, size, size, filter, inv))
   j.shape_rows(c, s, s.top)

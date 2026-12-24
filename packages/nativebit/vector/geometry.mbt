@@ -425,7 +425,7 @@ pub fn Path::transform(p : Path, m : Affine) -> Path {
 ///|
 pub struct Contour {
   points : Array[Point]
-  mut closed : Bool
+  closed : Bool
 }
 
 ///|
@@ -456,30 +456,82 @@ fn subdivide(
 }
 
 ///|
-pub fn Path::flatten(p : Path, tolerance : Double) -> Array[Contour] {
-  let result : Array[Contour] = []
-  let mut points : Array[Point] = []
-  let mut completed = 0
-  for cmd in p.commands {
-    match cmd {
+/// How many commands or pieces of a path one step works through.
+const Piece = 1024
+
+///|
+/// The contours of a path one after the other, in steps of a limited size.
+priv struct Flattener {
+  path : Path
+  tolerance : Double
+  mut at : Int32
+  mut points : Array[Point]
+  mut completed : Int32
+}
+
+///|
+fn Path::flattener(path : Path, tolerance : Double) -> Flattener {
+  { path, tolerance, at: 0, points: [], completed: 0, }
+}
+
+///|
+fn Flattener::is_done(f : Flattener) -> Bool {
+  f.at >= f.path.commands.length() && f.points.is_empty()
+}
+
+///|
+/// The next contour, or none when that takes another step.
+fn Flattener::next(f : Flattener) -> Contour? {
+  let list = f.path.commands
+  let end = list.length().min(f.at + Piece)
+  let limit = f.points.length() + 4 * Piece
+  let mut closed = false
+  while f.at < end && f.points.length() < limit {
+    match list[f.at] {
       Move(a) => {
-        completed += points.length()
-        points = [a]
-        result.push({ points, closed: false, })
+        if !f.points.is_empty() {
+          break
+        }
+        f.points.push(a)
       }
-      Line(a) => points.push(a)
-      Curve(a, b, c) =>
+      Line(a) => f.points.push(a)
+      Curve(a, b, c) => {
+        let points = f.points
         subdivide(
           (_, _, _, end) => points.push(end),
-          () => completed + points.length(),
+          () => f.completed + points.length(),
           points[points.length() - 1],
           a,
           b,
           c,
-          16 * tolerance * tolerance,
+          16 * f.tolerance * f.tolerance,
           0,
         )
-      Close => result[result.length() - 1].closed = true
+      }
+      Close => closed = true
+    }
+    f.at += 1
+    if closed {
+      break
+    }
+  }
+  if closed || f.at >= list.length() || list[f.at] is Move(_) {
+    let points = f.points
+    f.completed += points.length()
+    f.points = []
+    Some({ points, closed, })
+  } else {
+    None
+  }
+}
+
+///|
+pub fn Path::flatten(p : Path, tolerance : Double) -> Array[Contour] {
+  let result : Array[Contour] = []
+  let f = p.flattener(tolerance)
+  while !f.is_done() {
+    if f.next() is Some(c) {
+      result.push(c)
     }
   }
   result

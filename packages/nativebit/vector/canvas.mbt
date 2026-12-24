@@ -11,6 +11,8 @@ priv struct Mask {
   bytes : FixedArray[Byte]
   mut top : Int32
   mut bottom : Int32
+  /// Whether it covers a part of any pixel.
+  mut soft : Bool
 }
 
 ///|
@@ -229,10 +231,10 @@ fn Canvas::raster(
   paint? : Paint,
 ) -> Unit {
   for path in paths {
-    c.add_edges(path.points)
+    ignore(c.add_edges(path.points))
   }
   let shape = c.shape(rule, shade, mask~, paint?)
-  c.draw_rows(shape, shape.top, shape.bottom)
+  ignore(c.draw_rows(shape, shape.top, shape.bottom))
 }
 
 ///|
@@ -275,26 +277,30 @@ fn Canvas::shape(
 }
 
 ///|
+/// Draw the rows from `top` on, up to `bottom` or as far as one step goes. The answer is where to
+/// go on.
 fn Canvas::draw_rows(
   c : Canvas,
   s : Shape,
   top : Int32,
   bottom : Int32,
-) -> Unit {
-  if !s.finished {
+) -> Int32 {
+  let bottom = if s.finished {
+    bottom
+  } else {
     c.finish_rows(s.rule, top, bottom)
   }
   let { lo: los, hi: his, coverage, .. } = c.raster
   if c.work is Some(_) {
     for y in top..<bottom {
       if !c.spend((his[y] - los[y] + 1).max(0)) {
-        return
+        return bottom
       }
     }
   }
   if s.gradient is Some(g) {
     g.draw(c, s, top, bottom)
-    return
+    return bottom
   }
   let shade = s.shade
   let b = c.bitmap
@@ -340,6 +346,9 @@ fn Canvas::draw_rows(
         let v = byte(t * 255)
         if v > k.bytes[i] {
           k.bytes[i] = v
+          if v != b'\xff' {
+            k.soft = true
+          }
         }
       } else if t * c.state.opacity > 0 {
         let p = shade(x.to_double() + 0.5, y.to_double() + 0.5)
@@ -361,6 +370,7 @@ fn Canvas::draw_rows(
   }
   s.residual = residual
   c.mark(box_left, box_top, box_right, box_bottom)
+  bottom
 }
 
 ///|
@@ -384,6 +394,7 @@ fn Canvas::take_mask(c : Canvas) -> Mask {
       }
       mask.top = NoRow
       mask.bottom = 0
+      mask.soft = false
       mask
     }
     None =>
@@ -391,6 +402,7 @@ fn Canvas::take_mask(c : Canvas) -> Mask {
         bytes: FixedArray::make(w * c.bitmap.height_px, 0),
         top: NoRow,
         bottom: 0,
+        soft: false,
       }
   }
 }

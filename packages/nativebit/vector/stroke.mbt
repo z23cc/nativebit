@@ -65,51 +65,92 @@ fn Run::push(run : Run, e : Segment) -> Unit {
 }
 
 ///|
-fn stroke_runs(p : Path, scale : Double) -> Array[Run] {
-  let runs : Array[Run] = []
-  let mut run : Run = {
-    start: pt(0, 0),
-    edges: [],
-    drawn: false,
-    closed: false,
+/// The contours of a path as segments, in steps of a limited size.
+priv struct RunReader {
+  path : Path
+  /// Moves every point first, for a stroke that is drawn in another space than its path.
+  place : Affine?
+  tolerance : Double
+  mut at : Int32
+  mut run : Run?
+  mut prev : Point
+  mut generated : Int32
+}
+
+///|
+fn RunReader::new(path : Path, scale : Double, place? : Affine) -> RunReader {
+  {
+    path,
+    place,
+    tolerance: 0.15 / scale,
+    at: 0,
+    run: None,
+    prev: pt(0, 0),
+    generated: 0,
   }
-  let mut prev = run.start
-  let mut generated = 0
-  let tol = 0.15 / scale
-  for cmd in p.commands {
-    match cmd {
-      Move(a) => {
-        run = { start: a, edges: [], drawn: false, closed: false, }
-        runs.push(run)
-        prev = a
+}
+
+///|
+fn RunReader::is_done(r : RunReader) -> Bool {
+  r.at >= r.path.commands.length() && r.run is None
+}
+
+///|
+/// The next contour, or none when that takes another step.
+fn RunReader::next(r : RunReader) -> Run? {
+  let list = r.path.commands
+  let end = list.length().min(r.at + Piece)
+  let limit = r.generated + 4 * Piece
+  let map = (p : Point) => if r.place is Some(m) { m.map(p) } else { p }
+  while r.at < end && r.generated < limit {
+    let cmd = list[r.at]
+    if cmd is Move(a) {
+      if r.run is Some(_) {
+        break
       }
+      r.prev = map(a)
+      r.run = Some({ start: r.prev, edges: [], drawn: false, closed: false, })
+      r.at += 1
+      continue
+    }
+    guard r.run is Some(run) else { break }
+    match cmd {
       Line(d) => {
-        run.push(straight(prev, d))
-        prev = d
+        let d = map(d)
+        run.push(straight(r.prev, d))
+        r.prev = d
       }
       Curve(b, c, d) => {
+        let d = map(d)
         subdivide(
           (a, b, c, d) => {
             run.push({ a, b, c, d, line: false, })
-            generated += 1
+            r.generated += 1
           },
-          () => generated,
-          prev,
-          b,
-          c,
+          () => r.generated,
+          r.prev,
+          map(b),
+          map(c),
           d,
-          16 * tol * tol,
+          16 * r.tolerance * r.tolerance,
           0,
         )
-        prev = d
+        r.prev = d
       }
-      Close => {
-        run.push(straight(prev, run.start))
+      _ => {
+        run.push(straight(r.prev, run.start))
         run.closed = true
       }
     }
+    r.at += 1
   }
-  runs
+  if r.at >= list.length() || list[r.at] is Move(_) {
+    let run = r.run
+    r.run = None
+    run
+  } else {
+    None
+  }
 }
 
 ///|
@@ -166,18 +207,36 @@ fn Segment::cut(e : Segment, at : Double, len : Double) -> (Segment, Segment) {
 }
 
 ///|
-fn dashed(c : Run, s : StrokeStyle, scale~ : Double = 1) -> Array[Run] {
+/// Cuts one contour into its dashes, in steps of a limited size.
+priv struct Dasher {
+  source : Run
+  style : StrokeStyle
+  result : Array[Run]
+  /// Whether the contour starts inside of a dash.
+  first : Bool
+  mut run : Run
+  /// The number of the dash or gap, and what is left of it.
+  mut j : Int32
+  mut left : Double
+  /// The number of the segment, and what is left of it.
+  mut at : Int32
+  mut rest : (Segment, Double)?
+}
+
+///|
+/// None when the contour stays whole.
+fn Dasher::new(c : Run, s : StrokeStyle, scale : Double) -> Dasher? {
   let d = s.dash
   let n = d.length()
   let mut period = 0.0
   for v in d {
     if !(v >= 0 && v <= 1.0e9) {
-      return [c]
+      return None
     }
     period += v
   }
-  if period * scale < 0.25 || c.edges.is_empty() {
-    return [c]
+  if period * scale < 0.25 || c.edges.is_empty() || c.edges.length() > 65536 {
+    return None
   }
   if n % 2 == 1 {
     period *= 2
@@ -186,9 +245,10 @@ fn dashed(c : Run, s : StrokeStyle, scale~ : Double = 1) -> Array[Run] {
   for edge in c.edges {
     distance += edge.d.sub(edge.a).norm()
   }
-  if distance / period * (if n % 2 == 1 { 2 * n } else { n }).to_double() >
+  if distance / period * (if n % 2 == 1 { 2 * n } else { n }).to_double() +
+    c.edges.length().to_double() >
     65536 {
-    return [c]
+    return None
   }
   let mut offset = safe(s.dash_offset)
   offset -= period * (offset / period).floor()
@@ -197,49 +257,70 @@ fn dashed(c : Run, s : StrokeStyle, scale~ : Double = 1) -> Array[Run] {
     offset -= d[j % n]
     j += 1
   }
-  let mut left = d[j % n] - offset
-  let result : Array[Run] = []
-  let mut run : Run = {
-    start: c.start,
-    edges: [],
-    drawn: false,
-    closed: false,
-  }
-  let first = j % 2 == 0
-  let mut steps = 0
-  for edge in c.edges {
-    let mut e = edge
-    let mut dist = e.length()
-    while dist > 0 {
-      steps += 1
-      if steps > 65536 {
-        return [c]
-      }
-      let take = left.min(dist)
-      let piece = if take == dist {
-        e
-      } else {
-        let (l, r) = e.cut(take, dist)
-        e = r
-        l
-      }
-      if j % 2 == 0 {
-        run.push(piece)
-      }
-      dist -= take
-      left -= take
-      if left <= 0 {
-        if j % 2 == 0 && (!run.edges.is_empty() || !(s.cap is Butt)) {
-          result.push(run)
+  Some({
+    source: c,
+    style: s,
+    result: [],
+    first: j % 2 == 0,
+    run: { start: c.start, edges: [], drawn: false, closed: false, },
+    j,
+    left: d[j % n] - offset,
+    at: 0,
+    rest: None,
+  })
+}
+
+///|
+/// The dashes, or none when that takes another step.
+fn Dasher::next(t : Dasher) -> Array[Run]? {
+  let { source: c, style: s, result, .. } = t
+  let d = s.dash
+  let n = d.length()
+  for _ in 0..<(Piece / 4) {
+    let (e, dist) = match t.rest {
+      Some(rest) => rest
+      None => {
+        if t.at >= c.edges.length() {
+          return Some(t.finish())
         }
-        run = { start: piece.d, edges: [], drawn: false, closed: false, }
-        j += 1
-        left = d[j % n]
+        let e = c.edges[t.at]
+        t.at += 1
+        (e, e.length())
       }
     }
+    if dist <= 0 {
+      t.rest = None
+      continue
+    }
+    let take = t.left.min(dist)
+    let (piece, rest) = if take == dist {
+      (e, None)
+    } else {
+      let (l, r) = e.cut(take, dist)
+      (l, Some((r, dist - take)))
+    }
+    t.rest = rest
+    if t.j % 2 == 0 {
+      t.run.push(piece)
+    }
+    t.left -= take
+    if t.left <= 0 {
+      if t.j % 2 == 0 && (!t.run.edges.is_empty() || !(s.cap is Butt)) {
+        result.push(t.run)
+      }
+      t.run = { start: piece.d, edges: [], drawn: false, closed: false, }
+      t.j += 1
+      t.left = d[t.j % n]
+    }
   }
-  if j % 2 == 0 && !run.edges.is_empty() {
-    if first && c.closed {
+  None
+}
+
+///|
+fn Dasher::finish(t : Dasher) -> Array[Run] {
+  let { source: c, result, run, .. } = t
+  if t.j % 2 == 0 && !run.edges.is_empty() {
+    if t.first && c.closed {
       if result.is_empty() {
         return [c]
       }
@@ -344,21 +425,24 @@ fn bend(
 }
 
 ///|
+/// One side of an outline from joint `from` on. The answer is where to go on when `out` holds
+/// `most` points before the end.
 fn side(
   out : Array[Point],
   run : Run,
   reverse : Bool,
   s : StrokeStyle,
   scale : Double,
-  flush? : (Array[Point]) -> Unit,
-) -> Unit {
+  from : Int32,
+  most : Int32,
+) -> Int32? {
   let v = run.edges
   let n = v.length()
   let closed = run.closed
   let r = s.width / 2
-  for i in 0..<(if closed { n } else { n + 1 }) {
-    if out.length() >= 4096 && flush is Some(emit) {
-      emit(out)
+  for i in from..<(if closed { n } else { n + 1 }) {
+    if out.length() >= most {
+      return Some(i)
     }
     let j = if reverse { n - i } else { i }
     let prev = v[(j + n - 1) % n]
@@ -416,6 +500,7 @@ fn side(
   if closed {
     bend(out, if reverse { v[0] } else { v[n - 1] }, reverse, r, scale)
   }
+  None
 }
 
 ///|
@@ -427,7 +512,7 @@ pub fn Canvas::stroke(
 ) -> Unit {
   c.add_stroke(p, style)
   let shape = c.shape(NonZero, shader(paint, c.state.matrix), paint~)
-  c.draw_rows(shape, shape.top, shape.bottom)
+  ignore(c.draw_rows(shape, shape.top, shape.bottom))
 }
 
 ///|
@@ -499,13 +584,13 @@ fn Outline::capture(
 fn Canvas::stroke_shape(
   c : Canvas,
   p : Path,
-  paint : Paint,
+  shade : (Double, Double) -> Pixel,
   style : StrokeStyle,
+  paint? : Paint,
 ) -> Shape {
   let m = c.state.matrix
   let width = c.bitmap.width_px
   let height = c.bitmap.height_px
-  let shade = shader(paint, m)
   for entry in c.outlines {
     if physical_equal(entry.path, p) &&
       entry.width == width &&
@@ -527,15 +612,18 @@ fn Canvas::stroke_shape(
       } else if entry.ranges is [only] {
         c.raster.touch(only.0, only.0 + 1)
       }
-      return c.shape(NonZero, shade, paint~, finished=true)
+      return c.shape(NonZero, shade, paint?, finished=true)
     }
   }
   c.add_stroke(p, style)
-  if p.commands.length() > 64 || height > 2048 {
-    return c.shape(NonZero, shade, paint~)
+  if height > 2048 {
+    return c.shape(NonZero, shade, paint?)
   }
-  let shape = c.shape(NonZero, shade, paint~, finished=true)
-  c.finish_rows(NonZero, shape.top, shape.bottom)
+  let shape = c.shape(NonZero, shade, paint?, finished=true)
+  let mut row = shape.top
+  while row < shape.bottom {
+    row = c.finish_rows(NonZero, row, shape.bottom)
+  }
   if c.spend(0) {
     let entry : Outline = {
       path: p,
@@ -553,64 +641,199 @@ fn Canvas::stroke_shape(
 
 ///|
 fn Canvas::add_stroke(c : Canvas, p : Path, style : StrokeStyle) -> Unit {
-  let width = safe(style.width)
-  if width <= 0 {
+  let t = Trace::stroke(c, p, style)
+  while t.next(c) {
+
+  }
+}
+
+///|
+/// Turns a path into edges, in steps of a limited size.
+priv struct Trace {
+  source : Source
+  /// The edges to `points` from number `at` on are not added yet.
+  mut points : Array[Point]
+  mut from : Point?
+  mut at : Int32
+}
+
+///|
+priv enum Source {
+  Fill(Flattener)
+  Stroke(Stroker)
+}
+
+///|
+priv struct Stroker {
+  style : StrokeStyle
+  scale : Double
+  reader : RunReader
+  mut dasher : Dasher?
+  /// Runs from number `at` on are not outlined yet.
+  mut runs : Array[Run]
+  mut at : Int32
+  /// The run in work, its side and the joint on that. The ends of a side in several parts.
+  mut reverse : Bool
+  mut joint : Int32
+  mut last : Point?
+  mut first : Point?
+}
+
+///|
+fn Trace::fill(c : Canvas, p : Path) -> Trace {
+  {
+    source: Fill(p.flattener(0.15 / c.state.matrix.size())),
+    points: [],
+    from: None,
+    at: 0,
+  }
+}
+
+///|
+/// `place` moves the path first.
+fn Trace::stroke(
+  c : Canvas,
+  p : Path,
+  style : StrokeStyle,
+  place? : Affine,
+) -> Trace {
+  let scale = c.state.matrix.size()
+  let style = { ..style, width: safe(style.width), }
+  let reader = RunReader::new(
+    if style.width > 0 {
+      p
+    } else {
+      Path::new()
+    },
+    scale,
+    place?,
+  )
+  {
+    source: Stroke({
+      style,
+      scale,
+      reader,
+      dasher: None,
+      runs: [],
+      at: 0,
+      reverse: false,
+      joint: 0,
+      last: None,
+      first: None,
+    }),
+    points: [],
+    from: None,
+    at: 0,
+  }
+}
+
+///|
+/// Do one step. False means that all edges are there.
+fn Trace::next(t : Trace, c : Canvas) -> Bool {
+  if t.at < t.points.length() {
+    t.at = c.add_edges(t.points, from?=t.from, start=t.at)
+    return true
+  }
+  t.points = []
+  t.from = None
+  t.at = 0
+  match t.source {
+    Fill(f) => {
+      if f.is_done() {
+        return false
+      }
+      if f.next() is Some(contour) {
+        t.points = contour.points
+        c.spend(12 * t.points.length())
+      } else {
+        c.spend(4 * Piece)
+      }
+    }
+    Stroke(s) => s.next(t, c)
+  }
+}
+
+///|
+fn Stroker::next(s : Stroker, t : Trace, c : Canvas) -> Bool {
+  let { style, scale, .. } = s
+  if s.at < s.runs.length() {
+    s.outline(t)
+    return c.spend(16 * t.points.length() + 32)
+  }
+  if s.dasher is Some(d) {
+    if d.next() is Some(runs) {
+      s.dasher = None
+      s.runs = runs
+      s.at = 0
+    }
+    // A cut goes back and forth to find its place.
+    return c.spend(32 * Piece)
+  }
+  if s.reader.is_done() {
+    return false
+  }
+  guard s.reader.next() is Some(run) else { return c.spend(16 * Piece) }
+  if run.drawn {
+    s.dasher = Dasher::new(run, style, scale)
+    s.runs = if s.dasher is None { [run] } else { [] }
+    s.at = 0
+  }
+  c.spend(32 * run.edges.length())
+}
+
+///|
+/// The next part of the outline of a run.
+fn Stroker::outline(s : Stroker, t : Trace) -> Unit {
+  let { style, scale, .. } = s
+  let run = s.runs[s.at]
+  let points : Array[Point] = []
+  if run.edges.is_empty() {
+    s.at += 1
+    let r = style.width / 2
+    match style.cap {
+      Butt => ()
+      Round => {
+        let v = pt(r, 0)
+        points.push(run.start.add(v))
+        fan(points, run.start, v, -2 * Pi, scale)
+      }
+      Square =>
+        for v in [pt(-r, -r), pt(-r, r), pt(r, r), pt(r, -r)] {
+          points.push(run.start.add(v))
+        }
+    }
+    t.points = points
     return
   }
-  let s = { ..style, width, }
-  let scale = c.state.matrix.size()
-  for contour in stroke_runs(p, scale) {
-    if !c.spend(32 * contour.edges.length()) {
+  if s.last is Some(p) {
+    points.push(p)
+  }
+  for ;; {
+    if side(points, run, s.reverse, style, scale, s.joint, 4 * Piece)
+      is Some(joint) {
+      s.joint = joint
+      s.last = points.last()
+      if s.first is None {
+        s.first = Some(points[0])
+      }
+      t.from = Some(points[0])
       break
     }
-    if !contour.drawn {
-      continue
+    s.joint = 0
+    let whole = run.closed || s.reverse
+    if s.reverse {
+      s.at += 1
     }
-    for run in dashed(contour, s, scale~) {
-      if !c.spend(64 + run.edges.length() * 16) {
-        break
+    s.reverse = !s.reverse
+    if whole {
+      if s.first is Some(start) {
+        points.push(start)
+        t.from = Some(points[0])
       }
-      let points : Array[Point] = []
-      if run.edges.is_empty() {
-        let r = width / 2
-        match s.cap {
-          Butt => continue
-          Round => {
-            let v = pt(r, 0)
-            points.push(run.start.add(v))
-            fan(points, run.start, v, -2 * Pi, scale)
-          }
-          Square =>
-            for v in [pt(-r, -r), pt(-r, r), pt(r, r), pt(r, -r)] {
-              points.push(run.start.add(v))
-            }
-        }
-        c.add_edges(points)
-        continue
-      }
-      let mut first : Point? = None
-      let emit = fn(chunk : Array[Point]) {
-        if first is None {
-          first = Some(chunk[0])
-        }
-        c.add_edges(chunk, from=chunk[0])
-        let last = chunk[chunk.length() - 1]
-        chunk.clear()
-        chunk.push(last)
-      }
-      for reverse in [false, true] {
-        side(points, run, reverse, s, scale, flush=emit)
-        if run.closed || reverse {
-          if first is Some(start) {
-            points.push(start)
-            c.add_edges(points, from=points[0])
-          } else {
-            c.add_edges(points)
-          }
-          points.clear()
-          first = None
-        }
-      }
+      s.first = None
+      s.last = None
+      break
     }
   }
+  t.points = points
 }

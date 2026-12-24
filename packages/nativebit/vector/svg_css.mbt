@@ -70,22 +70,34 @@ fn Scanner::skip_to(t : Scanner, end : Int32) -> Unit {
 }
 
 ///|
-fn declarations(s : String) -> Array[Declaration] {
+/// The declarations of a rule that are right. Another one does not count, so it never takes the
+/// place of one that does.
+fn declarations(s : String, unsupported : Array[String]) -> Array[Declaration] {
   let t = scan(without_comments(s))
   let sets : Array[Declaration] = []
   while t.peek() >= 0 {
     let start = t.i
     t.skip_to(';')
     if t.slice(start).split_once(":") is Some((key, v)) {
-      let (value, important) = match v.find("!") {
-        Some(i) if v[i + 1:].trim() == "important" => (v[:i], true)
+      let key = key.trim().to_lower().to_owned()
+      let (value, important) = match v.rev_find("!") {
+        Some(i) if v[i + 1:].trim().to_lower() == "important" => (v[:i], true)
         _ => (v, false)
       }
-      sets.push({
-        key: key.trim().to_owned(),
-        value: value.trim().to_owned(),
-        important,
-      })
+      let value = value.trim().to_owned()
+      if value.contains("var(") {
+        report(unsupported, "var()")
+      }
+      let keys = if key == "marker" {
+        ["marker-start", "marker-mid", "marker-end"]
+      } else {
+        [key]
+      }
+      for key in keys {
+        if computed(key, value) is Some(value) {
+          sets.push({ key, value, important, })
+        }
+      }
     }
     t.i += 1
   }
@@ -93,10 +105,49 @@ fn declarations(s : String) -> Array[Declaration] {
 }
 
 ///|
-/// The rules of a sheet from the weakest to the strongest. At-rules are skipped.
-fn style_rules(s : String) -> Array[Rule] {
-  let t = scan(without_comments(s))
+/// The rules of all sheets from the weakest to the strongest.
+fn style_rules(
+  sheets : Array[(Node, StringBuilder)],
+  unsupported : Array[String],
+) -> Array[Rule] {
   let rules : Array[Rule] = []
+  for sheet in sheets {
+    let (n, text) = sheet
+    if for_screen(attr(n.attrs, "media"), unsupported) {
+      let t = scan(without_comments(text.to_string()))
+      t.rules_into(rules, unsupported, 0)
+    }
+  }
+  // The sort is stable, so equal weights keep the order of the sheets.
+  rules.sort_by_key(r => r.weight)
+  rules
+}
+
+///|
+/// Whether a list of media includes a screen. Conditions such as a width are not worked out.
+fn for_screen(media : StringView, unsupported : Array[String]) -> Bool {
+  if media.trim().is_empty() {
+    return true
+  }
+  media
+  .split(",")
+  .any(one => {
+    let one = one.trim().to_lower()
+    if one.contains("(") {
+      report(unsupported, "media: \{one}")
+    }
+    one is ("all" | "screen" | "only all" | "only screen" | "not print")
+  })
+}
+
+///|
+/// Read rules up to the end, or up to the `}` of the block they are in.
+fn Scanner::rules_into(
+  t : Scanner,
+  rules : Array[Rule],
+  unsupported : Array[String],
+  depth : Int32,
+) -> Unit {
   while ({
           t.space()
           t.peek() >= 0
@@ -104,13 +155,29 @@ fn style_rules(s : String) -> Array[Rule] {
     if t.has("<!--") || t.has("-->") {
       continue
     }
+    if t.take('}') {
+      if depth > 0 {
+        return
+      }
+      continue
+    }
     let start = t.i
     if t.take('@') {
+      let name = t.ident().unwrap_or("").to_lower()
+      let start = t.i
       while t.peek() >= 0 && t.peek() != ';' && t.peek() != '{' {
         t.i += 1
       }
+      let head = t.slice(start)
       if t.take('{') {
+        if name == "media" && depth < 8 && for_screen(head, unsupported) {
+          t.rules_into(rules, unsupported, depth + 1)
+          continue
+        }
         t.skip_to('}')
+      }
+      if !(name is ("media" | "charset" | "namespace")) {
+        report(unsupported, "@\{name}")
       }
       t.i += 1
       continue
@@ -125,17 +192,26 @@ fn style_rules(s : String) -> Array[Rule] {
     if body > t.s.length() {
       break
     }
-    let sets = declarations(t.slice(body))
+    let sets = declarations(t.slice(body), unsupported)
     t.i += 1
-    for text in selectors.split(",") {
-      if selector(text.to_owned()) is Some((parts, weight)) {
-        rules.push({ parts, weight, sets, })
+    let list = selectors.split(",").map(s => s.trim().to_owned()).to_array()
+    // One mistake takes the whole list with it.
+    if list.any(is_no_selector) {
+      continue
+    }
+    for text in list {
+      match selector(text) {
+        Some((parts, weight)) => rules.push({ parts, weight, sets, })
+        None => report(unsupported, "selector: \{text}")
       }
     }
   }
-  // The sort is stable, so equal weights keep the order of the sheet.
-  rules.sort_by_key(r => r.weight)
-  rules
+}
+
+///|
+fn is_no_selector(s : String) -> Bool {
+  let ends = (k : UInt16) => k is ('>' | '+' | '~')
+  s == "" || ends(s[0]) || ends(s[s.length() - 1])
 }
 
 ///|
@@ -175,28 +251,15 @@ fn selector(s : String) -> (Array[Compound], Int32)? {
         tests.push(First)
         weight += 1000
       } else if t.take('[') {
-        guard t.ident() is Some(key) else { return None }
-        let op = t.peek()
-        if op == ']' {
-          tests.push(Has(key, 0, ""))
-        } else {
-          t.i += 1
-          if op != '=' && !t.take('=') {
-            return None
-          }
-          let from = t.i
-          t.skip_to(']')
-          tests.push(Has(key, op, t.slice(from).trim(chars=" \"'").to_owned()))
-        }
-        if !t.take(']') {
-          return None
-        }
+        guard t.attribute_test() is Some(has) else { return None }
+        tests.push(has)
         weight += 1000
       } else {
         break
       }
     }
-    if t.i == start {
+    // A part such as `:hover` or `+` is left.
+    if t.i == start || !(t.peek() <= 32 || t.peek() == '>') {
       return None
     }
     parts.push({ tag, tests, child, })
@@ -206,6 +269,37 @@ fn selector(s : String) -> (Array[Compound], Int32)? {
     None
   } else {
     Some((parts, weight))
+  }
+}
+
+///|
+/// What stands between `[` and `]`, and the bracket.
+fn Scanner::attribute_test(t : Scanner) -> Test? {
+  t.space()
+  guard t.ident() is Some(key) else { return None }
+  t.space()
+  let op = t.peek()
+  if t.take(']') {
+    return Some(Has(key, 0, ""))
+  }
+  t.i += 1
+  if op != '=' && !(op is ('~' | '^' | '$' | '*' | '|') && t.take('=')) {
+    return None
+  }
+  t.space()
+  let value = if t.peek() is ('"' | '\'') {
+    t.quoted() catch {
+      _ => return None
+    }
+  } else {
+    guard t.ident() is Some(v) else { return None }
+    v
+  }
+  t.space()
+  if t.take(']') {
+    Some(Has(key, op, value))
+  } else {
+    None
   }
 }
 
@@ -251,7 +345,7 @@ fn Compound::matches(
           None => true
         }
       Has(key, op, value) =>
-        match n.attrs.get(key) {
+        match n.authored.get(key) {
           None => false
           Some(v) => {
             ignore(work.spend(v.length() / 16))
@@ -301,8 +395,16 @@ fn Rule::matches(r : Rule, path : Array[Node], work : Work) -> Bool {
 
 ///|
 /// Write the declarations for the last element of `path` over its attributes.
-fn cascade(rules : Array[Rule], path : Array[Node], work : Work) -> Unit {
+fn cascade(
+  rules : Array[Rule],
+  path : Array[Node],
+  work : Work,
+  unsupported : Array[String],
+) -> Unit {
   let n = path[path.length() - 1]
+  if !rules.is_empty() {
+    n.authored = n.attrs.copy()
+  }
   // Only a sheet or a style attribute can set these.
   n.attrs.remove("mix-blend-mode")
   n.attrs.remove("isolation")
@@ -313,7 +415,7 @@ fn cascade(rules : Array[Rule], path : Array[Node], work : Work) -> Unit {
   }
   let found = rules.filter(r => r.matches(path, work)).map(r => r.sets)
   if own is Some(s) {
-    found.push(declarations(s))
+    found.push(declarations(s, unsupported))
   }
   for important in [false, true] {
     for sets in found {
@@ -321,11 +423,9 @@ fn cascade(rules : Array[Rule], path : Array[Node], work : Work) -> Unit {
         if d.important != important {
           continue
         }
-        if d.key == "marker" {
-          for key in ["marker-start", "marker-mid", "marker-end"] {
-            n.attrs[key] = d.value
-          }
-        } else if is_property(d.key) {
+        // Only these take their geometry from CSS.
+        if !is_geometry(d.key) ||
+          n.tag is ("svg" | "rect" | "circle" | "ellipse" | "image" | "use") {
           n.attrs[d.key] = d.value
         }
       }
@@ -334,58 +434,222 @@ fn cascade(rules : Array[Rule], path : Array[Node], work : Work) -> Unit {
 }
 
 ///|
-/// The attributes a style may set. Geometry stays with the attributes.
-fn is_property(key : String) -> Bool {
+fn is_geometry(key : String) -> Bool {
+  key is ("x" | "y" | "cx" | "cy" | "r" | "rx" | "ry" | "width" | "height")
+}
+
+///|
+/// The value of a declaration as the rest of the renderer reads it, or nothing for one that is
+/// wrong or for a property that no style may set.
+fn computed(key : String, value : String) -> String? {
+  let low = value.to_lower()
+  let word = (words : Array[String]) => {
+    if words.contains(low) {
+      Some(low)
+    } else {
+      None
+    }
+  }
+  let check = (ok : Bool) => if ok { Some(value) } else { None }
+  let is_length = (s : String) => measure(s, 1, 1) is Some(_)
+  let positive = (s : String) => measure(s, 1, 1) is Some(v) && v >= 0
+  match low {
+    "" => return None
+    "inherit" | "unset" | "revert" if inherits(key) || low == "inherit" =>
+      return if initial(key) is Some(_) { Some("inherit") } else { None }
+    "initial" | "unset" | "revert" => return initial(key)
+    _ => ()
+  }
   match key {
+    "color" | "flood-color" | "stop-color" =>
+      check(ink(value) is Some(Color(_) | Current))
+    "fill" | "stroke" =>
+      check(
+        match url(value) {
+          Some((_, "")) => true
+          Some((_, rest)) => url(rest) is None && ink(rest) is Some(_)
+          None => ink(value) is Some(_)
+        },
+      )
+    "fill-opacity"
+    | "flood-opacity"
+    | "opacity"
+    | "stop-opacity"
+    | "stroke-opacity" => check(opacity(value) is Some(_))
+    "fill-rule" | "clip-rule" => word(["nonzero", "evenodd"])
+    "stroke-width" => check(positive(value))
+    "stroke-dashoffset" => check(is_length(value))
+    "stroke-dasharray" =>
+      if low == "none" {
+        Some(low)
+      } else {
+        check(
+          value
+          .replace_all(old=",", new=" ")
+          .split(" ")
+          .map(s => s.trim().to_owned())
+          .filter(s => s != "")
+          .all(positive),
+        )
+      }
+    "stroke-linecap" => word(["butt", "round", "square"])
+    "stroke-linejoin" => word(["miter", "miter-clip", "round", "bevel", "arcs"])
+    "stroke-miterlimit" => check(ratio(value) is Some(v) && v >= 1)
+    "clip-path" | "filter" | "mask" =>
+      if low == "none" {
+        Some(low)
+      } else {
+        // Shapes and functions are right, but they are not supported and get reported.
+        check(value.contains("("))
+      }
+    "marker-start" | "marker-mid" | "marker-end" =>
+      if low == "none" {
+        Some(low)
+      } else {
+        check(url(value) is Some((_, "")))
+      }
+    "display" =>
+      check(
+        low.length() > 0 &&
+        low.iter().all(c => letter(c.to_int()) || c is (' ' | '-')),
+      ).map(_ => low)
+    "visibility" => word(["visible", "hidden", "collapse"])
+    "overflow" => word(["visible", "hidden", "scroll", "auto", "clip"])
+    "isolation" => word(["auto", "isolate"])
+    "mix-blend-mode" =>
+      check(low == "normal" || !(blend_mode(low) is Normal)).map(_ => low)
+    "mask-mode" => check(value != "").map(_ => low)
+    "mask-type" => word(["luminance", "alpha"])
+    "color-interpolation" | "color-interpolation-filters" =>
+      match low {
+        "auto" => Some(low)
+        "srgb" => Some("sRGB")
+        "linearrgb" => Some("linearRGB")
+        _ => None
+      }
+    "image-rendering" =>
+      match low {
+        "optimizespeed" => Some("optimizeSpeed")
+        "optimizequality" => Some("optimizeQuality")
+        _ =>
+          word(["auto", "smooth", "high-quality", "crisp-edges", "pixelated"])
+      }
+    "shape-rendering" =>
+      match low {
+        "optimizespeed" => Some("optimizeSpeed")
+        "crispedges" => Some("crispEdges")
+        "geometricprecision" => Some("geometricPrecision")
+        _ => word(["auto"])
+      }
+    "paint-order" =>
+      check(
+        low == "normal" ||
+        low.split(" ").all(w => w is ("" | "fill" | "stroke" | "markers")),
+      ).map(_ => low)
+    "transform" =>
+      check(
+        try parse_matrix(value) catch {
+          _ => false
+        } noraise {
+          _ => true
+        },
+      )
+    "vector-effect" => check(value != "").map(_ => low)
+    "transform-box" =>
+      word(["content-box", "border-box", "fill-box", "stroke-box", "view-box"])
+    "font-size" =>
+      check(font_size_word(low) is Some(_) || positive(value)).map(_ => low)
+    "transform-origin" | "font-weight" | "font-style" | "text-anchor" =>
+      Some(low)
     "background-color"
-    | "clip-path"
     | "clip"
-    | "clip-rule"
-    | "color"
-    | "color-interpolation"
-    | "color-interpolation-filters"
-    | "display"
     | "enable-background"
-    | "fill"
-    | "fill-opacity"
-    | "fill-rule"
+    | "font-family"
+    | "letter-spacing" => Some(value)
+    "x" | "y" | "cx" | "cy" => check(is_length(value) && has_unit(value))
+    "r" => check(positive(value) && has_unit(value))
+    "rx" | "ry" | "width" | "height" =>
+      if low == "auto" {
+        Some(low)
+      } else {
+        check(positive(value) && has_unit(value))
+      }
+    _ => None
+  }
+}
+
+///|
+/// CSS takes a length without a unit only where SVG had it before, or when it is 0.
+fn has_unit(s : String) -> Bool {
+  ratio(s) is (None | Some(0)) || s.contains("%")
+}
+
+///|
+fn inherits(key : String) -> Bool {
+  match key {
+    "clip-path"
+    | "display"
     | "filter"
     | "flood-color"
     | "flood-opacity"
-    | "font-family"
-    | "font-size"
-    | "font-style"
-    | "font-weight"
-    | "image-rendering"
     | "isolation"
-    | "letter-spacing"
-    | "marker-end"
-    | "marker-mid"
-    | "marker-start"
     | "mask"
     | "mask-mode"
     | "mask-type"
     | "mix-blend-mode"
     | "opacity"
     | "overflow"
-    | "paint-order"
-    | "shape-rendering"
     | "stop-color"
     | "stop-opacity"
-    | "stroke"
-    | "stroke-dasharray"
-    | "stroke-dashoffset"
-    | "stroke-linecap"
-    | "stroke-linejoin"
-    | "stroke-miterlimit"
-    | "stroke-opacity"
-    | "stroke-width"
-    | "text-anchor"
     | "transform"
     | "transform-box"
     | "transform-origin"
-    | "vector-effect"
-    | "visibility" => true
-    _ => false
+    | "vector-effect" => false
+    _ => !is_geometry(key)
+  }
+}
+
+///|
+/// What a property is where nobody sets it, for the properties that a style can set.
+fn initial(key : String) -> String? {
+  match key {
+    "color" | "fill" | "flood-color" | "stop-color" => Some("black")
+    "fill-opacity"
+    | "flood-opacity"
+    | "opacity"
+    | "stop-opacity"
+    | "stroke-opacity"
+    | "stroke-width" => Some("1")
+    "fill-rule" | "clip-rule" => Some("nonzero")
+    "stroke"
+    | "stroke-dasharray"
+    | "clip-path"
+    | "filter"
+    | "mask"
+    | "marker-start"
+    | "marker-mid"
+    | "marker-end"
+    | "transform"
+    | "vector-effect" => Some("none")
+    "stroke-dashoffset" | "x" | "y" | "cx" | "cy" | "r" => Some("0")
+    "stroke-linecap" => Some("butt")
+    "stroke-linejoin" => Some("miter")
+    "stroke-miterlimit" => Some("4")
+    "display" => Some("inline")
+    "visibility" | "overflow" => Some("visible")
+    "isolation"
+    | "image-rendering"
+    | "shape-rendering"
+    | "rx"
+    | "ry"
+    | "width"
+    | "height" => Some("auto")
+    "mix-blend-mode" | "paint-order" => Some("normal")
+    "mask-type" => Some("luminance")
+    "color-interpolation" => Some("sRGB")
+    "color-interpolation-filters" => Some("linearRGB")
+    "font-size" => Some("16px")
+    "transform-origin" => Some("0 0")
+    _ => None
   }
 }

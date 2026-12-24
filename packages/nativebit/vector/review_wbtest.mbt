@@ -81,8 +81,10 @@ test "subpixel dash expansion stays bounded" {
   let p = Path::new()
   p.move_to(0, 0)
   p.line_to(9, 0)
-  let runs = dashed(stroke_runs(p, 2)[0], StrokeStyle::new(1, dash=[0, 0.0001]))
-  assert_true(runs.length() <= 1)
+  let run = stroke_runs(p, 2)[0]
+  assert_true(
+    Dasher::new(run, StrokeStyle::new(1, dash=[0, 0.0001]), 1) is None,
+  )
 }
 
 ///|

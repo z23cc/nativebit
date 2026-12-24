@@ -169,7 +169,7 @@ test "SVG reports unsupported CSS effects even without effect elements" {
 ///|
 test "objectBoundingBox clips a transformed group by geometry without layer padding" {
   let body =
-    #|<clipPath id="slice" clipPathUnits="objectBoundingBox"><rect width="50%" height="100%"/></clipPath>
+    #|<clipPath id="slice" clipPathUnits="objectBoundingBox"><rect width=".5" height="1"/></clipPath>
     #|<g clip-path="url(#slice)" opacity=".5"><rect transform="translate(2 3)" width="12" height="8"/></g>
   let b = svg_feature(body)
   assert_eq(alpha(b, 7, 6), 128)

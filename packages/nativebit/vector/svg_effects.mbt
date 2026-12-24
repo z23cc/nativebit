@@ -10,15 +10,19 @@ fn SvgJob::effects(
   if alpha <= 0 {
     return
   }
-  guard j.reference(n, "clip-path", v.chain)
+  guard j.reference(n, "clip-path", v.at.chain)
     is Some({ tag: "clipPath", .. } as target) else {
-    j.painted(n, v, alpha)
+    j.painted(n, v, alpha, false)
     return
   }
   let mask = j.mask_for(v.canvas)
   j.run([
-    j => j.clip(target, v, j => j.object_box(n), v.clip, mask),
-    j => j.painted(n, { ..v, clip: Some(mask), }, alpha),
+    j => j.clip(target, v, j => j.object_box(n, v.at), v.clip, mask),
+    // Children that share a soft edge are clipped as one picture.
+    j => {
+      let whole = mask.soft && n.tag != "image" && !n.paints_once(v.style)
+      j.painted(n, { ..v, clip: Some(mask), }, alpha, whole)
+    },
     _ => v.canvas.masks.push(mask),
   ])
 }
@@ -38,13 +42,14 @@ fn SvgJob::reference(
   n : Node,
   key : String,
   chain : Chain,
-) -> Node? {
+) -> Node? raise SvgError {
   guard n.attrs.get(key) is Some(s) &&
     url(s) is Some((id, "")) &&
     j.svg.ids.get(id) is Some(target) &&
     !chain.has(target) else {
     return None
   }
+  j.spend(64 + target.cost)
   Some(target)
 }
 
@@ -61,6 +66,7 @@ fn SvgJob::clip(
   if target.matrix.invert() is None {
     return
   }
+  // Its transform moves the box, in user space, as in browsers.
   let m = v.matrix.multiply(target.matrix)
   let m = if attr(target.attrs, "clipPathUnits") == "objectBoundingBox" {
     guard unit_box(bounds(j)) is Some(t) else { return }
@@ -68,22 +74,24 @@ fn SvgJob::clip(
   } else {
     m
   }
-  let v = { ..v, chain: Link(target, v.chain), }
   let inner = {
     ..v,
     matrix: m,
     style: Style::new(j.color).with_props(target.outer),
+    at: v.at.within(target),
   }
   let shapes = (j : SvgJob, base : Mask?) => {
     j.run(
       target.children.map(k => j => j.clip_node(k, inner, base, mask, false)),
     )
   }
-  match j.reference(target, "clip-path", v.chain) {
+  match j.reference(target, "clip-path", inner.at.chain) {
     Some({ tag: "clipPath", .. } as next) => {
       let outer = j.mask_for(v.canvas)
       j.run([
-        j => j.clip(next, v, bounds, base, outer),
+        j => {
+          j.clip(next, { ..v, at: v.at.within(target), }, bounds, base, outer)
+        },
         j => shapes(j, Some(outer)),
         _ => v.canvas.masks.push(outer),
       ])
@@ -104,34 +112,31 @@ fn SvgJob::clip_node(
   if !n.shown {
     return
   }
-  j.spend(128)
+  j.spend(128 + n.cost)
+  ignore(n.lay_out(v.at.space))
   let v = {
     ..v,
     matrix: v.matrix.multiply(n.matrix),
     style: v.style.with_props(n.props),
   }
-  let add = (j : SvgJob, base : Mask?) => {
+  let add : (SvgJob, Mask?) -> Unit raise SvgError = (j, base) => {
+    ignore(n.lay_out(v.at.space))
     if n.path is Some(p) {
       if v.style.visible {
         j.clip_shape(v.canvas, p, v.style.clip_rule, v.matrix, base, mask)
       }
     } else if n.tag == "use" &&
       !used &&
-      j.svg.target(n, v.chain) is Some(target) {
-      let m = Affine::translate(n.num("x"), n.num("y"))
-      let v = {
-        ..v,
-        matrix: v.matrix.multiply(m),
-        chain: Link(target, v.chain),
-      }
-      j.clip_node(target, v, base, mask, true)
+      j.svg.inside(n, v.at) is Some({ nodes, matrix, at, .. }) {
+      let v = { ..v, matrix: v.matrix.multiply(matrix), at, }
+      j.clip_node(nodes[0], v, base, mask, true)
     }
   }
-  match j.reference(n, "clip-path", v.chain) {
+  match j.reference(n, "clip-path", v.at.chain) {
     Some({ tag: "clipPath", .. } as next) => {
       let own = j.mask_for(v.canvas)
       j.run([
-        j => j.clip(next, v, j => j.object_box(n), base, own),
+        j => j.clip(next, v, j => j.object_box(n, v.at), base, own),
         j => add(j, Some(own)),
         _ => v.canvas.masks.push(own),
       ])
@@ -157,15 +162,16 @@ fn SvgJob::painted(
   n : Node,
   v : View,
   alpha : Double,
+  whole : Bool,
 ) -> Unit raise SvgError {
   let mode = blend_mode(attr(n.attrs, "mix-blend-mode"))
-  let mask = j.reference(n, "mask", v.chain)
+  let mask = j.reference(n, "mask", v.at.chain)
   if mask is Some(target) && target.tag != "mask" {
     return
   }
   let space = filter_space(v.matrix)
-  guard j.filters(n, space) is Some(filters) else { return }
-  let isolate = attr(n.attrs, "isolation") == "isolate"
+  guard j.filters(n, space, v) is Some(filters) else { return }
+  let isolate = whole || attr(n.attrs, "isolation") == "isolate"
   if mask is None &&
     mode is Normal &&
     !isolate &&
@@ -179,7 +185,7 @@ fn SvgJob::painted(
     let steps : Array[Step] = []
     if mask is Some(target) {
       let alpha = masks_by_alpha(n, target)
-      steps.push(j => j.masked(target, inner, j => j.object_box(n), alpha))
+      steps.push(j => j.masked(target, inner, j => j.object_box(n, v.at), alpha))
     }
     steps.push(j => j.composite(inner, v, alpha, mode))
     steps.push(j => j.release(inner.canvas))
@@ -315,7 +321,10 @@ fn SvgJob::masked(
   let a = target.attrs
   let user = attr(a, "maskUnits") == "userSpaceOnUse"
   let relative = attr(a, "maskContentUnits") == "objectBoundingBox"
-  let get = (key, fallback) => j.svg.coordinate(target, key, user, fallback)
+  let view = v.at.space.view
+  let get = (key, fallback) => {
+    j.svg.coordinate(target, key, user, fallback, view)
+  }
   let area : VectorRect = {
     x: get("x", "-10%"),
     y: get("y", "-10%"),
@@ -327,7 +336,8 @@ fn SvgJob::masked(
   } else {
     unit_box(bounds(j))
   }
-  let next = j.reference(target, "mask", Link(target, v.chain))
+  let at = v.at.within(target)
+  let next = j.reference(target, "mask", at.chain)
   // A mask that cannot be drawn lets nothing through.
   guard box is Some(box) &&
     area.w > 0 &&
@@ -340,13 +350,13 @@ fn SvgJob::masked(
   let inner = {
     ..j.layer_at(v, 0, 0, bitmap.width_px, bitmap.height_px),
     style: Style::new(j.color).with_props(target.outer),
-    chain: Link(target, v.chain),
     context: None,
+    at,
   }
   let area = if user { area } else { box.map_box(area) }
   let steps : Array[Step] = [
     j => {
-      j.clipped(inner, Some(area), (j, v) => {
+      j.clipped(inner, Some(area), true, (j, v) => {
         let matrix = if relative { v.matrix.multiply(box) } else { v.matrix }
         j.each(target.children, 0, { ..v, matrix, })
       })

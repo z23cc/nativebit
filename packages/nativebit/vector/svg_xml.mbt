@@ -12,20 +12,24 @@ priv struct Reader {
   open : Array[Node]
   /// The prefixes in force for each open element. The empty prefix is the default namespace.
   spaces : Array[Map[String, String]]
-  sheet : StringBuilder
+  /// The `style` elements and the text in each.
+  sheets : Array[(Node, StringBuilder)]
   mut root : Node?
   mut count : Int32
   mut expanded : Int32
 }
 
 ///|
-fn read_xml(s : String, work : Work) -> (Node, String) raise SvgError {
+fn read_xml(
+  s : String,
+  work : Work,
+) -> (Node, Array[(Node, StringBuilder)]) raise SvgError {
   let r : Reader = {
     work,
     entities: Map([]),
     open: [],
     spaces: [],
-    sheet: StringBuilder(),
+    sheets: [],
     root: None,
     count: 0,
     expanded: 0,
@@ -34,7 +38,7 @@ fn read_xml(s : String, work : Work) -> (Node, String) raise SvgError {
   ignore(t.take('\u{FEFF}'))
   r.content(t, 0)
   guard r.root is Some(root) else { raise Invalid(t.i) }
-  (root, r.sheet.to_string())
+  (root, r.sheets)
 }
 
 ///|
@@ -233,8 +237,14 @@ fn Reader::add_text(r : Reader, s : String, pos : Int32) -> Unit raise SvgError 
     None => if !s.trim().is_empty() { raise Invalid(pos) }
     Some(n) =>
       if n.tag == "style" {
-        if attr(n.attrs, "type").to_lower() is ("text/css" | "") {
-          r.sheet.write_string(s)
+        if attr(n.attrs, "type").trim().to_lower() is ("text/css" | "") {
+          if r.sheets.last() is Some((k, text)) && physical_equal(k, n) {
+            text.write_string(s)
+          } else {
+            let text = StringBuilder()
+            text.write_string(s)
+            r.sheets.push((n, text))
+          }
         }
       }
   }

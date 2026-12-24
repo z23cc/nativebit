@@ -237,7 +237,7 @@ test "SVG runs no script and loads nothing from outside" {
   assert_eq(area(c.bitmap), 64.0)
   assert_eq(doc.pictures.length(), 0)
   assert_eq(doc.unsupported, [
-    "script", "image: not in the file", "use: not in the file",
+    "@import", "script", "image: not in the file", "use: not in the file",
   ])
   expect_invalid("<!DOCTYPE svg [<!ENTITY f SYSTEM 'a'>]><svg><g>&f;</g></svg>")
 }

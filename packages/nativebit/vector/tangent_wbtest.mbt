@@ -1,4 +1,16 @@
 ///|
+fn stroke_runs(p : Path, scale : Double) -> Array[Run] {
+  let runs : Array[Run] = []
+  let r = RunReader::new(p, scale)
+  while !r.is_done() {
+    if r.next() is Some(run) {
+      runs.push(run)
+    }
+  }
+  runs
+}
+
+///|
 fn check_corners(
   run : Run,
   scale : Double,
@@ -12,7 +24,7 @@ fn check_corners(
     let extension = if cap is Square { 11.0 } else { 0.0 }
     for reverse in [false, true] {
       let out = []
-      side(out, run, reverse, style, scale)
+      ignore(side(out, run, reverse, style, scale, 0, 1000000))
       let sign = if reverse { -11.0 } else { 11.0 }
       let a = start.sub(first.mul(extension)).add(first.left().mul(sign))
       let b = end.add(last.mul(extension)).add(last.left().mul(sign))
@@ -87,10 +99,12 @@ test "dash cut in a quadratic uses the tangent at arc length" {
   // Integral of sqrt(100^2 + (200 - 400t)^2) from 0 to 0.3.
   let style = StrokeStyle::new(22, dash=[51.982541201796536, 200])
   for scale in [1.0, 2.0, 8.0] {
-    let run = dashed(
-        stroke_runs(p, Affine::scale(scale, scale).size())[0],
-        style,
-      )[0]
+    let run = stroke_runs(p, Affine::scale(scale, scale).size())[0]
+    guard Dasher::new(run, style, scale) is Some(d) else {
+      fail("the dash was refused")
+    }
+    guard d.next() is Some(runs) else { fail("the dash takes two steps") }
+    let run = runs[0]
     check_corners(
       run,
       scale,
@@ -111,7 +125,7 @@ test "curve join uses both analytic tangents at a sharp vertex" {
   for scale in [1.0, 2.0, 8.0] {
     let run = stroke_runs(path, Affine::scale(scale, scale).size())[0]
     let out = []
-    side(out, run, true, StrokeStyle::new(22), scale)
+    ignore(side(out, run, true, StrokeStyle::new(22), scale, 0, 1000000))
     assert_true(out.any(p => p.sub(pt(61, 39)).norm() * scale < 0.05))
   }
 }

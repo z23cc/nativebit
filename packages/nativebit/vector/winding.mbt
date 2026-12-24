@@ -36,15 +36,36 @@ fn Boundary::deposit(e : Boundary, c : Canvas, y : Int32) -> Unit {
 }
 
 ///|
-fn Canvas::add_edges(c : Canvas, points : Array[Point], from? : Point) -> Unit {
-  guard points.last() is Some(last) else { return }
+/// Add the edges to `points` from number `start` on, beginning at the last point or at `from`. A
+/// canvas with a budget stops after a step of work. The answer is where to go on.
+fn Canvas::add_edges(
+  c : Canvas,
+  points : Array[Point],
+  from? : Point,
+  start~ : Int32 = 0,
+) -> Int32 {
+  let count = points.length()
+  guard start < count && points.last() is Some(last) else { return count }
   let m = c.state.matrix
   let height = c.bitmap.height_px
   c.ready()
   let rows = c.raster.rows
-  let mut p = m.map(from.unwrap_or(last))
-  for v in points {
-    let q = m.map(v)
+  let mut p = m.map(
+    if start > 0 {
+      points[start - 1]
+    } else {
+      from.unwrap_or(last)
+    },
+  )
+  let stop = match c.work {
+    Some(work) => work.left - StepUnits
+    None => 0L
+  }
+  for i in start..<count {
+    if c.work is Some(work) && work.left < stop {
+      return i
+    }
+    let q = m.map(points[i])
     let (a, b, step) = if p.y < q.y { (p, q, 1) } else { (q, p, -1) }
     p = q
     if b.y - a.y <= 1.0e-12 {
@@ -56,7 +77,7 @@ fn Canvas::add_edges(c : Canvas, points : Array[Point], from? : Point) -> Unit {
         ((b.y - a.y).min(height.to_double()) * 4 +
         (b.x - a.x).abs().min(c.bitmap.width_px.to_double())).to_int(),
       ) {
-      return
+      return count
     }
     let slope = (b.x - a.x) / (b.y - a.y)
     let e : Boundary = { a, b, step, slope, x: 0, }
@@ -81,22 +102,33 @@ fn Canvas::add_edges(c : Canvas, points : Array[Point], from? : Point) -> Unit {
       }
     }
   }
+  count
 }
 
 ///|
+/// Work out the coverage from row `top` on. A canvas with a budget stops after a step of work. The
+/// answer is where to go on.
 fn Canvas::finish_rows(
   c : Canvas,
   rule : FillRule,
   top : Int32,
   bottom : Int32,
-) -> Unit {
+) -> Int32 {
   let active : Array[Boundary] = []
+  let stop = match c.work {
+    Some(work) => work.left - StepUnits
+    None => 0L
+  }
   for index in top..<bottom {
+    if c.work is Some(work) && work.left < stop {
+      return index
+    }
     if c.raster.rows[index] is Some(edges) && !edges.is_empty() {
       c.finish_row(rule, index, edges, active)
       edges.clear()
     }
   }
+  bottom
 }
 
 ///|
@@ -191,6 +223,7 @@ fn Canvas::finish_row(
     }
     y = next
   }
+  ignore(c.spend(events * edges.length() * 2))
 }
 
 ///|

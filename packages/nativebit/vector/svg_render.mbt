@@ -1,5 +1,5 @@
 ///|
-/// The definitions and named elements around what is being drawn, to find cycles.
+/// Definitions and named elements, the last one first.
 priv enum Chain {
   End
   Link(Node, Chain)
@@ -30,10 +30,8 @@ priv struct View {
   matrix : Affine
   clip : Mask?
   style : Style
-  chain : Chain
   context : Context?
-  /// The size that a `use` gives to an `svg` it refers to.
-  size : (Double?, Double?)
+  at : At
 }
 
 ///|
@@ -43,8 +41,9 @@ priv struct Context {
   stroke : Ink
   color : @nb.Color
   bounds : VectorRect?
-  /// Its user space to pixels of the whole picture.
+  /// Its user space to pixels of the whole picture, and what lengths in it refer to.
   matrix : Affine
+  space : Space
   outer : Context?
 }
 
@@ -95,13 +94,23 @@ pub fn Svg::start(
       matrix: c.state.matrix,
       clip: c.state.clip,
       style: Style::new(current_color),
-      chain: Link(svg.root, End),
       context: None,
-      size: (None, None),
+      at: svg.top(0),
     }
     j.push(j => j.document(svg, v, dst, c.state.opacity))
   }
   j
+}
+
+///|
+/// The place of the root of a document.
+fn Svg::top(svg : Svg, depth : Int32) -> At {
+  {
+    space: svg.root.given,
+    size: (None, None),
+    chain: Link(svg.root, End),
+    depth,
+  }
 }
 
 ///|
@@ -118,7 +127,7 @@ fn SvgJob::document(
   }
   let aspect = attr(root.attrs, "preserveAspectRatio")
   let clip = if aspect.contains("slice") { Some(dst) } else { None }
-  j.clipped(v, clip, (j, v) => {
+  j.clipped(v, clip, false, (j, v) => {
     let matrix = if root.attrs.contains("transform") {
       // Seen from outside the root is a box of a page: its transform applies between its size and
       // its view box, about the middle.
@@ -135,7 +144,7 @@ fn SvgJob::document(
     if root.effects || opacity != 1 {
       j.effects(root, v, opacity)
     } else {
-      j.each(root.children, 0, v)
+      j.content(root, v, 1)
     }
   })
 }
@@ -168,16 +177,29 @@ fn SvgJob::draw(j : SvgJob, n : Node, v : View) -> Unit raise SvgError {
     return
   }
   j.pos = n.pos
-  j.spend(128)
+  v.at.check(n)
+  j.spend(128 + n.cost + v.at.depth)
+  ignore(n.lay_out(v.at.space))
+  if n.path is None && is_shape(n.tag) {
+    return
+  }
   let v = {
     ..v,
     matrix: v.matrix.multiply(n.matrix),
     style: v.style.with_props(n.props),
   }
-  if n.effects {
-    j.effects(n, v, 1)
+  let draw : Step = j => {
+    if n.effects {
+      j.effects(n, v, 1)
+    } else {
+      j.content(n, v, 1)
+    }
+  }
+  // A long way down goes over the list of tasks, not over the stack.
+  if v.at.depth % 16 == 15 {
+    j.push(draw)
   } else {
-    j.content(n, v, 1)
+    draw(j)
   }
 }
 
@@ -189,58 +211,40 @@ fn SvgJob::content(
   v : View,
   alpha : Double,
 ) -> Unit raise SvgError {
+  // A clip or a mask in between may have shown the same element somewhere else.
+  ignore(n.lay_out(v.at.space))
   if n.path is Some(p) {
     j.shape(n, p, v, alpha)
     return
   }
-  match n.tag {
-    "image" => j.image(n, v, alpha)
-    "g" | "a" | "switch" | "symbol" => {
-      let chain = if n.attrs.contains("id") {
-        Link(n, v.chain)
-      } else {
-        v.chain
-      }
-      j.each(n.children, 0, { ..v, chain, })
-    }
-    "svg" => {
-      if physical_equal(n, j.svg.root) {
-        j.each(n.children, 0, v)
-        return
-      }
-      guard placement(n, n, v.size) is Some((m, clip)) else { return }
-      j.clipped({ ..v, size: (None, None), }, clip, (j, v) => {
-        j.each(n.children, 0, { ..v, matrix: v.matrix.multiply(m), })
-      })
-    }
-    "use" => {
-      guard j.svg.target(n, v.chain) is Some(target) else { return }
-      let context : Context = {
-        fill: v.style.fill,
-        stroke: v.style.stroke,
-        color: v.style.color,
-        bounds: j.object_box(n),
-        matrix: v.matrix_in_picture(),
-        outer: v.context,
-      }
-      let v = { ..v, chain: Link(target, v.chain), context: Some(context), }
-      if target.tag == "symbol" {
-        guard placement(target, n, (None, None)) is Some((m, clip)) else {
-          return
-        }
-        j.clipped(v, clip, (j, v) => {
-          j.draw(target, { ..v, matrix: v.matrix.multiply(m), })
-        })
-      } else {
-        let matrix = v.matrix.multiply(
-          Affine::translate(n.num("x"), n.num("y")),
-        )
-        let size = (n.length("width"), n.length("height"))
-        j.draw(target, { ..v, matrix, size, })
-      }
-    }
-    _ => ()
+  if n.tag == "image" {
+    j.image(n, v, alpha)
+    return
   }
+  guard j.svg.inside(n, v.at) is Some({ nodes, matrix, clip, at, }) else {
+    return
+  }
+  let context : Context? = if n.tag == "use" {
+    Some({
+      fill: v.style.fill,
+      stroke: v.style.stroke,
+      color: v.style.color,
+      bounds: j.object_box(n, v.at),
+      matrix: v.matrix_in_picture(),
+      space: v.at.space,
+      outer: v.context,
+    })
+  } else {
+    v.context
+  }
+  j.clipped(v, clip, true, (j, v) => {
+    let v = { ..v, matrix: v.matrix.multiply(matrix), context, at, }
+    if n.tag == "use" {
+      j.draw(nodes[0], v)
+    } else {
+      j.each(nodes, 0, v)
+    }
+  })
 }
 
 ///|
@@ -268,49 +272,14 @@ fn link(href : String) -> String? {
 }
 
 ///|
-/// The space inside an `svg` or `symbol` that is placed by the size attributes of `by`, and the
-/// rectangle it is clipped to outside of that space.
-fn placement(
-  n : Node,
-  by : Node,
-  size : (Double?, Double?),
-) -> (Affine, VectorRect?)? {
-  let get = key => {
-    match by.length(key) {
-      None => n.length(key)
-      v => v
-    }
-  }
-  let own_w = get("width")
-  let own_h = get("height")
-  let moved = n.tag == "symbol"
-  let d : VectorRect = {
-    x: by.num("x") + (if moved { n.num("x") } else { 0 }),
-    y: by.num("y") + (if moved { n.num("y") } else { 0 }),
-    w: size.0.unwrap_or(own_w.unwrap_or(by.view.w)),
-    h: size.1.unwrap_or(own_h.unwrap_or(by.view.h)),
-  }
-  if d.w <= 0 || d.h <= 0 {
-    return None
-  }
-  let m = match box_of(n.attrs) {
-    Some(b) => viewport(b, d, attr(n.attrs, "preserveAspectRatio"))
-    None => Affine::translate(d.x, d.y)
-  }
-  let sized = moved ||
-    size is ((Some(_), _) | (_, Some(_))) ||
-    (own_w is Some(_) && own_h is Some(_))
-  let open = attr(n.attrs, "overflow") is ("visible" | "auto")
-  Some((m, if sized && !open { Some(d) } else { None }))
-}
-
-///|
-/// Run `draw` with its output clipped to a rectangle in user space.
+/// Run `draw` with its output clipped to a rectangle in user space. `several` things in it that
+/// share a soft edge are clipped as one picture.
 fn SvgJob::clipped(
   j : SvgJob,
   v : View,
   rect : VectorRect?,
-  draw : (SvgJob, View) -> Unit raise SvgError,
+  several : Bool,
+  draw : Draw,
 ) -> Unit raise SvgError {
   guard rect is Some(r) else {
     draw(j, v)
@@ -318,12 +287,12 @@ fn SvgJob::clipped(
   }
   let c = v.canvas
   let m = v.matrix
+  let box = m.map_box(r)
   if (m.b == 0 && m.c == 0) || (m.a == 0 && m.d == 0) {
-    let d = m.map_box(r)
-    if d.x <= 0 &&
-      d.y <= 0 &&
-      d.x + d.w >= c.bitmap.width_px.to_double() &&
-      d.y + d.h >= c.bitmap.height_px.to_double() {
+    if box.x <= 0 &&
+      box.y <= 0 &&
+      box.x + box.w >= c.bitmap.width_px.to_double() &&
+      box.y + box.h >= c.bitmap.height_px.to_double() {
       draw(j, v)
       return
     }
@@ -331,20 +300,39 @@ fn SvgJob::clipped(
   let p = Path::new()
   p.rect(r)
   let mask = j.mask_for(c)
+  let outer = v.clip
+  let v = { ..v, clip: Some(mask), }
   j.run([
-    j => j.clip_shape(c, p, NonZero, m, v.clip, mask),
-    j => draw(j, { ..v, clip: Some(mask), }),
+    j => j.clip_shape(c, p, NonZero, m, outer, mask),
+    j => {
+      // Something that blends has to see what lies below.
+      if several && mask.soft && !j.svg.blends {
+        guard j.layer(v, box) is Some(inner) else { return }
+        j.run([
+          j => draw(j, inner),
+          j => j.composite(inner, v, 1, Normal),
+          j => j.release(inner.canvas),
+        ])
+      } else {
+        draw(j, v)
+      }
+    },
     _ => c.masks.push(mask),
   ])
 }
 
 ///|
 fn SvgJob::mask_for(j : SvgJob, c : Canvas) -> Mask raise SvgError {
-  let pixels = c.bitmap.width_px * c.bitmap.height_px
-  j.spend(pixels / 8)
-  if c.masks.is_empty() {
-    j.hold(pixels.to_int64())
+  let { width_px: width, height_px: height, .. } = c.bitmap
+  // One that was used before has only its own rows to clear.
+  let rows = match c.masks.last() {
+    Some(mask) => (mask.bottom - mask.top).max(0)
+    None => {
+      j.hold(width.to_int64() * height.to_int64())
+      height
+    }
   }
+  j.spend(rows * width / 8)
   c.take_mask()
 }
 
@@ -361,15 +349,14 @@ fn SvgJob::clip_shape(
 ) -> Unit raise SvgError {
   j.lend(c)
   c.state = { matrix, opacity: 1, clip, }
-  for contour in c.flat(p) {
-    c.add_edges(contour.points)
-  }
-  let s = c.shape(
-    rule,
-    (_, _) => pixel(@nb.Color::transparent()),
-    mask=Some(mask),
-  )
-  j.shape_rows(c, s, s.top)
+  j.trace(c, Trace::fill(c, p), j => {
+    let s = c.shape(
+      rule,
+      (_, _) => pixel(@nb.Color::transparent()),
+      mask=Some(mask),
+    )
+    j.shape_rows(c, s, s.top)
+  })
 }
 
 ///|
@@ -388,11 +375,11 @@ fn SvgJob::shape(
     (j : SvgJob) => {
       match k {
         0 =>
-          j.with_paint(s.fill, v, j => j.object_box(n), (j, paint) => {
+          j.with_paint(s.fill, v, j => j.object_box(n, v.at), (j, paint) => {
             j.fill(v, p, paint, s.fill_rule, alpha * s.fill_opacity)
           })
         1 =>
-          j.with_paint(s.stroke, v, j => j.object_box(n), (j, paint) => {
+          j.with_paint(s.stroke, v, j => j.object_box(n, v.at), (j, paint) => {
             j.stroke(n, v, p, paint, alpha * s.stroke_opacity)
           })
         _ => j.markers(n, p, v)
@@ -418,21 +405,20 @@ fn SvgJob::fill(
   j : SvgJob,
   v : View,
   p : Path,
-  paint : Paint,
+  paint : Cover,
   rule : FillRule,
   opacity : Double,
 ) -> Unit raise SvgError {
   let c = v.canvas
   c.state = { matrix: v.matrix, opacity, clip: v.clip, }
-  if c.opaque_rect(p, paint) {
+  if paint is Plain(paint) && c.opaque_rect(p, paint) {
     return
   }
   j.lend(c)
-  for contour in c.flat(p) {
-    c.add_edges(contour.points)
-  }
-  let s = c.shape(rule, shader(paint, v.matrix), paint~)
-  j.shape_rows(c, s, s.top)
+  j.trace(c, Trace::fill(c, p), j => {
+    let s = c.shape(rule, paint.shader(v.matrix), paint?=paint.plain())
+    j.shape_rows(c, s, s.top)
+  })
 }
 
 ///|
@@ -441,39 +427,66 @@ fn SvgJob::stroke(
   n : Node,
   v : View,
   p : Path,
-  paint : Paint,
+  paint : Cover,
   opacity : Double,
 ) -> Unit raise SvgError {
   let c = v.canvas
-  let line = match n.length("pathLength") {
-    Some(0) => { ..v.style.line, dash: [], }
-    Some(whole) if whole > 0 && !v.style.line.dash.is_empty() => {
-      let k = p.length(tolerance=0.01) / whole
-      let line = v.style.line
+  let line = v.style.line
+  let line = match n.long {
+    _ if line.dash.is_empty() => line
+    Some((0, _)) => {
+      // A length of zero stays zero and any other one has no end.
+      let first = line.dash.search_by(d => d > 0).unwrap_or(0)
+      {
+        ..line,
+        dash: if first % 2 == 0 {
+          []
+        } else {
+          [0, 1.0e9]
+        },
+        dash_offset: 0,
+      }
+    }
+    Some((whole, real)) => {
+      let k = real / whole
       {
         ..line,
         dash: line.dash.map(d => d * k),
         dash_offset: line.dash_offset * k,
       }
     }
-    _ => v.style.line
+    None => line
   }
   if line.width <= 0 {
     return
   }
   j.lend(c)
-  let s = if n.attrs.get("vector-effect") is Some("non-scaling-stroke") {
+  let draw = (t : Trace, cover : Cover, matrix : Affine) => {
+    j.trace(c, t, j => {
+      let s = c.shape(NonZero, cover.shader(matrix), paint?=cover.plain())
+      j.shape_rows(c, s, s.top)
+    })
+  }
+  if n.attrs.get("vector-effect") is Some("non-scaling-stroke") {
     // The width counts in the space around the picture: move the path there instead.
     let host = v.base.multiply(j.target.state.matrix)
     guard host.invert() is Some(inv) else { return }
-    let m = inv.multiply(v.matrix)
+    let place = inv.multiply(v.matrix)
     c.state = { matrix: host, opacity, clip: v.clip, }
-    c.add_stroke(p.transform(m), line)
-    let paint = Transformed(paint, m)
-    c.shape(NonZero, shader(paint, host), paint~)
-  } else {
-    c.state = { matrix: v.matrix, opacity, clip: v.clip, }
-    c.stroke_shape(p, paint, line)
+    draw(Trace::stroke(c, p, line, place~), paint.under(place), host)
+    return
   }
-  j.shape_rows(c, s, s.top)
+  c.state = { matrix: v.matrix, opacity, clip: v.clip, }
+  if p.commands.length() <= 64 && line.dash.is_empty() {
+    // Small enough for one step and for the cache of outlines.
+    let s = c.stroke_shape(
+      p,
+      paint.shader(v.matrix),
+      line,
+      paint?=paint.plain(),
+    )
+    j.shape_rows(c, s, s.top)
+  } else {
+    draw(Trace::stroke(c, p, line), paint, v.matrix)
+  }
 }

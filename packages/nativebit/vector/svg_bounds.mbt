@@ -52,17 +52,25 @@ fn Extent::rect(e : Extent) -> VectorRect? {
 
 ///|
 /// The geometry of an element in its user space, without strokes, markers and effects.
-fn SvgJob::object_box(j : SvgJob, n : Node) -> VectorRect? {
+fn SvgJob::object_box(
+  j : SvgJob,
+  n : Node,
+  at : At,
+) -> VectorRect? raise SvgError {
   let e = Extent::new()
-  j.svg.measure(j.work, e, n, Affine::identity(), None, End)
+  j.svg.measure(j.work, e, n, Affine::identity(), None, at)
   e.rect()
 }
 
 ///|
 /// The pixels that an element with matrix `v.matrix` can paint, or none for no pixel at all.
-fn SvgJob::painted_box(j : SvgJob, n : Node, v : View) -> VectorRect? {
+fn SvgJob::painted_box(
+  j : SvgJob,
+  n : Node,
+  v : View,
+) -> VectorRect? raise SvgError {
   let e = Extent::new()
-  j.svg.measure(j.work, e, n, v.matrix, Some(v.style), v.chain)
+  j.svg.measure(j.work, e, n, v.matrix, Some(v.style), v.at)
   if e.open {
     return Some({ x: -1.0e8, y: -1.0e8, w: 2.0e8, h: 2.0e8, })
   }
@@ -78,27 +86,13 @@ fn Svg::measure(
   n : Node,
   m : Affine,
   style : Style?,
-  chain : Chain,
-) -> Unit {
-  if e.open || !work.spend(32) {
+  at : At,
+) -> Unit raise SvgError {
+  at.check(n)
+  if e.open || !work.spend(32 + n.cost + at.depth) {
     return
   }
-  let child = (k : Node, m : Affine, chain : Chain) => {
-    if !k.shown {
-      return
-    }
-    if style is Some(_) && k.effects && k.attrs.get("filter") is Some(_) {
-      e.open = true
-    }
-    svg.measure(
-      work,
-      e,
-      k,
-      m.multiply(k.matrix),
-      style.map(s => s.with_props(k.props)),
-      chain,
-    )
-  }
+  ignore(n.lay_out(at.space))
   if n.path is Some(p) {
     let box = match n.bounds {
       Some(b) => b
@@ -129,53 +123,38 @@ fn Svg::measure(
     e.add(m, box, pad~)
     return
   }
-  match n.tag {
-    "image" =>
-      if n.image_place() is Some((size, area, place)) {
-        e.add(
-          m,
-          if attr(n.attrs, "preserveAspectRatio").contains("slice") {
-            area
-          } else {
-            place.map_box(size)
-          },
-          pad=if style is Some(_) { 1 } else { 0 },
-        )
-      }
-    "g" | "a" | "switch" | "symbol" =>
-      for k in n.children {
-        if k.tag != "symbol" {
-          child(k, m, chain)
-        }
-      }
-    "svg" => {
-      let m = if physical_equal(n, svg.root) {
-        m
-      } else {
-        guard placement(n, n, (None, None)) is Some((t, _)) else { return }
-        m.multiply(t)
-      }
-      for k in n.children {
-        if k.tag != "symbol" {
-          child(k, m, chain)
-        }
-      }
+  if n.tag == "image" {
+    if n.image_place() is Some((size, area, place)) {
+      e.add(
+        m,
+        if attr(n.attrs, "preserveAspectRatio").contains("slice") {
+          area
+        } else {
+          place.map_box(size)
+        },
+        pad=if style is Some(_) { 1 } else { 0 },
+      )
     }
-    "use" => {
-      guard svg.target(n, chain) is Some(target) else { return }
-      let chain = Link(target, chain)
-      if target.tag == "symbol" {
-        guard placement(target, n, (None, None)) is Some((t, _)) else { return }
-        child(target, m.multiply(t), chain)
-      } else {
-        child(
-          target,
-          m.multiply(Affine::translate(n.num("x"), n.num("y"))),
-          chain,
-        )
-      }
+    return
+  }
+  guard svg.inside(n, at) is Some({ nodes, matrix, at, .. }) else { return }
+  let m = m.multiply(matrix)
+  for k in nodes {
+    if !k.shown || (k.tag == "symbol" && n.tag != "use") {
+      continue
     }
-    _ => ()
+    if style is Some(_) && k.effects && k.attrs.get("filter") is Some(_) {
+      e.open = true
+    }
+    ignore(k.lay_out(at.space))
+    svg.measure(
+      work,
+      e,
+      k,
+      m.multiply(k.matrix),
+      style.map(s => s.with_props(k.props)),
+      at,
+    )
   }
 }
 

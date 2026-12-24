@@ -71,7 +71,7 @@ pub(all) enum Cap {
 
 pub struct Contour {
   points : Array[Point]
-  mut closed : Bool
+  closed : Bool
 }
 
 pub(all) enum FillRule {

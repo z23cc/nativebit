@@ -6,12 +6,12 @@ fn SvgJob::with_paint(
   ink : Ink,
   v : View,
   bounds : Bounds,
-  draw : (SvgJob, Paint) -> Unit raise SvgError,
+  draw : (SvgJob, Cover) -> Unit raise SvgError,
 ) -> Unit raise SvgError {
   match ink {
     NoInk => ()
-    Color(c) => draw(j, Solid(c))
-    Current => draw(j, Solid(v.style.color))
+    Color(c) => draw(j, Plain(Solid(c)))
+    Current => draw(j, Plain(Solid(v.style.color)))
     ContextFill | ContextStroke => {
       guard v.context is Some(x) else { return }
       let matrix = v.base.multiply(x.matrix)
@@ -23,36 +23,33 @@ fn SvgJob::with_paint(
         } else {
           x.stroke
         },
-        { ..v, matrix, style, context: x.outer, },
-        _ => x.bounds,
-        (j, p) => {
-          draw(
-            j,
-            match p {
-              Solid(_) => p
-              _ => Transformed(p, inv.multiply(matrix))
-            },
-          )
+        {
+          ..v,
+          matrix,
+          style,
+          context: x.outer,
+          at: { ..v.at, space: x.space, },
         },
+        _ => x.bounds,
+        (j, p) => draw(j, p.under(inv.multiply(matrix))),
       )
     }
     Server(id, other) =>
       match j.svg.ids.get(id) {
         Some({ tag: "linearGradient" | "radialGradient", .. } as n) =>
-          match j.gradient(n, bounds) {
+          match j.gradient(n, v, bounds) {
             Some(p) => draw(j, p)
             None => j.with_paint(other, v, bounds, draw)
           }
         Some({ tag: "pattern", .. } as n) => {
-          if v.chain.has(n) {
+          if v.at.chain.has(n) {
             return
           }
           if !j.pattern(n, v, bounds, draw) {
             j.with_paint(other, v, bounds, draw)
           }
         }
-        Some(_) => ()
-        None => j.with_paint(other, v, bounds, draw)
+        _ => j.with_paint(other, v, bounds, draw)
       }
   }
 }
@@ -130,17 +127,18 @@ fn Svg::filled(svg : Svg, n : Node) -> Node? {
 }
 
 ///|
-/// A coordinate in user units or, without `user`, as a part of the box.
+/// A coordinate in user units or, without `user`, as a part of the box. `view` is the viewport
+/// around the element that refers to `n`.
 fn Svg::coordinate(
   svg : Svg,
   n : Node,
   key : String,
   user : Bool,
   fallback : String,
+  view : VectorRect,
 ) -> Double {
   let k = svg.setter(n, key)
-  let one : VectorRect = { x: 0, y: 0, w: 1, h: 1, }
-  let view = if user { k.view } else { one }
+  let view = if user { view } else { { x: 0, y: 0, w: 1, h: 1, } }
   match k.length(key, view~) {
     Some(v) => v
     None => {
@@ -158,11 +156,12 @@ fn Svg::coordinate(
 fn SvgJob::gradient(
   j : SvgJob,
   n : Node,
+  v : View,
   bounds : Bounds,
-) -> Paint? raise SvgError {
+) -> Cover? raise SvgError {
   let svg = j.svg
   guard svg.filled(n) is Some(source) else { return None }
-  j.spend(128 * source.children.length())
+  j.spend(128 * source.children.length() + n.cost + source.cost)
   let base = Style::new(j.color).with_props(source.outer)
   let stops : Array[Stop] = []
   let mut last = 0.0
@@ -185,7 +184,7 @@ fn SvgJob::gradient(
     })
   }
   if stops is [only] {
-    return Some(Solid(only.color))
+    return Some(Plain(Solid(only.color)))
   }
   let stops = straight_stops(stops)
   let user = attr(svg.setter(n, "gradientUnits").attrs, "gradientUnits") ==
@@ -203,15 +202,16 @@ fn SvgJob::gradient(
     "reflect" => Reflect
     _ => Pad
   }
-  let get = (key, fallback) => svg.coordinate(n, key, user, fallback)
+  let view = v.at.space.view
+  let get = (key, fallback) => svg.coordinate(n, key, user, fallback, view)
   if n.tag == "linearGradient" {
     let a = pt(get("x1", "0"), get("y1", "0"))
     let b = pt(get("x2", "100%"), get("y2", "0"))
-    return Some(Transformed(Linear(a, b, stops, spread), m))
+    return Some(Plain(Transformed(Linear(a, b, stops, spread), m)))
   }
   let r = get("r", "50%")
   if r <= 0 {
-    return Some(Solid(stops[stops.length() - 1].color))
+    return Some(Plain(Solid(stops[stops.length() - 1].color)))
   }
   let c = pt(get("cx", "50%"), get("cy", "50%"))
   let has = key => svg.setter(n, key).attrs.contains(key)
@@ -228,15 +228,20 @@ fn SvgJob::gradient(
     },
   )
   let fr = get("fr", "0").max(0)
-  if fr == 0 {
-    return Some(Transformed(Radial(c, r, f, stops, spread), m))
-  }
-  if fr == r {
+  let far = f.sub(c).norm()
+  if fr == r && far == 0 {
+    // Only the edge between the first and the last color is left.
     let edge = [
       { ..stops[0], offset: 1, },
       { ..stops[stops.length() - 1], offset: 1, },
     ]
-    return Some(Transformed(Radial(c, r, c, edge, Pad), m))
+    return Some(Plain(Transformed(Radial(c, r, c, edge, Pad), m)))
+  }
+  if fr == 0 && far < r {
+    return Some(Plain(Transformed(Radial(c, r, f, stops, spread), m)))
+  }
+  if !(spread is Pad) || far >= (r - fr).abs() {
+    return Some(Cone({ c, r, f, fr, stops, spread, }, m))
   }
   // From the larger circle to the smaller one is the same the other way round.
   let (c, r, f, fr, stops) = if fr < r {
@@ -250,18 +255,94 @@ fn SvgJob::gradient(
   // gradient that starts at a point, and the stops move up by the part added.
   let back = fr / (r - fr)
   let whole = 1.0 + back
+  let stops = stops.map(s => { ..s, offset: (s.offset + back) / whole, })
   Some(
-    Transformed(
-      Radial(
-        c,
-        r,
-        f.sub(c.sub(f).mul(back)),
-        stops.map(s => { ..s, offset: (s.offset + back) / whole, }),
-        spread,
-      ),
-      m,
+    Plain(
+      Transformed(Radial(c, r, f.sub(c.sub(f).mul(back)), stops, spread), m),
     ),
   )
+}
+
+///|
+/// What a shape is painted with: a paint of the canvas, or one that only SVG has.
+priv enum Cover {
+  Plain(Paint)
+  /// And the way from its space to user space.
+  Cone(Cone, Affine)
+}
+
+///|
+fn Cover::under(c : Cover, m : Affine) -> Cover {
+  match c {
+    Plain(Solid(_)) => c
+    Plain(p) => Plain(Transformed(p, m))
+    Cone(k, t) => Cone(k, m.multiply(t))
+  }
+}
+
+///|
+fn Cover::plain(c : Cover) -> Paint? {
+  match c {
+    Plain(p) => Some(p)
+    Cone(_, _) => None
+  }
+}
+
+///|
+fn Cover::shader(c : Cover, m : Affine) -> (Double, Double) -> Pixel {
+  match c {
+    Plain(p) => shader(p, m)
+    Cone(k, t) => {
+      let inv = m.multiply(t).invert().unwrap_or(Affine::identity())
+      (x, y) => k.at(inv.apply(x, y))
+    }
+  }
+}
+
+///|
+/// Circles from `f` with radius `fr` to `c` with radius `r`, and on in both directions. `Radial`
+/// does the common case of a start inside of the end, with stops that do not repeat, much faster.
+priv struct Cone {
+  c : Point
+  r : Double
+  f : Point
+  fr : Double
+  stops : Array[Stop]
+  spread : Spread
+}
+
+///|
+/// The color of the last circle that goes through `p`, or nothing when none does.
+fn Cone::at(k : Cone, p : Point) -> Pixel {
+  let d = p.sub(k.f)
+  let way = k.c.sub(k.f)
+  let grow = k.r - k.fr
+  // |d - way t| = fr + grow t
+  let a = way.dot(way) - grow * grow
+  let b = d.dot(way) + k.fr * grow
+  let c = d.dot(d) - k.fr * k.fr
+  let found = if a.abs() < 1.0e-9 {
+    if b.abs() < 1.0e-9 {
+      []
+    } else {
+      [c / (2.0 * b)]
+    }
+  } else {
+    let q = b * b - a * c
+    if q < 0 {
+      []
+    } else {
+      let u = (b + q.sqrt()) / a
+      let v = (b - q.sqrt()) / a
+      [u.max(v), u.min(v)]
+    }
+  }
+  for t in found {
+    if k.fr + grow * t >= 0 {
+      return ramp(k.stops, k.spread, t)
+    }
+  }
+  pixel(@nb.Color::transparent())
 }
 
 ///|
@@ -301,6 +382,7 @@ fn straight_stops(stops : Array[Stop]) -> Array[Stop] {
 priv struct Tile {
   node : Node
   matrix : Affine
+  view : VectorRect
   canvas : Canvas
 }
 
@@ -311,18 +393,21 @@ fn SvgJob::pattern(
   n : Node,
   v : View,
   bounds : Bounds,
-  draw : (SvgJob, Paint) -> Unit raise SvgError,
+  draw : (SvgJob, Cover) -> Unit raise SvgError,
 ) -> Bool raise SvgError {
   let svg = j.svg
   guard svg.filled(n) is Some(source) else { return false }
   let get = key => attr(svg.setter(n, key).attrs, key)
   let user = get("patternUnits") == "userSpaceOnUse"
   let relative = get("patternContentUnits") == "objectBoundingBox"
+  j.spend(n.cost + source.cost)
+  let around = v.at.space.view
+  let get_at = key => svg.coordinate(n, key, user, "0", around)
   let area : VectorRect = {
-    x: svg.coordinate(n, "x", user, "0"),
-    y: svg.coordinate(n, "y", user, "0"),
-    w: svg.coordinate(n, "width", user, "0"),
-    h: svg.coordinate(n, "height", user, "0"),
+    x: get_at("x"),
+    y: get_at("y"),
+    w: get_at("width"),
+    h: get_at("height"),
   }
   let box = if user && !relative {
     Affine::identity()
@@ -349,7 +434,12 @@ fn SvgJob::pattern(
   }
   let w = side(sx)
   let h = side(sy)
-  let inside = match box_of(svg.setter(n, "viewBox").attrs) {
+  let frame = box_of(svg.setter(n, "viewBox").attrs)
+  if frame is Some(b) && (b.w <= 0 || b.h <= 0) {
+    return false
+  }
+  let view = frame.unwrap_or(around)
+  let inside = match frame {
     Some(vb) =>
       viewport(
         vb,
@@ -372,11 +462,13 @@ fn SvgJob::pattern(
     let back = Affine::translate(area.x, area.y).multiply(
       Affine::scale(area.w / w.to_double(), area.h / h.to_double()),
     )
-    Paint::Transformed(Pattern(tile, back, filter), place)
+    Cover::Plain(Transformed(Pattern(tile, back, filter), place))
   }
   for t in j.tiles {
     if physical_equal(t.node, n) &&
       t.matrix.same(matrix) &&
+      t.view.w == view.w &&
+      t.view.h == view.h &&
       t.canvas.bitmap.width_px == w &&
       t.canvas.bitmap.height_px == h {
       draw(j, paint(t.canvas.bitmap))
@@ -390,9 +482,8 @@ fn SvgJob::pattern(
     matrix,
     clip: None,
     style: Style::new(j.color).with_props(source.outer),
-    chain: Link(n, v.chain),
     context: None,
-    size: (None, None),
+    at: { ..v.at.within(source, view~), chain: Link(n, v.at.chain), },
   }
   j.run([
     j => j.each(source.children, 0, inner),
@@ -400,7 +491,7 @@ fn SvgJob::pattern(
       if j.tiles.length() >= 4 {
         j.release(j.tiles.remove(0).canvas)
       }
-      j.tiles.push({ node: n, matrix, canvas, })
+      j.tiles.push({ node: n, matrix, view, canvas, })
       draw(j, paint(canvas.bitmap))
     },
   ])

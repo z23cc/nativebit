@@ -25,7 +25,7 @@ type Step = (SvgJob) -> Unit raise SvgError
 
 ///|
 /// The box that relative units refer to. Like a step it gets the job and does not capture it.
-type Bounds = (SvgJob) -> VectorRect?
+type Bounds = (SvgJob) -> VectorRect? raise SvgError
 
 ///|
 type Draw = (SvgJob, View) -> Unit raise SvgError
@@ -189,14 +189,30 @@ fn SvgJob::hold(j : SvgJob, bytes : Int64) -> Unit raise SvgError {
 }
 
 ///|
+/// Add the edges of `t` to `c` and then do `after`.
+fn SvgJob::trace(
+  j : SvgJob,
+  c : Canvas,
+  t : Trace,
+  after : Step,
+) -> Unit raise SvgError {
+  let stop = j.work.left - StepUnits
+  while t.next(c) {
+    if j.work.left < stop {
+      j.push(j => j.trace(c, t, after))
+      return
+    }
+  }
+  after(j)
+}
+
+///|
 /// Draw the rows of `s` in bands. Nothing else may use the scratch rows in between.
 fn SvgJob::shape_rows(j : SvgJob, c : Canvas, s : Shape, top : Int32) -> Unit {
-  let end = band(top, s.bottom, c.bitmap.width_px)
+  let end = c.draw_rows(s, top, band(top, s.bottom, c.bitmap.width_px))
   if end < s.bottom {
     j.push(j => j.shape_rows(c, s, end))
-  }
-  c.draw_rows(s, top, end)
-  if end >= s.bottom {
+  } else {
     c.raster = no_rows
   }
 }

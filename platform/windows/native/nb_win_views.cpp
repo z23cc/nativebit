@@ -729,6 +729,11 @@ int32_t nb_views_enable(int64_t handle) {
 }
 
 void nb_views_disable(int64_t handle) { nb_win_d3d11_window_detach(plane(handle)->win); }
+extern "C" int32_t nb_views_test_close(int64_t handle, uint64_t id) {
+  auto* s = plane(handle)->live(id);
+  return s && DestroyWindow(s->hwnd);
+}
+
 uint64_t nb_views_failed(int64_t handle) {
   auto& q = plane(handle)->failed;
   if (q.empty()) return 0;

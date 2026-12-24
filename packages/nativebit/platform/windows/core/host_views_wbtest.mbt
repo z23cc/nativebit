@@ -50,8 +50,17 @@ test "the real window stages a Win32 field and its covering frame through Signal
   assert_eq(views.state(id.unwrap()), Some(Ready))
   assert_eq(views.accepted().unwrap().placements.length(), 1)
   assert_true(driver.focus_id(node.id()))
+  assert_true(nb_views_test_close(win.handle, id.unwrap().instance) != 0)
+  ctx.ack_barrier(0UL)
+  submit()
+  assert_true(views.state(id.unwrap()) is Some(Failed(Unavailable(_))))
+  assert_true(views.accepted().unwrap().placements.is_empty())
   sc.dispose()
   submit()
   assert_true(views.accepted().unwrap().placements.is_empty())
   driver.set_frame_ext(None) |> ignore
 }
+
+///|
+#cfg(platform="windows")
+extern "C" fn nb_views_test_close(window : Int64, instance : UInt64) -> Int32 = "nb_views_test_close"

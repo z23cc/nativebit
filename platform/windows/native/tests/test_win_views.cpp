@@ -2,11 +2,13 @@
 #include <dwmapi.h>
 #include <ole2.h>
 #include <uiautomation.h>
+int32_t nb_win_uia_test_notification_count(NbWinWindowContext*);
 IRawElementProviderFragmentRoot* nb_win_uia_test_root(NbWinWindowContext* win);
 using Microsoft::WRL::ComPtr;
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 
 #define CHECK(c)                                                         \
   do {                                                                   \
@@ -345,10 +347,12 @@ ComPtr<IRawElementProviderFragment> test_ax(int64_t handle) {
   queryAt(156, 54, UIA_EditControlTypeId);
   queryAt(160, 120, UIA_CheckBoxControlTypeId);
   HWND wpanel = GetParent(editField);
+  const int events = nb_win_uia_test_notification_count(w);
   HWND extra = CreateWindowExW(0, L"BUTTON", L"Extra", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, 73, 28,
                                36, 22, wpanel, nullptr, nullptr, nullptr);
   CHECK(extra);
   pump(w->views);
+  EXPECT(nb_win_uia_test_notification_count(w) > events);
   ComPtr<IRawElementProviderSimple> extraProvider;
   EXPECT(SUCCEEDED(over->GetOverrideProviderForHwnd(extra, &extraProvider)) && extraProvider);
   if (extraProvider) {
@@ -510,6 +514,7 @@ void input(int64_t handle) {
   EXPECT(leaves == 0);
   mouse(WM_LBUTTONDOWN, 358, 65);
   EXPECT(ncDown == 1);
+  panelDown = 0;
   for (int i = 0; i < 2; ++i) {
     mouse(WM_LBUTTONDOWN, 168, 94);
     mouse(WM_LBUTTONUP, 168, 94);
@@ -542,6 +547,43 @@ void input(int64_t handle) {
   nb_views_action(handle, 2, 1);
   nb_views_action(handle, 2, 0);
   CHECK(!IsWindow(editField));
+}
+// Exercise the actual NC tracking loop in EDIT, including the window/client origin difference.
+void scrollArrow(int64_t handle, HWND first) {
+  auto* win = reinterpret_cast<NbWinWindowContext*>(handle);
+  const uint8_t cls[] = "EDIT";
+  CHECK(nb_views_create(handle, 3, 97, cls, 4, ES_MULTILINE | WS_VSCROLL | WS_BORDER | ES_AUTOVSCROLL) >
+        0);
+  HWND w = FindWindowExW(win->hwnd, nullptr, L"EDIT", nullptr);
+  if (w == first) w = FindWindowExW(win->hwnd, w, L"EDIT", nullptr);
+  CHECK(w && w != first);
+  std::wstring lines;
+  for (int i = 0; i < 50; ++i) lines += L"Line\r\n";
+  SetWindowTextW(w, lines.c_str());
+  const float a[]{128, 32, 240, 132, 128, 32, 240, 132, 1, 1, 128, 32, 240, 132, 0};
+  nb_views_begin(handle, 17, win->metrics_gen.load(), win->scale_factor);
+  CHECK(nb_views_place(handle, 3, 97, 1, 0, a, 15));
+  CHECK(submit(handle, 128, false, 17) == NB_SUBMIT_ACCEPTED);
+  pump(win->views);
+  SCROLLBARINFO bar{};
+  bar.cbSize = sizeof(bar);
+  CHECK(GetScrollBarInfo(w, OBJID_VSCROLL, &bar));
+  POINT pt{(bar.rcScrollBar.left + bar.rcScrollBar.right) / 2, bar.rcScrollBar.bottom - 5};
+  CHECK(SendMessageW(w, WM_NCHITTEST, 0, MAKELPARAM(pt.x, pt.y)) == HTVSCROLL);
+  CHECK(SetCursorPos(pt.x, pt.y));
+  const auto before = SendMessageW(w, EM_GETFIRSTVISIBLELINE, 0, 0);
+  INPUT clicksSent[2]{};
+  clicksSent[0].type = clicksSent[1].type = INPUT_MOUSE;
+  clicksSent[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+  clicksSent[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+  CHECK(SendInput(2, clicksSent, sizeof(INPUT)) == 2);
+  pump(win->views);
+  const auto after = SendMessageW(w, EM_GETFIRSTVISIBLELINE, 0, 0);
+  std::printf("scrollbar EDIT first line %lld -> %lld\n", static_cast<long long>(before),
+              static_cast<long long>(after));
+  EXPECT(after > before);
+  nb_views_action(handle, 3, 1);
+  nb_views_action(handle, 3, 0);
 }
 double cpu_ms() {
   FILETIME start, endTime, kernel, user;
@@ -618,7 +660,6 @@ int main() {
   CHECK(submit(handle, 72, false, 2) == NB_SUBMIT_ACCEPTED);
   check(72);
   if (hosted) {
-    SetEnvironmentVariableW(L"NB_WIN_PRESENT_STATS", L"1");
     SetWindowPos(win->hwnd, HWND_TOPMOST, 30, 30, 0, 0, SWP_NOSIZE);
     nb_host_window_show(handle);
     capture(win->hwnd);
@@ -643,6 +684,7 @@ int main() {
     CHECK(submit(handle, 132, true, 11) == NB_SUBMIT_ACCEPTED);
     EXPECT(pixelNow(win->hwnd, 350, 72) == 0xffffff);
     input(handle);
+    scrollArrow(handle, edit);
   }
   CHECK(SetWindowPos(win->hwnd, nullptr, 0, 0, 560, 350, SWP_NOMOVE | SWP_NOZORDER));
   CHECK(submit(handle, 80, true, 4) == NB_SUBMIT_ACCEPTED);

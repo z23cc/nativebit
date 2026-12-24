@@ -201,7 +201,7 @@ test "multiline uses visual soft wraps but discards shapes for an earlier draft"
 }
 
 ///|
-test "multiline hard-line fallback keeps CR in the segment and LF separates lines" {
+test "multiline hard-line fallback ends before the CRLF cluster" {
   let scope = @signal.Scope::root(@signal.Graph::new())
   let text = "one\rtwo\r\nthree\n"
   let buffer = @signal.TextBuffer::new(scope, multiline=true, initial=text)
@@ -210,7 +210,7 @@ test "multiline hard-line fallback keeps CR in the segment and LF separates line
   assert_true(buffer.apply_selector(@engine.sel_move_up))
   assert_eq(buffer.state().focus, 0)
   assert_true(buffer.apply_selector(@engine.sel_move_to_end_of_line))
-  assert_eq(buffer.state().focus, 8)
+  assert_eq(buffer.state().focus, 7)
   assert_eq(buffer.text(), text)
 }
 

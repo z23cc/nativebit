@@ -835,12 +835,54 @@ fn TextBuffer::apply_unshaped_selector(self : TextBuffer, sel : UInt32) -> Bool 
     self.insert_filtered("\n") |> ignore
     return true
   }
-  let (next, _) = self.state.apply_unshaped_selector(
-    sel,
-    multiline=self.multiline,
-  )
-  self.install(next) |> ignore
+  let mut st = self.state
+  if is_delete_selector(sel) && !st.has_marked() {
+    let (a, b) = st.selection_range()
+    let mut lo = character_start(st.text, a)
+    let mut hi = character_end(st.text, b)
+    if lo == hi {
+      if sel == @engine.sel_delete_backward {
+        lo = @graphemes.prev_boundary(st.text, a)
+      } else if sel == @engine.sel_delete_forward {
+        hi = @graphemes.next_boundary(st.text, b)
+      } else if sel == @engine.sel_delete_word_backward {
+        lo = character_start(st.text, @engine.prev_word_boundary(st.text, a))
+      } else if sel == @engine.sel_delete_word_forward {
+        hi = character_end(st.text, @engine.next_word_boundary(st.text, b))
+      }
+    }
+    st = { ..st, anchor: lo, focus: hi, }
+  }
+  let (next, _) = st.apply_unshaped_selector(sel, multiline=self.multiline)
+  self.install_step(next, false)
   true
+}
+
+///|
+fn TextBuffer::install_step(
+  self : TextBuffer,
+  next : @engine.TextEditState,
+  visual : Bool,
+) -> Unit {
+  let focus = if next.has_marked() {
+    next.focus
+  } else if !visual &&
+    next.focus > self.state.focus &&
+    next.text == self.state.text {
+    character_end(next.text, next.focus)
+  } else {
+    character_start(next.text, next.focus)
+  }
+  self.install({
+    ..next,
+    focus,
+    anchor: if next.anchor == next.focus {
+      focus
+    } else {
+      next.anchor
+    },
+  })
+  |> ignore
 }
 
 ///|
@@ -858,7 +900,7 @@ fn TextBuffer::apply_shaped_selector(
     size,
     multiline=self.multiline,
   )
-  self.install(next) |> ignore
+  self.install_step(next, true)
   true
 }
 
@@ -878,7 +920,11 @@ fn TextBuffer::apply_pointer_caret(
   extend_selection~ : Bool = false,
 ) -> Bool {
   self.install(
-    self.state.apply_pointer_caret(offset, affinity, extend_selection~),
+    self.state.apply_pointer_caret(
+      character_start(self.state.text, offset),
+      affinity,
+      extend_selection~,
+    ),
   )
 }
 

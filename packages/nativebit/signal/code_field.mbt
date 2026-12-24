@@ -592,7 +592,8 @@ fn code_unit_range(
   offset : Int32,
 ) -> (Int32, Int32) {
   if unit == 1 {
-    @engine.word_range_at(text, offset)
+    let (a, b) = @engine.word_range_at(text, offset)
+    (character_start(text, a), character_end(text, b))
   } else {
     @engine.paragraph_range_at(text, offset)
   }

@@ -165,26 +165,40 @@ fn class_at(text : String, i : Int32) -> Int32 {
 }
 
 ///|
-fn run_at(i : Int32) -> Int32 {
-  (runs[i * 4].to_int() << 24) |
-  (runs[i * 4 + 1].to_int() << 16) |
-  (runs[i * 4 + 2].to_int() << 8) |
-  runs[i * 4 + 3].to_int()
+fn unpack_runs(n : Int32, bytes : Bytes) -> FixedArray[Int32] {
+  let mut i = 0
+  let mut base = 0
+  FixedArray::makei(n, _ => {
+    let mut v = 0
+    let mut shift = 0
+    while true {
+      let b = bytes[i].to_int()
+      i += 1
+      v = v | ((b & 127) << shift)
+      if b < 128 {
+        break
+      }
+      shift += 7
+    }
+    let run = base + v
+    base = run & -32
+    run
+  })
 }
 
 ///|
 fn class_in_runs(code : Int32) -> Int32 {
   let mut low = 0
-  let mut high = runs.length() / 4 - 1
+  let mut high = runs.length() - 1
   while low < high {
     let mid = (low + high + 1) / 2
-    if run_at(mid) >> 5 <= code {
+    if runs[mid] >> 5 <= code {
       low = mid
     } else {
       high = mid - 1
     }
   }
-  run_at(low) & 31
+  runs[low] & 31
 }
 
 ///|

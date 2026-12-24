@@ -119,13 +119,23 @@ def header() -> list[str]:
 
 
 def generate(source: Path | None) -> dict[str, bytes]:
-    data = b"".join((cp << 5 | kind).to_bytes(4, "big") for cp, kind in runs(source))
+    data = bytearray()
+    previous = 0
+    entries = runs(source)
+    for cp, kind in entries:
+        value = (cp - previous) << 5 | kind
+        while value >= 128:
+            data.append(128 | (value & 127))
+            value >>= 7
+        data.append(value)
+        previous = cp
     code = [
         *header(),
         "///|",
-        "/// The runs of one class in order: four bytes each, big endian, the first code point times 32",
-        "/// plus the class.",
-        "let runs : Bytes = " + 'b"' + "".join(f"\\x{byte:02x}" for byte in data) + '"',
+        "/// Unsigned LEB128, code point delta times 32 plus class.",
+        "let runs : FixedArray[Int32] = unpack_runs(",
+        f'  {len(entries)}, b"' + "".join(f"\\x{byte:02x}" for byte in data) + '",',
+        ")",
         "",
     ]
     cases = []

@@ -24,7 +24,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
-from local_server import LocalServer
+from local_server import LocalServer, history_path
 
 IGNORED = {
     ".DS_Store", ".git", ".hg", ".svn", ".mooncakes", ".moonagent",
@@ -238,7 +238,10 @@ class PreviewHandler(http.server.BaseHTTPRequestHandler):
     def serve_asset(self, *, head: bool) -> None:
         assert isinstance(self.server, WebPreview)
         path = unquote(self.path.partition("?")[0])
-        data = self.server.current.files.get(path)
+        files = self.server.current.files
+        if "/js/history.mjs" in files:
+            path = history_path(path, self.headers, files["/index.html"], files.__contains__)
+        data = files.get(path)
         if data is None:
             self.send_error(404)
             return

@@ -423,6 +423,9 @@ jobs:
       - name: Check DOM views beneath the canvas in WebKit
         run: node bench/web/verify_views.mjs
 
+      - name: Verify URL history, deep links and unsaved changes
+        run: python3 -B scripts/test_history.py
+
       - name: Type into the fields of the canvas and of the mirror
         run: node bench/web/verify_typing.mjs
 
@@ -625,10 +628,10 @@ jobs:
 
       - name: moon check (packages/nativebit/platform/web_core, packages/nativebit/platform/web_signal & apps/web_workbench, wasm-gc)
         run: |
-          moon check --deny-warn --target wasm-gc packages/nativebit/platform/web_core packages/nativebit/platform/web_signal packages/nativebit/platform/web_http packages/nativebit/platform/web_sound packages/nativebit/platform/web_services/files tests/http_web apps/web_workbench
+          moon check --deny-warn --target wasm-gc packages/nativebit/platform/web_core packages/nativebit/platform/web_signal packages/nativebit/platform/web_http packages/nativebit/platform/web_sound packages/nativebit/platform/web_services/files packages/nativebit/platform/web_services/history tests/history_web tests/http_web apps/web_workbench
           # Native is the canonical backend. Compare Wasm-GC's generated interfaces explicitly.
-          moon info --target wasm-gc packages/nativebit/platform/web_core packages/nativebit/platform/web_signal packages/nativebit/platform/web_http packages/nativebit/platform/web_sound packages/nativebit/platform/web_services/files tests/http_web apps/web_workbench
-          for pkg in packages/nativebit/platform/web_core packages/nativebit/platform/web_signal packages/nativebit/platform/web_http packages/nativebit/platform/web_sound packages/nativebit/platform/web_services/files tests/http_web apps/web_workbench; do
+          moon info --target wasm-gc packages/nativebit/platform/web_core packages/nativebit/platform/web_signal packages/nativebit/platform/web_http packages/nativebit/platform/web_sound packages/nativebit/platform/web_services/files packages/nativebit/platform/web_services/history tests/history_web tests/http_web apps/web_workbench
+          for pkg in packages/nativebit/platform/web_core packages/nativebit/platform/web_signal packages/nativebit/platform/web_http packages/nativebit/platform/web_sound packages/nativebit/platform/web_services/files packages/nativebit/platform/web_services/history tests/history_web tests/http_web apps/web_workbench; do
             id=$(PYTHONPATH=scripts python3 -c 'from repo_layout import package_id; import sys; print(package_id(sys.argv[1]))' "$pkg")
             diff -u "$pkg/pkg.generated.mbti" "_build/wasm-gc/debug/check/$id/${pkg##*/}.mbti"
           done
@@ -690,6 +693,9 @@ jobs:
 
       - name: Check DOM views beneath the canvas
         run: node bench/web/verify_views.mjs
+
+      - name: Verify URL history, deep links and unsaved changes
+        run: python3 -B scripts/test_history.py
 
       - name: Check who gets a paste
         run: node bench/web/verify_clipboard.mjs

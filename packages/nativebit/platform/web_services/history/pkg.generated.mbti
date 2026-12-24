@@ -1,0 +1,17 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/platform/web_services/history"
+
+import {
+  "z23cc/nativebit/signal",
+}
+
+// Values
+pub fn history(@signal.Scope, leave? : @z23cc/nativebit/services/history.Leave) -> @z23cc/nativebit/services/history.History
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

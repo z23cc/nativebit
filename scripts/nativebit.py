@@ -6,7 +6,6 @@ from __future__ import annotations
 import argparse
 import functools
 import html
-import http.server
 import io
 import json
 import mimetypes
@@ -402,6 +401,14 @@ def stage_web(site: Path, project: Path, wasm: Path) -> None:
     if (site / "js/launch.mjs").exists():
         info = html.escape(json.dumps(list(config["app"].values())))
         tag += f'<meta name="nativebit-app" content="{info}">'
+    if (site / "js/history.mjs").exists():
+        page = site / "index.html"
+        text = page.read_text(encoding="utf-8")
+        if not re.search(r"(?i)<base\s[^>]*href\s*=", text):
+            head = (re.search(r"(?i)<head\b[^>]*>", text) or re.search(r"(?i)<html\b[^>]*>", text)
+                    or re.search(r"(?i)<!doctype[^>]*>", text))
+            pos = head.end() if head else 0
+            page.write_text(text[:pos] + '<base href="/">' + text[pos:], encoding="utf-8")
     if tag:
         page = site / "index.html"
         text = page.read_text(encoding="utf-8")
@@ -411,13 +418,13 @@ def stage_web(site: Path, project: Path, wasm: Path) -> None:
 
 
 def serve_web(work: Path, project: Path, wasm: Path) -> None:
-    from local_server import LocalServer
+    from local_server import LocalServer, SiteHandler
 
     site = work / "site"
     stage_web(site, project, wasm)
     mimetypes.add_type("text/javascript", ".mjs")
     mimetypes.add_type("application/wasm", ".wasm")
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(site))
+    handler = functools.partial(SiteHandler, directory=str(site))
     with LocalServer(handler) as server:
         print(f"http://127.0.0.1:{server.server_port}/", flush=True)
         try:

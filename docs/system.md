@@ -110,6 +110,20 @@ match @startup.start(schemes=["web+notes"], single_instance="org.example.notes")
 
 Web 入口导入 `z23cc/nativebit/platform/web_services/launch` 并调用 `events(schemes=["web+notes"])`。在 app.mjs 从 `./js/launch.mjs` 导入 connectLaunch，传 `setup: connectLaunch`。支持相应能力的浏览器安装应用后读取 app.webmanifest，仅为 web+ 后接小写字母的协议生成处理程序。普通页面仅解析 `./index.html?nb-url=%s` 模板。Files 中的键通过 startApp 返回对象的 takeLaunchFile(key) 一次性取出 FileSystemFileHandle，最多保留 4096 个未取句柄，关闭时释放。需在安全上下文中按浏览器要求提供安装图标并获得用户同意。
 
+## 站内历史与离开确认
+
+每个窗口创建一个历史。共享代码导入 `z23cc/nativebit/services/history`。位置含路径、查询和片段，如 `/orders/42?sort=date#paid`。读 `h.current()`，在 `scope.effect` 里读即可监听变化。`h.push(path)` 新增一项并清除前进分支，`h.replace(path)` 替换当前项。写入只接受以单个斜杠开头的站内路径。完整 URL、反斜杠、控制字符和路径中的点段都被拒绝。被拒绝或触发浏览器限频时返回 false，不改位置。
+
+- 原生用 `@history.memory(scope, initial=restored)`，省略时从 `/` 开始。内存保留最近 1,000 项。跨进程只需在应用的恢复数据中保存当前位置。
+- Web 导入 `z23cc/nativebit/platform/web_services/history` 为 `@web`，挂载时调用 `@web.history(scope, leave~)`。地址栏优先于保存的位置。在 app.mjs 中从 `./js/history.mjs` 导入 `connectHistory`，传 `setup: connectHistory`。若还接收启动事件，传 `setup: ctx => connectHistory(ctx, { setup: connectLaunch })`。
+- 子目录部署时，在入口页的其他资源前写 `<base href="/app/">`。适配器读取时去掉此前缀，写入时补回，前缀外读为 `/`。也可在 setup 中传 `base: "/app/"` 指定历史前缀。未指定时依次采用文档 base 和入口所在目录。打包和本地服务对引用此适配器且未声明 base 的入口补上根目录 `/`。部署服务器须把子目录内找不到的文档导航送回入口页，静态资源仍按文件提供并保留 404。
+
+已有 `launch.events` 时，窗口挂载后先用 `h.launch(events, handle)` 接收启动事件。`handle` 接收原来的 `Arrival`，把认可的协议映射为站内路径并返回 Some，文件等其他事件照旧处理后返回 None。冷启动的 URL 替换当前位置，运行中的 URL 新增一项。没有冷启动 URL 时，回调收到一次 `Url(h.current())`。外部链接仍使用 `links.open_url`。
+
+给 `Ui::nav_stack` 的 pages 传 `() => decode(h.current())`，返回回调传 `ids => h.back(parent=encode(ids))`，编解码由应用提供。若前项与目标父页不符或直接从深链接进入，返回会替换成父页。普通历史按钮用 `h.back()`、`h.forward()`。网页上等待位置变化后再更新界面。
+
+共享绑定 `let leave = @history.Leave::new(() => buffer.is_dirty(), confirm)`。原生入口传 `on_close=() => leave.allow()`，脏时由 confirm 决定是否允许关闭或退出，也可以返回 false 并打开保存对话框。Web 只在脏时监听 `beforeunload`，保存和销毁时解绑。刷新、关页或离开文档时是否显示提示由浏览器决定，通常要求先有用户操作。站内切页不会触发此事件。
+
 ## 安全区与键盘边距
 
 共享层导入 `z23cc/nativebit/services/insets`：`Source::watch` 给每个窗口一组信号，值是手机盖住页面的部分，单位为点：上、右、下、左的安全区和盖住画布的软件键盘高度。值只在变化时发布，应用按键盘高度给页面留出底部空间即可。测试可以直接向 `Source` 发布快照，目录 313 演示了模拟键盘。

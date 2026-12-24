@@ -1,0 +1,6 @@
+import {
+  "z23cc/nativebit/services/history" @api,
+  "z23cc/nativebit/signal",
+}
+
+supported_targets = "wasm-gc"

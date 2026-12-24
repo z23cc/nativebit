@@ -1,0 +1,35 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/services/history"
+
+import {
+  "z23cc/nativebit/services",
+  "z23cc/nativebit/services/launch",
+  "z23cc/nativebit/signal",
+}
+
+// Values
+pub fn connect(@signal.Scope, String, (String, Bool) -> String, (Int32, String) -> Unit, ((String) -> Unit) -> () -> Unit) -> History
+
+pub fn memory(@signal.Scope, initial? : String) -> History
+
+// Errors
+
+// Types and methods
+type History
+pub fn History::back(Self, parent? : String) -> Unit
+pub fn History::current(Self) -> String
+pub fn History::forward(Self) -> Unit
+pub fn History::launch(Self, @services.Events[@launch.Arrival], (@launch.Arrival) -> String?) -> Unit
+pub fn History::push(Self, String) -> Bool
+pub fn History::replace(Self, String) -> Bool
+
+pub struct Leave {
+  dirty : () -> Bool
+  // private fields
+}
+pub fn Leave::allow(Self) -> Bool
+pub fn Leave::new(() -> Bool, () -> Bool) -> Self
+
+// Type aliases
+
+// Traits

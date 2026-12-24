@@ -71,7 +71,7 @@ REQUIRED = {
     "platform/web/notify.mjs", "platform/web/notify-worker.mjs", "platform/web/indicators.mjs", "platform/web/machine.mjs",
     *(f"packages/nativebit/{p}/{n}/{f}" for n in SERVICES
       for p in ("services", "platform/services", "platform/web_services") for f in ("moon.pkg", f"{n}.mbt")),
-    "platform/web/insets.mjs",
+    "platform/web/insets.mjs", "platform/web/history.mjs",
     *(f"packages/nativebit/{p}/insets/{f}" for p in ("services", "platform/web_services")
       for f in ("moon.pkg", "insets.mbt")),
     *(f"packages/nativebit/{p}/{n}/{f}" for n in ("tray", "recents")
@@ -83,6 +83,7 @@ REQUIRED = {
     "platform/macos/native/nb_sample.m", "platform/macos/native/nb_preview.m",
     *(f"platform/windows/native/nb_win_{n}.cpp" for n in HOST_FILES),
     *(f"packages/nativebit/{p}/{n}" for p, src in (
+        ("services/history", "history"), ("platform/web_services/history", "history"),
         ("services/settings", "settings"), ("platform/services/settings", "settings"), ("platform/web_services/settings", "settings"),
         ("services/launch", "launch"), ("platform/services/launch", "launch"), ("platform/web_services/launch", "launch"),
         ("sound", "audio"), ("platform/sound", "desktop"),

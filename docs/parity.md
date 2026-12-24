@@ -77,6 +77,7 @@
 | Toolbar | 有 | `Ui::toolbar`，`vertical=true` 纵排，`separator_before` 在项目之前分隔，放不下的项目收进菜单；macOS 另有 AppKit 工具栏 |
 | Breadcrumb、Pagination | 有 | `Ui::breadcrumb`、`Ui::pagination`，放不下时中间层级收进菜单，页码改为“3 / 20” |
 | Title bar、Status bar | 有 | `Ui::title_bar` 自动标记拖动区，避开系统按钮和交互控件。统一标题栏在 Windows 绘制窗口按钮，macOS 保留系统按钮。`Ui::status_bar` 提供底部状态栏 |
+| 网页历史与离开确认 | 有 | [History](system.md#站内历史与离开确认) 支持深链接、前进后退、子目录部署和脏状态提示。原生窗口共用内存历史接口和关闭确认绑定 |
 | Nav stack、Master detail | 有 | `Ui::nav_stack`、`Ui::master_detail`，返回时恢复页面状态和焦点。嵌套两层可做三栏，见[分栏布局](headless.md#分栏布局) |
 | Carousel | 有 | `Ui::carousel`，自动播放默认关闭 |
 | Tab strip | 有 | `Ui::tab_strip`，可滚动、可关闭、可重排的标签条 |

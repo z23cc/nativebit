@@ -348,7 +348,7 @@ Each request reads ahead up to 1 MiB plus one pending browser read. Ack releases
 up to 256 KiB and immediately exposes the next buffered chunk. Drain until empty
 on each wake. Idle applies during reads. Errors follow all accepted bytes.
 The final two arguments of `http_start` are the picture cache flag and the upload byte limit. Fetch defaults to `no-store`.
-Fetch handles positive redirect limits itself. Set zero to reject redirects.
+Fetch handles positive redirect limits itself. Set zero to reject redirects. A limit of -1 stops at the first response. A redirect then posts code 3 (opaque head, acknowledge once) followed by 2 (success), without exposing status, headers or body.
 A nonempty upload has no observable progress or idle timer until headers arrive.
 Use a total timeout to bound that interval. Dispose aborts all handles.
 The SSE adapter uses the same imports with a cumulative limit of -1. MoonBit

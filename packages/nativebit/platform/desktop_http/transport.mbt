@@ -153,7 +153,11 @@ pub fn port(bus : @desktop.Desktop, capacity~ : Int32 = 6) -> @http.Port {
           call.max_headers,
           call.idle_ms,
           call.total_ms.unwrap_or(0),
-          call.redirects,
+          if call.manual_redirects {
+            -1
+          } else {
+            call.redirects
+          },
           call.max_upload,
         )
         guard slot != 0L else {

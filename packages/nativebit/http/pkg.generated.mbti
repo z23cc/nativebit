@@ -37,9 +37,11 @@ pub struct Call {
   idle_ms : Int32
   total_ms : Int32?
   redirects : Int32
+  manual_redirects : Bool
   browser_cache : Bool
   event_stream : Bool
 }
+pub fn Call::manual(Self) -> Self
 pub fn Call::new(Method, String, headers? : Array[(String, String)], body? : Bytes, upload? : Upload, max_upload? : Int32, max_download? : Int32, max_headers? : Int32, idle_ms? : Int32, total_ms? : Int32, redirects? : Int32, browser_cache? : Bool) -> Self
 pub fn Call::payload(Self) -> Bytes
 
@@ -92,7 +94,9 @@ pub fn Method::put() -> Self
 pub(all) enum Part {
   Head(Int32, Array[(String, String)])
   Chunk(Bytes)
+  OpaqueRedirect
 }
+pub fn Part::location(Self) -> String?
 
 type Port
 pub fn Port::ack(Self, Int32) -> Unit

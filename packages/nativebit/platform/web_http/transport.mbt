@@ -55,6 +55,10 @@ fn Transfer::drain(self : Transfer) -> Unit {
       )
     }
     2 => End(Ok(()))
+    3 => {
+      self.seq += 1UL
+      Data(self.seq, OpaqueRedirect)
+    }
     -1 => End(Err(Timeout(Idle)))
     -2 => End(Err(Timeout(Total)))
     -3 => End(Err(Limit))
@@ -111,7 +115,11 @@ pub fn port(capacity~ : Int32 = 6) -> @http.Port {
           call.max_headers,
           call.idle_ms,
           call.total_ms.unwrap_or(0),
-          call.redirects,
+          if call.manual_redirects {
+            -1
+          } else {
+            call.redirects
+          },
           call.browser_cache,
           call.max_upload,
         )

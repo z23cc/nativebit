@@ -771,10 +771,13 @@ test "only application text remains in Latin script across the catalog" {
       #|Notifications
       #|Create receipt
       #|Keyboard opens
+      #|Ready to check
       #|Start at login
       #|Keyboard closes
       #|System services
       #|Choose an action
+      #|Check destination
+      #|Download redirect
       #|No pending update
       #|Ready to compress
       #|Window preferences
@@ -796,6 +799,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Simulated tray. Show it, then pause sync.
       #|Step through word boundaries without sound.
       #|Switch profiles here without changing the system.
+      #|Simulation only. Review the destination before continuing.
       #|Simulated here; a phone reports the real safe area and keyboard.
       #|== fonts ==
       #|Lilex

@@ -36,6 +36,7 @@ pub struct Call {
   idle_ms : Int32
   total_ms : Int32?
   redirects : Int32
+  manual_redirects : Bool
   browser_cache : Bool
   event_stream : Bool
 }
@@ -67,9 +68,17 @@ pub fn Call::new(
     idle_ms,
     total_ms,
     redirects,
+    manual_redirects: false,
     browser_cache,
     event_stream: false,
   }
+}
+
+///|
+/// Stop at the first response. Desktop delivers Head and the body. Fetch can
+/// instead deliver OpaqueRedirect, which has neither a status nor a target.
+pub fn Call::manual(self : Call) -> Call {
+  { ..self, manual_redirects: true, }
 }
 
 ///|
@@ -124,6 +133,21 @@ fn Call::validate(self : Call) -> Result[Unit, Failure] {
 pub(all) enum Part {
   Head(Int32, Headers)
   Chunk(Bytes)
+  OpaqueRedirect
+}
+
+///|
+/// Raw Location, possibly relative. No method, body or credentials are replayed.
+pub fn Part::location(self : Part) -> String? {
+  guard self is Head(301 | 302 | 303 | 307 | 308, headers) else { return None }
+  let mut value = None
+  for (key, target) in headers {
+    if key.to_lower() == "location" {
+      guard value is None && !target.trim().is_empty() else { return None }
+      value = Some(target)
+    }
+  }
+  value
 }
 
 ///|
@@ -179,6 +203,7 @@ priv struct Job {
   mut remaining : Int32
   mut ending : Result[Unit, Failure]?
   mut headed : Bool
+  mut hidden_target : Bool
 }
 
 ///|
@@ -267,8 +292,14 @@ fn Port::offer(self : Port, job : Job, update : Update) -> @streams.PostResult {
       guard job.credit is Ready else { return Backpressured }
       let error = match part {
         Head(status, headers) => job.check_head(status, headers)
+        OpaqueRedirect =>
+          if job.headed || !job.call.manual_redirects {
+            Some(Protocol)
+          } else {
+            None
+          }
         Chunk(bytes) =>
-          if !job.headed {
+          if !job.headed || job.hidden_target {
             Some(Protocol)
           } else if !job.call.event_stream && bytes.length() > job.remaining {
             Some(Limit)
@@ -286,6 +317,10 @@ fn Port::offer(self : Port, job : Job, update : Update) -> @streams.PostResult {
           job.credit = Pending
           match part {
             Head(_, _) => job.headed = true
+            OpaqueRedirect => {
+              job.headed = true
+              job.hidden_target = true
+            }
             Chunk(bytes) =>
               if !job.call.event_stream {
                 job.remaining -= bytes.length()
@@ -334,6 +369,7 @@ pub fn Port::start(
     remaining: call.max_download,
     ending: None,
     headed: false,
+    hidden_target: false,
   }
   if self.running.length() < self.capacity {
     if self.launch(job) is Err(e) {

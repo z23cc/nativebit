@@ -297,7 +297,7 @@ int receive_head(Work *w) {
     fields.pop_back();
   }
   if (encoded && w->identity) return HTTP_PROTOCOL;
-  if (nb_is_redirect(code)) {
+  if (s->hops != HTTP_MANUAL && nb_is_redirect(code)) {
     s->head_limit = static_cast<int>(left);
     if (s->limit >= 0 && expected > 0) {
       if (expected > s->limit) return HTTP_LIMIT;

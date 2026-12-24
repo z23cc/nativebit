@@ -353,7 +353,7 @@ fn system_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
     let notes = () => {
       @utf8.encode("Order paid, ready for dispatch.\n".repeat(60))
     }
-    d.ui.button(sc, body, 31394UL, () => "Pack notes", () => {
+    d.ui.button(sc, d.line(sc, body), 31394UL, () => "Pack notes", () => {
       let src = notes()
       let packed = @compress.Gzip.compress(src, max_output=4096).unwrap()
       if @compress.Gzip.decompress(packed, max_output=src.length()) == Ok(src) {
@@ -365,7 +365,7 @@ fn system_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
     |> ignore
     d.note(sc, body, () => feedback.get())
     let receipt = sc.signal("No receipt")
-    d.ui.button(sc, body, 31377UL, () => "Create receipt", () => {
+    d.ui.button(sc, d.line(sc, body), 31377UL, () => "Create receipt", () => {
       let digest = @digest.Sha256.hash(notes())
       let id = (d.uuid)().unwrap_or("ID unavailable")
       receipt.set("\{id}\nSHA-256 · \{@hex.encode(digest[:8])}…")
@@ -373,6 +373,42 @@ fn system_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
     |> ignore
     d.note(sc, body, () => receipt.get())
   })
+  d.section(
+    sc,
+    page,
+    "Download redirect",
+    "Simulation only. Review the destination before continuing.",
+    body => {
+      let preview = sc.signal("Ready to check")
+      let port = @http.fake((_, call, send) => {
+        let (code, headers) = if call.manual_redirects {
+          (302, [("Location", "/notes.gz")])
+        } else {
+          (200, [])
+        }
+        send(Data(1UL, Head(code, headers))) |> ignore
+        send(End(Ok(()))) |> ignore
+      })
+      sc.on_cleanup(() => port.close())
+      let mut ticket = 0
+      d.ui.button(sc, d.line(sc, body), 31378UL, () => "Check destination", () => {
+        ticket += 1
+        let request = @http.Call::new(
+          @http.Method::get(),
+          "https://example.test/export",
+        ).manual()
+        port.start(ticket, request).unwrap()
+        while port.poll() is Some((id, update)) {
+          if update is Data(_, part) {
+            preview.set(part.location().unwrap_or("Destination unavailable"))
+            port.ack(id)
+          }
+        }
+      })
+      |> ignore
+      d.note(sc, body, () => preview.get())
+    },
+  )
 }
 
 ///|

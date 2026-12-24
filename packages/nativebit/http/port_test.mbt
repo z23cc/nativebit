@@ -189,3 +189,58 @@ test "HTTP Signal binding assigns tickets, acknowledges and drops disposed work"
   root.dispose()
   assert_true(port.start(3, get()) is Err(Closed))
 }
+
+///|
+test "manual exposes the original redirect without launching a second request" {
+  let requests = []
+  let offers : Array[@http.Offer] = []
+  let port = @http.fake((_, call, send) => {
+    requests.push(call)
+    offers.push(send)
+  })
+  for code in [301, 302, 303, 307, 308] {
+    let call = get()
+    let id = requests.length() + 1
+    port.start(id, call.manual()).unwrap()
+    assert_false(call.manual_redirects)
+    assert_true(requests[id - 1].manual_redirects)
+    let h = @http.Head(code, [("LoCaTion", "../next")])
+    assert_eq(h.location(), Some("../next"))
+    let send = offers[id - 1]
+    send(Data(1UL, h)) |> ignore
+    send(End(Ok(()))) |> ignore
+    assert_eq(port.poll(), Some((id, Data(1UL, h))))
+    port.ack(id)
+    assert_eq(port.poll(), Some((id, End(Ok(())))))
+    assert_eq(requests.length(), id)
+  }
+  assert_eq(@http.Head(304, [("Location", "x")]).location(), None)
+  assert_eq(@http.Head(302, []).location(), None)
+  assert_eq(
+    @http.Head(302, [("Location", " "), ("location", "b")]).location(),
+    None,
+  )
+  assert_eq(
+    @http.Head(302, [("Location", "a"), ("location", "b")]).location(),
+    None,
+  )
+  port.close()
+}
+
+///|
+test "an opaque redirect occupies one credit and exposes no body" {
+  let offered : Array[@http.Offer] = []
+  let port = @http.fake((_, _, send) => offered.push(send))
+  port.start(1, get().manual()).unwrap()
+  let send = offered[0]
+  assert_true(send(Data(1UL, OpaqueRedirect)) is Accepted)
+  assert_true(port.poll() is Some((1, Data(1UL, OpaqueRedirect))))
+  assert_true(send(Data(2UL, Chunk(b"body"))) is Backpressured)
+  port.ack(1)
+  assert_true(send(Data(2UL, Chunk(b"body"))) is Dropped)
+  assert_true(port.poll() is Some((1, End(Err(Protocol)))))
+  port.start(2, get()).unwrap()
+  assert_true(offered[1](Data(1UL, OpaqueRedirect)) is Dropped)
+  assert_true(port.poll() is Some((2, End(Err(Protocol)))))
+  port.close()
+}

@@ -114,14 +114,21 @@ export function connectHttp({ wake, takeFile }) {
       }
       const response = await fetch(url, {
         method, headers, body, signal: controller.signal, credentials: "omit",
-        cache: browserCache ? "default" : "no-store", referrerPolicy: "no-referrer", redirect: hops ? "follow" : "manual",
+        cache: browserCache ? "default" : "no-store", referrerPolicy: "no-referrer", redirect: hops > 0 ? "follow" : "manual",
       });
       if (expired()) return;
       for (const [handle, expected] of snapshots) {
         if ((await handle.getFile()).size !== expected) return finish(-8);
       }
       if (expired()) return;
-      if (response.type === "opaqueredirect" || (!hops && [301,302,303,307,308].includes(response.status))) {
+      const redirect = [301,302,303,307,308].includes(response.status);
+      if (hops === -1 && (response.type === "opaqueredirect" || redirect)) {
+        // Node Fetch can expose Location. Keep the browser contract uniform.
+        response.body?.cancel().catch(() => {});
+        q.code = 3;
+        return finish(2);
+      }
+      if (response.type === "opaqueredirect" || (!hops && redirect)) {
         return finish(-4);
       }
       let head = "";

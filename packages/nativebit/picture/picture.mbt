@@ -182,6 +182,7 @@ fn Pictures::fetch(
   let data = @buffer.Buffer()
   let offer = fn(update : @http.Update) {
     match update {
+      Data(_, OpaqueRedirect) => ()
       Data(_, Head(n, h)) => {
         status = n
         for (key, value) in h {

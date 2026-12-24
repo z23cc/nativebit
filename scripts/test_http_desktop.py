@@ -30,6 +30,7 @@ resume_ids = []
 
 
 class Handler(BaseHTTPRequestHandler):
+    manual_count = 0
     protocol_version = "HTTP/1.1"
     other = ""
     grow: Path
@@ -63,6 +64,10 @@ class Handler(BaseHTTPRequestHandler):
                 self.rfile.read(size-1)
             else:
                 payload = self.rfile.read(size)
+                if self.path == "/up/manual":
+                    Handler.manual_count += 1
+                    assert payload == b"a\0\xffbc"
+                    return self.send(b"see notes", 307, Location="../notes?id=7")
                 if self.path == "/up/get":
                     assert payload == b"a\0\xffbc"
                     return self.send(b"", 303, Location="/up/after")
@@ -134,6 +139,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(BIG)
         if self.path == "/headers":
             return self.send(b"", Large="a" * 1000)
+        if self.path == "/manual":
+            return self.send(b"see notes", 307, Location="../notes?id=7", **{"Set-Cookie": "session=fake"})
         if self.path == "/jump":
             return self.send(b"", 302, Location="/big")
         if self.path == "/events":
@@ -281,6 +288,7 @@ def main():
                     f.truncate(size)
             (Path(tmp) / "boundary.bin").write_bytes(bytes(48) + b"0123456789abcdef" * 2 + bytes(16))
             subprocess.run([exe, "--upload", str(server.server_port)], cwd=tmp, check=True, timeout=140)
+            assert Handler.manual_count == 1
             if "--upload-only" in sys.argv:
                 return
             (Path(tmp) / "Library/Caches").mkdir(parents=True)

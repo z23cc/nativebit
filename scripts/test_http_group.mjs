@@ -12,12 +12,18 @@ const wasm = await readFile(new URL("_build/wasm-gc/release/build/z23cc/nativebi
 const moduleURL = new URL("platform/web/http_client.mjs", root);
 const adapter = await readFile(moduleURL);
 
+let manualCount = 0;
 let heldBack = false, truncated;
 function serve(req, res) {
   res.setHeader("Cache-Control", "no-store");
   if (req.url === "/") return res.writeHead(200, { "Content-Type": "text/html" }).end("HTTP");
   if (req.url === "/module") return res.writeHead(200, { "Content-Type": "text/javascript" }).end(adapter);
   if (req.url === "/wasm") return res.writeHead(200, { "Content-Type": "application/wasm" }).end(wasm);
+  if (req.url === "/manual-count") {
+    res.end(String(manualCount));
+    manualCount = 0;
+    return;
+  }
   if (req.url.startsWith("/upload/")) {
     const chunks = [];
     req.on("data",chunk=>chunks.push(chunk));
@@ -33,8 +39,12 @@ function serve(req, res) {
           '\r\nContent-Disposition: form-data; name="pic"; filename="a%22%0A"\r\n'+
           'Content-Type: application/octet-stream\r\n\r\na\0\xffbc\r\n',"--\r\n"]);
       } else {
-        assert.ok(["/upload/19","/upload/22","/upload/second"].includes(req.url));
+        assert.ok(["/upload/25","/upload/19","/upload/22","/upload/second"].includes(req.url));
         assert.deepEqual(bytes, Buffer.from([97,0,255,98,99]));
+        if (req.url === "/upload/25") {
+          ++manualCount;
+          return res.writeHead(307,{Location:"/upload/must-not-replay"}).end();
+        }
         if (req.url === "/upload/19") return res.writeHead(307,{Location:"/upload/second"}).end();
       }
       res.writeHead(204).end();
@@ -116,7 +126,7 @@ async function exercise({ origin, source, engine }) {
   const compiled = await WebAssembly.compile(bytes, { builtins: ["js-string"], importedStringConstants: "_" });
   let wake;
   const file = new File([new Uint8Array([97,0,255,98,99])],"sample");
-  const keys = new Map([["paste:1",file],["paste:2",file],["paste:3",file],["launch:1",{getFile:async()=>file}]]);
+  const keys = new Map([["paste:4",file],["paste:1",file],["paste:2",file],["paste:3",file],["launch:1",{getFile:async()=>file}]]);
   let reads = 0;
   keys.set("launch:2",{getFile:async()=>reads++ ? new File(["changed"],"sample") : file});
   const hooks = connectHttp({wake:()=>wake?.(), takeFile(key) {
@@ -317,7 +327,22 @@ async function exercise({ origin, source, engine }) {
         want(await next(),id+":end");
       }
     }
+
+    start(23, "/jump", { hops: -1 });
+    want(await next(), "23:opaque");
+    want(port.poll(), "");
+    port.ack(23);
+    want(await next(), "23:end");
+    start(24, "/empty", { hops: -1 });
+    want(await next(), "24:204/false");
+    port.ack(24);
+    want(await next(), "24:end");
+    want(port.upload(25,origin+"/upload/25"),1);
+    want(await next(),"25:opaque");
+    port.ack(25);
+    want(await next(),"25:end");
     want(keys.size,0);
+    want(await (await fetch(origin+"/manual-count")).text(),"1");
     for (const [path, id, end] of [["/events", "resume", "done"], ["/unicode", "值", "unsupported"]]) {
       const { exports: stream } = await WebAssembly.instantiate(compiled, { host: hooks.imports });
       let sends = 0;

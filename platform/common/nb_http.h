@@ -33,6 +33,7 @@ enum {
   HTTP_MAX = 64 * HTTP_WINDOW
 };
 
+enum { HTTP_MANUAL = -1 }; // Stop before URL resolution or request replay.
 enum { HTTP_GET = 1, HTTP_CROSS = 2, HTTP_FOLLOW = 4 };
 static inline bool nb_is_redirect(int code) {
   return code == 301 || code == 302 || code == 303 || code == 307 || code == 308;
@@ -42,7 +43,7 @@ static inline bool nb_is_redirect(int code) {
 // receive only a bodyless GET and Accept, never caller-defined credentials.
 static inline int nb_redirect(int status, int hops, bool secure, bool next_secure,
                               bool same, const char *method, int length, int remaining) {
-  if (!hops || (secure && !next_secure) || !nb_is_redirect(status)) return HTTP_REDIRECT;
+  if (hops <= 0 || (secure && !next_secure) || !nb_is_redirect(status)) return HTTP_REDIRECT;
   bool get = status == 303 || ((status == 301 || status == 302) && !strcmp(method,"POST"));
   if (!same && !get && strcmp(method,"GET")) return HTTP_REDIRECT;
   if (!get && length > remaining) return HTTP_LIMIT;

@@ -46,6 +46,8 @@ let cancel = send(scope, request, receive).unwrap()
 
 GET 和 DELETE 不能带正文。文本用 `@utf8.encode` 和 [跨块解码](streams.md#resume-and-utf-8)，JSON 校验用 `@http.parse_json_body`。只接受无内嵌凭据的 HTTP(S) URL、合法头名和可打印 ASCII 值。禁止手填 Cookie、Host、Content-Length 等受控字段。默认上传 8 MiB、下载 16 MiB、每侧头 32 KiB，可用 `max_upload`、`max_download`、`max_headers` 按字节调整。默认静默 60 秒，背压期间停计，`total_ms` 默认无限。只记录状态、计数和耗时。
 
+单次请求用 `call.manual()` 在第一次响应停下。桌面照常交付 `Head(status, headers)`、正文和结束。对 301、302、303、307、308，`part.location()` 返回单个非空 Location 原值，可能是相对地址。Web 返回 `Data(_, OpaqueRedirect)` 后正常结束，无法取得状态码、目标或正文。两种响应都要按原规则确认。穷举 `Part` 的应用需要补上 `OpaqueRedirect`。由应用检查目标、决定是否另发请求，避免把凭据或正文传给新的来源。此模式不影响原请求的跳数设置。
+
 桌面端的 `controlled_redirects` 为 true，默认最多跟随 5 次跳转。`redirects=0`、超过次数或从 HTTPS 降为 HTTP 时返回 Redirect。303 和 POST 的 301、302 改用 GET 并去除正文及其相关头。其余 301、302 和 307、308 原样重发方法和字节。换源时只放行无正文的 GET，调用方的头只保留 Accept。每次重发计入上传限额，响应头和总时限跨跳累计，跳转响应声明的正文长度也占用下载限额。只交付最终响应，Head 不含最终地址。
 
 ### macOS
@@ -459,6 +461,6 @@ Windows 宿主的绑定已移到不依赖 `element` 的 `platform/windows/core`�
 
 ## 摘要与随机数
 
-导入 `z23cc/nativebit/digest`。用 `@digest.Sha256.hash(data)`、`@digest.Sha256.hmac(key, data)`，也可改用 `Sha512`。用 `@digest.constant_time_equal(a, b)` 比较同长度的标签，长度公开。源码逐字节累积差异，不因内容提前返回；没有验证每个编译器及 JIT 的机器码耗时。
+导入 `z23cc/nativebit/digest`。用 `@digest.Sha256.hash(data)`、`@digest.Sha256.hmac(key, data)`，也可改用 `Sha512`。用 `@digest.constant_time_equal(a, b)` 比较同长度的标签，长度公开。源码逐字节累积差异，不因内容提前返回；没有验证每个编译器及 JIT 的机器码耗时。 JS 端处理大文件耗时较长，建议把大文件摘要计算放在桌面端。
 
 导入 `z23cc/nativebit/platform/entropy`。用 `@entropy.bytes(n)` 获取 0 至 65,536 字节，或用 `uuid_v4()`、`uuid_v7(unix_ms)`。v7 接收 48 位 Unix 毫秒，同毫秒内随机排列。无效参数或熵源失败返回 `None`。macOS 用 arc4random_buf，Windows 用 BCryptGenRandom，JS 用 Web Crypto。Web 的 Wasm 入口从 `./js/entropy.mjs` 导入 `connectEntropy` 作为 setup；已有 setup 时合并返回的 imports。

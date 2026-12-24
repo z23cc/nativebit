@@ -160,7 +160,7 @@ static int head(NbHttpSlot *s, NSHTTPURLResponse *response, bool hop) {
     }
     return 0;
   }
-  if (nb_is_redirect((int)response.statusCode)) return HTTP_REDIRECT;
+  if (s->hops != HTTP_MANUAL && nb_is_redirect((int)response.statusCode)) return HTTP_REDIRECT;
   // On 304 the advertised length describes the stored representation.
   if (!encoded && response.statusCode != 304) s->expected = response.expectedContentLength;
   if (s->limit >= 0 && s->expected > s->limit) return HTTP_LIMIT;
@@ -205,6 +205,8 @@ static int port(NSURL *url) {
     completionHandler:(void (^)(NSURLRequest *))reply {
   NBHTTPWork *w = job(task);
   NbHttpSlot *s = w->slot;
+  // Declining the proposed request delivers the original response to the data delegate.
+  if (s->hops == HTTP_MANUAL) { reply(nil); return; }
   NSURLRequest *old = w->current;
   NSURL *a = old.URL, *b = request.URL;
   BOOL tls = [b.scheme.lowercaseString isEqual:@"https"];

@@ -25,10 +25,10 @@ pub fn begin(
     max_download=limit,
     idle_ms=idle,
     total_ms=total,
-    redirects=hops,
+    redirects=if hops == -1 { 0 } else { hops },
     browser_cache=cache,
   )
-  port.start(id, q) is Ok(_)
+  port.start(id, if hops == -1 { q.manual() } else { q }) is Ok(_)
 }
 
 ///|
@@ -38,6 +38,7 @@ pub fn poll() -> String {
     None => ""
     Some((id, u)) => {
       let message = match u {
+        Data(_, OpaqueRedirect) => "opaque"
         Data(_, Head(status, headers)) => {
           let echoed = headers.contains(("x-echo", "bytes:yes"))
           "\{status}/\{echoed}"
@@ -129,16 +130,14 @@ pub fn upload(id : Int32, url : String) -> Bool {
     19 => File("paste:2")
     20 => File("paste:3")
     22 => File("launch:2")
+    25 => File("paste:4")
     _ => File("paste:1")
   }
-  port.start(
-    id,
-    @http.Call::new(
-      @http.Method::post(),
-      url,
-      upload=source,
-      max_upload=if id == 20 { 4 } else { 4096 },
-    ),
+  let call = @http.Call::new(
+    @http.Method::post(),
+    url,
+    upload=source,
+    max_upload=if id == 20 { 4 } else { 4096 },
   )
-  is Ok(_)
+  port.start(id, if id == 25 { call.manual() } else { call }) is Ok(_)
 }

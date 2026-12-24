@@ -125,7 +125,16 @@ fn Suite::run(
   self.id += 1
   let id = self.id
   let start = @bench.monotonic_clock_start()
-  port.start(id, request).unwrap()
+  port
+  .start(
+    id,
+    if path is ("/manual" | "/up/manual") {
+      request.manual()
+    } else {
+      request
+    },
+  )
+  .unwrap()
   let mut frames = 0
   let mut bytes = 0
   let mut uploaded = 0L
@@ -156,7 +165,14 @@ fn Suite::run(
       require(ticket == id, "stale update")
       match u {
         Data(1UL, Head(status, headers)) => {
-          if path == "/unchanged" {
+          if path is ("/manual" | "/up/manual") {
+            require(
+              !headed &&
+              status == 307 &&
+              @http.Head(status, headers).location() == Some("../notes?id=7"),
+              "manual target",
+            )
+          } else if path == "/unchanged" {
             require(
               !headed &&
               status == 304 &&
@@ -204,6 +220,7 @@ fn Suite::run(
           }
           port.ack(id)
         }
+        Data(_, OpaqueRedirect) => abort("desktop must expose the target")
         Data(_, Head(_, _)) => abort("duplicate head")
         Progress(progress) => {
           if self.windows && path == "/overflow" && downloaded == 0L {
@@ -286,6 +303,7 @@ pub fn run(windows~ : Bool) -> Unit {
       binary: b"",
       id: 0,
     }
+    suite.run("/up/manual", Ok(()), 9, source=File(file), sent=5L)
     suite.run("/up/empty", Ok(()), 0, source=Range(file, 5L, 0))
     suite.run("/up/file", Ok(()), 0, source=File(file), sent=5L)
     suite.run("/up/range", Ok(()), 0, source=Range(file, 1L, 3), sent=3L)
@@ -373,6 +391,7 @@ pub fn run(windows~ : Bool) -> Unit {
   suite.run("/identity", Err(Protocol), 0)
   suite.run("/field", Err(Protocol), 0)
   suite.run("/bad", Err(Protocol), 0)
+  suite.run("/manual", Ok(()), 9)
   suite.run("/jump", Err(Redirect), 0, hops=0)
   suite.run("/chain/1", Ok(()), 33, hops=2)
   suite.run("/chain/1", Err(Redirect), 0, hops=1)

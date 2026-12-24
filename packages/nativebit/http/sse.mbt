@@ -185,6 +185,7 @@ pub fn subscribe(
     let decoder = @streams.Utf8Decoder::new(262144)
     let offer = fn(update : Update) {
       match update {
+        Data(_, OpaqueRedirect) => finish(Err(Protocol))
         Data(_, Head(204, _)) => finish(Ok(()))
         Data(_, Head(status, h)) =>
           if status != 200 || !event_type(h) {

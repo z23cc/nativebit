@@ -50,6 +50,7 @@ fn blur_packet(
   scene : @engine.Scene,
   caps~ : UInt32 = BLUR_CAPS,
   surface_revs~ : Map[UInt64, UInt64] = Map([]),
+  clear~ : @nb.Color = @nb.Color::rgb(255, 255, 255),
 ) -> (FixedArray[Byte], FixedArray[Byte]) raise {
   scene.prune_direct_ext()
   scene.layout(400, 300, @engine.DeterministicMetricsShaper::new())
@@ -57,7 +58,7 @@ fn blur_packet(
     400,
     300,
     2,
-    @nb.Color::rgb(255, 255, 255),
+    clear,
     caps,
     surface_revs~,
   )
@@ -251,6 +252,51 @@ test "a surface behind a blur counts with its revision" {
   assert_eq(at(1UL), (0, 1, 0))
   assert_eq(at(2UL), (1, 0, 0))
   assert_eq(at(2UL | (1UL << 32)), (1, 0, 0))
+  // A caller that does not know the revision cannot say that the pixels stayed.
+  assert_eq(blur_counts(scene), (1, 0, 0))
+  assert_eq(blur_counts(scene), (1, 0, 0))
+}
+
+///|
+test "a window that shows through has no ground to blur" {
+  let (scene, _) = blur_scene([(blur_box(9, 9, 50, 50), blur_paint)])
+  let clear = @nb.Color::rgba(255, 255, 255, 254)
+  assert_eq(blur_packet(scene, clear~).1.length(), 0)
+  scene.on_submit_result_presented(Accepted, 400, 300)
+  assert_eq(scene.blur_cost().refused, 1)
+  // Nor does a host take a packet that asks for one.
+  let (base, side) = blur_packet(scene)
+  base[15] = b'\xFE'
+  assert_eq(@engine.decode_packet(base).header.clear_color, clear)
+  try @engine.decode_sidecar_ext(base, side, BLUR_CAPS) |> ignore catch {
+    e => assert_true(e.to_submit_result() is UnsupportedFeature)
+  } noraise {
+    _ => fail("taken")
+  }
+}
+
+///|
+test "a scene knows its blurs without looking for them" {
+  let (scene, ids) = blur_scene([
+    page_box,
+    (blur_box(0, 0, 50, 50), blur_paint),
+    (blur_box(60, 0, 50, 50), blur_paint),
+  ])
+  assert_true(scene.has_backdrop_blur())
+  scene.set_paint(ids[1], Some({ ..blur_paint, backdrop_blur_pt: 0, }))
+  |> ignore
+  assert_true(scene.has_backdrop_blur())
+  scene.set_paint(ids[2], None) |> ignore
+  assert_false(scene.has_backdrop_blur())
+  scene.set_paint(ids[2], Some(blur_paint)) |> ignore
+  scene.set_paint(ids[2], Some({ ..blur_paint, backdrop_blur_pt: 3, }))
+  |> ignore
+  assert_true(scene.has_backdrop_blur())
+  // Its slot is used again.
+  scene.remove_subtree(ids[2]) |> ignore
+  assert_false(scene.has_backdrop_blur())
+  scene.create_box(9UL, blur_box(0, 0, 5, 5)) |> ignore
+  assert_false(scene.has_backdrop_blur())
 }
 
 ///|
@@ -362,8 +408,9 @@ test "a packet with a broken blur is unsupported" {
       [(2, bits(-1))],
       [(2, bits(129))],
       [(2, 0x7FC00000U)],
-      // More than eight texels at this step.
+      // More than eight texels at this step, and less than half of one.
       [(2, bits(65))],
+      [(2, bits(3.9))],
       [(3, 0xFFFFFFF8U)],
       [(3, 3U)],
       [(5, 0U)],

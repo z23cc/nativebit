@@ -13,7 +13,8 @@
 struct SurfaceHost {
   video_context : Int64
   snapshot : Bool
-  caps : UInt32
+  mut caps : UInt32
+  caps_now : () -> UInt32
   pixels : &@engine.PixelPort
   icons : &@engine.IconPort?
   images : &@engine.ImagePort?
@@ -27,6 +28,9 @@ struct SurfaceHost {
 /// resolves icons and `images` decodes files; a window without one of them
 /// draws the placeholder instead. `reduced_motion` and `reduced_transparency`
 /// answer the system settings, asked while a frame that depends on one is encoded.
+/// `caps_now` is for a host whose graphics device can be replaced by one of
+/// another kind: it is asked while a box wants a blur, which not every device
+/// offers. `0` is a device that is gone.
 /// `frame_cost_ms` is for a host that draws on the app's own thread: how long a
 /// frame lately took. `bind_canvas` loops slow down by it.
 pub fn SurfaceHost::new(
@@ -34,6 +38,7 @@ pub fn SurfaceHost::new(
   video_context~ : Int64 = 0L,
   snapshot~ : Bool = false,
   caps~ : UInt32 = @engine.host_cap_all,
+  caps_now? : () -> UInt32,
   icons? : &@engine.IconPort,
   images? : &@engine.ImagePort,
   reduced_motion? : () -> Bool,
@@ -44,6 +49,7 @@ pub fn SurfaceHost::new(
     video_context,
     snapshot,
     caps,
+    caps_now: caps_now.unwrap_or(() => caps),
     pixels,
     icons,
     images,
@@ -494,11 +500,7 @@ fn SceneDriver::show_surface(
     self.scene.set_node_surface(p.id, spec) |> ignore
   }
   if surface is Some(s) && self.workbench is Some(ext) {
-    let rev = @engine.SurfacePort::revision(host.pixels, s)
-    if ext.surface_revs.get(s.pack()) != Some(rev) {
-      ext.surface_revs[s.pack()] = rev
-      ext.revs_moved = true
-    }
+    ext.surface_revs[s.pack()] = @engine.SurfacePort::revision(host.pixels, s)
   }
 }
 

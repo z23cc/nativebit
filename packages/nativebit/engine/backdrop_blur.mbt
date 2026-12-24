@@ -16,10 +16,12 @@
 /// - The body of the quad shows the packet up to `cmd_ordinal`, blurred with a Gaussian of `sigma`,
 ///   the tint over it, and all of it at `opacity`. The border and the shadow of the quad are drawn
 ///   as ever, and its fill is what a packet read without the sidecar shows.
-/// - A host reads nothing outside the source rectangle. It averages the source by halves until one
-///   texel is `step` pixels wide, blurs that and stretches it back. `x` and `y` are multiples of
-///   `step`, so a panel that moves does not shimmer, and `sigma <= 8 * step` bounds the kernel.
-///   Past the edges of the source the edge pixels repeat.
+/// - A host reads nothing outside the source rectangle. It averages the source to texels of `step`
+///   by `step` pixels, each the mean of the pixels it covers, blurs those and stretches them back.
+///   Past the edges of the source the outermost texel repeats, before the blur and after it. `x`
+///   and `y` are multiples of `step`, so a panel that moves does not shimmer. `sigma <= 8 * step`
+///   bounds the kernel, and `2 * sigma >= step` above a step of 1 leaves it something to do.
+/// - The clear colour of the packet is opaque: a window that shows through has no ground to blur.
 /// - The averages are taken over the sRGB values, not over light. A browser's canvas can only do
 ///   that, CSS does it too, and dark text behind a light panel keeps its weight that way.
 /// - Two entries with the same key, sigma, source and step show the same pixels, in one packet or
@@ -60,7 +62,8 @@ pub(all) struct BackdropBlur {
 ///
 /// `drawn` were blurred for it, from `source_px` pixels; `reused` showed the blur of the frame
 /// before, because nothing behind them changed. `refused` showed `bg`: they were over the limits of
-/// a packet, four boxes and two window areas of source, or over a host view.
+/// a packet, four boxes and two window areas of source, over a host view, or in a window that is not
+/// cleared to an opaque colour.
 #derive(Eq, Debug)
 pub(all) struct BlurCost {
   drawn : Int32
@@ -93,13 +96,7 @@ pub fn Scene::blur_cost(self : Scene) -> BlurCost {
 ///|
 /// Whether any live node asks for a blur, in view or not.
 pub fn Scene::has_backdrop_blur(self : Scene) -> Bool {
-  guard self.had_fill else { return false }
-  for s, alive in self.alive {
-    if alive && self.paints[s] is Some(p) && p.blurs() {
-      return true
-    }
-  }
-  false
+  self.blur_count > 0
 }
 
 ///|
@@ -120,7 +117,9 @@ fn BackdropBlur::is_valid(self : BackdropBlur, vw : Int32, vh : Int32) -> Bool {
   self.y % self.step == 0 &&
   self.sigma_px > 0.0 &&
   self.sigma_px <= max_backdrop_sigma_px &&
-  self.sigma_px <= Float::from_int(8 * self.step)
+  self.sigma_px <= Float::from_int(8 * self.step) &&
+  // Averaging and stretching blur by themselves, up to half a texel.
+  (self.step == 1 || self.sigma_px * 2.0 >= Float::from_int(self.step))
 }
 
 ///|
@@ -201,7 +200,7 @@ fn BackdropBlur::behind(
 /// packet leave none, and the caller draws the flat quad.
 ///
 /// A host view behind the box leaves none either: the window has a hole there and cannot read what
-/// the view shows.
+/// the view shows. The same goes for a window that is not cleared to an opaque colour.
 fn[H : HostPass] Scene::push_blurred_quad(
   self : Scene,
   slot : Int32,
@@ -215,7 +214,7 @@ fn[H : HostPass] Scene::push_blurred_quad(
   pass : H,
 ) -> Bool {
   guard (caps & host_cap_backdrop_blur) != 0U &&
-    self.had_fill &&
+    self.blur_count > 0 &&
     self.paints[slot] is Some(paint) &&
     paint.blurs() else {
     return false
@@ -242,6 +241,7 @@ fn[H : HostPass] Scene::push_blurred_quad(
   let area = ext.candidate_blur_px + blur.area()
   guard ext.candidate_blurs.length() < max_backdrop_blurs &&
     area <= most &&
+    enc.clear_color.a() == 255 &&
     !pass.has_view_in(blur) else {
     let cost = ext.candidate_blur_cost
     ext.candidate_blur_cost = { ..cost, refused: cost.refused + 1, }
@@ -289,6 +289,7 @@ fn BackdropHash::words(
 /// behind it. That is the surface it is drawn on, every command, quad and entry before it, and the
 /// revision of every surface these show. The frame's number is left out, and so is the box itself:
 /// one that fades or changes its tint keeps its blur. A blur below another counts with its tint.
+/// A surface of unknown revision counts as new in every frame.
 ///
 /// Within an epoch a shape or icon id names one content and is never given out again, so the ids
 /// and the two epochs stand for the glyphs.
@@ -355,7 +356,9 @@ fn SceneExtState::seal_blurs(
         stops.length()
       Strokes(_, _, run) => run.count * stroke_slots
       SurfaceQuad(_, id, gen, _, _) => {
-        let rev = surface_revs.get({ id, gen, }.pack()).unwrap_or(0UL)
+        let rev = surface_revs
+          .get({ id, gen, }.pack())
+          .unwrap_or(pkt_read_u32_le(base, 8).to_uint64() | (1UL << 63))
         hash.word(rev.to_uint())
         hash.word((rev >> 32).to_uint())
         0

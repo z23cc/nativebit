@@ -794,6 +794,7 @@ pub fn decode_sidecar_ext(
       let vh = base.header.viewport_h_px
       blurs = blurs + 1
       guard blurs <= max_backdrop_blurs &&
+        base.header.clear_color.a() == 255 &&
         base.cmds[ord_i] is DrawQuadRange(first, 1U) &&
         base.quads[first.reinterpret_as_int()] is q &&
         q.w > 0.0 &&

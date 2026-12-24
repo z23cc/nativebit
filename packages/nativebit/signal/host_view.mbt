@@ -300,8 +300,10 @@ fn HostViews::encode(
       nodes.push(e.id.node)
     }
   }
-  let surface_revs = ext.surface_revs
-  let (base, extra, caps, boxes) = ext.encode_pictures(scale, caps => {
+  let (base, extra, caps, boxes) = ext.encode_pictures(scale, (
+    caps,
+    surface_revs,
+  ) => {
     scene.encode_host_views(
       w,
       h,

@@ -59,6 +59,8 @@ fn Scene::apply_slot_paint(
   slot : Int32,
   paint : PaintStyle?,
 ) -> Unit {
+  let blurs = (p : PaintStyle?) => (p is Some(p) && p.blurs()).to_int()
+  self.blur_count += blurs(paint) - blurs(self.paints[slot])
   self.paints[slot] = paint
   if !self.had_fill && paint is Some(p) && p.needs_ext() {
     self.had_fill = true

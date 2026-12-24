@@ -133,6 +133,8 @@ test "a picture in a window with a host view is painted in the frame that places
 /// The window has a hole where the view is, and would blur nothing but black.
 test "a box that would blur a host view is flat" {
   let f = fake_views()
+  let port = @engine.MockPixelPort::new()
+  f.d.set_surface_host(Some(@signal.SurfaceHost::new(port)))
   f.ext.set_host_caps(383U)
   f.add(f.root.scope(), f.root, 2UL) |> ignore
   let panel = @signal.NodeHandle::box(

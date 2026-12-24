@@ -484,6 +484,8 @@ struct Scene {
   // Whether a paint ever had a `BoxFill` or a blur: without one, counting extended nodes reads
   // no paint.
   mut had_fill : Bool
+  // The live nodes whose paint asks for a blur, in view or not.
+  mut blur_count : Int32
   // Frozen last-Accepted flat hit-test snapshot (published ONLY on SubmitResult::Accepted)
   accepted_hits : Array[AcceptedHitEntry]
   // Cumulative `accepted_hits` rebuilds, so tests can pin the `dirty_hit` skip behaviour.
@@ -599,6 +601,7 @@ pub fn Scene::new() -> Scene {
     cull_reach_pt: 0.0,
     cull_layout_ordered: true,
     had_fill: false,
+    blur_count: 0,
     accepted_hits: [],
     accepted_hits_rebuilds: 0U,
     keymap_dirty: true,
@@ -1313,7 +1316,7 @@ fn Scene::free_subtree(self : Scene, slot : Int32) -> Unit {
   self.parents[slot] = -1
   self.first_child[slot] = -1
   self.next_sibling[slot] = -1
-  self.paints[slot] = None
+  self.apply_slot_paint(slot, None)
   self.texts[slot] = ""
   self.text_styles[slot] = default_text_style
   self.action_scope[slot] = -1

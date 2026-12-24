@@ -28,8 +28,6 @@ struct WorkbenchExt {
   mut icon_port : &@engine.IconPort?
   icons : IconCache
   surface_revs : Map[UInt64, UInt64]
-  /// Pictures were written since the packet was encoded.
-  mut revs_moved : Bool
   /// What `held_back_caps` said when the last frame was prepared.
   mut held_back : UInt32
   /// Springs declared per node, by `StableId` index and generation. The scene
@@ -105,7 +103,6 @@ pub fn WorkbenchExt::new(
     icon_port,
     icons: IconCache::new(),
     surface_revs: Map([]),
-    revs_moved: false,
     held_back: 0U,
     springs: Map([]),
     reduced_motion: false,
@@ -415,6 +412,7 @@ fn WorkbenchExt::hook(self : WorkbenchExt) -> FrameExtHook {
       d.scene.has_active_springs() ||
       d.scene.has_moving_fill() ||
       self.held_back != self.held_back_caps() ||
+      self.new_device_caps() is Some(_) ||
       self.parts.iter().any(p => p.live && (p.needs_frame)()) ||
       (d.pictures is Some(b) && (b.needs_frame)(d, self))
     },
@@ -469,8 +467,7 @@ fn WorkbenchExt::encode(
     self.staged_caps = 0U
     return None
   }
-  let surface_revs = self.surface_revs
-  let (base, sidecar, caps) = self.encode_pictures(scale, caps => {
+  let (base, sidecar, caps) = self.encode_pictures(scale, (caps, surface_revs) => {
     scene.encode_ext(w, h, scale, clear, caps, surface_revs~)
   })
   self.staged_caps = caps
@@ -489,15 +486,45 @@ fn WorkbenchExt::encode(
 
 ///|
 /// What the host can draw and this frame does without: blurs, while the system asks for less
-/// transparency. It is asked only while a box wants one, and the setting can go back.
+/// transparency, and in a window whose host does not say. It is asked only while a box wants one,
+/// and the setting can go back.
 fn WorkbenchExt::held_back_caps(self : WorkbenchExt) -> UInt32 {
-  if self.driver.scene.has_backdrop_blur() &&
-    self.driver.surface_host() is Some(host) &&
-    (host.reduced_transparency)() {
-    @engine.host_cap_backdrop_blur
-  } else {
+  if !self.driver.scene.has_backdrop_blur() ||
+    (self.driver.surface_host() is Some(host) && !(host.reduced_transparency)()) {
     0U
+  } else {
+    @engine.host_cap_backdrop_blur
   }
+}
+
+///|
+/// What the host can draw since its graphics device was replaced by one of another kind; `None`
+/// when that is what the window goes by. Only blurs tell devices apart, so a window without one
+/// never asks.
+fn WorkbenchExt::new_device_caps(self : WorkbenchExt) -> UInt32? {
+  guard self.driver.scene.has_backdrop_blur() &&
+    self.driver.surface_host() is Some(host) else {
+    return None
+  }
+  let caps = (host.caps_now)()
+  if caps == 0U || caps == host.caps {
+    None
+  } else {
+    Some(caps)
+  }
+}
+
+///|
+/// The revision of every surface behind a blur, as it is now.
+fn WorkbenchExt::blurred_revs(self : WorkbenchExt) -> Map[UInt64, UInt64] {
+  let revs = Map([])
+  let scene = self.driver.scene
+  if scene.has_backdrop_blur() && self.driver.surface_host() is Some(host) {
+    for node in scene.active_surface_refs() {
+      revs[node.1.pack()] = @engine.SurfacePort::revision(host.pixels, node.1)
+    }
+  }
+  revs
 }
 
 ///|
@@ -558,25 +585,24 @@ fn WorkbenchExt::recover_unsupported(self : WorkbenchExt) -> Bool {
 ///|
 /// Encodes a frame with the capabilities it may use and paints the pictures it
 /// draws, then encodes again when they changed what the nodes show, or what
-/// lies behind a blur, whose key counts their revisions. Every encoder of a
-/// window goes through it.
+/// lies behind a blur, whose key counts the revisions `encode` is given. Every
+/// encoder of a window goes through it.
 fn[T] WorkbenchExt::encode_pictures(
   self : WorkbenchExt,
   scale : Float,
-  encode : (UInt32) -> T raise @engine.PacketError,
+  encode : (UInt32, Map[UInt64, UInt64]) -> T raise @engine.PacketError,
 ) -> T raise @engine.PacketError {
   let caps = self.effective_caps & self.held_back.lnot()
-  let packet = encode(caps)
-  self.revs_moved = false
-  if self.driver.pictures is Some(b) &&
-    (
-      (b.paint)(self.driver, scale) ||
-      (self.revs_moved && self.driver.scene.has_backdrop_blur())
-    ) {
-    encode(caps)
-  } else {
-    packet
+  let revs = self.blurred_revs()
+  let packet = encode(caps, revs)
+  if self.driver.pictures is Some(b) {
+    let changed = (b.paint)(self.driver, scale)
+    let painted = self.blurred_revs()
+    if changed || painted != revs {
+      return encode(caps, painted)
+    }
   }
+  packet
 }
 
 ///|
@@ -588,6 +614,15 @@ fn WorkbenchExt::prepare_paint(
 ) -> Unit {
   let scene = self.driver.scene
   scene.prune_direct_ext()
+  if self.new_device_caps() is Some(caps) &&
+    self.driver.surface_host() is Some(host) {
+    // An app may have set others itself.
+    let taken = self.host_caps == host.caps
+    host.caps = caps
+    if taken {
+      self.set_host_caps(caps)
+    }
+  }
   // Here and not where it is used: a frame without a sidecar has to clear it too.
   self.held_back = self.held_back_caps()
   let now = (self.clock)()

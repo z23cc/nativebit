@@ -23,12 +23,16 @@ fn host_image_full_h(ticket : Int32) -> Int32 = "host" "image_full_h"
 fn host_image_place(ticket : Int32, id : UInt32, gen : UInt32) -> Int32 = "host" "image_place"
 
 ///|
+fn host_image_pixels(ticket : Int32) -> String = "host" "image_pixels"
+
+///|
 fn host_image_close(ticket : Int32) -> Unit = "host" "image_close"
 
 ///|
 /// Decodes with the browser's codecs, in the page's `image_decoder.mjs`: an app
 /// that links this port needs `connectImages` in its `setup` (`docs/images.md`).
-/// A picture goes straight onto a `WebPixelPort` surface; `pixels` has none.
+/// A picture goes straight onto a `WebPixelPort` surface; `pixels` copies it out
+/// of the page, for one inside of an SVG.
 struct WebImagePort {
   formats : Map[Int32, @engine.ImageFormat]
 }
@@ -45,7 +49,8 @@ pub impl @engine.ImagePort for WebImagePort with fn open(self, bytes, format) {
     Jpeg => "image/jpeg"
     Webp => "image/webp"
     Gif => "image/gif"
-    Svg => "image/svg+xml"
+    // `@graphics.install_svg` draws them.
+    Svg => return 0
   }
   let ticket = host_image_open(
     pack_bytes_view_u16(bytes[:]),
@@ -54,12 +59,6 @@ pub impl @engine.ImagePort for WebImagePort with fn open(self, bytes, format) {
   )
   self.formats[ticket] = format
   ticket
-}
-
-///|
-/// The browser draws them.
-pub impl @engine.ImagePort for WebImagePort with fn draws_svg(_) {
-  true
 }
 
 ///|
@@ -82,15 +81,22 @@ pub impl @engine.ImagePort for WebImagePort with fn poll(self, ticket) {
         host_image_h(ticket),
         full=(host_image_full_w(ticket), host_image_full_h(ticket)),
       )
-    4 => Failed(TooComplex("more elements than a browser should draw"))
     3 => Failed(Unsupported(self.formats.get_or_default(ticket, Gif)))
     _ => Failed(Corrupt)
   }
 }
 
 ///|
-pub impl @engine.ImagePort for WebImagePort with fn pixels(_, _) {
-  None
+pub impl @engine.ImagePort for WebImagePort with fn pixels(_, ticket) {
+  let packed = host_image_pixels(ticket)
+  let pixels = FixedArray::make(packed.length() * 2, b'\x00')
+  for i in 0..<packed.length() {
+    let unit = packed[i].to_int()
+    pixels[2 * i] = unit.to_byte()
+    pixels[2 * i + 1] = (unit >> 8).to_byte()
+  }
+  let w = host_image_w(ticket)
+  @engine.PixelBuffer::from_pixels(w, host_image_h(ticket), w * 4, pixels)
 }
 
 ///|

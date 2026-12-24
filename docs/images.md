@@ -79,11 +79,11 @@ ui.image(
 |---|---|---|---|
 | macOS | ImageIO | 支持 | 先调用 `@graphics.install_svg(ui.driver)` |
 | Windows | WIC | 需要系统安装 WebP 扩展，否则返回 `Unsupported(Webp)` | 先调用 `@graphics.install_svg(ui.driver)` |
-| Web | `createImageBitmap`，动图用 `ImageDecoder` | 支持 | 由浏览器绘制，不必调用 |
+| Web | `createImageBitmap`，动图用 `ImageDecoder` | 支持 | 先调用 `@graphics.install_svg(ui.driver)`，不画文字 |
 
 ## SVG
 
-桌面端的 SVG 由 `vector` 包绘制，要在每个窗口里启用一次。不调用就不会链接这部分代码，只显示 PNG 的应用不包含解析器和滤镜。启用之前已经失败的 SVG 不会自动重试，启用后要用 `ImageCache::reload` 重新加载。
+SVG 在所有平台上都由 `vector` 包绘制，画面和上限相同，要在每个窗口里启用一次。不调用就不会链接这部分代码，只显示 PNG 的应用不包含解析器和滤镜。启用之前已经失败的 SVG 不会自动重试，启用后要用 `ImageCache::reload` 重新加载。
 
 ```moonbit
 @graphics.install_svg(ui.driver) |> ignore
@@ -92,22 +92,17 @@ ui.image(sc, parent, () => Data("logo", logo_svg), alt="标志")
 
 - 图片按节点的显示大小、窗口缩放和 `Ui::zoom_pan` 的倍数绘制，因此始终清晰，不受 `max_side` 限制。像素数最多等于窗口的像素数，但不少于 400 万，也不超过 1600 万。
 - 大小变化后重新绘制。变化停下来才开始画，新图画完之前一直显示旧图。`Shown` 状态不变。
-- 桌面端在 UI 线程上分段绘制，每帧用 4 毫秒，没有其他更新时用 8 毫秒。读取文件不分段，最坏的文件可能占用约一秒。
+- 在 UI 线程上分段绘制，每帧用 4 毫秒，没有其他更新时用 8 毫秒。读取文件不分段，普通图标在几毫秒内，最坏的文件约占用 0.7 秒。
+- 每个文件只读取一次。读取的结果随文件留在缓存里，计入缓存预算，换大小时直接重画。失败的文件不会换个大小再试。
 - 自身尺寸来自 `width`、`height` 或 `viewBox`，都没有时为 300 × 150。`width` 和 `height` 按样式表层叠后的结果计算，各平台一致。根元素的 `min-width`、`max-height`、内外边距和边框不影响尺寸。文件头不含尺寸，所以先是 `Loading(None)`。
 - `currentColor` 为黑色。需要跟随主题颜色的图标用 `graphics.svg`。
-- 桌面端的文字使用系统字体的轮廓，彩色表情不画。支持的内容见[矢量绘制](vector.md#支持的内容)。不支持的内容会略过，不算失败，可以用 `@graphics.read_svg(ui.driver, source).unsupported` 查看。
+- 桌面端的文字使用系统字体的轮廓，彩色表情不画。**浏览器不提供字体轮廓，所以 Web 上不画文字**，`unsupported` 会列出 `text`。需要在 Web 上显示的文字请先转成路径。支持的内容见[矢量绘制](vector.md#支持的内容)。不支持的内容会略过，不算失败，可以用 `@graphics.read_svg(ui.driver, source).unsupported` 查看。
 
 **来自网络的 SVG 按不可信文件处理。它不执行脚本，也不加载文件以外的任何内容**，包括图片、字体和样式表。单个文件的计算量和内存有上限，超过后得到 `TooComplex`，应用可以照常显示占位。
 
-内嵌图片的像素合计最多 1600 万，按文件头计算，在解码之前检查。内嵌的 GIF 不画，因为它的第一帧可能比文件头写的大。相同的图片只算一次。桌面端一次解码一张，SVG 换大小重画时不再解码。为此解码后的内嵌图片一直保留到缓存交出这个 SVG 的表面，它们的内存计入缓存预算，每个 SVG 最多约 64 MB。
+内嵌图片的像素合计最多 1600 万，按文件头计算，在解码之前检查。内嵌的 GIF 不画，因为它的第一帧可能比文件头写的大。相同的图片只算一次。一次解码一张，SVG 换大小重画时不再解码。为此解码后的内嵌图片和读取的结果一起保留，每个 SVG 最多约 64 MB，也计入缓存预算。
 
-浏览器绘制时，交给它的文件只保留能够核对的内容，并在交出的文本上统计引用展开后的元素数：
-
-- 引用只接受 `#名称` 和 `url(#名称)`，名称由字母、数字和 `-`、`_`、`.`、`:` 组成。属性里带引号、转义、注释或变量的写法一律移除，连同它的填充、遮罩或引用一起不画。含反斜杠或 `@import` 的样式表整张移除。
-- 脚本、动画、`foreignObject`、外部图片、CSS 滤镜函数、除 `@media` 以外的 @ 规则，以及 `:hover` 一类的状态选择器也会移除。
-- 移除的内容写入浏览器控制台。循环引用在闭合处断开，与浏览器的画法相同。
-
-已在 Chromium 和 WebKit 上检查，Firefox 尚未检查。
+Web 上已在 Chromium 和 WebKit 中检查，Firefox 尚未检查。
 
 ## 缓存
 
@@ -291,7 +286,7 @@ import { connectImages } from "./js/image_decoder.mjs";
 await startApp(canvas, mirror, wasmURL, { setup: connectImages });
 ```
 
-只用画布时省去这两步。接口见 [Web ABI](../platform/web/WEB_ABI.md#11-optional-image-decoder)。
+只用画布，或只显示不含内嵌图片的 SVG 时，省去这两步。接口见 [Web ABI](../platform/web/WEB_ABI.md#11-optional-image-decoder)。
 
 自定义宿主在第一帧之前调用 `driver.set_surface_host(Some(@signal.SurfaceHost::new(pixels, icons~, images~)))`，关闭窗口时传入 `None`。
 

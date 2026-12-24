@@ -120,7 +120,7 @@
 | Plot、Charts | 有 | [图表](charts.md)支持组合图形、双轴、键盘、提示和受控图例，见目录第 302 页 |
 | Image、GIF | 有 | `Ui::image` 支持 PNG、JPEG、WebP、GIF、SVG，按需解码、按预算缓存。Windows 的 WebP 依赖系统解码器，见[图片与画布](images.md) |
 | Canvas | 有 | `Ui::canvas` 按设备像素自绘，`graphics.drawing` 用点，数据变化时重画 |
-| SVG、Path | 部分 | `vector` 包用纯 MoonBit 把路径、描边和 SVG 画进位图，见[矢量绘制](vector.md)。SVG 支持样式表、遮罩、图案、标记、混合和常用滤镜，文字用系统字体的轮廓。`Ui::image` 启用后可以直接打开 SVG，见[图片与画布](images.md#svg)和目录第 307 页。`graphics.svg` 跟随主题和布局 |
+| SVG、Path | 部分 | `vector` 包用纯 MoonBit 把路径、描边和 SVG 画进位图，见[矢量绘制](vector.md)。SVG 支持样式表、遮罩、图案、标记、混合和常用滤镜，文字用系统字体的轮廓，Web 上不画文字。`Ui::image` 启用后可以直接打开 SVG，见[图片与画布](images.md#svg)和目录第 307 页。`graphics.svg` 跟随主题和布局 |
 | Gradient、Pattern | 有 | `Ui::gradient`、`Ui::stripes` 给任意方块画线性、径向、锥形渐变或斜线，也能画在文字和边框上，可移动，见[渐变与图案背景](box-fill.md)和目录第 306 页。`Ui::soft_picture` 画多点融色和云雾，`Ui::tiled` 重复位图，自带细颗粒 |
 | Backdrop blur | 有 | `PaintStyle.backdrop_blur_pt` 模糊面板身后的内容，见[背景模糊](box-fill.md#背景模糊)和目录第 306 页。只模糊本窗口的内容，压在宿主视图上时显示纯色，还没有窗口级的系统材质 |
 | Path stroke | 有 | `Ui::strokes` 由宿主直接画直线、三次曲线、虚线和渐细线，自带命中判断，见[线条](strokes.md)和目录第 302 页。端点是平头或圆头，没有填充路径 |

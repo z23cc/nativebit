@@ -1,0 +1,16 @@
+import {
+  "moonbitlang/core/encoding/utf8",
+  "z23cc/nativebit" @nb,
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/graphics",
+  "z23cc/nativebit/platform/web_core",
+}
+
+supported_targets = "wasm-gc"
+
+pkgtype(kind: "foreign_library")
+
+options(
+  link: { "wasm-gc": { "use-js-builtin-string": true } },
+)

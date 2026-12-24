@@ -2,12 +2,12 @@
 /// Lets `Ui::image`, and every other image of this window, show SVG files. Call it once per window,
 /// before or after the images are made. `false` when it was called before.
 ///
-/// Text needs the outlines of a host that has them, as macOS and Windows do. PNG, JPEG and other
-/// pictures inside of the SVG come from the decoder of the host. Nothing is loaded from outside of
-/// the file, and one that asks for too much ends as `ImageError::TooComplex`.
+/// Text needs the outlines of a host that has them, as macOS and Windows do. A browser gives none,
+/// so text is left out there. PNG, JPEG and other pictures inside of the SVG come from the decoder of
+/// the host. Nothing is loaded from outside of the file, and one that asks for too much ends as
+/// `ImageError::TooComplex`.
 ///
-/// A browser draws SVG files itself and needs no call. An image that failed before the call stays
-/// so until `ImageCache::reload`.
+/// An image that failed before the call stays so until `ImageCache::reload`.
 pub fn install_svg(driver : @signal.SceneDriver) -> Bool {
   driver.wrap_images(host => SvgImagePort::new(host))
 }

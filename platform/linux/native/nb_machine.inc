@@ -3,7 +3,9 @@ constexpr char loginName[]="org.freedesktop.login1", loginPath[]="/org/freedeskt
 constexpr char saverName[]="org.freedesktop.ScreenSaver", saverPath[]="/org/freedesktop/ScreenSaver";
 constexpr char upower[]="org.freedesktop.UPower",powerPath[]="/org/freedesktop/UPower";
 constexpr char displayPath[]="/org/freedesktop/UPower/devices/DisplayDevice";
+struct Shortcuts;
 struct Machine {
+  std::shared_ptr<Shortcuts> keys;
   App *app;
   int group=0;
   std::deque<int> events;
@@ -169,6 +171,4 @@ int64_t nb_machine_hold(int display,const uint16_t *s,int n) {
   return reinterpret_cast<int64_t>(lease.release());
 }
 void nb_machine_release(int64_t h) { delete reinterpret_cast<Lease *>(h); }
-int nb_machine_bind(int64_t,int,uint32_t) { return -ENOTSUP; }
-int nb_machine_login(int) { return 3; }
 }

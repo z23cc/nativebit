@@ -9,7 +9,7 @@ if pkg-config --exists dbusmenu-glib-0.4; then
   client="-DNB_DBUSMENU_CLIENT $(pkg-config --cflags --libs dbusmenu-glib-0.4)"
 fi
 "${CXX:-g++}" -std=c++17 -O2 -Wall -Wextra -Werror platform/linux/native/tests/services.cpp \
-  "$out/host.o" $(pkg-config --cflags --libs gtk4 pangofc libsecret-1) -lEGL -lGLESv2 $client -o "$out/services"
+  "$out/host.o" $(pkg-config --cflags --libs gtk4 pangofc libsecret-1 xtst x11) -lEGL -lGLESv2 $client -o "$out/services"
 mkdir -p "$HOME/bin"
 cp "$out/services" "$HOME/bin/services"
 printf 'Notes\0001.0\00042\000org.notes' | iconv -f UTF-8 -t UTF-16LE > "$HOME/bin/nativebit.info"

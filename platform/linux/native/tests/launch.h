@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <X11/extensions/XTest.h>
+#include <X11/keysym.h>
 #include <fstream>
 extern "C" {
 int nb_launch_start(const char16_t *,int);
@@ -9,6 +11,8 @@ int nb_app_info(void *);
 int nb_indicate(int64_t,uint32_t,int,int);
 int nb_recent(const char16_t *,int);
 int nb_tasks(int64_t,const uint8_t *,int);
+int nb_machine_login(int);
+int nb_machine_bind(int64_t,int,uint32_t);
 int64_t nb_machine_start(int64_t);
 int nb_machine_next(int64_t,uint16_t *,int);
 void nb_machine_stop(int64_t);
@@ -66,6 +70,55 @@ static void launch(const char *exe,int64_t app) {
   puts("LINUX_LAUNCH_ACTIONS_RECENTS_PASS");
 }
 
+static void controls(int64_t h) {
+  auto path=std::string(g_get_user_config_dir())+"/autostart/org.notes.desktop";
+  assert(!nb_machine_login(0) && !g_file_test(path.c_str(),G_FILE_TEST_EXISTS));
+  assert(nb_machine_login(2)==1 && nb_machine_login(0)==1 && nb_machine_login(2)==1);
+  g_autoptr(GKeyFile) entry=g_key_file_new();
+  assert(g_key_file_load_from_file(entry,path.c_str(),G_KEY_FILE_NONE,nullptr));
+  g_autofree char *exe=g_key_file_get_string(entry,"Desktop Entry","Exec",nullptr);
+  assert(exe && exe==std::string("\"")+g_get_home_dir()+"/bin/services\"");
+  assert(!nb_machine_login(1) && !g_file_test(path.c_str(),G_FILE_TEST_EXISTS));
+  std::ofstream(path)<<"[Desktop Entry]\nType=Application\nExec=/bin/false\nX-NativeBit=true\n";
+  for (int op:{0,1,2,3}) assert(nb_machine_login(op)==3);
+  assert(g_file_test(path.c_str(),G_FILE_TEST_EXISTS));
+  puts("LINUX_AUTOSTART_PASS");
+
+  auto x=XOpenDisplay(nullptr);
+  assert(x);
+  auto root=DefaultRootWindow(x);
+  auto key=XKeysymToKeycode(x,XK_F8);
+  auto chord=(NB_VK_F8<<8)|32;
+  XGrabKey(x,key,Mod2Mask,root,False,GrabModeAsync,GrabModeAsync);
+  XSync(x,False);
+  assert(nb_machine_bind(h,1,chord)==1);
+  XUngrabKey(x,key,Mod2Mask,root);
+  XSync(x,False);
+  assert(!nb_machine_bind(h,2,chord) && nb_machine_bind(h,3,chord)==1);
+  XSetInputFocus(x,root,RevertToParent,CurrentTime);
+  auto press=[&](int symbol) {
+    XTestFakeKeyEvent(x,XKeysymToKeycode(x,symbol),True,CurrentTime);
+    XTestFakeKeyEvent(x,XKeysymToKeycode(x,symbol),False,CurrentTime);
+    XSync(x,False);
+  };
+  press(XK_F8);
+  press(XK_F8);
+  auto end=g_get_monotonic_time()+2000000;
+  uint16_t data[2048];
+  for (int i=0;i<2;) {
+    assert(g_get_monotonic_time()<end);
+    g_main_context_iteration(nullptr,false);
+    int code=nb_machine_next(h,data,2048);
+    if (code>=1025) { assert(code==1026); ++i; }
+  }
+  assert(!nb_machine_bind(h,2,0));
+  XGrabKey(x,key,0,root,False,GrabModeAsync,GrabModeAsync);
+  XSync(x,False);
+  XCloseDisplay(x);
+  assert(!nb_machine_bind(h,4,('n'<<8)|16|NB_MOD_CTRL));
+  puts("LINUX_SHORTCUT_PASS");
+}
+
 static void machine(int64_t app) {
   auto h=nb_machine_start(app);
   assert(h);
@@ -86,6 +139,11 @@ static void machine(int64_t app) {
   }
   nb_machine_release(system);
   nb_machine_release(screen);
+  controls(h);
   nb_machine_stop(h);
+  auto x=XOpenDisplay(nullptr);
+  XGrabKey(x,XKeysymToKeycode(x,XK_n),ControlMask,DefaultRootWindow(x),False,GrabModeAsync,GrabModeAsync);
+  XSync(x,False);
+  XCloseDisplay(x);
   puts("LINUX_MACHINE_PASS");
 }

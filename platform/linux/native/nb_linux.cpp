@@ -752,6 +752,7 @@ uint32_t nb_host_offscreen_read_pixel(int64_t handle, int32_t x, int32_t y) {
 #include "nb_preferences.inc"
 #include "nb_tray.inc"
 #include "nb_launcher.inc"
+#include "nb_controls.inc"
 #include "nb_binding.inc"
 #include "nb_ime.inc"
 

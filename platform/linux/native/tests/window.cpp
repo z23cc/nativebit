@@ -7,6 +7,9 @@
 #include <string>
 #include <cstdio>
 
+extern "C" int64_t nb_machine_start(int64_t);
+extern "C" void nb_machine_stop(int64_t);
+extern "C" int nb_machine_bind(int64_t,int,uint32_t);
 extern "C" void nb_popup_screen(int64_t,float,float,float *);
 extern "C" int nb_popup_stage_plane(int64_t,int,float,float,float,float,int,const uint8_t *,int,const uint8_t *,int);
 extern "C" void nb_popup_finish(int64_t,int);
@@ -353,6 +356,11 @@ int main(int argc,char **argv) {
     return 0;
   }
   auto x11=GDK_IS_X11_DISPLAY(gdk_display_get_default());
+  if (!x11) {
+    auto m=nb_machine_start(app);
+    assert(m && nb_machine_bind(m,1,(NB_VK_F8<<8)|32)==-ENOTSUP);
+    nb_machine_stop(m);
+  }
   auto focus=gtk_window_get_focus(top);
   double options[14]={100,80,800,600,1.5};
   auto op=[&](int k){ return nb_host_window_op(app,id,k,options,nullptr,0); };

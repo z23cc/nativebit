@@ -59,6 +59,7 @@ REQUIRED = {
     "platform/linux/native/nb_pointer.inc",
     "platform/common/nb_animation.h", "platform/linux/native/nb_effect.inc", "platform/linux/native/nb_effect_draw.inc",
     "platform/linux/native/nb_launch.inc", "platform/linux/native/nb_launcher.inc",
+    "platform/linux/native/nb_controls.inc",
     "platform/linux/native/nb_machine.inc", "platform/linux/native/nb_tcp.cpp",
     "platform/linux/native/nb_files.inc", "platform/linux/native/nb_socket.cpp", "platform/linux/native/nb_connection.h",
     "platform/linux/native/nb_images.inc", "platform/linux/native/nb_http.c", "platform/linux/native/nb_linux.cpp", "platform/linux/native/nb_tray.inc",

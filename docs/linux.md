@@ -56,6 +56,7 @@ tar -xzf ../examples.tar.gz -C ..
 - 子进程使用独立进程组，主动脱离组的后代无法一并终止。交互终端用系统的 `/bin/sh` 和 POSIX PTY。WebSocket 使用 GIO 和系统 TLS，按条读取，不协商压缩，不跟随跳转。握手响应头上限为 64 KiB。
 - TCP 与 WebSocket 共用 GIO。TCP 支持明文、连接时 TLS 和显式 StartTLS，按系统信任库校验证书和主机名。读写分别超时，升级时留在流中的字节进入 TLS 握手。
 - 单实例通过会话 D-Bus 转交，服务不可用或未获确认时独立启动。无参数再次打开会报告当前窗口可见性。通知支持点击和按钮，未接入文本回复。角标、进度和提醒使用 Unity LauncherEntry，桌面可能忽略这些信号或启动任务。最近文档写入 XBEL，清理时保留其他应用的记录。
+- 全局快捷键仅支持 X11，按当前布局注册，忽略 Caps Lock 和通常位于 Mod2 的 Num Lock。Wayland 的快捷键门户需要异步用户授权，现有同步接口返回 ENOTSUP。登录启动只读写当前用户配置目录下的自有 autostart 条目，需稳定的程序路径与打包标识。
 - 网络状态来自 GNetworkMonitor，键盘布局按下一次按键的组号刷新，不提供本地化名称。电量依赖 UPower，会话与睡眠依赖 login1。屏保激活状态不能代表物理显示器断电。系统和显示器抑制分别需要 login1 和 ScreenSaver 授权。
 - HTTP 和 SSE 使用 libsoup 3，在 GTK 主循环中异步收发。程序没有使用 HTTP 时不会链接这个适配器。图片缓存遵循 `XDG_CACHE_HOME`（默认 `~/.cache`），Explorer 偏好保存在 `XDG_CONFIG_HOME`（默认 `~/.config`）下的 `nativebit-explorer`。
 - 对话框使用 GTK 和可用的桌面门户。通知、托盘、无障碍和密钥需要会话 D-Bus 及对应服务。托盘要求 StatusNotifierWatcher，GNOME 可使用 AppIndicator 扩展。密钥使用 libsecret 和 Secret Service（如 GNOME Keyring），同步调用可能等待解锁。没有对应服务时需处理不可用的结果。

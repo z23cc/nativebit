@@ -108,6 +108,8 @@ let fields = ui.with_locale(() => locale.get())
 fields.number_input(sc, body, 1UL, "金额", () => amount.get(), n => amount.set(n)) |> ignore
 fields.date_input(sc, body, 2UL, "日期", () => date.get(), d => date.set(d)) |> ignore
 ```
+价格筛选可用 `optional_number_input` 绑定 `Double?`。回车或离开时，空白提交 `None`，零提交 `Some(0.0)`，无效文本保留并报错。空白时按步进键从零起算。
+
 
 `with_locale` 同时设置组件词条、日历、日期选择器、时间框和数字框。需自定义文案时在它后面调用 `with_words`。显式 `week_start` 和 `hour12` 优先。切换时制或上下午位置会重建时间段，未完成的单个数字会丢弃。12 小时制的标签不补小时的前导零，时间框的可编辑段仍保留两位。
 

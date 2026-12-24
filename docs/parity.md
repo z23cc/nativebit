@@ -49,7 +49,7 @@
 | Date picker | 有 | `date_picker`、`date_range_picker`、`date_time_picker` 均可清空。单日和区间支持应用提供的预设，日期时间按本地钟面值比较，不带时区 |
 | Form | 有 | `FormField` 与校验。内置规则有必填 `required`、正则 `pattern`（与查找栏同一引擎，无回溯）和最短、最长长度 `min_length`、`max_length`，每条规则一条本地化消息；空值只由必填拦截 |
 | Calendar | 有 | `calendar`、`range_calendar` 按实测宽度并排显示整月。点击标题或按 Alt+↑ 逐级选择月份和年份 |
-| Number input | 有 | `number_input`，支持步进、范围、精度与按住连发 |
+| Number input | 有 | `number_input` 和可留空的 `optional_number_input`，支持步进、范围、精度与按住连发 |
 | OTP input | 有 | `otp_input`，分格输入、整段粘贴、可遮盖 |
 | Time field | 有 | `time_field`，时、分、秒与上下午分段编辑 |
 | 地区格式 | 有 | [按需导入的地区格式](language.md#按需导入的地区格式)，日历和输入框共用 Locale |

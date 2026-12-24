@@ -215,6 +215,87 @@ pub fn Ui::number_input(
   show_label~ : Bool = true,
   width~ : Float = 200.0,
 ) -> @signal.NodeHandle {
+  self.number_field(
+    sc,
+    parent,
+    key,
+    label,
+    () => Some(value()),
+    v => if v is Some(n) { on_change(n) },
+    false,
+    min?,
+    max?,
+    step~,
+    precision?,
+    enabled~,
+    error~,
+    invalid_message?,
+    show_label~,
+    width~,
+  )
+}
+
+///|
+/// Like number_input, with None for a blank commit. A step from blank starts
+/// at zero. A malformed draft stays invalid and never calls on_change.
+pub fn Ui::optional_number_input(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+  label : String,
+  value : () -> Double?,
+  on_change : (Double?) -> Unit,
+  min? : Double,
+  max? : Double,
+  step~ : Double = 1.0,
+  precision? : Int32,
+  enabled~ : () -> Bool = always,
+  error~ : () -> String = no_error,
+  invalid_message? : String,
+  show_label~ : Bool = true,
+  width~ : Float = 200.0,
+) -> @signal.NodeHandle {
+  self.number_field(
+    sc,
+    parent,
+    key,
+    label,
+    value,
+    on_change,
+    true,
+    min?,
+    max?,
+    step~,
+    precision?,
+    enabled~,
+    error~,
+    invalid_message?,
+    show_label~,
+    width~,
+  )
+}
+
+///|
+fn Ui::number_field(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+  label : String,
+  value : () -> Double?,
+  on_change : (Double?) -> Unit,
+  optional : Bool,
+  min? : Double,
+  max? : Double,
+  step~ : Double = 1.0,
+  precision? : Int32,
+  enabled~ : () -> Bool = always,
+  error~ : () -> String = no_error,
+  invalid_message? : String,
+  show_label~ : Bool = true,
+  width~ : Float = 200.0,
+) -> @signal.NodeHandle {
   let spec = NumberSpec::new(
     precision.map(n => n.max(0).min(10)),
     step,
@@ -223,7 +304,8 @@ pub fn Ui::number_input(
   )
   let graph = sc.graph()
   let (buffer, draft, refused, reset) = self.formatted_draft(sc, l => {
-    let raw = spec.show(value())
+    guard value() is Some(n) else { return "" }
+    let raw = spec.show(n)
     l.map(f => f.group(raw)).unwrap_or(raw)
   })
   let parse = () => {
@@ -240,30 +322,40 @@ pub fn Ui::number_input(
     if buffer.is_dirty() {
       parse()
     } else {
-      Decimal::of(own)
+      own.bind(v => Decimal::of(v))
     }
   }
   let refuse = () => refused.set_if_changed(true) |> ignore
-  let send = (v : Double) => {
+  let send = (v : Double?) => {
     if v != graph.untrack(value) {
       on_change(v)
     }
     reset()
   }
+  let blank = () => optional && buffer.text().trim().is_empty()
   let commit = () => {
     if buffer.is_dirty() && !buffer.is_composing() {
+      if blank() {
+        send(None)
+        return
+      }
       match parse().bind(v => spec.settle(v)) {
-        Some(v) => send(v)
+        Some(v) => send(Some(v))
         None => refuse()
       }
     }
   }
   let move_by = (steps : Int32) => {
     if !buffer.is_composing() {
-      match graph.untrack(current) {
+      let start = if blank() {
+        Decimal::of(0.0)
+      } else {
+        graph.untrack(current)
+      }
+      match start {
         Some(v) =>
           if spec.settle(v.plus(steps, spec.step)) is Some(next) {
-            send(next)
+            send(Some(next))
           }
         None => refuse()
       }
@@ -272,7 +364,7 @@ pub fn Ui::number_input(
   let message = () => {
     if refused.get() {
       buffer.display() |> ignore
-      if parse() is None {
+      if !blank() && parse() is None {
         return invalid_message.unwrap_or_else(() => {
           self.word(InvalidNumber, "Enter a number")
         })
@@ -322,7 +414,12 @@ pub fn Ui::number_input(
   sc.effect(() => {
     let lo = spec.min.bind(d => d.to_double())
     let hi = spec.max.bind(d => d.to_double()).map(h => h.max(lo.unwrap_or(h)))
-    let v = current().bind(d => spec.settle(d)).unwrap_or(value())
+    let number = current().bind(d => spec.settle(d))
+    let shown = if number is None { value() } else { number }
+    guard !blank() && shown is Some(v) else {
+      self.driver.set_ax_role(field, Some(TextField)) |> ignore
+      return
+    }
     let bounded = v.max(lo.unwrap_or(v))
     let range = @signal.AxRange::optional(
       bounded.min(hi.unwrap_or(bounded)),
@@ -360,7 +457,7 @@ pub fn Ui::number_input(
         keys.push((@engine.chord_key(0U, @engine.vk_escape), reset))
       } else if spec.min is Some(lo) && spec.max is Some(hi) {
         let go = (limit : Decimal) => {
-          () => if spec.settle(limit) is Some(v) { send(v) }
+          () => if spec.settle(limit) is Some(v) { send(Some(v)) }
         }
         keys.push((@engine.chord_key(0U, @engine.vk_home), go(lo)))
         keys.push((@engine.chord_key(0U, @engine.vk_end), go(hi)))

@@ -476,3 +476,49 @@ test "a repeating step stays stopped after cancel inside on_change, window blur 
     }
   }
 }
+
+///|
+test "optional number commits an empty filter separately from zero and invalid input" {
+  let f = fx()
+  let value : @signal.Signal[Double?] = f.scope.signal(Some(0.0))
+  let changes = []
+  let field = f.ui.optional_number_input(
+    f.scope,
+    f.root,
+    50UL,
+    "Amount",
+    () => value.get(),
+    n => {
+      changes.push(n)
+      value.set(n)
+    },
+  )
+  f.ui.button(f.scope, f.root, 51UL, () => "Next", () => ()) |> ignore
+  f.frame()
+  assert_true(f.driver.focus_id(field.id()))
+  f.frame()
+  f.driver.push_key(@signal.KeyInput::chord(f.driver.primary_mod(), 'a'))
+  |> ignore
+  f.driver.push_key(@signal.KeyInput::selector(@engine.sel_delete_backward))
+  |> ignore
+  f.frame()
+  f.step_key(@engine.vk_return)
+  assert_eq(changes, [None])
+  assert_eq(f.ax_of(field).value, "")
+  assert_false(has(f.ax_of(field).flags, ax_invalid))
+  f.driver.push_key(@signal.KeyInput::text("x")) |> ignore
+  f.step_key(@engine.vk_return)
+  assert_true(has(f.ax_of(field).flags, ax_invalid))
+  assert_eq(changes, [None])
+  f.step_key(@engine.vk_escape)
+  f.step_key(@engine.vk_up)
+  f.step_key(@engine.vk_down)
+  assert_eq(changes, [None, Some(1.0), Some(0.0)])
+  f.driver.push_key(@signal.KeyInput::chord(f.driver.primary_mod(), 'a'))
+  |> ignore
+  f.driver.push_key(@signal.KeyInput::selector(@engine.sel_delete_backward))
+  |> ignore
+  f.frame()
+  f.step_key(@engine.vk_tab)
+  assert_eq(changes, [None, Some(1.0), Some(0.0), None])
+}

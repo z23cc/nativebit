@@ -1,7 +1,7 @@
 ///|
 /// One line of text, for the function that `parse_svg` takes. The spans cover all of it.
 ///
-/// One without text asks whether the family in its only span is installed. Any numbers mean yes.
+/// One without text asks whether the family of its only span is installed. Any numbers mean yes.
 pub(all) struct FontQuery {
   text : String
   spans : Array[FontSpan]
@@ -14,8 +14,8 @@ pub(all) struct FontQuery {
 pub(all) struct FontSpan {
   /// In UTF-16 code units.
   length : Int32
-  /// Wanted font families, the first choice first. They may be generic ones like `sans-serif`.
-  families : Array[String]
+  /// The first wanted family that is installed. It may be a generic one like `sans-serif`.
+  family : String
   size : Double
   /// 1 to 1000. 400 is regular and 700 bold.
   weight : Int32
@@ -25,17 +25,16 @@ pub(all) struct FontSpan {
 }
 
 ///|
-/// `families` and `spans` as `platform/common/nb_outline.h` describes them.
+/// The families and `spans` as `platform/common/nb_outline.h` describes them.
 pub fn FontQuery::packed(q : FontQuery) -> (String, FixedArray[Double]) {
   let families = StringBuilder()
   let spans : Array[Double] = []
   let mut end = 0
   let mut names = 0
   for s in q.spans {
-    let name = s.families.join("\n")
-    families.write_string(name)
+    families.write_string(s.family)
     end += s.length
-    names += name.length()
+    names += s.family.length()
     let flags = (if s.italic { 1 } else { 0 }) |
       (if s.ligatures { 0 } else { 2 })
     spans.append([
@@ -431,8 +430,8 @@ fn Fonts::new(glyphs : (FontQuery) -> FixedArray[Double]) -> Fonts {
 }
 
 ///|
-/// The first of `names` that is installed. A file asks the host only once for each name.
-fn Fonts::first(f : Fonts, names : Array[String], work : Work) -> Array[String] {
+/// The first of `names` that is installed, or `serif`. A file asks the host only once for each name.
+fn Fonts::first(f : Fonts, names : Array[String], work : Work) -> String {
   for name in names {
     if !work.spend(8) {
       break
@@ -442,7 +441,7 @@ fn Fonts::first(f : Fonts, names : Array[String], work : Work) -> Array[String] 
       ignore(work.spend(80000))
       let span : FontSpan = {
         length: 0,
-        families: [name],
+        family: name,
         size: 16,
         weight: 400,
         italic: false,
@@ -451,10 +450,10 @@ fn Fonts::first(f : Fonts, names : Array[String], work : Work) -> Array[String] 
       !(f.glyphs)({ text: "", spans: [span], rtl: false, }).is_empty()
     })
     if found {
-      return [name]
+      return name
     }
   }
-  []
+  "serif"
 }
 
 ///|
@@ -713,7 +712,7 @@ fn Typesetter::line(
       heads.push(start)
       spans.push({
         length: owners.length() - before,
-        families: t.fonts.first(style.families, t.work),
+        family: t.fonts.first(style.families, t.work),
         size: style.size,
         weight: style.weight,
         italic: style.italic,

@@ -232,31 +232,26 @@ HRESULT system_fonts(ComPtr<IDWriteFactory> &factory, ComPtr<IDWriteFontCollecti
   return hr;
 }
 
-// The first family of the list that is installed, or an empty name.
-std::wstring installed_family(IDWriteFontCollection *fonts, const std::wstring &families) {
+// The name that the system has for a family, or an empty one when it is not installed.
+std::wstring installed_family(IDWriteFontCollection *fonts, std::wstring name) {
   static const wchar_t *const generic[][2] = {
       {L"serif", L"Times New Roman"}, {L"sans-serif", L"Arial"},     {L"monospace", L"Consolas"},
       {L"cursive", L"Comic Sans MS"}, {L"fantasy", L"Impact"},       {L"system-ui", L"Segoe UI"},
       {L"ui-sans-serif", L"Segoe UI"}, {L"-apple-system", L"Segoe UI"},
       {L"BlinkMacSystemFont", L"Segoe UI"},
   };
-  for (size_t start = 0; start < families.size();) {
-    const size_t end = std::min(families.find(L'\n', start), families.size());
-    std::wstring name = families.substr(start, end - start);
-    start = end + 1;
-    for (const auto &entry : generic) {
-      if (name == entry[0]) {
-        name = entry[1];
-        break;
-      }
-    }
-    UINT32 index = 0;
-    BOOL exists = FALSE;
-    if (!name.empty() && SUCCEEDED(fonts->FindFamilyName(name.c_str(), &index, &exists)) && exists) {
-      return name;
+  for (const auto &entry : generic) {
+    if (name == entry[0]) {
+      name = entry[1];
+      break;
     }
   }
-  return {};
+  UINT32 index = 0;
+  BOOL exists = FALSE;
+  if (FAILED(fonts->FindFamilyName(name.c_str(), &index, &exists)) || !exists) {
+    name.clear();
+  }
+  return name;
 }
 
 HRESULT put_metrics(Numbers &out, IDWriteFontCollection *fonts, const std::wstring &family,
@@ -347,10 +342,10 @@ HRESULT outline(Numbers &out, const std::wstring &text, const std::wstring &fami
     const auto flags = static_cast<int32_t>(spans[i + 4]);
     const auto style =
         (flags & NB_OUTLINE_ITALIC) != 0 ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL;
-    std::wstring family =
+    const std::wstring family =
         installed_family(fonts.Get(), families.substr(names_start, names_end - names_start));
     if (family.empty()) {
-      family = L"Times New Roman";
+      return E_INVALIDARG;
     }
     const DWRITE_TEXT_RANGE range{start, end - start};
     hr = layout->SetFontFamilyName(family.c_str(), range);

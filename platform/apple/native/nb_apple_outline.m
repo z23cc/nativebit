@@ -98,7 +98,8 @@ static CTFontRef nb_family_font(CFStringRef name, double size, int32_t weight, b
   return font;
 }
 
-static CTFontRef nb_named_font(CFStringRef name, double size, int32_t weight, bool italic) {
+static CTFontRef nb_named_font(const uint16_t *family, int32_t len, double size, int32_t weight,
+                               bool italic) {
   static const CFStringRef generic[][2] = {
       {CFSTR("serif"), CFSTR("Times")},         {CFSTR("sans-serif"), CFSTR("Helvetica")},
       {CFSTR("monospace"), CFSTR("Menlo")},     {CFSTR("cursive"), CFSTR("Apple Chancery")},
@@ -106,17 +107,21 @@ static CTFontRef nb_named_font(CFStringRef name, double size, int32_t weight, bo
       {CFSTR("-apple-system"), CFSTR("system-ui")},
       {CFSTR("BlinkMacSystemFont"), CFSTR("system-ui")},
   };
+  CFStringRef own = CFStringCreateWithCharacters(NULL, family, len);
+  CFStringRef name = own;
   for (size_t i = 0; i < sizeof(generic) / sizeof(generic[0]); i++) {
-    if (CFEqual(name, generic[i][0])) {
+    if (CFEqual(own, generic[i][0])) {
       name = generic[i][1];
-      break;
     }
   }
-  if (!CFEqual(name, CFSTR("system-ui"))) {
-    return nb_family_font(name, size, weight, italic);
+  bool system = CFEqual(name, CFSTR("system-ui"));
+  CTFontRef font = system ? NULL : nb_family_font(name, size, weight, italic);
+  CFRelease(own);
+  if (!system) {
+    return font;
   }
   // The family of the interface font cannot be looked up by its name.
-  CTFontRef font = CTFontCreateUIFontForLanguage(
+  font = CTFontCreateUIFontForLanguage(
       weight >= 600 ? kCTFontUIFontEmphasizedSystem : kCTFontUIFontSystem, size, NULL);
   if (font && italic) {
     CTFontRef slanted =
@@ -185,25 +190,6 @@ static void nb_put_run(NbNumbers *n, CTRunRef run) {
   }
 }
 
-// The first font of the list that is installed, or NULL.
-static CTFontRef nb_first_font(const uint16_t *families, int32_t len, double size, int32_t weight,
-                               bool italic) {
-  CTFontRef font = NULL;
-  CFStringRef list = CFStringCreateWithCharacters(NULL, families, len);
-  CFArrayRef names = CFStringCreateArrayBySeparatingStrings(NULL, list, CFSTR("\n"));
-  CFRelease(list);
-  if (names) {
-    for (CFIndex i = 0; !font && i < CFArrayGetCount(names); i++) {
-      CFStringRef name = CFArrayGetValueAtIndex(names, i);
-      if (CFStringGetLength(name) > 0) {
-        font = nb_named_font(name, size, weight, italic);
-      }
-    }
-    CFRelease(names);
-  }
-  return font;
-}
-
 static void nb_style_span(CFMutableAttributedStringRef line, CFRange range, CTFontRef font,
                           int32_t ligatures) {
   CFNumberRef number = CFNumberCreate(NULL, kCFNumberSInt32Type, &ligatures);
@@ -216,7 +202,7 @@ int32_t nb_host_text_outline(
     const uint16_t *text, int32_t len, const uint16_t *families, int32_t families_len,
     const double *spans, int32_t spans_len, int32_t rtl, double *out, int32_t capacity) {
   if (len == 0 && families && families_len > 0) {
-    CTFontRef font = nb_first_font(families, families_len, 16.0, 400, false);
+    CTFontRef font = nb_named_font(families, families_len, 16.0, 400, false);
     if (font) {
       CFRelease(font);
     }
@@ -246,10 +232,7 @@ int32_t nb_host_text_outline(
     int32_t weight = (int32_t)spans[i + 3];
     bool italic = (flags & NB_OUTLINE_ITALIC) != 0;
     CTFontRef font =
-        nb_first_font(families + names_start, names_end - names_start, size, weight, italic);
-    if (!font) {
-      font = nb_family_font(CFSTR("Times"), size, weight, italic);
-    }
+        nb_named_font(families + names_start, names_end - names_start, size, weight, italic);
     found = font != NULL;
     if (found) {
       nb_put_metrics(&n, font, size);

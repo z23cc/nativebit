@@ -25,7 +25,19 @@ fn outline_of(
 
 ///|
 test "CoreText answers the outline of a letter" {
-  let (count, width, n) = outline_of("I", "Missing Family\nHelvetica")
+  let installed = name => {
+    @engine.OutlinePort::outline(
+      @macos_host.MacosOutlinePort::{ },
+      "",
+      families=name,
+      spans=[0, name.length().to_double(), 16, 400, 0],
+      rtl=false,
+    )
+    is [_, ..]
+  }
+  assert_true(installed("Helvetica") && installed("system-ui"))
+  assert_false(installed("Missing Family"))
+  let (count, width, n) = outline_of("I", "Helvetica")
   assert_eq(count, 1)
   assert_true(width > 20 && width < 35)
   // It stands on the baseline and is as high as a capital letter.

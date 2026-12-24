@@ -1598,18 +1598,21 @@ int64_t blur_app = 0;
 
 void test_outlines() {
   const uint16_t text[]{'I'};
-  const uint16_t families[]{'?', '\n', 'A', 'r', 'i', 'a', 'l'};
+  const uint16_t family[]{'A', 'r', 'i', 'a', 'l'};
   std::vector<double> n(4096);
   const auto capacity = static_cast<int32_t>(n.size());
-  double span[]{1.0, 7.0, 100.0, 400.0, 0.0};
-  const int32_t count = nb_host_text_outline(text, 1, families, 7, span, 5, 0, n.data(), capacity);
+  double span[]{1.0, 5.0, 100.0, 400.0, 0.0};
+  const int32_t count = nb_host_text_outline(text, 1, family, 5, span, 5, 0, n.data(), capacity);
   CHECK(count > 20 && count <= capacity);
   CHECK(n[0] > 20.0 && n[0] < 35.0);
   CHECK(n[1] > 60.0 && n[2] > 10.0 && n[3] > 40.0 && n[4] > 0.0);
   CHECK(n[9] == 1.0 && n[10] == 0.0 && std::abs(n[11]) < 0.01 && n[14] >= 5.0 && n[15] == 0.0);
-  CHECK(nb_host_text_outline(text, 1, families, 7, span, 5, 0, n.data(), 4) == count);
+  CHECK(nb_host_text_outline(text, 1, family, 5, span, 5, 0, n.data(), 4) == count);
   span[2] = 0.0;
-  CHECK(nb_host_text_outline(text, 1, families, 7, span, 5, 0, n.data(), capacity) == 0);
+  CHECK(nb_host_text_outline(text, 1, family, 5, span, 5, 0, n.data(), capacity) == 0);
+  // Without text it says whether the family is there.
+  CHECK(nb_host_text_outline(nullptr, 0, family, 5, nullptr, 0, 0, nullptr, 0) == 1);
+  CHECK(nb_host_text_outline(nullptr, 0, family, 2, nullptr, 0, 0, nullptr, 0) == 0);
 
   // Two letters from the right, the second in another font: it stands on the left.
   const uint16_t hebrew[]{0x5d0, 0x5d1};

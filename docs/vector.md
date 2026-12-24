@@ -53,7 +53,7 @@ svg.render(canvas, { x: 0, y: 0, w: 24, h: 24 }, ink)
 
 ### 文字
 
-文字用字体的轮廓画出，要由宿主提供轮廓。macOS 用 CoreText，Windows 用 DirectWrite。在窗口里用 `@graphics.read_svg(ui.driver, source)` 解析即可。直接调用时给 `parse_svg` 传 `glyphs`，它每次收到完整的一行，包括文字、方向和各段的字体列表、字号与字重，返回[约定的轮廓数据](../platform/common/nb_outline.h)。各段字体不同时也由宿主统一排列左右顺序。没有提供时文字不画，`text` 列在 `unsupported`。
+文字用字体的轮廓画出，要由宿主提供轮廓。macOS 用 CoreText，Windows 用 DirectWrite，Web 没有。在窗口里用 `@graphics.read_svg(ui.driver, source)` 解析即可。直接调用时给 `parse_svg` 传 `glyphs`，它每次收到完整的一行，包括文字、方向和各段的字体、字号与字重，返回[约定的轮廓数据](../platform/common/nb_outline.h)。文字为空时只问列出的字体是否已安装，每个文件对每个名称最多问一次。各段字体不同时也由宿主统一排列左右顺序。没有提供时文字不画，`text` 列在 `unsupported`。
 
 `use` 每次引用文字，都按引用处的字体样式和视口重新排版，并计入工作量。`tspan` 的 `opacity`、`clip-path`、`mask`、`filter` 和 `mix-blend-mode` 作用于其中全部文字的整体，与 Chromium 和 WebKit 相同。
 
@@ -82,7 +82,18 @@ while !job.step(() => out_of_time()) {
 }
 ```
 
-`SvgError::Invalid(position)` 表示格式错误。路径数据有错时画到出错的位置为止，不报错。`SvgError::Limit(position, reason)` 表示超过上限。单个文件从解析到画完共用一份工作量，约相当于 1.3 亿个像素操作，引用成倍展开时会在此停下。另有输入 4194304 个 UTF-16 单元、嵌套 256 层、200000 个元素和图层内存的上限。绘制中途超限时画布上留有部分内容，清空后可以继续使用。
+`SvgError::Invalid(position)` 表示格式错误。路径数据有错时画到出错的位置为止，不报错。`SvgError::Limit(position, reason)` 表示超过上限。绘制中途超限时画布上留有部分内容，清空后可以继续使用。
+
+| 上限 | 数值 |
+|---|---|
+| 输入 | 4194304 个 UTF-16 单元，200000 个元素 |
+| 嵌套 | 128 层，内嵌的 SVG 和 `use` 的引用一并计算 |
+| 解析 | 6700 万个工作单位，一个单位约 10 纳秒 |
+| 每次绘制 | 1.34 亿个工作单位，每个 `SvgJob` 单独计算，因此反复换大小重画不会累计 |
+| 解析后保留的内存 | 128 MB，`svg.bytes` 是单个文件的估计值 |
+| 绘制时的图层内存 | 画布的 6 倍，不少于 64 MB |
+
+工作量在做事的地方按实测耗时计算。例如纯色的一个像素算 1，径向渐变逐像素计算时算 8，图案算 5，混合模式算 3，样式表按每条规则与元素的比较次数计算。引用成倍展开时会在此停下。
 
 ### 已知差异
 

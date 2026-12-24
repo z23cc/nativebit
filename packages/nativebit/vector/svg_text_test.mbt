@@ -190,7 +190,7 @@ test "the font shorthand and the font properties reach the host" {
   ignore(
     @vector.parse_svg("<svg xmlns='http://www.w3.org/2000/svg'>\{body}</svg>", glyphs=q => {
       if q.text == "" {
-        names.push(q.spans[0].families[0])
+        names.push(q.spans[0].family)
         return if names.last() is Some("Serif") { [] } else { [1] }
       }
       seen.push(q)

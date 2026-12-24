@@ -93,7 +93,7 @@ pub fn FontQuery::packed(Self) -> (String, FixedArray[Double])
 
 pub(all) struct FontSpan {
   length : Int32
-  families : Array[String]
+  family : String
   size : Double
   weight : Int32
   italic : Bool

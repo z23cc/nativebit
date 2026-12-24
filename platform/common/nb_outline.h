@@ -13,20 +13,19 @@ extern "C" {
 #define NB_OUTLINE_ITALIC 1
 #define NB_OUTLINE_NO_LIGATURES 2
 
-// How many numbers a span has, and how many the answer has for its font.
+// How many numbers a span has.
 #define NB_OUTLINE_SPAN 5
-#define NB_OUTLINE_METRICS 8
 
 // `text` is one line. The host puts its letters in order, from the right with `rtl`. Every span of
-// it has one font, and is these numbers: where it ends in `text`, where its families end in
-// `families`, the size, the weight and the flags above. A span begins where the last one ended.
+// it has one font, and is these numbers: where it ends in `text`, where the name of its family ends
+// in `families`, the size, the weight and the flags above. A span begins where the last one ended.
 //
-// `families` are names split by '\n', the first choice first. `serif`, `sans-serif`, `monospace`,
-// `cursive`, `fantasy` and `system-ui` are generic. A letter that no font of the list has comes
-// from another font of the system.
+// `serif`, `sans-serif`, `monospace`, `cursive`, `fantasy` and `system-ui` are generic names. A
+// letter that the font does not have comes from another font of the system.
 //
-// Answers how many numbers the text takes, or 0 when it cannot be laid out. They are written only
-// when `capacity` is enough. All lengths are in the unit of the size, with y pointing down:
+// Answers how many numbers the text takes, or 0 when a family is not installed or the text cannot be
+// laid out. They are written only when `capacity` is enough. All lengths are in the unit of the
+// size, with y pointing down:
 //   the width of the line, then for the font of each span: ascent, descent, x height,
 //   the middle of an underline below the baseline, of a strike above it, the thickness of both,
 //   how far a subscript goes down and a superscript up,
@@ -35,8 +34,7 @@ extern "C" {
 //   outline, the count of path commands, and each command with its points from the origin:
 //   0 move x y, 1 line x y, 2 quadratic x1 y1 x y, 3 cubic x1 y1 x2 y2 x y, 4 close.
 //
-// Without text it takes one span that ends at 0, and answers 1 when a font of its families is
-// installed and 0 when none is.
+// Without text it answers 1 when the family that `families` names is installed, and else 0.
 int32_t nb_host_text_outline(
     const uint16_t *text, int32_t len, const uint16_t *families, int32_t families_len,
     const double *spans, int32_t spans_len, int32_t rtl, double *out, int32_t capacity);

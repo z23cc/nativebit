@@ -79,11 +79,11 @@ ui.image(
 |---|---|---|---|
 | macOS | ImageIO | 支持 | 先调用 `@graphics.install_svg(ui.driver)` |
 | Windows | WIC | 需要系统安装 WebP 扩展，否则返回 `Unsupported(Webp)` | 先调用 `@graphics.install_svg(ui.driver)` |
-| Web | `createImageBitmap`，动图用 `ImageDecoder` | 支持 | 先调用 `@graphics.install_svg(ui.driver)`，不画文字 |
+| Web | `createImageBitmap`，动图用 `ImageDecoder` | 支持 | 先调用 `@graphics.install_svg(ui.driver)`，文字要另外启用，见 [SVG](#svg) |
 
 ## SVG
 
-SVG 在所有平台上都由 `vector` 包绘制，除文字外画面相同，上限也相同，要在每个窗口里启用一次。不调用就不会链接这部分代码，只显示 PNG 的应用不包含解析器和滤镜。Web 应用启用后约增加 311 KB，gzip 后 132 KB。启用之前已经失败的 SVG 不会自动重试，启用后要用 `ImageCache::reload` 重新加载。
+SVG 在所有平台上都由 `vector` 包绘制，除文字的字形外画面相同，上限也相同，要在每个窗口里启用一次。不调用就不会链接这部分代码，只显示 PNG 的应用不包含解析器和滤镜。Web 应用启用后约增加 311 KB，gzip 后 132 KB。启用之前已经失败的 SVG 不会自动重试，启用后要用 `ImageCache::reload` 重新加载。
 
 ```moonbit
 @graphics.install_svg(ui.driver) |> ignore
@@ -96,7 +96,7 @@ ui.image(sc, parent, () => Data("logo", logo_svg), alt="标志")
 - 每个文件只读取一次。读取的结果随文件留在缓存里，计入缓存预算，换大小时直接重画。失败的文件不会换个大小再试。
 - 自身尺寸来自 `width`、`height` 或 `viewBox`，都没有时为 300 × 150。`width` 和 `height` 按样式表层叠后的结果计算，各平台一致。根元素的 `min-width`、`max-height`、内外边距和边框不影响尺寸。文件头不含尺寸，所以先是 `Loading(None)`。
 - `currentColor` 为黑色。需要跟随主题颜色的图标用 `graphics.svg`。
-- 桌面端的文字使用系统字体的轮廓，彩色表情不画。**浏览器不提供字体轮廓，所以 Web 上不画文字**，`unsupported` 会列出 `text`。需要在 Web 上显示的文字请先转成路径。支持的内容见[矢量绘制](vector.md#支持的内容)。不支持的内容会略过，不算失败，可以用 `@graphics.read_svg(ui.driver, source).unsupported` 查看。
+- 文字使用系统字体的轮廓，彩色表情不画。**Web 上要[多做两步](#web-上的-svg-文字)才画文字**，否则 `unsupported` 会列出 `text`。支持的内容见[矢量绘制](vector.md#支持的内容)。不支持的内容会略过，不算失败，可以用 `@graphics.read_svg(ui.driver, source).unsupported` 查看。
 - 窗口的字体变化后，含文字的 SVG 会重新读取并重画，画好之前图片暂时空白。不含文字的 SVG 不受影响。
 
 **来自网络的 SVG 按不可信文件处理。它不执行脚本，也不加载文件以外的任何内容**，包括图片、字体和样式表。单个文件的计算量和内存有上限，超过后得到 `TooComplex`，应用可以照常显示占位。
@@ -288,6 +288,44 @@ await startApp(canvas, mirror, wasmURL, { setup: connectImages });
 ```
 
 只用画布，或只显示不含内嵌图片的 SVG 时，省去这两步。接口见 [Web ABI](../platform/web/WEB_ABI.md#11-optional-image-decoder)。
+
+### Web 上的 SVG 文字
+
+浏览器不提供字体轮廓。`text_outlines.mjs` 把每个字母放大画一次，描出它的轮廓，之后与桌面端的文字走同一条路径：渐变、描边、裁剪、遮罩和滤镜都照常生效。入口传入 `outlines`：
+
+```moonbit
+let driver : @host.SignalWebEntry[App] = @host.SignalWebEntry::with_surfaces(
+  app => app.host(),
+  outlines=@web_core.web_outlines,
+)
+```
+
+`web/app.mjs` 连接对应的模块。同时显示图片文件时合并两者：
+
+```js
+import { connectImages } from "./js/image_decoder.mjs";
+import { connectOutlines } from "./js/text_outlines.mjs";
+
+function setup(context) {
+  const images = connectImages(context), outlines = connectOutlines();
+  return {
+    imports: { ...images.imports, ...outlines.imports },
+    dispose() {
+      images.dispose();
+      outlines.dispose();
+    },
+  };
+}
+```
+
+- 显示 SVG 的应用增加约 4 KB 的 WebAssembly 和 15 KB 的脚本，gzip 后共约 8 KB。
+- 每个字体和字号中的新字母约需 0.2 至 0.3 毫秒，再次出现时约 0.02 毫秒。页面上第一行文字约 10 毫秒，之后的一行通常不到 5 毫秒。
+- 文字的上限比桌面端低。一个文件最多约有 1,900 个不同的字母。重复的字母便宜得多，合计约为英文 14,000 个、中文 7,000 个或阿拉伯文 6,600 个，超过后得到 `TooComplex`。读取这样的文件约占用界面线程 0.5 秒。
+- 上标、下标和文字装饰线的位置，浏览器不提供，使用多数字体的数值。文字不使用连字。
+- 阿拉伯文、叙利亚文、蒙古文和西非书面文（N'Ko）的一个词是一个整体，词内的字母不能单独旋转或上色。
+- 只在 macOS 的 Chromium 和 WebKit 上检查过。
+
+接口见 [Web ABI](../platform/web/WEB_ABI.md#19-optional-text-outlines)。
 
 自定义宿主在第一帧之前调用 `driver.set_surface_host(Some(@signal.SurfaceHost::new(pixels, icons~, images~)))`，关闭窗口时传入 `None`。
 

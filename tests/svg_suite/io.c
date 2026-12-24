@@ -1,5 +1,8 @@
 #include <stdio.h>
 #include "moonbit.h"
+#ifndef _WIN32
+#include <dlfcn.h>
+#endif
 
 /* The path ends with a zero. A file that cannot be read is empty. */
 MOONBIT_FFI_EXPORT moonbit_bytes_t suite_read(moonbit_bytes_t path) {
@@ -19,4 +22,25 @@ MOONBIT_FFI_EXPORT int32_t suite_write(moonbit_bytes_t path, uint8_t *data, int3
   if (!f) return 0;
   size_t done = fwrite(data, 1, n, f);
   return fclose(f) == 0 && done == (size_t)n;
+}
+
+/* Outlines come from a host library that only --text builds, so that nothing else has to link one. */
+typedef int32_t (*outline_fn)(const uint16_t *, int32_t, const uint16_t *, int32_t, double, int32_t,
+                              int32_t, double *, int32_t);
+static outline_fn outline;
+
+MOONBIT_FFI_EXPORT int32_t suite_load(moonbit_bytes_t library, moonbit_bytes_t fonts) {
+#ifndef _WIN32
+  void *lib = dlopen((const char *)library, RTLD_NOW);
+  void (*add_fonts)(const char *) = lib ? (void (*)(const char *))dlsym(lib, "suite_fonts") : 0;
+  outline = lib ? (outline_fn)dlsym(lib, "nb_host_text_outline") : 0;
+  if (add_fonts) add_fonts((const char *)fonts);
+#endif
+  return outline != 0;
+}
+
+MOONBIT_FFI_EXPORT int32_t suite_outline(moonbit_string_t text, moonbit_string_t families, double size,
+                                         int32_t weight, int32_t flags, double *out) {
+  return outline(text, Moonbit_array_length(text), families, Moonbit_array_length(families), size,
+                 weight, flags, out, Moonbit_array_length(out));
 }

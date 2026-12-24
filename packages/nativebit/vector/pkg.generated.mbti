@@ -6,7 +6,7 @@ import {
 }
 
 // Values
-pub fn parse_svg(String) -> Svg raise SvgError
+pub fn parse_svg(String, glyphs? : (FontQuery) -> FixedArray[Double]) -> Svg raise SvgError
 
 // Errors
 pub suberror BitmapError {
@@ -82,6 +82,16 @@ pub(all) enum FillRule {
 pub(all) enum Filter {
   Nearest
   Linear
+}
+
+pub(all) struct FontQuery {
+  text : String
+  families : Array[String]
+  size : Double
+  weight : Int32
+  italic : Bool
+  ligatures : Bool
+  rtl : Bool
 }
 
 pub(all) enum Join {

@@ -1596,6 +1596,21 @@ int64_t blur_app = 0;
 
 } // namespace
 
+void test_outlines() {
+  const uint16_t text[]{'I'};
+  const uint16_t families[]{'?', '\n', 'A', 'r', 'i', 'a', 'l'};
+  std::vector<double> n(4096);
+  const auto capacity = static_cast<int32_t>(n.size());
+  const int32_t count =
+      nb_host_text_outline(text, 1, families, 7, 100.0, 400, 0, n.data(), capacity);
+  CHECK(count > 20 && count <= capacity);
+  CHECK(n[0] > 20.0 && n[0] < 35.0);
+  CHECK(n[1] > 60.0 && n[2] > 10.0 && n[3] > 40.0 && n[4] > 0.0);
+  CHECK(n[9] == 1.0 && n[10] == 0.0 && std::abs(n[11]) < 0.01 && n[14] >= 5.0 && n[15] == 0.0);
+  CHECK(nb_host_text_outline(text, 1, families, 7, 100.0, 400, 0, n.data(), 4) == count);
+  CHECK(nb_host_text_outline(text, 1, families, 7, 0.0, 400, 0, n.data(), capacity) == 0);
+}
+
 int main() {
   const int64_t app = nb_host_app_create_warp();
   CHECK(app != 0 && nb_host_app_is_warp(app) == 1 && nb_host_app_d3d11_available(app) == 1);
@@ -1637,6 +1652,7 @@ int main() {
   test_images(app);
   nb_host_offscreen_destroy(target);
   nb_host_app_destroy(app);
+  test_outlines();
   std::puts("WIN_RENDER_DWRITE_TEST_PASS");
   return EXIT_SUCCESS;
 }

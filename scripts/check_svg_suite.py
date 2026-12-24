@@ -3,6 +3,9 @@
 
     python3 -B scripts/check_svg_suite.py          the files in tests/svg_suite/files
     python3 -B scripts/check_svg_suite.py --all    the whole suite, fetched into _build once
+    python3 -B scripts/check_svg_suite.py --text   its text files with its fonts, on macOS
+
+The first two leave text out: it needs the fonts of a host. The last one only counts.
 
 A file passes when at most 0.2% of its pixels are off by more than 35 of 255 in a channel, which
 is what two ways to count coverage can give at an edge, its mean error is at most 1, and no more
@@ -34,6 +37,7 @@ HOME = ROOT / "tests" / "svg_suite"
 REPOSITORY = "https://github.com/linebender/resvg"
 COMMIT = "d08bae066591076d8a77abf5b834ad19b91ea9c2"
 SUITE = "crates/resvg/tests/tests"
+FONTS = "crates/resvg/tests/fonts"
 # Not supported as a whole, so a file of these says nothing about a mistake.
 LEFT_OUT = {
     "filters/" + name
@@ -41,6 +45,14 @@ LEFT_OUT = {
         "feConvolveMatrix feDiffuseLighting feDisplacementMap feDistantLight feImage"
         " fePointLight feSpecularLighting feSpotLight feTile feTurbulence filter-functions"
         " enable-background"
+    ).split()
+}
+TEXT_LEFT_OUT = {
+    "text/" + name
+    for name in (
+        "color-font font-feature-settings font-kerning font-size-adjust font-stretch font-variant"
+        " font-variant-numeric font-variation-settings glyph-orientation-horizontal"
+        " glyph-orientation-vertical kerning textPath tref unicode-bidi writing-mode"
     ).split()
 }
 EDGE = 35
@@ -193,13 +205,13 @@ def compare(job: tuple[str, str]) -> tuple[bool, str]:
 
 def fetch() -> Path:
     home = ROOT / "_build" / "svg_suite" / COMMIT
-    if not (home / SUITE).is_dir():
+    if not (home / FONTS).is_dir():
         shutil.rmtree(home, ignore_errors=True)
         home.mkdir(parents=True)
         for args in (
             ["init", "-q"],
             ["remote", "add", "origin", REPOSITORY],
-            ["sparse-checkout", "set", SUITE],
+            ["sparse-checkout", "set", SUITE, FONTS],
             ["fetch", "-q", "--depth=1", "--filter=blob:none", "origin", COMMIT],
             ["checkout", "-q", "FETCH_HEAD"],
         ):
@@ -207,13 +219,26 @@ def fetch() -> Path:
     return home / SUITE
 
 
+def text_library(out: Path, files: Path) -> list[str]:
+    """The arguments that let the program draw text."""
+    library = out / "outline.dylib"
+    subprocess.run(
+        ["clang", "-O2", "-dynamiclib", "platform/apple/native/nb_apple_outline.m", "tests/svg_suite/fonts_mac.c",
+         "-framework", "CoreText", "-framework", "CoreFoundation", "-framework", "CoreGraphics", "-o", str(library)],
+        cwd=ROOT, check=True,
+    )
+    fonts = sorted(p for p in (files.parent / "fonts").iterdir() if p.suffix in (".ttf", ".otf"))
+    return [str(library), *map(str, fonts)]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--all", action="store_true", help="fetch and run the whole suite")
+    parser.add_argument("--text", action="store_true", help="run the text files of the whole suite")
     parser.add_argument("-v", "--verbose", action="store_true", help="list every file that differs")
     parser.add_argument("--sizes", action="store_true", help="list how far off the passing files are")
     args = parser.parse_args()
-    files = fetch() if args.all else HOME / "files"
+    files = fetch() if args.all or args.text else HOME / "files"
     known = {}
     for line in (HOME / "known.tsv").read_text(encoding="utf-8").splitlines():
         if line and not line.startswith("#"):
@@ -224,7 +249,8 @@ def main() -> int:
     names = [
         name
         for name in sorted(p.relative_to(files).as_posix() for p in files.rglob("*.svg"))
-        if name.rsplit("/", 1)[0] not in LEFT_OUT and not name.startswith("text/")
+        if name.rsplit("/", 1)[0] not in LEFT_OUT | TEXT_LEFT_OUT
+        and name.startswith("text/") == args.text
         and (files / name).with_suffix(".png").is_file()
     ]
     subprocess.run(
@@ -243,7 +269,8 @@ def main() -> int:
                     continue
                 (out / f"{i}.{k}").write_bytes(struct.pack("<ii", width, height) + premultiplied_bgra(rgba))
         (out / "list").write_text("\n".join(str(files / name) for name in names), encoding="utf-8")
-        run = subprocess.run([str(built[0]), str(out / "list"), temp], capture_output=True, text=True)
+        library = text_library(out, files) if args.text else []
+        run = subprocess.run([str(built[0]), str(out / "list"), temp, *library], capture_output=True, text=True)
         lines = [line.split("\t") for line in run.stdout.splitlines()]
         if run.returncode or len(lines) != len(names):
             print(run.stderr, file=sys.stderr)
@@ -271,7 +298,10 @@ def main() -> int:
         if found == "pixels":
             silent.append(name)
         said = f"{detail}; missing: {missing or 'nothing'}"
-        if found != kind or (kind == "missing" and reason != missing):
+        if args.text:
+            if args.verbose and not good:
+                print(f"{name}: {said}")
+        elif found != kind or (kind == "missing" and reason != missing):
             wrong.append(f"{name}: {said}; expected: {kind} {reason}".rstrip())
         elif args.verbose and not good:
             print(f"{name}: {said}; {reason}")

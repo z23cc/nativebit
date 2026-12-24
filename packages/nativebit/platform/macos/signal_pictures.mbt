@@ -19,6 +19,7 @@ fn signal_surface_host(
     snapshot=still,
     icons~,
     images=MacosImagePort::new(ctx),
+    outlines=MacosOutlinePort::{ },
     reduced_motion=() => still || prefers_reduced_motion(),
     reduced_transparency=() => !still && prefers_reduced_transparency(),
   )

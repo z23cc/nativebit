@@ -107,6 +107,10 @@ fn Svg::measure(
     return
   }
   ignore(n.lay_out(at.space))
+  if style is None && n.box is Some(r) {
+    e.add(m, r)
+    return
+  }
   if n.path is Some(p) {
     let box = n.outline(p, work)
     let pad = match style {

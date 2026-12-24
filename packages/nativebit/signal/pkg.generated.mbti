@@ -782,7 +782,8 @@ pub fn[T : Eq] StyleRegistry::set(Self[T], Int32, T) -> Unit
 type SurfaceHost
 pub fn SurfaceHost::device_scale(Self) -> Float
 pub fn SurfaceHost::images(Self) -> &@engine.ImagePort?
-pub fn SurfaceHost::new(&@engine.PixelPort, video_context? : Int64, snapshot? : Bool, caps? : UInt32, caps_now? : () -> UInt32, icons? : &@engine.IconPort, images? : &@engine.ImagePort, reduced_motion? : () -> Bool, reduced_transparency? : () -> Bool, frame_cost_ms? : () -> Double) -> Self
+pub fn SurfaceHost::new(&@engine.PixelPort, video_context? : Int64, snapshot? : Bool, caps? : UInt32, caps_now? : () -> UInt32, icons? : &@engine.IconPort, images? : &@engine.ImagePort, outlines? : &@engine.OutlinePort, reduced_motion? : () -> Bool, reduced_transparency? : () -> Bool, frame_cost_ms? : () -> Double) -> Self
+pub fn SurfaceHost::outlines(Self) -> &@engine.OutlinePort?
 pub fn SurfaceHost::pixels(Self) -> &@engine.PixelPort
 
 type TextBuffer

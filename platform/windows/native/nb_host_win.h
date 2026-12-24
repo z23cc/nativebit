@@ -7,6 +7,7 @@
 
 #include "../../common/nb_host_core.h"
 #include "../../common/nb_image.h"
+#include "../../common/nb_outline.h"
 
 #ifdef __cplusplus
 extern "C" {

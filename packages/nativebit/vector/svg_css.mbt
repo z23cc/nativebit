@@ -98,6 +98,15 @@ fn declarations(s : String, unsupported : Array[String]) -> Array[Declaration] {
           sets.push({ key, value, important, })
         }
       }
+      if key == "font" {
+        let parts = font_parts(value)
+        // One wrong part takes the whole of it.
+        if parts.all(part => computed(part.0, part.1) is Some(_)) {
+          for part in parts {
+            sets.push({ key: part.0, value: part.1, important, })
+          }
+        }
+      }
     }
     t.i += 1
   }
@@ -563,13 +572,43 @@ fn computed(key : String, value : String) -> String? {
       word(["content-box", "border-box", "fill-box", "stroke-box", "view-box"])
     "font-size" =>
       check(font_size_word(low) is Some(_) || positive(value)).map(_ => low)
-    "transform-origin" | "font-weight" | "font-style" | "text-anchor" =>
-      Some(low)
+    "text-anchor" => word(["start", "middle", "end"])
+    "font-style" =>
+      check(low is ("normal" | "italic") || low.has_prefix("oblique")).map(_ =>
+        low)
+    "font-weight" =>
+      match ratio(low) {
+        Some(v) => check(v >= 1 && v <= 1000)
+        None => word(["normal", "bold", "bolder", "lighter"])
+      }
+    "letter-spacing" | "word-spacing" =>
+      check(low == "normal" || is_length(low)).map(_ => low)
+    "baseline-shift" =>
+      check(low is ("baseline" | "sub" | "super") || is_length(low)).map(_ =>
+        low)
+    "direction" => word(["ltr", "rtl"])
+    "alignment-baseline"
+    | "dominant-baseline"
+    | "font-kerning"
+    | "font-stretch"
+    | "font-variant"
+    | "text-decoration"
+    | "transform-origin"
+    | "unicode-bidi"
+    | "writing-mode" => Some(low)
+    "text-rendering" =>
+      match low {
+        "optimizespeed" => Some("optimizeSpeed")
+        "optimizelegibility" => Some("optimizeLegibility")
+        "geometricprecision" => Some("geometricPrecision")
+        _ => word(["auto"])
+      }
     "background-color"
     | "clip"
     | "enable-background"
     | "font-family"
-    | "letter-spacing" => Some(value)
+    | "font-feature-settings"
+    | "font-variation-settings" => Some(value)
     "x" | "y" | "cx" | "cy" => check(is_length(value) && has_unit(value))
     "r" => check(positive(value) && has_unit(value))
     "rx" | "ry" | "width" | "height" =>
@@ -591,7 +630,9 @@ fn has_unit(s : String) -> Bool {
 ///|
 fn inherits(key : String) -> Bool {
   match key {
-    "clip-path"
+    "alignment-baseline"
+    | "baseline-shift"
+    | "clip-path"
     | "display"
     | "filter"
     | "flood-color"
@@ -605,6 +646,8 @@ fn inherits(key : String) -> Bool {
     | "overflow"
     | "stop-color"
     | "stop-opacity"
+    | "text-decoration"
+    | "unicode-bidi"
     | "transform"
     | "transform-box"
     | "transform-origin"
@@ -653,6 +696,19 @@ fn initial(key : String) -> String? {
     "color-interpolation" => Some("sRGB")
     "color-interpolation-filters" => Some("linearRGB")
     "font-size" => Some("16px")
+    "font-family" => Some("serif")
+    "font-style"
+    | "font-weight"
+    | "letter-spacing"
+    | "word-spacing"
+    | "font-variant"
+    | "font-stretch"
+    | "unicode-bidi" => Some("normal")
+    "text-anchor" => Some("start")
+    "text-decoration" => Some("none")
+    "direction" => Some("ltr")
+    "baseline-shift" => Some("baseline")
+    "dominant-baseline" | "alignment-baseline" => Some("auto")
     "transform-origin" => Some("0 0")
     _ => None
   }

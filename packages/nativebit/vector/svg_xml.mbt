@@ -246,6 +246,9 @@ fn Reader::add_text(r : Reader, s : String, pos : Int32) -> Unit raise SvgError 
             r.sheets.push((n, text))
           }
         }
+      } else if n.tag == "text" ||
+        (n.tag is ("tspan" | "a") && r.open.any(k => k.tag == "text")) {
+        n.children.push(Node::new("", "#text", Map([("", s)]), pos))
       }
   }
 }

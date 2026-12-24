@@ -127,6 +127,10 @@ pub fn MacosImagePort::new(AppContext) -> Self
 pub fn MacosImagePort::open_count(Self) -> Int32
 pub impl @engine.ImagePort for MacosImagePort
 
+pub(all) struct MacosOutlinePort {
+}
+pub impl @engine.OutlinePort for MacosOutlinePort
+
 type MacosSurfacePort
 pub fn MacosSurfacePort::create(Self, Int32, Int32, storage? : SurfaceStorageMode) -> @engine.SurfaceRef
 pub fn MacosSurfacePort::debug_state(Self, @engine.SurfaceRef) -> (Int32, Int32, Int32, Int32, Int32, Int32)?

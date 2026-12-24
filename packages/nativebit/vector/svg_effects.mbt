@@ -130,6 +130,8 @@ fn SvgJob::clip_node(
       j.svg.inside(n, v.at) is Some({ nodes, matrix, at, .. }) {
       let v = { ..v, matrix: v.matrix.multiply(matrix), at, }
       j.clip_node(nodes[0], v, base, mask, true)
+    } else if n.tag == "text" {
+      j.run(n.children.map(k => j => j.clip_node(k, v, base, mask, true)))
     }
   }
   match j.reference(n, "clip-path", v.at.chain) {

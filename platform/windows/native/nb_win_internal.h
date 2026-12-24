@@ -2,7 +2,8 @@
 #define NATIVEBIT_WIN_INTERNAL_H
 
 // Internal C++17 contract shared across the Windows host translation units:
-//   Lane A (Rendering & Text): `nb_win_d3d11.cpp`, `nb_win_dwrite.cpp`, `nb_win_image.cpp`
+//   Lane A (Rendering & Text): `nb_win_d3d11.cpp`, `nb_win_dwrite.cpp`, `nb_win_image.cpp`,
+//     `nb_win_outline.cpp`
 //   Lane B (Win32 STA, Ledger, TSF, UIA): `nb_win_ledger.cpp`, `nb_win_window.cpp`,
 //                                         `nb_win_tsf.cpp`, `nb_win_uia.cpp`
 //

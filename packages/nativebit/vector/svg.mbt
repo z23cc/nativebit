@@ -50,6 +50,8 @@ priv struct Node {
   mut picture : Picture?
   /// A filter that is left out, because something in it is not supported.
   mut faulty : Bool
+  /// The box of the whole text, on the text and on the shapes of its letters.
+  mut box : VectorRect?
 }
 
 ///|
@@ -81,6 +83,7 @@ fn Node::new(
     long: None,
     picture: None,
     faulty: false,
+    box: None,
   }
 }
 
@@ -412,7 +415,7 @@ fn Svg::inside(svg : Svg, n : Node, at : At) -> Inside? {
   match n.tag {
     "svg" if physical_equal(n, svg.root) =>
       Some({ nodes: n.children, matrix: none, clip: None, at: inner, })
-    "g" | "a" | "switch" =>
+    "g" | "a" | "switch" | "text" =>
       Some({ nodes: n.children, matrix: none, clip: None, at: inner, })
     "svg" | "symbol" => {
       guard n.frame(space.view, at.size) is Some({ matrix, clip, view, }) else {
@@ -446,12 +449,24 @@ const WorkUnits : Int64 = 134217728
 
 ///|
 /// Read a document. Scripts are not run and nothing outside the text is loaded.
-pub fn parse_svg(s : String) -> Svg raise SvgError {
-  parse_within(s, { left: WorkUnits, }, 0)
+///
+/// `glyphs` answers the outlines of a piece of text, in the numbers that
+/// `platform/common/nb_outline.h` describes, or none when it cannot. Without it `text` is left out
+/// and listed in `unsupported`.
+pub fn parse_svg(
+  s : String,
+  glyphs? : (FontQuery) -> FixedArray[Double],
+) -> Svg raise SvgError {
+  parse_within(s, { left: WorkUnits, }, 0, glyphs)
 }
 
 ///|
-fn parse_within(s : String, work : Work, depth : Int32) -> Svg raise SvgError {
+fn parse_within(
+  s : String,
+  work : Work,
+  depth : Int32,
+  glyphs : ((FontQuery) -> FixedArray[Double])?,
+) -> Svg raise SvgError {
   if s.length() > SourceLimit {
     raise Limit(0, "more than \{SourceLimit} characters")
   }
@@ -474,6 +489,7 @@ fn parse_within(s : String, work : Work, depth : Int32) -> Svg raise SvgError {
     pictures: [],
     depth,
     blends: false,
+    glyphs,
   }
   b.style(root)
   let vb = box_of(root.attrs)
@@ -524,6 +540,7 @@ priv struct Builder {
   pictures : Array[SvgPicture]
   depth : Int32
   mut blends : Bool
+  glyphs : ((FontQuery) -> FixedArray[Double])?
 }
 
 ///|
@@ -690,6 +707,9 @@ fn Builder::build(
     n.outer = outer
   }
   for child in n.children {
+    if child.tag == "#text" {
+      continue
+    }
     b.build(child, { view, font: n.font, }, outer)
     if n.tag == "filter" ||
       n.tag.has_prefix("fe") ||
@@ -704,6 +724,9 @@ fn Builder::build(
     for name in found {
       report(b.unsupported, name)
     }
+  }
+  if n.tag == "text" {
+    b.text(n)
   }
   if n.tag == "switch" {
     let first = n.children.iter().find_first(k => allowed(k.attrs))
@@ -749,6 +772,8 @@ fn is_known(tag : String) -> Bool {
     | "feMorphology"
     | "feOffset"
     | "image"
+    | "text"
+    | "tspan"
     | "rect"
     | "circle"
     | "ellipse"
@@ -774,6 +799,7 @@ let left_out : Array[(String, String)] = [
   ("transform-box", "content-box"),
   ("transform-box", "fill-box"),
   ("transform-box", "stroke-box"),
+  ("text-rendering", "optimizeSpeed"),
 ]
 
 ///|

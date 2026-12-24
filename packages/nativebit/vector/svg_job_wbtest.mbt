@@ -185,6 +185,7 @@ test "long selectors over a deep tree cost what they are charged" {
       "rect g{fill:red}</style>\{deep}</svg>",
       work,
       0,
+      None,
     ),
   )
   assert_true(work.left > 0L)

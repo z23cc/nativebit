@@ -18,6 +18,7 @@ fn signal_surface_host(
     video_context=ctx.surface_context(),
     icons=@win.WinIconPort::for_window(ctx, win),
     images=@win.WinImagePort::new(ctx),
+    outlines=@win.WinOutlinePort::{ },
     reduced_motion=@win.prefers_reduced_motion,
     reduced_transparency=@win.prefers_reduced_transparency,
   )

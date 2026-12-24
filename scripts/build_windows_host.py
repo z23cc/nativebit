@@ -41,7 +41,7 @@ GATES = "apps/workbench_gates"
 HOST_PACKAGES = ("packages/nativebit/platform/windows/core", "packages/nativebit/platform/windows/signal")
 MOON_PACKAGES = (*HOST_PACKAGES, "examples/signal_min_win", EXAMPLE, GATES)
 
-LANE_A_SOURCES = ("nb_win_d3d11.cpp", "nb_win_dwrite.cpp", "nb_win_image.cpp")
+LANE_A_SOURCES = ("nb_win_d3d11.cpp", "nb_win_dwrite.cpp", "nb_win_image.cpp", "nb_win_outline.cpp")
 LANE_B_SOURCES = ("nb_win_ledger.cpp", "nb_win_window.cpp", "nb_win_tsf.cpp", "nb_win_uia.cpp")
 HOST_SOURCES = LANE_A_SOURCES + LANE_B_SOURCES + ("nb_win_video.cpp", "nb_win_views.cpp")
 

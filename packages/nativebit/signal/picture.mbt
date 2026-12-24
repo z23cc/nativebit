@@ -18,6 +18,7 @@ struct SurfaceHost {
   pixels : &@engine.PixelPort
   icons : &@engine.IconPort?
   images : &@engine.ImagePort?
+  outlines : &@engine.OutlinePort?
   reduced_motion : () -> Bool
   reduced_transparency : () -> Bool
   frame_cost_ms : () -> Double
@@ -26,7 +27,8 @@ struct SurfaceHost {
 ///|
 /// `caps` are the extended packet capabilities the window takes, `icons`
 /// resolves icons and `images` decodes files; a window without one of them
-/// draws the placeholder instead. `reduced_motion` and `reduced_transparency`
+/// draws the placeholder instead. `outlines` is for text in SVG pictures.
+/// `reduced_motion` and `reduced_transparency`
 /// answer the system settings, asked while a frame that depends on one is encoded.
 /// `caps_now` is for a host whose graphics device can be replaced by one of
 /// another kind: it is asked while a box wants a blur, which not every device
@@ -41,6 +43,7 @@ pub fn SurfaceHost::new(
   caps_now? : () -> UInt32,
   icons? : &@engine.IconPort,
   images? : &@engine.ImagePort,
+  outlines? : &@engine.OutlinePort,
   reduced_motion? : () -> Bool,
   reduced_transparency? : () -> Bool,
   frame_cost_ms? : () -> Double,
@@ -53,6 +56,7 @@ pub fn SurfaceHost::new(
     pixels,
     icons,
     images,
+    outlines,
     reduced_motion: reduced_motion.unwrap_or(() => false),
     reduced_transparency: reduced_transparency.unwrap_or(() => false),
     frame_cost_ms: frame_cost_ms.unwrap_or(() => 0.0),
@@ -68,6 +72,11 @@ pub fn SurfaceHost::pixels(self : SurfaceHost) -> &@engine.PixelPort {
 ///|
 pub fn SurfaceHost::images(self : SurfaceHost) -> &@engine.ImagePort? {
   self.images
+}
+
+///|
+pub fn SurfaceHost::outlines(self : SurfaceHost) -> &@engine.OutlinePort? {
+  self.outlines
 }
 
 ///|

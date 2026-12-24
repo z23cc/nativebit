@@ -14,6 +14,23 @@ pub(all) enum FontWeight {
 pub(all) enum FontFamily {
   Ui
   Mono
+  App(FontId)
+}
+
+///|
+/// Assigned by the application's font registry. Zero is reserved for system families.
+#derive(Eq, Debug)
+struct FontId {
+  slot : UInt32
+}
+
+///|
+fn family_bits(family : FontFamily) -> UInt32 {
+  match family {
+    Ui => 0U
+    Mono => 8U
+    App(id) => id.slot << 24
+  }
 }
 
 ///|
@@ -31,7 +48,7 @@ pub(all) enum TextAlign {
 /// app whose text is all plain ships none of it.
 pub struct TextFormat {
   // Bits 0-3 are the face (weight, italic, mono), 5 is the ellipsis, 6-7 the alignment and the
-  // rest `max_lines`. Bit 4 is left for `StyledText::packed`.
+  // next 16 max_lines. The top byte is the app family slot.
   priv bits : UInt32
   /// Line pitch as a multiple of the font size. `0` keeps the font's own line height.
   line_height : Float
@@ -41,7 +58,7 @@ pub struct TextFormat {
 }
 
 ///|
-const FaceBits : UInt32 = 0xFU
+const FaceBits : UInt32 = 0xFF00000FU
 
 ///|
 const EllipsisBit : UInt32 = 0x20U
@@ -131,7 +148,9 @@ pub fn TextFormat::italic(self : TextFormat) -> Bool {
 
 ///|
 pub fn TextFormat::family(self : TextFormat) -> FontFamily {
-  if (self.bits & 8U) != 0U {
+  if self.bits >> 24 != 0U {
+    App({ slot: self.bits >> 24, })
+  } else if (self.bits & 8U) != 0U {
     Mono
   } else {
     Ui
@@ -150,7 +169,7 @@ pub fn TextFormat::align(self : TextFormat) -> TextAlign {
 ///|
 /// The most visual lines the paragraph shows. `0` means no limit.
 pub fn TextFormat::max_lines(self : TextFormat) -> Int32 {
-  (self.bits >> 8).reinterpret_as_int()
+  ((self.bits >> 8) & 0xFFFFU).reinterpret_as_int()
 }
 
 ///|
@@ -192,7 +211,7 @@ pub fn TextStyle::with_format(
     bits = replace_bits(bits, 1U, 2, if on { 1U } else { 0U })
   }
   if family is Some(f) {
-    bits = replace_bits(bits, 1U, 3, if f is Mono { 1U } else { 0U })
+    bits = (bits & 0x00FFFFF7U) | family_bits(f)
   }
   if ellipsis is Some(on) {
     bits = replace_bits(bits, 1U, 5, if on { 1U } else { 0U })
@@ -209,9 +228,9 @@ pub fn TextStyle::with_format(
   if max_lines is Some(n) {
     bits = replace_bits(
       bits,
-      0xFFFFFFU,
+      0xFFFFU,
       8,
-      n.clamp(min=0, max=0xFFFFFF).reinterpret_as_uint(),
+      n.clamp(min=0, max=0xFFFF).reinterpret_as_uint(),
     )
   }
   let line_height = match line_height {
@@ -242,8 +261,7 @@ pub fn TextStyle::with_family(
   self : TextStyle,
   family : FontFamily,
 ) -> TextStyle {
-  let mono = if family is Mono { 1U } else { 0U }
-  let bits = replace_bits(self.format.bits, 1U, 3, mono)
+  let bits = (self.format.bits & 0x00FFFFF7U) | family_bits(family)
   { ..self, format: { ..self.format, bits, ops: Some(text_ops), }, }
 }
 
@@ -306,7 +324,7 @@ const RunStrikeBit : UInt32 = 0x800U
 
 ///|
 /// The attributes that move glyphs.
-const RunShapeMask : UInt32 = 0x32FFU
+const RunShapeMask : UInt32 = 0xFF0032FFU
 
 ///|
 const RunSpacingBit : UInt32 = 0x1000U
@@ -333,7 +351,7 @@ pub fn TextRun::new(
     attrs = attrs | 0x40U | (if on { 4U } else { 0U })
   }
   if family is Some(f) {
-    attrs = attrs | 0x80U | (if f is Mono { 8U } else { 0U })
+    attrs = attrs | 0x80U | family_bits(f)
   }
   let clean = @nb.sanitize_float(scale)
   let scale : Float = if clean > 0.0 { clean } else { 1.0 }

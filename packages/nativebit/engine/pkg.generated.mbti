@@ -874,7 +874,11 @@ pub(all) enum FlexDirection {
 pub(all) enum FontFamily {
   Ui
   Mono
+  App(FontId)
 }
+
+#derive(Eq, @debug.Debug)
+type FontId
 
 #derive(Eq, @debug.Debug)
 pub(all) enum FontWeight {

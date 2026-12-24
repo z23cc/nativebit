@@ -191,6 +191,7 @@ fn StyledText::spacing_runs(self : StyledText) -> Array[TextRun] {
 /// - Then five words for each run: `start`, `end`, its resolved face with bit 4 set when it has a
 ///   color, the bits of its size scale as a float, and the color.
 ///
+/// Bits 16-23 of both face words identify the app family. Zero keeps Ui or Mono.
 /// Bit 6 adds a float word to the header and each run for spacing in logical points.
 ///
 /// Bit 5 of a run's face makes it an inline box: one letter that the host does not draw, and makes as
@@ -200,8 +201,10 @@ fn StyledText::spacing_runs(self : StyledText) -> Array[TextRun] {
 pub fn StyledText::packed(self : StyledText) -> Array[UInt32] {
   let base = self.format.bits
   let out = [
-    (base & (FaceBits | EllipsisBit)) | (if self.wrap { 0U } else { 0x10U }),
-    base >> 8,
+    (base & (15U | EllipsisBit)) |
+    (base >> 24 << 16) |
+    (if self.wrap { 0U } else { 0x10U }),
+    self.format.max_lines().reinterpret_as_uint(),
   ]
   let spacing = self.format.letter_spacing
   let spaced = spacing != 0 || self.runs.any(r => r.spacing != 0)
@@ -229,8 +232,9 @@ pub fn StyledText::packed(self : StyledText) -> Array[UInt32] {
 
 ///|
 fn run_face(base : UInt32, attrs : UInt32) -> UInt32 {
-  let set = (attrs >> 4) & FaceBits
-  (base & FaceBits & set.lnot()) | (attrs & set)
+  let set = (attrs >> 4) & 15U
+  let slot = (if (set & 8U) != 0U { attrs } else { base }) >> 24
+  (slot << 16) | (base & 15U & set.lnot()) | (attrs & set)
 }
 
 ///|

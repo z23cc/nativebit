@@ -76,9 +76,16 @@ pub fn HostBox::contains(self : HostBox, x : Float, y : Float) -> Bool {
 /// Specialization keeps the original sidecar argument for ordinary windows.
 priv trait HostPass {
   fn sidecar(Self) -> SidecarEncoder
+  fn projections(Self) -> Map[Int32, Projection]? = _
   fn capture(Self) -> HostCapture?
   /// Whether a view encoded so far shows in what `blur` reads.
   fn has_view_in(Self, blur : BackdropBlur) -> Bool
+}
+
+///|
+#inline
+impl HostPass with fn projections(_) {
+  None
 }
 
 ///|

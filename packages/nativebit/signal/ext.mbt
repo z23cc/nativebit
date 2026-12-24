@@ -481,14 +481,21 @@ fn WorkbenchExt::encode(
   scale : Float,
   clear : @nb.Color,
 ) -> StagedExtPacket? raise @engine.PacketError {
-  self.prepare_paint(w, h)
+  self.prepare_paint(true, w, h)
   let scene = self.driver.scene
-  guard scene.needs_ext_encode() else {
+  let draw = match self.motion {
+    Some(m) => m.draw
+    None => None
+  }
+  guard draw is Some(_) || scene.needs_ext_encode() else {
     self.staged_caps = 0U
     return None
   }
   let (base, sidecar, caps) = self.encode_pictures(scale, (caps, surface_revs) => {
-    scene.encode_ext(w, h, scale, clear, caps, surface_revs~)
+    match draw {
+      Some(f) => f(w, h, scale, clear, caps, surface_revs)
+      None => scene.encode_ext(w, h, scale, clear, caps, surface_revs~)
+    }
   })
   self.staged_caps = caps
   // A sidecar that needs no capability carries nothing the base does not
@@ -629,6 +636,7 @@ fn[T] WorkbenchExt::encode_pictures(
 #inline
 fn WorkbenchExt::prepare_paint(
   self : WorkbenchExt,
+  project : Bool,
   w : Float,
   h : Float,
 ) -> Unit {
@@ -649,7 +657,7 @@ fn WorkbenchExt::prepare_paint(
   scene.sync_spring_targets(now)
   scene.evaluate_springs_and_xforms(now) |> ignore
   if self.motion is Some(m) {
-    (m.sample)(now)
+    (m.sample)(now, project)
   }
   if self.driver.staged_caret is Some((session, caret)) &&
     self.driver.focused_overlay_edit() is Some({ text, .. }) &&

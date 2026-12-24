@@ -9,7 +9,13 @@ priv struct MotionBook {
   values : Array[MotionValue]
   ready : Array[(Scope, () -> Unit)]
   mut wake : Bool
-  sample : (UInt64) -> Unit
+  sample : (UInt64, Bool) -> Unit
+  mut glides : @engine.Glides?
+  mut draw : ((Float, Float, Float, @nb.Color, UInt32, Map[UInt64, UInt64]) -> (
+    FixedArray[Byte],
+    FixedArray[Byte],
+    UInt32,
+  ) raise @engine.PacketError)?
   conflicts : (@engine.StableId, Array[@engine.SpringSpec]) -> Bool
 }
 
@@ -57,7 +63,9 @@ fn WorkbenchExt::motion_book(self : WorkbenchExt) -> MotionBook {
         v.bindings.any(b => b.id == id && specs.any(s => s.prop == b.prop))
       })
     },
-    sample: now => {
+    glides: None,
+    draw: None,
+    sample: (now, project) => {
       guard self.motion is Some(m) else { return }
       m.wake = false
       timer.stop()
@@ -90,6 +98,16 @@ fn WorkbenchExt::motion_book(self : WorkbenchExt) -> MotionBook {
           (b.write)(d.scene, b.id, v.x)
         }
       }
+      if m.glides is Some(g) {
+        if g.stage(now, d.viewport(), still || !project) {
+          m.wake = true
+          m.draw = Some((w, h, s, c, caps, revs) => {
+            g.encode(w, h, s, c, caps, revs)
+          })
+        } else {
+          m.draw = None
+        }
+      }
       // Already inside the frame, so arm against this clock without waiting another frame.
       if delay > 0UL {
         timer.state = Due(d.frame_ms() + (delay + 999_999UL) / 1_000_000UL)
@@ -115,6 +133,9 @@ fn WorkbenchExt::motion_book(self : WorkbenchExt) -> MotionBook {
         guard res is Accepted else {
           book.wake = true
           return
+        }
+        if book.glides is Some(g) {
+          g.accept()
         }
         for v in values {
           if v.terminal {
@@ -334,5 +355,31 @@ fn MotionValue::add_binding(
   }
   self.bindings.push({ id, prop, write, })
   m.wake = true
+  true
+}
+
+///|
+/// Glide a surviving layout box or fade in an insertion. False for a dead or
+/// foreign node, an uninstalled extension, a second registration or a bad curve.
+pub fn WorkbenchExt::glide(
+  self : WorkbenchExt,
+  node : NodeHandle,
+  curve : @engine.Curve,
+) -> Bool {
+  guard node.is_alive() &&
+    physical_equal(node.scene(), self.driver.scene) &&
+    self.driver.ext is Some(_) &&
+    self.driver.workbench is Some(installed) &&
+    physical_equal(self, installed) else {
+    return false
+  }
+  let book = self.motion_book()
+  let glides = match book.glides {
+    Some(g) => g
+    None => @engine.Glides::new(self.driver.scene)
+  }
+  guard glides.watch(node.id(), curve) else { return false }
+  book.glides = Some(glides)
+  book.wake = true
   true
 }

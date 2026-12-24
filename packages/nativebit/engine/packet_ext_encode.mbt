@@ -39,6 +39,7 @@ fn[H : HostPass] Scene::encode_pass(
   effective_caps : UInt32,
   surface_revs : Map[UInt64, UInt64],
   wrap : (SidecarEncoder) -> H,
+  reuse_frame~ : Bool = false,
 ) -> (FixedArray[Byte], FixedArray[Byte], UInt32) raise PacketError {
   let clean_scale = @nb.sanitize_float(scale_factor)
   let scale : Float = if clean_scale > 0.0 { clean_scale } else { 1.0 }
@@ -46,7 +47,7 @@ fn[H : HostPass] Scene::encode_pass(
   let vh_px = snap_edge_px(max_f(0.0, @nb.sanitize_float(viewport_h_pt)), scale)
   let vw_i64 = vw_px.to_int64()
   let vh_i64 = vh_px.to_int64()
-  let fid = self.next_frame_id()
+  let fid = if reuse_frame { self.frame_id() } else { self.next_frame_id() }
   let enc = PacketEncoder::new(fid, vw_px, vh_px, scale, clear_color)
 
   let scold = self.ensure_cold()
@@ -150,7 +151,15 @@ fn[H : HostPass] Scene::encode_node_ext(
   pass : H,
 ) -> Unit raise PacketError {
   let sidecar = pass.sidecar()
-  let r = self.rects[slot]
+  let projections = pass.projections()
+  let glide : Projection? = match projections {
+    None => None
+    Some(draw) => draw.get(slot)
+  }
+  let r = match glide {
+    None => self.rects[slot]
+    Some(g) => g.rect
+  }
   let abs_x = parent_layout_x + r.x.to_double()
   let abs_y = parent_layout_y + r.y.to_double()
   let w_d = r.w.to_double()
@@ -167,6 +176,10 @@ fn[H : HostPass] Scene::encode_node_ext(
 
   let rp = self.candidate_paint_for(st_opt, slot)
   let own_op = @nb.sanitize_float(rp.opacity).clamp(min=0.0, max=1.0)
+  let parent_opacity = match glide {
+    None => parent_opacity
+    Some(g) => parent_opacity * g.alpha
+  }
   let eff_opacity : Float = (parent_opacity * own_op).clamp(min=0.0, max=1.0)
   if eff_opacity <= 0.0 {
     return
@@ -580,7 +593,7 @@ fn[H : HostPass] Scene::encode_node_ext(
     enc.push_clipped_quad(oquad, eff_opacity, clip)
   }
 
-  let clipped = st.overflow is Clip
+  let clipped = st.overflow is Clip || glide is Some({ clip: true, .. })
   if !own_visible && clipped {
     // The inner clip box sits inside this rect, so `push_clip_edges` would have intersected
     // to empty and taken the whole subtree with it -- including any transformed descendant,
@@ -770,7 +783,8 @@ fn[H : HostPass] Scene::encode_node_ext(
   // ADR-3: same stop rule as the plain path, additionally retired while any spring holds a
   // candidate transform, because a transformed descendant is not bound by the top
   // `layout_box` placed it at.
-  let can_stop = self.cull_layout_ordered &&
+  let can_stop = projections is None &&
+    self.cull_layout_ordered &&
     self.children_y_sorted[slot] &&
     self.cull_xforms_idle(st_opt) &&
     !ext.strokes_rise

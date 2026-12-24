@@ -294,7 +294,7 @@ fn HostViews::encode(
     ) {
     return ext.encode(w, h, scale, clear)
   }
-  ext.prepare_paint(w, h)
+  ext.prepare_paint(false, w, h)
   let nodes = []
   for _, e in self.entries {
     if e.live {

@@ -1142,6 +1142,7 @@ pub fn WorkbenchExt::bind_zoom(Self, NodeHandle, () -> (Double, Double, Double))
 pub fn WorkbenchExt::detach(Self, ExtPart) -> Unit
 pub fn WorkbenchExt::driver(Self) -> SceneDriver
 pub fn WorkbenchExt::effective_caps(Self) -> UInt32
+pub fn WorkbenchExt::glide(Self, NodeHandle, @engine.Curve) -> Bool
 pub fn WorkbenchExt::held_icons(Self) -> Int32
 pub fn WorkbenchExt::host_caps(Self) -> UInt32
 pub fn WorkbenchExt::install(Self) -> Bool

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
@@ -12,7 +12,9 @@ execFileSync("moon", ["build", "--target", "wasm-gc", "--release", "--strip", "t
 const wasm = await readFile(new URL("_build/wasm-gc/release/build/z23cc/nativebit_tests/video_web/video_web.wasm", root));
 const clip = await readFile(new URL("apps/catalog/sunrise.mp4", root));
 const modules = new Map();
-for (const path of ["video.mjs", ...["canvas_renderer", "text_shaper", "box_fill", "wire"].map(n => "js/nb_" + n + ".mjs")]) {
+// Every module of the renderer, so that one it imports later is not missing here.
+const renderer = (await readdir(new URL("platform/web/js/", root))).filter(name => /^nb_.*\.mjs$/.test(name));
+for (const path of ["video.mjs", ...renderer.map(name => "js/" + name)]) {
   modules.set("/" + path, await readFile(new URL("platform/web/" + path, root)));
 }
 

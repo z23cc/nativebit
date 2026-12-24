@@ -31,25 +31,77 @@ const numbers = new RegExp(number, "gu");
 const strongText = new RegExp(`(?:${rtlLetter}\\p{M}*)+|(?:(?!${rtlLetter})\\p{L}\\p{M}*)+|` +
   `${sign}*${number}(?:[+\\-]${number})*${sign}*`, "gu");
 
-// Where Chromium breaks lines in the text of a page, in terms of the characters on both sides.
-const stays = /^[\p{Pe}\p{Pf}\p{M}!"',./:;?|%\-\u00a0\u00b0\u2010\u2011\u2013\u2026\u2030\u2032\u2033\u2060\u3001\u3002\u3005\uff01\uff05\uff0c\uff0e\uff1a\uff1b\uff1f]/u;
-const holds = /[\p{Ps}\p{Pi}\p{Sc}"'+\\\u00a0\u00b1\u2011\u2019\u2060]$/u;
-const wide = "[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}" +
-  "\\p{Emoji_Presentation}\\ufe0f\\u2014\\u3000-\\u303f\\u30fc\\uff01-\\uff60]";
-const splits = new RegExp(`(?:\\s|${wide}|[\\p{L}\\p{N}]-|[?\\u00ad\\u200b\\u2010\\u2013\\u2026])$`, "u");
-const wideStart = new RegExp(`^${wide}`, "u");
-const minus = /-$/, closed = /[!%),.:;\]}|]$/, digitStart = /^\p{N}/u, bracket = /^[(<[{]/;
+// Where Chromium breaks the lines of a page: the classes of UAX 14 as far as they differ there, with Blink's own
+// for ASCII. The first row that matches a character is its class, and the "#" in it are the rows, from the
+// first to the last, that a line may start with after it. test_web_line_breaks.mjs compares every pair.
+const quote = 16, closing = 21, opening = 22;
+const breakRows = [
+  [/[0-9A-Za-z@_^`]/, "..................##..##..##."],
+  [/[#&=>*~]/, "..#...........#...##..##..##."],
+  [/</, "..................##..##..##."],
+  [/\//, "...............#..##..#######"],
+  [/\|/, "..#...........##.###..#######"],
+  [/[}!]/, "..#...........##..##..#######"],
+  [/[)\],.:;\u060c]/, "..#...........##..##..######."],
+  [/\?/, "###.#...####..##..##..#######"],
+  [/-/, "###.#...##.#####.###..#######"],
+  [/%/, "..#...........##..##..######."],
+  [/\$/, "...............#..##..####.#."],
+  [/[+\\]/, "..#...........##..##..####.#."],
+  [/"/, "..#...........#.............."],
+  [/'/, "............................."],
+  [/[([{]/, "............................."],
+  [/[\u00a1\u00bf\u201c]|(?![\u3008-\uff62])\p{Ps}/u, "............................."],
+  [/(?!\u201d)[\p{Pi}\p{Pf}\u2060]/u, "............................."],
+  [/[\u00a0\u2007\u2011\u202f]/, "............................."],
+  [/\u00b4/, "...........................#."],
+  [/[\u2014\u2e3a]/, "###......###..##..#...#######"],
+  [/[\p{Zs}\u00ad\u0964\u0965\u2010\u2012\u2013\u2027\u2056]/u, "###......###..##.###..#######"],
+  [/[\p{Pe}\u061b\u061f\u06d4\u2024-\u2026\u203c\u203d\u2047-\u2049\u201d\u3001\u3002\u3005\u303b\u303c\u309b-\u309e\u30fb\u30fd\u30fe\uff01\uff0c\uff0e\uff1a\uff1b\uff1f\uff61\uff64\uff65]/u,
+    "###......###..##..##..#######"],
+  [/\p{Ps}/u, "............................."],
+  [/[\u301c\u30a0\p{RI}]/u, "###......###..##..##..#######"],
+  [/[\u00a2\u00b0\u2030-\u2037\u2103\u2109\uff05\uffe0]/, ".........###..##..##..######."],
+  [/[\p{Sc}\u00b1\u2116\u2212]/u, ".........###..##..##..####.#."],
+  // Without the emoji that UAX 14 takes for letters, as U+2705.
+  [/[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}\u3000-\ua4cf\uff00-\uffef\u231a\u231b\u23f0-\u23f3\u2600-\u2603\u2614\u2615\u2618\u261a-\u261f\u2639-\u263b\u2668\u267f\u26bd-\u26c8\u26cd\u26cf-\u26d1\u26d3\u26d4\u26d8\u26d9\u26dc\u26df-\u26e1\u26ea\u26f1-\u26f5\u26f7-\u26fa\u26fd-\u2704\u2708-\u270d\u2764]|(?![\u{1f39c}\u{1f39d}\u{1f3b5}\u{1f3b6}\u{1f3bc}\u{1f4a0}\u{1f4a2}\u{1f4a4}\u{1f4af}\u{1f4b1}\u{1f4b2}\u{1f500}-\u{1f506}\u{1f517}-\u{1f524}\u{1f532}-\u{1f549}\u{1f5d4}-\u{1f5db}\u{1f5f4}-\u{1f5f9}\u{1f650}-\u{1f67f}\u{1f700}-\u{1f7d4}\u{1f800}-\u{1f8ff}])[\u{1f000}-\u{1f0ff}\u{1f200}-\u{1f9ff}\u{1fa70}-\u{1faff}]/u,
+    "###.......##..##..##..##.####"],
+  [/\ufffc/, "###.#...####..##..###.#####.#"],
+  [/(?:)/, "..................##..##..##."],
+];
+const breakClasses = new Map();
+function breakClass(character) {
+  let row = breakClasses.get(character);
+  if (row === undefined) {
+    row = breakRows.findIndex(([characters]) => characters.test(character));
+    breakClasses.set(character, row);
+  }
+  return row;
+}
+const lastCharacter = /([^\p{M}\u200d])[\p{M}\u200d]*$/u;
+const wide = /(?!\p{RI})[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff01-\uffe6\p{Emoji_Presentation}]/u;
 // Scripts without blanks between their words.
-const unspaced = "[\\p{Script=Thai}\\p{Script=Lao}\\p{Script=Khmer}\\p{Script=Myanmar}]";
-const unspacedEnd = new RegExp(`${unspaced}\\p{M}*$`, "u"), unspacedStart = new RegExp(`^${unspaced}`, "u");
+const unspaced = /[\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]/u;
 
-function mayBreak(text, at) {
-  const before = text.slice(Math.max(0, at - 4), at), after = text.slice(at, at + 2);
-  if (stays.test(after) || holds.test(before)) return /[^\S\u00a0]$/.test(before);
+// Asked at the edges of the characters a reader sees.
+export function mayBreak(text, at) {
+  const [last = "", before = ""] = lastCharacter.exec(text.slice(Math.max(0, at - 16), at)) ?? [];
+  const next = String.fromCodePoint(text.codePointAt(at));
   // A blank that does not fit starts the next line.
-  if (/^\s/.test(after)) return true;
-  return splits.test(before) || wideStart.test(after) || (minus.test(before) && !digitStart.test(after)) ||
-    (closed.test(before) && bracket.test(after)) || (unspacedEnd.test(before) && unspacedStart.test(after));
+  if (/[ \t\u200b]/.test(before) || /[^\S\u00a0\u2007\u202f]|\u200b/.test(next)) return true;
+  if (unspaced.test(before) && unspaced.test(next)) return true;
+  const previous = () => lastCharacter.exec(text.slice(Math.max(0, at - 32), at - last.length))?.[1] ?? "";
+  let from = breakClass(before), to = breakClass(next);
+  // A minus sign holds its number, a hyphen does not.
+  if (before === "-" && /(?![\uff10-\uff19])\p{Nd}/u.test(next)) {
+    return /\d/.test(next) && /[0-9A-Za-z]/.test(previous());
+  }
+  // Between two wide characters a quotation mark opens or closes, elsewhere nothing breaks beside it.
+  if (from === quote && /\p{Pf}/u.test(before) && wide.test(previous()) && wide.test(next)) from = closing;
+  if (to === quote && /\p{Pi}/u.test(next) && wide.test(before) && wide.test(text.slice(at + 1, at + 3))) {
+    return from !== opening;
+  }
+  return breakRows[from][1][to] === "#";
 }
 
 function readsRtl(text) {
@@ -498,14 +550,14 @@ export function createShaper() {
         if (end === length) return end;
         wordEnds ??= new Set(Array.from(words.segment(hardLine),
           ({ index, segment }) => index + segment.length));
-        let split = end;
+        let split;
         for (let i = edgeIndex(edges, end); edges[i] > from; --i) {
           if (!mayBreak(hardLine, edges[i])) continue;
           if (wordEnds.has(edges[i])) return edges[i];
           // Within a word that fits on no line, but not before the comma after it.
-          if (split === end) split = edges[i];
+          split ??= edges[i];
         }
-        return split;
+        return split ?? end;
       };
       // The longest start that fits with a "…" in its own font, or without one when it never does.
       const shorten = from => {

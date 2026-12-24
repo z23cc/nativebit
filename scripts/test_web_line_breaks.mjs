@@ -28,6 +28,52 @@ const texts = [
   "مرحبا، بالعالم. (نص) عربي؟ نعم",
 ];
 
+// One or two characters of every class of UAX 14, and all of CJK punctuation, kana marks, dashes and quotes.
+const characters = [..."l#&—‐‒–⁖|´\ufffc}⸥)]\u0301!?\u00a0\u202f\u2007가각ᄀא-中⌚…‥,.:;\u1161\u11a8‼々01([{¡¿%°‰′″℃$€¥£+\\±№" +
+  "\"'«»กข\u0020/\u2060\u200b\u00ad\u0009‧=<>*@_~^`·•→®©×÷éبдΩየ٣،؟।✅⚡★🟢😀、。〃〄〆〇〈〉《》「」『』【】〒〓〔〕〖〗〘〙〚〛〜〝〞〟〰〻〼〽" +
+  "ぁあぃっゃんアァッャーヵ゛゜ゝゞヽヾ゠・ｱｧｯｰ･！＂＃＄％＆＇（）＊＋，－．／０Ａ：；＜＝＞？＠［＼］＾＿｀ａ｛｜｝～｟｠｡｢｣､￠￡￥" +
+  "‘’“”‚„‛‟‹›―⸺", "👍🏽", "❤️", "👩‍💻", "🇨🇳"];
+
+// Runs in the page. Gives the pairs of characters the shaper breaks or holds and the text of the page does not.
+async function wrongPairs(characters) {
+  const { mayBreak } = await import("/js/nb_text_shaper.mjs");
+  const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  const host = document.body.appendChild(document.createElement("div"));
+  host.style.cssText = "width: 0; font: 16px system-ui, sans-serif; white-space: pre-wrap";
+  const range = document.createRange();
+  const middle = (node, start, end) => {
+    range.setStart(node, start);
+    range.setEnd(node, end);
+    const { top, height } = [...range.getClientRects()].at(-1) ?? { height: NaN };
+    return top + height / 2;
+  };
+  // Left as they are: the dictionary of the browser decides between two Thai letters. A slash before a Hebrew
+  // letter, an Arabic comma without a blank, a mark without a letter and a raw U+FFFC are too rare for a rule.
+  const left = (x, y) => (/[กข]/.test(x) && /[กข]/.test(y)) || (x === "/" && y === "א") || y === "\u0301" ||
+    x === "،" || x === "\ufffc";
+  const wrong = [];
+  let compared = 0;
+  for (const around of ["l", "中"]) for (const x of characters) {
+    const at = around.length + x.length;
+    const boxes = characters.map(y => {
+      const box = document.createElement("div");
+      box.textContent = around + x + y + around;
+      return box;
+    });
+    host.replaceChildren(...boxes);
+    characters.forEach((y, i) => {
+      const text = boxes[i].textContent;
+      // The page never starts a line with a blank, the shaper does.
+      if (/[ \t\u200b]/.test(y) || left(x, y) || graphemes.segment(text).containing(at).index !== at) return;
+      const [node] = boxes[i].childNodes;
+      const page = middle(node, at, at + y.length) - middle(node, around.length, at) > 10;
+      compared += 1;
+      if (page !== mayBreak(text, at)) wrong.push(`${text.slice(0, at)}${page ? "|" : ""}${text.slice(at)}`);
+    });
+  }
+  return { compared, wrong };
+}
+
 // Runs in the page. Gives every break of the shaper that the text of the page does not have.
 async function wrongBreaks(texts) {
   const { createShaper } = await import("/js/nb_text_shaper.mjs");
@@ -69,18 +115,22 @@ async function wrongBreaks(texts) {
       }
     }
   }
+  // A word that fits on no line is cut as late as it can be.
+  const lines = (text, width) => shaper.get(shaper.imports.shape_paragraph(text, 16, width, 1)).lines;
+  for (const [word, cut] of [["清华大学", 2], ["日本語・東京", 4]]) {
+    const [{ length }] = lines(word, lines(word.slice(0, cut), -1)[0].width + 1);
+    if (length !== cut) wrong.add(`${word} is cut at ${length}`);
+  }
   return [...wrong];
 }
 
 const chrome = process.argv[2] ?? process.env.CHROME_PATH;
 assert(chrome, "Pass the Chrome executable or set CHROME_PATH");
-const modules = new Map(await Promise.all(["nb_text_shaper.mjs", "nb_wire.mjs"].map(async name => [
-  "/js/" + name, await readFile(new URL("../platform/web/js/" + name, import.meta.url)),
-])));
-const server = createServer((request, response) => {
-  const module = modules.get(request.url);
+const server = createServer(async (request, response) => {
+  const module = /^\/js\/\w+\.mjs$/.test(request.url) &&
+    await readFile(new URL("../platform/web" + request.url, import.meta.url));
   response.writeHead(200, { "Content-Type": module ? "text/javascript" : "text/html; charset=utf-8" });
-  response.end(module ?? "<!doctype html>");
+  response.end(module || "<!doctype html>");
 });
 server.listen(0, "127.0.0.1");
 await once(server, "listening");
@@ -88,12 +138,17 @@ try {
   await withChromePage(chrome, async call => {
     const { frameId } = await call("Page.navigate", { url: `http://127.0.0.1:${server.address().port}/` });
     assert(frameId);
-    const { result, exceptionDetails } = await call("Runtime.evaluate", {
-      expression: `(${wrongBreaks})(${JSON.stringify(texts)})`, awaitPromise: true, returnByValue: true,
-    });
-    assert(!exceptionDetails, exceptionDetails?.exception?.description);
-    assert.deepEqual(result.value, []);
-    console.log("WEB_LINE_BREAKS_PASS");
+    const run = async (check, input) => {
+      const { result, exceptionDetails } = await call("Runtime.evaluate", {
+        expression: `(${check})(${JSON.stringify(input)})`, awaitPromise: true, returnByValue: true,
+      });
+      assert(!exceptionDetails, exceptionDetails?.exception?.description);
+      return result.value;
+    };
+    assert.deepEqual(await run(wrongBreaks, texts), []);
+    const { compared, wrong } = await run(wrongPairs, characters);
+    assert.deepEqual(wrong, []);
+    console.log(`WEB_LINE_BREAKS_PASS ${compared} pairs`);
   }, 60_000);
 } finally {
   server.close();

@@ -1,7 +1,8 @@
 ///|
 /// A button that stays on or off: bold in a text toolbar, a starred item, a view option.
 /// Pointer, Space and Return fire `on_toggle`. `text` is what it shows, `label` what it is called;
-/// a short glyph can stand for the label. AX publishes the pressed state.
+/// a short glyph can stand for the label. AX publishes the pressed state. Set focusable=false to
+/// leave the focus where it is when it is pressed.
 pub fn Ui::toggle(
   self : Ui,
   sc : @signal.Scope,
@@ -12,6 +13,7 @@ pub fn Ui::toggle(
   on_toggle : () -> Unit,
   text~ : String = label,
   enabled~ : () -> Bool = always,
+  focusable~ : Bool = true,
 ) -> @signal.NodeHandle {
   let node = self.add_box(sc, parent, key)
   node.bind_layout(() => {
@@ -35,7 +37,7 @@ pub fn Ui::toggle(
   }
   node.bind_paint(() => Some(style().paint(self.metrics.get().radius(Md))))
   node.bind_style_deltas(() => style().deltas(0.0))
-  node.bind_control_flags(() => control_flags(enabled(), 0U))
+  node.bind_control_flags(() => control_flags(enabled(), 0U, focusable~))
   let face = self.add_text(
     sc,
     node,

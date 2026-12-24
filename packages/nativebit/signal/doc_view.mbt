@@ -19,6 +19,7 @@ struct DocView {
   click_on : (TextPoint, UInt32) -> (() -> Unit)?
   timer : Timer
   mut press : DocPress?
+  pressed : Signal[Bool]
   /// The last press, to count clicks.
   mut clicks : Int32
   mut click : DragEvent?
@@ -28,6 +29,10 @@ struct DocView {
   /// How many more frames may scroll for the caret. A row that comes into sight is measured only
   /// then, so one may not be enough.
   mut reveal : Int32
+  /// See `keep_selection`.
+  mut lit : Bool
+  /// Whether `take_focus` has to wait.
+  mut awaited : Bool
 }
 
 ///|
@@ -83,10 +88,13 @@ pub fn SceneDriver::doc_view(
     click_on,
     timer: self.timer(sc, () => (tick.val)()),
     press: None,
+    pressed: sc.signal(false),
     clicks: 0,
     click: None,
     kept: None,
     reveal: 0,
+    lit: false,
+    awaited: false,
   }
   tick.val = () => view.autoscroll()
   sc.on_cleanup(() => tick.val = () => ())
@@ -99,9 +107,16 @@ pub fn SceneDriver::doc_view(
   self
   .surface_ext()
   .attach(
-    ExtPart::new(after_layout=shaper => view.show_caret(shaper), needs_frame=() => {
-      view.reveal > 0
-    }),
+    ExtPart::new(
+      before_layout=_ => {
+        if view.awaited && !self.scene.focused_id().is_present() {
+          self.focus_node(field.id(), pointer=true) |> ignore
+        }
+        view.awaited = false
+      },
+      after_layout=shaper => view.show_caret(shaper),
+      needs_frame=() => view.reveal > 0 || view.awaited,
+    ),
     owner=sc,
   )
   view
@@ -217,9 +232,9 @@ pub fn DocView::hovered(self : DocView) -> TextPoint? {
 }
 
 ///|
-/// Where the text between two places is drawn, the first of them before the other, from the top left
-/// of `group`. A reactive read that follows the text and its scrolling. `None` while nothing of it
-/// is in sight. It lasts as long as `node`.
+/// Where the text between two places is drawn, whichever is the first, from the top left of `group`.
+/// A reactive read that follows the text and its scrolling. `None` while nothing of it is in sight.
+/// It lasts as long as `node`.
 pub fn DocView::watch_range(
   self : DocView,
   node : NodeHandle,
@@ -257,11 +272,15 @@ fn DocView::range_rect(
   let { scene, text_shaper, .. } = self.driver
   let items = self.texts()
   guard text_shaper is Some(shaper) &&
-    (items.index)(range.0.key) is Some(i) &&
-    (items.index)(range.1.key) is Some(j) &&
+    (items.index)(range.0.key) is Some(a) &&
+    (items.index)(range.1.key) is Some(b) &&
     self.driver.settled_node(self.group.id()) is Some(home) else {
     return None
   }
+  let ends = [(a, range.0.offset), (b, range.1.offset)]
+  ends.sort()
+  let (i, first) = ends[0]
+  let (j, last) = ends[1]
   let level = home.map.group()
   let mut out : @nb.Rect? = None
   for item in (items.shown)() {
@@ -272,8 +291,8 @@ fn DocView::range_rect(
     let rects = if scene.text_of(id) is None {
       [shown.rect_in(level)]
     } else {
-      let from = if k == i { range.0.offset } else { 0 }
-      let to = if k == j { range.1.offset } else { (items.text)(k).length() }
+      let from = if k == i { first } else { 0 }
+      let to = if k == j { last } else { (items.text)(k).length() }
       scene
       .text_range_rects(shaper, id, from, to)
       .map(rect => shown.map.within(level).map_rect(rect))
@@ -300,7 +319,7 @@ fn DocView::pointer(self : DocView, ev : DragEvent) -> Unit {
   let (x, y) = (ev.window_x, ev.window_y)
   match ev.phase {
     Down => {
-      self.press = None
+      self.end_press()
       if !ev.press.on_control {
         self.press_down(ev)
       }
@@ -329,7 +348,14 @@ fn DocView::pointer(self : DocView, ev : DragEvent) -> Unit {
 ///|
 fn DocView::end_press(self : DocView) -> Unit {
   self.press = None
+  self.pressed.set_if_changed(false) |> ignore
   self.timer.stop()
+}
+
+///|
+/// Whether the pointer is selecting. Reactive.
+pub fn DocView::is_pressed(self : DocView) -> Bool {
+  self.pressed.get()
 }
 
 ///|
@@ -373,6 +399,7 @@ fn DocView::press_down(self : DocView, ev : DragEvent) -> Unit {
     },
   }
   self.press = Some(p)
+  self.pressed.set(true)
   if extends {
     self.stretch(items, a, b, side)
   } else {
@@ -735,13 +762,29 @@ pub fn DocView::caret(
 }
 
 ///|
+/// Draws the selection without the focus too, until `take_focus`, for what asks something about it in
+/// a layer of its own. It shows with the next paint.
+pub fn DocView::keep_selection(self : DocView) -> Unit {
+  self.lit = true
+}
+
+///|
+/// Gives the field the focus without scrolling, as a press in it does. While a layer keeps the focus
+/// in itself this waits for the next frame, and then only for a focus that nothing has.
+pub fn DocView::take_focus(self : DocView) -> Unit {
+  self.lit = false
+  self.awaited = !self.driver.focus_node(self.field.id(), pointer=true)
+}
+
+///|
 /// Draws the selection in the texts other than the one with the focus, whose overlay has it.
 fn DocView::paint(self : DocView, shaper : &@engine.TextLayoutPort) -> Unit {
   let driver = self.driver
-  guard driver.window_text_focus() == self.field.id() else { return }
+  let focused = driver.window_text_focus() == self.field.id()
+  guard focused || self.lit else { return }
   let items = self.texts()
   guard driver.graph.untrack(() => self.ends(items)) is Some((anchor, focus)) &&
-    anchor.0 != focus.0 else {
+    (!focused || anchor.0 != focus.0) else {
     return
   }
   let (from, to) = if anchor < focus {
@@ -751,7 +794,9 @@ fn DocView::paint(self : DocView, shaper : &@engine.TextLayoutPort) -> Unit {
   }
   for item in (items.shown)() {
     let (i, id) = item
-    guard i >= from.0 && i <= to.0 && i != focus.0 else { continue }
+    guard i >= from.0 && i <= to.0 && !(focused && i == focus.0) else {
+      continue
+    }
     driver.scene.paint_text_selection(
       shaper,
       id,

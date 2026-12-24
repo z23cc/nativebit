@@ -1270,6 +1270,7 @@ pub fn Ui::radio_group(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, 
 pub fn Ui::range_calendar(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> DateRange?, (DateRange) -> Unit, min? : CalendarDate, max? : CalendarDate, selectable? : (CalendarDate) -> Bool, week_start? : WeekStart, today? : () -> CalendarDate?, enabled? : () -> Bool, width? : Float) -> @signal.NodeHandle
 pub fn Ui::range_slider(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> (Double, Double), ((Double, Double)) -> Unit, on_commit? : ((Double, Double)) -> Unit, min? : Double, max? : Double, step? : Double, min_distance? : Double, page_steps? : Int32, enabled? : () -> Bool, vertical? : Bool, logarithmic? : Bool, width_pt? : Float, format_value? : (Double) -> String) -> @signal.NodeHandle
 pub fn Ui::responsive_stack(Self, @signal.Scope, @signal.NodeHandle, breakpoint~ : Float, gap? : Float, key? : UInt64, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
+pub fn Ui::rich_bubble(Self, @signal.Scope, UInt64, RichEditor, word? : (String) -> String) -> Bool
 pub fn Ui::rich_editor(Self, @signal.Scope, @signal.NodeHandle, UInt64, RichEditor, height~ : () -> Float, max_height? : () -> Float, padding? : Float, label? : String, placeholder? : String, read_only? : () -> Bool, image? : (@richdoc.Picture) -> @signal.ImageSource?, highlight? : (@markdown.CodeBlock, Palette) -> Array[@engine.TextRun], keys? : Array[(UInt32, RichAction)], on_link? : (@richdoc.Link) -> Unit) -> @signal.NodeHandle
 pub fn Ui::rich_menu(Self, @signal.Scope, UInt64, RichEditor, Char, String, (String) -> Array[RichEntry], visible_rows? : Int32, width? : Float) -> Bool
 pub fn Ui::rich_text(Self, @signal.Scope, @signal.NodeHandle, () -> Array[RichRun], size~ : Float, color~ : (Palette) -> @nativebit.Color, wrap? : Bool, format? : @engine.TextFormat, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
@@ -1312,7 +1313,7 @@ pub fn Ui::time_field(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, (
 pub fn Ui::title_bar(Self, @signal.Scope, @signal.NodeHandle, UInt64, (BarSlots) -> Unit, label? : String, inset_start? : Float, inset_end? : Float) -> @signal.NodeHandle
 pub fn Ui::toast(Self, @signal.Scope, () -> UInt64, () -> String, width? : Float) -> Unit
 pub fn Ui::toast_stack(Self, @signal.Scope, UInt64, Toasts, place? : ToastPlace, width? : Float, motion? : @signal.WorkbenchExt) -> Bool
-pub fn Ui::toggle(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Bool, () -> Unit, text? : String, enabled? : () -> Bool) -> @signal.NodeHandle
+pub fn Ui::toggle(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Bool, () -> Unit, text? : String, enabled? : () -> Bool, focusable? : Bool) -> @signal.NodeHandle
 pub fn Ui::toggle_group(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Choice], (UInt64) -> Bool, (UInt64) -> Unit, texts? : Array[String], enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::toggle_switch(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Bool, () -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::toolbar(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Array[ToolbarItem]], enabled? : () -> Bool, more_label? : String) -> @signal.NodeHandle

@@ -108,6 +108,49 @@ fn backgrounds_page(
   d.section(
     sc,
     page,
+    "Filters and blending",
+    "The same gradient, with a circle blended over the left half.",
+    body => {
+      let row = d.swatches(sc, body)
+      let samples : Array[(String, @engine.BlendMode, Array[@engine.Filter])] = [
+        ("Original", Normal, []),
+        ("Multiply", Multiply, []),
+        ("Screen", Screen, []),
+        ("Hue + blur", Normal, [Hue(110), Blur(3)]),
+        ("Soft light + sepia", SoftLight, [Sepia(0.6)]),
+      ]
+      for (label, mode, filters) in samples {
+        let card = d.swatch(sc, row, label, _ => {
+          ui.gradient(Linear(90, rainbow))
+        })
+        let dot = ui.surface(
+          sc,
+          card,
+          layout={
+            ..@engine.LayoutStyle::default().with_w(Pt(68)).with_h(Pt(68)),
+            margin_t: 8,
+            margin_l: 8,
+          },
+          paint=_ => {
+            ..@engine.PaintStyle::default(),
+            bg: @nb.Color::rgba(255, 176, 64, 255),
+            radius: @nb.Corners::all(34),
+          },
+        )
+        ui.driver
+        .surface_ext()
+        .bind_group(dot, () => @engine.Group::new(blend=mode))
+        |> ignore
+        ui.driver
+        .surface_ext()
+        .bind_group(card, () => @engine.Group::new(filters~))
+        |> ignore
+      }
+    },
+  )
+  d.section(
+    sc,
+    page,
     "Gradients",
     "Linear, radial and conic, with two to eight stops.",
     body => {

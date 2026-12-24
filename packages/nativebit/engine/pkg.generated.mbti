@@ -693,6 +693,26 @@ pub(all) struct BackdropBlur {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) enum BlendMode {
+  Normal
+  Multiply
+  Screen
+  Overlay
+  Darken
+  Lighten
+  ColorDodge
+  ColorBurn
+  HardLight
+  SoftLight
+  Difference
+  Exclusion
+  Hue
+  Saturation
+  Color
+  Luminosity
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct BlurCost {
   drawn : Int32
   reused : Int32
@@ -889,6 +909,20 @@ pub(all) enum FillShape {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) enum Filter {
+  Opacity(Float)
+  Brightness(Float)
+  Contrast(Float)
+  Saturate(Float)
+  Grayscale(Float)
+  Hue(Float)
+  Invert(Float)
+  Sepia(Float)
+  Blur(Float)
+  DropShadow(Shadow)
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum FlexDirection {
   Row
   Column
@@ -994,13 +1028,15 @@ pub(all) enum GridTrack {
 
 #derive(Eq, @debug.Debug)
 pub struct Group {
+  filters : ReadOnlyArray[Filter]
+  blend : BlendMode
   opacity : Float
   left : Float
   top : Float
   right : Float
   bottom : Float
 }
-pub fn Group::new(opacity? : Float, left_pt? : Float, top_pt? : Float, right_pt? : Float, bottom_pt? : Float) -> Self
+pub fn Group::new(filters? : Array[Filter], blend? : BlendMode, opacity? : Float, left_pt? : Float, top_pt? : Float, right_pt? : Float, bottom_pt? : Float) -> Self
 
 pub struct HostBox {
   node : StableId
@@ -1126,6 +1162,7 @@ pub(all) struct InspectorSnapshot {
   layer_count : Int32
   active_spring_count : Int32
   audit_hard_count : Int32
+  skipped_effects : (Int32, Int32, Int32)
   audit_warn_count : Int32
   nodes : Array[InspectorNode]
   rclip_floats : Array[Float]

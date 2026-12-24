@@ -1,8 +1,74 @@
 ///|
+#derive(Eq, Debug)
+pub(all) enum Filter {
+  Opacity(Float)
+  Brightness(Float)
+  Contrast(Float)
+  Saturate(Float)
+  Grayscale(Float)
+  Hue(Float)
+  Invert(Float)
+  Sepia(Float)
+  Blur(Float)
+  DropShadow(Shadow)
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) enum BlendMode {
+  Normal
+  Multiply
+  Screen
+  Overlay
+  Darken
+  Lighten
+  ColorDodge
+  ColorBurn
+  HardLight
+  SoftLight
+  Difference
+  Exclusion
+  Hue
+  Saturation
+  Color
+  Luminosity
+}
+
+///|
+fn BlendMode::code(self : BlendMode) -> UInt32 {
+  for
+    i, m in [
+      Normal,
+      Multiply,
+      Screen,
+      BlendMode::Overlay,
+      Darken,
+      Lighten,
+      ColorDodge,
+      ColorBurn,
+      HardLight,
+      SoftLight,
+      Difference,
+      Exclusion,
+      Hue,
+      Saturation,
+      Color,
+      Luminosity,
+    ] {
+    if m == self {
+      return i.reinterpret_as_uint()
+    }
+  }
+  0
+}
+
+///|
 /// Composited once over the node's box, after painting its contents.
 /// Fades run from transparent at the edge to opaque at the given distance in points.
 #derive(Eq, Debug)
 pub struct Group {
+  filters : ReadOnlyArray[Filter]
+  blend : BlendMode
   opacity : Float
   left : Float
   top : Float
@@ -12,6 +78,8 @@ pub struct Group {
 
 ///|
 pub fn Group::new(
+  filters~ : Array[Filter] = [],
+  blend~ : BlendMode = Normal,
   opacity~ : Float = 1,
   left_pt~ : Float = 0,
   top_pt~ : Float = 0,
@@ -19,6 +87,8 @@ pub fn Group::new(
   bottom_pt~ : Float = 0,
 ) -> Group {
   {
+    filters: ReadOnlyArray::from_array(filters),
+    blend,
     opacity: @nb.sanitize_float(opacity).clamp(min=0, max=1),
     left: max_f(0, @nb.sanitize_float(left_pt)),
     top: max_f(0, @nb.sanitize_float(top_pt)),
@@ -30,18 +100,20 @@ pub fn Group::new(
 ///|
 /// Keep the effect machinery out of apps which never bind a group.
 priv struct Groups {
-  nodes : Map[UInt64, Group]
-  prune : (Scene) -> Bool
-  open : (
-    Scene,
+  nodes : Map[
     UInt64,
-    PacketEncoder,
-    SidecarEncoder,
-    HostCapture?,
-    PixelClip,
-    Float,
-    Float,
-  ) -> PixelClip? raise PacketError
+    (
+      Scene,
+      PacketEncoder,
+      SidecarEncoder,
+      HostCapture?,
+      PixelClip,
+      Float,
+      Float,
+      Bool,
+    ) -> PixelClip? raise PacketError,
+  ]
+  prune : (Scene) -> Bool
 }
 
 ///|
@@ -51,15 +123,12 @@ pub fn Scene::set_group(self : Scene, id : StableId, group : Group) -> Bool {
   let groups = match ext.groups {
     Some(g) => g
     None => {
-      let nodes : Map[UInt64, Group] = Map([])
+      let nodes = Map([])
       {
         nodes,
         prune: scene => {
           nodes.retain((pk, _) => scene.is_valid(unpack_stable_id(pk)))
           nodes.is_empty()
-        },
-        open: (s, pk, e, side, hosts, box, sx, sy) => {
-          s.open_group(nodes, pk, e, side, hosts, box, sx, sy)
         },
       }
     }
@@ -68,7 +137,9 @@ pub fn Scene::set_group(self : Scene, id : StableId, group : Group) -> Bool {
   if group == Group::new() {
     groups.nodes.remove(pk)
   } else {
-    groups.nodes[pk] = group
+    groups.nodes[pk] = (s, e, side, hosts, box, sx, sy, fx) => {
+      s.open_group(group, pk, e, side, hosts, box, sx, sy, fx)
+    }
   }
   ext.groups = if groups.nodes.is_empty() { None } else { Some(groups) }
   self.mark_slot_paint_dirty(id.idx)
@@ -78,7 +149,7 @@ pub fn Scene::set_group(self : Scene, id : StableId, group : Group) -> Bool {
 ///|
 fn Scene::open_group(
   self : Scene,
-  nodes : Map[UInt64, Group],
+  g : Group,
   pk : UInt64,
   enc : PacketEncoder,
   side : SidecarEncoder,
@@ -86,9 +157,92 @@ fn Scene::open_group(
   box : PixelClip,
   sx : Float,
   sy : Float,
+  fx : Bool,
 ) -> PixelClip? raise PacketError {
-  guard nodes.get(pk) is Some(g) && side.groups < 4 && !box.is_empty() else {
+  guard !side.open_layers.contains(pk) && !box.is_empty() else { return None }
+  let program : Array[UInt32] = []
+  let mut pad = 0
+  let mut spatial = false
+  let mode = g.blend.code()
+  let fail : () -> PixelClip? = () => {
+    let (filters, blends, masks) = side.skipped
+    side.skipped = (
+      filters + (if mode != 0 && g.filters.is_empty() { 0 } else { 1 }),
+      blends + (if mode != 0 { 1 } else { 0 }),
+      masks,
+    )
+    None
+  }
+  if g.filters.length() > 8 || (!fx && (mode != 0 || !g.filters.is_empty())) {
+    return fail()
+  }
+  for op in g.filters {
+    let mut x = 0.0F
+    let mut y = 0.0F
+    let mut color = 0U
+    let (n, v) : (UInt32, Float) = match op {
+      Opacity(a) => (1, a)
+      Brightness(a) => (2, a)
+      Contrast(a) => (3, a)
+      Saturate(a) => (4, a)
+      Grayscale(a) => (5, a)
+      Hue(a) => (6, a % 360)
+      Invert(a) => (7, a)
+      Sepia(a) => (8, a)
+      Blur(a) => (9, a * min_f(sx, sy))
+      DropShadow(sh) => {
+        x = sh.offset_x_pt * sx
+        y = sh.offset_y_pt * sy
+        color = sh.color.to_uint()
+        (10, sh.blur_pt * min_f(sx, sy))
+      }
+    }
+    if !valid_filter(n, v, x, y, color) {
+      return fail()
+    }
+    if ((n >= 1 && n <= 4) && v == 1) ||
+      ((n >= 5 && n <= 9) && v == 0) ||
+      (n == 10 && color >> 24 == 0) {
+      continue
+    }
+    if n >= 9 {
+      spatial = true
+      pad += (3.0F * v + max_f(x.abs(), y.abs())).ceil().to_int() + 16
+    }
+    program.append([
+      0U,
+      3U,
+      n,
+      mode,
+      color,
+      v.reinterpret_as_uint(),
+      x.reinterpret_as_uint(),
+      y.reinterpret_as_uint(),
+    ])
+  }
+  if mode != 0 && program.is_empty() {
+    program.append([0U, 3U, 0U, mode, 0U, 0U, 0U, 0U])
+  }
+  if program.is_empty() &&
+    g.opacity == 1 &&
+    g.left + g.right + g.top + g.bottom == 0 {
     return None
+  }
+  if side.visual.length() + program.length() + 80 > 32768 {
+    return fail()
+  }
+  if !spatial &&
+    mode == 0 &&
+    g.opacity == 1 &&
+    g.left + g.right + g.top + g.bottom == 0 &&
+    self.ensure_cold().ensure_ext().surface_specs.contains(pk) &&
+    self.first_child[unpack_stable_id(pk).idx] < 0 {
+    side.picture = Some(program)
+    return None
+  }
+  let depth = side.open_layers.length()
+  if side.groups >= 64 || depth >= 2 {
+    return fail()
   }
   let vw = enc.viewport_w_px.to_int64()
   let vh = enc.viewport_h_px.to_int64()
@@ -101,13 +255,31 @@ fn Scene::open_group(
     clamp_i64(box.x0, clip.x0, clip.x1)
   let h_visible = clamp_i64(box.y1, clip.y0, clip.y1) -
     clamp_i64(box.y0, clip.y0, clip.y1)
-  let area = w_visible * h_visible
-  guard area > 0 && side.group_area + area <= 2L * vw * vh else { return None }
+  guard w_visible > 0 && h_visible > 0 else { return None }
+  let margin = 2L * pad.to_int64()
+  let area = (w_visible + margin) * (h_visible + margin)
+  // Reuse across siblings. Count the union of slots touched by this frame,
+  // including the output and upload used by the WebGL color pass.
+  let slots = side.group_slots |
+    (1 << depth) |
+    (if spatial {
+      60
+    } else if !g.filters.is_empty() || g.blend == SoftLight {
+      36
+    } else if mode != 0 {
+      32
+    } else {
+      0
+    })
+  guard vw * vh <= 33554432L / slots.popcnt().to_int64() &&
+    side.group_area + area <= 2L * vw * vh else {
+    return fail()
+  }
   let slot = unpack_stable_id(pk).idx
   if hosts is Some(h) {
     for _, id in h.nodes {
       if self.slot_has_ancestor(id.idx, slot) {
-        return None
+        return fail()
       }
     }
   }
@@ -121,7 +293,7 @@ fn Scene::open_group(
       slot,
     ) >=
     max_clip_depth {
-    return None
+    return fail()
   }
   let { x0, y0, x1, y1, } = box
   let x = Float::from_double(x0.to_double())
@@ -142,7 +314,10 @@ fn Scene::open_group(
   ]
   guard valid_group(fields) else { return None }
   let inner = enc.push_clip_edges(x0, y0, x1, y1)
+  side.open_layers.push(pk)
+  side.program(enc.current_cmd_count() - 1, program)
   side.groups += 1
+  side.group_slots = slots
   side.group_area += area
   side.req_caps = side.req_caps | host_cap_group
   side.entries.push(
@@ -166,4 +341,41 @@ fn valid_group(p : FixedArray[Float]) -> Bool {
   p[8] >= 0 &&
   p[8] <= 1 &&
   p[9].reinterpret_as_uint() == 0U
+}
+
+///|
+fn SidecarEncoder::program(
+  self : SidecarEncoder,
+  ord : Int32,
+  program : Array[UInt32],
+) -> Unit {
+  if program.is_empty() {
+    return
+  }
+  for i = 0; i < program.length(); i = i + 8 {
+    program[i] = ord.reinterpret_as_uint()
+  }
+  self.visual.append(program)
+  self.req_caps = self.req_caps | host_cap_visual
+}
+
+///|
+fn valid_filter(
+  n : UInt32,
+  v : Float,
+  x : Float,
+  y : Float,
+  color : UInt32,
+) -> Bool {
+  n <= 10 &&
+  (if n == 6 {
+    v.abs() <= 360
+  } else {
+    v >= 0 && v <= (if n >= 9 { 100 } else if n >= 2 && n <= 4 { 8 } else { 1 })
+  }) &&
+  (if n == 10 {
+    x.abs() <= 16384 && y.abs() <= 16384
+  } else {
+    x == 0 && y == 0 && color == 0
+  })
 }

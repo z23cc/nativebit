@@ -333,7 +333,7 @@ function paintList(frame, entries, shaper, surfaceFor) {
         // A page may draw on its own surfaces at any time; every write to one of the app's counts.
         const surface = surfaceFor(paint[0], paint[1]);
         if (surface && !surface.owned) return null;
-        paint = [...paint, surface?.rev];
+        paint = [...paint, surface?.rev,...(command.ops?.flat()??[])];
       } else if (entry?.kind === blurredQuad) {
         // Not its key: `planDamage` looks at that.
         paint = paint.slice(0, 7);
@@ -713,7 +713,7 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects) {
   }
 
   // Whether it showed a surface of the page's own.
-  function paintSurface(q, entry) {
+  function paintSurface(q, entry, ops) {
     const [id, gen, alpha, fit] = entry.p;
     const surface = surfaceFor(id, gen);
     let source = surface?.canvas;
@@ -727,7 +727,7 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects) {
       surface.prepare();
       surface.prepare = null;
     }
-    if (entry.p[4] && effects) source = effects.picture(surface, entry);
+    if ((entry.p[4] || ops) && effects) source = effects.picture(surface, entry, ops);
     const { x, y, w, h, fill } = q;
     const topLeft = (fit & 255) === 1, tile = (fit & 255) === 2;
     const width = topLeft ? Math.min(w, source.width) : w;
@@ -784,10 +784,11 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects) {
     if (ext.id !== frame.id) return retry;
     // The kinds of the entries on the open clips.
     const clips = [];
-    let rounded = 0, turned = 0, groups = 0;
+    let rounded = 0, turned = 0, groups = 0, depth = 0;
     const count = (kind, by) => {
       if (kind === roundedClip) rounded += by;
       else if (kind === turnedGroup) turned += by;
+      else if (kind === effectGroup) depth += by;
     };
     let entryIndex = 0;
     let inkFills = 0;
@@ -795,7 +796,7 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects) {
       const { tag, words } = frame.commands[i];
       const entry = ext.entries[entryIndex]?.ordinal === i ? ext.entries[entryIndex++] : null;
       if (tag === pushClip) {
-        if (entry?.kind === effectGroup && (turned || clips.includes(effectGroup) || ++groups > 4)) return unsupportedFeature;
+        if (entry?.kind === effectGroup && (turned || depth>=2 || ++groups > 64)) return unsupportedFeature;
         clips.push(entry?.kind);
         count(entry?.kind, 1);
         if (rounded > 8 || turned > 4) return unsupportedFeature;
@@ -803,7 +804,7 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects) {
       if (!entry) continue;
       if (entry.kind === roundedClip || entry.kind === turnedGroup || entry.kind === effectGroup) {
         if (tag !== pushClip) return entry.kind === roundedClip ? retry : unsupportedFeature;
-      } else if (entry.kind === blurredQuad && (turned || clips.includes(effectGroup))) {
+      } else if (entry.kind === blurredQuad && (turned || depth)) {
         return unsupportedFeature;
       } else if (entry.fill && tag === drawShape) {
         if (!(ext.caps & 16) || entry.fill.onBorder) return unsupportedFeature;
@@ -855,7 +856,7 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects) {
     const paths = holes?.size ? [] : null;
     shown = rect;
     let entryIndex = 0;
-    let groupDepth = -1, group;
+    const layers=[];
     let blurIndex = 0;
     for (let i = 0; i < commands.length; ++i) {
       const command = commands[i];
@@ -863,10 +864,10 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects) {
       const entry = entries[entryIndex]?.ordinal === i ? entries[entryIndex++] : null;
       if (tag === pushClip) {
         if (entry?.kind === effectGroup && effects) {
-          ctx = effects.begin(width, height) ?? main;
-          if (ctx !== main) {
-            group = entry.f;
-            groupDepth = clips.length;
+          const layer=effects.begin(width,height,layers.length);
+          if (layer) {
+            layers.push([clips.length,ctx,entry.f,command]);
+            ctx=layer;
           }
         }
         ctx.save();
@@ -896,10 +897,10 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects) {
         ctx.restore();
         paths?.pop();
         shown = clips.pop();
-        if (clips.length === groupDepth) {
-          effects.end(main, ctx, group);
-          ctx = main;
-          groupDepth = -1;
+        if (clips.length === layers.at(-1)?.[0]) {
+          const [,parent,box,cmd]=layers.pop();
+          effects.end(parent,ctx,box,cmd);
+          ctx=parent;
         }
       } else if (tag === drawShape) {
         if (visible()) {
@@ -927,7 +928,7 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects) {
           const [id, color, alpha] = entry.p;
           if (visible()) paintIcon(id, color, alpha / 65535, q);
         } else if (entry?.kind === surfaceQuad) {
-          if (visible() && paintSurface(q, entry) && surfaceRect === null) {
+          if (visible() && paintSurface(q, entry, command.ops) && surfaceRect === null) {
             surfaceRect = Object.freeze({ x: q.x / scale, y: q.y / scale, w: q.w / scale, h: q.h / scale });
           }
         } else if (entry?.strokes) {

@@ -715,10 +715,14 @@ test "only application text remains in Latin script across the catalog" {
       #|Dashed
       #|Dotted
       #|Radial
+      #|Screen
       #|Borders
+      #|Multiply
+      #|Original
       #|Gradients
       #|Four sides
       #|Hard edges
+      #|Hue + blur
       #|With grain
       #|1 pt, gap 7
       #|4 pt, gap 4
@@ -742,6 +746,8 @@ test "only application text remains in Latin script across the catalog" {
       #|Circle at a corner
       #|Continuous corners
       #|Follows the slider
+      #|Soft light + sepia
+      #|Filters and blending
       #|Striped border, 8 pt
       #|Blur what lies behind
       #|Soft pictures and grain
@@ -758,6 +764,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Line 6 runs on behind the panel and past both of its edges
       #|Line 7 runs on behind the panel and past both of its edges
       #|Line 8 runs on behind the panel and past both of its edges
+      #|The same gradient, with a circle blended over the left half.
       #|Line width, gap and color. The background shows between them.
       #|The same fills over the letters or in the ring of the border.
       #|Colors that run into each other, or clouds. Grain breaks up the bands.

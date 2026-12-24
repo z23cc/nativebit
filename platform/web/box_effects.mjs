@@ -1,8 +1,8 @@
-// Optional startApp hook. One transparent layer per renderer, reused across sibling groups.
+// Optional startApp hook. Two transparent layers per renderer, reused across sibling groups.
 export function boxEffects(makeCanvas, shaper, bounds, kernel, blurRows) {
-  let layer, transform, target, room, used, ink;
+  let transform, target, room, used, ink;
   // WebKit can defer sampling a canvas until the other shadows have been painted.
-  const slots = [];
+  const slots = [], layers = [];
   function scratch(w,h,source=false) {
     const old = slots[used];
     if (old && source) { old.shape = null; old.globalCompositeOperation = "source-over"; }
@@ -101,24 +101,25 @@ export function boxEffects(makeCanvas, shaper, bounds, kernel, blurRows) {
     dispose() {
       target?.getContext("webgl2")?.getExtension("WEBGL_lose_context")?.loseContext();
       slots.length = 0;
-      target = layer = transform = null;
+      layers.length = 0;
+      target = transform = null;
     },
-    picture(surface, { f, p }) {
+    picture(surface, { f, p }, ops) {
       try {
         if (!target) {
           target = makeCanvas(1, 1);
           target.addEventListener("webglcontextlost", event => event.preventDefault());
           target.addEventListener("webglcontextrestored", () => { transform = null; });
         }
-        transform ??= pictureFilter(target);
-        return transform && transform(surface, f, p) || surface.canvas;
+        transform ??= pictureFilter(target,kernel);
+        return transform && transform(surface, f, p, ops) || surface.canvas;
       } catch {
         return surface.canvas;
       }
     },
-    begin(width, height) {
-      if (!layer) layer = makeCanvas(width, height);
-      else if (layer.width !== width || layer.height !== height) {
+    begin(width, height, depth) {
+      const layer=layers[depth]??=makeCanvas(width,height);
+      if (layer.width !== width || layer.height !== height) {
         layer.width = width;
         layer.height = height;
       }
@@ -128,7 +129,7 @@ export function boxEffects(makeCanvas, shaper, bounds, kernel, blurRows) {
       else layer.width = width;
       return ctx;
     },
-    end(output, ctx, [x, y, w, h, left, top, right, bottom, opacity]) {
+    end(output, ctx, [x, y, w, h, left, top, right, bottom, opacity], {ops,blend}) {
       ctx.globalCompositeOperation = "destination-in";
       function mask(ax, ay, bx, by, size, start, end) {
         if (!start && !end) return;
@@ -145,14 +146,20 @@ export function boxEffects(makeCanvas, shaper, bounds, kernel, blurRows) {
       if (ctx.isContextLost?.()) throw new DOMException("Lost group", "InvalidStateError");
       output.save();
       output.globalAlpha = opacity;
-      output.drawImage(layer, 0, 0);
+      if (blend) output.globalCompositeOperation="source-over multiply screen overlay darken lighten color-dodge color-burn hard-light soft-light difference exclusion hue saturation color luminosity".split(" ")[blend];
+      const layer=ctx.canvas;
+      // WebKit's native soft-light differs from W3C by 8/255 on #4080c0 under #c06040.
+      const backdrop=blend===9 ? output.canvas : null;
+      const filtered=backdrop||ops?.some(op=>op[0]) ? this.picture({canvas:layer,backdrop,box:[x,y,w,h]},{},ops) : layer;
+      if (backdrop && filtered!==layer) output.globalCompositeOperation="source-over";
+      output.drawImage(filtered,0,0);
       output.restore();
     },
   };
 }
 
 // Cache the last filtered revision. Only renderer-owned surfaces have reliable revision numbers.
-function pictureFilter(target) {
+function pictureFilter(target,kernel) {
   const gl = target.getContext("webgl2", { preserveDrawingBuffer: true, antialias: false });
   if (!gl) return false;
   const program = gl.createProgram();
@@ -169,36 +176,105 @@ function pictureFilter(target) {
     }`);
   attach(gl.FRAGMENT_SHADER, `
     precision highp float;
-    uniform sampler2D picture;
-    uniform vec3 adjust;
+    uniform highp sampler2D picture, other;
+    uniform vec4 fx[26];
     out vec4 result;
-    void main() {
-      vec4 c = texelFetch(picture, ivec2(gl_FragCoord.xy), 0);
-      vec3 rgb = mix(c.rgb, vec3(dot(c.rgb, vec3(0.2126, 0.7152, 0.0722))), adjust.z);
-      rgb = (rgb * adjust.x - 0.5) * adjust.y + 0.5;
-      result = vec4(clamp(rgb, 0., 1.) * c.a, c.a);
-    }`);
+    #define FXPARAM
+    #define FXARG
+    #define FXTEX
+    #define FXREAD(q) texelFetch(picture,ivec2(q),0)
+    #define FXOTHER(q) texelFetch(other,ivec2(q),0)
+    // Generated from platform/common/nb_filters.h by test_web_js_unit.mjs --shader.
+    float fxChannel(float b,float s,int k) {  float h=2.0*b*s, l=b+s-b*s, r=2.0*l-1.0;  float value=k==10?abs(b-s):b+s-h;  if (k==1) value=b*s;  if (k==2) value=l;  if (k==3) value=b<=0.5?h:r;  if (k==4) value=min(b,s);  if (k==5) value=max(b,s);  if (k==6) value=b<=0.0?0.0:s>=1.0?1.0:min(1.0,b/(1.0-s));  if (k==7) value=b>=1.0?1.0:s<=0.0?0.0:1.0-min(1.0,(1.0-b)/s);  if (k==8) value=s<=0.5?h:r;  if (k==9) value=b+(2.0*s-1.0)*(s<=0.5?b*(1.0-b):(b<=0.25?((16.0*b-12.0)*b+4.0)*b:sqrt(b))-b);  return value;  }  float fxSat(vec3 x) {return max(x.r,max(x.g,x.b))-min(x.r,min(x.g,x.b));}  vec3 fxBlend(vec3 b,vec3 s,int k) {  vec3 c=k==12||k==14?s:b, weights=vec3(0.3,0.59,0.11);  if (k<=13) c*=fxSat(k==12?b:s)/max(0.000001,fxSat(c));  float y=dot(weights,k==15?s:b);  c+=y-dot(weights,c);  float lo=min(c.r,min(c.g,c.b)), hi=max(c.r,max(c.g,c.b));  if (lo<0.0) c=y+(c-y)*y/(y-lo);  if (hi>1.0) c=y+(c-y)*(1.0-y)/(hi-y);  if (k<12) c=vec3(fxChannel(b.r,s.r,k),fxChannel(b.g,s.g,k),fxChannel(b.b,s.b,k));  return c;  }  vec4 fxColors(vec4 c FXPARAM) {  vec3 x=c.rgb/max(c.a,0.000001);  for (int i=int(fx[16].x);i<int(fx[16].y);++i) {  int k=int(fx[i].x); float t=fx[i].y,y=dot(x,vec3(0.213,0.715,0.072));  if (k==1) c.a*=t;  if (k==2) x*=t;  if (k==3) x=(x-0.5)*t+0.5;  if (k==4) x=y+(x-y)*t;  if (k==5) x=x*(1.0-t)+dot(x,vec3(0.2126,0.7152,0.0722))*t;  if (k==6) x=y+cos(t*0.01745329252)*(x-y)+sin(t*0.01745329252)*vec3(x.b-y,dot(x,vec3(0.143,0.140,-0.283)),y-x.r);  if (k==7) x=x*(1.0-t)+(1.0-x)*t;  if (k==8) x=x*(1.0-t)+t*vec3(dot(x,vec3(0.393,0.769,0.189)),dot(x,vec3(0.349,0.686,0.168)),dot(x,vec3(0.272,0.534,0.131)));  x=clamp(x,0.0,1.0);  }  return vec4(x*c.a,c.a);  }  vec4 fxPass(vec2 pos,float coverage FXPARAM FXTEX) {  int stage=int(fx[16].w),modeId=int(fx[16].z);  float stride=fx[18].x;  vec2 p=floor(pos);  vec4 c=vec4(0.0,0.0,0.0,0.0);  if (stage<=1) {  c=fxColors(FXREAD(p) FXARG);  if (stage==0 && coverage>=0.0) c*=coverage;  if (modeId>0) {  vec4 b=FXOTHER(p);  if (b.a>0.0 && c.a>0.0) c.rgb=c.rgb*(1.0-b.a)+fxBlend(b.rgb/b.a,c.rgb/c.a,modeId)*(b.a*c.a);  if (coverage>=0.0) c+=b*(1.0-c.a);  }  } else if (stage==2) {  for (int y=0;y<int(stride);++y) for (int x=0;x<int(stride);++x) {  vec2 uv=p*stride+vec2(float(x),float(y));  if (uv.x<fx[18].z && uv.y<fx[18].w) c+=FXREAD(uv);  }  c/=stride*stride;  } else if (stage<5) {  int r=int(fx[18].y);  for (int x=-r;x<=r;++x) {  vec2 uv=p+(stage==3?vec2(float(x),0.0):vec2(0.0,float(x)));  int i=abs(x);  if (min(uv.x,uv.y)>=0.0 && uv.x*stride<fx[18].z && uv.y*stride<fx[18].w) c+=FXREAD(uv)*fx[19+i/4][i%4];  }  } else {  int i=int(fx[16].y);  vec2 q=(pos-fx[i].zw)/stride-0.5;  for(int j=0;j<4;++j) {  vec2 uv=floor(q)+vec2(float(j%2),float(j/2)),f=1.0-abs(q-uv);  if (min(uv.x,uv.y)>=0.0 && uv.x*stride<fx[18].z && uv.y*stride<fx[18].w) c+=FXREAD(uv)*f.x*f.y;  }  if (fx[i].x==10.0) {  vec4 top=FXOTHER(p), tint=fx[i+8];  c=top+vec4(tint.rgb,1.0)*(tint.a*c.a*(1.0-top.a));  }  }  return c;  } \
+    void main() {result=fxPass(gl_FragCoord.xy,-1.0);}`);
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return false;
   gl.useProgram(program);
-  const adjust = gl.getUniformLocation(program, "adjust");
-  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  const data=gl.getUniformLocation(program,"fx[0]"), slots=[];
+  gl.uniform1i(gl.getUniformLocation(program,"other"),1);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
   let key;
-  return (surface, fields, words) => {
-    const { canvas, rev, owned } = surface;
+  return ({canvas,rev,owned,backdrop,box},fields,words,ops=[])=>{
     if (gl.isContextLost()) return null;
-    const next = [rev, words[0], words[1], ...fields.slice(5,8)].join();
-    if (owned && key === next) return target;
-    key = null;
-    if (target.width !== canvas.width) target.width = canvas.width;
-    if (target.height !== canvas.height) target.height = canvas.height;
-    if (gl.drawingBufferWidth !== canvas.width || gl.drawingBufferHeight !== canvas.height) return null;
-    gl.viewport(0, 0, canvas.width, canvas.height);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
-    gl.uniform3f(adjust, fields[5], fields[6], fields[7]);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    const next=owned && [rev,...words,...ops.flat()].join();
+    if (next && key===next) return target;
+    key=null;
+    const {width:w,height:h}=canvas;
+    if (target.width!==w) target.width=w;
+    if (target.height!==h) target.height=h;
+    if (gl.drawingBufferWidth!==w || gl.drawingBufferHeight!==h) return null;
+    gl.viewport(0,0,w,h);
+    const [left,top,width,height]=box??[0,0,w,h];
+    let pad=0;
+    for(const [op,v,x,y] of ops) if(op>=9) pad+=Math.ceil(3*v+Math.max(Math.abs(x),Math.abs(y)))+16;
+    function slot(index) {
+      let t=slots[index];
+      if (!t) {
+        t=slots[index]={image:gl.createTexture(),fbo:gl.createFramebuffer()};
+        gl.bindTexture(gl.TEXTURE_2D,t.image);
+        gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);
+        gl.bindFramebuffer(gl.FRAMEBUFFER,t.fbo);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t.image,0);
+      }
+      if (index && (t.w!==w||t.h!==h)) {
+        gl.bindTexture(gl.TEXTURE_2D,t.image);
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+        t.w=w;t.h=h;
+      }
+      return t;
+    }
+    let src=slot(0), saved;
+    gl.bindTexture(gl.TEXTURE_2D,src.image);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,canvas);
+    const fx=new Float32Array(104);
+    fx.set([w,h],74);
+    function pass(stage,begin,end) {
+      let dst=null;
+      if(stage) for(let n=0;;n++) {dst=slot(n);if(dst!==src&&dst!==saved)break;}
+      gl.bindFramebuffer(gl.FRAMEBUFFER,dst?.fbo??null);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D,(saved??src).image);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D,src.image);
+      fx.set([begin,end,!stage&&backdrop?9:0,stage],64);
+      const d=stage>=2&&stage<=4 ? fx[72] : 1;
+      gl.disable(gl.SCISSOR_TEST);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.enable(gl.SCISSOR_TEST);
+      const x=Math.floor((left-pad)/d), y=Math.floor((h-top-height-pad)/d);
+      gl.scissor(x,y,Math.ceil((left+width+pad)/d)-x,Math.ceil((h-top+pad)/d)-y);
+      gl.uniform4fv(data,fx);
+      gl.drawArrays(gl.TRIANGLES,0,3);
+      src=dst;
+    }
+    if (fields?.[4]) {
+      fx.set([2,fields[5],0,0,3,fields[6],0,0,5,fields[7]]);
+      pass(ops.length?1:0,0,3);
+    }
+    let begin=0;
+    for(let i=0;i<ops.length;i++) {
+      const [op,v,x,y,c]=ops[i];
+      fx.set([op,v,x,-y],4*i);
+      if (op<9) continue;
+      if (begin<i) pass(1,begin,i);
+      saved=src;
+      let step=1;
+      while(step<16&&v>4*step) step*=2;
+      const weights=v?kernel(v,step):[1];
+      fx.set([step,weights.length-1],72);
+      fx.set(weights,76);
+      fx.set([0,8,16,24].map(b=>(c>>>b&255)/255),32+4*i);
+      for(let j=2;j<=5;j++) pass(j,i,i);
+      begin=i+1;
+      saved=null;
+    }
+    if (backdrop) {
+      saved=slot(src===slots[0]?1:0);
+      gl.bindTexture(gl.TEXTURE_2D,saved.image);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,backdrop);
+    }
+    if (ops.length) pass(0,begin,ops.length);
     if (gl.getError() !== gl.NO_ERROR || gl.isContextLost()) return null;
     if (owned) key = next;
     return target;

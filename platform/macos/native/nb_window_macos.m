@@ -3343,7 +3343,7 @@ int32_t nb_host_window_submit_ext(
     if (layer.framebufferOnly && sidecar_len >= (int32_t)sizeof(NbSidecarHeader)) {
       NbSidecarHeader sc;
       memcpy(&sc, sidecar_bytes, sizeof(sc));
-      if ((sc.required_caps & NB_CAP_BACKDROP_BLUR) != 0U) {
+      if ((sc.required_caps & NB_CAP_BACKDROP_BLUR) || (sc.flags && (sc.required_caps & NB_CAP_GROUP))) {
         layer.framebufferOnly = NO;
       }
     }

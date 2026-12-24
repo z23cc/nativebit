@@ -1,6 +1,7 @@
 #include "nb_win_views.h"
 #include "../../common/nb_damage.h"
 #include "../../common/nb_packet.h"
+#include "../../common/nb_filters.h"
 #include "../../common/nb_clips.h"
 #include "../../common/nb_pixels.h"
 
@@ -184,6 +185,7 @@ Varying vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
     hi = max(hi, shifted + q.rect.zw + spread);
   }
   float2 p = float2((vid & 1u) != 0u ? hi.x : lo.x, (vid & 2u) != 0u ? hi.y : lo.y);
+  if (pipeline==3u && q.mode==3u) p=viewport*float2(vid&1u,vid>>1);
   output.pos = clip_place(p, viewport);
   return output;
 }
@@ -601,13 +603,25 @@ float4 sample_surface(float2 uv, Instance q) {
   }
   return result;
 }
+cbuffer FxUniform : register(b6) {float4 fx[26];};
+Texture2D<float4> fxOther : register(t3);
+#define FXPARAM
+#define FXTEX
+#define FXARG
+#define FXREAD(q) fxSrgb(image.Load(int3(q,0)))
+#define FXOTHER(q) fxSrgb(fxOther.Load(int3(q,0)))
+)hlsl" NB_FILTER_SHADER R"hlsl(
+float4 fxLinear(float4 c) {return float4(linear_rgb(c.rgb/max(0.000001,c.a)),1.0)*c.a;}
 float4 ps_surface(Varying input) : SV_Target {
   Instance q = instances[input.index];
+  float4 result = float4(0.0, 0.0, 0.0, 0.0);
   if (q.mode == 3u) {
     float2 d = input.pos.xy - q.rect.xy;
     float4 mask = saturate(float4(d, q.rect.zw - d) / max(q.radii, 0.00001));
-    return image.Load(int3(input.pos.xy, 0)) * clip_mask(input.pos.xy) * (q.opacity * min(mask.x, mask.z) * min(mask.y, mask.w));
-  }
+    mask=q.radii>0?mask:1.0;
+    float cover=clip_mask(input.pos.xy)*q.opacity*min(mask.x,mask.z)*min(mask.y,mask.w);
+    result = fxLinear(fxPass(input.pos.xy,cover));
+  } else {
   float2 p = to_flat(input.pos.xy, turn_count);
   float edge = distance_to_rect(p, q.rect, q.radii, curve) * edge_scale(p, q.rect, q.radii, turn_count);
   float coverage = box_part(saturate(0.5 - edge), q.rect.zw, turn_count) * clip_mask(input.pos.xy);
@@ -624,20 +638,21 @@ float4 ps_surface(Varying input) : SV_Target {
   } else if ((q.mode & 2u) != 0u) {
     uv = frac(local / q.tex_size);
   }
-  float4 result = float4(0.0, 0.0, 0.0, 0.0);
   if (clip_out) {
     result = premul(fill, coverage);
   } else {
     float4 c = sample_surface(uv, q);
-    if (q.uv.w > 0 && c.a > 0) {
+    if ((q.uv.w==1 || q.uv.w==3) && c.a>0) {
       float3 lin = saturate(c.rgb / c.a);
       float3 rgb = lin > 0.0031308 ? 1.055 * pow(lin, 1.0 / 2.4) - 0.055 : 12.92 * lin;
       rgb = lerp(rgb, dot(rgb, float3(0.2126, 0.7152, 0.0722)), q.uv.z);
       c.rgb = linear_rgb(saturate((rgb * q.uv.x - 0.5) * q.uv.y + 0.5)) * c.a;
     }
+    if (q.uv.w>=2) c=fxLinear(fxColors(fxSrgb(c)));
     float background_alpha = q.opacity > 1e-5 ? saturate(fill.a / q.opacity) : 0.0;
     fill.a = background_alpha;
     result = (c + premul(fill, 1.0 - c.a)) * (q.opacity * coverage);
+  }
   }
   return result;
 }
@@ -722,8 +737,12 @@ struct Target {
   uint32_t height = 0;
   std::vector<BackdropBlur> blurs; // of the last packet
   // Both views retain their texture. Resize replaces the whole fixed-format target.
-  ComPtr<ID3D11RenderTargetView> group_rtv;
-  ComPtr<ID3D11ShaderResourceView> group_image;
+  struct Layer {
+    ComPtr<ID3D11Texture2D> texture;
+    ComPtr<ID3D11ShaderResourceView> srv;
+    ComPtr<ID3D11RenderTargetView> rtv;
+  } layers[6];
+  ComPtr<ID3D11Buffer> program;
   uint64_t group_allocations = 0;
 };
 
@@ -1266,9 +1285,10 @@ bool prepare_draws(NbWinAppContext *app, const Packet &p, FrameDraws &frame,
       {0, 0, static_cast<LONG>(p.header.viewport_w_px), static_cast<LONG>(p.header.viewport_h_px)}};
   size_t used = 0;
   uint32_t room = 4U << 20;
-  size_t group_depth = 0;
-  NbClipUniform group_parent{};
-  DrawInstance group{};
+  size_t group_depth[2]{},level=0;
+  uint32_t begin[2]{};
+  NbClipUniform group_parent[2]{};
+  DrawInstance groups[2]{};
   NbClipMark marks[kMaxClipDepth]{};
   size_t depth = 0;
   NbClipUniform clip{};
@@ -1292,27 +1312,29 @@ bool prepare_draws(NbWinAppContext *app, const Packet &p, FrameDraws &frame,
                                 : intersect_scissor(scissors[depth], cmd);
       const auto &box = scissors[depth + 1];
       if (e.kind == NB_EXT_GROUP && box.right > box.left && box.bottom > box.top) {
-        group_depth = depth + 1;
-        group_parent = clip;
+        group_depth[level]=depth+1;
+        group_parent[level]=clip;
+        begin[level]=i;
+        auto &group=groups[level++];
         std::memcpy(&group.quad.x, e.p, sizeof(float) * 4);
         std::memcpy(&group.quad.r_tl, e.p + 4, sizeof(float) * 4);
         group.opacity = read_wire<float>(e.p + 8);
         group.mode = 3;
-        frame.batches.push_back({{}, box, clip, 0, 0, BeginGroup, 0});
+        // Match the resolve scissor so damage skips both ends of a layer together.
+        frame.batches.push_back({{}, scissors[depth], clip, 0, 0, BeginGroup, 0});
       }
       marks[depth++] = nb_clip_mark(&clip);
-      if (depth == group_depth) clip = {};
+      if (level && depth==group_depth[level-1]) clip={};
       if (nb_clip_push(&clip, &cmd, e.kind != 0 ? &e : nullptr) == 0) {
         scissors[depth].right = scissors[depth].left;
       }
       continue;
     }
     if (cmd.tag == NB_CMD_POP_CLIP) {
-      if (depth == group_depth) {
-        group_depth = 0;
-        clip = group_parent;
-        frame.instances.push_back(group);
-        batch_draw(frame, frame.instances.size() - 1, EndGroup, {}, scissors[depth], clip);
+      if (level && depth==group_depth[level-1]) {
+        clip=group_parent[--level];
+        frame.instances.push_back(groups[level]);
+        batch_draw(frame,frame.instances.size()-1,EndGroup,{},scissors[depth-1],clip,begin[level]);
       }
       nb_clip_pop(&clip, &marks[--depth]);
       continue;
@@ -1386,8 +1408,11 @@ bool prepare_draws(NbWinAppContext *app, const Packet &p, FrameDraws &frame,
           std::memcpy(draw.uv, e.p + 5, sizeof(float) * 3);
           draw.uv[3] = 1;
         }
+        auto effects=nb_effects(p.extra,p.sidecar);
+        bool post=effects.n && nb_effects_at(effects,i).n;
+        if (post) draw.uv[3]+=2;
         frame.instances.push_back(draw);
-        batch_draw(frame, first, Surface, slot.srv, scissor, clip);
+        batch_draw(frame,first,Surface,slot.srv,scissor,clip,post?i+1:0);
         frame.sampled_slots.push_back(&slot);
         continue;
       }
@@ -1582,7 +1607,7 @@ bool capture(NbWinAppContext *app, const Packet &p, nb_damage::Frame &next) {
   // A blur reads the pixels around its panel, which a partial repaint does not have. What changed in a
   // turned group is not where its boxes say.
   if (!nb_damage::bounded(p.header) ||
-      (p.sidecar.required_caps & (NB_CAP_BACKDROP_BLUR | NB_CAP_TURN | NB_CAP_GROUP)))
+      (p.sidecar.required_caps & (NB_CAP_BACKDROP_BLUR | NB_CAP_TURN)))
     return false;
   next.header = p.header;
   next.epochs.device = app->device_gen.load();
@@ -1691,20 +1716,27 @@ int32_t render(NbWinAppContext *app, Target &target, const Packet &p,
     auto *instance_view = d.instances.view.Get();
     ID3D11ShaderResourceView *const tables[]{instance_view, nullptr, d.strokes.view.Get()};
     ctx->VSSetShaderResources(0, 3, tables);
-    auto &group_image = target.group_image;
-    if (!group_image && (p.sidecar.required_caps & NB_CAP_GROUP) != 0U) {
+    int level=0;
+    auto *layer=target.layers;
+    auto ensure=[&](int i) {
+      if (layer[i].texture) return true;
       Target scratch{};
       D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
-      srv.Format = kColor;
-      srv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-      srv.Texture2D.MipLevels = 1;
-      if (SUCCEEDED(make_target(d.device.Get(), target.width, target.height,
-                                D3D11_BIND_SHADER_RESOURCE, scratch))) {
-        ++target.group_allocations;
-        if (SUCCEEDED(d.device->CreateShaderResourceView(scratch.texture.Get(), &srv, group_image.GetAddressOf())))
-          target.group_rtv = std::move(scratch.rtv);
-      }
-    }
+      srv.Format=kColor; srv.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D; srv.Texture2D.MipLevels=1;
+      if (FAILED(make_target(d.device.Get(),target.width,target.height,D3D11_BIND_SHADER_RESOURCE,scratch)) ||
+          FAILED(d.device->CreateShaderResourceView(scratch.texture.Get(),&srv,layer[i].srv.GetAddressOf()))) return false;
+      ++target.group_allocations;
+      layer[i].texture=std::move(scratch.texture);
+      layer[i].rtv=std::move(scratch.rtv);
+      return true;
+    };
+    auto aimLayer=[&](ID3D11RenderTargetView *view,bool clear) {
+      ID3D11ShaderResourceView *none[3]{};
+      ctx->PSSetShaderResources(1,3,none);
+      const float zero[4]{};
+      if (clear) ctx->ClearRenderTargetView(view,zero);
+      ctx->OMSetRenderTargets(1,&view,nullptr);
+    };
     for (const auto &batch : frame.batches) {
       auto scissor = batch.scissor;
       if (partial) {
@@ -1715,21 +1747,10 @@ int32_t render(NbWinAppContext *app, Target &target, const Packet &p,
         if (scissor.left >= scissor.right || scissor.top >= scissor.bottom) continue;
       }
       auto *image = batch.view.Get();
-      if (batch.pipeline == BeginGroup) {
-        if (group_image) {
-          ID3D11ShaderResourceView *none = nullptr;
-          ctx->PSSetShaderResources(1, 1, &none);
-          auto *view = target.group_rtv.Get();
-          const float clear[4]{};
-          ctx->ClearRenderTargetView(view, clear);
-          ctx->OMSetRenderTargets(1, &view, nullptr);
-        }
+      if (batch.pipeline==BeginGroup) {
+        if (!ensure(level)) return NB_SUBMIT_RETRY;
+        aimLayer(layer[level++].rtv.Get(),true);
         continue;
-      }
-      if (batch.pipeline == EndGroup) {
-        if (!group_image) continue;
-        aim();
-        image = group_image.Get();
       }
       const Pipeline shape = batch.pipeline == EndGroup ? Surface :
                              batch.pipeline < PipelineCount ? batch.pipeline : Quad;
@@ -1771,13 +1792,54 @@ int32_t render(NbWinAppContext *app, Target &target, const Packet &p,
                        nullptr, 0);
       ctx->RSSetScissorRects(1, &scissor);
       ctx->PSSetShader(pixels, nullptr, 0);
+      if (batch.pipeline==EndGroup || (batch.pipeline==Surface && batch.fill)) {
+        if (!target.program) {
+          D3D11_BUFFER_DESC desc{};
+          desc.ByteWidth=sizeof(NbFilter); desc.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+          if (FAILED(d.device->CreateBuffer(&desc,nullptr,target.program.GetAddressOf()))) return NB_SUBMIT_RETRY;
+        }
+        const bool end=batch.pipeline==EndGroup;
+        if (end) --level;
+        auto fx=nb_program(nb_effects(p.extra,p.sidecar),end?batch.fill:batch.fill-1,
+          &frame.instances[batch.first].quad.x,level,int(w),int(h));
+        for (;;) {
+          int src,other;
+          int dst=nb_pass(&fx,&src,&other);
+          if (end) {
+            if (dst>=0 && !ensure(dst)) return NB_SUBMIT_RETRY;
+            if (dst<0 && fx.blend) {
+              if (!ensure(5)) return NB_SUBMIT_RETRY;
+              ctx->CopyResource(layer[5].texture.Get(),level?layer[0].texture.Get():rtv==target.rtv.Get()?target.texture.Get():damage->backing.texture.Get());
+              other=5;
+            }
+            aimLayer(dst>=0?layer[dst].rtv.Get():level?layer[0].rtv.Get():rtv,dst>=0);
+            auto a=nb_fx_rect(&fx);
+            D3D11_RECT r{a.x,a.y,a.r,a.b};
+            if (dst<0) r={std::max(r.left,scissor.left),std::max(r.top,scissor.top),
+                          std::min(r.right,scissor.right),std::min(r.bottom,scissor.bottom)};
+            if (r.left>=r.right || r.top>=r.bottom) break;
+            ctx->RSSetScissorRects(1,&r);
+            image=layer[src].srv.Get();
+          }
+          auto *buffer=target.program.Get();
+          ctx->UpdateSubresource(buffer,0,nullptr,&fx.data,0,0);
+          ctx->PSSetConstantBuffers(6,1,&buffer);
+          ID3D11ShaderResourceView *const views[]{instance_view,image,nullptr,other<0?nullptr:layer[other].srv.Get()};
+          ctx->PSSetShaderResources(0,4,views);
+          if (other==5) ctx->OMSetBlendState(nullptr,nullptr,UINT_MAX);
+          ctx->DrawInstanced(vertices,batch.count,0,0);
+          if (other==5) ctx->OMSetBlendState(d.blend.Get(),nullptr,UINT_MAX);
+          if (dst<0) break;
+        }
+        continue;
+      }
       ID3D11ShaderResourceView *const views[]{instance_view, image};
       ctx->PSSetShaderResources(0, 2, views);
       ctx->DrawInstanced(vertices, batch.count, 0, 0);
       if (hole) ctx->OMSetBlendState(d.blend.Get(), nullptr, UINT_MAX);
     }
-    ID3D11ShaderResourceView *const no_views[]{nullptr, nullptr, nullptr};
-    ctx->PSSetShaderResources(0, 2, no_views);
+    ID3D11ShaderResourceView *const no_views[4]{};
+    ctx->PSSetShaderResources(0, 4, no_views);
     ctx->VSSetShaderResources(0, 3, no_views);
     ctx->OMSetRenderTargets(0, nullptr, nullptr);
     std::sort(frame.sampled_slots.begin(), frame.sampled_slots.end(), std::less<SurfaceSlot *>{});

@@ -191,7 +191,7 @@ enum P1PresentedFeature {
 
 ///|
 test "P1 presented hit gate rebuilds paint-only frames with Overlay, springs or ext independently" {
-  for feature in [Overlay, Animated, RoundedClip] {
+  for feature in [P1PresentedFeature::Overlay, Animated, RoundedClip] {
     let scene = Scene::new()
     let arena = FrameArena::new()
     let root = arena.push_box(

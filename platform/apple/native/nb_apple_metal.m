@@ -3,6 +3,7 @@
 #include "../../common/nb_box_fill.h"
 #include "../../common/nb_clips.h"
 #include "../../common/nb_damage.h"
+#include "../../common/nb_filters.h"
 #include "../../common/nb_pixels.h"
 #include "../../common/nb_strokes.h"
 #import <ImageIO/ImageIO.h>
@@ -691,6 +692,7 @@ vertex SurfaceVarying nb_surface_vertex(
   float2 box_max = su.rect.xy + su.rect.zw + room;
   float2 corner = float2((vid & 1u) ? box_max.x : box_min.x,
                          (vid & 2u) ? box_max.y : box_min.y);
+  if (su.fit==3u) corner=float2((vid&1u)?viewport.x:0.0f,(vid&2u)?viewport.y:0.0f);
   out.position = clip_place(corner, viewport, turn);
   out.px_pos = corner;
   return out;
@@ -736,7 +738,15 @@ static inline float4 sample_surface_premul_linear(
   return mix(top, bot, f.y);
 }
 
+#define FXPARAM ,constant float4 *fx
+#define FXARG ,fx
+#define FXTEX ,texture2d<float> src,texture2d<float> other
+#define FXREAD(q) fxSrgb(src.read(uint2(q)))
+#define FXOTHER(q) fxSrgb(other.read(uint2(q)))
+)" NB_FILTER_SHADER R"(
+float4 fxLinear(float4 c) {return float4(srgb_to_linear(c.rgb/max(c.a,0.000001f)),1.0f)*c.a;}
 fragment float4 nb_surface_fragment(
+    constant float4 *fx [[buffer(1)]], texture2d<float> other [[texture(1)]],
     SurfaceVarying in [[stage_in]],
     constant NbSurfaceUniform &su [[buffer(0)]],
     texture2d<float> surfaceTex [[texture(0)]],
@@ -746,7 +756,9 @@ fragment float4 nb_surface_fragment(
   if (su.fit == 3u) {
     float2 d = in.position.xy - su.rect.xy;
     float4 mask = saturate(float4(d, su.rect.zw - d) / max(su.radii, 0.00001f));
-    return surfaceTex.read(uint2(in.position.xy)) * eval_clip_mask(in.position.xy, in.px_pos, clipUniform, turns) * (su.opacity * min(mask.x, mask.z) * min(mask.y, mask.w));
+    mask=select(float4(1),mask,su.radii>0);
+    float cover=eval_clip_mask(in.position.xy,in.px_pos,clipUniform,turns)*su.opacity*min(mask.x,mask.z)*min(mask.y,mask.w);
+    return fxLinear(fxPass(in.position.xy,cover,fx,surfaceTex,other));
   }
   float clip_mask = eval_clip_mask(in.position.xy, in.px_pos, clipUniform, turns);
   if (clip_mask <= 0.0f) {
@@ -793,6 +805,10 @@ fragment float4 nb_surface_fragment(
     rgb = mix(rgb, float3(dot(rgb, float3(0.2126f, 0.7152f, 0.0722f))), su.adjust.z);
     rgb = (rgb * su.adjust.x - 0.5f) * su.adjust.y + 0.5f;
     surf_lin_premul = srgb_to_linear(saturate(rgb)) * surf_a;
+  }
+  if (fx[16].y>0) {
+    float4 c=fxLinear(fxColors(fxSrgb(float4(surf_lin_premul,surf_a)),fx));
+    surf_lin_premul=c.rgb; surf_a=c.a;
   }
   float bg_a_raw = (fill.a > 0.0f && su.opacity > 1e-5f)
                        ? clamp(fill.a / su.opacity, 0.0f, 1.0f)
@@ -1131,7 +1147,12 @@ BOOL nb_metal_init_pipelines(NbAppContext *app) {
     sfdesc.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
     sfdesc.colorAttachments[0].alphaBlendOperation = MTLBlendOperationAdd;
     app.surfacePSO = nb_metal_pipeline(app, lib, sfdesc, @"nb_surface_vertex", @"nb_surface_fragment");
-    if (app.surfacePSO != nil) {
+    sfdesc.colorAttachments[0].blendingEnabled=NO;
+    // An isolated group is never turned. No turned pipeline is needed for its resolve.
+    sfdesc.vertexFunction=nb_metal_function(lib,@"nb_surface_vertex",NO);
+    sfdesc.fragmentFunction=nb_metal_function(lib,@"nb_surface_fragment",NO);
+    app.blendPSO=[app.device newRenderPipelineStateWithDescriptor:sfdesc error:NULL];
+    if (app.surfacePSO != nil && app.blendPSO != nil) {
       caps |= NB_CAP_OFFSCREEN_SURFACE | NB_CAP_SURFACE_TILE | NB_CAP_GROUP | NB_CAP_PICTURE_MATRIX | NB_CAP_VISUAL;
     }
     // Its pipelines wait for the first blur. Should they fail then, the panels stay flat.
@@ -1651,7 +1672,7 @@ static int32_t nb_validate_ext_packet(
   int32_t clip_depth = 0;
   int32_t rounded_depth = 0;
   int32_t turn_depth = 0, grouped = 0, groups = 0;
-  if (!nb_validate_effects(nb_effects(sidecar_bytes, sh), cmd_base, out_base_hdr->cmd_count)) return NB_SUBMIT_RETRY;
+  if (!nb_validate_effects(nb_effects(sidecar_bytes, sh), cmd_base, out_base_hdr->cmd_count,entry_base,sh.entry_count)) return NB_SUBMIT_RETRY;
   uint32_t seen_caps = sh.flags ? NB_CAP_VISUAL : 0U;
   uint32_t prev_ordinal = 0U;
   uint32_t next_stop = 0U;
@@ -1802,7 +1823,7 @@ static int32_t nb_validate_ext_packet(
       ci = ent.cmd_ordinal + 1U;
     } else if (ent.kind == NB_EXT_GROUP) {
       seen_caps |= NB_CAP_GROUP;
-      if (target.tag != NB_CMD_PUSH_CLIP || grouped || turn_depth || ++groups > 4 ||
+      if (target.tag != NB_CMD_PUSH_CLIP || grouped>=2 || turn_depth || ++groups > 64 ||
           !nb_wire_group(ent.p)) return NB_SUBMIT_UNSUPPORTED_FEATURE;
       clip_kinds[clip_depth++] = NB_EXT_GROUP;
       grouped++;
@@ -2693,12 +2714,13 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
     }
 
     NbMetalBlurs *blurs = offscreen_target ? offscreen_target.blurs : present_tracker.blurs;
-    MTLRenderPassDescriptor *groupPass = nil;
-    NbSurfaceUniform group = {0};
-    int groupDepth = -1;
-    NbClipUniform groupParent = {0};
-    if (has_sidecar && (sc_hdr.required_caps & NB_CAP_GROUP)) {
-      id<MTLTexture> scratch = blurs.groupTexture;
+    MTLRenderPassDescriptor *passes[2]={nil,nil};
+    NbSurfaceUniform groups[2]={0};
+    int groupDepth[2], level=0;
+    NbClipUniform groupParent[2];
+    NbProgram programs[2];
+    id<MTLTexture> (^layer)(int)=^id<MTLTexture>(int slot) {
+      id<MTLTexture> scratch=blurs->layers[slot];
       if (scratch.width != colorTexture.width || scratch.height != colorTexture.height ||
           scratch.pixelFormat != colorTexture.pixelFormat) {
         MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:colorTexture.pixelFormat
@@ -2706,17 +2728,11 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
         desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
         desc.storageMode = MTLStorageModePrivate;
         scratch = [app.device newTextureWithDescriptor:desc];
-        blurs.groupTexture = scratch;
+        blurs->layers[slot]=scratch;
         if (scratch) blurs.groupAllocations++;
       }
-      if (scratch) {
-        groupPass = [MTLRenderPassDescriptor renderPassDescriptor];
-        groupPass.colorAttachments[0].texture = scratch;
-        groupPass.colorAttachments[0].loadAction = MTLLoadActionClear;
-        groupPass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
-        groupPass.colorAttachments[0].storeAction = MTLStoreActionStore;
-      }
-    }
+      return scratch;
+    };
     float viewport[2] = {(float)width_px, (float)height_px};
     NbClipUniform clipUniform;
     memset(&clipUniform, 0, sizeof(clipUniform));
@@ -2803,17 +2819,22 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
         if (nb_clip_push(&clipUniform, &cmd, clipEntry) == 0) {
           next.w = 0;
         }
-        if (groupPass && clipEntry && clipEntry->kind == NB_EXT_GROUP &&
-            next.w > 0 && next.h > 0 && !emptyClipDepth) {
-          groupDepth = clipDepth;
-          groupParent = clipUniform;
-          memset(&clipUniform, 0, sizeof(clipUniform));
-          memcpy(group.rect, ent.p, sizeof(group.rect));
-          memcpy(group.radii, ent.p + 4, sizeof(group.radii));
-          memcpy(&group.opacity, ent.p + 8, sizeof(group.opacity));
-          group.fit = 3;
+        if (blurs && clipEntry && clipEntry->kind==NB_EXT_GROUP && next.w>0 && next.h>0 && !emptyClipDepth) {
+          groupDepth[level]=clipDepth;
+          groupParent[level]=clipUniform;
+          memset(&clipUniform,0,sizeof(clipUniform));
+          programs[level]=nb_program(nb_effects(sidecar_bytes,sc_hdr),ci,ent.p,level,width_px,height_px);
+          NbSurfaceUniform *g=&groups[level];
+          memcpy(g->rect,ent.p,16); memcpy(g->radii,ent.p+4,16); memcpy(&g->opacity,ent.p+8,4); g->fit=3;
+          MTLRenderPassDescriptor *pass=[MTLRenderPassDescriptor renderPassDescriptor];
+          pass.colorAttachments[0].texture=layer(level);
+          if (!pass.colorAttachments[0].texture) { abort_result=NB_SUBMIT_RETRY; break; }
+          pass.colorAttachments[0].loadAction=MTLLoadActionClear;
+          pass.colorAttachments[0].clearColor=MTLClearColorMake(0,0,0,0);
+          pass.colorAttachments[0].storeAction=MTLStoreActionStore;
+          passes[level++]=pass;
           [enc endEncoding];
-          enc = [cb renderCommandEncoderWithDescriptor:groupPass];
+          enc=[cb renderCommandEncoderWithDescriptor:pass];
           if (!enc) { abort_result = NB_SUBMIT_RETRY; break; }
         }
         if (clipEntry != NULL || clipUniform.turns > 0U) {
@@ -2831,25 +2852,55 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
       } else if (cmd.tag == NB_CMD_POP_CLIP) {
         clipDepth--;
         NbClipRect popped = clipStack[clipDepth];
-        if (groupDepth == clipDepth) clipUniform = groupParent;
+        BOOL resolve=level && groupDepth[level-1]==clipDepth;
+        if (resolve) clipUniform=groupParent[--level];
         if (clipUniform.turns > 0U || clipUniform.count != clipMarks[clipDepth].count) {
           nb_clip_pop(&clipUniform, &clipMarks[clipDepth]);
           nb_metal_bind_clips(enc, &clipUniform);
         }
-        if (groupDepth == clipDepth) {
-          groupDepth = -1;
-          [enc endEncoding];
-          rp.colorAttachments[0].loadAction = MTLLoadActionLoad;
-          enc = [cb renderCommandEncoderWithDescriptor:rp];
-          if (!enc) { abort_result = NB_SUBMIT_RETRY; break; }
-          nb_metal_bind_clips(enc, &clipUniform);
-          nb_metal_use(enc, app, &clipUniform, app.surfacePSO);
-          [enc setVertexBytes:&group length:sizeof(group) atIndex:0];
-          [enc setVertexBytes:viewport length:sizeof(viewport) atIndex:1];
-          [enc setFragmentBytes:&group length:sizeof(group) atIndex:0];
-          [enc setFragmentTexture:groupPass.colorAttachments[0].texture atIndex:0];
-          [enc setFragmentSamplerState:app.iconSampler atIndex:0];
-          [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+        if (resolve) {
+          NbProgram *program=&programs[level];
+          MTLRenderPassDescriptor *parent=level?passes[level-1]:rp;
+          parent.colorAttachments[0].loadAction=MTLLoadActionLoad;
+          for (;;) {
+            [enc endEncoding];
+            int src,other;
+            int dst=nb_pass(program,&src,&other);
+            MTLRenderPassDescriptor *pass=parent;
+            if (dst>=0) {
+              pass=[MTLRenderPassDescriptor renderPassDescriptor];
+              pass.colorAttachments[0].texture=layer(dst);
+              pass.colorAttachments[0].loadAction=MTLLoadActionClear;
+              pass.colorAttachments[0].clearColor=MTLClearColorMake(0,0,0,0);
+              pass.colorAttachments[0].storeAction=MTLStoreActionStore;
+              if (!pass.colorAttachments[0].texture) {abort_result=NB_SUBMIT_RETRY; break;}
+            } else if (program->blend && !parent.colorAttachments[0].texture.framebufferOnly) {
+              id<MTLBlitCommandEncoder> copy=[cb blitCommandEncoder];
+              if (!copy || !layer(5)) {abort_result=NB_SUBMIT_RETRY; break;}
+              [copy copyFromTexture:parent.colorAttachments[0].texture toTexture:layer(5)];
+              [copy endEncoding]; other=5;
+            }
+            enc=[cb renderCommandEncoderWithDescriptor:pass];
+            if (!enc) {abort_result=NB_SUBMIT_RETRY; break;}
+            nb_metal_bind_clips(enc,&clipUniform);
+            nb_metal_use(enc,app,&clipUniform,other==5 ? app.blendPSO : app.surfacePSO);
+            NbFxRect r=nb_fx_rect(program);
+            if (dst<0) {
+              NbClipRect c=clipDepth?clipStack[clipDepth-1]:(NbClipRect){region.origin.x,region.origin.y,region.size.width,region.size.height};
+              r.x=MAX(r.x,c.x); r.y=MAX(r.y,c.y); r.r=MIN(r.r,c.x+c.w); r.b=MIN(r.b,c.y+c.h);
+            }
+            [enc setScissorRect:(MTLScissorRect){r.x,r.y,r.r-r.x,r.b-r.y}];
+            [enc setVertexBytes:&groups[level] length:sizeof(NbSurfaceUniform) atIndex:0];
+            [enc setVertexBytes:viewport length:sizeof(viewport) atIndex:1];
+            [enc setFragmentBytes:&groups[level] length:sizeof(NbSurfaceUniform) atIndex:0];
+            [enc setFragmentBytes:&program->data length:sizeof(NbFilter) atIndex:1];
+            [enc setFragmentTexture:layer(src) atIndex:0];
+            [enc setFragmentTexture:layer(other<0?src:other) atIndex:1];
+            [enc setFragmentSamplerState:app.iconSampler atIndex:0];
+            [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+            if (dst<0) break;
+          }
+          if (abort_result!=NB_SUBMIT_ACCEPTED) break;
         }
         if (popped.w <= 0 || popped.h <= 0) {
           emptyClipDepth--;
@@ -2996,6 +3047,10 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
             [enc setVertexBytes:&su length:sizeof(su) atIndex:0];
             [enc setVertexBytes:viewport length:sizeof(viewport) atIndex:1];
             [enc setFragmentBytes:&su length:sizeof(su) atIndex:0];
+            NbProgram fx=nb_program(nb_effects(sidecar_bytes,sc_hdr),ci,NULL,0,width_px,height_px);
+            fx.data.p[16][1]=(float)fx.count;
+            [enc setFragmentBytes:&fx.data length:sizeof(NbFilter) atIndex:1];
+            [enc setFragmentTexture:ps.texture atIndex:1];
             [enc setFragmentTexture:ps.texture atIndex:0];
             [enc setFragmentSamplerState:app.iconSampler atIndex:0];
             [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip

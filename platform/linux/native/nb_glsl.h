@@ -105,7 +105,7 @@ void main() {
   lo += min(shade.xy - pad, vec2(0));
   hi += max(shade.xy + pad, vec2(0));
   vec2 p = mix(lo, hi, vec2(gl_VertexID & 1, gl_VertexID >> 1));
-  emitPoint(p);
+  emitPoint(mode==3?viewport*vec2(gl_VertexID & 1, gl_VertexID >> 1):p);
 }
 )glsl";
 
@@ -125,6 +125,17 @@ out vec4 pixel;
 
 float sat(float f) { return clamp(f, 0.0, 1.0); }
 )glsl" NB_CURVE_SHADER R"glsl(
+uniform vec4 fx[26];
+uniform highp sampler2D other;
+#define float2 vec2
+#define float3 vec3
+#define float4 vec4
+#define FXPARAM
+#define FXARG
+#define FXTEX
+#define FXREAD(q) fxSrgb(texelFetch(image,ivec2(q),0))
+#define FXOTHER(q) fxSrgb(texelFetch(other,ivec2(q),0))
+)glsl" NB_FILTER_SHADER R"glsl(
 float distanceTo(vec2 p, vec4 box, vec4 r, uint group, out float scale, float bend) {
   vec2 h = box.zw * 0.5;
   p -= box.xy + h;
@@ -249,6 +260,10 @@ vec4 picture(vec2 p, vec4 bg) {
     c = premul(vec4(clamp((rgb * adjustment.x - 0.5) * adjustment.y + 0.5, 0.0, 1.0), c.a), 1.0);
   }
   bg.a = opacity > 1e-5 ? sat(bg.a / opacity) : 0.0;
+  if (fx[16].y>0.0) {
+    c=fxColors(fxSrgb(c));
+    c=premul(vec4(c.rgb/max(c.a,0.000001),c.a),1.0);
+  }
   return (c + premul(bg, 1.0 - c.a)) * opacity;
 }
 float erfApprox(float x) {
@@ -266,7 +281,9 @@ void main() {
   if (mode == 3) {
     vec2 d = p - rect.xy;
     vec4 fade = clamp(vec4(d,rect.zw-d)/max(radii,0.00001),0.0,1.0);
-    pixel = texelFetch(image,ivec2(p),0) * (mask*lineWidth*min(fade.x,fade.z)*min(fade.y,fade.w));
+    fade=mix(vec4(1),fade,greaterThan(radii,vec4(0)));
+    vec4 c=fxPass(gl_FragCoord.xy,mask*lineWidth*min(fade.x,fade.z)*min(fade.y,fade.w));
+    pixel=premul(vec4(c.rgb/max(c.a,0.000001),c.a),1.0);
     return;
   }
   if (mode == 2) {

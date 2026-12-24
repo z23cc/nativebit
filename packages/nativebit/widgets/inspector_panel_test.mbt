@@ -45,6 +45,7 @@ fn insp_snapshot(fid : UInt32, n : Int32) -> @engine.InspectorSnapshot {
     layer_count: 0,
     active_spring_count: 0,
     audit_hard_count: 0,
+    skipped_effects: (0, 0, 0),
     audit_warn_count: 0,
     nodes: Array::makei(n, i => {
       insp_node(i, i % 3, if i == 1 { "hi" } else { "" })

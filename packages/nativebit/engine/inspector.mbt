@@ -40,6 +40,7 @@ pub(all) struct InspectorSnapshot {
   layer_count : Int32
   active_spring_count : Int32
   audit_hard_count : Int32
+  skipped_effects : (Int32, Int32, Int32)
   audit_warn_count : Int32
   nodes : Array[InspectorNode]
   rclip_floats : Array[Float]
@@ -261,6 +262,7 @@ pub fn Scene::capture_inspector_report(
   let mut has_stack = false
   let mut accepted_inert_floor = 0
   let mut layer_count = 0
+  let mut skipped_effects = (0, 0, 0)
   let mut negotiated_caps = 0U
   let mut rclip_of_opt : Map[UInt64, UInt32]? = None
   let rclip_floats : Array[Float] = []
@@ -288,6 +290,7 @@ pub fn Scene::capture_inspector_report(
       }
       match scold.ext {
         Some(ext) => {
+          skipped_effects = ext.shown_skipped
           negotiated_caps = ext.negotiated_caps
           rclip_of_opt = Some(ext.accepted_rounds.of)
           for f in ext.accepted_rounds.shapes {
@@ -325,6 +328,7 @@ pub fn Scene::capture_inspector_report(
       layer_count,
       active_spring_count,
       audit_hard_count,
+      skipped_effects,
       audit_warn_count,
       nodes,
       rclip_floats,

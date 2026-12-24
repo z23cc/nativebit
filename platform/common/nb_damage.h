@@ -88,6 +88,15 @@ static inline int nb_damage_eligible(NbDamageView f) {
   }
   for (uint32_t i = 0; i < f.count; ++i) {
     switch (f.entries[i].kind) {
+    case NB_EXT_GROUP: {
+      // Blur and drop shadow sample neighbors outside a dirty rectangle.
+      const NbEffects t=nb_effects_at(f.effects,f.entries[i].cmd_ordinal);
+      for (uint32_t j=0;j<t.n;++j) {
+        const NbVisual v=nb_effect(t,j);
+        if (v.op==3 && v.start>=9) return 0;
+      }
+      break;
+    }
     case NB_EXT_SURFACE_QUAD:
       if (!f.revision) return 0;
       break;

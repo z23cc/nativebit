@@ -256,7 +256,7 @@ typedef struct {
 @property(nonatomic, strong) id<MTLRenderPipelineState> glyphPSO;
 @property(nonatomic, strong) id<MTLRenderPipelineState> glyphFillPSO;
 @property(nonatomic, strong) id<MTLRenderPipelineState> iconPSO;
-@property(nonatomic, strong) id<MTLRenderPipelineState> surfacePSO;
+@property(nonatomic, strong) id<MTLRenderPipelineState> surfacePSO, blendPSO;
 // From each of these to the one that draws the same in a turned group.
 @property(nonatomic, strong) NSMapTable<id<MTLRenderPipelineState>, id<MTLRenderPipelineState>> *turnedPSOs;
 @property(nonatomic, strong) id<MTLRenderPipelineState> blurPassPSO;
@@ -362,8 +362,9 @@ id<MTLRenderPipelineState> nb_metal_hole_pipeline(id<MTLDevice> device);
 @class NbMetalBlur;
 
 // The blurs behind the panels of one window or target.
-@interface NbMetalBlurs : NSObject
-@property(nonatomic, strong) id<MTLTexture> groupTexture;
+@interface NbMetalBlurs : NSObject {
+@public id<MTLTexture> layers[6];
+}
 @property(nonatomic, assign) uint64_t groupAllocations;
 @property(nonatomic, copy) NSArray<NbMetalBlur *> *shown; // by the last packet submitted
 @property(nonatomic, assign) uint64_t drawn;              // since the start

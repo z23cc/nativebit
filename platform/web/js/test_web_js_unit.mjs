@@ -3523,3 +3523,15 @@ await withWebHostFixture(async ({ start, mirror }) => {
   { role: 20, flags: 0x485, parent: 1, label: "Scene, Picture, selected" },
 ] }) });
 console.log("WEB_JS_UNIT_PASS");
+
+// Keep the optional WebGL program in sync without an extra fetch during application startup.
+{
+  const fs = await import("node:fs");
+  const read = path => fs.readFileSync(new URL(path, import.meta.url), "utf8");
+  const shader = read("../../common/nb_filters.h").split("float fxChannel(")[1].split("\n)")[0];
+  const glsl = ("float fxChannel(" + shader).replaceAll(/\\\s+/g," ").replaceAll(/float([234])/g,"vec$1");
+  const file = "../box_effects.mjs", source = read(file);
+  if (process.argv.includes("--shader"))
+    fs.writeFileSync(new URL(file,import.meta.url),source.replace(/    (SHADER|float fxChannel\(.*)/,"    "+glsl));
+  else assert.ok(source.includes(glsl),"regenerate WebGL via test_web_js_unit.mjs --shader");
+}

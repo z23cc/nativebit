@@ -21,6 +21,7 @@
 #include "../../common/nb_clips.h"
 #include "../../common/nb_damage.h"
 #include "../../common/nb_packet.h"
+#include "../../common/nb_filters.h"
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES3/gl31.h>
@@ -258,7 +259,7 @@ struct Target {
   Book &book;
   int w, h;
   unsigned generation = 0;
-  Buffer image{}, group{};
+  Buffer image{}, layer[6]{};
   Blur blurs[NB_BLUR_MAX_COUNT]{};
   uint64_t groupAllocations = 0;
   bool accepted = false;
@@ -268,7 +269,7 @@ struct Target {
   ~Target() {
     if (gpu.current() && generation == gpu.generation) {
       image.release();
-      group.release();
+      for (auto &b:layer) b.release();
       for (auto &blur : blurs) blur.release();
     }
   }
@@ -276,7 +277,7 @@ struct Target {
   bool ready() {
     if (!gpu.current()) return false;
     if (generation != gpu.generation) {
-      image = group = {};
+      image = {}; for (auto &b:layer) b={};
       for (auto &blur : blurs) blur = {};
       accepted = false;
       previous = {};
@@ -433,11 +434,6 @@ int Target::submit(const Packet &p, bool spill) {
     partial = nb_damage::eligible(next);
     if (partial && previous.header.flags) region = nb_damage::plan(previous, next);
   }
-  if ((p.sidecar.required_caps & NB_CAP_GROUP) && !group.fbo) {
-    if (!group.allocate(w,h)) return NB_SUBMIT_RETRY;
-    ++groupAllocations;
-    glBindFramebuffer(GL_FRAMEBUFFER,image.fbo);
-  }
   unsigned panels = 0;
   painted = region.area();
   if (!painted) return NB_SUBMIT_ACCEPTED;
@@ -453,10 +449,21 @@ int Target::submit(const Packet &p, bool spill) {
   glUniform2f(gpu.u.viewport, float(w), float(h));
   Rect stack[kMaxClipDepth + 1]{region};
   NbClipMark marks[kMaxClipDepth]{};
-  NbClipUniform clip{}, outer{};
+  NbClipUniform clip{}, outer[2]{};
+  int level=0;
+  NbProgram programs[2];
+  auto effects=nb_effects(p.extra,p.sidecar);
+  auto ensure=[&](int slot) {
+    if (layer[slot].fbo) return true;
+    ++groupAllocations;
+    return layer[slot].allocate(w,h);
+  };
+  auto apply=[&](NbProgram &fx) {
+    glUniform4fv(glGetUniformLocation(gpu.shader,"fx"),26,fx.data.p[0]);
+  };
   bool changed = true;
-  size_t groupDepth = 0;
-  unsigned groupQuad = 0;
+  size_t groupDepth[2]{};
+  unsigned groupQuad[2]{};
   size_t depth = 0;
   unsigned ordinal = 0;
   scissor(region);
@@ -477,24 +484,52 @@ int Target::submit(const Packet &p, bool spill) {
       stack[depth+1] = !visible ? Rect{} : clip.turns ? stack[depth] : intersect(stack[depth],c);
       scissor(stack[++depth]);
       if (e.kind == NB_EXT_GROUP) {
-        groupDepth = depth;
-        groupQuad = additional.at(i);
-        outer = clip;
-        clip = {};
+        groupDepth[level]=depth;
+        groupQuad[level]=additional.at(i);
+        outer[level]=clip;
+        programs[level]=nb_program(effects,i,e.p,level,w,h);
+        if (!ensure(level)) return NB_SUBMIT_RETRY;
+        clip={};
         glBindTexture(GL_TEXTURE_2D,0);
-        glBindFramebuffer(GL_FRAMEBUFFER,group.fbo);
-        clear(0);
+        glBindFramebuffer(GL_FRAMEBUFFER,layer[level++].fbo);
+        scissor(region); clear(0); scissor(stack[depth]);
       }
       changed = true;
     } else if (c.tag == NB_CMD_POP_CLIP) {
-      if (depth == groupDepth) {
-        glBindFramebuffer(GL_FRAMEBUFFER,image.fbo);
-        glBindTexture(GL_TEXTURE_2D,group.texture);
-        glUniform1i(gpu.u.mode,3);
-        clip = outer;
+      if (level && depth==groupDepth[level-1]) {
+        auto &fx=programs[--level];
+        auto &parent=level?layer[0]:image;
+        clip=outer[level];
         setClip(gpu,clip);
-        draw(gpu,groupQuad,1,e);
-        groupDepth = 0;
+        glUniform1i(gpu.u.mode,3);
+        glUniform1i(glGetUniformLocation(gpu.shader,"other"),1);
+        for (;;) {
+          int src,other;
+          int dst=nb_pass(&fx,&src,&other);
+          if (dst>=0 && !ensure(dst)) return NB_SUBMIT_RETRY;
+          if (dst<0 && fx.blend) {
+            if (!ensure(5)) return NB_SUBMIT_RETRY;
+            glBindFramebuffer(GL_FRAMEBUFFER,parent.fbo);
+            glBindTexture(GL_TEXTURE_2D,layer[5].texture);
+            glCopyTexSubImage2D(GL_TEXTURE_2D,0,0,0,0,0,w,h);
+            other=5;
+          }
+          glBindFramebuffer(GL_FRAMEBUFFER,dst>=0?layer[dst].fbo:parent.fbo);
+          glActiveTexture(GL_TEXTURE1);
+          glBindTexture(GL_TEXTURE_2D,layer[other<0?src:other].texture);
+          glActiveTexture(GL_TEXTURE0);
+          glBindTexture(GL_TEXTURE_2D,layer[src].texture);
+          auto r=nb_fx_rect(&fx);
+          auto a=stack[depth-1];
+          if (dst>=0) {scissor(region); clear(0); a=region;}
+          scissor({std::max(r.x,a.left),std::max(r.y,a.top),std::min(r.r,a.right),std::min(r.b,a.bottom)});
+          apply(fx);
+          if (other==5) glDisable(GL_BLEND);
+          draw(gpu,groupQuad[level],1,e);
+          if (other==5) glEnable(GL_BLEND);
+          if (dst<0) break;
+        }
+        glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D,0); glActiveTexture(GL_TEXTURE0);
       }
       changed = true;
       scissor(stack[--depth]);
@@ -554,6 +589,9 @@ int Target::submit(const Packet &p, bool spill) {
         if (e.p[1] == gpu.generation && it != gpu.surfaces.end() && it->second.revision > 1) {
           glBindTexture(GL_TEXTURE_2D, it->second.texture);
           mode = 4 | e.p[3] | ((e.p[3] & NB_SURFACE_NEAREST) ? 8 : 0);
+          auto fx=nb_program(effects,i,nullptr,0,w,h);
+          fx.data.p[16][1]=float(fx.count);
+          apply(fx);
           glUniform1f(gpu.u.opacity, e.p[2] / 65535.f);
           float m[3];
           std::memcpy(m, e.p + 5, sizeof(m));

@@ -218,8 +218,12 @@ pub fn SidecarDecodeError::describe(self : SidecarDecodeError) -> String {
 struct SidecarEncoder {
   frame_id : UInt32
   icon_epoch : UInt32
+  mut group_slots : Int32
   mut group_area : Int64
   visual : Array[UInt32]
+  open_layers : Array[UInt64]
+  mut skipped : (Int32, Int32, Int32)
+  mut picture : Array[UInt32]?
   mut groups : Int32
   mut req_caps : UInt32
   entries : Array[SidecarEntry]
@@ -233,8 +237,12 @@ pub fn SidecarEncoder::new(
   {
     frame_id,
     icon_epoch,
+    open_layers: [],
+    skipped: (0, 0, 0),
+    picture: None,
     groups: 0,
     visual: [],
+    group_slots: 0,
     group_area: 0L,
     req_caps: 0U,
     entries: [],
@@ -675,6 +683,8 @@ pub fn decode_sidecar_ext(
   if flags != 0U {
     seen_caps = host_cap_visual
     guard flags <= 4096U else { raise InvalidFlagsOrReserved }
+    let mut owner = 0
+    let mut blend = 0U
     let mut prev = -1
     let mut start = 0U
     let mut end = 0U
@@ -686,7 +696,38 @@ pub fn decode_sidecar_ext(
       guard ord >= 0 && ord >= prev && ord < base.cmds.length() else {
         raise InvalidEntryPayload(i)
       }
+      if word(1) == 3U {
+        count = if ord == prev { count + 1 } else { 1 }
+        let f = j => Float::reinterpret_from_uint(word(j))
+        let field = j => {
+          pkt_read_u32_le(
+            sidecar_bytes,
+            sidecar_header_bytes + owner * sidecar_entry_bytes + j,
+          )
+        }
+        while owner < entry_count_i && field(0) < word(0) {
+          owner += 1
+        }
+        if count == 1 {
+          blend = word(3)
+        }
+        guard owner < entry_count_i &&
+          field(0) == word(0) &&
+          count <= 8 &&
+          word(3) == blend &&
+          blend <= 15 &&
+          valid_filter(word(2), f(5), f(6), f(7), word(4)) &&
+          (
+            field(4) == ext_kind_group ||
+            (field(4) == ext_kind_surface_quad && word(2) < 9 && blend == 0)
+          ) else {
+          raise InvalidEntryPayload(i)
+        }
+        prev = ord
+        continue
+      }
       if word(1) == 2U {
+        count = 0
         let s = Float::reinterpret_from_uint(word(5))
         guard ord != prev &&
           (
@@ -986,10 +1027,10 @@ pub fn decode_sidecar_ext(
           pkt_read_u32_le(sidecar_bytes, off + 8 + 4 * i),
         )
       })
-      guard groups <= 4 &&
+      guard groups <= 64 &&
         base.cmds[ord_i] is PushClip(_, _, _, _, _) &&
         clips.turned == 0 &&
-        !clips.kinds.contains(kind) &&
+        clips.kinds.filter(k => k == kind).length() < 2 &&
         valid_group(p) else {
         raise InvalidEntryPayload(ei)
       }

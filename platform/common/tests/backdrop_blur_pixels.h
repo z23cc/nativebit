@@ -26,7 +26,7 @@ typedef struct {
   NbQuad quads[256];
   NbSidecarEntry entries[16];
   NbSidecarStop stops[32];
-  NbVisual visual[2];
+  NbVisual visual[10];
   uint16_t visual_count;
   uint32_t cmd_count, quad_count, entry_count, stop_count, caps, icon_epoch, frame_id, clear;
 } NbBlurTest;

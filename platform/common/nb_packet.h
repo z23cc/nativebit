@@ -142,7 +142,7 @@ inline int32_t validate(const uint8_t *base, int32_t base_len, const uint8_t *ex
     }
   }
   uint32_t entry_index = 0;
-  if (!nb_validate_effects(nb_effects(extra,packet.sidecar), packet.commands,h.cmd_count)) return NB_SUBMIT_RETRY;
+  if (!nb_validate_effects(nb_effects(extra,packet.sidecar), packet.commands,h.cmd_count,packet.entries,packet.sidecar.entry_count)) return NB_SUBMIT_RETRY;
   uint32_t caps = packet.sidecar.flags ? NB_CAP_VISUAL : 0;
   uint32_t rounded = 0;
   uint32_t turned = 0;
@@ -261,7 +261,7 @@ inline int32_t validate(const uint8_t *base, int32_t base_len, const uint8_t *ex
     }
     case NB_EXT_GROUP:
       caps |= NB_CAP_GROUP;
-      if (cmd.tag != NB_CMD_PUSH_CLIP || grouped || turned || ++groups > 4 ||
+      if (cmd.tag != NB_CMD_PUSH_CLIP || grouped>=2 || turned || ++groups > 64 ||
           !nb_wire_group(entry.p)) return NB_SUBMIT_UNSUPPORTED_FEATURE;
       ++grouped;
       break;

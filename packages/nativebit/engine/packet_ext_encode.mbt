@@ -88,6 +88,7 @@ fn[H : HostPass] Scene::encode_pass(
     self.encode_popups(scold, ext, effective_caps, wrap)
   }
   let base_bytes = enc.finish()
+  ext.skipped = sidecar.skipped
   let sidecar_bytes = sidecar.finish()
   if !ext.candidate_blurs.is_empty() {
     ext.seal_blurs(
@@ -391,15 +392,16 @@ fn[H : HostPass] Scene::encode_node_ext(
   if (effective_caps & host_cap_group) != 0U &&
     turn is None &&
     ext.groups is Some(g) &&
-    (g.open)(
+    g.nodes.get(pk) is Some(open) &&
+    open(
       self,
-      pk,
       enc,
       sidecar,
       pass.capture(),
       { x0: px0, y0: py0, x1: px1, y1: py1, },
       scale * msx_f,
       scale * msy_f,
+      (effective_caps & host_cap_visual) != 0U,
     )
     is Some(inner) {
     self.encode_node_ext(
@@ -410,7 +412,7 @@ fn[H : HostPass] Scene::encode_node_ext(
       inherited,
       st_opt,
       ext,
-      effective_caps & (host_cap_group | host_cap_backdrop_blur).lnot(),
+      effective_caps & host_cap_backdrop_blur.lnot(),
       scale,
       inner,
       active_rclips,
@@ -418,9 +420,12 @@ fn[H : HostPass] Scene::encode_node_ext(
       enc,
       pass,
     )
+    sidecar.open_layers.pop() |> ignore
     enc.pop_clip()
     return
   }
+  let picture = sidecar.picture
+  sidecar.picture = None
   let curve = if visual is Some(v) && sidecar.visual.length() <= 32768 - 80 {
     v.curve
   } else {
@@ -518,7 +523,7 @@ fn[H : HostPass] Scene::encode_node_ext(
     ) ||
     surface_opt is Some(_) ||
     watch is Some(_) {
-    let start = enc.begin_curve(curve)
+    let mut start = enc.begin_curve(curve)
     let first = rp.first_shadow()
     let layers = own_visible &&
       rp.has_quad &&
@@ -603,6 +608,11 @@ fn[H : HostPass] Scene::encode_node_ext(
     }
 
     if (surface_opt is Some(_) || watch is Some(_)) && pw > 0L && ph > 0L {
+      let before = sidecar.entries.length()
+      if picture is Some(_) {
+        enc.end_curve(sidecar, start, curve)
+        start = enc.current_cmd_count()
+      }
       self.draw_surface(
         pk,
         surface_opt,
@@ -618,6 +628,11 @@ fn[H : HostPass] Scene::encode_node_ext(
         enc,
         sidecar,
       )
+      if picture is Some(program) && sidecar.entries.length() > before {
+        enc.end_curve(sidecar, start, curve)
+        sidecar.program(start, program)
+        start = enc.current_cmd_count()
+      }
       if surface_opt is Some(_) && rp.has_quad && own_visible {
         enc.push_clipped_quad(
           { ..quad, fill: @nb.Color::transparent(), },

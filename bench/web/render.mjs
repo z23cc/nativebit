@@ -329,6 +329,37 @@ export async function checkRender(scale) {
         "group pixel " + [x,y,rgba[i+3],alpha]);
     }
     check(rgba[4*scale*(25*target.width+145)] === 255, "group leaked into sibling");
+    const box=[20,20,100,100,0,0,0,0,1/scale].map(bits);
+    function program(entries,ops) {
+      const base=encodeExtensions(entries,1,2048|8192);
+      const result=new Uint32Array(base.length+8*ops.length);
+      result.set(base); result[1]|=ops.length<<16; result[6]=result.byteLength;
+      result.set(ops.flat(),base.length);
+      return result;
+    }
+    const nested=encodeFrame([clip,[2,0,1],clip,[2,1,1],[1],[1]],
+      [quad(20,20,100,100,0xffc08040),quad(20,20,100,100,0xff4060c0)]);
+    const expected=[[192,96,64],[48,48,48],[208,176,208],[96,97,161],[64,96,64],[192,128,192],[255,205,255],[1,0,4],[161,96,96],[96,112,168],[128,32,128],[160,128,160],[187,91,59],[64,128,192],[187,91,59],[69,133,197]];
+    for (const [k,rgb] of expected.entries()) {
+      const cmd=program([[0,10,...box],[2,10,...box]],[[2,3,0,k,0,0,0,0]]);
+      check(submit(draw,nested,cmd)===0,"blend "+k);
+      const pixel=read(target).slice(4*50*scale*(target.width+1),4*50*scale*(target.width+1)+3);
+      check(rgb.every((v,i)=>Math.abs(v-pixel[i])<=2),"blend "+k+" "+pixel);
+    }
+    const half=program([[0,10,...box],[2,10,...box.slice(0,8),bits(0.5/scale)]],[[2,3,0,1,0,0,0,0]]);
+    check(submit(draw,nested,half)===0,"translucent multiply");
+    const mixed=read(target).slice(4*50*scale*(target.width+1));
+    check([56,88,120].every((v,i)=>Math.abs(v-mixed[i])<=2),"translucent multiply "+mixed.slice(0,3));
+    const programFrame=encodeFrame([clip,[2,0,1],[1]],[quad(74,30,42,42,red)]);
+    const cmd=program([[0,10,...box]],[[0,3,7,0,0,bits(1/scale),0,0],[0,3,9,0,0,bits(3/scale),0,0],
+      [0,3,10,0,0xff00ff00,bits(2/scale),bits(60),0]]);
+    check(submit(draw,programFrame,cmd)===0,"filter pass");
+    const row=read(target).slice(4*50*scale*target.width);
+    if (document.createElement("canvas").getContext("webgl2")) {
+      check(row[4*94*scale+1]>=253&&row[4*94*scale+2]>=253&&row[4*154*scale+1]>=253&&
+        !row[4*154*scale+2]&&!row[4*190*scale+3]&&Math.abs(row[4*74*scale+3]-144)<=2,
+        "filter pixels "+[row[4*94*scale+1],row[4*154*scale+1],row[4*74*scale+3]]);
+    }
     e[18] = bits(1.5);
     check(submit(draw,f,e) === 4, "group opacity > 1");
   }

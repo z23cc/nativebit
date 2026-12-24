@@ -109,22 +109,35 @@ export function decodeExt(bytes, effects, frame) {
     "invalid NBEX length or reserved bits");
   if (n) {
     effects?.reset?.();
-    let prev = -1, a = 0, b = 0, layers = 0;
+    let prev = -1, a = 0, b = 0, layers = 0, entry = 32;
     for (let at = bytes.length - n*32; at < bytes.length; at += 32) {
       const i = u(at), c = frame?.commands[i], start = u(at+8), end = u(at+12);
-      const s = f(at+20), dx = f(at+24), dy = f(at+28);
-      if (u(at+4)===2) {
-        check((c?.tag===0 || c?.tag===2) && i>prev && s>0 && s<=1 &&
-          !(start|end|u(at+16)) && dx===0 && dy===0, "invalid visual record");
+      const op=u(at+4),color=u(at+16),s = f(at+20), dx = f(at+24), dy = f(at+28);
+      check(c && i>=prev && Math.abs(dx)<=16384 && Math.abs(dy)<=16384, "invalid visual record");
+      if (op===3) {
+        while (entry<table && u(entry)<i) entry+=48;
+        const k=start, kind=u(entry+4);
+        check(entry<table && u(entry)===i && (kind===10 || kind===3 && k<9 && !end) &&
+          k<=10 && end<=15 && (k===6 ? Math.abs(s)<=360 : s>=0 && s<=(k>=9?100:k>=2&&k<=4?8:1)) &&
+          (k===10 || !color && !dx && !dy) &&
+          (!c.ops || c.blend===end && c.ops.length<8), "invalid visual record");
+        (c.ops??=[]).push([k,s,dx,dy,color]);
+        c.blend=end;
+        prev=i;
+        continue;
+      }
+      if (op===2) {
+        check((c.tag===0 || c.tag===2) && i>prev && s>0 && s<=1 &&
+          !(start|end|color) && dx===0 && dy===0, "invalid visual record");
         effects?.bend?.(frame,c,s);
         prev=i;
         continue;
       }
       if (i !== prev || start >= b) layers = 0;
-      check(c?.tag === 3 && i >= prev && u(at+4) === 1 && start < end && s >= 0 && s <= 100 &&
-        Math.abs(dx) <= 16384 && Math.abs(dy) <= 16384 && (!layers || (start === a && end === b)) &&
+      check(c.tag === 3 && op === 1 && start < end && s >= 0 && s <= 100 &&
+        (!layers || (start === a && end === b)) &&
         ++layers <= 4, "invalid visual record");
-      effects?.ink?.(c,start,end,u(at+16),s,dx,dy);
+      effects?.ink?.(c,start,end,color,s,dx,dy);
       prev = i; a = start; b = end;
     }
   }

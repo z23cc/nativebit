@@ -116,6 +116,7 @@ test "inspector_panel_parity: pure label/status/caps/props/perf formatting cover
     layer_count: 2,
     active_spring_count: 1,
     audit_hard_count: 0,
+    skipped_effects: (0, 0, 0),
     audit_warn_count: 2,
     nodes: [icon_n, surf_n],
     rclip_floats: [1.0, 2.0, 3.0, 4.0, 5.0],
@@ -124,7 +125,7 @@ test "inspector_panel_parity: pure label/status/caps/props/perf formatting cover
   assert_eq(st0, "Frame #12 [STALE] · caps=ICON")
   assert_eq(st1, "nodes=8 hits=3 layers=2 springs=1 audit=0/2")
   let perf = @widgets.inspector_perf(snap_stale)
-  assert_eq(perf.length(), 7)
+  assert_eq(perf.length(), 8)
   assert_eq(perf[0], ("Accepted Frame", "#12"))
   assert_eq(perf[1], ("Snapshot State", "STALE (mutated/rejected)"))
   assert_eq(perf[6], ("Frozen RClip Floats", "5"))
@@ -159,6 +160,7 @@ test "inspector_panel_parity: reactive snapshot transitions, selected clamping, 
       layer_count: 0,
       active_spring_count: 0,
       audit_hard_count: 0,
+      skipped_effects: (0, 0, 0),
       audit_warn_count: 0,
       nodes: Array::makei(5, i => panel_node(i, text="node-\{i}")),
       rclip_floats: [],
@@ -178,6 +180,7 @@ test "inspector_panel_parity: reactive snapshot transitions, selected clamping, 
       layer_count: 0,
       active_spring_count: 0,
       audit_hard_count: 0,
+      skipped_effects: (0, 0, 0),
       audit_warn_count: 0,
       nodes: [panel_node(0)],
       rclip_floats: [],

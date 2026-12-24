@@ -157,6 +157,10 @@ pub fn inspector_perf(s : @engine.InspectorSnapshot) -> Array[(String, String)] 
       "\{s.audit_hard_count} hard / \{s.audit_warn_count} warn",
     ),
     ("Frozen RClip Floats", "\{s.rclip_floats.length()}"),
+    (
+      "Skipped Layers / Blends / Masks",
+      "\{s.skipped_effects.0} / \{s.skipped_effects.1} / \{s.skipped_effects.2}",
+    ),
   ]
 }
 
@@ -392,7 +396,7 @@ pub fn Ui::inspector_panel(
     props
   })
   @signal.show_in(sc, body, () => tab.get() == inspector_tab_perf, sc => {
-    let perf = self.inspector_kv_page(sc, part_key(key, 0x50455246UL), 7, i => {
+    let perf = self.inspector_kv_page(sc, part_key(key, 0x50455246UL), 8, i => {
       if i == 1 && pinned() {
         Some(("Snapshot State", "PAUSED"))
       } else {

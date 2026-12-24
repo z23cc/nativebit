@@ -58,14 +58,32 @@ float nbCurve(float x, float y, float r, float h, float s) { \
   } \
   return d; \
 })
-static inline int nb_validate_effects(NbEffects t, const uint8_t *cmd, uint32_t count) {
+static inline int nb_validate_effects(NbEffects t, const uint8_t *cmd, uint32_t count, const uint8_t *entries, uint32_t n) {
   if (t.n > 4096) return 0;
+  uint32_t pos=0, program=0, mode=0;
   uint32_t prev = 0, layers = 0, start = 0, end = 0;
   for (uint32_t i = 0; i < t.n; ++i) {
     NbVisual e = nb_effect(t,i);
     if (e.cmd < prev || e.cmd >= count) return 0;
     NbCmdWire c;
     memcpy(&c, cmd + e.cmd * sizeof(c), sizeof(c));
+    if (e.op==3) {
+      NbSidecarEntry entry;
+      do {
+        if (pos>=n) return 0;
+        memcpy(&entry,entries+pos*sizeof(entry),sizeof(entry));
+        if (entry.cmd_ordinal<e.cmd) ++pos;
+      } while (entry.cmd_ordinal<e.cmd);
+      if (!program || prev!=e.cmd) { program=0; mode=e.end; }
+      uint32_t k=e.start;
+      if (entry.cmd_ordinal!=e.cmd || ++program>8 || e.end!=mode || mode>15 || k>10 ||
+          (entry.kind!=NB_EXT_GROUP && (entry.kind!=NB_EXT_SURFACE_QUAD || k>=9 || mode)) ||
+          !(k==6 ? fabsf(e.sigma)<=360 : e.sigma>=0 && e.sigma<=(k>=9?100:k>=2 && k<=4?8:1)) ||
+          !(k==10 ? fabsf(e.x)<=16384 && fabsf(e.y)<=16384 : !(e.x || e.y || e.color))) return 0;
+      prev=e.cmd;
+      continue;
+    }
+    program=0;
     if (e.op == 2) {
       if ((i && e.cmd == prev) || (c.tag != NB_CMD_PUSH_CLIP && c.tag != NB_CMD_DRAW_QUAD_RANGE) ||
           e.start || e.end || e.color || !(e.sigma > 0 && e.sigma <= 1) || e.x || e.y) return 0;

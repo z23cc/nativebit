@@ -51,12 +51,12 @@ static void nb_dt_spinner(NbBlurTest *t, int frame) {
 
 static int nb_dt_pixels(int64_t app, int64_t direct, int64_t retained) {
   static NbBlurShot baseline, actual;
-  const char *names[] = {"spinner", "gradient", "remove", "image", "random"};
+  const char *names[] = {"spinner", "gradient", "remove", "image", "group", "random"};
   uint32_t ref[2] = {0, 0}, seed = 72345;
   if (!nb_host_surface_create(app, 1, 1, NB_SURFACE_STORAGE_SHARED, ref)) return 0;
-  for (int scenario = 0; scenario < 5; ++scenario) {
+  for (int scenario = 0; scenario < 6; ++scenario) {
     uint64_t full[31], partial[31], pixels = 0;
-    for (int i = 0; i < (scenario == 4 ? 320 : 36); ++i) {
+    for (int i = 0; i < (scenario == 5 ? 320 : 36); ++i) {
       NbBlurTest t;
       memset(&t, 0, sizeof(t));
       t.clear = 0xff403020;
@@ -80,6 +80,19 @@ static int nb_dt_pixels(int64_t app, int64_t direct, int64_t retained) {
         nb_bt_quad(&t, 44, 34, 32, 32, 0);
       }
       if (scenario == 4) {
+        for (int j=0; j<2; ++j) {
+          const int x=14+120*j;
+          const float box[]={(float)x,24,100,100,0,0,0,0,0.7f};
+          t.visual[j].cmd=t.cmd_count; t.visual[j].op=3; t.visual[j].end=1;
+          memcpy(nb_bt_entry(&t,NB_EXT_GROUP,NB_CAP_GROUP|NB_CAP_VISUAL)->p,box,sizeof(box));
+          nb_bt_clip(&t,x,24,100,100,0);
+          nb_bt_quad(&t,x,24,100,100,0xffb07030);
+          nb_bt_quad(&t,x+20,40,20,20,0xff7f7f00U+(j?0:(unsigned)i*6));
+          nb_bt_cmd(&t,NB_CMD_POP_CLIP);
+        }
+        t.visual_count=2;
+      }
+      if (scenario == 5) {
         seed = seed * 1664525U + 1013904223U;
         nb_bt_clip(&t, 15, 15, 120, 102, (i / 40) % 2 ? 10.0f : 0.0f);
         if (seed & 16) nb_dt_fill(&t, 32, 37, seed, 0.5f);
@@ -108,7 +121,7 @@ static int nb_dt_pixels(int64_t app, int64_t direct, int64_t retained) {
         fprintf(stderr, "DAMAGE_MISMATCH %s frame=%d seed=%u\n", names[scenario], i, seed);
         return 0;
       }
-      if (i < 5 || scenario == 4) continue;
+      if (i < 5 || scenario == 5) continue;
       if (!painted || painted >= (uint64_t)nb_bt_w * nb_bt_h / 4) {
         fprintf(stderr, "DAMAGE_AREA %s frame=%d pixels=%llu\n", names[scenario], i,
                 (unsigned long long)painted);
@@ -118,7 +131,7 @@ static int nb_dt_pixels(int64_t app, int64_t direct, int64_t retained) {
       full[i - 5] = b - a;
       partial[i - 5] = c - b;
     }
-    if (scenario == 4) break;
+    if (scenario == 5) break;
     qsort(full, 31, sizeof(uint64_t), nb_dt_cmp);
     qsort(partial, 31, sizeof(uint64_t), nb_dt_cmp);
     fprintf(stderr, "DAMAGE_COMPARE %s pixels=%d->%llu median_ms=%.4f->%.4f\n", names[scenario],

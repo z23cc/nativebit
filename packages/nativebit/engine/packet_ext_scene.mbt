@@ -19,6 +19,8 @@ priv struct SceneExtState {
   mut fill_moving : Bool
   drawn : Map[UInt64, DrawnWatch]
   mut matrices : Map[UInt64, PictureMatrix]?
+  mut skipped : (Int32, Int32, Int32)
+  mut shown_skipped : (Int32, Int32, Int32)
   mut groups : Groups?
   mut shadow_reach_pt : Float
   mut visual : Map[UInt64, VisualStyle]?
@@ -53,6 +55,8 @@ fn SceneExtState::new() -> SceneExtState {
     fill_moving: false,
     drawn: Map([]),
     matrices: None,
+    skipped: (0, 0, 0),
+    shown_skipped: (0, 0, 0),
     groups: None,
     shadow_reach_pt: 0,
     visual: None,
@@ -410,10 +414,12 @@ fn Scene::commit_ext_accepted(self : Scene) -> Unit {
             watch.set_shown(self.draws(watch))
           }
           if ext.candidate_frame_id == self.frame_id && self.frame_id != 0U {
+            ext.shown_skipped = ext.skipped
             ext.negotiated_caps = ext.candidate_caps_used
           } else {
             // This Accepted frame was encoded by plain Scene::encode (or had no valid ext encode
             // for self.frame_id): clear accepted ext geometry so visible square geometry matches hits.
+            ext.shown_skipped = (0, 0, 0)
             ext.negotiated_caps = host_cap_none
             ext.candidate_rounds = FrameRounds::new()
             ext.reset_candidate_blurs()

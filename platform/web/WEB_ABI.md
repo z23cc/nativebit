@@ -739,8 +739,8 @@ Its matching POP_CLIP draws the isolated layer once. p0..3 are the original
 pixel box x,y,w,h (finite f32, magnitude at most 2^24, w,h positive),
 p4..7 are left, top, right and bottom fades (f32 in 0..half that extent),
 p8 is opacity (f32 in 0..1) and p9 is zero. Multiply both linear edge ramps
-and opacity into premultiplied RGBA. A packet has up to four groups.
-No group inside a turn or another group, no backdrop blur within a group.
+and opacity into premultiplied RGBA. A packet has up to 64 groups, nested up to two deep.
+No group inside a turn and no backdrop blur within a group.
 The boxEffects option on startApp enables compositing in Canvas.
 
 ### Picture matrix
@@ -769,3 +769,18 @@ command. Word 5 is the f32 corner smoothing in (0,1]. All other payload
 words are zero. The Web hook samples the same implicit curve as
 `nbCurve` in `platform/common/nb_visual.h`. Without the hook, corners
 stay circular.
+
+
+Operation 3 supplies a program for a GROUP or a color transform for a
+SURFACE_QUAD, after any operation 2. Words 2–7 hold filter number,
+blend number, packed RGBA8, f32 value, f32 dx and f32 dy. The blend
+is identical across up to eight consecutive records, in W3C order
+(normal, multiply, screen, overlay, darken, lighten, color-dodge,
+color-burn, hard-light, soft-light, difference, exclusion, hue,
+saturation, color, luminosity). Filter ids 0–10 mean identity, opacity,
+brightness, contrast, saturation, grayscale, hue rotation in degrees,
+invert, sepia, blur and drop shadow. Values are in [0,1], except 2–4
+in [0,8], hue in [-360,360] and blur or shadow sigma in [0,100] px.
+Only drop shadow uses color and offsets in [-16384,16384] px. Other
+filters require these three words to be zero. A surface accepts only
+ids 0–8 and normal blending. The host validates even without boxEffects.

@@ -51,13 +51,13 @@ async function open(browser, mode) {
   }, phone);
   await page.goto("http://127.0.0.1:" + server.address().port);
   await page.evaluate(async forceTextarea => {
-    const { startApp } = await import("/nb_web_host.mjs");
+    const { startApp, pastePng } = await import("/nb_web_host.mjs");
     const { connectFonts } = await import("/fonts.mjs");
     window.apps = {};
     for (const id of ["a", "b"]) {
       let wake, shaper;
       const handle = await startApp(document.getElementById(id), document.getElementById(id + "-mirror"),
-        "/typing.wasm", { forceTextarea, setup: context => { ({ wake, shaper } = context); return connectFonts(context); } });
+        "/typing.wasm", { pastePng, forceTextarea, setup: context => { ({ wake, shaper } = context); return connectFonts(context); } });
       apps[id] = { app: handle.exports, wake, handle, shaper };
     }
   }, forceTextarea);
@@ -99,6 +99,84 @@ async function open(browser, mode) {
 }
 
 const cases = {
+  async "file picker gesture and one-use files"({ page, enter, press, read }, how, {phone}) {
+    if (how !== "pointer" || phone) return;
+    const mode = value => page.evaluate(v => apps.a.app.pick(v), value);
+    const wait = () => page.waitForFunction(() => apps.a.app.picked());
+    await page.evaluate(() => {
+      window.gestures = [];
+      window.showOpenFilePicker = options => {
+        gestures.push([navigator.userActivation.isActive, options.multiple, options.types[0].accept["application/octet-stream"][0]]);
+        return Promise.resolve([new File(["hi"], "a.txt", {type: "text/plain"}), new File(["x"], "b.txt")]);
+      };
+    });
+    await mode(2);
+    await enter("Row 1", how);
+    await wait();
+    const first = await read("picked");
+    assert.match(first, /^a\.txt:2:text\/plain:paste:\d+;b\.txt:1::paste:\d+;$/);
+    assert.equal(await page.evaluate(async key => {
+      const h = apps.a.handle;
+      const file = h.takePasteFile(key);
+      return !h.takePasteFile(key) && await file.text();
+    }, first.match(/paste:\d+/)[0]), "hi");
+    await mode(1);
+    await press("Enter");
+    await wait();
+    assert.deepEqual(await page.evaluate(() => gestures), [[true,true,".txt"],[true,false,".txt"]]);
+    await page.evaluate(() => { window.showOpenFilePicker = undefined; });
+    await mode(1);
+    const chooser = page.waitForEvent("filechooser");
+    await enter("Row 1", how);
+    await (await chooser).setFiles({ name: "ok.txt", mimeType: "text/plain", buffer: Buffer.from("OK") });
+    await wait();
+    assert.match(await read("picked"), /^ok\.txt:2:text\/plain:paste:\d+;$/);
+    await mode(1);
+    const fromKey = page.waitForEvent("filechooser");
+    await press("Enter");
+    await (await fromKey).setFiles({ name: "key.txt", mimeType: "text/plain", buffer: Buffer.from("K") });
+    await wait();
+    assert.match(await read("picked"), /^key\.txt:1:text\/plain:paste:\d+;$/);
+    await page.evaluate(() => {
+      window.showDirectoryPicker = async () => ({kind:"directory", async *values() {
+        yield new File(["y"], "a.TXT");
+        yield new File(["x"], "b.jpg");
+      }});
+      window.showSaveFilePicker = async ({suggestedName}) => ({
+        name: suggestedName,
+        async createWritable() {
+          return {
+            write(bytes) { window.bytes = [...bytes]; if (window.failSave) throw Error("partial"); },
+            close() { window.closedFile = true; },
+            abort() { window.aborted = true; },
+          };
+        },
+      });
+    });
+    await mode(4); await enter("Row 1", how); await wait();
+    assert.match(await read("picked"), /^a\.TXT:1::paste:\d+;$/);
+    await mode(3); await enter("Row 1", how); await wait();
+    assert.equal(await read("picked"), "saved");
+    assert.deepEqual(await page.evaluate(() => [window.bytes,window.closedFile]), [[97,98,99],true]);
+    await page.evaluate(() => { window.failSave = true; window.closedFile = false; });
+    await mode(3); await enter("Row 1", how); await wait();
+    assert.equal(await read("picked"), "failed");
+    assert.deepEqual(await page.evaluate(() => [window.aborted,window.closedFile]), [true,false]);
+    await page.evaluate(() => { window.showSaveFilePicker = undefined; });
+    const download = page.waitForEvent("download");
+    await mode(3); await enter("Row 1", how); await wait();
+    const saved = await download;
+    assert.equal(saved.suggestedFilename(), "example.txt");
+    assert.equal(await readFile(await saved.path(), "utf8"), "abc");
+    await page.evaluate(() => {
+      HTMLInputElement.prototype.click = function() {
+        window.dispatchEvent(new Event("focus"));
+        window.dispatchEvent(new Event("focus"));
+      };
+    });
+    await mode(1); await enter("Row 1", how); await wait();
+    assert.equal(await read("picked"), "cancel");
+  },
   async "OpenType variants retain their own shaped widths"({ page }) {
     const data = (await readFile(new URL("apps/catalog/fonts/Flex.ttf", root))).toString("latin1");
     for (let index = 0; index < 5; ++index) {

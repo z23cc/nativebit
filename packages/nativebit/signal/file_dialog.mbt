@@ -39,6 +39,8 @@ priv struct FileSession {
   mut attached : Bool
   mut live : Bool
   mut dialogs : FileDialogs?
+  mut info : ((String) -> PasteFile?)?
+  mut save : ((String, Bytes, (ClipboardResult) -> Unit) -> Unit)?
   drops : Array[DropTarget]
   mut closing : (Scope, () -> Unit)?
 }
@@ -52,6 +54,8 @@ fn FileSession::new(serial : UInt64) -> FileSession {
     attached: false,
     live: true,
     dialogs: None,
+    info: None,
+    save: None,
     drops: [],
     closing: None,
   }
@@ -168,6 +172,8 @@ pub fn SceneDriver::detach_window(self : SceneDriver, serial : UInt64) -> Bool {
     }
   }
   s.dialogs = None
+  s.info = None
+  s.save = None
   s.drops.clear()
   if s.closing is Some((owner, snapshot)) {
     s.closing = None
@@ -199,6 +205,35 @@ pub fn SceneDriver::set_dialog_port(
       true
     }
   }
+}
+
+///|
+pub fn SceneDriver::set_web_files(
+  self : SceneDriver,
+  info : (String) -> PasteFile?,
+  save : (String, Bytes, (ClipboardResult) -> Unit) -> Unit,
+) -> Unit {
+  self.files.info = Some(info)
+  self.files.save = Some(save)
+}
+
+///|
+pub fn SceneDriver::web_file(self : SceneDriver, key : String) -> PasteFile? {
+  match self.files.info {
+    Some(info) => info(key)
+    None => None
+  }
+}
+
+///|
+pub fn SceneDriver::write_web_file(
+  self : SceneDriver,
+  key : String,
+  bytes : Bytes,
+  done : (ClipboardResult) -> Unit,
+) -> Unit {
+  guard self.files.save is Some(write) else { return done(Unavailable) }
+  write(key, bytes, done)
 }
 
 ///|

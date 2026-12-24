@@ -352,6 +352,7 @@ REQUIRED = {
     "packages/nativebit/platform/web_signal/moon.pkg",
     "packages/nativebit/platform/web_signal/signal_driver.mbt",
     "packages/nativebit/platform/web_signal/entry.mbt",
+    "packages/nativebit/platform/web_signal/files.mbt",
     "packages/nativebit/platform/web_signal/post.mbt",
     "packages/nativebit/platform/web_signal/ext_entry.mbt",
     *(f"packages/nativebit/signal_work/{name}" for name in ("moon.pkg", "frame_work.mbt", "streams.mbt", "entity.mbt", "tasks.mbt",

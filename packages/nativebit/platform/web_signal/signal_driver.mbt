@@ -9,6 +9,7 @@ struct SignalWebDriver {
   form_statuses : Map[Int32, String]
   copies : Map[Int32, (@signal.ClipboardResult) -> Unit]
   mut next_copy : Int32
+  mut end_files : (() -> Unit)?
   /// Tells this driver's clipboard replies from those of earlier drivers in the same instance.
   copy_session : Int32
   /// Frames handed to the page's submit, whatever it answered.
@@ -68,6 +69,7 @@ pub fn SignalWebDriver::new(
     form_statuses: {},
     copies: {},
     next_copy: 0,
+    end_files: None,
     copy_session: next_copy_session(),
     submit_attempts: 0,
     accepting_ax: false,
@@ -756,6 +758,9 @@ pub fn SignalWebDriver::dispose(self : SignalWebDriver) -> Int32 {
     (loan.end)()
   }
   self.driver().on_submit_result(UnsupportedFeature)
+  if self.end_files is Some(end) {
+    end()
+  }
   let scope = self.host.root_scope()
   let disposed = if scope > 0 { self.host.dispose(scope) } else { 0 }
   let closed = self.host.close()

@@ -914,6 +914,7 @@ pub fn SceneDriver::set_surface_host(Self, SurfaceHost?) -> Unit
 pub fn SceneDriver::set_test_name(Self, NodeHandle, String) -> Bool
 pub fn SceneDriver::set_titlebar_insets(Self, TitlebarInsets) -> Unit
 pub fn SceneDriver::set_viewport(Self, Float, Float) -> Unit
+pub fn SceneDriver::set_web_files(Self, (String) -> PasteFile?, (String, Bytes, (ClipboardResult) -> Unit) -> Unit) -> Unit
 pub fn SceneDriver::set_window_action(Self, ((WindowControl) -> Bool)?) -> Unit
 pub fn SceneDriver::set_window_maximized(Self, Bool) -> Unit
 pub fn SceneDriver::show_layer(Self, Scope, () -> Bool, LayerSpec, (Scope, NodeHandle) -> Unit, offset? : () -> (Float, Float), on_dismiss? : (DismissReason) -> Unit, on_exit_done? : () -> Unit, exit_target? : () -> @engine.StableId) -> Bool
@@ -954,6 +955,7 @@ pub fn SceneDriver::watch_pointer(Self, NodeHandle) -> () -> (Float, Float)?
 pub fn SceneDriver::watch_scroll(Self, NodeHandle, reduced_motion? : () -> Bool) -> Scroll
 pub fn SceneDriver::watch_viewport(Self) -> (Float, Float)
 pub fn SceneDriver::watch_window_rect(Self, NodeHandle) -> () -> @nativebit.Rect
+pub fn SceneDriver::web_file(Self, String) -> PasteFile?
 pub fn SceneDriver::window_active(Self) -> Bool
 pub fn SceneDriver::window_control(Self, NodeHandle, WindowControl) -> Bool
 pub fn SceneDriver::window_drag_rects(Self) -> Array[@nativebit.Rect]?
@@ -964,6 +966,7 @@ pub fn SceneDriver::window_maximized(Self) -> Bool
 pub fn SceneDriver::window_serial(Self) -> UInt64
 pub fn SceneDriver::work_wait_ms(Self, UInt64, Int32) -> Int32
 pub fn SceneDriver::wrap_images(Self, (SurfaceHost) -> &@engine.ImagePort) -> Bool
+pub fn SceneDriver::write_web_file(Self, String, Bytes, (ClipboardResult) -> Unit) -> Unit
 
 type Scope
 pub fn[T, E] Scope::async_value(Self, (Load[T, E]) -> Unit) -> AsyncValue[T, E]

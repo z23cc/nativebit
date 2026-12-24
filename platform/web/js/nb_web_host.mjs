@@ -8,7 +8,17 @@ import { AX_VERSION, packBytesU16, unpackU16Bytes } from "./nb_wire.mjs";
 export function pastePng(get, push, view, handle) {
   const nav = view.navigator, held = new Map();
   let serial = 0;
-  handle.takePasteFile = key => { const f = held.get(key); held.delete(key); return f; };
+  const remember = file => {
+    const key = "paste:" + (++serial);
+    held.set(key, file);
+    return key;
+  };
+  handle.takePasteFile = key => {
+    const f = held.get(key);
+    if (f?.save) return;
+    held.delete(key);
+    return f;
+  };
   const mime = "image/png", limit = 64 * 1024 * 1024;
   const richText = types => types?.includes("text/plain") && types.includes("text/html");
   const paste = (clipboard, live, fallback) => {
@@ -17,11 +27,7 @@ export function pastePng(get, push, view, handle) {
     const file = files.find(f => f.type === mime);
     if (!file && files.length && get()?.nb_wb_push_files) {
       if (files.length + held.size > 4096) return true;
-      const rows = files.map(f => {
-        const key = "paste:" + (++serial);
-        held.set(key, f);
-        return [f.name, f.type, f.size, key];
-      });
+      const rows = files.map(f => [f.name, f.type, f.size, remember(f)]);
       push("nb_wb_push_files", JSON.stringify(rows));
       return true;
     }
@@ -43,7 +49,116 @@ export function pastePng(get, push, view, handle) {
     read().catch(() => {});
     return true;
   };
-  paste.dispose = () => held.clear();
+  let active;
+  const cancel = () => { active?.stop?.(); active = null; };
+  paste.dispose = () => { cancel(); held.clear(); };
+  function inputFiles(req, ext) {
+    return new Promise((resolve, reject) => {
+      const input = view.document.createElement("input");
+      input.type = "file";
+      input.hidden = true;
+      view.document.body.append(input);
+      input.multiple = req.mode === 2;
+      if (req.mode === 4) input.webkitdirectory = true;
+      else input.accept = ext.join(",");
+      const events = ["focus", "pointerdown", "keydown"];
+      // Older pickers omit cancel. Focus can precede change by a task.
+      let timer;
+      const back = () => { timer ??= view.setTimeout(finish, 250); };
+      const finish = () => {
+        view.clearTimeout(timer);
+        for (const e of events) view.removeEventListener(e, back);
+        input.onchange = input.oncancel = null;
+        input.remove();
+        resolve(Array.from(input.files));
+      };
+      req.stop = input.oncancel = input.onchange = finish;
+      for (const e of events) view.addEventListener(e, back);
+      try { input.click(); }
+      catch (e) { reject(e); finish(); }
+    });
+  }
+  async function choose(req, name, filter) {
+    const {mode} = req;
+    const ext = filter ? filter.split("\0").map(x => "." + x.replace(/^\./, "").toLowerCase()) : [];
+    const options = ext.length ? {types: [{accept: {"application/octet-stream": ext}}], excludeAcceptAllOption: true} : {};
+    if (mode === 3) {
+      const save = view.showSaveFilePicker ? await view.showSaveFilePicker({...options, suggestedName: name}) : true;
+      return [{save, name: save.name || name || "download", size: 0, type: ""}];
+    }
+    const files = [];
+    async function visit(handle) {
+      if (active !== req) return;
+      if (handle.kind === "directory") {
+        for await (const child of handle.values()) {
+          if (active !== req) break;
+          await visit(child);
+        }
+      } else if (!ext.length || ext.some(e => handle.name.toLowerCase().endsWith(e))) {
+        if (files.length >= 4096) throw Error("Too many files");
+        files.push(handle.getFile ? await handle.getFile() : handle);
+      }
+    }
+    const handles = mode === 4 && view.showDirectoryPicker ? [await view.showDirectoryPicker()]
+      : mode !== 4 && view.showOpenFilePicker ? await view.showOpenFilePicker({...options, multiple: mode === 2})
+      : await inputFiles(req, ext);
+    for (const h of handles) await visit(h);
+    if (handles.length && !files.length && mode !== 4) throw Error("File type not allowed");
+    return mode === 1 ? files.slice(0, 1) : files;
+  }
+  paste.imports = {
+    file_info(key) {
+      const f = held.get(key);
+      return f ? JSON.stringify([f.name, f.type, f.size]) : "";
+    },
+    pick_file(session, id, mode, name, filter) {
+      if (!mode) {
+        if (active?.session === session && (!id || active.id === id)) cancel();
+        if (!id) held.clear();
+        return;
+      }
+      const reply = (status, data = "") => push("nb_wb_file_result", session, id, status, data);
+      if (active) return queueMicrotask(() => reply(2, "Picker busy"));
+      const req = active = {session, id, mode};
+      choose(req, name, filter).then(files => {
+        if (active !== req) return;
+        active = null;
+        if (!files.length) return reply(1);
+        if (held.size + files.length > 4096) return reply(2, "Too many files");
+        const keys = files.map(remember);
+        if (!reply(0, keys.join("\0"))) for (const key of keys) held.delete(key);
+      }, err => {
+        if (active !== req) return;
+        active = null;
+        reply(err.name === "AbortError" ? 1 : 2, err.name);
+      });
+    },
+    async save_file(id, session, generation, key, data, size) {
+      const file = held.get(key);
+      const finish = code => push("nb_wb_finish_copy", id, session, code, generation);
+      if (!file?.save) return queueMicrotask(() => finish(2));
+      held.delete(key);
+      let stream;
+      try {
+        const bytes = unpackU16Bytes(data, size);
+        if (file.save === true) {
+          const a = view.document.createElement("a");
+          a.href = URL.createObjectURL(new Blob([bytes]));
+          a.download = file.name;
+          view.setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+          a.click();
+        } else {
+          stream = await file.save.createWritable();
+          await stream.write(bytes);
+          await stream.close();
+        }
+      } catch {
+        try { await stream?.abort(); } catch {}
+        return queueMicrotask(() => finish(1));
+      }
+      queueMicrotask(() => finish(0));
+    },
+  };
   paste.write = (lo, hi, generation, data, size, text) => {
     if (!view.ClipboardItem || !nav.clipboard?.write || !get()?.nb_wb_finish_copy) return 2;
     try {
@@ -309,7 +424,7 @@ export async function startApp(canvas, mirror, wasmURL, {
     }) ?? {};
     if (hooks.debug) Object.defineProperties(handle, Object.getOwnPropertyDescriptors(hooks.debug));
     const host = {
-      ...hooks.imports, ...shaper.imports, ...renderer.imports, ...input.imports,
+      ...hooks.imports, ...shaper.imports, ...renderer.imports, ...input.imports, ...clipboard?.imports,
       monotonic_ms: () => view.performance.now(),
       device_scale: () => view.devicePixelRatio || 1,
       reduced_motion: () => Number(motion.matches),

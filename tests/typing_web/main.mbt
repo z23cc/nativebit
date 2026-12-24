@@ -18,6 +18,61 @@ let pin : Ref[String] = Ref("42")
 let notes : Ref[@widgets.RichEditor?] = Ref(None)
 
 ///|
+let picker : Ref[Int32] = Ref(0)
+
+///|
+let picked : Ref[String] = Ref("")
+
+///|
+#export_name("pick")
+pub fn pick(mode : Int32) -> Unit {
+  picker.val = mode
+  picked.val = ""
+}
+
+///|
+#export_name("picked")
+pub fn picked_result() -> String {
+  picked.val
+}
+
+///|
+fn choose(d : @signal.SceneDriver, sc : @signal.Scope) -> Unit {
+  let mode = picker.val
+  if mode == 0 {
+    return
+  }
+  let spec = @host.FileDialogSpec::new(
+    default_name="example.txt",
+    allowed_extensions=["txt"],
+    can_choose_directories=mode == 4,
+  )
+  let kind : @host.FileDialogKind = match mode {
+    2 => OpenMany
+    3 => Save
+    _ => OpenOne
+  }
+  d.begin_file_dialog(sc, d.window_id(), kind, spec, result => {
+    match result {
+      Cancelled => picked.val += "cancel"
+      Failed(e) => picked.val += e
+      Selected(keys) =>
+        if mode == 3 {
+          d.write_web_file(keys[0], b"abc", result => {
+            picked.val += if result is Done { "saved" } else { "failed" }
+          })
+        } else {
+          for key in keys {
+            let f = d.web_file(key).unwrap()
+            picked.val += "\{f.name}:\{f.size}:\{f.mime}:\{key};"
+          }
+        }
+    }
+  })
+  |> ignore
+}
+
+///|
 fn load_app() -> App raise {
   let host = @runtime_abi.RuntimeHost::new(
     @signal.SceneDriver::new(@signal.Graph::new()),
@@ -77,7 +132,7 @@ impl @runtime_abi.BundlePort for App with fn mount(self, _, _) {
         body,
         50UL,
         () => if key == 1UL { message.get() } else { "Row \{key}" },
-        () => (),
+        () => choose(driver, sc),
       )
       |> ignore
     }
@@ -190,9 +245,31 @@ impl @runtime_abi.BundlePort for App with fn close(_) {
 ///|
 /// With surfaces, or the rich editors have no rows.
 let driver : @web_signal.SignalWebEntry[App] = @web_signal.SignalWebEntry::with_surfaces(
-  app => app.host,
+  (app : App) => app.host,
   fonts=@web_signal.web_fonts,
-)
+).with_files()
+
+///|
+#export_name("nb_wb_finish_copy")
+pub fn nb_wb_finish_copy(
+  lo : Int32,
+  hi : Int32,
+  code : Int32,
+  generation : Int32,
+) -> Unit {
+  driver.finish_copy(lo, hi, code, generation)
+}
+
+///|
+#export_name("nb_wb_file_result")
+pub fn nb_wb_file_result(
+  session : Int32,
+  id : Int32,
+  status : Int32,
+  data : String,
+) -> Bool {
+  driver.file_result(session, id, status, data)
+}
 
 ///|
 /// 0 as at the start, 1 without the rows above the field, 2 with more of them, 3 the other way

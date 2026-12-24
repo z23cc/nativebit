@@ -30,6 +30,14 @@ scope.on_cleanup(cancel)
 - 打开、定位和回收均直接传入现有文件或文件夹的绝对路径。**`(links.open.call)(path, done)` 和双击一样可能运行程序、脚本或应用，因此只传入应用自己创建或用户选择的路径。** Windows 使用 open 动词，路径不拼进命令行。系统的隔离和来源检查照常生效。
 - Windows 上，文件或文件夹超过回收站容量时会返回错误，原件留在原处。回收失败不会改为永久删除。沙盒限制、没有回收站的卷、不可访问的路径都可能导致失败。
 
+## 文件选择器
+
+在按钮或快捷键回调里直接调用 `driver.begin_file_dialog(scope, driver.window_id(), kind, spec, done)`。画布把指针和键盘事件同步交给应用，Web 在同一轮用户操作中打开选择器。不要等下一帧或异步任务完成后再调用。模板已经接线。自建 Web 入口在初始化前调用 `entry.with_files()`，按 `templates/counter/web` 导出文件结果和复制结果，并给 `startApp` 传 `pastePng`。
+
+`OpenOne`、`OpenMany` 按 `allowed_extensions` 过滤，如 `["png", "jpg"]`。指定 `can_choose_directories=true` 时 Web 递归返回所选目录内匹配的文件。桌面 `Selected` 返回路径，Web 返回一次性键。用 `driver.web_file(key)` 查名称、类型和字节数，像粘贴文件一样从 JS 调用 `handle.takePasteFile(key)` 取得 `File`。每个窗口最多保留 4096 个未取文件，关闭时释放。取消或没有选中文件返回 `Cancelled`。浏览器不报告取消时，窗口重新获得焦点或收到下一次输入后再判断。
+
+`Save` 使用 `default_name`，在 `Selected([key])` 后调用 `driver.write_web_file(key, bytes, done)`。Web 在写入完成后才关闭写入流，写入失败就中止，保留原文件。没有系统选择器时用文件输入框（目录用 `webkitdirectory`）和下载，下载的 `Done` 只表示已发起下载。浏览器决定标题、按钮和起始目录，不能指定本机路径。
+
 ## 连接宿主
 
 桌面入口另导入 `z23cc/nativebit/platform/services` 为 `@desktop` 和 `z23cc/nativebit/platform/services/links` 为 `@native`。每个应用上下文新建一条队列。下面的 `driver` 是窗口的 SceneDriver。

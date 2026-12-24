@@ -16,6 +16,7 @@ priv struct RichPage {
 fn RichPage::RichPage(
   markdown : String,
   height~ : Float = 400.0,
+  max_height? : () -> Float,
   image? : (@richdoc.Picture) -> @signal.ImageSource?,
   keys? : Array[(UInt32, RichAction)],
   on_link? : (@richdoc.Link) -> Unit,
@@ -59,6 +60,7 @@ fn RichPage::RichPage(
     10UL,
     editor,
     height=() => height,
+    max_height?,
     label="Notes",
     placeholder="Write",
     read_only=() => locked.get(),
@@ -416,6 +418,45 @@ test "an empty line is as high as one with text" {
   page.keys([@engine.sel_insert_newline])
   assert_eq(page.editor.draw(), "a\n|")
   assert_true((height() - one * 2.0).abs() < 1.0)
+}
+
+///|
+test "a frame that may grow is as high as the document, within its limits" {
+  let page = RichPage("one", height=100.0, max_height=() => 200.0)
+  let editor = page.editor
+  let height = () => page.driver.scene().abs_rect(page.field.id()).unwrap().h
+  let top = () => page.driver.scene().abs_rect(page.node(0)).unwrap().y
+  assert_eq(height(), 100.0)
+  page.click((0, 3))
+  let start = top()
+  let mut was = height()
+  let mut grew = 0
+  while height() < 200.0 {
+    page.driver.push_key(@signal.KeyInput::selector(@engine.sel_insert_newline))
+    |> ignore
+    // One frame has all of it, so that nothing jumps.
+    page.driver.frame_ext(page.shaper, viewport_w=480.0, viewport_h=640.0)
+    |> ignore
+    if height() < 200.0 {
+      assert_eq(top(), start)
+    }
+    assert_true(height() >= was)
+    if height() > was {
+      grew += 1
+    }
+    was = height()
+    page.frame()
+    assert_eq(height(), was)
+  }
+  assert_true(grew > 2)
+  // From here on it scrolls.
+  page.keys([@engine.sel_insert_newline, @engine.sel_insert_newline])
+  assert_eq(height(), 200.0)
+  assert_true(top() < start)
+  ignore(editor.run(SelectAll))
+  ignore(editor.run(Delete))
+  page.frame()
+  assert_eq((height(), top()), (100.0, start))
 }
 
 ///|

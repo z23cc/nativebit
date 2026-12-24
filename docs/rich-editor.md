@@ -22,7 +22,7 @@ ui.rich_editor(
 
 窗口必须装有 `SurfaceHost`。桌面宿主默认提供。Web 入口要用 `SignalWebEntry::with_surfaces`，否则编辑器是空的，也不报错，接入方法见[图片与画布](images.md#各平台的宿主)。
 
-编辑器高度固定，自己滚动，只创建屏幕附近的块。一个 `RichEditor` 同时只能有一个界面。`apps/catalog` 的“Rich editor”页有完整文档、空文档和一万个块的长文档三个示例。
+编辑器自己滚动，只创建屏幕附近的块。高度由 `height` 决定；传入 `max_height` 后，高度随文档从 `height` 增加到 `max_height`，内容减少时再缩回。一个 `RichEditor` 同时只能有一个界面。`apps/catalog` 的“Rich editor”页有完整文档、空文档和一万个块的长文档三个示例。
 
 | 参数 | 用途 |
 |---|---|

@@ -67,6 +67,8 @@ pub fn rich_keys(primary : UInt32) -> Array[(UInt32, RichAction)] {
 /// screen, so a document may have any number of them. It needs a window with a `SurfaceHost`, as
 /// pictures do. An `editor` has one view at a time.
 ///
+/// With `max_height` the frame grows with the document, from `height` up to that.
+///
 /// `label` names it for assistive technology. `placeholder` shows while the document is empty.
 /// `image` gives the picture for one in the document. It is asked once for each `url` that the
 /// document has and should only name the source: `ImageSource` does the loading. Where it gives none,
@@ -94,6 +96,7 @@ pub fn Ui::rich_editor(
   key : UInt64,
   editor : RichEditor,
   height~ : () -> Float,
+  max_height? : () -> Float,
   padding~ : Float = 16.0,
   label~ : String = "",
   placeholder~ : String = "",
@@ -105,6 +108,16 @@ pub fn Ui::rich_editor(
 ) -> @signal.NodeHandle {
   let driver = self.driver
   let group = self.add_box(sc, parent, key)
+  let content = sc.signal(0.0)
+  let height = match max_height {
+    Some(most) =>
+      () => {
+        // With the border above and below.
+        let all = Float::from_double(content.get()) + 2.0
+        height().max(all.min(most()))
+      }
+    None => height
+  }
   group.bind_layout(() => {
     ..column_layout().with_h(Pt(height())),
     overflow: Clip,
@@ -186,6 +199,9 @@ pub fn Ui::rich_editor(
   driver.set_ax_role(list.node(), Some(Group)) |> ignore
   driver.bind_cursor(list.node(), _ => Some(IBeam)) |> ignore
   let scroll = driver.watch_scroll(list.node())
+  if max_height is Some(_) {
+    sc.effect(() => content.set_if_changed(scroll.content().1) |> ignore)
+  }
   self.scrollbar(sc, front, scroll) |> ignore
   let items = rows.items(i => scroll.variable_row(list, i))
   let places = driver.doc_view(

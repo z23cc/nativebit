@@ -28,9 +28,6 @@ struct SignalWebDriver {
   mut dispatch_error : Int32
   mut step_error : Int32
   mut last_cursor : @host.CursorKind
-  /// Nonzero while a press this driver forwarded is down, so the scene's own
-  /// pointer state (hover, capture, focus visibility) tracks the same press.
-  mut press_seq : UInt32
   /// Flushes the host and hands its frame to the page at `(vw, vh, scale)`;
   /// `ext_entry.mbt` swaps in the extended path. `None` is `flush_base`, named only from the step
   /// so a driver built without stepping links none of the page's imports.
@@ -85,7 +82,6 @@ pub fn SignalWebDriver::new(
     dispatch_error: 0,
     step_error: 0,
     last_cursor: Arrow,
-    press_seq: 0U,
     flush: None,
     clock: None,
     loan: None,
@@ -130,6 +126,20 @@ pub fn SignalWebDriver::push_pointer(
   phase : Int32,
   button : Int32,
 ) -> Unit {
+  self.route_pointer(x, y, phase, button, 0, 0, false)
+}
+
+///|
+fn SignalWebDriver::route_pointer(
+  self : SignalWebDriver,
+  x : Float,
+  y : Float,
+  phase : Int32,
+  button : Int32,
+  mods : Int32,
+  seq : Int32,
+  mirror : Bool,
+) -> Unit {
   let phase : @engine.PointerPhase = match phase {
     0 => Down
     1 => Move
@@ -150,11 +160,23 @@ pub fn SignalWebDriver::push_pointer(
     y,
     phase,
     button~,
+    seq_id=seq.reinterpret_as_uint(),
+    mods=mods.reinterpret_as_uint(),
     now_ns=match self.clock {
       Some(now_ms) => @web.frame_time(now_ms())
       None => 0UL
     },
   )
+  let d = self.driver()
+  if mirror &&
+    mods != 32768 &&
+    button is Primary &&
+    !d.scene().has_layer_stack() {
+    d.push_app_input(d.root_scope(), () => {
+      self.sync_pointer_state(x, y, phase, seq.reinterpret_as_uint())
+    })
+    |> ignore
+  }
 }
 
 ///|
@@ -171,19 +193,10 @@ fn SignalWebDriver::sync_pointer_state(
   x : Float,
   y : Float,
   phase : @engine.PointerPhase,
+  seq : UInt32,
 ) -> Unit {
   let scene = self.driver().scene()
   guard !scene.has_layer_stack() else { return }
-  let seq = match phase {
-    Down => {
-      self.press_seq = self.press_seq + 1U
-      if self.press_seq == 0U {
-        self.press_seq = 1U
-      }
-      self.press_seq
-    }
-    _ => self.press_seq
-  }
   let focused_before = scene.focused_id()
   let keep_field = phase is Down &&
     focused_before.is_present() &&
@@ -195,10 +208,6 @@ fn SignalWebDriver::sync_pointer_state(
   scene.apply_pointer_ext(seq, phase, x, y) |> ignore
   if keep_field && !scene.focused_id().is_present() {
     self.driver().focus_id(focused_before) |> ignore
-  }
-  match phase {
-    Up | Cancel => self.press_seq = 0U
-    _ => ()
   }
 }
 

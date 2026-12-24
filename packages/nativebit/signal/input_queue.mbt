@@ -97,6 +97,7 @@ fn SceneDriver::settle(self : SceneDriver, lifecycle : Bool) -> Bool {
   // A context menu routes by what the node is now: its pending writes land first (rule A).
   guard self.layers is Some(_) ||
     reveals ||
+    self.lock is Some(_) ||
     self.drag_hook is Some(_) ||
     self.wheel_hook is Some(_) ||
     self.watch is Some(_) ||

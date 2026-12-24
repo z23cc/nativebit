@@ -128,6 +128,9 @@ fn SceneDriver::end_pointer(
 /// node is no longer fit for input ends, an open drag with Cancel, and its press clicks nothing.
 /// Whether it ended one.
 fn SceneDriver::check_pointer(self : SceneDriver) -> Bool {
+  if self.lock is Some(lock) && !self.pointer_ok(lock.owner) {
+    (lock.finish)(Unmounted)
+  }
   guard self.pointer is Some(s) else { return false }
   let ok = match s.text {
     Some(ts) =>

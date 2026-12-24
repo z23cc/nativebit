@@ -133,6 +133,9 @@ fn SceneDriver::apply_window_focus(self : SceneDriver, focused : Bool) -> Unit {
   guard focused != self.window_focused else { return }
   self.window_focused = focused
   if !focused {
+    if self.lock is Some(lock) {
+      (lock.finish)(Focus)
+    }
     self.cancel_continuation()
     self.end_pointer(Cancel) |> ignore
     self.scene.apply_scroll(0UL, Cancelled, None, false, 0.0, 0.0, 0.0, 0.0)

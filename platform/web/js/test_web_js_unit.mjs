@@ -1,3 +1,4 @@
+import "./test_pointer_lock.mjs";
 import "./test_window.mjs";
 import assert from "node:assert/strict";
 import { setImmediate as nextTick } from "node:timers/promises";

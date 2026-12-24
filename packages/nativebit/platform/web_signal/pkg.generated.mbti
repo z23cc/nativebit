@@ -16,6 +16,8 @@ pub const EXT_STEP_RENDER_ABORTED : Int32 = -7
 
 pub fn[A] arm_dev_state(SignalWebEntry[A]) -> Unit
 
+pub fn enable_pointer_lock(@signal.SceneDriver) -> Unit
+
 pub fn stage_host_views(@signal.HostViews) -> Unit
 
 pub fn web_fonts(@web_core.WebTextShaper) -> WebFonts

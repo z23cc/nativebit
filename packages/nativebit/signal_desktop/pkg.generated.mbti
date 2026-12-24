@@ -17,6 +17,8 @@ pub const IDLE_WAIT_MS : Int32 = 250
 
 pub fn drive((SignalWindowManager) -> Unit raise, on_turn? : (SignalWindowManager) -> Unit raise, window_port? : (UInt32, Int32, FixedArray[Double], String) -> Bool, create~ : (WindowRequest) -> NativeWindowOps raise, poll~ : (Int32, (() -> Unit)?) -> @host.DispatchBatch raise, tracking_poll? : () -> @host.DispatchBatch raise, ack~ : (UInt64) -> Unit, cancel_quit~ : (UInt64) -> Unit, confirm_quit? : (UInt64) -> Unit, pace_in_loop? : Bool, on_app_menu? : (UInt64, UInt32) -> Unit, on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit) -> Unit raise
 
+pub fn install_pointer_lock(@signal.SceneDriver, UInt32, (UInt32, Int32, FixedArray[Double], String) -> Bool) -> Unit
+
 // Errors
 pub(all) suberror HeadlessCreateError {
   CreateRefused

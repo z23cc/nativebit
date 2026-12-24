@@ -577,6 +577,17 @@ pub fn[T, E] Load::on_cancel(Self[T, E], () -> Unit) -> Unit
 pub fn[T, E] Load::progress(Self[T, E], Double) -> Unit
 pub fn[T, E] Load::skip(Self[T, E]) -> Unit
 
+#derive(Eq, @debug.Debug)
+pub(all) enum LockResult {
+  Acquired
+  Refused
+  Escape
+  Focus
+  Unmounted
+  Released
+  System
+}
+
 type Media
 pub fn Media::bind_track(Self, Scope, MediaPort, Int64, () -> MediaWish, now_ns~ : () -> UInt64, hold~ : () -> () -> Unit) -> () -> Unit
 pub fn Media::new(Scope) -> Self
@@ -854,6 +865,7 @@ pub fn SceneDriver::layer_scope(Self, Scope) -> Scope?
 pub fn SceneDriver::layout_runs(Self) -> Int32
 pub fn SceneDriver::list_cursor(Self, VirtualListHandle) -> Int32
 pub fn SceneDriver::live_action_count(Self) -> Int32
+pub fn SceneDriver::lock_pointer(Self, NodeHandle, (Float, Float) -> Unit, (LockResult) -> Unit, on_button? : (@engine.PointerPhase, @engine.PointerButton) -> Unit, on_wheel? : (Float, Float) -> Unit) -> Bool
 pub fn SceneDriver::mark_link(Self, NodeHandle) -> Bool
 pub fn SceneDriver::minimize_window(Self) -> Bool
 pub fn SceneDriver::mount_code_field(Self, Scope, NodeHandle, UInt64, TextBuffer, style? : @engine.TextStyle, layout? : @engine.LayoutStyle, paint? : @engine.PaintStyle, code? : () -> Array[@engine.TextRun], line_numbers? : () -> @nativebit.Color, tab_inserts? : Bool, on_edit_op? : (@engine.EditOp) -> Unit, keys? : () -> Array[(UInt32, () -> Unit)]) -> (NodeHandle, NodeHandle)?
@@ -957,6 +969,7 @@ pub fn SceneDriver::set_haptic_output(Self, (Haptic) -> Bool) -> Unit
 pub fn SceneDriver::set_hidden(Self, NodeHandle, Bool) -> Bool
 pub fn SceneDriver::set_list_cursor(Self, VirtualListHandle, Int32) -> Unit
 pub fn SceneDriver::set_occluded(Self, Bool) -> Unit
+pub fn SceneDriver::set_pointer_lock_port(Self, (UInt32, Bool) -> Bool) -> Unit
 pub fn SceneDriver::set_popups_enabled(Self, Bool) -> Unit
 pub fn SceneDriver::set_primary_mod(Self, UInt32) -> Unit
 pub fn SceneDriver::set_surface_host(Self, SurfaceHost?) -> Unit
@@ -996,6 +1009,7 @@ pub fn SceneDriver::track_virtual_list(Self, VirtualListHandle, cursor? : Signal
 pub fn SceneDriver::track_window_bounds(Self, NodeHandle) -> () -> @engine.ShownNode?
 pub fn SceneDriver::tracked_virtual_lists(Self) -> Int32
 pub fn SceneDriver::unchanged_frames(Self) -> Int32
+pub fn SceneDriver::unlock_pointer(Self) -> Unit
 pub fn SceneDriver::viewport(Self) -> (Float, Float)
 pub fn SceneDriver::watch_focus(Self, NodeHandle) -> () -> Bool
 pub fn SceneDriver::watch_hover(Self, NodeHandle) -> () -> Bool

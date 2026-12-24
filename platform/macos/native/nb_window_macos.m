@@ -1187,6 +1187,7 @@ static NSPoint nb_event_point(NSView *view, NSEvent *event) {
   return [view convertPoint:pt fromView:nil];
 }
 
+#include "nb_pointer_lock.inc.m"
 @implementation NbMetalView
 
 - (BOOL)isFlipped {
@@ -1478,6 +1479,11 @@ static void nb_scene_cursor(NbWindowContext *ctx) {
                    useActiveSeq:(BOOL)useActiveSeq {
   NbWindowContext *ctx = self.winCtx;
   if (ctx == nil || ctx.app == nil) return;
+  if (nbLocked == ctx && phase == 1U) {
+    nb_event_append_pointer(ctx.app, ctx.windowId, nb_host_now_ns(), nbGeneration,
+                            1, 0, 0x8000, (float)event.deltaX, (float)event.deltaY);
+    return;
+  }
   NSPoint pt = nb_event_point(self, event);
   uint16_t mods = nb_modifiers_from_ns(event.modifierFlags);
   uint8_t wire_btn = nb_wire_button_from_number(buttonNumber);
@@ -2484,6 +2490,7 @@ static BOOL nb_window_has_presented(NbWindowContext *ctx) {
 
 - (void)windowWillClose:(NSNotification *)notification {
   (void)notification;
+  nb_unlock(self.winCtx, NO);
   NbWindowContext *ctx = self.winCtx;
   if (ctx != nil && ctx.activeContextMenu != nil) {
     [ctx.activeContextMenu cancelTracking];
@@ -2493,6 +2500,7 @@ static BOOL nb_window_has_presented(NbWindowContext *ctx) {
 
 - (void)windowDidResignKey:(NSNotification *)notification {
   (void)notification;
+  nb_unlock(self.winCtx, NO);
   NbWindowContext *ctx = self.winCtx;
   if (ctx == nil) return;
   ctx.swallowingPrimaryGesture = NO;
@@ -3066,6 +3074,7 @@ void nb_host_window_destroy(int64_t window_handle) {
   }
   @autoreleasepool {
     NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    nb_unlock(ctx, NO);
     ctx.windowInitialized = NO;
     nb_popup_finish(window_handle, 0);
     ctx.popupPanels = nil;
@@ -5821,6 +5830,7 @@ int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, double *v,
     NbWindowContext *ctx = ((__bridge NbAppContext *)(void *)(uintptr_t)handle).windows[@(id)];
     NSWindow *w = ctx.nsWindow;
     if (!w) return 0;
+    if (op == 23) return nb_lock(ctx, (uint32_t)v[0], v[1] != 0);
     BOOL on = v[0] != 0;
     switch (op) {
       case 19:

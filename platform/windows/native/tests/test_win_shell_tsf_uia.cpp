@@ -2773,6 +2773,26 @@ void test_physical_peer_windows(int64_t app) {
   CHECK(first_hwnd != second_hwnd && first_id != 0 && second_id > first_id);
   drain(app);
 
+  if (GetEnvironmentVariableW(L"GITHUB_ACTIONS", nullptr, 0)) {
+    RECT before{}, after{};
+    CHECK(GetClipCursor(&before));
+    const HWND old_focus = SetFocus(first_hwnd);
+    double request[14]{42, 1};
+    ctx(first)->visible_planes.emplace_back();
+    CHECK(!nb_host_window_op(app, first_id, 23, request, nullptr, 0));
+    ctx(first)->visible_planes.clear();
+    CHECK(nb_host_window_op(app, first_id, 23, request, nullptr, 0));
+    request[1] = 0;
+    CHECK(nb_host_window_op(app, first_id, 23, request, nullptr, 0));
+    CHECK(GetClipCursor(&after) && EqualRect(&before, &after));
+    SetFocus(old_focus);
+    drain(app);
+    puts("WIN_POINTER_LOCK_PASS");
+  }
+  SendMessageW(first_hwnd, WM_KEYDOWN, 'Y', MAKELPARAM(1, 0x2c));
+  const auto layout = poll_all(app);
+  CHECK(layout.size() == 1 && layout[0].recs.size() == 1 && layout[0].recs[0].keycode == 6 &&
+        layout[0].recs[0].unmod.size() == 1 && layout[0].recs[0].unmod[0] == 'y');
   double limits[14]{};
   limits[4] = 16.0 / 9;
   CHECK(nb_host_window_op(app, first_id, 6, limits, nullptr, 0));

@@ -393,3 +393,36 @@ Windows 支持时让系统处理[触控板 WM_POINTER](https://learn.microsoft.c
 `KeyInput.code()` 给出 [W3C 键位](https://www.w3.org/TR/uievents-code/)（如 KeyZ、ShiftRight、Numpad0），未知为 Unidentified。`logical()` 给出宿主报告的字符，可能为空，输入法提交另走文本通道。`repeat` 标记长按。手写记录不需加字段，0 是 KeyA，未知请用 0x100U。
 
 位置绑定用 `@engine.chord_key(mods, @signal.key_position("KeyZ").unwrap())`。快捷键先试布局对应的 `chord_char`，西里尔等非 ASCII 字母可回退到位置上的拉丁字母，数字行可回退到数字，最后才试位置绑定。德国布局的 Y 和 Z 按实际字母处理。录制器只收原键。Web 的 key 受 Shift 影响；Windows 通过扫描码和扩展位认键位，读取布局时保留死键状态。
+
+## 锁定指针
+
+例如让数字框进入连续调节模式，移动鼠标改变数值，按 Esc 或再次点击退出。这里的 `value` 是 Float 信号，`editing` 是 Bool 信号。
+
+```moonbit
+driver.on_action(node, () => {
+  driver.lock_pointer(
+    node,
+    (dx, _) => value.set(value.peek() + dx),
+    result => editing.set(result is Acquired),
+    on_button=(phase, _) => if phase is Down { driver.unlock_pointer() },
+  ) |> ignore
+}) |> ignore
+```
+
+请求返回 true 只表示已经提交。收到 Acquired 后才独占相对位移、按键和滚轮（`on_wheel`）。此前排队的点击和滚动仍按原位置派发。Windows 有弹出窗口时拒绝锁定，锁定期间弹出窗口不接收指针输入。无权限、已有持有人或宿主不支持时收到 Refused。Web 在 `startApp` 的 setup 传入 `nb_pointer_lock.mjs` 的 `pointerLock`，初始化时调用 `@web_signal.enable_pointer_lock(driver)`，在用户手势内请求。
+
+| 结束条件 | 处理 |
+| --- | --- |
+| Esc | 消费本次按键，回报 Escape，回调内不能重锁。浏览器自行截获时只会报告 System |
+| 失焦 | Focus，宿主立即恢复指针 |
+| 节点卸载或不再可交互 | Unmounted，同时取消待批请求 |
+| 主动 unlock_pointer 或窗口解绑 | Released，重复释放无效 |
+| 文件对话框、切换 macOS 空间或系统撤销 | System，若先失焦则为 Focus |
+| 正常退出 | 解绑或销毁窗口时恢复指针位置、显示和原有活动范围 |
+| panic 或崩溃 | 进程终止后依赖系统清理，无法保证位置或回调。Web 在未捕获错误及销毁时退出锁定 |
+
+位移向右、向下为正，SDK 不统一加速或缩放，各端应单独设置灵敏度。
+
+- macOS 直接传 AppKit 的 deltaX、deltaY（点，采用系统的鼠标加速）。
+- Windows 传 Raw Input 相对计数，在系统指针加速之前。
+- Web 传 movementX、movementY，浏览器默认加速，单位随浏览器和系统变化，可能是逻辑或物理像素。

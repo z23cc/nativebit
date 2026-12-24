@@ -143,7 +143,6 @@ struct SceneDriver {
   pending_input : Array[PendingInput]
   mut outbox : Array[HostAction]
   mut drag_hook : DragHook?
-  mut haptic_output : (Haptic) -> Bool
   mut wheel_hook : WheelHook?
   /// The frame in which a wheel last scrolled, by `accepted`.
   mut wheeled : Int32
@@ -260,6 +259,11 @@ struct SceneDriver {
   /// draws (`picture.mbt`).
   mut workbench : WorkbenchExt?
   mut pictures : PictureBoard?
+  mut haptic_output : ((Haptic) -> Bool)?
+  mut lock : PointerLock?
+  mut lock_port : ((UInt32, Bool) -> Bool)?
+  mut lock_gen : UInt32
+  mut releasing : Bool
 }
 
 ///|
@@ -320,7 +324,6 @@ pub fn SceneDriver::new(
     pending_input: [],
     outbox: [],
     drag_hook: None,
-    haptic_output: _ => false,
     wheel_hook: None,
     wheeled: -1,
     code: None,
@@ -392,6 +395,11 @@ pub fn SceneDriver::new(
     pointer_at: None,
     workbench: None,
     pictures: None,
+    haptic_output: None,
+    lock: None,
+    lock_port: None,
+    lock_gen: 0U,
+    releasing: false,
   }
 }
 

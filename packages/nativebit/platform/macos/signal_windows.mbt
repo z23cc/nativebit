@@ -101,6 +101,11 @@ fn signal_window_ops(
   errdefer win.destroy()
   let shaper = MacosTextShaper::for_window(ctx, win)
   req.host.driver().set_primary_mod(ctx.primary_mod())
+  @signal_desktop.install_pointer_lock(
+    req.host.driver(),
+    win.window_id(),
+    ctx.window_port(),
+  )
   req.host.driver().set_haptic_output(haptic)
   let toolbar = req.toolbar.map(spec => {
     SignalToolbar::grouped(

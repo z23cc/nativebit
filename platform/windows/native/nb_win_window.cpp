@@ -750,6 +750,8 @@ std::pair<long, long> nb_aspect(const double *v, double scale, long w, long h, b
   return {std::lround(width), std::lround(width / ratio)};
 }
 
+#include "nb_pointer_lock.h"
+
 LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   if (msg == WM_NCCREATE) {
     // DefWindowProc recognizes WM_POINTER pans and zooms using the user's settings.
@@ -776,6 +778,17 @@ LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     win->close_popups = 1;
     nb_popup_finish(reinterpret_cast<int64_t>(win), 0);
     nb_win_window_notify_surface_changed(win->app);
+  }
+  if (win == nb_locked) {
+    if (msg == WM_INPUT) {
+      nb_motion(win, lp);
+      return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+    if (msg == WM_MOUSEMOVE) return 0;
+    if (msg == WM_SETCURSOR) { SetCursor(nullptr); return TRUE; }
+    if (msg == WM_KILLFOCUS || msg == WM_CANCELMODE || msg == WM_DESTROY ||
+        msg == WM_ENTERMENULOOP || (msg == WM_ACTIVATEAPP && !wp))
+      nb_unlock(win, msg != WM_KILLFOCUS || IsChild(hwnd, reinterpret_cast<HWND>(wp)));
   }
   if (win->app->watch_settings && (msg == WM_SETTINGCHANGE ||
       msg == WM_THEMECHANGED || (msg == WM_ACTIVATEAPP && wp))) {
@@ -1472,6 +1485,7 @@ bool nb_open_clipboard() {
 
 void nb_destroy_window_internal(NbWinWindowContext *win, bool unregister) {
   if (win == nullptr) return;
+  nb_unlock(win, false);
   if (nb_extra(win).registered) nb_host_window_set_file_drop(reinterpret_cast<int64_t>(win), 0);
   if (auto drag = nb_extra(win).drag) drag->cancel();
   NbWinAppContext *app = win->app;
@@ -1529,6 +1543,11 @@ static LRESULT CALLBACK nb_popup_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
   auto *win = reinterpret_cast<NbWinWindowContext *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
   if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
   if (!win || !win->alive) return DefWindowProcW(hwnd, msg, wp, lp);
+  if (nb_locked) {
+    if (msg == WM_NCHITTEST) return HTTRANSPARENT;
+    if (msg == WM_SETCURSOR) { SetCursor(nullptr); return TRUE; }
+    if ((msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST) || msg == WM_MOUSELEAVE) return 0;
+  }
   if (msg == WM_GETOBJECT) {
     LRESULT result = 0;
     if (nb_win_uia_handle_getobject(win, wp, lp, &result, hwnd)) return result;
@@ -2012,7 +2031,7 @@ void nb_host_window_set_cursor(int64_t window_handle, int32_t cursor_kind) {
   if (win == nullptr) return;
   NbWindowExtra &ex = nb_extra(win);
   ex.cursor_kind = cursor_kind;
-  if (win->hwnd != nullptr && ex.pointer_inside && win->is_key) {
+  if (win != nb_locked && win->hwnd != nullptr && ex.pointer_inside && win->is_key) {
     SetCursor(nb_cursor_for_kind(cursor_kind));
   }
 }
@@ -2567,6 +2586,7 @@ extern "C" int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, do
   }
   auto *win = nb_find_window(nb_app_from_handle(handle), id);
   if (!win || !win->hwnd) return 0;
+  if (op == 23) return nb_lock(win, static_cast<uint32_t>(v[0]), v[1] != 0);
   HWND h = win->hwnd;
   auto &ex = nb_extra(win);
   const bool on = v[0] != 0;

@@ -79,6 +79,11 @@ fn signal_window_ops(
   errdefer win.destroy()
   let shaper = @win.WinTextShaper::for_window(ctx, win)
   req.host.driver().set_primary_mod(ctx.primary_mod())
+  @signal_desktop.install_pointer_lock(
+    req.host.driver(),
+    win.window_id(),
+    ctx.window_port(),
+  )
   if on_window is Some(f) {
     f(ctx, win, req)
   }

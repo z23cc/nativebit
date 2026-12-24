@@ -23,6 +23,13 @@
 @end
 
 @implementation NbFakeKeyEvent
+- (NSEventPhase)phase { return NSEventPhaseChanged; }
+- (float)rotation { return -15; }
+- (float)pressure { return 0.5f; }
+- (NSInteger)stage { return 2; }
+- (NSPoint)locationInWindow { return NSMakePoint(20, 20); }
+- (CGFloat)deltaX { return 3; }
+- (CGFloat)deltaY { return -2; }
 - (NSEventType)type {
   return self.fakeType ? self.fakeType : NSEventTypeKeyDown;
 }
@@ -994,6 +1001,21 @@ int main(void) {
   @autoreleasepool {
     [NSApplication sharedApplication];
 
+    {
+      NbAppContext *app = make_test_app();
+      NbWindowContext *ctx = make_test_window_ctx(app);
+      app.windows[@(ctx.windowId)] = ctx;
+      NbMetalView *view = [[NbMetalView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+      view.winCtx = ctx;
+      NbFakeKeyEvent *event = [NbFakeKeyEvent new];
+      [view rotateWithEvent:event];
+      [view pressureChangeWithEvent:event];
+      uint8_t buf[128];
+      assert(drain_test_events(app, buf, sizeof(buf)) == 80);
+      assert(buf[16] == 2 && read_u16_le(buf + 20) == 0x2000 && read_u32_le(buf + 36) == 0xc1700000);
+      assert(read_u16_le(buf + 60) == 0x1000 && read_u32_le(buf + 72) == 0x40000000 &&
+             read_u32_le(buf + 76) == 0x3f000000);
+    }
     // 1. Command+q translated (Russian ignoring='й') -> 1 call, Command mask, translatedCommandQ=YES
     {
       NbFakeKeyEvent *ev = [[NbFakeKeyEvent alloc] init];
@@ -1453,6 +1475,24 @@ int main(void) {
                                             inMode:NSDefaultRunLoopMode
                                            dequeue:YES];
         if (pe) [NSApp sendEvent:pe];
+      }
+      if (getenv("GITHUB_ACTIONS")) {
+        for (int i = 0; i < 100 && (!NSApp.active || !win.keyWindow); ++i) {
+          NSEvent *e = [NSApp nextEventMatchingMask:NSEventMaskAny
+              untilDate:[NSDate dateWithTimeIntervalSinceNow:0.01] inMode:NSDefaultRunLoopMode dequeue:YES];
+          if (e) [NSApp sendEvent:e];
+        }
+        clear_test_app_queue(app);
+        assert(nb_lock(ctx, 42, YES));
+        [view mouseMoved:[NbFakeKeyEvent new]];
+        [NSWorkspace.sharedWorkspace.notificationCenter
+            postNotificationName:NSWorkspaceActiveSpaceDidChangeNotification object:nil];
+        assert(!nbLocked);
+        uint8_t buf[128];
+        assert(drain_test_events(app, buf, sizeof(buf)) == 96);
+        assert(buf[20] == 0 && buf[52] == 1 && buf[84] == 3);
+        assert(read_u32_le(buf + 48) == 42 && read_u32_le(buf + 56) == 0x40400000);
+        puts("MAC_POINTER_LOCK_PASS");
       }
       clear_test_app_queue(app);
       app.appBootstrapped = YES;

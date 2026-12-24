@@ -170,6 +170,8 @@ pub fn SceneDriver::on_window_closing(
 pub fn SceneDriver::detach_window(self : SceneDriver, serial : UInt64) -> Bool {
   let s = self.files
   guard s.live && s.bound && s.serial == serial else { return false }
+  self.unlock_pointer()
+  self.lock_port = None
   s.live = false
   self.end_pointer(Cancel) |> ignore
   if s.dialogs is Some(st) {
@@ -270,6 +272,9 @@ pub fn SceneDriver::begin_file_dialog(
   guard self.files.live else { return Err("window closed") }
   guard self.files.dialogs is Some(st) else { return Err("no dialog port") }
   guard self.owns_scope(owner) else { return Err("owner not alive") }
+  if self.lock is Some(lock) {
+    (lock.finish)(System)
+  }
   st.locked = true
   let id = match st.port.begin_file_dialog(window_id, kind, spec) {
     Ok(id) => id

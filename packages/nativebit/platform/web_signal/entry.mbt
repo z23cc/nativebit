@@ -292,23 +292,8 @@ pub fn[A] SignalWebEntry::push_pointer(
   mods : Int32,
   seq : Int32,
 ) -> Unit {
-  ignore((mods, seq))
   if self.web is Some(web) {
-    web.push_pointer(x, y, phase, button)
-    // Only the starter host owns CSS cursor and press feedback. Keep the
-    // feedback behind the same write gate as the corresponding input.
-    if button == 0 && !web.driver().scene().has_layer_stack() {
-      let kind : @engine.PointerPhase = match phase {
-        0 => Down
-        1 => Move
-        2 => Up
-        3 => Cancel
-        _ => return
-      }
-      let d = web.driver()
-      d.push_app_input(d.root_scope(), () => web.sync_pointer_state(x, y, kind))
-      |> ignore
-    }
+    web.route_pointer(x, y, phase, button, mods, seq, true)
   }
   self.input_boundary()
 }

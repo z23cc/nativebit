@@ -888,6 +888,12 @@ fn SceneDriver::apply_pointer(
   seq_id : UInt32,
   mods : UInt32,
 ) -> Unit {
+  if self.lock is Some(l) && (l.pointer)(x, y, phase, button, seq_id, mods) {
+    return
+  }
+  if (mods & 0x8000U) != 0U {
+    return
+  }
   if button is Primary &&
     !(phase is Down) &&
     seq_id != 0U &&
@@ -972,6 +978,9 @@ fn SceneDriver::apply_scroll(
   dy : Float,
   mods : UInt32,
 ) -> Bool {
+  if self.lock is Some(lock) && (lock.wheel)(dx, dy) {
+    return true
+  }
   if self.layers is Some(l) {
     let hit = self.hit_accepted(x, y, false)
     if hit.is_present() && !l.eligible(hit) {
@@ -1303,6 +1312,11 @@ fn SceneDriver::apply_key_inner(
   origin : KeyOrigin,
 ) -> KeyTier {
   let scene = self.scene
+  if ev.key_code == @engine.vk_escape && self.lock is Some(lock) {
+    (lock.finish)(Escape)
+    self.log.record(L3)
+    return L3
+  }
   // L0: there must be an accepted frame to arbitrate against, and an IME key
   // must belong to the current IME session. A plain key stamped with an
   // earlier session still routes: the host stamps every key, and one typed

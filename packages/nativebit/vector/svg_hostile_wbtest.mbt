@@ -2,6 +2,10 @@
 // with its work, its memory and its depth inside of the limits.
 
 ///|
+/// The work that most of the files here may cost. One of them has the budget of an app.
+const SmallBudget : Int64 = WorkUnits / 16L
+
+///|
 /// Draw `body` step by step, with no step more than `slice` times as long as planned. The answer
 /// is whether it was drawn to the end.
 fn survives(
@@ -9,10 +13,12 @@ fn survives(
   body : String,
   size~ : String = "",
   slice~ : Int64 = 40,
+  budget~ : Int64 = SmallBudget,
 ) -> Bool raise {
   let clock = @bench.monotonic_clock_start()
   let view = if size == "" { "viewBox='0 0 64 64'" } else { size }
-  let doc = parse_svg("<svg \{view}>\{body}</svg>") catch {
+  let source = "<svg \{view}>\{body}</svg>"
+  let doc = parse_within(source, { left: budget, }, 0, None) catch {
     Limit(_, _) => return false
     e => raise e
   }
@@ -43,9 +49,9 @@ fn survives(
     assert_eq(job.layer_bytes, held(job), msg=name)
   }
   assert_true(job.step(() => true), msg=name)
-  // Less than a second in a release build. Debug builds and busy machines get far more.
+  // A tenth of a second in a debug build. Busy machines get far more.
   let seconds = @bench.monotonic_clock_end(clock) / 1.0e6
-  assert_true(seconds < 20, msg="\{name}: \{seconds} s")
+  assert_true(seconds < 5, msg="\{name}: \{seconds} s")
   done
 }
 
@@ -79,7 +85,6 @@ test "references that multiply stop at the limit of work" {
   }
   for
     k in [
-      ("use", "<defs>\{laughs}</defs><use href='#a9'/>"),
       (
         "use in a clip",
         "<defs>\{laughs}</defs><g clip-path='url(#c)'/><clipPath id='c'><use href='#a9'/></clipPath>",
@@ -111,7 +116,13 @@ test "references that multiply stop at the limit of work" {
     ] {
     ignore(survives(k.0, k.1))
   }
-  assert_true(!survives("use", "<defs>\{laughs}</defs><use href='#a9'/>"))
+  assert_true(
+    !survives(
+      "use",
+      "<defs>\{laughs}</defs><use href='#a9'/>",
+      budget=WorkUnits,
+    ),
+  )
 }
 
 ///|
@@ -249,15 +260,15 @@ test "a few bytes do not order gigabytes of pixels" {
       survives(
         "filter \{i}",
         "<filter id='f' x='-9' y='-9' width='99' height='99'>" +
-        step.repeat(500) +
+        step.repeat(if step.length() > 1000 { 50 } else { 100 }) +
         "</filter>" +
         "<g filter='url(#f)'>\{r}</g>".repeat(50),
       ),
     )
   }
-  let named = chain(2000, i => "<feFlood result='r\{i}'/>") +
+  let named = chain(300, i => "<feFlood result='r\{i}'/>") +
     "<feMerge>" +
-    chain(2000, i => "<feMergeNode in='r\{i}'/>") +
+    chain(300, i => "<feMergeNode in='r\{i}'/>") +
     "</feMerge>"
   for
     k in [
@@ -279,7 +290,7 @@ test "a few bytes do not order gigabytes of pixels" {
       ),
       (
         "tiles",
-        chain(3000, i => {
+        chain(400, i => {
           "<pattern id='p\{i}' width='60' height='60' patternUnits='userSpaceOnUse'>\{r}</pattern><rect width='64' height='64' fill='url(#p\{i})'/>"
         }),
       ),
@@ -291,10 +302,10 @@ test "a few bytes do not order gigabytes of pixels" {
 ///|
 test "long lists cost what they are charged" {
   let r = "<rect id='r' width='9' height='9'/>"
-  let long = "1 ".repeat(200000)
+  let long = "1 ".repeat(20000)
   let curves = (n : Int32) => "M0 0" + "C900 0 0 900 900 900S0 0 9 9".repeat(n)
   let dashed = "stroke='red' pathLength='9' stroke-dasharray='1'"
-  let zigzag = "M0 0" + "h9v9h-9v-8".repeat(100000)
+  let zigzag = "M0 0" + "h9v9h-9v-8".repeat(6000)
   for
     k in [
       (
@@ -318,9 +329,9 @@ test "long lists cost what they are charged" {
       (
         "rules",
         "<style>" +
-        chain(2000, i => ".c\{i} *{fill:red}") +
+        chain(600, i => ".c\{i} *{fill:red}") +
         "</style>" +
-        "<g>\{r}</g>".repeat(1000),
+        "<g>\{r}</g>".repeat(300),
       ),
       ("tag names", chain(20000, i => "<x\{i}/>")),
       ("attributes", "<rect " + chain(20000, i => "a\{i}='1' ") + "/>"),
@@ -332,14 +343,14 @@ test "long lists cost what they are charged" {
       (
         "points with markers",
         "<marker id='k' orient='auto'>\{r}</marker><path d='M0 0" +
-        "h1v1h-1v-1".repeat(250000) +
+        "h1v1h-1v-1".repeat(20000) +
         "' stroke='red' marker-mid='url(#k)'/>",
       ),
-      ("lengths", "<path d='\{curves(100)}' \{dashed}/>".repeat(1000)),
-      ("one length", "<path d='\{curves(100000)}' \{dashed}/>"),
+      ("lengths", "<path d='\{curves(100)}' \{dashed}/>".repeat(80)),
+      ("one length", "<path d='\{curves(8000)}' \{dashed}/>"),
       (
         "lengths in units of the view",
-        "<g id='g'><path d='\{curves(5000)}' \{dashed} stroke-width='1%'/></g>" +
+        "<g id='g'><path d='\{curves(500)}' \{dashed} stroke-width='1%'/></g>" +
         "<svg width='7' height='7'><use href='#g'/></svg><svg width='8' height='8'><use href='#g'/></svg>".repeat(
           200,
         ),
@@ -347,14 +358,14 @@ test "long lists cost what they are charged" {
       (
         "declarations",
         "<style>" +
-        "rect{fill:red;stroke:blue;width:9px}".repeat(3000) +
+        "rect{fill:red;stroke:blue;width:9px}".repeat(700) +
         "</style>" +
-        r.repeat(3000),
+        r.repeat(1500),
       ),
       (
         "subpaths",
         "<marker id='k' orient='auto'>\{r}</marker><path d='M0 0" +
-        "h1z".repeat(300000) +
+        "h1z".repeat(20000) +
         "' marker-mid='url(#k)' marker-end='url(#k)'/>",
       ),
       (
@@ -373,19 +384,19 @@ test "long lists cost what they are charged" {
     ignore(survives(k.0, k.1))
   }
   // Every rule finds its name in the list of the group, for every element in it.
-  let names = chain(500, i => "a\{i} ")
+  let names = chain(200, i => "a\{i} ")
   assert_true(
     !survives(
       "many class names",
       "<style>" +
-      chain(500, i => ".a\{i} rect{fill:red}") +
+      chain(200, i => ".a\{i} rect{fill:red}") +
       "</style><g class='\{names}'>" +
-      r.repeat(500) +
+      r.repeat(400) +
       "</g>",
     ),
   )
   // The table of a gradient is made in one go.
-  let stops = "<stop offset='.5'/>".repeat(50000)
+  let stops = "<stop offset='.5'/>".repeat(10000)
   ignore(
     survives(
       "stops",
@@ -431,7 +442,7 @@ test "a picture of a picture has one budget and a limit of depth" {
 
 ///|
 test "what texts inherit is not read again for free" {
-  let long = "ab, ".repeat(200000)
+  let long = "ab, ".repeat(20000)
   let around = "<g>".repeat(250)
   let ends = "</g>".repeat(250)
   for
@@ -440,46 +451,51 @@ test "what texts inherit is not read again for free" {
         "decoration",
         "<g text-decoration='\{long}'>",
         "<text>a</text>",
-        4000,
+        2000,
         "</g>",
       ),
-      ("family", "<g font-family='\{long}'>", "<text>a</text>", 4000, "</g>"),
-      ("depth", around, "<text/>", 190000, ends),
-      ("depth with letters", around, "<text>a</text>", 190000, ends),
+      ("family", "<g font-family='\{long}'>", "<text>a</text>", 2000, "</g>"),
+      ("depth", around, "<text/>", 20000, ends),
+      ("depth with letters", around, "<text>a</text>", 20000, ends),
     ] {
     let (name, before, text, n, after) = item
     let clock = @bench.monotonic_clock_start()
     let svg = "<svg viewBox='0 0 64 64'>\{before}\{text.repeat(n)}\{after}</svg>"
-    (parse_svg(svg, glyphs=q => {
-      [
-        q.spans[0].size,
-        q.spans[0].size,
-        0,
-        0,
-        0,
-        0,
-        1,
-        0,
-        0,
-        1,
-        0,
-        0,
-        0,
-        0,
-        3,
-        0,
-        0,
-        0,
-        1,
-        9,
-        0,
-        4,
-      ]
-    })
+    (parse_within(
+      svg,
+      { left: SmallBudget, },
+      0,
+      Some(q => {
+        [
+          q.spans[0].size,
+          q.spans[0].size,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          3,
+          0,
+          0,
+          0,
+          1,
+          9,
+          0,
+          4,
+        ]
+      }),
+    )
     |> ignore) catch {
       e => assert_true(e is Limit(_, _), msg=name)
     }
     let seconds = @bench.monotonic_clock_end(clock) / 1.0e6
-    assert_true(seconds < 20, msg="\{name}: \{seconds} s")
+    assert_true(seconds < 5, msg="\{name}: \{seconds} s")
   }
 }

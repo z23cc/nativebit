@@ -38,7 +38,8 @@ let soft_noise_turn : Int32 = 4
 /// it was after that long. A moving picture is redrawn up to 30 times a second
 /// for as long as the window shows any of it, and in a browser the page over it
 /// is drawn again with it: keep it to one or two per window, no larger than
-/// needed. Under reduced motion, and in a snapshot, it is the still one.
+/// needed. Under reduced motion, and in a snapshot, it is the still one. A
+/// picture of one colour never moves.
 ///
 /// A window that takes no surfaces shows the mean of the colours. The picture
 /// says nothing to assistive technology.
@@ -53,7 +54,9 @@ pub fn Ui::soft_picture(
   layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
 ) -> @signal.NodeHandle {
   let node = self.add_box(sc, parent, key, layout~)
-  let shown = sc.memo(() => picture(self.palette.get()))
+  // A copy: the caller may write into its array later, and the memo compares.
+  let shown = sc.memo(() => picture(self.palette.get()).copy())
+  let moves = sc.memo(() => !shown.get().is_flat())
   let radius = @nb.sanitize_float(radius).max(0.0)
   node.bind_paint(() => {
     Some({
@@ -71,6 +74,8 @@ pub fn Ui::soft_picture(
       pixels
     },
     loop_ms~,
+    moves=() => moves.get(),
+    own_size=true,
   )
   node
 }
@@ -103,7 +108,12 @@ pub fn Ui::tiled(
       })
     })
   }
-  self.driver.bind_canvas(node, _ => tile(self.palette.get()), fit=Tile)
+  self.driver.bind_canvas(
+    node,
+    _ => tile(self.palette.get()),
+    fit=Tile,
+    own_size=true,
+  )
   node
 }
 
@@ -147,6 +157,26 @@ fn SoftPicture::colors(self : SoftPicture) -> Array[@nb.Color] {
     Mesh(points) => points.map(p => p.color)
     Noise(colors, ..) => colors
   }
+}
+
+///|
+fn SoftPicture::copy(self : SoftPicture) -> SoftPicture {
+  match self {
+    Mesh(points) => Mesh(points.copy())
+    Noise(colors, scale~, seed~) => Noise(colors.copy(), scale~, seed~)
+  }
+}
+
+///|
+/// Whether every pixel is the same, now and at any phase.
+fn SoftPicture::is_flat(self : SoftPicture) -> Bool {
+  let ramp = soft_channels(self.colors())
+  for i in 4..<ramp.length() {
+    if ramp[i] != ramp[i - 4] {
+      return false
+    }
+  }
+  true
 }
 
 ///|

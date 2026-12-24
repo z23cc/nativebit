@@ -284,3 +284,125 @@ test "a soft picture without colours or with clear ones has no ground" {
     (b'\x00', b'\x00', b'\x80', b'\x80'),
   )
 }
+
+///|
+/// Frames for a second of a 60 Hz display, wherever the window asks for one.
+fn soft_second(f : Fx, from_ms : UInt64) -> Unit raise {
+  for i in 0UL..<61UL {
+    f.driver.set_frame_time_ns((from_ms + i * 1000UL / 60UL) * 1_000_000UL)
+    for _ in 0..<4 {
+      if !f.driver.ext_needs_frame() && !f.driver.needs_frame() {
+        break
+      }
+      soft_frame(f)
+    }
+  }
+}
+
+///|
+test "a soft picture of one colour does not move, and moves again with a second one" {
+  let red = @nb.Color::rgb(255, 0, 0)
+  let blue = @nb.Color::rgb(0, 0, 255)
+  let clear = (level : Int32) => @nb.Color::rgba(level, 9, 9, 0)
+  let mesh = (colors : Array[@nb.Color]) => {
+    @widgets.Mesh(
+      colors.mapi((i, color) => {
+        x: Float::from_int(i),
+        y: Float::from_int(i),
+        color,
+      }),
+    )
+  }
+  let noise = (colors : Array[@nb.Color]) => {
+    @widgets.Noise(colors, scale=3, seed=1)
+  }
+  for picture in [mesh, noise] {
+    let (f, port) = soft_window()
+    let colors = f.scope.signal([red, blue])
+    let node = soft_box(f, _ => picture(colors.get()), loop_ms=5000UL)
+    let mut at = 1000UL
+    for still in [[], [red], [red, red, red], [clear(0), clear(200)]] {
+      let before = port.upload_count()
+      soft_second(f, at)
+      assert_true(port.upload_count() - before >= 30)
+      assert_true(f.driver.picture_wait_ms(-1) > 0)
+      // The colours change while it runs.
+      colors.set(still)
+      let before = port.upload_count()
+      soft_second(f, at + 2000UL)
+      assert_eq(port.upload_count(), before + 1)
+      assert_eq(f.driver.picture_wait_ms(-1), -1)
+      colors.set([red, blue])
+      at += 4000UL
+    }
+    // It goes on where the clock is.
+    soft_second(f, at)
+    let moved = soft_pixels(f, port, node)
+    let (g, other) = soft_window()
+    let twin = soft_box(g, _ => picture([red, blue]), loop_ms=5000UL)
+    soft_second(g, at)
+    assert_eq(soft_pixels(g, other, twin), moved)
+  }
+}
+
+///|
+test "a soft picture and a tile may lie over a box longer than any surface" {
+  let layout = {
+    ..@engine.LayoutStyle::default().with_h(Pt(20000)).with_w(Pt(100)),
+    flex_shrink: 0,
+  }
+  let film = @widgets.grain()
+  for tiled in [false, true] {
+    let (f, port) = soft_window()
+    let node = if tiled {
+      f.ui.tiled(f.scope, f.root, _ => film, layout~)
+    } else {
+      f.ui.soft_picture(f.scope, f.root, _ => two_corners(), layout~)
+    }
+    soft_frame(f)
+    let height = f.scene().abs_rect(node.id()).unwrap().h.to_int()
+    assert_true(height > @engine.PixelPort::max_size(port))
+    guard f.scene().node_surface(node.id()) is Some({ surface, .. }) else {
+      fail("no picture")
+    }
+    let side = if tiled { film.width_px } else { 64 }
+    assert_eq(@engine.SurfacePort::size_px(port, surface), Some((side, side)))
+  }
+}
+
+///|
+test "a soft picture shows colours written into the array it was given" {
+  let red = @nb.Color::rgb(255, 0, 0)
+  let blue = @nb.Color::rgb(0, 0, 255)
+  let (f, port) = soft_window()
+  let colors = f.scope.signal([red])
+  let at = color => @widgets.MeshPoint::{ x: 0, y: 0, color, }
+  let points = f.scope.signal([at(red)])
+  let mesh = f.scope.signal(false)
+  let node = soft_box(f, _ => {
+    if mesh.get() {
+      Mesh(points.get())
+    } else {
+      Noise(colors.get(), scale=1, seed=0)
+    }
+  })
+  let shows = (c : @nb.Color) => {
+    soft_frame(f)
+    assert_eq(f.scene().resolved_paint(node.id()).unwrap().bg, c)
+    assert_eq(
+      soft_pixels(f, port, node)[7],
+      (c.b().to_byte(), b'\x00', c.r().to_byte(), b'\xFF'),
+    )
+  }
+  shows(red)
+  let given = colors.get()
+  given[0] = blue
+  colors.set(given)
+  shows(blue)
+  mesh.set(true)
+  shows(red)
+  let given = points.get()
+  given[0] = at(blue)
+  points.set(given)
+  shows(blue)
+}

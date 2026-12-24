@@ -142,7 +142,13 @@ pub fn Scene::set_virtual_list_window(
   // whose rows can never be walked.
   guard self.kinds[list_slot] is Box else { return Err(InvalidListNode) }
   let defects : Array[VirtualListDefect] = []
-  vl_check_spec(spec, row_ids.length(), defects)
+  // One trailing child may belong to the previous window. Only the row
+  // that still owns keyboard focus can exceed the remaining data range.
+  let n = row_ids.length()
+  let retained = n > 1 &&
+    n > spec.total_rows - spec.first_row &&
+    self.focused_child(list_id) == Some(row_ids[n - 1])
+  vl_check_spec(spec, if retained { n - 1 } else { n }, defects)
   if !defects.is_empty() {
     return Err(defects[0])
   }
@@ -197,6 +203,12 @@ pub fn Scene::validate_virtual_list(
     first_row: self.vl_first_row[slot],
     bucket_h_pt: self.vl_bucket_h[slot],
     rendered_bucket: self.vl_rendered_bucket[slot],
+  }
+  if mounted > 1 &&
+    mounted > spec.total_rows - spec.first_row &&
+    self.focused_child(list_id) is Some(id) &&
+    self.next_sibling[id.idx] < 0 {
+    mounted -= 1
   }
   vl_check_spec(spec, mounted, out)
   // A single mounted node that itself has children, standing in for many rows, is the

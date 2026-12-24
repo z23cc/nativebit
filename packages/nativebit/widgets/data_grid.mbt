@@ -505,6 +505,7 @@ pub fn Ui::data_grid(
       })
       v.band(self, sc, summary, Summary(get), key)
     }
+    body.keep_focus(self.driver)
     v.track(self)
     self.driver.on_row(body, n => {
       let col = if f.range.peek() is Some(r) { r.end_col } else { 0 }

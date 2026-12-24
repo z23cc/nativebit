@@ -7,6 +7,10 @@
 - 横排用 `vertical=false`，`item_pt` 是固定宽度，`viewport_h` 是视口高度。用左右键、滚轮或横向触控板手势浏览。两个方向都支持 Home、End、回车和空格。PageUp 和 PageDown 按完整可见的行数翻页，扣除吸顶标题遮挡的部分，至少移动一行。
 - 对独立视口调用一次 `list.scroll.snap(item_pt=40)`，松手且惯性结束后对齐到最近的固定间距。省略间距则按页对齐，横排加 `vertical=false`。开启减少动态效果时直接对齐，不播放动画。
 
+## 行内输入
+
+`Ui::lazy_list` 和可编辑数据表自动保留含焦点的行。固定行高的 `Ui::list`、`mount_virtual_list` 和变高的 `mount_var_list` 在行内有输入框时，挂载后调用一次 `list.keep_focus(driver)`。滚出窗口时最多多留一行，`window()` 不计它。继续输入会把行带回视口，Tab 和 Shift+Tab 走到相邻记录的控件。切换焦点、删除记录后释放屏幕外的旧行。可筛选的列表请绑定记录键，避免编辑落到同一行号的新记录。
+
 ## 多列等宽单元格
 
 `Ui::lazy_grid` 按容器宽度和 `min_cell_width` 自动分列，`item_pt` 是行高。只挂载与视口相交的行，最后一行保持列宽。列数最少为一，最多为 1024。`active`、`selected`、`render_cell` 和 `on_activate` 使用从零开始的项目序号，返回的 `LazyListHandle` 按行计数。调整宽度后光标仍指向同一项。

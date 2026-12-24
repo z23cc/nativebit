@@ -79,6 +79,7 @@ struct VirtualListHandle {
   stride : Int32
   overscan : Int32
   render_row : (Scope, NodeHandle, Int32) -> Unit
+  mut hold : (() -> Int32)?
   rows : Map[Int32, (Scope, @engine.StableId)]
   mut viewport_h : Double
   mut total_rows : Int32
@@ -193,6 +194,7 @@ pub fn mount_virtual_list(
       0
     },
     render_row,
+    hold: None,
     rows: Map([]),
     total_rows: 0,
     committed: None,
@@ -359,7 +361,9 @@ fn VirtualListHandle::apply_bucket(
   }
   // Compare the WHOLE spec against what the engine accepted, not a hand-picked
   // subset of it.
+  let keep = parked(self.hold.map_or(-1, f => f()), first, end, self.total_rows)
   if self.committed is Some(prev) &&
+    self.rows.length() == end - first + (if keep >= 0 { 1 } else { 0 }) &&
     prev == spec &&
     self.committed_count == end - first {
     return false
@@ -391,6 +395,9 @@ fn VirtualListHandle::apply_bucket(
       }
     }
   }
+  if keep >= 0 {
+    row_ids.push(self.rows[keep].1)
+  }
   match self.scene.set_virtual_list_window(self.list.id(), spec, row_ids) {
     Err(defect) => {
       self.last_defect = Some(defect)
@@ -409,7 +416,7 @@ fn VirtualListHandle::apply_bucket(
       let leaving : Array[Scope] = []
       let dropped : Array[Int32] = []
       for row, entry in self.rows {
-        if row < first || row >= end {
+        if row != keep && (row < first || row >= end) {
           dropped.push(row)
           leaving.push(entry.0)
         }
@@ -421,7 +428,7 @@ fn VirtualListHandle::apply_bucket(
         sc.dispose()
       }
       self.committed = Some(spec)
-      self.committed_count = row_ids.length()
+      self.committed_count = end - first
       self.commits = self.commits + 1
       true
     }

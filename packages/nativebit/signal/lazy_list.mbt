@@ -199,6 +199,18 @@ fn LazyListHandle::place(
 }
 
 ///|
+fn LazyListHandle::focus_index(self : LazyListHandle) -> Int32 {
+  if self.node.scene().focused_child(self.node.id()) is Some(id) {
+    for i, pair in self.rows {
+      if pair.0.id() == id {
+        return i
+      }
+    }
+  }
+  -1
+}
+
+///|
 fn LazyListHandle::layout(
   self : LazyListHandle,
   measure : Bool,
@@ -292,6 +304,10 @@ fn LazyListHandle::layout(
     if i != pin {
       ids.push(i.to_uint64())
     }
+  }
+  let keep = parked(self.focus_index(), first, end, n)
+  if keep >= 0 && keep != pin {
+    ids.push(keep.to_uint64())
   }
   let mounted = self.wanted.set_if_changed(ids)
   if mounted || self.visible.set_if_changed((first, end)) {
@@ -389,6 +405,15 @@ pub fn mount_lazy_list(
     render_row(sc, row, i)
     box
   })
+  driver.follow_row(
+    node,
+    () => h.focus_index(),
+    i => h.row(i).map(r => r.id()),
+    total,
+    i => h.into_view(i),
+    () => false,
+    fallback=if scroll.node.id() == parent.id() { parent } else { node },
+  )
   driver.on_layout(node, _ => {
     let again = h.layout(vertical && measured, driver.scale.to_double())
     if again {

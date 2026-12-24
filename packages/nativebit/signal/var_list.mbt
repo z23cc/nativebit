@@ -49,6 +49,7 @@ struct VarListHandle {
   anchor_mode : @engine.VarListAnchorMode
   overscan_pt : Double
   index : @engine.VarHeightIndex
+  mut hold : (() -> Int32)?
   rows : Map[Int32, (Scope, @engine.StableId)]
   mut viewport_h : Double
   mut total : Int32
@@ -185,6 +186,7 @@ pub fn mount_var_list(
     anchor_mode,
     overscan_pt: sane_pt(overscan_pt, 0.0),
     index: @engine.VarHeightIndex::new(0, initial_est_pt~),
+    hold: None,
     rows: Map([]),
     viewport_h: vh,
     total: 0,
@@ -837,8 +839,12 @@ fn VarListHandle::mount_window(
   }
   let leaving : Array[Scope] = []
   let dropped : Array[Int32] = []
+  let keep = parked(self.hold.map_or(-1, f => f()), s, e, n)
+  if keep >= 0 {
+    ids.push(self.rows[keep].1)
+  }
   for row, entry in self.rows {
-    if row < s || row >= e {
+    if row != keep && (row < s || row >= e) {
       dropped.push(row)
       leaving.push(entry.0)
     }
@@ -864,7 +870,7 @@ fn VarListHandle::measure(self : VarListHandle) -> Bool {
   let n = self.index.len()
   let hs = self.scene.var_vl_child_heights(self.list.id())
   let mut changed = false
-  for i = 0; i < hs.length(); i = i + 1 {
+  for i = 0; i < hs.length() && self.first + i < self.end; i = i + 1 {
     let row = self.first + i
     if row < n && self.index.set_measured(row, hs[i].1.to_double()) {
       changed = true
@@ -966,6 +972,12 @@ fn VarListHandle::settle(self : VarListHandle, remounted : Bool) -> Unit {
   let hs : Array[Float] = Array(capacity=self.end - self.first)
   for row = self.first; row < self.end; row = row + 1 {
     hs.push(Float::from_double(self.index.row_h_pt(row)))
+  }
+  if self.rows.length() > hs.length() && self.hold is Some(current) {
+    let i = current()
+    if i >= 0 {
+      hs.push(Float::from_double(self.index.row_h_pt(i)))
+    }
   }
   self.scene.set_var_vl_indexed_heights(id, hs)
   self.scene.prune_var_vl_indexed_heights()

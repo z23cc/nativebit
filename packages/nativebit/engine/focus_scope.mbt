@@ -1210,34 +1210,17 @@ fn Scene::apart_of(self : Scene, slot : Int32) -> Int32 {
 }
 
 ///|
-/// The slot Tab moves focus to, or `tab_stay` / `tab_clear`. Reads only.
-fn Scene::tab_target_slot(
+fn Scene::tab_order(
   self : Scene,
-  backwards : Bool,
-  viewport_w_pt : Float,
-  viewport_h_pt : Float,
-  exit_at_edge~ : Bool = false,
-  entering~ : Bool = false,
-) -> Int32 {
-  let trap_slot = self.find_active_trap_slot()
-  let sub_root = if trap_slot >= 0 { trap_slot } else { self.root.idx }
-  let raw = self.collect_visible_focusables_in_subtree(
-    sub_root,
-    viewport_w_pt,
-    viewport_h_pt,
-    keyboard=true,
-    tab=true,
-  )
+  raw : Array[Int32],
+  sub_root : Int32,
+  focused : Int32,
+  home : Int32,
+) -> Array[Int32] {
   // Keep one stop in the group's original position. Focus wins while
   // leaving. On entry, choices use selection, ordinary groups use focus history.
   let order : Array[Int32] = []
   let group_index : Map[Int32, Int32] = Map([])
-  let focused = if !entering && self.is_valid(self.focused_node) {
-    self.focused_node.idx
-  } else {
-    -1
-  }
-  let home = self.apart_of(focused)
   for s in raw {
     if (self.control_flags[s] & ctrl_skip_tab) != 0U {
       continue
@@ -1267,6 +1250,35 @@ fn Scene::tab_target_slot(
       order[i] = s
     }
   }
+  order
+}
+
+///|
+/// The slot Tab moves focus to, or `tab_stay` / `tab_clear`. Reads only.
+fn Scene::tab_target_slot(
+  self : Scene,
+  backwards : Bool,
+  viewport_w_pt : Float,
+  viewport_h_pt : Float,
+  exit_at_edge~ : Bool = false,
+  entering~ : Bool = false,
+) -> Int32 {
+  let trap_slot = self.find_active_trap_slot()
+  let sub_root = if trap_slot >= 0 { trap_slot } else { self.root.idx }
+  let raw = self.collect_visible_focusables_in_subtree(
+    sub_root,
+    viewport_w_pt,
+    viewport_h_pt,
+    keyboard=true,
+    tab=true,
+  )
+  let focused = if !entering && self.is_valid(self.focused_node) {
+    self.focused_node.idx
+  } else {
+    -1
+  }
+  let home = self.apart_of(focused)
+  let order = self.tab_order(raw, sub_root, focused, home)
   if order.is_empty() {
     // Trap with no focusables consumes Tab without clearing or escaping focus, and so does a scope that
     // Tab does not leave.
@@ -1514,4 +1526,35 @@ pub fn Scene::settle_focus_scopes(
   }
 
   self.focused_node != prev_focus
+}
+
+///|
+/// Direct child containing keyboard focus, independent of the viewport clip.
+pub fn Scene::focused_child(self : Scene, parent : StableId) -> StableId? {
+  let focus = self.focused_id()
+  guard self.is_valid(parent) && self.is_valid(focus) else { return None }
+  let mut slot = focus.idx
+  while slot >= 0 {
+    if self.parents[slot] == parent.idx {
+      return Some({ idx: slot, gen: self.slot_gen[slot], })
+    }
+    slot = self.parents[slot]
+  }
+  None
+}
+
+///|
+/// Local tab order, including focusable controls in a retained virtual row.
+pub fn Scene::row_stops(
+  self : Scene,
+  row : StableId,
+  w : Float,
+  h : Float,
+) -> Array[StableId] {
+  guard self.is_valid(row) else { return [] }
+  let raw = self.collect_visible_focusables_in_subtree(row.idx, w, h)
+  let focus = self.focused_id().idx
+  self
+  .tab_order(raw, row.idx, focus, self.apart_of(focus))
+  .map(i => StableId::{ idx: i, gen: self.slot_gen[i], })
 }

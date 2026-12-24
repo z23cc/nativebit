@@ -1646,6 +1646,10 @@ fn SceneDriver::apply_key_inner(
       s.click = @engine.StableId::invalid()
     }
     let from = scene.focused_id()
+    if self.focus_hook is Some(h) && h.tabs.iter().any(f => f(backwards)) {
+      self.log.record(L4)
+      return L4
+    }
     let took = scene.apply_tab_in_scope(
       backwards,
       self.vw,

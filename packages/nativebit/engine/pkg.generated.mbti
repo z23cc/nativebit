@@ -1672,6 +1672,7 @@ pub fn Scene::ext_node_count(Self) -> Int32
 pub fn Scene::find_by_key(Self, UInt64) -> StableId
 pub fn Scene::find_unique_by_key(Self, UInt64) -> StableId
 pub fn Scene::focus_id(Self, StableId, Float, Float) -> Bool
+pub fn Scene::focused_child(Self, StableId) -> StableId?
 pub fn Scene::focused_id(Self) -> StableId
 pub fn Scene::font_epoch(Self) -> UInt32
 pub fn Scene::frame_id(Self) -> UInt32
@@ -1759,6 +1760,7 @@ pub fn Scene::resolved_paint(Self, StableId) -> PaintProps?
 pub fn Scene::reveal(Self, StableId) -> Unit
 pub fn Scene::reveal_virtual_list_row(Self, StableId, Int32) -> Bool
 pub fn Scene::root_id(Self) -> StableId
+pub fn Scene::row_stops(Self, StableId, Float, Float) -> Array[StableId]
 pub fn Scene::scroll_content(Self, StableId) -> (Double, Double)
 pub fn Scene::scroll_limits(Self, StableId) -> (Double, Double)
 pub fn Scene::scroll_offset(Self, StableId) -> (Float, Float)?

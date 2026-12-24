@@ -1390,6 +1390,7 @@ pub fn VarListHandle::est_pt(Self) -> Double
 pub fn VarListHandle::handle_key(Self, KeyInput) -> Bool
 pub fn VarListHandle::id(Self) -> @engine.StableId
 pub fn VarListHandle::is_unconverged(Self) -> Bool
+pub fn VarListHandle::keep_focus(Self, SceneDriver) -> Unit
 pub fn VarListHandle::measured_count(Self) -> Int32
 pub fn VarListHandle::mounted_rows(Self) -> Int32
 pub fn VarListHandle::node(Self) -> NodeHandle
@@ -1418,6 +1419,7 @@ type VirtualListHandle
 pub fn VirtualListHandle::commits(Self) -> Int32
 pub fn VirtualListHandle::converge(Self) -> Int32
 pub fn VirtualListHandle::id(Self) -> @engine.StableId
+pub fn VirtualListHandle::keep_focus(Self, SceneDriver) -> Unit
 pub fn VirtualListHandle::last_defect(Self) -> @engine.VirtualListDefect?
 pub fn VirtualListHandle::mounted_rows(Self) -> Int32
 pub fn VirtualListHandle::node(Self) -> NodeHandle

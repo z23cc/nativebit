@@ -280,41 +280,44 @@ fn Scene::encode_node_ext(
 
   // Controlled host offscreen surface quad (`docs/phase3-spec.md` §3.3.1):
   // NEVER culled because placeholder `bg` is transparent; carries presented radii for `surfacePSO`.
-  match surface_opt {
-    Some(spec) if pw > 0L && ph > 0L => {
-      let sx0 = px0.to_double()
-      let sy0 = py0.to_double()
-      let sx1 = (px0 + pw).to_double()
-      let sy1 = (py0 + ph).to_double()
-      if clip.intersects(sx0, sy0, sx1, sy1) {
-        let squad : NbQuad = {
-          x: Float::from_double(sx0),
-          y: Float::from_double(sy0),
-          w: Float::from_double(pw.to_double()),
-          h: Float::from_double(ph.to_double()),
-          r_tl: rp.radius.tl * min_ms_f * scale,
-          r_tr: rp.radius.tr * min_ms_f * scale,
-          r_br: rp.radius.br * min_ms_f * scale,
-          r_bl: rp.radius.bl * min_ms_f * scale,
-          fill: rp.bg,
-          border: @nb.Color::transparent(),
-          border_width: 0.0,
-          shadow_blur: 0.0,
-          shadow: @nb.Color::transparent(),
-          shadow_offset_y: 0.0,
-          shadow_offset_x: 0.0,
-        }
+  let watch : DrawnWatch? = if ext.drawn.is_empty() {
+    None
+  } else {
+    ext.drawn.get(pk)
+  }
+  if (surface_opt is Some(_) || watch is Some(_)) && pw > 0L && ph > 0L {
+    let squad : NbQuad = {
+      x: Float::from_double(px0.to_double()),
+      y: Float::from_double(py0.to_double()),
+      w: Float::from_double(pw.to_double()),
+      h: Float::from_double(ph.to_double()),
+      r_tl: rp.radius.tl * min_ms_f * scale,
+      r_tr: rp.radius.tr * min_ms_f * scale,
+      r_br: rp.radius.br * min_ms_f * scale,
+      r_bl: rp.radius.bl * min_ms_f * scale,
+      fill: rp.bg,
+      border: @nb.Color::transparent(),
+      border_width: 0.0,
+      shadow_blur: 0.0,
+      shadow: @nb.Color::transparent(),
+      shadow_offset_y: 0.0,
+      shadow_offset_x: 0.0,
+    }
+    let op_u16 = (eff_opacity * (65535.0 : Float))
+      .round()
+      .to_int()
+      .clamp(min=0, max=65535)
+      .reinterpret_as_uint()
+    if op_u16 > 0U && clip.shows_through(squad, active_rclips, scale_d) {
+      if watch is Some(w) && (effective_caps & w.need) == w.need {
+        w.encoded = self.frame_id
+      }
+      if surface_opt is Some(spec) {
         let need = spec.fit.caps()
         let cap_surface_on = (effective_caps & need) == need
         if cap_surface_on && spec.surface.is_valid() {
           let ord = enc.push_surface_quad(squad, eff_opacity)
           if ord >= 0 {
-            let op_u16 = (eff_opacity.clamp(min=0.0, max=1.0) *
-              (65535.0 : Float))
-              .round()
-              .to_int()
-              .clamp(min=0, max=65535)
-              .reinterpret_as_uint()
             sidecar.push_surface_quad(
               ord.reinterpret_as_uint(),
               spec.surface.id,
@@ -329,7 +332,6 @@ fn Scene::encode_node_ext(
         }
       }
     }
-    _ => ()
   }
 
   // Declarative R8 icon box (`docs/phase2-p211-inspector-spec.md` §4.1)

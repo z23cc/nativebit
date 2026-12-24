@@ -743,6 +743,9 @@ pub(all) enum Dim {
   Pct(Float)
 }
 
+type DrawnWatch
+pub fn DrawnWatch::shown(Self) -> Bool
+
 #derive(Eq, @debug.Debug)
 type EditHistory
 pub fn EditHistory::can_redo(Self) -> Bool
@@ -1334,6 +1337,7 @@ pub fn Scene::create_text(Self, UInt64, LayoutStyle, String, TextStyle, paint? :
 pub fn Scene::dirty_flags(Self) -> UInt32
 pub fn[T : TextLayoutPort] Scene::discard_if_font_epoch_moved(Self, T, UInt32, Float, Float) -> Bool
 pub fn Scene::discard_presented_on_refusal(Self, SubmitResult) -> Unit
+pub fn Scene::draws(Self, DrawnWatch) -> Bool
 pub fn Scene::dump_tree(Self) -> String
 pub fn Scene::duplicate_key_count(Self) -> Int32
 pub fn Scene::encode(Self, Float, Float, Float, @nativebit.Color) -> FixedArray[Byte] raise PacketError
@@ -1405,7 +1409,7 @@ pub fn Scene::on_submit_result(Self, SubmitResult, Float, Float, pt_size_changed
 pub fn Scene::on_submit_result_presented(Self, SubmitResult, Float, Float, pt_size_changed? : Bool) -> Unit
 pub fn Scene::overflow_of(Self, StableId) -> Overflow?
 pub fn[T : TextLayoutPort] Scene::paint_text_selection(Self, T, StableId, Int32, Int32, @nativebit.Color, Float, Float) -> Unit
-pub fn Scene::picture_px(Self, StableId, Float, Float, Float) -> (Int32, Int32)?
+pub fn Scene::picture_px(Self, StableId, Float) -> (Int32, Int32)?
 pub fn[T : TextLayoutPort] Scene::place_overlay_layers(Self, Float, Float, T) -> Array[(StableId, Int32, Int32)]
 pub fn Scene::presented_rect(Self, StableId) -> @nativebit.Rect?
 pub fn Scene::prune_direct_ext(Self) -> Unit
@@ -1490,6 +1494,7 @@ pub fn Scene::tick_scroll_inertia(Self, UInt64) -> Bool
 pub fn Scene::try_restore_focus(Self, StableId, Float, Float, reveal? : Bool) -> Bool
 pub fn Scene::unpublished_modal(Self) -> StableId?
 pub fn Scene::unpublished_modal_dismiss(Self) -> (Int32, Int32)?
+pub fn Scene::unwatch_drawn(Self, DrawnWatch) -> Unit
 pub fn Scene::validate_keymap_owners(Self) -> Array[StableId]
 pub fn Scene::validate_virtual_list(Self, StableId) -> Array[VirtualListDefect]
 pub fn Scene::var_vl_child_heights(Self, StableId) -> Array[(StableId, Float)]
@@ -1498,6 +1503,7 @@ pub fn Scene::var_vl_state(Self, StableId) -> (Int32, Int32, Double, Double, Int
 pub fn Scene::virtual_list_needs_bucket(Self, StableId) -> Int32?
 pub fn Scene::virtual_list_restore_ready(Self, StableId) -> Double?
 pub fn Scene::virtual_list_state(Self, StableId) -> (Double, Int32, Int32, Double, Int32, Int32)?
+pub fn Scene::watch_drawn(Self, StableId, UInt32) -> DrawnWatch
 pub fn Scene::window_rect(Self, StableId) -> @nativebit.Rect?
 pub fn[T] Scene::window_regions(Self, @nativebit.Rect, @nativebit.Rect, (StableId) -> T?, (StableId) -> Bool) -> Array[(T, @nativebit.Rect)]
 
@@ -1801,6 +1807,7 @@ pub(all) enum SurfaceFit {
   TopLeft1to1
   Tile
 }
+pub fn SurfaceFit::caps(Self) -> UInt32
 pub fn SurfaceFit::from_wire(UInt32) -> Self?
 pub fn SurfaceFit::to_wire(Self) -> UInt32
 

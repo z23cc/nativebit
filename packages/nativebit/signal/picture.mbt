@@ -61,23 +61,32 @@ pub fn SurfaceHost::images(self : SurfaceHost) -> &@engine.ImagePort? {
 }
 
 ///|
-/// A node that draws a picture. Its closures take what `Scene::picture_px`
-/// answers for the node: `None` while the window shows nothing of it.
+/// A node that draws a picture. Its closures take the size `Scene::picture_px`
+/// answers for the node, `None` while the window draws nothing of it. That is
+/// the encoder's answer, never a test of their own: `paint` gets the one for the
+/// frame being made, the others the one for the last accepted frame.
 ///
 /// The driver owns the board, so nothing on the board may hold the driver:
 /// every closure is handed it instead, here and below. Native memory is
 /// reference counted, and a closed window would never be freed.
 priv struct Picture {
   id : @engine.StableId
-  /// Whether the picture owes the window a frame at this size.
+  fit : @engine.SurfaceFit
+  drawn : @engine.DrawnWatch
+  /// Whether the picture owes the window a frame.
   wants : (SceneDriver, SurfaceHost, (Int32, Int32)?) -> Bool
-  /// Brings the node's surface up to date just before the frame is encoded.
-  paint : (SceneDriver, SurfaceHost, (Int32, Int32)?, Float) -> Unit
-  /// The window or the node is going, or the window takes no surfaces: gives
-  /// back what the node holds.
+  /// Brings the picture up to date and answers the surface the node shows.
+  paint : (SceneDriver, SurfaceHost, (Int32, Int32)?, Float) -> @engine.SurfaceRef?
+  /// The window or the node is going, or the window cannot show the picture:
+  /// gives back what the node holds.
   drop : (SurfaceHost) -> Unit
-  /// When the picture moves on by itself, on the frame clock.
-  due_ns : (SceneDriver) -> UInt64?
+  /// How long until the picture moves on by itself. A deadline that `paint`
+  /// would not take up is a wait of zero for ever.
+  left_ns : (SceneDriver, SurfaceHost, (Int32, Int32)?) -> UInt64?
+  /// What the node was last given to show. Its revision is in
+  /// `WorkbenchExt::surface_revs` for as long.
+  mut surface : @engine.SurfaceRef?
+  mut live : Bool
 }
 
 ///|
@@ -118,7 +127,9 @@ priv struct PictureBoard {
   /// The part of `settle` that a layout alone can ask for again.
   settle_sizes : (SceneDriver) -> Bool
   needs_frame : (SceneDriver, WorkbenchExt) -> Bool
-  paint : (SceneDriver, Float) -> Unit
+  /// Called once per frame, after it was encoded; `true` when it has to be
+  /// encoded again to show what was painted.
+  paint : (SceneDriver, Float) -> Bool
 }
 
 ///|
@@ -151,6 +162,16 @@ fn SceneDriver::adopt_pictures(self : SceneDriver) -> Unit {
     (self.workbench is Some(_) && self.ext is None) {
     self.surface_ext() |> ignore
   }
+  if !b.pictures.is_empty() {
+    self.owe_paint()
+  }
+}
+
+///|
+/// Asks for one frame, in which the encoder finds the pictures it draws. The
+/// frame in flight would take the request with it.
+fn SceneDriver::owe_paint(self : SceneDriver) -> Unit {
+  self.graph.run_or_defer(() => self.scene.mark_dirty(@engine.dirty_paint))
 }
 
 ///|
@@ -219,24 +240,29 @@ fn SceneDriver::settle_pictures(self : SceneDriver) -> Bool {
 }
 
 ///|
-fn SceneDriver::picture_size(
-  self : SceneDriver,
-  id : @engine.StableId,
-  scale : Float,
-) -> (Int32, Int32)? {
-  self.scene.picture_px(id, scale, self.vw, self.vh)
+/// The size of `p` as the window last showed it, `None` when it drew nothing of
+/// it.
+fn SceneDriver::shown_size(self : SceneDriver, p : Picture) -> (Int32, Int32)? {
+  if p.drawn.shown() {
+    self.scene.picture_px(p.id, self.last_scale)
+  } else {
+    None
+  }
 }
 
 ///|
-/// Whether the window draws surfaces. Until the extension has taken the host's
-/// capabilities, those count.
-fn SceneDriver::takes_surfaces(self : SceneDriver) -> Bool {
+/// Whether the window draws surfaces with `fit`. Until the extension has taken
+/// the host's capabilities, those count.
+fn SceneDriver::takes_surfaces(
+  self : SceneDriver,
+  fit~ : @engine.SurfaceFit = Stretch,
+) -> Bool {
   let caps = match (self.workbench, self.surface_host()) {
     (Some(ext), _) if ext.host_caps != 0U => ext.effective_caps
     (_, Some(host)) => host.caps
     _ => 0U
   }
-  (caps & @engine.host_cap_offscreen_surface) != 0U
+  (caps & fit.caps()) == fit.caps()
 }
 
 ///|
@@ -252,27 +278,46 @@ fn SceneDriver::pictures_want(self : SceneDriver, ext : WorkbenchExt) -> Bool {
   (
     self.takes_surfaces() &&
     (
-      board.pictures
-      .iter()
-      .any(p => (p.wants)(self, host, self.picture_size(p.id, self.last_scale))) ||
+      board.pictures.iter().any(p => (p.wants)(self, host, self.shown_size(p))) ||
       (self.scene.ext_node_count() > 0 && ext.poll_surfaces(host.pixels))
     )
   )
 }
 
 ///|
-fn SceneDriver::paint_pictures(self : SceneDriver, scale : Float) -> Unit {
-  guard self.pictures is Some(board) && board.host is Some(host) else { return }
-  let shown = self.takes_surfaces()
+/// Paints what the frame just encoded draws. Pixels go to a surface the frame
+/// names already, so only a picture that changes surfaces, as on its first
+/// appearance, has the frame encoded again.
+fn SceneDriver::paint_pictures(self : SceneDriver, scale : Float) -> Bool {
+  guard self.pictures is Some(board) && board.host is Some(host) else {
+    return false
+  }
+  let scene = self.scene
   // A copy: app code runs in here and may unmount.
-  for p in board.pictures.copy() {
-    if shown {
-      (p.paint)(self, host, self.picture_size(p.id, scale), scale)
-    } else {
-      self.show_surface(p.id, host, None)
-      (p.drop)(host)
+  let pictures = board.pictures.copy()
+  // What is not drawn may give its surface back. No frame shows the difference.
+  for p in pictures {
+    if p.live && !scene.draws(p.drawn) && self.takes_surfaces(fit=p.fit) {
+      self.show_surface(p, host, (p.paint)(self, host, None, scale))
     }
   }
+  let owed = scene.dirty_flags()
+  scene.clear_dirty(owed)
+  for p in pictures {
+    if !p.live {
+      continue
+    }
+    if !self.takes_surfaces(fit=p.fit) {
+      (p.drop)(host)
+      self.show_surface(p, host, None)
+    } else if scene.draws(p.drawn) {
+      let size = scene.picture_px(p.id, scale)
+      self.show_surface(p, host, (p.paint)(self, host, size, scale))
+    }
+  }
+  let changed = scene.dirty_flags() != 0U
+  scene.mark_dirty(owed)
+  changed
 }
 
 ///|
@@ -289,6 +334,7 @@ pub fn SceneDriver::set_surface_host(
   if board.host is Some(old) {
     for p in board.pictures {
       (p.drop)(old)
+      self.forget_surface(p)
     }
     for w in board.works {
       (w.close)()
@@ -359,17 +405,35 @@ pub fn SceneDriver::pictures_pending(self : SceneDriver) -> Bool {
 }
 
 ///|
-/// Adds a picture owned by `scope`. It leaves the board with that scope; a
-/// packet in flight may still name its surface, so giving that back waits for
-/// the gate.
+/// Adds the picture of node `id`, owned by `scope`. It leaves the board with
+/// that scope; a packet in flight may still name its surface, so giving that
+/// back waits for the gate.
 fn SceneDriver::add_picture(
   self : SceneDriver,
   scope : Scope,
-  picture : Picture,
+  id : @engine.StableId,
+  fit~ : @engine.SurfaceFit = Stretch,
+  wants~ : (SceneDriver, SurfaceHost, (Int32, Int32)?) -> Bool,
+  paint~ : (SceneDriver, SurfaceHost, (Int32, Int32)?, Float) -> @engine.SurfaceRef?,
+  drop~ : (SurfaceHost) -> Unit,
+  left_ns~ : (SceneDriver, SurfaceHost, (Int32, Int32)?) -> UInt64?,
 ) -> Unit {
   let board = self.picture_board()
+  let picture : Picture = {
+    id,
+    fit,
+    drawn: self.scene.watch_drawn(id, fit.caps()),
+    wants,
+    paint,
+    drop,
+    left_ns,
+    surface: None,
+    live: true,
+  }
   board.pictures.push(picture)
   scope.on_cleanup(() => {
+    picture.live = false
+    self.scene.unwatch_drawn(picture.drawn)
     if board.pictures.search_by(p => physical_equal(p, picture)) is Some(i) {
       board.pictures.remove(i) |> ignore
       if board.pictures.is_empty() {
@@ -380,30 +444,50 @@ fn SceneDriver::add_picture(
       if board.host is Some(host) {
         (picture.drop)(host)
       }
+      self.forget_surface(picture)
     })
   })
   self.surface_ext() |> ignore
+  self.owe_paint()
 }
 
 ///|
-/// Shows `surface` on `id`, or nothing with `None`. What this window just wrote
-/// to it is taken as seen, so the write asks for no frame beyond this one.
+/// Ends what `p` knows of the surface it showed. Another node of the window may
+/// show the same image.
+fn SceneDriver::forget_surface(self : SceneDriver, p : Picture) -> Unit {
+  guard p.surface is Some(s) else { return }
+  p.surface = None
+  if self.workbench is Some(ext) &&
+    self.pictures is Some(board) &&
+    !board.pictures.iter().any(o => o.surface == Some(s)) {
+    ext.surface_revs.remove(s.pack())
+  }
+}
+
+///|
+/// Shows `surface` on the node of `p`, or nothing with `None`. What this window
+/// just wrote to it is taken as seen, so the write asks for no frame beyond this
+/// one.
 fn SceneDriver::show_surface(
   self : SceneDriver,
-  id : @engine.StableId,
+  p : Picture,
   host : SurfaceHost,
   surface : @engine.SurfaceRef?,
-  fit~ : @engine.SurfaceFit = Stretch,
 ) -> Unit {
+  guard p.live else { return }
+  if p.surface != surface {
+    self.forget_surface(p)
+    p.surface = surface
+  }
   let spec : @engine.SurfaceSpec? = surface.map(surface => {
     surface,
-    fit,
+    fit: p.fit,
     // `PixelPort` surfaces hold straight alpha: the premultiplied mode blends
     // in linear light, which would darken the soft edges of an sRGB picture.
     straight_alpha: true,
   })
-  if self.scene.node_surface(id) != spec {
-    self.scene.set_node_surface(id, spec) |> ignore
+  if self.scene.node_surface(p.id) != spec {
+    self.scene.set_node_surface(p.id, spec) |> ignore
   }
   if surface is Some(s) && self.workbench is Some(ext) {
     ext.surface_revs[s.pack()] = @engine.SurfacePort::revision(host.pixels, s)
@@ -411,23 +495,35 @@ fn SceneDriver::show_surface(
 }
 
 ///|
+fn SceneDriver::frame_ns_until(self : SceneDriver, due : UInt64) -> UInt64 {
+  if due > self.frame_ns {
+    due - self.frame_ns
+  } else {
+    0UL
+  }
+}
+
+///|
 /// Bounds a host's wait by the next animation frame of a picture, from the
-/// frame time last set. `current` is negative for no bound.
+/// frame time last set. `current` is negative for no bound. A frame in flight
+/// comes first: until it is settled nothing can be drawn, so nothing is due.
 pub fn SceneDriver::picture_wait_ms(
   self : SceneDriver,
   current : Int32,
 ) -> Int32 {
-  guard self.pictures is Some(board) && !self.paused() else { return current }
+  guard self.pictures is Some(board) &&
+    board.host is Some(host) &&
+    !self.paused() &&
+    !(self.phase is InFlight) else {
+    return current
+  }
   let mut wait = current
   for p in board.pictures {
-    if (p.due_ns)(self) is Some(due) {
-      let left = if due > self.frame_ns {
-        ((due - self.frame_ns + 999_999UL) / 1_000_000UL)
+    if (p.left_ns)(self, host, self.shown_size(p)) is Some(ns) {
+      let left = (ns / 1_000_000UL +
+        (if ns % 1_000_000UL == 0UL { 0UL } else { 1UL }))
         .min(2_147_483_647UL)
         .to_int()
-      } else {
-        0
-      }
       if wait < 0 || left < wait {
         wait = left
       }

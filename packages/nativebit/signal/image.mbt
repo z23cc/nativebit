@@ -1203,13 +1203,14 @@ pub fn SceneDriver::bind_image(
       desk.settle(self) |> ignore
     }
   })
-  self.add_picture(scope, {
-    id: node.id(),
-    wants: (d, host, size) => view.wants(d, host, size),
-    paint: (d, host, size, _) => view.paint(d, host, size),
-    drop: _ => (),
-    due_ns: d => view.due_ns(d),
-  })
+  self.add_picture(
+    scope,
+    node.id(),
+    wants=(d, host, size) => view.wants(d, host, size),
+    paint=(d, host, size, _) => view.paint(d, host, size),
+    drop=_ => (),
+    left_ns=(d, host, size) => view.left_ns(d, host, size),
+  )
   status
 }
 
@@ -1339,7 +1340,7 @@ fn ImageView::paint(
   d : SceneDriver,
   host : SurfaceHost,
   size : (Int32, Int32)?,
-) -> Unit {
+) -> @engine.SurfaceRef? {
   if size is Some(_) &&
     self.shows is Some((file, entry)) &&
     file.animated() &&
@@ -1351,18 +1352,22 @@ fn ImageView::paint(
       self.cache.pump()
     }
   }
-  d.show_surface(self.node.id(), host, self.surface())
+  self.surface()
 }
 
 ///|
-/// When the next frame is due, `None` while there is none: the decoder wakes
-/// the window for one on its way, and one without a lane waits for that too.
-/// Only where `paint` would play it: a deadline nothing takes up is a wait of
-/// zero for ever.
-fn ImageView::due_ns(self : ImageView, d : SceneDriver) -> UInt64? {
+/// How long until the next frame is due, `None` while there is none: the
+/// decoder wakes the window for one on its way, and one without a lane waits
+/// for that too. The clock is the frame's and not the extension's, because
+/// windows that share a cache share the animation.
+fn ImageView::left_ns(
+  self : ImageView,
+  d : SceneDriver,
+  host : SurfaceHost,
+  size : (Int32, Int32)?,
+) -> UInt64? {
   guard self.use_.visible &&
-    d.picture_size(self.node.id(), d.last_scale) is Some(_) &&
-    d.surface_host() is Some(host) &&
+    size is Some(_) &&
     !d.is_still(host) &&
     self.shows is Some((file, entry)) &&
     file.animated() &&
@@ -1373,5 +1378,5 @@ fn ImageView::due_ns(self : ImageView, d : SceneDriver) -> UInt64? {
     !t.pending() else {
     return None
   }
-  entry.play.due_ns
+  entry.play.due_ns.map(due => d.frame_ns_until(due))
 }

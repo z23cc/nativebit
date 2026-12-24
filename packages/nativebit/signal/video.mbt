@@ -554,12 +554,13 @@ pub fn SceneDriver::bind_video(
       board.works.remove(i) |> ignore
     }
   })
-  self.add_picture(sc, {
-    id: v.picture,
-    wants: (d, h, _) => v.lost(h) && d.scene.in_view(v.frame, d.vw, d.vh),
-    paint: (d, h, _, _) => d.show_surface(v.picture, h, v.surface),
-    drop: h => v.release(h),
-    due_ns: _ => v.deadline,
-  })
+  self.add_picture(
+    sc,
+    v.picture,
+    wants=(d, h, _) => v.lost(h) && d.scene.in_view(v.frame, d.vw, d.vh),
+    paint=(_, _, _, _) => v.surface,
+    drop=h => v.release(h),
+    left_ns=(d, _, _) => v.deadline.map(due => d.frame_ns_until(due)),
+  )
   api
 }

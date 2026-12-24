@@ -465,22 +465,18 @@ fn WorkbenchExt::encode(
     is Some(shown) {
     self.driver.staged_caret = Some((session, shown))
   }
-  if self.driver.pictures is Some(b) {
-    (b.paint)(self.driver, scale)
-  }
   self.sync_icons()
   scene.set_fill_clock(now, still=self.fills_rest())
   guard scene.needs_ext_encode() else {
     self.staged_caps = 0U
     return None
   }
-  let (base, sidecar, caps) = scene.encode_ext(
-    w,
-    h,
-    scale,
-    clear,
-    self.effective_caps,
-  )
+  let encode = () => scene.encode_ext(w, h, scale, clear, self.effective_caps)
+  let mut packet = encode()
+  if self.driver.pictures is Some(b) && (b.paint)(self.driver, scale) {
+    packet = encode()
+  }
+  let (base, sidecar, caps) = packet
   self.staged_caps = caps
   // A sidecar that needs no capability carries nothing the base does not
   // draw (placeholders included), so it is not sent.

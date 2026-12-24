@@ -22,6 +22,7 @@ priv struct SceneExtState {
   mut fill_now_ns : UInt64
   mut fill_still : Bool
   mut fill_moving : Bool
+  drawn : Map[UInt64, DrawnWatch]
   mut strokes : Map[UInt64, StrokeSet]?
   mut strokes_rise : Bool
   /// What the last frame encoded shows of them, and the frame accepted before it.
@@ -52,6 +53,7 @@ fn SceneExtState::new() -> SceneExtState {
     fill_now_ns: 0UL,
     fill_still: false,
     fill_moving: false,
+    drawn: Map([]),
     strokes: None,
     strokes_rise: false,
     strokes_next: None,
@@ -250,10 +252,12 @@ pub fn Scene::ext_node_count(self : Scene) -> Int32 {
 ///|
 /// True iff this frame must route through `Scene::encode_ext` instead of hot `Scene::encode`.
 /// Independent of `host_caps` so base-only (`0U`) still emits icon placeholders and square hit parity.
+/// A watched node (`watch_drawn`) needs it too: only this encoder answers the watch.
 pub fn Scene::needs_ext_encode(self : Scene) -> Bool {
   self.needs_presented_encode() ||
   self.ext_node_count() > 0 ||
-  self.stroke_node_count() > 0
+  self.stroke_node_count() > 0 ||
+  (self.cold is Some({ ext: Some(ext), .. }) && !ext.drawn.is_empty())
 }
 
 ///|
@@ -393,6 +397,9 @@ fn Scene::commit_ext_accepted(self : Scene) -> Unit {
     Some(scold) =>
       match scold.ext {
         Some(ext) => {
+          for _, watch in ext.drawn {
+            watch.shown = self.draws(watch)
+          }
           if ext.candidate_frame_id == self.frame_id && self.frame_id != 0U {
             ext.negotiated_caps = ext.candidate_caps_used
             ext.accepted_rclip_child_scissor.clear()

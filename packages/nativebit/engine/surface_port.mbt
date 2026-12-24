@@ -35,8 +35,8 @@ pub(all) enum SurfaceFit {
 }
 
 ///|
-/// What a host needs to draw a surface this way.
-fn SurfaceFit::caps(self : SurfaceFit) -> UInt32 {
+/// The capabilities a host needs to draw a surface this way.
+pub fn SurfaceFit::caps(self : SurfaceFit) -> UInt32 {
   if self is Tile {
     host_cap_offscreen_surface | host_cap_surface_tile
   } else {

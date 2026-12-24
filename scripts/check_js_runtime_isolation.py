@@ -71,6 +71,7 @@ ROOTS = (
     f"{SDK}/charts",
     f"{SDK}/timeline",
     f"{SDK}/math",
+    f"{SDK}/nodegraph",
     f"{SDK}/extensions",
     "apps/catalog",
     "apps/catalog_mac",

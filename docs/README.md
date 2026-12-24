@@ -24,6 +24,7 @@
 | 给方块加渐变、斜线、融色背景、颗粒或流光 | [渐变与图案背景](box-fill.md) |
 | 编辑多轨片段、修剪素材和控制播放头 | [时间线编辑器](timeline.md) |
 | 画直线、曲线、虚线和箭头，并判断指针在哪条线上 | [线条](strokes.md) |
+| 显示节点和连线，检查规则并用代码编辑 | [节点图](node-graph.md) |
 | 绘制矢量路径或 SVG 图标 | [二维矢量绘制与 SVG](vector.md) |
 | 在 macOS 使用 Liquid Glass 原生工具栏 | [Studio 的 AppKit 接入](studio.md#native-macos-toolbar) |
 | 拖动标签、调整分栏并保留面板身份 | [7.18 · Dock and SplitView](dock.md) |

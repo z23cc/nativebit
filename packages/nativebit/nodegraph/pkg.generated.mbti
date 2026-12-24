@@ -1,0 +1,194 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/nodegraph"
+
+import {
+  "moonbitlang/core/debug",
+  "z23cc/nativebit",
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/widgets",
+}
+
+// Values
+pub fn node_graph(@widgets.Ui, @signal.Scope, @signal.NodeHandle, UInt64, () -> Document, @widgets.ZoomPan, build? : (@signal.Scope, @signal.NodeHandle, () -> Node) -> Unit, grid? : Double, label? : () -> String, words? : Words, layout? : @engine.LayoutStyle) -> NodeGraph
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub suberror Problem {
+  Duplicate(UInt64)
+  Missing(UInt64)
+  Locked(UInt64)
+  Bounds(UInt64)
+  Stale(UInt64)
+  Parent(UInt64)
+  Direction(UInt64)
+  Kind(UInt64)
+  Full(UInt64, UInt64)
+  Twice(UInt64)
+  Loop(UInt64)
+  Cycle(UInt64)
+  Refused(String)
+}
+
+// Types and methods
+pub(all) enum Action {
+  Move(Array[UInt64], Double, Double)
+  Resize(UInt64, Double, Double, Double, Double)
+  Connect(Edge)
+  Reconnect(UInt64, End, End)
+  Remove(Array[UInt64], Array[UInt64])
+  Reparent(Array[UInt64], UInt64?)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Arrows {
+  NoArrow
+  AtEnd
+  AtBoth
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Change[T] {
+  before : T?
+  after : T?
+}
+
+type Document
+pub fn Document::apply(Self, Edit) -> Self raise Problem
+pub fn Document::children(Self, UInt64) -> Array[UInt64]
+pub fn Document::edge(Self, UInt64) -> Edge?
+pub fn Document::edge_at(Self, Double, Double, Double) -> Edge?
+pub fn Document::edge_count(Self) -> Int32
+pub fn Document::edges(Self) -> Array[Edge]
+pub fn Document::edges_in(Self, @nativebit.Rect) -> Array[Edge]
+pub fn Document::edges_of(Self, UInt64) -> Array[Edge]
+pub fn Document::extent(Self) -> @nativebit.Rect
+pub fn Document::new(Array[Node], Array[Edge], duplicates? : Bool, loops? : Bool, cycles? : Bool, connects? : (Self, End, End) -> String?, route? : (Edge, RouteEnd, RouteEnd) -> Array[@engine.Stroke]) -> Self raise Problem
+pub fn Document::node(Self, UInt64) -> Node?
+pub fn Document::node_at(Self, Double, Double) -> Node?
+pub fn Document::node_count(Self) -> Int32
+pub fn Document::nodes(Self) -> Array[Node]
+pub fn Document::nodes_in(Self, @nativebit.Rect) -> Array[Node]
+pub fn Document::plan(Self, Action) -> Edit raise Problem
+pub fn Document::position(Self, UInt64) -> Int32?
+pub fn Document::route(Self, UInt64) -> Route?
+pub impl Eq for Document
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Edge {
+  key : UInt64
+  from : End
+  to : End
+  label : String
+  line : Line
+  arrows : Arrows
+  dashed : Bool
+  color : EdgeColor?
+}
+pub fn Edge::new(UInt64, (UInt64, UInt64), (UInt64, UInt64), label? : String, line? : Line, arrows? : Arrows, dashed? : Bool, color? : EdgeColor) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum EdgeColor {
+  Semantic(@widgets.Tone)
+  Custom(@nativebit.Color)
+}
+
+#derive(Eq, @debug.Debug)
+pub struct Edit {
+  nodes : Array[Change[Node]]
+  edges : Array[Change[Edge]]
+  // private fields
+}
+pub fn Edit::inverse(Self) -> Self
+pub fn Edit::is_empty(Self) -> Bool
+pub fn Edit::new(nodes? : Array[Change[Node]], edges? : Array[Change[Edge]]) -> Self
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) struct End {
+  node : UInt64
+  port : UInt64
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Line {
+  Curve
+  Step
+  Straight
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Node {
+  key : UInt64
+  name : String
+  x : Double
+  y : Double
+  w : Double
+  h : Double
+  parent : UInt64?
+  ports : Array[Port]
+  locked : Bool
+  group : Bool
+}
+pub fn Node::new(UInt64, String, Double, Double, Double, Double, ports? : Array[Port], parent? : UInt64, locked? : Bool, group? : Bool) -> Self
+pub fn Node::port(Self, UInt64) -> Port?
+pub fn Node::port_point(Self, Port) -> (Double, Double)
+pub fn Node::rect(Self) -> @nativebit.Rect
+
+type NodeGraph
+pub fn NodeGraph::hit_window(Self, Float, Float, reach? : Double) -> Spotted?
+pub fn NodeGraph::node(Self) -> @signal.NodeHandle
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Port {
+  key : UInt64
+  name : String
+  side : Side
+  at : Double
+  input : Bool
+  kind : Int32
+  max : Int32
+}
+pub fn Port::input(UInt64, String, Double, side? : Side, kind? : Int32, max? : Int32) -> Self
+pub fn Port::output(UInt64, String, Double, side? : Side, kind? : Int32, max? : Int32) -> Self
+
+pub struct Route {
+  curves : Array[@engine.Stroke]
+}
+pub fn Route::distance(Self, Double, Double) -> Double
+pub fn Route::middle(Self) -> (Double, Double)
+
+pub struct RouteEnd {
+  x : Double
+  y : Double
+  side : Side
+  top : Double
+  middle : Double
+  lane : Double
+  node : UInt64
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Side {
+  Left
+  Right
+  Top
+  Bottom
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Spotted {
+  OnNode(UInt64)
+  OnEdge(UInt64)
+}
+
+pub(all) struct Words {
+  label : String
+  inputs : String
+  outputs : String
+  locked : String
+}
+pub fn Words::english() -> Self
+
+// Type aliases
+
+// Traits

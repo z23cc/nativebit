@@ -126,7 +126,7 @@
 | Rotation | 部分 | `vector` 画布内可旋转，节点变换仍只有平移和缩放 |
 | Zoom pan、Media viewer | 有 | `Ui::zoom_pan`、`Ui::zoom_controls`、`Ui::media_viewer`，见[图片与画布](images.md#缩放与平移)。原生触控板捏合要等宿主上报 |
 | Timeline | 有 | [时间线编辑器](timeline.md)，见目录第 305 页。Shift 扩选不能反向收缩，触控板轻微横移可能拦截页面滚动，Windows 读屏尚不能跟随活动片段 |
-| Node graph | P36 | 线条和画布范围已经具备，组件还没有 |
+| Node graph | 部分 | [节点图](node-graph.md)可以浏览、缩放、检查规则并用代码编辑，见目录第 308 页。用鼠标和键盘编辑还没有 |
 | Shader | P36 | 各平台着色语言不同，先做预置效果 |
 | Video | 有 | [`Ui::video`](video.md) 支持封面、定位、变速、循环和静音，见目录第 309 页。编码格式取决于系统，Web 跨域视频需允许 CORS，Windows 仅在 WARP 上验证 |
 | Host view | 部分 | [HostViews::host_view](host-views.md) 可嵌入 macOS 的 NSView 和 Web 的 DOM 元素，菜单和弹层绘制在上方。Windows 待接入 |

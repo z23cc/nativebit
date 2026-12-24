@@ -61,6 +61,7 @@ PURE_PACKAGES = (
     f"{SDK}/charts",
     f"{SDK}/timeline",
     f"{SDK}/math",
+    f"{SDK}/nodegraph",
     "tests/replay",
 )
 

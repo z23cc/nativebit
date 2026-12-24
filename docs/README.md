@@ -25,6 +25,7 @@
 | 自己写逐像素的画面，例如极光、水面和纸纹 | [自写效果](effects.md) |
 | 编辑多轨片段、修剪素材和控制播放头 | [时间线编辑器](timeline.md) |
 | 画直线、曲线、虚线和箭头，并判断指针在哪条线上 | [线条](strokes.md) |
+| 把节点连同内容旋转或倾斜 | [旋转与倾斜](turn.md) |
 | 显示节点和连线，检查规则并用代码编辑 | [节点图](node-graph.md) |
 | 绘制矢量路径或 SVG 图标 | [二维矢量绘制与 SVG](vector.md) |
 | 在 macOS 使用 Liquid Glass 原生工具栏 | [Studio 的 AppKit 接入](studio.md#native-macos-toolbar) |

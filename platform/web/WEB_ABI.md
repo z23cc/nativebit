@@ -646,3 +646,35 @@ behind it: kind `6` and capability bit `7` (`128`) stay free for that.
 | `effect_reason(id: UInt32) -> String` | What the compiler said about a refused program, at most 500 code units. |
 | `effect_draw(id: UInt32, surface_id: UInt32, surface_gen: UInt32, block_u16: String) -> Int32` | Fill the surface. `block_u16` packs the `f32` values of `Effect::block`, at most 64. Return `0` when nothing was drawn: the surface keeps what it had. |
 | `effect_close(id: UInt32) -> Unit` | Free the program, also while it compiles. |
+
+## 18. Turned nodes
+
+A node with `TransformStyle.rotate` or `skew` sends one NBEX v1 entry of kind `8`
+on a `PUSH_CLIP`, whose `POP_CLIP` ends the group. It needs capability bit `512`
+(`host_cap_turn`, `NB_CAP_TURN`), which is not in `host_cap_all`: a host adds it
+once it draws turned groups. For a host without it the node stays upright, in the
+packet and for the pointer and accessibility. A packet without such a node has
+the bytes it had before kind `8`.
+
+Up to the `POP_CLIP` boxes, glyphs, strokes, clips and rounded clips are in flat
+pixels, as if nothing were turned.
+
+| Word | Content |
+|---|---|
+| `p0`..`p3` | `f32` `xx xy yx yy`, at most `64` in size. |
+| `p4`, `p5` | `f32` `tx ty`, at most `1e9` in size. |
+| `p6`..`p9` | `f32` clip the group begins with, `x y w h` in flat pixels. `x` and `y` are at most `2^24` in size, `w` and `h` from `0` to `2^25`. |
+
+- `x * xx + y * yx + tx` and `x * xy + y * yy + ty` make a window pixel of a flat
+  one, also for a group in a group. The determinant is `1`: a reader accepts
+  `0.99` to `1.01`. A quarter turn has only `0`, `1` and `-1` in it and moves by
+  whole pixels.
+- `w1..w4` of the command are the scissor in the window, as for any `PUSH_CLIP`.
+  In the group a `PUSH_CLIP` is cut with the clips before it, back to `p6..p9`,
+  and may lie outside the viewport. Rounded clips from outside go on cutting the
+  group, each in the pixels of its own group.
+- Groups are at most `4` deep, and hold no blur of section 16: such a panel is sent
+  with its flat `bg`.
+- A host checks every rule before it draws and answers `UnsupportedFeature` to an
+  entry that breaks one. `check_wire_abi_parity.py` puts the entries of
+  `turn_test.mbt` through `nb_wire_turn`.

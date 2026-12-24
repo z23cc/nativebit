@@ -10,8 +10,21 @@ extern "C" fn call(
 ) -> Int32 = "nb_promise"
 
 ///|
+#borrow(name, kind)
+extern "C" fn offer(
+  key : Int64,
+  op : Int32,
+  wid : UInt32,
+  name : String,
+  n : Int32,
+  kind : String,
+  t : Int32,
+  size : Int64,
+) -> Int64 = "nb_offer"
+
+///|
 /// Called by the app's service hook. A second open replaces the previous listener.
-pub fn open(_app : Int64) -> @api.Port {
+pub fn open(app : Int64) -> @api.Port {
   let buf = FixedArray::make(32768, b'\x00')
   let size = FixedArray::make(1, -1L)
   let read = (key, op, i) => call(key, op, i, 0L, buf, size)
@@ -37,5 +50,20 @@ pub fn open(_app : Int64) -> @api.Port {
       }
     },
     key => ignore(read(key, 6, 0)),
+    begin=(wid, info) => {
+      offer(
+        app,
+        2,
+        wid,
+        info.name,
+        info.name.length(),
+        info.file_type,
+        info.file_type.length(),
+        info.size.unwrap_or(-1L),
+      )
+    },
+    step=(key, op, path) => {
+      offer(key, op, 0U, path, path.length(), "", 0, -1L).to_int()
+    },
   )
 }

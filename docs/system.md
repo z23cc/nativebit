@@ -56,6 +56,12 @@ scope.on_cleanup(cancel)
 
 同一次拖动同时提供待生成文件和路径或网址时，优先交给指针下的待生成文件区域。区域不接收时，按原规则尝试路径或文本。
 
+### 拖出待生成文件
+
+在拖动手势中调用 `port.offer(driver, scope, info, write, done)`，成功时返回取消函数。用 `Info::new("report.pdf", file_type="com.adobe.pdf", size=1234L)` 描述文件。只传文件名，类型和字节数都可省略。macOS 使用 UTI，Windows 按扩展名识别。
+
+目标接受并请求内容后才调用 `write(reply)`。可以异步生成，完成后调用一次 `reply(Ok(本地绝对路径))` 或 `reply(Err(原因))`。文件由应用保管到 `done`，运行中的生成任务没有超时。目标不取内容时不会生成文件，未认领请求最多保留 60 秒。取消或源窗口关闭后迟到的答复无效，`done` 分别收到 `Err(Cancelled)` 或 `Err(Closed)`。仅允许复制。
+
 ## 剪贴板的应用格式
 
 共享代码使用 `services/clipboard` 的 `Clipboard`。桌面在服务钩子中调用 `platform/services/clipboard` 的 `open(app)`，每个应用一次，返回剪贴板和每轮调用的 `drain`。关闭前调用 `board.close()`。Web 在 `startApp` 的 `setup` 接入 `platform/web/clipboard.mjs` 的 `connectClipboard`，在 MoonBit 调用 `platform/web_services/clipboard` 的 `open()`，读写放在用户手势中。

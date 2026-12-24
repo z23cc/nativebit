@@ -106,7 +106,18 @@ struct NbShellApp {
   uint64_t seen_surface_serial = 0ULL;
 };
 
+struct NbExport {
+  std::wstring name,path;
+  HWND window=nullptr;
+  int64_t size=-1;
+  std::atomic<bool> asked{false}, replied{false};
+  bool released=false;
+  HANDLE event=CreateEventW(nullptr,TRUE,FALSE,nullptr);
+  ~NbExport() { if (event) CloseHandle(event); }
+};
+
 struct NbDrag {
+  std::unique_ptr<NbExport> file;
   const DWORD ui = GetCurrentThreadId();
   std::atomic<DWORD> worker{0};
   std::atomic<bool> cancelled{false};
@@ -114,6 +125,7 @@ struct NbDrag {
 
   void cancel() {
     cancelled = true;
+    if (file) SetEvent(file->event);
     // A stationary drag can be asleep in OLE, with keyboard focus on the source.
     if (DWORD id = worker.load()) PostThreadMessageW(id, WM_KEYDOWN, VK_ESCAPE, 1);
   }
@@ -1502,11 +1514,13 @@ static bool nb_transfer_data(IDataObject *object, const uint8_t *png, int32_t n,
       (!length || nb_set_format(object, CF_UNICODETEXT, text, size_t(length) * 2, 2));
 }
 
+#include "nb_export.h"
 struct NbDropSource final : Microsoft::WRL::RuntimeClass<
     Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IDropSource> {
   std::shared_ptr<NbDrag> state;
   HRESULT STDMETHODCALLTYPE QueryContinueDrag(BOOL escape, DWORD keys) override {
     if (escape || state->cancelled.load()) return DRAGDROP_S_CANCEL;
+    if (!(keys&MK_LBUTTON) && state->file) state->file->released=true;
     return (keys & MK_LBUTTON) ? S_OK : DRAGDROP_S_DROP;
   }
   HRESULT STDMETHODCALLTYPE GiveFeedback(DWORD) override { return DRAGDROP_S_USEDEFAULTCURSORS; }
@@ -1516,17 +1530,29 @@ struct NbDropSource final : Microsoft::WRL::RuntimeClass<
 // copies of the payload. The UI can cancel without waiting for that loop.
 static void nb_drag_worker(std::shared_ptr<NbDrag> state, bool url, std::vector<uint8_t> png,
                            std::u16string paths, std::u16string text, decltype(&DoDragDrop) run) {
+  struct Wake {
+    NbExport *file;
+    ~Wake() { if (file) PostMessageW(file->window,kPromiseReady,0,0); }
+  } wake{state->file.get()};
   if (FAILED(OleInitialize(nullptr))) { state->result = -1; return; }
   struct End { ~End() { OleUninitialize(); } } end;
   auto source = Microsoft::WRL::Make<NbDropSource>();
   Microsoft::WRL::ComPtr<IDataObject> object;
-  if (!source || FAILED(SHCreateDataObject(nullptr, 0, nullptr, nullptr, IID_PPV_ARGS(object.GetAddressOf()))) ||
+  Microsoft::WRL::ComPtr<NbExportObject> offered;
+  if (state->file) {
+    offered=Microsoft::WRL::Make<NbExportObject>();
+    if (!offered) { state->result=-1; return; }
+    offered->state=state;
+    object=offered;
+  } else if (FAILED(SHCreateDataObject(nullptr, 0, nullptr, nullptr, IID_PPV_ARGS(object.GetAddressOf()))) ||
       !nb_transfer_data(object.Get(), png.data(), static_cast<int>(png.size()),
           reinterpret_cast<const uint16_t *>(paths.data()), static_cast<int>(paths.size()),
           reinterpret_cast<const uint16_t *>(text.data()), static_cast<int>(text.size())) ||
       (url && !nb_set_format(object.Get(), RegisterClipboardFormatW(L"UniformResourceLocatorW"),
-                             text.c_str(), (text.size()+1)*2)) ||
-      (run == DoDragDrop && !(GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000))) {
+                             text.c_str(), (text.size()+1)*2))) {
+    state->result=-1; return;
+  }
+  if (!source || (run == DoDragDrop && !(GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000))) {
     state->result = -1;
     return;
   }
@@ -1544,7 +1570,8 @@ static void nb_drag_worker(std::shared_ptr<NbDrag> state, bool url, std::vector<
   HRESULT hr = state->cancelled.load() ? DRAGDROP_S_CANCEL :
       run(object.Get(), source.Get(), DROPEFFECT_COPY, &effect);
   if (state->worker.exchange(0)) AttachThreadInput(id, state->ui, FALSE);
-  state->result = hr == DRAGDROP_S_DROP && effect == DROPEFFECT_COPY ? 1 : -1;
+  bool copied=hr==DRAGDROP_S_DROP && effect==DROPEFFECT_COPY;
+  state->result=offered ? offered->finish(copied) : (copied ? 1 : -1);
 }
 
 // WIC's BMP decoder expects the file header that a packed CF_DIBV5 omits.
@@ -2608,6 +2635,50 @@ static bool nb_read_clipboard(
   }
   CloseClipboard();
   return true;
+}
+
+int64_t nb_win_begin_export(int64_t h,const uint16_t *name,int n,int64_t size,decltype(&DoDragDrop) run) {
+  auto win=nb_win_from_handle(h);
+  if (!win || !win->alive || !win->hwnd || !nb_offer_name(name,n)) return 0;
+  auto &ex=nb_extra(win);
+  if (run==DoDragDrop && (!ex.active_seq[0] || GetCapture()!=win->hwnd)) return 0;
+  try {
+    auto drag=std::make_shared<NbDrag>();
+    drag->file=std::make_unique<NbExport>();
+    auto &file=*drag->file;
+    file.window=win->hwnd;
+    file.name.assign(reinterpret_cast<const wchar_t *>(name),n);
+    file.size=size;
+    if (!file.event) return 0;
+    auto ticket=std::make_unique<std::shared_ptr<NbDrag>>(drag);
+    ex.drag=drag;
+    if (run==DoDragDrop) ReleaseCapture();
+    std::thread([drag,run]{ nb_drag_worker(drag,false,{},{},{},run); }).detach();
+    return reinterpret_cast<int64_t>(ticket.release());
+  } catch (...) { return 0; }
+}
+
+int64_t nb_offer(int64_t key,int op,uint32_t wid,const uint16_t *name,int n,const uint16_t *,int,int64_t size) {
+  if (op==2) {
+    if (!key) return 0;
+    auto win=nb_find_window(reinterpret_cast<NbWinAppContext *>(key),wid);
+    return nb_win_begin_export(reinterpret_cast<int64_t>(win),name,n,size,DoDragDrop);
+  }
+  auto ticket=reinterpret_cast<std::shared_ptr<NbDrag> *>(key);
+  auto &drag=**ticket;
+  auto &file=*drag.file;
+  if (op<0) {
+    if (!drag.result) drag.cancel();
+    delete ticket;
+    return 0;
+  }
+  if (op==1 && !file.replied) {
+    file.path.assign(reinterpret_cast<const wchar_t *>(name),n);
+    file.replied=true;
+    SetEvent(file.event);
+  }
+  if (int status=drag.result) return status;
+  return file.asked ? 1 : 0;
 }
 
 int32_t nb_host_transfer(int64_t window, int32_t kind, const uint8_t *png, int32_t n,

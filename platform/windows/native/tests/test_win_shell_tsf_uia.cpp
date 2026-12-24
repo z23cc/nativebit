@@ -34,6 +34,7 @@
 
 int nb_win_test_drag(decltype(&DoDragDrop));
 IDropTarget *nb_win_test_file_target(int64_t);
+extern "C" int64_t nb_win_begin_export(int64_t,const uint16_t *,int,int64_t,decltype(&DoDragDrop));
 IRawElementProviderFragmentRoot *nb_win_uia_test_root(NbWinWindowContext *win);
 extern "C" int32_t nb_host_window_ax_text_v1(int64_t,uint32_t,uint64_t,const uint16_t *,int,int,int,
     const uint8_t *,const int32_t *,int,const int32_t *,int,int);
@@ -2946,6 +2947,84 @@ void test_promises(int64_t w) {
   OleUninitialize();
 }
 
+static std::atomic<int> exportMode{0}, exported{0};
+static thread_local IDataObject *lazyData=nullptr;
+
+static void CALLBACK fetch_export(HWND,UINT,UINT_PTR id,DWORD) {
+  KillTimer(nullptr,id);
+  FORMATETC fmt{static_cast<CLIPFORMAT>(RegisterClipboardFormatW(L"FileContents")),nullptr,DVASPECT_CONTENT,0,TYMED_ISTREAM};
+  STGMEDIUM m{};
+  HRESULT hr=lazyData->GetData(&fmt,&m);
+  if (SUCCEEDED(hr)) {
+    ULONG n=0;
+    char bytes[4]{};
+    if (SUCCEEDED(m.pstm->Read(bytes,4,&n)) && n==3 && !memcmp(bytes,"abc",3)) exported=1;
+    ReleaseStgMedium(&m);
+  } else if (hr==E_ABORT) exported=-2;
+  else exported=-1;
+  Microsoft::WRL::ComPtr<IDataObjectAsyncCapability> async;
+  if (SUCCEEDED(lazyData->QueryInterface(IID_PPV_ARGS(&async))))
+    async->EndOperation(hr,nullptr,DROPEFFECT_COPY);
+}
+
+static HRESULT WINAPI export_target(IDataObject *data, IDropSource *src, DWORD allowed, DWORD *effect) {
+  FORMATETC fmt{static_cast<CLIPFORMAT>(RegisterClipboardFormatW(L"FileGroupDescriptorW")),nullptr,DVASPECT_CONTENT,-1,TYMED_HGLOBAL};
+  STGMEDIUM m{};
+  if (allowed!=DROPEFFECT_COPY || FAILED(data->GetData(&fmt,&m))) return E_FAIL;
+  auto group=static_cast<FILEGROUPDESCRIPTORW *>(GlobalLock(m.hGlobal));
+  const bool ok=group && group->cItems==1 && (group->fgd[0].dwFlags&FD_FILESIZE) &&
+                group->fgd[0].nFileSizeLow==3 && !wcscmp(group->fgd[0].cFileName,L"example.txt");
+  GlobalUnlock(m.hGlobal);
+  ReleaseStgMedium(&m);
+  fmt.cfFormat=static_cast<CLIPFORMAT>(RegisterClipboardFormatW(L"FileContents"));
+  fmt.lindex=0;
+  fmt.tymed=TYMED_ISTREAM;
+  if (!ok || FAILED(data->QueryGetData(&fmt)) || data->GetData(&fmt,&m)!=E_ABORT) return E_FAIL;
+  if (exportMode==1) return DRAGDROP_S_CANCEL;
+  if (src->QueryContinueDrag(FALSE,0)!=DRAGDROP_S_DROP) return E_FAIL;
+  *effect=DROPEFFECT_COPY;
+  if (exportMode==2) return DRAGDROP_S_DROP;
+  Microsoft::WRL::ComPtr<IDataObjectAsyncCapability> async;
+  BOOL asyncEnabled=FALSE;
+  if (FAILED(data->QueryInterface(IID_PPV_ARGS(&async))) || FAILED(async->GetAsyncMode(&asyncEnabled)) ||
+      !asyncEnabled || FAILED(async->StartOperation(nullptr))) return E_FAIL;
+  lazyData=data;
+  return SetTimer(nullptr,0,10,fetch_export) ? DRAGDROP_S_DROP : E_FAIL;
+}
+
+void test_export(int64_t w) {
+  wchar_t dir[MAX_PATH]{},path[MAX_PATH]{};
+  CHECK(GetTempPathW(MAX_PATH,dir) && GetTempFileNameW(dir,L"nbd",0,path));
+  HANDLE f=CreateFileW(path,GENERIC_WRITE,0,nullptr,TRUNCATE_EXISTING,0,nullptr);
+  DWORD written=0;
+  CHECK(WriteFile(f,"abc",3,&written,nullptr) && written==3);
+  CloseHandle(f);
+  const uint16_t name[]={'e','x','a','m','p','l','e','.','t','x','t'};
+  const uint16_t bad[]={'N','u','l','.','b'};
+  CHECK(!nb_win_begin_export(w,bad,5,3,export_target));
+  for (int mode=0;mode<5;mode++) {
+    exportMode=mode;
+    exported=0;
+    int64_t key=nb_win_begin_export(w,name,11,3,export_target);
+    CHECK(key);
+    auto poll=[&](){return nb_offer(key,0,0,nullptr,0,nullptr,0,0);};
+    for (int i=0;i<3000 && poll()==0;i++) Sleep(1);
+    if (mode==1 || mode==2) CHECK(poll()==-2 && exported==0);
+    else {
+      CHECK(poll()==1 && !exported);
+      if (mode==4) nb_host_window_destroy(w);
+      else nb_offer(key,1,0,reinterpret_cast<const uint16_t *>(path),mode==3 ? 1 : static_cast<int>(wcslen(path)),nullptr,0,0);
+      for (int i=0;i<3000 && poll()==1;i++) Sleep(1);
+      if (!mode) CHECK(poll()==2 && exported==1);
+      else if (mode==3) CHECK(poll()==-1 && exported==-1);
+      else CHECK(poll()<0 && exported==-2);
+    }
+    nb_offer(key,-1,0,nullptr,0,nullptr,0,0);
+  }
+  CHECK(DeleteFileW(path));
+  puts("DEFERRED_EXPORT_OK");
+}
+
 void test_physical_peer_windows(int64_t app) {
   CHECK((nb_host_shell_caps(app) & NB_SHELLCAP_MULTI_WINDOW) != 0);
   const auto create_peer = [app](std::string_view title) {
@@ -2969,6 +3048,7 @@ void test_physical_peer_windows(int64_t app) {
   const int64_t first = create_peer("NativeBit first peer");
   const int64_t second = create_peer("NativeBit second peer");
   test_promises(first);
+  test_export(create_peer("NativeBit export source"));
   const HWND first_hwnd = ctx(first)->hwnd;
   const HWND second_hwnd = ctx(second)->hwnd;
   const uint32_t first_id = win_id(first);

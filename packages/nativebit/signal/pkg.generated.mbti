@@ -928,6 +928,7 @@ pub fn SceneDriver::enable_virtual_text(Self) -> Unit
 pub fn SceneDriver::encode_ax_packet_v7(Self, UInt32) -> FixedArray[Byte]?
 pub fn SceneDriver::encode_ax_publish_packet_v7(Self, UInt32, baseline? : Bool) -> @host.AxEncodedPacket?
 pub fn SceneDriver::encode_ax_text_v1(Self, UInt32, Bool, (UInt32, AxText) -> Bool) -> FixedArray[Byte]?
+pub fn SceneDriver::export_scope(Self, Scope) -> Scope?
 pub fn SceneDriver::expose_shortcuts(Self, NodeHandle, (UInt32) -> String) -> Bool
 pub fn SceneDriver::ext_needs_frame(Self) -> Bool
 pub fn SceneDriver::field_hint(Self, NodeHandle, String) -> String

@@ -527,6 +527,57 @@ static void test_private(void) {
   nb_clip_close(h);
 }
 
+static void test_export(NbTestSource *view,NbWindowContext *ctx,int64_t app) {
+  uint16_t name[]={'a','.','t','x','t'}, bad[]={'C','o','n','.','X'};
+  assert(!nb_offer(app,2,1,bad,5,NULL,0,-1));
+  NSString *dir=[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+  assert([NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:NO attributes:nil error:nil]);
+  NSString *path=[dir stringByAppendingPathComponent:@"data"];
+  assert([@"abc" writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+  uint16_t source[PATH_MAX];
+  [path getCharacters:source range:NSMakeRange(0,path.length)];
+  for (int mode=0;mode<5;mode++) {
+    ctx.activePointerSeqs[@0]=@8;
+    view.dragEvent=[NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged location:NSMakePoint(72,4)
+        modifierFlags:0 timestamp:0 windowNumber:0 context:nil eventNumber:1 clickCount:1 pressure:1];
+    int64_t key=nb_offer(app,2,1,name,5,NULL,0,3);
+    assert(key && !nb_offer(key,0,0,NULL,0,NULL,0,0));
+    NSFilePromiseProvider *provider=(id)view.sent.firstObject.item;
+    id<NSFilePromiseProviderDelegate> writer=provider.delegate;
+    assert([[writer filePromiseProvider:provider fileNameForType:provider.fileType] isEqual:@"a.txt"]);
+    NSOperationQueue *q=[writer operationQueueForFilePromiseProvider:provider];
+    NSURL *dest=[NSURL fileURLWithPath:[dir stringByAppendingPathComponent:@"export"]];
+    __block int done=0;
+    if (mode!=4) {
+      [q addOperationWithBlock:^{
+        [writer filePromiseProvider:provider writePromiseToURL:dest completionHandler:^(NSError *err) {
+          assert(!NSThread.isMainThread && !done);
+          done=err ? -1 : 1;
+        }];
+      }];
+      [q waitUntilAllOperationsAreFinished];
+    }
+    assert(!done && !nb_offer(key,0,0,NULL,0,NULL,0,0));
+    [view draggingSession:(id)view endedAtPoint:NSZeroPoint operation:mode==1 ? NSDragOperationNone : NSDragOperationCopy];
+    int64_t status=nb_offer(key,0,0,NULL,0,NULL,0,0);
+    assert(status==(mode==1 ? -2 : mode==4 ? 0 : 1));
+    if (mode==0 || mode==2) {
+      assert(nb_offer(key,1,0,source,mode ? 1 : (int)path.length,NULL,0,0)==1);
+      [q waitUntilAllOperationsAreFinished];
+      assert(nb_offer(key,0,0,NULL,0,NULL,0,0)==(mode ? -1 : 2));
+    }
+    nb_offer(key,-1,0,NULL,0,NULL,0,0);
+    [q waitUntilAllOperationsAreFinished];
+    assert(done==(mode==4 ? 0 : mode ? -1 : 1));
+    if (!mode) {
+      assert([[NSString stringWithContentsOfURL:dest encoding:NSUTF8StringEncoding error:nil] isEqual:@"abc"]);
+      [NSFileManager.defaultManager removeItemAtURL:dest error:nil];
+    } else assert(![NSFileManager.defaultManager fileExistsAtPath:dest.path]);
+  }
+  assert([NSFileManager.defaultManager removeItemAtPath:dir error:nil]);
+  puts("PROMISE_EXPORT_OK");
+}
+
 static void test_drag_data(void) {
   test_private();
   test_alpha_output();
@@ -637,6 +688,7 @@ static void test_drag_data(void) {
     assert(nb_host_transfer(h,-1,NULL,0,NULL,0,NULL,0) ==
         (op.intValue == NSDragOperationCopy ? 1 : -1));
   }
+  test_export(view,ctx,ah);
 }
 
 static void test_clip_data(void) {

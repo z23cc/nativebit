@@ -22,6 +22,8 @@ int64_t nb_host_app_create(void);
 void nb_host_app_destroy(int64_t app_handle);
 uint32_t nb_host_app_caps(int64_t app_handle);
 int32_t nb_promise(int64_t key, int32_t op, int32_t index, int64_t limit, uint8_t *buf, int64_t *size);
+int64_t nb_offer(int64_t key,int32_t op,uint32_t wid,const uint16_t *name,int32_t n,
+                 const uint16_t *type,int32_t t,int64_t size);
 uint32_t nb_host_shell_caps(int64_t app_handle);
 uint32_t nb_host_primary_mod(int64_t app_handle);
 

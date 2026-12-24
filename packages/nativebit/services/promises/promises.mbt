@@ -54,6 +54,8 @@ priv struct Zone {
 ///|
 /// Open once per desktop app. Opening another port replaces the current hover listener.
 struct Port {
+  begin : (UInt32, Info) -> Int64
+  step : (Int64, Int32, String) -> Int32
   jobs : Array[() -> Bool]
   queue : Array[() -> Unit]
   zones : Array[Zone]
@@ -68,6 +70,8 @@ struct Port {
 pub fn Port::unsupported() -> Port {
   {
     jobs: [],
+    begin: (_, _) => 0L,
+    step: (_, _, _) => 0,
     queue: [],
     zones: [],
     hover: None,
@@ -153,8 +157,16 @@ pub fn connect(
   claim : (Int64, Int64) -> Int32,
   next : (Int64, Int32) -> Result[String, @services.Failure]?,
   release : (Int64) -> Unit,
+  begin~ : (UInt32, Info) -> Int64 = (_, _) => 0L,
+  step~ : (Int64, Int32, String) -> Int32 = (_, _, _) => 0,
 ) -> Port {
-  let p = { ..Port::unsupported(), closed: false, detach: () => listen(None), }
+  let p = {
+    ..Port::unsupported(),
+    begin,
+    step,
+    closed: false,
+    detach: () => listen(None),
+  }
   listen(
     Some((wid, x, y, key, mode) => {
       let mut hit : Zone? = None

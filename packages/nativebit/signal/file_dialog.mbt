@@ -44,6 +44,7 @@ priv struct FileSession {
   drops : Array[DropTarget]
   zones : Array[FileZone]
   promises : Array[Scope]
+  exports : Array[Scope]
   mut over : FileZone?
   mut types : String
   mut closing : (Scope, () -> Unit)?
@@ -63,6 +64,7 @@ fn FileSession::new(serial : UInt64) -> FileSession {
     drops: [],
     zones: [],
     promises: [],
+    exports: [],
     over: None,
     types: "",
     closing: None,
@@ -188,6 +190,9 @@ pub fn SceneDriver::detach_window(self : SceneDriver, serial : UInt64) -> Bool {
   s.drops.clear()
   s.zones.clear()
   for scope in s.promises.copy() {
+    scope.dispose()
+  }
+  for scope in s.exports.copy() {
     scope.dispose()
   }
   s.over = None
@@ -377,12 +382,22 @@ pub fn SceneDriver::reserve_promises(
 ) -> Scope? {
   let s = self.files
   guard s.live && self.owns_node(node) && node.is_alive() else { return None }
-  let scope = node.scope().child()
-  s.promises.push(scope)
-  scope.on_cleanup(() => {
-    s.promises.retain(other => !physical_equal(scope, other))
-  })
-  Some(scope)
+  Some(file_scope(s.promises, node.scope()))
+}
+
+///|
+fn file_scope(list : Array[Scope], parent : Scope) -> Scope {
+  let scope = parent.child()
+  list.push(scope)
+  scope.on_cleanup(() => list.retain(other => !physical_equal(scope, other)))
+  scope
+}
+
+///|
+/// Keep a promise writer attached to both the source scope and this window session.
+pub fn SceneDriver::export_scope(self : SceneDriver, parent : Scope) -> Scope? {
+  guard self.window_id() != 0U && self.owns_scope(parent) else { return None }
+  Some(file_scope(self.files.exports, parent))
 }
 
 ///|

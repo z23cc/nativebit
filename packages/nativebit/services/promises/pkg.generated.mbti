@@ -7,7 +7,7 @@ import {
 }
 
 // Values
-pub fn connect((((UInt32, Float, Float, Int64, Int32) -> Bool)?) -> Unit, (Int64) -> Array[Info], (Int64, Int64) -> Int32, (Int64, Int32) -> Result[String, @services.Failure]?, (Int64) -> Unit) -> Port
+pub fn connect((((UInt32, Float, Float, Int64, Int32) -> Bool)?) -> Unit, (Int64) -> Array[Info], (Int64, Int64) -> Int32, (Int64, Int32) -> Result[String, @services.Failure]?, (Int64) -> Unit, begin? : (UInt32, Info) -> Int64, step? : (Int64, Int32, String) -> Int32) -> Port
 
 // Errors
 
@@ -32,6 +32,7 @@ pub fn Info::new(String, file_type? : String, size? : Int64) -> Self
 type Port
 pub fn Port::close(Self) -> Unit
 pub fn Port::drain(Self) -> Unit
+pub fn Port::offer(Self, @signal.SceneDriver, @signal.Scope, Info, ((Result[String, @services.Failure]) -> Unit) -> Unit, (Result[Unit, @services.Failure]) -> Unit) -> Result[() -> Unit, @services.Failure]
 pub fn Port::receive(Self, @signal.SceneDriver, @signal.NodeHandle, (Event) -> Unit, max_bytes? : Int64) -> Result[Unit, @services.Failure]
 pub fn Port::unsupported() -> Self
 

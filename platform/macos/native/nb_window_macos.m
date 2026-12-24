@@ -778,10 +778,11 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 static void nb_ax_invalidate_window(NbWindowContext *ctx);
 static void nb_ax_flush_deferred_notifications(NbWindowContext *ctx);
 
-@class NbPromise;
+@class NbPromise, NbExport;
 @interface NbMetalView : NSView <NSTextInputClient, NSDraggingSource>
 @property(nonatomic,strong) NbPromise *promise;
 @property(nonatomic) int visit; // 1 paths/text, 2 promises
+@property(nonatomic,weak) NbExport *exporting;
 @property(nonatomic) NSInteger fileSequence;
 @property(nonatomic, strong) NSArray<NSString *> *filePaths;
 @property(nonatomic, strong) NSData *fileTypes;
@@ -1206,6 +1207,7 @@ static NSPoint nb_event_point(NSView *view, NSEvent *event) {
 
 #include "nb_pointer_lock.inc.m"
 #include "nb_promises.inc.m"
+#include "nb_export.inc.m"
 @implementation NbMetalView
 
 - (BOOL)isFlipped {
@@ -1267,6 +1269,8 @@ static NSPoint nb_event_point(NSView *view, NSEvent *event) {
 
 - (void)draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)point operation:(NSDragOperation)op {
   self.dragResult = op == NSDragOperationCopy ? 1 : -1;
+  [self.exporting ended:self.dragResult==1];
+  self.exporting=nil;
 }
 
 - (void)draggingExited:(id<NSDraggingInfo>)sender {
@@ -4742,6 +4746,24 @@ static int32_t nb_write_data(NSPasteboard *pb, NSArray *items) {
   return [pb writeObjects:items] ? 1 : 0;
 }
 
+static int nb_begin_drag(NbMetalView *view,NSArray *items) {
+    NSEvent *event = view.dragEvent;
+    if (!items.count || !event || !view.winCtx.activePointerSeqs[@0]) return -1;
+    NSPoint p = [view convertPoint:event.locationInWindow fromView:nil];
+    p.x = fmin(fmax(p.x, 12), NSWidth(view.bounds) - 12);
+    p.y = fmin(fmax(p.y, 12), NSHeight(view.bounds) - 12);
+    NSMutableArray *drag = [NSMutableArray array];
+    for (id<NSPasteboardWriting> item in items) {
+      NSDraggingItem *di = [[NSDraggingItem alloc] initWithPasteboardWriter:item];
+      [di setDraggingFrame:NSMakeRect(p.x - 12, p.y - 12, 24, 24) contents:[NSImage imageNamed:NSImageNameMultipleDocuments]];
+      [drag addObject:di];
+    }
+    view.dragResult = 0;
+    if (![view beginDraggingSessionWithItems:drag event:event source:view]) return -1;
+    [view enqueuePointerFromEvent:event phase:3U buttonNumber:0 useActiveSeq:YES];
+    return 1;
+}
+
 int32_t nb_host_transfer(int64_t window, int32_t kind, const uint8_t *png, int32_t n,
                          const uint16_t *paths, int32_t units, const uint16_t *text, int32_t length) {
   @autoreleasepool {
@@ -4751,22 +4773,8 @@ int32_t nb_host_transfer(int64_t window, int32_t kind, const uint8_t *png, int32
     NSArray *items = nb_transfer_items([NSData dataWithBytes:png length:n],
         [NSString stringWithCharacters:paths length:units], s);
     if (!kind) return nb_write_data(NSPasteboard.generalPasteboard, items);
-    NSEvent *event = view.dragEvent;
-    if (!items.count || !event || !view.winCtx.activePointerSeqs[@0] ||
-        (kind == 2 && ![items.firstObject setString:s forType:NSPasteboardTypeURL])) return -1;
-    NSPoint p = [view convertPoint:event.locationInWindow fromView:nil];
-    p.x = fmin(fmax(p.x, 12), NSWidth(view.bounds) - 12);
-    p.y = fmin(fmax(p.y, 12), NSHeight(view.bounds) - 12);
-    NSMutableArray *drag = [NSMutableArray array];
-    for (NSPasteboardItem *item in items) {
-      NSDraggingItem *di = [[NSDraggingItem alloc] initWithPasteboardWriter:item];
-      [di setDraggingFrame:NSMakeRect(p.x - 12, p.y - 12, 24, 24) contents:[NSImage imageNamed:NSImageNameMultipleDocuments]];
-      [drag addObject:di];
-    }
-    view.dragResult = 0;
-    if (![view beginDraggingSessionWithItems:drag event:event source:view]) return -1;
-    [view enqueuePointerFromEvent:event phase:3U buttonNumber:0 useActiveSeq:YES];
-    return 1;
+    if (kind == 2 && ![items.firstObject setString:s forType:NSPasteboardTypeURL]) return -1;
+    return nb_begin_drag(view,items);
   }
 }
 

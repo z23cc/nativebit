@@ -201,7 +201,6 @@ pub fn Ui::rich_editor(
     overscan_pt=400.0,
     row_key=i => editor.doc.block(i).map_or(0UL, block => block.id),
   )
-  sc.effect(() => list.set_viewport_h(inside().to_double()) |> ignore)
   // The field is the one stop of Tab.
   self.scene().set_control_flags(list.node().id(), @engine.ctrl_virtual_list)
   |> ignore
@@ -242,6 +241,13 @@ pub fn Ui::rich_editor(
       Some(() => open(link))
     },
   )
+  sc.effect(() => {
+    let height = inside()
+    if sc.graph().untrack(focused) {
+      places.keep_in_sight()
+    }
+    list.set_viewport_h(height.to_double()) |> ignore
+  })
   rows.over_link = () => {
     on_link is Some(_) &&
     editor.is_locked() &&

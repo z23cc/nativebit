@@ -470,3 +470,30 @@ test "a list that is not shown takes no key" {
     assert_eq(editor.draw(), "/he⏎|")
   }
 }
+
+///|
+test "a list goes with its text when the page around the editor scrolls" {
+  let page = menu_page("abc", height=200.0)
+  let { driver, editor, .. } = page
+  let scope = driver.root_scope()
+  Ui::new(driver, scope).add_box(
+    scope,
+    page.around,
+    4UL,
+    layout=column_layout().with_h(Pt(1200.0)),
+  )
+  |> ignore
+  page.frame()
+  page.click((0, 3))
+  page.type_each(" @")
+  let scroll = dy => {
+    ignore(driver.push_scroll(450.0, 600.0, 0.0, dy))
+    page.frame()
+  }
+  scroll(20.0)
+  assert_true(page.listed() != "")
+  scroll(280.0)
+  assert_eq(page.listed(), "")
+  page.press(@engine.vk_return, @engine.sel_insert_newline, false)
+  assert_eq(editor.draw(), "abc @⏎|")
+}

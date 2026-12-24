@@ -545,3 +545,38 @@ test "rows show what an edit did to them" {
   let y = (i : Int32) => scene.abs_rect(page.node(i)).unwrap().y
   assert_true(y(0) < y(1) && y(1) < y(2) && y(2) < y(3))
 }
+
+///|
+test "the caret stays in sight when the editor gets lower" {
+  let most : Ref[@signal.Signal[Float]?] = Ref(None)
+  let page = RichPage("a", height=70.0, max_height=() => {
+    most.val.map_or((300.0 : Float), most => most.get())
+  })
+  let { driver, field, .. } = page
+  most.val = Some(driver.root_scope().signal(300.0))
+  let height = to => {
+    most.val.unwrap().set(to)
+    page.frame()
+  }
+  let in_sight = () => {
+    let r = driver.scene().window_rect(field.id()).unwrap()
+    driver.ime_caret_rect() is Some((_, caret)) &&
+    caret.y >= r.y &&
+    caret.y + caret.h <= r.y + r.h
+  }
+  page.click((0, 1))
+  page.keys(Array::make(9, @engine.sel_insert_newline))
+  assert_true(in_sight())
+  height(110.0)
+  assert_true(in_sight())
+  height(300.0)
+  height(90.0)
+  assert_true(in_sight())
+  // Whoever looks at another part goes on with that.
+  ignore(driver.push_scroll(200.0, 80.0, 0.0, -1000.0))
+  page.frame()
+  let top = page.point((0, 0))
+  height(120.0)
+  height(80.0)
+  assert_eq((page.point((0, 0)), in_sight()), (top, false))
+}

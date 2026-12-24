@@ -247,12 +247,10 @@ fn DocView::range_rect(
   guard text_shaper is Some(shaper) &&
     (items.index)(range.0.key) is Some(i) &&
     (items.index)(range.1.key) is Some(j) &&
-    self.driver.settled_node(self.group.id()) is Some(home) &&
-    self.driver.settled_node(self.list.node().id()) is Some(list) else {
+    self.driver.settled_node(self.group.id()) is Some(home) else {
     return None
   }
   let level = home.map.group()
-  let sight = list.rect_in(level)
   let mut out : @nb.Rect? = None
   for item in (items.shown)() {
     let (k, id) = item
@@ -269,7 +267,7 @@ fn DocView::range_rect(
       .map(rect => shown.map.within(level).map_rect(rect))
     }
     for rect in rects {
-      guard rect.intersect(sight) is Some(r) else { continue }
+      guard rect.intersect(shown.clip_in(level)) is Some(r) else { continue }
       out = Some(
         match out {
           Some(o) => {
@@ -647,23 +645,48 @@ fn DocView::show_caret(
     (items.reveal)(i)
     return true
   }
-  let scene = self.driver.scene
-  guard self.driver.settled_node(id) is Some(n) else { return false }
-  let { level, rect, } = GroupRect::of(n)
-  let rect = if scene.text_of(id) is Some(_) {
-    let side = self.driver.graph.untrack(() => self.affinity())
-    scene
-    .text_caret_rect(shaper, id, offset, affinity=side)
-    .map(caret => n.map.within(level).map_rect(caret))
-  } else {
-    Some(rect)
-  }
-  let scrolled = rect is Some(rect) &&
-    self.driver.scroll_to_rect(id, { level, rect, }, None)
+  guard self.driver.settled_node(id) is Some(shown) else { return false }
+  let scrolled = self.focus_rect(shaper, id, offset, shown) is Some(at) &&
+    self.driver.scroll_to_rect(id, at, None)
   if !scrolled {
     self.reveal = 0
   }
   scrolled
+}
+
+///|
+/// Where the focus at an offset of a node is.
+fn DocView::focus_rect(
+  self : DocView,
+  shaper : &@engine.TextLayoutPort,
+  id : @engine.StableId,
+  offset : Int32,
+  shown : @engine.ShownNode,
+) -> GroupRect? {
+  let scene = self.driver.scene
+  let all = GroupRect::of(shown)
+  guard scene.text_of(id) is Some(_) else { return Some(all) }
+  let side = self.driver.graph.untrack(() => self.affinity())
+  scene
+  .text_caret_rect(shaper, id, offset, affinity=side)
+  .map(caret => { ..all, rect: shown.map.within(all.level).map_rect(caret), })
+}
+
+///|
+/// Scrolls for the focus of the selection as `reveal` does, if it is in sight now. Call it before
+/// what can be seen of the texts changes.
+pub fn DocView::keep_in_sight(self : DocView) -> Unit {
+  let items = self.texts()
+  if self.driver.text_shaper is Some(shaper) &&
+    self.driver.graph.untrack(() => self.ends(items)) is Some((_, (i, offset))) &&
+    items.node(i) is Some(id) &&
+    self.driver.settled_node(id) is Some(shown) &&
+    self.focus_rect(shaper, id, offset, shown) is Some({ level, rect, }) &&
+    shown.clip_in(level) is clip &&
+    rect.y < clip.y + clip.h &&
+    rect.y + rect.h > clip.y {
+    self.reveal()
+  }
 }
 
 ///|

@@ -178,6 +178,7 @@ type DocView
 pub fn DocView::caret(Self, (Int32, Int32)?) -> (@engine.StableId, @engine.TextEditState)?
 pub fn DocView::changed(Self) -> Unit
 pub fn DocView::hovered(Self) -> TextPoint?
+pub fn DocView::keep_in_sight(Self) -> Unit
 pub fn DocView::line(Self, Bool, extends~ : Bool) -> Unit
 pub fn DocView::line_edge(Self, Bool) -> TextPoint?
 pub fn DocView::line_end(Self, Bool, extends~ : Bool) -> Unit

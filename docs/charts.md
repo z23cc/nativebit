@@ -94,6 +94,8 @@ Tab 聚焦后用方向键移动，Home 和 End 选首末有效行，Escape 清�
 
 ## 按数值给地图着色
 
-`let map = @charts.regions(json, projection=EqualEarth)` 读取应用传入的 GeoJSON。传入 Polygon、MultiPolygon、Feature 或 FeatureCollection，位置按经度、纬度排列。每个环必须闭合，内环为孔洞，跨日界线的边走短弧。支持 4,096 个区域、合计 200,000 个位置，越界抛出 `MapLimit`，结构或坐标无效抛出 `InvalidGeometry`。
+`let map = @charts.regions(json, projection=EqualEarth)` 读取应用传入的 GeoJSON。传入 Polygon、MultiPolygon、Feature 或 FeatureCollection，位置按经度、纬度排列。每个环必须闭合，内环为孔洞，跨日界线的边走短弧。支持 4,096 个区域、合计 200,000 个输入位置，切分和按 2° 插值后上限为 400,000 个位置，越界抛出 `MapLimit`，结构或坐标无效抛出 `InvalidGeometry`。
 
-`map.map_chart(i => values.get(i)).describe(s => names[s.row])` 按要素顺序取值，缺失值为灰色。指针查看区域，方向键逐区移动。投影只算一次，绘制时按物理像素简化。可选 `Mercator`（纬度限制为 ±85.05113°）、[Equal Earth](https://github.com/d3/d3-geo/blob/main/src/projection/equalEarth.js) 和 [Albers](https://github.com/d3/d3-geo/blob/main/src/projection/conicEqualArea.js)（标准纬线为北纬 20°、50°）。
+`map.map_chart(i => values.get(i)).describe(s => names[s.row])` 按要素顺序取值，缺失值为灰色。指针查看区域，方向键逐区移动。投影只算一次，绘制时按物理像素简化。可选 `Mercator`（纬度限制为 ±85.05113°）、[Equal Earth](https://github.com/d3/d3-geo/blob/main/src/projection/equalEarth.js) 和 [Albers](https://github.com/d3/d3-geo/blob/main/src/projection/conicEqualArea.js)。Feature 的 geometry 为 null 时保留行号，不绘制该行。超出经纬度边界不超过 0.000001° 时取边界值。
+
+`Albers` 从数据选取覆盖全部经度的最短弧的中点作为中央经线，标准纬线取纬度范围的 1/6 和 5/6 处。可用新增的 `AlbersAt(center=-96, south=29.5, north=45.5)` 固定参数，适合美国本土。穷举匹配 `Projection` 时需处理这个分支。

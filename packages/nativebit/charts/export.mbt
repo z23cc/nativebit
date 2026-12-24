@@ -26,8 +26,9 @@ pub fn Frame::svg(self : Frame, family~ : String = "system-ui") -> String {
   )
   if self.clip {
     let b = self.box
+    let id = "plot-\{w}-\{h}-\{b.x}-\{b.y}-\{b.w}-\{b.h}"
     add(
-      "<defs><clipPath id='plot'><rect x='\{b.x}' y='\{b.y}' width='\{b.w}' height='\{b.h}'/></clipPath></defs><g clip-path='url(#plot)'>",
+      "<defs><clipPath id='\{id}'><rect x='\{b.x}' y='\{b.y}' width='\{b.w}' height='\{b.h}'/></clipPath></defs><g clip-path='url(#\{id})'>",
     )
   }
   let paint = (attr : String, c : @nb.Color) => {

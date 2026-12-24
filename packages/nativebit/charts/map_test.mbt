@@ -56,7 +56,8 @@ test "date line splits, polar vertices stay finite, malformed rings fail" {
       projection~,
     )
     let f = p.map_chart(_ => None).frame(400, 300)
-    assert_true(f.nearest(200, 138) is None)
+    // The automatic meridian centers this ring at 180°, away from the cut.
+    assert_eq(f.nearest(200, 138) is Some(_), projection is Albers)
     assert_eq(f.hits.length(), 1)
     let pole = @charts.regions(
       {
@@ -131,4 +132,59 @@ test "map reads region names and values in feature order" {
   assert_true(d.focus_id(node.id()))
   live_key(d, @engine.vk_right)
   assert_chart_ax(d, node, "East 1", focused=true)
+}
+
+///|
+test "null geometries retain their slots and tiny coordinate overshoots clamp" {
+  let empty : Json = { "type": "Feature", "geometry": Json::null() }
+  let no_shape = @charts.regions(empty, projection=Albers)
+    .map_chart(_ => Some(1))
+    .frame(200, 200)
+  assert_true(no_shape.hits.is_empty())
+  let geo = @charts.regions({
+    "type": "FeatureCollection",
+    "features": [
+      empty,
+      {
+        "type": "Feature",
+        "geometry": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [178, 88],
+              [180.00000000000003, 88],
+              [180, 90.0000001],
+              [178, 90],
+              [178, 88],
+            ],
+          ],
+        },
+      },
+    ],
+  })
+  let f = geo.map_chart(i => Some(i.to_double())).frame(200, 200)
+  assert_eq(f.hits.length(), 1)
+  assert_eq(f.hits[0].row, 1)
+}
+
+///|
+test "subdivision is bounded even on long zigzags" {
+  let coords : Array[Json] = Array::makei(5001, i => {
+    if i % 2 == 0 {
+      [0, 0]
+    } else {
+      [170, 10]
+    }
+  })
+  assert_true(
+    (Ok(
+      @charts.regions({
+        "type": "Polygon",
+        "coordinates": [Json::array(coords)],
+      }),
+    ) catch {
+      e => Err(e)
+    })
+    is Err(@charts.MapLimit),
+  )
 }

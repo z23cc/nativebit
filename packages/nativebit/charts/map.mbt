@@ -3,6 +3,7 @@ pub(all) enum Projection {
   Mercator
   EqualEarth
   Albers
+  AlbersAt(center~ : Double, south~ : Double, north~ : Double)
 }
 
 ///|
@@ -18,7 +19,12 @@ struct Regions {
 }
 
 ///|
-fn Projection::project(self : Projection, p : @vector.Point) -> @vector.Point {
+fn Projection::project(
+  self : Projection,
+  p : @vector.Point,
+  a : Double,
+  b : Double,
+) -> @vector.Point {
   let rad = @math.PI / 180.0
   let x = p.x * rad
   let y = p.y * rad
@@ -37,11 +43,14 @@ fn Projection::project(self : Projection, p : @vector.Point) -> @vector.Point {
         y: -t * (1.340264 - 0.081106 * u + v * (0.000893 + 0.003796 * u)),
       }
     }
-    Albers => {
-      let a = @math.sin(20.0 * rad)
-      let b = @math.sin(50.0 * rad)
+    Albers | AlbersAt(..) => {
       let n = (a + b) / 2
-      let r = (1.0 + a * b - 2.0 * n * @math.sin(y)).sqrt() / n
+      let c = 1.0 + a * b
+      if n.abs() < 1.0e-7 {
+        let k = c.sqrt()
+        return { x: x * k, y: -@math.sin(y) / k, }
+      }
+      let r = (c - 2.0 * n * @math.sin(y)).max(0).sqrt() / n
       { x: r * @math.sin(n * x), y: r * @math.cos(n * x), }
     }
   }
@@ -75,10 +84,12 @@ fn cut(
 ///|
 /// Unwrap consecutive vertices first. Split each crossing at the same
 /// meridian for shell and holes before projecting either side.
-fn rings(
+fn read_ring(
   raw : Json,
   budget : Ref[Int32],
-) -> Array[Array[@vector.Point]] raise MapError {
+  longs : Array[Double],
+  lats : Extent,
+) -> Array[@vector.Point] raise MapError {
   guard raw is Array(coords) && coords.length() >= 4 else {
     raise InvalidGeometry
   }
@@ -89,11 +100,15 @@ fn rings(
   let mut lat = 0.0
   for pair in coords {
     guard pair is Array([Number(x, ..), Number(y, ..), ..]) &&
-      x.abs() <= 180 &&
-      y.abs() <= 90 else {
+      x.abs() <= 180.000001 &&
+      y.abs() <= 90.000001 else {
       raise InvalidGeometry
     }
-    if ring.last() is Some(p) {
+    let x = x.clamp(min=-180, max=180)
+    let y = y.clamp(min=-90, max=90)
+    longs.push(x)
+    lats.add(y)
+    if ring.last() is Some(p) && !(p.y == y && y.abs() == 90) {
       let dx = x + offset - p.x
       if dx > 180 {
         offset -= 360
@@ -117,11 +132,23 @@ fn rings(
     ring.push({ x: last.x, y: pole, })
     ring.push({ x: first.x, y: pole, })
   }
-  if ring.all(p => p.x.abs() <= 180) {
-    return [ring]
+  ring
+}
+
+///|
+fn split_ring(
+  ring : Array[@vector.Point],
+  center : Double,
+) -> Array[Array[@vector.Point]] {
+  if ring.all(p => (p.x - center).abs() <= 180) {
+    if center == 0 {
+      return [ring]
+    }
+    return [ring.map(p => @vector.Point::{ ..p, x: p.x - center, })]
   }
   let out = []
-  for shift in [-360.0, 0.0, 360.0] {
+  for turn in -2..<=2 {
+    let shift = center + turn.to_double() * 360
     let piece = cut(cut(ring, shift - 180, true), shift + 180, false)
     if piece.length() >= 3 {
       out.push(piece.map(p => @vector.Point::{ ..p, x: p.x - shift, }))
@@ -145,9 +172,15 @@ pub fn regions(
   let budget = Ref(200000)
   let xs = Extent::{ lo: @double.infinity, hi: -@double.infinity, }
   let ys = Extent::{ lo: @double.infinity, hi: -@double.infinity, }
+  let longs = []
+  let lats = Extent::{ lo: @double.infinity, hi: -@double.infinity, }
   let parts = []
   for f in features {
     let geo = match f {
+      { "type": String("Feature"), "geometry": Null, .. } => {
+        parts.push([])
+        continue
+      }
       { "type": String("Feature"), "geometry": g, .. } => g
       _ => f
     }
@@ -160,22 +193,73 @@ pub fn regions(
     for poly in polys {
       guard poly is Array(rs) && !rs.is_empty() else { raise InvalidGeometry }
       for r in rs {
-        for piece in rings(r, budget) {
-          paths.push(
-            piece.map(p => {
-              let q = projection.project(p)
-              xs.add(q.x)
-              ys.add(q.y)
-              q
-            }),
-          )
-        }
+        paths.push(read_ring(r, budget, longs, lats))
       }
     }
-    if paths.is_empty() {
-      raise InvalidGeometry
-    }
+    guard !paths.is_empty() else { raise InvalidGeometry }
     parts.push(paths)
+  }
+  guard !parts.is_empty() else { raise InvalidGeometry }
+  let (center, south, north) = match projection {
+    Albers if !longs.is_empty() => {
+      // The shortest covering arc is the complement of the widest gap.
+      longs.sort()
+      let mut gap = -1.0
+      let mut mid = 0.0
+      let mut prev = longs[longs.length() - 1] - 360
+      for x in longs {
+        if x - prev > gap {
+          gap = x - prev
+          mid = x + (360 - gap) / 2
+        }
+        prev = x
+      }
+      let d = (lats.hi - lats.lo) / 6
+      (if mid > 180 { mid - 360 } else { mid }, lats.lo + d, lats.hi - d)
+    }
+    AlbersAt(center~, south~, north~) => {
+      guard center.abs() <= 180 && south > -90 && north < 90 && south < north else {
+        raise InvalidGeometry
+      }
+      (center, south, north)
+    }
+    _ => (0.0, 0.0, 0.0)
+  }
+  let a = @math.sin(south * @math.PI / 180)
+  let b = @math.sin(north * @math.PI / 180)
+  let mut remaining = 400000
+  for row, paths in parts {
+    let projected = []
+    for path in paths {
+      for piece in split_ring(path, center) {
+        let line = []
+        let mut p = piece[piece.length() - 1]
+        for q in piece {
+          let dx = q.x - p.x
+          let dy = q.y - p.y
+          let steps = ((dx * dx + dy * dy).sqrt() / 2).ceil().to_int().max(1)
+          remaining -= steps
+          guard remaining >= 0 else { raise MapLimit }
+          for i in 0..<steps {
+            let t = i.to_double() / steps.to_double()
+            let v = projection.project(
+              { x: p.x + t * dx, y: p.y + t * dy, },
+              a,
+              b,
+            )
+            xs.add(v.x)
+            ys.add(v.y)
+            line.push(v)
+          }
+          p = q
+        }
+        projected.push(line)
+      }
+    }
+    parts[row] = projected
+  }
+  if longs.is_empty() {
+    return { parts, bounds: { x: 0, y: 0, w: 1, h: 1, }, }
   }
   guard xs.hi > xs.lo && ys.hi > ys.lo else { raise InvalidGeometry }
   {
@@ -211,8 +295,8 @@ fn Frame::regions(
   let dy = b.y + (b.h - 24 - r.h * k) / 2
   let values = Array::makei(geo.parts.length(), m.value)
   let ext = Extent::{ lo: @double.infinity, hi: -@double.infinity, }
-  for v in values {
-    if v is Some(n) && finite(n) {
+  for i, v in values {
+    if !geo.parts[i].is_empty() && v is Some(n) && finite(n) {
       ext.add(n)
     }
   }
@@ -224,6 +308,9 @@ fn Frame::regions(
   }
   let tol = 0.6 / scale.max(1)
   for row, rings in geo.parts {
+    if rings.is_empty() {
+      continue
+    }
     let path = @vector.Path::new()
     for ring in rings {
       let pts : Array[@vector.Point] = []

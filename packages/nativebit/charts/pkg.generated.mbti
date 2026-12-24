@@ -163,6 +163,7 @@ pub(all) enum Projection {
   Mercator
   EqualEarth
   Albers
+  AlbersAt(center~ : Double, south~ : Double, north~ : Double)
 }
 
 type Regions

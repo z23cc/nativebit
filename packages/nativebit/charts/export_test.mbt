@@ -66,3 +66,18 @@ test "export reads the displayed frame after a domain change" {
   let rendered = @vector.parse_svg(current.svg())
   assert_eq(rendered.width, 300.0)
 }
+
+///|
+test "two inline charts refer to their own plot clips" {
+  let p = @charts.line_chart(4, i => Some(i.to_double()))
+  let clip_id = (s : String) => {
+    s.split("clipPath id='").to_array()[1].split("'").to_array()[0].to_owned()
+  }
+  let a = p.frame(200, 150, domain=(1, 3)).svg()
+  let b = p.frame(400, 150, domain=(1, 3)).svg()
+  let first = clip_id(a)
+  let second = clip_id(b)
+  assert_true(first != second)
+  assert_true(a.contains("url(#\{first})"))
+  assert_true(b.contains("url(#\{second})"))
+}

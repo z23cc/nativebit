@@ -2,7 +2,7 @@
 /// Role, allowed node flags, least and greatest row_index: the table
 /// `scripts/check_wire_abi_parity.py` holds against the C validator.
 let nbax_v6_rules : Array[(UInt32, UInt32, Int32, Int32)] = [
-  (25U, 0x237U, -1, -1),
+  (25U, 0x1C237U, -1, -1),
   (26U, 0x277U, -1, -1),
   (27U, 0x337U, -1, -1),
   (28U, 0x223BU, 0, 10000),
@@ -46,19 +46,34 @@ fn nbax_v6_write_flags(bytes : FixedArray[Byte], flags : UInt32) -> Unit {
 ///|
 test "NBAX v6 decoder enforces each new role's flags and row_index range" {
   let snap = nbax_v4_snapshot([nbax_v4_node(1UL, Button, label="x")])
-  let bytes = @host.encode_nbax_v6(snap, 1U, Map([])).bytes
-  assert_eq((bytes[4], bytes[5]), (b'\x06', b'\x00'))
+  let bytes = @host.encode_nbax_v7(snap, 1U, Map([])).bytes
+  assert_eq((bytes[4], bytes[5]), (b'\x07', b'\x00'))
   let record = nbax_v4_record_offset(0)
   let role_at = record + nbax_v4_role_offset
   let row_at = record + nbax_v4_row_index_offset
   for rule in nbax_v6_rules {
     let (role, mask, row_min, row_max) = rule
+    let bytes = if role == 36U {
+      @host.encode_nbax_v7(
+        nbax_v4_snapshot([
+          nbax_v4_node(
+            1UL,
+            TreeItem(selected=false, active=false, expanded=None),
+            label="x",
+          ),
+        ]),
+        1U,
+        Map([]),
+      ).bytes
+    } else {
+      bytes
+    }
     nbax_v4_write_u32(bytes, role_at, role)
     nbax_v4_write_u32(bytes, row_at, row_max.reinterpret_as_uint())
     for flags in 0U..<0x8000U {
       nbax_v6_write_flags(bytes, flags)
       let valid = nbax_v6_valid_flags(role, mask, flags)
-      if (@host.decode_nbax_v6(bytes) is Ok(_)) != valid {
+      if (@host.decode_nbax_v7(bytes) is Ok(_)) != valid {
         fail("role \{role}, flags \{flags}: expected valid=\{valid}")
       }
     }
@@ -66,7 +81,7 @@ test "NBAX v6 decoder enforces each new role's flags and row_index range" {
     for row in [-2147483648, -2, -1, 0, 1, 2, 9999, 10000, 10001, 0x7FFF_FFFF] {
       nbax_v4_write_u32(bytes, row_at, row.reinterpret_as_uint())
       assert_eq(
-        @host.decode_nbax_v6(bytes) is Ok(_),
+        @host.decode_nbax_v7(bytes) is Ok(_),
         row >= row_min && row <= row_max,
         msg="role \{role}, row \{row}",
       )
@@ -74,15 +89,15 @@ test "NBAX v6 decoder enforces each new role's flags and row_index range" {
   }
   nbax_v4_write_u32(bytes, row_at, 1U)
   nbax_v4_write_u32(bytes, role_at, 37U)
-  assert_true(@host.decode_nbax_v6(bytes) is Err(_))
+  assert_true(@host.decode_nbax_v7(bytes) is Err(_))
   // A Slider's row_count is its two step sizes; any other role counts rows in it.
   for count in [0U, 10000U, 10000U << 16, 10001U, 10001U << 16, 0xFFFF_FFFFU] {
     let valid = (count & 0xFFFFU) <= 10000U && count >> 16 <= 10000U
     nbax_v4_write_u32(bytes, row_at + 4, count)
     nbax_v4_write_u32(bytes, role_at, 28U)
-    assert_eq(@host.decode_nbax_v6(bytes) is Ok(_), valid, msg="steps \{count}")
+    assert_eq(@host.decode_nbax_v7(bytes) is Ok(_), valid, msg="steps \{count}")
     nbax_v4_write_u32(bytes, role_at, 34U)
-    assert_true(@host.decode_nbax_v6(bytes) is Ok(_))
+    assert_true(@host.decode_nbax_v7(bytes) is Ok(_))
   }
 }
 
@@ -132,8 +147,8 @@ test "NBAX v6 round-trips every new role with its state" {
       nbax_v4_node((i + 1).to_uint64(), entry.0, row_index=entry.1)
     }),
   )
-  let bytes = @host.encode_nbax_v6(snap, 1U, Map([]), is_focusable=_ => true).bytes
-  let nodes = @host.decode_nbax_v6(bytes).unwrap().nodes
+  let bytes = @host.encode_nbax_v7(snap, 1U, Map([]), is_focusable=_ => true).bytes
+  let nodes = @host.decode_nbax_v7(bytes).unwrap().nodes
   assert_eq(nodes.map(n => (n.role, n.row_index, n.flags)), roles)
   // The element-side bits rebuild the same payload.
   for entry in roles {
@@ -160,8 +175,8 @@ test "NBAX v6 encoder drops what a new role cannot carry and clamps its row_inde
     let value = if role is Link { "" } else { "42%" }
     let node = nbax_v4_node(1UL, role, row_index=declared, value~)
     let snap = nbax_v4_snapshot([{ ..node, pressable: true, settable: true, }])
-    let bytes = @host.encode_nbax_v6(snap, 1U, Map([]), is_invalid=_ => true).bytes
-    let got = @host.decode_nbax_v6(bytes).unwrap().nodes[0]
+    let bytes = @host.encode_nbax_v7(snap, 1U, Map([]), is_invalid=_ => true).bytes
+    let got = @host.decode_nbax_v7(bytes).unwrap().nodes[0]
     assert_eq((got.row_index, got.flags), (row_index, flags), msg="\{declared}")
     assert_eq(got.inline_value, if flags >= 0x10U { value } else { "" })
     // A disabled control offers nothing, and step sizes out of range are unknown.
@@ -172,8 +187,8 @@ test "NBAX v6 encoder drops what a new role cannot carry and clamps its row_inde
       settable: true,
       row_count: 20000,
     }
-    let bytes = @host.encode_nbax_v6(nbax_v4_snapshot([off]), 1U, Map([])).bytes
-    let got = @host.decode_nbax_v6(bytes).unwrap().nodes[0]
+    let bytes = @host.encode_nbax_v7(nbax_v4_snapshot([off]), 1U, Map([])).bytes
+    let got = @host.decode_nbax_v7(bytes).unwrap().nodes[0]
     assert_eq(got.flags & 0x2608U, 0U)
     assert_eq(got.row_count, if role is Slider { 0 } else { 20000 })
   }
@@ -188,70 +203,8 @@ test "NBAX v6 keeps the v5 error relation and lets a new role own a tooltip" {
     nbax_v4_node(4UL, Tooltip, row_index=2),
     nbax_v4_node(5UL, ErrorMessage, row_index=2),
   ])
-  let bytes = @host.encode_nbax_v6(snap, 1U, Map([]), is_invalid=_ => true).bytes
-  let nodes = @host.decode_nbax_v6(bytes).unwrap().nodes
+  let bytes = @host.encode_nbax_v7(snap, 1U, Map([]), is_invalid=_ => true).bytes
+  let nodes = @host.decode_nbax_v7(bytes).unwrap().nodes
   assert_eq(nodes[0].flags, 0x801U)
   assert_eq(nodes.map(n => n.row_index), [-1, 0, -1, 2, -1])
-}
-
-///|
-test "NBAX v1 through v5 publish a new role as its older fallback" {
-  let cases : Array[(@host.AxRole, @host.AxRole, Bool)] = [
-    (Link, Button, true),
-    (ToggleButton(true), Button, true),
-    (Disclosure(true), Button, true),
-    (Slider, Group, true),
-    (ProgressBar, Group, false),
-    (Separator, Group, false),
-    (Toolbar, Group, false),
-    (MenuBar, Group, false),
-    (Image, Group, false),
-    (Heading, StaticText, false),
-    (Tree, List, true),
-    (TreeItem(selected=true, active=false, expanded=Some(true)), Row, true),
-  ]
-  let snapshot = pick => {
-    let nodes = cases.mapi((i, entry) => {
-      let (role, row_index, pressable) = pick(entry)
-      {
-        ..nbax_v4_node((i + 1).to_uint64(), role, row_index~, label="x"),
-        pressable,
-      }
-    })
-    nbax_v4_snapshot(nodes)
-  }
-  let new : @host.AxSnapshot = snapshot(entry => (entry.0, 3, true))
-  let old : @host.AxSnapshot = snapshot(entry => (entry.1, -1, entry.2))
-  let none : Map[UInt64, String] = Map([])
-  assert_eq(
-    @host.encode_nbax_v1(new, 1U, none).bytes,
-    @host.encode_nbax_v1(old, 1U, none).bytes,
-  )
-  assert_eq(
-    @host.encode_nbax_v2(new, 1U, none).bytes,
-    @host.encode_nbax_v2(old, 1U, none).bytes,
-  )
-  assert_eq(
-    @host.encode_nbax_v3(new, 1U, none).bytes,
-    @host.encode_nbax_v3(old, 1U, none).bytes,
-  )
-  assert_eq(
-    @host.encode_nbax_v4(new, 1U, none).bytes,
-    @host.encode_nbax_v4(old, 1U, none).bytes,
-  )
-  let v5 = @host.encode_nbax_v5(new, 1U, none).bytes
-  assert_eq(v5, @host.encode_nbax_v5(old, 1U, none).bytes)
-  assert_true(@host.decode_nbax_v5(v5) is Ok(_))
-  assert_true(@host.decode_nbax_v6(v5) is Err(_))
-}
-
-///|
-test "NBAX v6 handshake requires the whole capability chain" {
-  let all = 2048U | 4096U | 8192U | 16384U | 32768U
-  assert_eq(@host.shell_cap_nbax_v6, 32768U)
-  @host.check_nbax_v6(all)
-  let v5_host = Ok(@host.check_nbax_v6(all ^ 32768U)) catch { e => Err(e) }
-  assert_true(v5_host is Err(ProtocolMismatch("NBAX", 6U, 5U)))
-  let v2_host = Ok(@host.check_nbax_v6(all ^ 4096U)) catch { e => Err(e) }
-  assert_true(v2_host is Err(ProtocolMismatch("NBAX", 6U, 2U)))
 }

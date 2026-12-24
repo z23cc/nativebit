@@ -208,7 +208,7 @@ pub fn[A] SignalWebExtEntry::stat(
   guard self.entry.web is Some(web) else { return 0 }
   match kind {
     4 =>
-      match web.driver().encode_ax_packet_v6(self.entry.ax_rev) {
+      match web.driver().encode_ax_packet_v7(self.entry.ax_rev) {
         Some(p) if p.length() >= @host.nbax_header_bytes =>
           p[16].to_int() |
           (p[17].to_int() << 8) |

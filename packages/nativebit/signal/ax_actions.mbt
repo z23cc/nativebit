@@ -31,13 +31,12 @@ priv struct AxOffer {
 priv struct AxOffers {
   rev : UInt32
   /// The role the packet's version carries for a declared one.
-  lower : (AxRole) -> AxRole
   nodes : Map[UInt64, AxOffer]
 }
 
 ///|
 fn AxOffers::none() -> AxOffers {
-  { rev: 0U, lower: r => r, nodes: Map([]), }
+  { rev: 0U, nodes: Map([]), }
 }
 
 ///|
@@ -46,7 +45,6 @@ priv struct AxRequest {
   kind : Int32
   id : UInt64
   offer : AxOffer
-  lower : (AxRole) -> AxRole
   /// The text of a SetValue.
   value : String
   /// The target of a SetRange, `0.0` to `1.0`.
@@ -83,7 +81,7 @@ fn ax_can(abilities : UInt32, kind : Int32) -> Bool {
 }
 
 ///|
-/// The packet last encoded with `encode_ax_publish_packet_v6` becomes the one an AX request is
+/// The packet last encoded with `encode_ax_publish_packet_v7` becomes the one an AX request is
 /// held against. Call it when the window took that packet; a refused or throttled one leaves the
 /// previous offers in force, because the client still holds the previous tree.
 pub fn SceneDriver::ax_published(self : SceneDriver) -> Unit {
@@ -124,11 +122,10 @@ fn SceneDriver::ax_abilities(
   self : SceneDriver,
   id : @engine.StableId,
   role : AxRole?,
-  lower : (AxRole) -> AxRole,
   enabled : Bool,
   click : Bool,
 ) -> UInt32 {
-  let wire = role.map(lower)
+  let wire = role
   if !enabled || (wire is Some(r) && r.is_passive()) {
     return 0U
   }
@@ -140,7 +137,7 @@ fn SceneDriver::ax_abilities(
   let mut can = 0U
   // Either handler of a disclosure answers for both.
   let opens = role is Some(Disclosure(_)) && (expand || click)
-  if (click && !(wire is Some(Slider(_) | Tree))) || opens {
+  if (click && !(wire is Some(Slider(_) | SpinButton(_) | Tree))) || opens {
     can = can | (1U << AX_PRESS)
   }
   let newer = role is Some(r) && r.code() > 24U
@@ -148,10 +145,11 @@ fn SceneDriver::ax_abilities(
     (expand && (!newer || role is Some(TreeItem({ expanded: Some(_), .. })))) {
     can = can | (1U << AX_EXPAND) | (1U << AX_COLLAPSE)
   }
-  if self.fields.contains(k) && !(wire is Some(r) && r.code() > 24U) {
+  if self.fields.contains(k) &&
+    (!(wire is Some(r) && r.code() > 24U) || wire is Some(SpinButton(_))) {
     can = can | (1U << AX_SET_VALUE)
   }
-  if role is Some(Slider(_)) {
+  if role is Some(Slider(_) | SpinButton(_)) {
     if step {
       can = can | (1U << AX_INCREMENT) | (1U << AX_DECREMENT)
     }
@@ -168,7 +166,6 @@ fn SceneDriver::stage_ax_offers(
   self : SceneDriver,
   rev : UInt32,
   nodes : Array[AxRec],
-  lower : (AxRole) -> AxRole,
 ) -> Unit {
   let offers : Map[UInt64, AxOffer] = Map([])
   for node in nodes {
@@ -179,7 +176,7 @@ fn SceneDriver::stage_ax_offers(
     }
     offers[node.packed_id] = { binding, can: node.can, since, }
   }
-  self.ax_staged = { rev, lower, nodes: offers, }
+  self.ax_staged = { rev, nodes: offers, }
 }
 
 ///|
@@ -234,14 +231,7 @@ pub fn SceneDriver::push_ax_action_packed(
   rev~ : UInt32 = 0U,
 ) -> Bool {
   guard self.ax_offer(packed_id, rev) is Some(offer) else { return false }
-  let request : AxRequest = {
-    kind,
-    id: packed_id,
-    offer,
-    lower: self.ax_acked.lower,
-    value,
-    position,
-  }
+  let request : AxRequest = { kind, id: packed_id, offer, value, position, }
   guard self.begin_consume(Ax(request)) else { return true }
   let result = self.apply_ax(request)
   self.end_consume()
@@ -270,7 +260,6 @@ fn SceneDriver::ax_stands(self : SceneDriver, request : AxRequest) -> Bool {
       self.ax_abilities(
         id,
         self.ax_declared(request.id),
-        request.lower,
         !self.control_disabled(id),
         self.ax_clicks(id),
       ),

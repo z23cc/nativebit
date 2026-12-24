@@ -76,20 +76,17 @@ NB_STATIC_ASSERT(NB_AX_NODE_FLAG_EXPANDED == 0x100U, "NBAX expanded flag");
 NB_STATIC_ASSERT(NB_AX_NODE_FLAG_ACTIVE == 0x400U, "NBAX active flag");
 NB_STATIC_ASSERT(NB_AX_ACTION_EXPAND == 4U, "NBAX expand action");
 NB_STATIC_ASSERT(NB_AX_ACTION_COLLAPSE == 5U, "NBAX collapse action");
-NB_STATIC_ASSERT(NB_SHELLCAP_NBAX_V3 == 4096U, "NBAX v3 shell capability");
-NB_STATIC_ASSERT(NB_SHELLCAP_NBAX_V4 == 8192U, "NBAX v4 shell capability");
-NB_STATIC_ASSERT(NB_SHELLCAP_NBAX_V5 == 16384U, "NBAX v5 shell capability");
-NB_STATIC_ASSERT(NB_AX_VERSION_V6 == 6U, "NBAX v6 version");
+NB_STATIC_ASSERT(NB_AX_VERSION_V7 == 7U, "NBAX v7 version");
 NB_STATIC_ASSERT(NB_AX_ROLE_LINK == 25U, "NBAX link role");
 NB_STATIC_ASSERT(NB_AX_ROLE_TREE_ITEM == 36U, "NBAX tree item role");
-NB_STATIC_ASSERT(NB_AX_ROLE_MAX_V6 == 36U, "NBAX v6 role maximum");
-NB_STATIC_ASSERT(NB_AX_NODE_MASK_V6 == 0x3FFFU, "NBAX v6 flag mask");
+NB_STATIC_ASSERT(NB_AX_ROLE_MAX_V7 == 45U, "NBAX v7 role maximum");
+NB_STATIC_ASSERT(NB_AX_NODE_MASK_V7 == 0x3FFFFU, "NBAX v7 flag mask");
 NB_STATIC_ASSERT(NB_AX_NODE_FLAG_EXPANDABLE == 0x1000U, "NBAX expandable flag");
 NB_STATIC_ASSERT(NB_AX_NODE_FLAG_STEPPABLE == 0x2000U, "NBAX steppable flag");
 NB_STATIC_ASSERT(NB_AX_ACTION_INCREMENT == 6U, "NBAX increment action");
 NB_STATIC_ASSERT(NB_AX_ACTION_DECREMENT == 7U, "NBAX decrement action");
 NB_STATIC_ASSERT(NB_AX_ACTION_SET_RANGE == 8U, "NBAX set range action");
-NB_STATIC_ASSERT(NB_SHELLCAP_NBAX_V6 == 32768U, "NBAX v6 shell capability");
+NB_STATIC_ASSERT(NB_SHELLCAP_NBAX_V7 == 65536U, "NBAX v7 shell capability");
 
 // The v6 rules, written out independently of nb_ax_wire.h. nbax_v6_wire_test.mbt and
 // test_web_js_unit.mjs hold the same table against the MoonBit and JavaScript decoders.
@@ -99,7 +96,7 @@ static const struct {
   int32_t row_min;
   int32_t row_max;
 } v6_roles[] = {
-  {25U, 0x237U, -1, -1},         // Link
+  {25U, 0x1C237U, -1, -1},         // Link
   {26U, 0x277U, -1, -1},         // ToggleButton
   {27U, 0x337U, -1, -1},         // Disclosure
   {28U, 0x223BU, 0, 10000},      // Slider
@@ -113,17 +110,17 @@ static const struct {
   {36U, 0x17B7U, 1, INT32_MAX},  // TreeItem
 };
 
-static int check_nbax_v6(void) {
+static int check_nbax_v7(void) {
   static const int32_t rows[] = {INT32_MIN, -2, -1, 0, 1, 2, 9999, 10000, 10001, INT32_MAX};
   for (size_t i = 0; i < sizeof(v6_roles) / sizeof(v6_roles[0]); ++i) {
     uint32_t role = v6_roles[i].role;
     for (uint32_t version = 1U; version <= 7U; ++version) {
       for (uint32_t flags = 0; flags <= 0x7FFFU; ++flags) {
-        int valid = version == 6U && (flags & ~v6_roles[i].mask) == 0U &&
+        int valid = version == 7U && (flags & ~v6_roles[i].mask) == 0U &&
                     ((flags & 0x2608U) == 0U || (flags & 1U) != 0U) &&
                     (role != 36U || (flags & 0x100U) == 0U || (flags & 0x1000U) != 0U);
         if (nb_ax_valid_role_flags((uint16_t)version, role, flags) != valid) {
-          fprintf(stderr, "NBAX v6 node: version=%u role=%u flags=0x%X expected valid=%d\n",
+          fprintf(stderr, "NBAX v7 node: version=%u role=%u flags=0x%X expected valid=%d\n",
                   (unsigned)version, (unsigned)role, (unsigned)flags, valid);
           return 0;
         }
@@ -133,7 +130,7 @@ static int check_nbax_v6(void) {
         int range = role == 28U && (flags & 9U) == 9U;
         if (nb_ax_allows_expand(role, flags) != expand || nb_ax_allows_step(role, flags) != step ||
             nb_ax_allows_set_range(role, flags) != range) {
-          fprintf(stderr, "NBAX v6 action: role=%u flags=0x%X expected expand=%d step=%d range=%d\n",
+          fprintf(stderr, "NBAX v7 action: role=%u flags=0x%X expected expand=%d step=%d range=%d\n",
                   (unsigned)role, (unsigned)flags, expand, step, range);
           return 0;
         }
@@ -142,7 +139,7 @@ static int check_nbax_v6(void) {
     for (size_t r = 0; r < sizeof(rows) / sizeof(rows[0]); ++r) {
       int valid = rows[r] >= v6_roles[i].row_min && rows[r] <= v6_roles[i].row_max;
       if (nb_ax_valid_relation(role, rows[r], 3U, 1U, 1U) != valid) {
-        fprintf(stderr, "NBAX v6 row_index: role=%u index=%d expected valid=%d\n",
+        fprintf(stderr, "NBAX v7 row_index: role=%u index=%d expected valid=%d\n",
                 (unsigned)role, (int)rows[r], valid);
         return 0;
       }
@@ -162,21 +159,22 @@ static int check_nbax_v6(void) {
       if (nb_ax_valid_steps(role, steps[s].row_count) != (steps[s].valid || role != 28U) ||
           nb_ax_small_step(steps[s].row_count) != steps[s].small_step ||
           nb_ax_large_step(steps[s].row_count) != steps[s].large_step) {
-        fprintf(stderr, "NBAX v6 steps: role=%u row_count=%d\n", (unsigned)role, (int)steps[s].row_count);
+        fprintf(stderr, "NBAX v7 steps: role=%u row_count=%d\n", (unsigned)role, (int)steps[s].row_count);
         return 0;
       }
     }
     if (!nb_ax_valid_relation(21U, 0, 1U, role, 1U) || nb_ax_valid_relation(24U, 0, 1U, role, 0x801U)) {
-      fprintf(stderr, "NBAX v6 owner: role=%u must own a tooltip and no error message\n", (unsigned)role);
+      fprintf(stderr, "NBAX v7 owner: role=%u must own a tooltip and no error message\n", (unsigned)role);
       return 0;
     }
   }
-  // Roles 1..24 keep their v5 rules, and 37 is unknown.
-  for (uint32_t role = 0U; role <= 37U; ++role) {
-    if (role > 24U && role < 37U) continue;
-    for (uint32_t flags = 0; flags <= 0x7FFFU; ++flags) {
-      if (nb_ax_valid_role_flags(6U, role, flags) != nb_ax_valid_role_flags(5U, role, flags)) {
-        fprintf(stderr, "NBAX v6 differs from v5: role=%u flags=0x%X\n", (unsigned)role, (unsigned)flags);
+  static const uint32_t masks[] = {0x237,0x237,0x2b7,0x237,0x237,0x2b7,0x20277,0x277,0x2a3b};
+  for (uint32_t role=37; role<=45; ++role) {
+    for (uint32_t flags=0; flags<=0x3ffff; ++flags) {
+      int valid = !(flags & ~masks[role-37]) && ((flags & 1) || !(flags & 0x2608)) &&
+                  (flags & 0x20040) != 0x20040;
+      if (nb_ax_valid_role_flags(7,role,flags) != valid) {
+        fprintf(stderr,"NBAX v7 role=%u flags=%u invalid mask result\n",role,flags);
         return 0;
       }
     }
@@ -189,7 +187,7 @@ static int check_nbax_validators(void) {
     uint16_t version;
     int valid;
   } empty_tree_cases[] = {
-    {0U, 0}, {1U, 1}, {2U, 1}, {3U, 1}, {4U, 1}, {5U, 1}, {6U, 1}, {7U, 0}, {65535U, 0},
+    {0U, 0}, {1U, 0}, {2U, 0}, {3U, 0}, {4U, 0}, {5U, 0}, {6U, 0}, {7U, 1}, {65535U, 0},
   };
   static const struct {
     uint16_t version;
@@ -197,41 +195,74 @@ static int check_nbax_validators(void) {
     uint32_t flags;
     int valid;
   } node_cases[] = {
-    {1U, 1U, 0U, 1},     {1U, 10U, 0x3FU, 1},
-    {2U, 1U, 0U, 1},     {2U, 10U, 0x3FU, 1},
-    {1U, 0U, 0U, 0},     {2U, 0U, 0U, 0},     {2U, 15U, 0U, 0},
-    {1U, 11U, 0U, 0},    {1U, 12U, 0U, 0},    {1U, 13U, 0U, 0},    {1U, 14U, 0U, 0},
-    {2U, 11U, 0U, 1},    {2U, 12U, 0U, 1},    {2U, 13U, 0U, 1},    {2U, 14U, 0U, 1},
-    {2U, 11U, 0x40U, 1}, {2U, 13U, 0x40U, 1}, {2U, 14U, 0x7FU, 1},
-    {2U, 11U, 0x201U, 1}, {2U, 13U, 0x200U, 0}, {2U, 10U, 0x201U, 0},
-    {1U, 10U, 0x40U, 0}, {2U, 10U, 0x40U, 0}, {2U, 12U, 0x40U, 0},
-    {1U, 1U, 0x80U, 0},  {2U, 11U, 0xC0U, 0}, {2U, 14U, 0x80000000U, 0},
-    {0U, 1U, 0U, 0},     {7U, 1U, 0U, 0},     {7U, 11U, 0x40U, 0},
-    {2U, 14U, 0x100U, 0}, {2U, 14U, 0x400U, 0}, {2U, 20U, 0U, 0},
-    {3U, 0U, 0U, 0},     {3U, 21U, 0U, 0},    {3U, 10U, 0x3FU, 1},
-    {3U, 11U, 0x241U, 1}, {3U, 12U, 0x201U, 1}, {3U, 12U, 0x40U, 0},
-    {3U, 13U, 0x241U, 1}, {3U, 14U, 0x241U, 1}, {3U, 10U, 0x201U, 0},
-    {3U, 15U, 0U, 1},     {3U, 15U, 0x81U, 0},
-    {3U, 16U, 0U, 1},     {3U, 16U, 0x281U, 1}, {3U, 16U, 0x200U, 0},
-    {3U, 16U, 0x40U, 0},  {3U, 16U, 0x101U, 0}, {3U, 16U, 0x401U, 0},
-    {3U, 17U, 0U, 1},     {3U, 17U, 0x81U, 0},
-    {3U, 18U, 0U, 1},     {3U, 18U, 0x301U, 1}, {3U, 18U, 0x200U, 0},
-    {3U, 18U, 0x81U, 0},  {3U, 19U, 0U, 1},     {3U, 19U, 0x101U, 0},
-    {3U, 20U, 0U, 1},     {3U, 20U, 0x80U, 1},  {3U, 20U, 0x401U, 1},
-    {3U, 20U, 0x481U, 1}, {3U, 20U, 0x400U, 0}, {3U, 20U, 0x201U, 0},
-    {3U, 20U, 0x801U, 0}, {3U, 20U, 0x80000001U, 0},
-    {4U, 0U, 0U, 0},     {4U, 1U, 0U, 1},     {4U, 24U, 0U, 0},
-    {4U, 10U, 0x3FU, 1}, {4U, 11U, 0x40U, 1}, {4U, 16U, 0x281U, 1},
-    {4U, 18U, 0x301U, 1}, {4U, 20U, 0x481U, 1}, {4U, 20U, 0x400U, 0},
-    {4U, 3U, 0x801U, 0}, {4U, 11U, 0x841U, 0}, {4U, 21U, 0x801U, 0},
-    {5U, 0U, 0U, 0},     {5U, 1U, 0U, 1},     {5U, 11U, 0x40U, 1},
-    {5U, 24U, 0U, 1},    {5U, 24U, 1U, 1},    {5U, 24U, 3U, 0},
-    {5U, 24U, 0x800U, 0}, {5U, 25U, 0U, 0},
-    {5U, 3U, 0x801U, 1}, {5U, 4U, 0x801U, 1}, {5U, 11U, 0x841U, 1},
-    {5U, 13U, 0x801U, 1}, {5U, 14U, 0x801U, 1}, {5U, 18U, 0x801U, 1},
-    {5U, 1U, 0x801U, 0}, {5U, 5U, 0x801U, 0}, {5U, 12U, 0x801U, 0},
-    {5U, 16U, 0x801U, 0}, {5U, 20U, 0x801U, 0}, {5U, 21U, 0x801U, 0},
-    {5U, 3U, 0x1001U, 0},
+    {6U, 1U, 1U, 0},
+    {7U, 1U, 0x0U, 1},
+    {7U, 10U, 0x3FU, 1},
+    {7U, 0U, 0x0U, 0},
+    {7U, 15U, 0x0U, 1},
+    {7U, 11U, 0x0U, 1},
+    {7U, 12U, 0x0U, 1},
+    {7U, 13U, 0x0U, 1},
+    {7U, 14U, 0x0U, 1},
+    {7U, 11U, 0x40U, 1},
+    {7U, 13U, 0x40U, 1},
+    {7U, 14U, 0x7FU, 1},
+    {7U, 11U, 0x201U, 1},
+    {7U, 13U, 0x200U, 0},
+    {7U, 10U, 0x201U, 0},
+    {7U, 10U, 0x40U, 0},
+    {7U, 12U, 0x40U, 0},
+    {7U, 1U, 0x80U, 0},
+    {7U, 11U, 0xC0U, 0},
+    {7U, 14U, 0x80000000U, 0},
+    {7U, 14U, 0x100U, 0},
+    {7U, 14U, 0x400U, 0},
+    {7U, 20U, 0x0U, 1},
+    {7U, 21U, 0x0U, 1},
+    {7U, 11U, 0x241U, 1},
+    {7U, 12U, 0x201U, 1},
+    {7U, 13U, 0x241U, 1},
+    {7U, 14U, 0x241U, 1},
+    {7U, 15U, 0x81U, 0},
+    {7U, 16U, 0x0U, 1},
+    {7U, 16U, 0x281U, 1},
+    {7U, 16U, 0x200U, 0},
+    {7U, 16U, 0x40U, 0},
+    {7U, 16U, 0x101U, 0},
+    {7U, 16U, 0x401U, 0},
+    {7U, 17U, 0x0U, 1},
+    {7U, 17U, 0x81U, 0},
+    {7U, 18U, 0x0U, 1},
+    {7U, 18U, 0x301U, 1},
+    {7U, 18U, 0x200U, 0},
+    {7U, 18U, 0x81U, 0},
+    {7U, 19U, 0x0U, 1},
+    {7U, 19U, 0x101U, 0},
+    {7U, 20U, 0x80U, 1},
+    {7U, 20U, 0x401U, 1},
+    {7U, 20U, 0x481U, 1},
+    {7U, 20U, 0x400U, 0},
+    {7U, 20U, 0x201U, 0},
+    {7U, 20U, 0x801U, 0},
+    {7U, 20U, 0x80000001U, 0},
+    {7U, 24U, 0x0U, 1},
+    {7U, 3U, 0x801U, 1},
+    {7U, 11U, 0x841U, 1},
+    {7U, 21U, 0x801U, 0},
+    {7U, 24U, 0x1U, 1},
+    {7U, 24U, 0x3U, 0},
+    {7U, 24U, 0x800U, 0},
+    {7U, 25U, 0x0U, 1},
+    {7U, 4U, 0x801U, 1},
+    {7U, 13U, 0x801U, 1},
+    {7U, 14U, 0x801U, 1},
+    {7U, 18U, 0x801U, 1},
+    {7U, 1U, 0x801U, 0},
+    {7U, 5U, 0x801U, 0},
+    {7U, 12U, 0x801U, 0},
+    {7U, 16U, 0x801U, 0},
+    {7U, 3U, 0x1001U, 0},
+    {7U, 46U, 0x0U, 0},
   };
   static const struct {
     uint32_t role;
@@ -307,9 +338,9 @@ static int check_nbax_validators(void) {
     }
   }
   for (uint32_t role = 21U; role <= 24U; ++role) {
-    for (uint16_t version = 1U; version <= 5U; ++version) {
+    for (uint16_t version = 1U; version <= 7U; ++version) {
       for (uint32_t flags = 0; flags <= 0x1000U; ++flags) {
-        int min_version = (role <= NB_AX_ROLE_MAX_V4) ? 4U : 5U;
+        int min_version = 7U;
         int valid = version >= min_version && flags <= 1U;
         if (nb_ax_valid_role_flags(version, role, flags) != valid) {
           fprintf(stderr, "NBAX node: version=%u role=%u flags=0x%X expected valid=%d\n",
@@ -334,7 +365,7 @@ static int check_nbax_validators(void) {
 }
 
 int main(void) {
-  if (!check_nbax_validators() || !check_nbax_v6()) {
+  if (!check_nbax_validators() || !check_nbax_v7()) {
     return 1;
   }
   printf("NB_WIRE_ABI_OK\n");
@@ -446,7 +477,7 @@ def web_consumer_mismatches(newest: int | None) -> list[str]:
     declared = re.search(r"^export const AX_VERSION = (\d+);", wire.read_text(encoding="utf-8"), re.MULTILINE)
     problems = []
     if declared is None or int(declared[1]) != newest:
-        problems.append(f"AX_VERSION in {wire.name} is not NB_AX_VERSION_V6={newest}")
+        problems.append(f"AX_VERSION in {wire.name} is not NB_AX_VERSION_V7={newest}")
     for top in ("platform", "bench", "scripts", "templates", "examples", "apps"):
         for path in sorted((REPO_ROOT / top).rglob("*")):
             if path.suffix not in {".mjs", ".js", ".html", ".in"} or "node_modules" in path.parts:
@@ -485,11 +516,7 @@ def main() -> int:
         ("NB_AX_VERSION", "nbax_version"),
         ("NB_WIRE_ABI_VERSION", "wire_abi_version"),
         # NBAX v2 and later are negotiated separately from the v1 baseline handshake.
-        ("NB_AX_VERSION_V2", "nbax_version_v2"),
-        ("NB_AX_VERSION_V3", "nbax_version_v3"),
-        ("NB_AX_VERSION_V4", "nbax_version_v4"),
-        ("NB_AX_VERSION_V5", "nbax_version_v5"),
-        ("NB_AX_VERSION_V6", "nbax_version_v6"),
+        ("NB_AX_VERSION_V7", "nbax_version_v7"),
         ("NB_AX_HEADER_BYTES", "nbax_header_bytes"),
         ("NB_AX_RECORD_BYTES", "nbax_record_bytes"),
         ("NB_AX_ROLE_MAX_V1", "ax_role_max_v1"),
@@ -525,13 +552,13 @@ def main() -> int:
         ("NB_AX_ROLE_HEADING", "ax_role_heading"),
         ("NB_AX_ROLE_TREE", "ax_role_tree"),
         ("NB_AX_ROLE_TREE_ITEM", "ax_role_tree_item"),
-        ("NB_AX_ROLE_MAX_V6", "ax_role_max_v6"),
+        ("NB_AX_ROLE_MAX_V7", "ax_role_max_v7"),
         ("NB_AX_NODE_MASK_V1", "ax_node_mask_v1"),
         ("NB_AX_NODE_MASK_V2", "ax_node_mask_v2"),
         ("NB_AX_NODE_MASK_V3", "ax_node_mask_v3"),
         ("NB_AX_NODE_MASK_V4", "ax_node_mask_v4"),
         ("NB_AX_NODE_MASK_V5", "ax_node_mask_v5"),
-        ("NB_AX_NODE_MASK_V6", "ax_node_mask_v6"),
+        ("NB_AX_NODE_MASK_V7", "ax_node_mask_v7"),
         ("NB_AX_NODE_FLAG_ENABLED", "ax_node_flag_enabled"),
         ("NB_AX_NODE_FLAG_FOCUSED", "ax_node_flag_focused"),
         ("NB_AX_NODE_FLAG_PRESS", "ax_node_flag_press"),
@@ -613,11 +640,7 @@ def main() -> int:
         ("NB_SHELLCAP_SF_SYMBOLS", "shell_cap_sf_symbols"),
         ("NB_SHELLCAP_SYNC_CLIPBOARD", "shell_cap_sync_clipboard"),
         ("NB_SHELLCAP_RELIABLE_AX_DETECTION", "shell_cap_reliable_ax_detection"),
-        ("NB_SHELLCAP_NBAX_V2", "shell_cap_nbax_v2"),
-        ("NB_SHELLCAP_NBAX_V3", "shell_cap_nbax_v3"),
-        ("NB_SHELLCAP_NBAX_V4", "shell_cap_nbax_v4"),
-        ("NB_SHELLCAP_NBAX_V5", "shell_cap_nbax_v5"),
-        ("NB_SHELLCAP_NBAX_V6", "shell_cap_nbax_v6"),
+        ("NB_SHELLCAP_NBAX_V7", "shell_cap_nbax_v7"),
     ]
 
     mismatches: list[str] = []
@@ -630,7 +653,7 @@ def main() -> int:
             mismatches.append(f"missing MoonBit pub let {mbt_name}")
         elif cv != mv:
             mismatches.append(f"mismatch {c_name}={cv} vs {mbt_name}={mv}")
-    mismatches += web_consumer_mismatches(c_vals.get("NB_AX_VERSION_V6"))
+    mismatches += web_consumer_mismatches(c_vals.get("NB_AX_VERSION_V7"))
 
     if mismatches:
         print("WIRE_ABI_PARITY_FAIL:")

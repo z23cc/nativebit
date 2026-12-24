@@ -46,7 +46,7 @@ test "R13 a layer opened from a layer it closes restores to that layer's opener"
     a.set(true)
     lframe(d) |> ignore
     assert_eq(d.scene().focused_id(), d.scene().find_by_key(101UL))
-    assert_true(d.encode_ax_packet_v5(1U) is Some(_))
+    assert_true(d.encode_ax_packet_v7(1U) is Some(_))
     assert_true(d.push_ax_action(1, 102UL))
     assert_true(!a.peek() && b.peek())
     lframe(d) |> ignore

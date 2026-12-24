@@ -194,7 +194,7 @@ test "L AX focus handover commits the composition" {
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_true(driver.frame(shaper) is Staged(_))
   rule_l_focus_at_end(driver, shaper, fa)
-  assert_true(driver.encode_ax_packet_v5(1U) is Some(_))
+  assert_true(driver.encode_ax_packet_v7(1U) is Some(_))
   let session = driver.ime_session()
   assert_true(driver.push_ime_marked("同步", session~))
   assert_true(first.is_composing())

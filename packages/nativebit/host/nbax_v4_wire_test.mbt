@@ -68,12 +68,12 @@ test "NBAX v4 round-trips the new roles and their wire codes" {
     nbax_v4_node(3UL, Status, label="Saved", row_index=-7, enabled=false),
     nbax_v4_node(4UL, ModalDialog, label="Confirm", row_index=42),
   ])
-  let bytes = @host.encode_nbax_v4(snap, 1U, Map([])).bytes
-  assert_eq(@host.nbax_version_v4, (4 : UInt16))
+  let bytes = @host.encode_nbax_v7(snap, 1U, Map([])).bytes
+  assert_eq(@host.nbax_version_v7, (7 : UInt16))
   assert_eq(@host.ax_role_max_v4, 23U)
   assert_eq(@host.ax_node_mask_v4, 0x7FFU)
-  assert_eq((bytes[4], bytes[5]), (b'\x04', b'\x00'))
-  let decoded = @host.decode_nbax_v4(bytes).unwrap()
+  assert_eq((bytes[4], bytes[5]), (b'\x07', b'\x00'))
+  let decoded = @host.decode_nbax_v7(bytes).unwrap()
   let expected : Array[(@host.AxRole, Byte)] = [
     (Button, b'\x02'),
     (Tooltip, b'\x15'),
@@ -120,8 +120,8 @@ test "NBAX v4 decoder allows only the enabled flag on the new roles" {
       let snap = nbax_v4_snapshot([
         nbax_v4_node(1UL, role, enabled=enabled == 1U, label="x"),
       ])
-      let bytes = @host.encode_nbax_v4(snap, 1U, Map([])).bytes
-      let decoded = @host.decode_nbax_v4(bytes).unwrap()
+      let bytes = @host.encode_nbax_v7(snap, 1U, Map([])).bytes
+      let decoded = @host.decode_nbax_v7(bytes).unwrap()
       assert_eq(decoded.nodes[0].flags, enabled)
       for entry in forbidden {
         let (flag, description) = entry
@@ -141,7 +141,7 @@ test "NBAX v4 decoder allows only the enabled flag on the new roles" {
           }
         }
         assert_true(
-          @host.decode_nbax_v4(invalid) is Err(_),
+          @host.decode_nbax_v7(invalid) is Err(_),
           msg="role \{role.to_u32()}, enabled \{enabled}, flag \{description}",
         )
       }
@@ -158,14 +158,14 @@ test "NBAX v4 decoder allows a Tooltip to have any earlier v3 role as owner" {
   }
   let tooltip = nodes.length()
   nodes.push(nbax_v4_node(21UL, Tooltip))
-  let bytes = @host.encode_nbax_v4(nbax_v4_snapshot(nodes), 1U, Map([])).bytes
+  let bytes = @host.encode_nbax_v7(nbax_v4_snapshot(nodes), 1U, Map([])).bytes
   for target in -1..<tooltip {
     nbax_v4_write_u32(
       bytes,
       nbax_v4_record_offset(tooltip) + nbax_v4_row_index_offset,
       target.reinterpret_as_uint(),
     )
-    let decoded = @host.decode_nbax_v4(bytes).unwrap()
+    let decoded = @host.decode_nbax_v7(bytes).unwrap()
     assert_eq(decoded.nodes[tooltip].row_index, target)
   }
 }
@@ -180,8 +180,8 @@ test "NBAX v4 decoder rejects and encoder clears invalid Tooltip owners" {
     nbax_v4_node(5UL, Tooltip, row_index=0),
     nbax_v4_node(6UL, Button),
   ]
-  let bytes = @host.encode_nbax_v4(nbax_v4_snapshot(nodes), 1U, Map([])).bytes
-  assert_eq(@host.decode_nbax_v4(bytes).unwrap().nodes[4].row_index, 0)
+  let bytes = @host.encode_nbax_v7(nbax_v4_snapshot(nodes), 1U, Map([])).bytes
+  assert_eq(@host.decode_nbax_v7(bytes).unwrap().nodes[4].row_index, 0)
   for target in [-2, 1, 2, 3, 4, 5] {
     let invalid = bytes.copy()
     nbax_v4_write_u32(
@@ -189,11 +189,11 @@ test "NBAX v4 decoder rejects and encoder clears invalid Tooltip owners" {
       nbax_v4_record_offset(4) + nbax_v4_row_index_offset,
       target.reinterpret_as_uint(),
     )
-    assert_true(@host.decode_nbax_v4(invalid) is Err(_), msg="owner \{target}")
+    assert_true(@host.decode_nbax_v7(invalid) is Err(_), msg="owner \{target}")
 
     nodes[4] = { ..nodes[4], row_index: target, }
-    let encoded = @host.encode_nbax_v4(nbax_v4_snapshot(nodes), 1U, Map([]))
-    let decoded = @host.decode_nbax_v4(encoded.bytes).unwrap()
+    let encoded = @host.encode_nbax_v7(nbax_v4_snapshot(nodes), 1U, Map([]))
+    let decoded = @host.decode_nbax_v7(encoded.bytes).unwrap()
     assert_eq(decoded.nodes[4].row_index, -1, msg="owner \{target}")
   }
 }
@@ -221,8 +221,8 @@ test "NBAX v4 truncation remaps a retained Tooltip owner and clears a dropped ow
     }
     assert_eq(truncated.nodes.map(node => node.packed_id), expected_ids)
     assert_eq(truncated.nodes[max_nodes - 2].row_index, target)
-    let bytes = @host.encode_nbax_v4(truncated, 1U, Map([])).bytes
-    let decoded = @host.decode_nbax_v4(bytes).unwrap()
+    let bytes = @host.encode_nbax_v7(truncated, 1U, Map([])).bytes
+    let decoded = @host.decode_nbax_v7(bytes).unwrap()
     assert_true(decoded.tree_truncated)
     assert_eq(decoded.nodes[max_nodes - 2].row_index, target)
   }
@@ -242,14 +242,14 @@ test "NBAX v4 encoder strips values and actions from the new roles" {
     (23UL, "hidden"),
   ])
   let packets = [
-    @host.encode_nbax_v4(snap, 1U, Map([]), is_focusable=_ => true),
-    @host.encode_nbax_v4(snap, 1U, previous),
-    @host.encode_nbax_v4(snap, 1U, Map([]), max_inline_value_bytes=0),
+    @host.encode_nbax_v7(snap, 1U, Map([]), is_focusable=_ => true),
+    @host.encode_nbax_v7(snap, 1U, previous),
+    @host.encode_nbax_v7(snap, 1U, Map([]), max_inline_value_bytes=0),
   ]
   for packet in packets {
     assert_eq(packet.external_values.length(), 0)
     assert_eq(packet.next_published_values.length(), 0)
-    let decoded = @host.decode_nbax_v4(packet.bytes).unwrap()
+    let decoded = @host.decode_nbax_v7(packet.bytes).unwrap()
     for node in decoded.nodes {
       assert_eq(node.flags, 1U)
       assert_eq(node.value_mode, @host.ax_value_mode_empty)
@@ -264,7 +264,7 @@ test "panic NBAX v4 encoder rejects a focused Tooltip" {
     [nbax_v4_node(1UL, Tooltip, focused=true)],
     focused_idx=0,
   )
-  ignore(@host.encode_nbax_v4(snap, 1U, Map([])))
+  ignore(@host.encode_nbax_v7(snap, 1U, Map([])))
 }
 
 ///|
@@ -273,7 +273,7 @@ test "panic NBAX v4 encoder rejects a focused Status" {
     [nbax_v4_node(1UL, Status, focused=true)],
     focused_idx=0,
   )
-  ignore(@host.encode_nbax_v4(snap, 1U, Map([])))
+  ignore(@host.encode_nbax_v7(snap, 1U, Map([])))
 }
 
 ///|
@@ -282,7 +282,7 @@ test "panic NBAX v4 encoder rejects a focused ModalDialog" {
     [nbax_v4_node(1UL, ModalDialog, focused=true)],
     focused_idx=0,
   )
-  ignore(@host.encode_nbax_v4(snap, 1U, Map([])))
+  ignore(@host.encode_nbax_v7(snap, 1U, Map([])))
 }
 
 ///|
@@ -292,90 +292,21 @@ test "NBAX v4 preserves the Dialog role and its interactive flags" {
     [{ ..dialog, pressable: true, settable: true, }],
     focused_idx=0,
   )
-  let v3 = @host.encode_nbax_v3(snap, 1U, Map([])).bytes
-  let v4 = @host.encode_nbax_v4(snap, 1U, Map([])).bytes
-  let decoded = @host.decode_nbax_v4(v4).unwrap()
+  let v3 = @host.encode_nbax_v7(snap, 1U, Map([])).bytes
+  let v4 = @host.encode_nbax_v7(snap, 1U, Map([])).bytes
+  let decoded = @host.decode_nbax_v7(v4).unwrap()
   assert_true(decoded.nodes[0].role is Dialog)
   assert_eq(decoded.nodes[0].flags, 0x01FU)
   assert_eq(decoded.nodes[0].inline_value, "Confirm")
   assert_eq(v4[nbax_v4_record_offset(0) + nbax_v4_role_offset], b'\x0A')
-  v3[4] = b'\x04'
-  assert_eq(v4, v3)
-}
-
-///|
-test "NBAX v3 and v4 reject each other's packets and v3 rejects the new roles" {
-  let snap = nbax_v4_snapshot([nbax_v4_node(1UL, Button)])
-  let v3 = @host.encode_nbax_v3(snap, 1U, Map([])).bytes
-  let v4 = @host.encode_nbax_v4(snap, 1U, Map([])).bytes
-  assert_true(@host.decode_nbax_v3(v3) is Ok(_))
-  assert_true(@host.decode_nbax_v4(v4) is Ok(_))
-  assert_true(@host.decode_nbax_v4(v3) is Err(_))
-  assert_true(@host.decode_nbax_v3(v4) is Err(_))
-  for role in 21U..<=23U {
-    nbax_v4_write_u32(v3, nbax_v4_record_offset(0) + nbax_v4_role_offset, role)
-    assert_true(@host.decode_nbax_v3(v3) is Err(_), msg="role \{role}")
-  }
+  v3[4] = b'\x06'
+  assert_true(@host.decode_nbax_v7(v3) is Err(_))
 }
 
 ///|
 test "NBAX v4 decodes an empty tree" {
-  let bytes = @host.encode_nbax_v4(nbax_v4_snapshot([]), 1U, Map([])).bytes
+  let bytes = @host.encode_nbax_v7(nbax_v4_snapshot([]), 1U, Map([])).bytes
   assert_eq(bytes.length(), 32)
-  let decoded = @host.decode_nbax_v4(bytes).unwrap()
+  let decoded = @host.decode_nbax_v7(bytes).unwrap()
   assert_eq((decoded.nodes.length(), decoded.focused_idx), (0, -1))
-}
-
-///|
-test "panic NBAX v1 encoder rejects Tooltip" {
-  let snap = nbax_v4_snapshot([nbax_v4_node(1UL, Tooltip)])
-  ignore(@host.encode_nbax_v1(snap, 1U, Map([])))
-}
-
-///|
-test "panic NBAX v1 encoder rejects Status" {
-  let snap = nbax_v4_snapshot([nbax_v4_node(1UL, Status)])
-  ignore(@host.encode_nbax_v1(snap, 1U, Map([])))
-}
-
-///|
-test "panic NBAX v1 encoder rejects ModalDialog" {
-  let snap = nbax_v4_snapshot([nbax_v4_node(1UL, ModalDialog)])
-  ignore(@host.encode_nbax_v1(snap, 1U, Map([])))
-}
-
-///|
-test "panic NBAX v2 encoder rejects Tooltip" {
-  let snap = nbax_v4_snapshot([nbax_v4_node(1UL, Tooltip)])
-  ignore(@host.encode_nbax_v2(snap, 1U, Map([])))
-}
-
-///|
-test "panic NBAX v2 encoder rejects Status" {
-  let snap = nbax_v4_snapshot([nbax_v4_node(1UL, Status)])
-  ignore(@host.encode_nbax_v2(snap, 1U, Map([])))
-}
-
-///|
-test "panic NBAX v2 encoder rejects ModalDialog" {
-  let snap = nbax_v4_snapshot([nbax_v4_node(1UL, ModalDialog)])
-  ignore(@host.encode_nbax_v2(snap, 1U, Map([])))
-}
-
-///|
-test "panic NBAX v3 encoder rejects Tooltip" {
-  let snap = nbax_v4_snapshot([nbax_v4_node(1UL, Tooltip)])
-  ignore(@host.encode_nbax_v3(snap, 1U, Map([])))
-}
-
-///|
-test "panic NBAX v3 encoder rejects Status" {
-  let snap = nbax_v4_snapshot([nbax_v4_node(1UL, Status)])
-  ignore(@host.encode_nbax_v3(snap, 1U, Map([])))
-}
-
-///|
-test "panic NBAX v3 encoder rejects ModalDialog" {
-  let snap = nbax_v4_snapshot([nbax_v4_node(1UL, ModalDialog)])
-  ignore(@host.encode_nbax_v3(snap, 1U, Map([])))
 }

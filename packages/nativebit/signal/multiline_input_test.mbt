@@ -254,7 +254,7 @@ test "AX SetValue filters user edits without changing programmatic input rules" 
     driver.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_),
   )
 
-  driver.encode_ax_packet_v5(1U) |> ignore
+  driver.encode_ax_packet_v7(1U) |> ignore
   assert_true(driver.push_ax_action(3, 2UL, value="a\t\u{0001}b\n😀x"))
   assert_eq(buffer.text(), "ab\n😀")
   assert_true(buffer.is_dirty())

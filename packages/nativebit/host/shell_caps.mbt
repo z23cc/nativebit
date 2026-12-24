@@ -37,26 +37,6 @@ pub let shell_cap_sync_clipboard : UInt32 = 512U
 pub let shell_cap_reliable_ax_detection : UInt32 = 1024U
 
 ///|
-/// Host accepts `NBAX` v2 packets (checkable roles); see `check_nbax_v2`.
-pub let shell_cap_nbax_v2 : UInt32 = 2048U
-
-///|
-/// Host supports NBAX v3 tabs, list options and explicit expand/collapse.
-pub let shell_cap_nbax_v3 : UInt32 = 4096U
-
-///|
-/// Host supports NBAX v4 tooltips, polite status announcements and modal dialogs.
-pub let shell_cap_nbax_v4 : UInt32 = 8192U
-
-///|
-/// Host supports NBAX v5 invalid controls and their error message nodes.
-pub let shell_cap_nbax_v5 : UInt32 = 16384U
-
-///|
-/// Host supports the NBAX v6 roles 25..36 and the increment and decrement actions.
-pub let shell_cap_nbax_v6 : UInt32 = 32768U
-
-///|
 /// Default desktop macOS shell capability mask (`0x071FU`).
 pub let shell_cap_macos_default : UInt32 = shell_cap_multi_window |
   shell_cap_native_menubar |
@@ -66,3 +46,6 @@ pub let shell_cap_macos_default : UInt32 = shell_cap_multi_window |
   shell_cap_sf_symbols |
   shell_cap_sync_clipboard |
   shell_cap_reliable_ax_detection
+
+///|
+pub let shell_cap_nbax_v7 : UInt32 = 65536U

@@ -96,7 +96,7 @@ fn ax_row() -> @engine.LayoutStyle {
 ///|
 test "NBAX v5 describes only an accepted tree, and never a secret's plaintext" {
   let (_, driver) = sig_driver()
-  assert_true(driver.encode_ax_packet_v5(1U) is None)
+  assert_true(driver.encode_ax_packet_v7(1U) is None)
   let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
   let scope = driver.root_scope()
   let title = @signal.NodeHandle::text(scope, driver.scene(), 2UL, "Tasks")
@@ -113,21 +113,21 @@ test "NBAX v5 describes only an accepted tree, and never a secret's plaintext" {
     .mount_secret_field(scope, root, 5UL, secret, layout=ax_row())
     .unwrap()
   // Nothing accepted yet.
-  assert_true(driver.encode_ax_packet_v5(1U) is None)
+  assert_true(driver.encode_ax_packet_v7(1U) is None)
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_true(driver.frame(shaper) is Staged(_))
   driver.scene().try_restore_focus(secret_node.id(), 300.0, 400.0) |> ignore
   assert_eq(driver.push_key(@signal.KeyInput::text("hunter2")), L1)
   assert_true(driver.frame(shaper) is Staged(_))
-  let bytes = driver.encode_ax_packet_v5(0x40000005U).unwrap()
-  let packet = driver.encode_ax_publish_packet_v5(0x40000005U).unwrap()
+  let bytes = driver.encode_ax_packet_v7(0x40000005U).unwrap()
+  let packet = driver.encode_ax_publish_packet_v7(0x40000005U).unwrap()
   assert_eq(packet.bytes, bytes)
   assert_eq(packet.rev, 5U)
   assert_false(packet.tree_truncated)
   assert_false(packet.str_truncated)
   assert_true(packet.external_values.is_empty())
   assert_true(packet.next_published_values.is_empty())
-  assert_eq(bytes[4], b'\x05')
+  assert_eq(bytes[4], b'\x07')
   assert_eq(bytes[6], b'\x20')
   assert_eq(ax_u32(bytes, 8), driver.scene().accepted_frame_id())
   assert_eq(ax_u32(bytes, 24).reinterpret_as_int(), bytes.length())
@@ -158,15 +158,15 @@ test "NBAX v5 describes only an accepted tree, and never a secret's plaintext" {
   assert_eq(secret.with_plaintext(p => p), "hunter2")
   // A scene changed since accept, or a frame in flight, has no tree to tell.
   driver.scene().set_text(title.id(), "Tasks (1)") |> ignore
-  assert_true(driver.encode_ax_packet_v5(2U) is None)
+  assert_true(driver.encode_ax_packet_v7(2U) is None)
   assert_true(
     driver.begin_frame(300.0, 400.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
     is Staged(_),
   )
   driver.on_submit_result(Retry)
-  assert_true(driver.encode_ax_packet_v5(2U) is None)
+  assert_true(driver.encode_ax_packet_v7(2U) is None)
   driver.on_submit_result(Accepted)
-  let (after, _) = ax_view(driver.encode_ax_packet_v5(0U).unwrap())
+  let (after, _) = ax_view(driver.encode_ax_packet_v7(0U).unwrap())
   assert_eq(after[ax_find(after, title.id())].label, "Tasks (1)")
 }
 
@@ -204,7 +204,7 @@ test "NBAX v5 invalid state, check boxes and error messages follow the annotatio
   assert_eq(driver.ax_revision(), rev0 + 5)
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_true(driver.frame(shaper) is Staged(_))
-  let (nodes, _) = ax_view(driver.encode_ax_packet_v5(3U).unwrap())
+  let (nodes, _) = ax_view(driver.encode_ax_packet_v7(3U).unwrap())
   let f = ax_find(nodes, field.id())
   assert_eq(nodes[f].flags & 2048U, 2048U)
   let c = ax_find(nodes, check.id())
@@ -223,13 +223,13 @@ test "NBAX v5 invalid state, check boxes and error messages follow the annotatio
   // Valid again: the relation is dropped with the invalid bit.
   assert_true(driver.set_ax_invalid(field, false))
   assert_true(driver.set_ax_role(check, Some(CheckBox(false))))
-  let (valid, _) = ax_view(driver.encode_ax_packet_v5(4U).unwrap())
+  let (valid, _) = ax_view(driver.encode_ax_packet_v7(4U).unwrap())
   assert_eq(valid[ax_find(valid, field.id())].flags & 2048U, 0U)
   assert_eq(valid[ax_find(valid, err.id())].row_index, -1)
   assert_eq(valid[ax_find(valid, check.id())].flags & 64U, 0U)
   // `None` gives the node back to inference.
   assert_true(driver.set_ax_error_message(err, None))
-  let (plain, _) = ax_view(driver.encode_ax_packet_v5(5U).unwrap())
+  let (plain, _) = ax_view(driver.encode_ax_packet_v7(5U).unwrap())
   assert_eq(plain[ax_find(plain, err.id())].role, 5U)
 }
 
@@ -258,18 +258,18 @@ test "NBAX v5 drops hidden subtrees and annotations die with their scope" {
   assert_true(driver.set_ax_label(panel, "Panel"))
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_true(driver.frame(shaper) is Staged(_))
-  let (nodes, _) = ax_view(driver.encode_ax_packet_v5(1U).unwrap())
+  let (nodes, _) = ax_view(driver.encode_ax_packet_v7(1U).unwrap())
   let p = ax_find(nodes, panel.id())
   assert_eq(nodes[p].role, 1U)
   assert_eq(nodes[p].label, "Panel")
   assert_eq(nodes[ax_find(nodes, inner.id())].parent, p)
   assert_true(driver.set_hidden(panel, true))
-  let (hidden, _) = ax_view(driver.encode_ax_packet_v5(2U).unwrap())
+  let (hidden, _) = ax_view(driver.encode_ax_packet_v7(2U).unwrap())
   assert_eq(ax_find(hidden, panel.id()), -1)
   assert_eq(ax_find(hidden, inner.id()), -1)
   assert_true(driver.set_hidden(nested, true))
   assert_true(driver.set_hidden(panel, false))
-  let (inner_hidden, _) = ax_view(driver.encode_ax_packet_v5(3U).unwrap())
+  let (inner_hidden, _) = ax_view(driver.encode_ax_packet_v7(3U).unwrap())
   assert_true(ax_find(inner_hidden, panel.id()) >= 0)
   assert_eq(ax_find(inner_hidden, inner.id()), -1)
   assert_true(driver.set_hidden(nested, false))
@@ -308,10 +308,10 @@ test "NBAX v5 suppresses the accepted frame when replay applies a deferred text 
   driver.on_submit_result(Retry)
   driver.push_key(@signal.KeyInput::text("deferred")) |> ignore
   assert_eq(buffer.text(), "")
-  assert_true(driver.encode_ax_packet_v5(1U) is None)
+  assert_true(driver.encode_ax_packet_v7(1U) is None)
   driver.on_submit_result(Accepted)
   assert_eq(buffer.text(), "deferred")
-  if driver.encode_ax_packet_v5(2U) is Some(bytes) {
+  if driver.encode_ax_packet_v7(2U) is Some(bytes) {
     let (nodes, _) = ax_view(bytes)
     let value = nodes[ax_find(nodes, field.id())].value
     fail(
@@ -319,7 +319,7 @@ test "NBAX v5 suppresses the accepted frame when replay applies a deferred text 
     )
   }
   assert_true(driver.frame(shaper) is Staged(_))
-  let (nodes, focused) = ax_view(driver.encode_ax_packet_v5(3U).unwrap())
+  let (nodes, focused) = ax_view(driver.encode_ax_packet_v7(3U).unwrap())
   assert_eq(focused, ax_find(nodes, field.id()))
   assert_eq(nodes[focused].value, "deferred")
 }
@@ -337,19 +337,19 @@ test "NBAX v5 masks a supplementary-plane secret when blurred, cleared and dispo
   let plaintext = "前😀後"
   assert_true(secret.insert_text(plaintext))
   assert_true(driver.frame(shaper) is Staged(_))
-  let bytes = driver.encode_ax_packet_v5(1U).unwrap()
+  let bytes = driver.encode_ax_packet_v7(1U).unwrap()
   let (filled, focused) = ax_view(bytes)
   assert_eq(focused, -1)
   assert_eq(filled[ax_find(filled, field.id())].value, "•••")
   assert_false(ax_bytes_contain(bytes, plaintext))
   secret.clear()
   assert_true(driver.frame(shaper) is Staged(_))
-  let (cleared, _) = ax_view(driver.encode_ax_packet_v5(2U).unwrap())
+  let (cleared, _) = ax_view(driver.encode_ax_packet_v7(2U).unwrap())
   assert_eq(cleared[ax_find(cleared, field.id())].value, "")
   assert_true(secret.insert_text(plaintext))
   scope.dispose()
   assert_true(driver.frame(shaper) is Staged(_))
-  let bytes = driver.encode_ax_packet_v5(3U).unwrap()
+  let bytes = driver.encode_ax_packet_v7(3U).unwrap()
   let (disposed, _) = ax_view(bytes)
   assert_eq(ax_find(disposed, field.id()), -1)
   assert_false(ax_bytes_contain(bytes, plaintext))
@@ -365,7 +365,7 @@ test "AX actions by NBAX packed id press, wait out a Retry, and refuse stale ids
   assert_true(driver.register_action(save, 7))
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_true(driver.frame(shaper) is Staged(_))
-  let (nodes, _) = ax_view(driver.encode_ax_packet_v5(1U).unwrap())
+  let (nodes, _) = ax_view(driver.encode_ax_packet_v7(1U).unwrap())
   let packed = nodes[ax_find(nodes, save.id())].packed
   // The wire id is not the node's scene key.
   assert_false(driver.push_ax_action_packed(1, 3UL))

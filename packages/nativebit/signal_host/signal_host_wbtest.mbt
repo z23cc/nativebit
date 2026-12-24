@@ -716,7 +716,7 @@ impl @runtime_abi.BundlePort for AxFormBundle with fn close(_) {
 ///|
 fn last_ax(win : RecordingWindow) -> @host.DecodedNbax raise {
   let (bytes, rev) = win.ax_packets[win.ax_packets.length() - 1]
-  guard @host.decode_nbax_v6(bytes) is Ok(d) else {
+  guard @host.decode_nbax_v7(bytes) is Ok(d) else {
     fail("element rejected the packet")
   }
   assert_eq(d.rev, rev)
@@ -824,7 +824,7 @@ test "SignalHost publishes the accepted AX tree, never a Retry, and never spins 
     host.flush(shaper, submit=_ => Accepted, viewport_w=300.0, viewport_h=500.0)
     is Frame(_, Some(Accepted)),
   )
-  guard @host.decode_nbax_v5(driver.encode_ax_packet_v5(9U).unwrap()) is Ok(d) else {
+  guard @host.decode_nbax_v7(driver.encode_ax_packet_v7(9U).unwrap()) is Ok(d) else {
     fail("element rejected the packet")
   }
   let check = ax_node_by(d, n => n.role is CheckBox(_))
@@ -881,17 +881,17 @@ test "SignalHost AX error messages decode as the element wire's aria-errormessag
 
 ///|
 fn decode_signal_ax(driver : @signal.SceneDriver) -> @host.DecodedNbax raise {
-  guard driver.encode_ax_packet_v5(1U) is Some(bytes) else {
+  guard driver.encode_ax_packet_v7(1U) is Some(bytes) else {
     fail("expected an accepted AX packet")
   }
-  match @host.decode_nbax_v5(bytes) {
+  match @host.decode_nbax_v7(bytes) {
     Ok(packet) => packet
     Err(reason) => fail(reason)
   }
 }
 
 ///|
-test "NBAX v5 virtual list preserves absolute row indices across hidden siblings" {
+test "NBAX v7 virtual list preserves absolute row indices across hidden siblings" {
   let (mac, _, _, _, _) = mac_two_fields()
   let driver = mac.host().driver()
   let root = driver.root().unwrap()
@@ -927,12 +927,12 @@ test "NBAX v5 virtual list preserves absolute row indices across hidden siblings
     .map(n => (n.parent_idx, n.row_index, n.row_count)),
     Array::makei(end - first, i => first + i)
     .filter(row => row != hidden)
-    .map(row => (l, row, 200)),
+    .map(row => (l, row + 1, 200)),
   )
 }
 
 ///|
-test "NBAX v5 truncates a label at a surrogate boundary and sets the string flag" {
+test "NBAX v7 truncates a label at a surrogate boundary and sets the string flag" {
   let (mac, _, _, field, _) = mac_two_fields()
   let driver = mac.host().driver()
   let prefix = "x".repeat(255)
@@ -945,7 +945,7 @@ test "NBAX v5 truncates a label at a surrogate boundary and sets the string flag
 }
 
 ///|
-test "NBAX v5 clamps the selection against the surrogate-safe inline value" {
+test "NBAX v7 clamps the selection against the surrogate-safe inline value" {
   let filter = { ..@signal.InputFilterSpec::default(), max_utf16_len: 40000, }
   let (mac, _, buffer, _, _) = mac_two_fields(first_filter=filter)
   let driver = mac.host().driver()
@@ -964,7 +964,7 @@ test "NBAX v5 clamps the selection against the surrogate-safe inline value" {
 }
 
 ///|
-test "NBAX v5 strips focus and value on passive roles, and actions when disabled" {
+test "NBAX v7 strips focus and value on passive roles, and actions when disabled" {
   let (mac, _, buffer, field, _) = mac_two_fields()
   let driver = mac.host().driver()
   let scene = driver.scene()
@@ -997,7 +997,7 @@ test "NBAX v5 strips focus and value on passive roles, and actions when disabled
 }
 
 ///|
-test "NBAX v5 clears an error relation when its owner is disposed" {
+test "NBAX v7 clears an error relation when its owner is disposed" {
   let (mac, _, _, _, _) = mac_two_fields()
   let driver = mac.host().driver()
   let root = driver.root().unwrap()
@@ -1033,7 +1033,7 @@ test "NBAX v5 clears an error relation when its owner is disposed" {
 }
 
 ///|
-test "NBAX v5 keeps a focused field under a zero-area semantic ancestor" {
+test "NBAX v7 keeps a focused field under a zero-area semantic ancestor" {
   let (mac, _, _, _, _) = mac_two_fields()
   let driver = mac.host().driver()
   let root = driver.root().unwrap()

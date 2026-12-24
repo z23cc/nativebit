@@ -390,7 +390,7 @@ fn ax_replace_text(
   value : String,
 ) -> Unit raise {
   d.frame(@engine.DeterministicMetricsShaper::new()) |> ignore
-  assert_true(d.encode_ax_packet_v5(1U) is Some(_))
+  assert_true(d.encode_ax_packet_v7(1U) is Some(_))
   let id = node.id()
   let packed = (id.gen.to_uint64() << 32) | id.idx.to_uint64()
   assert_true(d.push_ax_action_packed(3, packed, value~))

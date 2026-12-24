@@ -204,7 +204,7 @@ test "write-only form input stays behind the secret boundary" {
 
 ///|
 fn only_form_field_ax_flags(host : @runtime_abi.RuntimeHost) -> UInt32 raise {
-  let packet = host.driver().encode_ax_packet_v5(1U).unwrap()
+  let packet = host.driver().encode_ax_packet_v7(1U).unwrap()
   assert_eq(packet[16], b'\x02')
   let flags = 32 + 72 + 56
   packet[flags].to_uint() | (packet[flags + 1].to_uint() << 8)
@@ -236,7 +236,7 @@ test "form AX errors changed during Retry are applied and cleared after accept" 
   forms.errors = [("/title", "required"), ("/unknown", "ignored")]
   host.sync_forms()
   assert_eq(driver.ax_revision(), rev)
-  assert_true(driver.encode_ax_packet_v5(1U) is None)
+  assert_true(driver.encode_ax_packet_v7(1U) is None)
   assert_true(host.flush(shaper) is Frame(HeldForRetry, Some(Accepted)))
   host.sync_forms()
   assert_eq(driver.ax_revision(), rev + 1)
@@ -468,18 +468,18 @@ fn error_message_nodes(
   runtime : @runtime_abi.RuntimeHost,
 ) -> Array[(UInt32, UInt32, UInt32)] raise {
   runtime.flush(@engine.DeterministicMetricsShaper::new()) |> ignore
-  let bytes = runtime.driver().encode_ax_packet_v5(1U).unwrap()
+  let bytes = runtime.driver().encode_ax_packet_v7(1U).unwrap()
   let word = offset => {
     bytes[offset].to_uint() |
     (bytes[offset + 1].to_uint() << 8) |
     (bytes[offset + 2].to_uint() << 16) |
     (bytes[offset + 3].to_uint() << 24)
   }
-  assert_eq(word(4) & 0xFFFFU, 5U)
+  assert_eq(word(4) & 0xFFFFU, 7U)
   let records : Array[(UInt32, UInt32, UInt32)] = []
   for i in 0..<word(16).reinterpret_as_int() {
     let at = 32 + 72 * i
-    // NBAX v5 node record: role, flags, and ErrorMessage's owner index.
+    // NBAX v7 node record: role, flags, and ErrorMessage's owner index.
     records.push((word(at + 12), word(at + 56), word(at + 60)))
   }
   records

@@ -70,10 +70,29 @@ pub(all) enum AxRole {
   Heading(Int32)
   Tree
   TreeItem(AxTreeItem)
+  ListItem(@host.AxPosition)
+  MenuEntry(@host.AxPosition)
+  TabItem(Bool, @host.AxPosition)
+  NavItem(Bool, @host.AxPosition)
+  CalendarDay(Bool, Bool, @host.AxPosition, Bool)
+  OptionItem(Bool, Bool, @host.AxPosition)
+  CurrentLink(@host.AxCurrent)
+  CurrentButton(@host.AxCurrent)
+  CurrentText(@host.AxCurrent)
+  Grid(Int32, Int32)
+  Table(Int32, Int32)
+  TableRow(Int32, Bool)
+  ColumnHeader(@host.AxCell, @host.AxSort)
+  RowHeader(@host.AxCell)
+  Cell(@host.AxCell, Bool)
+  MenuCheck(@host.AxCheck, @host.AxPosition)
+  MenuRadio(Bool, @host.AxPosition)
+  SpinButton(@host.AxRange)
 }
 
 #derive(Eq, @debug.Debug)
 pub(all) struct AxTreeItem {
+  position : @host.AxPosition?
   level : Int32
   selected : Bool
   active : Bool
@@ -404,10 +423,8 @@ pub fn SceneDriver::dragging(Self) -> Bool
 pub fn SceneDriver::draws_window_controls(Self) -> Bool
 pub fn SceneDriver::drop_path(Self, Float, Float) -> Array[@engine.StableId]
 pub fn SceneDriver::effect_runs_in_frame(Self) -> Int32
-pub fn SceneDriver::encode_ax_packet_v5(Self, UInt32) -> FixedArray[Byte]?
-pub fn SceneDriver::encode_ax_packet_v6(Self, UInt32) -> FixedArray[Byte]?
-pub fn SceneDriver::encode_ax_publish_packet_v5(Self, UInt32) -> @host.AxEncodedPacket?
-pub fn SceneDriver::encode_ax_publish_packet_v6(Self, UInt32) -> @host.AxEncodedPacket?
+pub fn SceneDriver::encode_ax_packet_v7(Self, UInt32) -> FixedArray[Byte]?
+pub fn SceneDriver::encode_ax_publish_packet_v7(Self, UInt32) -> @host.AxEncodedPacket?
 pub fn SceneDriver::ext_needs_frame(Self) -> Bool
 pub fn SceneDriver::flush_commands(Self) -> Bool
 pub fn SceneDriver::focus_id(Self, @engine.StableId) -> Bool
@@ -832,6 +849,18 @@ pub fn WorkbenchExt::set_reduced_motion(Self, Bool) -> Unit
 pub fn WorkbenchExt::set_springs(Self, NodeHandle, Array[@engine.SpringSpec]) -> Bool
 
 // Type aliases
+pub using @host {type AxCell}
+
+pub using @host {type AxCheck}
+
+pub using @host {type AxCurrent}
+
+pub using @host {type AxPosition}
+
+pub using @host {type AxRange}
+
+pub using @host {type AxSort}
+
 pub using @host {type CursorKind}
 
 // Traits

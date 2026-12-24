@@ -207,7 +207,7 @@ test "trace accepts only published live AX ids" {
   )
   let trace = trace_on(driver)
   let (nodes, _) = ax_view(
-    driver.encode_ax_publish_packet_v5(1U).unwrap().bytes,
+    driver.encode_ax_publish_packet_v7(1U).unwrap().bytes,
   )
   let packed = nodes[ax_find(nodes, node.id())].packed
   assert_false(driver.push_ax_action_packed(1, packed))

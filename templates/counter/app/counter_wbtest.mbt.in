@@ -3,8 +3,8 @@ fn counter_button(
   driver : @signal.SceneDriver,
   rev : UInt32,
 ) -> @host.DecodedNbaxNode raise {
-  let bytes = driver.encode_ax_packet_v6(rev).unwrap()
-  let packet = @host.decode_nbax_v6(bytes).unwrap()
+  let bytes = driver.encode_ax_packet_v7(rev).unwrap()
+  let packet = @host.decode_nbax_v7(bytes).unwrap()
   for node in packet.nodes {
     if node.role is Button {
       assert_true((node.flags & @host.ax_node_flag_press) != 0U)

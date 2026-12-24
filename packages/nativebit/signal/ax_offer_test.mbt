@@ -12,7 +12,13 @@ let offer_steppable : UInt32 = 0x2000U
 
 ///|
 fn offer_leaf(expanded : Bool?) -> @signal.AxRole {
-  TreeItem({ level: 1, selected: false, active: false, expanded, })
+  TreeItem({
+    position: None,
+    level: 1,
+    selected: false,
+    active: false,
+    expanded,
+  })
 }
 
 ///|
@@ -29,9 +35,9 @@ fn offer_publish(
   node : @signal.NodeHandle,
   rev : UInt32,
 ) -> AxView raise {
-  let bytes = driver.encode_ax_publish_packet_v6(rev).unwrap().bytes
+  let bytes = driver.encode_ax_publish_packet_v7(rev).unwrap().bytes
   driver.ax_published()
-  assert_true(@host.decode_nbax_v6(bytes) is Ok(_))
+  assert_true(@host.decode_nbax_v7(bytes) is Ok(_))
   let (nodes, _) = ax_view(bytes)
   nodes[ax_find(nodes, node.id())]
 }
@@ -80,7 +86,7 @@ test "an AX request acts on the record of the tree the window took, or on nothin
     seen.clear()
     // Another record is drawn, and the window refused the packet that says so.
     draw(8UL)
-    driver.encode_ax_publish_packet_v6(rev + 1U) |> ignore
+    driver.encode_ax_publish_packet_v7(rev + 1U) |> ignore
     for kind in kinds {
       assert_false(ask(kind, rev))
       assert_false(ask(kind, 0U))

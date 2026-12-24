@@ -53,7 +53,7 @@ test "a focus scope that was never shown traps nothing and answers no key" {
   assert_true(host.nb_rt_bind_keymap(s, hidden, 1) > 0)
   assert_true(host.nb_rt_bind_keymap(s, host.root_node(), 0) > 0)
   settle(host)
-  driver.encode_ax_packet_v5(1U) |> ignore
+  driver.encode_ax_packet_v7(1U) |> ignore
   assert_true(driver.push_ax_action(2, 11UL))
   settle(host)
   assert_eq(
@@ -76,7 +76,7 @@ test "hiding a keymap drops a hit queued against the last accepted frame" {
   assert_true(host.nb_rt_register_action(s, item, "pick") > 0)
   assert_true(host.nb_rt_bind_keymap(s, box, 1) > 0)
   settle(host)
-  host.driver().encode_ax_packet_v5(1U) |> ignore
+  host.driver().encode_ax_packet_v7(1U) |> ignore
   assert_true(host.driver().push_ax_action(2, 11UL))
   settle(host)
   let stale = host.stale_drops()
@@ -298,7 +298,7 @@ test "showing a scope with constant flags focuses inside and hiding it hands foc
   let driver = host.driver()
   let scene = driver.scene()
   let a_id = scene.find_by_key(11UL)
-  driver.encode_ax_packet_v5(1U) |> ignore
+  driver.encode_ax_packet_v7(1U) |> ignore
   assert_true(driver.push_ax_action(2, 11UL))
   settle(host)
   assert_eq(scene.focused_id(), a_id)
@@ -350,7 +350,7 @@ test "hiding nested trapped scopes hands focus back past both, in any bind order
     assert_eq(host.nb_rt_bind_focus_scope(s, inner, 7), @runtime_abi.OK)
     assert_eq(host.nb_rt_bind_focus_scope(s, outer, 7), @runtime_abi.OK)
     settle(host)
-    driver.encode_ax_packet_v5(1U) |> ignore
+    driver.encode_ax_packet_v7(1U) |> ignore
     assert_true(driver.push_ax_action(2, 1UL))
     settle(host)
     let start = scene.focused_id()
@@ -446,7 +446,7 @@ test "a hit queued before its keymap was hidden stays dropped once it is shown a
   assert_true(host.nb_rt_register_action(s, t, "go") > 0)
   assert_true(host.nb_rt_bind_keymap(s, box, 0) > 0)
   settle(host)
-  driver.encode_ax_packet_v5(1U) |> ignore
+  driver.encode_ax_packet_v7(1U) |> ignore
   assert_true(driver.push_ax_action(2, 11UL))
   settle(host)
   let k = @signal.KeyInput::chord(@engine.mod_meta, 'k')

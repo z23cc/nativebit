@@ -3,7 +3,7 @@ fn host_monotonic_ms() -> Double = "host" "monotonic_ms"
 
 ///|
 /// A Signal app behind the `nb_wb_*` entry ABI in `platform/web/WEB_ABI.md` §3.
-/// The host requires `nb_wb_input_settled` and NBAX v6. Each accepted frame
+/// The host requires `nb_wb_input_settled` and NBAX v7. Each accepted frame
 /// publishes its accessibility tree.
 struct SignalWebEntry[A] {
   host_of : (A) -> @runtime_abi.RuntimeHost
@@ -55,7 +55,7 @@ pub fn[A] SignalWebEntry::protocol_version(
 ) -> Int32 {
   ignore(self)
   if index == 4 {
-    @host.nbax_version_v6.to_int()
+    @host.nbax_version_v7.to_int()
   } else {
     @web.protocol_version(index)
   }
@@ -127,7 +127,7 @@ fn[A] SignalWebEntry::check_init(
   shell_caps : Int32,
 ) -> Int32 {
   guard !self.busy() else { return -1 }
-  @host.check_nbax_v6(shell_caps.reinterpret_as_uint()) catch {
+  @host.check_nbax_v7(shell_caps.reinterpret_as_uint()) catch {
     _ => return 4
   }
   0
@@ -138,7 +138,7 @@ fn[A] SignalWebEntry::encode_ax(
   self : SignalWebEntry[A],
   driver : @signal.SceneDriver,
 ) -> @host.AxEncodedPacket? {
-  guard driver.encode_ax_publish_packet_v6(self.ax_rev + 1U) is Some(packet) else {
+  guard driver.encode_ax_publish_packet_v7(self.ax_rev + 1U) is Some(packet) else {
     return None
   }
   // The page takes every packet it is handed: its ids are the ones an AX
@@ -330,7 +330,7 @@ pub fn[A] SignalWebEntry::push_scroll(
 
 ///|
 /// Returns the tier that took the key (see `SignalWebDriver::push_key`). `id_lo` and `id_hi`
-/// name the node of the NBAX v6 packet the key is for, `0, 0` for the focused one.
+/// name the node of the NBAX v7 packet the key is for, `0, 0` for the focused one.
 pub fn[A] SignalWebEntry::push_key(
   self : SignalWebEntry[A],
   vk : Int32,
@@ -405,7 +405,7 @@ pub fn[A] SignalWebEntry::push_paste(
 }
 
 ///|
-/// An AX request on the node the NBAX v6 packet stamped `ax_rev` names `(id_hi << 32) | id_lo`.
+/// An AX request on the node the NBAX v7 packet stamped `ax_rev` names `(id_hi << 32) | id_lo`.
 pub fn[A] SignalWebEntry::push_ax_action(
   self : SignalWebEntry[A],
   action_kind : Int32,

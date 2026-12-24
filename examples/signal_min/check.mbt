@@ -7,7 +7,7 @@ pub let check_height_pt : Int32 = 400
 
 ///|
 /// The digest `run_check` must produce on every host: the node tree, the visible text and the
-/// NBAX v6 tree, none of which depends on the text shaper or the window system.
+/// NBAX v7 tree, none of which depends on the text shaper or the window system.
 pub let expected_digest : String =
   #|[tree]
   #|Box
@@ -120,65 +120,65 @@ pub let expected_digest : String =
   #|4 parent=0 role=5 flags=1 label="Clicks: 1 · Picked syn-10" value="" sel=0,0 row=-1/0
   #|5 parent=0 role=3 flags=25 label="Name" value="hi你" sel=3,0 row=-1/0
   #|6 parent=0 role=6 flags=3 label="" value="" sel=0,0 row=-1/1000
-  #|7 parent=6 role=7 flags=5 label="title 0" value="" sel=0,0 row=0/1000
+  #|7 parent=6 role=7 flags=5 label="title 0" value="" sel=0,0 row=1/1000
   #|8 parent=7 role=5 flags=1 label="title 0" value="" sel=0,0 row=-1/0
-  #|9 parent=6 role=7 flags=5 label="title 1" value="" sel=0,0 row=1/1000
+  #|9 parent=6 role=7 flags=5 label="title 1" value="" sel=0,0 row=2/1000
   #|10 parent=9 role=5 flags=1 label="title 1" value="" sel=0,0 row=-1/0
-  #|11 parent=6 role=7 flags=5 label="title 2" value="" sel=0,0 row=2/1000
+  #|11 parent=6 role=7 flags=5 label="title 2" value="" sel=0,0 row=3/1000
   #|12 parent=11 role=5 flags=1 label="title 2" value="" sel=0,0 row=-1/0
-  #|13 parent=6 role=7 flags=5 label="title 3" value="" sel=0,0 row=3/1000
+  #|13 parent=6 role=7 flags=5 label="title 3" value="" sel=0,0 row=4/1000
   #|14 parent=13 role=5 flags=1 label="title 3" value="" sel=0,0 row=-1/0
-  #|15 parent=6 role=7 flags=5 label="title 4" value="" sel=0,0 row=4/1000
+  #|15 parent=6 role=7 flags=5 label="title 4" value="" sel=0,0 row=5/1000
   #|16 parent=15 role=5 flags=1 label="title 4" value="" sel=0,0 row=-1/0
-  #|17 parent=6 role=7 flags=5 label="title 5" value="" sel=0,0 row=5/1000
+  #|17 parent=6 role=7 flags=5 label="title 5" value="" sel=0,0 row=6/1000
   #|18 parent=17 role=5 flags=1 label="title 5" value="" sel=0,0 row=-1/0
-  #|19 parent=6 role=7 flags=5 label="title 6" value="" sel=0,0 row=6/1000
+  #|19 parent=6 role=7 flags=5 label="title 6" value="" sel=0,0 row=7/1000
   #|20 parent=19 role=5 flags=1 label="title 6" value="" sel=0,0 row=-1/0
-  #|21 parent=6 role=7 flags=5 label="title 7" value="" sel=0,0 row=7/1000
+  #|21 parent=6 role=7 flags=5 label="title 7" value="" sel=0,0 row=8/1000
   #|22 parent=21 role=5 flags=1 label="title 7" value="" sel=0,0 row=-1/0
-  #|23 parent=6 role=7 flags=5 label="title 8" value="" sel=0,0 row=8/1000
+  #|23 parent=6 role=7 flags=5 label="title 8" value="" sel=0,0 row=9/1000
   #|24 parent=23 role=5 flags=1 label="title 8" value="" sel=0,0 row=-1/0
-  #|25 parent=6 role=7 flags=5 label="title 9" value="" sel=0,0 row=9/1000
+  #|25 parent=6 role=7 flags=5 label="title 9" value="" sel=0,0 row=10/1000
   #|26 parent=25 role=5 flags=1 label="title 9" value="" sel=0,0 row=-1/0
-  #|27 parent=6 role=7 flags=5 label="title 10" value="" sel=0,0 row=10/1000
+  #|27 parent=6 role=7 flags=5 label="title 10" value="" sel=0,0 row=11/1000
   #|28 parent=27 role=5 flags=1 label="title 10" value="" sel=0,0 row=-1/0
-  #|29 parent=6 role=7 flags=5 label="title 11" value="" sel=0,0 row=11/1000
+  #|29 parent=6 role=7 flags=5 label="title 11" value="" sel=0,0 row=12/1000
   #|30 parent=29 role=5 flags=1 label="title 11" value="" sel=0,0 row=-1/0
-  #|31 parent=6 role=7 flags=5 label="title 12" value="" sel=0,0 row=12/1000
+  #|31 parent=6 role=7 flags=5 label="title 12" value="" sel=0,0 row=13/1000
   #|32 parent=31 role=5 flags=1 label="title 12" value="" sel=0,0 row=-1/0
-  #|33 parent=6 role=7 flags=5 label="title 13" value="" sel=0,0 row=13/1000
+  #|33 parent=6 role=7 flags=5 label="title 13" value="" sel=0,0 row=14/1000
   #|34 parent=33 role=5 flags=1 label="title 13" value="" sel=0,0 row=-1/0
-  #|35 parent=6 role=7 flags=5 label="title 14" value="" sel=0,0 row=14/1000
+  #|35 parent=6 role=7 flags=5 label="title 14" value="" sel=0,0 row=15/1000
   #|36 parent=35 role=5 flags=1 label="title 14" value="" sel=0,0 row=-1/0
-  #|37 parent=6 role=7 flags=5 label="title 15" value="" sel=0,0 row=15/1000
+  #|37 parent=6 role=7 flags=5 label="title 15" value="" sel=0,0 row=16/1000
   #|38 parent=37 role=5 flags=1 label="title 15" value="" sel=0,0 row=-1/0
-  #|39 parent=6 role=7 flags=5 label="title 16" value="" sel=0,0 row=16/1000
+  #|39 parent=6 role=7 flags=5 label="title 16" value="" sel=0,0 row=17/1000
   #|40 parent=39 role=5 flags=1 label="title 16" value="" sel=0,0 row=-1/0
-  #|41 parent=6 role=7 flags=5 label="title 17" value="" sel=0,0 row=17/1000
+  #|41 parent=6 role=7 flags=5 label="title 17" value="" sel=0,0 row=18/1000
   #|42 parent=41 role=5 flags=1 label="title 17" value="" sel=0,0 row=-1/0
-  #|43 parent=6 role=7 flags=5 label="title 18" value="" sel=0,0 row=18/1000
+  #|43 parent=6 role=7 flags=5 label="title 18" value="" sel=0,0 row=19/1000
   #|44 parent=43 role=5 flags=1 label="title 18" value="" sel=0,0 row=-1/0
-  #|45 parent=6 role=7 flags=5 label="title 19" value="" sel=0,0 row=19/1000
+  #|45 parent=6 role=7 flags=5 label="title 19" value="" sel=0,0 row=20/1000
   #|46 parent=45 role=5 flags=1 label="title 19" value="" sel=0,0 row=-1/0
-  #|47 parent=6 role=7 flags=5 label="title 20" value="" sel=0,0 row=20/1000
+  #|47 parent=6 role=7 flags=5 label="title 20" value="" sel=0,0 row=21/1000
   #|48 parent=47 role=5 flags=1 label="title 20" value="" sel=0,0 row=-1/0
-  #|49 parent=6 role=7 flags=5 label="title 21" value="" sel=0,0 row=21/1000
+  #|49 parent=6 role=7 flags=5 label="title 21" value="" sel=0,0 row=22/1000
   #|50 parent=49 role=5 flags=1 label="title 21" value="" sel=0,0 row=-1/0
-  #|51 parent=6 role=7 flags=5 label="title 22" value="" sel=0,0 row=22/1000
+  #|51 parent=6 role=7 flags=5 label="title 22" value="" sel=0,0 row=23/1000
   #|52 parent=51 role=5 flags=1 label="title 22" value="" sel=0,0 row=-1/0
-  #|53 parent=6 role=7 flags=5 label="title 23" value="" sel=0,0 row=23/1000
+  #|53 parent=6 role=7 flags=5 label="title 23" value="" sel=0,0 row=24/1000
   #|54 parent=53 role=5 flags=1 label="title 23" value="" sel=0,0 row=-1/0
-  #|55 parent=6 role=7 flags=5 label="title 24" value="" sel=0,0 row=24/1000
+  #|55 parent=6 role=7 flags=5 label="title 24" value="" sel=0,0 row=25/1000
   #|56 parent=55 role=5 flags=1 label="title 24" value="" sel=0,0 row=-1/0
-  #|57 parent=6 role=7 flags=5 label="title 25" value="" sel=0,0 row=25/1000
+  #|57 parent=6 role=7 flags=5 label="title 25" value="" sel=0,0 row=26/1000
   #|58 parent=57 role=5 flags=1 label="title 25" value="" sel=0,0 row=-1/0
-  #|59 parent=6 role=7 flags=5 label="title 26" value="" sel=0,0 row=26/1000
+  #|59 parent=6 role=7 flags=5 label="title 26" value="" sel=0,0 row=27/1000
   #|60 parent=59 role=5 flags=1 label="title 26" value="" sel=0,0 row=-1/0
   #|
 
 ///|
 /// A window port for the deterministic check. It forwards to the real window, but reports an
-/// assistive client so the NBAX v6 tree is published after every accepted frame, and keeps a
+/// assistive client so the NBAX v7 tree is published after every accepted frame, and keeps a
 /// synthetic clock (one second per read) so publish pacing never depends on wall time.
 struct CheckPort {
   inner : &@signal_host.SignalWindowPort
@@ -194,7 +194,7 @@ pub fn CheckPort::new(inner : &@signal_host.SignalWindowPort) -> CheckPort {
 }
 
 ///|
-/// The last NBAX v6 packet the window took.
+/// The last NBAX v7 packet the window took.
 pub fn CheckPort::last_ax(self : CheckPort) -> FixedArray[Byte]? {
   self.last_ax
 }
@@ -331,9 +331,9 @@ fn ime_events(
 
 ///|
 /// Whether the packet publishes the empty name field invalid with its error message: the
-/// NBAX v6 semantics a host's accessibility bridge must accept.
+/// NBAX v7 semantics a host's accessibility bridge must accept.
 fn invalid_with_error(ax : FixedArray[Byte]) -> Bool {
-  guard @host.decode_nbax_v6(ax) is Ok(p) else { return false }
+  guard @host.decode_nbax_v7(ax) is Ok(p) else { return false }
   for i, n in p.nodes {
     if n.role is TextField && (n.flags & @host.ax_node_flag_invalid) != 0U {
       return p.nodes.iter().any(e => e.role is ErrorMessage && e.row_index == i)
@@ -401,7 +401,7 @@ fn click(sig : @signal_host.SignalHost, x : Float, y : Float) -> Unit {
 
 ///|
 /// The check both desktop hosts run: first frame, a button click, typing, an IME composition
-/// committed into the field, a list scroll and row pick, the NBAX v6 tree, and closing the
+/// committed into the field, a list scroll and row pick, the NBAX v7 tree, and closing the
 /// window. `type_text` delivers keyboard text (defaults to `typed_keys` through the host's
 /// event path); `composed` runs while the field holds the marked text "ni". `idle` waits for
 /// the window after it asks to retry a frame, handing the host's pending events to `sig`.
@@ -586,7 +586,7 @@ fn walk(
 
 ///|
 /// The host-independent state of a settled app: its node tree, the text a user can see, and
-/// the NBAX v6 tree the window took, all without geometry or ids.
+/// the NBAX v7 tree the window took, all without geometry or ids.
 pub fn check_digest(d : @signal.SceneDriver, ax : FixedArray[Byte]) -> String {
   let tree = StringBuilder()
   let visible = StringBuilder()
@@ -606,7 +606,7 @@ pub fn check_digest(d : @signal.SceneDriver, ax : FixedArray[Byte]) -> String {
   out.write_string("[visible]\n")
   out.write_string(visible.to_string())
   out.write_string("[nbax]\n")
-  match @host.decode_nbax_v6(ax) {
+  match @host.decode_nbax_v7(ax) {
     Ok(p) => {
       out.write_string("focused=\{p.focused_idx} nodes=\{p.nodes.length()}\n")
       for i, n in p.nodes {

@@ -99,7 +99,7 @@ fn pack_node_id(id : @engine.StableId) -> UInt64 {
 ///|
 fn publish_ax_and_pack(sig : @signal_host.SignalHost, key : UInt64) -> UInt64 {
   let d = sig.host().driver()
-  ignore(d.encode_ax_publish_packet_v5(1U))
+  ignore(d.encode_ax_publish_packet_v7(1U))
   d.ax_published()
   let id = d.scene().find_by_key(key)
   pack_node_id(id)

@@ -20,6 +20,8 @@ pub let ax_action_set_range : UInt32
 
 pub fn ax_can_report_focus(UInt32) -> Bool
 
+pub fn ax_extension_size(UInt32) -> Int32
+
 pub let ax_flag_hidden : UInt32
 
 pub let ax_flag_invalid_state : UInt32
@@ -58,7 +60,7 @@ pub let ax_node_mask_v4 : UInt32
 
 pub let ax_node_mask_v5 : UInt32
 
-pub let ax_node_mask_v6 : UInt32
+pub let ax_node_mask_v7 : UInt32
 
 pub let ax_range_max : Int32
 
@@ -78,7 +80,7 @@ pub let ax_role_max_v4 : UInt32
 
 pub let ax_role_max_v5 : UInt32
 
-pub let ax_role_max_v6 : UInt32
+pub let ax_role_max_v7 : UInt32
 
 pub let ax_role_modal_dialog : UInt32
 
@@ -98,43 +100,15 @@ pub let ax_value_mode_unchanged : UInt32
 
 pub fn check_host_protocol((UInt32, UInt32, UInt32, UInt32, UInt32, UInt32)) -> Unit raise HostProtocolError
 
-pub fn check_nbax_v2(UInt32) -> Unit raise HostProtocolError
+pub fn check_nbax_v7(UInt32) -> Unit raise HostProtocolError
 
-pub fn check_nbax_v3(UInt32) -> Unit raise HostProtocolError
-
-pub fn check_nbax_v4(UInt32) -> Unit raise HostProtocolError
-
-pub fn check_nbax_v5(UInt32) -> Unit raise HostProtocolError
-
-pub fn check_nbax_v6(UInt32) -> Unit raise HostProtocolError
-
-pub fn decode_nbax_v1(FixedArray[Byte]) -> Result[DecodedNbax, String]
-
-pub fn decode_nbax_v2(FixedArray[Byte]) -> Result[DecodedNbax, String]
-
-pub fn decode_nbax_v3(FixedArray[Byte]) -> Result[DecodedNbax, String]
-
-pub fn decode_nbax_v4(FixedArray[Byte]) -> Result[DecodedNbax, String]
-
-pub fn decode_nbax_v5(FixedArray[Byte]) -> Result[DecodedNbax, String]
-
-pub fn decode_nbax_v6(FixedArray[Byte]) -> Result[DecodedNbax, String]
+pub fn decode_nbax_v7(FixedArray[Byte]) -> Result[DecodedNbax, String]
 
 pub let dialog_spec_magic : UInt32
 
 pub let dialog_spec_version : UInt32
 
-pub fn encode_nbax_v1(AxSnapshot, UInt32, Map[UInt64, String], label_subbudget_bytes? : Int32, str_pool_max_bytes? : Int32, max_inline_value_bytes? : Int32) -> AxEncodedPacket
-
-pub fn encode_nbax_v2(AxSnapshot, UInt32, Map[UInt64, String], is_focusable? : (UInt64) -> Bool, label_subbudget_bytes? : Int32, str_pool_max_bytes? : Int32, max_inline_value_bytes? : Int32) -> AxEncodedPacket
-
-pub fn encode_nbax_v3(AxSnapshot, UInt32, Map[UInt64, String], is_focusable? : (UInt64) -> Bool, label_subbudget_bytes? : Int32, str_pool_max_bytes? : Int32, max_inline_value_bytes? : Int32) -> AxEncodedPacket
-
-pub fn encode_nbax_v4(AxSnapshot, UInt32, Map[UInt64, String], is_focusable? : (UInt64) -> Bool, label_subbudget_bytes? : Int32, str_pool_max_bytes? : Int32, max_inline_value_bytes? : Int32) -> AxEncodedPacket
-
-pub fn encode_nbax_v5(AxSnapshot, UInt32, Map[UInt64, String], is_focusable? : (UInt64) -> Bool, is_invalid? : (UInt64) -> Bool, label_subbudget_bytes? : Int32, str_pool_max_bytes? : Int32, max_inline_value_bytes? : Int32) -> AxEncodedPacket
-
-pub fn encode_nbax_v6(AxSnapshot, UInt32, Map[UInt64, String], is_focusable? : (UInt64) -> Bool, is_invalid? : (UInt64) -> Bool, label_subbudget_bytes? : Int32, str_pool_max_bytes? : Int32, max_inline_value_bytes? : Int32) -> AxEncodedPacket
+pub fn encode_nbax_v7(extension? : (UInt64) -> AxExtension, AxSnapshot, UInt32, Map[UInt64, String], is_focusable? : (UInt64) -> Bool, is_invalid? : (UInt64) -> Bool, label_subbudget_bytes? : Int32, str_pool_max_bytes? : Int32, max_inline_value_bytes? : Int32) -> AxEncodedPacket
 
 pub let nbax_header_bytes : Int32
 
@@ -166,15 +140,7 @@ pub let nbax_str_pool_max_bytes : Int32
 
 pub let nbax_version : UInt16
 
-pub let nbax_version_v2 : UInt16
-
-pub let nbax_version_v3 : UInt16
-
-pub let nbax_version_v4 : UInt16
-
-pub let nbax_version_v5 : UInt16
-
-pub let nbax_version_v6 : UInt16
+pub let nbax_version_v7 : UInt16
 
 pub let shell_cap_aux_panel : UInt32
 
@@ -186,15 +152,7 @@ pub let shell_cap_multi_window : UInt32
 
 pub let shell_cap_native_menubar : UInt32
 
-pub let shell_cap_nbax_v2 : UInt32
-
-pub let shell_cap_nbax_v3 : UInt32
-
-pub let shell_cap_nbax_v4 : UInt32
-
-pub let shell_cap_nbax_v5 : UInt32
-
-pub let shell_cap_nbax_v6 : UInt32
+pub let shell_cap_nbax_v7 : UInt32
 
 pub let shell_cap_none : UInt32
 
@@ -242,6 +200,31 @@ pub(all) enum AxAction {
 }
 pub fn AxAction::from_wire(UInt32, UInt64, String) -> Self?
 
+#derive(Eq, @debug.Debug)
+pub struct AxCell {
+  row : Int32
+  column : Int32
+  rows : Int32
+  columns : Int32
+}
+pub fn AxCell::new(Int32, Int32, rows? : Int32, columns? : Int32) -> Self?
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AxCheck {
+  Off
+  On
+  Mixed
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AxCurrent {
+  Page
+  Step
+  Date
+  True
+}
+pub fn AxCurrent::flags(Self) -> UInt32
+
 pub(all) struct AxEncodedPacket {
   bytes : FixedArray[Byte]
   rev : UInt32
@@ -252,6 +235,15 @@ pub(all) struct AxEncodedPacket {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) enum AxExtension {
+  Empty
+  Siblings(AxPosition?)
+  Span(AxCell, AxSort?)
+  Range(AxRange)
+}
+pub fn AxExtension::write(Self, FixedArray[Byte], Int32) -> Int32
+
+#derive(Eq, @debug.Debug)
 pub(all) struct AxMeta {
   role_flags : UInt32
   label : String
@@ -259,6 +251,22 @@ pub(all) struct AxMeta {
 pub fn AxMeta::is_hidden(Self) -> Bool
 pub fn AxMeta::is_invalid(Self) -> Bool
 pub fn AxMeta::role(Self) -> AxRole
+
+#derive(Eq, @debug.Debug)
+pub struct AxPosition {
+  index : Int32
+  size : Int32
+}
+pub fn AxPosition::new(Int32, Int32) -> Self?
+
+#derive(Eq, @debug.Debug)
+pub struct AxRange {
+  value : Double
+  min : Double
+  max : Double
+  step : Double
+}
+pub fn AxRange::new(Double, Double, Double, Double) -> Self?
 
 #derive(Eq, @debug.Debug)
 pub(all) enum AxRole {
@@ -299,6 +307,20 @@ pub(all) enum AxRole {
   Heading
   Tree
   TreeItem(selected~ : Bool, active~ : Bool, expanded~ : Bool?)
+  Grid
+  Table
+  TableRow(Bool)
+  ColumnHeader
+  RowHeader
+  Cell(Bool)
+  MenuCheck(AxCheck)
+  MenuRadio(Bool)
+  SpinButton
+  CurrentButton(AxCurrent)
+  CurrentLink(AxCurrent)
+  CurrentText(AxCurrent)
+  CurrentTab(Bool, AxCurrent)
+  CurrentOption(Bool, Bool, AxCurrent)
 }
 pub fn AxRole::checked(Self) -> Bool?
 pub fn AxRole::from_u32(UInt32) -> Self?
@@ -330,6 +352,13 @@ pub(all) struct AxSnapshotNode {
   settable : Bool
   row_index : Int32
   row_count : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AxSort {
+  Unsorted
+  Ascending
+  Descending
 }
 
 #derive(Eq, @debug.Debug)
@@ -365,6 +394,7 @@ pub(all) struct DecodedNbax {
 
 #derive(Eq, @debug.Debug)
 pub(all) struct DecodedNbaxNode {
+  extension : AxExtension
   packed_id : UInt64
   parent_idx : Int32
   role : AxRole

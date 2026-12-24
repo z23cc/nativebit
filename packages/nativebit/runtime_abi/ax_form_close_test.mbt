@@ -4,7 +4,7 @@ fn ax_flags_of(
   host : @runtime_abi.RuntimeHost,
   node : @engine.StableId,
 ) -> UInt32 {
-  let packet = host.driver().encode_ax_packet_v5(1U).unwrap()
+  let packet = host.driver().encode_ax_packet_v7(1U).unwrap()
   let read = (off : Int32) => {
     packet[off].to_uint() |
     (packet[off + 1].to_uint() << 8) |

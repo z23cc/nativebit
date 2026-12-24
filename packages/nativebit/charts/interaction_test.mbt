@@ -1,5 +1,5 @@
 ///|
-/// NBAX v6 stores 72-byte records followed by a shared UTF-16 string pool.
+/// NBAX v7 stores 72-byte records followed by a shared UTF-16 string pool.
 fn assert_chart_ax(
   driver : @signal.SceneDriver,
   node : @signal.NodeHandle,
@@ -7,7 +7,7 @@ fn assert_chart_ax(
   selectable~ : Bool = true,
   focused~ : Bool = false,
 ) -> Unit raise {
-  let bytes = driver.encode_ax_packet_v6(1U).unwrap()
+  let bytes = driver.encode_ax_packet_v7(1U).unwrap()
   let word = (off : Int32) => {
     bytes[off].to_int() |
     (bytes[off + 1].to_int() << 8) |

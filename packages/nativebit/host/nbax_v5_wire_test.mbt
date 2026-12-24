@@ -11,7 +11,7 @@ test "NBAX v5 round-trips an invalid field and a passive ErrorMessage" {
     nbax_v4_node(1UL, TextField),
     { ..error, pressable: true, settable: true, },
   ])
-  let packet = @host.encode_nbax_v5(
+  let packet = @host.encode_nbax_v7(
     snap,
     1U,
     Map([]),
@@ -20,18 +20,18 @@ test "NBAX v5 round-trips an invalid field and a passive ErrorMessage" {
     max_inline_value_bytes=0,
   )
   let bytes = packet.bytes
-  assert_eq(@host.nbax_version_v5, (5 : UInt16))
+  assert_eq(@host.nbax_version_v7, (7 : UInt16))
   assert_eq(@host.nbax_record_bytes, 72)
   assert_eq(@host.ax_role_max_v5, 24U)
   assert_eq(@host.ax_node_mask_v5, 0xFFFU)
   assert_eq(@host.ax_node_flag_invalid, 1U << 11)
-  assert_eq((bytes[4], bytes[5]), (b'\x05', b'\x00'))
+  assert_eq((bytes[4], bytes[5]), (b'\x07', b'\x00'))
   let offset = nbax_v4_record_offset(1) + nbax_v4_role_offset
   assert_eq(
     (bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]),
     (b'\x18', b'\x00', b'\x00', b'\x00'),
   )
-  let decoded = @host.decode_nbax_v5(bytes).unwrap()
+  let decoded = @host.decode_nbax_v7(bytes).unwrap()
   assert_true(decoded.nodes[0].role is TextField)
   assert_eq(decoded.nodes[0].flags & @host.ax_node_flag_invalid, 0x800U)
   let message = decoded.nodes[1]
@@ -45,66 +45,14 @@ test "NBAX v5 round-trips an invalid field and a passive ErrorMessage" {
 }
 
 ///|
-test "NBAX v1 through v4 publish an owned ErrorMessage as passive StaticText" {
-  let label = "Enter a date"
-  let owner = nbax_v4_node(1UL, TextField)
-  let error = nbax_v4_node(
-    2UL,
-    ErrorMessage,
-    row_index=0,
-    label~,
-    value="Hidden value",
-  )
-  let snap = nbax_v4_snapshot([
-    owner,
-    { ..error, pressable: true, settable: true, },
-  ])
-  let static_text = nbax_v4_snapshot([
-    owner,
-    nbax_v4_node(2UL, StaticText, label~),
-  ])
-  let v1 = @host.encode_nbax_v1(snap, 1U, Map([])).bytes
-  let v2 = @host.encode_nbax_v2(snap, 1U, Map([])).bytes
-  let v3 = @host.encode_nbax_v3(snap, 1U, Map([])).bytes
-  let v4 = @host.encode_nbax_v4(snap, 1U, Map([])).bytes
-  assert_eq(v4, @host.encode_nbax_v4(static_text, 1U, Map([])).bytes)
-  let decoded = [
-    @host.decode_nbax_v1(v1).unwrap(),
-    @host.decode_nbax_v2(v2).unwrap(),
-    @host.decode_nbax_v3(v3).unwrap(),
-    @host.decode_nbax_v4(v4).unwrap(),
-  ]
-  let invalid = @host.ax_node_flag_invalid
-  for packet in decoded {
-    assert_eq(packet.nodes.length(), 2)
-    assert_true(packet.nodes[0].role is TextField)
-    assert_false(packet.nodes.any(node => (node.flags & invalid) != 0U))
-    let message = packet.nodes[1]
-    assert_true(message.role is StaticText)
-    assert_eq((message.label, message.row_index), (label, -1))
-    assert_eq(message.flags, @host.ax_node_flag_enabled)
-    assert_eq(message.value_mode, @host.ax_value_mode_empty)
-    assert_eq((message.value_total_cu, message.inline_value), (0U, ""))
-  }
-
-  let v5 = @host.encode_nbax_v5(snap, 1U, Map([]), is_invalid=id => id == 1UL)
-  let packet = @host.decode_nbax_v5(v5.bytes).unwrap()
-  assert_eq(packet.nodes[0].flags & invalid, invalid)
-  let message = packet.nodes[1]
-  assert_true(message.role is ErrorMessage)
-  assert_eq((message.label, message.row_index), (label, 0))
-  assert_eq(message.flags, @host.ax_node_flag_enabled)
-}
-
-///|
 test "NBAX v5 decoder accepts only the enabled flag on ErrorMessage" {
   let record = nbax_v4_record_offset(0)
   for enabled in [0U, 1U] {
     let snap = nbax_v4_snapshot([
       nbax_v4_node(1UL, ErrorMessage, enabled=enabled == 1U, label="x"),
     ])
-    let bytes = @host.encode_nbax_v5(snap, 1U, Map([])).bytes
-    assert_eq(@host.decode_nbax_v5(bytes).unwrap().nodes[0].flags, enabled)
+    let bytes = @host.encode_nbax_v7(snap, 1U, Map([])).bytes
+    assert_eq(@host.decode_nbax_v7(bytes).unwrap().nodes[0].flags, enabled)
     let forbidden = [0x030U]
     for bit in 1..<32 {
       forbidden.push(1U << bit)
@@ -122,7 +70,7 @@ test "NBAX v5 decoder accepts only the enabled flag on ErrorMessage" {
         }
       }
       assert_true(
-        @host.decode_nbax_v5(bad) is Err(_),
+        @host.decode_nbax_v7(bad) is Err(_),
         msg="enabled \{enabled}, flag \{flag}",
       )
     }
@@ -130,38 +78,27 @@ test "NBAX v5 decoder accepts only the enabled flag on ErrorMessage" {
 }
 
 ///|
-test "NBAX v4 rejects v5 packets and v3/v4 reject the invalid bit" {
-  let snap = nbax_v4_snapshot([nbax_v4_node(1UL, TextField)])
-  let v5 = @host.encode_nbax_v5(snap, 1U, Map([])).bytes
-  assert_true(@host.decode_nbax_v5(v5) is Ok(_))
-  assert_true(@host.decode_nbax_v4(v5) is Err(_))
-  let v3 = @host.encode_nbax_v3(snap, 1U, Map([])).bytes
-  let v4 = @host.encode_nbax_v4(snap, 1U, Map([])).bytes
-  assert_true(@host.decode_nbax_v3(v3) is Ok(_))
-  assert_true(@host.decode_nbax_v4(v4) is Ok(_))
-  let flags_offset = nbax_v4_record_offset(0) + nbax_v4_flags_offset
-  nbax_v4_write_u32(v3, flags_offset, 0x801U)
-  nbax_v4_write_u32(v4, flags_offset, 0x801U)
-  assert_true(@host.decode_nbax_v3(v3) is Err(_))
-  assert_true(@host.decode_nbax_v4(v4) is Err(_))
-  nbax_v4_write_u32(v4, flags_offset, 1U)
-  nbax_v4_write_u32(v4, nbax_v4_record_offset(0) + nbax_v4_role_offset, 24U)
-  assert_true(@host.decode_nbax_v4(v4) is Err(_))
-}
-
-///|
 test "NBAX v5 decoder restricts the invalid bit to six control roles" {
   let snap = nbax_v4_snapshot([nbax_v4_node(1UL, TextField)])
-  let bytes = @host.encode_nbax_v5(snap, 1U, Map([])).bytes
+  let bytes = @host.encode_nbax_v7(snap, 1U, Map([])).bytes
   let record = nbax_v4_record_offset(0)
   for role in 1U..<=24U {
     nbax_v4_write_u32(bytes, record + nbax_v4_role_offset, role)
+    nbax_v4_write_u32(
+      bytes,
+      record + nbax_v4_row_index_offset,
+      if role is (7U | 9U | 16U | 20U) {
+        0U
+      } else {
+        0xFFFFFFFFU
+      },
+    )
     nbax_v4_write_u32(bytes, record + nbax_v4_flags_offset, 1U)
-    assert_true(@host.decode_nbax_v5(bytes) is Ok(_), msg="role \{role}")
+    assert_true(@host.decode_nbax_v7(bytes) is Ok(_), msg="role \{role}")
     nbax_v4_write_u32(bytes, record + nbax_v4_flags_offset, 0x801U)
     let allowed = [3U, 4U, 11U, 13U, 14U, 18U].contains(role)
     assert_eq(
-      @host.decode_nbax_v5(bytes) is Ok(_),
+      @host.decode_nbax_v7(bytes) is Ok(_),
       allowed,
       msg="invalid bit on role \{role}",
     )
@@ -179,8 +116,8 @@ test "NBAX v5 ErrorMessage links only to an earlier invalid control" {
       nbax_v4_node(4UL, ErrorMessage, row_index=target),
       nbax_v4_node(5UL, TextArea),
     ])
-    let bytes = @host.encode_nbax_v5(snap, 1U, Map([]), is_invalid~).bytes
-    let decoded = @host.decode_nbax_v5(bytes).unwrap()
+    let bytes = @host.encode_nbax_v7(snap, 1U, Map([]), is_invalid~).bytes
+    let decoded = @host.decode_nbax_v7(bytes).unwrap()
     let expected = if target == 0 { 0 } else { -1 }
     assert_eq(decoded.nodes[3].row_index, expected, msg="owner \{target}")
     assert_eq(decoded.nodes[2].flags, @host.ax_node_flag_enabled)
@@ -190,7 +127,7 @@ test "NBAX v5 ErrorMessage links only to an earlier invalid control" {
       target.reinterpret_as_uint(),
     )
     assert_eq(
-      @host.decode_nbax_v5(bytes) is Ok(_),
+      @host.decode_nbax_v7(bytes) is Ok(_),
       target == -1 || target == 0,
       msg="owner \{target}",
     )
@@ -220,10 +157,10 @@ test "NBAX v5 truncation remaps a retained ErrorMessage owner and clears a dropp
     }
     assert_eq(truncated.nodes.map(node => node.packed_id), expected_ids)
     assert_eq(truncated.nodes[max_nodes - 2].row_index, expected)
-    let packet = @host.encode_nbax_v5(truncated, 1U, Map([]), is_invalid=id => {
+    let packet = @host.encode_nbax_v7(truncated, 1U, Map([]), is_invalid=id => {
       id == 2UL
     })
-    let decoded = @host.decode_nbax_v5(packet.bytes).unwrap()
+    let decoded = @host.decode_nbax_v7(packet.bytes).unwrap()
     assert_true(decoded.tree_truncated)
     assert_eq(decoded.nodes[max_nodes - 2].row_index, expected)
   }

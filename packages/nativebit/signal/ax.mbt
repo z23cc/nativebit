@@ -1,11 +1,21 @@
 ///|
-/// NBAX v5 and v6 for the fine-grained frontend: the accessibility tree of the
+pub using @host {
+  type AxPosition,
+  type AxCell,
+  type AxRange,
+  type AxCurrent,
+  type AxCheck,
+  type AxSort,
+}
+
+///|
+/// NBAX v7 for the fine-grained frontend: the accessibility tree of the
 /// last accepted frame, encoded straight from the `Scene`, the driver's managed
 /// fields and accepted action table, and an annotation table — with no
 /// `element::Runtime`.
 ///
 /// The wire format is `packages/nativebit/host/ax_packet.mbt`'s, byte for byte: a 32 B
-/// header, 72 B records and a UTF-16LE string pool; packed ids are the
+/// header, 72 B records, role extensions and a UTF-16LE string pool; packed ids are the
 /// engine's `(gen << 32) | idx`. Values are always inline (never
 /// `Unchanged` or external), so no host baseline has to be tracked.
 ///
@@ -16,6 +26,7 @@
 /// One item of a `Tree`. `level` is 1-based; `expanded` is `None` for a leaf.
 #derive(Eq, Debug)
 pub(all) struct AxTreeItem {
+  position : AxPosition?
   level : Int32
   selected : Bool
   active : Bool
@@ -23,8 +34,7 @@ pub(all) struct AxTreeItem {
 }
 
 ///|
-/// The roles this frontend publishes. The ones from `Link` on need NBAX v6; a
-/// v5 packet carries the older role each falls back to.
+/// Roles and their associated NBAX v7 state.
 #derive(Eq, Debug)
 pub(all) enum AxRole {
   Group
@@ -79,6 +89,24 @@ pub(all) enum AxRole {
   Heading(Int32)
   Tree
   TreeItem(AxTreeItem)
+  ListItem(AxPosition)
+  MenuEntry(AxPosition)
+  TabItem(Bool, AxPosition)
+  NavItem(Bool, AxPosition)
+  CalendarDay(Bool, Bool, AxPosition, Bool)
+  OptionItem(Bool, Bool, AxPosition)
+  CurrentLink(AxCurrent)
+  CurrentButton(AxCurrent)
+  CurrentText(AxCurrent)
+  Grid(Int32, Int32)
+  Table(Int32, Int32)
+  TableRow(Int32, Bool)
+  ColumnHeader(AxCell, AxSort)
+  RowHeader(AxCell)
+  Cell(AxCell, Bool)
+  MenuCheck(AxCheck, AxPosition)
+  MenuRadio(Bool, AxPosition)
+  SpinButton(AxRange)
 }
 
 ///|
@@ -120,19 +148,22 @@ fn AxRole::code(self : AxRole) -> UInt32 {
     Heading(_) => 34U
     Tree => 35U
     TreeItem(_) => 36U
-  }
-}
-
-///|
-/// The role a v5 packet carries in place of `self`.
-fn AxRole::before_v6(self : AxRole) -> AxRole {
-  match self {
-    Link | ToggleButton(_) | Disclosure(_) => Button
-    Slider(_) | ProgressBar(_) | Separator | Toolbar | MenuBar | Image => Group
-    Heading(_) => StaticText
-    Tree => ListBox
-    TreeItem({ selected, active, .. }) => ListOption(selected, active)
-    r => r
+    ListItem(_) => 7U
+    MenuEntry(_) => 9U
+    NavItem(_, _) | TabItem(_, _) => 16U
+    CalendarDay(_, _, _, _) | OptionItem(_, _, _) => 20U
+    CurrentLink(_) => 25U
+    CurrentButton(_) => 2U
+    CurrentText(_) => 5U
+    Grid(_, _) => 37U
+    Table(_, _) => 38U
+    TableRow(_, _) => 39U
+    ColumnHeader(_, _) => 40U
+    RowHeader(_) => 41U
+    Cell(_, _) => 42U
+    MenuCheck(_, _) => 43U
+    MenuRadio(_, _) => 44U
+    SpinButton(_) => 45U
   }
 }
 
@@ -170,7 +201,8 @@ fn ax_basis_points(v : Float) -> Int32 {
 /// message owner are meaningful only on these.
 fn AxRole::allows_invalid(self : AxRole) -> Bool {
   self
-  is (TextField
+  is (SpinButton(_)
+  | TextField
   | TextArea
   | CheckBox(_)
   | RadioButton(_)
@@ -184,7 +216,17 @@ fn AxRole::state_flags(self : AxRole, enabled : Bool) -> UInt32 {
   match self {
     CheckBox(true) | RadioButton(true) | Switch(true) | ToggleButton(true) =>
       FLAG_CHECKED
-    Tab(true) => FLAG_SELECTED
+    CurrentLink(c) | CurrentButton(c) | CurrentText(c) => c.flags()
+    MenuCheck(Mixed, _) => 0x20000U
+    MenuCheck(On, _) | MenuRadio(true, _) => FLAG_CHECKED
+    NavItem(true, _) => FLAG_SELECTED | 0x4000U
+    CalendarDay(sel, active, _, today) =>
+      ListOption(sel, active).state_flags(enabled) |
+      (if today { 0xC000U } else { 0U })
+    OptionItem(selected, active, _) =>
+      ListOption(selected, active).state_flags(enabled)
+    Tab(true) | TabItem(true, _) | TableRow(_, true) | Cell(_, true) =>
+      FLAG_SELECTED
     ComboBox(true) | Disclosure(true) => FLAG_EXPANDED
     ListOption(selected, active) =>
       (if selected { FLAG_SELECTED } else { 0U }) |
@@ -209,6 +251,16 @@ fn AxRole::publishes_focusable(self : AxRole) -> Bool {
   | RadioButton(_)
   | Switch(_)
   | Tab(_)
+  | NavItem(_, _)
+  | TabItem(_, _)
+  | CurrentLink(_)
+  | Grid(_, _)
+  | TableRow(_, _)
+  | ColumnHeader(_, _)
+  | Cell(_, _)
+  | MenuCheck(_, _)
+  | MenuRadio(_, _)
+  | SpinButton(_)
   | ComboBox(_)
   | Link
   | ToggleButton(_)
@@ -243,10 +295,7 @@ priv struct AxNote {
 const NBAX_MAGIC : UInt32 = 0x5841424EU
 
 ///|
-const NBAX_VERSION_V5 : Int32 = 5
-
-///|
-const NBAX_VERSION_V6 : Int32 = 6
+const NBAX_VERSION_V7 : Int32 = 7
 
 ///|
 const NBAX_HEADER_BYTES : Int32 = 32
@@ -493,10 +542,7 @@ fn ax_join_label(acc : String, piece : String) -> String {
 /// its sources moved on since it was accepted (a field edited by input
 /// replayed on accept, say): only an accepted tree is ever described. `lower`
 /// turns a role into the one the packet's version can carry.
-fn SceneDriver::ax_records(
-  self : SceneDriver,
-  lower : (AxRole) -> AxRole,
-) -> (Array[AxRec], Int32, Bool)? {
+fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
   let scene = self.scene
   guard self.phase is Idle &&
     scene.accepted_frame_id() > 0U &&
@@ -584,7 +630,7 @@ fn SceneDriver::ax_records(
     let nd = raw[i]
     let pk = pks[i]
     let p = nd.parent_idx
-    let parent_export = if p >= 0 && p < i { export_of[p] } else { -1 }
+    let mut parent_export = if p >= 0 && p < i { export_of[p] } else { -1 }
     let note = self.ax_notes.get(pk)
     let field = self.fields.get(pack_id(nd.id))
     let has_click = self.accepted_actions.contains(pack_id(nd.id))
@@ -593,12 +639,16 @@ fn SceneDriver::ax_records(
     let is_row = vl_row_idx[i] >= 0
     let is_root = p < 0
     let source = self.ax_declared(pk)
-    let declared = source.map(lower)
+    let declared = source
     let label_note = match note {
       Some(n) => n.label
       None => ""
     }
     // A list that only scrolls the options of the list box around it is nothing of its own.
+    if is_vl && parent_export >= 0 && out[parent_export].role is Grid(_, _) {
+      export_of[i] = parent_export
+      continue
+    }
     let in_box = parent_export >= 0 && out[parent_export].role is ListBox
     let role : AxRole? = match declared {
       Some(r) => Some(r)
@@ -627,6 +677,11 @@ fn SceneDriver::ax_records(
     guard role is Some(role) else {
       export_of[i] = parent_export
       continue
+    }
+    if role is (Cell(_, _) | RowHeader(_) | ColumnHeader(_, _)) &&
+      note is Some(n) &&
+      n.owner != 0UL {
+      parent_export = exported.get(n.owner).unwrap_or(parent_export)
     }
     let mut r = nd.presented_rect
     // A scrollable code field's editable text grows to its full content height
@@ -657,6 +712,18 @@ fn SceneDriver::ax_records(
       match role {
         StaticText => nd.text
         Button
+        | ListItem(_)
+        | MenuEntry(_)
+        | TabItem(_, _)
+        | OptionItem(_, _, _)
+        | CurrentText(_)
+        | CurrentLink(_)
+        | CurrentButton(_)
+        | ColumnHeader(_, _)
+        | RowHeader(_)
+        | Cell(_, _)
+        | MenuCheck(_, _)
+        | MenuRadio(_, _)
         | Row
         | MenuItem
         | CheckBox(_)
@@ -693,7 +760,7 @@ fn SceneDriver::ax_records(
     if enabled {
       flags = flags | FLAG_ENABLED
     }
-    let can = self.ax_abilities(nd.id, source, lower, enabled, has_click)
+    let can = self.ax_abilities(nd.id, source, enabled, has_click)
     if !role.is_passive() {
       if is_focused {
         flags = flags | FLAG_FOCUSED
@@ -706,7 +773,7 @@ fn SceneDriver::ax_records(
       }
       // One flag a role cannot carry makes the host refuse the whole packet: an older packet has
       // no slider to put these on.
-      if role is Slider(_) {
+      if role is (Slider(_) | SpinButton(_)) {
         if ax_can(can, AX_SET_RANGE) {
           flags = flags | FLAG_SETTABLE
         }
@@ -740,7 +807,11 @@ fn SceneDriver::ax_records(
         }
         let ok = owner >= 0 &&
           (
-            (role is TabPanel && out[owner].role is Tab(true)) ||
+            (
+              role is TabPanel &&
+              out[owner].role
+              is (Tab(true) | TabItem(true, _) | NavItem(true, _))
+            ) ||
             (role is ListBox && out[owner].role is ComboBox(true))
           )
         (if ok { owner } else { -1 }, 0)
@@ -768,7 +839,19 @@ fn SceneDriver::ax_records(
       ProgressBar(Some(v)) => (ax_basis_points(v), 0)
       Heading(level) | TreeItem({ level, .. }) => (level.max(1), 0)
       List => (-1, nd.vl_total_rows)
-      Row if is_row => (vl_row_idx[i], vl_row_cnt[i])
+      Row | ListOption(_, _) if is_row => (vl_row_idx[i] + 1, vl_row_cnt[i])
+      Row | MenuItem | Tab(_) | ListOption(_, _) => (0, 0)
+      NavItem(_, pos)
+      | CalendarDay(_, _, pos, _)
+      | ListItem(pos)
+      | MenuEntry(pos)
+      | TabItem(_, pos)
+      | OptionItem(_, _, pos)
+      | MenuCheck(_, pos)
+      | MenuRadio(_, pos) => (pos.index, pos.size)
+      Grid(rows, cols) | Table(rows, cols) => (rows.max(0), cols.max(1))
+      TableRow(row, _) => (row, 0)
+      ColumnHeader(c, _) | RowHeader(c) | Cell(c, _) => (c.row, c.column)
       _ => (-1, 0)
     }
     let idx = out.length()
@@ -810,7 +893,17 @@ fn ax_cap_nodes(
   focused : Int32,
 ) -> (Array[AxRec], Int32, Bool) {
   let n = nodes.length()
-  if n <= NBAX_MAX_NODES {
+  let mut limit = NBAX_MAX_NODES
+  if n > 120_989 {
+    let mut cost = NBAX_HEADER_BYTES + NBAX_POOL_MAX_BYTES
+    for node in nodes {
+      cost += NBAX_RECORD_BYTES + @host.ax_extension_size(node.role.code())
+    }
+    if cost > 16_777_216 {
+      limit = 120_989
+    }
+  }
+  if n <= limit {
     return (nodes, focused, false)
   }
   let keep = FixedArray::make(n, false)
@@ -823,7 +916,7 @@ fn ax_cap_nodes(
     cur = if p < cur { p } else { -1 }
   }
   for i in 0..<n {
-    if kept >= NBAX_MAX_NODES {
+    if kept >= limit {
       break
     }
     let p = nodes[i].parent_idx
@@ -885,25 +978,15 @@ fn ax_push_utf16(pool : Array[Byte], s : String) -> (UInt32, UInt32) {
 }
 
 ///|
-/// The NBAX v6 packet of the last accepted frame, stamped `rev` (masked to
+/// The NBAX v7 packet of the last accepted frame, stamped `rev` (masked to
 /// 30 bits; `0` becomes `1`). `None` when there is no accepted tree to
 /// describe: before the first accepted frame, while a frame is in flight —
 /// a `Retry` included — or once the scene changed since it was accepted.
-pub fn SceneDriver::encode_ax_packet_v6(
+pub fn SceneDriver::encode_ax_packet_v7(
   self : SceneDriver,
   rev : UInt32,
 ) -> FixedArray[Byte]? {
-  self.ax_read_packet(self.encode_ax_v6(rev))
-}
-
-///|
-/// `encode_ax_packet_v6` for a v5 reader: a role v5 lacks is published as the
-/// older role it falls back to.
-pub fn SceneDriver::encode_ax_packet_v5(
-  self : SceneDriver,
-  rev : UInt32,
-) -> FixedArray[Byte]? {
-  self.ax_read_packet(self.encode_ax_v5(rev))
+  self.ax_read_packet(self.encode_ax(rev))
 }
 
 ///|
@@ -919,20 +1002,11 @@ fn SceneDriver::ax_read_packet(
 
 ///|
 /// Encodes the accepted frame for a host AX publisher. Signal values are inline.
-pub fn SceneDriver::encode_ax_publish_packet_v6(
+pub fn SceneDriver::encode_ax_publish_packet_v7(
   self : SceneDriver,
   rev : UInt32,
 ) -> @host.AxEncodedPacket? {
-  ax_publish_packet(self.encode_ax_v6(rev))
-}
-
-///|
-/// `encode_ax_publish_packet_v6` for a v5 reader.
-pub fn SceneDriver::encode_ax_publish_packet_v5(
-  self : SceneDriver,
-  rev : UInt32,
-) -> @host.AxEncodedPacket? {
-  ax_publish_packet(self.encode_ax_v5(rev))
+  ax_publish_packet(self.encode_ax(rev))
 }
 
 ///|
@@ -951,35 +1025,17 @@ fn ax_publish_packet(
 }
 
 ///|
-fn SceneDriver::encode_ax_v6(
-  self : SceneDriver,
-  rev : UInt32,
-) -> (FixedArray[Byte], UInt32)? {
-  self.encode_ax(rev, NBAX_VERSION_V6, r => r)
-}
-
-///|
-fn SceneDriver::encode_ax_v5(
-  self : SceneDriver,
-  rev : UInt32,
-) -> (FixedArray[Byte], UInt32)? {
-  self.encode_ax(rev, NBAX_VERSION_V5, AxRole::before_v6)
-}
-
-///|
 fn SceneDriver::encode_ax(
   self : SceneDriver,
   rev : UInt32,
-  version : Int32,
-  lower : (AxRole) -> AxRole,
 ) -> (FixedArray[Byte], UInt32)? {
-  guard self.ax_records(lower) is Some((nodes, focused_idx, tree_truncated)) else {
+  guard self.ax_records() is Some((nodes, focused_idx, tree_truncated)) else {
     return None
   }
   let n = nodes.length()
   let masked = rev & NBAX_REV_MASK
   let stamp = if masked == 0U { 1U } else { masked }
-  self.stage_ax_offers(stamp, nodes, lower)
+  self.stage_ax_offers(stamp, nodes)
   let mut str_truncated = false
   let pool : Array[Byte] = []
   let label_offs = FixedArray::make(n, 0U)
@@ -1028,7 +1084,11 @@ fn SceneDriver::encode_ax(
       val_cus[i] = cu
     }
   }
-  let pool_off = NBAX_HEADER_BYTES + n * NBAX_RECORD_BYTES
+  let mut ext = NBAX_HEADER_BYTES + n * NBAX_RECORD_BYTES
+  let mut pool_off = ext
+  for node in nodes {
+    pool_off += @host.ax_extension_size(node.role.code())
+  }
   let total = pool_off + pool.length()
   let out = FixedArray::make(total, b'\x00')
   let mut rev_flags = stamp
@@ -1039,7 +1099,7 @@ fn SceneDriver::encode_ax(
     rev_flags = rev_flags | NBAX_REV_STR_TRUNCATED
   }
   ax_put_u32(out, 0, NBAX_MAGIC)
-  out[4] = version.to_byte()
+  out[4] = NBAX_VERSION_V7.to_byte()
   out[6] = NBAX_HEADER_BYTES.to_byte()
   ax_put_u32(out, 8, self.scene.accepted_frame_id())
   ax_put_i32(out, 12, focused_idx)
@@ -1076,6 +1136,14 @@ fn SceneDriver::encode_ax(
     ax_put_i32(out, base + 60, nd.row_index)
     ax_put_i32(out, base + 64, nd.row_count)
     ax_put_u32(out, base + 68, val_cus[i])
+    let extra : @host.AxExtension = match nd.role {
+      TreeItem(t) => Siblings(t.position)
+      ColumnHeader(c, s) => Span(c, Some(s))
+      RowHeader(c) | Cell(c, _) => Span(c, None)
+      SpinButton(r) => Range(r)
+      _ => Empty
+    }
+    ext = extra.write(out, ext)
   }
   for j in 0..<pool.length() {
     out[pool_off + j] = pool[j]

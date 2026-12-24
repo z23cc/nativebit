@@ -70,12 +70,12 @@ test "NBAX v3 round-trips a flat tab and combo box tree" {
     nbax_v3_node(7UL, ListOption(true, true), parent_idx=5),
     nbax_v3_node(8UL, ListOption(false, false), parent_idx=5),
   ])
-  let bytes = @host.encode_nbax_v3(snap, 1U, Map([]), is_focusable=id => {
+  let bytes = @host.encode_nbax_v7(snap, 1U, Map([]), is_focusable=id => {
       id == 2UL || id == 3UL || id == 5UL
     }).bytes
-  assert_eq((bytes[4], bytes[5]), (b'\x03', b'\x00'))
+  assert_eq((bytes[4], bytes[5]), (b'\x07', b'\x00'))
   assert_eq(bytes.length(), 32 + 8 * 72)
-  let decoded = @host.decode_nbax_v3(bytes).unwrap()
+  let decoded = @host.decode_nbax_v7(bytes).unwrap()
   let expected : Array[(@host.AxRole, Byte, UInt32)] = [
     (TabList, b'\x0F', 0x001U),
     (Tab(false), b'\x10', 0x201U),
@@ -97,7 +97,7 @@ test "NBAX v3 round-trips a flat tab and combo box tree" {
     -1, 0, 0, -1, -1, -1, 5, 5,
   ])
   assert_eq(decoded.nodes.map(node => node.row_index), [
-    -1, -1, -1, 2, -1, 4, -1, -1,
+    -1, 0, 0, 2, -1, 4, 0, 0,
   ])
 }
 
@@ -110,8 +110,8 @@ test "NBAX v3 encoder gates active and focusable flags" {
     nbax_v3_node(4UL, ListOption(true, true), parent_idx=2, enabled=false),
     nbax_v3_node(5UL, ListOption(false, true), parent_idx=2),
   ])
-  let bytes = @host.encode_nbax_v3(snap, 1U, Map([]), is_focusable=_ => true).bytes
-  let decoded = @host.decode_nbax_v3(bytes).unwrap()
+  let bytes = @host.encode_nbax_v7(snap, 1U, Map([]), is_focusable=_ => true).bytes
+  let decoded = @host.decode_nbax_v7(bytes).unwrap()
   assert_eq(decoded.nodes.map(node => node.flags), [1U, 1U, 1U, 0x80U, 0x401U])
   assert_true(decoded.nodes[3].role is ListOption(true, false))
   assert_true(decoded.nodes[4].role is ListOption(false, true))
@@ -128,8 +128,8 @@ test "NBAX v3 encoder clears invalid owner relationships" {
     nbax_v3_node(6UL, ComboBox(false)),
     nbax_v3_node(7UL, ListBox, row_index=5),
   ])
-  let bytes = @host.encode_nbax_v3(snap, 1U, Map([])).bytes
-  let decoded = @host.decode_nbax_v3(bytes).unwrap()
+  let bytes = @host.encode_nbax_v7(snap, 1U, Map([])).bytes
+  let decoded = @host.decode_nbax_v7(bytes).unwrap()
   for i in [1, 2, 3, 6] {
     assert_eq(decoded.nodes[i].row_index, -1)
   }
@@ -137,104 +137,18 @@ test "NBAX v3 encoder clears invalid owner relationships" {
 }
 
 ///|
-test "NBAX rejects mismatched and unknown versions" {
-  let snap = nbax_v3_snapshot([nbax_v3_node(1UL, Button)])
-  let v3 = @host.encode_nbax_v3(snap, 1U, Map([])).bytes
-  let v2 = @host.encode_nbax_v2(snap, 1U, Map([])).bytes
-  assert_true(@host.decode_nbax_v3(v3) is Ok(_))
-  assert_true(@host.decode_nbax_v2(v2) is Ok(_))
-  assert_true(@host.decode_nbax_v1(v3) is Err(_))
-  assert_true(@host.decode_nbax_v2(v3) is Err(_))
-  assert_true(@host.decode_nbax_v3(v2) is Err(_))
-  assert_true(@host.decode_nbax_v4(v3) is Err(_))
-
-  let v4 = v3.copy()
-  v4[4] = b'\x04'
-  assert_true(@host.decode_nbax_v4(v4) is Ok(_))
-  assert_true(@host.decode_nbax_v3(v4) is Err(_))
-
-  let unknown = v3.copy()
-  unknown[4] = b'\x05'
-  assert_true(@host.decode_nbax_v1(unknown) is Err(_))
-  assert_true(@host.decode_nbax_v2(unknown) is Err(_))
-  assert_true(@host.decode_nbax_v3(unknown) is Err(_))
-  assert_true(@host.decode_nbax_v4(unknown) is Err(_))
-}
-
-///|
-test "empty NBAX packets belong to exactly one version" {
-  let snap = nbax_v3_snapshot([])
-  let packets = [
-    @host.encode_nbax_v1(snap, 1U, Map([])).bytes,
-    @host.encode_nbax_v2(snap, 1U, Map([])).bytes,
-    @host.encode_nbax_v3(snap, 1U, Map([])).bytes,
-    @host.encode_nbax_v4(snap, 1U, Map([])).bytes,
-    @host.encode_nbax_v5(snap, 1U, Map([])).bytes,
-  ]
-  let decoders = [
-    @host.decode_nbax_v1, @host.decode_nbax_v2, @host.decode_nbax_v3, @host.decode_nbax_v4,
-    @host.decode_nbax_v5,
-  ]
-  for version, bytes in packets {
-    assert_eq(bytes.length(), 32)
-    for decoder, decode in decoders {
-      let result = decode(bytes)
-      if decoder == version {
-        let decoded = result.unwrap()
-        assert_eq((decoded.nodes.length(), decoded.focused_idx), (0, -1))
-      } else {
-        assert_true(
-          result is Err(_),
-          msg="packet version \{version + 1}, decoder version \{decoder + 1}",
-        )
-      }
-    }
-  }
-}
-
-///|
-test "panic NBAX v1 encoder rejects a v3 role" {
-  let snap = nbax_v3_snapshot([nbax_v3_node(1UL, TabList)])
-  ignore(@host.encode_nbax_v1(snap, 1U, Map([])))
-}
-
-///|
-test "panic NBAX v2 encoder rejects a v3 role" {
-  let snap = nbax_v3_snapshot([nbax_v3_node(1UL, TabList)])
-  ignore(@host.encode_nbax_v2(snap, 1U, Map([])))
-}
-
-///|
-test "NBAX v2 decoder rejects v3 role codes and flag bits" {
-  let snap = nbax_v3_snapshot([nbax_v3_node(1UL, CheckBox(false))])
-  let bytes = @host.encode_nbax_v2(snap, 1U, Map([])).bytes
-  assert_true(@host.decode_nbax_v2(bytes) is Ok(_))
-  let record = nbax_v3_record_offset(0)
-  for role in 15U..<21U {
-    let invalid = bytes.copy()
-    nbax_v3_write_u32(invalid, record + nbax_v3_role_offset, role)
-    assert_true(@host.decode_nbax_v2(invalid) is Err(_), msg="role \{role}")
-  }
-  for bit in [7, 8, 10] {
-    let invalid = bytes.copy()
-    nbax_v3_write_u32(invalid, record + nbax_v3_flags_offset, 1U | (1U << bit))
-    assert_true(@host.decode_nbax_v2(invalid) is Err(_), msg="bit \{bit}")
-  }
-}
-
-///|
 test "NBAX v3 decoder rejects invalid role codes" {
   let snap = nbax_v3_snapshot([nbax_v3_node(1UL, TabList)])
-  let bytes = @host.encode_nbax_v3(snap, 1U, Map([])).bytes
-  assert_true(@host.decode_nbax_v3(bytes) is Ok(_))
-  for role in [0U, 21U] {
+  let bytes = @host.encode_nbax_v7(snap, 1U, Map([])).bytes
+  assert_true(@host.decode_nbax_v7(bytes) is Ok(_))
+  for role in [0U, 46U] {
     let invalid = bytes.copy()
     nbax_v3_write_u32(
       invalid,
       nbax_v3_record_offset(0) + nbax_v3_role_offset,
       role,
     )
-    assert_true(@host.decode_nbax_v3(invalid) is Err(_), msg="role \{role}")
+    assert_true(@host.decode_nbax_v7(invalid) is Err(_), msg="role \{role}")
   }
 }
 
@@ -258,15 +172,15 @@ test "NBAX v3 decoder rejects illegal role and flag combinations" {
   for entry in cases {
     let (role, enabled, flag, description) = entry
     let snap = nbax_v3_snapshot([nbax_v3_node(1UL, role, enabled~)])
-    let bytes = @host.encode_nbax_v3(snap, 1U, Map([])).bytes
-    assert_true(@host.decode_nbax_v3(bytes) is Ok(_), msg=description)
+    let bytes = @host.encode_nbax_v7(snap, 1U, Map([])).bytes
+    assert_true(@host.decode_nbax_v7(bytes) is Ok(_), msg=description)
     let enabled_flag = if enabled { 1U } else { 0U }
     nbax_v3_write_u32(
       bytes,
       nbax_v3_record_offset(0) + nbax_v3_flags_offset,
       enabled_flag | flag,
     )
-    assert_true(@host.decode_nbax_v3(bytes) is Err(_), msg=description)
+    assert_true(@host.decode_nbax_v7(bytes) is Err(_), msg=description)
   }
 }
 
@@ -282,8 +196,8 @@ test "NBAX v3 decoder validates TabPanel and ListBox relationships" {
     nbax_v3_node(7UL, ListBox),
     nbax_v3_node(8UL, Row),
   ])
-  let bytes = @host.encode_nbax_v3(snap, 1U, Map([])).bytes
-  let decoded = @host.decode_nbax_v3(bytes).unwrap()
+  let bytes = @host.encode_nbax_v7(snap, 1U, Map([])).bytes
+  let decoded = @host.decode_nbax_v7(bytes).unwrap()
   assert_eq(decoded.nodes[3].row_index, 2)
   assert_eq(decoded.nodes[6].row_index, -1)
 
@@ -303,7 +217,7 @@ test "NBAX v3 decoder validates TabPanel and ListBox relationships" {
       nbax_v3_record_offset(node) + nbax_v3_row_index_offset,
       target.reinterpret_as_uint(),
     )
-    assert_true(@host.decode_nbax_v3(invalid) is Err(_), msg=description)
+    assert_true(@host.decode_nbax_v7(invalid) is Err(_), msg=description)
   }
 
   nbax_v3_write_u32(
@@ -317,9 +231,7 @@ test "NBAX v3 decoder validates TabPanel and ListBox relationships" {
       nbax_v3_record_offset(7) + nbax_v3_row_index_offset,
       row_index.reinterpret_as_uint(),
     )
-    let decoded = @host.decode_nbax_v3(bytes).unwrap()
-    assert_eq(decoded.nodes[3].row_index, -1)
-    assert_eq(decoded.nodes[7].row_index, row_index)
+    assert_true(@host.decode_nbax_v7(bytes) is Err(_))
   }
 }
 
@@ -340,7 +252,10 @@ test "NBAX v3 truncation remaps retained owners and clears dropped owners" {
           nbax_v3_node(1UL, Button),
           nbax_v3_node(2UL, owner),
           nbax_v3_node(3UL, dependent, parent_idx~, row_index=1),
-          nbax_v3_node(4UL, Row, parent_idx=2, row_index=47, focused=true),
+          {
+            ..nbax_v3_node(4UL, Row, parent_idx=2, row_index=47, focused=true),
+            row_count: 100,
+          },
         ],
         focused_idx=3,
       )
@@ -354,8 +269,8 @@ test "NBAX v3 truncation remaps retained owners and clears dropped owners" {
       assert_eq(truncated.nodes[max_nodes - 2].row_index, target)
       assert_eq(truncated.nodes[max_nodes - 1].row_index, 47)
 
-      let bytes = @host.encode_nbax_v3(truncated, 1U, Map([])).bytes
-      let decoded = @host.decode_nbax_v3(bytes).unwrap()
+      let bytes = @host.encode_nbax_v7(truncated, 1U, Map([])).bytes
+      let decoded = @host.decode_nbax_v7(bytes).unwrap()
       assert_true(decoded.tree_truncated)
       assert_eq(decoded.nodes[max_nodes - 2].row_index, target)
       assert_eq(decoded.nodes[max_nodes - 1].row_index, 47)

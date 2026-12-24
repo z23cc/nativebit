@@ -28,7 +28,13 @@ let ax_v6_cases : Array[(@signal.AxRole, UInt32, UInt32, Int32, UInt32, UInt32)]
   (Heading(0), 34U, 0x001U, 1, 5U, 0x005U),
   (Tree, 35U, 0x201U, -1, 19U, 0x005U),
   (
-    TreeItem({ level: 2, selected: false, active: true, expanded: None, }),
+    TreeItem({
+      position: None,
+      level: 2,
+      selected: false,
+      active: true,
+      expanded: None,
+    }),
     36U,
     0x605U,
     2,
@@ -36,7 +42,13 @@ let ax_v6_cases : Array[(@signal.AxRole, UInt32, UInt32, Int32, UInt32, UInt32)]
     0x405U,
   ),
   (
-    TreeItem({ level: 1, selected: true, active: false, expanded: Some(false), }),
+    TreeItem({
+      position: None,
+      level: 1,
+      selected: true,
+      active: false,
+      expanded: Some(false),
+    }),
     36U,
     0x1285U,
     1,
@@ -44,7 +56,13 @@ let ax_v6_cases : Array[(@signal.AxRole, UInt32, UInt32, Int32, UInt32, UInt32)]
     0x085U,
   ),
   (
-    TreeItem({ level: 1, selected: false, active: false, expanded: Some(true), }),
+    TreeItem({
+      position: None,
+      level: 1,
+      selected: false,
+      active: false,
+      expanded: Some(true),
+    }),
     36U,
     0x1305U,
     1,
@@ -71,25 +89,20 @@ fn ax_v6_fixture() -> (@signal.SceneDriver, @signal.NodeHandle) {
 }
 
 ///|
-test "each v6 role is published as itself in v6 and as its older role in v5" {
+test "each v6 role is published with its exact flags in v7" {
   let (driver, node) = ax_v6_fixture()
   assert_true(driver.on_action(node, () => ()))
   assert_true(driver.on_ax_expand(node, _ => ()))
   let shaper = @engine.DeterministicMetricsShaper::new()
   for i, c in ax_v6_cases {
-    let (role, code, flags, row_index, old_code, old_flags) = c
+    let (role, code, flags, row_index, _, _) = c
     assert_true(driver.set_ax_role(node, Some(role)))
     driver.frame(shaper) |> ignore
-    let v6 = driver.encode_ax_packet_v6(1U).unwrap()
-    assert_true(@host.decode_nbax_v6(v6) is Ok(_))
+    let v6 = driver.encode_ax_packet_v7(1U).unwrap()
+    assert_true(@host.decode_nbax_v7(v6) is Ok(_))
     let (nodes, _) = ax_view(v6)
     let n = nodes[ax_find(nodes, node.id())]
     assert_eq((i, n.role, n.flags, n.row_index), (i, code, flags, row_index))
-    let v5 = driver.encode_ax_packet_v5(1U).unwrap()
-    assert_true(@host.decode_nbax_v5(v5) is Ok(_))
-    let (nodes, _) = ax_view(v5)
-    let n = nodes[ax_find(nodes, node.id())]
-    assert_eq((i, n.role, n.flags, n.row_index), (i, old_code, old_flags, -1))
   }
 }
 
@@ -101,7 +114,7 @@ test "a v6 packet names content roles from their text and keeps a progress value
   assert_true(driver.set_ax_value(node, "42%"))
   let read = (role : @signal.AxRole) => {
     driver.set_ax_role(node, Some(role)) |> ignore
-    let (nodes, _) = ax_view(driver.encode_ax_packet_v6(1U).unwrap())
+    let (nodes, _) = ax_view(driver.encode_ax_packet_v7(1U).unwrap())
     let n = nodes[ax_find(nodes, node.id())]
     (n.label, n.value)
   }
@@ -114,6 +127,7 @@ test "a v6 packet names content roles from their text and keeps a progress value
   driver.scene().set_control_flags(node.id(), @engine.ctrl_disabled) |> ignore
   driver.frame(shaper) |> ignore
   let item : @signal.AxTreeItem = {
+    position: None,
     level: 1,
     selected: true,
     active: true,
@@ -121,8 +135,8 @@ test "a v6 packet names content roles from their text and keeps a progress value
   }
   driver.set_ax_role(node, Some(TreeItem(item))) |> ignore
   assert_true(driver.on_ax_expand(node, _ => ()))
-  let bytes = driver.encode_ax_packet_v6(1U).unwrap()
-  assert_true(@host.decode_nbax_v6(bytes) is Ok(_))
+  let bytes = driver.encode_ax_packet_v7(1U).unwrap()
+  assert_true(@host.decode_nbax_v7(bytes) is Ok(_))
   let (nodes, _) = ax_view(bytes)
   assert_eq(nodes[ax_find(nodes, node.id())].flags & 0x1FCFU, 0x1180U)
 }
@@ -137,6 +151,7 @@ test "AX Expand acts on the record the published row showed" {
     driver.on_ax_expand(node, open => seen.push((driver.input_record(), open))),
   )
   let item : @signal.AxTreeItem = {
+    position: None,
     level: 1,
     selected: false,
     active: false,
@@ -146,7 +161,7 @@ test "AX Expand acts on the record the published row showed" {
   assert_true(
     driver.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_),
   )
-  driver.encode_ax_packet_v6(1U) |> ignore
+  driver.encode_ax_packet_v7(1U) |> ignore
   record = 8UL
   assert_true(driver.push_ax_action(4, node.key()))
   assert_true(driver.push_ax_action(5, node.key()))
@@ -164,11 +179,11 @@ test "AX Increment and Decrement step a control without moving focus" {
   )
   // Nothing published yet: no node may be named.
   assert_false(driver.push_ax_action(6, node.key()))
-  driver.encode_ax_packet_v6(1U) |> ignore
+  driver.encode_ax_packet_v7(1U) |> ignore
   assert_true(driver.push_ax_action(6, node.key()))
   assert_true(driver.push_ax_action(7, node.key()))
   assert_eq(steps, [1, -1])
-  let (_, focused) = ax_view(driver.encode_ax_packet_v6(2U).unwrap())
+  let (_, focused) = ax_view(driver.encode_ax_packet_v7(2U).unwrap())
   assert_eq(focused, -1)
   // A control with no step handler, and a disabled one, answer neither.
   assert_false(driver.push_ax_action(4, node.key()))

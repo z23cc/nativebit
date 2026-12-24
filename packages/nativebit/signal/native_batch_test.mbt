@@ -181,7 +181,7 @@ test "a hidden native control answers neither pointer, Space, key nor AX" {
   assert_true(
     driver.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_),
   )
-  driver.encode_ax_packet_v5(1U) |> ignore
+  driver.encode_ax_packet_v7(1U) |> ignore
   assert_true(driver.push_ax_action(2, node.key()))
   assert_true(driver.set_hidden(node, true))
   assert_false(driver.push_ax_action(1, node.key()))
@@ -391,7 +391,7 @@ test "a cursor callback commits a disabled button before the click that follows 
   assert_true(
     driver.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_),
   )
-  driver.encode_ax_packet_v5(1U) |> ignore
+  driver.encode_ax_packet_v7(1U) |> ignore
   assert_true(driver.push_ax_action(2, list.node().key()))
   assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_down)), L1a)
   assert_eq(cursor.peek(), 0)
@@ -420,7 +420,7 @@ test "a list Return calls its row handler with the cursor row, mounted or not, a
   assert_true(
     driver.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_),
   )
-  driver.encode_ax_packet_v5(1U) |> ignore
+  driver.encode_ax_packet_v7(1U) |> ignore
   assert_true(driver.push_ax_action(2, list.node().key()))
   for _ in 0..<20 {
     driver.push_key(@signal.KeyInput::key(@engine.vk_down)) |> ignore
@@ -486,7 +486,7 @@ test "AX names only a node of the packet the window took, by the id it had when 
   // Nothing published yet: no node may be named.
   assert_false(driver.push_ax_action(1, save.key()))
   let (nodes, _) = ax_view(
-    driver.encode_ax_publish_packet_v5(1U).unwrap().bytes,
+    driver.encode_ax_publish_packet_v7(1U).unwrap().bytes,
   )
   let packed = nodes[ax_find(nodes, save.id())].packed
   // Encoded but not taken by the window: still no.
@@ -500,7 +500,7 @@ test "AX names only a node of the packet the window took, by the id it had when 
   assert_true(driver.frame(shaper) is Staged(_))
   assert_false(driver.push_ax_action(1, later.key()))
   // A newer packet that the window refuses leaves the old set in force.
-  let _ = driver.encode_ax_publish_packet_v5(2U)
+  let _ = driver.encode_ax_publish_packet_v7(2U)
   assert_false(driver.push_ax_action(1, later.key()))
   assert_true(driver.push_ax_action(1, save.key()))
   // An id the published packet never held is dropped.

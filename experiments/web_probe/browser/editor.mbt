@@ -131,10 +131,10 @@ pub fn accepted_hit(x : Float, y : Float) -> Bool {
 ///|
 /// The accessibility tree of the last accepted frame.
 fn accepted_ax() -> @host.DecodedNbax? {
-  guard probe.driver.encode_ax_packet_v5(0U) is Some(packet) else {
+  guard probe.driver.encode_ax_packet_v7(0U) is Some(packet) else {
     return None
   }
-  match @host.decode_nbax_v5(packet) {
+  match @host.decode_nbax_v7(packet) {
     Ok(ax) => Some(ax)
     Err(_) => None
   }

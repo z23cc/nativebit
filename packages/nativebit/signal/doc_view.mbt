@@ -73,6 +73,11 @@ pub fn SceneDriver::doc_view(
   held~ : () -> (TextPoint, TextPoint),
   click_on~ : (TextPoint, UInt32) -> (() -> Unit)?,
 ) -> DocView {
+  let live = self.owns_node(group) &&
+    self.owns_node(field) &&
+    self.owns_node(list.node())
+  let group = if live { group } else { self.inactive_node() }
+  let field = if live { field } else { group }
   let sc = group.scope()
   let tick : Ref[() -> Unit] = Ref(() => ())
   let view : DocView = {
@@ -96,6 +101,7 @@ pub fn SceneDriver::doc_view(
     lit: false,
     awaited: false,
   }
+  guard live else { return view }
   tick.val = () => view.autoscroll()
   sc.on_cleanup(() => tick.val = () => ())
   if self.on_drag(group, ev => view.pointer(ev)) && self.drag_hook is Some(hook) {
@@ -130,6 +136,7 @@ fn DocView::texts(self : DocView) -> TextItems {
 ///|
 /// The anchor and the focus, `None` while one of them has no item.
 fn DocView::ends(self : DocView, items : TextItems) -> (Place, Place)? {
+  guard self.field.is_alive() else { return None }
   let (anchor, focus) = (self.selection)()
   guard (items.index)(anchor.key) is Some(i) &&
     (items.index)(focus.key) is Some(j) else {

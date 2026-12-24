@@ -11,9 +11,7 @@ pub fn SceneDriver::set_ax_owner(
 ) -> Bool {
   let owner_pk = match owner {
     Some(o) => {
-      guard physical_equal(o.scene(), self.scene) && o.is_alive() else {
-        return false
-      }
+      guard self.owns_node(o) else { return false }
       engine_pack(o.id())
     }
     None => 0UL

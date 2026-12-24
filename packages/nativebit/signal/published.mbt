@@ -137,9 +137,7 @@ pub fn SceneDriver::bind_record_key(
   node : NodeHandle,
   key : () -> UInt64?,
 ) -> Bool {
-  guard physical_equal(node.scene(), self.scene) && node.is_alive() else {
-    return false
-  }
+  guard self.owns_node(node) else { return false }
   let h = self.publish_hook()
   let pk = pack_id(node.id())
   if !h.keys.contains(pk) {

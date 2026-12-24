@@ -585,6 +585,9 @@ pub fn SceneDriver::bind_video(
   port : MediaPort,
   read : () -> MediaWish,
 ) -> Media {
+  guard self.owns_node(node) && self.owns_node(frame) else {
+    return Media::new(self.root_scope())
+  }
   let sc = node.scope()
   let frame = frame.id()
   let api = Media::new(sc)

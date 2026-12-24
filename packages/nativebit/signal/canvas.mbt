@@ -128,7 +128,7 @@ pub fn SceneDriver::bind_canvas(
   own_size~ : Bool = false,
 ) -> Unit {
   let scope = node.scope()
-  guard !scope.is_disposed() && node.is_alive() else { return }
+  guard !scope.is_disposed() && self.owns_node(node) else { return }
   let compute = scope.computation()
   let canvas : Canvas = {
     draw: compute,

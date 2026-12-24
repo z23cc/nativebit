@@ -45,9 +45,7 @@ pub fn SceneDriver::on_layout(
   node : NodeHandle,
   handler : (Bool) -> Bool,
 ) -> Bool {
-  guard physical_equal(node.scene(), self.scene) && node.is_alive() else {
-    return false
-  }
+  guard self.owns_node(node) else { return false }
   let hook = self.layout_hook()
   let key = pack_id(node.id())
   hook.handlers[key] = handler
@@ -61,7 +59,7 @@ pub fn SceneDriver::is_disabled_within(
   self : SceneDriver,
   node : NodeHandle,
 ) -> Bool {
-  physical_equal(node.scene(), self.scene) && self.control_disabled(node.id())
+  self.owns_node(node) && self.control_disabled(node.id())
 }
 
 ///|
@@ -73,8 +71,7 @@ pub fn SceneDriver::text_position_at(
   x_pt : Float,
   y_pt : Float,
 ) -> Int32? {
-  guard self.text_shaper is Some(shaper) &&
-    physical_equal(node.scene(), self.scene) else {
+  guard self.text_shaper is Some(shaper) && self.owns_node(node) else {
     return None
   }
   self.scene.text_position_at(shaper, node.id(), x_pt, y_pt)
@@ -89,8 +86,7 @@ pub fn SceneDriver::text_range_rects(
   start : Int32,
   end : Int32,
 ) -> Array[@nb.Rect] {
-  guard self.text_shaper is Some(shaper) &&
-    physical_equal(node.scene(), self.scene) else {
+  guard self.text_shaper is Some(shaper) && self.owns_node(node) else {
     return []
   }
   self.scene.text_range_rects(shaper, node.id(), start, end)
@@ -109,6 +105,7 @@ pub fn SceneDriver::inline_box_place(
   at : () -> Int32,
 ) -> NodeHandle {
   let scene = self.scene
+  guard self.owns_node(text) else { return self.inactive_node() }
   // Without a size and clipped it shows nothing, wherever its content would be.
   let closed : @engine.LayoutStyle = {
     ..@engine.LayoutStyle::default().with_w(Pt(0.0)).with_h(Pt(0.0)),

@@ -392,8 +392,7 @@ fn SceneDriver::make_native_hook(self : SceneDriver) -> NativeHook {
 ///|
 /// Whether `node` can be given to `native` (or to the host) now, and the claim if so.
 fn SceneDriver::claim_for_native(self : SceneDriver, node : NodeHandle) -> Bool {
-  physical_equal(node.scene(), self.scene) &&
-  node.is_alive() &&
+  self.owns_node(node) &&
   self.graph.claim_node(self.scene, node.scope(), pack_id(node.id()), true)
 }
 

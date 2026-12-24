@@ -204,6 +204,7 @@ pub fn SceneDriver::watch_scroll(
   node : NodeHandle,
   reduced_motion~ : () -> Bool = () => false,
 ) -> Scroll {
+  let node = if self.owns_node(node) { node } else { self.inactive_node() }
   let sc = node.scope()
   let step : Ref[() -> Unit] = Ref(() => ())
   let s : Scroll = {
@@ -224,6 +225,7 @@ pub fn SceneDriver::watch_scroll(
     wheels: 0,
     left: None,
   }
+  guard node.is_alive() else { return s }
   // An effect that scrolls while the frame reads the offsets leaves them behind too.
   let behind = () => {
     s.node.is_alive() &&

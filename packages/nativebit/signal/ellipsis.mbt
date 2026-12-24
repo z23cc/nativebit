@@ -60,9 +60,7 @@ pub fn SceneDriver::bind_ellipsis(
   side : EllipsisSide,
   inset~ : Float = 0,
 ) -> Unit {
-  guard node.is_alive() && physical_equal(node.scene(), self.scene) else {
-    return
-  }
+  guard self.owns_node(node) else { return }
   let mut original = ""
   let mut last : (Float, UInt32, @engine.TextStyle)? = None
   node

@@ -264,7 +264,7 @@ pub fn SceneDriver::bind_effect(
   detail~ : Double = 1.0,
 ) -> Unit {
   let scope = node.scope()
-  guard !scope.is_disposed() && node.is_alive() else { return }
+  guard !scope.is_disposed() && self.owns_node(node) else { return }
   let id = node.id()
   if effect.error() is Some(why) {
     let watch = self.scene.watch_drawn(id, 0U)

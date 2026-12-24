@@ -152,3 +152,46 @@ test "an app's own extension takes over the canvases, before or after them" {
     assert_eq(port.live_count(), 0)
   }
 }
+
+///|
+test "foreign picture bindings cannot claim the matching slot of another window" {
+  let (driver, a, port) = canvas_window()
+  let (_, b, _) = canvas_window()
+  let child = (n : @signal.NodeHandle) => {
+    let c = @signal.NodeHandle::box(
+      n.scope(),
+      n.scene(),
+      5UL,
+      layout=canvas_box(40, 20),
+    )
+    ignore(n.append(c))
+    c
+  }
+  let root = child(a)
+  let foreign = child(b)
+  assert_eq(root.id(), foreign.id())
+  driver.set_surface_host(Some(@signal.SurfaceHost::new(port)))
+  let mut calls = 0
+  driver.bind_canvas(foreign, size => {
+    calls += 1
+    size.buffer()
+  })
+  assert_true(canvas_frame(driver) is Staged(_))
+  assert_eq(calls, 0)
+  let source = () => {
+    calls += 1
+    @signal.ImageSource::Data("test", b"")
+  }
+  ignore(driver.bind_image(foreign, source))
+  ignore(driver.bind_image(root, source, frame=foreign))
+  driver.bind_squiggles(foreign, () => {
+    calls += 1
+    []
+  })
+  let size = driver.watch_node_size(foreign)
+  driver.watch_scroll(foreign) |> ignore
+  ignore(canvas_frame(driver))
+  assert_eq(size(), (0.0F, 0.0F))
+  assert_eq(calls, 0)
+  assert_eq(port.live_count(), 0)
+}

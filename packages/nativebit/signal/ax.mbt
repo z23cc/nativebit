@@ -381,9 +381,7 @@ const FLAG_STEPPABLE : UInt32 = 8192U
 /// node of another scene.
 fn SceneDriver::ax_note(self : SceneDriver, node : NodeHandle) -> AxNote? {
   guard !self.graph.is_write_gate_closed() else { return None }
-  guard physical_equal(node.scene(), self.scene) && node.is_alive() else {
-    return None
-  }
+  guard self.owns_node(node) else { return None }
   let k = engine_pack(node.id())
   match self.ax_notes.get(k) {
     Some(n) => Some(n)
@@ -473,9 +471,7 @@ pub fn SceneDriver::set_ax_error_message(
 ) -> Bool {
   let owner_pk = match owner {
     Some(o) => {
-      guard physical_equal(o.scene(), self.scene) && o.is_alive() else {
-        return false
-      }
+      guard self.owns_node(o) else { return false }
       engine_pack(o.id())
     }
     None => 0UL
@@ -497,6 +493,7 @@ pub fn SceneDriver::field_hint(
   node : NodeHandle,
   hint : String,
 ) -> String {
+  guard self.owns_node(node) else { return "" }
   let visible = match self.fields.get(pack_id(node.id())) {
     Some(Plain(b, _)) => b.display().is_empty() && !b.is_composing()
     Some(Secret(b, _)) => b.masked_display().is_empty()

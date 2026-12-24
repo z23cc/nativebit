@@ -186,9 +186,7 @@ fn[T : Eq] SceneDriver::watch_node(
   now : (WatchCtl) -> T?,
   gone : T,
 ) -> () -> T {
-  guard physical_equal(node.scene(), self.scene) && node.is_alive() else {
-    return () => gone
-  }
+  guard self.owns_node(node) else { return () => gone }
   let ctl = self.watch_ctl()
   let list = items(ctl)
   let value = node.scope().signal(now(ctl).unwrap_or(gone))
@@ -424,7 +422,7 @@ pub fn SceneDriver::watch_pointer(
   self : SceneDriver,
   node : NodeHandle,
 ) -> () -> (Float, Float)? {
-  if physical_equal(node.scene(), self.scene) && node.is_alive() {
+  if self.owns_node(node) {
     let ctl = self.watch_ctl()
     let nodes = match ctl.pointers {
       Some(nodes) => nodes

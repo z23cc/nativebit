@@ -435,3 +435,25 @@ pub fn NodeHandle::bind_keymap(
   })
   true
 }
+
+///|
+/// A stable id only identifies a node within one scene. Foreign handles
+/// follow the dead-node path before we register any work on the driver.
+fn SceneDriver::owns_node(self : SceneDriver, node : NodeHandle) -> Bool {
+  physical_equal(node.scene, self.scene) && node.is_alive()
+}
+
+///|
+/// For bindings returning a non-optional handle, even subsequent calls
+/// through that handle must not address a live slot.
+fn SceneDriver::inactive_node(self : SceneDriver) -> NodeHandle {
+  {
+    scene: self.scene,
+    scope: self.root_scope(),
+    id: @engine.StableId::invalid(),
+    key: 0UL,
+    slots: [],
+    clip_locked: false,
+    child_owner: AppChildren,
+  }
+}

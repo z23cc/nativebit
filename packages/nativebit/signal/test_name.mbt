@@ -10,9 +10,7 @@ pub fn SceneDriver::set_test_name(
   name : String,
 ) -> Bool {
   guard !self.graph.is_write_gate_closed() else { return false }
-  guard physical_equal(node.scene(), self.scene) && node.is_alive() else {
-    return false
-  }
+  guard self.owns_node(node) else { return false }
   let map = match self.test_names {
     Some(m) => m
     None => {

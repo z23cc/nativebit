@@ -77,8 +77,7 @@ fn SceneDriver::mark_window_region(
   node : NodeHandle,
   region : WindowRegion,
 ) -> Bool {
-  guard physical_equal(node.scene(), self.scene) &&
-    node.is_alive() &&
+  guard self.owns_node(node) &&
     !node.scope().is_disposed() &&
     !self.graph.is_write_gate_closed() else {
     return false

@@ -793,9 +793,7 @@ pub fn SceneDriver::mount_code_field(
   guard !self.graph.is_write_gate_closed() && buffer.is_multiline() else {
     return None
   }
-  guard physical_equal(parent.scene(), self.scene) && parent.is_alive() else {
-    return None
-  }
+  guard self.owns_node(parent) else { return None }
   let sc = scope.child()
   let outer = NodeHandle::box(
     sc,
@@ -1044,8 +1042,7 @@ pub fn SceneDriver::bind_code_decorations(
   definition? : (Int32) -> Unit,
 ) -> Bool {
   guard !self.graph.is_write_gate_closed() &&
-    field.is_alive() &&
-    physical_equal(field.scene(), self.scene) &&
+    self.owns_node(field) &&
     self.code is Some(hook) &&
     hook.fields.search_by(item => item.id == field.id()) is Some(index) else {
     return false
@@ -1142,8 +1139,7 @@ pub fn SceneDriver::bind_code_commands(
   same~ : ((Int32, Int32)) -> Unit,
   column? : (Int32, Int32) -> Unit,
 ) -> Bool {
-  guard field.is_alive() &&
-    physical_equal(field.scene(), self.scene) &&
+  guard self.owns_node(field) &&
     self.code is Some(hook) &&
     hook.fields.search_by(cf => cf.id == field.id()) is Some(i) else {
     return false

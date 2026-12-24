@@ -92,9 +92,7 @@ pub fn SceneDriver::on_blur(
   node : NodeHandle,
   handler : () -> Unit,
 ) -> Bool {
-  guard physical_equal(node.scene(), self.scene) && node.is_alive() else {
-    return false
-  }
+  guard self.owns_node(node) else { return false }
   let hook = self.focus_hook()
   let key = pack_id(node.id())
   hook.blur[key] = handler
@@ -112,9 +110,7 @@ pub fn SceneDriver::on_press_outside(
   node : NodeHandle,
   handler : () -> Bool,
 ) -> Bool {
-  guard physical_equal(node.scene(), self.scene) && node.is_alive() else {
-    return false
-  }
+  guard self.owns_node(node) else { return false }
   let hook = self.focus_hook()
   let key = pack_id(node.id())
   hook.outside[key] = handler

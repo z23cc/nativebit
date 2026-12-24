@@ -7,12 +7,7 @@ pub fn SceneDriver::fit_text(
   size~ : Float,
   min_scale~ : Float,
 ) -> Unit {
-  guard size > 0 &&
-    size.is_finite() &&
-    node.is_alive() &&
-    physical_equal(self.scene, node.scene()) else {
-    return
-  }
+  guard size > 0 && size.is_finite() && self.owns_node(node) else { return }
   let min = if min_scale.is_finite() && min_scale > 0 {
     min_scale.min(1)
   } else {

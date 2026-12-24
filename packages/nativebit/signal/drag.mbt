@@ -205,9 +205,7 @@ pub fn SceneDriver::on_drag(
   node : NodeHandle,
   handler : (DragEvent) -> Unit,
 ) -> Bool {
-  guard physical_equal(node.scene(), self.scene) && node.is_alive() else {
-    return false
-  }
+  guard self.owns_node(node) else { return false }
   let hook = match self.drag_hook {
     Some(h) => h
     None => {
@@ -301,9 +299,7 @@ pub fn SceneDriver::track_window_bounds(
   self : SceneDriver,
   node : NodeHandle,
 ) -> () -> @engine.ShownNode? {
-  guard physical_equal(node.scene(), self.scene) && node.is_alive() else {
-    return () => None
-  }
+  guard self.owns_node(node) else { return () => None }
   () => {
     if node.is_alive() && self.pointer_ok(node.id()) {
       self.scene.accepted_node(node.id())

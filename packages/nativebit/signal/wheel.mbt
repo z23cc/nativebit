@@ -188,9 +188,7 @@ pub fn SceneDriver::push_pinch(
 
 ///|
 fn SceneDriver::wheel_slot(self : SceneDriver, node : NodeHandle) -> WheelSlot? {
-  guard physical_equal(node.scene(), self.scene) && node.is_alive() else {
-    return None
-  }
+  guard self.owns_node(node) else { return None }
   let hook = match self.wheel_hook {
     Some(h) => h
     None => {

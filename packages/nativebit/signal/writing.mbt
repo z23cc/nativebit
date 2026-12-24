@@ -47,9 +47,7 @@ fn SceneDriver::writing_state(self : SceneDriver) -> Writing {
       flow.visual_move(port, id, state, sel, shift)
     },
     physical: (scope, root) => {
-      guard root.is_alive() && physical_equal(root.scene(), self.scene) else {
-        return scope
-      }
+      guard self.owns_node(root) else { return scope }
       let child = scope.child()
       child.provide(context, Some(() => Ltr))
       flow.set(Some(root.id()), Some(Ltr))
@@ -83,8 +81,7 @@ pub fn SceneDriver::bind_direction(
   root? : NodeHandle,
 ) -> Unit {
   guard !scope.is_disposed() else { return }
-  if root is Some(node) &&
-    (!node.is_alive() || !physical_equal(node.scene(), self.scene)) {
+  if root is Some(node) && !self.owns_node(node) {
     return
   }
   let state = self.writing_state()

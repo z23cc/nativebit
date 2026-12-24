@@ -230,7 +230,7 @@ pub fn SceneDriver::watch_node_size(
   let scope = node.scope()
   let size : Signal[(Float, Float)] = scope.signal((0.0, 0.0))
   let read = () => size.get()
-  guard !scope.is_disposed() && node.is_alive() else { return read }
+  guard !scope.is_disposed() && self.owns_node(node) else { return read }
   let watch : SizeWatch = { id: node.id(), size, }
   let board = self.picture_board()
   board.sizes.push(watch)

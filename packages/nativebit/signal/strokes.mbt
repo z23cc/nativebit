@@ -13,9 +13,7 @@ pub fn SceneDriver::bind_strokes(
   node : NodeHandle,
   compute : () -> Array[@engine.Stroke],
 ) -> Bool {
-  guard physical_equal(node.scene(), self.scene) && node.is_alive() else {
-    return false
-  }
+  guard self.owns_node(node) else { return false }
   self.surface_ext() |> ignore
   self.plain_encode = Some(encode_plain_strokes)
   let scene = self.scene

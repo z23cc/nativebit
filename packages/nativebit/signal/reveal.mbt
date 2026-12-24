@@ -21,9 +21,7 @@ pub fn SceneDriver::on_reveal(
   node : NodeHandle,
   handler : (@nb.Rect) -> @nb.Rect,
 ) -> Bool {
-  guard physical_equal(node.scene(), self.scene) && node.is_alive() else {
-    return false
-  }
+  guard self.owns_node(node) else { return false }
   let ctl = self.watch_ctl()
   let nodes = match ctl.reveal {
     Some(h) => h.nodes

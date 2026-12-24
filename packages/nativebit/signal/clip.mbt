@@ -170,9 +170,7 @@ pub fn SceneDriver::on_paste_data(
   field : NodeHandle,
   take : (ClipData) -> Unit,
 ) -> Unit {
-  guard field.is_alive() && physical_equal(self.scene, field.scene()) else {
-    return
-  }
+  guard self.owns_node(field) else { return }
   let id = pack_id(field.id())
   let handlers = self.paste_handlers.unwrap_or(Map([]))
   handlers[id] = take

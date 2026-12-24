@@ -94,9 +94,7 @@ pub fn SceneDriver::bind_cursor(
   node : NodeHandle,
   cursor : (CursorPoint) -> CursorKind?,
 ) -> Bool {
-  guard physical_equal(node.scene(), self.scene) && node.is_alive() else {
-    return false
-  }
+  guard self.owns_node(node) else { return false }
   let hook = match self.cursor_hook {
     Some(h) => h
     None => {

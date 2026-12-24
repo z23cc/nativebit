@@ -51,7 +51,7 @@ pub fn SceneDriver::lock_pointer(
     self.lock is None &&
     self.window_focused &&
     !node.scope().is_disposed() &&
-    physical_equal(self.scene, node.scene()) &&
+    self.owns_node(node) &&
     self.pointer_ok(node.id()) &&
     self.scene.accepted_node(node.id()) is Some(_) &&
     self.lock_port is Some(port) else {

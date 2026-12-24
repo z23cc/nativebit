@@ -5,8 +5,7 @@ pub fn SceneDriver::spelling_field(
   self : SceneDriver,
   node : NodeHandle,
 ) -> (TextBuffer, (Int32, Int32, String) -> Unit)? {
-  guard node.is_alive() &&
-    physical_equal(node.scene(), self.scene) &&
+  guard self.owns_node(node) &&
     self.fields.get(pack_id(node.id())) is Some(Plain(buf, _)) &&
     !(self.code is Some(c) && c.fields.any(f => f.id == node.id())) else {
     return None
@@ -26,6 +25,7 @@ pub fn SceneDriver::bind_squiggles(
   node : NodeHandle,
   read : () -> Array[@engine.CodeDecoration],
 ) -> Unit {
+  guard self.owns_node(node) else { return }
   let id = node.id()
   self.add_painter(node.scope(), port => {
     let items = read()

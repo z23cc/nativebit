@@ -269,8 +269,7 @@ pub fn SceneDriver::text_region(
     hits: None,
   }
   guard !self.graph.is_write_gate_closed() &&
-    physical_equal(region.focus.scene(), self.scene) &&
-    region.focus.is_alive() &&
+    self.owns_node(region.focus) &&
     self.on_keys(node, () => region.keys(), repeat=select_repeats) else {
     return region
   }
@@ -368,9 +367,7 @@ pub fn SceneDriver::skip_selection(
   self : SceneDriver,
   node : NodeHandle,
 ) -> Bool {
-  guard physical_equal(node.scene(), self.scene) && node.is_alive() else {
-    return false
-  }
+  guard self.owns_node(node) else { return false }
   let hook = self.select_hook()
   let k = pack_id(node.id())
   hook.skipped[k] = ()

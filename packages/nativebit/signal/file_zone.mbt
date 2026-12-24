@@ -23,9 +23,7 @@ pub fn SceneDriver::on_file_drag(
   accept~ : Array[String] = [],
 ) -> Bool {
   let s = self.files
-  guard s.live && physical_equal(node.scene(), self.scene) && node.is_alive() else {
-    return false
-  }
+  guard s.live && self.owns_node(node) else { return false }
   let zone : FileZone = {
     node,
     filters: accept.map(f => f.to_lower()),

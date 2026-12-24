@@ -102,9 +102,7 @@ pub fn SceneDriver::on_context_menu_with_seq(
   owner? : Scope,
   accepts? : (Float, Float) -> Bool,
 ) -> Bool {
-  guard !self.graph.is_write_gate_closed() &&
-    physical_equal(node.scene(), self.scene) &&
-    node.is_alive() else {
+  guard !self.graph.is_write_gate_closed() && self.owns_node(node) else {
     return false
   }
   if owner is Some(o) &&

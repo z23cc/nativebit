@@ -117,9 +117,7 @@ pub fn SceneDriver::adopt_text_target(
   target : TextTarget,
 ) -> Bool {
   let scene = self.scene
-  guard !self.graph.is_write_gate_closed() &&
-    physical_equal(node.scene(), scene) &&
-    node.is_alive() else {
+  guard !self.graph.is_write_gate_closed() && self.owns_node(node) else {
     return false
   }
   scene.set_control_flags(

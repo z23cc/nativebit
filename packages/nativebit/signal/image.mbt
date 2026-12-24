@@ -1404,6 +1404,9 @@ pub fn SceneDriver::bind_image(
   pixelated~ : Bool = false,
   size? : () -> (Float, Float),
 ) -> () -> ImageStatus {
+  guard self.owns_node(node) && self.owns_node(frame) else {
+    return () => Loading(None)
+  }
   let scope = node.scope()
   let cache = match cache {
     Some(cache) => cache
@@ -1424,7 +1427,7 @@ pub fn SceneDriver::bind_image(
     next: None,
   }
   let status = () => view.status.get()
-  guard !scope.is_disposed() && node.is_alive() else { return status }
+  guard !scope.is_disposed() else { return status }
   let desk = self.image_desk(cache)
   desk.views.push(view)
   scope.effect(() => {

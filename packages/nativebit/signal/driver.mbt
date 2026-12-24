@@ -1262,9 +1262,7 @@ pub fn SceneDriver::admit_proposal(
   }
   // Checked before anything is released: a refused replacement must leave the
   // proposal already in place untouched.
-  if !physical_equal(parent.scene(), self.scene) ||
-    !parent.is_alive() ||
-    parent.is_virtual_list() {
+  if !self.owns_node(parent) || parent.is_virtual_list() {
     reasons.push(InvalidParent)
   }
   if spec.want_layer {

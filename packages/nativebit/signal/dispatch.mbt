@@ -313,9 +313,7 @@ pub fn SceneDriver::register_action(
   payload~ : () -> String = () => "",
 ) -> Bool {
   guard !self.graph.is_write_gate_closed() else { return false }
-  guard physical_equal(node.scene(), self.scene) && node.is_alive() else {
-    return false
-  }
+  guard self.owns_node(node) else { return false }
   guard action_id >= 0 else { return false }
   // The host holds the node before any slot or effect is written.
   guard self.graph.claim_node(
@@ -428,7 +426,7 @@ pub fn SceneDriver::style_field(
   field : NodeHandle,
   style : @engine.TextOverlayStyle,
 ) -> Unit {
-  if field.is_alive() && physical_equal(field.scene(), self.scene) {
+  if self.owns_node(field) {
     let key = pack_id(field.id())
     guard self.fields.contains(key) else { return }
     match self.field_styles {
@@ -455,9 +453,7 @@ pub fn SceneDriver::mount_text_field(
   paint? : @engine.PaintStyle,
 ) -> NodeHandle? {
   guard !self.graph.is_write_gate_closed() else { return None }
-  guard physical_equal(parent.scene(), self.scene) && parent.is_alive() else {
-    return None
-  }
+  guard self.owns_node(parent) else { return None }
   let sc = scope.child()
   let node = NodeHandle::text(
     sc,
@@ -486,9 +482,7 @@ pub fn SceneDriver::mount_secret_field(
   paint? : @engine.PaintStyle,
 ) -> NodeHandle? {
   guard !self.graph.is_write_gate_closed() else { return None }
-  guard physical_equal(parent.scene(), self.scene) && parent.is_alive() else {
-    return None
-  }
+  guard self.owns_node(parent) else { return None }
   let sc = scope.child()
   let node = NodeHandle::text(
     sc,
@@ -514,9 +508,7 @@ pub fn SceneDriver::set_hidden(
   hidden : Bool,
 ) -> Bool {
   guard !self.graph.is_write_gate_closed() else { return false }
-  guard physical_equal(node.scene(), self.scene) && node.is_alive() else {
-    return false
-  }
+  guard self.owns_node(node) else { return false }
   let k = engine_pack(node.id())
   if !self.hidden.contains(k) {
     node

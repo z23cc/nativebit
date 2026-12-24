@@ -138,9 +138,7 @@ pub fn SceneDriver::on_aux_press(
   node : NodeHandle,
   f : () -> Unit,
 ) -> Bool {
-  guard physical_equal(node.scene(), self.scene) && node.is_alive() else {
-    return false
-  }
+  guard self.owns_node(node) else { return false }
   let hooks = self.listeners()
   let id = pack_id(node.id())
   if !hooks.aux.contains(id) {

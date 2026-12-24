@@ -52,7 +52,8 @@ async function sample(width, height, theme) {
   }
   child.on("error",abort);
   child.once("exit",() => abort(Error("Chromium exited during capture")));
-  child.stdio[3].on("error",abort);
+  // Both ends may be reset while Chromium is being stopped.
+  for (const pipe of child.stdio.slice(3)) pipe.on("error",abort);
   const deadline = setTimeout(() => child.kill("SIGKILL"), 20000);
   child.stdio[4].setEncoding("utf8").on("data",data => {
     const parts = (buffer+data).split("\0");

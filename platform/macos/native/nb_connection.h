@@ -22,12 +22,13 @@ static int nb_net_error(nw_error_t error) {
   return -5;
 }
 
-static nw_connection_t nb_net_tcp(nw_endpoint_t endpoint, bool tls, nw_protocol_options_t layer,
-                                   dispatch_queue_t queue, bool keep_alive) {
+static nw_connection_t nb_net_routed(nw_endpoint_t endpoint, bool tls, nw_protocol_options_t layer,
+                                   dispatch_queue_t queue, bool keep_alive, nw_privacy_context_t privacy) {
   nw_parameters_t params = nw_parameters_create_secure_tcp(
       tls ? NW_PARAMETERS_DEFAULT_CONFIGURATION : NW_PARAMETERS_DISABLE_PROTOCOL,
       keep_alive ? ^(nw_protocol_options_t tcp) { nw_tcp_options_set_enable_keepalive(tcp, true); }
                  : NW_PARAMETERS_DEFAULT_CONFIGURATION);
+  if (privacy) nw_parameters_set_privacy_context(params, privacy);
   if (layer)
     nw_protocol_stack_prepend_application_protocol(nw_parameters_copy_default_protocol_stack(params), layer);
   nw_connection_t conn = nw_connection_create(endpoint, params);
@@ -35,9 +36,9 @@ static nw_connection_t nb_net_tcp(nw_endpoint_t endpoint, bool tls, nw_protocol_
   return conn;
 }
 
-static inline nw_connection_t nb_net_connection(nw_endpoint_t ep, bool tls, nw_protocol_options_t layer,
-                                                 dispatch_queue_t queue) {
-  return nb_net_tcp(ep, tls, layer, queue, false);
+static inline nw_connection_t nb_net_tcp(nw_endpoint_t ep, bool tls, nw_protocol_options_t layer,
+                                          dispatch_queue_t queue, bool keep_alive) {
+  return nb_net_routed(ep, tls, layer, queue, keep_alive, nil);
 }
 
 static dispatch_time_t nb_net_deadline(int ms) {

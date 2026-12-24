@@ -217,6 +217,9 @@ extern "C" int64_t nb_ws_open(const uint16_t *request,int n,int limit,int timeou
   s->limit=limit;
   return s->start(lines,timeout) ? reinterpret_cast<int64_t>(new Ref(s)) : 0;
 }
+extern "C" int64_t nb_ws_client(const uint16_t *s,int n,int limit,int timeout,const uint8_t *,int size) {
+  return size ? -1 : nb_ws_open(s,n,limit,timeout);
+}
 extern "C" void nb_ws_arm(int64_t h,int64_t queue,int ticket) {
   auto &s=**reinterpret_cast<Ref *>(h);
   nb_services_hold(queue);

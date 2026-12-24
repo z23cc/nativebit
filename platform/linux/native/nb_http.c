@@ -150,6 +150,8 @@ static void http_control(NbHttpSlot *s, bool cancel) {
 
 static int failure(const GError *e) {
   if (e->domain == G_TLS_ERROR) return HTTP_TLS;
+  if (g_error_matches(e, G_IO_ERROR, G_IO_ERROR_PROXY_AUTH_FAILED) ||
+      g_error_matches(e, G_IO_ERROR, G_IO_ERROR_PROXY_NEED_AUTH)) return HTTP_PROXY_AUTH;
   if (g_error_matches(e, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT)) return HTTP_INVALID;
   if (g_error_matches(e, G_IO_ERROR, G_IO_ERROR_INVALID_DATA)) return HTTP_PROTOCOL;
   if (e->domain == SOUP_SESSION_ERROR) return HTTP_PROTOCOL;
@@ -225,6 +227,7 @@ static int follow(Job *w, const char *location, int status) {
 static int headers(Job *w) {
   NbHttpSlot *s = w->slot;
   int status = soup_message_get_status(w->message);
+  if (status == 407 && s->port->proxy.mode == 'H') return HTTP_PROXY_AUTH;
   if (status < 200 || status > 599) return HTTP_PROTOCOL;
   SoupMessageHeaders *fields = soup_message_get_response_headers(w->message);
   bool encoded = soup_message_headers_get_one(fields, "Content-Encoding") != NULL;
@@ -296,6 +299,40 @@ static void wrote(SoupMessage *message, guint size, gpointer data) {
   http_ready(s);
 }
 
+static gboolean proxy_login(SoupMessage *message, SoupAuth *auth, gboolean retry, gpointer data) {
+  Job *w = data;
+  NbProxy *p = &w->slot->port->proxy;
+  if (retry || !soup_auth_is_for_proxy(auth)) return FALSE;
+  if (w->source && w->source->once && w->length) {
+    http_end(w->slot, HTTP_REDIRECT);
+    return FALSE;
+  }
+  soup_auth_authenticate(auth, p->user, p->password);
+  (void)message;
+  return TRUE;
+}
+
+// libsoup clears the body when authentication restarts a request.
+static void set_body(SoupMessage *message, gpointer data) {
+  Job *w = data;
+  NbHttpSlot *s = w->slot;
+  if (w->reader && w->source->once) http_end(s, HTTP_REDIRECT);
+  if (w->length > s->upload_left) http_end(s, HTTP_LIMIT);
+  if (s->end || s->cancelled) { g_cancellable_cancel(w->cancel); return; }
+  g_clear_object(&w->reader);
+  if (w->length && w->source) {
+    NbReader *reader = w->reader = g_object_new(nb_reader_get_type(), NULL);
+    reader->slot = s;
+    if (w->source->generated) {
+      http_begin_source(s, w->length);
+      soup_message_headers_set_expectations(soup_message_get_request_headers(message), SOUP_EXPECTATION_CONTINUE);
+    }
+    reader->source = w->source;
+    soup_message_set_request_body(message, NULL, G_INPUT_STREAM(reader), w->length);
+  } else if (w->length) soup_message_set_request_body_from_bytes(message, NULL, w->payload);
+  if (w->length > 0) s->upload_left -= w->length;
+}
+
 static void send_request(Job *w, SoupMessage *message) {
   NbHttpSlot *s = w->slot;
   w->message = message;
@@ -307,29 +344,44 @@ static void send_request(Job *w, SoupMessage *message) {
   soup_message_headers_iter_init(&it, w->fields);
   while (soup_message_headers_iter_next(&it, &key, &value))
     soup_message_headers_append(dest, key, value);
-  if (w->length && w->source) {
-    NbReader *reader = w->reader = g_object_new(nb_reader_get_type(), NULL);
-    reader->slot = s;
-    if (w->source->generated) {
-      http_begin_source(s, w->length);
-      soup_message_headers_set_expectations(dest, SOUP_EXPECTATION_CONTINUE);
-    }
-    reader->source = w->source;
-    soup_message_set_request_body(message, NULL, G_INPUT_STREAM(reader), w->length);
-
-  } else if (w->length) soup_message_set_request_body_from_bytes(message, NULL, w->payload);
-  if (w->length > 0) s->upload_left -= w->length;
+  if (w->length) {
+    g_signal_connect(message, "restarted", G_CALLBACK(set_body), w);
+    set_body(message, w);
+  }
   w->pending = true;
-  soup_session_send_async(s->port->session, message, G_PRIORITY_DEFAULT, w->cancel, sent, w);
+  NbHttpPort *port = s->port;
+  bool direct = nb_direct(&port->proxy, g_uri_get_host(soup_message_get_uri(message)));
+  if (!direct && port->proxy.mode == 'H' && *port->proxy.user)
+    g_signal_connect(message, "authenticate", G_CALLBACK(proxy_login), w);
+  soup_session_send_async(direct && port->direct ? port->direct : port->session, message, G_PRIORITY_DEFAULT, w->cancel, sent, w);
 }
 
-int64_t nb_http_new(void) {
+static SoupSession *client(GProxyResolver *resolver, bool authenticate) {
+  SoupSession *session = soup_session_new();
+  soup_session_set_timeout(session, 0);
+  if (!authenticate) soup_session_remove_feature_by_type(session, SOUP_TYPE_AUTH_MANAGER);
+  if (resolver) soup_session_set_proxy_resolver(session, resolver);
+  return session;
+}
+
+int64_t nb_http_client(const uint8_t *bytes, int size) {
   NbHttpPort *p = calloc(1, sizeof(*p));
   if (!p) return 0;
   p->refs = 1;
-  p->session = soup_session_new();
-  soup_session_set_timeout(p->session, 0);
-  soup_session_remove_feature_by_type(p->session, SOUP_TYPE_AUTH_MANAGER);
+  NbProxy *proxy = &p->proxy;
+  if (!nb_proxy_init(proxy, bytes, size)) { free(p); return 0; }
+  g_autoptr(GProxyResolver) direct = g_simple_proxy_resolver_new(NULL, NULL);
+  if (!proxy->host) p->session = client(proxy->mode ? direct : NULL, false);
+  else {
+    bool socks = proxy->mode == 'S';
+    bool login = socks && *proxy->user;
+    g_autofree char *address = g_uri_join_with_user(G_URI_FLAGS_NONE, socks ? "socks5" : "http",
+        login ? proxy->user : NULL, login ? proxy->password : NULL, NULL,
+        proxy->host, atoi(proxy->port), "", NULL, NULL);
+    g_autoptr(GProxyResolver) resolver = g_simple_proxy_resolver_new(address, NULL);
+    p->session = client(resolver, !socks && *proxy->user);
+    if (*proxy->bypass) p->direct = client(direct, false);
+  }
   return (int64_t)(uintptr_t)p;
 }
 

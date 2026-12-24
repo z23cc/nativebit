@@ -7,13 +7,18 @@ import {
 }
 
 // Values
-pub fn port(@services.Desktop, capacity? : Int32) -> @http.Port
+pub fn port(@services.Desktop, capacity? : Int32, proxy? : Proxy) -> @http.Port
 
-pub fn sockets(@services.Desktop) -> (String, Int32, Int32, Int32) -> Result[@http.SocketWire, @http.Failure]
+pub fn sockets(@services.Desktop, proxy? : Proxy) -> (String, Int32, Int32, Int32) -> Result[@http.SocketWire, @http.Failure]
 
 // Errors
 
 // Types and methods
+type Proxy
+pub fn Proxy::direct() -> Self
+pub fn Proxy::http(String, Int32, username? : String, password? : String, bypass? : Array[String]) -> Self
+pub fn Proxy::socks5(String, Int32, username? : String, password? : String, bypass? : Array[String]) -> Self
+pub fn Proxy::system() -> Self
 
 // Type aliases
 

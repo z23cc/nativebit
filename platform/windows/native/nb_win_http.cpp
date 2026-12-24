@@ -173,6 +173,7 @@ int open_request(Work *w) {
   if (!WinHttpSetOption(req, WINHTTP_OPTION_DISABLE_FEATURE, &disable, sizeof(disable)) ||
       !WinHttpSetOption(req, WINHTTP_OPTION_CONTEXT_VALUE, &context, sizeof(context)))
     return failure(GetLastError());
+  if (!nb_win_route(req, &w->slot->port->proxy, host)) return HTTP_NETWORK;
   // Invert WinHTTP's Windows-1252 header encoding to preserve UTF-8 wire bytes.
   // In particular, byte 0x80 in Last-Event-ID must be U+20AC, not U+0080.
   std::string wire;
@@ -256,6 +257,7 @@ int receive_head(Work *w) {
   DWORD code = 0, size = sizeof(code);
   if (!WinHttpQueryHeaders(w->request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                            nullptr, &code, &size, nullptr)) return failure(GetLastError());
+  if (code == 407 && s->port->proxy.mode == 'H') return HTTP_PROXY_AUTH;
   if (code < 200 || code > 599) return HTTP_PROTOCOL;
   std::wstring location;
   size = 0;
@@ -493,14 +495,15 @@ static void http_session_close(void *ptr) {
   }
 }
 
-int64_t nb_http_new() {
+int64_t nb_http_client(const uint8_t *config, int size) {
+  if (size && config[0] == 'S') return -1;
   auto *pool = new (std::nothrow) Session();
   if (!pool) return 0;
-  pool->handle = WinHttpOpen(L"NativeBit", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+  pool->handle = WinHttpOpen(L"NativeBit", size ? WINHTTP_ACCESS_TYPE_NO_PROXY : WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                             WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
   if (!pool->handle) { delete pool; return 0; }
   auto *p = static_cast<NbHttpPort *>(calloc(1, sizeof(NbHttpPort)));
-  if (!p || !WinHttpSetTimeouts(pool->handle, 0, 15000, 0, 0)) {
+  if (!p || !nb_proxy_init(&p->proxy, config, size) || !WinHttpSetTimeouts(pool->handle, 0, 15000, 0, 0)) {
     http_session_close(pool);
     free(p);
     return 0;

@@ -10,6 +10,7 @@
 @public
   NbHttpSlot *slot;
   NSURLRequest *current;
+  NSURLSession *primary, *direct;
   NSData *plan;
   NbUpload *source;
   int length;
@@ -22,6 +23,13 @@
 @end
 
 @implementation NBHTTPWork
+- (NSURLSession *)route:(NSURL *)url {
+  NbProxy *p = &slot->port->proxy;
+  if (!p->host) return primary;
+  if (nb_direct(p, url.host.UTF8String)) return direct;
+  return nb_loopback(url.host) ? nil : primary;
+}
+
 - (NSInputStream *)stream {
   [input close];
   CFReadStreamRef read;
@@ -267,6 +275,8 @@ static int port(NSURL *url) {
   HTTP_LOCK(s->port);
   if (action >= 0 && !(action & HTTP_GET) && w->length && w->source && w->source->once)
     action = HTTP_REDIRECT;
+  NSURLSession *route = action < 0 ? nil : [w route:b];
+  if (!route && action >= 0) action = HTTP_UNSUPPORTED;
   int error = action < 0 ? action : head(s, response, true);
   if (!error) error = http_timeout(s, http_now());
   if (error) http_end(s, error);
@@ -295,7 +305,14 @@ static int port(NSURL *url) {
   HTTP_UNLOCK(s->port);
   if (w->source && w->length) next.HTTPBodyStream = [w stream];
   w->current = next;
-  reply(next);
+  if (route == session) { reply(next); return; }
+  // A session owns its connection pool. Crossing a bypass rule switches pools.
+  NSURLSessionDataTask *replacement = [route dataTaskWithRequest:next];
+  objc_setAssociatedObject(replacement, &jobKey, w, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  w->task = replacement;
+  reply(nil);
+  [task cancel];
+  [replacement resume];
 }
 
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
@@ -315,6 +332,7 @@ static int port(NSURL *url) {
 - (void)URLSession:(NSURLSession *)session dataTask:(NSURLSessionDataTask *)task
     didReceiveResponse:(NSURLResponse *)response
     completionHandler:(void (^)(NSURLSessionResponseDisposition))reply {
+  if (task != job(task)->task) { reply(NSURLSessionResponseCancel); return; }
   NbHttpSlot *s = job(task)->slot;
   HTTP_LOCK(s->port);
   if (!s->end && !s->cancelled) {
@@ -346,6 +364,7 @@ static int port(NSURL *url) {
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
     didCompleteWithError:(NSError *)error {
   NBHTTPWork *w = job(task);
+  if (w->task != task) return;
   NbHttpSlot *s = w->slot;
   [w->input close];
   bool stable = nb_up_same(w->source);
@@ -354,6 +373,8 @@ static int port(NSURL *url) {
   http_stop_source(s);
   s->work = NULL;
   int code = stable ? failure(error) : HTTP_INVALID;
+  if (s->port->proxy.host && [error.domain isEqual:NSPOSIXErrorDomain] && error.code == EAUTH)
+    code = HTTP_PROXY_AUTH;
   if (code == HTTP_DONE && s->expected >= 0 && s->downloaded != s->expected) code = HTTP_NETWORK;
   http_end(s, code);
   HTTP_UNLOCK(s->port);
@@ -361,10 +382,12 @@ static int port(NSURL *url) {
 }
 @end
 
-int64_t nb_http_new(void) {
+int64_t nb_http_client(const uint8_t *bytes, int size) {
   @autoreleasepool {
     NbHttpPort *p = calloc(1, sizeof(*p));
     if (!p) return 0;
+    NbProxy *proxy = &p->proxy;
+    if (!nb_proxy_init(proxy, bytes, size)) { free(p); return 0; }
     p->refs = 1;
     NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
     config.HTTPCookieStorage = nil;
@@ -378,6 +401,18 @@ int64_t nb_http_new(void) {
     NBHTTPDelegate *handler = [NBHTTPDelegate new];
     handler.worker = dispatch_queue_create("nativebit.http", DISPATCH_QUEUE_SERIAL);
     delegate.underlyingQueue = handler.worker;
+    if (proxy->mode) config.connectionProxyDictionary = @{};
+    if (proxy->host) {
+      if (@available(macOS 14, *)) {
+        nw_proxy_config_t route = nb_proxy_config(proxy);
+        if (!route) { free(p); return 0; }
+        if (*proxy->bypass)
+          p->direct = (void *)CFBridgingRetain([NSURLSession sessionWithConfiguration:config
+              delegate:handler delegateQueue:delegate]);
+        config.connectionProxyDictionary = nil;
+        config.proxyConfigurations = @[route];
+      } else { free(p); return -1; }
+    }
     p->session = (void *)CFBridgingRetain([NSURLSession sessionWithConfiguration:config
         delegate:handler delegateQueue:delegate]);
     return (int64_t)(uintptr_t)p;
@@ -419,11 +454,14 @@ int64_t nb_http_start(int64_t handle, const uint8_t *text, int32_t size, const u
     NSData *payload = [NSData dataWithBytes:body length:abs(length)];
     NBHTTPWork *w = [NBHTTPWork new];
     w->slot = s;
+    w->primary = session;
+    w->direct = (__bridge NSURLSession *)p->direct;
     w->queue = session.delegateQueue.underlyingQueue;
     dispatch_async(w->queue, ^{
       NSMutableURLRequest *request = build(fields, length < 0 ? nil : payload);
-      int error = 0;
-      if (length < 0) {
+      NSURLSession *route = request ? [w route:request.URL] : nil;
+      int error = request && !route ? HTTP_UNSUPPORTED : 0;
+      if (!error && length < 0) {
         w->plan = payload;
         error = nb_up_open(&w->source, payload.bytes, -length, upload);
         if (!error && w->source->delimiter[0])
@@ -447,7 +485,7 @@ int64_t nb_http_start(int64_t handle, const uint8_t *text, int32_t size, const u
         if (w->length > 0)
           [request setValue:@(w->length).stringValue forHTTPHeaderField:@"Content-Length"];
       }
-      NSURLSessionDataTask *task = [session dataTaskWithRequest:request];
+      NSURLSessionDataTask *task = [route dataTaskWithRequest:request];
       w->current = request;
       w->task = task;
       objc_setAssociatedObject(task, &jobKey, w, OBJC_ASSOCIATION_RETAIN_NONATOMIC);

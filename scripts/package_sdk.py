@@ -302,7 +302,7 @@ REQUIRED = {
     "platform/common/nb_tcp.h", "platform/macos/native/nb_tcp.m", "platform/windows/native/nb_win_tcp.cpp",
     "packages/nativebit/platform/desktop_http/moon.pkg",
     "packages/nativebit/platform/desktop_http/transport.mbt",
-    "platform/common/nb_http.h", "platform/common/nb_upload.h",
+    "platform/common/nb_http.h", "platform/common/nb_proxy.h", "platform/common/nb_upload.h",
     "platform/macos/native/nb_http.m",
     "platform/macos/native/nb_connection.h",
     "platform/macos/native/nb_socket.m", "platform/windows/native/nb_win_socket.cpp", "platform/web/socket.mjs",

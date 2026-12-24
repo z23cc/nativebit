@@ -223,6 +223,9 @@ class Handler(BaseHTTPRequestHandler):
         read()
 
     def do_GET(self):
+        if self.path == "/route":
+            assert "Proxy-Authorization" not in self.headers and "Authorization" not in self.headers
+            return self.send(b"local")
         if self.path == "/up/after":
             assert not self.headers["Content-Type"] and self.headers.get("Content-Length","0") == "0"
             return self.send(b"")
@@ -351,6 +354,92 @@ class Server(ThreadingHTTPServer):
             super().handle_error(request, client_address)
 
 
+class LocalProxy(Handler):
+    # A closed fixture, never a forwarder. Accept only the loopback test destination.
+    ws_seen = connected = refused = False
+    target = 0
+
+    def authorized(self):
+        if self.headers.get("Proxy-Authorization") == "Basic " + base64.b64encode(b"alice:v:1").decode():
+            return True
+        if "Proxy-Authorization" in self.headers:
+            LocalProxy.refused = True
+        self.send(b"", 407, Proxy_Authenticate='Basic realm="loopback"')
+        return False
+
+    def do_POST(self):
+        assert self.path.endswith(("/auth-once", "/auth-again"))
+        data = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        if self.authorized():
+            assert self.path.endswith("/auth-again")
+            self.send(b"proxy" if data == b"body" else b"missing")
+
+    def do_CONNECT(self):
+        if not self.authorized():
+            return
+        origin = "127.0.0.1" if WINDOWS else "origin.nativebit.invalid"
+        assert self.path == f"{origin}:{self.target}"
+        LocalProxy.connected = True
+        self.send_response_only(200)
+        self.end_headers()
+        self.tunnel = True
+
+    def do_GET(self):
+        if getattr(self, "tunnel", False):
+            assert "Proxy-Authorization" not in self.headers
+        else:
+            if not self.authorized():
+                return
+            assert self.path.startswith(f"http://127.0.0.1:{self.target}/")
+        if self.path.endswith("/socket/0"):
+            LocalProxy.ws_seen = True
+            return self.socket_peer(0)
+        if self.path.endswith("/redirect-local"):
+            return self.send(b"", 302, Location=f"http://127.0.0.1:{self.target}/route")
+        if self.path.endswith("/route-switch"):
+            return self.send(b"", 302, Location=f"http://localhost:{self.target}/route")
+        return self.send(b"proxy")
+
+
+class LocalSocks(Handler):
+    def handle(self):
+        read = self.rfile.read
+        if read(1) != b"\x05":
+            return
+        assert 2 in read(read(1)[0])
+        self.wfile.write(b"\x05\x02")
+        assert read(1) == b"\x01"
+        assert read(read(1)[0]) == b"alice" and read(read(1)[0]) == b"v:1"
+        self.wfile.write(b"\x01\x00")
+        assert read(3) == b"\x05\x01\x00"
+        kind = read(1)[0]
+        destination = read(4 if kind == 1 else read(1)[0])
+        assert destination in ((b"127.0.0.1", socket.inet_aton("127.0.0.1")) if LINUX else (b"origin.nativebit.invalid",))
+        assert int.from_bytes(read(2), "big") == LocalProxy.target
+        self.wfile.write(b"\x05\x00\x00\x01" + bytes(6))
+        self.handle_one_request()
+
+    def do_GET(self):
+        assert "Proxy-Authorization" not in self.headers and "Authorization" not in self.headers
+        self.send(b"socks")
+
+
+def proxy_check(exe, port):
+    LocalProxy.target = port
+    with Server(("127.0.0.1", 0), LocalProxy) as proxy, Server(("127.0.0.1", 0), LocalSocks) as socks:
+        for host in (proxy, socks):
+            threading.Thread(target=host.serve_forever, daemon=True).start()
+        try:
+            subprocess.run([exe, "--proxy", str(port), str(proxy.server_port), str(socks.server_port)],
+                           check=True, timeout=25)
+            assert LINUX or LocalProxy.ws_seen
+            assert LINUX or WINDOWS or LocalProxy.connected
+            assert LocalProxy.refused
+        finally:
+            proxy.shutdown()
+            socks.shutdown()
+
+
 def check_link_table():
     # Force the same host context into a minimal app, with and without the
     # HTTP archive member. Compare actual dynamic links and imported symbols.
@@ -446,6 +535,9 @@ def main():
             threading.Thread(target=host.serve_forever, daemon=True).start()
         try:
             if "--socket-only" not in sys.argv:
+                proxy_check(exe, server.server_port)
+                if "--proxy-only" in sys.argv:
+                    return
                 subprocess.run([exe, "--source", str(server.server_port)], check=True, timeout=40)
                 if "--source-only" in sys.argv:
                     return

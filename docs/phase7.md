@@ -50,17 +50,32 @@ GET 和 DELETE 不能带正文。文本用 `@utf8.encode` 和 [跨块解码](str
 
 桌面端的 `controlled_redirects` 为 true，默认最多跟随 5 次跳转。`redirects=0`、超过次数或从 HTTPS 降为 HTTP 时返回 Redirect。303 和 POST 的 301、302 改用 GET 并去除正文及其相关头。其余 301、302 和 307、308 原样重发方法和字节。换源时只放行无正文的 GET，调用方的头只保留 Accept。每次重发计入上传限额，响应头和总时限跨跳累计，跳转响应声明的正文长度也占用下载限额。只交付最终响应，Head 不含最终地址。
 
+### 客户端代理
+
+创建端口时传入同一个配置，例如 `let proxy = @desktop_http.Proxy::http("proxy.example", 8080, username=user, password=secret, bypass=["localhost", ".example.org"])`，再用 `@desktop_http.port(bus, proxy~)` 或 `@desktop_http.sockets(bus, proxy~)`。省略时用 `Proxy::system()`。选 `Proxy::direct()` 直连，或将 `http` 换成 `socks5`。各端口独立，不改系统设置。
+
+| 平台 | HTTP、SSE | WebSocket |
+| --- | --- | --- |
+| macOS | 系统、直连，14 起支持 HTTP CONNECT 和 SOCKS5 | 默认系统策略，14 起支持 HTTP CONNECT 和 SOCKS5。直连或命中绕过列表时返回 Unsupported |
+| Windows | 系统、直连、HTTP，SOCKS5 返回 Unsupported | 同左 |
+| Linux | 系统、直连、HTTP、SOCKS5 | 仅默认传输，传其他配置返回 Unsupported |
+| Web | 浏览器决定，不提供代理参数 | 同左 |
+
+macOS 的 Network.framework 会自行绕过回环目标。指定代理访问回环地址时，HTTP 返回 `Unsupported`，需要直连就把该主机加到 `bypass` 中。macOS 14 以前指定代理也返回 `Unsupported`。显式代理认证失败不会改走直连。HTTP 代理拒绝凭据时，HTTP 请求返回 `ProxyAuthentication`。用户名和密码仅交给系统的代理认证接口，不要把它们写进 URL 或请求头。
+
+绕过规则只比较 URL 主机，每次重定向重新判断。忽略 ASCII 大小写及末尾的点，`example.org` 只匹配本身，`.example.org` 也匹配其子域，`*` 匹配全部。IP 按文本比较，IPv6 在配置中不加方括号。不解析 DNS、不匹配端口或网段。最多 128 条，配置共 8,190 字节以内。主机或规则最长 253 个 ASCII 字符。用户名和密码各最多 255 个可打印 ASCII 字符，用户名不含冒号。非法配置返回 `Invalid`。
+
 ### macOS
 
 入口导入 `z23cc/nativebit/platform/desktop_http`，用[桌面服务队列](system.md)创建 `let port = @desktop_http.port(bus)`。启动时在 `run_signal` 传 `services=h => bus.attach(h)`，挂载后才发送。自管循环先处理服务队列，再轮询端口，退出时调用 `port.close()`。每个活动端口只占一个通知名额。每端口默认同时处理 6 个请求，可用 `capacity` 调整，另外按序等待至多 256 个。排队不计时。
 
-每端口共用一个临时 NSURLSession，使用系统代理和信任链，不存储 Cookie、凭据或缓存。上传和下载都报告累计字节。自签名证书验证失败返回 Tls。取消会中断对应的网络任务，关窗不等后台任务退出。
+每端口使用临时 NSURLSession，有绕过规则时另用一个直连会话。默认使用系统代理和信任链，不存储 Cookie、凭据或缓存。上传和下载都报告累计字节。自签名证书验证失败返回 Tls。取消会中断对应的网络任务，关窗不等后台任务退出。
 
 macOS 的 `suspend` 只请求暂停。未读数据达到 1 MiB 后，系统仍可能交付更多数据。端口保留系统交付的 NSData，消费至低于 1 MiB 时恢复读取。未读字节最多 64 MiB，同时受 `max_download` 的剩余额度约束，SSE 只受未读上限约束。超额先交付已接收的前缀，再返回 Limit。大文件宜分块写入磁盘，内置文件目标将在后续提供。
 
 ### Windows
 
-与 [macOS](#macos) 共用 `@desktop_http.port(bus)` 和服务队列。每端口共用一个异步 WinHTTP 会话，采用系统代理和证书校验，禁用 Cookie 和自动认证。上传和下载都有进度。连接超时为 15 秒，归为 Network。证书校验失败返回 Tls。
+与 [macOS](#macos) 共用 `@desktop_http.port(bus)` 和服务队列。每端口共用一个异步 WinHTTP 会话，默认采用系统代理和证书校验，禁用 Cookie 和自动认证。上传和下载都有进度。连接超时为 15 秒，归为 Network。证书校验失败返回 Tls。
 
 每票只发起一个读取操作，长度不超过预读窗口剩余空间。未确认字节达到 1 MiB 就停止读取，消费确认腾出空间后恢复。等候确认期间暂停静默计时，总时限仍然有效。调用取消函数会关闭请求，工作引用保留到 WinHTTP 确认关闭。
 
@@ -105,7 +120,7 @@ macOS、Windows 和 Linux 支持 `upload=Stream(@http.Source::new(read, length=�
 - `Received(message)` 按序交付消息。收发每条最多 `max_message`（默认 8 MiB），超限为 Limit。桌面每次只读一条，回调返回后再读。Web 不能暂停读取，收件箱另限 `max_pending` 字节和 1,024 条，溢出时关闭连接，交付已接收的消息后以 Busy 结束。可辨认的非法 UTF-8 为 Protocol。浏览器只报告 1006 时统一为 Network。
 - `close(code=1000, reason="")` 排在已接收的发送请求之后，代码可用 1000 或 3000–4999，原因最多 123 个 UTF-8 字节。`End(Ok((code, reason)))` 给出关闭信息，无代码时为 1005。等待关闭超出 3 秒以 `Timeout(Total)` 结束。`cancel()`、销毁作用域或关窗会触发 `End(Err(Closed))`，可在回调内调用。每条连接只发一次 End，之后不再回调。重连由应用决定。
 
-macOS 通过 Network.framework 建立连接。握手遭拒时，系统没有区分 401、404 和重定向，统一返回 Network。连接沿用系统默认代理策略，[preferNoProxies](https://developer.apple.com/documentation/network/nwparameters/prefernoproxies) 默认为 false。Apple 明确说明 [NSURLSession](https://developer.apple.com/documentation/foundation/urlsessionconfiguration/connectionproxydictionary) 默认使用系统代理设置，但没有保证两者在 PAC、代理选择或认证方面行为一致。
+macOS 通过 Network.framework 建立连接。握手遭拒时，系统没有区分 401、404 和重定向，统一返回 Network。未指定代理时沿用系统默认代理策略，[preferNoProxies](https://developer.apple.com/documentation/network/nwparameters/prefernoproxies) 默认为 false。Apple 明确说明 [NSURLSession](https://developer.apple.com/documentation/foundation/urlsessionconfiguration/connectionproxydictionary) 默认使用系统代理设置，但没有保证两者在 PAC、代理选择或认证方面行为一致。
 
 macOS 能接收以空尾片结束的分片消息。若对端在帧中途正常结束 TCP 字节流，系统可能把已有字节当作一条消息交付，只有帧头时可能交付空消息，随后以 Network 结束。若系统明确报告连接重置或 TLS 错误，框架丢弃出错的消息。需要完整性保证的协议可在应用层校验长度。
 

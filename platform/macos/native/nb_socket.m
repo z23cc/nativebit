@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import "nb_connection.h"
+#include "../../common/nb_proxy.h"
 #include "../../common/nb_services.h"
 
 @interface NBSocket : NSObject {
@@ -90,7 +91,7 @@
 }
 @end
 
-int64_t nb_ws_open(const unichar *s, int n, int limit, int timeout) {
+int64_t nb_ws_client(const unichar *s, int n, int limit, int timeout, const uint8_t *bytes, int size) {
   NSString *request = [[NSString alloc] initWithCharacters:s length:n];
   NSArray<NSString *> *lines = [request componentsSeparatedByString:@"\n"];
   NSURL *url = [NSURL URLWithString:lines[0]];
@@ -110,7 +111,18 @@ int64_t nb_ws_open(const unichar *s, int n, int limit, int timeout) {
   }
   NBSocket *w = [NBSocket new];
   w->io = nb_net_queue();
-  w->conn = nb_net_connection(ep, [url.scheme.lowercaseString isEqual:@"wss"], ws, w->io);
+  nw_privacy_context_t privacy = nil;
+  if (size) {
+    NbProxy p = {0};
+    if (!nb_proxy_init(&p, bytes, size) || nb_direct(&p, url.host.UTF8String) || nb_loopback(url.host)) return -1;
+    if (@available(macOS 14, *)) {
+      nw_proxy_config_t proxy = nb_proxy_config(&p);
+      privacy = nw_privacy_context_create("nativebit.ws");
+      if (!proxy || !privacy) return 0;
+      nw_privacy_context_add_proxy(privacy, proxy);
+    } else return -1;
+  }
+  w->conn = nb_net_routed(ep, [url.scheme.lowercaseString isEqual:@"wss"], ws, w->io, false, privacy);
   if (!w->conn) return 0;
   __weak NBSocket *weak = w;
   nw_connection_set_state_changed_handler(w->conn, ^(nw_connection_state_t state, nw_error_t e) {

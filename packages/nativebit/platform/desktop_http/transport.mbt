@@ -1,5 +1,6 @@
 ///|
-extern "C" fn create() -> Int64 = "nb_http_new"
+#borrow(config)
+extern "C" fn create(config : Bytes, size : Int32) -> Int64 = "nb_http_client"
 
 ///|
 extern "C" fn arm(port : Int64, queue : Int64, ticket : Int32) = "nb_http_arm"
@@ -106,6 +107,8 @@ fn Transfer::drain(self : Transfer, info : FixedArray[Int64]) -> Unit {
     -6 => End(Err(Tls))
     -7 => End(Err(Protocol))
     -8 => End(Err(Invalid))
+    -9 => End(Err(Unsupported))
+    -10 => End(Err(ProxyAuthentication))
     n if n == 1 || n >= 200 => {
       let buf = FixedArray::make(info[0].to_int(), b'\x00')
       copy(self.handle, buf)
@@ -131,7 +134,11 @@ fn Transfer::drain(self : Transfer, info : FixedArray[Int64]) -> Unit {
 ///|
 /// The window owns the port. Attach the service queue before sending.
 /// When using a custom run loop, drain services before polling the port.
-pub fn port(bus : @desktop.Desktop, capacity~ : Int32 = 6) -> @http.Port {
+pub fn port(
+  bus : @desktop.Desktop,
+  capacity~ : Int32 = 6,
+  proxy~ : Proxy = Proxy::system(),
+) -> @http.Port {
   let active : Map[Int32, Transfer] = Map([])
   let info = FixedArray::make(4, 0L)
   let mut watching = false
@@ -147,7 +154,10 @@ pub fn port(bus : @desktop.Desktop, capacity~ : Int32 = 6) -> @http.Port {
       start: (id, call, offer) => {
         guard bus.handle != 0L else { return Err(Closed) }
         if handle == 0L {
-          handle = create()
+          guard proxy.config is Some(cfg) else { return Err(Invalid) }
+          let client = create(cfg, cfg.length())
+          guard client != -1L else { return Err(Unsupported) }
+          handle = client
           guard handle != 0L else { return Err(Network) }
         }
         if !watching {

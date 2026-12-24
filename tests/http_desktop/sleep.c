@@ -78,3 +78,13 @@ int32_t loopback_boundary(void) {
   nb_up_free(upload);
   return valid;
 }
+
+int32_t loopback_bypass(void) {
+  NbProxy p = {0};
+  const uint8_t cfg[] = "H127.0.0.1\0" "9090\0\0\0" "localhost\0.example.org\0::1\0" "10.2.3.4";
+  if (!nb_proxy_init(&p,cfg,sizeof(cfg)-1)) return 0;
+  return nb_direct(&p,"LOCALHOST.") && nb_direct(&p,"Example.org") &&
+      nb_direct(&p,"a.B.example.ORG") && !nb_direct(&p,"notexample.org") &&
+      !nb_direct(&p,"sub.localhost") && !nb_direct(&p,"localhost.example") &&
+      nb_direct(&p,"[::1]") && nb_direct(&p,"10.2.3.4") && !nb_direct(&p,"10.2.3.40");
+}

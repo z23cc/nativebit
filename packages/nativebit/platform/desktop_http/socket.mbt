@@ -1,11 +1,13 @@
 ///|
-#borrow(s)
+#borrow(s, config)
 extern "C" fn ws_open(
   s : String,
   n : Int32,
   limit : Int32,
   timeout : Int32,
-) -> Int64 = "nb_ws_open"
+  config : Bytes,
+  size : Int32,
+) -> Int64 = "nb_ws_client"
 
 ///|
 extern "C" fn ws_arm(h : Int64, q : Int64, ticket : Int32) = "nb_ws_arm"
@@ -23,10 +25,15 @@ extern "C" fn ws_copy(h : Int64, data : FixedArray[Byte]) = "nb_ws_copy"
 extern "C" fn ws_control(h : Int64, k : Int32, b : Bytes, n : Int32) -> Int32 = "nb_ws_control"
 
 ///|
-pub fn sockets(bus : @desktop.Desktop) -> @http.SocketPort {
+pub fn sockets(
+  bus : @desktop.Desktop,
+  proxy~ : Proxy = Proxy::system(),
+) -> @http.SocketPort {
   (s, limit, _, timeout) => {
     guard bus.handle != 0L else { return Err(Closed) }
-    let h = ws_open(s, s.length(), limit, timeout)
+    guard proxy.config is Some(cfg) else { return Err(Invalid) }
+    let h = ws_open(s, s.length(), limit, timeout, cfg, cfg.length())
+    guard h != -1L else { return Err(Unsupported) }
     guard h != 0L else { return Err(Network) }
     let mut live = true
     let control = (k, b : Bytes) => {

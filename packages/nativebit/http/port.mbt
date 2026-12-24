@@ -10,6 +10,7 @@ pub(all) enum Clock {
 pub(all) enum Failure {
   Invalid
   Unsupported
+  ProxyAuthentication
   Busy
   Closed
   Timeout(Clock)

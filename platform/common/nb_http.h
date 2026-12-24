@@ -1,9 +1,11 @@
 #pragma once
 #include <stdint.h>
+#include "nb_proxy.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
-int64_t nb_http_new(void);
+int64_t nb_http_client(const uint8_t *config, int size);
+static inline int64_t nb_http_new(void) { return nb_http_client(NULL, 0); }
 void nb_http_arm(int64_t handle, int64_t queue, int32_t ticket);
 int64_t nb_http_start(int64_t handle, const uint8_t *text, int32_t size,
                       const uint8_t *body, int32_t length, int32_t limit,
@@ -30,6 +32,7 @@ enum {
   HTTP_CHUNK = 1, HTTP_DONE = 2, HTTP_PROGRESS = 3,
   HTTP_IDLE = -1, HTTP_TOTAL = -2, HTTP_LIMIT = -3, HTTP_REDIRECT = -4,
   HTTP_NETWORK = -5, HTTP_TLS = -6, HTTP_PROTOCOL = -7, HTTP_INVALID = -8,
+  HTTP_UNSUPPORTED = -9, HTTP_PROXY_AUTH = -10,
   HTTP_WINDOW = 1024 * 1024, HTTP_BLOCK = HTTP_WINDOW / 4,
   HTTP_MAX = 64 * HTTP_WINDOW
 };
@@ -92,7 +95,8 @@ typedef struct {
   int64_t queue;
   int32_t ticket;
   bool pending;
-  void *session;
+  NbProxy proxy;
+  void *session, *direct;
 } NbHttpPort;
 
 typedef struct NbHttpBlock {
@@ -155,6 +159,7 @@ void nb_http_arm(int64_t handle, int64_t queue, int32_t ticket) {
 void nb_http_close(int64_t handle) {
   NbHttpPort *p = (NbHttpPort *)(uintptr_t)handle;
   http_session_close(p->session);
+  if (p->direct) http_session_close(p->direct);
   HTTP_LOCK(p);
   http_notify(p);
   bool last = !--p->refs;

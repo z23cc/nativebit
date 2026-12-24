@@ -8,11 +8,13 @@
 #include <string>
 #include <thread>
 #include "../../common/nb_services.h"
+#include "../../common/nb_proxy.h"
 #pragma comment(lib,"winhttp.lib")
 
 namespace {
 using Lock = std::unique_lock<std::mutex>;
 struct Socket {
+  NbProxy proxy{};
   std::mutex mutex;
   std::condition_variable cv;
   HINTERNET session=nullptr, conn=nullptr, req=nullptr, ws=nullptr;
@@ -41,13 +43,14 @@ struct Socket {
     std::wstring host(u.lpszHostName,u.dwHostNameLength), path=L"/";
     if (u.dwUrlPathLength) path.assign(u.lpszUrlPath,u.dwUrlPathLength);
     if (u.dwExtraInfoLength) path.append(u.lpszExtraInfo,u.dwExtraInfoLength);
-    session=WinHttpOpen(nullptr,WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,nullptr,nullptr,0);
+    session=WinHttpOpen(nullptr,proxy.mode ? WINHTTP_ACCESS_TYPE_NO_PROXY : WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,nullptr,nullptr,0);
     DWORD flags=u.nScheme==INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0;
     DWORD off=WINHTTP_DISABLE_AUTHENTICATION|WINHTTP_DISABLE_COOKIES|WINHTTP_DISABLE_REDIRECTS;
     if (!session || !WinHttpSetTimeouts(session,timeout,timeout,timeout,timeout) ||
         !(conn=WinHttpConnect(session,host.c_str(),u.nPort,0)) ||
         !(req=WinHttpOpenRequest(conn,L"GET",path.c_str(),nullptr,nullptr,nullptr,flags)) ||
         !WinHttpSetOption(req,WINHTTP_OPTION_DISABLE_FEATURE,&off,sizeof off) ||
+        !nb_win_route(req,&proxy,host) ||
         !WinHttpSetOption(req,WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET,nullptr,0) ||
         !WinHttpSendRequest(req,head.c_str(),DWORD(head.size()),nullptr,0,0,0) || !WinHttpReceiveResponse(req,nullptr))
       return GetLastError()==ERROR_WINHTTP_SECURE_FAILURE ? -6 : GetLastError()==ERROR_WINHTTP_TIMEOUT ? -2 : -5;
@@ -112,8 +115,10 @@ struct Socket {
 };
 using Ref=std::shared_ptr<Socket>;
 }
-extern "C" int64_t nb_ws_open(const wchar_t *s,int n,int limit,int timeout) {
+extern "C" int64_t nb_ws_client(const wchar_t *s,int n,int limit,int timeout,const uint8_t *cfg,int size) {
   auto w=std::make_shared<Socket>();
+  if (!nb_proxy_init(&w->proxy,cfg,size)) return 0;
+  if (w->proxy.mode=='S') return -1;
   std::thread(&Socket::writer,w,timeout).detach();
   std::thread(&Socket::reader,w,std::wstring(s,n),limit,timeout).detach();
   return reinterpret_cast<int64_t>(new Ref(w));

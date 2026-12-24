@@ -284,6 +284,9 @@ fn Suite::run(
 
 ///|
 pub fn run(windows~ : Bool, linux~ : Bool = false) -> Unit {
+  if @env.args() is [_, "--proxy", addr, peer, socks] {
+    return proxy_check(addr, peer, socks, windows, linux)
+  }
   if @env.args() is [_, "--source", addr] {
     return generated(addr)
   }

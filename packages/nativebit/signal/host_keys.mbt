@@ -143,7 +143,7 @@ pub fn SceneDriver::confirmed_edit(self : SceneDriver) -> (UInt32, UInt64) {
   guard self.focused_field() is Some(Doc(t, _)) else {
     return (ack_session, ack_seq)
   }
-  let shown = (t.mirror)(Some(self.ime_session)).number
+  let shown = (t.mirror)(self.ime_session).number
   if ack_session == self.ime_session && ack_seq > shown {
     (ack_session, ack_seq)
   } else {
@@ -206,7 +206,12 @@ fn SceneDriver::apply_host_key(self : SceneDriver, k : HostKey) -> Unit {
   if counted {
     keys.running = (stamp, k.seq)
   }
-  for i, interp in k.interps {
+  let interps = if self.focused_field() is Some(Doc(_, _)) {
+    settled_apart(k.interps)
+  } else {
+    k.interps
+  }
+  for i, interp in interps {
     // Each interpretation reads what the one before it wrote.
     if i > 0 {
       self.settle(true) |> ignore

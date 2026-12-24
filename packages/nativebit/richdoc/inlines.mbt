@@ -559,32 +559,7 @@ fn clean(text : String) -> String {
   let mut kept = 0
   let mut i = 0
   while i < length {
-    let unit = text.code_unit_at(i).to_int()
-    let put : String? = match unit {
-      '\n' | '\t' => None
-      '\r' =>
-        if i + 1 < length && text.code_unit_at(i + 1) == '\n' {
-          Some("")
-        } else {
-          Some("\n")
-        }
-      0x2028 | 0x2029 | 0x85 => Some("\n")
-      0xFFFC | 0..<0x20 | 0x7F..<0xA0 => Some("")
-      0xD800..<0xDC00 =>
-        if splits_pair(text, i + 1) {
-          None
-        } else {
-          Some("\u{FFFD}")
-        }
-      0xDC00..<0xE000 =>
-        if splits_pair(text, i) {
-          None
-        } else {
-          Some("\u{FFFD}")
-        }
-      _ => None
-    }
-    if put is Some(put) {
+    if clean_unit(text, i) is Some(put) {
       out.write_view(text[kept:i])
       out.write_string(put)
       kept = i + 1
@@ -593,6 +568,42 @@ fn clean(text : String) -> String {
   }
   out.write_view(text[kept:])
   out.to_string()
+}
+
+///|
+/// What a document has for a unit of a text, one unit or none. `None` when it takes it as it is.
+fn clean_unit(text : String, i : Int32) -> String? {
+  match text.code_unit_at(i).to_int() {
+    '\n' | '\t' => None
+    '\r' =>
+      if i + 1 < text.length() && text.code_unit_at(i + 1) == '\n' {
+        Some("")
+      } else {
+        Some("\n")
+      }
+    0x2028 | 0x2029 | 0x85 => Some("\n")
+    0xFFFC | 0..<0x20 | 0x7F..<0xA0 => Some("")
+    0xD800..<0xDC00 =>
+      if splits_pair(text, i + 1) {
+        None
+      } else {
+        Some("\u{FFFD}")
+      }
+    0xDC00..<0xE000 =>
+      if splits_pair(text, i) {
+        None
+      } else {
+        Some("\u{FFFD}")
+      }
+    _ => None
+  }
+}
+
+///|
+/// Whether a document leaves this UTF-16 unit out when `text` is put in. Of the others each is one
+/// unit there.
+pub fn leaves_out(text : String, i : Int32) -> Bool {
+  clean_unit(text, i) is Some("")
 }
 
 ///|

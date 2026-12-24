@@ -32,6 +32,8 @@ priv struct Composing {
   from : Pos
   to : Pos
   text : String
+  /// What the input method selects in the text, which can be within a character.
+  caret : (Int32, Int32)
   style : Style
   /// `State::pending` before it.
   pending : Style?
@@ -46,6 +48,7 @@ priv struct Work {
   mut inverses : Array[Step]
   mut rows : Rows?
   mut touched : Bool
+  mut placed : (Pos, Int32)?
   mut composition_ended : Bool
   /// Stop before the first change, which says that there would be one.
   probe : Bool
@@ -58,6 +61,7 @@ fn Work::Work(probe~ : Bool = false) -> Work {
     inverses: [],
     rows: None,
     touched: false,
+    placed: None,
     composition_ended: false,
     probe,
   }
@@ -323,7 +327,12 @@ fn Editor::edit(
 ///|
 /// Makes a step whose edit fits.
 fn Editor::make(self : Editor, step : Step) -> Unit {
-  let { edit, .. } = step
+  let blocks = self.blocks
+  guard! blocks.place(step.edit.from) is Some(from) &&
+    blocks.place(step.edit.to) is Some(to)
+  // An edit of the history or of a peer was made beside other blocks.
+  let edit = { ..step.edit, near: blocks.near(from, to), }
+  let step = { ..step, edit, }
   let was = self.state.selection
   let forward = self.blocks.is_forward(was)
   let splice = self.blocks.apply(edit)
@@ -455,6 +464,7 @@ fn Editor::finish(self : Editor, done : Bool) -> Update? {
       work.report.done(
         self.blocks,
         self.state.selection,
+        work.placed,
         work.composition_ended,
       ),
     )
@@ -582,7 +592,15 @@ pub fn Editor::insert(
 /// Puts text in for the selection, in one edit, and the caret behind it. Where the text starts.
 fn Editor::put(self : Editor, text : Inlines) -> Pos raise Stop {
   self.touch()
-  let span = self.blocks.span(self.state.selection)
+  self.put_for(self.blocks.span(self.state.selection), text)
+}
+
+///|
+fn Editor::put_for(
+  self : Editor,
+  span : Span,
+  text : Inlines,
+) -> Pos raise Stop {
   let first = self.blocks.list[span.first]
   let (from, to) = self.gaps(span)
   let start : Pos = if first.body.is_text() {
@@ -595,7 +613,99 @@ fn Editor::put(self : Editor, text : Inlines) -> Pos raise Stop {
     { text: id, offset: 0, }
   }
   self.set_caret(start.text, start.offset + text.length())
+  self.place(start)
   start
+}
+
+///|
+fn Editor::place(self : Editor, start : Pos) -> Unit {
+  self.work.close_rows()
+  self.work.placed = Some((start, self.work.report.edits.length()))
+}
+
+///|
+/// Puts text in as a host does that edits a copy of the text: all of `places` goes and the text
+/// comes where the first of them was, with the caret behind it. What is between two of them stays.
+/// A place without length only says where. A composition ends first, with what it has, and with
+/// `compose` the text starts another one with that selected in it. It is one step of the history,
+/// and Markdown in the text stays text.
+pub fn Editor::replace(
+  self : Editor,
+  places : Array[(Pos, Pos)],
+  text : String,
+  compose? : (Int32, Int32),
+  at_ms~ : UInt64,
+) -> Update? {
+  let text = clean(text)
+  self.begin()
+  let done = match compose {
+    Some(caret) => self.compose_text(text, caret, Some(places), at_ms)
+    None =>
+      self.step(Other, at_ms, () => {
+        self.touch()
+        ignore(self.put_in(places, text))
+      })
+  }
+  if done && text.is_empty() {
+    self.end_compose()
+  }
+  self.finish(done)
+}
+
+///|
+/// See `replace`. Where the text starts, and its style.
+fn Editor::put_in(
+  self : Editor,
+  places : Array[(Pos, Pos)],
+  text : String,
+) -> (Pos, Style) raise Stop {
+  let spans : Array[Span] = []
+  for place in places {
+    let (from, to) = place
+    guard self.blocks.settle(from, to, Exact) is Some(selection) else {
+      raise Refused
+    }
+    spans.push(
+      if from == to && selection is Atom(_) {
+        // Beside the atom and not all of it.
+        let { first, .. } = self.blocks.span(selection)
+        let offset = from.offset.clamp(min=0, max=1)
+        { first, from: offset, last: first, to: offset, }
+      } else {
+        self.blocks.span(selection)
+      },
+    )
+  }
+  guard spans.get(0) is Some(first) else { raise Refused }
+  let pos = (i : Int32, offset : Int32) => {
+    ({ text: self.blocks.list[i].id, offset, } : Pos)
+  }
+  let mut from = pos(first.first, first.from)
+  let mut to = pos(first.last, first.to)
+  // The last one first, so that the others are where they were.
+  let rest = spans[1:].to_owned()
+  rest.sort_by((a, b) => (b.first, b.from).compare((a.first, a.from)))
+  for span in rest {
+    let (a, b) = self.gaps(span)
+    if self.blocks.fit(a, b, no_slice) is Some(edit) {
+      from = edit.map(from, after=false)
+      to = edit.map(to, after=false)
+      self.cut(a, b, no_slice)
+    }
+  }
+  guard self.blocks.find(from.text) is Some(i) &&
+    self.blocks.find(to.text) is Some(j) else {
+    raise Refused
+  }
+  let span : Span = { first: i, from: from.offset, last: j, to: to.offset, }
+  let style = self.style_for(span, None)
+  if span.is_caret() && text.is_empty() {
+    // Beside an atom is no text yet, and none is needed.
+    self.set_caret(from.text, from.offset)
+    self.place(from)
+    return (from, style)
+  }
+  (self.put_for(span, from_clean(text, style)), style)
 }
 
 ///|
@@ -610,18 +720,16 @@ fn Editor::start_for_text(self : Editor) -> Pos raise Stop {
 
 ///|
 /// Text of an input method that is not settled yet, in place of the selection or of the text before
-/// it. `caret` is what the input method selects in it. A `range` counts only for the first text.
-/// Until `commit` the text is in the document, and `is_composing` says that it is better not to save
-/// it. No text ends the composition.
+/// it. `caret` is what the input method selects in it. Until `commit` the text is in the document,
+/// and `is_composing` says that it is better not to save it. No text ends the composition.
 pub fn Editor::compose(
   self : Editor,
   text : String,
   caret~ : (Int32, Int32),
-  range? : (Pos, Pos),
   at_ms~ : UInt64,
 ) -> Update? {
   self.begin()
-  let done = self.compose_text(clean(text), caret, range, at_ms)
+  let done = self.compose_text(clean(text), caret, None, at_ms)
   if done && text.is_empty() {
     self.end_compose()
   }
@@ -629,59 +737,71 @@ pub fn Editor::compose(
 }
 
 ///|
+/// Text for the composition that goes on or, for `places`, for another one.
 fn Editor::compose_text(
   self : Editor,
   text : String,
   caret : (Int32, Int32),
-  range : (Pos, Pos)?,
+  places : Array[(Pos, Pos)]?,
   at_ms : UInt64,
 ) -> Bool {
   let was = self.state
   let before = self.blocks.spot(was.selection)
-  let mut placed : (Pos, Pos, Style)? = None
+  let going = if places is None { was.compose } else { None }
+  let caret = (align_down(text, caret.0), align_down(text, caret.1))
+  let mut placed : (Pos, Style)? = None
   guard self.attempt(() => {
       self.touch()
-      let (from, style) = match was.compose {
-        Some({ from, to, style, .. }) => {
+      let (from, style) = match (going, places) {
+        (Some({ from, to, style, .. }), _) => {
           self.edit(At(from), At(to), Slice::text(from_clean(text, style)))
+          self.place(from)
           (from, style)
         }
-        None => {
-          if range is Some((from, to)) {
-            guard self.blocks.settle(from, to, Exact) is Some(selection) else {
-              raise Refused
-            }
-            self.set_selection(selection)
-          }
+        (None, Some(places)) => self.put_in(places, text)
+        (None, None) => {
           let style = self.typing_style()
           (self.put(from_clean(text, style)), style)
         }
       }
-      let place = (offset : Int32) => {
-        ..from,
-        offset: from.offset + align_down(text, offset),
-      }
-      self.set_selection(
-        self.blocks.settled(Range(place(caret.0), place(caret.1))),
-      )
-      placed = Some((from, place(text.length()), style))
+      self.set_selection(self.blocks.within(from, caret))
+      placed = Some((from, style))
     }) &&
-    placed is Some((from, to, style)) else {
+    placed is Some((from, style)) else {
     return false
   }
   let entry = self.entry(before, Compose, at_ms)
-  let (entry, pending) = match was.compose {
+  let (entry, pending) = match going {
     Some(composing) => (entry.after(composing.entry), composing.pending)
-    None => (entry, was.pending)
+    None => {
+      if was.compose is Some(composing) {
+        self.record(composing.entry)
+      }
+      (entry, was.pending)
+    }
   }
+  let to = { ..from, offset: from.offset + text.length(), }
   self.state = {
     ..self.state,
     pending: None,
-    compose: Some({ from, to, text, style, pending, entry, }),
+    compose: Some({ from, to, text, caret, style, pending, entry, }),
     open: false,
     rule: false,
   }
   true
+}
+
+///|
+/// What an input method selects in a text that starts at `from`.
+fn Blocks::within(
+  self : Blocks,
+  from : Pos,
+  caret : (Int32, Int32),
+) -> Selection {
+  let place = (offset : Int32) => {
+    ({ ..from, offset: from.offset + offset, } : Pos)
+  }
+  self.settled(Range(place(caret.0), place(caret.1)))
 }
 
 ///|
@@ -712,7 +832,7 @@ pub fn Editor::commit(
       self.compose_text(text, (end, end), None, at_ms)
     }
     None => {
-      self.set_selection(Range(composing.to, composing.to))
+      self.set_caret(composing.to.text, composing.to.offset)
       true
     }
   }
@@ -757,7 +877,6 @@ pub fn Editor::composition(self : Editor) -> (Pos, Pos)? {
 /// A composition goes on when its text is still as it was. Else it ends with the text that is there
 /// now, and `Update::composition_ended` says so.
 pub fn Editor::apply_remote(self : Editor, edits : Array[Edit]) -> Update? {
-  let was = self.state
   self.begin()
   guard self.attempt(() => {
     self.touch()
@@ -794,19 +913,14 @@ pub fn Editor::apply_remote(self : Editor, edits : Array[Edit]) -> Update? {
   }
   self.state = { ..self.state, open: false, rule: false, }
   if self.state.compose is Some(composing) {
-    let { from, to, text, entry, .. } = composing
-    if !self.blocks.has_text(from, to, text) {
+    let { from, to, text, caret, entry, .. } = composing
+    if self.blocks.has_text(from, to, text) {
+      // At an end of it the caret could stay with the text beside that, which may have changed.
+      self.set_selection(self.blocks.within(from, caret))
+    } else {
       self.state = { ..self.state, compose: None, }
       self.record({ ..entry, kind: Typing, })
       self.work.composition_ended = true
-    } else if was.compose is Some({ from: old, .. }) &&
-      was.selection is Range(anchor, focus) {
-      // At an end of the composition the caret could stay with the text beside that.
-      let place = (pos : Pos) => {
-        ..from,
-        offset: from.offset + pos.offset - old.offset,
-      }
-      self.set_selection(Range(place(anchor), place(focus)))
     }
   }
   self.finish(true)

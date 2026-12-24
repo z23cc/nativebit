@@ -493,7 +493,7 @@ pub fn SceneDriver::accepted_action_count(Self) -> Int32
 pub fn SceneDriver::accepted_frames(Self) -> Int32
 pub fn SceneDriver::accepts_file_drops(Self) -> Bool
 pub fn SceneDriver::admit_proposal(Self, NodeHandle, ProposalSpec) -> Array[RejectReason]
-pub fn SceneDriver::adopt_text_target(Self, NodeHandle, UInt64, TextTarget) -> Unit
+pub fn SceneDriver::adopt_text_target(Self, NodeHandle, UInt64, TextTarget) -> Bool
 pub fn SceneDriver::attach_window(Self, UInt32) -> UInt64?
 pub fn SceneDriver::ax_published(Self) -> Unit
 pub fn SceneDriver::ax_revision(Self) -> Int32
@@ -842,13 +842,14 @@ pub fn TextRegion::take_focus(Self) -> Unit
 pub fn TextRegion::takes_press(Self, Float, Float) -> Bool
 
 pub(all) struct TextTarget {
-  mirror : (UInt32?) -> TextMirror
+  mirror : (UInt32) -> TextMirror
   edit : (HostEdit) -> Unit
   key : (KeyInput) -> Bool
   select_all : () -> Unit
   copy : (Bool) -> String?
   paste : (String) -> Unit
-  replace : (String) -> Unit
+  read : () -> TextMirror
+  replace : (String, UInt64) -> Bool
   is_composing : () -> Bool
   finish : (Bool) -> Unit
   revision : () -> UInt64

@@ -9,8 +9,10 @@ struct RichEditor {
   host : HostText
   /// Bumped with every change of the document and of the selection.
   rev : @signal.Signal[Int32]
-  /// How many settled values the document had.
+  /// How many settled values the document had, and whether the composition changed it since the last.
   mut settled : UInt64
+  mut unsettled : Bool
+  mut rejected : Int32
   /// The node that has the focus and the input method for it, once it is shown.
   mut field : @engine.StableId?
   mut on_edits : ((Array[@richdoc.Edit]) -> Unit)?
@@ -33,6 +35,8 @@ pub fn RichEditor::new(
     host: HostText(doc),
     rev: scope.signal(0),
     settled: 0UL,
+    unsettled: false,
+    rejected: 0,
     field: None,
     on_edits: None,
   }
@@ -89,6 +93,14 @@ pub fn RichEditor::can_redo(self : RichEditor) -> Bool {
 }
 
 ///|
+/// How many pastes were refused, for they had more text or more blocks than a document takes in.
+/// Nothing was replaced then. Reactive.
+pub fn RichEditor::rejected(self : RichEditor) -> Int32 {
+  self.rev.get() |> ignore
+  self.rejected
+}
+
+///|
 /// Calls `f` with the edits of each change that was made here, for peers to apply. The edits of a
 /// peer do not come back.
 pub fn RichEditor::on_edits(
@@ -110,7 +122,7 @@ pub fn RichEditor::run(
 
 ///|
 pub fn RichEditor::undo(self : RichEditor) -> Bool {
-  self.change(doc => doc.undo())
+  self.change(doc => doc.undo(), cancels=self.doc.is_composing())
 }
 
 ///|
@@ -157,10 +169,11 @@ fn RichEditor::is_held(self : RichEditor) -> Bool {
 fn RichEditor::change(
   self : RichEditor,
   f : (@richdoc.Editor) -> @richdoc.Update?,
+  cancels~ : Bool = false,
 ) -> Bool {
   guard !self.is_held() && f(self.doc) is Some(update) else { return false }
   self.follow(update.edits)
-  self.show(update)
+  self.show(update, cancels~)
   self.send(update)
   true
 }
@@ -181,8 +194,15 @@ fn RichEditor::lose_composition(self : RichEditor) -> Unit {
 }
 
 ///|
-fn RichEditor::show(self : RichEditor, _update : @richdoc.Update) -> Unit {
-  if !self.doc.is_composing() {
+/// `cancels` says that it took a composition back, so that the document is what it was before.
+fn RichEditor::show(
+  self : RichEditor,
+  update : @richdoc.Update,
+  cancels~ : Bool = false,
+) -> Unit {
+  let changed = self.unsettled || !update.edits.is_empty()
+  self.unsettled = changed && self.doc.is_composing()
+  if changed && !self.unsettled && !cancels {
     self.settled += 1UL
   }
   self.wake()
@@ -201,17 +221,20 @@ fn RichEditor::wake(self : RichEditor) -> Unit {
 }
 
 ///|
-/// Makes a node the field of this editor.
+/// Makes a node the field of this editor. Whether it is.
 fn RichEditor::adopt(
   self : RichEditor,
   node : @signal.NodeHandle,
   key : UInt64,
-) -> Unit {
+) -> Bool {
+  guard self.driver.adopt_text_target(node, key, self.target()) else {
+    return false
+  }
   self.field = Some(node.id())
-  self.driver.adopt_text_target(node, key, self.target())
   node
   .scope()
   .on_cleanup(() => if self.field == Some(node.id()) { self.field = None })
+  true
 }
 
 ///|
@@ -222,12 +245,14 @@ fn RichEditor::target(self : RichEditor) -> @signal.TextTarget {
   {
     mirror: session => self.host.mirror(session),
     edit: edit => {
-      let lost = self.host.apply(edit, now(), update => {
-        self.show(update)
-        self.send(update)
-      })
+      let (update, lost) = self.host.apply(edit, now())
       if lost {
         self.lose_composition()
+      }
+      // The app hears of it once all of it is done.
+      if update is Some(update) {
+        self.show(update)
+        self.send(update)
       }
     },
     key: ev => self.key(ev),
@@ -241,13 +266,17 @@ fn RichEditor::target(self : RichEditor) -> @signal.TextTarget {
       Some(@richdoc.write_text(slice))
     },
     paste: text => {
-      let slice = @richdoc.read_text(text).to_slice()
-      self.run(Paste(slice)) |> ignore
+      let read = @richdoc.read_text(text)
+      if read.cut {
+        self.rejected += 1
+        self.wake()
+      } else {
+        self.run(Paste(read.to_slice())) |> ignore
+      }
     },
-    replace: text => {
-      let (from, to) = self.host.whole()
-      self.change(doc => doc.insert(text, range=(from, to), at_ms=now()))
-      |> ignore
+    read: () => self.host.read(),
+    replace: (text, number) => {
+      self.change(_ => self.host.replace(text, number, now()))
     },
     is_composing: () => doc.is_composing(),
     finish: keep => {
@@ -259,7 +288,7 @@ fn RichEditor::target(self : RichEditor) -> @signal.TextTarget {
       }
       if update is Some(update) {
         self.host.follow(update.edits) |> ignore
-        self.show(update)
+        self.show(update, cancels=!keep)
         self.send(update)
       }
     },

@@ -1759,7 +1759,7 @@ pub fn SceneDriver::ime_model(self : SceneDriver) -> ImeModel? {
         marked_len: 0,
       })
     Some(Doc(t, _)) => {
-      let { text, selection, marked, .. } = (t.mirror)(Some(self.ime_session))
+      let { text, selection, marked, .. } = (t.mirror)(self.ime_session)
       let (marked_start, marked_len) = match marked {
         Some((from, to)) => (from, to - from)
         None => (-1, 0)

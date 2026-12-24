@@ -6,6 +6,8 @@ import {
 }
 
 // Values
+pub fn leaves_out(String, Int32) -> Bool
+
 pub let markdown_table : String
 
 pub fn read_edits(String, max_units? : Int32, max_blocks? : Int32) -> Array[Edit] raise FormatError
@@ -49,6 +51,7 @@ pub struct Block {
   levels : ReadOnlyArray[Level]
   body : Body
 }
+pub fn Block::extent(Self) -> Int32
 pub fn Block::new(Body, levels? : Array[Level], id? : UInt64) -> Self
 
 #derive(Eq, @debug.Debug)
@@ -115,6 +118,7 @@ pub struct Edit {
   inserted : Slice
   // private fields
 }
+pub fn Edit::kept(Self) -> Kept
 pub fn Edit::map(Self, Pos, after~ : Bool) -> Pos
 
 type Editor
@@ -125,7 +129,7 @@ pub fn Editor::can_redo(Self) -> Bool
 pub fn Editor::can_undo(Self) -> Bool
 pub fn Editor::cancel(Self) -> Update?
 pub fn Editor::commit(Self, String?, at_ms~ : UInt64) -> Update?
-pub fn Editor::compose(Self, String, caret~ : (Int32, Int32), range? : (Pos, Pos), at_ms~ : UInt64) -> Update?
+pub fn Editor::compose(Self, String, caret~ : (Int32, Int32), at_ms~ : UInt64) -> Update?
 pub fn Editor::composition(Self) -> (Pos, Pos)?
 pub fn Editor::copy(Self) -> Slice
 pub fn Editor::count(Self) -> Int32
@@ -136,6 +140,7 @@ pub fn Editor::is_composing(Self) -> Bool
 pub fn Editor::new(Document, site? : UInt32, input_rules? : Bool) -> Self
 pub fn Editor::outline(Self, Int32, Int32) -> Array[Array[OutlineLevel]]
 pub fn Editor::redo(Self) -> Update?
+pub fn Editor::replace(Self, Array[(Pos, Pos)], String, compose? : (Int32, Int32), at_ms~ : UInt64) -> Update?
 pub fn Editor::run(Self, Command, range? : (Pos, Pos), at_ms~ : UInt64) -> Update?
 pub fn Editor::select(Self, Pos, Pos) -> Unit
 pub fn Editor::selected_in(Self, UInt64) -> (Int32, Int32)?
@@ -187,6 +192,9 @@ pub fn Inlines::plain_text(Self) -> String
 pub fn Inlines::runs(Self) -> ReadOnlyArray[Run]
 pub fn Inlines::slice(Self, Int32, Int32) -> Self
 pub fn Inlines::text(Self) -> String
+
+type Kept
+pub fn Kept::find(Self, UInt64, Int32, Int32) -> Array[(Int32, Int32, Pos)]
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Level {
@@ -339,6 +347,7 @@ pub struct Update {
   splices : Array[(Int32, Int32, Int32)]
   context : (Int32, Int32)?
   edits : Array[Edit]
+  placed : (Pos, Int32)?
   selection : Selection
   composition_ended : Bool
 }

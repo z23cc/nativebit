@@ -836,7 +836,7 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
       Some(Secret(s, _)) =>
         (self.graph.untrack(() => s.masked_display()), s.caret(), 0)
       Some(Doc(t, _)) => {
-        let { text, selection: (from, to), .. } = (t.mirror)(None)
+        let { text, selection: (from, to), .. } = (t.read)()
         (text, from, to - from)
       }
       None => (label_value, 0, 0)

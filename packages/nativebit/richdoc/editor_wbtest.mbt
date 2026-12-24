@@ -22,6 +22,24 @@ fn Mirror::follow(
   editor : Editor,
   update : Update,
 ) -> Unit raise {
+  // The edits carry each place to one that is in the document.
+  for row in self.rows {
+    for offset in 0..<=row.0.extent() {
+      for after in [false, true] {
+        let pos = update.edits.fold(init={ text: row.0.id, offset, }, (
+          pos,
+          edit,
+        ) => edit.map(pos, after~))
+        let there = editor.index_of(pos.text).map(i => editor.blocks.list[i])
+        assert_true(
+          there is Some(block) &&
+          pos.offset >= 0 &&
+          pos.offset <= block.extent(),
+          msg="\{row.0.id}:\{offset} is at \{pos.text}:\{pos.offset}",
+        )
+      }
+    }
+  }
   let rows : Array[(Block, Array[OutlineLevel])?] = self.rows.map(row => {
     Some(row)
   })
@@ -87,6 +105,150 @@ fn check_selection(editor : Editor) -> Unit raise {
       }
     }
   }
+  assert_eq(blocks.settled(editor.state.selection), editor.state.selection)
+  if editor.composition() is Some((from, to)) {
+    assert_eq(check(from), check(to))
+    assert_true(from.offset <= to.offset)
+  }
+}
+
+///|
+/// Up to three stretches that do not overlap, in any order.
+fn random_places(dice : Dice, blocks : Blocks) -> Array[(Pos, Pos)] {
+  let ends = []
+  for _ in 0..<(2 + dice.below(2) * 2 + dice.below(2) * 2) {
+    let pos = dice.pos(blocks)
+    let i = blocks.find(pos.text).unwrap_or(0)
+    ends.push((i, blocks.settle_pos(i, pos, Exact).offset))
+  }
+  ends.sort()
+  let pos = (at : (Int32, Int32)) => {
+    ({ text: blocks.list[at.0].id, offset: at.1, } : Pos)
+  }
+  let out = []
+  for i = 0; i < ends.length(); i = i + 2 {
+    // Between two that touch would be a third edit at one place.
+    if i > 0 && ends[i] == ends[i - 1] {
+      continue
+    }
+    out.push((pos(ends[i]), pos(ends[i + 1])))
+  }
+  let first = dice.below(out.length())
+  out.swap(0, first)
+  out
+}
+
+///|
+/// The units of all text in the blocks. What is in `places` is left out, and `text` comes at the
+/// first of them.
+fn units_of(
+  blocks : Blocks,
+  places : Array[(Pos, Pos)],
+  text : String,
+) -> Array[Int32] {
+  let out = []
+  let put = () => {
+    for i in 0..<text.length() {
+      out.push(text.code_unit_at(i).to_int())
+    }
+  }
+  let order = (pos : Pos) => (blocks.find(pos.text).unwrap_or(0), pos.offset)
+  for i, block in blocks.list {
+    let raw = if block.body.is_text() { block.body.raw_text() } else { "" }
+    let first = places
+      .get(0)
+      .bind(place => {
+        if place.0.text == block.id {
+          Some(place.0.offset.min(raw.length()))
+        } else {
+          None
+        }
+      })
+    for at in 0..<=raw.length() {
+      if first == Some(at) {
+        put()
+      }
+      let gone = places
+        .iter()
+        .any(place => order(place.0) <= (i, at) && (i, at) < order(place.1))
+      if at < raw.length() && !gone {
+        out.push(raw.code_unit_at(at).to_int())
+      }
+    }
+  }
+  out
+}
+
+///|
+test "what a host puts in takes exactly the places it is for" {
+  let dice = Dice(77UL)
+  let mut apart = 0
+  for turn in 0..<4000 {
+    let editor = Editor::new(dice.document(1 + dice.below(5)), site=3U)
+    random_select(dice, editor)
+    let composes = dice.below(4) == 0
+    if composes {
+      ignore(editor.compose("ni", caret=(1, 1), at_ms=0UL))
+    }
+    let places = random_places(dice, editor.blocks)
+    if places.length() > 1 {
+      apart += 1
+    }
+    let text = dice.pick(["", "x", "two words", "\u{301}", "🌈"])
+    let expected = units_of(editor.blocks, places, text)
+    let has_code = editor.blocks.list.iter().any(b => b.body is Code(_, _))
+    let compose = if dice.below(3) == 0 {
+      Some((0, dice.below(3)))
+    } else {
+      None
+    }
+    let was = (editor.blocks.list.copy(), editor.selection())
+    let mirror = Mirror(editor)
+    let peer = Editor::new(editor.document(), site=4U)
+    guard editor.replace(places, text, compose?, at_ms=10UL) is Some(update) else {
+      fail("refused")
+    }
+    mirror.follow(editor, update)
+    check_blocks(editor.blocks)
+    check_selection(editor)
+    assert_eq(editor.is_composing(), compose is Some(_) && !text.is_empty())
+    // Code has the labels of atoms, which is not what this is about.
+    if !has_code {
+      assert_eq(units_of(editor.blocks, [], ""), expected)
+    }
+    guard update.placed is Some((start, made)) else { fail("no place") }
+    assert_eq(made, update.edits.length())
+    let i = editor.blocks.find(start.text).unwrap()
+    let end = start.offset + text.length()
+    assert_eq(
+      editor.blocks.list[i].body.raw_text()[start.offset:end].to_owned(),
+      text,
+    )
+    let now = editor.selection()
+    if compose is None {
+      let caret : Pos = { ..start, offset: end, }
+      assert_eq(now, editor.blocks.settled(Range(caret, caret)))
+    }
+    if !update.edits.is_empty() {
+      assert_true(peer.apply_remote(update.edits) is Some(_))
+      assert_eq(peer.document(), editor.document())
+      // It is one step, and a composition before it is another.
+      editor.end_compose()
+      let entries = editor.undos.length()
+      if entries > 0 {
+        let after = editor.blocks.list.copy()
+        ignore(editor.undo())
+        assert_eq((turn, editor.blocks.list.copy()), (turn, was.0))
+        assert_eq(editor.selection(), was.1)
+        if compose is None {
+          ignore(editor.redo())
+          assert_eq(editor.blocks.list, after)
+          assert_eq(editor.selection(), now)
+        }
+      }
+    }
+  }
+  assert_true(apart > 1000)
 }
 
 ///|

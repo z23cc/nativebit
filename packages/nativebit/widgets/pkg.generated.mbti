@@ -779,6 +779,7 @@ pub fn RichEditor::is_composing(Self) -> Bool
 pub fn RichEditor::new(@signal.SceneDriver, @signal.Scope, @richdoc.Document, site? : UInt32, input_rules? : Bool) -> Self
 pub fn RichEditor::on_edits(Self, (Array[@richdoc.Edit]) -> Unit) -> Unit
 pub fn RichEditor::redo(Self) -> Bool
+pub fn RichEditor::rejected(Self) -> Int32
 pub fn RichEditor::run(Self, @richdoc.Command, range? : (@richdoc.Pos, @richdoc.Pos)) -> Bool
 pub fn RichEditor::select(Self, @richdoc.Pos, @richdoc.Pos) -> Bool
 pub fn RichEditor::selection(Self) -> @richdoc.Selection

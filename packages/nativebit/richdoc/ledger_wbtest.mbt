@@ -145,13 +145,14 @@ fn Ledger::action(
   let at_ms = clock.val
   match dice.below(24) {
     0 | 1 | 2 | 3 | 4 => {
-      let text = dice.pick(["", "", "", "**", "- ", "# ", "\n"]) +
+      let text = dice.pick(["", "", "", "**", "- ", "# ", "\n", "\u{301}"]) +
         self.text(1 + dice.below(3)) +
         dice.pick(["", "", "", "**"])
       ("insert \{text}", false, editor => editor.insert(text, at_ms~))
     }
     5 | 6 => {
-      let text = self.text(1 + dice.below(3))
+      // A letter that an accent after it goes with.
+      let text = self.text(1 + dice.below(3)) + dice.pick(["", "", "e"])
       let caret = (0, dice.below(text.length() + 1))
       ("compose \{text}", false, editor => editor.compose(text, caret~, at_ms~))
     }
@@ -174,6 +175,7 @@ fn Ledger::action(
         InsertAtom(_) =>
           InsertAtom(Mention({ kind: "u", id: "1", label: self.label(2), }))
         InsertBlock(body) => InsertBlock(self.renewed(dice, body))
+        SetBody(id, body) => SetBody(id, self.renewed(dice, body))
         Paste(_) => {
           let head = if dice.below(2) == 0 {
             no_inlines

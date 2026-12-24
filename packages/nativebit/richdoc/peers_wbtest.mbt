@@ -265,6 +265,20 @@ test "a place is between two characters" {
 }
 
 ///|
+test "the caret of a composition is in the text when an accent after it goes" {
+  let pair = Pair("\u{301}")
+  pair.a.pick((0, 0), (0, 0))
+  let text = pair.a.block(0).unwrap().id
+  let pos = (offset : Int32) => ({ text, offset, } : Pos)
+  ignore(pair.go(true, e => e.compose("e", caret=(1, 1), at_ms=1UL)))
+  assert_eq(pair.a.selection(), Range(pos(2), pos(2)))
+  ignore(pair.go(false, e => e.insert("", range=(pos(1), pos(2)), at_ms=2UL)))
+  assert_true(pair.a.is_composing())
+  assert_eq(pair.a.selection(), Range(pos(1), pos(1)))
+  assert_eq(pair.a.selected_in(text), Some((1, 1)))
+}
+
+///|
 test "no id comes twice, and there is a last one" {
   let ids = (document : Document) => document.blocks.map(block => block.id)
   let document = Document::new([

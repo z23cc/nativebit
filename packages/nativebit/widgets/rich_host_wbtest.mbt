@@ -2,6 +2,9 @@
 /// A window as the native code of macOS and Windows keeps its text: it edits a copy of its own ahead
 /// of the driver, numbers these edits, and takes a published text only when that knows all of them.
 /// What it sent waits in `queue` until the test hands it on.
+///
+/// Each character that is typed is a new one. So the window can say which characters an edit is for,
+/// and after each step the document has to be what follows from that.
 priv struct FakeWindow {
   editor : RichEditor
   rand : @random.Rand
@@ -10,28 +13,45 @@ priv struct FakeWindow {
   mut text : String
   mut selection : (Int32, Int32)
   mut marked : (Int32, Int32)?
-  /// The characters of the last text that was published, and those that its selection hides.
-  mut published : Map[Char, Unit]
+  /// The characters that the selection of the last published text hides.
   mut hidden : Array[Char]
+  /// Whether the window changed a part of a label in that text.
+  mut has_cut : Bool
   queue : Array[Packet]
   /// Of sessions that are over.
   late : Array[Packet]
   /// Handed on already.
   sent : Array[Packet]
-  /// The texts in which the window put something elsewhere than the editor did, since the selection
-  /// had moved. The next text says so.
-  skewed : Map[UInt64, Unit]
   /// The number of the last edit that was made, for each session.
   seen : Map[UInt32, UInt64]
-  /// The blocks of the document, its characters with the block of each, and those that lost their
-  /// place. Undo may bring one back, and many blocks that are made one of code are a new one.
-  mut blocks : Array[UInt64]
-  mut there : Map[Char, UInt64]
-  lost : Map[Char, Unit]
+  /// What an assistive technology read last, with the characters of it and when that was.
+  mut told : (@signal.TextMirror, Array[Char], Int32)?
+  /// Steps so far, and the one in which each text was first there to publish.
+  mut step : Int32
+  since : Map[UInt64, Int32]
+  /// The characters of the document and whether they are of a mention. When one went, which undo may
+  /// bring back, and when it lost its place, since the mention became plain text.
+  mut there : Map[Char, Bool]
+  gone : Map[Char, Int32]
+  unsure : Map[Char, Int32]
+  /// Those of all mentions, and those that are plain text now, since they were in a block of code.
+  labels : Array[String]
+  mut plain : Array[String]
+  /// Whether brackets are left of one of these.
+  mut has_brackets : Bool
+  /// What the app was told: how often in this step, and what it could see then.
+  mut calls : Int32
+  mut seen_by_app : String
+  /// Whether the document changed since the last `TextEdited`.
+  mut document : @richdoc.Document
+  mut is_changed : Bool
+  mut discards : Array[UInt32]
   mut next : Int32
   mut site : UInt32
   mut at_ms : UInt64
   counts : Map[String, Int32]
+  /// What happened, for a failure.
+  log : Array[String]?
 }
 
 ///|
@@ -46,19 +66,30 @@ priv struct Packet {
 ///|
 priv enum Check {
   Free
-  /// Text that went in without a place, and what was before and after that in the window.
-  Typed(String, (Char?, Char?))
-  /// Text for a range: what goes, and what the window had before and after.
-  Ranged(
-    String,
-    gone~ : Array[Char],
-    before~ : Array[Char],
-    after~ : Array[Char],
-  )
+  /// Text for where the selection or the composition is.
+  Typed(String)
+  /// Text for a range.
+  Ranged(String, Named)
 }
 
 ///|
-fn RichEditor::fixture(document : @richdoc.Document) -> RichEditor raise {
+/// The characters of a host text: those that an edit is for, and those before and after them. `since`
+/// is when the text was published.
+priv struct Named {
+  range : Array[Char]
+  before : Array[Char]
+  after : Array[Char]
+  since : Int32
+  /// Whether the edit puts in what the host text has there already.
+  is_there : Bool
+}
+
+///|
+/// An editor in a window, with the focus. `target` may change what the driver has of it.
+fn RichEditor::fixture(
+  document : @richdoc.Document,
+  target~ : (@signal.TextTarget) -> @signal.TextTarget = target => target,
+) -> RichEditor raise {
   let driver = @signal.SceneDriver::new(@signal.Graph::new())
   let root = driver.mount_root(1UL).unwrap()
   let scope = root.scope()
@@ -70,7 +101,10 @@ fn RichEditor::fixture(document : @richdoc.Document) -> RichEditor raise {
     layout=@engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(40.0)),
   )
   assert_true(root.append(node))
-  editor.adopt(node, 2UL)
+  assert_true(editor.adopt(node, 2UL))
+  assert_true(driver.adopt_text_target(node, 2UL, target(editor.target())))
+  assert_true(driver.set_ax_role(node, Some(TextArea)))
+  assert_true(driver.set_ax_label(node, "Notes"))
   let out = driver.frame(@engine.DeterministicMetricsShaper::new())
   assert_true(out is Staged(_))
   driver.on_submit_result(Accepted)
@@ -79,7 +113,11 @@ fn RichEditor::fixture(document : @richdoc.Document) -> RichEditor raise {
 }
 
 ///|
-fn FakeWindow::FakeWindow(editor : RichEditor, seed : UInt64) -> FakeWindow {
+fn FakeWindow::FakeWindow(
+  editor : RichEditor,
+  seed : UInt64,
+  logs~ : Bool,
+) -> FakeWindow {
   let window : FakeWindow = {
     editor,
     rand: @random.Rand::pcg(seed, 11UL),
@@ -88,23 +126,50 @@ fn FakeWindow::FakeWindow(editor : RichEditor, seed : UInt64) -> FakeWindow {
     text: "",
     selection: (0, 0),
     marked: None,
-    published: Map([]),
     hidden: [],
+    has_cut: false,
     queue: [],
     late: [],
     sent: [],
-    skewed: Map([]),
     seen: Map([]),
-    blocks: [],
+    told: None,
+    step: 0,
+    since: Map([]),
     there: Map([]),
-    lost: Map([]),
+    gone: Map([]),
+    unsure: Map([]),
+    labels: [],
+    plain: [],
+    has_brackets: false,
+    calls: 0,
+    seen_by_app: "",
+    document: editor.doc.document(),
+    is_changed: false,
+    discards: [],
     next: 0x4E00,
     site: 1U,
     at_ms: 0UL,
     counts: Map([]),
+    log: if logs {
+      Some([])
+    } else {
+      None
+    },
   }
+  editor.on_edits(_ => {
+    window.calls += 1
+    window.is_changed = true
+    window.seen_by_app = editor.draw()
+  })
   window.publish()
   window
+}
+
+///|
+fn FakeWindow::note(self : FakeWindow, what : () -> String) -> Unit {
+  if self.log is Some(log) {
+    log.push(what())
+  }
 }
 
 ///|
@@ -132,11 +197,10 @@ fn FakeWindow::fresh(self : FakeWindow, length : Int32) -> String {
 /// `nb_host_window_discard_ime` and `nb_host_window_sync_ime_model`, called as `SignalHost` does.
 fn FakeWindow::publish(self : FakeWindow) -> Unit {
   let driver = self.editor.driver
-  for action in driver.take_actions() {
-    if action is DiscardIme(session) && session == self.session {
-      self.marked = None
-    }
+  if self.discards.contains(self.session) {
+    self.marked = None
   }
+  self.discards = []
   guard driver.ime_model() is Some(model) else { return }
   let (acked, confirmed) = driver.confirmed_edit()
   let confirmed = if acked == model.session { confirmed } else { 0UL }
@@ -160,16 +224,24 @@ fn FakeWindow::publish(self : FakeWindow) -> Unit {
   } else {
     None
   }
-  self.published = Map([])
-  for c in model.text {
-    self.published[c] = ()
+  // The same text as before has the same hidden in it.
+  if (self.seq & ((1UL << @signal.host_edit_bits) - 1UL)) == 0UL {
+    self.hidden = selected_chars(self.editor.doc)
+    self.has_cut = false
   }
-  self.hidden = selected_chars(self.editor.doc)
+  self.note(() => {
+    "publish \{self.session}/\{self.seq >> 20}/\{self.seq & 0xFFFFFUL} \{self.text} \{Repr((self.selection, self.marked))}"
+  })
 }
 
 ///|
 fn is_tracked(c : Char) -> Bool {
   c >= '\u{3400}' && c < '\u{A000}'
+}
+
+///|
+fn tracked(chars : Array[Char]) -> String {
+  String::from_array(chars.filter(is_tracked))
 }
 
 ///|
@@ -212,6 +284,9 @@ fn selected_chars(doc : @richdoc.Editor) -> Array[Char] {
   let (first, from, last, to) = selected_of(doc)
   let out = []
   for i in first..<=last {
+    if i > first {
+      out.push('\n')
+    }
     let start = if i == first { from } else { 0 }
     let end = if i == last { to } else { lines[i].length() }
     for c in lines[i][start:end] {
@@ -276,26 +351,20 @@ fn FakeWindow::replace(
   range : (Int32, Int32),
   text : String,
 ) -> Unit {
+  let (from, to) = range
+  for label in self.labels {
+    if !self.plain.contains(label) && self.text.find(label) is Some(at) {
+      let end = at + label.length()
+      let is_whole = from <= at && to >= end
+      if from < end && to > at && !is_whole {
+        self.has_cut = true
+      }
+    }
+  }
   self.text = "\{self.text[:range.0]}\{text}\{self.text[range.1:]}"
   let end = range.0 + text.length()
   self.selection = (end, end)
   self.marked = None
-}
-
-///|
-fn char_before(text : String, offset : Int32) -> Char? {
-  guard offset > 0 else { return None }
-  Some(text.code_unit_at(offset - 1).to_int().unsafe_to_char())
-}
-
-///|
-fn around(text : String, range : (Int32, Int32)) -> (Char?, Char?) {
-  let after = if range.1 < text.length() {
-    char_before(text, range.1 + 1)
-  } else {
-    None
-  }
-  (char_before(text, range.0), after)
 }
 
 ///|
@@ -304,7 +373,10 @@ fn FakeWindow::insert(self : FakeWindow, text : String) -> Unit {
   let target = self.target()
   let was = self.text
   let composes = self.marked is Some(_)
-  let check = Check::Typed(text, around(was, target))
+  if was[target.0:target.1] == text {
+    return
+  }
+  let check = Check::Typed(text)
   self.replace(target, text)
   // Windows compares its text before and after, macOS says that it is for the selection.
   let (start, len, text) = if self.below(2) == 0 {
@@ -322,17 +394,27 @@ fn FakeWindow::insert(self : FakeWindow, text : String) -> Unit {
           now.code_unit_at(now.length() - 1 - s) {
       s += 1
     }
-    if p == was.length() && p == now.length() {
-      return
-    }
     (p, was.length() - s - p, now[p:now.length() - s].to_owned())
   }
   self.push([InsertText(start, len, text)], check, ime=composes || start >= 0)
 }
 
 ///|
-/// Text for a place that is not where the caret is, as a correction. `None` when it would give the
-/// same as typing.
+/// The characters of a part of a text of the host, with those that its selection hides.
+fn spelled(text : StringView, hidden : Array[Char]) -> Array[Char] {
+  let out = []
+  for c in text {
+    if c == '\u{2029}' {
+      out.append(hidden)
+    } else {
+      out.push(c)
+    }
+  }
+  out
+}
+
+///|
+/// Text for a place that is not where the caret is, as a correction.
 fn FakeWindow::correct(
   self : FakeWindow,
   range : (Int32, Int32),
@@ -341,83 +423,55 @@ fn FakeWindow::correct(
 ) -> Unit {
   let was = self.text
   let (s, e) = self.target()
-  let now = "\{was[:range.0]}\{text}\{was[range.1:]}"
-  let kept = was.length() - e
-  if now.length() >= s + kept &&
-    now[:s] == was[:s] &&
-    now[now.length() - kept:] == was[e:] {
-    return
-  }
-  let gone = []
-  for c in was[range.0:range.1] {
-    if c == '\u{2029}' {
-      gone.append(self.hidden)
-    } else {
-      gone.push(c)
+  let is_there = !composes && was[range.0:range.1] == text
+  if is_there {
+    guard self.marked is None || range != (s, e) else { return }
+  } else {
+    // What gives the same as typing is read as that.
+    let now = "\{was[:range.0]}\{text}\{was[range.1:]}"
+    let kept = was.length() - e
+    if now.length() >= s + kept &&
+      now[:s] == was[:s] &&
+      now[now.length() - kept:] == was[e:] {
+      return
     }
   }
-  // There is no place for text in a block that is an atom.
-  if gone.contains('\u{FFFC}') ||
-    (
-      was[range.0:range.1].contains_char('\u{2029}') &&
-      was.contains_char('\u{FFFC}')
-    ) {
+  // A block that is an atom has no place for text, and text goes in for all of it.
+  if was == "\u{FFFC}" {
     return
   }
-  // What is left of a label that the window cut does not say which one it was.
-  let cut = labels_in(was).fold(init=was, (rest, part) => {
-    rest.replace(old=part, new="")
-  })
-  if cut.contains_char('〈') || cut.contains_char('〉') {
+  // What is left of a label that the window cut has no place.
+  if self.has_cut {
     return
   }
-  // A label goes as a whole.
-  let labels = []
-  let doc = self.editor.doc
-  for i in 0..<doc.count() {
-    guard doc.shown(doc.block(i).unwrap().id) is Some(shown) else { continue }
-    for run in shown.runs {
-      guard run.atom is Some(_) else { continue }
-      let part = shown.text[run.start:run.end].iter().collect()
-      labels.append(part)
-      if part.iter().any(c => is_tracked(c) && gone.contains(c)) {
-        gone.append(part)
-      }
+  // An edit is for all of a label, and what only comes into one comes behind it.
+  let mut from = range.0
+  let mut to = range.1
+  for label in self.labels {
+    guard !self.plain.contains(label) && was.find(label) is Some(at) else {
+      continue
+    }
+    let end = at + label.length()
+    if range.0 < range.1 && at < range.1 && range.0 < end {
+      from = from.min(at)
+      to = to.max(end)
+    } else if at < range.0 && range.0 < end {
+      from = end
+      to = end
     }
   }
-  // And there is no place in one, so what is put there comes behind it.
-  let around = []
-  for part in labels_in(was) {
-    if part.iter().any(c => is_tracked(c) && labels.contains(c)) &&
-      was.find(part) is Some(at) &&
-      at < range.1 &&
-      range.0 < at + part.length() {
-      if range.0 < range.1 {
-        gone.append(part.iter().filter(c => labels.contains(c)).collect())
-      }
-      if range.0 < range.1 || at < range.0 {
-        around.append(part.iter().collect())
-      }
-    }
+  let named : Named = {
+    range: spelled(was[from:to], self.hidden),
+    before: spelled(was[:from], self.hidden),
+    after: spelled(was[to:], self.hidden),
+    since: self.since.get(self.seq >> @signal.host_edit_bits).unwrap_or(0),
+    is_there,
   }
-  let known = (text : StringView) => {
-    text
-    .iter()
-    .filter(c => {
-      is_tracked(c) &&
-      self.published.contains(c) &&
-      !gone.contains(c) &&
-      !around.contains(c)
-    })
-    .collect()
-  }
-  let check = Check::Ranged(
-    text,
-    gone~,
-    before=known(was[:range.0]),
-    after=known(was[range.1:]),
-  )
+  let check = Check::Ranged(text, named)
   self.replace(range, text)
+  if is_there {
+    self.has_cut = false
+  }
   if composes {
     self.marked = Some((range.0, range.0 + text.length()))
     self.push(
@@ -430,26 +484,8 @@ fn FakeWindow::correct(
 }
 
 ///|
-/// The labels of this test are what is between two brackets.
-fn labels_in(line : String) -> Array[String] {
-  let out = []
-  let mut from = -1
-  for i in 0..<line.length() {
-    let unit = line.code_unit_at(i)
-    if unit == '〈' {
-      from = i
-    } else if unit == '〉' && from >= 0 {
-      out.push(line[from:i + 1].to_owned())
-      from = -1
-    }
-  }
-  out
-}
-
-///|
 fn FakeWindow::compose(self : FakeWindow, text : String) -> Unit {
   let target = self.target()
-  let check = Check::Typed(text, around(self.text, target))
   self.replace(target, text)
   let caret = self.below(text.length() + 1)
   self.selection = (target.0 + caret, target.0 + caret)
@@ -461,7 +497,7 @@ fn FakeWindow::compose(self : FakeWindow, text : String) -> Unit {
   } else {
     (target.0, target.1 - target.0)
   }
-  self.push([SetMarkedText(start, len, caret, 0, text, [])], check)
+  self.push([SetMarkedText(start, len, caret, 0, text, [])], Typed(text))
 }
 
 ///|
@@ -481,7 +517,7 @@ fn FakeWindow::act(self : FakeWindow) -> Unit {
     let a = self.below(length + 1)
     (a, (a + self.below(4)).min(length))
   }
-  match self.below(20) {
+  match self.below(22) {
     0 | 1 | 2 | 3 => self.insert(self.fresh(1 + self.below(2)))
     4 =>
       if self.marked is None {
@@ -502,15 +538,31 @@ fn FakeWindow::act(self : FakeWindow) -> Unit {
         self.insert(self.fresh(1))
         self.compose(self.fresh(1))
         guard self.queue.pop() is Some(second) &&
-          self.queue.pop() is Some(first) else {
+          self.queue.pop() is Some(first) &&
+          second.check is Typed(next) &&
+          first.check is Typed(syllable) else {
           return
         }
         self.queue.push({
           ..second,
           interps: [..first.interps, ..second.interps],
-          check: first.check,
+          check: Typed(syllable + next),
         })
       }
+    16 => {
+      let range = part()
+      self.correct(range, self.text[range.0:range.1].to_owned())
+    }
+    17 => {
+      // The document has no such characters.
+      let odd = ["\r\n", "\u{FFFC}", "\r"][self.below(3)]
+      let text = "\{self.fresh(1)}\{odd}\{self.fresh(1)}"
+      if self.below(2) == 0 {
+        self.insert(text)
+      } else {
+        self.correct(part(), text)
+      }
+    }
     _ =>
       if self.marked is None {
         let selector = [
@@ -524,15 +576,33 @@ fn FakeWindow::act(self : FakeWindow) -> Unit {
 
 ///|
 /// Something else than the window that changes the document or the selection.
-fn FakeWindow::meanwhile(self : FakeWindow) -> Unit {
+fn FakeWindow::meanwhile(self : FakeWindow) -> Unit raise {
   let { editor, .. } = self
   let doc = editor.doc
   let pos = (of : @richdoc.Editor) => {
     let block = of.block(self.below(of.count())).unwrap()
-    let length = block.body.inlines().map_or(1, text => text.length())
-    ({ text: block.id, offset: self.below(length + 1), } : @richdoc.Pos)
+    ({ text: block.id, offset: self.below(block.extent() + 1), } : @richdoc.Pos)
   }
-  match self.below(12) {
+  let id = () => doc.block(self.below(doc.count())).unwrap().id
+  let moves = () => {
+    @richdoc.Command::MoveTo(
+      id(),
+      if self.below(4) == 0 {
+        End
+      } else {
+        Before(id())
+      },
+    )
+  }
+  let sets = () => {
+    let body : @richdoc.Body = match self.below(4) {
+      0 => Divider
+      1 => Code("", self.fresh(2))
+      _ => Paragraph(@richdoc.Inlines::new(self.fresh(2)))
+    }
+    @richdoc.Command::SetBody(id(), body)
+  }
+  match self.below(15) {
     0 | 1 | 2 | 3 | 4 | 5 => {
       self.site += 1U
       let peer = @richdoc.Editor::new(doc.document(), site=self.site)
@@ -548,92 +618,374 @@ fn FakeWindow::meanwhile(self : FakeWindow) -> Unit {
         let at = pos(peer)
         peer.select(at, at)
       }
-      match self.below(8) {
+      match self.below(10) {
         0 | 1 | 2 | 3 => change(peer.insert(self.fresh(1), at_ms=0UL))
         4 => change(peer.run(Backspace, at_ms=0UL))
         5 => change(peer.run(Enter, at_ms=0UL))
         6 => change(peer.run(ToggleList(Bullet), at_ms=0UL))
+        7 => change(peer.run(moves(), at_ms=0UL))
+        8 => change(peer.run(sets(), at_ms=0UL))
         _ => change(peer.run(Toggle(Bold), at_ms=0UL))
       }
       ignore(editor.apply_remote(edits))
+      assert_eq(self.calls, 0)
     }
     6 => ignore(editor.undo())
     7 => ignore(editor.redo())
-    8 => {
-      let command : @richdoc.Command = match self.below(6) {
+    8 | 9 => {
+      let command : @richdoc.Command = match self.below(8) {
         0 => Enter
         1 => SetKind(Code(""))
         2 => SetKind(Paragraph)
-        3 =>
-          InsertAtom(
-            Mention({ kind: "user", id: "1", label: "〈\{self.fresh(2)}〉", }),
-          )
+        3 => {
+          let label = "〈\{self.fresh(2)}〉"
+          self.labels.push(label)
+          InsertAtom(Mention({ kind: "user", id: "1", label, }))
+        }
         4 => InsertBlock(Picture(@richdoc.Picture::new("https://a.b/c.png")))
+        5 => moves()
+        6 => sets()
         _ => Toggle(Italic)
       }
       ignore(editor.run(command))
     }
-    9 | 10 => {
+    10 | 11 => {
       let at = pos(doc)
       ignore(editor.select(at, at))
     }
+    12 | 13 => self.ask()
     _ => ignore(editor.select(pos(doc), pos(doc)))
   }
 }
 
 ///|
-fn FakeWindow::look(self : FakeWindow) -> Unit {
+/// An assistive technology reads the text, or puts one in for all that it read.
+fn FakeWindow::ask(self : FakeWindow) -> Unit raise {
+  let target = self.editor.target()
+  let read = (target.read)()
+  guard self.told is Some((mirror, chars, since)) && self.below(2) == 0 else {
+    self.told = Some(
+      (read, spelled(read.text, selected_chars(self.editor.doc)), self.step),
+    )
+    return
+  }
+  self.told = None
+  guard mirror.text != "\u{FFFC}" else { return }
+  let text = self.fresh(1)
+  let named : Named = {
+    range: chars,
+    before: [],
+    after: [],
+    since,
+    is_there: false,
+  }
+  let was = lines_of(self.editor.doc)
+  let done = (target.replace)(text, mirror.number)
+  self.note(() => "written \{done} \{mirror.text} \{mirror.number >> 20}")
+  if done {
+    self.check_ranged(was, lines_of(self.editor.doc), text, named)
+    self.count("written")
+  } else {
+    assert_eq(lines_of(self.editor.doc), was)
+  }
+}
+
+///|
+/// Follows what became of the characters, and checks what holds after every step.
+fn FakeWindow::look(self : FakeWindow) -> Unit raise {
   let doc = self.editor.doc
-  let there : Map[Char, UInt64] = Map([])
-  let blocks = []
+  self.step += 1
+  for action in self.editor.driver.take_actions() {
+    match action {
+      DiscardIme(session) => self.discards.push(session)
+      TextEdited(_) => {
+        assert_true(
+          self.is_changed || self.document != doc.document(),
+          msg="told of an edit that did nothing",
+        )
+        // What is composed now is told when it is settled.
+        self.is_changed = doc.is_composing()
+        self.document = doc.document()
+      }
+      _ => ()
+    }
+  }
+  if self.document != doc.document() {
+    self.is_changed = true
+    self.document = doc.document()
+  }
+  let there : Map[Char, Bool] = Map([])
+  let plain = []
+  let mut has_brackets = false
   for i, line in lines_of(doc) {
-    let { id, body, .. } = doc.block(i).unwrap()
-    blocks.push(id)
-    if body is Code(_, _) && line.contains_char('〈') {
-      // A label became plain text, and only what is behind it is sure to keep its place then.
-      for c in line {
-        self.lost[c] = ()
+    let id = doc.block(i).unwrap().id
+    let mentions = []
+    if doc.shown(id) is Some(shown) {
+      for run in shown.runs {
+        if run.atom is Some(_) {
+          mentions.push(shown.text[run.start:run.end].to_owned())
+        }
       }
     }
     for c in line {
       if is_tracked(c) {
-        there[c] = id
+        assert_true(!there.contains(c), msg="\{c} is there twice")
+        let in_mention = mentions.iter().any(label => label.contains_char(c))
+        there[c] = in_mention
+        if self.there.get(c) is Some(was) && was != in_mention {
+          self.unsure[c] = self.step
+        }
+      }
+    }
+    let brackets = line.iter().filter(c => c == '〈' || c == '〉').count()
+    if brackets > mentions.length() * 2 {
+      has_brackets = true
+    }
+    for label in self.labels {
+      if !mentions.contains(label) &&
+        label.iter().any(c => is_tracked(c) && line.contains_char(c)) {
+        plain.push(label)
       }
     }
   }
-  for c, was in self.there {
-    guard there.get(c) is Some(now) &&
-      (blocks.contains(was) || self.blocks.contains(now)) else {
-      self.lost[c] = ()
-      continue
+  self.plain = plain
+  self.has_brackets = has_brackets
+  for c, _ in self.there {
+    if !there.contains(c) {
+      self.gone[c] = self.step
     }
   }
   self.there = there
-  self.blocks = blocks
+  let { views, told, .. } = self.editor.host
+  let generation = self.editor.host.current().generation
+  if !self.since.contains(generation) {
+    self.since[generation] = self.step
+  }
+  // Each run that says so has the characters of the document.
+  for views in [views, told] {
+    for view in views {
+      let mut start = 0
+      for run in view.runs {
+        let end = start + run.length
+        let shows = view.text[start:end]
+        if run.length > 0 && run.is_exact() && shows != selected_blocks {
+          let block = doc.block(doc.index_of(run.text).unwrap()).unwrap()
+          let text = match block.body {
+            Code(_, text) => text
+            body => body.inlines().map_or("\u{FFFC}", inlines => inlines.text())
+          }
+          let has = text[run.from:run.to]
+          for i in 0..<run.length {
+            // One character may be what is left of a label.
+            if has.code_unit_at(i) != '\u{FFFC}' {
+              let unit = shows.code_unit_at(i)
+              let unit : UInt16 = if unit == '\r' { '\n' } else { unit }
+              assert_eq(unit, has.code_unit_at(i))
+            }
+          }
+        }
+        start = end
+      }
+      assert_eq(start, view.text.length())
+    }
+  }
+  // Nothing that is selected is outside of the document.
+  let check = (pos : @richdoc.Pos) => {
+    guard doc.index_of(pos.text) is Some(i) else { fail("no such block") }
+    assert_true(pos.offset >= 0 && pos.offset <= doc.block(i).unwrap().extent())
+  }
+  match doc.selection() {
+    Atom(id) => assert_true(doc.index_of(id) is Some(_))
+    Range(a, b) => {
+      check(a)
+      check(b)
+    }
+  }
+  if doc.composition() is Some((a, b)) {
+    check(a)
+    check(b)
+  }
+}
+
+///|
+/// The document after text was put in at `at` for the characters of `out`.
+fn put_in(
+  chars : Array[Char],
+  out : (Int32) -> Bool,
+  at : Int32,
+  text : String,
+) -> Array[Char] {
+  let now = []
+  for i in 0..<=chars.length() {
+    if i == at {
+      now.append(text.iter().collect())
+    }
+    if i < chars.length() && !out(i) {
+      now.push(chars[i])
+    }
+  }
+  now
+}
+
+///|
+/// Checks an edit for a range: all characters went that it was for and that still had their place,
+/// no other one did, and the text is where they were.
+fn FakeWindow::check_ranged(
+  self : FakeWindow,
+  was : Array[String],
+  now : Array[String],
+  text : String,
+  named : Named,
+) -> Unit raise {
+  let all : Array[Char] = was.join("\n").iter().collect()
+  let after : Array[Char] = now.join("\n").iter().collect()
+  if named.is_there {
+    assert_eq(now, was)
+    self.count("same")
+    return
+  }
+  let place = (c : Char) => {
+    if is_tracked(c) && self.gone.get(c).unwrap_or(0) <= named.since {
+      all.search(c)
+    } else {
+      None
+    }
+  }
+  // A label goes as a whole, and text goes beside it.
+  let whole = (i : Int32) => {
+    for label in self.labels {
+      if !self.plain.contains(label) &&
+        label.find(all[i].to_string()) is Some(at) {
+        return (i - at, i - at + label.length())
+      }
+    }
+    (i, i + 1)
+  }
+  let out : Map[Int32, Unit] = Map([])
+  let mut at : Int32? = None
+  // Characters that are no longer the only ones of their kind may have a place too.
+  let mut is_loose = false
+  let mark = (c : Char) => {
+    let is_label = !self.has_brackets && (c == '〈' || c == '〉')
+    if !is_tracked(c) && !is_label {
+      is_loose = true
+    }
+    if self.unsure.get(c).unwrap_or(0) > named.since {
+      is_loose = true
+    }
+  }
+  let mut is_unsure = false
+  for c in named.range {
+    if at is None {
+      mark(c)
+    }
+    if self.unsure.get(c).unwrap_or(0) > named.since {
+      is_unsure = true
+    }
+    guard place(c) is Some(i) else { continue }
+    let (from, to) = whole(i)
+    for i in from..<to {
+      out[i] = ()
+    }
+    if at is None {
+      at = Some(from)
+    }
+  }
+  if at is None {
+    for c in named.before.rev_iter() {
+      mark(c)
+      if place(c) is Some(i) {
+        at = Some(whole(i).1)
+        break
+      }
+    }
+  }
+  if at is None {
+    for c in named.after {
+      mark(c)
+      if place(c) is Some(i) {
+        at = Some(whole(i).0)
+        break
+      }
+    }
+  }
+  if is_unsure {
+    for i, c in all {
+      if is_tracked(c) && !out.contains(i) && !named.range.contains(c) {
+        assert_true(after.contains(c), msg="took \{c} away as well")
+      }
+    }
+    self.count("unsure")
+    return
+  }
+  // Without a place for the text, the others have to be as they were.
+  let is_loose = is_loose || at is None
+  let expected = put_in(all, i => out.contains(i), at.unwrap_or(0), text)
+  if is_loose {
+    let is_new = (c : Char) => !text.contains_char(c)
+    assert_eq(tracked(after.filter(is_new)), tracked(expected.filter(is_new)))
+    assert_true(tracked(after).contains(tracked(text.iter().collect())))
+    self.count("loose")
+    return
+  }
+  assert_eq(tracked(after), tracked(expected))
+  self.count(if text.is_empty() { "deleted" } else { "ranged" })
+  if out.length() > 0 && named.range.length() > out.length() {
+    self.count("placed")
+  }
+}
+
+///|
+/// Checks text for where the selection or the composition is.
+fn FakeWindow::check_typed(
+  self : FakeWindow,
+  was : Array[String],
+  now : Array[String],
+  text : String,
+  range : (Int32, Int32),
+) -> Unit raise {
+  let all : Array[Char] = was.join("\n").iter().collect()
+  let after : Array[Char] = now.join("\n").iter().collect()
+  let expected = put_in(all, i => i >= range.0 && i < range.1, range.0, text)
+  assert_eq(tracked(after), tracked(expected))
+  if text.iter().all(is_tracked) && !text.is_empty() {
+    self.count("typed")
+  }
+}
+
+///|
+/// What typed text goes in for, as a part of all lines.
+fn open_range(doc : @richdoc.Editor) -> (Int32, Int32) {
+  let lines = lines_of(doc)
+  let start = (line : Int32) => {
+    let mut sum = 0
+    for i in 0..<line {
+      sum += lines[i].length() + 1
+    }
+    sum
+  }
+  let (first, from, last, to) = selected_of(doc)
+  if shown_now(doc).2 is Some((a, b)) {
+    (start(first) + a, start(first) + b)
+  } else {
+    (start(first) + from, start(last) + to)
+  }
 }
 
 ///|
 /// Hands a packet on and checks what came of it.
 fn FakeWindow::deliver(self : FakeWindow, packet : Packet) -> Unit raise {
-  let driver = self.editor.driver
-  let doc = self.editor.doc
+  let { editor, .. } = self
+  let { driver, doc, .. } = editor
   let was = lines_of(doc)
-  let open = selected_chars(doc)
-  let (text, selection, marked) = shown_now(doc)
-  if marked is Some((from, to)) {
-    open.append(text[from:to].iter().collect())
-  }
-  let place = around(text, marked.unwrap_or(selection))
-  let generation = packet.seq >> @signal.host_edit_bits
-  let scattered = self.editor.host.views
-    .iter()
-    .any(view => view.generation == generation && view.scattered)
+  let open = open_range(doc)
   let repeated = packet.seq > 0UL &&
     packet.seq <= self.seen.get(packet.session).unwrap_or(0UL)
   let valid = packet.session == driver.ime_session() && !repeated
   if valid && packet.seq > 0UL {
     self.seen[packet.session] = packet.seq
   }
+  self.calls = 0
   driver.push_host_key(
     Window,
     0U,
@@ -643,7 +995,18 @@ fn FakeWindow::deliver(self : FakeWindow, packet : Packet) -> Unit raise {
     seq=packet.seq,
     interps=packet.interps,
   )
+  self.note(() => {
+    "deliver \{valid} \{packet.session}/\{packet.seq >> 20}/\{packet.seq & 0xFFFFFUL} \{Repr(packet.interps)}"
+  })
   let now = lines_of(doc)
+  // The app hears of each edit once, when it is done.
+  assert_true(
+    self.calls <= packet.interps.length(),
+    msg="told \{self.calls} times",
+  )
+  if self.calls > 0 {
+    assert_eq(self.seen_by_app, editor.draw())
+  }
   if !valid {
     // A selector is a key, and a key that was typed right before a Tab goes to the next field.
     if packet.seq > 0UL && !(packet.interps[0] is InsertText(-1, _, _)) {
@@ -652,87 +1015,10 @@ fn FakeWindow::deliver(self : FakeWindow, packet : Packet) -> Unit raise {
     }
     return
   }
-  let all_was = was.join("\n")
-  let all_now = now.join("\n")
-  let gone = all_was
-    .iter()
-    .filter(c => is_tracked(c) && !all_now.contains_char(c))
-    .collect()
   match packet.check {
     Free => ()
-    Typed(text, meant) => {
-      if meant != place {
-        self.skewed[generation] = ()
-      }
-      if !text.iter().all(is_tracked) {
-        return
-      }
-      for c in gone {
-        assert_true(open.contains(c), msg="typing took \{c} away")
-      }
-      assert_true(all_now.contains(text), msg="\{text} got lost")
-      self.count("typed")
-    }
-    Ranged(text, gone=named, before~, after~) => {
-      // The editor may find that a place is lost where all looks the same from here, but not often.
-      if scattered && !self.skewed.contains(generation) {
-        self.skewed[generation] = ()
-        self.count("careful")
-      }
-      let skewed = self.skewed.contains(generation)
-      let kept = (chars : Array[Char]) => {
-        chars.filter(c => !self.lost.contains(c))
-      }
-      let (named, before, after) = (kept(named), kept(before), kept(after))
-      for c in named {
-        assert_true(
-          !is_tracked(c) || !all_now.contains_char(c) || skewed,
-          msg="\{c} is still there",
-        )
-      }
-      // What others put into the range goes with it, but nothing from its neighbours on.
-      let place = (c : Char) => all_was.find(c.to_string())
-      let first = before.fold(init=-1, (at, c) => place(c).unwrap_or(at))
-      let last = after
-        .rev()
-        .fold(init=all_was.length(), (at, c) => place(c).unwrap_or(at))
-      for c in gone {
-        let at = place(c).unwrap()
-        assert_true(
-          (first < at && at < last) ||
-          (
-            skewed &&
-            (open.contains(c) || !(before.contains(c) || after.contains(c)))
-          ),
-          msg="took \{c} away as well",
-        )
-        if !named.contains(c) {
-          self.count("went with it")
-        }
-      }
-      if text.is_empty() {
-        self.count("deleted")
-        return
-      }
-      guard all_now.find(text) is Some(at) else { fail("\{text} got lost") }
-      if self.skewed.contains(generation) {
-        return
-      }
-      for c in before {
-        if all_now.find(c.to_string()) is Some(i) {
-          assert_true(i < at, msg="\{text} is before \{c}")
-        }
-      }
-      for c in after {
-        if all_now.find(c.to_string()) is Some(i) {
-          assert_true(i > at, msg="\{text} is after \{c}")
-        }
-      }
-      self.count("ranged")
-      if self.text != all_now {
-        self.count("placed")
-      }
-    }
+    Typed(text) => self.check_typed(was, now, text, open)
+    Ranged(text, named) => self.check_ranged(was, now, text, named)
   }
 }
 
@@ -743,6 +1029,7 @@ fn FakeWindow::rest(self : FakeWindow) -> Unit raise {
     self.look()
     self.deliver(self.queue.remove(0))
   }
+  self.look()
   self.publish()
   let doc = self.editor.doc
   let (text, selection, marked) = shown_now(doc)
@@ -766,9 +1053,14 @@ fn FakeWindow::turn(self : FakeWindow) -> Unit raise {
   self.at_ms += 100UL
   self.editor.driver.set_frame_time(self.at_ms)
   self.look()
+  self.calls = 0
   match self.below(20) {
     0 | 1 | 2 | 3 | 4 | 5 => self.act()
-    6 | 7 | 8 => self.meanwhile()
+    6 | 7 | 8 => {
+      self.meanwhile()
+      assert_true(self.calls <= 1)
+      self.note(() => "meanwhile \{self.editor.draw()}")
+    }
     9 | 10 | 11 => self.publish()
     12 =>
       if !self.sent.is_empty() {
@@ -795,10 +1087,38 @@ fn FakeWindow::turn(self : FakeWindow) -> Unit raise {
         }
       }
   }
+  self.note(() => "  \{self.editor.draw()}")
 }
 
 ///|
-/// `runs` documents, each with `turns` things that happen.
+/// One document with `turns` things that happen to it.
+fn play_seed(
+  seed : UInt64,
+  turns : Int32,
+  logs~ : Bool,
+) -> Map[String, Int32] raise {
+  let editor = RichEditor::fixture(
+    @richdoc.read_markdown("㐀㐁㐂\n\n- 㐃㐄\n\n```\n㐅㐆\n```\n\n㐇").document,
+  )
+  let window = FakeWindow(editor, seed, logs~)
+  try {
+    for _ in 0..<turns {
+      window.turn()
+    }
+    window.rest()
+  } catch {
+    e =>
+      if window.log is Some(log) {
+        let from = (log.length() - 40).max(0)
+        fail("seed \{seed}: \{e}\n\{log[from:].join("\n")}")
+      } else {
+        raise e
+      }
+  }
+  window.counts
+}
+
+///|
 fn play_window(
   first : UInt64,
   runs : Int32,
@@ -807,19 +1127,11 @@ fn play_window(
   let counts : Map[String, Int32] = Map([])
   for i in 0..<runs {
     let seed = first + i.to_uint64()
-    let editor = RichEditor::fixture(
-      @richdoc.read_markdown("㐀㐁㐂\n\n- 㐃㐄\n\n```\n㐅㐆\n```\n\n㐇").document,
-    )
-    let window = FakeWindow(editor, seed)
-    for turn in 0..<turns {
-      window.turn() catch {
-        e => fail("seed \{seed}, turn \{turn}: \{e}")
-      }
+    let some = play_seed(seed, turns, logs=false) catch {
+      // Once more, to say how it came to that.
+      _ => play_seed(seed, turns, logs=true)
     }
-    window.rest() catch {
-      e => fail("seed \{seed}, end: \{e}")
-    }
-    for what, n in window.counts {
+    for what, n in some {
       counts[what] = counts.get(what).unwrap_or(0) + n
     }
   }
@@ -829,8 +1141,13 @@ fn play_window(
 ///|
 test "a window whose edits come late, twice or from an old session" {
   let counts = play_window(1UL, 400, 120)
-  for what in ["typed", "ranged", "placed", "deleted", "dropped", "at rest"] {
+  for
+    what in [
+      "typed", "ranged", "placed", "deleted", "same", "written", "dropped", "at rest",
+    ] {
     assert_true(counts.get(what).unwrap_or(0) > 100, msg="too few \{what}")
   }
-  assert_true(counts.get("careful").unwrap_or(0) * 50 < counts["ranged"])
+  assert_true(counts["loose"] < counts["ranged"])
+  let unsure = counts.get("unsure").unwrap_or(0)
+  assert_true(unsure * 100 < counts["ranged"])
 }

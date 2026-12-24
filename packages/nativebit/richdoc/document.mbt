@@ -199,7 +199,7 @@ fn Body::with_inlines(self : Body, text : Inlines) -> Body {
 
 ///|
 /// How many places of `Pos` follow the first: the length of the text, or 1 for an atom.
-fn Block::extent(self : Block) -> Int32 {
+pub fn Block::extent(self : Block) -> Int32 {
   if self.body.is_text() {
     self.body.raw_text().length()
   } else {

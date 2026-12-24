@@ -15,16 +15,17 @@ fn RichEditor::draw(self : RichEditor) -> String {
   }
   let lines = lines_of(doc).mapi((i, line) => {
     let out = StringBuilder()
+    let mut from = 0
     for at in 0..<=line.length() {
       for mark in marks {
         if mark.0 == i && mark.1 == at {
+          out.write_view(line[from:at])
           out.write_string(mark.2)
+          from = at
         }
       }
-      if at < line.length() {
-        out.write_view(line[at:at + 1])
-      }
     }
+    out.write_view(line[from:])
     out.to_string()
   })
   lines.join("⏎")

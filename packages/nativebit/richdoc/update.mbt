@@ -15,6 +15,9 @@ pub struct Update {
   context : (Int32, Int32)?
   /// What peers apply with `Editor::apply_remote`.
   edits : Array[Edit]
+  /// Where the text that was put in started, and how many of `edits` had been made then. The others
+  /// are what Markdown in it did.
+  placed : (Pos, Int32)?
   /// The selection now.
   selection : Selection
   /// An edit of a peer changed the text of a composition, which is over. The host has to drop its
@@ -83,6 +86,7 @@ fn Report::done(
   self : Report,
   blocks : Blocks,
   selection : Selection,
+  placed : (Pos, Int32)?,
   composition_ended : Bool,
 ) -> Update {
   {
@@ -105,6 +109,7 @@ fn Report::done(
       }
     }),
     edits: self.edits,
+    placed,
     selection,
     composition_ended,
   }

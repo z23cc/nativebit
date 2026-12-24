@@ -227,6 +227,22 @@ fn check_kept(
       assert_true(there.body.is_text() == block.body.is_text())
       assert_true(pos.offset + to - from <= there.extent())
       for i in 0..<(to - from) {
+        // A place beside it stays there.
+        let beside = (at : Int32, after : Bool) => {
+          edit.map({ text: block.id, offset: from + at, }, after~)
+        }
+        // At its start and end the edit says where it is.
+        let is_edge = (at : Int32) => {
+          let gap = At({ text: block.id, offset: from + at, })
+          gap == edit.from || gap == edit.to
+        }
+        if !is_edge(i) {
+          assert_eq(beside(i, true), { ..pos, offset: pos.offset + i, })
+        }
+        if !is_edge(i + 1) {
+          let behind = { ..pos, offset: pos.offset + i + 1, }
+          assert_eq(beside(i + 1, false), behind)
+        }
         let unit = (pos.text, pos.offset + i)
         assert_true(!taken.contains(unit))
         taken[unit] = ()

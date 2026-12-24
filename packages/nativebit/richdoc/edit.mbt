@@ -100,13 +100,11 @@ fn Slice::start(self : Slice, from : Gap, near : Pos) -> Pos {
 /// Where a place is after the edit. The text around it keeps it:
 ///
 /// - A place outside of what was removed keeps its text.
-/// - In a block that comes back under the same id, and in the text where the edit starts, it stays
-///   with what is the same at the start and the end. So a mark, another kind or a move of the block
-///   does not touch it.
-/// - In the text where the edit ends it stays with what is the same at the end, also when that is in
-///   another block now, as when code is joined to a paragraph.
-/// - Otherwise it goes to the start of what was inserted or, with `after`, to its end, both without
-///   the text that is the same there. So two places of a text never change their order.
+/// - In a block that comes back under the same id it stays in that, with the text that is the same.
+///   So a mark, another kind or a move of the block does not touch it.
+/// - Otherwise it goes behind the text before it that came back or, with `after`, before the text
+///   after it that did. That may be in another block now, as when code is joined to a paragraph.
+///   Two places of a text never change their order.
 /// - The start of what was removed goes to the start and its end to the end. When nothing was
 ///   removed the two are one place, and `after` decides.
 pub fn Edit::map(self : Edit, pos : Pos, after~ : Bool) -> Pos {
@@ -126,10 +124,8 @@ pub fn Edit::map(self : Edit, pos : Pos, after~ : Bool) -> Pos {
     let offset = pos.offset - from.offset
     return if self.removed.blocks.is_empty() && self.inserted.blocks.is_empty() {
       { ..pos, offset: from.offset + moved_in_text(was, now, offset, after), }
-    } else if offset <= self.head_start() {
-      pos
     } else {
-      self.from_end(pos).unwrap_or(self.collapse(after))
+      self.beside(pos, after)
     }
   }
   guard self.removed.blocks.iter().find_first(b => b.id == pos.text)
@@ -145,43 +141,37 @@ pub fn Edit::map(self : Edit, pos : Pos, after~ : Bool) -> Pos {
         let now = new.body.inlines().unwrap_or(no_inlines)
         { ..pos, offset: moved_in_text(was, now, pos.offset, after), }
       }
-    _ => self.from_end(pos).unwrap_or(self.collapse(after))
+    _ => self.beside(pos, after)
   }
 }
 
 ///|
-/// Where a place before `to` is when the text from there to the end came back at the end of what was
-/// inserted.
-fn Edit::from_end(self : Edit, pos : Pos) -> Pos? {
-  guard self.to is At(to) && to.text == pos.text else { return None }
-  let back = to.offset - pos.offset
-  guard back <= self.tail() else { return None }
-  let end = self.inserted.end(self.from, self.near)
-  Some({ ..end, offset: end.offset - back, })
-}
-
-///|
-/// How much text at the start of what was removed is there again.
-fn Edit::head_start(self : Edit) -> Int32 {
-  shared_ends(self.removed.head, self.inserted.head).0
-}
-
-///|
-/// How much text at the end of what was removed came back at the end of what was inserted. The text
-/// at the start, which is there again, is not counted twice.
-fn Edit::tail(self : Edit) -> Int32 {
-  let last = (slice : Slice) => {
-    match slice.blocks.last() {
-      Some(block) => block.body.inlines()
-      None => Some(slice.head.slice(self.head_start(), slice.head.length()))
+/// Where a place in what was removed is: behind the text before it that is still there or, with
+/// `after`, before the text after it.
+fn Edit::beside(self : Edit, pos : Pos, after : Bool) -> Pos {
+  let mut before : Pos? = None
+  let mut reached = false
+  for text, parts in self.kept().texts {
+    let is_text = text == pos.text
+    reached = reached || is_text
+    for part in parts {
+      let (from, to, now) = part
+      let is_before = !reached || (is_text && from < pos.offset)
+      if after && reached && (!is_text || to > pos.offset) {
+        let into = if is_text { (pos.offset - from).max(0) } else { 0 }
+        return { ..now, offset: now.offset + into, }
+      }
+      if !after && is_before {
+        let to = if is_text { to.min(pos.offset) } else { to }
+        before = Some({ ..now, offset: now.offset + to - from, })
+      }
     }
   }
-  guard self.to is At(_) &&
-    last(self.removed) is Some(was) &&
-    last(self.inserted) is Some(now) else {
-    return 0
+  if after {
+    self.inserted.end(self.from, self.near)
+  } else {
+    before.unwrap_or(self.inserted.start(self.from, self.near))
   }
-  shared_end(was, was.length(), now, now.length())
 }
 
 ///|
@@ -220,17 +210,6 @@ fn moved_in_text(
     now += come
   }
   now
-}
-
-///|
-fn Edit::collapse(self : Edit, after : Bool) -> Pos {
-  if after {
-    let end = self.inserted.end(self.from, self.near)
-    { ..end, offset: end.offset - self.tail(), }
-  } else {
-    let start = self.inserted.start(self.from, self.near)
-    { ..start, offset: start.offset + self.head_start(), }
-  }
 }
 
 ///|
@@ -536,21 +515,12 @@ fn Blocks::fit(self : Blocks, from : Gap, to : Gap, inserted : Slice) -> Edit? {
     }
     ids[block.id] = ()
   }
-  let near : Pos = if b.block < self.list.length() {
-    { text: self.list[b.block].id, offset: 0, }
-  } else if a.block > 0 {
-    let before = self.list[a.block - 1]
-    { text: before.id, offset: before.extent(), }
-  } else {
-    // Something is inserted then, and it is used.
-    { text: 0UL, offset: 0, }
-  }
   Some({
     from: a.gap,
     to: b.gap,
     removed,
     inserted: { head, blocks: ReadOnlyArray::from_array(blocks), },
-    near,
+    near: self.near(a, b),
     start: if a.offset is Some(_) {
       self.list[a.block].start()
     } else if a.block == 0 {
@@ -559,6 +529,20 @@ fn Blocks::fit(self : Blocks, from : Gap, to : Gap, inserted : Slice) -> Edit? {
       Other
     },
   })
+}
+
+///|
+/// See `Edit::near`.
+fn Blocks::near(self : Blocks, from : Place, to : Place) -> Pos {
+  if to.block < self.list.length() {
+    { text: self.list[to.block].id, offset: 0, }
+  } else if from.block > 0 {
+    let before = self.list[from.block - 1]
+    { text: before.id, offset: before.extent(), }
+  } else {
+    // Something is inserted then, and it is used.
+    { text: 0UL, offset: 0, }
+  }
 }
 
 ///|

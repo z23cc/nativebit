@@ -24,6 +24,8 @@ priv struct AxOffer {
   can : UInt32
   /// The first revision of the unbroken run in which the node had this binding.
   since : UInt32
+  /// The text of a `TextTarget` (`TextMirror::number`), and the first revision that had it.
+  text : (UInt64, UInt32)
 }
 
 ///|
@@ -212,27 +214,44 @@ fn SceneDriver::stage_ax_offers(
       nodes[i] = { ..node, row_count: stamp, }
     }
     let binding = self.ax_binding(engine_unpack(node.packed_id))
-    let since = match self.ax_acked.nodes.get(node.packed_id) {
+    let old = self.ax_acked.nodes.get(node.packed_id)
+    let since = match old {
       Some(old) if old.binding == binding => old.since
       _ => rev
     }
-    offers[node.packed_id] = { binding, can: node.can, since, }
+    let text = if self.fields.get(pack_id(engine_unpack(node.packed_id)))
+      is Some(Doc(t, _)) {
+      (t.read)().number
+    } else {
+      0UL
+    }
+    let text = match old {
+      Some(old) if old.text.0 == text => old.text
+      _ => (text, rev)
+    }
+    offers[node.packed_id] = { binding, can: node.can, since, text, }
   }
   self.ax_staged = { rev, nodes: offers, serial, statuses, }
 }
 
 ///|
 /// The offer a client that held revision `rev` saw on `id`: `None` when the window's tree has no
-/// such node, or the node was bound to something else then.
+/// such node, or the node was bound to something else then. To set a value the text has to be the
+/// one it saw as well.
 fn SceneDriver::ax_offer(
   self : SceneDriver,
   id : UInt64,
   rev : UInt32,
+  sets_value~ : Bool,
 ) -> AxOffer? {
   guard self.ax_acked.nodes.get(id) is Some(offer) else { return None }
   // Ages, because revisions wrap.
   let age = (r : UInt32) => (self.ax_acked.rev - r) & NBAX_REV_MASK
-  if rev == 0U || age(rev) <= age(offer.since) {
+  if rev == 0U ||
+    (
+      age(rev) <= age(offer.since) &&
+      (!sets_value || age(rev) <= age(offer.text.1))
+    ) {
     Some(offer)
   } else {
     None
@@ -272,7 +291,10 @@ pub fn SceneDriver::push_ax_action_packed(
   position? : Float,
   rev~ : UInt32 = 0U,
 ) -> Bool {
-  guard self.ax_offer(packed_id, rev) is Some(offer) else { return false }
+  guard self.ax_offer(packed_id, rev, sets_value=kind == AX_SET_VALUE)
+    is Some(offer) else {
+    return false
+  }
   let request : AxRequest = { kind, id: packed_id, offer, value, position, }
   guard self.begin_consume(Ax(request)) else { return true }
   let result = self.apply_ax(request)
@@ -329,7 +351,8 @@ fn SceneDriver::apply_ax(self : SceneDriver, request : AxRequest) -> Bool {
   let ok = match (request.kind, self.native) {
     (AX_PRESS, _) => self.ax_press(id)
     (AX_FOCUS, _) => self.focus_node(id)
-    (AX_SET_VALUE, _) => self.ax_set_value(id, request.value)
+    (AX_SET_VALUE, _) =>
+      self.ax_set_value(id, request.value, request.offer.text.0)
     (AX_EXPAND, _) => self.ax_expand(id, true)
     (AX_COLLAPSE, _) => self.ax_expand(id, false)
     (AX_INCREMENT, Some(h)) => (h.run_step)(id, 1)
@@ -403,6 +426,7 @@ fn SceneDriver::ax_set_value(
   self : SceneDriver,
   id : @engine.StableId,
   value : String,
+  text : UInt64,
 ) -> Bool {
   guard self.fields.get(pack_id(id)) is Some(f) else { return false }
   self.intend(AxSetValue)
@@ -418,10 +442,7 @@ fn SceneDriver::ax_set_value(
         s.replace_from_input(value)
         true
       }
-      Doc(t, _) => {
-        (t.replace)(value)
-        true
-      }
+      Doc(t, _) => (t.replace)(value, text)
     }
   })
 }

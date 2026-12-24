@@ -6,14 +6,18 @@
 /// text that was published to it, as `TextMirror::number` does, and the rest counts the edits of
 /// its own that it made in that text since. This is the rule for all edits:
 ///
-/// - `range` is a place in that text, with those edits. The edit goes to where that place is now:
-///   every change since moves it, as it moves a caret.
+/// - `range` names characters of that text, with those edits. Each has its own place, and every
+///   change since carries it along. What is still there of them goes, wherever it is now, and
+///   nothing else does: what others wrote between them stays. An atom goes as a whole.
+/// - The text comes where the first of them that is still there is. When none is, or the range is
+///   empty, it comes behind the nearest character before the range that is still there, or else
+///   before the nearest one after it. So no change of others leaves an edit without a place.
+/// - When the text is what is there already, nothing changes but the caret.
 /// - Without a range the edit is for the composition, or else for what is selected now. An edit with
 ///   a range that only gives what this gives in the text of the host is the same: a host that
 ///   compares its text to say what changed leaves out what the two have in common.
-/// - The caret goes behind the text, or into it where a composition says.
-/// - When the selection had moved and text of the host went to it, the places before and after that
-///   text are apart. A range over both is none, and an edit that would only delete it is dropped.
+/// - The caret goes behind the text, or into it where a composition says. The text and the caret
+///   are one change.
 /// - It is dropped when it is of another session, when its number is not greater than that of an
 ///   edit that was made, and when its range is in a text so old that its places are no longer known.
 ///   Typed text of another session that has no range and settles no composition is a key that was
@@ -60,8 +64,8 @@ pub let host_edit_bits : Int32 = 20
 /// gives it the focus, the input method, the keys and the clipboard, as it does for a field of its
 /// own.
 pub(all) struct TextTarget {
-  /// What the host is shown in this session. `None` asks without telling a host.
-  mirror : (UInt32?) -> TextMirror
+  /// What the host is shown in this session.
+  mirror : (UInt32) -> TextMirror
   edit : (HostEdit) -> Unit
   /// A selector or a chord. Whether the field took it.
   key : (KeyInput) -> Bool
@@ -69,8 +73,11 @@ pub(all) struct TextTarget {
   /// The selected text, for the clipboard, and with `true` it goes. `None` when there is none.
   copy : (Bool) -> String?
   paste : (String) -> Unit
-  /// Puts text in for all of what `mirror` shows, as an assistive technology asks.
-  replace : (String) -> Unit
+  /// What an assistive technology is told. Its `number` is for `replace`.
+  read : () -> TextMirror
+  /// Puts text in for all of the text that `read` gave with this number, wherever that is now.
+  /// `false` when nothing was replaced.
+  replace : (String, UInt64) -> Bool
   is_composing : () -> Bool
   /// Ends the composition, with the text it has or as if it had not been.
   finish : (Bool) -> Unit
@@ -81,19 +88,29 @@ pub(all) struct TextTarget {
 }
 
 ///|
-/// Makes a node a field whose text `target` keeps. The field goes with the node.
+/// Makes a node of this window a field whose text `target` keeps. The field goes with the node.
+/// `false` when the node is gone or of another window, or while a frame is in flight.
 pub fn SceneDriver::adopt_text_target(
   self : SceneDriver,
   node : NodeHandle,
   key : UInt64,
   target : TextTarget,
-) -> Unit {
-  self.scene.set_control_flags(
+) -> Bool {
+  let scene = self.scene
+  guard !self.graph.is_write_gate_closed() &&
+    physical_equal(node.scene(), scene) &&
+    node.is_alive() else {
+    return false
+  }
+  scene.set_control_flags(
     node.id(),
-    @engine.ctrl_focusable | @engine.ctrl_text_input,
+    scene.control_flags_of(node.id()) |
+    @engine.ctrl_focusable |
+    @engine.ctrl_text_input,
   )
   |> ignore
   self.register_field(node, Doc(target, key))
+  true
 }
 
 ///|
@@ -192,6 +209,43 @@ fn SceneDriver::target_chord(
     }
     true
   } else {
+    // A selector was asked for before.
+    ev.selector == 0U &&
     self.edit_field(Doc(target, key), _ => (target.key)(ev))
+  }
+}
+
+///|
+/// The parts of a key for a field that keeps its text itself. Windows says in one key what settles
+/// and what is composed next, `InsertText` with all of the new text and then a mark over the end of
+/// it. What is composed was never settled, so it comes in with the mark.
+fn settled_apart(
+  interps : Array[@engine.KeyInterp],
+) -> Array[@engine.KeyInterp] {
+  guard interps
+    is [
+      InsertText(start, len, text),
+      SetMarkedText(mark, mark_len, sel_start, sel_len, composed, clauses),
+    ] &&
+    start >= 0 &&
+    mark >= 0 else {
+    return interps
+  }
+  let a = (mark - start).clamp(min=0, max=text.length())
+  let b = (mark + mark_len - start).clamp(min=a, max=text.length())
+  guard a < b else { return interps }
+  let settled = "\{text[:a]}\{text[b:]}"
+  let mark = @engine.KeyInterp::SetMarkedText(
+    mark,
+    mark_len - (b - a),
+    sel_start,
+    sel_len,
+    composed,
+    clauses,
+  )
+  if len == 0 && settled.is_empty() {
+    [mark]
+  } else {
+    [InsertText(start, len, settled), mark]
   }
 }

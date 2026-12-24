@@ -102,25 +102,42 @@ fn check_stroke(
     Solid(@nb.Color::rgb(0, 0, 0)),
     StrokeStyle::new(width, cap=Round, join=Round),
   )
+  let distance = (q : Point, j : Int32) => {
+    let a = line[j - 1]
+    let d = line[j].sub(a)
+    let len = d.dot(d)
+    let t = if len == 0.0 {
+      0.0
+    } else {
+      (q.sub(a).dot(d) / len).clamp(min=0, max=1)
+    }
+    q.sub(a.add(d.mul(t))).norm()
+  }
   for i in 0..<(size * size) {
+    let x = (i % size).to_double()
+    let y = (i / size).to_double()
+    // No sample is farther than this from the middle, so one distance settles all but the rim.
+    let reach = 0.54
+    let near = []
     let mut hit = 0
-    for s in 0..<16 {
-      let q = pt(
-        (i % size).to_double() + ((s % 4).to_double() + 0.5) / 4,
-        (i / size).to_double() + ((s / 4).to_double() + 0.5) / 4,
-      )
-      for j in 1..<line.length() {
-        let a = line[j - 1]
-        let d = line[j].sub(a)
-        let len = d.dot(d)
-        let t = if len == 0.0 {
-          0.0
-        } else {
-          (q.sub(a).dot(d) / len).clamp(min=0, max=1)
-        }
-        if q.sub(a.add(d.mul(t))).norm() <= width / 2 {
+    for j in 1..<line.length() {
+      let far = distance(pt(x + 0.5, y + 0.5), j) - width / 2
+      if far <= -reach {
+        hit = 16
+        break
+      }
+      if far <= reach {
+        near.push(j)
+      }
+    }
+    if hit == 0 && !near.is_empty() {
+      for s in 0..<16 {
+        let q = pt(
+          x + ((s % 4).to_double() + 0.5) / 4,
+          y + ((s / 4).to_double() + 0.5) / 4,
+        )
+        if near.iter().any(j => distance(q, j) <= width / 2) {
           hit += 1
-          break
         }
       }
     }

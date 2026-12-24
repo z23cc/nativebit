@@ -177,7 +177,9 @@ def main() -> int:
         packages = [package_id(pkg) for pkg in PURE_PACKAGES]
         with args.github_output.open("a", encoding="utf-8") as stream:
             print("paths=" + " ".join(paths), file=stream)
-            print("tests=" + " ".join(f"-p {pkg}" for pkg in packages), file=stream)
+            # `half1` and `half2` take about as long to compile.
+            for name, part in ("tests", packages), ("half1", packages[::2]), ("half2", packages[1::2]):
+                print(f"{name}=" + " ".join(f"-p {pkg}" for pkg in part), file=stream)
 
     print("CORE_SEMANTIC_PURITY_PASS (pure packages free of bare kVK literals, hardcoded editing mod_meta, and duplicate host types)")
     return 0

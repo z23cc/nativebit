@@ -69,9 +69,6 @@ jobs:
       - name: moon test (pure MoonBit packages, all targets)
         run: moon test --target all ${{ steps.pure.outputs.tests }}
 
-      - name: moon test --release (pure MoonBit packages, all targets)
-        run: moon test --target all --release ${{ steps.pure.outputs.tests }}
-
       - name: Test Signal single-update allocation budget
         if: matrix.os == 'ubuntu-24.04'
         run: sh tests/alloc_regression/run.sh
@@ -126,6 +123,45 @@ jobs:
             python3 scripts/check_wire_abi_parity.py
           fi
         shell: bash
+
+  # The release half of core-check. Nearly all of its time goes into compiling the native tests with -O2,
+  # so those have jobs of their own, two with gcc.
+  core-release:
+    name: core-release (${{ matrix.os }}, ${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, part: wasm and js, targets: wasm wasm-gc js, tests: tests }
+          - { os: ubuntu-24.04, part: native 1, targets: native, tests: half1 }
+          - { os: ubuntu-24.04, part: native 2, targets: native, tests: half2 }
+          - { os: windows-latest, part: wasm and js, targets: wasm wasm-gc js, tests: tests }
+          - { os: windows-latest, part: native, targets: native, tests: tests }
+          - { os: macos-latest, part: wasm and js, targets: wasm wasm-gc js, tests: tests }
+          - { os: macos-latest, part: native, targets: native, tests: tests }
+    runs-on: ${{ matrix.os }}
+    continue-on-error: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - *install_moonbit
+      - *wait_moonbit
+      - *retry_moonbit
+
+      - name: moon update
+        run: moon update
+
+      - name: Select portable packages
+        id: pure
+        shell: bash
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/check_core_semantic_purity.py --github-output "$GITHUB_OUTPUT"
+
+      - name: moon test --release (pure MoonBit packages)
+        shell: bash
+        run: |
+          for target in ${{ matrix.targets }}; do
+            moon test --release --target "$target" ${{ steps.pure.outputs[matrix.tests] }}
+          done
 
   # macOS native host static library (-fobjc-arc) and demo gates.
   macos-host:

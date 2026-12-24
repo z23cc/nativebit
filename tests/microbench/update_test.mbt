@@ -2,12 +2,6 @@
 const Nodes = 1000
 
 ///|
-const Warmup = 20
-
-///|
-const Samples = 300
-
-///|
 fn report(name : String, durations : Array[Double]) -> Unit raise {
   assert_eq(durations.length(), Samples)
   durations.sort()

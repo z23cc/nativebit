@@ -54,45 +54,56 @@ static void decode(int64_t app) {
   constexpr auto clip = L"apps/catalog/sunrise.mp4";
   CHECK(GetFileAttributesW(clip) != INVALID_FILE_ATTRIBUTES);
   const bool installed = system_library(L"mfplat.dll") && system_library(L"mfmediaengine.dll");
-  const int64_t player = open_player(app, clip);
+  int64_t player = open_player(app, clip);
   if (!installed) {
     // native_video maps a null handle to None, reported as MissingDecoder by bind_video.
     CHECK(player == 0);
     puts("Media Foundation unavailable: MissingDecoder verified, skipped WARP video decode");
     return;
   }
-  CHECK(player);
-  nb_video_control(player, 0, 0.0, 1.0);
-  nb_video_seek(player, 1, 1.0);
   double out[8] = {};
-  for (int i = 0; i < 1000; ++i) {
-    const int error = nb_video_sample(player, out);
-    if (error) diagnose(player);
-    CHECK(!error);
-    if (out[4] == 1 && out[5]) break;
-    Sleep(10);
+  for (int pass = 0; pass < 3; ++pass) {
+    CHECK(player);
+    nb_video_control(player, 0, 0.0, 1.0);
+    nb_video_seek(player, 1, 1.0);
+    for (int i = 0; i < 1000; ++i) {
+      if (i && !nb_video_changed(player, 10000)) { Sleep(10); continue; }
+      const int error = nb_video_sample(player, out);
+      if (error) diagnose(player);
+      CHECK(!error);
+      if (out[4] == 1 && out[5]) break;
+      Sleep(10);
+    }
+    const bool ready = out[4] == 1 && out[5] == 1 && std::abs(out[2] - 1.0) < 0.1;
+    if (!ready) diagnose(player);
+    CHECK(ready);
+    CHECK(out[0] == 320 && out[1] == 180);
+    uint32_t ref[2] = {};
+    CHECK(nb_host_surface_create(app, 320, 180, NB_SURFACE_STORAGE_SHARED, ref));
+    const int placed = nb_video_place(player, ref[0], ref[1]);
+    if (!placed) diagnose(player);
+    CHECK(placed);
+    CHECK(video_pixels(app, ref));
+    // A repeat seek can refer to the existing picture, but cannot spin forever.
+    nb_video_seek(player, 2, 1.0);
+    for (int i = 0; i < 1000; ++i) {
+      CHECK(!nb_video_sample(player, out));
+      if (out[4] == 2) break;
+      Sleep(10);
+    }
+    if (out[4] != 2 || !out[5]) diagnose(player);
+    CHECK(out[4] == 2 && out[5]);
+    if (pass < 2) {
+      if (pass == 1) nb_video_control(player, 1, 0.0, 1.0);
+      CHECK(nb_host_app_simulate_device_lost(app));
+      CHECK(nb_host_app_recover_device(app));
+      nb_video_close(player);
+      player = open_player(app, clip);
+    } else {
+      nb_video_close(player);
+      nb_host_surface_destroy(app, ref[0], ref[1]);
+    }
   }
-  const bool ready = out[4] == 1 && out[5] == 1 && std::abs(out[2] - 1.0) < 0.1;
-  if (!ready) diagnose(player);
-  CHECK(ready);
-  CHECK(out[0] == 320 && out[1] == 180);
-  uint32_t ref[2] = {};
-  CHECK(nb_host_surface_create(app, 320, 180, NB_SURFACE_STORAGE_SHARED, ref));
-  const int placed = nb_video_place(player, ref[0], ref[1]);
-  if (!placed) diagnose(player);
-  CHECK(placed);
-  CHECK(video_pixels(app, ref));
-  // A repeat seek can refer to the existing picture, but cannot spin forever.
-  nb_video_seek(player, 2, 1.0);
-  for (int i = 0; i < 1000; ++i) {
-    CHECK(!nb_video_sample(player, out));
-    if (out[4] == 2) break;
-    Sleep(10);
-  }
-  if (out[4] != 2 || !out[5]) diagnose(player);
-  CHECK(out[4] == 2 && out[5]);
-  nb_video_close(player);
-  nb_host_surface_destroy(app, ref[0], ref[1]);
 
   for (int i = 0; i < 20; ++i) {
     const int64_t next = open_player(app, clip);

@@ -1,6 +1,7 @@
 ///|
 priv struct PlayerProbe {
   d : @signal.SceneDriver
+  pixels : @engine.MockPixelPort
   scope : @signal.Scope
   node : @signal.NodeHandle
   wish : @signal.Signal[@signal.VideoWish]
@@ -74,6 +75,7 @@ fn player_probe(clipped~ : Bool = false) -> PlayerProbe {
   let video = d.bind_video(node, node, port, () => wish.get())
   let f = PlayerProbe::{
     d,
+    pixels,
     scope,
     node,
     wish,
@@ -398,4 +400,58 @@ test "paused at a repeat boundary reports only one end" {
   assert_eq(f.video.state().ends, 1)
   f.tick(70UL)
   assert_eq(f.seeks, [(-1, 0.0)])
+}
+
+///|
+test "hidden pause owes both the clock report and a busy final frame" {
+  for busy in [false, true] {
+    let f = player_probe()
+    f.sample.val = { ..f.sample.val, time: 2.0, buffering: true, }
+    f.tick(400UL)
+    let writes = f.writes.val
+    f.sample.val = { ..f.sample.val, time: 2.2, buffering: false, }
+    if !busy {
+      f.d.set_occluded(true)
+    }
+    f.wish.set({ ..f.wish.peek(), paused: true, })
+    if busy {
+      f.busy.val = true
+      f.tick(450UL)
+      f.d.set_occluded(true)
+      f.busy.val = false
+    }
+    f.d.set_occluded(false)
+    f.tick(510UL)
+    assert_eq(f.video.state().time, 2.2)
+    assert_false(f.video.state().buffering)
+    assert_eq(f.writes.val, writes + 1)
+    f.idle()
+  }
+}
+
+///|
+test "lost device reopens the player at its last clock with a new generation" {
+  for paused in [true, false] {
+    let f = player_probe()
+    f.wish.set({ ..f.wish.peek(), paused, })
+    f.sample.val = { ..f.sample.val, time: 1.5, }
+    f.tick(100UL)
+    let writes = f.writes.val
+    f.pixels.lose_device()
+    assert_true(f.d.ext_needs_frame())
+    f.tick(200UL)
+    assert_eq(f.closes.val, 1)
+    assert_eq(f.writes.val, writes)
+    let (ticket, time) = f.seeks.last().unwrap()
+    assert_eq(time, 1.5)
+    f.sample.val = { ..f.sample.val, generation: 2, completed: ticket, }
+    f.tick(210UL)
+    assert_eq(f.pixels.live_count(), 1)
+    assert_eq(f.writes.val, writes + 1)
+    assert_eq(f.video.state().completed, 0)
+    assert_eq(f.controls.last().unwrap().0, !paused)
+    if paused {
+      f.idle()
+    }
+  }
 }

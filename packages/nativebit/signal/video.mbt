@@ -147,6 +147,9 @@ priv struct VideoView {
   mut observed : Int32
   mut surface : @engine.SurfaceRef?
   mut active : Bool
+  mut owes : Bool
+  mut device : UInt32
+  mut position : Double
   mut last : UInt64?
   mut progress : UInt64
   mut at_end : Bool
@@ -188,6 +191,7 @@ fn VideoView::close(v : VideoView) -> Unit {
     v.player = None
     (p.close)()
   }
+  v.owes = false
   v.sent = None
   v.issued = 0
 }
@@ -208,6 +212,15 @@ fn VideoView::fail(v : VideoView, host : SurfaceHost, e : VideoError) -> Bool {
 }
 
 ///|
+fn VideoView::lost(v : VideoView, h : SurfaceHost) -> Bool {
+  v.player is Some(_) &&
+  (
+    v.device != h.pixels.device_gen() ||
+    (v.surface is Some(s) && !@engine.SurfacePort::is_alive(h.pixels, s))
+  )
+}
+
+///|
 fn VideoView::step(v : VideoView, d : SceneDriver) -> Bool {
   guard d.surface_host() is Some(h) &&
     !h.snapshot &&
@@ -218,14 +231,25 @@ fn VideoView::step(v : VideoView, d : SceneDriver) -> Bool {
   }
   let state = v.api.report.peek()
   guard state.error is None && v.last != Some(d.frame_ns) else { return false }
+  if v.lost(h) {
+    v.close()
+    v.release(h)
+    v.generation += 1
+    // A fresh device needs a fresh decoder. Never replace a user seek.
+    if v.pending is None {
+      v.pending = Some((-2147483648, v.position))
+    }
+  }
   let playing = !v.wish.paused && (!state.ended || v.pending is Some(_))
-  guard playing || v.pending is Some(_) || v.active else { return false }
+  guard playing || v.pending is Some(_) || v.owes else { return false }
   v.last = Some(d.frame_ns)
   guard d.takes_surfaces() else { return v.fail(h, MissingDecoder) }
   if v.player is None {
+    v.device = h.pixels.device_gen()
     v.player = (v.port.open)(h.video_context, v.wish.src, v.generation)
   }
   guard v.player is Some(p) else { return v.fail(h, MissingDecoder) }
+  v.owes = true
   v.active = true
   v.control(playing && v.pending is None)
   if v.pending is Some((n, t)) && n != v.issued {
@@ -279,6 +303,7 @@ fn VideoView::step(v : VideoView, d : SceneDriver) -> Bool {
     }
     return v.api.report.set_if_changed({ ..state, buffering: true, })
   }
+  v.position = tick.time
   let size = (tick.width, tick.height)
   if tick.picture is NoPicture {
     v.release(h)
@@ -319,6 +344,7 @@ fn VideoView::step(v : VideoView, d : SceneDriver) -> Bool {
     // and late completions of earlier turns through the same source.
     v.pending = Some((0 - ends, 0.0))
   } else if at_end || !playing {
+    v.owes = false
     v.suspend()
   } else if sought {
     v.control(true)
@@ -383,6 +409,9 @@ pub fn SceneDriver::bind_video(
     observed: 0,
     surface: None,
     active: false,
+    owes: false,
+    device: 0U,
+    position: 0.0,
     last: None,
     progress: 0UL,
     waiting: None,
@@ -440,7 +469,7 @@ pub fn SceneDriver::bind_video(
   })
   self.add_picture(sc, {
     id: v.picture,
-    wants: (_, _, _) => false,
+    wants: (d, h, _) => v.lost(h) && d.scene.in_view(v.frame, d.vw, d.vh),
     paint: (d, h, _, _) => d.show_surface(v.picture, h, v.surface),
     drop: h => v.release(h),
     due_ns: _ => v.deadline,

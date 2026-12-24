@@ -41,6 +41,8 @@ void nb_host_app_destroy(int64_t app_handle) {
 
 }  // extern "C"
 
+void nb_win_fonts_changed() {}
+
 bool nb_win_d3d11_window_attach(NbWinWindowContext *win) { return win != nullptr; }
 
 void nb_win_d3d11_window_detach(NbWinWindowContext *win) { (void)win; }

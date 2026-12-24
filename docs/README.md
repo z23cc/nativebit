@@ -49,7 +49,8 @@
 | 设置字重、对齐、省略号，混排样式和行内链接 | [文本样式](text.md) 介绍段落格式、样式区间和文本查询 |
 | 让用户选择并复制界面上的文字 | [选择与复制](text.md#选择与复制) 介绍 `Ui::selectable` |
 | 显示 Markdown、流式回答或长文档 | [文本视图与 Markdown](text-view.md) 介绍 `Ui::text_view` 和 `markdown` 包 |
-| 编辑富文本，读写 JSON、Markdown 和 HTML | [富文本文档模型](rich-document.md) 介绍文档、命令、撤销、协作和格式，尚无界面控件 |
+| 在界面里编辑富文本 | [富文本编辑器](rich-editor.md) 介绍 `Ui::rich_editor`、快捷键、只读和协作 |
+| 读写富文本的 JSON、Markdown 和 HTML | [富文本文档模型](rich-document.md) 介绍文档、命令、撤销、协作和格式 |
 | 显示 TeX 公式 | [数学公式](math.md) 介绍 `math` 包、支持的命令和字体许可 |
 | 把 Mermaid 代码块显示为流程图 | [流程图](diagram.md) 介绍 `diagram` 包、支持的写法，以及用 `fence` 显示其他代码块 |
 | 自定义控件外观、搜索选择器、弹层与菜单 | [Signal 控件](../packages/nativebit/widgets/pkg.generated.mbti) |

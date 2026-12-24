@@ -1,6 +1,6 @@
 # 富文本文档模型
 
-`z23cc/nativebit/richdoc` 提供富文本编辑器的文档、命令、撤销记录和文件格式。它是纯逻辑包，不依赖引擎、Signal 和宿主，四个后端行为相同，也可以在服务端或测试里单独使用。界面控件尚未提供，接口以 [pkg.generated.mbti](../packages/nativebit/richdoc/pkg.generated.mbti) 为准。
+`z23cc/nativebit/richdoc` 提供富文本编辑器的文档、命令、撤销记录和文件格式。它是纯逻辑包，不依赖引擎、Signal 和宿主，四个后端行为相同，也可以在服务端或测试里单独使用。界面控件是 [`Ui::rich_editor`](rich-editor.md)，接口以 [pkg.generated.mbti](../packages/nativebit/richdoc/pkg.generated.mbti) 为准。
 
 ```moonbit
 using @richdoc {type Document, type Editor}

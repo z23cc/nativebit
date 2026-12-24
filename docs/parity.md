@@ -108,7 +108,7 @@
 | Diff view | 有 | [差异视图](diff-log.md) 支持分栏、统一布局、逐行背景、词级高亮和补丁。评审批注、编辑和按行选择待做 |
 | ANSI log | 有 | [日志视图](diff-log.md) 复用终端解析器，支持有界滚动记录、跟随、过滤和复制 |
 | Rolling text | 有 | `Ui::rolling_text`，按字素逐位滚动到新值，AX 只读最终值；动画需要传入 `WorkbenchExt` |
-| Rich editor | P36 | 在文本片段样式和编辑模型之上实现 |
+| Rich editor | 有 | `Ui::rich_editor` 编辑标题、列表、任务、引用、代码和图片，支持撤销、协作、只读和长文档，见[富文本编辑器](rich-editor.md)。复制和粘贴只有纯文本，链接不能点击 |
 | Math | 有 | `math` 包显示行内公式和单独成行的公式，自带数学字体，不用的应用不链接，见[数学公式](math.md) |
 | Mermaid | 部分 | `diagram` 包在文本视图里显示流程图，不用的应用不链接，见[流程图](diagram.md)。时序图和状态图显示源码 |
 

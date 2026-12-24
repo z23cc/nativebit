@@ -72,8 +72,9 @@ pub fn rich_keys(primary : UInt32) -> Array[(UInt32, RichAction)] {
 /// While `read_only` holds, the document can be selected and copied, but nothing done here changes
 /// it: `can` and `run` of the `editor` refuse too. The edits of peers still come in.
 ///
-/// Returns the node that has the focus. A change reaches the app as `TextEdited(key)`, and
-/// `RichEditor::on_edits` has what changed.
+/// Returns the node that has the focus. `RichEditor::on_edits` has every change that is made here.
+/// `TextEdited(key)` comes for what is typed, pasted or done by a key, as in any field, and not for
+/// a call of `run` or a task that is ticked.
 pub fn Ui::rich_editor(
   self : Ui,
   sc : @signal.Scope,

@@ -17,6 +17,7 @@ pub fn run_signal_windows(
   on_app_menu? : (UInt64, UInt32) -> Unit,
   on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit,
   warp~ : Bool = false,
+  shutdown_reason? : String,
   on_window? : (
     @win.AppContext,
     @win.NativeWindow,
@@ -30,6 +31,9 @@ pub fn run_signal_windows(
     @win.AppContext::new()
   }
   defer ctx.destroy()
+  if shutdown_reason is Some(reason) {
+    ctx.set_shutdown_reason(reason)
+  }
   // Signal windows publish NBAX v7 packets and take AX actions by their `packed_id`.
   @host.check_nbax_v7(ctx.shell_caps())
   @signal_desktop.drive(

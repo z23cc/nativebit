@@ -133,6 +133,7 @@ int32_t nb_host_window_set_file_drop(int64_t window_handle, int32_t enabled);
 
 // Thread CPU time (Windows GetThreadTimes) & quit handshake
 uint64_t nb_host_thread_cpu_ns(void);
+void nb_host_app_set_shutdown_reason(int64_t app_handle, const uint16_t *reason, int32_t length);
 int32_t nb_host_app_confirm_quit(int64_t app_handle, uint64_t quit_token);
 int32_t nb_host_app_cancel_quit(int64_t app_handle, uint64_t quit_token);
 

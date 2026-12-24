@@ -2366,6 +2366,45 @@ void test_caption_controls(int64_t app, int64_t window) {
   drain(app);
 }
 
+void test_session_quit(int64_t app, HWND first, HWND second) {
+  CHECK(SendMessageW(first, WM_QUERYENDSESSION, 0, ENDSESSION_CRITICAL) == TRUE);
+  CHECK(poll_all(app).empty());
+  const auto query = [&]() {
+    CHECK(SendMessageW(first, WM_QUERYENDSESSION, 0, ENDSESSION_LOGOFF) == FALSE);
+    CHECK(SendMessageW(second, WM_QUERYENDSESSION, 0, 0) == FALSE);
+    auto entries = poll_all(app);
+    CHECK(entries.size() == 1 && entries[0].e.channel == NB_DISPATCH_CHAN_HOST_CMD);
+    const auto &e = entries[0].e;
+    uint32_t meta[4] = {};
+    uint64_t token = 0;
+    float xy[2] = {};
+    int32_t size = 0;
+    CHECK(nb_host_take_host_command(app, e.payload_handle, meta, &token, xy, nullptr, 0, &size) == 1);
+    CHECK(meta[0] == NB_HOST_CMD_APP_QUIT_REQUESTED && token);
+    if (e.barrier_serial) nb_host_ack_barrier(app, e.barrier_serial);
+    CHECK(poll_all(app).empty());
+    return token;
+  };
+  const auto reason = [](HWND hwnd) {
+    wchar_t buf[512] = {};
+    DWORD length = 512;
+    return ShutdownBlockReasonQuery(hwnd, buf, &length) ? std::wstring(buf) : std::wstring();
+  };
+  const auto refused = query();
+  CHECK(!reason(first).empty() && reason(second).empty());
+  CHECK(SendMessageW(first, WM_ENDSESSION, FALSE, ENDSESSION_LOGOFF) == 0);
+  CHECK(nb_host_app_cancel_quit(app, refused) == 1 && reason(first).empty());
+  const uint16_t text[] = {'S', 'a', 'v', 'i', 'n', 'g'};
+  nb_host_app_set_shutdown_reason(app, text, 6);
+  const auto accepted = query();
+  CHECK(accepted != refused && !nb_host_app_cancel_quit(app, refused));
+  CHECK(reason(first) == L"Saving");
+  CHECK(nb_host_app_confirm_quit(app, accepted) == 1 && reason(first).empty());
+  CHECK(SendMessageW(second, WM_QUERYENDSESSION, 0, 0) == TRUE);
+  CHECK(SendMessageW(second, WM_ENDSESSION, TRUE, 0) == 0);
+  CHECK(poll_all(app).empty());
+}
+
 void test_physical_peer_windows(int64_t app) {
   CHECK((nb_host_shell_caps(app) & NB_SHELLCAP_MULTI_WINDOW) != 0);
   const auto create_peer = [app](std::string_view title) {
@@ -2430,6 +2469,8 @@ void test_physical_peer_windows(int64_t app) {
 
   const int64_t third = create_peer("NativeBit replacement peer");
   CHECK(win_id(third) > second_id && ctx(third)->hwnd != second_hwnd);
+  drain(app);
+  test_session_quit(app, second_hwnd, ctx(third)->hwnd);
   nb_host_window_destroy(third);
   nb_host_window_destroy(second);
 }

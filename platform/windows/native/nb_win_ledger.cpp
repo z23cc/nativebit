@@ -681,7 +681,9 @@ void nb_win_ledger_push_host_cmd(
   if (st == nullptr) return;
   {
     NbWinSrwWriteGuard g(&app->ledger_lock);
-    if (st->cmds.size() >= kMaxHostCommands && cmd_kind != NB_HOST_CMD_DIALOG_COMPLETED) {
+    // The single pending quit must reach the app or the shutdown blocker cannot be resolved.
+    if (st->cmds.size() >= kMaxHostCommands && cmd_kind != NB_HOST_CMD_DIALOG_COMPLETED &&
+        cmd_kind != NB_HOST_CMD_APP_QUIT_REQUESTED) {
       return;
     }
     uint64_t handle = st->next_cmd_handle;
@@ -845,24 +847,26 @@ void nb_host_flush_stdout(void) {
   std::fflush(stdout);
 }
 
-int32_t nb_host_app_confirm_quit(int64_t app_handle, uint64_t quit_token) {
+static int32_t nb_finish_quit(int64_t app_handle, uint64_t quit_token, bool accepted) {
   NbWinAppContext *app = nb_app_from_handle(app_handle);
   NbWinLedgerState *st = nb_ledger(app);
   if (st == nullptr || quit_token == 0ULL) return 0;
-  NbWinSrwWriteGuard g(&app->ledger_lock);
-  if (st->pending_quit_token != quit_token) return 0;
-  st->pending_quit_token = 0ULL;
+  {
+    NbWinSrwWriteGuard g(&app->ledger_lock);
+    if (st->pending_quit_token != quit_token) return 0;
+    st->pending_quit_token = 0ULL;
+  }
+  if (accepted) app->quitting = true;
+  app->clear_shutdown_reason();
   return 1;
 }
 
+int32_t nb_host_app_confirm_quit(int64_t app_handle, uint64_t quit_token) {
+  return nb_finish_quit(app_handle, quit_token, true);
+}
+
 int32_t nb_host_app_cancel_quit(int64_t app_handle, uint64_t quit_token) {
-  NbWinAppContext *app = nb_app_from_handle(app_handle);
-  NbWinLedgerState *st = nb_ledger(app);
-  if (st == nullptr || quit_token == 0ULL) return 0;
-  NbWinSrwWriteGuard g(&app->ledger_lock);
-  if (st->pending_quit_token != quit_token) return 0;
-  st->pending_quit_token = 0ULL;
-  return 1;
+  return nb_finish_quit(app_handle, quit_token, false);
 }
 
 int32_t nb_host_poll_events(int64_t app_handle, int32_t wait_ms, uint8_t *out_buf, int32_t out_cap) {

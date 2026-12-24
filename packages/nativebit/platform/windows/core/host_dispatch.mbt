@@ -44,6 +44,23 @@ extern "C" fn nb_host_ack_barrier(app_handle : Int64, acked_serial : UInt64) = "
 extern "C" fn nb_host_retire_barrier(app_handle : Int64, exact_serial : UInt64) = "nb_host_retire_barrier"
 
 ///|
+#borrow(reason)
+extern "C" fn nb_host_app_set_shutdown_reason(
+  app_handle : Int64,
+  reason : String,
+  length : Int32,
+) = "nb_host_app_set_shutdown_reason"
+
+///|
+/// Short text for the Windows shutdown screen while the application decides.
+pub fn AppContext::set_shutdown_reason(
+  self : AppContext,
+  reason : String,
+) -> Unit {
+  nb_host_app_set_shutdown_reason(self.handle, reason, reason.length())
+}
+
+///|
 extern "C" fn nb_host_app_confirm_quit(
   app_handle : Int64,
   quit_token : UInt64,

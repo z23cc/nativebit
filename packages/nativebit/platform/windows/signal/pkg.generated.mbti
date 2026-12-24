@@ -12,9 +12,9 @@ import {
 }
 
 // Values
-pub fn run_signal(@runtime_abi.RuntimeHost, title? : String, unified_titlebar? : Bool, width? : Int32, height? : Int32, on_menu_command? : (UInt32, UInt64, UInt32) -> Unit) -> Unit raise
+pub fn run_signal(@runtime_abi.RuntimeHost, title? : String, unified_titlebar? : Bool, width? : Int32, height? : Int32, on_close? : () -> Bool, shutdown_reason? : String, on_menu_command? : (UInt32, UInt64, UInt32) -> Unit) -> Unit raise
 
-pub fn run_signal_windows((@signal_desktop.SignalWindowManager) -> Unit raise, on_turn? : (@signal_desktop.SignalWindowManager) -> Unit raise, on_app_menu? : (UInt64, UInt32) -> Unit, on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit, warp? : Bool, on_window? : (@core.AppContext, @core.NativeWindow, @signal_desktop.WindowRequest) -> Unit raise) -> Unit raise
+pub fn run_signal_windows((@signal_desktop.SignalWindowManager) -> Unit raise, on_turn? : (@signal_desktop.SignalWindowManager) -> Unit raise, on_app_menu? : (UInt64, UInt32) -> Unit, on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit, warp? : Bool, shutdown_reason? : String, on_window? : (@core.AppContext, @core.NativeWindow, @signal_desktop.WindowRequest) -> Unit raise) -> Unit raise
 
 // Errors
 

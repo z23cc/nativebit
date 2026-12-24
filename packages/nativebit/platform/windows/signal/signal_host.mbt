@@ -289,12 +289,17 @@ pub fn run_signal(
   unified_titlebar~ : Bool = false,
   width~ : Int32 = 900,
   height~ : Int32 = 600,
+  on_close? : () -> Bool,
+  shutdown_reason? : String,
   on_menu_command? : (UInt32, UInt64, UInt32) -> Unit,
 ) -> Unit raise {
   @signal_host.validate_window_size(width, height)
   @host.check_host_protocol(@win.host_protocol_versions())
   let ctx = @win.AppContext::new()
   defer ctx.destroy()
+  if shutdown_reason is Some(reason) {
+    ctx.set_shutdown_reason(reason)
+  }
   // `SignalHost` publishes NBAX v7 packets and takes AX actions by their `packed_id` from the
   // dispatch ledger.
   @host.check_nbax_v7(ctx.shell_caps())
@@ -322,6 +327,8 @@ pub fn run_signal(
         port,
         unified_titlebar~,
         width_pt=Float::from_int(w_px) / s,
+        on_close?,
+        cancel_quit=token => ctx.cancel_quit(token) |> ignore,
         height_pt=Float::from_int(h_px) / s,
         scale=s,
         on_menu_command?,
@@ -332,6 +339,8 @@ pub fn run_signal(
         port,
         unified_titlebar~,
         width_pt=Float::from_int(width),
+        on_close?,
+        cancel_quit=token => ctx.cancel_quit(token) |> ignore,
         height_pt=Float::from_int(height),
         on_menu_command?,
       )

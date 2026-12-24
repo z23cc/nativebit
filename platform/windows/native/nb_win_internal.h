@@ -26,6 +26,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -107,6 +108,16 @@ struct NbWinAppContext {
   std::atomic<int32_t> idle_pump_ticks{0};
   std::atomic<uint32_t> submits_accepted{0};
   DWORD ui_thread_id = 0;
+  // UI-thread only. The ledger owns the single outstanding quit token.
+  std::wstring shutdown_reason;
+  HWND shutdown_blocker = nullptr;
+  bool quitting = false;
+
+  void clear_shutdown_reason() {
+    HWND owner = shutdown_blocker;
+    shutdown_blocker = nullptr;
+    if (owner) ShutdownBlockReasonDestroy(owner);
+  }
 
   NbWinD3D11State *d3d = nullptr;
   NbWinDWriteState *dwrite = nullptr;

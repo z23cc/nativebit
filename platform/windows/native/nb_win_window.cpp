@@ -749,6 +749,24 @@ LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       DragFinish(drop);
       return 0;
     }
+    case WM_QUERYENDSESSION: {
+      NbWinAppContext *app = win->app;
+      if (app->quitting || (lp & ENDSESSION_CRITICAL)) return TRUE;
+      if (!nb_win_ledger_request_quit(app)) return TRUE;
+      if (!app->shutdown_blocker) {
+        const wchar_t *reason = app->shutdown_reason.empty()
+            ? L"Waiting for the application to finish closing." : app->shutdown_reason.c_str();
+        if (ShutdownBlockReasonCreate(hwnd, reason)) app->shutdown_blocker = hwnd;
+      }
+      // No deferred reply in Win32. Never pump application callbacks in the query.
+      return FALSE;
+    }
+    case WM_ENDSESSION:
+      if (wp) {
+        win->app->quitting = true;
+        win->app->clear_shutdown_reason();
+      }
+      return 0;
     case WM_CLOSE:
       // Never destroy behind MoonBit's back: it handles CloseRequested.
       (void)nb_win_ledger_push_signal(win->app, win->window_id, 1U, 0U, 0.0f, 0.0f, false);
@@ -1127,6 +1145,7 @@ void nb_destroy_window_internal(NbWinWindowContext *win, bool unregister) {
   nb_win_d3d11_window_detach(win);
   if (win->hwnd != nullptr) {
     HWND h = win->hwnd;
+    if (app->shutdown_blocker == h) app->clear_shutdown_reason();
     win->hwnd = nullptr;
     SetWindowLongPtrW(h, GWLP_USERDATA, 0);
     DestroyWindow(h);
@@ -1380,6 +1399,13 @@ static int64_t nb_create_peer_window(
 // ---------------------------------------------------------------------------
 
 extern "C" {
+
+void nb_host_app_set_shutdown_reason(int64_t app_handle, const uint16_t *reason, int32_t length) {
+  NbWinAppContext *app = nb_app_from_handle(app_handle);
+  if (!app) return;
+  if (reason && length > 0) app->shutdown_reason.assign(reason, reason + length);
+  else app->shutdown_reason.clear();
+}
 
 int64_t nb_win_window_create_standard(
     int64_t app_handle, const uint8_t *title_utf8, int32_t title_len, int32_t width_pt,

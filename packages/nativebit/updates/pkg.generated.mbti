@@ -36,7 +36,7 @@ pub struct Package {
   feed : String
   public_key : Bytes
 }
-pub fn Package::check(Self, Bytes, Bytes, verify~ : (Bytes, Bytes, Bytes) -> Result[Unit, Failure], now~ : Int64, rolled_back? : String) -> Result[Offer?, Failure]
+pub fn Package::check(Self, Bytes, verify~ : (Bytes, Bytes, Bytes) -> Result[Unit, Failure], now~ : Int64, rolled_back? : String) -> Result[Offer?, Failure]
 pub fn Package::read(Bytes) -> Result[Self, Failure]
 
 // Type aliases

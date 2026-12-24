@@ -91,7 +91,7 @@ fn Call::validate(self : Call) -> Result[Unit, Failure] {
     }
     let cursor = self.event_stream && name == "Last-Event-ID"
     guard valid_name(name[:]) &&
-      !managed(name.to_lower()) &&
+      !managed(name.to_lower(), value) &&
       value.iter().all(c => c >= ' ' && c != '\u007f' && (cursor || c <= '~')) else {
       return Err(Invalid)
     }

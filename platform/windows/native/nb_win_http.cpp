@@ -27,7 +27,7 @@ struct Work {
   HANDLE wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
   HANDLE closed = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   HINTERNET connection = nullptr, request = nullptr;
-  bool registered = false;
+  bool registered = false, identity = false;
   DWORD event = 0, error = 0, count = 0;
   std::string fields;
   std::vector<uint8_t> body;
@@ -165,7 +165,6 @@ int open_request(Work *w) {
   DWORD decompress = WINHTTP_DECOMPRESSION_FLAG_ALL;
   DWORD_PTR context = reinterpret_cast<DWORD_PTR>(w);
   if (!WinHttpSetOption(req, WINHTTP_OPTION_DISABLE_FEATURE, &disable, sizeof(disable)) ||
-      !WinHttpSetOption(req, WINHTTP_OPTION_DECOMPRESSION, &decompress, sizeof(decompress)) ||
       !WinHttpSetOption(req, WINHTTP_OPTION_CONTEXT_VALUE, &context, sizeof(context)))
     return failure(GetLastError());
   // Invert WinHTTP's Windows-1252 header encoding to preserve UTF-8 wire bytes.
@@ -182,6 +181,10 @@ int open_request(Work *w) {
         !WinHttpAddRequestHeaders(req, headers.c_str(), n, WINHTTP_ADDREQ_FLAG_ADD))
       return HTTP_INVALID;
   }
+  for (auto pos = last; pos != text.npos; pos = text.find('\n', pos + 1))
+    if (!_strnicmp(w->fields.c_str() + pos + 1, "Accept-Encoding:", 16)) w->identity = true;
+  if (!w->identity && !WinHttpSetOption(req, WINHTTP_OPTION_DECOMPRESSION, &decompress, sizeof(decompress)))
+    return failure(GetLastError());
   DWORD events = WINHTTP_CALLBACK_FLAG_HANDLES | WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE |
       WINHTTP_CALLBACK_STATUS_WRITE_COMPLETE | WINHTTP_CALLBACK_STATUS_READ_COMPLETE |
       WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE | WINHTTP_CALLBACK_STATUS_REQUEST_ERROR;
@@ -283,6 +286,7 @@ int receive_head(Work *w) {
     WideCharToMultiByte(CP_UTF8, 0, line.c_str(), -1, fields.data() + offset, n, nullptr, nullptr);
     fields.pop_back();
   }
+  if (encoded && w->identity) return HTTP_PROTOCOL;
   if (nb_is_redirect(code)) {
     s->head_limit = static_cast<int>(left);
     if (s->limit >= 0 && expected > 0) {

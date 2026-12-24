@@ -93,7 +93,9 @@ fn Suite::run(
       base + path
     },
     body=if echo { binary } else if post { b"abc" } else { b"" },
-    headers=if post || path == "/cross" {
+    headers=if path.has_prefix("/identity") {
+      [("Accept-Encoding", "identity")]
+    } else if post || path == "/cross" {
       [
         ("Authorization", "Bearer test"),
         ("X-Token", "test"),
@@ -224,6 +226,9 @@ fn Suite::run(
               "progress",
             )
           }
+          if path == "/identity" {
+            require(!headed, "encoded response reached client")
+          }
           if path == "/bad" {
             require(
               !headed && result is Err(Protocol | Network),
@@ -285,6 +290,8 @@ pub fn run(windows~ : Bool) -> Unit {
   suite.run("/big", Err(Limit), 0, limit=50)
   suite.run("/limit", Err(Limit), 7, limit=7)
   suite.run("/headers", Err(Limit), 0, head=100)
+  suite.run("/identity-ok", Ok(()), 8388608)
+  suite.run("/identity", Err(Protocol), 0)
   suite.run("/field", Err(Protocol), 0)
   suite.run("/bad", Err(Protocol), 0)
   suite.run("/jump", Err(Redirect), 0, hops=0)

@@ -162,6 +162,6 @@ python3 -B scripts/nativebit.py update-archive dist/counter.app counter-1.2.3.zi
 python3 -B scripts/nativebit.py update-manifest counter-1.2.3.zip --key "$HOME/update.pem" --out latest.json
 ```
 
-先上传 ZIP（仅存储，最大 256 MiB），再上传同一目录的清单和 `latest.json.sig`。不要改写清单或换行。可加 `--expires` 指定 UTC Unix 秒，默认不过期。旧服务器响应可能掩盖新版本。换密钥时，用旧密钥签发包含新公钥及新地址的过渡版，保留旧地址供落后版本升级。
+先上传 ZIP（仅存储，最大 256 MiB），再在同一目录发布单个清单文件。前 128 个十六进制字符表示签名 r||s，紧跟一个 LF 和已签名的原始 JSON 字节。不要改写清单或换行。可加 `--expires` 指定 UTC Unix 秒，默认不过期。旧服务器响应可能掩盖新版本。换密钥必须换清单地址。回退过的最高版本及以下版本不会再次提供。换密钥时，用旧密钥签发包含新公钥及新地址的过渡版，保留旧地址供落后版本升级。
 
 `platform/updates` 的 `current()` 从本应用读取配置。`updates.Package::check` 接收原始清单字节、分离签名、验证函数 `platform/updates.verify` 和当前 UTC 秒。先用 P-256 和 SHA-256 验证原始字节，再检查应用、平台、版本和期限。没有新版本或已回退的版本返回 `Ok(None)`，不支持的平台使用 `updates.unsupported`。

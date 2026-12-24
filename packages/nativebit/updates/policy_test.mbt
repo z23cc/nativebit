@@ -15,8 +15,7 @@ fn checked(
   reject? : String,
 ) -> Result[@updates.Offer?, @updates.Failure] {
   packaged().check(
-    @utf8.encode(text),
-    Bytes::make(64, 0),
+    Bytes::make(128, 48) + b"\n" + @utf8.encode(text),
     verify=(_, _, _) => Ok(()),
     now=100L,
     rolled_back?=reject,
@@ -31,8 +30,7 @@ test "manifest is verified byte for byte before parsing" {
   let mut calls = 0
   let check = (wire, sig) => {
     pkg.check(
-      wire,
-      sig,
+      sig + b"\n" + wire,
       verify=(key, data, s) => {
         calls += 1
         if key == pkg.public_key && data == junk && s == signature {
@@ -44,12 +42,18 @@ test "manifest is verified byte for byte before parsing" {
       now=0L,
     )
   }
-  assert_true(check(junk, signature) is Err(Unsupported))
+  assert_true(check(junk, Bytes::make(128, 48)) is Err(Unsupported))
   assert_true(check(junk, b"") is Err(BadSignature))
-  assert_true(check(Bytes::make(16385, 0), signature) is Err(BadSignature))
+  assert_true(
+    check(Bytes::make(16385, 0), Bytes::make(128, 48)) is Err(BadSignature),
+  )
   assert_eq(calls, 1)
   assert_true(
-    pkg.check(junk, signature, verify=@updates.unsupported, now=0L)
+    pkg.check(
+      Bytes::make(128, 48) + b"\n" + junk,
+      verify=@updates.unsupported,
+      now=0L,
+    )
     is Err(Unsupported),
   )
 }
@@ -60,6 +64,7 @@ test "numeric versions and rollback suppression allow the next release" {
     checked(valid_manifest)
     is Ok(Some({ version: "2.10.0", size: 10, expires: None, .. })),
   )
+  assert_true(checked(valid_manifest, reject="2.11.0") is Ok(None))
   assert_true(checked(valid_manifest, reject="2.10.0") is Ok(None))
   assert_true(checked(valid_manifest, reject="2.9.1") is Ok(Some(_)))
   for v in ["2.9.0", "1.20.0"] {

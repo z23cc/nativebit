@@ -90,6 +90,8 @@ test "HTTP invalid input before admission and queued byte snapshot" {
       ("x", "\u0000"),
       ("cookie", "v"),
       ("HOST", "x"),
+      ("Accept-Encoding", "gzip"),
+      ("accept-encoding", "identity, br"),
       ("proxy-Authorization", "x"),
       ("Transfer-Encoding", "chunked"),
     ] {

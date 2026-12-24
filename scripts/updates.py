@@ -16,6 +16,7 @@ import sys
 import zipfile
 
 PASS = "NATIVEBIT_UPDATE_PASSPHRASE"
+P256 = bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d030107034200")
 LIMIT = 256 << 20
 NAME = r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}"
 META = "nativebit.update"
@@ -34,6 +35,9 @@ def config(value, version):
         raise ValueError("expected uncompressed P-256 public key in lowercase hex")
     if not re.fullmatch(r"(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}", version):
         raise ValueError("updates require numeric major.minor.patch")
+    der = P256 + bytes.fromhex(key)
+    if openssl("ec", "-pubin", "-inform", "DER", "-pubout", "-outform", "DER", data=der) != der:
+        raise ValueError("noncanonical P-256 public key")
     return value
 
 
@@ -104,8 +108,7 @@ def archive(app, out):
         root = app / "Contents"
         files = ["Info.plist", "Resources/nativebit.info", "Resources/" + META,
                  "MacOS/" + app.stem, "_CodeSignature/CodeResources"]
-        if (root / "Resources/AppIcon.icns").exists():
-            files.append("Resources/AppIcon.icns")
+        files.extend(n for n in ("CodeResources", "Resources/AppIcon.icns") if (root / n).exists())
         assets = root / "Resources/assets"
         if assets.exists():
             files.extend("Resources/assets/" + n for n, _ in bundle.files(assets))
@@ -153,14 +156,14 @@ def archive(app, out):
         raise ValueError("archive exceeds 256 MiB")
 
 
-def openssl(*args, data=b""):
+def openssl(*args, data=b"", env=None):
     tool = shutil.which("openssl")
     if not tool:
         raise ValueError("install OpenSSL and add openssl to PATH")
     # Only pass the secret to OpenSSL, never in argv or diagnostics.
-    result = subprocess.run([tool, *args], input=data, capture_output=True)
+    result = subprocess.run([tool, *args], input=data, capture_output=True, env=env)
     if result.returncode:
-        raise ValueError("OpenSSL failed, check the encrypted key and passphrase")
+        raise ValueError("invalid P-256 public key" if args[0] == "ec" else "OpenSSL failed, check the encrypted key and passphrase")
     return result.stdout
 
 
@@ -193,12 +196,12 @@ def key_command(args):
         password = getpass.getpass("Update key passphrase: ")
     if not 8 <= len(password.encode()) <= 512 or any(c in password for c in "\r\n\0"):
         raise ValueError("use a single-line passphrase of 8 to 512 bytes")
-    os.environ[PASS] = password
+    env = {**os.environ, PASS: password}
     try:
         if args.command == "update-keygen":
             key = openssl("genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:prime256v1",
-                          "-pkeyopt", "ec_param_enc:named_curve", "-aes-256-cbc", "-pass", "env:" + PASS)
-            pub = openssl("pkey", "-passin", "env:" + PASS, "-pubout", "-outform", "DER", data=key)
+                          "-pkeyopt", "ec_param_enc:named_curve", "-aes-256-cbc", "-pass", "env:" + PASS, env=env)
+            pub = openssl("pkey", "-passin", "env:" + PASS, "-pubout", "-outform", "DER", data=key, env=env)
             if not key.startswith(b"-----BEGIN ENCRYPTED PRIVATE KEY-----") or pub[-65] != 4:
                 raise ValueError("OpenSSL did not produce an encrypted P-256 key")
             with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
@@ -208,8 +211,8 @@ def key_command(args):
         with path.open("rb") as f:
             if f.readline(64).strip() != b"-----BEGIN ENCRYPTED PRIVATE KEY-----":
                 raise ValueError("expected an encrypted PKCS#8 signing key")
-        pub = openssl("pkey", "-in", path, "-passin", "env:" + PASS, "-pubout", "-outform", "DER")
-        if pub[:-65] != bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d030107034200"):
+        pub = openssl("pkey", "-in", path, "-passin", "env:" + PASS, "-pubout", "-outform", "DER", env=env)
+        if pub[:-65] != P256:
             raise ValueError("expected a P-256 signing key")
         source = args.archive
         if not re.fullmatch(NAME + r"\.zip", source.name) or not 0 < source.stat().st_size <= LIMIT:
@@ -233,23 +236,13 @@ def key_command(args):
                 raise ValueError("expected positive UTC Unix seconds")
             fields["expires"] = args.expires
         payload = json.dumps(fields, separators=(",", ":")).encode()
-        if len(payload) > 16384:
+        if len(payload) + 129 > 16384:
             raise ValueError("manifest too large")
-        sig = openssl("dgst", "-sha256", "-sign", path, "-passin", "env:" + PASS, data=payload)
-        signature = raw_signature(sig)
+        sig = openssl("dgst", "-sha256", "-sign", path, "-passin", "env:" + PASS, data=payload, env=env)
         with args.out.open("xb") as f:
-            try:
-                with Path(str(args.out) + ".sig").open("xb") as g:
-                    g.write(signature)
-                f.write(payload)
-            except OSError:
-                f.close()
-                args.out.unlink()
-                raise
+            f.write(raw_signature(sig).hex().encode() + b"\n" + payload)
     except zipfile.BadZipFile as exc:
         raise ValueError("invalid ZIP archive") from exc
-    finally:
-        os.environ.pop(PASS, None)
 
 
 def commands(sub):

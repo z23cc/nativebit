@@ -103,7 +103,7 @@ class BundleTests(unittest.TestCase):
         self.icon.write_bytes(png())
         self.marker = self.project / "nativebit.json"
         self.marker.write_text(json.dumps(dict(format=1, app=dict(icon="icon.png"), assets="My files",
-            updates=dict(feed="https://example.org/release.json", publicKey="04"+"aa"*64))))
+            updates=dict(feed="https://example.org/release.json", publicKey="049696b8a909fe9da9d83a0c0f223653ed2311408d649106ff93c312219a01ff8868a9413c4e7c499068dc1d0e6c14df8536df52db6988bc8f9b4b5521dfb69efd"))))
         self.out = self.root / "output"
 
     def test_web_and_invalid_icon(self):

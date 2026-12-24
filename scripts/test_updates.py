@@ -50,7 +50,10 @@ class UpdateAuthorTests(unittest.TestCase):
             z.writestr("example.exe", b"fixture")
         self.run_cli("update-manifest", archive, "--key", "key", "--out", "latest.json")
         manifest = (self.root / "latest.json").read_bytes()
-        signature = (self.root / "latest.json.sig").read_bytes()
+        self.assertFalse((self.root / "latest.json.sig").exists())
+        header, manifest = manifest.split(b"\n", 1)
+        self.assertEqual(len(header), 128)
+        signature = bytes.fromhex(header.decode())
         self.assertEqual(len(signature), 64)
         data = json.loads(manifest)
         self.assertEqual(data["sha256"], hashlib.sha256(archive.read_bytes()).hexdigest())
@@ -109,6 +112,7 @@ int main(void) {
             exe = bundle / "Contents/MacOS/Sample"
             subprocess.run(["codesign", "-s", "-", "--force", bundle], check=True)
             self.run_cli("update-archive", bundle, "app.zip", ok=False)
+            (bundle / "Contents/CodeResources").write_bytes(b"stapled")
             with patch("updates.subprocess.run") as verify:
                 updates.archive(bundle, self.root / "app.zip")
                 self.assertIn("--verify", verify.call_args.args[0])
@@ -119,13 +123,17 @@ int main(void) {
         self.run_cli("update-manifest", "app.zip", "--key", "private.pem", "--out", "latest.json",
                      "--expires", "2000000000")
         with zipfile.ZipFile(self.root / "app.zip") as z:
+            if sys.platform == "darwin":
+                self.assertEqual(z.read("Contents/CodeResources"), b"stapled")
             self.assertTrue(all(i.compress_type == 0 for i in z.infolist()))
-        manifest = json.loads((self.root / "latest.json").read_bytes())
+        manifest = json.loads((self.root / "latest.json").read_bytes()[129:])
         self.assertEqual(manifest["target"], metadata["target"])
         self.assertEqual(manifest["expires"], 2000000000)
 
     def test_feed_restrictions(self):
         import updates
+        with self.assertRaisesRegex(ValueError, "P-256"):
+            updates.config(dict(feed="https://example.org/feed", publicKey="04"+"00"*64), "1.2.3")
         for feed in ["http://example.org", "https://example.org/../app", "https://user@example.org/app",
                      "https://example.org/app?token", "https://example.org//app", "https://example.org/%2e"]:
             with self.assertRaises(ValueError):

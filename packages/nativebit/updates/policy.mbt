@@ -104,15 +104,18 @@ fn integer(value : Json?) -> Int64? {
 /// Times are UTC Unix seconds. Check expiry again before installation.
 pub fn Package::check(
   self : Package,
-  manifest : Bytes,
-  signature : Bytes,
+  feed : Bytes,
   verify~ : Verify,
   now~ : Int64,
   rolled_back? : String,
 ) -> Result[Offer?, Failure] {
-  guard manifest.length() <= 16384 && signature.length() == 64 else {
+  guard feed.length() > 129 && feed.length() <= 16384 && feed[128] == 10 else {
     return Err(BadSignature)
   }
+  let header = @utf8.decode(feed[:128]) catch { _ => return Err(BadSignature) }
+  let signature = @hex.decode(header) catch { _ => return Err(BadSignature) }
+  guard signature.length() == 64 else { return Err(BadSignature) }
+  let manifest = feed[129:].to_owned()
   if verify(self.public_key, manifest, signature) is Err(e) {
     return Err(e)
   }
@@ -151,7 +154,13 @@ pub fn Package::check(
     return Err(BadManifest)
   }
   guard version(self.version) is Some(current) else { return Err(BadPackage) }
-  if next <= current || rolled_back == Some(v) {
+  if rolled_back is Some(floor) {
+    guard version(floor) is Some(previous) else { return Err(BadPackage) }
+    if next <= previous {
+      return Ok(None)
+    }
+  }
+  if next <= current {
     return Ok(None)
   }
   Ok(Some({ version: v, archive, size: size.to_int(), sha256, expires, }))

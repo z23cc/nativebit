@@ -2,6 +2,7 @@
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
+import gzip
 import socket
 import sys
 import ssl
@@ -56,6 +57,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send(self.rfile.read(int(self.headers["Content-Length"])), Set_Cookie="test=yes")
 
     def do_GET(self):
+        if self.path == "/identity-ok":
+            assert self.headers.get("Accept-Encoding") == "identity"
+            return self.send(BIG)
+        if self.path == "/identity":
+            assert self.headers.get("Accept-Encoding") == "identity"
+            return self.send(gzip.compress(b"encoded"), Content_Encoding="gzip")
         if "Cookie" in self.headers:
             return self.send(b"", 400)
         if self.path.startswith("/chain/"):

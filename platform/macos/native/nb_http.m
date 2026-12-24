@@ -203,7 +203,10 @@ static int port(NSURL *url) {
   NbHttpSlot *s = job(task)->slot;
   HTTP_LOCK(s->port);
   if (!s->end && !s->cancelled) {
-    int error = head(s, (NSHTTPURLResponse *)response, false);
+    NSHTTPURLResponse *http = (NSHTTPURLResponse *)response;
+    int error = [job(task)->current valueForHTTPHeaderField:@"Accept-Encoding"] &&
+        [http isKindOfClass:NSHTTPURLResponse.class] && [http valueForHTTPHeaderField:@"Content-Encoding"]
+        ? HTTP_PROTOCOL : head(s, http, false);
     if (error) http_end(s, error);
   }
   bool stop = s->end || s->cancelled;

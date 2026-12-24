@@ -174,12 +174,13 @@ fn check_url(url : String) -> Bool {
 }
 
 ///|
-fn managed(key : String) -> Bool {
+fn managed(key : String, value : String) -> Bool {
+  (key == "accept-encoding" && value != "identity") ||
   key.has_prefix("proxy-") ||
   key.has_prefix("sec-") ||
   [
     "host", "content-length", "transfer-encoding", "connection", "cookie", "keep-alive",
-    "upgrade", "te", "trailer", "expect", "origin", "referer", "accept-encoding",
-    "access-control-request-method", "access-control-request-headers",
+    "upgrade", "te", "trailer", "expect", "origin", "referer", "access-control-request-method",
+    "access-control-request-headers",
   ].contains(key)
 }

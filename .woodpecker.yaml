@@ -1,6 +1,10 @@
 # Linux feedback for DCode. Platform-host jobs remain in GitHub Actions.
+# Candidate branches (verify/*) already run the same tests there.
 when:
-  - event: [push, pull_request, manual]
+  - event: push
+    branch:
+      exclude: verify/*
+  - event: [pull_request, manual]
 
 workspace:
   base: /woodpecker

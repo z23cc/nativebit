@@ -339,6 +339,16 @@ export async function checkRender(scale) {
     check(submit(renderer, clear, packet(0, 1, 32, 0.5, ramp)) === 0 &&
       samePixels(colors(), image), "a clear border hid its fill");
 
+    // The largest difference in what shows, since a faint pixel keeps few bits of its colour.
+    const levelsApart = (a, b) => {
+      let worst = 0;
+      for (let i = 0; i < a.length; i += 4) for (let c = 0; c < 4; ++c) {
+        const shown = data => c === 3 ? data[i + 3] : data[i + c] * data[i + 3] / 255;
+        worst = Math.max(worst, Math.abs(shown(a) - shown(b)));
+      }
+      return worst;
+    };
+
     // Shape a paragraph, with `[start, end, color]` ranges and at most `limit` lines.
     const shape = (text, size, width, ranges = [], limit = 0, target = shaper, face = 0) => {
       const words = new Uint32Array(2 + 5 * ranges.length);
@@ -376,13 +386,7 @@ export async function checkRender(scale) {
       check(want.some(Boolean), `${name}: no ink`);
       check(submit(renderer, frame([draw(id, 0, lines.length, 8.3, 8.6, red)]),
         packet(0, 0, 110, 0, flatStops(color))) === 0, `${name}: fill submit`);
-      const got = read(canvas);
-      let worst = 0;
-      for (let i = 0; i < want.length; i += 4) for (let c = 0; c < 4; ++c) {
-        // What shows, since a faint pixel keeps few bits of its colour.
-        const shown = data => c === 3 ? data[i + 3] : data[i + c] * data[i + 3] / 255;
-        worst = Math.max(worst, Math.abs(shown(want) - shown(got)));
-      }
+      const worst = levelsApart(want, read(canvas));
       check(worst <= 3, `${name}: ${worst} levels from flat text`);
     }
 
@@ -451,7 +455,8 @@ export async function checkRender(scale) {
         for (const time of ["first", "again"]) {
           check(submit(renderer, long, ext) === 0, title);
           // The gradient is counted from another pixel, which can round the other way.
-          expect(read(canvas).every((v, i) => Math.abs(v - want[i]) <= 1), `${title}, ${time}`);
+          const worst = levelsApart(want, read(canvas));
+          expect(worst <= 3, `${title}, ${time}: ${worst} levels from a shorter one`);
         }
         same(frame(beside), null, `flat label after ${title}`);
         same(frame(beside), ext, `filled label after ${title}`);

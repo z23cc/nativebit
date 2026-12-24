@@ -1477,7 +1477,8 @@ fn SceneDriver::apply_key_inner(
           if cur >= 0 && cur < list.total_rows() && !ev.repeat {
             (h.run_row)(list.id(), cur) |> ignore
           }
-        } else if cur >= 0 &&
+        } else if !ev.repeat &&
+          cur >= 0 &&
           list.row_id(cur) is Some(rid) &&
           self.accepted_entry(rid) is Some(e) {
           self.invoke(e, rid)
@@ -1504,7 +1505,9 @@ fn SceneDriver::apply_key_inner(
           }
           // A focused control without an action leaves Space to its keymap.
           if self.accepted_entry(focus) is Some(e) {
-            self.invoke(e, focus)
+            if !ev.repeat {
+              self.invoke(e, focus)
+            }
             self.log.record(L2_5)
             return L2_5
           }

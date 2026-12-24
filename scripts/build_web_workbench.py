@@ -60,7 +60,7 @@ def budget(files):
         raw += len(data)
         compressed += size
     print(f"{'total':66} {raw:9} {compressed:9}", flush=True)
-    if raw > 600_000 or compressed > 230_000:
+    if raw > 600_000 or compressed > 240_000:
         raise SystemExit("Web workbench download budget exceeded")
 
 

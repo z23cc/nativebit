@@ -345,3 +345,18 @@ test "only the selected lines are accepted or reverted" {
   f.frame()
   assert_eq(texts.peek(), ("B\nend\n", "A\nB\nend\n"))
 }
+
+///|
+test "a drag cancelled after new texts gives back the lines, not their old numbers" {
+  let f = fx(w=800.0)
+  let texts = f.scope.signal(long_pair())
+  let v = f.lines_view(() => texts.get())
+  f.pick_rows(v.right.unwrap(), 2.0, 3.0)
+  assert_eq(shown_lines(v), "f new 2-3")
+  f.on_number(v.right.unwrap(), 1.0, Down)
+  texts.set((texts.peek().0, "top\n" + texts.peek().1))
+  f.frame()
+  f.press(@engine.vk_escape) |> ignore
+  f.frame()
+  assert_eq(shown_lines(v), "f new 3-4")
+}

@@ -65,7 +65,7 @@ fn split_lines(s : String) -> Array[String] {
 }
 
 ///|
-test "accepting or reverting lines one by one ends where the hunks end" {
+test "only the lines in the ranges are accepted or reverted" {
   let mut seed = 977
   let random = (n : Int32) => {
     seed = seed * 48271 % 32749
@@ -98,36 +98,6 @@ test "accepting or reverting lines one by one ends where the hunks end" {
     if d.revert_lines(ra, rb) is Some(s) {
       assert_eq(split_lines(s), chosen(d, in_a, i => !in_b(i), false))
     }
-    for accept in [true, false] {
-      let mut from = old
-      let mut to = new
-      let mut steps = 0
-      while true {
-        let d = @diff.compare(from, to)
-        let lines = []
-        for h in d.hunks {
-          for i in h.old_start..<h.old_end {
-            lines.push(((i, i + 1), (0, 0)))
-          }
-          for i in h.new_start..<h.new_end {
-            lines.push(((0, 0), (i, i + 1)))
-          }
-        }
-        if lines.is_empty() {
-          break
-        }
-        let (x, y) = lines[random(lines.length())]
-        if accept {
-          from = d.accept_lines(x, y).unwrap()
-        } else {
-          to = d.revert_lines(x, y).unwrap()
-        }
-        steps += 1
-        assert_true(steps < 40)
-      }
-      assert_eq(from, to)
-      assert_eq(from, if accept { new } else { old })
-    }
     // All lines of one hunk at once are the hunk.
     for i, h in d.hunks {
       let x = (h.old_start, h.old_end)
@@ -144,4 +114,85 @@ test "a line without a line end gets one when another follows" {
   assert_eq(d.accept_lines((0, 0), (1, 2)), Some("a\nb"))
   assert_eq(d.revert_lines((0, 1), (0, 0)), Some("a\na\nb"))
   assert_eq(@diff.compare("a\n", "a\n").accept_lines((0, 1), (0, 1)), None)
+}
+
+///|
+test "the lines of a hunk one by one, in any order, are the hunk" {
+  let mut seed = 4211
+  let random = (n : Int32) => {
+    seed = seed * 48271 % 32749
+    seed % n
+  }
+  let bare = (s : String) => s.trim_end(chars="\n").to_owned()
+  for _ in 0..<150 {
+    // Every line is another one, so that its text names it. The hunks stand apart.
+    let old = []
+    let new = []
+    let mut n = 0
+    let line = () => {
+      n += 1
+      "line \{n}"
+    }
+    for _ in 0..<(1 + random(3)) {
+      if random(3) > 0 {
+        let same = line()
+        old.push(same)
+        new.push(same)
+      }
+      for _ in 0..<random(4) {
+        old.push(line())
+      }
+      for _ in 0..<random(4) {
+        new.push(line())
+      }
+    }
+    let end = () => if random(2) == 0 { "\n" } else { "" }
+    let old = if old.is_empty() { "" } else { old.join("\n") + end() }
+    let new = if new.is_empty() { "" } else { new.join("\n") + end() }
+    let d = @diff.compare(old, new)
+    for i, h in d.hunks {
+      let lines = [
+        ..Array::makei(h.old_end - h.old_start, k => {
+          (true, bare(d.old[h.old_start + k]))
+        }),
+        ..Array::makei(h.new_end - h.new_start, k => {
+          (false, bare(d.new[h.new_start + k]))
+        }),
+      ]
+      for k in 1..<lines.length() {
+        lines.swap(k, random(k + 1))
+      }
+      for accept in [true, false] {
+        let mut from = old
+        let mut to = new
+        for line in lines {
+          let now = @diff.compare(from, to)
+          let source = if line.0 { now.old } else { now.new }
+          for g in now.hunks {
+            let (a, z) = if line.0 {
+              (g.old_start, g.old_end)
+            } else {
+              (g.new_start, g.new_end)
+            }
+            for at in a..<z {
+              if bare(source[at]) == line.1 {
+                let hit = (at, at + 1)
+                let (x, y) = if line.0 { (hit, (0, 0)) } else { ((0, 0), hit) }
+                if accept {
+                  from = now.accept_lines(x, y).unwrap()
+                } else {
+                  to = now.revert_lines(x, y).unwrap()
+                }
+              }
+            }
+          }
+        }
+        if accept {
+          assert_eq(Some(from), d.accept_hunk(i))
+        } else {
+          assert_eq(Some(to), d.revert_hunk(i))
+        }
+      }
+    }
+  }
 }

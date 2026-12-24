@@ -58,6 +58,8 @@ priv struct Section {
   old_at : Int32
   new_at : Int32
   base : UInt64
+  // By hunk, made when first shown. Rows are laid out again for every fold and thread height.
+  pairs : Map[Int32, Array[@diff.Pair]]
 }
 
 ///|
@@ -100,6 +102,8 @@ priv enum Change {
 priv struct DiffState {
   files : @signal.Signal[Array[DiffFile]]
   pick : @signal.Signal[LinePick?]
+  // The selection before the open drag, which a cancelled one gives back.
+  mut undrag : LinePick?
   mut map : LineMap
   comments : DiffComments
   context : Int32
@@ -262,6 +266,7 @@ fn diff_files(
               new_at: 0,
               header: "",
               base: 1UL,
+              pairs: Map([]),
             },
           ],
           added: model.stats.added,
@@ -291,6 +296,7 @@ fn diff_files(
             new_at: h.new_start,
             header: h.header,
             base,
+            pairs: Map([]),
           }
           base += (model.old.length() + model.new.length() + 1).to_uint64()
           s
@@ -716,7 +722,7 @@ fn DiffRows::section(self : DiffRows, s : Section, context : Int32) -> Unit {
     let n = h.old_end - h.old_start
     let m = h.new_end - h.new_start
     if n.min(m) > 0 && n + m <= 2048 {
-      let pairs = model.pairs(i)
+      let pairs = s.pairs.get_or_init(i, () => model.pairs(i))
       if self.right is Some(_) {
         for pair in pairs {
           self.chunk(
@@ -835,6 +841,7 @@ pub fn Ui::diff_view(
   let state : DiffState = {
     files: sc.signal([]),
     pick: sc.signal(None),
+    undrag: None,
     map: LineMap::new(),
     comments: {
       list: comments.unwrap_or(() => []),
@@ -983,6 +990,7 @@ pub fn Ui::diff_view(
     if state.pick.peek() is Some(p) {
       state.pick.set(p.follow(files))
     }
+    state.undrag = state.undrag.bind(p => p.follow(files))
     state.files.set(files)
   })
   let threads = sc.memo(state.comments.list)
@@ -1135,13 +1143,14 @@ pub fn Ui::diff_view(
     }
     if state.comments.goal is Some(key) {
       state.comments.goal = None
+      let to = desired.unwrap_or(y)
       for s in rows.spots {
         let end = s.row +
           state.comments.rows.get_or_default(key, unseen_comment_rows)
         if s.comment.key == key &&
           (
-            s.line_row.to_double() * pane.row_h_pt < pane.y() ||
-            end.to_double() * pane.row_h_pt > pane.y() + viewport_h
+            s.line_row.to_double() * pane.row_h_pt < to ||
+            end.to_double() * pane.row_h_pt > to + viewport_h
           ) {
           desired = Some(s.line_row.to_double() * pane.row_h_pt)
         }

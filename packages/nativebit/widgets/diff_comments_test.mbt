@@ -355,3 +355,44 @@ test "of many threads only those that came near are made" {
   }
   assert_true(t.built.length() < 4)
 }
+
+///|
+test "a line that a fold above the view hides comes into view with its thread" {
+  let f = fx(w=800.0)
+  let t = f.threads([at_line(1UL, After, 9)], viewport_h=220.0)
+  // The bar is in row 4, two rows above the view.
+  t.view.toggle_file(0)
+  f.frame()
+  t.view.toggle_file(0)
+  f.frame()
+  t.view.expand(1, Up)
+  f.frame()
+  t.view.left.scroll.set_offset(0.0, 132.0)
+  f.frame()
+  f.frame()
+  assert_true(t.view.go_to_comment(1UL))
+  for _ in 0..<4 {
+    f.frame()
+  }
+  let y = f.line_y(t.view.left, "9 ")
+  assert_true(y >= 0.0 && f.thread_y(t, 1UL) + 40.0 <= 220.0)
+}
+
+///|
+test "nothing around the threads scrolls, however far they reach over the edge" {
+  let f = fx(w=800.0)
+  let unified = f.scope.signal(false)
+  let t = f.threads(
+    [at_line(1UL, After, 1), at_line(2UL, Before, 2), at_line(3UL, After, 3)],
+    layout=() => if unified.get() { Unified } else { Split },
+    viewport_h=154.0,
+  )
+  t.heights.get(2UL).unwrap().set(400.0)
+  let root = f.scene().find_unique_by_key(2UL)
+  for u in [false, true] {
+    unified.set(u)
+    f.frame()
+    f.frame()
+    assert_eq(f.scene().scroll_limits(root), (0.0, 0.0))
+  }
+}

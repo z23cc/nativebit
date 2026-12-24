@@ -40,23 +40,35 @@ fn Diff::choose(
   let is_old = physical_equal(base, self.old)
   let mut at = 0
   for h in self.hunks {
-    let (start, end) = if is_old {
-      (h.old_start, h.old_end)
+    let before = self.old[h.old_start:h.old_end]
+    let after = self.new[h.new_start:h.new_end]
+    let (start, end, goal) = if is_old {
+      (h.old_start, h.old_end, after)
     } else {
-      (h.new_start, h.new_end)
+      (h.new_start, h.new_end, before)
     }
     for i in at..<start {
       put(base[i])
     }
-    for i in h.old_start..<h.old_end {
-      if old(i) {
-        put(self.old[i])
+    let kept = []
+    for i, line in before {
+      if old(h.old_start + i) {
+        kept.push(line)
       }
     }
-    for i in h.new_start..<h.new_end {
-      if new(i) {
-        put(self.new[i])
+    for i, line in after {
+      if new(h.new_start + i) {
+        kept.push(line)
       }
+    }
+    // A changed hunk that has the lines of the other text is done, and must not leave the end of
+    // its last line as a change.
+    let bare = (s : String) => s.trim_end(chars="\n")
+    let done = kept[:] != base[start:end] &&
+      kept.length() == goal.length() &&
+      kept.iter().zip(goal.iter()).all(p => bare(p.0) == bare(p.1))
+    for line in (if done { goal } else { kept[:] }) {
+      put(line)
     }
     at = end
   }

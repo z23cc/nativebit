@@ -549,8 +549,6 @@ fn Ui::line_strip(
     flex_shrink: 0.0,
     margin_t: -height,
   })
-  // The selection before the press, which a cancelled drag gives back.
-  let mut before : LinePick? = None
   let mut y : Float = 0.0
   let mut open = false
   let drag = () => {
@@ -586,7 +584,8 @@ fn Ui::line_strip(
           .untrack(side)
           .unwrap_or(if b.after > 0 { After } else { Before })
         guard b.number(side) > 0 else { return }
-        before = v.state.pick.peek()
+        let before = v.state.pick.peek()
+        v.state.undrag = before
         open = true
         let grow = (ev.mods & @engine.mod_shift) != 0U &&
           before is Some(p) &&
@@ -606,7 +605,7 @@ fn Ui::line_strip(
       }
       Cancel => {
         if open {
-          view.state.pick.set(before)
+          view.state.pick.set(view.state.undrag)
         }
         open = false
         timer.stop()

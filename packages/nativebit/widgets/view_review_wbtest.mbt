@@ -24,6 +24,7 @@ test "P1-5 wrap fragments borrow the original line including LF" {
   let sc = driver.root_scope()
   let state : DiffState = {
     pick: sc.signal(None),
+    undrag: None,
     map: LineMap::new(),
     comments: {
       list: () => [],

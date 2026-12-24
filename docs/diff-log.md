@@ -66,7 +66,7 @@ let view = ui.diff_view(sc, parent, 402UL, source, viewport_h=450.0,
 
 ### 纯计算和补丁
 
-单独导入 `z23cc/nativebit/diff` 即可使用 `@diff.compare(a, b)`，无需界面或 Signal。每个 LF 都归入它结束的那一行。末行是否换行参与比较，CR 也是内容。`ignore_whitespace=true` 忽略空格、制表符、换页符和 CR，保留 LF 和原始显示文字。`old`、`new`、`hunks` 对外只读。`hunks` 的左右范围均从零开始、左闭右开，`stats` 给出行数。纯函数 `accept_hunk` 和 `revert_hunk` 返回新文本，索引无效时返回 `None`。`accept_lines(old, new)` 和 `revert_lines(old, new)` 只处理两个行范围内的改动：每个改动块里，留下的旧行在前，取来的新行在后。范围内没有改动时返回 `None`。最后一行没有换行符而后面又接上别的行时，补上一个换行符。把一处改动的行逐行接受，不论先后，结果与接受整处改动相同。
+单独导入 `z23cc/nativebit/diff` 即可使用 `@diff.compare(a, b)`，无需界面或 Signal。每个 LF 都归入它结束的那一行。末行是否换行参与比较，CR 也是内容。`ignore_whitespace=true` 忽略空格、制表符、换页符和 CR，保留 LF 和原始显示文字。`old`、`new`、`hunks` 对外只读。`hunks` 的左右范围均从零开始、左闭右开，`stats` 给出行数。纯函数 `accept_hunk` 和 `revert_hunk` 返回新文本，索引无效时返回 `None`。`accept_lines(old, new)` 和 `revert_lines(old, new)` 只处理两个行范围内的改动：每个改动块里，留下的旧行在前，取来的新行在后。范围内没有改动时返回 `None`。最后一行没有换行符而后面又接上别的行时，补上一个换行符。把一处改动的行逐行接受或撤销，不论先后，结果与一次处理整处改动相同。一处改动的内容与目标文本一致后，末行是否换行也以目标文本为准。
 
 `@diff.parse_patch(text)` 读取 git diff、git format-patch 或 diff -u，返回多个 `FilePatch`。把解析结果传给 `Patch(files)` 即可显示节选，行号来自补丁头。保留重命名、复制、新增、删除、模式、二进制标记、引号路径和末行换行信息。`file.apply(source)` 检查位置和原文，返回目标文本。支持 CRLF 补丁。补丁格式错误时捕获 `BadPatch(line, reason)`，原文不匹配时捕获 `SourceMismatch(line, reason)`，行号从 1 开始。二进制载荷只显示状态，不应用。补丁没有完整文件，视图不提供接受和撤销操作。
 

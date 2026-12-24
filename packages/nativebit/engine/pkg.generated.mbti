@@ -526,9 +526,10 @@ pub fn SidecarDecodeError::to_submit_result(Self) -> SubmitResult
 
 // Types and methods
 #derive(Eq, @debug.Debug)
-pub(all) struct AcceptedHitEntry {
+pub struct AcceptedHitEntry {
   id : StableId
-  at : ShownNode
+  layout_rect : @nativebit.Rect
+  map : NodeMap
   has_action : Bool
   action_scope : Int32
   action_slot : Int32
@@ -536,6 +537,7 @@ pub(all) struct AcceptedHitEntry {
   control_flags : UInt32
   has_style_deltas : Bool
   text : NodeMap?
+  // private fields
 }
 
 #derive(Eq, @debug.Debug)
@@ -1212,9 +1214,9 @@ type NodeMap
 pub fn NodeMap::group(Self) -> Self
 pub fn NodeMap::map_point(Self, Float, Float) -> (Float, Float)
 pub fn NodeMap::map_rect(Self, @nativebit.Rect) -> @nativebit.Rect
+pub fn NodeMap::rect_to(Self, Self, @nativebit.Rect) -> @nativebit.Rect
 pub fn NodeMap::same_group(Self, Self) -> Bool
 pub fn NodeMap::scale(Self) -> (Double, Double)
-pub fn NodeMap::unmap_from(Self, Self, @nativebit.Rect) -> @nativebit.Rect
 pub fn NodeMap::unmap_point(Self, Float, Float) -> (Float, Float)
 pub fn NodeMap::unmap_rect(Self, @nativebit.Rect) -> @nativebit.Rect
 pub fn NodeMap::within(Self, Self) -> Self
@@ -1436,7 +1438,7 @@ pub fn Scene::create_text(Self, UInt64, LayoutStyle, String, TextStyle, paint? :
 pub fn Scene::dirty_flags(Self) -> UInt32
 pub fn[T : TextLayoutPort] Scene::discard_if_font_epoch_moved(Self, T, UInt32, Float, Float) -> Bool
 pub fn Scene::discard_presented_on_refusal(Self, SubmitResult) -> Unit
-pub fn Scene::drawn_caret(Self, StableId) -> (StableId, @nativebit.Rect)?
+pub fn Scene::drawn_caret(Self, StableId) -> (NodeMap, @nativebit.Rect)?
 pub fn Scene::draws(Self, DrawnWatch) -> Bool
 pub fn Scene::dump_tree(Self) -> String
 pub fn Scene::duplicate_key_count(Self) -> Int32
@@ -1696,7 +1698,9 @@ pub struct ShownNode {
 }
 pub fn ShownNode::clip_in(Self, NodeMap) -> @nativebit.Rect
 pub fn ShownNode::contains(Self, Float, Float) -> Bool
+pub fn ShownNode::group_rect(Self, @nativebit.Rect) -> @nativebit.Rect
 pub fn ShownNode::local_point(Self, Float, Float) -> (Float, Float)
+pub fn ShownNode::local_rect(Self, @nativebit.Rect) -> @nativebit.Rect
 pub fn ShownNode::rect_in(Self, NodeMap) -> @nativebit.Rect
 pub fn ShownNode::visible_rect(Self) -> @nativebit.Rect?
 pub fn ShownNode::window_point(Self, Float, Float) -> (Float, Float)

@@ -579,17 +579,18 @@ fn DocView::show_caret(
     return true
   }
   let scene = self.driver.scene
-  guard self.driver.settled_node(id) is Some({ map, layout_rect, }) else {
-    return false
-  }
+  guard self.driver.settled_node(id) is Some(n) else { return false }
+  let { level, rect, } = GroupRect::of(n)
   let rect = if scene.text_of(id) is Some(_) {
     let side = self.driver.graph.untrack(() => self.affinity())
-    scene.text_caret_rect(shaper, id, offset, affinity=side)
+    scene
+    .text_caret_rect(shaper, id, offset, affinity=side)
+    .map(caret => n.map.within(level).map_rect(caret))
   } else {
-    Some(layout_rect)
+    Some(rect)
   }
   let scrolled = rect is Some(rect) &&
-    self.driver.scroll_to_rect(id, { map, rect, }, None)
+    self.driver.scroll_to_rect(id, { level, rect, }, None)
   if !scrolled {
     self.reveal = 0
   }

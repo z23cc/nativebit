@@ -92,8 +92,8 @@ fn SceneDriver::reveal_watch(
     caret = typed
     if focus_at is Some(n) && self.accepted >= n {
       focus_at = None
-      if self.scene.accepted_node(now) is Some({ map, layout_rect, }) &&
-        self.reveal_in(hook, now, { map, rect: layout_rect, }) &&
+      if self.scene.accepted_node(now) is Some(n) &&
+        self.reveal_in(hook, now, GroupRect::of(n)) &&
         caret_at is Some(_) {
         // The caret went along: where it is now is only in the next frame.
         caret_at = Some(self.accepted + 1)
@@ -102,9 +102,8 @@ fn SceneDriver::reveal_watch(
     if caret_at is Some(n) && self.accepted >= n {
       caret_at = None
       if self.accepted_caret is Some(_) &&
-        self.scene.drawn_caret(now) is Some((text, rect)) &&
-        self.scene.accepted_node(text) is Some({ map, .. }) {
-        self.reveal_in(hook, now, { map, rect, }) |> ignore
+        self.scene.drawn_caret(now) is Some((level, rect)) {
+        self.reveal_in(hook, now, { level, rect, }) |> ignore
       }
     }
     false
@@ -112,11 +111,27 @@ fn SceneDriver::reveal_watch(
 }
 
 ///|
-/// A rectangle where a node laid it out, and how that node is shown. It goes from node to node in
-/// place of the window's, which of a turned one is larger each time it is turned back.
-priv struct LaidRect {
-  map : @engine.NodeMap
+/// A rectangle where the group of `level` starts from, which is the window when nothing is turned.
+priv struct GroupRect {
+  level : @engine.NodeMap
   rect : @nb.Rect
+}
+
+///|
+fn GroupRect::of(n : @engine.ShownNode) -> GroupRect {
+  { level: n.map.group(), rect: n.rect_in(n.map), }
+}
+
+///|
+/// The same for a node around it. Only a turn between the two makes it larger.
+fn GroupRect::seen_from(
+  self : GroupRect,
+  around : @engine.ShownNode,
+) -> GroupRect {
+  {
+    level: around.map.group(),
+    rect: self.level.rect_to(around.map, self.rect),
+  }
 }
 
 ///|
@@ -125,7 +140,7 @@ fn SceneDriver::reveal_in(
   self : SceneDriver,
   hook : RevealHook,
   id : @engine.StableId,
-  from : LaidRect,
+  from : GroupRect,
 ) -> Bool {
   let around = []
   self.scene.ax_live_is_hidden(id, p => {
@@ -136,37 +151,30 @@ fn SceneDriver::reveal_in(
     false
   })
   |> ignore
+  let mut from = from
   let mut r = from
-  let mut moved = false
   for at in around {
-    guard self.reveal_at(hook, at, r) is Some((to, by)) else { break }
+    guard self.reveal_at(hook, at, r) is Some((view, to)) else { break }
+    from = from.seen_from(view)
     r = to
-    moved = moved || by
   }
-  moved
+  (r.rect.x - from.rect.x).abs() > 0.01 || (r.rect.y - from.rect.y).abs() > 0.01
 }
 
 ///|
-/// Hands `r` to the handler of `at`, `None` without one. The answer is where it will be, and whether
-/// that is somewhere else.
+/// Hands `r` to the handler of `at`, `None` without one. The answer is how `at` is shown, and where
+/// `r` will be.
 fn SceneDriver::reveal_at(
   self : SceneDriver,
   hook : RevealHook,
   at : @engine.StableId,
-  r : LaidRect,
-) -> (LaidRect, Bool)? {
+  r : GroupRect,
+) -> (@engine.ShownNode, GroupRect)? {
   guard hook.nodes.get(pack_id(at)) is Some(handler) &&
     self.scene.accepted_node(at) is Some(view) else {
     return None
   }
-  let { map, layout_rect: box, } = view
-  let was = map.unmap_from(r.map, r.rect)
-  let to = handler(@nb.Rect::new(was.x - box.x, was.y - box.y, was.w, was.h))
-  let rect = @nb.Rect::new(to.x + box.x, to.y + box.y, to.w, to.h)
-  Some(
-    (
-      { map, rect, },
-      (rect.x - was.x).abs() > 0.01 || (rect.y - was.y).abs() > 0.01,
-    ),
-  )
+  let r = r.seen_from(view)
+  let to = handler(view.local_rect(r.rect))
+  Some((view, { ..r, rect: view.group_rect(to), }))
 }

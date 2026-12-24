@@ -48,7 +48,7 @@ fn Scene::offer_wheel(
     let e = self.accepted_hits[i]
     if (at < 0 || e.scrollable) &&
       self.is_valid(e.id) &&
-      e.at.contains(x, y) &&
+      e.contains(x, y) &&
       self.slot_has_ancestor(e.id.idx, root) {
       if at < 0 {
         at = e.id.idx

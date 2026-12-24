@@ -103,12 +103,20 @@ pub fn InspectorSnapshot::pick_node_at(
     if n.exiting || n.inert {
       continue
     }
-    let round_at = ((n.rclip_start << 4) | n.rclip_len).reinterpret_as_uint()
-    let at = n.turned.unwrap_or({
-      ..ShownNode::upright(n.cover, n.clip_cover),
-      finer: FinerHit::of(Some((self.rclip_floats, round_at)), None),
-    })
-    if at.contains(x, y) {
+    let is_at = match n.turned {
+      Some(at) => at.contains(x, y)
+      None =>
+        point_in_rect(x, y, n.clip_cover) &&
+        point_in_rect(x, y, n.cover) &&
+        point_in_rclip_floats(
+          self.rclip_floats,
+          n.rclip_start,
+          n.rclip_len,
+          x,
+          y,
+        )
+    }
+    if is_at {
       return n.id
     }
   }
@@ -124,7 +132,6 @@ fn Scene::collect_inspector_nodes_walk(
   has_stack : Bool,
   accepted_inert_floor : Int32,
   hit_by_pk : Map[UInt64, AcceptedHitEntry],
-  extra_pres_opt : Map[UInt64, ShownNode]?,
   rclip_of_opt : Map[UInt64, UInt32]?,
   spring_counts : Map[UInt64, Int32],
   out : Array[InspectorNode],
@@ -141,20 +148,10 @@ fn Scene::collect_inspector_nodes_walk(
     Some(ar) => ar
     None => @nb.Rect::zero()
   }
-  let hit = hit_by_pk.get(pk).map(e => e.at)
+  let hit = hit_by_pk.get(pk).map(e => e.shown())
   let (cover, clip_cover) = match hit {
     Some(at) => (at.window_rect(), window_clip(at.map.turn, at.clip))
-    None => {
-      let pr = match extra_pres_opt {
-        Some(m) =>
-          match m.get(pk) {
-            Some(r) => r.window_rect()
-            None => layout_rect
-          }
-        None => layout_rect
-      }
-      (pr, @nb.Rect::zero())
-    }
+    None => (self.unlisted_rect(id, layout_rect), @nb.Rect::zero())
   }
   let (rclip_start, rclip_len) = match rclip_of_opt {
     Some(m) =>
@@ -212,7 +209,6 @@ fn Scene::collect_inspector_nodes_walk(
       has_stack,
       accepted_inert_floor,
       hit_by_pk,
-      extra_pres_opt,
       rclip_of_opt,
       spring_counts,
       out,
@@ -266,7 +262,6 @@ pub fn Scene::capture_inspector_report(
   let mut accepted_inert_floor = 0
   let mut layer_count = 0
   let mut negotiated_caps = 0U
-  let mut extra_pres_opt : Map[UInt64, ShownNode]? = None
   let mut rclip_of_opt : Map[UInt64, UInt32]? = None
   let rclip_floats : Array[Float] = []
   let spring_counts : Map[UInt64, Int32] = Map([])
@@ -279,7 +274,6 @@ pub fn Scene::capture_inspector_report(
       layer_count = scold.accepted_layers.length()
       match scold.springs {
         Some(st) => {
-          extra_pres_opt = Some(st.accepted_extra)
           active_spring_count = st.channels.length()
           for ch in st.channels {
             let pk = pack_stable_id(ch.id)
@@ -295,8 +289,8 @@ pub fn Scene::capture_inspector_report(
       match scold.ext {
         Some(ext) => {
           negotiated_caps = ext.negotiated_caps
-          rclip_of_opt = Some(ext.accepted_rclip_of)
-          for f in ext.accepted_rclip_floats {
+          rclip_of_opt = Some(ext.accepted_rounds.of)
+          for f in ext.accepted_rounds.shapes {
             rclip_floats.push(f)
           }
         }
@@ -315,7 +309,6 @@ pub fn Scene::capture_inspector_report(
       has_stack,
       accepted_inert_floor,
       hit_by_pk,
-      extra_pres_opt,
       rclip_of_opt,
       spring_counts,
       nodes,
@@ -407,7 +400,6 @@ fn Scene::collect_ax_scene_nodes_walk(
   has_stack : Bool,
   accepted_inert_floor : Int32,
   hit_by_pk : Map[UInt64, AcceptedHitEntry],
-  extra_pres_opt : Map[UInt64, ShownNode]?,
   out : Array[AxSceneNode],
 ) -> Unit {
   if slot < 0 || slot >= self.alive.length() || !self.alive[slot] {
@@ -423,16 +415,8 @@ fn Scene::collect_ax_scene_nodes_walk(
     None => @nb.Rect::zero()
   }
   let presented_rect = match hit_by_pk.get(pk) {
-    Some(e) => e.at.window_rect()
-    None =>
-      match extra_pres_opt {
-        Some(m) =>
-          match m.get(pk) {
-            Some(r) => r.window_rect()
-            None => layout_rect
-          }
-        None => layout_rect
-      }
+    Some(e) => e.shown().window_rect()
+    None => self.unlisted_rect(id, layout_rect)
   }
   let kind = self.kinds[slot]
   let text = if kind is Text { self.texts[slot] } else { "" }
@@ -454,7 +438,7 @@ fn Scene::collect_ax_scene_nodes_walk(
   let mut c = self.first_child[slot]
   while c >= 0 {
     self.collect_ax_scene_nodes_walk(
-      c, my_idx, has_stack, accepted_inert_floor, hit_by_pk, extra_pres_opt, out,
+      c, my_idx, has_stack, accepted_inert_floor, hit_by_pk, out,
     )
     c = self.next_sibling[c]
   }
@@ -470,17 +454,9 @@ pub fn Scene::collect_ax_scene_nodes(self : Scene) -> Array[AxSceneNode] {
   }
   let mut has_stack = false
   let mut accepted_inert_floor = 0
-  let mut extra_pres_opt : Map[UInt64, ShownNode]? = None
-  match self.cold {
-    Some(scold) => {
-      has_stack = scold.has_layer_stack
-      accepted_inert_floor = scold.accepted_inert_floor
-      match scold.springs {
-        Some(st) => extra_pres_opt = Some(st.accepted_extra)
-        None => ()
-      }
-    }
-    None => ()
+  if self.cold is Some(scold) {
+    has_stack = scold.has_layer_stack
+    accepted_inert_floor = scold.accepted_inert_floor
   }
   let out : Array[AxSceneNode] = []
   if self.is_valid(self.root) {
@@ -490,7 +466,6 @@ pub fn Scene::collect_ax_scene_nodes(self : Scene) -> Array[AxSceneNode] {
       has_stack,
       accepted_inert_floor,
       hit_by_pk,
-      extra_pres_opt,
       out,
     )
   }

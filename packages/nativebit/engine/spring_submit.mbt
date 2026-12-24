@@ -72,6 +72,7 @@ fn Scene::publish_node_snapshot_presented(
   clip : @nb.Rect,
   st_opt : SpringState?,
   turns : FrameTurns,
+  rounds : FrameRounds?,
 ) -> Unit {
   if clip.is_empty() {
     return
@@ -86,7 +87,7 @@ fn Scene::publish_node_snapshot_presented(
     None => None
   }
   // What nothing transforms shares the map of what is around it.
-  let (map, clip) = match self.local_xform_from(xforms_opt, slot) {
+  let (map, clip, rounds) = match self.local_xform_from(xforms_opt, slot) {
     Some(xf) => {
       let { flat, turn, } = around
       let (turn, clip) = self.enter_turn(
@@ -100,9 +101,14 @@ fn Scene::publish_node_snapshot_presented(
         clip,
       )
       let flat = compose_node_affine(flat, abs_x_d, abs_y_d, w_d, h_d, xf)
-      ({ flat, turn, }, clip)
+      let rounds = if turn is Some(_) && rounds is None {
+        no_rounds
+      } else {
+        rounds
+      }
+      ({ flat, turn, }, clip, rounds)
     }
-    None => (around, clip)
+    None => (around, clip, rounds)
   }
   let m = map.flat
   let (px, py, pw, ph) = m.map_rect_d(abs_x_d, abs_y_d, w_d, h_d)
@@ -120,20 +126,10 @@ fn Scene::publish_node_snapshot_presented(
   let scrollable = st.overflow is Clip && (max_sx > 0.0 || max_sy > 0.0)
   let bw_d = max_f(0.0, @nb.sanitize_float(st.border_width)).to_double()
   let child_clip = if st.overflow is Clip {
-    let mut used_frozen = false
-    let mut frozen_c = @nb.Rect::zero()
-    if (flags & ctrl_clip_rounded) != 0U {
-      let pk = pack_stable_id({ idx: slot, gen: self.slot_gen[slot], })
-      match self.accepted_rclip_child_scissor_for(pk) {
-        Some(sc) => {
-          frozen_c = sc
-          used_frozen = true
-        }
-        None => ()
-      }
-    }
-    if used_frozen {
-      frozen_c
+    if (flags & ctrl_clip_rounded) != 0U &&
+      self.cold is Some({ ext: Some({ accepted_rounds, .. }), .. }) &&
+      accepted_rounds.inner.get(self.slot_pack(slot)) is Some(left) {
+      left
     } else {
       let (ix, iy, iw, ih) = m.map_rect_d(
         abs_x_d + bw_d,
@@ -159,17 +155,15 @@ fn Scene::publish_node_snapshot_presented(
   let id : StableId = { idx: slot, gen: self.slot_gen[slot], }
   self.accepted_hits.push({
     id,
-    at: {
-      rect: node_rect,
-      clip,
-      finer: FinerHit::of(self.accepted_rounds(id), map.turn),
-      layout_rect: if m.is_identity() {
-        node_rect
-      } else {
-        laid_out_rect(abs_x_d, abs_y_d, r)
-      },
-      map,
+    rect: node_rect,
+    clip,
+    finer: rounds,
+    layout_rect: if m.is_identity() {
+      node_rect
+    } else {
+      laid_out_rect(abs_x_d, abs_y_d, r)
     },
+    map,
     has_action,
     action_scope: self.action_scope[slot],
     action_slot: self.action_slot[slot],
@@ -195,7 +189,7 @@ fn Scene::publish_node_snapshot_presented(
   let mut c = self.first_child[slot]
   while c >= 0 {
     self.publish_node_snapshot_presented(
-      c, child_ox, child_oy, map, child_clip, st_opt, turns,
+      c, child_ox, child_oy, map, child_clip, st_opt, turns, rounds,
     )
     c = self.next_sibling[c]
   }
@@ -289,6 +283,7 @@ fn Scene::accept_presented(self : Scene, vw : Float, vh : Float) -> Unit {
     st.accepted_extra.clear()
   }
   let turns = scold.accepted_turns
+  let rounds = self.accepted_rounds()
   if scold.has_layer_stack && self.is_valid(self.root) {
     scold.accepted_layers.clear()
     scold.accepted_inert_floor = scold.inert_floor
@@ -309,6 +304,7 @@ fn Scene::accept_presented(self : Scene, vw : Float, vh : Float) -> Unit {
           vp,
           st_opt,
           turns,
+          rounds,
         )
       }
       let hit_end = self.accepted_hits.length()
@@ -340,6 +336,7 @@ fn Scene::accept_presented(self : Scene, vw : Float, vh : Float) -> Unit {
       vp,
       st_opt,
       turns,
+      rounds,
     )
   }
 

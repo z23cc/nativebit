@@ -108,7 +108,7 @@ fn Scene::hit_test_entry_accepted_ext(
     if require_action && !e.has_action && !barrier {
       continue
     }
-    if e.at.contains(x, y) {
+    if e.contains(x, y) {
       return if require_action && !e.has_action { None } else { Some(e) }
     }
   }
@@ -139,7 +139,7 @@ fn Scene::hit_test_click_accepted_ext(
   let y = @nb.sanitize_float(y_pt)
   for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
     let e = self.accepted_hits[i]
-    if !e.at.contains(x, y) {
+    if !e.contains(x, y) {
       continue
     }
     if (e.control_flags & (ctrl_disabled | ctrl_pointer_barrier)) != 0U {
@@ -162,7 +162,7 @@ fn Scene::hit_test_focus_accepted_ext(
   let y = @nb.sanitize_float(y_pt)
   for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
     let e = self.accepted_hits[i]
-    if !e.at.contains(x, y) {
+    if !e.contains(x, y) {
       continue
     }
     if (e.control_flags & (ctrl_disabled | ctrl_pointer_barrier)) != 0U {
@@ -195,7 +195,7 @@ fn Scene::hit_test_interactive_accepted_ext(
     if !interactive {
       continue
     }
-    if e.at.contains(x, y) {
+    if e.contains(x, y) {
       return Some(e)
     }
   }
@@ -220,7 +220,7 @@ pub fn Scene::hit_test_context_menu_candidates_ext(
   let mut top_entry : AcceptedHitEntry? = None
   for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
     let e = self.accepted_hits[i]
-    if !e.at.contains(x, y) {
+    if !e.contains(x, y) {
       continue
     }
     if has_stack && !self.is_node_interactive_in_stack(e.id) {

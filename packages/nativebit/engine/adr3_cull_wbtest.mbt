@@ -581,11 +581,11 @@ test "ADR-3: 1000 clipped rows skip empty clip pairs across all encoders" {
   let (ext, _, _) = scene.encode_ext(64.0, 597.0, 1.0, clear, 0U)
   // Even an early-culled rounded clip records a zero scissor if visited.
   let ext_state = scene.ensure_cold().ensure_ext()
-  assert_eq(ext_state.candidate_rclip_child_scissor.get(last_key), None)
+  assert_eq(ext_state.candidate_rounds.inner.get(last_key), None)
   scene.cull_layout_ordered = false
   ignore(scene.encode_ext(64.0, 597.0, 1.0, clear, 0U))
   assert_eq(
-    ext_state.candidate_rclip_child_scissor.get(last_key),
+    ext_state.candidate_rounds.inner.get(last_key),
     Some(@nb.Rect::zero()),
   )
   scene.cull_layout_ordered = true

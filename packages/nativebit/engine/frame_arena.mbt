@@ -332,9 +332,14 @@ fn MeasureCache2::empty() -> MeasureCache2 {
 /// Prevents `hit_test` from ever reading mutated live tree links, `overflow`, `content_*`,
 /// or unpresented `action_slot`s after a `Retry`.
 #derive(Eq, Debug)
-pub(all) struct AcceptedHitEntry {
+pub struct AcceptedHitEntry {
   id : StableId
-  at : ShownNode
+  /// Those of a `ShownNode`, held here because every scan reads them.
+  priv rect : @nb.Rect
+  priv clip : @nb.Rect
+  priv finer : FrameRounds?
+  layout_rect : @nb.Rect
+  map : NodeMap
   has_action : Bool
   action_scope : Int32
   action_slot : Int32

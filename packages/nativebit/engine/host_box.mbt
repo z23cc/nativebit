@@ -165,8 +165,8 @@ fn host_region(
     return None
   }
   let rounds = []
-  if turn is None && ext.candidate_rclip_of.get(pk) is Some(bits) {
-    let a = ext.candidate_rclip_floats
+  if turn is None && ext.candidate_rounds.of.get(pk) is Some(bits) {
+    let a = ext.candidate_rounds.shapes
     for j in 0..<(bits & 15U).reinterpret_as_int() {
       let i = ((bits >> 4).reinterpret_as_int() + j) * 8
       rounds.push(

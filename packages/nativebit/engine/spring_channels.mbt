@@ -24,7 +24,7 @@ priv struct SpringState {
   last_seen_gen : Array[UInt32]
   exit_done_dispatched : Map[UInt64, Bool]
   mut hover_latched_owner : StableId
-  mut hover_latched_region : ShownNode?
+  mut hover_latched_region : AcceptedHitEntry?
   mut hover_latched_logical_rect : @nb.Rect?
   base_xforms : Map[UInt64, TransformStyle]
   xform_deltas : Map[UInt64, Array[TransformDelta]]

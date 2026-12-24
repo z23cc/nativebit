@@ -9,12 +9,13 @@
 /// A node as one frame shows it.
 #derive(Eq, Debug)
 pub struct ShownNode {
+  priv id : StableId
   /// Its box, and what the clips in its group leave, before the group is turned: in no group both are
   /// the window's.
   priv rect : @nb.Rect
   priv clip : @nb.Rect
-  /// `None` when nothing but these two cuts it.
-  priv finer : FinerHit?
+  /// `None` when nothing but these two can cut it.
+  priv finer : FrameRounds?
   /// Its box in the coordinates it was laid out in, and how those became the window's.
   layout_rect : @nb.Rect
   map : NodeMap
@@ -23,7 +24,20 @@ pub struct ShownNode {
 ///|
 /// A box of the window where it was laid out.
 fn ShownNode::upright(rect : @nb.Rect, clip : @nb.Rect) -> ShownNode {
-  { rect, clip, finer: None, layout_rect: rect, map: upright, }
+  {
+    id: StableId::invalid(),
+    rect,
+    clip,
+    finer: None,
+    layout_rect: rect,
+    map: upright,
+  }
+}
+
+///|
+fn AcceptedHitEntry::shown(self : AcceptedHitEntry) -> ShownNode {
+  let { id, rect, clip, finer, layout_rect, map, .. } = self
+  { id, rect, clip, finer, layout_rect, map, }
 }
 
 ///|
@@ -36,9 +50,12 @@ pub fn ShownNode::window_rect(self : ShownNode) -> @nb.Rect {
 }
 
 ///|
-/// Whether the clips in its group leave any of the node.
-fn ShownNode::is_shown(self : ShownNode) -> Bool {
-  self.rect.intersect(self.clip) is Some(r) && r.w > 0.0 && r.h > 0.0
+/// Whether the clips around the node leave any of it.
+fn AcceptedHitEntry::is_shown(self : AcceptedHitEntry) -> Bool {
+  match self.finer {
+    None => self.rect.intersect(self.clip) is Some(_)
+    Some(finer) => (finer.shows)(self)
+  }
 }
 
 ///|
@@ -46,44 +63,75 @@ fn ShownNode::is_shown(self : ShownNode) -> Bool {
 /// one of two nodes beside each other only where neither is turned yet, so nothing may ask the boxes
 /// that `window_rect` and `visible_rect` put around a turned node.
 pub fn ShownNode::contains(self : ShownNode, x : Float, y : Float) -> Bool {
-  if self.finer is Some(finer) {
-    return (finer.hit)(self, finer, x, y)
-  }
-  point_in_rect(x, y, self.clip) && point_in_rect(x, y, self.rect)
-}
-
-///|
-/// What is asked of a node that round clips cut or that is turned. It brings the function along, so
-/// that a Web module without the two need not carry it.
-priv struct FinerHit {
-  /// The round clips of the frame, eight numbers each, and which of them cut the node in its group:
-  /// the first one times 16, plus how many.
-  rounds : Array[Float]
-  round_at : UInt32
-  hit : (ShownNode, FinerHit, Float, Float) -> Bool
-}
-
-///|
-impl Eq for FinerHit with fn equal(a, b) {
-  a.round_at == b.round_at && a.rounds == b.rounds
-}
-
-///|
-impl Debug for FinerHit with fn to_repr(self) {
-  Debug::to_repr((self.rounds, self.round_at))
-}
-
-///|
-fn FinerHit::of(rounds : (Array[Float], UInt32)?, turn : Turn?) -> FinerHit? {
-  match (rounds, turn) {
-    (None, None) => None
-    (None, _) => Some({ rounds: [], round_at: 0, hit: finer_hit, })
-    (Some((rounds, round_at)), _) => Some({ rounds, round_at, hit: finer_hit, })
+  match self.finer {
+    None => point_in_rect(x, y, self.clip) && point_in_rect(x, y, self.rect)
+    Some(finer) => finer.let_through(self, x, y)
   }
 }
 
 ///|
-let finer_hit : (ShownNode, FinerHit, Float, Float) -> Bool = (n, finer, x, y) => {
+/// `ShownNode::contains`, without a node to make for each one of a scan.
+fn AcceptedHitEntry::contains(
+  self : AcceptedHitEntry,
+  x : Float,
+  y : Float,
+) -> Bool {
+  match self.finer {
+    None => point_in_rect(x, y, self.clip) && point_in_rect(x, y, self.rect)
+    Some(finer) => (finer.hit)(self, x, y)
+  }
+}
+
+///|
+/// The round clips of one frame. They bring along the function that asks them, and that knows turns
+/// too, so that a Web module without the two need not carry it.
+priv struct FrameRounds {
+  /// Eight numbers each.
+  shapes : Array[Float]
+  /// Which of them cut a node in its group: the first one times 16, plus how many.
+  of : Map[UInt64, UInt32]
+  /// What a node with one leaves of the clip around it.
+  inner : Map[UInt64, @nb.Rect]
+  hit : (AcceptedHitEntry, Float, Float) -> Bool
+  /// `AcceptedHitEntry::is_shown`.
+  shows : (AcceptedHitEntry) -> Bool
+}
+
+///|
+fn FrameRounds::new() -> FrameRounds {
+  {
+    shapes: [],
+    of: Map([]),
+    inner: Map([]),
+    hit: (e, x, y) => e.shown().contains(x, y),
+    shows: e => {
+      e.rect.intersect(e.clip) is Some(r) &&
+      e.map.turn.map_or(true, t => t.shows(r))
+    },
+  }
+}
+
+///|
+/// For what is turned in a frame without any.
+let no_rounds : FrameRounds? = Some(FrameRounds::new())
+
+///|
+impl Eq for FrameRounds with fn equal(a, b) {
+  physical_equal(a, b) || (a.of == b.of && a.shapes == b.shapes)
+}
+
+///|
+impl Debug for FrameRounds with fn to_repr(self) {
+  Debug::to_repr(self.shapes)
+}
+
+///|
+fn FrameRounds::let_through(
+  self : FrameRounds,
+  n : ShownNode,
+  x : Float,
+  y : Float,
+) -> Bool {
   let (x, y) = match n.map.turn {
     Some(t) => {
       let (x, y) = (x.to_double(), y.to_double())
@@ -95,26 +143,30 @@ let finer_hit : (ShownNode, FinerHit, Float, Float) -> Bool = (n, finer, x, y) =
   }
   point_in_rect(x, y, n.clip) &&
   point_in_rect(x, y, n.rect) &&
-  point_in_rclip_floats(
-    finer.rounds,
-    (finer.round_at >> 4).reinterpret_as_int(),
-    (finer.round_at & 15U).reinterpret_as_int(),
-    x,
-    y,
-  )
+  (match self.of.get(pack_stable_id(n.id)) {
+    Some(at) =>
+      point_in_rclip_floats(
+        self.shapes,
+        (at >> 4).reinterpret_as_int(),
+        (at & 15U).reinterpret_as_int(),
+        x,
+        y,
+      )
+    None => true
+  })
 }
 
 ///|
 /// Its box where the group that `level` is of starts from. That group has to be around the node.
 pub fn ShownNode::rect_in(self : ShownNode, level : NodeMap) -> @nb.Rect {
-  self.map.within(level).map_rect(self.layout_rect)
+  self.map.rect_to(level, self.rect)
 }
 
 ///|
 /// What the clips around the node leave, where `group` starts from. What `group` is of has to be
 /// around the node.
 pub fn ShownNode::clip_in(self : ShownNode, group : NodeMap) -> @nb.Rect {
-  self.map.group().within(group).map_rect(self.clip)
+  self.map.rect_to(group, self.clip)
 }
 
 ///|
@@ -124,8 +176,36 @@ pub fn ShownNode::local_point(
   x : Float,
   y : Float,
 ) -> (Float, Float) {
-  let (x, y) = self.map.unmap_point(x, y)
-  (x - self.layout_rect.x, y - self.layout_rect.y)
+  let (x, y) = self.map.group().unmap_point(x, y)
+  let { x, y, .. } = self.local_rect(@nb.Rect::new(x, y, 0.0, 0.0))
+  (x, y)
+}
+
+///|
+/// A box where the group of the node starts from, seen from the top left corner of the node and in its
+/// own points.
+pub fn ShownNode::local_rect(self : ShownNode, r : @nb.Rect) -> @nb.Rect {
+  let sx = Float::from_double(self.map.flat.sx)
+  let sy = Float::from_double(self.map.flat.sy)
+  @nb.Rect::new(
+    (r.x - self.rect.x) / sx,
+    (r.y - self.rect.y) / sy,
+    r.w / sx,
+    r.h / sy,
+  )
+}
+
+///|
+/// The way back from `local_rect`.
+pub fn ShownNode::group_rect(self : ShownNode, r : @nb.Rect) -> @nb.Rect {
+  let sx = Float::from_double(self.map.flat.sx)
+  let sy = Float::from_double(self.map.flat.sy)
+  @nb.Rect::new(
+    self.rect.x + r.x * sx,
+    self.rect.y + r.y * sy,
+    r.w * sx,
+    r.h * sy,
+  )
 }
 
 ///|
@@ -135,7 +215,8 @@ pub fn ShownNode::window_point(
   x : Float,
   y : Float,
 ) -> (Float, Float) {
-  self.map.map_point(self.layout_rect.x + x, self.layout_rect.y + y)
+  let { x, y, .. } = self.group_rect(@nb.Rect::new(x, y, 0.0, 0.0))
+  self.map.group().map_point(x, y)
 }
 
 ///|
@@ -235,23 +316,21 @@ fn Scene::is_zoomed(self : Scene, slot : Int32) -> Bool {
 /// away is worked out here from its transforms, so what was laid out or scrolled since counts.
 pub fn Scene::accepted_node(self : Scene, id : StableId) -> ShownNode? {
   guard self.is_valid(id) && self.accepted_frame_id != 0U else { return None }
+  let (w, h) = (self.accepted_viewport_w_pt, self.accepted_viewport_h_pt)
+  let vp = @nb.Rect::new(0.0, 0.0, w, h)
+  Some(self.kept_node(id).unwrap_or_else(() => self.shown_accepted(id, vp)))
+}
+
+///|
+/// `id` where the last accepted frame itself kept it.
+fn Scene::kept_node(self : Scene, id : StableId) -> ShownNode? {
   for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
-    let e = self.accepted_hits[i]
-    if e.id == id {
-      return Some(e.at)
+    if self.accepted_hits[i].id == id {
+      return Some(self.accepted_hits[i].shown())
     }
   }
-  if self.cold is Some({ springs: Some(st), .. }) &&
-    st.accepted_extra.get(pack_stable_id(id)) is Some(n) {
-    return Some(n)
-  }
-  let vp = @nb.Rect::new(
-    0.0,
-    0.0,
-    self.accepted_viewport_w_pt,
-    self.accepted_viewport_h_pt,
-  )
-  Some(self.shown_accepted(id, vp))
+  guard self.cold is Some({ springs: Some(st), .. }) else { return None }
+  st.accepted_extra.get(pack_stable_id(id))
 }
 
 ///|
@@ -262,7 +341,31 @@ fn Scene::shown_accepted(
   vp : @nb.Rect,
 ) -> ShownNode {
   let shown = self.shown_in(id.idx, self.accepted_xforms(), vp)
-  { ..shown, finer: FinerHit::of(self.accepted_rounds(id), shown.map.turn), }
+  let rounds = self.accepted_rounds()
+  if rounds is None {
+    shown
+  } else {
+    { ..shown, finer: rounds, }
+  }
+}
+
+///|
+/// The boxes in the window of the nodes that the last accepted frame has no hit entry of: a clip cut
+/// them away, or their layer takes no input.
+fn Scene::unlisted_rect(
+  self : Scene,
+  id : StableId,
+  laid_out : @nb.Rect,
+) -> @nb.Rect {
+  guard self.cold is Some({ springs: Some(st), .. }) &&
+    self.accepted_frame_id != 0U else {
+    return laid_out
+  }
+  match st.accepted_extra.get(pack_stable_id(id)) {
+    Some(n) => n.window_rect()
+    None if st.accepted_local_xforms.is_empty() => laid_out
+    None => self.shown_accepted(id, @nb.Rect::zero()).window_rect()
+  }
 }
 
 ///|
@@ -316,9 +419,14 @@ fn Scene::shown_in(
     Float::from_double(fh),
   )
   {
+    id: { idx: slot, gen: self.slot_gen[slot], },
     rect,
     clip,
-    finer: FinerHit::of(None, turn),
+    finer: if turn is None {
+      None
+    } else {
+      no_rounds
+    },
     layout_rect: laid_out_rect(x, y, r),
     map: { flat, turn, },
   }
@@ -335,9 +443,9 @@ fn Scene::settled(self : Scene, slot : Int32, vp : @nb.Rect) -> ShownNode {
 }
 
 ///|
-/// The box of `id` from the top left corner of `around`, a node around it, in the points of `around`,
-/// once every spring has settled. Turns between the two make it larger, and those further out do not
-/// count: this is what a scroller has to move by.
+/// The box of `id` from the top left corner of `around`, a node around it, in the points of `around`:
+/// what a scroller has to move by. It is where both were laid out. Only when a node between the two
+/// is turned it is the box that shows it, once every spring has settled.
 pub fn Scene::rect_within(
   self : Scene,
   id : StableId,
@@ -346,8 +454,12 @@ pub fn Scene::rect_within(
   guard self.is_valid(id) && self.is_valid(around) else { return None }
   let n = self.settled(id.idx, @nb.Rect::zero())
   let at = self.settled(around.idx, @nb.Rect::zero())
-  let r = at.map.unmap_from(n.map, n.layout_rect)
-  Some({ ..r, x: r.x - at.layout_rect.x, y: r.y - at.layout_rect.y, })
+  if n.map.same_group(at.map) &&
+    self.abs_rect(id) is Some(r) &&
+    self.abs_rect(around) is Some(o) {
+    return Some({ ..r, x: r.x - o.x, y: r.y - o.y, })
+  }
+  Some(at.local_rect(n.rect_in(at.map)))
 }
 
 ///|

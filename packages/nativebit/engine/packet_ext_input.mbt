@@ -262,7 +262,7 @@ pub fn Scene::cancel_active_pointer_and_hover(self : Scene) -> UInt32 {
 /// Cold Runtime-only helper — unreachable from `examples/web_preview` (0 B / 0 funcs).
 pub fn Scene::captured_rect(self : Scene) -> @nb.Rect {
   if self.is_valid(self.captured_pointer) && self.captured_hit is Some(e) {
-    e.at.window_rect()
+    e.shown().window_rect()
   } else {
     @nb.Rect::zero()
   }

@@ -155,18 +155,15 @@ pub fn[T : TextLayoutPort] Scene::text_glyph_at(
 }
 
 ///|
-/// The caret that `id` is drawn with, and the node of its text, whose layout the caret is in.
-pub fn Scene::drawn_caret(self : Scene, id : StableId) -> (StableId, @nb.Rect)? {
-  guard self.laid_out_text(id) is Some((slot, _, x, y)) &&
+/// The caret that the last accepted frame drew in `id`, where its group starts from, and that group:
+/// by the map of the text, for glyphs can keep their size where boxes do not.
+pub fn Scene::drawn_caret(self : Scene, id : StableId) -> (NodeMap, @nb.Rect)? {
+  guard self.laid_out_text(id) is Some((slot, _, _, _)) &&
     self.text_overlays.get(slot) is Some({ caret_rect: Some(r), .. }) else {
     return None
   }
-  Some(
-    (
-      { idx: slot, gen: self.slot_gen[slot], },
-      @nb.Rect::new(x + r.x, y + r.y, r.w, r.h),
-    ),
-  )
+  let (text, _) = self.text_in(slot, self.accepted_xforms(), @nb.Rect::zero())
+  Some((text.group(), text.flat.map_rect(r)))
 }
 
 ///|
@@ -224,9 +221,9 @@ pub fn[T : TextLayoutPort] Scene::paint_text_selection(
   )
   guard clip.w > 0.0 && clip.h > 0.0 else { return }
   // The lines are where layout put them, and the clip is where the window shows them.
-  let shown = map.within(map.group()).unmap_rect(clip)
-  let top = shown.y - ty
-  let floor = shown.y + shown.h - ty
+  let flat = map.within(map.group())
+  let top = flat.unmap_point(clip.x, clip.y).1 - ty
+  let floor = flat.unmap_point(clip.x, clip.y + clip.h).1 - ty
   let text = self.texts[slot]
   let lo = align_utf16_down(text, start)
   let hi = align_utf16_up(text, end)

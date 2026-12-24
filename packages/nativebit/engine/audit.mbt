@@ -351,12 +351,12 @@ fn Scene::audit_interactive_geometry(
     if !is_interactive {
       continue
     }
-    match e.at.rect.intersect(e.at.clip) {
+    match e.rect.intersect(e.clip) {
       Some(cr) =>
         if cr.w > 0.0 && cr.h > 0.0 {
           boxes.push({
             id: e.id,
-            map: e.at.map,
+            map: e.map,
             x0: cr.x,
             y0: cr.y,
             x1: cr.x + cr.w,

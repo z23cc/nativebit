@@ -117,7 +117,7 @@ priv struct AcceptedLayerEntry {
   at : ShownNode
   anchor_id : StableId
   anchor_region : ShownNode?
-  regions : Array[ShownNode]
+  regions : Array[AcceptedHitEntry]
   action_scope : Int32
   action_slot : Int32
 }
@@ -884,8 +884,8 @@ fn Scene::collect_layer_regions(
   layer_slot : Int32,
   hit_start : Int32,
   hit_end : Int32,
-) -> Array[ShownNode] {
-  let out : Array[ShownNode] = []
+) -> Array[AcceptedHitEntry] {
+  let out : Array[AcceptedHitEntry] = []
   let mut hi = hit_start
   let limit = if hit_end < self.accepted_hits.length() {
     hit_end
@@ -902,9 +902,9 @@ fn Scene::collect_layer_regions(
       hi = hi + 1
       continue
     }
-    let at = self.accepted_hits[hi].at
-    if at.is_shown() {
-      out.push(at)
+    let e = self.accepted_hits[hi]
+    if e.is_shown() {
+      out.push(e)
     }
     hi = hi + 1
   }
@@ -942,7 +942,7 @@ fn AcceptedLayerEntry::contains(
   if self.regions.is_empty() {
     self.at.contains(x_pt, y_pt)
   } else {
-    self.regions.any(at => at.contains(x_pt, y_pt))
+    self.regions.any(e => e.contains(x_pt, y_pt))
   }
 }
 

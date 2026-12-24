@@ -1310,13 +1310,19 @@ fn SceneDriver::line_step(
       .within(level)
       .map_rect(@nb.Rect::new(box.x + x, at.y, 0.0, at.h))
     if self.next_text(shown, (i, id), level, line, forward) is Some((j, id)) &&
-      self.settled_node(id) is Some({ map, layout_rect: box, }) {
-      let x = if map.same_group(level) {
-        map.within(level).unmap_point(line.x, 0.0).0
-      } else {
-        box.x + x
+      self.settled_node(id) is Some({ map, layout_rect: box, } as n) {
+      let past = (r : @nb.Rect) => {
+        if forward {
+          r.y - 1.0
+        } else {
+          r.y + r.h + 1.0
+        }
       }
-      let y = if forward { box.y - 1.0 } else { box.y + box.h + 1.0 }
+      let (x, y) = if map.same_group(level) {
+        map.within(level).unmap_point(line.x, past(n.rect_in(level)))
+      } else {
+        (box.x + x, past(box))
+      }
       if scene.text_caret_at(shaper, id, x, y) is Some((pos, side)) {
         let pos = character_start((items.text)(j), pos)
         return ((j, pos, side), Some(x - box.x))
@@ -1426,7 +1432,8 @@ fn SceneDriver::next_text(
 }
 
 ///|
-/// Whether two texts are in boxes laid out side by side, looked at where their ancestors part.
+/// Whether two texts are in boxes that stand side by side, looked at where their ancestors part. When
+/// one of those boxes is turned and the other not, where they were laid out counts.
 fn SceneDriver::is_beside(
   self : SceneDriver,
   a : @engine.StableId,
@@ -1448,9 +1455,16 @@ fn SceneDriver::is_beside(
       below = engine_unpack(p)
       return false
     }
-    beside = scene.abs_rect(other) is Some(r) &&
-      scene.abs_rect(below) is Some(s) &&
-      share_height(r, s) &&
+    guard self.settled_node(other) is Some(m) &&
+      self.settled_node(below) is Some(n) else {
+      return true
+    }
+    let (r, s) = if m.map.same_group(n.map) {
+      (m.rect_in(m.map), n.rect_in(n.map))
+    } else {
+      (m.layout_rect, n.layout_rect)
+    }
+    beside = share_height(r, s) &&
       (r.x + r.w <= s.x + 0.5 || s.x + s.w <= r.x + 0.5)
     true
   })
@@ -1490,7 +1504,9 @@ fn SceneDriver::reveal_text(
     }
     _ => None
   }
-  self.scroll_to_rect(id, { map, rect: caret, }, hook) |> ignore
+  let level = map.group()
+  let rect = map.within(level).map_rect(caret)
+  self.scroll_to_rect(id, { level, rect, }, hook) |> ignore
 }
 
 ///|
@@ -1498,7 +1514,7 @@ fn SceneDriver::reveal_text(
 fn SceneDriver::scroll_to_rect(
   self : SceneDriver,
   id : @engine.StableId,
-  from : LaidRect,
+  from : GroupRect,
   hook : RevealHook?,
 ) -> Bool {
   let scene = self.scene
@@ -1508,8 +1524,10 @@ fn SceneDriver::scroll_to_rect(
     let around = engine_unpack(p)
     if scene.scroll_limits(around) != (0.0, 0.0) &&
       scene.scroll_offset_d(around) is Some((sx, sy)) &&
-      self.settled_node(around) is Some({ map, layout_rect: box, }) {
-      let seen = map.unmap_from(at.map, at.rect)
+      self.settled_node(around) is Some(view) {
+      let { level, rect: box, } = GroupRect::of(view)
+      let { rect: seen, .. } = at.seen_from(view)
+      let (kx, ky) = view.map.scale()
       let by = (start : Float, length : Float, view : Float) => {
         scroll_delta(
           start.to_double(),
@@ -1520,22 +1538,22 @@ fn SceneDriver::scroll_to_rect(
       }
       scene.apply_scroll_request(
         around,
-        sx + by(seen.x - box.x, seen.w, box.w),
-        sy + by(seen.y - box.y, seen.h, box.h),
+        sx + by(seen.x - box.x, seen.w, box.w) / kx,
+        sy + by(seen.y - box.y, seen.h, box.h) / ky,
       )
       |> ignore
       if scene.scroll_offset_d(around) is Some((nx, ny)) {
         scrolled = scrolled || nx != sx || ny != sy
         let rect = @nb.Rect::new(
-          seen.x - Float::from_double(nx - sx),
-          seen.y - Float::from_double(ny - sy),
+          seen.x - Float::from_double((nx - sx) * kx),
+          seen.y - Float::from_double((ny - sy) * ky),
           seen.w,
           seen.h,
         )
-        at = { map, rect, }
+        at = { level, rect, }
       }
     }
-    if hook is Some(h) && self.reveal_at(h, around, at) is Some((to, _)) {
+    if hook is Some(h) && self.reveal_at(h, around, at) is Some((_, to)) {
       at = to
     }
     false

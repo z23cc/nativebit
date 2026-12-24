@@ -2,8 +2,8 @@
 /// Single-producer presentation + capability-negotiated `NBEX` v1 encoder
 /// (`docs/phase2-p211-inspector-spec.md` §3.1, §4.1).
 /// Returns `(base_v1_bytes, sidecar_bytes, sidecar_required_caps)`.
-/// Freezes both intersected child hardware scissors (`candidate_rclip_child_scissor`) and
-/// unsnapped rounded clip chains (`candidate_rclip_of` / `candidate_rclip_floats`) to be
+/// Freezes both intersected child hardware scissors and unsnapped rounded clip chains
+/// (`candidate_rounds`) to be
 /// atomically promoted strictly on `SubmitResult::Accepted`.
 ///
 /// `surface_revs` are the revisions of the surfaces shown, by `SurfaceRef::pack`: a box that blurs
@@ -54,7 +54,7 @@ fn[H : HostPass] Scene::encode_pass(
   let ext = scold.ensure_ext()
   ext.candidate_frame_id = 0U
   ext.candidate_caps_used = effective_caps
-  ext.reset_candidate_rounds()
+  ext.candidate_rounds = FrameRounds::new()
   ext.strokes_rise = self.prune_strokes()
   ext.strokes_shown = self.accepted_strokes()
   ext.strokes_next = None
@@ -173,6 +173,7 @@ fn[H : HostPass] Scene::encode_node_ext(
   }
 
   if local_xf is Some(xf) &&
+    xf.turns() &&
     self.open_turn(
       turn,
       slot,
@@ -297,21 +298,22 @@ fn[H : HostPass] Scene::encode_node_ext(
   }
   let total_rclips = anc_count + (if has_own_outer { 1 } else { 0 })
   if total_rclips > 0 {
-    let start_shape = ext.candidate_rclip_floats.length() / 8
+    let shapes = ext.candidate_rounds.shapes
+    let start_shape = shapes.length() / 8
     for f in active_rclips {
-      ext.candidate_rclip_floats.push(f)
+      shapes.push(f)
     }
     if has_own_outer {
-      ext.candidate_rclip_floats.push(own_x)
-      ext.candidate_rclip_floats.push(own_y)
-      ext.candidate_rclip_floats.push(own_w)
-      ext.candidate_rclip_floats.push(own_h)
-      ext.candidate_rclip_floats.push(own_rtl)
-      ext.candidate_rclip_floats.push(own_rtr)
-      ext.candidate_rclip_floats.push(own_rbr)
-      ext.candidate_rclip_floats.push(own_rbl)
+      shapes.push(own_x)
+      shapes.push(own_y)
+      shapes.push(own_w)
+      shapes.push(own_h)
+      shapes.push(own_rtl)
+      shapes.push(own_rtr)
+      shapes.push(own_rbr)
+      shapes.push(own_rbl)
     }
-    ext.candidate_rclip_of[pk] = (start_shape.reinterpret_as_uint() << 4) |
+    ext.candidate_rounds.of[pk] = (start_shape.reinterpret_as_uint() << 4) |
       (total_rclips.reinterpret_as_uint() & 0xFU)
   }
 
@@ -417,7 +419,7 @@ fn[H : HostPass] Scene::encode_node_ext(
         Some(t) => {
           let own : PixelClip = { x0: px0, y0: py0, x1: px1, y1: py1, }
           own.points(scale_d).intersect(clip.points(scale_d)) is Some(seen) &&
-          t.shows(seen)
+          t.shows(seen, own=active_rclips)
         }
         None => true
       }) {
@@ -585,7 +587,7 @@ fn[H : HostPass] Scene::encode_node_ext(
     // which is still scissored to `child_clip`. Publishing the same zero child scissor keeps
     // `publish_node_snapshot_presented` reading exactly what the empty-clip path left it.
     if is_opt_in_rounded {
-      ext.candidate_rclip_child_scissor[pk] = @nb.Rect::zero()
+      ext.candidate_rounds.inner[pk] = @nb.Rect::zero()
     }
     return
   }
@@ -606,7 +608,7 @@ fn[H : HostPass] Scene::encode_node_ext(
       // Collapsed-axis empty clip guard (`docs/phase2-p211-inspector-spec.md` §3.1.2)
       if iw <= 0.0 || ih <= 0.0 {
         enc.push_clip(0, 0, 0, 0)
-        ext.candidate_rclip_child_scissor[pk] = @nb.Rect::zero()
+        ext.candidate_rounds.inner[pk] = @nb.Rect::zero()
         enc.pop_clip()
         return
       }
@@ -626,12 +628,12 @@ fn[H : HostPass] Scene::encode_node_ext(
         turn, clip, raw_cx0, raw_cy0, raw_cx1, raw_cy1,
       )
       if child_clip.is_empty() {
-        ext.candidate_rclip_child_scissor[pk] = @nb.Rect::zero()
+        ext.candidate_rounds.inner[pk] = @nb.Rect::zero()
         enc.pop_clip()
         return
       }
       // Freeze the actual intersected hardware scissor for descendants (preserving self e.clip = inherited_clip).
-      ext.candidate_rclip_child_scissor[pk] = child_clip.points(scale_d)
+      ext.candidate_rounds.inner[pk] = child_clip.points(scale_d)
       let half_min_px = (if iw < ih { iw } else { ih }) * 0.5
       let ir_tl = clamp_d_ext(
         max_d(0.0, rp.radius.tl.to_double() * min_ms_d * scale_d - bw_px),

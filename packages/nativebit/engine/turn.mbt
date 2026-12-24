@@ -211,16 +211,19 @@ fn Turn::window_box(self : Turn, r : @nb.Rect) -> @nb.Rect {
 }
 
 ///|
-/// The clip the group begins with: the upright box around what cuts it, so it can hold too much.
-fn Turn::flat_clip(self : Turn) -> @nb.Rect {
+/// The clip the group begins with: the upright box around what cuts it and a pixel more. It holds
+/// too much, and never decides about an edge: `is_open_at` and `shows` do.
+fn Turn::flat_clip(self : Turn, scale : Double) -> @nb.Rect {
   guard !self.around.is_empty() else { return @nb.Rect::zero() }
-  turned_box(self.around, (x, y) => {
+  let r = turned_box(self.around, (x, y) => {
     let (x, y) = match self.outer {
       Some(o) => o.window_point(x, y)
       None => (x, y)
     }
     self.flat_point(x, y)
   })
+  let more = Float::from_double(1.0 / scale)
+  @nb.Rect::new(r.x - more, r.y - more, r.w + more * 2.0, r.h + more * 2.0)
 }
 
 ///|
@@ -249,17 +252,18 @@ fn Turn::is_open_at(self : Turn, x : Double, y : Double) -> Bool {
 }
 
 ///|
-/// Whether what is around the group leaves any of `r`, a box in its flat points. Where a round clip
-/// only just cuts it off, it counts as shown.
-fn Turn::shows(self : Turn, r : @nb.Rect) -> Bool {
+/// Whether what is around the group, and the round clips `own` in it, leave any of `r`, a box in its
+/// flat points. What only several clips together hide can count as shown.
+fn Turn::shows(self : Turn, r : @nb.Rect, own~ : Array[Float] = []) -> Bool {
   let (x, y) = (r.x.to_double(), r.y.to_double())
   let (w, h) = (r.w.to_double(), r.h.to_double())
-  self.shows_shape([(x, y), (x + w, y), (x + w, y + h), (x, y + h)])
+  let corners = [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]
+  self.shows_shape(cut_by_rounds(corners, own))
 }
 
 ///|
-fn Turn::shows_shape(self : Turn, corners : Array[(Double, Double)]) -> Bool {
-  let mut shape = corners.map(p => {
+fn Turn::shows_shape(self : Turn, shape : Array[(Double, Double)]) -> Bool {
+  let shape = shape.map(p => {
     let (x, y) = self.window_point(p.0, p.1)
     match self.outer {
       Some(o) => o.flat_point(x, y)
@@ -267,33 +271,70 @@ fn Turn::shows_shape(self : Turn, corners : Array[(Double, Double)]) -> Bool {
     }
   })
   let a = self.around
-  let boxes = [a.x, a.y, a.w, a.h, 0.0, 0.0, 0.0, 0.0]
-  boxes.append(self.rounds)
+  let shape = cut_by_rounds(shape, [a.x, a.y, a.w, a.h, 0.0, 0.0, 0.0, 0.0])
+  let shape = cut_by_rounds(shape, self.rounds)
+  shape.length() > 2 &&
+  (match self.outer {
+    Some(o) => o.shows_shape(shape)
+    None => true
+  })
+}
+
+///|
+/// A convex shape that holds all that `boxes` leave of `shape`, eight numbers for each round clip, and
+/// that is empty when one of them leaves nothing.
+fn cut_by_rounds(
+  shape : Array[(Double, Double)],
+  boxes : Array[Float],
+) -> Array[(Double, Double)] {
+  let mut shape = shape
   for i = 0; i < boxes.length(); i = i + 8 {
     let at = k => boxes[i + k].to_double()
     let (x0, y0) = (at(0), at(1))
     let (x1, y1) = (x0 + at(2), y0 + at(3))
-    // How far a round corner is from its box, along both sides together.
-    let round = 2.0 - 2.0.sqrt()
     for
       side in [
         (1.0, 0.0, x0),
         (0.0, 1.0, y0),
         (-1.0, 0.0, -x1),
         (0.0, -1.0, -y1),
-        (1.0, 1.0, x0 + y0 + at(4) * round),
-        (-1.0, 1.0, y0 - x1 + at(5) * round),
-        (-1.0, -1.0, at(6) * round - x1 - y1),
-        (1.0, -1.0, x0 - y1 + at(7) * round),
       ] {
       shape = cut_shape(shape, side)
     }
+    if is_behind(shape, x0 + at(4), y0 + at(4), -1.0, -1.0, at(4)) ||
+      is_behind(shape, x1 - at(5), y0 + at(5), 1.0, -1.0, at(5)) ||
+      is_behind(shape, x1 - at(6), y1 - at(6), 1.0, 1.0, at(6)) ||
+      is_behind(shape, x0 + at(7), y1 - at(7), -1.0, 1.0, at(7)) {
+      return []
+    }
   }
-  shape.length() > 2 &&
-  (match self.outer {
-    Some(o) => o.shows_shape(shape)
-    None => true
-  })
+  shape
+}
+
+///|
+/// Whether a convex shape is all behind the curve of a corner of radius `r` around `(cx, cy)`, that
+/// opens towards `(right, down)`: it is all on that side, and no edge of it comes as near as `r`.
+fn is_behind(
+  shape : Array[(Double, Double)],
+  cx : Double,
+  cy : Double,
+  right : Double,
+  down : Double,
+  r : Double,
+) -> Bool {
+  for i, p in shape {
+    let q = shape[(i + 1) % shape.length()]
+    let (px, py) = (p.0 - cx, p.1 - cy)
+    let (ex, ey) = (q.0 - p.0, q.1 - p.1)
+    let long = ex * ex + ey * ey
+    let t = if long > 0.0 { -(px * ex + py * ey) / long } else { 0.0 }
+    let t = t.clamp(min=0.0, max=1.0)
+    let (x, y) = (px + ex * t, py + ey * t)
+    guard px * right >= 0.0 && py * down >= 0.0 && x * x + y * y > r * r else {
+      return false
+    }
+  }
+  true
 }
 
 ///|
@@ -341,7 +382,7 @@ fn Scene::unmade_turns(self : Scene) -> Array[StableId] {
   .filter(e => {
     st.accepted_local_xforms.get(pack_stable_id(e.id)) is Some(xf) &&
     xf.turns() &&
-    !(e.at.map.turn is Some(t) && t.slot == e.id.idx)
+    !(e.map.turn is Some(t) && t.slot == e.id.idx)
   })
   .map(e => e.id)
   .to_array()
@@ -411,15 +452,18 @@ pub fn NodeMap::unmap_rect(self : NodeMap, r : @nb.Rect) -> @nb.Rect {
 }
 
 ///|
-/// The upright box in this layout around `r` of the layout that `inner` maps. Both are of one frame,
-/// with the group of this map around `inner`: only turns between the two make the box larger.
-pub fn NodeMap::unmap_from(
+/// `r`, a box where the group of this map starts from, as one where the group of `around` does. That
+/// one has to be around this one. Only a turn between the two makes the box larger.
+pub fn NodeMap::rect_to(
   self : NodeMap,
-  inner : NodeMap,
+  around : NodeMap,
   r : @nb.Rect,
 ) -> @nb.Rect {
-  let group = self.group()
-  self.within(group).unmap_rect(inner.within(group).map_rect(r))
+  if self.same_group(around) {
+    r
+  } else {
+    self.group().within(around).map_rect(r)
+  }
 }
 
 ///|
@@ -511,8 +555,7 @@ fn Scene::open_turn(
   clips : Int32,
 ) -> Turn? {
   let pk = self.slot_pack(slot)
-  guard xf.turns() &&
-    self.cold is Some({ springs: Some(st), turns, .. }) &&
+  guard self.cold is Some({ springs: Some(st), turns, .. }) &&
     turns.scale > 0.0 &&
     !turns.rounds.contains(pk) &&
     Turn::open(
@@ -573,7 +616,7 @@ fn Scene::enter_turn(
       clip,
       rounds,
     ) {
-    Some(t) => (Some(t), t.flat_clip())
+    Some(t) => (Some(t), t.flat_clip(turns.scale))
     None => (turn, clip)
   }
 }
@@ -651,7 +694,7 @@ fn Turn::push(
   enc : PacketEncoder,
   sidecar : SidecarEncoder,
 ) -> PixelClip raise PacketError {
-  let clip = pixels_around(self.flat_clip(), scale)
+  let clip = pixels_around(self.flat_clip(scale), scale)
   enc.push_flat_clip(
     clip,
     pixels_around(window_clip(self.outer, self.around), scale),

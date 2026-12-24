@@ -10,13 +10,9 @@ priv struct SceneExtState {
   mut candidate_frame_id : UInt32
   mut candidate_caps_used : UInt32
   mut negotiated_caps : UInt32
-  /// The round clips of a frame. Each frame has tables of its own, and a `ShownNode` can keep them.
-  mut candidate_rclip_child_scissor : Map[UInt64, @nb.Rect]
-  mut accepted_rclip_child_scissor : Map[UInt64, @nb.Rect]
-  mut candidate_rclip_floats : Array[Float]
-  mut candidate_rclip_of : Map[UInt64, UInt32]
-  mut accepted_rclip_floats : Array[Float]
-  mut accepted_rclip_of : Map[UInt64, UInt32]
+  /// Never the same one, for what a node keeps of a frame must stay as it was.
+  mut candidate_rounds : FrameRounds
+  mut accepted_rounds : FrameRounds
   fill_motions : Map[UInt64, FillMotion]
   mut fill_now_ns : UInt64
   mut fill_still : Bool
@@ -45,12 +41,8 @@ fn SceneExtState::new() -> SceneExtState {
     candidate_frame_id: 0U,
     candidate_caps_used: 0U,
     negotiated_caps: 0U,
-    candidate_rclip_child_scissor: Map([]),
-    accepted_rclip_child_scissor: Map([]),
-    candidate_rclip_floats: [],
-    candidate_rclip_of: Map([]),
-    accepted_rclip_floats: [],
-    accepted_rclip_of: Map([]),
+    candidate_rounds: FrameRounds::new(),
+    accepted_rounds: FrameRounds::new(),
     fill_motions: Map([]),
     fill_now_ns: 0UL,
     fill_still: false,
@@ -381,13 +373,6 @@ pub fn[P : IconPort] Scene::resolve_icons_with_port(
 }
 
 ///|
-fn SceneExtState::reset_candidate_rounds(self : SceneExtState) -> Unit {
-  self.candidate_rclip_child_scissor = Map([])
-  self.candidate_rclip_floats = []
-  self.candidate_rclip_of = Map([])
-}
-
-///|
 fn Scene::discard_ext_candidates(self : Scene) -> Unit {
   match self.cold {
     Some(scold) =>
@@ -395,7 +380,7 @@ fn Scene::discard_ext_candidates(self : Scene) -> Unit {
         Some(ext) => {
           ext.candidate_frame_id = 0U
           ext.candidate_caps_used = 0U
-          ext.reset_candidate_rounds()
+          ext.candidate_rounds = FrameRounds::new()
           ext.reset_candidate_blurs()
         }
         None => ()
@@ -419,16 +404,14 @@ fn Scene::commit_ext_accepted(self : Scene) -> Unit {
             // This Accepted frame was encoded by plain Scene::encode (or had no valid ext encode
             // for self.frame_id): clear accepted ext geometry so visible square geometry matches hits.
             ext.negotiated_caps = host_cap_none
-            ext.reset_candidate_rounds()
+            ext.candidate_rounds = FrameRounds::new()
             ext.reset_candidate_blurs()
           }
-          ext.accepted_rclip_child_scissor = ext.candidate_rclip_child_scissor
-          ext.accepted_rclip_floats = ext.candidate_rclip_floats
-          ext.accepted_rclip_of = ext.candidate_rclip_of
+          ext.accepted_rounds = ext.candidate_rounds
+          ext.candidate_rounds = FrameRounds::new()
           ext.commit_blurs()
           ext.candidate_frame_id = 0U
           ext.candidate_caps_used = 0U
-          ext.reset_candidate_rounds()
         }
         None => ()
       }
@@ -437,31 +420,11 @@ fn Scene::commit_ext_accepted(self : Scene) -> Unit {
 }
 
 ///|
-/// The round clips of the last accepted frame, and which of them cut the node in its group, for a
-/// `FinerHit`.
-fn Scene::accepted_rounds(
-  self : Scene,
-  id : StableId,
-) -> (Array[Float], UInt32)? {
-  guard self.cold is Some({ ext: Some(ext), .. }) &&
-    !ext.accepted_rclip_of.is_empty() &&
-    ext.accepted_rclip_of.get(pack_stable_id(id)) is Some(at) else {
+/// The round clips of the last accepted frame, `None` when it has none.
+fn Scene::accepted_rounds(self : Scene) -> FrameRounds? {
+  guard self.cold is Some({ ext: Some({ accepted_rounds, .. }), .. }) &&
+    !accepted_rounds.of.is_empty() else {
     return None
   }
-  Some((ext.accepted_rclip_floats, at))
-}
-
-///|
-fn Scene::accepted_rclip_child_scissor_for(
-  self : Scene,
-  pk : UInt64,
-) -> @nb.Rect? {
-  match self.cold {
-    Some(scold) =>
-      match scold.ext {
-        Some(ext) => ext.accepted_rclip_child_scissor.get(pk)
-        None => None
-      }
-    None => None
-  }
+  Some(accepted_rounds)
 }

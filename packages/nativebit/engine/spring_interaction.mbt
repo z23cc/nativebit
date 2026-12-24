@@ -2,11 +2,11 @@
 fn Scene::find_accepted_hit_clipped(
   self : Scene,
   id : StableId,
-) -> (Int32, ShownNode)? {
+) -> (Int32, AcceptedHitEntry)? {
   for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
     let e = self.accepted_hits[i]
     if e.id == id {
-      return if e.at.is_shown() { Some((i, e.at)) } else { None }
+      return if e.is_shown() { Some((i, e)) } else { None }
     }
   }
   None
@@ -58,7 +58,7 @@ fn Scene::higher_hit_occludes(
   let mut i = self.accepted_hits.length() - 1
   while i > owner_hit_idx {
     let e = self.accepted_hits[i]
-    if e.id != owner && e.at.contains(x_pt, y_pt) {
+    if e.id != owner && e.contains(x_pt, y_pt) {
       let flags = e.control_flags
       let is_scroll_only = (flags & ctrl_scroll_only) != 0U
       let is_interactive = !is_scroll_only &&
@@ -191,7 +191,7 @@ fn Scene::any_higher_interactive_hit_at(
       let mut i = self.accepted_hits.length() - 1
       while i >= 0 {
         let e = self.accepted_hits[i]
-        if e.id != owner && e.at.contains(x_pt, y_pt) {
+        if e.id != owner && e.contains(x_pt, y_pt) {
           let flags = e.control_flags
           let is_scroll_only = (flags & ctrl_scroll_only) != 0U
           let is_interactive = !is_scroll_only &&
@@ -312,23 +312,7 @@ pub fn Scene::refresh_hover_presented(self : Scene) -> Bool {
 /// Strictly reads frozen `accepted_hits` / `accepted_extra` (never live `rects` or
 /// scroll, so a same-generation rejected relayout / `Retry` can never leak candidate geometry).
 pub fn Scene::presented_rect(self : Scene, id : StableId) -> @nb.Rect? {
-  if !id.is_present() {
-    return None
-  }
-  for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
-    if self.accepted_hits[i].id == id {
-      return Some(self.accepted_hits[i].at.window_rect())
-    }
-  }
-  match self.cold {
-    Some(scold) =>
-      match scold.springs {
-        Some(st) =>
-          st.accepted_extra.get(pack_stable_id(id)).map(n => n.window_rect())
-        None => None
-      }
-    None => None
-  }
+  self.kept_node(id).map(n => n.window_rect())
 }
 
 ///|

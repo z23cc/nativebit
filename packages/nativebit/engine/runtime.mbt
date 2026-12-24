@@ -395,7 +395,7 @@ pub fn Scene::apply_key(
         (e.control_flags & ctrl_disabled) == 0U &&
         (live_flags & ctrl_focusable) != 0U &&
         (live_flags & ctrl_disabled) == 0U &&
-        e.at.is_shown() {
+        e.is_shown() {
         order.push(e.id.idx)
       }
     }
@@ -565,7 +565,11 @@ fn Scene::publish_node_snapshot(
   }
   self.accepted_hits.push({
     id: { idx: slot, gen: self.slot_gen[slot], },
-    at: ShownNode::upright(node_rect, clip),
+    rect: node_rect,
+    clip,
+    finer: None,
+    layout_rect: node_rect,
+    map: upright,
     has_action,
     action_scope: self.action_scope[slot],
     action_slot: self.action_slot[slot],
@@ -617,7 +621,7 @@ fn Scene::hit_test_entry_accepted(
     if require_action && !e.has_action {
       continue
     }
-    if e.at.contains(x, y) {
+    if e.contains(x, y) {
       return Some(e)
     }
   }
@@ -648,7 +652,7 @@ fn Scene::hit_test_click_accepted(
   let y = @nb.sanitize_float(y_pt)
   for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
     let e = self.accepted_hits[i]
-    if !e.at.contains(x, y) {
+    if !e.contains(x, y) {
       continue
     }
     if (e.control_flags & ctrl_disabled) != 0U {
@@ -671,7 +675,7 @@ fn Scene::hit_test_focus_accepted(
   let y = @nb.sanitize_float(y_pt)
   for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
     let e = self.accepted_hits[i]
-    if !e.at.contains(x, y) {
+    if !e.contains(x, y) {
       continue
     }
     if (e.control_flags & ctrl_disabled) != 0U {
@@ -700,7 +704,7 @@ fn Scene::hit_test_interactive_accepted(
     if !interactive {
       continue
     }
-    if e.at.contains(x, y) {
+    if e.contains(x, y) {
       return Some(e)
     }
   }
@@ -836,7 +840,7 @@ fn Scene::move_captured(self : Scene, x : Float, y : Float) -> PointerOutcome {
   guard self.captured_pointer.is_present() && self.captured_hit is Some(e) else {
     return NoOp
   }
-  let inside = e.at.contains(x, y)
+  let inside = e.contains(x, y)
   if inside != self.pointer_in_captured {
     self.pointer_in_captured = inside
     let _ = self.sync_id_and_mark_paint(e.id)
@@ -861,7 +865,7 @@ fn Scene::release_captured(
     e.action_slot >= 0 &&
     !(self.is_valid(e.id) &&
     (self.control_flags[e.id.idx] & ctrl_disabled) != 0U) &&
-    e.at.contains(x, y) {
+    e.contains(x, y) {
     ClickCompleted(e.id, e.action_scope, e.action_slot)
   } else {
     NoOp

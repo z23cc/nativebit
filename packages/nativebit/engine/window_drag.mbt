@@ -54,8 +54,8 @@ pub fn[T] Scene::window_regions(
       continue
     }
     // Of a turned node this is a box around it: it can take from a region, and not make one.
-    let mark = if hit.at.map.turn is None { mark } else { None }
-    guard hit.at.visible_rect() is Some(visible) &&
+    let mark = if hit.map.turn is None { mark } else { None }
+    guard hit.shown().visible_rect() is Some(visible) &&
       visible.intersect(bounds) is Some(cut) else {
       continue
     }

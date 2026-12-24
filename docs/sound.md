@@ -65,3 +65,15 @@ Windows 使用系统 XAudio2。远程桌面没有重定向设备时返回 `NoDev
 入口从 `./js/sound.mjs` 导入 `connectSound` 作为 `setup`，MoonBit 导入 `z23cc/nativebit/platform/web_sound` 并传 `port=@web_sound.web_sound()`。也用音轨时，合并 `connectSound(context)` 和 `connectVideo(context)` 返回的 `imports`，退出时两者都调用 `dispose()`。
 
 可在手势前加载。此时播放返回 `Locked`，点击不会积压。首次真实手势尝试激活，浏览器拒绝时下次手势重试。若浏览器通知设备变更，丢弃当前声部并重建输出。Web 无法可靠判断耳机是否拔出。
+
+## 麦克风
+
+macOS 应用在 `nativebit.json` 里写 `{"format": 1, "app": {"microphone": "录制用户选择保存的语音备忘"}}`。打包时这一项同时设置 `NSMicrophoneUsageDescription` 和签名权限 `com.apple.security.device.audio-input`。缺少说明时返回 `Unavailable`，不会请求权限。开发时请用打包后的应用测试。Web 需要安全上下文、用户激活及允许加载 blob 工作模块的内容安全策略。
+
+在应用作用域只建一个 `@sound.Microphone::new(scope, @desktop.microphone())`，桌面导入 `platform/sound`，Web 改用 `@web_sound.microphone()` 和前面的 `connectSound`。测试、快照和回放用 `@sound.input_port` 提供假端口。读取 `mic.permission()` 不会弹窗，系统不能预先查询时为 `Unknown`。
+
+用 `mic.bind_start(driver, record_button)` 接管录音按钮的动作。只有该动作可以请求权限。重复点击不会打断正在录制的内容。可传 `max_frames` 限制帧数，不传则用 `mic.stop()` 停止。销毁作用域也会释放输入，包括尚未获准的请求。应用静音只影响输出。
+
+每轮调用 `mic.step()`，`mic.state()` 与 `mic.level()` 是可订阅的读操作。`Recording` 时读 `mic.sample_rate()`，反复调用 `mic.pull()` 直到返回空字节。每块是单声道 PCM16 小端，电平是最近一块的峰值（0–1）。Web 首次拉取异步，下一轮再读。停止后仍需读完尾块。积压超过 10 秒返回 `Overrun`，保留此前未读帧。下一次录制会清空旧数据。
+
+短录音收齐后，`@sound.write_wav(files, scope, path, rate, chunks, done)` 按最终帧数写 WAV 文件，返回取消函数。长录音可边读边用文件端口追加原始 PCM 数据。不要在内存里累计整个长录音。

@@ -6,6 +6,8 @@ import {
 }
 
 // Values
+pub fn microphone() -> @sound.InputPort
+
 pub fn web_sound() -> @sound.Port
 
 // Errors

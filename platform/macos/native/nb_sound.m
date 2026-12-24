@@ -338,3 +338,132 @@ int nb_sound_cmd(int64_t h, int op, int arg) {
     }
     return 0;
 }
+
+#import "../../common/nb_capture.h"
+#import <AVFoundation/AVCaptureDevice.h>
+
+@interface NBRecording : NSObject {
+@public
+    CaptureRing ring;
+    AVAudioEngine *graph;
+    id change;
+}
+@end
+@implementation NBRecording
+@end
+
+// The bundle must opt in before AVFoundation sees a permission query.
+static Class capture_device(void) {
+    id reason = [NSBundle.mainBundle objectForInfoDictionaryKey:@"NSMicrophoneUsageDescription"];
+    if (![reason isKindOfClass:NSString.class] || ![reason length]) return Nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ dlopen("/System/Library/Frameworks/AVFoundation.framework/AVFoundation", RTLD_LAZY); });
+    return NSClassFromString(@"AVCaptureDevice");
+}
+
+int nb_mic_permission(void) {
+    Class device = capture_device();
+    if (!device) return 3;
+    AVAuthorizationStatus state = [device authorizationStatusForMediaType:@"soun"];
+    return state == AVAuthorizationStatusAuthorized ? 1 : state == AVAuthorizationStatusNotDetermined ? 0 : 2;
+}
+
+static void finish_input(NBRecording *r) {
+    if (r->change) [NSNotificationCenter.defaultCenter removeObserver:r->change];
+    r->change = nil;
+    [r->graph stop];
+    r->graph = nil;
+}
+
+static void open_input(NBRecording *r) {
+    if (r->ring.state != Asking) return;
+    @try {
+        r->graph = [NSClassFromString(@"AVAudioEngine") new];
+        AVAudioInputNode *input = r->graph.inputNode;
+        AVAudioFormat *format = [input outputFormatForBus:0];
+        if (!(format.sampleRate >= 8000 && format.sampleRate <= 48000) ||
+            !format.channelCount || format.commonFormat != AVAudioPCMFormatFloat32 || format.isInterleaved) {
+            r->ring.state = Missing;
+            finish_input(r);
+            return;
+        }
+        r->ring.hz = format.sampleRate;
+        __weak NBRecording *weak = r;
+        AVAudioNodeTapBlock tap = ^(AVAudioPCMBuffer *buffer, AVAudioTime *time) {
+            (void)time;
+            NBRecording *rec = weak;
+            if (!rec || rec->ring.state != Capturing) return;
+            const float *samples = buffer.floatChannelData[0];
+            int16_t block[1024];
+            for (unsigned i = 0; i < buffer.frameLength;) {
+                unsigned n = MIN(1024u, buffer.frameLength - i);
+                for (unsigned j = 0; j < n; j++)
+                    block[j] = fminf(32767, fmaxf(-32768, samples[i++] * 32768));
+                if (capture_push(&rec->ring, block, n) != Capturing) {
+                    dispatch_async(dispatch_get_main_queue(), ^{ finish_input(rec); });
+                    break;
+                }
+            }
+        };
+#if __MAC_OS_X_VERSION_MAX_ALLOWED >= 270000
+        if (@available(macOS 27, *)) {
+            if (![input installTapOnBus:0 bufferSize:1024 format:format error:NULL block:tap]) {
+                r->ring.state = Broken;
+                finish_input(r);
+                return;
+            }
+        } else
+#endif
+#if __MAC_OS_X_VERSION_MIN_REQUIRED < 270000
+        [input installTapOnBus:0 bufferSize:1024 format:format block:tap];
+#else
+        return;
+#endif
+        r->change = [NSNotificationCenter.defaultCenter addObserverForName:@"AVAudioEngineConfigurationChangeNotification"
+            object:r->graph queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                NBRecording *rec = weak;
+                if (!rec || note.object != rec->graph || rec->ring.state != Capturing) return;
+                finish_input(rec);
+                rec->ring.state = Broken;
+            }];
+        r->ring.state = Capturing;
+        if ([r->graph startAndReturnError:NULL]) return;
+    } @catch (NSException *error) { (void)error; }
+    r->ring.state = Broken;
+    finish_input(r);
+}
+
+int64_t nb_mic_open(int limit) {
+    NBRecording *r = [NBRecording new];
+    r->ring.limit = limit;
+    r->ring.state = Asking;
+    switch (nb_mic_permission()) {
+    case 0: {
+        [capture_device() requestAccessForMediaType:@"soun" completionHandler:^(BOOL ok) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (r->ring.state != Asking) return;
+                if (ok) open_input(r); else r->ring.state = Refused;
+            });
+        }];
+        break; }
+    case 1: open_input(r); break;
+    case 2: r->ring.state = Refused; break;
+    default: r->ring.state = Missing;
+    }
+    return (int64_t)CFBridgingRetain(r);
+}
+
+int nb_mic_cmd(int64_t handle, int op) {
+    NBRecording *r = (__bridge id)(void *)handle;
+    if (!op) return r->ring.state;
+    if (op == 1) return r->ring.hz;
+    finish_input(r);
+    if (r->ring.state <= Capturing) r->ring.state = Ended;
+    if (op == 3) CFBridgingRelease((void *)handle);
+    return 0;
+}
+
+int nb_mic_pull(int64_t handle, int16_t *data, int n) {
+    NBRecording *r = (__bridge id)(void *)handle;
+    return capture_pull(&r->ring, data, n);
+}

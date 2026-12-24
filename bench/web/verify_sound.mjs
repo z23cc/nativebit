@@ -11,7 +11,28 @@ for (const engine of engines) {
   const browser = await engine.launch();
   try {
     const page = await browser.newPage();
+    await page.route("https://audio.test/", route => route.fulfill({ contentType: "text/html", body: "<!doctype html>" }));
+    await page.goto("https://audio.test/");
     await page.addScriptTag({ content: source.replace("export function", "function") });
+    for (const limit of [511, 0]) {
+      const capture = await page.evaluate(async limit => {
+        const ctx = new OfflineAudioContext(1, limit ? 1024 : 480128, 48000);
+        const url = URL.createObjectURL(new Blob(["(" + recorderWorklet.toString() + ")()"], {type:"text/javascript"}));
+        try { await ctx.audioWorklet.addModule(url); }
+        finally { URL.revokeObjectURL(url); }
+        const node = new AudioWorkletNode(ctx, "nb-recorder", {processorOptions: { limit }});
+        const result = new Promise(resolve => { node.port.onmessage = event => resolve(event.data); });
+        const input = ctx.createBufferSource();
+        input.buffer = ctx.createBuffer(1, ctx.length, 48000);
+        input.buffer.getChannelData(0).set([.5, -.5, .25, 0]);
+        input.connect(node).connect(ctx.destination);
+        input.start();
+        await ctx.startRendering();
+        const {end, block} = await result;
+        return [end, block.length, ...block.slice(0,4)];
+      }, limit);
+      assert.deepEqual(capture, [limit ? 3 : 5, limit || 480000, 16384, -16384, 8192, 0]);
+    }
     const [sizes, left, right] = await page.evaluate(async files => {
       let wake, click;
       const offline = new OfflineAudioContext(2, 4808, 48000);

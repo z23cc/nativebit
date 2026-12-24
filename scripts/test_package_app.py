@@ -198,6 +198,37 @@ class PackageAppTests(unittest.TestCase):
         ).assert_called_once()
         self.assert_no_output()
 
+    def test_recording_requires_a_reason(self):
+        marker = self.project / "nativebit.json"
+        for value in ("", " ", "a\0b", False, None, "a" * 321):
+            marker.write_text(json.dumps({"format": 1, "app": {"microphone": value}}))
+            with self.assertRaises(ValueError):
+                nativebit.launch_config(self.project)
+        marker.write_text(json.dumps({"format": 1, "app": {"microphone": "Record a memo"}}))
+        self.invoke_mocked(*self.args("macos"), build=self.desktop_build("macos"))
+        plist = self.output / "counter.app/Contents/Info.plist"
+        self.assertEqual(plistlib.loads(plist.read_bytes())["NSMicrophoneUsageDescription"], "Record a memo")
+
+    @unittest.skipUnless(sys.platform == "darwin", "Apple signing tools")
+    def test_audio_input_entitlement_only_with_usage_description(self):
+        fixture = self.root / "stub"
+        subprocess.run(["/usr/bin/clang", "-x", "c", "-", "-o", fixture], check=True,
+                       input=b"int main(void) { return 0; }")
+        for enabled in (False, True):
+            pkg = self.output / str(enabled)
+            pkg.mkdir(parents=True)
+            info = nativebit.launch_config(self.project)["app"]
+            package_app.stage_macos(pkg, fixture, "counter", info)
+            bundle = pkg / "counter.app"
+            binary = bundle / "Contents/MacOS/counter"
+            binary.chmod(0o755)
+            if enabled:
+                package_app.stage_launch(pkg, "macos", "counter", {"microphone": "Record a memo"})
+            package_app.strip_and_sign(binary, bundle)
+            data = subprocess.check_output(["codesign", "-d", "--entitlements", "-", "--xml", bundle])
+            entitlements = plistlib.loads(data) if data else {}
+            self.assertEqual(entitlements.get("com.apple.security.device.audio-input", False), enabled)
+
     def test_app_metadata_for_package_and_development(self):
         default = nativebit.launch_config(self.project)["app"]
         self.assertEqual(default["name"], "counter")
@@ -437,6 +468,7 @@ class PackageAppTests(unittest.TestCase):
         plist = plistlib.loads((self.output / info).read_bytes())
         self.assertEqual(plist["CFBundleExecutable"], "counter")
         self.assertNotIn("LSUIElement", plist)
+        self.assertNotIn("NSMicrophoneUsageDescription", plist)
         self.assertEqual(plist["CFBundlePackageType"], "APPL")
 
     @unittest.skipUnless(sys.platform == "darwin", "requires macOS and Xcode tools")

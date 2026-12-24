@@ -1,9 +1,16 @@
 #import "../nb_sound.m"
 #include <assert.h>
+#include "../../../../tests/sound/capture_test.h"
 
 // Test the actual callback and upload path, without constructing an audio graph.
 int main(void) {
     @autoreleasepool {
+        test_capture_ring();
+        assert(![NSBundle.mainBundle objectForInfoDictionaryKey:@"NSMicrophoneUsageDescription"]);
+        assert(nb_mic_permission() == 3);
+        int64_t mic = nb_mic_open(0);
+        assert(nb_mic_cmd(mic, 0) == Missing);
+        nb_mic_cmd(mic, 3);
         int64_t h = nb_sound_new();
         NBClipEngine *e = (__bridge id)(void *)h;
         const int16_t input[] = {16384, -16384, 8192, 0};

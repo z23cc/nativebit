@@ -4,6 +4,7 @@ const Cold = 0, Warming = 1, Ready = 2, Resting = 3, NoDevice = 4, Locked = 5;
 export function connectSound(context) {
   const doc = context.canvas.ownerDocument;
   const win = doc.defaultView;
+  const mic = inputs(win);
   const devices = win.navigator?.mediaDevices;
   const apps = new Map();
   const gestures = ["pointerup", "click", "keydown"];
@@ -116,6 +117,7 @@ export function connectSound(context) {
   devices?.addEventListener("devicechange", changed);
   return {
     imports: {
+      ...mic.imports,
       sound_open() {
         const id = ++serial;
         apps.set(id, { id, state: activated ? Cold : Locked, turn: 0,
@@ -227,9 +229,129 @@ export function connectSound(context) {
       },
     },
     dispose() {
+      mic.dispose();
       for (const event of gestures) doc.removeEventListener(event, unlock, true);
       devices?.removeEventListener("devicechange", changed);
       for (const a of apps.values()) close(a);
     },
+  };
+}
+
+// Runs on the audio thread. Only a pull or the final flush transfers samples.
+function recorderWorklet() {
+  class Recorder extends AudioWorkletProcessor {
+    constructor({ processorOptions: { limit } }) {
+      super();
+      this.remaining = limit || Infinity;
+      this.ring = new Int16Array(10 * sampleRate);
+      this.write = this.read = 0;
+      this.port.onmessage = ({ data }) => this.send(data);
+    }
+    send(end) {
+      if (this.ended) return;
+      const n = this.write - this.read;
+      const block = new Int16Array(n);
+      for (let i = 0; i < n; i++) block[i] = this.ring[this.read++ % this.ring.length];
+      this.ended = end;
+      this.port.postMessage({ end, block }, [block.buffer]);
+    }
+    process(inputs) {
+      const data = inputs[0]?.[0];
+      if (this.ended || !data) return !this.ended;
+      for (let i = 0; i < data.length; i++) {
+        if (this.write - this.read === this.ring.length) { this.send(5); return false; }
+        this.ring[this.write++ % this.ring.length] = Math.max(-32768, Math.min(32767, data[i] * 32768));
+        if (!--this.remaining) { this.send(3); return false; }
+      }
+      return true;
+    }
+  }
+  registerProcessor("nb-recorder", Recorder);
+}
+
+function inputs(win) {
+  let serial = 0, permission = 0;
+  const sessions = new Map();
+  const stopTracks = stream => stream?.getTracks().forEach(t => t.stop());
+  function release(s) {
+    stopTracks(s.stream);
+    s.stream = null;
+    s.node?.disconnect();
+    s.node = null;
+    s.ctx?.close().catch(() => {});
+    s.ctx = null;
+  }
+  async function start(s, limit) {
+    let url;
+    try {
+      if (!win.navigator.mediaDevices?.getUserMedia) { s.state = 6; return; }
+      if (!win.navigator.userActivation?.isActive) { s.state = 7; return; }
+      const stream = await win.navigator.mediaDevices.getUserMedia({ audio: true });
+      if (s.state !== 1) return stopTracks(stream);
+      permission = 1;
+      s.stream = stream;
+      const ctx = s.ctx = new win.AudioContext({ sampleRate: 48000 });
+      if (ctx.sampleRate > 48000) throw Error("sample rate");
+      s.rate = ctx.sampleRate;
+      url = URL.createObjectURL(new Blob(["(" + recorderWorklet.toString() + ")()"], {type:"text/javascript"}));
+      await ctx.audioWorklet.addModule(url);
+      await ctx.resume();
+      if (s.state !== 1) return;
+      const node = s.node = new win.AudioWorkletNode(ctx, "nb-recorder", {
+        numberOfOutputs: 0, processorOptions: { limit },
+      });
+      node.port.onmessage = ({ data: { end, block } }) => {
+        if (s.node !== node) return;
+        s.busy = false;
+        if (block.length) s.blocks.push(block);
+        if (end) { s.state = end; release(s); }
+      };
+      node.onprocessorerror = () => { s.state = 7; release(s); };
+      stream.getAudioTracks()[0].onended = () => node.port.postMessage(7);
+      ctx.createMediaStreamSource(stream).connect(node);
+      s.state = 2;
+    } catch (e) {
+      if (s.state === 1) {
+        s.state = e.name === "NotAllowedError" ? 4 : e.name === "NotFoundError" ? 6 : 7;
+        if (s.state === 4) permission = 2;
+        release(s);
+      }
+    } finally { if (url) URL.revokeObjectURL(url); }
+  }
+  function close(s) { s.state = 3; release(s); }
+  return {
+    imports: {
+      mic_open(limit) {
+        const s = { state: 1, blocks: [], rate: 0 };
+        sessions.set(++serial, s);
+        start(s, limit);
+        return serial;
+      },
+      mic_cmd(id, op) {
+        if (!id) return win.navigator.mediaDevices?.getUserMedia ? permission : 3;
+        const s = sessions.get(id);
+        if (!s) return 7;
+        if (!op) return s.state;
+        if (op === 1) return s.rate;
+        if (op === 3) { sessions.delete(id); close(s); }
+        else if (s.node) { stopTracks(s.stream); s.node.port.postMessage(3); }
+        else if (s.state === 1) close(s);
+        return 0;
+      },
+      mic_pull(id) {
+        const s = sessions.get(id);
+        if (!s) return "";
+        if (!s.blocks.length && s.node && !s.busy) {
+          s.busy = true;
+          s.node.port.postMessage(0);
+        }
+        const b = s.blocks.shift();
+        let text = "";
+        if (b) for (let i = 0; i < b.length; i += 8192)
+          text += String.fromCharCode(...b.subarray(i, i + 8192));
+        return text;
+      },
+    },
+    dispose() { for (const s of sessions.values()) close(s); sessions.clear(); },
   };
 }

@@ -136,3 +136,36 @@ test("denial is observable, endpoint change drops voices and restores ready with
   assert.equal(f.timers.size, 0);
   f.dispose();
 });
+
+test("capture requires user activation and disposes a late grant without creating a graph", async () => {
+  const events = new Map();
+  let requests = 0, stopped = 0, grant;
+  const win = {
+    navigator: {
+      userActivation: { isActive: false },
+      mediaDevices: {
+        addEventListener() {}, removeEventListener() {},
+        getUserMedia: () => { ++requests; return new Promise(resolve => grant = resolve); },
+      },
+    },
+    AudioContext: class { constructor() { assert.fail("unexpected audio context"); } },
+  };
+  const host = connectSound({ canvas: { ownerDocument: {
+    defaultView: win,
+    addEventListener(k, f) { events.set(k, f); },
+    removeEventListener(k) { events.delete(k); },
+  } } });
+  const api = host.imports;
+  assert.equal(api.mic_cmd(0, 0), 0);
+  assert.equal(api.mic_cmd(api.mic_open(0), 0), 7);
+  assert.equal(requests, 0);
+  win.navigator.userActivation.isActive = true;
+  const handle = api.mic_open(0);
+  assert.equal(api.mic_cmd(handle, 0), 1);
+  api.mic_cmd(handle, 3);
+  grant({ getTracks() { return [{ stop() { ++stopped; } }]; } });
+  await Promise.resolve();
+  assert.equal(requests, 1);
+  assert.equal(stopped, 1);
+  host.dispose();
+});

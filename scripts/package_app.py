@@ -24,11 +24,14 @@ DESKTOP_HOSTS = {"macos": "darwin", "windows": "win32"}
 
 def stage_launch(output: Path, target: str, name: str, config: dict) -> None:
     schemes, types = config.get("schemes", []), config.get("types", [])
-    if not schemes and not types:
+    reason = config.get("microphone") if target == "macos" else None
+    if not schemes and not types and not reason:
         return
     if target == "macos":
         path = output / f"{name}.app/Contents/Info.plist"
         info = plistlib.loads(path.read_bytes())
+        if reason:
+            info["NSMicrophoneUsageDescription"] = reason
         if schemes:
             info["CFBundleURLTypes"] = [{"CFBundleURLName": info["CFBundleIdentifier"],
                                          "CFBundleURLSchemes": schemes}]
@@ -78,7 +81,14 @@ def strip_and_sign(binary: Path, bundle: Path | None = None) -> None:
     # The MoonBit runtime archive can retain absolute debug paths after moon --strip.
     subprocess.run(["/usr/bin/strip", "-S", "-x", binary], check=True)
     target = bundle or binary
-    subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", target], check=True)
+    sign = ["codesign", "--force", "--sign", "-", "--timestamp=none"]
+    if bundle and "NSMicrophoneUsageDescription" in plistlib.loads((bundle / "Contents/Info.plist").read_bytes()):
+        with tempfile.TemporaryDirectory() as temp:
+            entitlements = Path(temp) / "audio.plist"
+            entitlements.write_bytes(plistlib.dumps({"com.apple.security.device.audio-input": True}))
+            subprocess.run([*sign, "--options", "runtime", "--entitlements", entitlements, target], check=True)
+    else:
+        subprocess.run([*sign, target], check=True)
     subprocess.run(["codesign", "--verify", "--strict", target], check=True)
 def stage_page(output: Path, project: Path, name: str, page: dict) -> None:
     if not page:

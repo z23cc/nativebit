@@ -560,8 +560,8 @@ def launch_config(project: Path) -> dict:
     manifest = (project / "moon.mod").read_text(encoding="utf-8")
     module = field(manifest, "name")
     app = data.get("app", {})
-    if not isinstance(app, dict) or app.keys() - {"name", "build", "identifier", "accessory", "icon"}:
-        raise ValueError("expected app.name, app.build, app.identifier, app.accessory and app.icon")
+    if not isinstance(app, dict) or app.keys() - {"name", "build", "identifier", "accessory", "icon", "microphone"}:
+        raise ValueError("expected app.name, app.build, app.identifier, app.accessory, app.icon and app.microphone")
     info = dict(name=app.get("name", module.rsplit("/", 1)[-1]),
                 version=field(manifest, "version", default="0.0.0"),
                 build=app.get("build", "1"),
@@ -573,6 +573,11 @@ def launch_config(project: Path) -> dict:
     if not isinstance(app.get("accessory", False), bool):
         raise ValueError("expected app.accessory to be a boolean")
     result = dict(config, app=info, accessory=app.get("accessory", False))
+    if "microphone" in app:
+        reason = app["microphone"]
+        if not isinstance(reason, str) or not reason.strip() or not reason.isprintable() or len(reason) > 320:
+            raise ValueError("expected app.microphone to explain why the app records audio")
+        result["microphone"] = reason
     if "assets" in data:
         result["assets"] = bundle.source(project, data["assets"])
         bundle.files(result["assets"])

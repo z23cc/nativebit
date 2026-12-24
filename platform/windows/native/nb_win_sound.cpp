@@ -407,3 +407,81 @@ extern "C" int nb_sound_cmd(int64_t h, int op, int arg) {
   }
   return 0;
 }
+
+#include <audioclient.h>
+#include "../../common/nb_capture.h"
+
+namespace {
+struct Recorder {
+  CaptureRing ring{};
+  std::atomic<bool> stopped{false};
+  std::thread worker;
+
+  HRESULT capture() {
+    ComPtr<IMMDeviceEnumerator> devices;
+    ComPtr<IMMDevice> mic;
+    ComPtr<IAudioClient> client;
+    ComPtr<IAudioCaptureClient> source;
+    WAVEFORMATEX fmt{WAVE_FORMAT_PCM, 1, 48000, 96000, 2, 16, 0};
+#define MIC_CHECK(call) do { HRESULT result = (call); if (FAILED(result)) return result; } while (0)
+    MIC_CHECK(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&devices)));
+    MIC_CHECK(devices->GetDefaultAudioEndpoint(eCapture, eConsole, &mic));
+    MIC_CHECK(mic->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void **>(client.GetAddressOf())));
+    MIC_CHECK(client->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
+              AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 1000000, 0, &fmt, nullptr));
+    MIC_CHECK(client->GetService(IID_PPV_ARGS(&source)));
+    if (stopped) return S_OK;
+    MIC_CHECK(client->Start());
+    ring.hz = 48000;
+    ring.state = Capturing;
+    while (!stopped && ring.state == Capturing) {
+      BYTE *data = nullptr;
+      UINT32 count = 0;
+      DWORD flags = 0;
+      MIC_CHECK(source->GetBuffer(&data, &count, &flags, nullptr, nullptr));
+      if (!count) { Sleep(5); continue; }
+      capture_push(&ring, (flags & AUDCLNT_BUFFERFLAGS_SILENT) ? nullptr :
+                   reinterpret_cast<int16_t *>(data), static_cast<int>(count));
+      MIC_CHECK(source->ReleaseBuffer(count));
+    }
+    client->Stop();
+    return S_OK;
+#undef MIC_CHECK
+  }
+
+  void run() {
+    HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (SUCCEEDED(hr)) {
+      hr = capture();
+      CoUninitialize();
+    }
+    if (ring.state <= Capturing)
+      ring.state = SUCCEEDED(hr) ? Ended : hr == E_ACCESSDENIED ? Refused : hr == E_NOTFOUND ? Missing : Broken;
+  }
+};
+}
+
+extern "C" int nb_mic_permission() { return 0; }
+
+extern "C" int64_t nb_mic_open(int limit) {
+  auto r = std::make_unique<Recorder>();
+  r->ring.state = Asking;
+  r->ring.limit = static_cast<uint64_t>(limit);
+  try { r->worker = std::thread(&Recorder::run, r.get()); }
+  catch (const std::system_error &) { r->ring.state = Broken; }
+  return reinterpret_cast<int64_t>(r.release());
+}
+
+extern "C" int nb_mic_cmd(int64_t handle, int op) {
+  auto r = reinterpret_cast<Recorder *>(handle);
+  if (!op) return r->ring.state;
+  if (op == 1) return r->ring.hz;
+  r->stopped = true;
+  if (r->worker.joinable()) r->worker.join();
+  if (op == 3) delete r;
+  return 0;
+}
+
+extern "C" int nb_mic_pull(int64_t handle, int16_t *data, int n) {
+  return capture_pull(&reinterpret_cast<Recorder *>(handle)->ring, data, n);
+}

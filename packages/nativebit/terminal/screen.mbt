@@ -87,6 +87,9 @@ struct Terminal {
   mut main : Terminal?
   mut margin : Int32
   mut bottom : Int32
+  mut tabs : FixedArray[Bool]
+  mut graphics : Bool
+  mut autowrap : Bool
   mut insert : Bool
   mut tick : UInt64
   mut versions : Array[UInt64]
@@ -130,6 +133,9 @@ pub fn Terminal::new(
     main: None,
     margin: 0,
     bottom: rows - 1,
+    tabs: FixedArray::makei(500, i => i % 8 == 0),
+    graphics: false,
+    autowrap: true,
     insert: false,
     tick: 1UL,
     versions: Array::make(rows, 1UL),
@@ -162,21 +168,6 @@ pub fn Terminal::new(
 ///|
 fn Terminal::line(self : Terminal, row : Int32) -> Array[Cell] {
   self.grid[(self.top + row) % self.rows]
-}
-
-///|
-fn line_text(line : Array[Cell]) -> String {
-  let mut end = line.length()
-  while end > 0 &&
-        line[end - 1].character == ' ' &&
-        line[end - 1].suffix.is_empty() {
-    end -= 1
-  }
-  let text = StringBuilder()
-  for col in 0..<end {
-    text.write_string(line[col].text())
-  }
-  text.to_string()
 }
 
 ///|
@@ -263,8 +254,14 @@ pub fn Terminal::length(self : Terminal) -> Int32 {
 /// A snapshot from the oldest retained row through the bottom screen row.
 pub fn Terminal::output_line(self : Terminal, index : Int32) -> LogLine? {
   guard index >= 0 && index < self.length() else { return None }
-  let line = if index < self.count {
-    self.history_line(index)
+  let line = self.snapshot(index)
+  Some({ ..line, spans: line.spans.copy(), })
+}
+
+///|
+fn Terminal::snapshot(self : Terminal, index : Int32) -> LogLine {
+  if index < self.count {
+    self.history[(self.history_head + index) % self.history.length()].unwrap()
   } else {
     let row = index - self.count
     let slot = (self.top + row) % self.rows
@@ -274,7 +271,6 @@ pub fn Terminal::output_line(self : Terminal, index : Int32) -> LogLine? {
       result
     })
   }
-  Some({ ..line, spans: line.spans.copy(), })
 }
 
 ///|
@@ -288,18 +284,9 @@ pub fn Terminal::screen(self : Terminal) -> Array[Array[Cell]] {
 }
 
 ///|
-fn Terminal::history_line(self : Terminal, index : Int32) -> LogLine {
-  self.history[(self.history_head + index) % self.history.length()].unwrap()
-}
-
-///|
 pub fn Terminal::transcript(self : Terminal) -> Array[String] {
   Array::makei(self.length(), i => {
-    if i < self.count {
-      self.history_line(i).text.trim_end(chars=" ").to_owned()
-    } else {
-      line_text(self.line(i - self.count))
-    }
+    self.snapshot(i).text.trim_end(chars=" ").to_owned()
   })
 }
 

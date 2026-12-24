@@ -2,7 +2,7 @@
 priv struct Csi {
   params : Array[Int32]
   mut value : Int32
-  mut space : Bool
+  mut intermediate : Int32
   mut question : Bool
   mut started : Bool
   mut unsupported : Bool
@@ -13,6 +13,7 @@ priv enum ParseState {
   Ground
   EscapeStart
   EscapeIntermediate
+  Charset
   ControlSequence(Csi)
   ControlString(osc~ : Bool, escaped~ : Bool)
 }
@@ -73,7 +74,9 @@ pub fn Terminal::feed(self : Terminal, bytes : Bytes) -> Unit {
       bytes[i] < 127 &&
       self.decoder.parser is Ground &&
       self.decoder.utf_left == 0 &&
-      !self.insert {
+      !self.insert &&
+      !self.graphics &&
+      self.autowrap {
       if self.wrap {
         self.col = 0
         self.advance_line()
@@ -180,6 +183,10 @@ fn Decoder::consume(self : Decoder, sink : Sink, byte : Int32) -> Unit {
   match self.parser {
     Ground => self.print_byte(sink, byte)
     EscapeStart => self.escape(sink, byte)
+    Charset => {
+      self.parser = Ground
+      (sink.escape)(byte + 256)
+    }
     EscapeIntermediate => if byte >= 0x30 { self.parser = Ground }
     ControlSequence(csi) => self.csi_byte(sink, csi, byte)
     ControlString(_) => ()
@@ -210,10 +217,19 @@ fn Decoder::print_byte(self : Decoder, sink : Sink, byte : Int32) -> Unit {
 }
 
 ///|
+fn Terminal::tab(self : Terminal, step : Int32) -> Unit {
+  let mut c = self.col + step
+  while c > 0 && c < self.columns - 1 && !self.tabs[c] {
+    c += step
+  }
+  self.place_cursor(self.row, c)
+}
+
+///|
 fn Terminal::control(self : Terminal, byte : Int32) -> Unit {
   match byte {
     0x08 => self.place_cursor(self.row, self.col - 1)
-    0x09 => self.place_cursor(self.row, (self.col / 8 + 1) * 8)
+    0x09 => self.tab(1)
     0x0a | 0x0b | 0x0c => self.advance_line()
     0x0d => self.place_cursor(self.row, 0)
     _ => ()
@@ -224,13 +240,14 @@ fn Terminal::control(self : Terminal, byte : Int32) -> Unit {
 fn Decoder::escape(self : Decoder, sink : Sink, byte : Int32) -> Unit {
   self.parser = Ground
   match byte {
+    0x28 => self.parser = Charset
     0x20..<=0x2f => self.parser = EscapeIntermediate
     0x5b =>
       self.parser = ControlSequence({
         params: [],
         value: 0,
         question: false,
-        space: false,
+        intermediate: 0,
         started: false,
         unsupported: false,
       })
@@ -247,6 +264,8 @@ fn Decoder::escape(self : Decoder, sink : Sink, byte : Int32) -> Unit {
 ///|
 fn Terminal::escape(self : Terminal, byte : Int32) -> Unit {
   match byte {
+    0x130 | 0x142 => self.graphics = byte == 0x130
+    0x48 => self.tabs[self.col] = true
     0x37 => self.save_cursor()
     0x38 => self.restore_cursor()
     0x4d =>
@@ -281,16 +300,24 @@ fn Terminal::restore_cursor(self : Terminal) -> Unit {
 }
 
 ///|
-fn Terminal::reset(self : Terminal) -> Unit {
-  self.switch_screen(false)
+fn Terminal::soft_reset(self : Terminal) -> Unit {
+  self.autowrap = true
+  self.graphics = false
+  self.visible = true
+  self.insert = false
   self.margin = 0
   self.bottom = self.rows - 1
   self.modes = initial_modes
-  self.insert = false
   self.style = default_style
+}
+
+///|
+fn Terminal::reset(self : Terminal) -> Unit {
+  self.switch_screen(false)
+  self.tabs = FixedArray::makei(500, i => i % 8 == 0)
+  self.soft_reset()
   self.place_cursor(0, 0)
   self.save_cursor()
-  self.visible = true
   self.clear_history()
   self.first += self.rows.to_uint64()
   self.erase_display(2)
@@ -304,11 +331,11 @@ fn Decoder::csi_byte(
   byte : Int32,
 ) -> Unit {
   self.length = (self.length + 1).min(4097)
-  if self.length > 4096 || (csi.space && byte != 0x71) {
+  if self.length > 4096 || (csi.intermediate != 0 && byte < 0x40) {
     csi.unsupported = true
   }
   match byte {
-    0x20 => csi.space = true
+    0x20 | 0x21 => csi.intermediate = byte
     0x40..<=0x7e => {
       self.parser = Ground
       if !csi.unsupported {
@@ -344,6 +371,13 @@ fn Decoder::csi_byte(
 ///|
 fn Terminal::dispatch_csi(self : Terminal, csi : Csi, command : Char) -> Unit {
   let value = csi.params[0]
+  if csi.intermediate == 33 && command == 'p' {
+    self.soft_reset()
+    return
+  }
+  guard csi.intermediate == 0 || (csi.intermediate == 32 && command == 'q') else {
+    return
+  }
   if csi.question {
     if command == 'h' || command == 'l' {
       for param in csi.params {
@@ -361,7 +395,7 @@ fn Terminal::dispatch_csi(self : Terminal, csi : Csi, command : Char) -> Unit {
         ('n', 6) => "\u001b[\{self.row+1};\{self.col+1}R"
         _ => ""
       }
-    'q' if csi.space && value <= 6 =>
+    'q' if csi.intermediate == 32 && value <= 6 =>
       self.modes = {
         ..self.modes,
         shape: match value {
@@ -372,6 +406,24 @@ fn Terminal::dispatch_csi(self : Terminal, csi : Csi, command : Char) -> Unit {
         blink: value == 0 || value % 2 == 1,
       }
     'h' | 'l' if value == 4 => self.insert = command == 'h'
+    'Z' =>
+      for _ in 0..<n.min(self.columns) {
+        self.tab(-1)
+      }
+    'g' =>
+      if value == 3 {
+        self.tabs.fill(false)
+      } else if value == 0 {
+        self.tabs[self.col] = false
+      }
+    'b' if self.col > 0 || self.wrap => {
+      let line = self.line(self.row)
+      let i = if self.wrap { self.col } else { self.col - 1 }
+      let cell = if line[i].width == 0 { line[i - 1] } else { line[i] }
+      for _ in 0..<n {
+        self.write_cell(cell)
+      }
+    }
     'r' => {
       let last = csi.params.get(1).unwrap_or(0)
       let end = if last == 0 { self.rows } else { last.min(self.rows) }

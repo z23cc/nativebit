@@ -61,6 +61,12 @@ fn Terminal::mode(self : Terminal, param : Int32, on : Bool) -> Unit {
   let m = self.modes
   match param {
     1 => self.modes = { ..m, application_cursor: on, }
+    7 => {
+      self.autowrap = on
+      self.wrap = false
+    }
+    12 => self.modes = { ..m, blink: on, }
+    47 | 1047 => self.switch_screen(on)
     25 => self.visible = on
     1000 | 1002 | 1003 =>
       self.modes = { ..m, mouse: if on { param } else { 0 }, }

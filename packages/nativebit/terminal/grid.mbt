@@ -109,7 +109,10 @@ fn Terminal::shift(self : Terminal, n : Int32, insert : Bool) -> Unit {
 
 ///|
 fn Terminal::write_cell(self : Terminal, cell : Cell) -> Unit {
-  if self.wrap || self.col + cell.width > self.columns {
+  if !self.autowrap && self.col + cell.width > self.columns {
+    return
+  }
+  if self.autowrap && (self.wrap || self.col + cell.width > self.columns) {
     self.col = 0
     self.advance_line()
   }
@@ -129,12 +132,20 @@ fn Terminal::write_cell(self : Terminal, cell : Cell) -> Unit {
     line[self.col + 1] = { ..cell, character: ' ', suffix: "", width: 0, }
   }
   self.dirty(self.row)
-  self.wrap = end == self.columns
+  self.wrap = self.autowrap && end == self.columns
   self.col = end.min(self.columns - 1)
 }
 
 ///|
 fn Terminal::put(self : Terminal, character : Char) -> Unit {
+  let character = if self.graphics && character >= '`' && character <= '~' {
+    "◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·"[character.to_int() -
+    96]
+    .to_int()
+    .unsafe_to_char()
+  } else {
+    character
+  }
   let width = cell_width(character)
   if character.to_int() >= 0x300 && (self.col > 0 || self.wrap) {
     let line = self.line(self.row)

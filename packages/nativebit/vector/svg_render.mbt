@@ -69,11 +69,12 @@ pub fn Svg::start(
   current_color : @nb.Color,
 ) -> SvgJob {
   let work : Work = { left: svg.work, }
-  let canvas = { ..c, work: Some(work), }
+  let canvas = { ..c, work: Some(work), raster: no_rows, dirty: None, }
   let output = c.bitmap.bytes.length().to_int64()
   let j : SvgJob = {
     svg,
     canvas,
+    raster: no_rows,
     target: c,
     work,
     tasks: [],
@@ -85,6 +86,9 @@ pub fn Svg::start(
     max_layer_bytes: (output * 6).max(67108864),
   }
   if dst.w > 0 && dst.h > 0 {
+    c.ready()
+    j.raster = c.raster
+    c.raster = no_rows
     let v : View = {
       canvas,
       base: Affine::identity(),
@@ -336,7 +340,11 @@ fn SvgJob::clipped(
 
 ///|
 fn SvgJob::mask_for(j : SvgJob, c : Canvas) -> Mask raise SvgError {
-  j.spend(c.bitmap.width_px * c.bitmap.height_px / 8)
+  let pixels = c.bitmap.width_px * c.bitmap.height_px
+  j.spend(pixels / 8)
+  if c.masks.is_empty() {
+    j.hold(pixels.to_int64())
+  }
   c.take_mask()
 }
 
@@ -350,7 +358,8 @@ fn SvgJob::clip_shape(
   matrix : Affine,
   clip : Mask?,
   mask : Mask,
-) -> Unit {
+) -> Unit raise SvgError {
+  j.lend(c)
   c.state = { matrix, opacity: 1, clip, }
   for contour in c.flat(p) {
     c.add_edges(contour.points)
@@ -379,11 +388,11 @@ fn SvgJob::shape(
     (j : SvgJob) => {
       match k {
         0 =>
-          j.with_paint(s.fill, v, () => j.object_box(n), (j, paint) => {
+          j.with_paint(s.fill, v, j => j.object_box(n), (j, paint) => {
             j.fill(v, p, paint, s.fill_rule, alpha * s.fill_opacity)
           })
         1 =>
-          j.with_paint(s.stroke, v, () => j.object_box(n), (j, paint) => {
+          j.with_paint(s.stroke, v, j => j.object_box(n), (j, paint) => {
             j.stroke(n, v, p, paint, alpha * s.stroke_opacity)
           })
         _ => j.markers(n, p, v)
@@ -412,12 +421,13 @@ fn SvgJob::fill(
   paint : Paint,
   rule : FillRule,
   opacity : Double,
-) -> Unit {
+) -> Unit raise SvgError {
   let c = v.canvas
   c.state = { matrix: v.matrix, opacity, clip: v.clip, }
   if c.opaque_rect(p, paint) {
     return
   }
+  j.lend(c)
   for contour in c.flat(p) {
     c.add_edges(contour.points)
   }
@@ -433,7 +443,7 @@ fn SvgJob::stroke(
   p : Path,
   paint : Paint,
   opacity : Double,
-) -> Unit {
+) -> Unit raise SvgError {
   let c = v.canvas
   let line = match n.length("pathLength") {
     Some(0) => { ..v.style.line, dash: [], }
@@ -451,6 +461,7 @@ fn SvgJob::stroke(
   if line.width <= 0 {
     return
   }
+  j.lend(c)
   let s = if n.attrs.get("vector-effect") is Some("non-scaling-stroke") {
     // The width counts in the space around the picture: move the path there instead.
     let host = v.base.multiply(j.target.state.matrix)

@@ -512,6 +512,7 @@ fn Canvas::stroke_shape(
       entry.height == height &&
       entry.matrix.same(m) &&
       entry.style.same(style) {
+      c.ready()
       let { lo, hi, coverage, .. } = c.raster
       for cell in entry.cells {
         coverage[cell.0] = cell.1

@@ -5,7 +5,7 @@ fn SvgJob::with_paint(
   j : SvgJob,
   ink : Ink,
   v : View,
-  bounds : () -> VectorRect?,
+  bounds : Bounds,
   draw : (SvgJob, Paint) -> Unit raise SvgError,
 ) -> Unit raise SvgError {
   match ink {
@@ -24,7 +24,7 @@ fn SvgJob::with_paint(
           x.stroke
         },
         { ..v, matrix, style, context: x.outer, },
-        () => x.bounds,
+        _ => x.bounds,
         (j, p) => {
           draw(
             j,
@@ -158,7 +158,7 @@ fn Svg::coordinate(
 fn SvgJob::gradient(
   j : SvgJob,
   n : Node,
-  bounds : () -> VectorRect?,
+  bounds : Bounds,
 ) -> Paint? raise SvgError {
   let svg = j.svg
   guard svg.filled(n) is Some(source) else { return None }
@@ -194,7 +194,7 @@ fn SvgJob::gradient(
   let m = if user {
     m
   } else {
-    guard unit_box(bounds()) is Some(t) else { return None }
+    guard unit_box(bounds(j)) is Some(t) else { return None }
     t.multiply(m)
   }
   let spread : Spread = match
@@ -310,7 +310,7 @@ fn SvgJob::pattern(
   j : SvgJob,
   n : Node,
   v : View,
-  bounds : () -> VectorRect?,
+  bounds : Bounds,
   draw : (SvgJob, Paint) -> Unit raise SvgError,
 ) -> Bool raise SvgError {
   let svg = j.svg
@@ -327,7 +327,7 @@ fn SvgJob::pattern(
   let box = if user && !relative {
     Affine::identity()
   } else {
-    guard unit_box(bounds()) is Some(t) else { return false }
+    guard unit_box(bounds(j)) is Some(t) else { return false }
     t
   }
   let area = if user { area } else { box.map_box(area) }

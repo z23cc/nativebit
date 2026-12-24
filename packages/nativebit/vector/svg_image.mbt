@@ -165,8 +165,9 @@ fn SvgJob::bitmap(
   matrix : Affine,
   filter : Filter,
   opacity : Double,
-) -> Unit {
+) -> Unit raise SvgError {
   guard matrix.invert() is Some(inv) else { return }
+  j.lend(v.canvas)
   let c = v.canvas
   c.state = { matrix, opacity, clip: v.clip, }
   let p = Path::new()

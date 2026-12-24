@@ -33,12 +33,95 @@ test "drawing in the smallest steps gives the pixels of one step" {
     once.dirty.map(d => (d.x, d.y, d.w, d.h)),
     sliced.dirty.map(d => (d.x, d.y, d.w, d.h)),
   )
-  assert_eq(
-    job.layer_bytes,
-    job.tiles.fold(init=0L, (n, t) => {
-      n + t.canvas.bitmap.bytes.length().to_int64()
-    }),
+  assert_eq(job.layer_bytes, held(job))
+}
+
+///|
+/// What a job may still count at its end: the masks that the canvas keeps and larger rows.
+fn held(j : SvgJob) -> Int64 {
+  let own = (j.canvas.bitmap.width_px + 1) * j.canvas.bitmap.height_px
+  j.canvas.masks.fold(init=(j.raster.coverage.length() - own).to_int64() * 8, (
+    n,
+    k,
+  ) => n + k.bytes.length().to_int64())
+}
+
+///|
+/// Draw the small box of `doc` and compare it with the same on a canvas of its own.
+fn check_clean(c : Canvas, msg : String) -> Unit raise {
+  let doc = parse_svg(
+    "<svg viewBox='0 0 512 512'><rect x='480' y='300' width='8' height='12' opacity='.5'/></svg>",
   )
+  let dst : VectorRect = { x: 0, y: 0, w: 512, h: 512, }
+  let ink = @nb.Color::rgb(0, 0, 0)
+  let fresh = Canvas::new(try! Bitmap::new(512, 512))
+  doc.render(fresh, dst, ink)
+  c.clear()
+  doc.render(c, dst, ink)
+  assert_true(c.bitmap.bytes == fresh.bitmap.bytes, msg~)
+  assert_eq(
+    c.dirty.map(d => (d.x, d.y, d.w, d.h)),
+    Some((480, 300, 8, 12)),
+    msg~,
+  )
+}
+
+///|
+test "a canvas is as good as new after a job, however that ended" {
+  let dst : VectorRect = { x: 0, y: 0, w: 512, h: 512, }
+  let ink = @nb.Color::rgb(0, 0, 0)
+  let doc = parse_svg(
+    "<svg viewBox='0 0 512 512'><mask id='m'><circle r='400' fill='white'/></mask><rect width='450' height='512' opacity='.5'/><path d='M0 9L500 40L9 500' stroke='red' mask='url(#m)'/></svg>",
+  )
+  let c = Canvas::new(try! Bitmap::new(512, 512))
+  for cut in 0..<12 {
+    let job = doc.start(c, dst, ink)
+    for _ in 0..<cut {
+      ignore(job.step(() => true))
+    }
+    // Dropped, but still there: what it does later is its own affair until then.
+    check_clean(c, "dropped after \{cut} steps")
+  }
+  let job = doc.start(c, dst, ink)
+  ignore(job.step(() => false))
+  check_clean(c, "finished")
+  assert_true(job.step(() => true))
+  assert_eq(c.dirty.map(d => d.w), Some(8))
+  let job = doc.start(c, dst, ink)
+  ignore(job.step(() => true))
+  job.work.left = 0
+  assert_true(
+    try job.step(() => true) catch {
+      Limit(_, _) => true
+      _ => false
+    } noraise {
+      _ => false
+    },
+  )
+  check_clean(c, "failed")
+  assert_true(job.step(() => true))
+  assert_eq(c.dirty.map(d => d.w), Some(8))
+}
+
+///|
+test "the pixels do not depend on where a job is cut" {
+  let doc = parse_svg(everything)
+  let d : VectorRect = { x: 0, y: 0, w: 300, h: 300, }
+  let color = @nb.Color::rgb(22, 60, 40)
+  let once = Canvas::new(try! Bitmap::new(300, 300))
+  doc.render(once, d, color)
+  let mut seed = 83
+  for _ in 0..<6 {
+    let c = Canvas::new(try! Bitmap::new(300, 300))
+    let job = doc.start(c, d, color)
+    while !job.step(() => {
+            seed = seed * 1664525 + 1013904223
+            (seed >> 11) % 5 == 0
+          }) {
+
+    }
+    assert_true(c.bitmap.bytes == once.bitmap.bytes)
+  }
 }
 
 ///|

@@ -17,10 +17,8 @@ priv struct Mask {
 const NoRow : Int32 = 0x3fffffff
 
 ///|
-/// Scratch rows of one shape at a time, shared by a canvas and the layers above it.
+/// Scratch rows of one shape at a time. They are empty between two shapes.
 priv struct Raster {
-  width : Int32
-  height : Int32
   rows : FixedArray[Array[Boundary]?]
   coverage : FixedArray[Double]
   lo : FixedArray[Int32]
@@ -32,16 +30,38 @@ priv struct Raster {
 
 ///|
 fn Raster::new(width : Int32, height : Int32) -> Raster {
+  Raster::sized(width, height, (width + 1) * height)
+}
+
+///|
+fn Raster::sized(width : Int32, height : Int32, cells : Int32) -> Raster {
   {
-    width,
-    height,
     rows: FixedArray::make(height, None),
-    coverage: FixedArray::make((width + 1) * height, 0),
+    coverage: FixedArray::make(cells, 0),
     lo: FixedArray::make(height, NoRow),
     hi: FixedArray::make(height, -1),
     indices: FixedArray::make(width, 0),
     top: NoRow,
     bottom: 0,
+  }
+}
+
+///|
+fn Raster::fits(r : Raster, b : Bitmap) -> Bool {
+  r.indices.length() >= b.width_px &&
+  r.rows.length() >= b.height_px &&
+  r.coverage.length() >= (b.width_px + 1) * b.height_px
+}
+
+///|
+/// What a canvas has while its rows are lent to a job.
+let no_rows : Raster = Raster::new(0, 0)
+
+///|
+/// Take back the rows, or make new ones when a job was dropped with them.
+fn Canvas::ready(c : Canvas) -> Unit {
+  if !c.raster.fits(c.bitmap) {
+    c.raster = Raster::new(c.bitmap.width_px, c.bitmap.height_px)
   }
 }
 
@@ -54,21 +74,6 @@ fn Raster::touch(r : Raster, top : Int32, bottom : Int32) -> Unit {
 }
 
 ///|
-/// Forget a shape whose rows were not all drawn.
-fn Raster::reset(r : Raster) -> Unit {
-  r.coverage.fill(0)
-  for y in 0..<r.height {
-    r.lo[y] = NoRow
-    r.hi[y] = -1
-    if r.rows[y] is Some(row) {
-      row.clear()
-    }
-  }
-  r.top = NoRow
-  r.bottom = 0
-}
-
-///|
 pub struct Canvas {
   bitmap : Bitmap
   priv mut state : State
@@ -77,7 +82,7 @@ pub struct Canvas {
   priv work : Work?
   priv masks : Array[Mask]
   priv stack : Array[State]
-  priv raster : Raster
+  priv mut raster : Raster
   priv mut dirty : VectorRect?
 }
 

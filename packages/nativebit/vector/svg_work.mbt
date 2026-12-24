@@ -24,6 +24,10 @@ fn Canvas::spend(c : Canvas, n : Int32) -> Bool {
 type Step = (SvgJob) -> Unit raise SvgError
 
 ///|
+/// The box that relative units refer to. Like a step it gets the job and does not capture it.
+type Bounds = (SvgJob) -> VectorRect?
+
+///|
 type Draw = (SvgJob, View) -> Unit raise SvgError
 
 ///|
@@ -31,11 +35,16 @@ type Draw = (SvgJob, View) -> Unit raise SvgError
 ///
 /// What is left to do is a stack of closures, the next one last. A closure gets the job as an
 /// argument and never captures it: counted references would keep both alive.
+///
+/// Everything that is not finished belongs to the job: `target` gives its scratch rows away at the
+/// start and gets them back at the end, and in between it only learns which pixels changed. So a
+/// job that is dropped or that failed leaves nothing behind in it.
 struct SvgJob {
   /// The document being drawn: an image in it may be another one.
   mut svg : Svg
-  /// Shares its pixels with `target`, which only learns what changed.
+  /// Shares its pixels with `target`.
   canvas : Canvas
+  mut raster : Raster
   target : Canvas
   work : Work
   tasks : Array[Step]
@@ -74,8 +83,12 @@ fn SvgJob::spend(j : SvgJob, n : Int32) -> Unit raise SvgError {
 /// Draw until `stop` answers true or nothing is left. True means finished.
 ///
 /// `stop` is asked after about every half millisecond of work. When this raises, the job is over;
-/// the canvas can be used again, with whatever was drawn so far on it.
+/// the canvas can be used again, with whatever was drawn so far on it. After its end a job does
+/// nothing.
 pub fn SvgJob::step(j : SvgJob, stop : () -> Bool) -> Bool raise SvgError {
+  if j.tasks.is_empty() {
+    return true
+  }
   let mut next = j.work.left - StepUnits
   while j.tasks.pop() is Some(task) {
     let error = try {
@@ -90,20 +103,34 @@ pub fn SvgJob::step(j : SvgJob, stop : () -> Bool) -> Bool raise SvgError {
     }
     if error is Some(e) {
       j.tasks.clear()
-      j.canvas.raster.reset()
-      j.target.dirty = j.canvas.dirty
+      j.tiles.clear()
+      j.tell()
       raise e
     }
     if j.work.left <= next && !j.tasks.is_empty() {
       if stop() {
-        j.target.dirty = j.canvas.dirty
+        j.tell()
         return false
       }
       next = j.work.left - StepUnits
     }
   }
-  j.target.dirty = j.canvas.dirty
+  j.tell()
+  while j.tiles.pop() is Some(t) {
+    j.release(t.canvas)
+  }
+  j.target.raster = j.raster
   true
+}
+
+///|
+/// Pass on which pixels changed since the last time.
+fn SvgJob::tell(j : SvgJob) -> Unit {
+  if j.canvas.dirty is Some(d) {
+    let (x, y) = (d.x.to_int(), d.y.to_int())
+    j.target.mark(x, y, x + d.w.to_int(), y + d.h.to_int())
+    j.canvas.dirty = None
+  }
 }
 
 ///|
@@ -136,6 +163,32 @@ fn SvgJob::rows(
 }
 
 ///|
+/// Give `c` the scratch rows for its next shape.
+fn SvgJob::lend(j : SvgJob, c : Canvas) -> Unit raise SvgError {
+  let b = c.bitmap
+  if !j.raster.fits(b) {
+    let old = j.raster
+    let cells = ((b.width_px + 1) * b.height_px).max(old.coverage.length())
+    j.hold((cells - old.coverage.length()).to_int64() * 8)
+    j.raster = Raster::sized(
+      b.width_px.max(old.indices.length()),
+      b.height_px.max(old.rows.length()),
+      cells,
+    )
+  }
+  c.raster = j.raster
+}
+
+///|
+/// Count memory that is about to be used.
+fn SvgJob::hold(j : SvgJob, bytes : Int64) -> Unit raise SvgError {
+  if j.layer_bytes + bytes > j.max_layer_bytes {
+    raise Limit(j.pos, "more pixels in layers than one file may use")
+  }
+  j.layer_bytes += bytes
+}
+
+///|
 /// Draw the rows of `s` in bands. Nothing else may use the scratch rows in between.
 fn SvgJob::shape_rows(j : SvgJob, c : Canvas, s : Shape, top : Int32) -> Unit {
   let end = band(top, s.bottom, c.bitmap.width_px)
@@ -143,34 +196,28 @@ fn SvgJob::shape_rows(j : SvgJob, c : Canvas, s : Shape, top : Int32) -> Unit {
     j.push(j => j.shape_rows(c, s, end))
   }
   c.draw_rows(s, top, end)
+  if end >= s.bottom {
+    c.raster = no_rows
+  }
 }
 
 ///|
-/// A canvas for a layer or a tile, with the scratch rows of `c` when they are large enough.
+/// A canvas for a layer or a tile.
 fn SvgJob::surface(
   j : SvgJob,
   c : Canvas,
   width : Int32,
   height : Int32,
 ) -> Canvas raise SvgError {
-  let bytes = width.to_int64() * height.to_int64() * 4
-  if j.layer_bytes + bytes > j.max_layer_bytes {
-    raise Limit(j.pos, "more pixels in layers than one file may use")
-  }
+  j.hold(width.to_int64() * height.to_int64() * 4)
   j.spend(width * height)
   let bitmap = Bitmap::new(width, height) catch {
     _ => raise Limit(j.pos, "a layer larger than an image may be")
   }
-  j.layer_bytes += bytes
-  let raster = if width <= c.raster.width && height <= c.raster.height {
-    c.raster
-  } else {
-    Raster::new(width, height)
-  }
   {
     ..c,
     bitmap,
-    raster,
+    raster: no_rows,
     dirty: None,
     masks: [],
     stack: [],
@@ -179,6 +226,9 @@ fn SvgJob::surface(
 }
 
 ///|
+/// The end of a layer and of the masks made for it.
 fn SvgJob::release(j : SvgJob, c : Canvas) -> Unit {
-  j.layer_bytes -= c.bitmap.bytes.length().to_int64()
+  j.layer_bytes -= c.masks.fold(init=c.bitmap.bytes.length().to_int64(), (n, k) => {
+    n + k.bytes.length().to_int64()
+  })
 }

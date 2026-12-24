@@ -17,7 +17,7 @@ fn SvgJob::effects(
   }
   let mask = j.mask_for(v.canvas)
   j.run([
-    j => j.clip(target, v, () => j.object_box(n), v.clip, mask),
+    j => j.clip(target, v, j => j.object_box(n), v.clip, mask),
     j => j.painted(n, { ..v, clip: Some(mask), }, alpha),
     _ => v.canvas.masks.push(mask),
   ])
@@ -54,7 +54,7 @@ fn SvgJob::clip(
   j : SvgJob,
   target : Node,
   v : View,
-  bounds : () -> VectorRect?,
+  bounds : Bounds,
   base : Mask?,
   mask : Mask,
 ) -> Unit raise SvgError {
@@ -63,7 +63,7 @@ fn SvgJob::clip(
   }
   let m = v.matrix.multiply(target.matrix)
   let m = if attr(target.attrs, "clipPathUnits") == "objectBoundingBox" {
-    guard unit_box(bounds()) is Some(t) else { return }
+    guard unit_box(bounds(j)) is Some(t) else { return }
     m.multiply(t)
   } else {
     m
@@ -131,7 +131,7 @@ fn SvgJob::clip_node(
     Some({ tag: "clipPath", .. } as next) => {
       let own = j.mask_for(v.canvas)
       j.run([
-        j => j.clip(next, v, () => j.object_box(n), base, own),
+        j => j.clip(next, v, j => j.object_box(n), base, own),
         j => add(j, Some(own)),
         _ => v.canvas.masks.push(own),
       ])
@@ -179,7 +179,7 @@ fn SvgJob::painted(
     let steps : Array[Step] = []
     if mask is Some(target) {
       let alpha = masks_by_alpha(n, target)
-      steps.push(j => j.masked(target, inner, () => j.object_box(n), alpha))
+      steps.push(j => j.masked(target, inner, j => j.object_box(n), alpha))
     }
     steps.push(j => j.composite(inner, v, alpha, mode))
     steps.push(j => j.release(inner.canvas))
@@ -309,7 +309,7 @@ fn SvgJob::masked(
   j : SvgJob,
   target : Node,
   v : View,
-  bounds : () -> VectorRect?,
+  bounds : Bounds,
   alpha : Bool,
 ) -> Unit raise SvgError {
   let a = target.attrs
@@ -325,7 +325,7 @@ fn SvgJob::masked(
   let box = if user && !relative {
     Some(Affine::identity())
   } else {
-    unit_box(bounds())
+    unit_box(bounds(j))
   }
   let next = j.reference(target, "mask", Link(target, v.chain))
   // A mask that cannot be drawn lets nothing through.

@@ -40,6 +40,7 @@ fn Canvas::add_edges(c : Canvas, points : Array[Point], from? : Point) -> Unit {
   guard points.last() is Some(last) else { return }
   let m = c.state.matrix
   let height = c.bitmap.height_px
+  c.ready()
   let rows = c.raster.rows
   let mut p = m.map(from.unwrap_or(last))
   for v in points {

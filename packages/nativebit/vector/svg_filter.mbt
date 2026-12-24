@@ -114,7 +114,7 @@ fn SvgJob::filters(j : SvgJob, n : Node, m : Affine) -> Array[SvgFilter]? {
       source.children.any(k => is_left_out(k.tag)) {
       return Some([])
     }
-    match j.filter(target, m, () => j.object_box(n)) {
+    match j.filter(target, m, j => j.object_box(n)) {
       Some(f) => list.push(f)
       None => broken = true
     }
@@ -158,7 +158,7 @@ fn SvgJob::filter(
   j : SvgJob,
   n : Node,
   m : Affine,
-  bounds : () -> VectorRect?,
+  bounds : Bounds,
 ) -> SvgFilter? {
   let svg = j.svg
   let get = key => attr(svg.setter(n, key).attrs, key)
@@ -167,7 +167,7 @@ fn SvgJob::filter(
   let box = if user && !relative {
     Affine::identity()
   } else {
-    guard unit_box(bounds()) is Some(t) else { return None }
+    guard unit_box(bounds(j)) is Some(t) else { return None }
     t
   }
   let at = (key, fallback) => svg.coordinate(n, key, user, fallback)

@@ -78,9 +78,10 @@ struct NbClipUniform {
   uint count;
   uint turns;
   uint owners;
-  uint zero;
+  float curve;
   float4 rects[8];
   float4 radii[8];
+  float curves[8];
 
   // Of all open turns the one that is drawn in.
   constant NbOpenTurn &last(constant NbOpenTurn *all) const constant { return all[min(turns, 4u) - 1u]; }
@@ -121,11 +122,13 @@ inline float4 unpack_rgba8(uint packed) {
   );
 }
 
-inline float sd_rounded_box(float2 p, float2 b, float4 r_tl_tr_br_bl) {
+)" NB_CURVE_SHADER R"(
+inline float sd_rounded_box(float2 p, float2 b, float4 r_tl_tr_br_bl, float curve) {
   float2 rx = (p.x > 0.0f) ? float2(r_tl_tr_br_bl.y, r_tl_tr_br_bl.z)
                            : float2(r_tl_tr_br_bl.x, r_tl_tr_br_bl.w);
   float r = (p.y > 0.0f) ? rx.y : rx.x;
   r = clamp(r, 0.0f, min(b.x, b.y));
+  if (curve > 0.0f) return nbCurve(abs(p.x)-b.x,abs(p.y)-b.y,r,min(b.x,b.y),curve);
   float2 q = abs(p) - b + r;
   return min(max(q.x, q.y), 0.0f) + length(max(q, 0.0f)) - r;
 }
@@ -166,10 +169,10 @@ inline float eval_clip_mask(float2 window, float2 px_pos, constant NbClipUniform
     if (owner > 0u) {
       constant NbOpenTurn &turn = turns[(owner - 1u) & 3u];
       float2 p = ((owner == cu.turns) ? px_pos : turn.to_flat(window)) - center;
-      float sd = sd_rounded_box(p, half_size, cu.radii[i]);
+      float sd = sd_rounded_box(p, half_size, cu.radii[i], cu.curves[i]);
       mask *= box_part(box_edge(sd, p, half_size, cu.radii[i], turn), half_size, turn);
     } else {
-      float sd = sd_rounded_box((nb_turned ? window : px_pos) - center, half_size, cu.radii[i]);
+      float sd = sd_rounded_box((nb_turned ? window : px_pos) - center, half_size, cu.radii[i], cu.curves[i]);
       mask *= clamp(0.5f - sd, 0.0f, 1.0f);
     }
     if (mask <= 0.0f) {
@@ -237,7 +240,7 @@ inline float4 shade_quad(NbQuad q, float2 px_pos, float4 fill, float4 border, fl
   float2 center = float2(q.x, q.y) + half_size;
   float4 radii = float4(q.r_tl, q.r_tr, q.r_br, q.r_bl);
 
-  float sd_body = sd_rounded_box(px_pos - center, half_size, radii);
+  float sd_body = sd_rounded_box(px_pos - center, half_size, radii, cu.curve);
   float body_cov = clamp(0.5f - sd_body, 0.0f, 1.0f);
 
   float bw = max(0.0f, q.border_width);
@@ -265,7 +268,7 @@ inline float4 shade_quad(NbQuad q, float2 px_pos, float4 fill, float4 border, fl
     bool empty = min(half_size.x, half_size.y) <= 0.0f;
     half_size = max(half_size, 0.0f);
     float2 sh_center = center + float2(q.shadow_offset_x, q.shadow_offset_y);
-    float sd_sh = sd_rounded_box(px_pos - sh_center, half_size, radii);
+    float sd_sh = sd_rounded_box(px_pos - sh_center, half_size, radii, cu.curve);
     float sh_cov = 0.0f;
     if (q.shadow_blur <= 0.0f) {
       if (nb_turned) sd_sh = box_edge(sd_sh, px_pos - sh_center, half_size, radii, cu.last(turns));
@@ -644,7 +647,7 @@ fragment float4 nb_icon_fragment(
     float2 half_size = float2(icon.w, icon.h) * 0.5f;
     float2 p = in.px_pos - float2(icon.x, icon.y) - half_size;
     float2 inside = max(half_size - 0.5f, 0.0f);
-    clip_mask *= box_part(box_edge(sd_rounded_box(p, half_size, 0.0f), p, half_size, 0.0f, turn), half_size, turn);
+    clip_mask *= box_part(box_edge(sd_rounded_box(p, half_size, 0.0f, 0.0f), p, half_size, 0.0f, turn), half_size, turn);
     uv = mix(float2(icon.u0, icon.v0), float2(icon.u1, icon.v1),
              (clamp(p, -inside, inside) + half_size) / float2(icon.w, icon.h));
   }
@@ -751,7 +754,7 @@ fragment float4 nb_surface_fragment(
   }
   float2 half_size = su.rect.zw * 0.5f;
   float2 center = su.rect.xy + half_size;
-  float sd_body = sd_rounded_box(in.px_pos - center, half_size, su.radii);
+  float sd_body = sd_rounded_box(in.px_pos - center, half_size, su.radii, clipUniform.curve);
   float body_cov = clamp(0.5f - sd_body, 0.0f, 1.0f);
   if (nb_turned) {
     constant NbOpenTurn &turn = clipUniform.last(turns);
@@ -2728,6 +2731,11 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
     for (uint32_t ci = 0; !unchanged && ci < hdr.cmd_count; ci++) {
       NbCmdWire cmd;
       memcpy(&cmd, cmd_base + (size_t)ci * sizeof(NbCmdWire), sizeof(NbCmdWire));
+      const float curve = nb_curve_at(nb_effects(sidecar_bytes,sc_hdr),ci);
+      if (curve != clipUniform.curve) {
+        clipUniform.curve = curve;
+        nb_metal_bind_clips(enc, &clipUniform);
+      }
       if (cmd.tag == NB_CMD_PUSH_CLIP) {
         int32_t x = (int32_t)cmd.w1;
         int32_t y = (int32_t)cmd.w2;

@@ -108,7 +108,7 @@ pub fn Scene::draws(self : Scene, watch : DrawnWatch) -> Bool {
 
 ///|
 /// Whether any pixel of `quad` in this scissor is left by its own corners and
-/// by `rclips`, the rounded clips around it: eight floats each, in points. The
+/// by `rclips`, the rounded clips around it: nine floats each, in points. The
 /// hosts draw a pixel whose centre is less than half a pixel outside a shape.
 /// Rounding is settled in favour of drawn.
 fn PixelClip::shows_through(
@@ -176,8 +176,11 @@ fn PixelClip::shows_through(
         quad.r_bl.to_double(),
       )
     }
-    for i = 0; i + 8 <= rclips.length(); i = i + 8 {
+    for i = 0; i + RoundStride <= rclips.length(); i = i + RoundStride {
       let at = (k : Int32) => rclips[i + k].to_double() * scale
+      if rclips[i + 8] > 0 {
+        continue
+      }
       narrow(at(0), at(1), at(2), at(3), at(4), at(5), at(6), at(7))
     }
     (from - 0.5).ceil() + 0.5 <= to

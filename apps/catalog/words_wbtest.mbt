@@ -740,6 +740,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Text and borders
       #|One line in 0.6 s
       #|Circle at a corner
+      #|Continuous corners
       #|Follows the slider
       #|Striped border, 8 pt
       #|Blur what lies behind
@@ -748,6 +749,7 @@ test "only application text remains in Latin script across the catalog" {
       #|The same, one turn in 20 s
       #|The corners join the widths of adjacent sides.
       #|Linear, radial and conic, with two to eight stops.
+      #|Smoothing at the same radius, with an outline and shadow.
       #|Line 1 runs on behind the panel and past both of its edges
       #|Line 2 runs on behind the panel and past both of its edges
       #|Line 3 runs on behind the panel and past both of its edges

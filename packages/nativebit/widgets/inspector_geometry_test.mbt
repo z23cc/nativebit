@@ -106,7 +106,7 @@ test "inspector_geometry floors tiny outlines but omits empty and invalid rectan
 test "inspector_geometry maps a presented hit to the array index through both clips and disabled overlays" {
   let s = geometry_snapshot(n=4)
   s.nodes[1] = { ..s.nodes[1], rounded_clip: true, rclip_len: 1, }
-  s.rclip_floats.append([280.0, 100.0, 80.0, 60.0, 20.0, 20.0, 20.0, 20.0])
+  s.rclip_floats.append([280.0, 100.0, 80.0, 60.0, 20.0, 20.0, 20.0, 20.0, 0.0])
   let overlay = s.nodes[1].cover
   s.nodes[2] = { ..geometry_node(2, overlay), exiting: true, }
   s.nodes[3] = { ..geometry_node(3, overlay), inert: true, }

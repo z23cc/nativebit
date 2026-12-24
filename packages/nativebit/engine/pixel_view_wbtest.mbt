@@ -80,6 +80,7 @@ test "what is said to be drawn is what the shaders draw a pixel of" {
       for v in box {
         rclips.push(Float::from_double(v / scale))
       }
+      rclips.push(0)
     }
     let mut most = 0.0
     for py in y.max(5)..<(y + h).min(55) {

@@ -683,14 +683,29 @@ pub fn decode_sidecar_ext(
       let off = slen - (flags.reinterpret_as_int() - i) * 32
       let word = j => pkt_read_u32_le(sidecar_bytes, off + j * 4)
       let ord = word(0).reinterpret_as_int()
+      guard ord >= 0 && ord >= prev && ord < base.cmds.length() else {
+        raise InvalidEntryPayload(i)
+      }
+      if word(1) == 2U {
+        let s = Float::reinterpret_from_uint(word(5))
+        guard ord != prev &&
+          (
+            base.cmds[ord] is DrawQuadRange(_, _) ||
+            base.cmds[ord] is PushClip(_, _, _, _, _)
+          ) &&
+          s > 0 &&
+          s <= 1 &&
+          (word(2) | word(3) | word(4) | word(6) | word(7)) == 0U else {
+          raise InvalidEntryPayload(i)
+        }
+        prev = ord
+        continue
+      }
       if ord != prev || word(2) >= end {
         count = 0
       }
       guard count < 4 &&
         (count == 0 || (word(2) == start && word(3) == end)) &&
-        ord >= 0 &&
-        ord >= prev &&
-        ord < base.cmds.length() &&
         base.cmds[ord] is DrawShape(_, _, _, _, _, _, _, _) &&
         word(1) == 1U &&
         word(2) < word(3) &&

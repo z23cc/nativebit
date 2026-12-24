@@ -468,6 +468,9 @@ int Target::submit(const Packet &p, bool spill) {
       auto entry = record<NbSidecarEntry>(p.entries, ordinal);
       if (entry.cmd_ordinal == i) { e = entry; ++ordinal; }
     }
+    float curve = nb_curve_at(nb_effects(p.extra,p.sidecar),i);
+    changed |= curve != clip.curve;
+    clip.curve = curve;
     if (c.tag == NB_CMD_PUSH_CLIP) {
       marks[depth] = nb_clip_mark(&clip);
       bool visible = nb_clip_push(&clip, &c, &e);

@@ -6,8 +6,8 @@ precision highp float;
 precision highp int;
 struct Turn { vec4 axes, inv, shifts, bounds; };
 layout(std140) uniform Clips {
-  uint clipCount, turns, owners, unused;
-  vec4 clipBox[8], clipRadii[8];
+  uint clipCount, turns, owners; float curve;
+  vec4 clipBox[8], clipRadii[8], curves[2];
   Turn turn[4];
 };
 uniform int mode;
@@ -124,7 +124,8 @@ uniform float offsets[8], fill4;
 out vec4 pixel;
 
 float sat(float f) { return clamp(f, 0.0, 1.0); }
-float distanceTo(vec2 p, vec4 box, vec4 r, uint group, out float scale) {
+)glsl" NB_CURVE_SHADER R"glsl(
+float distanceTo(vec2 p, vec4 box, vec4 r, uint group, out float scale, float bend) {
   vec2 h = box.zw * 0.5;
   p -= box.xy + h;
   vec2 pair = p.x > 0.0 ? r.yz : r.xw;
@@ -133,6 +134,7 @@ float distanceTo(vec2 p, vec4 box, vec4 r, uint group, out float scale) {
   vec2 normal = q.x > q.y ? vec2(1,0) : vec2(0,1);
   if (min(q.x,q.y) > 0.0) normal = normalize(q);
   scale = 1.0 / footprint(mix(normal,-normal,lessThan(p,vec2(0))),group);
+  if (bend>0.0) return nbCurve(abs(p.x)-h.x,abs(p.y)-h.y,radius,min(h.x,h.y),bend);
   return min(max(q.x, q.y), 0.0) + length(max(q, vec2(0))) - radius;
 }
 vec4 rgba(uint v) {
@@ -169,7 +171,7 @@ float clipMask(vec2 p) {
   for (uint i=0u; i<clipCount; ++i) {
     uint group = (owners >> (4u*i)) & 15u;
     float scale;
-    float d = distanceTo(local(p,group),clipBox[i],clipRadii[i],group,scale);
+    float d = distanceTo(local(p,group),clipBox[i],clipRadii[i],group,scale,curves[i/4u][i%4u]);
     a *= boxPart(sat(0.5-d*scale),clipBox[i].zw,group);
   }
   return a;
@@ -283,7 +285,7 @@ void main() {
     return;
   }
   float scale;
-  float d = distanceTo(p, rect, mode == 1 ? vec4(0) : radii, turns, scale);
+  float d = distanceTo(p, rect, mode == 1 ? vec4(0) : radii, turns, scale, curve);
   d *= scale;
   float body = boxPart(sat(0.5-d),rect.zw,turns);
   if (mode > 0) {
@@ -306,7 +308,7 @@ void main() {
     float delta = inset ? -shade.w - lineWidth : shade.w;
     vec4 box = vec4(rect.xy - delta, max(rect.zw + 2.0 * delta, vec2(0)));
     vec4 r = mix(vec4(0), max(radii + delta, vec4(0)), greaterThan(radii, vec4(0)));
-    float edge = distanceTo(p - shade.xy, box, r, turns, scale);
+    float edge = distanceTo(p - shade.xy, box, r, turns, scale, curve);
     float dist = edge*scale;
     float cov = shade.z > 0.0 ? sat(0.5 * (1.0 - erfApprox(edge / (1.41421356 * shade.z))))
                              : 1.0 - smoothstep(-0.5, 0.5, dist);

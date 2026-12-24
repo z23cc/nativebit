@@ -20,7 +20,7 @@ priv struct SceneExtState {
   drawn : Map[UInt64, DrawnWatch]
   mut matrices : Map[UInt64, PictureMatrix]?
   mut groups : Groups?
-  mut ink : Map[UInt64, InkStyle]?
+  mut visual : Map[UInt64, VisualStyle]?
   mut strokes : Map[UInt64, StrokeSet]?
   mut strokes_rise : Bool
   /// What the last frame encoded shows of them, and the frame accepted before it.
@@ -53,7 +53,7 @@ fn SceneExtState::new() -> SceneExtState {
     drawn: Map([]),
     matrices: None,
     groups: None,
-    ink: None,
+    visual: None,
     strokes: None,
     strokes_rise: false,
     strokes_next: None,
@@ -264,7 +264,7 @@ pub fn Scene::needs_ext_encode(self : Scene) -> Bool {
   self.stroke_node_count() > 0 ||
   (
     self.cold is Some({ ext: Some(ext), .. }) &&
-    (ext.ink is Some(_) || ext.groups is Some(_) || !ext.drawn.is_empty())
+    (ext.visual is Some(_) || ext.groups is Some(_) || !ext.drawn.is_empty())
   )
 }
 

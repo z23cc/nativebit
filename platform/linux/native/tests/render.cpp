@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <chrono>
 #include "../nb_linux.h"
+#include "../../../common/tests/curve_pixels.h"
 #include "../../../common/tests/ink_pixels.h"
 #include "../../../common/tests/matrix_pixels.h"
 #include "../../../common/tests/video_pixels.h"
@@ -407,6 +408,7 @@ int main() {
   paragraph(app, 10000);
   std::printf("%s · %s\n", glGetString(GL_RENDERER), glGetString(GL_VERSION));
   assert(nb_host_app_caps(app) == NB_CAP_ALL);
+  assert(check_curve_pixels(app));
   assert(check_ink_pixels(app));
   assert(check_matrix_pixels(app));
   textures(app);

@@ -5,7 +5,7 @@
 // Gaussian summed here over the page's sRGB values. For every native renderer; `render.mjs` has the
 // same for the browser. Valid C11 and C++17.
 
-#include "../nb_backdrop_blur.h"
+#include "../nb_visual.h"
 #include "../nb_host_core.h"
 #include <math.h>
 #include <stdio.h>
@@ -26,6 +26,8 @@ typedef struct {
   NbQuad quads[256];
   NbSidecarEntry entries[16];
   NbSidecarStop stops[32];
+  NbVisual visual[2];
+  uint16_t visual_count;
   uint32_t cmd_count, quad_count, entry_count, stop_count, caps, icon_epoch, frame_id, clear;
 } NbBlurTest;
 
@@ -144,7 +146,7 @@ static void nb_bt_clip(NbBlurTest *t, int x, int y, int w, int h, float radius) 
 
 static int32_t nb_bt_submit(NbBlurTest *t, int64_t target) {
   static uint8_t base[64 + sizeof(t->cmds) + sizeof(t->quads)];
-  static uint8_t side[sizeof(NbSidecarHeader) + sizeof(t->entries) + sizeof(t->stops)];
+  static uint8_t side[sizeof(NbSidecarHeader) + sizeof(t->entries) + sizeof(t->stops) + sizeof(t->visual)];
   const size_t entry_bytes = t->entry_count * sizeof(NbSidecarEntry);
   const size_t stop_bytes = t->stop_count * sizeof(NbSidecarStop);
   NbFrameHeader h;
@@ -174,7 +176,9 @@ static int32_t nb_bt_submit(NbBlurTest *t, int64_t target) {
   s.icon_epoch = t->icon_epoch;
   s.entry_count = t->entry_count;
   s.stop_count = t->stop_count;
-  s.total_bytes = (uint32_t)(sizeof(s) + entry_bytes + stop_bytes);
+  s.flags = t->visual_count;
+  s.total_bytes = (uint32_t)(sizeof(s) + entry_bytes + stop_bytes + s.flags*sizeof(NbVisual));
+  memcpy(side + sizeof(s) + entry_bytes + stop_bytes, t->visual, s.flags*sizeof(NbVisual));
   memcpy(side, &s, sizeof(s));
   memcpy(side + sizeof(s), t->entries, entry_bytes);
   memcpy(side + sizeof(s) + entry_bytes, t->stops, stop_bytes);

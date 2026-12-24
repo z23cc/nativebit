@@ -286,7 +286,7 @@ fn[H : HostPass] Scene::encode_popups(
       wrap(sidecar),
     )
     // Scissors and round shapes are encoded locally. The accepted hit tree uses scene points.
-    for i = start; i < rounds.shapes.length(); i = i + 8 {
+    for i = start; i < rounds.shapes.length(); i = i + RoundStride {
       rounds.shapes[i] += bounds.x
       rounds.shapes[i + 1] += bounds.y
     }

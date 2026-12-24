@@ -255,6 +255,29 @@ export async function checkRender(scale) {
     }
   }
 
+  {
+    const { boxEffects } = await import("/platform/web/box_effects.mjs");
+    const target = document.createElement("canvas");
+    const draw = createRenderer(target,shaper,undefined,boxEffects);
+    const q = quad(0,0,80,80,red,40);
+    q[9] = blue; q[10] = bits(3);
+    const f = encodeFrame([[2,0,1],[0,80*scale,0,80*scale,80*scale],[2,1,1],[1]],[q,quad(80,0,80,80,red)]);
+    const e = new Uint32Array([0x5845424e,0x20001,1,8193,0,1,144,0,
+      1,1,...[80,0,80,80,40,40,40,40].map(bits),0,0,
+      0,2,0,0,0,0,0,0,1,2,0,0,0,0,0,0]);
+    for (const s of [1,0.01,NaN,1]) {
+      e[25]=e[33]=bits(s/scale);
+      const status=submit(draw,f,e);
+      if (!Number.isFinite(s)) { check(status===2,"invalid curve"); continue; }
+      check(!status,"continuous corner refused");
+      const px=new Uint32Array(read(target).buffer);
+      for (const [x,y,color] of [[7,7,blue],[10,10,red],[90,10,red],[4,4,0]]) {
+        const got=px[scale*(y*target.width+x)];
+        check(got===(s===1?color:0),"corner "+s+" at "+x+" = "+got.toString(16));
+      }
+    }
+  }
+
   // Same horizontal cut as platform/common/tests/shadow_pixels.h.
   {
     const target = document.createElement("canvas"), draw = createRenderer(target, createShaper());

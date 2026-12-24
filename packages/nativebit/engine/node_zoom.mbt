@@ -104,7 +104,7 @@ fn AcceptedHitEntry::contains_finer(
 /// The round clips of one frame. They bring along the function that asks them, and that knows turns
 /// too, so that a Web module without the two need not carry it.
 priv struct FrameRounds {
-  /// Eight numbers each.
+  /// Nine numbers each, ending in corner smoothing.
   shapes : Array[Float]
   /// Which of them cut a node in its group: the first one times 16, plus how many.
   of : Map[UInt64, UInt32]

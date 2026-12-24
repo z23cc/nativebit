@@ -352,6 +352,7 @@ REQUIRED = {
     "platform/common/nb_frames.h", "platform/common/nb_frames.inc",
     "platform/common/nb_backdrop_blur.h",
     "platform/common/nb_visual.h",
+    "packages/nativebit/engine/continuous.mbt",
     "packages/nativebit/engine/text_shadow.mbt",
     "packages/nativebit/signal/text_shadow.mbt",
     "platform/common/nb_box_fill.h",

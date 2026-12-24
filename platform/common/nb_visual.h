@@ -34,16 +34,43 @@ static inline NbEffects nb_effects_at(NbEffects t, uint32_t cmd) {
   t.n = hi;
   return t;
 }
+static inline float nb_curve_at(NbEffects t, uint32_t cmd) {
+  if (!t.n) return 0;
+  t=nb_effects_at(t,cmd);
+  return t.n && nb_effect(t,0).op==2 ? nb_effect(t,0).sigma : 0;
+}
+
+// Interpolate the circular and quartic implicit curves. Solve each ray for
+// its boundary, correcting radial distance by the cosine to the normal.
+// The corner region grows to hold the diagonal point still until it hits h.
+#define NB_SHADER_TEXT(...) #__VA_ARGS__
+#define NB_CURVE_SHADER NB_SHADER_TEXT( \
+float nbCurve(float x, float y, float r, float h, float s) { \
+  float k=s*(1.32-0.32*s), a=1.0-k; \
+  r=min(h,r*0.29289322/(1.0-1.0/sqrt(a+sqrt(1.0+k*k)))); \
+  x+=r; y+=r; \
+  if (min(x,y)<=0.0 || r<=0.0) return max(x,y)-r; \
+  float l=sqrt(x*x+y*y); x/=l; y/=l; \
+  float u=x*x, v=y*y, t=2.0/(a+sqrt(a*a+4.0*k*(u*u+v*v))); \
+  float gx=x*(a+2.0*k*t*u), gy=y*(a+2.0*k*t*v); \
+  return (l-r*sqrt(t))*(x*gx+y*gy)/sqrt(gx*gx+gy*gy); \
+})
 static inline int nb_validate_effects(NbEffects t, const uint8_t *cmd, uint32_t count) {
   if (t.n > 4096) return 0;
   uint32_t prev = 0, layers = 0, start = 0, end = 0;
   for (uint32_t i = 0; i < t.n; ++i) {
     NbVisual e = nb_effect(t,i);
-    if (e.cmd < prev || e.cmd >= count || e.op != 1 || e.start >= e.end ||
-        !(e.sigma >= 0 && e.sigma <= 100 && fabsf(e.x) <= 16384 && fabsf(e.y) <= 16384)) return 0;
+    if (e.cmd < prev || e.cmd >= count) return 0;
     NbCmdWire c;
     memcpy(&c, cmd + e.cmd * sizeof(c), sizeof(c));
-    if (c.tag != NB_CMD_DRAW_SHAPE) return 0;
+    if (e.op == 2) {
+      if ((i && e.cmd == prev) || (c.tag != NB_CMD_PUSH_CLIP && c.tag != NB_CMD_DRAW_QUAD_RANGE) ||
+          e.start || e.end || e.color || !(e.sigma > 0 && e.sigma <= 1) || e.x || e.y) return 0;
+      prev=e.cmd;
+      continue;
+    }
+    if (c.tag != NB_CMD_DRAW_SHAPE || e.op != 1 || e.start >= e.end ||
+        !(e.sigma >= 0 && e.sigma <= 100 && fabsf(e.x) <= 16384 && fabsf(e.y) <= 16384)) return 0;
     if (e.cmd != prev || e.start >= end) layers = 0;
     if (layers && (e.start != start || e.end != end)) return 0;
     if (++layers > 4) return 0;

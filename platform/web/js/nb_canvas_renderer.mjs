@@ -215,14 +215,15 @@ function drawQuad(ctx, q, patch, paint, layer) {
       return;
     }
   }
-  const body = pathFor(x, y, w, h, radii);
-  const inner = inset === 0 ? body : pathFor(x + inset, y + inset, w - 2 * inset, h - 2 * inset,
+  const path = q.path ?? pathFor;
+  const body = path(x, y, w, h, radii);
+  const inner = inset === 0 ? body : path(x + inset, y + inset, w - 2 * inset, h - 2 * inset,
     radii.map(radius => Math.max(0, radius - inset)));
   if (shadow >>> 24) {
     const inside = layer?.p[1];
     const grow = inside ? -layer.f[0] - inset : layer?.f[0] ?? 0;
     const left = x - grow, top = y - grow, width = w + 2 * grow, height = h + 2 * grow;
-    const caster = pathFor(left, top, width, height, radii.map(r => r > 0 ? r + grow : 0));
+    const caster = path(left, top, width, height, radii.map(r => r > 0 ? r + grow : 0));
     ctx.save();
     if (inside) {
       ctx.clip(inner);
@@ -317,7 +318,7 @@ function paintList(frame, entries, shaper, surfaceFor) {
     if (entry?.kind === turnedGroup || entry?.kind === effectGroup) return null;
     if (tag === pushClip) {
       clips.push(clip);
-      clip += "/" + words.join(",") + ":" + (entry?.p.join(",") ?? "");
+      clip += "/" + (command.curve ?? 0) + ":" + words.join(",") + ":" + (entry?.p.join(",") ?? "");
     } else if (tag === popClip) {
       clip = clips.pop();
     } else if (tag === drawShape) {
@@ -340,7 +341,7 @@ function paintList(frame, entries, shaper, surfaceFor) {
       for (let j = words[1]; j < words[1] + words[2]; ++j) {
         const q = frame.quads[j];
         if (q.shadow >>> 24) return null;
-        const values = [tag, q.x, q.y, q.w, q.h, ...q.radii, q.fill, q.border, q.borderWidth, ...paint];
+        const values = [tag, command.curve, q.x, q.y, q.w, q.h, ...q.radii, q.fill, q.border, q.borderWidth, ...paint];
         items.push({ box: { x: q.x, y: q.y, w: q.w, h: q.h }, clip, values, strokes: entry?.strokes });
       }
     }
@@ -744,7 +745,7 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects) {
       target.restore();
     };
     ctx.save();
-    ctx.clip(pathFor(x, y, w, h, q.radii));
+    ctx.clip((q.path ?? pathFor)(x, y, w, h, q.radii));
     // With hard edges and no opacity, one layer over the other is what the two make together.
     const layered = opacity === 1 && !q.radii.some(Boolean);
     if (fill >>> 24 && !layered) {
@@ -873,7 +874,7 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects) {
         if (entry?.kind === roundedClip) {
           // Canvas Path2D rounds and antialiases the edge differently from the native SDF.
           const [x, y, w, h, ...radii] = entry.f.slice(0, 8);
-          round = pathFor(x, y, w, h, radii);
+          round = (command.path ?? pathFor)(x, y, w, h, radii);
           ctx.clip(round);
         }
         const clip = { x: words[1] | 0, y: words[2] | 0, w: words[3] | 0, h: words[4] | 0 };

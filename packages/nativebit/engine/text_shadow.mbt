@@ -14,8 +14,6 @@ pub fn Scene::set_text_shadows(
   runs~ : Array[(TextRun, Array[Shadow])] = [],
 ) -> Bool {
   guard self.is_valid(id) && self.kinds[id.idx] is Text else { return false }
-  let ext = self.ensure_cold().ensure_ext()
-  let items = ext.ink.unwrap_or(Map([]))
   let layers = []
   let mut reach = 0.0F
   let add = (a : Int32, b : Int32, s : Array[Shadow]) => {
@@ -47,11 +45,10 @@ pub fn Scene::set_text_shadows(
     i = r.end
   }
   add(i, 2147483647, shadows)
-  let key = pack_stable_id(id)
-  if layers.is_empty() {
-    items.remove(key)
+  let ink : InkStyle? = if layers.is_empty() {
+    None
   } else {
-    items[key] = {
+    Some({
       clip: (c, k) => {
         let d = min_f(16800, reach * k).ceil().to_int64() + 2L
         { x0: c.x0 - d, x1: c.x1 + d, y0: c.y0 - d, y1: c.y1 + d, }
@@ -85,9 +82,7 @@ pub fn Scene::set_text_shadows(
           }
         }
       },
-    }
+    })
   }
-  ext.ink = if items.is_empty() { None } else { Some(items) }
-  self.mark_slot_paint_dirty(id.idx)
-  true
+  self.change_visual(id, v => { ..v, ink, })
 }

@@ -9,6 +9,28 @@ export function boxEffects(makeCanvas, shaper, bounds, kernel, blurRows) {
   }
   return {
     reset() { slots.length = used ?? 0; used = 0; room = 4194304; },
+    bend(frame,c,s) {
+      const k=s*(1.32-0.32*s), a=1-k, grow=0.29289322/(1-1/Math.sqrt(a+Math.sqrt(1+k*k)));
+      c.curve=s;
+      c.path=(x,y,w,h,radii) => {
+        const path=new Path2D();
+        if (w<=0 || h<=0) return path;
+        // Sample the boundary of nbCurve in platform/common/nb_visual.h.
+        for (let i=0; i<4; ++i) {
+          const r=Math.min(radii[i]*grow,w/2,h/2);
+          const cx=x+(i===1||i===2 ? w-r : r), cy=y+(i>1 ? h-r : r);
+          const n=Math.min(256,Math.ceil(4*Math.sqrt(r))+1);
+          for (let j=0; j<=n; ++j) {
+            const t=(i+2+j/n)*Math.PI/2, u=Math.cos(t), v=Math.sin(t);
+            const d=r*Math.sqrt(2/(a+Math.sqrt(a*a+4*k*(u**4+v**4))));
+            path.lineTo(cx+u*d,cy+v*d);
+          }
+        }
+        path.closePath();
+        return path;
+      };
+      if (c.tag===2) for (let i=0;i<c.words[2];++i) frame.quads[c.words[1]+i].path=c.path;
+    },
     ink(c,start,end,color,s,dx,dy) {
       (c.ink ??= []).push([start,end,color,s,dx,dy]);
       c.damage ??= (box,values) => {

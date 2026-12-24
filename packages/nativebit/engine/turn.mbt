@@ -248,7 +248,13 @@ fn Turn::is_open_at(self : Turn, x : Double, y : Double) -> Bool {
   }
   let (fx, fy) = (Float::from_double(fx), Float::from_double(fy))
   point_in_rect(fx, fy, self.around) &&
-  point_in_rclip_floats(self.rounds, 0, self.rounds.length() / 8, fx, fy)
+  point_in_rclip_floats(
+    self.rounds,
+    0,
+    self.rounds.length() / RoundStride,
+    fx,
+    fy,
+  )
 }
 
 ///|
@@ -271,7 +277,7 @@ fn Turn::shows_shape(self : Turn, shape : Array[(Double, Double)]) -> Bool {
     }
   })
   let a = self.around
-  let shape = cut_by_rounds(shape, [a.x, a.y, a.w, a.h, 0.0, 0.0, 0.0, 0.0])
+  let shape = cut_by_rounds(shape, [a.x, a.y, a.w, a.h, 0.0, 0.0, 0.0, 0.0, 0.0])
   let shape = cut_by_rounds(shape, self.rounds)
   shape.length() > 2 &&
   (match self.outer {
@@ -281,14 +287,14 @@ fn Turn::shows_shape(self : Turn, shape : Array[(Double, Double)]) -> Bool {
 }
 
 ///|
-/// A convex shape that holds all that `boxes` leave of `shape`, eight numbers for each round clip, and
+/// A convex shape that holds all that `boxes` leave of `shape`, nine numbers for each round clip, and
 /// that is empty when one of them leaves nothing.
 fn cut_by_rounds(
   shape : Array[(Double, Double)],
   boxes : Array[Float],
 ) -> Array[(Double, Double)] {
   let mut shape = shape
-  for i = 0; i < boxes.length(); i = i + 8 {
+  for i = 0; i < boxes.length(); i = i + RoundStride {
     let at = k => boxes[i + k].to_double()
     let (x0, y0) = (at(0), at(1))
     let (x1, y1) = (x0 + at(2), y0 + at(3))
@@ -296,6 +302,9 @@ fn cut_by_rounds(
     shape = cut_shape(shape, 0.0, 1.0, y0)
     shape = cut_shape(shape, -1.0, 0.0, -x1)
     shape = cut_shape(shape, 0.0, -1.0, -y1)
+    if at(8) > 0 {
+      continue
+    }
     if is_behind(shape, x0, y0, -1.0, -1.0, at(4)) ||
       is_behind(shape, x1, y0, 1.0, -1.0, at(5)) ||
       is_behind(shape, x1, y1, 1.0, 1.0, at(6)) ||
@@ -361,7 +370,7 @@ fn cut_shape(
 ///|
 /// The round clips a point in the group has to pass, those around the group too.
 fn round_depth(turn : Turn?, own : Array[Float]) -> Int32 {
-  own.length() / 8 +
+  own.length() / RoundStride +
   (match turn {
     Some(t) => round_depth(t.outer, t.rounds)
     None => 0

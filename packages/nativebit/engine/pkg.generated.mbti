@@ -275,7 +275,7 @@ pub fn pixel_upload_fits(PixelRect, Int32, Int32, Int32, offset~ : Int32, stride
 
 pub fn place(@nativebit.Rect, Float, Float, @nativebit.Rect, Placement, gap_pt? : Float, margin_pt? : Float) -> PlaceResult
 
-pub fn point_in_rounded_rect(Float, Float, Float, Float, Float, Float, Float, Float, Float, Float) -> Bool
+pub fn point_in_rounded_rect(Float, Float, Float, Float, Float, Float, Float, Float, Float, Float, smoothing? : Float) -> Bool
 
 pub fn prev_code_point(String, Int32) -> Int32
 
@@ -1707,6 +1707,7 @@ pub fn Scene::scroll_offset_d(Self, StableId) -> (Double, Double)?
 pub fn Scene::set_action(Self, StableId, Int32, Int32) -> Bool
 pub fn Scene::set_captured_pointer(Self, StableId) -> Unit
 pub fn Scene::set_control_flags(Self, StableId, UInt32) -> Bool
+pub fn Scene::set_corner_smoothing(Self, StableId, Float) -> Bool
 pub fn Scene::set_fill_clock(Self, UInt64, still~ : Bool) -> Unit
 pub fn Scene::set_fill_motion(Self, StableId, FillMotion?) -> Bool
 pub fn Scene::set_focus_group(Self, StableId, UInt32) -> Bool

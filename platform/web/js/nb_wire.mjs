@@ -113,6 +113,13 @@ export function decodeExt(bytes, effects, frame) {
     for (let at = bytes.length - n*32; at < bytes.length; at += 32) {
       const i = u(at), c = frame?.commands[i], start = u(at+8), end = u(at+12);
       const s = f(at+20), dx = f(at+24), dy = f(at+28);
+      if (u(at+4)===2) {
+        check((c?.tag===0 || c?.tag===2) && i>prev && s>0 && s<=1 &&
+          !(start|end|u(at+16)) && dx===0 && dy===0, "invalid visual record");
+        effects?.bend?.(frame,c,s);
+        prev=i;
+        continue;
+      }
       if (i !== prev || start >= b) layers = 0;
       check(c?.tag === 3 && i >= prev && u(at+4) === 1 && start < end && s >= 0 && s <= 100 &&
         Math.abs(dx) <= 16384 && Math.abs(dy) <= 16384 && (!layers || (start === a && end === b)) &&

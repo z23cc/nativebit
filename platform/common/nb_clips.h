@@ -26,13 +26,14 @@ typedef struct {
   uint32_t count; // of rounded clips
   uint32_t turns;
   uint32_t owners; // four bits for each rounded clip: 0 for the window, n for the nth open turn
-  uint32_t zero;
+  float curve;
   float rects[NB_MAX_ROUNDED_CLIP_DEPTH][4]; // x y w h
   float radii[NB_MAX_ROUNDED_CLIP_DEPTH][4];
+  float curves[NB_MAX_ROUNDED_CLIP_DEPTH];
   NbOpenTurn turn[NB_MAX_TURN_DEPTH]; // the last open one is what is drawn in
 } NbClipUniform;
 
-NB_STATIC_ASSERT(sizeof(NbClipUniform) == 528, "NbClipUniform must be 528 bytes");
+NB_STATIC_ASSERT(sizeof(NbClipUniform) == 560, "NbClipUniform must be 560 bytes");
 
 // What a push changes, for its pop.
 typedef struct {
@@ -91,6 +92,7 @@ static inline int nb_clip_push(NbClipUniform *c, const NbCmdWire *cmd, const NbS
       c->owners = (c->owners & ~(15U << at)) | (c->turns << at);
       memcpy(c->rects[c->count], entry->p, sizeof(c->rects[0]));
       memcpy(c->radii[c->count], entry->p + 4, sizeof(c->radii[0]));
+      c->curves[c->count] = c->curve;
       c->count++;
     }
     if (c->turns == 0U) {

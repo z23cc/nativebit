@@ -763,3 +763,9 @@ exclusive end, packed RGBA8, then f32 sigma, x offset and y offset in pixels.
 Ranges are nonempty, ordered and disjoint except for up to four consecutive
 copies of one range in front-to-back order. Sigma is in [0,100] and offsets
 in [-16384,16384]. Check every field even when the optional Web hook is absent.
+
+Operation 2 applies to DRAW_QUAD_RANGE or PUSH_CLIP, at most once per
+command. Word 5 is the f32 corner smoothing in (0,1]. All other payload
+words are zero. The Web hook samples the same implicit curve as
+`nbCurve` in `platform/common/nb_visual.h`. Without the hook, corners
+stay circular.

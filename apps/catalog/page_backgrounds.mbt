@@ -596,4 +596,50 @@ fn backgrounds_page(
       |> ignore
     },
   )
+  d.section(
+    sc,
+    page,
+    "Continuous corners",
+    "Smoothing at the same radius, with an outline and shadow.",
+    body => {
+      ui.driver.surface_ext() |> ignore
+      let row = d.swatches(sc, body)
+      for (s, label) in [(0.0F, "0"), (0.6F, "0.6"), (1.0F, "1")] {
+        let col = ui.surface(sc, row, layout={
+          ..@engine.LayoutStyle::default().with_w(Pt(78)),
+          direction: Column,
+          gap: 12,
+          flex_shrink: 0,
+        })
+        d.note(sc, col, () => label)
+        for (length, radius) in [(42.0F, 18.0F), (78.0F, 30.0F)] {
+          let tile = ui.surface(
+            sc,
+            col,
+            layout={
+              ..@engine.LayoutStyle::default()
+              .with_w(Pt(length))
+              .with_h(Pt(length)),
+              border_width: 2,
+              flex_shrink: 0,
+            },
+            paint=p => {
+              ..@engine.PaintStyle::default(),
+              bg: blend(p.accent, 80),
+              border_color: p.accent,
+              radius: @nb.Corners::all(radius),
+              shadows: [
+                @engine.Shadow::new(
+                  @nb.Color::rgba(0, 0, 0, 90),
+                  offset_y_pt=3,
+                  blur_pt=6,
+                ),
+              ],
+            },
+          )
+          ui.driver.scene().set_corner_smoothing(tile.id(), s) |> ignore
+        }
+      }
+    },
+  )
 }

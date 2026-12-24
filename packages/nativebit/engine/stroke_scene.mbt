@@ -302,7 +302,13 @@ pub fn Scene::stroke_at(
     px < clip.x1.to_double() &&
     py >= clip.y0.to_double() &&
     py < clip.y1.to_double() &&
-    point_in_rclip_floats(round_clips, 0, round_clips.length() / 8, x, y) else {
+    point_in_rclip_floats(
+      round_clips,
+      0,
+      round_clips.length() / RoundStride,
+      x,
+      y,
+    ) else {
     return None
   }
   let run = set.run(0, count)

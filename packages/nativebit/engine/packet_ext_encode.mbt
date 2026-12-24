@@ -373,12 +373,13 @@ fn[H : HostPass] Scene::encode_node_ext(
   // ADR-3 on the transformed box: `Affine2D` carries only translation and scale, so
   // `map_rect_d` is the exact axis-aligned box and the reach scales with the larger axis.
   // In a turned group box and clip are both flat.
-  let ink = if (effective_caps & host_cap_visual) != 0U &&
-    ext.ink is Some(items) {
+  let visual = if (effective_caps & host_cap_visual) != 0U &&
+    ext.visual is Some(items) {
     items.get(self.slot_pack(slot))
   } else {
     None
   }
+  let ink = visual.bind(v => v.ink)
   let own_visible = ink is Some(_) ||
     node_touches_clip(
       clip,
@@ -424,11 +425,16 @@ fn[H : HostPass] Scene::encode_node_ext(
     enc.pop_clip()
     return
   }
+  let curve = if visual is Some(v) && sidecar.visual.length() <= 32768 - 80 {
+    v.curve
+  } else {
+    0
+  }
   let cap_rclip_on = (effective_caps & host_cap_rounded_clip) != 0U
   let is_opt_in_rounded = (flags & ctrl_clip_rounded) != 0U
 
   // Record node's own rounded-clip hit chain: active ancestor inner shapes (<= 8) + optional own outer shape.
-  let anc_count = active_rclips.length() / 8
+  let anc_count = active_rclips.length() / RoundStride
   let mut has_own_outer = false
   let mut own_x : Float = 0.0
   let mut own_y : Float = 0.0
@@ -477,7 +483,7 @@ fn[H : HostPass] Scene::encode_node_ext(
   let total_rclips = anc_count + (if has_own_outer { 1 } else { 0 })
   if total_rclips > 0 {
     let shapes = ext.candidate_rounds.shapes
-    let start_shape = shapes.length() / 8
+    let start_shape = shapes.length() / RoundStride
     for f in active_rclips {
       shapes.push(f)
     }
@@ -490,6 +496,7 @@ fn[H : HostPass] Scene::encode_node_ext(
       shapes.push(own_rtr)
       shapes.push(own_rbr)
       shapes.push(own_rbl)
+      shapes.push(curve)
     }
     ext.candidate_rounds.of[pk] = (start_shape.reinterpret_as_uint() << 4) |
       (total_rclips.reinterpret_as_uint() & 0xFU)
@@ -515,6 +522,7 @@ fn[H : HostPass] Scene::encode_node_ext(
     ) ||
     surface_opt is Some(_) ||
     watch is Some(_) {
+    let start = enc.begin_curve(curve)
     let first = rp.first_shadow()
     let layers = own_visible &&
       rp.has_quad &&
@@ -634,6 +642,7 @@ fn[H : HostPass] Scene::encode_node_ext(
         clip,
       )
     }
+    enc.end_curve(sidecar, start, curve)
   }
   // Declarative R8 icon box (`docs/phase2-p211-inspector-spec.md` §4.1)
   if ext.icon_sources.contains(pk) && pw > 0L && ph > 0L && own_visible {
@@ -751,7 +760,9 @@ fn[H : HostPass] Scene::encode_node_ext(
     if expand_pt <= 0 {
       inset = Some(oquad)
     } else {
+      let first = enc.begin_curve(curve)
       enc.push_clipped_quad(oquad, eff_opacity, clip)
+      enc.end_curve(sidecar, first, curve)
     }
   }
 
@@ -861,6 +872,10 @@ fn[H : HostPass] Scene::encode_node_ext(
         active_rclips.push(Float::from_double(ir_tr / scale_d))
         active_rclips.push(Float::from_double(ir_br / scale_d))
         active_rclips.push(Float::from_double(ir_bl / scale_d))
+        active_rclips.push(curve)
+        if curve > 0 {
+          sidecar.bend(clip_ord.reinterpret_as_int(), curve)
+        }
         pushed_rclip = true
       }
     } else {
@@ -973,7 +988,7 @@ fn[H : HostPass] Scene::encode_node_ext(
     self.cull_layout_ordered &&
     self.children_y_sorted[slot] &&
     self.cull_xforms_idle(st_opt) &&
-    ext.ink is None &&
+    ext.visual is None &&
     !ext.strokes_rise
   let stop_below = child_clip.y1.to_double() + self.reach_px(m, scale_d) + 3.0
   let order = self.measure_cache[slot].order
@@ -1020,10 +1035,12 @@ fn[H : HostPass] Scene::encode_node_ext(
     }
   }
   if inset is Some(q) {
+    let start = enc.begin_curve(curve)
     enc.push_clipped_quad(q, eff_opacity, child_clip)
+    enc.end_curve(sidecar, start, curve)
   }
   if pushed_rclip {
-    for _i = 0; _i < 8; _i = _i + 1 {
+    for _i = 0; _i < RoundStride; _i = _i + 1 {
       let _ = active_rclips.pop()
     }
   }

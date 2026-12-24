@@ -1,4 +1,7 @@
 ///|
+const RoundStride = 9
+
+///|
 fn clamp_d_ext(v : Double, lo : Double, hi : Double) -> Double {
   if v < lo {
     lo
@@ -23,6 +26,7 @@ pub fn point_in_rounded_rect(
   r_tr : Float,
   r_br : Float,
   r_bl : Float,
+  smoothing~ : Float = 0,
 ) -> Bool {
   if bw <= 0.0 || bh <= 0.0 {
     return false
@@ -48,6 +52,17 @@ pub fn point_in_rounded_rect(
   let r = clamp_d_ext(raw_r, 0.0, half_min)
   let ax = if px < 0.0 { -px } else { px }
   let ay = if py < 0.0 { -py } else { py }
+  if smoothing > 0 && r > 0 {
+    let s = smoothing.to_double().min(1.0)
+    let k = s * (1.32 - 0.32 * s)
+    let a = 1.0 - k
+    let region = half_min.min(
+      r * 0.29289322 / (1.0 - 1.0 / (a + (1.0 + k * k).sqrt()).sqrt()),
+    )
+    let u = max_d(0.0, (ax - hx + region) / region)
+    let v = max_d(0.0, (ay - hy + region) / region)
+    return a * (u * u + v * v) + k * (u * u * u * u + v * v * v * v) <= 1.0
+  }
   let qx = ax - hx + r
   let qy = ay - hy + r
   let dx = if qx > 0.0 { qx } else { 0.0 }
@@ -69,12 +84,12 @@ fn point_in_rclip_floats(
   if count <= 0 {
     return true
   }
-  let end_f = (start_shape + count) * 8
+  let end_f = (start_shape + count) * RoundStride
   if start_shape < 0 || end_f > floats.length() {
     return true
   }
   for si = 0; si < count; si = si + 1 {
-    let base = (start_shape + si) * 8
+    let base = (start_shape + si) * RoundStride
     if !point_in_rounded_rect(
         x,
         y,
@@ -86,6 +101,7 @@ fn point_in_rclip_floats(
         floats[base + 5],
         floats[base + 6],
         floats[base + 7],
+        smoothing=floats[base + 8],
       ) {
       return false
     }

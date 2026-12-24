@@ -91,9 +91,10 @@ cbuffer ClipUniform : register(b1) {
   uint clip_count;
   uint open_turns;
   uint clip_owners;
-  uint clip_zero;
+  float curve;
   float4 clip_rect[8];
   float4 clip_radii[8];
+  float4 curves[2];
 };
 cbuffer TurnUniform : register(b5) {
   OpenTurn turns[4];
@@ -187,15 +188,17 @@ Varying vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
   return output;
 }
 
-float sdf(float2 p, float2 half_size, float4 radii) {
+)hlsl" NB_CURVE_SHADER R"hlsl(
+float sdf(float2 p, float2 half_size, float4 radii, float bend) {
   float2 pair = p.x > 0.0 ? radii.yz : radii.xw;
   float radius = clamp(p.y > 0.0 ? pair.y : pair.x, 0.0, min(half_size.x, half_size.y));
+  if (bend > 0.0) return nbCurve(abs(p.x)-half_size.x,abs(p.y)-half_size.y,radius,min(half_size.x,half_size.y),bend);
   float2 q = abs(p) - half_size + radius;
   return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - radius;
 }
-float distance_to_rect(float2 p, float4 rect, float4 radii) {
+float distance_to_rect(float2 p, float4 rect, float4 radii, float bend) {
   float2 half_size = rect.zw * 0.5;
-  return sdf(p - (rect.xy + half_size), half_size, radii);
+  return sdf(p - (rect.xy + half_size), half_size, radii, bend);
 }
 // What makes pixels of the window of that distance, in the group both are in.
 float edge_scale(float2 p, float4 rect, float4 radii, uint group) {
@@ -231,7 +234,7 @@ float clip_mask(float2 window) {
   for (uint i = 0u; i < clip_count; ++i) {
     uint owner = turn_count != 0u ? (clip_owners >> (4u * i)) & 15u : 0u;
     float2 p = to_flat(window, owner);
-    mask *= box_part(saturate(0.5 - distance_to_rect(p, clip_rect[i], clip_radii[i]) *
+    mask *= box_part(saturate(0.5 - distance_to_rect(p, clip_rect[i], clip_radii[i], curves[i/4u][i%4u]) *
                                         edge_scale(p, clip_rect[i], clip_radii[i], owner)),
                      clip_rect[i].zw, owner);
   }
@@ -261,7 +264,7 @@ float shadow_erf(float x) {
 // The box at `p`, body, border and shadow. `fill` and `border` are straight sRGB.
 float4 shade_box(Instance q, float2 p, float4 fill, float4 border) {
   float scale = edge_scale(p, q.rect, q.radii, turn_count);
-  float sd = distance_to_rect(p, q.rect, q.radii) * scale;
+  float sd = distance_to_rect(p, q.rect, q.radii, curve) * scale;
   float width = max(q.border_width, 0.0);
   float body = box_part(saturate(0.5 - sd), q.rect.zw, turn_count);
   float inner = box_part(saturate(0.5 - sd - width * scale), q.rect.zw - 2.0 * width, turn_count);
@@ -277,7 +280,7 @@ float4 shade_box(Instance q, float2 p, float4 fill, float4 border) {
     bool empty = min(q.rect.z, q.rect.w) <= 0.0;
     q.rect.zw = max(q.rect.zw, 0.0);
     float2 back = p - float2(q.shadow_dx, q.shadow_dy);
-    float sh = distance_to_rect(back, q.rect, q.radii);
+    float sh = distance_to_rect(back, q.rect, q.radii, curve);
     float edge = sh * edge_scale(back, q.rect, q.radii, turn_count);
     float cov = 1.0 - smoothstep(-0.5, 0.5, edge);
     if (turn_count != 0u) {
@@ -565,7 +568,7 @@ float4 ps_icon(Varying input) : SV_Target {
     // The edge is that of its quad. The ink is that of the upright pixel nearest to here.
     float2 middle = q.rect.xy + 0.5 * q.rect.zw;
     float2 inside = max(0.5 * q.rect.zw - 0.5, 0.0);
-    float edge = distance_to_rect(p, q.rect, float4(0.0, 0.0, 0.0, 0.0)) *
+    float edge = distance_to_rect(p, q.rect, float4(0.0, 0.0, 0.0, 0.0),0.0) *
                  edge_scale(p, q.rect, float4(0.0, 0.0, 0.0, 0.0), turn_count);
     part = box_part(saturate(0.5 - edge), q.rect.zw, turn_count);
     p = middle + clamp(p - middle, -inside, inside);
@@ -604,7 +607,7 @@ float4 ps_surface(Varying input) : SV_Target {
     return image.Load(int3(input.pos.xy, 0)) * clip_mask(input.pos.xy) * (q.opacity * min(mask.x, mask.z) * min(mask.y, mask.w));
   }
   float2 p = to_flat(input.pos.xy, turn_count);
-  float edge = distance_to_rect(p, q.rect, q.radii) * edge_scale(p, q.rect, q.radii, turn_count);
+  float edge = distance_to_rect(p, q.rect, q.radii, curve) * edge_scale(p, q.rect, q.radii, turn_count);
   float coverage = box_part(saturate(0.5 - edge), q.rect.zw, turn_count) * clip_mask(input.pos.xy);
   float2 local = p - q.rect.xy;
   float4 fill = unpack_rgba(q.fill);
@@ -1244,6 +1247,7 @@ void batch_draw(FrameDraws &frame, size_t first, Pipeline pipeline,
         std::memcmp(&last.scissor, &scissor, sizeof(scissor)) == 0 &&
         std::memcmp(&last.clip, &clip, clip_bytes) == 0 &&
         std::memcmp(last.clip.radii, clip.radii, clip_bytes - 16U) == 0 &&
+        std::memcmp(last.clip.curves, clip.curves, clip.count*sizeof(float)) == 0 &&
         std::memcmp(last.clip.turn, clip.turn, clip.turns * sizeof(clip.turn[0])) == 0) {
       last.count += count;
       return;
@@ -1278,6 +1282,7 @@ bool prepare_draws(NbWinAppContext *app, const Packet &p, FrameDraws &frame,
         ++ei;
       }
     }
+    clip.curve = nb_curve_at(nb_effects(p.extra,p.sidecar),i);
     if (cmd.tag == NB_CMD_PUSH_CLIP) {
       // In a turned group the shaders cut at the flat clips. The scissor stays that of the group.
       scissors[depth + 1] = clip.turns != 0 && e.kind != NB_EXT_TURN

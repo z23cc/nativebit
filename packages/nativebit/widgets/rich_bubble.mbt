@@ -22,15 +22,12 @@ fn typed_link(text : String) -> @richdoc.Link? {
 /// The primary modifier with K opens the field for the selection or the link at the caret, unless
 /// `keys` of the editor has that chord. Return there sets the link, and an empty field takes it off.
 ///
-/// `word` translates what it says: "Text style", "Bold", "Italic", "Underline", "Strikethrough",
-/// "Code", "Link", "Apply", "Remove" and "Enter a web or mail address".
 /// `false` when the editor is not shown.
 pub fn Ui::rich_bubble(
   self : Ui,
   sc : @signal.Scope,
   key : UInt64,
   editor : RichEditor,
-  word~ : (String) -> String = one => one,
 ) -> Bool {
   guard editor.view is Some(view) else { return false }
   let linking = sc.signal(false)
@@ -125,22 +122,23 @@ pub fn Ui::rich_bubble(
     spot,
     is_open,
     (sc, panel) => {
+      self.bind_ax_label(sc, panel, () => self.word(TextStyle, "Text style"))
       let row = self.row(sc, panel, gap=2.0)
-      let buttons : Array[(String, String, @richdoc.Mark?)] = [
-        ("Bold", "B", Some(Bold)),
-        ("Italic", "I", Some(Italic)),
-        ("Underline", "U", Some(Underline)),
-        ("Strikethrough", "S", Some(Strike)),
-        ("Code", "<>", Some(Code)),
-        ("Link", word("Link"), None),
+      let buttons : Array[(() -> String, String, @richdoc.Mark?)] = [
+        (() => self.word(Bold, "Bold"), "B", Some(Bold)),
+        (() => self.word(Italic, "Italic"), "I", Some(Italic)),
+        (() => self.word(Underline, "Underline"), "U", Some(Underline)),
+        (() => self.word(Strikethrough, "Strikethrough"), "S", Some(Strike)),
+        (() => self.word(Code, "Code"), "<>", Some(Code)),
+        (() => self.word(Link, "Link"), "", None),
       ]
       for i, one in buttons {
         let (name, text, mark) = one
-        self.toggle(
+        self.live_toggle(
           sc,
           row,
           part_key(key, 0x52424254UL + i.to_uint64()),
-          word(name),
+          name,
           () => {
             let style = editor.style()
             mark.map_or(style.link is Some(_), mark => style.has(mark))
@@ -151,7 +149,7 @@ pub fn Ui::rich_bubble(
               None => edit_link()
             }
           },
-          text~,
+          text=() => if mark is None { name() } else { text },
           focusable=false,
         )
         |> ignore
@@ -164,7 +162,6 @@ pub fn Ui::rich_bubble(
     autofocus=false,
     restore_focus=false,
     topmost=true,
-    label=word("Text style"),
   )
   shown &&
   self.popover(
@@ -173,20 +170,30 @@ pub fn Ui::rich_bubble(
     spot,
     () => linking.get() && in_sight(),
     (sc, panel) => {
-      self.text_input(
+      let link = () => self.word(Link, "Link")
+      self.bind_ax_label(sc, panel, link)
+      self.text_input_with(
         sc,
         panel,
         part_key(key, 0x52424649UL),
         buffer,
-        label=word("Link"),
-        error=() => {
+        link(),
+        true,
+        () => {
           if refused.get() == Some(buffer.display()) {
-            word("Enter a web or mail address")
+            self.word(AddressHint, "Enter a web or mail address")
           } else {
             ""
           }
         },
-        on_submit=apply,
+        always,
+        Some(apply),
+        false,
+        260,
+        34,
+        identity_layout,
+        _ => (),
+        caption=link,
       )
       |> ignore
       let row = self.row(sc, panel, gap=8.0)
@@ -194,7 +201,7 @@ pub fn Ui::rich_bubble(
         sc,
         row,
         part_key(key, 0x52424150UL),
-        () => word("Apply"),
+        () => self.word(Apply, "Apply"),
         () => apply(buffer.text()),
         primary=true,
       )
@@ -203,7 +210,7 @@ pub fn Ui::rich_bubble(
         sc,
         row,
         part_key(key, 0x5242524DUL),
-        () => word("Remove"),
+        () => self.word(RemoveLink, "Remove"),
         () => set_link(None),
         enabled=() => editor.can(SetLink(None)),
       )
@@ -214,6 +221,5 @@ pub fn Ui::rich_bubble(
     width=() => 0.0,
     restore_focus=false,
     topmost=true,
-    label=word("Link"),
   )
 }

@@ -44,15 +44,17 @@ pub fn Ui::breadcrumb(
   key : UInt64,
   items : () -> Array[Choice],
   on_open : (UInt64) -> Unit,
-  label~ : String = "Breadcrumb",
+  label? : String,
   limit~ : Int32 = 0,
   enabled~ : () -> Bool = always,
-  more_label~ : String = "Hidden parts of the path",
+  more_label? : String,
 ) -> @signal.NodeHandle {
   let fold = self.fold_row(sc, parent, key)
   let { node: root, row, room, .. } = fold
   self.driver.set_ax_role(root, Some(Group)) |> ignore
-  self.driver.set_ax_label(root, label) |> ignore
+  self.bind_ax_label(sc, root, () => {
+    label.unwrap_or_else(() => self.word(Breadcrumb, "Breadcrumb"))
+  })
   let slot_keys = part_key(key, 0x42435349UL)
   let more_key = part_key(key, 0x42434D53UL)
   let widths : Map[UInt64, () -> Float] = Map([])
@@ -142,7 +144,11 @@ pub fn Ui::breadcrumb(
           s,
           slot,
           part_key(key, 0x42434D42UL),
-          more_label,
+          () => {
+            more_label.unwrap_or_else(() => {
+              self.word(HiddenPath, "Hidden parts of the path")
+            })
+          },
           part_key(key, 0x42434D4EUL),
           model,
           menu_rows,
@@ -231,7 +237,7 @@ pub fn Ui::breadcrumb(
         })
         self.bind_ax_label(ts, text, () => {
           if current.get() {
-            "\{name()}, current page"
+            self.word(CurrentPage(name()), "\{name()}, current page")
           } else {
             name()
           }

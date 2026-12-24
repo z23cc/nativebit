@@ -107,7 +107,10 @@ pub fn EditorAssist::complete_local(
 ///|
 /// A lexical delimiter check for MoonBit. No compiler or language server is
 /// required. True means the scan ran, including when the result is empty.
-pub fn EditorAssist::diagnose(self : EditorAssist) -> Bool {
+pub fn EditorAssist::diagnose(self : EditorAssist, ui? : Ui) -> Bool {
+  let tr : (WidgetText, String) -> String = ui
+    .map(u => u.words)
+    .unwrap_or((_, en) => en)
   guard self.editor.language() is MoonBit &&
     self.request_diagnostics() is Some(request) else {
     return false
@@ -137,14 +140,17 @@ pub fn EditorAssist::diagnose(self : EditorAssist) -> Bool {
         if stack.last() is Some((expected, _)) && expected == source[i] {
           stack.pop() |> ignore
         } else {
-          report(i, "Unexpected closing delimiter")
+          report(
+            i,
+            tr(UnexpectedClosingDelimiter, "Unexpected closing delimiter"),
+          )
         }
       _ => ()
     }
     continue i + 1
   }
   for (_, at) in stack {
-    report(at, "Unclosed delimiter")
+    report(at, tr(UnclosedDelimiter, "Unclosed delimiter"))
   }
   self.publish_diagnostics(request, issues)
 }

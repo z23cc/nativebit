@@ -342,6 +342,175 @@ pub enum WidgetText {
   Recording(String)
   NoShortcut(String)
   ShortcutLabel(String, String)
+  StatusBar
+  TitleBar
+  MenuBar
+  Breadcrumb
+  Table
+  Resize
+  ScrollArea
+  Minimize
+  Restore
+  Maximize
+  Close
+  MoreTools
+  HiddenPath
+  HiddenTabs
+  CurrentPage(String)
+  Unsaved(String)
+  CloseTab(String)
+  Open
+  Actions
+  VerticalScroll
+  HorizontalScroll
+  Points(Int32)
+  Back
+  BackTo(String)
+  PreviousPage
+  NextPage
+  PreviousSlide
+  NextSlide
+  Page(Int32)
+  CurrentPageNumber(Int32)
+  PagePosition(Int32, Int32)
+  Slide(Int32)
+  SlidePosition(String, Int32, Int32)
+  CurrentSlide(String)
+  Zoom
+  ZoomOut
+  ZoomIn
+  Fit
+  FitToWindow
+  ZoomReset(String)
+  EditCell(String)
+  ResizeColumn(String, Int32)
+  SortedAscending
+  SortedDescending
+  NoPictures
+  Picture
+  PreviousPicture
+  NextPicture
+  LoadingPicture
+  PictureNumber(Int32)
+  PicturePosition(Int32, Int32)
+  CurrentPicture(String)
+  Log
+  Following
+  Paused
+  JumpToLatest
+  After
+  Modified
+  Binary
+  New
+  Deleted
+  Rename
+  Mode
+  Changes
+  Added
+  Context
+  UnchangedLines(Int32)
+  ExpandUpward
+  ExpandDownward
+  Comments(Int32)
+  Before
+  Comment
+  LineNumbers
+  Matches(Int32)
+  CodeEditor
+  Undo
+  Redo
+  FindAndReplace
+  Previous
+  Next
+  ReplaceAll
+  Find
+  ReplaceWith
+  Replace
+  SelectNext
+  SelectNextHint
+  Fold
+  FoldHint
+  Complete
+  CompleteHint
+  Issues
+  IssuesHint
+  Completing
+  FoldKeys
+  Cursors(Int32)
+  IssueCount(Int32)
+  Completions
+  FoldedSource
+  Suggestions
+  SourceLines
+  Bold
+  Italic
+  Underline
+  Strikethrough
+  Code
+  Link
+  TextStyle
+  AddressHint
+  Apply
+  RemoveLink
+  Text
+  Heading1
+  Heading2
+  Heading3
+  BulletedList
+  NumberedList
+  ToDoList
+  Quote
+  CodeBlock
+  Divider
+  PreviousYear
+  NextYear
+  PreviousYears
+  NextYears
+  NextMonth
+  PreviousMonth
+  Monday
+  Tuesday
+  Wednesday
+  Thursday
+  Friday
+  Saturday
+  Sunday
+  Today(String)
+  Hour
+  Minute
+  Second
+  Period
+  Morning
+  Afternoon
+  Time
+  SelectDate
+  Red
+  Green
+  Blue
+  Hue
+  Saturation
+  Brightness
+  Lightness
+  Chroma
+  Alpha
+  Incompatible(String)
+  Color
+  CssColor
+  Presets
+  PickFromScreen
+  Emoji
+  Recent
+  NoEmoji
+  SkinTone
+  SearchEmoji
+  ToneDefault
+  ToneLight
+  ToneMediumLight
+  ToneMedium
+  ToneMediumDark
+  ToneDark
+  UnexpectedClosingDelimiter
+  UnclosedDelimiter
 }
 
 ///|
@@ -354,4 +523,18 @@ fn Ui::word(self : Ui, key : WidgetText, english : String) -> String {
 /// Return the English argument for any untranslated case.
 pub fn Ui::with_words(self : Ui, words : (WidgetText, String) -> String) -> Ui {
   { ..self, words, }
+}
+
+///|
+fn Ui::fallback(
+  self : Ui,
+  custom : String,
+  key : WidgetText,
+  en : String,
+) -> String {
+  if custom.is_empty() {
+    self.word(key, en)
+  } else {
+    custom
+  }
 }

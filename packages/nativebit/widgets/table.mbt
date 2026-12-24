@@ -25,10 +25,10 @@ pub fn Ui::table(
   value : (Int32, Int32) -> String,
   footer? : (Int32) -> String,
   action? : (Int32) -> Unit,
-  action_label~ : String = "Open",
+  action_label? : String,
   striped~ : Bool = true,
   enabled~ : () -> Bool = always,
-  label~ : String = "Table",
+  label? : String,
 ) -> @signal.NodeHandle {
   let root = self.surface(sc, parent, key~, layout={
     ..@engine.LayoutStyle::default(),
@@ -40,7 +40,9 @@ pub fn Ui::table(
   let end = rows.max(0) + (if footer is Some(_) { 1 } else { 0 })
   self.driver.set_ax_role(root, Some(Table(end + 1, ncols))) |> ignore
   let anchors : Array[@signal.NodeHandle] = []
-  self.driver.set_ax_label(root, label) |> ignore
+  self.bind_ax_label(sc, root, () => {
+    label.unwrap_or_else(() => self.word(Table, "Table"))
+  })
   let count = rows.max(0)
   let column = (width : TableWidth) => {
     let col = self.surface(
@@ -173,7 +175,9 @@ pub fn Ui::table(
         |> ignore
         self.driver.set_ax_owner(box, Some(anchors[row + 1])) |> ignore
         if row < 0 {
-          self.driver.set_ax_label(box, action_label) |> ignore
+          self.bind_ax_label(sc, box, () => {
+            action_label.unwrap_or_else(() => self.word(Open, "Open"))
+          })
         }
       }
       if row >= 0 && row < count {
@@ -181,7 +185,7 @@ pub fn Ui::table(
           sc,
           box,
           self.next_key(),
-          () => action_label,
+          () => action_label.unwrap_or_else(() => self.word(Open, "Open")),
           () => run(row),
           enabled~,
           variant=Ghost,

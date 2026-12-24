@@ -17,13 +17,12 @@ fn CodeEditor::shortcuts(self : CodeEditor) -> Array[(UInt32, () -> Unit)] {
 
 ///|
 /// The Find bar's count: the matches of a non-empty query, else `idle`.
-fn CodeEditor::count_label(self : CodeEditor, idle : String) -> String {
+fn CodeEditor::count_label(self : CodeEditor, ui : Ui, idle : String) -> String {
   if self.query().is_empty() {
     idle
-  } else if self.match_count() == 1 {
-    "1 match"
   } else {
-    "\{self.match_count()} matches"
+    let n = self.match_count()
+    ui.word(Matches(n), if n == 1 { "1 match" } else { "\{n} matches" })
   }
 }
 
@@ -56,7 +55,7 @@ pub fn Ui::code_editor(
 ) -> @signal.NodeHandle {
   let tools = assist
     .filter(a => physical_equal(a.editor, editor))
-    .map(a => EditorTools::{ assist: a, folds: sc.signal(None), })
+    .map(a => EditorTools::{ ui: self, assist: a, folds: sc.signal(None), })
   let root = self.add_box(sc, parent, key)
   root.bind_layout(() => {
     let (w, h) = match size {
@@ -122,7 +121,7 @@ pub fn Ui::code_editor(
     same=pair => editor.repeat_selection(pair),
   )
   |> ignore
-  self.driver.set_ax_label(field, "Code editor") |> ignore
+  self.bind_ax_label(sc, field, () => self.word(CodeEditor, "Code editor"))
   if tools is Some(t) {
     let hover : @signal.Signal[EditorDiagnostic?] = sc.signal(None)
     self.driver.bind_code_decorations(
@@ -202,12 +201,12 @@ fn Ui::code_editor_controls(
     editor.replacement_buffer().display() |> ignore
     has_matches() && !editor.is_composing()
   }
-  let caption = (row : @signal.NodeHandle, salt : UInt64, text : String) => {
+  let caption = (row : @signal.NodeHandle, salt : UInt64, text : () -> String) => {
     self.add_text(
       sc,
       row,
       part_key(key, salt),
-      () => text,
+      text,
       size=m => m.label_size_pt,
       color=p => p.text_muted,
       layout={
@@ -224,7 +223,7 @@ fn Ui::code_editor_controls(
       sc,
       edit_bar,
       part_key(key, 0x554E444FUL),
-      () => "Undo",
+      () => self.word(Undo, "Undo"),
       () => editor.undo() |> ignore,
       enabled=() => editor.can_undo(),
     )
@@ -233,7 +232,7 @@ fn Ui::code_editor_controls(
       sc,
       edit_bar,
       part_key(key, 0x5245444FUL),
-      () => "Redo",
+      () => self.word(Redo, "Redo"),
       () => editor.redo() |> ignore,
       enabled=() => editor.can_redo(),
     )
@@ -243,30 +242,38 @@ fn Ui::code_editor_controls(
     sc,
     edit_bar,
     part_key(key, 0x434E5420UL),
-    () => editor.count_label(if inline { "" } else { "Find and replace" }),
+    () => {
+      editor.count_label(
+        self,
+        if inline {
+          ""
+        } else {
+          self.word(FindAndReplace, "Find and replace")
+        },
+      )
+    },
     size=m => m.label_size_pt,
     color=p => p.text_muted,
   )
   |> ignore
   let find_bar = bar(0x46494E44UL)
-  caption(find_bar, 0x46434150UL, "Find")
-  self.text_input(
+  caption(find_bar, 0x46434150UL, () => self.word(Find, "Find"))
+  let find_box = self.text_input(
     sc,
     find_bar,
     part_key(key, 0x46494C44UL),
     editor.query_buffer(),
-    label="Find",
     show_label=false,
     on_submit=_ => editor.find_next() |> ignore,
     width=120.0,
     layout=grow,
   )
-  |> ignore
+  self.bind_ax_label(sc, find_box, () => self.word(Find, "Find"))
   self.button(
     sc,
     find_bar,
     part_key(key, 0x50524556UL),
-    () => "Previous",
+    () => self.word(Previous, "Previous"),
     () => editor.find_previous() |> ignore,
     enabled=has_matches,
   )
@@ -275,30 +282,31 @@ fn Ui::code_editor_controls(
     sc,
     find_bar,
     part_key(key, 0x4E455854UL),
-    () => "Next",
+    () => self.word(Next, "Next"),
     () => editor.find_next() |> ignore,
     enabled=has_matches,
   )
   |> ignore
   let replace_bar = bar(0x5245504CUL)
-  caption(replace_bar, 0x52434150UL, "Replace")
-  self.text_input(
+  caption(replace_bar, 0x52434150UL, () => self.word(Replace, "Replace"))
+  let replace_box = self.text_input(
     sc,
     replace_bar,
     part_key(key, 0x52464C44UL),
     editor.replacement_buffer(),
-    label="Replace with",
     show_label=false,
     on_submit=_ => editor.replace_current() |> ignore,
     width=120.0,
     layout=grow,
   )
-  |> ignore
+  self.bind_ax_label(sc, replace_box, () => {
+    self.word(ReplaceWith, "Replace with")
+  })
   self.button(
     sc,
     replace_bar,
     part_key(key, 0x52504C31UL),
-    () => "Replace",
+    () => self.word(Replace, "Replace"),
     () => editor.replace_current() |> ignore,
     enabled=can_replace,
   )
@@ -307,7 +315,7 @@ fn Ui::code_editor_controls(
     sc,
     replace_bar,
     part_key(key, 0x52504C41UL),
-    () => "Replace all",
+    () => self.word(ReplaceAll, "Replace all"),
     () => editor.replace_all() |> ignore,
     enabled=can_replace,
   )

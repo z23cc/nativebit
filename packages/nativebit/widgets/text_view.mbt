@@ -27,8 +27,8 @@ priv struct TextViewBuild {
   padding : Float
   on_link : (@markdown.Link) -> Unit
   highlight : ((@markdown.CodeBlock, Palette) -> Array[@engine.TextRun])?
-  copy_label : String
-  copied_label : String
+  copy_label : String?
+  copied_label : String?
 }
 
 ///|
@@ -74,9 +74,9 @@ pub fn Ui::text_view(
   highlight? : (@markdown.CodeBlock, Palette) -> Array[@engine.TextRun],
   selectable~ : Bool = true,
   label~ : String = "",
-  copy_label~ : String = "Copy",
-  copied_label~ : String = "Copied",
-  select_all_label~ : String = "Select all",
+  copy_label? : String,
+  copied_label? : String,
+  select_all_label? : String,
   on_copy? : (@signal.ClipboardResult) -> Unit,
 ) -> TextView {
   let driver = self.driver
@@ -689,8 +689,8 @@ fn TextViewBuild::code(
     bar,
     ui.next_key(),
     () => code().code,
-    label=self.copy_label,
-    done=self.copied_label,
+    label?=self.copy_label,
+    done?=self.copied_label,
   )
   |> ignore
   let view = self.sideways(sc, frame, () => code().language)

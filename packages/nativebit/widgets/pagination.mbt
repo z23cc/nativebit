@@ -98,7 +98,7 @@ pub fn Ui::pagination(
     row,
     part_key(key, 0x50474246UL),
     () => "‹",
-    () => "Previous page",
+    () => self.word(PreviousPage, "Previous page"),
     () => go(current.peek() - 1),
     enabled=() => enabled() && current.get() > 1,
   )
@@ -154,9 +154,12 @@ pub fn Ui::pagination(
           () => number.to_string(),
           () => {
             if here() {
-              "Page \{number}, current page"
+              self.word(
+                CurrentPageNumber(number),
+                "Page \{number}, current page",
+              )
             } else {
-              "Page \{number}"
+              self.word(Page(number), "Page \{number}")
             }
           },
           () => go(number),
@@ -196,7 +199,10 @@ pub fn Ui::pagination(
             self.driver.set_ax_hidden(text, count.get() == 0) |> ignore
           })
           self.bind_ax_label(s, text, () => {
-            "Page \{current.get()} of \{count.get()}"
+            self.word(
+              PagePosition(current.get(), count.get()),
+              "Page \{current.get()} of \{count.get()}",
+            )
           })
         } else {
           self.driver.set_ax_hidden(text, true) |> ignore
@@ -210,7 +216,7 @@ pub fn Ui::pagination(
     row,
     part_key(key, 0x50474657UL),
     () => "›",
-    () => "Next page",
+    () => self.word(NextPage, "Next page"),
     () => go(current.peek() + 1),
     enabled=() => enabled() && current.get() < count.get(),
   )

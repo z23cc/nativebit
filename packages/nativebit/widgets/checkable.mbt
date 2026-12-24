@@ -320,30 +320,35 @@ pub fn Ui::radio_group(
     direction,
     gap,
   })
-  self.bind_choices(sc, group, label, choices, selected, on_select, enabled, (
-    choice,
-    item_on,
-    is_selected,
-  ) => {
-    let row = self.check_row(sc, group, choice.key, item_on)
-    self.indicator(
-      sc,
-      row,
-      part_key(choice.key, 0x494E4443UL),
-      is_selected,
-      item_on,
-      true,
-    )
-    self.check_label(
-      sc,
-      row,
-      part_key(choice.key, 0x4C41424CUL),
-      choice.label,
-      item_on,
-    )
-    |> ignore
-    row
-  })
+  self.bind_choices(
+    sc,
+    group,
+    () => label,
+    choices,
+    selected,
+    on_select,
+    enabled,
+    (choice, item_on, is_selected) => {
+      let row = self.check_row(sc, group, choice.key, item_on)
+      self.indicator(
+        sc,
+        row,
+        part_key(choice.key, 0x494E4443UL),
+        is_selected,
+        item_on,
+        true,
+      )
+      self.check_label(
+        sc,
+        row,
+        part_key(choice.key, 0x4C41424CUL),
+        choice.label,
+        item_on,
+      )
+      |> ignore
+      row
+    },
+  )
 }
 
 ///|
@@ -384,43 +389,48 @@ pub fn Ui::segmented_control(
       ),
     })
   })
-  self.bind_choices(sc, group, label, choices, selected, on_select, enabled, (
-    choice,
-    item_on,
-    is_selected,
-  ) => {
-    let row = self.add_box(sc, group, choice.key, layout={
-      ..@engine.LayoutStyle::default().with_w(Pt(0.0)),
-      direction: Row,
-      align_items: Center,
-      justify_content: Center,
-      flex_grow: 1.0,
-    })
-    let style = () => {
-      self.palette
-      .get()
-      .control_style(
-        if is_selected() {
-          Solid
-        } else {
-          Ghost
-        },
-        disabled=!item_on(),
+  self.bind_choices(
+    sc,
+    group,
+    () => label,
+    choices,
+    selected,
+    on_select,
+    enabled,
+    (choice, item_on, is_selected) => {
+      let row = self.add_box(sc, group, choice.key, layout={
+        ..@engine.LayoutStyle::default().with_w(Pt(0.0)),
+        direction: Row,
+        align_items: Center,
+        justify_content: Center,
+        flex_grow: 1.0,
+      })
+      let style = () => {
+        self.palette
+        .get()
+        .control_style(
+          if is_selected() {
+            Solid
+          } else {
+            Ghost
+          },
+          disabled=!item_on(),
+        )
+      }
+      row.bind_paint(() => Some(style().paint(self.metrics.get().radius(Md))))
+      row.bind_style_deltas(() => style().deltas(0.0))
+      self.check_label(
+        sc,
+        row,
+        part_key(choice.key, 0x4C41424CUL),
+        choice.label,
+        item_on,
+        solid=is_selected,
       )
-    }
-    row.bind_paint(() => Some(style().paint(self.metrics.get().radius(Md))))
-    row.bind_style_deltas(() => style().deltas(0.0))
-    self.check_label(
-      sc,
-      row,
-      part_key(choice.key, 0x4C41424CUL),
-      choice.label,
-      item_on,
-      solid=is_selected,
-    )
-    |> ignore
-    row
-  })
+      |> ignore
+      row
+    },
+  )
 }
 
 ///|
@@ -428,7 +438,8 @@ fn Ui::bind_choices(
   self : Ui,
   sc : @signal.Scope,
   group : @signal.NodeHandle,
-  label : String,
+  label : () -> String,
+  name~ : (Choice) -> String = c => c.label,
   choices : Array[Choice],
   selected : () -> UInt64,
   on_select : (UInt64) -> Unit,
@@ -445,7 +456,7 @@ fn Ui::bind_choices(
     }
   })
   self.driver.set_ax_role(group, Some(RadioGroup)) |> ignore
-  self.driver.set_ax_label(group, label) |> ignore
+  self.bind_ax_label(sc, group, label)
   for choice in choices {
     let item_on = () => enabled() && !choice.disabled
     let is_selected = () => selected() == choice.key
@@ -461,7 +472,7 @@ fn Ui::bind_choices(
       )
     })
     self.driver.on_action(row, () => on_select(choice.key)) |> ignore
-    self.driver.set_ax_label(row, choice.label) |> ignore
+    self.bind_ax_label(sc, row, () => name(choice))
     sc.effect(() => {
       self.driver.set_ax_role(row, Some(RadioButton(is_selected()))) |> ignore
     })

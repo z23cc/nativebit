@@ -54,7 +54,7 @@ test "P1-5 wrap fragments borrow the original line including LF" {
     right: None,
     columns: 80,
     cache: CutCache::new(),
-    tr: s => s,
+    tr: (_, s) => s,
     highlight: None,
     actions: None,
   }

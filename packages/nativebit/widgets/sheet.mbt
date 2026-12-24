@@ -229,7 +229,7 @@ pub fn Ui::sheet(
           self.adjust_grip(
             s,
             grip,
-            title,
+            () => title,
             true,
             () => (0, Float::from_int(index.get()), Float::from_int(end)),
             choose,
@@ -237,7 +237,12 @@ pub fn Ui::sheet(
             always,
             1,
             1,
-            text=() => "\{extent.get().round().to_int()} pt",
+            text=() => {
+              self.word(
+                Points(extent.get().round().to_int()),
+                "\{extent.get().round().to_int()} pt",
+              )
+            },
           )
           driver.bind_cursor(grip, _ => Some(ResizeRow)) |> ignore
           let timer = driver.timer(s, () => ())

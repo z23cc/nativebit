@@ -155,42 +155,51 @@ pub fn Ui::color_picker(
   })
   self.driver.set_ax_role(group, Some(Group)) |> ignore
   self.driver.set_ax_label(group, label) |> ignore
-  self.color_area(sc, group, part_key(key, 1UL), "Color", picker, width~)
-  |> ignore
-  self.color_slider(
+  let area = () => self.word(Color, "Color")
+  self.color_track(
     sc,
     group,
-    part_key(key, 2UL),
-    "Hue",
+    part_key(key, 1UL),
+    area,
     picker,
-    Hue,
-    length=width,
+    Hsb,
+    Saturation,
+    Some(Brightness),
+    false,
+    width,
+    144,
   )
   |> ignore
-  if alpha {
-    self.color_slider(
+  let channels : Array[ColorChannel] = if alpha { [Hue, Alpha] } else { [Hue] }
+  for i, axis in channels {
+    let track = part_key(key, 2UL + i.to_uint64())
+    self.color_track(
       sc,
       group,
-      part_key(key, 3UL),
-      "Alpha",
+      track,
+      () => axis.name(self),
       picker,
-      Alpha,
-      length=width,
+      Hsb,
+      axis,
+      None,
+      false,
+      width,
+      22,
     )
     |> ignore
   }
   let row = self.row(sc, group, gap=8)
   self.color_swatch(sc, row, part_key(key, 4UL), () => picker.value()) |> ignore
-  self.color_field(
+  let field = self.color_field(
     sc,
     row,
     part_key(key, 5UL),
-    "CSS color",
+    "",
     picker,
     width=width - 40,
     show_label=false,
   )
-  |> ignore
+  self.bind_ax_label(sc, field, () => self.word(CssColor, "CSS color"))
   @signal.show_in(
     sc,
     group,
@@ -201,15 +210,15 @@ pub fn Ui::color_picker(
     },
     child => {
       let holder = self.new_box(child, part_key(key, 8UL))
-      self.color_swatches(
+      let presets = self.color_swatches(
         child,
         holder,
         part_key(key, 6UL),
-        "Presets",
+        "",
         picker,
         swatches,
       )
-      |> ignore
+      self.bind_ax_label(child, presets, () => self.word(Presets, "Presets"))
       holder
     },
   )
@@ -218,7 +227,7 @@ pub fn Ui::color_picker(
       sc,
       group,
       part_key(key, 7UL),
-      () => "Pick from screen",
+      () => self.word(PickFromScreen, "Pick from screen"),
       () => {
         sample(result => {
           if !sc.is_disposed() && result is Some(c) {

@@ -46,7 +46,7 @@ pub fn Ui::carousel(
   index : () -> Int32,
   on_change : (Int32) -> Unit,
   build : (@signal.Scope, @signal.NodeHandle, Int32) -> Unit,
-  name~ : (Int32) -> String = i => "Slide \{i + 1}",
+  name~ : (Int32) -> String = i => self.word(Slide(i + 1), "Slide \{i + 1}"),
   height~ : Float = 200.0,
   wrap~ : Bool = false,
   auto_ms~ : () -> Int32 = () => 0,
@@ -115,7 +115,10 @@ pub fn Ui::carousel(
       })
       self.driver.set_ax_role(slide, Some(Group)) |> ignore
       self.bind_ax_label(s, slide, () => {
-        "\{name(at)}, \{at + 1} of \{total.get()}"
+        self.word(
+          SlidePosition(name(at), at + 1, total.get()),
+          "\{name(at)}, \{at + 1} of \{total.get()}",
+        )
       })
       if motion is Some(ext) && shown >= 0 {
         let side = if way != 0 { way } else { at - shown }
@@ -148,7 +151,7 @@ pub fn Ui::carousel(
     bar,
     part_key(key, 0x43525052UL),
     () => "‹",
-    () => "Previous slide",
+    () => self.word(PreviousSlide, "Previous slide"),
     () => step(-1),
     enabled=() => enabled() && total.get() > 1 && (wrap || current.get() > 0),
   )
@@ -196,7 +199,7 @@ pub fn Ui::carousel(
     bar,
     part_key(key, 0x43524E58UL),
     () => "›",
-    () => "Next slide",
+    () => self.word(NextSlide, "Next slide"),
     () => step(1),
     enabled=() => {
       enabled() && total.get() > 1 && (wrap || current.get() < total.get() - 1)
@@ -282,7 +285,7 @@ fn Ui::carousel_dot(
   self.driver.set_ax_role(node, Some(Button)) |> ignore
   self.bind_ax_label(sc, node, () => {
     if current() {
-      "\{name()}, current"
+      self.word(CurrentSlide(name()), "\{name()}, current")
     } else {
       name()
     }

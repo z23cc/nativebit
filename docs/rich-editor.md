@@ -65,27 +65,15 @@ ui.rich_bubble(sc, 64UL, editor) |> ignore
 
 单击链接按钮，或按主键 + K，会打开填写地址的面板。没有选中文字而光标在链接里时，主键 + K 修改这个链接。`example.com` 会补上 `https://`，不允许的地址会提示错误。清空地址再确认，或单击 Remove，会去掉链接。`keys` 里已有主键 + K 时，以 `keys` 为准。
 
-界面文字默认是英文，用 `word` 翻译：
-
-```moonbit
-ui.rich_bubble(sc, 64UL, editor, word=text => {
-  match text {
-    "Bold" => "粗体"
-    "Link" => "链接"
-    _ => text
-  }
-})
-|> ignore
-```
+用 [Ui::with_words](language.md) 翻译浮层、按钮和地址错误提示。旧的 `word` 参数已移除。
 
 ## 输入时弹出列表
 
 `Ui::rich_menu` 在用户输入指定字符时弹出列表，例如输入 `/` 选择块，输入 `@` 选择人。先调用 `rich_editor`，再为每个字符调用一次 `rich_menu`：
 
 ```moonbit
-let blocks = @widgets.rich_entries()
 ui.rich_menu(sc, 62UL, editor, '/', "Blocks", query => {
-  @widgets.match_entries(blocks, query)
+  @widgets.match_entries(@widgets.rich_entries(ui~), query)
 })
 |> ignore
 ui.rich_menu(sc, 63UL, editor, '@', "People", query => {

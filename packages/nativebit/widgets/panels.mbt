@@ -129,7 +129,7 @@ fn Ui::adjust_grip(
   self : Ui,
   sc : @signal.Scope,
   node : @signal.NodeHandle,
-  label : String,
+  label : () -> String,
   vertical : Bool,
   bounds : () -> (Float, Float, Float),
   set : (Float) -> Unit,
@@ -137,7 +137,12 @@ fn Ui::adjust_grip(
   step : Float,
   page : Float,
   reverse~ : Bool = false,
-  text~ : () -> String = () => "\{bounds().1.round().to_int()} pt",
+  text~ : () -> String = () => {
+    self.word(
+      Points(bounds().1.round().to_int()),
+      "\{bounds().1.round().to_int()} pt",
+    )
+  },
 ) -> Unit {
   let send = (v : Float) => if enabled() && v.is_finite() { set(v) }
   let by = (d : Float) => send(bounds().1 + d)
@@ -148,7 +153,7 @@ fn Ui::adjust_grip(
   self.bind_ax_slider(
     sc,
     node,
-    () => label,
+    label,
     () => {
       let (l, v, h) = bounds()
       (v - l) / (h - l).max(0.001)
@@ -191,7 +196,7 @@ pub fn Ui::panels(
   on_commit~ : (Array[Panel]) -> Unit = _ => (),
   vertical~ : Bool = false,
   enabled~ : () -> Bool = always,
-  label~ : String = "Resize",
+  label? : String,
   handle_pt~ : Float = 6,
   step_pt~ : Float = 8,
   page_pt~ : Float = 64,
@@ -258,7 +263,9 @@ pub fn Ui::panels(
     let resize = pos => {
       commit(panel_shift(panels(), sizes.peek(), i, pos - bounds().1).1)
     }
-    let name = "\{label} \{i+1}"
+    let name = () => {
+      label.unwrap_or_else(() => self.word(Resize, "Resize")) + " \{i+1}"
+    }
     self.adjust_grip(
       sc, grip, name, vertical, bounds, resize, can, step_pt, page_pt,
     )

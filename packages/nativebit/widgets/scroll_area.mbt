@@ -163,15 +163,13 @@ pub fn Ui::scrollbar(
     advance(geometry().3 * pos.to_double() - axis(s.offset()))
   })
   |> ignore
-  self.driver.set_ax_label(
-    track,
+  self.bind_ax_label(sc, track, () => {
     if horizontal {
-      "Horizontal scroll"
+      self.word(HorizontalScroll, "Horizontal scroll")
     } else {
-      "Vertical scroll"
-    },
-  )
-  |> ignore
+      self.word(VerticalScroll, "Vertical scroll")
+    }
+  })
   self.driver.on_keys(
     track,
     () => if live() { scroll_keys(s, horizontal) } else { [] },
@@ -226,7 +224,7 @@ pub fn Ui::scroll_area(
   parent : @signal.NodeHandle,
   key : UInt64,
   height~ : Float,
-  label~ : String = "Scroll area",
+  label? : String,
   horizontal~ : Bool = false,
   vertical~ : Bool = true,
   enabled~ : () -> Bool = always,
@@ -243,7 +241,9 @@ pub fn Ui::scroll_area(
   let scroll = self.driver.watch_scroll(viewport, reduced_motion~)
   viewport.bind_control_flags(() => control_flags(enabled(), 0U))
   self.driver.set_ax_role(viewport, Some(Group)) |> ignore
-  self.driver.set_ax_label(viewport, label) |> ignore
+  self.bind_ax_label(sc, viewport, () => {
+    label.unwrap_or_else(() => self.word(ScrollArea, "Scroll area"))
+  })
   self.driver.on_keys(
     viewport,
     () => if enabled() { scroll_keys(scroll, !vertical) } else { [] },

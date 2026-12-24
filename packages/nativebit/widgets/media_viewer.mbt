@@ -134,9 +134,13 @@ pub fn Ui::media_viewer(
       driver.set_ax_role(panel, Some(ModalDialog)) |> ignore
       let name = s.memo(() => {
         match item(current.get()) {
-          None => media_empty
+          None => self.word(NoPictures, "No pictures")
           Some({ alt, .. }) if alt != "" => alt
-          _ => "Picture \{current.get() + 1}"
+          _ =>
+            self.word(
+              PictureNumber(current.get() + 1),
+              "Picture \{current.get() + 1}",
+            )
         }
       })
       self.bind_ax_label(s, panel, () => name.get())
@@ -180,7 +184,7 @@ pub fn Ui::media_viewer(
         head,
         part_key(key, 0x4D56434CUL),
         () => "✕",
-        () => "Close",
+        () => self.word(Close, "Close"),
         () => on_dismiss(Cancel),
       )
       |> ignore
@@ -255,7 +259,7 @@ fn Ui::media_stage(
     sc,
     frame,
     part_key(key, 0x4D565354UL),
-    () => "Picture",
+    () => self.word(Picture, "Picture"),
     view,
     (s, page) => {
       let picture = self.add_box(s, page, part_key(key, 0x4D565043UL), layout={
@@ -292,7 +296,7 @@ fn Ui::media_stage(
       let words = s.memo(() => {
         match status() {
           Shown(_) => ""
-          Loading(_) => "Loading…"
+          Loading(_) => self.word(LoadingPicture, "Loading…")
           Failed(_) => name.get()
         }
       })
@@ -343,9 +347,6 @@ fn Ui::media_stage(
 }
 
 ///|
-let media_empty = "No pictures"
-
-///|
 /// In place of the stage while there are no items.
 fn Ui::media_nothing(
   self : Ui,
@@ -361,12 +362,12 @@ fn Ui::media_nothing(
     flex_shrink: 1.0,
   })
   self.driver.set_ax_role(node, Some(Status)) |> ignore
-  self.bind_ax_label(sc, node, () => media_empty)
+  self.bind_ax_label(sc, node, () => self.word(NoPictures, "No pictures"))
   let text = self.add_text(
     sc,
     node,
     0UL,
-    () => media_empty,
+    () => self.word(NoPictures, "No pictures"),
     size=m => m.font_size_pt,
     color=p => p.text_muted,
   )
@@ -431,7 +432,7 @@ fn Ui::media_footer(
     row,
     part_key(key, 0x4D565052UL),
     () => "‹",
-    () => "Previous picture",
+    () => self.word(PreviousPicture, "Previous picture"),
     () => go(current.peek() - 1),
     enabled=() => back.get(),
   )
@@ -460,7 +461,9 @@ fn Ui::media_footer(
       let status = self.new_box(s, k)
       self.driver.set_ax_role(status, Some(Status)) |> ignore
       let at = current.peek() + 1
-      self.bind_ax_label(s, status, () => "\{at} of \{count.get()}")
+      self.bind_ax_label(s, status, () => {
+        self.word(PicturePosition(at, count.get()), "\{at} of \{count.get()}")
+      })
       let text = self.add_text(
         s,
         status,
@@ -478,7 +481,7 @@ fn Ui::media_footer(
     row,
     part_key(key, 0x4D564E58UL),
     () => "›",
-    () => "Next picture",
+    () => self.word(NextPicture, "Next picture"),
     () => go(current.peek() + 1),
     enabled=() => on.get(),
   )
@@ -624,7 +627,12 @@ fn Ui::media_thumb(
       Some(i) if i.alt != "" => ", \{i.alt}"
       _ => ""
     }
-    "Picture \{at + 1}\{alt}\{if current() { ", current" } else { "" }}"
+    let title = self.word(PictureNumber(at + 1), "Picture \{at + 1}") + alt
+    if current() {
+      self.word(CurrentPicture(title), title + ", current")
+    } else {
+      title
+    }
   })
   node
 }

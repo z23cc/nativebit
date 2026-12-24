@@ -80,6 +80,30 @@ pub fn Ui::dialog(
   width~ : () -> Float = () => 320.0,
   dismiss_on_outside~ : Bool = true,
 ) -> Bool {
+  self.live_dialog(
+    sc,
+    key,
+    when,
+    () => title,
+    build,
+    on_dismiss,
+    width~,
+    dismiss_on_outside~,
+  )
+}
+
+///|
+fn Ui::live_dialog(
+  self : Ui,
+  sc : @signal.Scope,
+  key : UInt64,
+  when : () -> Bool,
+  title : () -> String,
+  build : (@signal.Scope, @signal.NodeHandle) -> Unit,
+  on_dismiss : (@signal.DismissReason) -> Unit,
+  width~ : () -> Float = () => 320.0,
+  dismiss_on_outside~ : Bool = true,
+) -> Bool {
   let spec = @signal.LayerSpec::new(
     key,
     modal=true,
@@ -115,12 +139,12 @@ pub fn Ui::dialog(
       })
       panel.bind_paint(() => Some(self.overlay_paint(96, 16.0, 6.0)))
       self.driver.set_ax_role(panel, Some(ModalDialog)) |> ignore
-      self.driver.set_ax_label(panel, title) |> ignore
+      self.bind_ax_label(s, panel, title)
       let heading = self.add_text(
         s,
         panel,
         part_key(key, 0x444C475F54544CUL),
-        () => title,
+        title,
         size=m => m.font_size_pt + 2.0,
         color=p => p.text_primary,
         wrap=true,

@@ -21,13 +21,13 @@ fn color_keys(
 }
 
 ///|
-fn color_description(ch : ColorChannel, v : Double) -> String {
+fn color_description(ui : Ui, ch : ColorChannel, v : Double) -> String {
   let unit = match ch {
     Hue => "°"
     Saturation | Lightness | Brightness | Alpha => "%"
     _ => ""
   }
-  ch.name() + " " + slider_default_format(v) + unit
+  ch.name(ui) + " " + slider_default_format(v) + unit
 }
 
 ///|
@@ -50,7 +50,7 @@ fn Ui::color_track(
   sc : @signal.Scope,
   parent : @signal.NodeHandle,
   key : UInt64,
-  label : String,
+  label : () -> String,
   picker : ColorPicker,
   space : ColorSpace,
   ch : ColorChannel,
@@ -188,15 +188,13 @@ fn Ui::color_track(
   let bind = (target : @signal.NodeHandle, axis : ColorChannel) => {
     target.bind_control_flags(() => control_flags(enabled(), 0U))
     self.color_focus(target, enabled)
-    self.driver.set_ax_label(
-      target,
+    self.bind_ax_label(sc, target, () => {
       if area {
-        label + " " + axis.name()
+        label() + " " + axis.name(self)
       } else {
-        label
-      },
-    )
-    |> ignore
+        label()
+      }
+    })
     sc.effect(() => {
       let v = read()
       self.driver.set_ax_role(
@@ -204,7 +202,10 @@ fn Ui::color_track(
         Some(Slider(Float::from_double(v.fraction(axis)))),
       )
       |> ignore
-      self.driver.set_ax_value(target, color_description(axis, v.get(axis)))
+      self.driver.set_ax_value(
+        target,
+        color_description(self, axis, v.get(axis)),
+      )
       |> ignore
     })
     self.driver.on_ax_step(
@@ -276,14 +277,16 @@ pub fn Ui::color_area(
     let node = self.add_box(sc, parent, key)
     node.bind_control_flags(() => @engine.ctrl_disabled)
     self.driver.set_ax_role(node, Some(Group)) |> ignore
-    self.driver.set_ax_label(node, label + " (incompatible channels)") |> ignore
+    self.bind_ax_label(sc, node, () => {
+      self.word(Incompatible(label), label + " (incompatible channels)")
+    })
     return node
   }
   self.color_track(
     sc,
     parent,
     key,
-    label,
+    () => label,
     picker,
     actual,
     x,
@@ -312,7 +315,7 @@ pub fn Ui::color_slider(
     sc,
     parent,
     key,
-    label,
+    () => label,
     picker,
     color_space(space, channel).unwrap(),
     channel,

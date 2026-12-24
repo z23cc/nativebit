@@ -66,7 +66,7 @@ pub fn Ui::toolbar(
   groups : Array[Array[ToolbarItem]],
   enabled~ : () -> Bool = always,
   vertical~ : Bool = false,
-  more_label~ : String = "More",
+  more_label? : String,
 ) -> @signal.NodeHandle {
   let items : Array[ToolbarItem] = []
   // Whether the item opens a group, and so has a line before it.
@@ -187,7 +187,7 @@ pub fn Ui::toolbar(
     sc,
     more_slot,
     part_key(key, 0x54424D42UL),
-    more_label,
+    () => more_label.unwrap_or_else(() => self.word(MoreTools, "More")),
     menu_id,
     model,
     rows,
@@ -254,7 +254,7 @@ fn Ui::menu_button_glyph(
   sc : @signal.Scope,
   slot : FoldSlot,
   key : UInt64,
-  label : String,
+  label : () -> String,
   menu_id : UInt64,
   model : @signal.Signal[MenuModel],
   rows : (UInt64) -> Array[MenuItem],
@@ -285,7 +285,7 @@ fn Ui::menu_button_glyph(
     slot.content,
     key,
     () => "…",
-    () => label,
+    label,
     () => set_open(!open.peek()),
     enabled~,
     lit=() => open.get(),

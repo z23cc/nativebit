@@ -68,6 +68,7 @@ fn Ui::text_input_with(
   input_h : Float,
   layout : (@engine.LayoutStyle) -> @engine.LayoutStyle,
   beside : (@signal.NodeHandle) -> Unit,
+  caption~ : () -> String = () => label,
 ) -> @signal.NodeHandle {
   let outer = self.add_box(
     sc,
@@ -84,7 +85,7 @@ fn Ui::text_input_with(
       sc,
       outer,
       part_key(key, 0x4C41424CUL),
-      () => label,
+      caption,
       size=m => m.label_size_pt,
       color=p => p.text_muted,
       layout={
@@ -168,7 +169,7 @@ fn Ui::text_input_with(
     }
   })
   if label.length() > 0 {
-    self.driver.set_ax_label(field, label) |> ignore
+    self.bind_ax_label(sc, field, caption)
   }
   if buffer.is_multiline() {
     self.driver.set_ax_role(field, Some(TextArea)) |> ignore

@@ -109,9 +109,8 @@ fn rich_editor_page(
         placeholder="Type / for blocks",
       )
       |> ignore
-      let blocks = @widgets.rich_entries()
       ui.rich_menu(sc, 4043UL, editor, '/', "Blocks", query => {
-        @widgets.match_entries(blocks, query)
+        @widgets.match_entries(@widgets.rich_entries(ui~), query)
       })
       |> ignore
       let people : Array[@widgets.RichEntry] = [

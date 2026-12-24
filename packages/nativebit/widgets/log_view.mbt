@@ -170,7 +170,6 @@ pub fn Ui::log_view(
   timestamp? : (UInt64) -> String,
   filter~ : () -> String = () => "",
   soft_wrap~ : () -> Bool = () => false,
-  translate~ : (String) -> String = s => s,
   live~ : Bool = false,
 ) -> LogView {
   let root = self.surface(sc, parent, key~, layout={
@@ -201,8 +200,7 @@ pub fn Ui::log_view(
     viewport_h,
     row_h_pt,
     gutter,
-    () => translate("Log"),
-    translate,
+    () => self.word(Log, "Log"),
   )
   let following = sc.signal(true)
   let view : LogView = { pane, following, }
@@ -324,9 +322,9 @@ pub fn Ui::log_view(
     bar,
     () => {
       if following.get() {
-        translate("Following")
+        self.word(Following, "Following")
       } else {
-        translate("Paused")
+        self.word(Paused, "Paused")
       }
     },
     size=12.0,
@@ -340,7 +338,7 @@ pub fn Ui::log_view(
     sc,
     bar,
     self.next_key(),
-    () => translate("Jump to latest"),
+    () => self.word(JumpToLatest, "Jump to latest"),
     () => view.jump_to_latest(),
     enabled=() => !following.get(),
   )

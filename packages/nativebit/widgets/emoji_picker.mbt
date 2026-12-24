@@ -278,14 +278,12 @@ pub fn EmojiPickerSpec::new(
   recents~ : () -> Array[String] = () => [],
   tone~ : () -> SkinTone = () => Untoned,
   on_tone? : (SkinTone) -> Unit,
-  label~ : String = "Emoji",
-  search_label~ : String = "Search emoji",
-  recents_label~ : String = "Recent",
-  empty_text~ : String = "No emoji found",
-  tone_label~ : String = "Skin tone",
-  tone_names~ : Array[String] = [
-    "default", "light", "medium-light", "medium", "medium-dark", "dark",
-  ],
+  label~ : String = "",
+  search_label~ : String = "",
+  recents_label~ : String = "",
+  empty_text~ : String = "",
+  tone_label~ : String = "",
+  tone_names~ : Array[String] = [],
 ) -> EmojiPickerSpec {
   {
     columns: columns.max(1),
@@ -381,7 +379,7 @@ pub fn Ui::emoji_picker(
     gap: self.metrics.get().space(Sm),
   })
   self.driver.set_ax_role(root, Some(Group)) |> ignore
-  self.driver.set_ax_label(root, spec.label) |> ignore
+  self.bind_ax_label(sc, root, () => self.fallback(spec.label, Emoji, "Emoji"))
   let buffer = @signal.TextBuffer::new(sc)
   let query = sc.memo(() => {
     buffer.display() |> ignore
@@ -421,7 +419,7 @@ pub fn Ui::emoji_picker(
       return out
     }
     if !recent.get().is_empty() {
-      out.rows.push(Title(spec.recents_label))
+      out.rows.push(Title(self.fallback(spec.recents_label, Recent, "Recent")))
       add(recent.get())
     }
     for i, group in set.groups {
@@ -447,16 +445,25 @@ pub fn Ui::emoji_picker(
       pick(code)
     }
   }
-  let field = self.text_input(
+  let caption = () => {
+    self.fallback(spec.search_label, SearchEmoji, "Search emoji")
+  }
+  let field = self.text_input_with(
     sc,
     root,
     part_key(key, 0x4649454CUL),
     buffer,
-    label=spec.search_label,
-    enabled~,
-    show_clear=true,
-    width~,
-    layout=l => l.with_w(Pct(100.0)),
+    caption(),
+    true,
+    no_error,
+    enabled,
+    None,
+    true,
+    width,
+    34,
+    l => l.with_w(Pct(100.0)),
+    _ => (),
+    caption~,
   )
   let row_h = emoji_cell_pt.to_double()
   // Where the caller of a jump wants the grid to be, once it has the rows for it.
@@ -535,7 +542,7 @@ pub fn Ui::emoji_picker(
     ]
   })
   self.driver.set_ax_role(panel, Some(ListBox)) |> ignore
-  self.driver.set_ax_label(panel, spec.label) |> ignore
+  self.bind_ax_label(sc, panel, () => self.fallback(spec.label, Emoji, "Emoji"))
   let on_grid = self.driver.watch_focus(panel)
   // The cell Return would pick, `-1` while it would pick none.
   let lit = sc.memo(() => if on_grid() || query.get() != "" { at() } else { -1 })
@@ -552,12 +559,14 @@ pub fn Ui::emoji_picker(
       margin_b: -h,
     })
     self.driver.set_ax_role(box, Some(Status)) |> ignore
-    self.driver.set_ax_label(box, spec.empty_text) |> ignore
+    self.bind_ax_label(sc, box, () => {
+      self.fallback(spec.empty_text, NoEmoji, "No emoji found")
+    })
     self.add_text(
       sc,
       box,
       0UL,
-      () => spec.empty_text,
+      () => self.fallback(spec.empty_text, NoEmoji, "No emoji found"),
       size=m => m.font_size_pt,
       color=p => p.text_muted,
     )
@@ -738,6 +747,7 @@ fn EmojiSet::name(
   self : EmojiSet,
   code : Int32,
   spec : EmojiPickerSpec,
+  ui : Ui,
 ) -> String {
   let past = code / 8 - self.entries.length()
   let (entry, tones) = if past >= 0 {
@@ -746,10 +756,9 @@ fn EmojiSet::name(
   } else {
     (code / 8, if code % 8 > 0 { [code % 8] } else { [] })
   }
-  [
-    self.entries[entry].name,
-    ..tones.filter_map(tone => spec.tone_names.get(tone)),
-  ].join(", ")
+  [self.entries[entry].name, ..tones.map(tone => ui.tone_name(spec, tone))].join(
+    ", ",
+  )
 }
 
 ///|
@@ -889,7 +898,8 @@ fn Ui::emoji_row(
         )
         |> ignore
         if code.get() >= 0 {
-          self.driver.set_ax_label(cell, set.name(code.get(), spec)) |> ignore
+          self.driver.set_ax_label(cell, set.name(code.get(), spec, self))
+          |> ignore
         }
       })
       cell
@@ -922,7 +932,7 @@ fn Ui::emoji_groups(
   self.bind_choices(
     sc,
     strip,
-    spec.label,
+    () => self.fallback(spec.label, Emoji, "Emoji"),
     choices,
     () => choices.get(now()).map(c => c.key).unwrap_or(0UL),
     id => go(index(id)),
@@ -1006,7 +1016,7 @@ fn Ui::emoji_foot(
     part_key(key, 0x4E414D45UL),
     () => {
       match shown() {
-        Some(code) => set.name(code, spec)
+        Some(code) => set.name(code, spec, self)
         None => ""
       }
     },
@@ -1027,10 +1037,7 @@ fn Ui::emoji_foot(
       flex_shrink: 0.0,
     })
     let choices = Array::makei(skin_tones.length(), i => {
-      Choice::new(
-        part_key_at(key, 0x544F4E53UL, i.to_uint64()),
-        spec.tone_names.get(i).unwrap_or(""),
-      )
+      Choice::new(part_key_at(key, 0x544F4E53UL, i.to_uint64()), "")
     })
     let index = (id : UInt64) => {
       choices.search_by(c => c.key == id).unwrap_or(0)
@@ -1038,11 +1045,12 @@ fn Ui::emoji_foot(
     self.bind_choices(
       sc,
       strip,
-      spec.tone_label,
+      () => self.fallback(spec.tone_label, SkinTone, "Skin tone"),
       choices,
       () => choices[(spec.tone)().index()].key,
       id => on_tone(skin_tones[index(id)]),
       enabled,
+      name=c => self.tone_name(spec, index(c.key)),
       (choice, on, is_selected) => {
         let tone = index(choice.key)
         let hand = if tone == 0 {
@@ -1054,5 +1062,21 @@ fn Ui::emoji_foot(
       },
     )
     |> ignore
+  }
+}
+
+///|
+fn Ui::tone_name(self : Ui, spec : EmojiPickerSpec, i : Int32) -> String {
+  if !spec.tone_names.is_empty() {
+    return spec.tone_names.get(i).unwrap_or("")
+  }
+  match i {
+    0 => self.word(ToneDefault, "default")
+    1 => self.word(ToneLight, "light")
+    2 => self.word(ToneMediumLight, "medium-light")
+    3 => self.word(ToneMedium, "medium")
+    4 => self.word(ToneMediumDark, "medium-dark")
+    5 => self.word(ToneDark, "dark")
+    _ => ""
   }
 }

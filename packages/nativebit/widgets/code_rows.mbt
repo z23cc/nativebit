@@ -491,7 +491,6 @@ fn Ui::code_pane(
   row_h_pt : Double,
   gutter : Float,
   label : () -> String,
-  tr : (String) -> String,
   visible~ : () -> Bool = () => true,
   mark? : (Int32) -> LineMark,
 ) -> CodePane {
@@ -664,7 +663,7 @@ fn Ui::code_pane(
       },
     ]
   })
-  self.selection_menu(sc, region, tr("Copy"), tr("Select all"))
+  self.selection_menu(sc, region, None, None)
   { list, scroll, horizontal, region, content, row_h_pt, }
 }
 

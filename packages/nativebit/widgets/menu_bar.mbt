@@ -196,7 +196,7 @@ pub fn Ui::menu_bar(
   model : @signal.Signal[MenuModel],
   items : (UInt64) -> Array[MenuItem],
   on_pick : (UInt32) -> Unit,
-  label~ : String = "Menu bar",
+  label? : String,
   width~ : Float = 220.0,
 ) -> MenuBar {
   let scene = self.scene()
@@ -236,7 +236,9 @@ pub fn Ui::menu_bar(
   })
   roving_horizontal(bar) |> ignore
   self.driver.set_ax_role(bar, Some(MenuBar)) |> ignore
-  self.driver.set_ax_label(bar, label) |> ignore
+  self.bind_ax_label(sc, bar, () => {
+    label.unwrap_or_else(() => self.word(MenuBar, "Menu bar"))
+  })
   let nodes : Array[@signal.NodeHandle] = []
   let chords = menus.map(menu => {
     if menu.disabled {

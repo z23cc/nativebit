@@ -140,3 +140,47 @@ test "search in an open choice uses new words and keeps its filter" {
   assert_true(f.on(field))
   assert_eq(f.ax().filter(n => n.role == 20U).map(n => n.label), ["Berry"])
 }
+
+///|
+test "diff, log and rich block words follow one signal without rereading the patch" {
+  let f = fx()
+  let localized = f.scope.signal(false)
+  let ui = f.ui.with_words((_, en) => {
+    if localized.get() {
+      "«" + en + "»"
+    } else {
+      en
+    }
+  })
+  let mut reads = 0
+  ui.diff_view(
+    f.scope,
+    f.root,
+    2UL,
+    () => {
+      reads += 1
+      Texts("a", "b")
+    },
+    viewport_h=120.0,
+  )
+  |> ignore
+  ui.log_view(
+    f.scope,
+    f.root,
+    3UL,
+    @terminal.LogBuffer::new(),
+    viewport_h=100.0,
+  )
+  |> ignore
+  let blocks = f.scope.memo(() => @widgets.rich_entries(ui~)[0].label)
+  f.frame()
+  f.frame()
+  let before = reads
+  assert_eq(blocks.get(), "Text")
+  localized.set(true)
+  let names = f.ax().map(n => n.label)
+  assert_true(names.contains("«Log»"))
+  assert_true(names.contains("«After»") || names.contains("«Changes»"))
+  assert_eq(blocks.get(), "«Text»")
+  assert_eq(reads, before)
+}

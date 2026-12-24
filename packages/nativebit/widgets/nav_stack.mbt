@@ -454,9 +454,9 @@ fn Ui::nav_header(
         () => {
           let to = previous()
           if to.is_empty() {
-            "Back"
+            self.word(Back, "Back")
           } else {
-            "Back to \{to}"
+            self.word(BackTo(to), "Back to \{to}")
           }
         },
         back,

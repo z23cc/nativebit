@@ -146,7 +146,7 @@ pub fn Ui::split_pane(
   max_pt~ : Float,
   step_pt~ : Float = 8.0,
   page_pt~ : Float = 64.0,
-  label~ : String = "Resize",
+  label? : String,
   enabled~ : () -> Bool = always,
   handle_pt~ : Float = 6.0,
 ) -> SplitPane {
@@ -262,12 +262,18 @@ pub fn Ui::split_pane(
   })
   let span = max_pt - min_pt
   let fraction = (v : Float) => if span > 0.0 { v / span } else { 0.0 }
-  self.driver.set_ax_label(divider, label) |> ignore
+  self.bind_ax_label(sc, divider, () => {
+    label.unwrap_or_else(() => self.word(Resize, "Resize"))
+  })
   sc.effect(() => {
     let v = split_clamp(size(), min_pt, max_pt)
     self.driver.set_ax_role(divider, Some(Slider(fraction(v - min_pt))))
     |> ignore
-    self.driver.set_ax_value(divider, "\{(v + 0.5).to_int()} pt") |> ignore
+    self.driver.set_ax_value(
+      divider,
+      self.word(Points((v + 0.5).to_int()), "\{(v + 0.5).to_int()} pt"),
+    )
+    |> ignore
   })
   self.driver.on_ax_step(
     divider,

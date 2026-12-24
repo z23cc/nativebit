@@ -39,8 +39,8 @@ pub fn Ui::selectable(
   },
   label~ : String = "",
   menu~ : Bool = true,
-  copy_label~ : String = "Copy",
-  select_all_label~ : String = "Select all",
+  copy_label? : String,
+  select_all_label? : String,
   on_copy? : (@signal.ClipboardResult) -> Unit,
 ) -> Selectable {
   let node = self.add_box(sc, parent, key, layout~)
@@ -77,8 +77,8 @@ fn Ui::selection_menu(
   self : Ui,
   sc : @signal.Scope,
   region : @signal.TextRegion,
-  copy_label : String,
-  select_all_label : String,
+  copy_label : String?,
+  select_all_label : String?,
 ) -> Unit {
   let pm = self.driver.primary_mod()
   let keys = (c : Char) => chord_label(@engine.chord_char(pm, c), pm)
@@ -91,12 +91,19 @@ fn Ui::selection_menu(
       [
         menu_action(
           1UL,
-          copy_label,
+          copy_label.unwrap_or_else(() => self.word(Copy, "Copy")),
           1U,
           shortcut_label=keys('c'),
           disabled=!region.has_selection(),
         ),
-        menu_action(2UL, select_all_label, 2U, shortcut_label=keys('a')),
+        menu_action(
+          2UL,
+          select_all_label.unwrap_or_else(() => {
+            self.word(SelectAll, "Select all")
+          }),
+          2U,
+          shortcut_label=keys('a'),
+        ),
       ]
     },
     command => if command == 1U { region.copy() } else { region.select_all() },

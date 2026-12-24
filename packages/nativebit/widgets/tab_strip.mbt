@@ -89,7 +89,7 @@ pub fn Ui::tab_strip(
   on_close? : (UInt64) -> Unit,
   on_move? : (UInt64, Int32) -> Unit,
   enabled~ : () -> Bool = always,
-  more_label~ : String = "Tabs out of view",
+  more_label? : String,
 ) -> @signal.NodeHandle {
   let scene = self.scene()
   let list = sc.memo(tabs)
@@ -381,7 +381,9 @@ pub fn Ui::tab_strip(
     sc,
     slot,
     part_key(key, 0x54534D42UL),
-    more_label,
+    () => {
+      more_label.unwrap_or_else(() => self.word(HiddenTabs, "Tabs out of view"))
+    },
     part_key(key, 0x54534D4EUL),
     sc.signal(MenuModel::closed()),
     _ => {
@@ -391,7 +393,7 @@ pub fn Ui::tab_strip(
           out.push(
             menu_action(
               tab.key,
-              strip_tab_name(tab),
+              self.strip_tab_name(tab),
               i.reinterpret_as_uint(),
               disabled=tab.disabled,
             ),
@@ -434,9 +436,9 @@ pub fn Ui::tab_strip(
 }
 
 ///|
-fn strip_tab_name(tab : StripTab) -> String {
+fn Ui::strip_tab_name(self : Ui, tab : StripTab) -> String {
   if tab.dirty {
-    "\{tab.label}, unsaved"
+    self.word(Unsaved(tab.label), "\{tab.label}, unsaved")
   } else {
     tab.label
   }
@@ -567,7 +569,7 @@ fn Ui::strip_tab(
     )
     |> ignore
   })
-  self.bind_ax_label(sc, node, () => strip_tab_name(tab()))
+  self.bind_ax_label(sc, node, () => self.strip_tab_name(tab()))
   let mark_box = {
     ..@engine.LayoutStyle::default()
     .with_w(Pt(strip_mark_pt))
@@ -604,7 +606,11 @@ fn Ui::strip_tab(
     ms.effect(() => {
       self.driver.set_ax_hidden(mark, !closes()) |> ignore
       self.driver.set_ax_role(mark, Some(Button)) |> ignore
-      self.driver.set_ax_label(mark, "Close \{tab().label}") |> ignore
+      self.driver.set_ax_label(
+        mark,
+        self.word(CloseTab(tab().label), "Close \{tab().label}"),
+      )
+      |> ignore
     })
     if on_close is Some(f) {
       self.driver.on_action(mark, () => if live() { f() }) |> ignore

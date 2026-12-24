@@ -540,7 +540,7 @@ fn Ui::calendar_month(
       _ => Array::makei(count.get(), j => (start.get() + j).to_uint64())
     }
   }
-  let pager = (delta : Int32, glyph : String, name : String) => {
+  let pager = (delta : Int32, glyph : String, name : () -> String) => {
     let btn = self.button(
       sc,
       header,
@@ -574,15 +574,22 @@ fn Ui::calendar_month(
     )
     self.bind_ax_label(sc, btn, () => {
       if level.get() == 0 {
-        name
+        name()
+      } else if delta.abs() == 1 {
+        if delta < 0 {
+          self.word(PreviousYear, "Previous year")
+        } else {
+          self.word(NextYear, "Next year")
+        }
+      } else if delta < 0 {
+        self.word(PreviousYears, "Previous 12 years")
       } else {
-        let direction = if delta < 0 { "Previous" } else { "Next" }
-        direction + (if delta.abs() == 1 { " year" } else { " 12 years" })
+        self.word(NextYears, "Next 12 years")
       }
     })
   }
-  pager(-12, "«", "Previous year")
-  pager(-1, "‹", "Previous month")
+  pager(-12, "«", () => self.word(PreviousYear, "Previous year"))
+  pager(-1, "‹", () => self.word(PreviousMonth, "Previous month"))
   @signal.for_each_in(sc, header, shown, (s, id) => {
     let title = self.new_box(s, 0UL, layout=center)
     let date = first_date.page(id.to_int())
@@ -616,8 +623,8 @@ fn Ui::calendar_month(
     |> ignore
     title
   })
-  pager(1, "›", "Next month")
-  pager(12, "»", "Next year")
+  pager(1, "›", () => self.word(NextMonth, "Next month"))
+  pager(12, "»", () => self.word(NextYear, "Next year"))
   let confirm = () => pick(cursor.peek())
   let confirms = [
     return_chord(),
@@ -756,7 +763,15 @@ fn Ui::calendar_month(
     })
     let weekdays = self.row(s, body)
     self.driver.set_ax_hidden(weekdays, true) |> ignore
-    let names = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
+    let names = [
+      () => self.word(Monday, "Mo"),
+      () => self.word(Tuesday, "Tu"),
+      () => self.word(Wednesday, "We"),
+      () => self.word(Thursday, "Th"),
+      () => self.word(Friday, "Fr"),
+      () => self.word(Saturday, "Sa"),
+      () => self.word(Sunday, "Su"),
+    ]
     let shift = match spec.week_start {
       Monday => 0
       Saturday => 5
@@ -768,7 +783,7 @@ fn Ui::calendar_month(
         s,
         col,
         0UL,
-        () => names[(i + shift) % 7],
+        () => names[(i + shift) % 7](),
         size=m => m.label_size_pt,
         color=p => if enabled() { p.text_muted } else { p.text_disabled },
       )
@@ -897,7 +912,11 @@ fn Ui::calendar_day(
     dot
   })
   sc.effect(() => {
-    let name = if is_today() { "\{date.iso()}, today" } else { date.iso() }
+    let name = if is_today() {
+      self.word(Today(date.iso()), "\{date.iso()}, today")
+    } else {
+      date.iso()
+    }
     self.driver.set_ax_label(cell, name) |> ignore
     self.driver.set_ax_role(
       cell,

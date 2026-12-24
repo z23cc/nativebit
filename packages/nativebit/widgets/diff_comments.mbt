@@ -84,8 +84,9 @@ fn DiffRows::hide_comments(
   }
   match comments.length() {
     0 => ""
-    1 => "   1 " + (self.tr)("comment")
-    n => "   \{n} " + (self.tr)("comments")
+    n =>
+      "   " +
+      (self.tr)(Comments(n), if n == 1 { "1 comment" } else { "\{n} comments" })
   }
 }
 
@@ -244,7 +245,6 @@ fn Ui::comment_layer(
   view : DiffView,
   height : Double,
   width : (DiffSide) -> (Float, Float),
-  tr : (String) -> String,
   build : (@signal.Scope, @signal.NodeHandle, UInt64) -> Unit,
 ) -> Unit {
   let state = view.state
@@ -301,8 +301,12 @@ fn Ui::comment_layer(
       guard spot(key) is Some({ comment: { path, side, line, .. }, .. }) else {
         return ""
       }
-      let side = tr(if side is Before { "Before" } else { "After" })
-      tr("Comment") + " \{path} \{side} \{line}"
+      let side = if side is Before {
+        self.word(Before, "Before")
+      } else {
+        self.word(After, "After")
+      }
+      self.word(Comment, "Comment") + " \{path} \{side} \{line}"
     })
     // The box around the card is placed and stretched to whole rows; this one has its own height.
     let inner = self.surface(child, outer, layout={

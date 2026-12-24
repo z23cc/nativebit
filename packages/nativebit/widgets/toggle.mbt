@@ -15,6 +15,32 @@ pub fn Ui::toggle(
   enabled~ : () -> Bool = always,
   focusable~ : Bool = true,
 ) -> @signal.NodeHandle {
+  self.live_toggle(
+    sc,
+    parent,
+    key,
+    () => label,
+    pressed,
+    on_toggle,
+    text=() => text,
+    enabled~,
+    focusable~,
+  )
+}
+
+///|
+fn Ui::live_toggle(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+  label : () -> String,
+  pressed : () -> Bool,
+  on_toggle : () -> Unit,
+  text~ : () -> String = label,
+  enabled~ : () -> Bool = always,
+  focusable~ : Bool = true,
+) -> @signal.NodeHandle {
   let node = self.add_box(sc, parent, key)
   node.bind_layout(() => {
     let m = self.metrics.get()
@@ -42,7 +68,7 @@ pub fn Ui::toggle(
     sc,
     node,
     part_key(key, 0x4C41424CUL),
-    () => text,
+    text,
     size=m => m.font_size_pt,
     color=p => {
       p.control_style(if pressed() { Soft } else { Ghost }, disabled=!enabled()).foreground
@@ -53,7 +79,7 @@ pub fn Ui::toggle(
     [(return_chord(), on_toggle)]
   })
   |> ignore
-  self.driver.set_ax_label(node, label) |> ignore
+  self.bind_ax_label(sc, node, label)
   sc.effect(() => {
     self.driver.set_ax_role(node, Some(ToggleButton(pressed()))) |> ignore
   })

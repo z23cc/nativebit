@@ -85,7 +85,11 @@ fn Ui::grid_resize_handle(
   self.driver.set_ax_hidden(bar, true) |> ignore
   self.driver.set_ax_role(handle, Some(Group)) |> ignore
   self.bind_ax_label(sc, handle, () => {
-    "Resize " + col.title + ", " + (width() + 0.5).to_int().to_string() + " pt"
+    let n = (width() + 0.5).to_int()
+    self.word(
+      ResizeColumn(col.title, n),
+      "Resize " + col.title + ", " + n.to_string() + " pt",
+    )
   })
   self.driver.on_keys(
     handle,

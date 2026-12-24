@@ -15,19 +15,19 @@ pub(all) enum ColorChannel {
 }
 
 ///|
-fn ColorChannel::name(self : ColorChannel) -> String {
+fn ColorChannel::name(self : ColorChannel, ui : Ui) -> String {
   match self {
-    Red => "Red"
-    Green => "Green"
-    Blue => "Blue"
-    Hue => "Hue"
-    Saturation => "Saturation"
-    Brightness => "Brightness"
-    Lightness => "Lightness"
-    Chroma => "Chroma"
+    Red => ui.word(Red, "Red")
+    Green => ui.word(Green, "Green")
+    Blue => ui.word(Blue, "Blue")
+    Hue => ui.word(Hue, "Hue")
+    Saturation => ui.word(Saturation, "Saturation")
+    Brightness => ui.word(Brightness, "Brightness")
+    Lightness => ui.word(Lightness, "Lightness")
+    Chroma => ui.word(Chroma, "Chroma")
     LabA => "a"
     LabB => "b"
-    Alpha => "Alpha"
+    Alpha => ui.word(Alpha, "Alpha")
   }
 }
 

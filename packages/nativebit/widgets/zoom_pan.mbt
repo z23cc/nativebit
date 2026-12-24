@@ -809,7 +809,7 @@ pub fn Ui::zoom_controls(
     flex_shrink: 0.0,
   })
   self.driver.set_ax_role(row, Some(Group)) |> ignore
-  self.driver.set_ax_label(row, "Zoom") |> ignore
+  self.bind_ax_label(sc, row, () => self.word(Zoom, "Zoom"))
   let less = sc.memo(() => enabled() && view.room().1)
   let more = sc.memo(() => enabled() && view.room().2)
   let percent = sc.memo(() => zoom_percent(view.scale()))
@@ -827,14 +827,16 @@ pub fn Ui::zoom_controls(
   let smaller = button(
     0x5A434F55UL,
     () => "−",
-    () => "Zoom out",
+    () => self.word(ZoomOut, "Zoom out"),
     () => view.zoom_by(1.0 / zoom_step),
     () => less.get(),
   )
   let scale = button(
     0x5A435343UL,
     () => percent.get(),
-    () => "Zoom \{percent.get()}, show at 100%",
+    () => {
+      self.word(ZoomReset(percent.get()), "Zoom \{percent.get()}, show at 100%")
+    },
     () => view.actual_size(),
     enabled,
   )
@@ -855,14 +857,14 @@ pub fn Ui::zoom_controls(
   let larger = button(
     0x5A43494EUL,
     () => "+",
-    () => "Zoom in",
+    () => self.word(ZoomIn, "Zoom in"),
     () => view.zoom_by(zoom_step),
     () => more.get(),
   )
   button(
     0x5A434654UL,
-    () => "Fit",
-    () => "Fit to window",
+    () => self.word(Fit, "Fit"),
+    () => self.word(FitToWindow, "Fit to window"),
     () => view.fit(),
     enabled,
   )

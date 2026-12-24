@@ -417,7 +417,6 @@ fn Ui::line_keys(
   height : Double,
   view : DiffView,
   split : () -> Bool,
-  tr : (String) -> String,
   open : ((DiffRange) -> Unit)?,
 ) -> @signal.NodeHandle {
   let keys = self.surface(sc, root, layout={
@@ -430,7 +429,7 @@ fn Ui::line_keys(
   self.driver.scene().set_control_flags(keys.id(), @engine.ctrl_focusable)
   |> ignore
   self.driver.set_ax_role(keys, Some(Group)) |> ignore
-  self.bind_ax_label(sc, keys, () => tr("Line numbers"))
+  self.bind_ax_label(sc, keys, () => self.word(LineNumbers, "Line numbers"))
   let focused = self.driver.watch_focus(keys)
   // A new node each time: assistive technology announces a status when it appears.
   @signal.for_each_in(
@@ -456,14 +455,20 @@ fn Ui::line_keys(
         flex_shrink: 0.0,
       })
       self.driver.set_ax_role(status, Some(Status)) |> ignore
-      let text = match child.graph().untrack(() => view.selected_lines()) {
-        Some({ side, first, last, .. }) =>
-          tr(if side is Before { "Before" } else { "After" }) +
-          " " +
-          (if first == last { "\{first}" } else { "\{first}–\{last}" })
-        None => ""
+      let text = () => {
+        match child.graph().untrack(() => view.selected_lines()) {
+          Some({ side, first, last, .. }) =>
+            (if side is Before {
+              self.word(Before, "Before")
+            } else {
+              self.word(After, "After")
+            }) +
+            " " +
+            (if first == last { "\{first}" } else { "\{first}–\{last}" })
+          None => ""
+        }
       }
-      self.driver.set_ax_label(status, text) |> ignore
+      self.bind_ax_label(child, status, text)
       status
     },
   )

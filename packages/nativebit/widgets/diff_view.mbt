@@ -65,7 +65,7 @@ priv struct Section {
 ///|
 priv struct DiffFile {
   path : String
-  title : String
+  title : () -> String
   sections : Array[Section]
   added : Int32
   deleted : Int32
@@ -252,7 +252,8 @@ fn diff_files(
   input : DiffInput,
   name : String,
   ignore_whitespace : Bool,
-  tr~ : (String) -> String = s => s,
+  unnamed~ : Bool = false,
+  tr~ : (WidgetText, String) -> String = (_, s) => s,
 ) -> Array[DiffFile] {
   match input {
     Texts(a, b) => {
@@ -260,7 +261,11 @@ fn diff_files(
       [
         {
           path: name,
-          title: tr("Modified") + "  " + name,
+          title: () => {
+            tr(Modified, "Modified") +
+            "  " +
+            (if unnamed { tr(Changes, "Changes") } else { name })
+          },
           sections: [
             {
               old_path: name,
@@ -310,23 +315,26 @@ fn diff_files(
         } else {
           file.new_path
         }
-        let title = if file.binary {
-          tr("Binary") + "  " + path
-        } else {
-          match file.status {
-            Created => tr("New") + "  " + path
-            Deleted => tr("Deleted") + "  " + path
-            Copied => tr("Copy") + "  " + file.old_path + " → " + path
-            Renamed => tr("Rename") + "  " + file.old_path + " → " + path
-            ModeOnly =>
-              tr("Mode") +
-              "  " +
-              path +
-              "  " +
-              file.old_mode.unwrap_or("") +
-              " → " +
-              file.new_mode.unwrap_or("")
-            Modified => tr("Modified") + "  " + path
+        let title = () => {
+          if file.binary {
+            tr(Binary, "Binary") + "  " + path
+          } else {
+            match file.status {
+              Created => tr(New, "New") + "  " + path
+              Deleted => tr(Deleted, "Deleted") + "  " + path
+              Copied => tr(Copy, "Copy") + "  " + file.old_path + " → " + path
+              Renamed =>
+                tr(Rename, "Rename") + "  " + file.old_path + " → " + path
+              ModeOnly =>
+                tr(Mode, "Mode") +
+                "  " +
+                path +
+                "  " +
+                file.old_mode.unwrap_or("") +
+                " → " +
+                file.new_mode.unwrap_or("")
+              Modified => tr(Modified, "Modified") + "  " + path
+            }
           }
         }
         DiffFile::{ path, title, sections, added, deleted, columns: None, }
@@ -346,7 +354,7 @@ priv struct DiffRows {
   right : CodeRows?
   columns : Int32
   cache : CutCache
-  tr : (String) -> String
+  tr : (WidgetText, String) -> String
   highlight : ((DiffLine) -> Array[@engine.TextRun])?
   actions : ((@signal.Scope, @signal.NodeHandle, HunkActions) -> Unit)?
 }
@@ -458,16 +466,16 @@ fn DiffRows::chunk(
       let number = (if minus { s.old_at } else { s.new_at }) + offset + i + 1
       let sign = if tint < 0 { " −" } else if tint > 0 { " +" } else { "  " }
       let name = if tint < 0 {
-        "Deleted"
+        tr(Deleted, "Deleted")
       } else if tint > 0 {
-        "Added"
+        tr(Added, "Added")
       } else {
-        "Context"
+        tr(Context, "Context")
       }
       CodeLine::{
         text,
         gutter: number.to_string() + sign,
-        label: tr(name) + " \{number}",
+        label: name + " \{number}",
         tint,
         runs: p => {
           if highlight is None && (other is None || text.length() > 513) {
@@ -646,7 +654,7 @@ fn DiffRows::gap(
   self.control(
     {
       key: "gap:\{i}",
-      title: "\{hidden} " + tr("unchanged lines") + hides,
+      title: tr(UnchangedLines(hidden), "\{hidden} unchanged lines") + hides,
       open: false,
       press: _ => state.expand(i, All),
       build: (sc, row, get) => {
@@ -658,8 +666,8 @@ fn DiffRows::gap(
         })
         for
           tuple in [
-            ("↑", Expand::Up, "Expand upward"),
-            ("↓", Expand::Down, "Expand downward"),
+            ("↑", Expand::Up, () => tr(ExpandUpward, "Expand upward")),
+            ("↓", Expand::Down, () => tr(ExpandDownward, "Expand downward")),
           ] {
           let (mark, dir, label) = tuple
           let link = ui.link(
@@ -670,7 +678,7 @@ fn DiffRows::gap(
             () => state.expand(i, dir),
             embedded=true,
           )
-          ui.bind_ax_label(sc, link, () => tr(label))
+          ui.bind_ax_label(sc, link, label)
         }
         let rest = ui.surface(sc, row, layout={
           ..@engine.LayoutStyle::default().with_h(Pct(100.0)).with_w(Pt(0.0)),
@@ -821,7 +829,6 @@ pub fn Ui::diff_view(
   row_h_pt~ : Double = default_code_row_h_pt,
   layout~ : () -> DiffLayout = () => Split,
   name? : String,
-  translate~ : (String) -> String = s => s,
   context_lines~ : Int32 = 3,
   ignore_whitespace~ : Bool = false,
   soft_wrap~ : () -> Bool = () => false,
@@ -880,8 +887,13 @@ pub fn Ui::diff_view(
     viewport_h,
     row_h_pt,
     54.0,
-    () => translate(if split() { "Before" } else { "Changes" }),
-    translate,
+    () => {
+      if split() {
+        self.word(Before, "Before")
+      } else {
+        self.word(Changes, "Changes")
+      }
+    },
     mark=row => (mark.val)(row, if split() { Some(Before) } else { None }),
   )
   let r = self.code_pane(
@@ -892,15 +904,12 @@ pub fn Ui::diff_view(
     viewport_h,
     row_h_pt,
     54.0,
-    () => translate("After"),
-    translate,
+    () => self.word(After, "After"),
     visible=split,
     mark=row => (mark.val)(row, Some(After)),
   )
   let view : DiffView = { left: pane, right: None, state, }
-  let keys = self.line_keys(
-    sc, root, viewport_h, view, split, translate, open_lines,
-  )
+  let keys = self.line_keys(sc, root, viewport_h, view, split, open_lines)
   let focused = self.driver.watch_focus(keys)
   mark.val = (row, pane) => view.line_mark(row, pane, focused)
   let h = Float::from_double(viewport_h)
@@ -941,9 +950,10 @@ pub fn Ui::diff_view(
     let input = source()
     let files = diff_files(
       input,
-      name.unwrap_or(translate("Changes")),
+      name.unwrap_or("Changes"), // Stable path for collapse and comments.
+      unnamed=name is None,
       ignore_whitespace,
-      tr=translate,
+      tr=self.words,
     )
     state.change = match (input, on_change) {
       (Texts(a, b), Some(f)) =>
@@ -1032,7 +1042,7 @@ pub fn Ui::diff_view(
       },
       columns,
       cache,
-      tr: translate,
+      tr: self.words,
       highlight,
       actions,
     }
@@ -1068,7 +1078,9 @@ pub fn Ui::diff_view(
           .collect(),
         )
       }
-      let title = file.title + "   +\{file.added}  −\{file.deleted}" + hides
+      let title = (file.title)() +
+        "   +\{file.added}  −\{file.deleted}" +
+        hides
       let index = i
       rows.control(
         {
@@ -1180,7 +1192,6 @@ pub fn Ui::diff_view(
           (0.0, w)
         }
       },
-      translate,
       comment.unwrap_or((_, _, _) => ()),
     )
   }

@@ -1,5 +1,6 @@
 ///|
 priv struct EditorTools {
+  ui : Ui
   assist : EditorAssist
   folds : @signal.Signal[(FoldMap, Int32)?]
 }
@@ -61,7 +62,7 @@ fn EditorTools::fold(self : EditorTools) -> Unit {
 fn EditorTools::issue(self : EditorTools, forward : Bool) -> Unit {
   let assist = self.assist
   if assist.issues().is_empty() {
-    assist.diagnose() |> ignore
+    assist.diagnose(ui=self.ui) |> ignore
   }
   assist.jump_diagnostic(forward) |> ignore
 }
@@ -144,15 +145,15 @@ fn Ui::editor_tools(
   })
   fn tool(
     tag : UInt64,
-    label : String,
-    help : String,
+    label : () -> String,
+    help : () -> String,
     run : () -> Unit,
   ) -> Unit {
     let action = self.button(
       sc,
       bar,
       part_key(key, tag),
-      () => label,
+      label,
       () => {
         self.driver.focus_id(field.id()) |> ignore
         run()
@@ -167,30 +168,44 @@ fn Ui::editor_tools(
         pad_b: 0.0,
       },
     )
-    self.tooltip(sc, part_key(key, tag + 16UL), action, () => help)
+    self.tooltip(sc, part_key(key, tag + 16UL), action, help)
   }
-  tool(0x454401UL, "Select next", "Add next occurrence · Cmd/Ctrl+D", () => {
-    editor.select_next_occurrence() |> ignore
-  })
-  tool(0x454402UL, "Fold", "Folded source · Cmd/Ctrl+Shift+O", () => t.fold())
+  tool(
+    0x454401UL,
+    () => self.word(SelectNext, "Select next"),
+    () => self.word(SelectNextHint, "Add next occurrence · Cmd/Ctrl+D"),
+    () => editor.select_next_occurrence() |> ignore,
+  )
+  tool(
+    0x454402UL,
+    () => self.word(Fold, "Fold"),
+    () => self.word(FoldHint, "Folded source · Cmd/Ctrl+Shift+O"),
+    () => t.fold(),
+  )
   if editor.language() is MoonBit {
-    tool(0x454403UL, "Complete", "Completions · Ctrl+Space", () => {
-      assist.complete() |> ignore
-    })
-    tool(0x454404UL, "Issues", "Next issue · F8   Previous · Shift+F8", () => {
-      t.issue(true)
-    })
+    tool(
+      0x454403UL,
+      () => self.word(Complete, "Complete"),
+      () => self.word(CompleteHint, "Completions · Ctrl+Space"),
+      () => assist.complete() |> ignore,
+    )
+    tool(
+      0x454404UL,
+      () => self.word(Issues, "Issues"),
+      () => self.word(IssuesHint, "Next issue · F8   Previous · Shift+F8"),
+      () => t.issue(true),
+    )
   }
   let status = () => {
     if assist.current_completion() is Pending(_) && assist.provider is Some(_) {
-      return "Completing…"
+      return self.word(Completing, "Completing…")
     }
     if assist.diagnostic_at_caret() is Some(issue) {
       return issue.message
     }
     let n = editor.selections().length()
     if n > 1 {
-      return "\{n} cursors"
+      return self.word(Cursors(n), "\{n} cursors")
     }
     let count = assist.issues().length()
     if count == 0 {
@@ -200,7 +215,7 @@ fn Ui::editor_tools(
         ""
       }
     } else {
-      "\{count} issues"
+      self.word(IssueCount(count), "\{count} issues")
     }
   }
   let message = self.text(
@@ -216,14 +231,14 @@ fn Ui::editor_tools(
   self.tooltip(sc, part_key(key, 0x454410UL), message, status, when=() => {
     status() != ""
   })
-  self.dialog(
+  self.live_dialog(
     sc,
     part_key(key, 0x454420UL),
     () => assist.completion_index() >= 0,
-    "Completions",
+    () => self.word(Completions, "Completions"),
     (s, panel) => {
       let active = s.signal(assist.completion_index())
-      self.list(
+      let list = self.list(
         s,
         panel,
         part_key(key, 0x454421UL),
@@ -246,7 +261,6 @@ fn Ui::editor_tools(
             }
           })
         },
-        label="Suggestions",
         on_activate=i => {
           if assist.current_completion() is Open(req, items, _) &&
             i >= 0 &&
@@ -256,18 +270,20 @@ fn Ui::editor_tools(
           }
         },
       )
-      |> ignore
+      self.bind_ax_label(s, list.node(), () => {
+        self.word(Suggestions, "Suggestions")
+      })
     },
     _ => assist.cancel_completion() |> ignore,
     width=() => 320.0,
     dismiss_on_outside=true,
   )
   |> ignore
-  self.dialog(
+  self.live_dialog(
     sc,
     part_key(key, 0x454430UL),
     () => t.folds.get() is Some(_),
-    "Folded source",
+    () => self.word(FoldedSource, "Folded source"),
     (s, panel) => {
       guard t.folds.peek() is Some((map, initial)) else { return }
       self.fold_list(s, panel, key, t, map, initial)
@@ -352,7 +368,7 @@ fn Ui::fold_list(
   self.text(
     sc,
     panel,
-    () => "← Fold    → Expand    Enter to edit line",
+    () => self.word(FoldKeys, "← Fold    → Expand    Enter to edit line"),
     size=12.0,
     color=p => p.text_muted,
   )
@@ -381,7 +397,6 @@ fn Ui::fold_list(
         "\{line + 1}  \{mark}  \{map.line_text(line)}"
       })
     },
-    label="Source lines",
     row_key=i => (source(i).unwrap_or(-1) + 1).to_uint64(),
     index_of=id => map.visible_line(id.to_int() - 1),
     on_activate=i => {
@@ -396,6 +411,9 @@ fn Ui::fold_list(
       editor.select_range(start, start + map.line_text(line).length()) |> ignore
     },
   )
+  self.bind_ax_label(sc, list.node(), () => {
+    self.word(SourceLines, "Source lines")
+  })
   self.driver.on_keys(list.node(), () => {
     [
       (@engine.chord_key(0U, @engine.vk_left), () => toggle(true)),

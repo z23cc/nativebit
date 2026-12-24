@@ -1,9 +1,7 @@
 ///|
 /// Only app copy may remain. Review the list against the page builder before
 /// accepting new text. Check scene text as well as spoken labels and values.
-fn app_words(
-  build : (Demo, @signal.Scope, @signal.NodeHandle) -> Unit,
-) -> String raise {
+fn app_words(page : Page) -> String raise {
   let driver = @signal.SceneDriver::new(
     @signal.Graph::new(),
     viewport_w=960,
@@ -22,15 +20,15 @@ fn app_words(
   let demo : Demo = {
     ui,
     video: { base: Desktop("/"), open: (_, _, _) => None, },
-    open: "",
+    open: "zh-Hans",
     window_keys: Ref(() => []),
   }
-  build(demo, sc, root)
+  (page.build)(demo, sc, root)
   driver.frame(@engine.DeterministicMetricsShaper::new()) |> ignore
   let seen : Map[String, Bool] = Map([])
   let collect = (s : String) => {
-    if !(s.has_prefix("«") && s.has_suffix("»")) &&
-      s.iter().any(c => c is ('A'..<='Z' | 'a'..<='z')) {
+    let s = strip_words(s).trim().to_owned()
+    if s.iter().any(c => c is ('A'..<='Z' | 'a'..<='z')) {
       seen[s] = true
     }
   }
@@ -45,7 +43,10 @@ fn app_words(
   }
   walk(root.id())
   let ax = @host.decode_nbax_v7(driver.encode_ax_packet_v7(1U).unwrap()).unwrap()
-  assert_false(ax.tree_truncated || ax.str_truncated)
+  assert_false(ax.tree_truncated)
+  // The long Markdown sample exceeds the AX value budget. Walk its full
+  // scene text above and check exactly what is spoken in the packet too.
+  assert_true(!ax.str_truncated || page.slug == "text-view")
   for node in ax.nodes {
     collect(node.label)
     collect(node.inline_value)
@@ -56,10 +57,33 @@ fn app_words(
 }
 
 ///|
-test "only app text stays in Latin script on Buttons" {
+fn strip_words(text : String) -> String {
+  let buf = StringBuilder()
+  let mut depth = 0
+  for c in text {
+    if c == '«' {
+      depth += 1
+    } else if c == '»' && depth > 0 {
+      depth -= 1
+    } else if depth == 0 {
+      buf.write_char(c)
+    }
+  }
+  buf.to_string()
+}
+
+///|
+test "only application text remains in Latin script across the catalog" {
+  let all = StringBuilder()
+  for page in pages() {
+    all.write_string("== " + page.slug + " ==\n")
+    all.write_string(app_words(page))
+    all.write_string("\n")
+  }
   inspect(
-    app_words(buttons_page),
+    all.to_string(),
     content=(
+      #|== buttons ==
       #|B
       #|I
       #|S
@@ -91,15 +115,81 @@ test "only app text stays in Latin script on Buttons" {
       #|Surfaces and tones of one control.
       #|Text that goes somewhere, and a copy that reports back.
       #|A button that stays on. In a group, Left and Right move without changing any.
-    ),
-  )
-}
-
-///|
-test "only app text stays in Latin script on Feedback" {
-  inspect(
-    app_words(feedback_page),
-    content=(
+      #|== labels ==
+      #|G
+      #|AL
+      #|AT
+      #|GH
+      #|⌘K
+      #|Add
+      #|Esc
+      #|Grid
+      #|Info
+      #|Badge
+      #|Draft
+      #|guest
+      #|Accent
+      #|Avatar
+      #|Danger
+      #|Remove
+      #|Review
+      #|Deutsch
+      #|English
+      #|Neutral
+      #|Package
+      #|Success
+      #|Summary
+      #|Version
+      #|Warning
+      #|你好，Mina
+      #|Approved
+      #|Key caps
+      #|Language
+      #|Overview
+      #|Published
+      #|Reviewers
+      #|0.2.0-rc.1
+      #|Alan Turing
+      #|Ada Lovelace
+      #|Ctrl+Shift+P
+      #|Grace Hopper
+      #|Letter spacing
+      #|z23cc/nativebit
+      #|Description list
+      #|Names and values.
+      #|A short status or count.
+      #|NativeBit   RELEASE   01
+      #|Shortcuts next to what they do.
+      #|A paragraph setting and a wider run.
+      #|Initials on a colour picked by the name.
+      #|One label spans two columns and two rows.
+      #|Switch languages without resetting the file count.
+      #|Signals, retained layout and GPU painting for desktop and web apps written in MoonBit. A long value wraps under itself.
+      #|== disclosure ==
+      #|Accordion
+      #|Questions
+      #|Collapsible
+      #|Several open
+      #|Order summary
+      #|More questions
+      #|Welcome credit
+      #|Price breakdown
+      #|Total    $25.00
+      #|Tracked shipping
+      #|Advanced settings
+      #|2 × Field notebook
+      #|Do you ship abroad?
+      #|One header, one region.
+      #|Can I change my address?
+      #|How do I return an item?
+      #|When will my order ship?
+      #|One section open at a time.
+      #|Yes, until the parcel leaves.
+      #|Toggle the breakdown to check the total.
+      #|Orders placed before 2 pm leave the same day.
+      #|Each section opens on its own; one always stays.
+      #|Print the label from your order within 30 days and drop the parcel at any pickup point. The refund arrives a few days after we receive it.
+      #|== feedback ==
       #|Tip
       #|Save
       #|Sync
@@ -141,27 +231,10 @@ test "only app text stays in Latin script on Feedback" {
       #|Show an estimate to try the actions below.
       #|A question that must be answered. Escape cancels.
       #|Try adding a member when all three seats are taken.
-    ),
-  )
-}
-
-///|
-/// Includes the existing calendar and time-field defaults until the date formats land.
-test "Inputs app copy and the current calendar and time defaults" {
-  inspect(
-    app_words(inputs_page),
-    content=(
+      #|== inputs ==
       #|A
       #|A7
-      #|AM
-      #|Fr
-      #|Mo
       #|Q4
-      #|Sa
-      #|Su
-      #|Th
-      #|Tu
-      #|We
       #|⌘Q
       #|PIN
       #|⇧⌘K
@@ -195,23 +268,16 @@ test "Inputs app copy and the current calendar and time defaults" {
       #|Disabled
       #|Due date
       #|Languages
-      #|Next year
-      #|Next month
       #|Time field
       #|Four digits
       #|Multi-select
       #|Number input
       #|Open palette
       #|Range slider
-      #|Disabled hour
       #|One-time code
-      #|Previous year
-      #|Previous month
       #|Range calendar
       #|Shortcut input
-      #|Disabled minute
       #|Find by initial
-      #|2026-12-09, today
       #|All notifications
       #|At least 10 apart.
       #|Gain  8×
@@ -221,14 +287,8 @@ test "Inputs app copy and the current calendar and time defaults" {
       #|Opens, 09:00 to 17:00
       #|With seconds, 12 hour
       #|Waiting for six digits.
-      #|Opens, 09:00 to 17:00 hour
-      #|With seconds, 12 hour hour
       #|Click, then press the keys.
-      #|With seconds, 12 hour AM/PM
-      #|Opens, 09:00 to 17:00 minute
       #|Paste 123-456 into any cell.
-      #|With seconds, 12 hour minute
-      #|With seconds, 12 hour second
       #|Delete removes the focused tag.
       #|A single date, weekends refused.
       #|Pick the first day, then the last.
@@ -238,20 +298,848 @@ test "Inputs app copy and the current calendar and time defaults" {
       #|Each step doubles the value. Use Up and Down.
       #|Open the list or focus the tree. Press B twice.
       #|Picked options are tags. Backspace removes the last.
-    ),
-  )
-}
-
-///|
-test "only app text stays in Latin script on the number pad" {
-  inspect(
-    app_words(pad_section),
-    content=(
+      #|== pickers ==
+      #|L
+      #|M
+      #|S
+      #|Day
+      #|Fri
+      #|Mon
       #|PIN
+      #|Sat
+      #|Thu
+      #|Tue
+      #|Wed
+      #|Hour
+      #|Size
+      #|Dates
+      #|Fixed
+      #|Flags
+      #|Osaka
       #|Amount
+      #|Berlin
+      #|Cities
+      #|London
+      #|Lunch?
+      #|Minute
+      #|Period
+      #|rocket
+      #|Meeting
+      #|Objects
+      #|Symbols
       #|PIN ○○○○
+      #|Add emoji
+      #|Swipe row
+      #|zany face
+      #|Activities
+      #|Mon, 09:30
+      #|thumbs up,
+      #|Appointment
+      #|Destination
+      #|star-struck
+      #|Destinations
+      #|Emoji picker
+      #|Food & Drink
+      #|Wheel picker
+      #|kissing face
+      #|melting face
+      #|party popper
+      #|smiling face
+      #|winking face
+      #|Berlin, Osaka
+      #|People & Body
+      #|Search cities
+      #|grinning face
+      #|Travel & Places
+      #|Animals & Nature
+      #|Nothing done yet
+      #|face with tongue
+      #|upside-down face
+      #|Smileys & Emotion
+      #|face savoring food
+      #|Build 1204 is green
+      #|face blowing a kiss
+      #|slightly smiling face
+      #|face with tears of joy
+      #|smiling face with halo
+      #|smiling face with tear
+      #|grinning squinting face
+      #|grinning face with sweat
+      #|smiling face with hearts
+      #|winking face with tongue
+      #|Your invoice for December
+      #|squinting face with tongue
       #|Number pad and rolling text
+      #|grinning face with big eyes
+      #|smiling face with heart-eyes
+      #|kissing face with closed eyes
+      #|rolling on the floor laughing
+      #|beaming face with smiling eyes
+      #|kissing face with smiling eyes
+      #|smiling face with smiling eyes
+      #|Design review moved to Thursday
+      #|grinning face with smiling eyes
+      #|Choose a city. Clear with ⌘ Backspace.
+      #|Press a month title to browse months and years.
+      #|In a popover or in the page. Arrows walk the grid; the recent ones are the application's.
       #|The pad types into the application's own text. Hold ⌫ to clear it; the keyboard types too.
+      #|Drag a row sideways, all the way to run its first action. The … button has the same actions.
+      #|Turn, drag, press a row or use the keys. Hours and minutes go round; weekends cannot be chosen.
+      #|== overlays ==
+      #|Top
+      #|Edit
+      #|File
+      #|Help
+      #|Left
+      #|Undo
+      #|View
+      #|Error
+      #|Right
+      #|Sheet
+      #|Bottom
+      #|Toasts
+      #|Upload
+      #|Actions
+      #|Commands
+      #|Disabled
+      #|Hover card
+      #|Waiting: 0
+      #|Ada Lovelace
+      #|Nothing picked yet
+      #|Menu bar and menu button
+      #|Rest the pointer on the name, or move focus to it.
+      #|Hover or focus to unfold the stack and pause its timers.
+      #|A modal panel from any edge. Drag the bottom grip between three heights.
+      #|Rows follow a command registry, so disabled and checked agree everywhere. F10 moves focus into the bar.
+      #|== navigation ==
+      #|B
+      #|I
+      #|U
+      #|PIN
+      #|Bold
+      #|Crop
+      #|Dock
+      #|Draw
+      #|Home
+      #|Move
+      #|Play
+      #|Redo
+      #|Text
+      #|Undo
+      #|main
+      #|work
+      #|Count
+      #|Dunes
+      #|Files
+      #|Inbox
+      #|Notes
+      #|Share
+      #|Tasks
+      #|Tools
+      #|UTF-8
+      #|110 pt
+      #|Forest
+      #|Italic
+      #|Places
+      #|Review
+      #|Select
+      #|Comment
+      #|Folders
+      #|Glacier
+      #|Harbour
+      #|MoonBit
+      #|Profile
+      #|Results
+      #|Toolbar
+      #|Welcome
+      #|Widgets
+      #|Carousel
+      #|Packages
+      #|Projects
+      #|Settings
+      #|main.mbt
+      #|Left dock
+      #|More work
+      #|NativeBit
+      #|Tab strip
+      #|Underline
+      #|Zoom work
+      #|sheet.mbt
+      #|Navigation
+      #|Open files
+      #|Close Notes
+      #|Close Tasks
+      #|Few results
+      #|Insert link
+      #|group:Files
+      #|toolbar.mbt
+      #|Close Review
+      #|Insert table
+      #|Ln 12, Col 4
+      #|Open level 2
+      #|Your invoice
+      #|carousel.mbt
+      #|menu_bar.mbt
+      #|Meeting notes
+      #|Notifications
+      #|Vertical tabs
+      #|Name and photo
+      #|breadcrumb.mbt
+      #|pagination.mbt
+      #|Pressed here: 0
+      #|More group:Files
+      #|Navigation stack
+      #|Resizable panels
+      #|Zoom group:Files
+      #|Master and detail
+      #|Untitled document
+      #|Go back to the end
+      #|Nothing pressed yet
+      #|Open them all again
+      #|Left dock pane divider
+      #|Title bar and status bar
+      #|Breadcrumb and pagination
+      #|Outline.md
+      #|Notes.md
+      #|Tasks.md
+      #|Use Up and Down to change sections.
+      #|The middle of a long path folds into a menu.
+      #|Goes round, and moves by itself only when asked to.
+      #|Reminders
+      #|
+      #|Team meeting at 10:30
+      #|Review release notes
+      #|Drag a tab to a side to split. Shift+F10 opens its menu.
+      #|Folders, messages and detail share a stack on small screens.
+      #|Drag a divider or double-click to reset. Use ↑ and ↓ in Tools.
+      #|What does not fit goes into a menu. One Tab stop, arrows inside.
+      #|The centre stays in the middle while the sides leave room for it.
+      #|A covered page keeps its state. Alt+Left goes back, and focus with it.
+      #|Drag a tab, or press Alt+Shift with an arrow, to move it. Delete closes it.
+      #|== data ==
+      #|Rae
+      #|x64
+      #|Alex
+      #|East
+      #|Iris
+      #|Leon
+      #|Maya
+      #|Pine
+      #|Size
+      #|West
+      #|14 MB
+      #|16 MB
+      #|18 MB
+      #|48 MB
+      #|ARM64
+      #|Atlas
+      #|Build
+      #|Cedar
+      #|Linux
+      #|Lumen
+      #|North
+      #|Orbit
+      #|Owner
+      #|Ready
+      #|South
+      #|Stage
+      #|Table
+      #|Total
+      #|macOS
+      #|Active
+      #|Builds
+      #|Passed
+      #|Region
+      #|Reload
+      #|Review
+      #|Studio
+      #|Target
+      #|History
+      #|Project
+      #|Skipped
+      #|Windows
+      #|Platform
+      #|Timeline
+      #|Data grid
+      #|Run tests
+      #|Universal
+      #|6 projects
+      #|Copy range
+      #|Hide owner
+      #|Async value
+      #|Build #4993
+      #|Build #4994
+      #|Build #4995
+      #|Build #4996
+      #|Build #4997
+      #|Build #4998
+      #|Build #4999
+      #|Build #5000
+      #|Notify team
+      #|Archive build
+      #|Build release
+      #|December 2026
+      #|Publish notes
+      #|Release steps
+      #|Build timeline
+      #|Review changes
+      #|Release history
+      #|Simulate failure
+      #|Sortable · 6 steps
+      #|Build artifacts by platform.
+      #|Scroll sideways to snap to a build.
+      #|Scroll through 5,000 builds by month, or use the arrow keys.
+      #|Drag a step, or press Space and use the arrow keys. Escape cancels.
+      #|Refresh the build report in one second. The last result stays visible.
+      #|Sort by multiple headers. Use F2 to edit and Shift with arrows to select a range.
+      #|== color ==
+      #|CSS
+      #|Hue
+      #|RGB
+      #|Blue
+      #|OKLCH
+      #|Accent
+      #|Chroma
+      #|#17a77c
+      #|#2786da
+      #|#7651cf
+      #|#e04d58
+      #|#ebbd43
+      #|#f68c3f
+      #|Popover
+      #|#bd47ad80
+      #|Lightness
+      #|Color picker
+      #|Saved  #2786da
+      #|Accent  #2786da
+      #|RGB and opacity
+      #|rgb(39 134 218)
+      #|Disabled  #2786da
+      #|The same color in a compact button.
+      #|Drag to preview. Escape restores the starting color.
+      #|Red and green on the plane, blue on the vertical track.
+      #|Adjust lightness, chroma and hue. Out-of-gamut colors keep their coordinates.
+      #|== backgrounds ==
+      #|Blur
+      #|Conic
+      #|Shift
+      #|Clouds
+      #|Radial
+      #|Gradients
+      #|Hard edges
+      #|With grain
+      #|1 pt, gap 7
+      #|4 pt, gap 4
+      #|Eight stops
+      #|Five colors
+      #|Border, 3 pt
+      #|Linear, 135°
+      #|12 pt, gap 20
+      #|Gradient text
+      #|Moving a fill
+      #|Slanted lines
+      #|Working on it…
+      #|Accent to clear
+      #|Delete 3 files?
+      #|One turn in 3 s
+      #|One turn in 4 s
+      #|Two dark colors
+      #|Text and borders
+      #|One line in 0.6 s
+      #|Circle at a corner
+      #|Follows the slider
+      #|Striped border, 8 pt
+      #|Blur what lies behind
+      #|Soft pictures and grain
+      #|Clouds, one turn in 24 s
+      #|The same, one turn in 20 s
+      #|Linear, radial and conic, with two to eight stops.
+      #|Line 1 runs on behind the panel and past both of its edges
+      #|Line 2 runs on behind the panel and past both of its edges
+      #|Line 3 runs on behind the panel and past both of its edges
+      #|Line 4 runs on behind the panel and past both of its edges
+      #|Line 5 runs on behind the panel and past both of its edges
+      #|Line 6 runs on behind the panel and past both of its edges
+      #|Line 7 runs on behind the panel and past both of its edges
+      #|Line 8 runs on behind the panel and past both of its edges
+      #|Line width, gap and color. The background shows between them.
+      #|The same fills over the letters or in the ring of the border.
+      #|Colors that run into each other, or clouds. Grain breaks up the bands.
+      #|One number shifts it, without layout. Loops rest when motion is reduced.
+      #|The color of a panel lies over what is behind it, blurred. With less transparency it is opaque.
+      #|What moves behind the panel is blurred again in every frame. A change in the panel itself blurs nothing.
+      #|One gradient runs on through every line of a paragraph. A run with its own color keeps it, and so does the 🚀 emoji. An underline stays flat.
+      #|== effects ==
+      #|Depth
+      #|Paper
+      #|Water
+      #|Shopping
+      #|Behind a header
+      #|Everything in one place
+      #|Light on the ground of a pool
+      #|Projects, notes and files, on every device you own.
+      #|Bread, olives, two lemons, coffee, and something for Sunday.
+      #|Move the pointer over it. Its place is an input, so to follow it compiles nothing.
+      #|The colors come from the theme. It is drawn at half the size and 30 times a second.
+      #|It does not read the time, so it is drawn when an input changes and costs nothing between.
+      #|== system ==
+      #|Trash
+      #|Reveal
+      #|Open URL
+      #|Open file
+      #|System services
+      #|Choose an action
+      #|Simulation only. Files stay untouched.
+      #|== charts ==
+      #|Fri
+      #|Mon
+      #|Sat
+      #|Sun
+      #|Thu
+      #|Tue
+      #|Wed
+      #|4 pm
+      #|8 am
+      #|8 pm
+      #|East
+      #|Noon
+      #|Ship
+      #|Test
+      #|West
+      #|Build
+      #|North
+      #|South
+      #|Orders
+      #|Search
+      #|Source
+      #|Visits
+      #|Central
+      #|Sign-up
+      #|Website
+      #|Activity
+      #|Purchase
+      #|Referral
+      #|Order mix
+      #|Daily orders
+      #|Sales by region
+      #|Share and reach
+      #|Traffic sources
+      #|Lines and curves
+      #|Visits this week
+      #|Daily orders by channel
+      #|Activity by day and hour
+      #|Visits peaked Saturday at 96
+      #|No connection under the pointer
+      #|Weekly visits, highest Saturday
+      #|Search contributes 65% of visits
+      #|Stacked bars · online and in store
+      #|Canvas · weekday labels rotated 45°
+      #|Donut and radar · visits by weekday
+      #|Sales by region, North leads at 34%
+      #|Treemap · each tile represents a market
+      #|Source goes to Build and Test, and both go to Ship
+      #|Sankey · search and referrals to sign-ups and purchases
+      #|Heatmap · darker blues in light mode mean more activity.
+      #|Sharp at every scale. Move over a connection to pick it out.
+      #|Orders from Monday through Sunday: 18, 24, 21, 35, 31, 28, 37
+      #|Curves of different widths, one with round ends and two dashed
+      #|Move over the chart or use the arrow keys. Escape clears the value.
+      #|== video ==
+      #|Play
+      #|Repeat
+      #|Seconds
+      #|First light
+      #|Sunrise over three ridges
+      #|A four-second silent clip. Scrub while paused to inspect a frame.
+      #|== media ==
+      #|AL
+      #|AT
+      #|BL
+      #|DK
+      #|GH
+      #|TH
+      #|Note
+      #|Dunes
+      #|Glacier
+      #|Pressed 0
+      #|Reviewers
+      #|Floor plan
+      #|Tony Hoare
+      #|Alan Turing
+      #|Ada Lovelace
+      #|Donald Knuth
+      #|Grace Hopper
+      #|Ground floor
+      #|Media viewer
+      #|Zoom and pan
+      #|Barbara Liskov
+      #|Harbour at dawn
+      #|Edit me at any scale
+      #|Avatar with a picture
+      #|In view: 640 × 480 pt from 0, 0
+      #|The third picture cannot be loaded.
+      #|Text is drawn at the size it is shown at.
+      #|Arrows change the picture, + and - zoom, Escape closes.
+      #|Initials show while it loads and when it cannot be shown.
+      #|Drag or scroll to move. Ctrl or Command with the wheel zooms.
+      #|== svg ==
+      #|Zoom
+      #|80 pt
+      #|160 pt
+      #|320 pt
+      #|560 pt
+      #|The card
+      #|SVG as an image
+      #|Too much to draw
+      #|A card that says Scalable
+      #|A file that asks for too much
+      #|Drawn again for every size, so it stays sharp.
+      #|The last picture stays until the sharp one is ready.
+      #|Its references unfold into a billion shapes. It ends as TooComplex.
+      #|== turns ==
+      #|Lean
+      #|Turn
+      #|Volume
+      #|Lean 0°
+      #|RECEIVED
+      #|Turn -8°
+      #|Straighten
+      #|On a spring
+      #|Station Café
+      #|Turn and lean
+      #|Back on Sunday
+      #|Original · −8°
+      #|Total    $12.50
+      #|Follow the system
+      #|Straighten a scan
+      #|Requests per second
+      #|Pictures and effects
+      #|A card that says Scalable
+      #|2 flat whites  ·  1 croissant
+      #|What is on the card works where it shows.
+      #|A new angle turns the arrow from where it is.
+      #|Compare the original receipt with the corrected copy.
+      #|They turn with the card, and a card can turn in another.
+      #|== timeline ==
+      #|Snap
+      #|Undo
+      #|Intro
+      #|Music
+      #|Outro
+      #|Piano
+      #|Bridge
+      #|Finale
+      #|Harbor
+      #|Ripple
+      #|Titles
+      #|Arrival
+      #|Credits
+      #|Opening
+      #|Picture
+      #|Ambience
+      #|Dialogue
+      #|Playhead
+      #|Prologue
+      #|Timeline
+      #|Departure
+      #|Interview
+      #|Voiceover
+      #|The bridge
+      #|Lower third
+      #|Music · muted
+      #|Dialogue · locked
+      #|Intro 00:00:00:09
+      #|Outro 00:00:06:24
+      #|Bridge 00:00:04:15
+      #|Credits, Titles, start 00:00:06:24, length 00:00:01:16
+      #|Harbor, Picture, start 00:00:04:15, length 00:00:01:20
+      #|Arrival, Picture, start 00:00:00:00, length 00:00:01:20
+      #|Prologue, Titles, start 00:00:00:09, length 00:00:01:14
+      #|Departure, Picture, start 00:00:06:05, length 00:00:02:10
+      #|Lower third, Titles, start 00:00:02:28, length 00:00:02:01
+      #|The bridge, Picture, start 00:00:01:24, length 00:00:02:02
+      #|Piano, Music · muted, start 00:00:02:03, length 00:00:03:10
+      #|Finale, Music · muted, start 00:00:06:00, length 00:00:02:15
+      #|Opening, Music · muted, start 00:00:00:00, length 00:00:01:29
+      #|Ambience, Dialogue · locked, start 00:00:05:22, length 00:00:02:23
+      #|Interview, Dialogue · locked, start 00:00:00:00, length 00:00:02:11
+      #|Voiceover, Dialogue · locked, start 00:00:02:20, length 00:00:02:23
+      #|Drag clips or their edges. Shift-click adds to the selection. Drag empty space to select a group.
+      #|Arrows select · Alt + arrows move · [ or ] trims with arrows · Enter exits trim · Tab for playhead · 0 fits
+      #|== nodes ==
+      #|Fog
+      #|Top
+      #|Blur
+      #|Hand
+      #|Redo
+      #|Tone
+      #|Undo
+      #|Blend
+      #|Color
+      #|Depth
+      #|Image
+      #|Photo
+      #|Title
+      #|depth
+      #|Amount
+      #|Bottom
+      #|Export
+      #|Middle
+      #|on top
+      #|Node graph
+      #|8 nodes, 8 connections
+      #|Fog, inputs 2, outputs 1
+      #|Blur, inputs 1, outputs 1
+      #|Tone, inputs 0, outputs 0
+      #|Color, inputs 2, outputs 1
+      #|Photo, inputs 0, outputs 2
+      #|Title, inputs 0, outputs 1
+      #|Export, inputs 1, outputs 0
+      #|Blend, inputs 3, outputs 1, locked
+      #|Drag nodes to move and ports to connect, or use arrows, Space, Alt with arrows, and C.
+      #|== text-view ==
+      #|no
+      #|end
+      #|yes
+      #|Cart
+      #|Join
+      #|Name
+      #|Note
+      #|Ship
+      #|Check
+      #|Clean
+      #|Go on
+      #|Group
+      #|North
+      #|Paid?
+      #|South
+      #|Stock
+      #|fails
+      #|Change
+      #|Orders
+      #|Region
+      #|Steady
+      #|Approve
+      #|Archive
+      #|Collect
+      #|Formula
+      #|Packing
+      #|Publish
+      #|Results
+      #|Ship it
+      #|Shipped
+      #|Softmax
+      #|mermaid
+      #|moonbit
+      #|Diagrams
+      #|Formulas
+      #|Markdown
+      #|Variance
+      #|Web shop
+      #|accepted
+      #|declined
+      #|of all n
+      #|of all ￼
+      #|Streaming
+      #|sums to 1
+      #|sums to ￼
+      #|4. Refused
+      #|3. Accepted
+      #|Start again
+      #|start → 待付款
+      #|Cart → Paid?
+      #|Clean → Join
+      #|Join → Group
+      #|What changed
+      #|promo active
+      #|Group → Check
+      #|Long document
+      #|Shipped → end
+      #|Weekly report
+      #|alt: in stock
+      #|label printed
+      #|Clearer errors
+      #|Pack the order
+      #|alt [in stock]
+      #|else: sold out
+      #|full dashboard
+      #|Being fulfilled
+      #|Collect → Clean
+      #|Payment methods
+      #|Send a reminder
+      #|else [sold out]
+      #|start → Packing
+      #|Collect the data
+      #|Read the numbers
+      #|Streaming report
+      #|待付款 → choice: 付款
+      #|Approve → Publish
+      #|Publish → Archive
+      #|Write the summary
+      #|Links report here.
+      #|2. Create the order
+      #|Cards and transfers
+      #|Packed within a day
+      #|Being fulfilled → end
+      #|Ends after 30 minutes
+      #|Pack the order → Ship
+      #|Quoted inside a quote.
+      #|Send a reminder → Cart
+      #|Web shop → 访客: 5. 显示结果
+      #|访客 → Web shop: 1. 提交订单
+      #|Pick the next experiment
+      #|One page instead of three
+      #|https://example.com/report
+      #|A line of text with ￼ in it
+      #|Flowchart, 7 nodes, 7 links
+      #|Flowchart, 8 nodes, 7 links
+      #|Flowchart, 8 nodes, 8 links
+      #|HTML stays text: <b>bold</b>.
+      #|It needs an owner and a date.
+      #|Orders → Web shop: 4. Refused
+      #|Orders → Web shop: 3. Accepted
+      #|Check → Approve, → Clean: fails
+      #|Small steps are easier to undo.
+      #|the color of its link a^2 + b^2
+      #|Note, 待付款: Ends after 30 minutes
+      #|Packing → Shipped: label printed
+      #|Select across blocks, then copy.
+      #|Note, Orders: Packed within a day
+      #|\frac{1}{n} \sum_i (x_i - \bar{x})^2
+      #|An order, from the page to the parcel
+      #|State diagram, 4 states, 8 transitions
+      #|Web shop → Orders: 2. Create the order
+      #|\sigma(z)_i = e^{z_i} / \sum_j e^{z_j}
+      #|Stock → Pack the order, → Weekly report
+      #|Orders per week, highest in the last one
+      #|Paid? → Stock: yes, → Send a reminder: no
+      #|A line of text with e^{i\pi} + 1 = 0 in it
+      #|Who tells what to whom, and in which order:
+      #|A formula in a quote takes its softer color:
+      #|Sequence diagram, 3 participants, 5 messages
+      #|What it cannot draw stays as it was written:
+      #|\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}
+      #|pie title Orders
+      #|  "North" : 1204
+      #|  "South" : 986
+      #|choice → 待付款: declined, → Being fulfilled: accepted
+      #|10,000 blocks, of which only those on screen are built.
+      #|What an order can be, and what makes it something else:
+      #|The chance that a visitor buys is a curve between 0 and 1:
+      #|What it cannot set stays as it was written: $$\unknown{x}$$
+      #|In a list, one that is wider than the view scrolls sideways:
+      #|The campaign started here on Monday, two days before the others
+      #|The mean moves with the sample, and its error shrinks with the root of n:
+      #|The mean moves with the sample, and its error shrinks with the root of ￼:
+      #|Text that grows at its end. Finished blocks and the selection in them stay.
+      #|中文里的公式，例如 \sigma^2，与正文对齐；设样本量为n，均值为\bar{x}。\text{转化率} = \frac{a}{b} 里的中文用界面字体。
+      #|\bar{x} = \frac{1}{n} \sum_{i=1}^{n} x_i, \qquad \mathrm{SE} = \frac{s}{\sqrt{n}}
+      #|p(\mathbf{x}) = \frac{1}{1 + e^{-(\beta_0 + \boldsymbol{\beta}^{\top} \mathbf{x})}}
+      #|Wallets, which now ask for the name of the account holder only when the bank needs it
+      #|TeX between dollar signs. A formula is one character to the selection, and copies as its TeX.
+      #|In a quote or a list, too. One that is wider than the view gets smaller, down to 80 %, and scrolls sideways below that:
+      #|Mermaid flowcharts, sequence and state diagrams. A diagram is one character to the selection, and copies as its source.
+      #|\text{转化率} = \frac{\text{下单人数}}{\text{访问人数}} \times 100\%, \qquad f(x) = \begin{cases} 1 & \text{如果 } x > 0 \\ 0 & \text{否则} \end{cases}
+      #|Orders grew 12% over last week, mostly from the new checkout flow. See the full dashboard or ask in #sales #growth. 中文段落同样可用：涨幅：5%，详见 https://example.com/report。
+      #|fn growth(now : Double, before : Double) -> Double {
+      #|  // Both numbers are for a whole week, and "before" is never zero in this report.
+      #|  (now - before) / before * 100.0
+      #|}
+      #|A formula stands on the baseline of its line, and a comma stays with it: ￼, ￼, (￼). One that is higher than its line, like ￼, makes room for itself. It has the color of its link ￼.
+      #|A formula stands on the baseline of its line, and a comma stays with it: f(x), x_1, (y^2). One that is higher than its line, like \sum_{i=1}^{n} \frac{x_i}{n}, makes room for itself. It has the color of its link a^2 + b^2.
+      #|\begin{pmatrix} \cos\theta & -\sin\theta \\ \sin\theta & \cos\theta \end{pmatrix} \begin{pmatrix} x \\ y \end{pmatrix} = \begin{pmatrix} x\cos\theta - y\sin\theta \\ x\sin\theta + y\cos\theta \end{pmatrix}, \qquad \left| \frac{\partial (u, v)}{\partial (x,
+      #|== rich-editor ==
+      #|Empty
+      #|Notes
+      #|Entry 1
+      #|Document
+      #|Release plan
+      #|Long document
+      #|Grows as you type. / lists blocks and @ lists people.
+      #|10,000 blocks, of which only those on screen are built.
+      #|Select text to style or link it. Tab changes the level in a list.
+      #|== diff ==
+      #|Send
+      #|Reset
+      #|Accept
+      #|Delete
+      #|Revert
+      #|↓ Next
+      #|Comment
+      #|Resolve
+      #|Unified
+      #|Edit lines
+      #|↑ Previous
+      #|retries: 3,
+      #|version: 2,
+      #|workers: 2,
+      #|workers: 8,
+      #|Accept lines
+      #|Next comment
+      #|Revert lines
+      #|cache: true,
+      #|timeout: 15,
+      #|timeout: 30,
+      #|config.mbt  3
+      #|Review changes
+      #|let config = {
+      #|queue: "fast",
+      #|4   retries: 3,
+      #|region: "west",
+      #|1 let config = {
+      #|12   version: 2,
+      #|13   workers: 2,
+      #|13   workers: 8,
+      #|3   timeout: 15,
+      #|3   timeout: 30,
+      #|host: "release",
+      #|host: "staging",
+      #|11   cache: true,
+      #|No lines selected.
+      #|14   queue: "fast",
+      #|5   region: "west",
+      #|config.mbt   +4  −3
+      #|2   host: "release",
+      #|2   host: "staging",
+      #|Is 30 seconds enough for a cold start?
+      #|Select code to copy. Press or drag on the line numbers to pick lines, then comment on them, accept or revert only those, or edit the new ones.
+      #|== log ==
+      #|Filter
+      #|Build stream
+      #|FETCH  Cache ready
+      #|PASS   Model tests
+      #|WARN   Retry in 2s
+      #|DONE   Report saved
+      #|PASS   Layout tests
+      #|2 PASS   Model tests
+      #|4 WARN   Retry in 2s
+      #|5 FETCH  Cache ready
+      #|10 PASS   Model tests
+      #|12 WARN   Retry in 2s
+      #|13 FETCH  Cache ready
+      #|18 PASS   Model tests
+      #|20 WARN   Retry in 2s
+      #|21 FETCH  Cache ready
+      #|3 PASS   Layout tests
+      #|7 DONE   Report saved
+      #|BUILD  Compiling core
+      #|TRACE  Restored state
+      #|11 PASS   Layout tests
+      #|15 DONE   Report saved
+      #|19 PASS   Layout tests
+      #|23 DONE   Report saved
+      #|1 BUILD  Compiling core
+      #|6 TRACE  Restored state
+      #|9 BUILD  Compiling core
+      #|14 TRACE  Restored state
+      #|17 BUILD  Compiling core
+      #|22 TRACE  Restored state
+      #|─────  Waiting for edits
+      #|8 ─────  Waiting for edits
+      #|16 ─────  Waiting for edits
+      #|24 ─────  Waiting for edits
+      #|Scroll up to pause following. Filter by a word such as PASS.
+      #|
     ),
   )
 }

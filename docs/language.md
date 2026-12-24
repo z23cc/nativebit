@@ -65,4 +65,4 @@ let localized = ui.with_words((key, english) => match key {
 localized.copy_button(sc, body, 1118UL, () => texts.files(count=3)) |> ignore
 ```
 
-已接入命令面板、表单输入、选项、标签、按钮和反馈组件。必填项用 `localized.required()`，已有的 `@widgets.required("请输入姓名")` 继续使用应用指定的提示。日期、时间等组件暂时保留原文。
+已接入命令面板、表单输入、选项、标签、按钮和反馈组件。必填项用 `localized.required()`，已有的 `@widgets.required("请输入姓名")` 继续使用应用指定的提示。日期和时间字段、导航、颜色、表格、代码和富文本编辑器、差异与日志视图也通过同一入口读取默认文案。检查器、键盘键名、应用传入的字符串和表情数据集里的名称保留原文。表格的排序标签和表情面板的标签留空时使用对应的默认译文。

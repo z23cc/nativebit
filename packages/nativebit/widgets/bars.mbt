@@ -159,7 +159,7 @@ pub fn Ui::status_bar(
   parent : @signal.NodeHandle,
   key : UInt64,
   build : (BarSlots) -> Unit,
-  label~ : String = "Status bar",
+  label? : String,
 ) -> @signal.NodeHandle {
   let outer = self.add_box(sc, parent, part_key(key, 0x53424F55UL), layout={
     ..@engine.LayoutStyle::default(),
@@ -177,7 +177,9 @@ pub fn Ui::status_bar(
     build,
   )
   self.driver.set_ax_role(bar, Some(Group)) |> ignore
-  self.driver.set_ax_label(bar, label) |> ignore
+  self.bind_ax_label(sc, bar, () => {
+    label.unwrap_or_else(() => self.word(StatusBar, "Status bar"))
+  })
   bar
 }
 
@@ -194,7 +196,7 @@ pub fn Ui::title_bar(
   parent : @signal.NodeHandle,
   key : UInt64,
   build : (BarSlots) -> Unit,
-  label~ : String = "Title bar",
+  label? : String,
   inset_start~ : Float = 0.0,
   inset_end~ : Float = 0.0,
 ) -> @signal.NodeHandle {
@@ -233,7 +235,9 @@ pub fn Ui::title_bar(
   self.driver.window_drag_region(bar) |> ignore
   self.hairline(sc, outer) |> ignore
   self.driver.set_ax_role(bar, Some(Group)) |> ignore
-  self.driver.set_ax_label(bar, label) |> ignore
+  self.bind_ax_label(sc, bar, () => {
+    label.unwrap_or_else(() => self.word(TitleBar, "Title bar"))
+  })
   bar
 }
 
@@ -260,14 +264,14 @@ fn Ui::caption_button(
   let hover = d.watch_hover(node)
   let face = () => {
     match kind {
-      Minimize => ("−", "Minimize")
+      Minimize => ("−", self.word(Minimize, "Minimize"))
       Maximize =>
         if d.window_maximized() {
-          ("❐", "Restore")
+          ("❐", self.word(Restore, "Restore"))
         } else {
-          ("□", "Maximize")
+          ("□", self.word(Maximize, "Maximize"))
         }
-      Close => ("×", "Close")
+      Close => ("×", self.word(Close, "Close"))
     }
   }
   node.bind_paint(() => Some(@engine.PaintStyle::default()))

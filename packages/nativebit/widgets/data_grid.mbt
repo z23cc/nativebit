@@ -44,8 +44,8 @@ pub fn DataGridColumn::new(
   title : String,
   width_pt~ : Float = 0.0,
   sortable~ : Bool = false,
-  ascending_label~ : String = "sorted ascending",
-  descending_label~ : String = "sorted descending",
+  ascending_label~ : String = "",
+  descending_label~ : String = "",
 ) -> DataGridColumn {
   { id, title, width_pt, sortable, ascending_label, descending_label, }
 }
@@ -772,8 +772,7 @@ pub fn Ui::data_grid_header(
           return col.title
         }
         match dir() {
-          Some(Ascending) => col.title + ", " + col.ascending_label
-          Some(Descending) => col.title + ", " + col.descending_label
+          Some(d) => col.title + ", " + self.sort_name(col, d)
           None => col.title
         }
       })
@@ -808,13 +807,20 @@ fn Ui::ax_column(
     None => Unsorted
   }
   self.driver.set_ax_role(node, Some(ColumnHeader(c, sort))) |> ignore
-  self.driver.set_ax_value(
-    node,
-    match sort {
-      Ascending => col.ascending_label
-      Descending => col.descending_label
-      Unsorted => ""
-    },
-  )
+  self.driver.set_ax_value(node, dir.map_or("", d => self.sort_name(col, d)))
   |> ignore
+}
+
+///|
+fn Ui::sort_name(
+  self : Ui,
+  col : DataGridColumn,
+  dir : DataGridSortDir,
+) -> String {
+  match dir {
+    Ascending =>
+      self.fallback(col.ascending_label, SortedAscending, "sorted ascending")
+    Descending =>
+      self.fallback(col.descending_label, SortedDescending, "sorted descending")
+  }
 }

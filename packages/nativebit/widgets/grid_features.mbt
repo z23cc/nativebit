@@ -540,7 +540,7 @@ fn GridView::editor(
       e.input = None
     }
   })
-  ui.driver.set_ax_label(input, "Edit " + title) |> ignore
+  ui.bind_ax_label(sc, input, () => ui.word(EditCell(title), "Edit " + title))
   let message = ui.text(sc, cell, () => e.error.get(), size=11.0, color=p => {
     p.text_error
   })

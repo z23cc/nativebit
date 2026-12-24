@@ -45,12 +45,12 @@ priv enum TimeSegment {
 }
 
 ///|
-fn TimeSegment::name(self : TimeSegment) -> String {
+fn TimeSegment::name(self : TimeSegment, ui : Ui) -> String {
   match self {
-    Hour => "hour"
-    Minute => "minute"
-    Second => "second"
-    Period => "AM/PM"
+    Hour => ui.word(Hour, "hour")
+    Minute => ui.word(Minute, "minute")
+    Second => ui.word(Second, "second")
+    Period => ui.word(Period, "AM/PM")
   }
 }
 
@@ -177,6 +177,40 @@ pub fn Ui::time_field(
   error~ : () -> String = no_error,
   show_label~ : Bool = true,
 ) -> @signal.NodeHandle {
+  self.live_time_field(
+    sc,
+    parent,
+    key,
+    () => label,
+    value,
+    on_change,
+    min?,
+    max?,
+    seconds~,
+    hour12~,
+    enabled~,
+    error~,
+    show_label~,
+  )
+}
+
+///|
+fn Ui::live_time_field(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+  label : () -> String,
+  value : () -> TimeOfDay,
+  on_change : (TimeOfDay) -> Unit,
+  min? : TimeOfDay,
+  max? : TimeOfDay,
+  seconds~ : Bool = false,
+  hour12~ : Bool = false,
+  enabled~ : () -> Bool = always,
+  error~ : () -> String = no_error,
+  show_label~ : Bool = true,
+) -> @signal.NodeHandle {
   let day_start : TimeOfDay = { hour: 0, minute: 0, second: 0, }
   let day_end : TimeOfDay = { hour: 23, minute: 59, second: 59, }
   let low = min.unwrap_or(day_start)
@@ -242,12 +276,12 @@ pub fn Ui::time_field(
     flex_shrink: 0.0,
     gap: 4.0,
   })
-  if show_label && !label.is_empty() {
+  if show_label && !label().is_empty() {
     let caption = self.add_text(
       sc,
       outer,
       part_key(key, 0x4C41424CUL),
-      () => label,
+      label,
       size=m => m.label_size_pt,
       color=p => p.text_muted,
     )
@@ -281,7 +315,7 @@ pub fn Ui::time_field(
     )
   })
   self.driver.set_ax_role(field, Some(Group)) |> ignore
-  self.driver.set_ax_label(field, label) |> ignore
+  self.bind_ax_label(sc, field, label)
   let nodes : Array[@signal.NodeHandle] = []
   let focus_at = (i : Int32) => {
     if nodes.get(i) is Some(node) {
@@ -321,7 +355,7 @@ pub fn Ui::time_field(
       if pending[i].get() is Some(n) {
         return date_digits(n, 2)
       }
-      spec.segment_text(value(), segment)
+      spec.segment_text(self, value(), segment)
     }
     node.bind_layout(() => {
       let m = self.metrics.get()
@@ -395,7 +429,7 @@ pub fn Ui::time_field(
       self.driver.set_ax_role(node, Some(SpinButton(range))) |> ignore
       self.driver.set_ax_value(node, text()) |> ignore
     })
-    self.bind_ax_label(sc, node, () => "\{label} \{segment.name()}")
+    self.bind_ax_label(sc, node, () => "\{label()} \{segment.name(self)}")
     self.on_leave(sc, node, enabled, () => settle(i))
     let step = (delta : Int32) => {
       () => {
@@ -485,12 +519,18 @@ pub fn Ui::time_field(
 ///|
 fn TimeSpec::segment_text(
   self : TimeSpec,
+  ui : Ui,
   time : TimeOfDay,
   segment : TimeSegment,
 ) -> String {
   let n = self.read(time, segment)
   match segment {
-    Period => if n == 0 { "AM" } else { "PM" }
+    Period =>
+      if n == 0 {
+        ui.word(Morning, "AM")
+      } else {
+        ui.word(Afternoon, "PM")
+      }
     _ => date_digits(n, 2)
   }
 }

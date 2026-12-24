@@ -180,7 +180,7 @@ pub fn Ui::date_time_picker(
     on_pick,
     v => {
       let spec : TimeSpec = { hour12, min: min.time, max: max.time, }
-      let part = segment => spec.segment_text(v.time, segment)
+      let part = segment => spec.segment_text(self, v.time, segment)
       let clock = part(Hour) + ":" + part(Minute)
       let suffix = if seconds { ":" + part(Second) } else { "" }
       let period = if hour12 { " " + part(Period) } else { "" }
@@ -232,11 +232,11 @@ pub fn Ui::date_time_picker(
             direction: Row,
           })
           let day = draft.peek().date
-          self.time_field(
+          self.live_time_field(
             child,
             row,
             part_key(k, 0x54494D45UL),
-            "Time",
+            () => self.word(Time, "Time"),
             () => draft.get().time,
             time => draft.set({ ..draft.peek(), time, }),
             seconds~,
@@ -254,7 +254,7 @@ pub fn Ui::date_time_picker(
         s,
         p,
         self.next_key(),
-        () => "Apply",
+        () => self.word(Apply, "Apply"),
         () => commit(Some(draft.peek())),
         enabled=() => selectable(draft.get().date),
         primary=true,
@@ -337,7 +337,7 @@ fn[T : Eq] Ui::date_shell(
           s,
           panel,
           self.next_key(),
-          () => "Clear",
+          () => self.word(Clear, "Clear"),
           () => pick(None),
           enabled=() => selected() is Some(_),
         )
@@ -367,7 +367,11 @@ fn[T : Eq] Ui::date_shell(
   trigger.bind_paint(() => Some(style().paint(self.metrics.get().radius(Md))))
   trigger.bind_style_deltas(() => style().deltas(2.0))
   trigger.bind_control_flags(() => control_flags(available(), 0U))
-  let value = sc.memo(() => selected().map(format).unwrap_or("Select date"))
+  let value = sc.memo(() => {
+    selected()
+    .map(format)
+    .unwrap_or_else(() => self.word(SelectDate, "Select date"))
+  })
   let text = self.add_text(
     sc,
     trigger,

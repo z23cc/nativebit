@@ -18,18 +18,21 @@ pub(all) struct RichEntry {
 
 ///|
 /// The blocks that a list for `/` offers.
-pub fn rich_entries() -> Array[RichEntry] {
+pub fn rich_entries(ui? : Ui) -> Array[RichEntry] {
+  let tr : (WidgetText, String) -> String = ui
+    .map(u => u.words)
+    .unwrap_or((_, en) => en)
   let commands : Array[(String, @richdoc.Command)] = [
-    ("Text", SetKind(Paragraph)),
-    ("Heading 1", SetKind(Heading(H1))),
-    ("Heading 2", SetKind(Heading(H2))),
-    ("Heading 3", SetKind(Heading(H3))),
-    ("Bulleted list", ToggleList(Bullet)),
-    ("Numbered list", ToggleList(Ordered)),
-    ("To-do list", ToggleList(Task)),
-    ("Quote", ToggleQuote),
-    ("Code block", SetKind(Code(""))),
-    ("Divider", InsertBlock(Divider)),
+    (tr(Text, "Text"), SetKind(Paragraph)),
+    (tr(Heading1, "Heading 1"), SetKind(Heading(H1))),
+    (tr(Heading2, "Heading 2"), SetKind(Heading(H2))),
+    (tr(Heading3, "Heading 3"), SetKind(Heading(H3))),
+    (tr(BulletedList, "Bulleted list"), ToggleList(Bullet)),
+    (tr(NumberedList, "Numbered list"), ToggleList(Ordered)),
+    (tr(ToDoList, "To-do list"), ToggleList(Task)),
+    (tr(Quote, "Quote"), ToggleQuote),
+    (tr(CodeBlock, "Code block"), SetKind(Code(""))),
+    (tr(Divider, "Divider"), InsertBlock(Divider)),
   ]
   commands.mapi((i, one) => {
     key: i.to_uint64() + 1UL,

@@ -21,8 +21,6 @@ NSString *nb_font_cache_prefix(CTFontRef ct_font, float scale_factor) {
     CFStringRef full_name = CTFontCopyFullName(ct_font);
     name = (full_name != NULL) ? (__bridge_transfer NSString *)full_name : @"sys";
   }
-  id instance = CFBridgingRelease(CTFontCopyAttribute(ct_font, CFSTR("NBInstance")));
-  if (instance) name = [name stringByAppendingFormat:@"#%@", instance];
   CTFontSymbolicTraits traits = CTFontGetSymbolicTraits(ct_font);
   // Use exact IEEE-754 float bits for logical pt size and backing scale so cache lookup
   // matches rasterization bit-for-bit with zero quantization drift across cache history.
@@ -946,13 +944,10 @@ static CTFontRef nb_app_font(NbAppContext *app, uint32_t slot, double size, int 
     NSData *data = pick[@"name"];
     return nb_named_font(data.bytes, (int32_t)data.length / 2, size, weight, italic);
   }
-  NSMutableDictionary *attrs = [@{@"NBInstance": [NSString stringWithFormat:@"%u/%d/%d",
-      slot, picked, [pick[@"italic"] intValue]]} mutableCopy];
-  if (![pick[@"lo"] isEqual:pick[@"hi"]]) {
-    attrs[(__bridge NSString *)kCTFontVariationAttribute] = @{@(0x77676874): @(picked)};
-  }
-  CTFontDescriptorRef d = CTFontDescriptorCreateCopyWithAttributes(
-      (__bridge CTFontDescriptorRef)pick[@"descriptor"], (__bridge CFDictionaryRef)attrs);
+  CTFontDescriptorRef base = (__bridge CTFontDescriptorRef)pick[@"descriptor"];
+  if ([pick[@"lo"] isEqual:pick[@"hi"]]) return CTFontCreateWithFontDescriptor(base, size, NULL);
+  NSDictionary *attrs = @{(__bridge NSString *)kCTFontVariationAttribute: @{@(0x77676874): @(picked)}};
+  CTFontDescriptorRef d = CTFontDescriptorCreateCopyWithAttributes(base, (__bridge CFDictionaryRef)attrs);
   if (!d) return NULL;
   CTFontRef font = CTFontCreateWithFontDescriptor(d, size, NULL);
   CFRelease(d);
@@ -1122,6 +1117,9 @@ static void nb_apply_run_fonts(
     uint32_t base_face,
     const uint32_t *words,
     int32_t word_count) {
+  // CoreText drops private descriptor attributes. Carry the instance on the attributed run.
+  if (base_face >> 16)
+    [attr_str addAttribute:@"NBInstance" value:@(base_face) range:NSMakeRange(0, attr_str.length)];
   NSMutableDictionary<NSNumber *, id> *fonts = nil;
   const int32_t spaced = word_count >= 3 && (words[0] & 64U);
   const int32_t stride = NB_RUN_WORDS + spaced;
@@ -1175,6 +1173,8 @@ static void nb_apply_run_fonts(
       fonts[key] = font;
     }
     [attr_str addAttribute:(__bridge NSString *)kCTFontAttributeName value:font range:range];
+    if (face >> 16) [attr_str addAttribute:@"NBInstance" value:@(face) range:range];
+    else if (base_face >> 16) [attr_str removeAttribute:@"NBInstance" range:range];
   }
   nb_space_range(attr_str, NSMakeRange(cursor, attr_str.length - cursor), base);
 }

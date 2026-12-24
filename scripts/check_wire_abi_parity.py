@@ -561,8 +561,8 @@ def run_face_mismatches() -> list[str]:
     names = {
         "packages/nativebit/engine/text_style.mbt": {"FaceBits": 0xFF00000F, "RunColorBit": 0x100, "RunBoxBit": 0x200},
         "platform/apple/native/nb_apple_text_atlas.m": {"NB_FACE_MASK": 0xFF000F, "NB_RUN_COLORED": 0x10, "NB_RUN_BOX": 0x20},
-        "platform/windows/native/nb_win_dwrite.cpp": {"kFaceMask": 0xF, "kRunColored": 0x10, "kRunBox": 0x20},
-        "platform/web/js/nb_text_shaper.mjs": {"runColored": 0x10, "runBox": 0x20},
+        "platform/windows/native/nb_win_dwrite.cpp": {"kFaceMask": 0xFF000F, "kRunColored": 0x10, "kRunBox": 0x20},
+        "platform/web/js/nb_text_shaper.mjs": {"baseBits": 0xFF000F, "runColored": 0x10, "runBox": 0x20},
     }
     problems = []
     for path, bits in names.items():

@@ -2269,6 +2269,8 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
           BOOL own_tint = NO;
 
           NSString *font_prefix = nb_font_cache_prefix(run_font, text_scale);
+          id instance = (__bridge id)CFDictionaryGetValue(attrs, CFSTR("NBInstance"));
+          if (instance) font_prefix = [font_prefix stringByAppendingFormat:@"#%@", instance];
           for (CFIndex gi = 0; gi < rc; gi++) {
             NbCachedGlyph cg;
             if (!nb_atlas_lookup_or_rasterize(

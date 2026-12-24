@@ -80,6 +80,8 @@ struct AppContext {
   mut view_focus : Map[UInt32, () -> Unit]?
   mut in_poll : Bool
   mut pending_poll_error : Bool
+  mut fonts : @signal.FontHost?
+  mut font_jobs : Array[FontJob]?
   mut stop_services : (() -> Unit)?
   /// By ticket, which belongs to the context like its format.
   image_formats : Map[Int32, @engine.ImageFormat]
@@ -108,6 +110,8 @@ fn AppContext::from_handle(handle : Int64) -> AppContext raise HostError {
     in_poll: false,
     view_focus: None,
     pending_poll_error: false,
+    fonts: None,
+    font_jobs: None,
     stop_services: None,
     image_formats: Map([]),
   }
@@ -213,6 +217,8 @@ pub fn AppContext::destroy(self : AppContext) -> Unit {
   }
   if self.handle != 0L {
     self.view_focus = None
+    self.fonts = None
+    self.font_jobs = None
     nb_host_app_destroy(self.handle)
     self.handle = 0L
   }

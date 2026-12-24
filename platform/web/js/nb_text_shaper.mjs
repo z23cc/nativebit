@@ -6,7 +6,7 @@ const fallbackFamily = "system-ui, sans-serif";
 // What a line leaves out: nothing, some text, or some text with a "…" in its place.
 const whole = 0, hidden = 1, dotted = 2;
 // Bits of a run's face.
-const runColored = 16, runBox = 32;
+const runColored = 16, runBox = 32, baseBits = 0xff000f;
 const plainStyle = { flags: 0, limit: 0, fonts: [], colors: [] };
 const noParts = new Map();
 // Marks that can turn the order of text that has only left-to-right letters.
@@ -352,7 +352,7 @@ function unpackStyle(style) {
   const fonts = [];
   const extra = (flags >> 6) & 1;
   // Without a spacing word a run is no box, and one that is no number counts as 0.
-  const baseBits = 0xff000f, faceBits = extra ? baseBits | runBox : baseBits;
+  const faceBits = extra ? baseBits | runBox : baseBits;
   const spacingAt = i => extra && Number.isFinite(f32[i]) ? f32[i] : 0;
   const spacing = spacingAt(2);
   for (let i = 2 + extra; i + 5 + extra <= u32.length; i += 5 + extra) {
@@ -446,7 +446,7 @@ export function createShaper() {
         app.resolve?.(bits >>> 16, 400 + weight * 100, (bits >> 2) & 1) ?? ui,
         style: `${bits & 4 ? "italic " : ""}${weight ? `${400 + weight * 100} ` : ""}` };
     };
-    const baseFace = faceOf(flags & 0xff000f, 1);
+    const baseFace = faceOf(flags & baseBits, 1);
     for (const { face } of fonts) {
       if (!faces.has(face)) faces.set(face, faceOf(...face.split(":").map(Number)));
     }

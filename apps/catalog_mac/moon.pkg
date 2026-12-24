@@ -8,6 +8,7 @@ import {
 
 import {
   "moonbitlang/core/encoding/utf8",
+  "z23cc/nativebit" @nb,
   "z23cc/nativebit/signal",
   "z23cc/nativebit/engine",
   "z23cc/nativebit_apps/catalog/fonts",
@@ -23,4 +24,15 @@ options(
       "cc-link-flags": "_build/macos/libnb_host_macos.a -framework Foundation -framework AppKit -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers",
     },
   },
+)
+
+rule(
+  name: "variable",
+  command: "moon tool embed --binary --name variable -i $input -o $output",
+)
+
+dev_build(
+  rule: "variable",
+  input: "../catalog/fonts/Variable.ttf",
+  output: "variable_wbtest.mbt",
 )

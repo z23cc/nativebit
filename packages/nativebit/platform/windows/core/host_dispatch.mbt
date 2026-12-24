@@ -215,6 +215,7 @@ pub fn AppContext::poll_dispatch(
     self.dispatch_buf,
     max_entries,
   )
+  self.poll_fonts()
 
   if !nested {
     self.in_poll = false

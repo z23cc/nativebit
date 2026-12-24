@@ -3,6 +3,7 @@
 #endif
 
 #include "../../common/nb_outline.h"
+#include "nb_win_render_internal.h"
 
 #include <d2d1.h>
 #include <dwrite_2.h>
@@ -308,7 +309,18 @@ HRESULT split_ligatures(IDWriteFactory *factory, IDWriteTextLayout *layout,
   return SUCCEEDED(hr) ? layout->SetTypography(typography.Get(), range) : hr;
 }
 
-HRESULT outline(Numbers &out, const std::wstring &text, const std::wstring &families,
+bool private_font(int64_t handle, const std::wstring &name, int weight, bool italic, NbWinPick &pick) {
+  if (!handle || name.size() < 8 || name.size() > 10 || name.compare(0, 7, L"nb-app-") != 0)
+    return false;
+  uint32_t slot = 0;
+  for (size_t i = 7; i < name.size(); ++i) {
+    if (name[i] < L'0' || name[i] > L'9') return false;
+    slot = slot * 10 + static_cast<uint32_t>(name[i] - L'0');
+  }
+  return nb_win_pick_font(handle, slot, weight, italic, pick);
+}
+
+HRESULT outline(int64_t handle, Numbers &out, const std::wstring &text, const std::wstring &families,
                 const double *spans, int32_t spans_len, bool rtl) {
   ComPtr<IDWriteFactory> factory;
   ComPtr<IDWriteFontCollection> fonts;
@@ -342,27 +354,33 @@ HRESULT outline(Numbers &out, const std::wstring &text, const std::wstring &fami
     const auto flags = static_cast<int32_t>(spans[i + 4]);
     const auto style =
         (flags & NB_OUTLINE_ITALIC) != 0 ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL;
-    const std::wstring family =
-        installed_family(fonts.Get(), families.substr(names_start, names_end - names_start));
+    const auto name = families.substr(names_start, names_end - names_start);
+    NbWinPick pick;
+    const std::wstring family = private_font(handle, name, weight, style == DWRITE_FONT_STYLE_ITALIC, pick)
+                                    ? std::wstring(pick.name) : installed_family(fonts.Get(), name);
     if (family.empty()) {
       return E_INVALIDARG;
     }
     const DWRITE_TEXT_RANGE range{start, end - start};
-    hr = layout->SetFontFamilyName(family.c_str(), range);
-    if (SUCCEEDED(hr)) {
-      hr = layout->SetFontSize(static_cast<float>(size), range);
-    }
+    hr = layout->SetFontSize(static_cast<float>(size), range);
     if (SUCCEEDED(hr)) {
       hr = layout->SetFontWeight(weight, range);
     }
     if (SUCCEEDED(hr)) {
       hr = layout->SetFontStyle(style, range);
     }
+    if (SUCCEEDED(hr)) {
+      if (pick.collection) {
+        if (!nb_win_apply_font(layout.Get(), range, pick)) return E_FAIL;
+      } else {
+        hr = layout->SetFontFamilyName(family.c_str(), range);
+      }
+    }
     if (SUCCEEDED(hr) && (flags & NB_OUTLINE_NO_LIGATURES) != 0) {
       hr = split_ligatures(factory.Get(), layout.Get(), range);
     }
     if (SUCCEEDED(hr)) {
-      hr = put_metrics(out, fonts.Get(), family, size, weight, style);
+      hr = put_metrics(out, pick.collection ? pick.collection : fonts.Get(), family, size, weight, style);
     }
     start = end;
     names_start = names_end;
@@ -411,7 +429,7 @@ std::wstring wide(const uint16_t *text, int32_t len) {
 
 } // namespace
 
-int32_t nb_host_text_outline(
+extern "C" int32_t nb_win_app_outline(int64_t handle,
     const uint16_t *text, int32_t len, const uint16_t *families, int32_t families_len,
     const double *spans, int32_t spans_len, int32_t rtl, double *out, int32_t capacity) {
   const bool asks = len == 0 && families && families_len > 0;
@@ -421,13 +439,15 @@ int32_t nb_host_text_outline(
   }
   try {
     if (asks) {
+      NbWinPick pick;
+      if (private_font(handle, wide(families, families_len), 400, false, pick)) return 1;
       ComPtr<IDWriteFactory> factory;
       ComPtr<IDWriteFontCollection> fonts;
       return SUCCEEDED(system_fonts(factory, fonts)) &&
              !installed_family(fonts.Get(), wide(families, families_len)).empty();
     }
     Numbers numbers;
-    if (FAILED(outline(numbers, wide(text, len), wide(families, families_len), spans, spans_len,
+    if (FAILED(outline(handle, numbers, wide(text, len), wide(families, families_len), spans, spans_len,
                        rtl != 0)) ||
         numbers.size() > INT32_MAX) {
       return 0;
@@ -440,4 +460,10 @@ int32_t nb_host_text_outline(
   } catch (const std::bad_alloc &) {
     return 0;
   }
+}
+
+int32_t nb_host_text_outline(
+    const uint16_t *text, int32_t len, const uint16_t *families, int32_t families_len,
+    const double *spans, int32_t spans_len, int32_t rtl, double *out, int32_t capacity) {
+  return nb_win_app_outline(0, text, len, families, families_len, spans, spans_len, rtl, out, capacity);
 }

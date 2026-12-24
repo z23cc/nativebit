@@ -1,4 +1,7 @@
-#include "../nb_win_internal.h"
+#include "../nb_win_render_internal.h"
+#include <chrono>
+#include <filesystem>
+#include <fstream>
 #include "../../../common/nb_strokes.h"
 #include "../../../common/tests/backdrop_blur_pixels.h"
 #include "../../../common/tests/line_end_blanks.h"
@@ -1630,6 +1633,84 @@ void test_outlines() {
   CHECK(nb_host_text_outline(hebrew, 2, twice, 10, spans, 5, 1, n.data(), capacity) == 0);
 }
 
+void test_private_fonts(int64_t app) {
+  using Clock = std::chrono::steady_clock;
+  const auto load = [](const wchar_t *path) {
+    std::ifstream file(std::filesystem::path(path), std::ios::binary | std::ios::ate);
+    const auto size = static_cast<std::streamoff>(file.tellg());
+    CHECK(size > 0 && size <= 32 * 1024 * 1024);
+    std::vector<uint8_t> data(static_cast<size_t>(size));
+    file.seekg(0);
+    CHECK(file.read(reinterpret_cast<char *>(data.data()), size).good());
+    return data;
+  };
+  const auto stage = [&](uint32_t slot, const std::vector<uint8_t> &data, int lo, int hi, bool last) {
+    CHECK(nb_win_stage_font(app, slot, data.data(), static_cast<int32_t>(data.size()), lo, hi,
+                            0, nullptr, 0, last) == 1);
+  };
+  const auto wait = [&](uint32_t slot) {
+    const auto end = Clock::now() + std::chrono::seconds(20);
+    int status = 0;
+    while ((status = nb_win_font_state(app, slot)) == 0) {
+      CHECK(Clock::now() < end);
+      Sleep(1);
+    }
+    return status;
+  };
+  const auto first = nb_host_app_font_epoch(app);
+  const auto regular = load(L"apps/catalog/fonts/Regular.ttf");
+  const auto bold = load(L"apps/catalog/fonts/Bold.ttf");
+  // A valid first face followed by a static file claiming variable weights.
+  stage(3, regular, 400, 400, false);
+  stage(3, bold, 600, 800, true);
+  CHECK(wait(3) < 0);
+  stage(1, regular, 400, 400, false);
+  stage(1, bold, 700, 700, true);
+  stage(2, load(L"apps/catalog/fonts/Variable.ttf"), 400, 700, true);
+  CHECK(wait(1) == 1 && wait(2) == 1);
+  NbWinPick pick;
+  CHECK(!nb_win_pick_font(app, 1, 400, false, pick));
+  CHECK(nb_host_app_font_epoch(app) == first);
+  nb_win_publish_fonts(app);
+  CHECK(nb_host_app_font_epoch(app) == first + 1);
+  CHECK(!nb_win_pick_font(app, 3, 400, false, pick));
+  CHECK(nb_win_pick_font(app, 1, 400, false, pick) && pick.collection);
+  auto *normal = pick.collection;
+  CHECK(nb_win_pick_font(app, 1, 700, false, pick) && pick.collection != normal);
+  CHECK(nb_win_pick_font(app, 2, 500, false, pick) && pick.axis == 500);
+  constexpr uint16_t text[]{'i', 'M', 'i', 'M'};
+  const auto mixed = shape_styled(app, text, 20, -1, {1U << 16, 0, 2, 4, 0, bits(1.0f), 0});
+  const auto x = [&](int i) { return caret(app, mixed.id, 0, i); };
+  CHECK(std::abs(2 * x(1) - x(2)) < 0.05f && x(4) - x(3) > x(3) - x(2) + 2);
+  release(app, mixed.id);
+  const uint16_t name[]{'n', 'b', '-', 'a', 'p', 'p', '-', '2'}, h[]{'H'};
+  const auto path = [&](double weight) {
+    double span[]{1, 8, 72, weight, 0};
+    std::vector<double> result(4096);
+    const int n = nb_win_app_outline(app, h, 1, name, 8, span, 5, 0, result.data(), 4096);
+    CHECK(n > 16 && n <= 4096);
+    result.resize(static_cast<size_t>(n));
+    return result;
+  };
+  CHECK(path(400) != path(700));
+
+  wchar_t filename[MAX_PATH]{};
+  const DWORD len = GetEnvironmentVariableW(L"NB_HAN_FONT", filename, MAX_PATH);
+  if (len) {
+    CHECK(len < MAX_PATH);
+    const auto data = load(filename);
+    const auto start = Clock::now();
+    stage(4, data, 400, 400, true);
+    const auto staged = Clock::now();
+    CHECK(wait(4) == 1);
+    const auto ready = Clock::now();
+    nb_win_publish_fonts(app);
+    const auto ms = [](Clock::duration d) { return std::chrono::duration<double, std::milli>(d).count(); };
+    std::printf("HAN_FONT bytes=%zu stage_ms=%.3f ready_ms=%.3f publish_ms=%.3f\n",
+                data.size(), ms(staged - start), ms(ready - start), ms(Clock::now() - ready));
+  }
+}
+
 int main() {
   // Exercise thread-local destruction after the last app has released its text domain.
   std::thread([] {
@@ -1637,6 +1718,7 @@ int main() {
     const int64_t local = nb_host_app_create_warp();
     CHECK(local != 0);
     test_styled_fonts(local);
+    test_private_fonts(local);
     nb_host_app_destroy(local);
     OleUninitialize();
   }).join();

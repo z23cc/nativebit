@@ -2146,8 +2146,8 @@ void nb_host_app_destroy(int64_t app_handle) {
     nb_win_image_shutdown(app);
     nb_win_effect_shutdown(app);
     nb_win_window_cleanup_all_on_app_destroy(app);
+    nb_win_dwrite_shutdown(app); // Join font loaders before closing the wake event.
     nb_win_ledger_shutdown(app);
-    nb_win_dwrite_shutdown(app);
     nb_win_d3d11_shutdown(app);
     delete app;
   }

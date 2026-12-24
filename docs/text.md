@@ -231,7 +231,7 @@ NBAX v7 只为文本框传递选区，所以辅助技术能读到完整文字，
 
 ## 应用字体
 
-macOS 的窗口和快照可以在挂载时或以后注册字体。每次提交同一字体族的全部字重，加载完成前和失败时保留 `Ui`。例如在[目录第 314 页](../apps/catalog/page_fonts.mbt)中，文字片段读取 `family.get()`。
+macOS 和 Windows 的窗口、macOS 快照以及启用字体的网页可以在挂载时或以后注册字体。每次提交同一字体族的全部字重，加载完成前和失败时保留 `Ui`。例如在[目录第 314 页](../apps/catalog/page_fonts.mbt)中，文字片段读取 `family.get()`。
 
 ```moonbit
 let family = sc.signal(@engine.FontFamily::Ui)
@@ -246,6 +246,17 @@ ui.driver.register_font([
 传单个 `FontFace::installed("Helvetica")` 可使用已安装的字体。用 `italic=true` 标记斜体，`weight=100, max_weight=900` 声明可变字体支持的字重范围。相同斜体设置下的范围不能重叠。优先选择相同斜体设置，其次选最近字重，距离相同时选较轻的。注册值可传给段落或片段，画布和 SVG 用同一宿主的 `family.get().outline_name()`。穷举匹配 `FontFamily` 的代码要加上 `App(_)`。
 
 仅接受 TTF、OTF，每个文件最多 32 MiB，每个应用最多 32 个字面、64 MiB。文件由应用提供，随包分发时附上字体许可。损坏、格式不支持、描述错误、超过上限、宿主或已安装字体不可用分别返回 `InvalidFont`、`UnsupportedFormat`、`InvalidFace`、`FontLimit`、`Unavailable`。同一应用的窗口共享字体，在输入法组字结束后的帧边界一次发布就绪的字体族。重复请求复用原值。字体只在当前应用有效，关闭应用时释放。确定性回放用界面字体的度量。
+
+Windows 在工作线程上用 DirectWrite 检查文件，通过 `AppContext::poll_dispatch` 接收结果。内存字体需要 Windows 10 1703，可变字重需要 1709 或更新版本。
+
+Web 入口给 `SignalWebEntry::with_surfaces` 或 `SignalWebExtEntry::with_surfaces` 传 `fonts=@web_signal.web_fonts`。页面在 `setup` 中返回下面的适配器，使用 SVG 时再把同一个 `context` 传给 `connectOutlines(context)`，合并两者的 `imports` 和 `dispose`。
+
+```js
+import { connectFonts } from "./js/fonts.mjs";
+const setup = context => connectFonts(context);
+```
+
+浏览器逐帧传输字体，用 Worker 验证文件。内容安全策略需要允许 `worker-src blob:` 和 `font-src blob:`。本机字体按完整名称请求；浏览器拒绝读取或找不到时返回 `Unavailable`。
 
 ## 宿主差异
 

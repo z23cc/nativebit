@@ -8,6 +8,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <thread>
 
 namespace {
 
@@ -17,7 +18,7 @@ using Microsoft::WRL::ComPtr;
 constexpr uint32_t kFaceWeight = 0x3U;
 constexpr uint32_t kFaceItalic = 0x4U;
 constexpr uint32_t kFaceMono = 0x8U;
-constexpr uint32_t kFaceMask = 0xFU;
+constexpr uint32_t kFaceMask = 0xFF000FU;
 constexpr uint32_t kStyleNoWrap = 0x10U;
 constexpr uint32_t kStyleEllipsis = 0x20U;
 constexpr uint32_t kRunColored = 0x10U;
@@ -447,6 +448,7 @@ float clamped_size(float size) {
 
 // The fonts of a paragraph: one face and size, and the runs that differ from it.
 struct Fonts {
+  int64_t handle = 0;
   uint32_t face = 0;
   float size = 14.0f;
   const uint32_t *runs = nullptr;
@@ -474,6 +476,20 @@ const wchar_t *family_of(uint32_t face) {
 // Next to an inline box it has the font and spacing of the paragraph.
 bool apply_fonts(IDWriteFactory *factory, IDWriteTextLayout *layout, const Fonts &fonts,
                  int32_t start, int32_t end, bool cut) {
+  const auto app_face = [&](uint32_t face, DWRITE_TEXT_RANGE range) {
+    NbWinPick pick;
+    if (!nb_win_pick_font(fonts.handle, face >> 16, weight_of(face), (face & kFaceItalic) != 0, pick))
+      pick.name = family_of(face);
+    // An explicit Ui or Mono run must also leave its paragraph's private collection.
+    ComPtr<IDWriteFontCollection> system;
+    if (!pick.collection) {
+      if (FAILED(factory->GetSystemFontCollection(&system))) return false;
+      pick.collection = system.Get();
+    }
+    return nb_win_apply_font(layout, range, pick);
+  };
+  const auto length = static_cast<UINT32>(end - start + (cut ? 1 : 0));
+  if ((fonts.face >> 16) && length && !app_face(fonts.face, {0, length})) return false;
   ComPtr<IDWriteTextLayout1> tracked;
   ComPtr<IDWriteTypography> typography;
   if (fonts.stride > kRunWords) {
@@ -534,7 +550,8 @@ bool apply_fonts(IDWriteFactory *factory, IDWriteTextLayout *layout, const Fonts
     std::memcpy(&scale, run + 3, sizeof(scale));
     if (((changed & kFaceWeight) != 0U && FAILED(layout->SetFontWeight(weight_of(face), range))) ||
         ((changed & kFaceItalic) != 0U && FAILED(layout->SetFontStyle(style_of(face), range))) ||
-        ((changed & kFaceMono) != 0U &&
+        (changed && ((face | fonts.face) >> 16) && !app_face(face, range)) ||
+        (!((face | fonts.face) >> 16) && (changed & kFaceMono) != 0U &&
          FAILED(layout->SetFontFamilyName(family_of(face), range))) ||
         (scale != 1.0f && std::isfinite(scale) && scale > 0.0f &&
          FAILED(layout->SetFontSize(clamped_size(fonts.size * scale), range)))) {
@@ -889,10 +906,83 @@ HRESULT translate_color(IDWriteFactory4 *factory, const DWRITE_GLYPH_RUN &run,
 
 } // namespace
 
+// The collection holds exactly one source. DirectWrite never substitutes a different
+// file merely because two fonts have the same family name.
+struct PrivateFace {
+  ComPtr<IDWriteFactory5> factory;
+  ComPtr<IDWriteInMemoryFontFileLoader> loader;
+  ComPtr<IDWriteFontCollection1> collection;
+  std::vector<uint8_t> bytes;
+  std::wstring family;
+  int lo = 0, hi = 0;
+  bool italic = false;
+
+  ~PrivateFace() {
+    collection.Reset();
+    if (loader) factory->UnregisterFontFileLoader(loader.Get());
+  }
+
+  bool prepare(IDWriteFactory *base) {
+    if (!family.empty()) {
+      ComPtr<IDWriteFontCollection> system;
+      UINT32 index = 0;
+      BOOL exists = FALSE;
+      return SUCCEEDED(base->GetSystemFontCollection(&system)) &&
+             SUCCEEDED(system->FindFamilyName(family.c_str(), &index, &exists)) && exists;
+    }
+    ComPtr<IDWriteFontFile> file;
+    ComPtr<IDWriteFontSetBuilder1> builder;
+    ComPtr<IDWriteFontSet> set;
+    ComPtr<IDWriteFontFamily> first;
+    ComPtr<IDWriteLocalizedStrings> names;
+    if (FAILED(base->QueryInterface(IID_PPV_ARGS(&factory))) ||
+        FAILED(factory->CreateInMemoryFontFileLoader(&loader)) ||
+        FAILED(factory->RegisterFontFileLoader(loader.Get())) ||
+        FAILED(loader->CreateInMemoryFontFileReference(base, bytes.data(),
+            static_cast<UINT32>(bytes.size()), nullptr, &file)) ||
+        FAILED(factory->CreateFontSetBuilder(&builder)) ||
+        FAILED(builder->AddFontFile(file.Get())) || FAILED(builder->CreateFontSet(&set)) ||
+        set->GetFontCount() == 0 ||
+        FAILED(static_cast<IDWriteFactory3 *>(factory.Get())->CreateFontCollectionFromFontSet(
+            set.Get(), &collection)) || collection->GetFontFamilyCount() != 1 ||
+        FAILED(static_cast<IDWriteFontCollection *>(collection.Get())->GetFontFamily(0, &first)) ||
+        FAILED(first->GetFamilyNames(&names))) return false;
+    std::vector<uint8_t>().swap(bytes);
+    UINT32 length = 0;
+    if (FAILED(names->GetStringLength(0, &length)) || !length || length > 1024) return false;
+    family.resize(length + 1);
+    if (FAILED(names->GetString(0, family.data(), length + 1))) return false;
+    family.resize(length);
+    if (lo == hi) return true;
+    ComPtr<IDWriteFactory6> axes;
+    ComPtr<IDWriteFontResource> resource;
+    if (FAILED(factory.As(&axes)) || FAILED(axes->CreateFontResource(file.Get(), 0, &resource)))
+      return false;
+    const UINT32 n = resource->GetFontAxisCount();
+    std::vector<DWRITE_FONT_AXIS_RANGE> ranges(n);
+    if (FAILED(resource->GetFontAxisRanges(ranges.data(), n))) return false;
+    for (const auto &r : ranges)
+      if (r.axisTag == DWRITE_FONT_AXIS_TAG_WEIGHT && r.minValue <= static_cast<float>(lo) &&
+          r.maxValue >= static_cast<float>(hi)) return true;
+    return false;
+  }
+};
+
+struct PrivateFamily {
+  std::vector<std::unique_ptr<PrivateFace>> faces;
+  std::atomic<int> status{0};
+  std::thread worker;
+  bool accepted = false;
+  ~PrivateFamily() { if (worker.joinable()) worker.join(); }
+};
+
+using AppFonts = std::unordered_map<uint32_t, std::unique_ptr<PrivateFamily>>;
+
 struct NbWinDWriteState {
   ComPtr<IDWriteFactory> factory;
   ComPtr<IDWriteFactory2> factory2;
   ComPtr<IDWriteFactory4> factory4;
+  AppFonts fonts, pending;
   ComPtr<ID2D1DeviceContext> d2d;
   ComPtr<ID2D1DeviceContext4> d2d4;
   std::unordered_map<uint32_t, Shape> shapes;
@@ -1287,6 +1377,7 @@ uint32_t shape_text(int64_t handle, const uint16_t *utf16, int32_t len, float si
   const bool styled = words && word_count >= kStyleWords;
   const uint32_t style = styled ? words[0] : 0U;
   Fonts fonts;
+  fonts.handle = handle;
   fonts.size = clamped_size(size);
   if (styled) {
     fonts.face = style & kFaceMask;
@@ -1327,6 +1418,92 @@ uint32_t shape_text(int64_t handle, const uint16_t *utf16, int32_t len, float si
 }
 
 } // namespace
+
+extern "C" int32_t nb_win_stage_font(int64_t handle, uint32_t slot, const uint8_t *data,
+    int32_t count, int32_t lo, int32_t hi, int32_t italic, const uint16_t *name, int32_t len,
+    int32_t last) {
+  auto *app = app_from(handle);
+  if (!app || !slot || slot > 255) return 0;
+  auto &d = *app->dwrite;
+  try {
+    auto &entry = d.pending[slot];
+    if (!entry) entry = std::make_unique<PrivateFamily>();
+    auto *batch = entry.get();
+    auto face = std::make_unique<PrivateFace>();
+    face->lo = lo;
+    face->hi = hi;
+    face->italic = italic != 0;
+    if (len > 0) face->family.assign(reinterpret_cast<const wchar_t *>(name), static_cast<size_t>(len));
+    else if (count > 0) face->bytes.assign(data, data + count);
+    batch->faces.push_back(std::move(face));
+    if (last) {
+      batch->worker = std::thread([app, batch] {
+        int result = 1;
+        try {
+          for (const auto &item : batch->faces) {
+            if (!item->prepare(app->dwrite->factory.Get())) {
+              result = -1;
+              break;
+            }
+          }
+        } catch (...) { result = -1; }
+        batch->status.store(result);
+        app->service_ready.store(true);
+        nb_win_ledger_wake_ui(app);
+      });
+    }
+    return 1;
+  } catch (...) {
+    d.pending.erase(slot);
+    return 0;
+  }
+}
+
+extern "C" int32_t nb_win_font_state(int64_t handle, uint32_t slot) {
+  auto &jobs = app_from(handle)->dwrite->pending;
+  const auto it = jobs.find(slot);
+  if (it == jobs.end()) return -1;
+  const int state = it->second->status.load();
+  if (state > 0) it->second->accepted = true;
+  if (state < 0) jobs.erase(it);
+  return state;
+}
+
+extern "C" void nb_win_publish_fonts(int64_t handle) {
+  auto &d = *app_from(handle)->dwrite;
+  for (auto it = d.pending.begin(); it != d.pending.end();) {
+    if (it->second->accepted) d.fonts.insert(d.pending.extract(it++));
+    else ++it;
+  }
+  nb_host_app_bump_font_epoch(handle);
+}
+
+bool nb_win_pick_font(int64_t handle, uint32_t slot, int weight, bool italic, NbWinPick &pick) {
+  if (!handle || !slot) return false;
+  const auto &fonts = app_from(handle)->dwrite->fonts;
+  const auto it = fonts.find(slot);
+  if (it == fonts.end()) return false;
+  int best = INT_MAX, picked = 0;
+  for (const auto &f : it->second->faces) {
+    const int w = std::clamp(weight, f->lo, f->hi);
+    const int score = std::abs(weight - w) + (italic == f->italic ? 0 : 2000);
+    if (score < best || (score == best && w < picked)) {
+      best = score;
+      picked = w;
+      pick = {f->family.c_str(), f->collection.Get(), f->lo == f->hi ? 0 : w};
+    }
+  }
+  return pick.name != nullptr;
+}
+
+bool nb_win_apply_font(IDWriteTextLayout *layout, DWRITE_TEXT_RANGE range, const NbWinPick &pick) {
+  if (FAILED(layout->SetFontCollection(pick.collection, range)) ||
+      FAILED(layout->SetFontFamilyName(pick.name, range))) return false;
+  ComPtr<IDWriteTextLayout4> axes;
+  if (FAILED(layout->QueryInterface(IID_PPV_ARGS(&axes)))) return pick.axis == 0;
+  DWRITE_FONT_AXIS_VALUE value{DWRITE_FONT_AXIS_TAG_WEIGHT, static_cast<float>(pick.axis)};
+  return SUCCEEDED(axes->SetFontAxisValues(&value, pick.axis ? 1U : 0U, range));
+}
 
 bool nb_win_dwrite_init(NbWinAppContext *app) {
   auto d = std::make_unique<NbWinDWriteState>();

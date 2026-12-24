@@ -110,3 +110,65 @@ test "font rejection is typed and a bad second face never leaks into the next pu
     ctx.outlines()("W", "nb-app-2", [1, 8, 20, 400, 0], false).is_empty(),
   )
 }
+
+///|
+/// Variable.ttf is the H from the two Lilex subsets, joined by fontTools.varLib on
+/// wght 400..700 with named instances at 400 and 500. Both weights use the same glyph and PS name.
+test "the atlas keeps the two rasterizations of one variable glyph" {
+  let ctx = @mac.AppContext::new()
+  defer ctx.destroy()
+  let d = font_driver(ctx)
+  defer d.set_surface_host(None)
+  let mut family : @engine.FontFamily = Ui
+  d.register_font([@engine.FontFace::new(variable, max_weight=700)], done=r => {
+    if r is Ok(f) {
+      family = f
+    }
+  })
+  d.publish_fonts()
+  assert_true(family is App(_))
+  let layout = @engine.LayoutStyle::default().with_w(Pt(100)).with_h(Pt(100))
+  let root = d
+    .mount_root(1UL, layout={ ..layout.with_w(Pt(200)), direction: Row, })
+    .unwrap()
+  for i, weight in [@engine.FontWeight::Regular, Medium] {
+    let style = {
+      ..@engine.TextStyle::default().with_format(family~, weight~),
+      font_size_pt: 72,
+      color: @nb.Color::rgb(0, 0, 0),
+    }
+    root.append(
+      @signal.NodeHandle::text(
+        root.scope(),
+        d.scene(),
+        i.to_uint64() + 2UL,
+        "H",
+        style~,
+        layout~,
+      ),
+    )
+    |> ignore
+  }
+  let target = @mac.OffscreenTarget::new(ctx, 200, 100)
+  defer target.destroy()
+  let shaper = @mac.MacosTextShaper::new(ctx)
+  assert_true(
+    d.begin_frame(200, 100, 1, @nb.Color::rgb(255, 255, 255), shaper)
+    is Staged(_),
+  )
+  let result = target.submit_packet(d.staged_packet().unwrap())
+  d.on_submit_result(result)
+  assert_eq(result, Accepted)
+  target.wait_timing() |> ignore
+  let pixels = target.read_all_rgba()
+  let ink = left => {
+    let mut sum = 0
+    for y in 0..<100 {
+      for x in left..<(left + 100) {
+        sum += 255 - pixels[(y * 200 + x) * 4].to_int()
+      }
+    }
+    sum
+  }
+  assert_true(ink(0) > 0 && ink(100) > ink(0) * 11 / 10)
+}

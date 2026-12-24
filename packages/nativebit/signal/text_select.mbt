@@ -1311,17 +1311,13 @@ fn SceneDriver::line_step(
       .map_rect(@nb.Rect::new(box.x + x, at.y, 0.0, at.h))
     if self.next_text(shown, (i, id), level, line, forward) is Some((j, id)) &&
       self.settled_node(id) is Some({ map, layout_rect: box, } as n) {
-      let past = (r : @nb.Rect) => {
-        if forward {
-          r.y - 1.0
-        } else {
-          r.y + r.h + 1.0
-        }
-      }
-      let (x, y) = if map.same_group(level) {
-        map.within(level).unmap_point(line.x, past(n.rect_in(level)))
+      let same = map.same_group(level)
+      let r = if same { n.rect_in(level) } else { box }
+      let y = if forward { r.y - 1.0 } else { r.y + r.h + 1.0 }
+      let (x, y) = if same {
+        map.within(level).unmap_point(line.x, y)
       } else {
-        (box.x + x, past(box))
+        (box.x + x, y)
       }
       if scene.text_caret_at(shaper, id, x, y) is Some((pos, side)) {
         let pos = character_start((items.text)(j), pos)

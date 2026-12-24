@@ -559,6 +559,13 @@ pub enum WidgetText {
   PdfPrepare
   PdfPrint
   LookUp
+  BoardPick(String)
+  BoardPlace(String, Int32, Int32)
+  BoardMoving(String, String)
+  BoardDropped(String, String)
+  BoardBack
+  BoardRemoved
+  BoardColumn(String, Int32, Int32)
 }
 
 ///|

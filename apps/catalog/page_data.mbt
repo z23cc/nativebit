@@ -4,6 +4,9 @@ fn data_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
   if d.open == "rtl" {
     ui.driver.bind_direction(sc, () => Rtl, root=page)
   }
+  if d.open == "board" {
+    return board_demo(d, sc, page)
+  }
   if d.open == "sheets" {
     sheet_demo(d, sc, page)
   }
@@ -558,6 +561,7 @@ fn data_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
   if d.open != "sheets" {
     sheet_demo(d, sc, page)
   }
+  board_demo(d, sc, page)
 }
 
 ///|
@@ -629,4 +633,59 @@ fn sheet_demo(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
       |> ignore
     },
   )
+}
+
+///|
+fn board_demo(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
+  let data = sc.signal([
+    ("To do", [0UL, 1UL, 2UL]),
+    ("In progress", [3UL, 4UL]),
+    ("Done", [5UL]),
+  ])
+  let names = [
+    "Fix links", "Add tests", "Check tabs", "Edit copy", "Test touch", "Pick a font",
+  ]
+  let label = (id : UInt64) => names[id.to_int()]
+  let tip = "Drag a card, or use Space and the arrow keys."
+  d.section(sc, page, "Board", tip, body => {
+    d.ui.board(
+      sc,
+      body,
+      92001UL,
+      () => data.get().map(col => col.0),
+      i => data.get()[i].1,
+      label,
+      (s, row, id, held, _) => {
+        let title = label(id)
+        let description = if held { "Moving" } else { "NB–\{101UL+id}" }
+        d.ui.card(s, row, _ => (), title~, description~, layout=l => {
+          ..l.with_w(Pt(146)),
+          margin_l: 4,
+          margin_t: 4,
+          pad_t: 7,
+          pad_b: 7,
+          pad_l: 9,
+          pad_r: 9,
+        })
+        |> ignore
+      },
+      m => {
+        let next = data.peek().map(col => (col.0, col.1.copy()))
+        ignore(next[m.from_column].1.remove(m.from_index))
+        next[m.to_column].1.insert(m.to_index, m.card)
+        data.set(next)
+      },
+      on_column_move=(a, b) => {
+        let next = data.peek().copy()
+        let col = next.remove(a)
+        next.insert(b, col)
+        data.set(next)
+      },
+      label="Release board",
+      column_w_pt=154,
+      card_pt=64,
+      viewport_h=234,
+    )
+    |> ignore
+  })
 }

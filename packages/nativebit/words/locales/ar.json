@@ -306,5 +306,12 @@
   "CurrentStep": "{name}، الخطوة الحالية",
   "DoneStep": "{name}، مكتملة",
   "ErrorStep": "{name}، خطأ",
-  "SkipTour": "تخطي"
+  "SkipTour": "تخطي",
+  "BoardPick": "تم رفع {name}. تحرّك بالأسهم، وضع البطاقة بالمسافة أو أعدها بمفتاح Esc.",
+  "BoardPlace": "{name}، الموضع {index} من {count}.",
+  "BoardMoving": "{name}، {value}",
+  "BoardDropped": "تم وضع {name} في {value}",
+  "BoardBack": "أُعيدت البطاقة.",
+  "BoardRemoved": "أُزيلت البطاقة.",
+  "BoardColumn": "{name}، العمود {index} من {count}."
 }

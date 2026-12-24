@@ -99,6 +99,7 @@
 | Stepper | 有 | `Ui::stepper` 向导步骤条，横向或纵向：已完成、当前、待办、出错、禁用，可带说明，可点击或只展示。读屏按列表读出位置与状态，放不下时折成“第 2 步，共 5 步” |
 | Tour | 有 | `Ui::tour` 聚光引导：页面变暗只留目标，目标旁弹出卡片（标题、正文、上一步、下一步、跳过、进度）。目标未挂载时跳过并回调，Escape 结束，焦点回到原处；可锁定目标或让它继续可用 |
 | Responsive | 有 | `responsive_stack`、`adaptive_columns` |
+| Board 看板 | 有 | [看板](lists.md#看板)按列和行虚拟化，拖动或用键盘移动卡片与列，播报落点。穷举匹配 `WidgetText` 的应用需补上七个 `Board*` 分支 |
 | Data table | 有 | `Ui::data_grid` 的 `GridFeatures` 支持固定、隐藏和拖动列，Alt + 左右键调序，多列排序，分组、汇总、范围复制和行内校验。分组和排序由调用方提供显示行 |
 | Table | 有 | `Ui::table` 支持固定、按比例和按内容分配列宽，支持条纹、汇总和行操作 |
 | Scroll area、Scrollbar | 有 | `Ui::scroll_area`、`Ui::scrollbar` 支持双轴滚动条和键盘翻页，`SceneDriver::watch_scroll` 读取位置、尺寸和边界，支持平滑定位 |

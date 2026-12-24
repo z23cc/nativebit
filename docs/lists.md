@@ -74,3 +74,17 @@ fn pull_refresh(
 ```
 
 [可运行示例与测试](../packages/nativebit/widgets/lazy_list_test.mbt)
+
+## 看板
+
+`Ui::board` 读取应用提供的列名和每列的卡片 ID。列名需要唯一且稳定，卡片 ID 在整个看板内唯一。
+`draw_card` 的最后两个参数分别表示这张卡片已被拿起、插入线在它前面。看板负责画线、滚动和播报，应用负责画卡片。
+
+用空格或回车拿起和放下，方向键移动，Home 和 End 到列首和列尾，Esc 放回。左右键按屏幕方向移动。
+也可以拖到两张卡片之间、列头（放到最前）或末尾的空白处。拖到边缘会滚动。
+提供 `on_column_move` 后，可以拖动列头或按 Alt 加左右键移动焦点所在列。
+
+接受移动时，在 `on_move` 内同步更新数据。先从 `BoardMove.from_column` 删除 `from_index` 处的卡片，
+再插入 `to_column` 的 `to_index` 处。下标从零开始，`neighbor` 是插入后紧跟它的卡片 ID，列尾为 `None`。
+焦点随卡片移动。拒绝时保持数据不变，焦点回到原位。列移动也由应用同步更新。
+可运行示例在[目录的 Data 页](../apps/catalog/page_data.mbt)。

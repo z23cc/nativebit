@@ -274,5 +274,12 @@
   "CurrentStep": "{name}, aktueller Schritt",
   "DoneStep": "{name}, abgeschlossen",
   "ErrorStep": "{name}, Fehler",
-  "SkipTour": "Überspringen"
+  "SkipTour": "Überspringen",
+  "BoardPick": "{name} aufgenommen. Mit Pfeiltasten bewegen, mit der Leertaste ablegen, mit Esc zurücklegen.",
+  "BoardPlace": "{name}, Position {index} von {count}.",
+  "BoardMoving": "{name}, {value}",
+  "BoardDropped": "{name} abgelegt in {value}",
+  "BoardBack": "Zurückgelegt.",
+  "BoardRemoved": "Die Karte wurde entfernt.",
+  "BoardColumn": "{name}, Spalte {index} von {count}."
 }

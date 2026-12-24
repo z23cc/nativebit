@@ -70,6 +70,14 @@ pub fn words_for_language(
         HideApp(name) => "隐藏 \{name}"
         QuitApp(name) => "退出 \{name}"
         KeyTaken(name) => "\{name} 已使用"
+        BoardPick(name) =>
+          "已拿起\{name}。用方向键移动，空格键放下，Esc 键放回。"
+        BoardPlace(name, index, count) =>
+          "\{name}，第 \{index} 位，共 \{count} 位。"
+        BoardMoving(name, value) => "\{name}，\{value}"
+        BoardDropped(name, value) => "已将\{name}放在\{value}"
+        BoardColumn(name, index, count) =>
+          "\{name}，第 \{index} 列，共 \{count} 列。"
         _ => captions_zh_hans[caption(key)]
       }
     }
@@ -136,6 +144,14 @@ pub fn words_for_language(
         HideApp(name) => "隱藏 \{name}"
         QuitApp(name) => "結束 \{name}"
         KeyTaken(name) => "\{name} 已使用"
+        BoardPick(name) =>
+          "已拿起\{name}。用方向鍵移動，空白鍵放下，Esc 鍵放回。"
+        BoardPlace(name, index, count) =>
+          "\{name}，第 \{index} 位，共 \{count} 位。"
+        BoardMoving(name, value) => "\{name}，\{value}"
+        BoardDropped(name, value) => "已將\{name}放在\{value}"
+        BoardColumn(name, index, count) =>
+          "\{name}，第 \{index} 欄，共 \{count} 欄。"
         _ => captions_zh_hant[caption(key)]
       }
     }
@@ -197,6 +213,14 @@ pub fn words_for_language(
         HideApp(name) => "\{name}を非表示"
         QuitApp(name) => "\{name}を終了"
         KeyTaken(name) => "\{name} が使用中"
+        BoardPick(name) =>
+          "\{name}を持ち上げました。矢印キーで移動、スペースキーで配置、Esc キーで元に戻します。"
+        BoardPlace(name, index, count) =>
+          "\{name}、全 \{count} 件中 \{index} 番目。"
+        BoardMoving(name, value) => "\{name}、\{value}"
+        BoardDropped(name, value) => "\{name}を配置しました。\{value}"
+        BoardColumn(name, index, count) =>
+          "\{name}、全 \{count} 列中 \{index} 列目。"
         _ => captions_ja[caption(key)]
       }
     }
@@ -287,6 +311,14 @@ pub fn words_for_language(
         HideApp(name) => "\{name} ausblenden"
         QuitApp(name) => "\{name} beenden"
         KeyTaken(name) => "Belegt durch \{name}"
+        BoardPick(name) =>
+          "\{name} aufgenommen. Mit Pfeiltasten bewegen, mit der Leertaste ablegen, mit Esc zurücklegen."
+        BoardPlace(name, index, count) =>
+          "\{name}, Position \{index} von \{count}."
+        BoardMoving(name, value) => "\{name}, \{value}"
+        BoardDropped(name, value) => "\{name} abgelegt in \{value}"
+        BoardColumn(name, index, count) =>
+          "\{name}, Spalte \{index} von \{count}."
         _ => captions_de[caption(key)]
       }
     }
@@ -412,6 +444,14 @@ pub fn words_for_language(
         HideApp(name) => "إخفاء \{name}"
         QuitApp(name) => "إنهاء \{name}"
         KeyTaken(name) => "مستخدم بواسطة \{name}"
+        BoardPick(name) =>
+          "تم رفع \{name}. تحرّك بالأسهم، وضع البطاقة بالمسافة أو أعدها بمفتاح Esc."
+        BoardPlace(name, index, count) =>
+          "\{name}، الموضع \{index} من \{count}."
+        BoardMoving(name, value) => "\{name}، \{value}"
+        BoardDropped(name, value) => "تم وضع \{name} في \{value}"
+        BoardColumn(name, index, count) =>
+          "\{name}، العمود \{index} من \{count}."
         _ => captions_ar[caption(key)]
       }
     }
@@ -513,6 +553,14 @@ pub fn words_for_language(
         HideApp(name) => "הסתרת \{name}"
         QuitApp(name) => "יציאה מ־\{name}"
         KeyTaken(name) => "בשימוש על ידי \{name}"
+        BoardPick(name) =>
+          "הכרטיס \{name} הורם. מזיזים בחצים, מניחים ברווח ומחזירים ב־Esc."
+        BoardPlace(name, index, count) =>
+          "\{name}, מיקום \{index} מתוך \{count}."
+        BoardMoving(name, value) => "\{name}, \{value}"
+        BoardDropped(name, value) => "הכרטיס \{name} הונח ב\{value}"
+        BoardColumn(name, index, count) =>
+          "\{name}, עמודה \{index} מתוך \{count}."
         _ => captions_he[caption(key)]
       }
     }
@@ -726,6 +774,8 @@ fn caption(key : WidgetText) -> Int32 {
     PdfPrepare => 197
     PdfPrint => 198
     LookUp => 199
+    BoardBack => 200
+    BoardRemoved => 201
     _ => abort("not a caption")
   }
 }
@@ -764,7 +814,7 @@ let captions_zh_hans : Array[String] = [
     "深色\u001f多余的右括号\u001f括号未闭合\u001f服务\u001f编辑\u001f窗口",
     "隐藏其他\u001f全部显示\u001f剪切\u001f粘贴\u001f全部置于顶层\u001f键盘快捷键",
     "录制\u001f重置\u001f系统保留的快捷键\u001f页面\u001f目录\u001f准备打印本页",
-    "打印本页\u001f查询",
+    "打印本页\u001f查询\u001f已放回原位。\u001f卡片已移除。",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -805,7 +855,7 @@ let captions_zh_hant : Array[String] = [
     "深色\u001f多餘的右括號\u001f括號未閉合\u001f服務\u001f編輯\u001f視窗",
     "隱藏其他\u001f顯示全部\u001f剪下\u001f貼上\u001f將此程式所有視窗移至最前\u001f鍵盤快速鍵",
     "錄製\u001f重設\u001f系統保留的快速鍵\u001f頁面\u001f目錄\u001f準備列印本頁",
-    "列印本頁\u001f查詢",
+    "列印本頁\u001f查詢\u001f已放回原位。\u001f卡片已移除。",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -845,7 +895,7 @@ let captions_ja : Array[String] = [
     "濃い肌色\u001f予期しない閉じ括弧\u001f閉じ括弧がありません\u001fサービス\u001f編集\u001fウインドウ",
     "ほかを非表示\u001fすべてを表示\u001fカット\u001fペースト\u001fすべてを手前に移動\u001fキーボードショートカット",
     "記録\u001fリセット\u001f予約済みのキー\u001fページ\u001f目次\u001fページの印刷を準備",
-    "ページを印刷\u001f調べる",
+    "ページを印刷\u001f調べる\u001f元に戻しました。\u001fカードが削除されました。",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -885,7 +935,7 @@ let captions_de : Array[String] = [
     "dunkel\u001fUnerwartete schließende Klammer\u001fNicht geschlossene Klammer\u001fDienste\u001fBearbeiten\u001fFenster",
     "Andere ausblenden\u001fAlle einblenden\u001fAusschneiden\u001fEinsetzen\u001fAlle nach vorne bringen\u001fTastenkürzel",
     "Aufnehmen\u001fZurücksetzen\u001fReserviertes Kürzel\u001fSeiten\u001fInhalt\u001fDruck vorbereiten",
-    "Seite drucken\u001fNachschlagen",
+    "Seite drucken\u001fNachschlagen\u001fZurückgelegt.\u001fDie Karte wurde entfernt.",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -927,7 +977,7 @@ let captions_ar : Array[String] = [
     "داكن\u001fعلامة إغلاق غير متوقعة\u001fعلامة فتح غير مغلقة\u001fالخدمات\u001fتحرير\u001fنافذة",
     "إخفاء البقية\u001fإظهار الكل\u001fقص\u001fلصق\u001fإحضار الكل إلى المقدمة\u001fاختصارات لوحة المفاتيح",
     "تسجيل\u001fإعادة تعيين\u001fاختصار محجوز\u001fالصفحات\u001fالفهرس\u001fتجهيز الصفحة للطباعة",
-    "طباعة الصفحة\u001fبحث في القاموس",
+    "طباعة الصفحة\u001fبحث في القاموس\u001fأُعيدت البطاقة.\u001fأُزيلت البطاقة.",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -968,7 +1018,7 @@ let captions_he : Array[String] = [
     "כהה\u001fתו סגירה בלתי צפוי\u001fתו פתיחה ללא סגירה\u001fשירותים\u001fעריכה\u001fחלון",
     "הסתרת האחרים\u001fהצגת הכול\u001fגזירה\u001fהדבקה\u001fהעברת הכול לחזית\u001fקיצורי מקשים",
     "הקלטה\u001fאיפוס\u001fקיצור שמור\u001fעמודים\u001fתוכן עניינים\u001fהכנה להדפסת העמוד",
-    "הדפסת העמוד\u001fחיפוש במילון",
+    "הדפסת העמוד\u001fחיפוש במילון\u001fהכרטיס הוחזר.\u001fהכרטיס הוסר.",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -1007,7 +1057,7 @@ let caption_keys : FixedArray[String] = [
   "ToneDark", "UnexpectedClosingDelimiter", "UnclosedDelimiter", "MenuServices",
   "MenuEdit", "MenuWindow", "HideOthers", "ShowAll", "Cut", "Paste", "BringAllToFront",
   "Shortcuts", "RecordKey", "ResetKey", "ReservedKey", "PdfPages", "PdfOutline",
-  "PdfPrepare", "PdfPrint", "LookUp",
+  "PdfPrepare", "PdfPrint", "LookUp", "BoardBack", "BoardRemoved",
 ]
 
 ///|
@@ -1072,6 +1122,13 @@ fn Translations::widget(self : Translations, key : WidgetText) -> String? {
     HideApp(name) => self.lookup("HideApp", [name])
     QuitApp(name) => self.lookup("QuitApp", [name])
     KeyTaken(name) => self.lookup("KeyTaken", [name])
+    BoardPick(name) => self.lookup("BoardPick", [name])
+    BoardPlace(name, index, count) =>
+      self.lookup("BoardPlace", [name, index.to_string(), count.to_string()])
+    BoardMoving(name, value) => self.lookup("BoardMoving", [name, value])
+    BoardDropped(name, value) => self.lookup("BoardDropped", [name, value])
+    BoardColumn(name, index, count) =>
+      self.lookup("BoardColumn", [name, index.to_string(), count.to_string()])
     _ => self.lookup(caption_keys[caption(key)], [])
   }
 }
@@ -1086,16 +1143,16 @@ fn widget_messages() -> Array[(String, String, Bool)] {
     ),
     ("Results", "name count", true),
     (
-      "Checked Mixed Unchecked ClearField Busy Dismiss Failure Remove Decrease Increase Minimum Maximum Recording NoShortcut CurrentPage Unsaved CloseTab BackTo CurrentStep DoneStep ErrorStep CurrentSlide ZoomReset EditCell CurrentPicture Today Incompatible AboutApp HideApp QuitApp KeyTaken",
+      "Checked Mixed Unchecked ClearField Busy Dismiss Failure Remove Decrease Increase Minimum Maximum Recording NoShortcut CurrentPage Unsaved CloseTab BackTo CurrentStep DoneStep ErrorStep CurrentSlide ZoomReset EditCell CurrentPicture Today Incompatible AboutApp HideApp QuitApp KeyTaken BoardPick",
       "name", false,
     ),
     (
       "TooShort TooLong Points Page CurrentPageNumber Slide PictureNumber", "count",
       false,
     ),
-    ("ShortcutLabel", "name value", false),
+    ("ShortcutLabel BoardMoving BoardDropped", "name value", false),
     ("PagePosition StepPosition PicturePosition", "index count", false),
-    ("SlidePosition", "name index count", false),
+    ("SlidePosition BoardPlace BoardColumn", "name index count", false),
     ("ResizeColumn", "name count", false),
   ]
 }

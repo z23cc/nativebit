@@ -266,5 +266,12 @@
   "CurrentStep": "{name}，目前步驟",
   "DoneStep": "{name}，已完成",
   "ErrorStep": "{name}，有錯誤",
-  "SkipTour": "跳過"
+  "SkipTour": "跳過",
+  "BoardPick": "已拿起{name}。用方向鍵移動，空白鍵放下，Esc 鍵放回。",
+  "BoardPlace": "{name}，第 {index} 位，共 {count} 位。",
+  "BoardMoving": "{name}，{value}",
+  "BoardDropped": "已將{name}放在{value}",
+  "BoardBack": "已放回原位。",
+  "BoardRemoved": "卡片已移除。",
+  "BoardColumn": "{name}，第 {index} 欄，共 {count} 欄。"
 }

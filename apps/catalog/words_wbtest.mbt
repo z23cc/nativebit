@@ -604,6 +604,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Rae
       #|x64
       #|Alex
+      #|Done
       #|East
       #|Iris
       #|Leon
@@ -617,6 +618,7 @@ test "only application text remains in Latin script across the catalog" {
       #|48 MB
       #|ARM64
       #|Atlas
+      #|Board
       #|Build
       #|Cedar
       #|Linux
@@ -628,10 +630,17 @@ test "only application text remains in Latin script across the catalog" {
       #|South
       #|Stage
       #|Table
+      #|To do
       #|Total
       #|macOS
       #|Active
       #|Builds
+      #|NB–101
+      #|NB–102
+      #|NB–103
+      #|NB–104
+      #|NB–105
+      #|NB–106
       #|Passed
       #|Region
       #|Reload
@@ -644,16 +653,23 @@ test "only application text remains in Latin script across the catalog" {
       #|Skipped
       #|Windows
       #|B · Rate
+      #|Done · 1
       #|Platform
       #|Timeline
       #|A · Units
+      #|Add tests
       #|C · Total
       #|Data grid
+      #|Edit copy
+      #|Fix links
       #|Run tests
+      #|To do · 3
       #|Universal
       #|6 projects
+      #|Check tabs
       #|Copy range
       #|Hide owner
+      #|Test touch
       #|Async value
       #|Build #4993
       #|Build #4994
@@ -663,19 +679,24 @@ test "only application text remains in Latin script across the catalog" {
       #|Build #4998
       #|Build #4999
       #|Build #5000
+      #|In progress
       #|Notify team
+      #|Pick a font
       #|Archive build
       #|Build release
       #|December 2026
       #|Publish notes
+      #|Release board
       #|Release steps
       #|Build timeline
       #|Review changes
+      #|In progress · 2
       #|Release history
       #|Simulate failure
       #|Sortable · 6 steps
       #|Build artifacts by platform.
       #|Scroll sideways to snap to a build.
+      #|Drag a card, or use Space and the arrow keys.
       #|Scroll through 5,000 builds by month, or use the arrow keys.
       #|Drag a step, or press Space and use the arrow keys. Escape cancels.
       #|Double-click a cell or press F2 to edit its formula. Enter saves it.

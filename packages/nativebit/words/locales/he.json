@@ -282,5 +282,12 @@
   "CurrentStep": "{name}، השלב הנוכחי",
   "DoneStep": "{name}، הושלם",
   "ErrorStep": "{name}، שגיאה",
-  "SkipTour": "דילוג"
+  "SkipTour": "דילוג",
+  "BoardPick": "הכרטיס {name} הורם. מזיזים בחצים, מניחים ברווח ומחזירים ב־Esc.",
+  "BoardPlace": "{name}, מיקום {index} מתוך {count}.",
+  "BoardMoving": "{name}, {value}",
+  "BoardDropped": "הכרטיס {name} הונח ב{value}",
+  "BoardBack": "הכרטיס הוחזר.",
+  "BoardRemoved": "הכרטיס הוסר.",
+  "BoardColumn": "{name}, עמודה {index} מתוך {count}."
 }

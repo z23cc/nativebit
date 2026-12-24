@@ -245,6 +245,17 @@ pub fn Ui::sortable_empty(
 }
 
 ///|
+fn drag_edge(n : Float, len : Float) -> Double {
+  if n < 18 {
+    -9
+  } else if n > len - 18 {
+    9
+  } else {
+    0
+  }
+}
+
+///|
 /// Bind a slot in a vertical list (columns=1), row (columns=item count)
 /// or grid. Share the group across lists. Positions are final display indices.
 /// Alt+Left/Right moves a picked item between lists.
@@ -291,17 +302,8 @@ pub fn Ui::sortable(
           self.scene().accepted_node(s.node.id()) is Some(at) {
           let (x, y) = at.map.group().unmap_point(x, y)
           let v = at.rect_in(at.map)
-          let speed = (n : Float, len : Float) => {
-            if n < 18.0 {
-              -9.0
-            } else if n > len - 18.0 {
-              9.0
-            } else {
-              0.0
-            }
-          }
-          let dx = speed(x - v.x, v.w)
-          let dy = speed(y - v.y, v.h)
+          let dx = drag_edge(x - v.x, v.w)
+          let dy = drag_edge(y - v.y, v.h)
           if dx != 0.0 || dy != 0.0 {
             s.scroll_by(if s.direction() is Rtl { -dx } else { dx }, dy)
             timer.start(32)

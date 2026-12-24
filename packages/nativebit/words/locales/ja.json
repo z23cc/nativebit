@@ -266,5 +266,12 @@
   "CurrentStep": "{name}、現在のステップ",
   "DoneStep": "{name}、完了",
   "ErrorStep": "{name}、エラー",
-  "SkipTour": "スキップ"
+  "SkipTour": "スキップ",
+  "BoardPick": "{name}を持ち上げました。矢印キーで移動、スペースキーで配置、Esc キーで元に戻します。",
+  "BoardPlace": "{name}、全 {count} 件中 {index} 番目。",
+  "BoardMoving": "{name}、{value}",
+  "BoardDropped": "{name}を配置しました。{value}",
+  "BoardBack": "元に戻しました。",
+  "BoardRemoved": "カードが削除されました。",
+  "BoardColumn": "{name}、全 {count} 列中 {index} 列目。"
 }

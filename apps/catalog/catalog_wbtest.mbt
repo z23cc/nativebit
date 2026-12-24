@@ -216,6 +216,7 @@ fn check_card_controls(
   let scene = driver.scene()
   let frame = scene.find_unique_by_key(key_frame)
   let page = scene.children_ids(frame)[1]
+  let board = scene.find_unique_by_key(92001UL)
   let mut checked = 0
   // Walk the live tree so controls clipped out of the viewport are still checked.
   fn visit(parent : @engine.StableId, right : Float) -> Unit raise {
@@ -234,7 +235,13 @@ fn check_card_controls(
         )
         checked = checked + 1
       }
-      visit(id, right)
+      // On a phone, the board's viewport fits the card. Every column
+      // beyond that viewport must be reachable by horizontal scrolling.
+      if id == board && scene.is_scroll_container(id) {
+        visit(id, right + Float::from_double(scene.scroll_limits(id).0))
+      } else {
+        visit(id, right)
+      }
     }
   }
   for card in scene.children_ids(page) {

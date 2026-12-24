@@ -1,7 +1,8 @@
 ///|
-/// The rows of an editor that have nodes. A row is a block, under its id.
+/// The rows of an editor that have nodes, under the names that `RichLayer::key` gives them.
 priv struct RichRows {
   ui : Ui
+  scope : @signal.Scope
   editor : RichEditor
   padding : Float
   placeholder : String
@@ -13,6 +14,8 @@ priv struct RichRows {
   cells : Map[UInt64, @signal.Signal[RichRow]]
   /// The node with the text of each, or all of an atom.
   leaves : Map[UInt64, @engine.StableId]
+  /// The tables that had nodes.
+  grids : Map[UInt64, RichGrid]
   /// What `image` said for each `url`.
   sources : Map[String, @signal.ImageSource?]
   /// Whether a click where the pointer is opens a link.
@@ -22,7 +25,10 @@ priv struct RichRows {
 ///|
 #derive(Eq)
 priv struct RichRow {
-  block : @richdoc.Block
+  /// The block that it is, or is a part of.
+  id : UInt64
+  body : RichBody
+  within : ReadOnlyArray[@richdoc.Level]
   levels : Array[TextLevel]
   /// Text of a quote.
   soft : Bool
@@ -31,6 +37,14 @@ priv struct RichRow {
   /// The room above and below it.
   top : Float
   bottom : Float
+}
+
+///|
+/// A row of a table has no more of that than it shows, or each key would compare all of it.
+#derive(Eq)
+priv enum RichBody {
+  Whole(@richdoc.Body)
+  Row(RichTableRow)
 }
 
 ///|
@@ -43,20 +57,19 @@ priv enum RichShape {
   Divider
   Picture(@richdoc.Picture)
   Custom(@richdoc.Custom)
+  Row
 }
 
 ///|
-fn RichShape::of(body : @richdoc.Body) -> RichShape {
+fn RichShape::of(body : RichBody) -> RichShape {
   match body {
-    Paragraph(_) => Words(0)
-    Heading(level, _) => Words(level.to_int())
-    Code(_, _) => Code
-    Divider => Divider
-    Picture(picture) => Picture(picture)
-    Custom(custom) => Custom(custom)
-    // Its text, until the view has tables.
-    Table(table) =>
-      Custom({ kind: "table", data: "", text: table.plain_text(), })
+    Whole(Paragraph(_)) => Words(0)
+    Whole(Heading(level, _)) => Words(level.to_int())
+    Whole(Code(_, _)) => Code
+    Whole(Divider) => Divider
+    Whole(Picture(picture)) => Picture(picture)
+    Whole(Custom(custom)) => Custom(custom)
+    Whole(Table(_)) | Row(_) => Row
   }
 }
 
@@ -64,12 +77,15 @@ fn RichShape::of(body : @richdoc.Body) -> RichShape {
 /// The rows from `from` to before `to`, which are read together as the markers of a list need the
 /// items before them.
 fn RichRows::read(self : RichRows, from : Int32, to : Int32) -> Array[RichRow] {
-  let doc = self.editor.doc
-  let start = (from - 1).max(0)
-  let outline = doc.outline(start, to)
+  let { doc, layer, .. } = self.editor
+  let start = (layer.row(from).0 - 1).max(0)
+  let outline = doc.outline(start, layer.row(to - 1).0 + 1)
   let rows = []
-  for i in from..<to {
+  for r in from..<to {
+    let (i, part) = layer.row(r)
     guard doc.block(i) is Some(block) else { break }
+    let is_first = part is (None | Some((_, 0)))
+    let is_last = part.map_or(true, part => part.1 == part.0.height() - 1)
     let around = outline[i - start]
     let before = if i > 0 && doc.block(i - 1) is Some(before) {
       Some((before.body, outline[i - 1 - start]))
@@ -80,12 +96,13 @@ fn RichRows::read(self : RichRows, from : Int32, to : Int32) -> Array[RichRow] {
     let mut soft = false
     let mut done = false
     let levels = around.map(level => {
+      let first = level.first && is_first
       match level.level {
         Quote(_) => {
           soft = true
           {
             width: quote_width,
-            bar: if level.first {
+            bar: if first {
               Below
             } else {
               Through
@@ -102,28 +119,26 @@ fn RichRows::read(self : RichRows, from : Int32, to : Int32) -> Array[RichRow] {
           }
           lists += 1
           done = marker is Task(true)
-          {
-            width,
-            bar: NoBar,
-            marker: if level.first {
-              Some(sign)
-            } else {
-              None
-            },
-          }
+          { width, bar: NoBar, marker: if first { Some(sign) } else { None }, }
         }
       }
     })
     rows.push({
-      block,
+      id: block.id,
+      body: match part {
+        Some((span, k)) => Row(RichTableRow(span.table, k))
+        None => Whole(block.body)
+      },
+      within: block.levels,
       levels,
       soft,
       done,
       top: match before {
+        _ if !is_first => 0.0
         Some((body, levels)) => rich_gap(body, levels, block.body, around)
         None => self.padding
       },
-      bottom: if i + 1 == doc.count() {
+      bottom: if is_last && i + 1 == doc.count() {
         self.padding
       } else {
         0.0
@@ -175,9 +190,10 @@ fn rich_gap(
 /// may differ in any of them, and there are no more than a screen has.
 fn RichRows::refresh(self : RichRows) -> Unit {
   let places = []
-  for id, _ in self.cells {
-    if self.editor.doc.index_of(id) is Some(i) {
-      places.push(i)
+  let { layer, .. } = self.editor
+  for _, cell in self.cells {
+    if layer.row_of(cell.peek()) is Some(r) {
+      places.push(r)
     }
   }
   places.sort()
@@ -188,7 +204,7 @@ fn RichRows::refresh(self : RichRows) -> Unit {
       b += 1
     }
     for row in self.read(places[a], places[b - 1] + 1) {
-      if self.cells.get(row.block.id) is Some(cell) {
+      if self.cells.get(row.key()) is Some(cell) {
         cell.set_if_changed(row) |> ignore
       }
     }
@@ -234,15 +250,20 @@ fn RichRows::row(
 ) -> Unit {
   let ui = self.ui
   guard self.read(i, i + 1) is [first] else { return }
-  let id = first.block.id
+  let id = first.id
+  let key = first.key()
   let cell = sc.signal(first)
-  self.cells[id] = cell
+  self.cells[key] = cell
   sc.on_cleanup(() => {
     // The row that comes for the same block is there already.
-    if self.cells.get(id) is Some(now) && physical_equal(now, cell) {
-      self.cells.remove(id)
+    if self.cells.get(key) is Some(now) && physical_equal(now, cell) {
+      self.cells.remove(key)
     }
   })
+  if first.body is Row(_) {
+    // The outline of the table has the row and its cells.
+    ui.driver.set_ax_role(parent, Some(Group)) |> ignore
+  }
   let line = ui.add_box(sc, parent, 0UL, layout={
     ..column_layout(),
     direction: Row,
@@ -264,14 +285,16 @@ fn RichRows::row(
           level,
           top,
           () => {
-            cell.get().block.body
-            .inlines()
-            .map_or("", text => text.plain_text())
+            if cell.get().body is Whole(body) && body.inlines() is Some(text) {
+              text.plain_text()
+            } else {
+              ""
+            }
           },
           on_task?=if level.marker is Some(Task(_)) && !is_read_only {
             Some(() => {
               // Other levels with the same look do not build the box anew.
-              if cell.peek().block.levels.get(k) is Some(Item(item, Task(done))) {
+              if cell.peek().within.get(k) is Some(Item(item, Task(done))) {
                 self.editor.run(SetChecked(id, item, !done)) |> ignore
               }
             })
@@ -292,9 +315,10 @@ fn RichRows::row(
     content,
     // A picture in it is no wider than this.
     column_layout().with_w(Pct(100.0)),
-    () => RichShape::of(cell.get().block.body),
+    () => RichShape::of(cell.get().body),
     (sc, box, shape) => {
       match shape {
+        Row => self.table_row(sc, box, id, cell)
         Words(level) => self.words(sc, box, id, cell, level)
         Code => self.code(sc, box, id, cell)
         Divider | Picture(_) | Custom(_) => {
@@ -330,6 +354,55 @@ fn RichRows::text(self : RichRows, id : UInt64) -> String {
 }
 
 ///|
+/// The text of a block or a cell, with its styles. `look` says whether it is soft and whether it is
+/// done, as `RichRow` has it, and is read again with each change of the text.
+fn RichRows::lettering(
+  self : RichRows,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  id : UInt64,
+  look : () -> (Bool, Bool),
+  size~ : Float,
+  format~ : @engine.TextFormat,
+  layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
+) -> @signal.NodeHandle {
+  let ui = self.ui
+  let node = ui.text(
+    sc,
+    parent,
+    () => {
+      look() |> ignore
+      self.text(id)
+    },
+    size~,
+    color=p => {
+      let (soft, done) = look()
+      if soft || done {
+        p.text_muted
+      } else {
+        p.text_primary
+      }
+    },
+    wrap=true,
+    format~,
+    layout~,
+  )
+  node.bind_text_runs(() => {
+    let (_, done) = look()
+    let palette = ui.palette.get()
+    match self.editor.doc.shown(id) {
+      Some(shown) => rich_runs(shown, palette, done)
+      None => []
+    }
+  })
+  self.add_text(sc, id, node)
+  if self.editor.spell is Some(bind) {
+    bind(self, id, node)
+  }
+  node
+}
+
+///|
 /// A paragraph or a heading.
 fn RichRows::words(
   self : RichRows,
@@ -350,37 +423,11 @@ fn RichRows::words(
     weight=if level > 0 { Semibold } else { Regular },
     line_height~,
   )
-  let node = ui.text(
-    sc,
-    parent,
-    () => {
-      cell.get() |> ignore
-      self.text(id)
-    },
-    size~,
-    color=p => {
-      let row = cell.get()
-      if row.soft || row.done {
-        p.text_muted
-      } else {
-        p.text_primary
-      }
-    },
-    wrap=true,
-    format~,
-  )
-  node.bind_text_runs(() => {
-    let row = cell.get()
-    let palette = ui.palette.get()
-    match self.editor.doc.shown(id) {
-      Some(shown) => rich_runs(shown, palette, row.done)
-      None => []
-    }
-  })
-  self.add_text(sc, id, node)
-  if self.editor.spell is Some(bind) {
-    bind(self, id, node)
+  let look = () => {
+    let { soft, done, .. } = cell.get()
+    (soft, done)
   }
+  let node = self.lettering(sc, parent, id, look, size~, format~)
   if level > 0 {
     ui.driver.set_ax_role(node, Some(Heading(level))) |> ignore
   }
@@ -420,7 +467,11 @@ fn RichRows::words(
     parent,
     () => {
       self.editor.rev.get() |> ignore
-      (self.focused)() && cell.get().block.extent() == 0 && self.is_passed(id)
+      cell.get() |> ignore
+      (self.focused)() &&
+      self.editor.doc.text(id) is Some(text) &&
+      text.is_empty() &&
+      self.is_passed(id)
     },
     sc => {
       ui.surface_box(
@@ -501,8 +552,8 @@ fn RichRows::code(
   let frame = ui.text_frame(sc, parent)
   let sc = ui.driver.physical_scope(sc, frame)
   let language = sc.memo(() => {
-    match cell.get().block.body {
-      Code(language, _) => language
+    match cell.get().body {
+      Whole(Code(language, _)) => language
       _ => ""
     }
   })
@@ -813,24 +864,24 @@ fn Palette::ink(self : Palette, ink : @richdoc.Ink) -> @nb.Color {
 }
 
 ///|
-/// The texts for the pointer and the caret. A block that is an atom is one character.
+/// The texts for the pointer and the caret. A block that is an atom is one character. `reveal` shows a
+/// row of the list.
 fn RichRows::items(
   self : RichRows,
   reveal : (Int32) -> Unit,
 ) -> @signal.TextItems {
-  let doc = self.editor.doc
-  let id = (i : Int32) => doc.block(i).map_or(0UL, block => block.id)
+  let { doc, layer, .. } = self.editor
   {
-    count: () => doc.count(),
-    key: id,
-    index: id => doc.index_of(id),
-    text: i => doc.shown(id(i)).map_or("\u{FFFC}", shown => shown.text),
+    count: () => layer.text_at(doc.count()),
+    key: i => layer.id(i),
+    index: id => layer.index_of(id),
+    text: i => doc.shown(layer.id(i)).map_or("\u{FFFC}", shown => shown.text),
     // A copy is of the document.
     copied: None,
     shown: () => {
       let shown = []
       for id, node in self.leaves {
-        if doc.index_of(id) is Some(i) {
+        if layer.index_of(id) is Some(i) {
           shown.push((i, node))
         }
       }
@@ -838,6 +889,6 @@ fn RichRows::items(
       shown
     },
     joint: _ => "\n",
-    reveal,
+    reveal: i => reveal(layer.row_of_text(i)),
   }
 }

@@ -246,6 +246,31 @@ pub fn Editor::index_of(self : Editor, id : UInt64) -> Int32? {
 }
 
 ///|
+/// The text of a block or of a cell. `None` for a block that is an atom.
+pub fn Editor::text(self : Editor, id : UInt64) -> Inlines? {
+  self.blocks.text(id)
+}
+
+///|
+/// Where a cell is: the block that is its table, and the row and the column there.
+pub fn Editor::cell(self : Editor, id : UInt64) -> (Int32, Int32, Int32)? {
+  self.blocks.cell(id).map(at => (at.0, at.2, at.3))
+}
+
+///|
+/// The cells of the table that block `i` is that are selected: the one with the caret, a rectangle,
+/// or all of them when the selection goes over the table.
+pub fn Editor::cells(self : Editor, i : Int32) -> Area? {
+  let selection = self.state.selection
+  if self.blocks.area(selection) is Some((table, _, area)) {
+    return if i == table { Some(area) } else { None }
+  }
+  let span = self.blocks.span(selection)
+  guard i >= span.first && i <= span.last else { return None }
+  self.cells_in(span, i).map(part => part.1)
+}
+
+///|
 /// The containers around the blocks from `from` to before `to`, one list for each block. It looks
 /// at these blocks and at those back to where the list or quote starts that the first is in, so ask
 /// for all rows of a screen at once.

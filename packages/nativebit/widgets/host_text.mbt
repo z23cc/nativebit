@@ -430,6 +430,13 @@ fn HostView::look(editor : @richdoc.Editor, generation : UInt64) -> HostView {
       let marked = editor.composition().map(range => (at(range.0), at(range.1)))
       done((id, id), false, (a.min(b), a.max(b)), b < a, marked)
     }
+    // Cells of one table are one thing, as an atom.
+    Range({ text: id, .. }, { text: to, .. }) if editor.cell(id) is Some(_) &&
+      editor.cell(to) is Some(_) => {
+      out.write_string("\u{FFFC}")
+      runs.push({ length: 1, text: id, from: 0, to: 0, over: false, })
+      done((id, to), true, (0, 1), false, None)
+    }
     Range(anchor, focus) => {
       let place = (pos : @richdoc.Pos) => editor.index_of(pos.text).unwrap_or(0)
       let backward = place(focus) < place(anchor)

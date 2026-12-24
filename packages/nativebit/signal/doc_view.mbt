@@ -17,6 +17,8 @@ struct DocView {
   hold : (TextPoint, TextPoint) -> Unit
   held : () -> (TextPoint, TextPoint)
   click_on : (TextPoint, UInt32) -> (() -> Unit)?
+  beside : (Int32) -> (Int32, Int32)
+  draws : (Int32) -> Bool
   timer : Timer
   mut press : DocPress?
   pressed : Signal[Bool]
@@ -61,6 +63,10 @@ type Place = (Int32, Int32)
 ///
 /// `click_on` is asked about the character that a press is on, with its modifiers, and gives what
 /// the release does there.
+///
+/// `beside` says which items are in one row with an item, from the first to before the last. Up and
+/// Down go from one row to the nearest item of the next. `draws` says whether the selection is drawn
+/// in an item. The owner shows it in the others.
 pub fn SceneDriver::doc_view(
   self : SceneDriver,
   group : NodeHandle,
@@ -72,6 +78,8 @@ pub fn SceneDriver::doc_view(
   hold~ : (TextPoint, TextPoint) -> Unit,
   held~ : () -> (TextPoint, TextPoint),
   click_on~ : (TextPoint, UInt32) -> (() -> Unit)?,
+  beside~ : (Int32) -> (Int32, Int32) = i => (i, i + 1),
+  draws~ : (Int32) -> Bool = _ => true,
 ) -> DocView {
   let live = self.owns_node(group) &&
     self.owns_node(field) &&
@@ -91,6 +99,8 @@ pub fn SceneDriver::doc_view(
     hold,
     held,
     click_on,
+    beside,
+    draws,
     timer: self.timer(sc, () => (tick.val)()),
     press: None,
     pressed: sc.signal(false),
@@ -427,7 +437,12 @@ fn DocView::stretch(
   // From a place the drag is as the selection is, whose anchor keeps to the text selected.
   let (from, to) = if from == to {
     let (anchor, _) = (self.selection)()
-    (anchor, anchor)
+    // The owner may take the end of another text for one that it cannot select from.
+    if anchor.key == from.key {
+      (anchor, anchor)
+    } else {
+      (from, from)
+    }
   } else {
     (from, to)
   }
@@ -617,12 +632,31 @@ fn DocView::step(
   }
   let items = self.texts()
   guard (items.index)(at.key) is Some(i) else { return None }
-  let j = if forward { i + 1 } else { i - 1 }
+  let (first, end) = (self.beside)(i)
+  let j = if forward { end } else { first - 1 }
   if j < 0 || j >= (items.count)() {
     let end = if forward { (items.text)(i).length() } else { 0 }
     return Some(({ ..at, offset: end, }, Downstream, goal))
   }
-  let key = (items.key)(j)
+  let (first, end) = (self.beside)(j)
+  let key = if end - first > 1 && self.node((items.key)(j)) is Some(_) {
+    let mut best : (Float, Int32)? = None
+    for item in (items.shown)() {
+      if item.0 >= first &&
+        item.0 < end &&
+        driver.settled_node(item.1) is Some(shown) {
+        let r = shown.rect_in(level)
+        let x = left + goal
+        let far = (r.x - x).max(x - r.x - r.w).max(0.0)
+        if !(best is Some((least, _)) && least <= far) {
+          best = Some((far, item.0))
+        }
+      }
+    }
+    (items.key)(best.map_or(j, best => best.1))
+  } else {
+    (items.key)(j)
+  }
   guard self.node(key) is Some(node) &&
     driver.settled_node(node) is Some({ map, layout_rect: box, }) else {
     return None
@@ -804,7 +838,10 @@ fn DocView::paint(self : DocView, shaper : &@engine.TextLayoutPort) -> Unit {
   }
   for item in (items.shown)() {
     let (i, id) = item
-    guard i >= from.0 && i <= to.0 && !(focused && i == focus.0) else {
+    guard i >= from.0 &&
+      i <= to.0 &&
+      !(focused && i == focus.0) &&
+      (self.draws)(i) else {
       continue
     }
     driver.scene.paint_text_selection(

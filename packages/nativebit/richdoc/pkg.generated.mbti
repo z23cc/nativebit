@@ -46,6 +46,14 @@ pub(all) enum Align {
 }
 
 #derive(Eq, @debug.Debug)
+pub struct Area {
+  top : Int32
+  left : Int32
+  bottom : Int32
+  right : Int32
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum Atom {
   Picture(Picture)
   Mention(Mention)
@@ -144,6 +152,8 @@ pub fn Editor::can(Self, Command) -> Bool
 pub fn Editor::can_redo(Self) -> Bool
 pub fn Editor::can_undo(Self) -> Bool
 pub fn Editor::cancel(Self) -> Update?
+pub fn Editor::cell(Self, UInt64) -> (Int32, Int32, Int32)?
+pub fn Editor::cells(Self, Int32) -> Area?
 pub fn Editor::commit(Self, String?, at_ms~ : UInt64) -> Update?
 pub fn Editor::compose(Self, String, caret~ : (Int32, Int32), at_ms~ : UInt64) -> Update?
 pub fn Editor::composition(Self) -> (Pos, Pos)?
@@ -164,6 +174,7 @@ pub fn Editor::selected_in(Self, UInt64) -> (Int32, Int32)?
 pub fn Editor::selection(Self) -> Selection
 pub fn Editor::shown(Self, UInt64) -> Shown?
 pub fn Editor::style(Self) -> Style
+pub fn Editor::text(Self, UInt64) -> Inlines?
 pub fn Editor::undo(Self) -> Update?
 
 #derive(Eq, @debug.Debug)

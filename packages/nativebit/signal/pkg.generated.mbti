@@ -916,7 +916,7 @@ pub fn SceneDriver::discard_pending_input(Self) -> Int32
 pub fn SceneDriver::dismiss_popups(Self) -> Bool
 pub fn SceneDriver::dismiss_window_popups(Self, Array[@engine.PopupPacket]) -> Unit
 pub fn SceneDriver::dispatch_log(Self) -> DispatchLog
-pub fn SceneDriver::doc_view(Self, NodeHandle, NodeHandle, VarListHandle, items~ : () -> TextItems, selection~ : () -> (TextPoint, TextPoint), select~ : (TextPoint, TextPoint) -> Unit, hold~ : (TextPoint, TextPoint) -> Unit, held~ : () -> (TextPoint, TextPoint), click_on~ : (TextPoint, UInt32) -> (() -> Unit)?) -> DocView
+pub fn SceneDriver::doc_view(Self, NodeHandle, NodeHandle, VarListHandle, items~ : () -> TextItems, selection~ : () -> (TextPoint, TextPoint), select~ : (TextPoint, TextPoint) -> Unit, hold~ : (TextPoint, TextPoint) -> Unit, held~ : () -> (TextPoint, TextPoint), click_on~ : (TextPoint, UInt32) -> (() -> Unit)?, beside? : (Int32) -> (Int32, Int32), draws? : (Int32) -> Bool) -> DocView
 pub fn SceneDriver::drag_destination(Self, Float, Float) -> (UInt32, Float, Float)?
 pub fn SceneDriver::drag_out(Self, DragPayload, (DragResult) -> Unit) -> Bool
 pub fn SceneDriver::drag_pending(Self) -> Bool

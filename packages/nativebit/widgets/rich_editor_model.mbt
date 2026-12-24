@@ -6,6 +6,7 @@
 struct RichEditor {
   driver : @signal.SceneDriver
   doc : @richdoc.Editor
+  layer : RichLayer
   host : HostText
   /// Bumped with every change of the document and of the selection.
   rev : @signal.Signal[Int32]
@@ -53,6 +54,7 @@ pub fn RichEditor::new(
   {
     driver,
     doc,
+    layer: RichLayer(doc),
     host: HostText(doc),
     rev: scope.signal(0),
     log: scope.signal(@engine.VarListEditLog::empty()),
@@ -229,6 +231,7 @@ fn RichEditor::show(
   own~ : Bool = true,
 ) -> Unit {
   let edits = update.map_or([], update => update.edits)
+  let splices = update.map_or([], update => self.layer.follow(update))
   // As the ends of a selection.
   self.held = edits.fold(init=self.held, (held, edit) => {
     let (from, to) = held
@@ -248,7 +251,7 @@ fn RichEditor::show(
   if lost && self.field is Some(field) {
     self.driver.composition_ended(field, kept~)
   }
-  if update is Some({ splices, .. }) && !splices.is_empty() {
+  if !splices.is_empty() {
     // All of them are kept for the list to see, or it would start anew.
     let max_keep = splices.length().max(64)
     self.log.update(log => {

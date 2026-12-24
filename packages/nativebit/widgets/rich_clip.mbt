@@ -137,9 +137,7 @@ fn RichEditor::paste_link(
   let words = match self.doc.selection() {
     Range(a, b) if a.text == b.text && a != b =>
       self.doc
-      .index_of(a.text)
-      .bind(i => self.doc.block(i))
-      .bind(block => block.body.inlines())
+      .text(a.text)
       .map(all => {
         all.slice(a.offset.min(b.offset), a.offset.max(b.offset)).plain_text()
       })
@@ -166,10 +164,8 @@ fn RichEditor::link_at(
   point : @signal.TextPoint,
 ) -> @richdoc.Link? {
   let { text, offset, } = self.source_pos(point)
-  guard self.doc.index_of(text) is Some(i) &&
-    self.doc.block(i) is Some(block) &&
-    block.body.inlines() is Some(all) else {
-    return None
-  }
-  all.style_at(offset).bind(style => style.link)
+  self.doc
+  .text(text)
+  .bind(all => all.style_at(offset))
+  .bind(style => style.link)
 }

@@ -106,11 +106,14 @@ fn RichEditor::ask(self : RichEditor, typed : String) -> Unit {
 }
 
 ///|
-/// The text of a paragraph or a heading. Any other block has none here.
+/// The text of a paragraph, a heading or a cell. Code has none here.
 fn RichEditor::line(self : RichEditor, id : UInt64) -> @richdoc.Inlines {
-  match self.doc.index_of(id).bind(i => self.doc.block(i)) {
-    Some({ body: Paragraph(text) | Heading(_, text), .. }) => text
-    _ => @richdoc.Inlines::new("")
+  let holder = self.doc.index_of(id).bind(i => self.doc.block(i))
+  if !(holder is Some({ body: Code(_, _), .. })) &&
+    self.doc.text(id) is Some(text) {
+    text
+  } else {
+    @richdoc.Inlines::new("")
   }
 }
 

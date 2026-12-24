@@ -236,7 +236,8 @@ fn Table::named(
 
 ///|
 /// A rectangle of cells, from its first to its last row and column.
-priv struct Area {
+#derive(Eq, Debug)
+pub struct Area {
   top : Int32
   left : Int32
   bottom : Int32

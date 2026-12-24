@@ -162,8 +162,10 @@ pub fn Ui::rich_editor(
     driver.set_ax_label(field, label) |> ignore
   }
   let focused = driver.watch_focus(field)
+  let { layer, .. } = editor
   let rows : RichRows = {
     ui: self,
+    scope: sc,
     editor,
     padding,
     placeholder,
@@ -173,6 +175,7 @@ pub fn Ui::rich_editor(
     read_only,
     cells: Map([]),
     leaves: Map([]),
+    grids: Map([]),
     sources: Map([]),
     over_link: () => false,
   }
@@ -193,13 +196,13 @@ pub fn Ui::rich_editor(
     viewport_h=sc.graph().untrack(inside).to_double(),
     () => {
       editor.log.get() |> ignore
-      editor.doc.count()
+      layer.row_at(editor.doc.count())
     },
     (sc, row, i) => rows.row(sc, row, i),
     edit_log=() => editor.log.get(),
     initial_est_pt=40.0,
     overscan_pt=400.0,
-    row_key=i => editor.doc.block(i).map_or(0UL, block => block.id),
+    row_key=i => layer.key(i),
   )
   list.keep_focus(driver)
   // The field is the one stop of Tab.
@@ -241,6 +244,8 @@ pub fn Ui::rich_editor(
       }
       Some(() => open(link))
     },
+    beside=i => layer.beside(i),
+    draws=i => editor.draws_in(layer.id(i)),
   )
   sc.effect(() => {
     let height = inside()
@@ -306,11 +311,37 @@ fn RichEditor::ends(self : RichEditor) -> (@richdoc.Pos, @richdoc.Pos) {
 }
 
 ///|
+/// The place in the first or the last cell for the start or the end of a table.
+fn RichEditor::in_cell(self : RichEditor, pos : @richdoc.Pos) -> @richdoc.Pos {
+  let doc = self.doc
+  guard doc.cell(pos.text) is None &&
+    doc.index_of(pos.text) is Some(i) &&
+    doc.block(i) is Some({ body: Table({ rows, columns, .. } as table), .. }) else {
+    return pos
+  }
+  if pos.offset == 0 {
+    { text: table.cell(0, 0), offset: 0, }
+  } else {
+    let text = table.cell(rows.length() - 1, columns.length() - 1)
+    { text, offset: doc.text(text).map_or(0, text => text.length()), }
+  }
+}
+
+///|
+/// Whether the selection is drawn in a text. Cells are selected as a whole, unless all of it is in
+/// one of them.
+fn RichEditor::draws_in(self : RichEditor, id : UInt64) -> Bool {
+  self.doc.cell(id) is None ||
+  (self.doc.selection() is Range(a, b) && a.text == b.text)
+}
+
+///|
 /// A place in what is drawn of its block.
 fn RichEditor::shown_point(
   self : RichEditor,
   pos : @richdoc.Pos,
 ) -> @signal.TextPoint {
+  let pos = self.in_cell(pos)
   {
     key: pos.text,
     offset: match self.doc.shown(pos.text) {
@@ -346,6 +377,9 @@ fn RichEditor::reveal(self : RichEditor) -> Unit {
 /// Where the caret is drawn.
 fn RichView::caret(self : RichView) -> @signal.TextCaret? {
   let editor = self.editor
+  guard editor.draws_in(editor.shown_point(editor.ends().1).key) else {
+    return None
+  }
   let marked = editor.doc
     .composition()
     .map(range => {
@@ -366,6 +400,12 @@ fn RichView::key(self : RichView, ev : @signal.KeyInput) -> Bool {
   let shift = (ev.mods & @engine.mod_shift) != 0U
   let places = self.places
   match ev.selector {
+    s if s == @engine.sel_move_up => self.line(false, extends=false)
+    s if s == @engine.sel_move_down => self.line(true, extends=false)
+    s if s == @engine.sel_move_up_and_modify_selection =>
+      self.line(false, extends=true)
+    s if s == @engine.sel_move_down_and_modify_selection =>
+      self.line(true, extends=true)
     0U => if !self.arrow(ev) { return false }
     s if s == @engine.sel_move_left => self.step(false, extends=false)
     s if s == @engine.sel_move_right => self.step(true, extends=false)
@@ -377,12 +417,6 @@ fn RichView::key(self : RichView, ev : @signal.KeyInput) -> Bool {
       self.step(false, extends=shift, word=true)
     s if s == @engine.sel_move_word_right =>
       self.step(true, extends=shift, word=true)
-    s if s == @engine.sel_move_up => places.line(false, extends=false)
-    s if s == @engine.sel_move_down => places.line(true, extends=false)
-    s if s == @engine.sel_move_up_and_modify_selection =>
-      places.line(false, extends=true)
-    s if s == @engine.sel_move_down_and_modify_selection =>
-      places.line(true, extends=true)
     s if s == @engine.sel_move_to_beginning_of_line =>
       places.line_end(false, extends=shift)
     s if s == @engine.sel_move_to_end_of_line =>
@@ -406,10 +440,20 @@ fn RichView::key(self : RichView, ev : @signal.KeyInput) -> Bool {
 }
 
 ///|
-/// Tab changes the level in a list and types itself in code. Else it is for the window.
+/// Tab goes to the next cell in a table, changes the level in a list and types itself in code. Else
+/// it is for the window.
 fn RichView::tab(self : RichView, back : Bool) -> Bool {
   let { doc, .. } = self.editor
   let (anchor, focus) = self.editor.ends()
+  if doc.cell(focus.text) is Some(_) {
+    let moved = self.editor.run(
+      Table(if back { PreviousCell } else { NextCell }),
+    )
+    if moved {
+      self.editor.reveal()
+    }
+    return moved
+  }
   guard !self.editor.is_locked() &&
     doc.index_of(anchor.text) is Some(i) &&
     doc.block(i) is Some(block) else {
@@ -451,8 +495,7 @@ fn RichView::arrow(self : RichView, ev : @signal.KeyInput) -> Bool {
         return false
       }
     k if (k == @engine.vk_up || k == @engine.vk_down) &&
-      (mods == 0U || mods == @engine.mod_ctrl) =>
-      self.places.line(forward, extends~)
+      (mods == 0U || mods == @engine.mod_ctrl) => self.line(forward, extends~)
     _ => return false
   }
   true
@@ -513,7 +556,14 @@ fn RichView::edge(self : RichView, last : Bool) -> @richdoc.Pos {
   let doc = self.editor.doc
   // A document has a block.
   let block = doc.block(if last { doc.count() - 1 } else { 0 }).unwrap()
-  { text: block.id, offset: if last { block.extent() } else { 0 }, }
+  self.editor.in_cell({
+    text: block.id,
+    offset: if last {
+      block.extent()
+    } else {
+      0
+    },
+  })
 }
 
 ///|
@@ -533,6 +583,62 @@ fn RichView::go(self : RichView, pos : @richdoc.Pos, extends~ : Bool) -> Unit {
 }
 
 ///|
+/// Moves the end of a selection of cells by as many rows and columns, within the table. Back at its
+/// first cell the text of that is selected. `false` when no cells are selected.
+fn RichView::move_corner(
+  self : RichView,
+  rows : Int32,
+  columns : Int32,
+) -> Bool {
+  let doc = self.editor.doc
+  guard doc.selection() is Range(anchor, focus) &&
+    anchor.text != focus.text &&
+    doc.cell(anchor.text) is Some(_) &&
+    doc.cell(focus.text) is Some((i, row, column)) &&
+    doc.block(i) is Some({ body: Table(table), .. }) else {
+    return false
+  }
+  let text = table.cell(
+    (row + rows).clamp(min=0, max=table.rows.length() - 1),
+    (column + columns).clamp(min=0, max=table.columns.length() - 1),
+  )
+  let from : @richdoc.Pos = { text, offset: 0, }
+  let (anchor, focus) = if text == anchor.text {
+    let offset = doc.text(text).map_or(0, text => text.length())
+    (from, { ..from, offset, })
+  } else {
+    (anchor, from)
+  }
+  self.editor.select(anchor, focus) |> ignore
+  true
+}
+
+///|
+/// Moves the caret with `f`. In a table that is the first or the last block it has nowhere to go from
+/// the edge, and the table is selected. Enter adds a paragraph then.
+fn RichView::leave(self : RichView, f : () -> Unit) -> Unit {
+  let { doc, .. } = self.editor
+  let was = doc.selection()
+  f()
+  if was == doc.selection() &&
+    was is Range(anchor, focus) &&
+    anchor == focus &&
+    doc.cell(focus.text) is Some((i, _, _)) &&
+    doc.block(i) is Some({ id, .. }) {
+    self.go({ text: id, offset: 0, }, extends=false)
+  }
+}
+
+///|
+fn RichView::line(self : RichView, forward : Bool, extends~ : Bool) -> Unit {
+  if !extends {
+    self.leave(() => self.places.line(forward, extends~))
+  } else if !self.move_corner(if forward { 1 } else { -1 }, 0) {
+    self.places.line(forward, extends~)
+  }
+}
+
+///|
 /// Moves the caret by a character or a word. A selection ends on the side that it moves to.
 fn RichView::step(
   self : RichView,
@@ -540,13 +646,32 @@ fn RichView::step(
   extends~ : Bool,
   word~ : Bool = false,
 ) -> Unit {
+  if !extends {
+    self.leave(() => self.step_by(forward, extends~, word~))
+    return
+  }
+  // The columns are in the direction of the view.
+  let is_rtl = self.editor.driver.direction(self.field.scope()) is Rtl
+  if !self.move_corner(0, if forward != is_rtl { 1 } else { -1 }) {
+    self.step_by(forward, extends~, word~)
+  }
+}
+
+///|
+fn RichView::step_by(
+  self : RichView,
+  forward : Bool,
+  extends~ : Bool,
+  word~ : Bool,
+) -> Unit {
   if self.places.visual_step(forward, extends~, word~) {
     return
   }
   let doc = self.editor.doc
   let (anchor, focus) = self.editor.ends()
   let order = (pos : @richdoc.Pos) => {
-    (doc.index_of(pos.text).unwrap_or(0), pos.offset)
+    let { text, offset, } = self.editor.in_cell(pos)
+    (self.editor.layer.index_of(text).unwrap_or(0), offset)
   }
   let from = if extends || (order(focus) > order(anchor)) == forward {
     focus
@@ -571,40 +696,42 @@ fn RichView::beside(
   forward : Bool,
   word : Bool,
 ) -> @richdoc.Pos {
-  let doc = self.editor.doc
-  guard doc.index_of(pos.text) is Some(i) && doc.block(i) is Some(block) else {
-    return pos
-  }
-  if pos.offset != (if forward { block.extent() } else { 0 }) {
-    let text = block.body.inlines().map_or("\u{FFFC}", text => text.text())
+  let { doc, layer, .. } = self.editor
+  let at = self.editor.in_cell(pos)
+  guard layer.index_of(at.text) is Some(i) else { return pos }
+  let text = doc.text(at.text).map_or("\u{FFFC}", text => text.text())
+  if at.offset != (if forward { text.length() } else { 0 }) {
     let next = match (forward, word) {
       (true, true) => @engine.next_word_boundary
       (true, false) => @graphemes.next_boundary
       (false, true) => @engine.prev_word_boundary
       (false, false) => @graphemes.prev_boundary
     }
-    return { ..pos, offset: next(text, pos.offset), }
+    return { ..at, offset: next(text, at.offset), }
   }
-  match doc.block(if forward { i + 1 } else { i - 1 }) {
-    Some(next) => {
-      let is_far = next.body.inlines() is None
-      {
-        text: next.id,
-        offset: if forward == is_far {
-          next.extent()
-        } else {
-          0
-        },
-      }
-    }
-    None => pos
+  let next = if forward { i + 1 } else { i - 1 }
+  guard next >= 0 && next < layer.text_at(doc.count()) else { return pos }
+  let id = layer.id(next)
+  match doc.text(id) {
+    Some(text) => { text: id, offset: if forward { 0 } else { text.length() }, }
+    // All of an atom.
+    None => { text: id, offset: if forward { 1 } else { 0 }, }
   }
 }
 
 ///|
 fn RichView::delete_word(self : RichView, forward : Bool) -> Unit {
-  let (_, focus) = self.editor.ends()
-  self.delete_to(Some(self.beside(focus, forward, true)))
+  let { doc, .. } = self.editor
+  let (anchor, focus) = self.editor.ends()
+  let to = self.beside(focus, forward, true)
+  // Two cells do not join, and nothing joins a cell.
+  if anchor == focus &&
+    to.text != focus.text &&
+    [to.text, focus.text].iter().any(id => doc.cell(id) is Some(_)) {
+    self.editor.run(if forward { Delete } else { Backspace }) |> ignore
+  } else {
+    self.delete_to(Some(to))
+  }
 }
 
 ///|

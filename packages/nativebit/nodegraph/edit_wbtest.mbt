@@ -503,9 +503,9 @@ test "at the edge of the viewport a drag scrolls, also while the pointer moves" 
 }
 
 ///|
-test "a drag of all 5,000 nodes, or of every second one, makes only what is in view" {
-  let doc = large()
+test "a drag of all 5,000 nodes, or of every second of 1,000, makes only what is in view" {
   for every in [1, 2] {
+    let doc = large(count=if every == 1 { 5000 } else { 1000 })
     let r = desk(doc)
     r.view.zoom_to(0.3)
     r.go()

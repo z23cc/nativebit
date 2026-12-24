@@ -240,7 +240,7 @@ fn split(
   |> ignore
   // Freeze the container together with the accepted grip at Down.
   let mut origin = (0.5, 0.0)
-  ui.driver.on_drag(grip, ev => {
+  ui.driver.on_drag(grip, touch_x=horizontal, touch_y=!horizontal, ev => {
     drag.set(ev.phase is (Down | Move))
     match ev.phase {
       Down => {

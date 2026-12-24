@@ -271,7 +271,7 @@ pub fn Ui::panels(
     )
     let mut drag : (Array[Panel], Array[Float], Float)? = None
     let mut last : @signal.DragPress? = None
-    self.driver.on_drag(grip, e => {
+    self.driver.on_drag(grip, touch_x=!vertical, touch_y=vertical, e => {
       let delta = if vertical { e.window_y } else { e.window_x }
       match e.phase {
         Down => if can() { drag = Some((panels().copy(), sizes.peek(), delta)) }

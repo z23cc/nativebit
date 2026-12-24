@@ -475,3 +475,21 @@ test "window focus loss or Tab cancels drag once and disarms the release click" 
     assert_eq(clicks.val, 0)
   }
 }
+
+///|
+test "touch directions come from the winning drag without sending a press" {
+  let (d, node, _) = native_fixture()
+  let called = Ref(0)
+  let handler = (_ : @signal.DragEvent) => called.val += 1
+  assert_true(d.on_drag(node, handler, touch_y=true))
+  assert_true(d.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_))
+  let r = d.scene().abs_rect(node.id()).unwrap()
+  let hit = () => d.touch_axes(r.x + 4, r.y + 4)
+  assert_eq(hit(), 2)
+  assert_true(d.on_drag(node, handler, touch_x=true, touch_y=true))
+  assert_eq(hit(), 3)
+  assert_true(d.on_drag(node, handler))
+  assert_eq(hit(), 0)
+  assert_eq(called.val, 0)
+  assert_false(d.dragging())
+}

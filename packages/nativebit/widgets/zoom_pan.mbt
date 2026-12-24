@@ -756,7 +756,7 @@ fn Ui::zoom_drag(
     }
   })
   |> ignore
-  driver.on_drag(root, e => {
+  driver.on_drag(root, touch_x=true, touch_y=true, e => {
     match e.phase {
       Down => from = None
       Move => if enabled() { follow(e) }

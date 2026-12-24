@@ -360,7 +360,7 @@ pub fn Ui::range_slider(
       move_to(d, slider_from_fraction(f, min, spec.max, step))
     }
   }
-  self.driver.on_drag(node, ev => {
+  self.driver.on_drag(node, touch_x=!vertical, touch_y=vertical, ev => {
     match (ev.phase, drag.peek()) {
       (Down, _) => {
         let now = pair()

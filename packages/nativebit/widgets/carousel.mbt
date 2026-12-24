@@ -92,6 +92,14 @@ pub fn Ui::carousel(
     flex_shrink: 0.0,
     overflow: Clip,
   })
+  self.driver.on_drag(view, touch_x=true, e => {
+    let dx = self.inline_delta(sc, e.x - e.start_x)
+    if e.phase is Up && dx.abs() >= 24 && dx.abs() > (e.y - e.start_y).abs() {
+      self.driver.claim_drag() |> ignore
+      step(if dx < 0 { 1 } else { -1 })
+    }
+  })
+  |> ignore
   let width = self.driver.watch_layout(view)
   let slide_keys = part_key(key, 0x4352534CUL)
   let mut shown = -1

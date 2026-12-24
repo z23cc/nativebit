@@ -122,11 +122,28 @@ impl @runtime_abi.BundlePort for App with fn mount(self, _, _) {
     })
     port.link_address(read, "/help") |> ignore
     let hot = driver.watch_hover(read)
-    ui.surface(sc, page.viewport, layout={
+    let value = sc.signal(0.5)
+    ui.slider(sc, page.viewport, 811UL, "Gain", () => value.get(), v => {
+      value.set(v)
+    })
+    |> ignore
+    let map = ui.surface(sc, page.viewport, layout={
       ..@engine.LayoutStyle::default().with_h(Pt(500.0)),
       flex_shrink: 0,
     })
+    driver.on_pinch(map, e => {
+      if e.phase is Changed {
+        scale.val *= e.factor
+      }
+      true
+    })
     |> ignore
+    driver.on_rotate(map, e => {
+      angle.val += e.degrees
+      true
+    })
+    |> ignore
+    gain_value.val = () => value.peek()
     let login = @signal.TextBuffer::new(sc)
     let name = ui.text_input(sc, root, 812UL, login, label="Login")
     port.field_purpose(name, "login", @signal_page.username_field) |> ignore
@@ -677,4 +694,19 @@ let toggle_menu : Ref[() -> Unit] = Ref(() => ())
 #export_name("toggle_menu")
 pub fn toggle() -> Unit {
   (toggle_menu.val)()
+}
+
+///|
+#export_name("nb_wb_touch_axes")
+pub fn nb_wb_touch_axes(x : Float, y : Float) -> Int32 {
+  driver.touch_axes(x, y)
+}
+
+///|
+let gain_value : Ref[() -> Double] = Ref(() => 0.0)
+
+///|
+#export_name("gain")
+pub fn gain() -> Double {
+  (gain_value.val)()
 }

@@ -85,3 +85,15 @@ fn read_paste(
     }
   })
 }
+
+///|
+/// Export as nb_wb_touch_axes so the browser can decide before any pointer
+/// event changes the value of a slider or the focus of an editor.
+pub fn[A] SignalWebEntry::touch_axes(
+  self : SignalWebEntry[A],
+  x : Float,
+  y : Float,
+) -> Int32 {
+  guard self.web is Some(web) else { return 0 }
+  web.driver().touch_axes(x, y)
+}

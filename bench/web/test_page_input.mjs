@@ -138,6 +138,7 @@ for (const engine of engines) {
     assert.deepEqual(states,{edits:[[1,"alice"],[2,"fixture-only"],[2,"second"]],stray:"",held:"",masked:true,
       restored:true,mode:"text",open:true,plain:true,native:true,allowed:true,blocked:true,
       empty:[1,""],denied:[2,""],missing:[3,""]});
+    await checkPairs(page);
     await checkDriver(page);
     console.log("PAGE_INPUT_PASS",engine.name());
   } finally {await browser.close();}
@@ -246,5 +247,60 @@ async function checkDriver(page) {
   await page.mouse.move(x,box.y-2);
   await settle();
   assert.equal(await under(box.y-2-y),false,"clipped half");
+  const slider=await page.locator('[aria-label="Gain"]').first().boundingBox({timeout:3000});
+  const sx=Math.floor(slider.x+slider.width/2),sy=Math.floor(slider.y+slider.height/2);
+  const value=()=>page.evaluate(()=>mobile.app.exports.gain());
+  const [,offset]=await move(["down",1,sx,sy],["move",1,sx+40,sy],["move",1,sx+40,sy-80],["up",1,sx+40,sy-80]);
+  const v=await value();
+  assert.ok(v>0.5 && offset===scrolled,JSON.stringify({v,offset,scrolled}));
+  const [,down]=await move(["down",1,sx,sy],["move",1,sx,sy-20],["move",1,sx+90,sy-25],["up",1,sx+90,sy-25]);
+  assert.ok(await value()===v && down>offset,JSON.stringify({v,down,offset}));
+  const [, ,zoom,angle]=await move(["down",1,80,140],["down",2,100,140],["move",2,80,180],["up",1,80,140],["up",2,80,180]);
+  assert.deepEqual([zoom,angle],[2,-90]);
   assert.deepEqual(errors,[]);
+}
+
+// Check the wire phases as well as the values observed by the real Web driver.
+async function checkPairs(page) {
+  const trials=await page.evaluate(()=>{
+    const {events,input}=fixture;
+    const canvas=document.querySelector("canvas");
+    input.imports.sync_ime_model(0,0,0,"",0,0,0,0);
+    events.length=0;
+    const at=(type,id,x,y)=>canvas.dispatchEvent(new PointerEvent(type,{
+      pointerType:type==="lostpointercapture"?"":"touch",pointerId:id,isPrimary:id===1,
+      clientX:x,clientY:y,cancelable:true,bubbles:true,
+    }));
+    const results=[];
+    for (const end of ["pointerup","pointercancel","lostpointercapture"]) {
+      for (const first of [1,2]) {
+        at("pointerdown",1,30,40);
+        at("pointermove",1,30,20);
+        at("pointerdown",2,40,20);
+        at("pointermove",2,30,40);
+        at("pointerdown",3,60,40);
+        at("pointerup",3,60,40);
+        at(end,first,30,40);
+        const trace=events.splice(0).filter(e=>e[0]==="nb_wb_push_scroll");
+        at("pointermove",3-first,110,60);
+        at("pointerup",3-first,110,60);
+        const rest=events.splice(0);
+        at("pointerdown",1,10,10);
+        at("pointerup",1,10,10);
+        const tap=events.splice(0).filter(e=>e[0]==="nb_wb_push_pointer").map(e=>e[3]);
+        results.push({end,first,trace,rest,tap});
+      }
+    }
+    return results;
+  });
+  for (const {end,first,trace,rest,tap} of trials) {
+    const finish=end==="pointerup"?4:5;
+    assert.deepEqual(trace.map(e=>[e[8],e[6]]),[
+      [0,2],[0,3],[0,5],[32768,2],[8192,2],[32768,3],[8192,3],[32768,finish],[8192,finish],
+    ],end+" "+first);
+    assert.deepEqual(trace[5].slice(1,5),[30,30,0,2]);
+    assert.deepEqual(trace[6].slice(1,5),[30,30,0,-90]);
+    assert.deepEqual(rest,[]);
+    assert.deepEqual(tap,[0,2,1]);
+  }
 }

@@ -233,27 +233,32 @@ fn Ui::color_track(
   if area {
     bind(thumb, y)
   }
-  self.driver.on_drag(node, ev => {
-    match ev.phase {
-      Cancel => {
+  self.driver.on_drag(
+    node,
+    touch_x=area || !vertical,
+    touch_y=area || vertical,
+    ev => {
+      match ev.phase {
+        Cancel => {
+          picker.end_for(id, false)
+          return
+        }
+        Down => if !picker.begin(Some(id), Drag) { return }
+        Move | Up => if !picker.owns(id) { return }
+      }
+      if !enabled() {
         picker.end_for(id, false)
         return
       }
-      Down => if !picker.begin(Some(id), Drag) { return }
-      Move | Up => if !picker.owns(id) { return }
-    }
-    if !enabled() {
-      picker.end_for(id, false)
-      return
-    }
-    let fx = slider_fraction(ev, false)
-    let fy = slider_fraction(ev, true)
-    let v = read().at(ch, if vertical { fy } else { fx })
-    picker.preview(if area { v.at(y, fy) } else { v })
-    if ev.phase is Up {
-      picker.end_for(id, true)
-    }
-  })
+      let fx = slider_fraction(ev, false)
+      let fy = slider_fraction(ev, true)
+      let v = read().at(ch, if vertical { fy } else { fx })
+      picker.preview(if area { v.at(y, fy) } else { v })
+      if ev.phase is Up {
+        picker.end_for(id, true)
+      }
+    },
+  )
   |> ignore
   node
 }

@@ -40,7 +40,7 @@ pub(all) struct DragPress {
 /// a drag never links any of it, and the pointer and key paths just see a `None` hook. The
 /// session itself is the driver's pointer session (rule F1); the hook keeps the handlers.
 priv struct DragHook {
-  handlers : Map[UInt64, (DragEvent) -> Unit]
+  handlers : Map[UInt64, ((DragEvent) -> Unit, Int32)]
   /// What else a node's session needs to go on, when its binder says.
   guards : Map[UInt64, () -> Bool]
   /// The field beside a drag node that a press in the node focuses (`SceneDriver::doc_view`).
@@ -107,7 +107,7 @@ fn SceneDriver::record_around(
 
 ///|
 fn SceneDriver::make_drag_hook(self : SceneDriver) -> DragHook {
-  let handlers : Map[UInt64, (DragEvent) -> Unit] = Map([])
+  let handlers : Map[UInt64, ((DragEvent) -> Unit, Int32)] = Map([])
   let guards : Map[UInt64, () -> Bool] = Map([])
   let hit_node = (x : Float, y : Float) => {
     let top = self.hit_accepted(x, y, false)
@@ -162,7 +162,8 @@ fn SceneDriver::make_drag_hook(self : SceneDriver) -> DragHook {
       })
     },
     deliver: (s, phase) => {
-      if handlers.get(pack_id(s.id)) is Some(h) && self.drag_hook is Some(hook) {
+      if handlers.get(pack_id(s.id)) is Some((h, _)) &&
+        self.drag_hook is Some(hook) {
         let ev = s.event(phase)
         // A handler may end another session, whose own handler then runs inside this one.
         let around = hook.running
@@ -200,10 +201,14 @@ fn SceneDriver::make_drag_hook(self : SceneDriver) -> DragHook {
 /// `invoke_app` and goes away with the node's `Scope`. With `on_action` on the same node, a release
 /// inside reports `Up` and then the click, as it does with an action on a descendant that was
 /// pressed; after `SceneDriver::claim_drag` or a `Cancel` the release clicks nothing.
+/// On a touchscreen, reserve the axes that should drag instead of scrolling.
+/// The stronger axis at the movement threshold decides for the entire gesture.
 pub fn SceneDriver::on_drag(
   self : SceneDriver,
   node : NodeHandle,
   handler : (DragEvent) -> Unit,
+  touch_x~ : Bool = false,
+  touch_y~ : Bool = false,
 ) -> Bool {
   guard self.owns_node(node) else { return false }
   let hook = match self.drag_hook {
@@ -229,7 +234,7 @@ pub fn SceneDriver::on_drag(
       }
     })
   }
-  hook.handlers[key] = handler
+  hook.handlers[key] = (handler, touch_x.to_int() | (touch_y.to_int() << 1))
   true
 }
 
@@ -307,4 +312,20 @@ pub fn SceneDriver::track_window_bounds(
       None
     }
   }
+}
+
+///|
+/// The touch axes of the innermost eligible drag at the press point, in
+/// window coordinates (bit 0 horizontal, bit 1 vertical). No press is sent.
+pub fn SceneDriver::touch_axes(
+  self : SceneDriver,
+  x : Float,
+  y : Float,
+) -> Int32 {
+  guard self.drag_hook is Some(hook) &&
+    (hook.start)(x, y, 0UL, 0U) is Some(s) &&
+    hook.handlers.get(pack_id(s.id)) is Some((_, axes)) else {
+    return 0
+  }
+  axes
 }

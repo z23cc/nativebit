@@ -477,7 +477,7 @@ pub fn Ui::slider(
     }
   })
   |> ignore
-  self.driver.on_drag(node, ev => {
+  self.driver.on_drag(node, touch_x=!vertical, touch_y=vertical, ev => {
     let fraction = () => {
       let f = slider_fraction(ev, vertical)
       if !vertical && self.driver.direction(sc) is Rtl {

@@ -466,7 +466,7 @@ pub fn Ui::inspector_geometry(
     geom_presented_color,
     p => geom_presented_color(p).with_opacity(0.16),
   )
-  self.driver.on_drag(vp_box, ev => {
+  self.driver.on_drag(vp_box, touch_x=true, touch_y=true, ev => {
     if ev.phase is Up {
       let inside = ev.x >= ev.rect.x &&
         ev.x <= ev.rect.x + ev.rect.w &&

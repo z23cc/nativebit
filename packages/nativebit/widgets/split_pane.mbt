@@ -318,7 +318,7 @@ pub fn Ui::split_pane(
   })
   |> ignore
   self.driver.bind_cursor(divider, _ => Some(ResizeColumn)) |> ignore
-  self.driver.on_drag(divider, ev => {
+  self.driver.on_drag(divider, touch_x=true, ev => {
     let dx = self.inline_delta(sc, ev.x - ev.start_x)
     match ev.phase {
       Down => apply(DragStart)

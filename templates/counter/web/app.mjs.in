@@ -1,11 +1,14 @@
 import { startApp, pastePng } from "./js/nb_web_host.mjs";
+import { connectPage } from "./js/page_input.mjs";
 import { connectStore } from "./js/store.mjs";
 
 try {
   await startApp(document.querySelector("#app"), document.querySelector("#mirror"),
     new URL("./web.wasm", import.meta.url), {
       debugGlobal: "__nbWebHost", pastePng,
-      setup: (ctx) => connectStore(ctx, "nativebit-dev-state", { devOnly: true }),
+      setup: ctx => connectPage(ctx, {
+        setup: page => connectStore(page, "nativebit-dev-state", { devOnly: true }),
+      }),
     });
 } catch (error) {
   const output = document.querySelector("#failure");

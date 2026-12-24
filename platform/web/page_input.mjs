@@ -29,7 +29,7 @@ export function connectPage(context, {setup} = {}) {
     target.addEventListener("pointermove",modality,true);
     target.addEventListener("pointerleave",crossing,true);
   }
-  input.bindPointers(mirror);
+  input.bindPointers(mirror, touchHandler(context));
   const anchor = id => mirror.querySelector('a[data-nb-id="' + id + '"]');
   function hit(el) {
     el.style.pointerEvents = !touch && el.hasAttribute("href") && hot.has(el.dataset.nbId) ? "auto" : "none";
@@ -158,4 +158,83 @@ export function connectPage(context, {setup} = {}) {
       hooks.dispose?.();
     },
   };
+}
+
+// Intercept only touch on the same planes that receive the ordinary pointer
+// stream. Keep the primary pointer's sequence, tap handling and IME deferral.
+function touchHandler(context) {
+  const {input, canvas} = context, {push} = input;
+  const contacts = new Map();
+  let pair, draining = false;
+  function geometry() {
+    const [a,b] = contacts.values();
+    const dx = b.x - a.x, dy = b.y - a.y;
+    return {x:(a.x+b.x)/2, y:(a.y+b.y)/2, dx, dy, distance:Math.hypot(dx,dy)};
+  }
+  function transform(phase) {
+    const next = phase === 3 ? geometry() : pair;
+    let factor = 1, degrees = 0;
+    if (phase === 3 && pair.distance && next.distance) {
+      factor = next.distance / pair.distance;
+      // Canvas y grows downwards. Use the signed short arc across ±180°.
+      degrees = Math.atan2(pair.dy*next.dx - pair.dx*next.dy,
+        pair.dx*next.dx + pair.dy*next.dy) * 180 / Math.PI;
+    }
+    const send = (value,tag) =>
+      push("nb_wb_push_scroll",next.x,next.y,0,value,1,phase,0,tag);
+    if (phase !== 3 || factor !== 1) send(factor,0x8000);
+    if (phase !== 3 || degrees !== 0) send(degrees,0x2000);
+    pair = phase < 4 ? next : null;
+  }
+  function fingers(e, pointer, finish, slop) {
+    const id = e.pointerId;
+    // A lost-capture event can have no pointerType. Its id still ends the pair.
+    if (e.type === "pointerdown" ? e.pointerType !== "touch" : !contacts.has(id)) return false;
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left, y = e.clientY - rect.top;
+    if (e.type === "pointerdown") {
+      if (!contacts.size && (e.isPrimary === false || pointer)) return false;
+      contacts.set(id,{x,y});
+      if (contacts.size === 1) {
+        fingers.axes = context.exports?.nb_wb_touch_axes?.(x,y) ?? 0;
+        return false;
+      }
+      e.preventDefault();
+      try { e.currentTarget.setPointerCapture(id); } catch {}
+      if (contacts.size === 2 && !draining) {
+        finish({pointerId:pointer.id,clientX:pointer.x+rect.left,clientY:pointer.y+rect.top},true);
+        pair = geometry();
+        transform(2);
+      }
+      return true;
+    }
+    if (e.type !== "pointermove") {
+      if (pair && [...contacts.keys()].slice(0,2).includes(id)) {
+        transform(e.type === "pointerup" ? 4 : 5);
+        draining = true;
+      }
+      contacts.delete(id);
+      const handled = draining || !!pair;
+      if (!contacts.size) draining = false;
+      return handled;
+    }
+    if (draining) return true;
+    contacts.set(id,{x,y});
+    if (pair) {
+      transform(3);
+      return true;
+    }
+    if (!fingers.axes) return false;
+    const dx = Math.abs(x-pointer.initialX), dy = Math.abs(y-pointer.initialY);
+    if (Math.hypot(dx,dy) < slop) return true;
+    const drag = fingers.axes & (dx > dy ? 1 : 2);
+    fingers.axes = 0;
+    if (drag) {
+      pointer.scrolling = false;
+      pointer.deferDown = false;
+      pointer.send(pointer.initialX,pointer.initialY,0,0);
+    }
+    return false;
+  }
+  return fingers;
 }

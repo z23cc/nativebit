@@ -481,7 +481,7 @@ fn Editor::pointer(self : Editor, sc : @signal.Scope) -> Unit {
     }
   })
   |> ignore
-  driver.on_drag(self.root, e => {
+  driver.on_drag(self.root, touch_x=true, e => {
     let x = (e.x - e.rect.x).to_double() - Header
     let y = (e.y - e.rect.y).to_double() - Ruler
     match e.phase {

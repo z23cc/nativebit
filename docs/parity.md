@@ -108,7 +108,7 @@
 | Scroll area、Scrollbar | 有 | `Ui::scroll_area`、`Ui::scrollbar` 支持双轴滚动条和键盘翻页，`SceneDriver::watch_scroll` 读取位置、尺寸和边界，支持平滑定位 |
 | Drag and drop、Sortable | 有 | `Ui::draggable`、`Ui::drop_target` 在窗口内传递类型化数据。拖出窗口时，`external` 可提供 `Text`、`Url` 或 `Data(Png/Files)`，`on_end` 收到 `Copied`、`Cancelled` 或 `Unsupported`。桌面拖出只允许复制，文件须已存在。如需移交文件，应用可在收到 `Copied` 后自行删除原件。Web 画布捕获指针后无法补发可信的 `dragstart`，返回 `Unsupported`，仍可拖回窗口。`Ui::sortable` 支持列表、网格和同组跨列表拖动，空格拾取和放下，方向键移动，Esc 取消。 |
 | Cursor styles | 有 | `SceneDriver::bind_cursor` 按节点和位置指定 16 种光标，见[鼠标光标](headless.md#鼠标光标)。Windows 没有抓取手形 |
-| Swipe row | 有 | `Ui::swipe_row`，两侧操作，`full_swipe` 打开后滑到底直接执行，每个列表只开一行；行尾“…”菜单给键盘和 AX 同样的操作。用鼠标按住拖动，触控板横向轻扫还不支持 |
+| Swipe row | 有 | `Ui::swipe_row`，两侧操作，`full_swipe` 打开后滑到底直接执行，每个列表只开一行；行尾“…”菜单给键盘和 AX 同样的操作。鼠标拖动或 Web 单指横滑，触控板横向轻扫还不支持 |
 | 绝对定位 | 有 | 子项用 `with_absolute` 脱离排版，按父框内边框定位，支持点数、百分比和局部 `z` 顺序 |
 | 宽高比 | 有 | `with_aspect(3)` 用已知边长推算另一边 |
 | 自定义测量 | 有 | 没有子节点的盒子可用 `with_measure` 提供内容尺寸 |
@@ -163,9 +163,9 @@
 | 透视 | 有 | [翻转卡片](turn.md#翻转卡片)随动画或滚动绕三轴转动，按中心深度排序，相交的面不切开。目录第 312 页 |
 | Rotation | 有 | `Ui::turn` [旋转或倾斜](turn.md)节点和里面的内容，可带弹簧动画，见目录第 312 页。宿主视图不能转 |
 | Pointer lock | 有 | 桌面和 Web 可[锁定指针](images.md#锁定指针)，按 Esc 释放。Web 需用户手势和宿主授权 |
-| Zoom pan、Media viewer | 有 | `Ui::zoom_pan`、`Ui::zoom_controls`、`Ui::media_viewer`，见[图片与画布](images.md#缩放与平移)。任意节点用 `on_pinch` 接收捏合，macOS 另有双指轻点两次、`on_rotate` 旋转和 `on_pressure` 压力 |
+| Zoom pan、Media viewer | 有 | `Ui::zoom_pan`、`Ui::zoom_controls`、`Ui::media_viewer`，见[图片与画布](images.md#缩放与平移)。任意节点用 `on_pinch` 接收捏合，[Web 触摸](images.md#web-触摸)支持双指捏合、`on_rotate` 旋转和 `on_drag` 分轴拖动。macOS 支持捏合、旋转、双指轻点两次和 `on_pressure` 压力 |
 | Timeline | 有 | [时间线编辑器](timeline.md)，见目录第 305 页。Shift 扩选不能反向收缩，触控板轻微横移可能拦截页面滚动，Windows 读屏尚不能跟随活动片段 |
-| Node graph | 有 | [节点图](node-graph.md)可以浏览、缩放、检查规则，`node_editor` 用鼠标、键盘和读屏软件选择、移动和连线，见目录第 308 页。触摸还不能拖动节点 |
+| Node graph | 有 | [节点图](node-graph.md)可以浏览、缩放、检查规则，`node_editor` 用鼠标、键盘和读屏软件选择、移动和连线，见目录第 308 页。接入 [Web 触摸](images.md#web-触摸)后可用手指拖动节点 |
 | Shader | 有 | `Ui::effect` 由显卡逐像素执行用 MoonBit 写的效果，见[自写效果](effects.md)和目录第 311 页。[画面采样](effects.md#读取画面)可读子树、父层、上一帧和转场两端。支持 Metal、D3D11、WebGL 2 和 GLES 3 |
 | Video | 有 | [`Ui::video`](video.md) 支持封面、定位、变速、循环和静音，见目录第 309 页。编码格式取决于系统，Web 跨域视频需允许 CORS，Windows 仅在 WARP 上验证 |
 | 外部 GPU 帧 | 有 | [`Ui::frames`](video.md#外部帧) 复用视频表面。macOS 接 IOSurface 或 CVPixelBuffer，Windows 接共享 D3D11 纹理，Web 接 VideoFrame 或 ImageBitmap，Linux 只接同上下文的 GLES 3.1 纹理 |

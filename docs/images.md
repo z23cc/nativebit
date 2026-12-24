@@ -397,9 +397,17 @@ function setup(context) {
 
 ## 触控板
 
-在节点上注册 `driver.on_rotate(node, e => ...)`、`on_pressure` 或 `on_pinch`。接受 Began（返回 true）后，Changed、Ended 或 Cancelled 仍交给该节点。中心 x、y 是节点内的点，缩放不影响逆时针为正的增量角度 degrees、压力所在档 stage 和档内的 pressure（0 到 1）。旋转和压力只在 macOS 设备提供时发送。
+在节点上注册 `driver.on_rotate(node, e => ...)`、`on_pressure` 或 `on_pinch`。接受 Began（返回 true）后，Changed、Ended 或 Cancelled 仍交给该节点。中心 x、y 是节点内的点，缩放不影响逆时针为正的增量角度 degrees、压力所在档 stage 和档内的 pressure（0 到 1）。旋转来自 macOS 触控板或 Web 双指触摸，压力只在 macOS 设备提供时发送。
 
 Windows 支持时让系统处理[触控板 WM_POINTER](https://learn.microsoft.com/en-us/windows/win32/input-precisiontouchpad/registertouchpadcapable)，把明确标为触控板的缩放滚轮转换为捏合。没有来源信息的 Windows 和浏览器仍沿用 Ctrl + 滚轮，无法可靠区分两者，缺少阶段时每个样本是一组完整手势。
+
+## Web 触摸
+
+新建的计数器模板已经接好触摸。已有项目按[页面输入](../platform/web/WEB_ABI.md#表单链接和粘贴按钮)接入 `connectPage`，在 Web 入口导出 `nb_wb_touch_axes(x : Float, y : Float) -> Int32`，返回 `entry.touch_axes(x, y)`。扩展入口用 `entry.entry().touch_axes(x, y)`。该查询只读取最近一次显示的场景。
+
+- 共享视图在 `driver.on_drag(node, touch_x=true, handler)` 中声明横向拖动。纵向用 `touch_y=true`，画布平移可同时声明两轴。手指移动满 8 点时，位移较大的轴决定本次归属，相等时取纵轴。命中节点未声明该轴就滚动，途中转向不改归属。
+- 滑块、分隔条、列宽、时间轴、侧滑行和轮播已声明各自方向。轮播在松手时横向滑过 24 点可切换一张。排序列表和看板保留原来的滚动手势，手指滑动不会重排。
+- 第二指按下先取消单指操作。双指距离比传给 `on_pinch`，逆时针角度增量传给 `on_rotate`，坐标为两指中点。任一指抬起、取消或失去捕获就结束，直到全部离开才接受下一次触摸。触屏不依赖 `captureZoom()`。
 
 ## 键位和键义
 

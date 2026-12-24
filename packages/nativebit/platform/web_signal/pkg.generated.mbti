@@ -19,9 +19,9 @@ pub fn[A] arm_dev_state(SignalWebEntry[A]) -> Unit
 
 pub fn enable_pointer_lock(@signal.SceneDriver) -> Unit
 
-pub fn page_input(@signal.SceneDriver) -> @signal_page.Port
-
 pub fn installed_families(@signal.WorkbenchExt, @signal.Scope, (Result[Array[(String, String)], @signal.FontAccessError]) -> Unit) -> Unit
+
+pub fn page_input(@signal.SceneDriver) -> @signal_page.Port
 
 pub fn stage_host_views(@signal.HostViews) -> Unit
 
@@ -126,6 +126,7 @@ pub fn[A] SignalWebEntry::step(Self[A], Double, Float, Float, Float) -> Int32
 pub fn[A] SignalWebEntry::sync_input(Self[A], Double) -> Int32
 pub fn[A] SignalWebEntry::takes_html(Self[A]) -> Bool
 pub fn[A] SignalWebEntry::takes_png(Self[A]) -> Bool
+pub fn[A] SignalWebEntry::touch_axes(Self[A], Float, Float) -> Int32
 pub fn[A] SignalWebEntry::try_scroll(Self[A], Float, Float, Float, Float, Int32, Int32, Int32, Int32) -> Int32
 pub fn[A] SignalWebEntry::wait_ms(Self[A], UInt64) -> Int32
 pub fn[A] SignalWebEntry::with_files(Self[A]) -> Self[A]

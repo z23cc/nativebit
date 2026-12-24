@@ -186,7 +186,7 @@ fn zoom_controls(
   })
   d.set_ax_hidden(overlay, true) |> ignore
   let mut start : (View, Bool)? = None
-  d.on_drag(node, e => {
+  d.on_drag(node, touch_x=true, e => {
     if e.phase is (Up | Cancel) {
       selection.set(empty)
     }

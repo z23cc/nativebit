@@ -413,7 +413,7 @@ fn Editor::pointer(self : Editor, sc : @signal.Scope) -> Unit {
   let driver = self.ui.driver
   let root = self.graph.root
   // In place of the drag and the cursor of `zoom_pan`: a node keeps the last one it got.
-  driver.on_drag(root, e => {
+  driver.on_drag(root, touch_x=true, touch_y=true, e => {
     match e.phase {
       Down => self.down(e)
       Move => self.drag(e)

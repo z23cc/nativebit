@@ -307,7 +307,7 @@ pub fn Ui::swipe_row(
   // Whether the drag has turned out to go sideways, and where it began.
   let mut across : Bool? = None
   let mut from : Float = 0.0
-  self.driver.on_drag(face, event => {
+  self.driver.on_drag(face, touch_x=true, event => {
     let dx = event.x - event.start_x
     let dy = event.y - event.start_y
     // The user meant the record of the frame that was pressed, not one that took its row since.

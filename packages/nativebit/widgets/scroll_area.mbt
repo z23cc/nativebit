@@ -175,7 +175,7 @@ pub fn Ui::scrollbar(
     repeat=_ => true,
   )
   |> ignore
-  self.driver.on_drag(track, e => {
+  self.driver.on_drag(track, touch_x=horizontal, touch_y=!horizontal, e => {
     let p = if horizontal {
       s.direction().offset((e.x - e.rect.x).to_double(), e.rect.w.to_double())
     } else {

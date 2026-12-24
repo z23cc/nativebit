@@ -134,6 +134,7 @@ JS loads an entry with `startApp(canvas, mirror, wasmURL, { forceTextarea, initA
 - `nb_wb_push_window_focus(focused: Int32) -> Unit`（Signal 可选，1 为获得焦点，0 为失去焦点）。画布、输入法文本框和无障碍镜像属于同一个窗口；在三者间移动焦点不发事件。
 - `nb_wb_push_pointer(x_pt: Float, y_pt: Float, phase: Int32, btn: Int32, mods: Int32, seq_id: Int32) -> Unit`
   (`phase`: `0=Down, 1=Move, 2=Up, 3=Cancel`; `btn`: `0=Primary, 1=Aux, 2=Secondary`).
+- `nb_wb_touch_axes(x_pt: Float, y_pt: Float) -> Int32`（可选）。触摸按下时查询共享驱动，位 0 为横轴，位 1 为纵轴，缺省两轴都滚动。双指沿用滚轮记录，mods 为 0x8000 时 dy 是缩放倍率，0x2000 时是逆时针角度增量。见 [Web 触摸](../../docs/images.md#web-触摸)。
 - `nb_wb_push_scroll(x_pt: Float, y_pt: Float, dx_pt: Float, dy_pt: Float, precise: Int32, scroll_phase: Int32, momentum_phase: Int32, mods: Int32) -> Int32`
   Return SignalWebEntry::try_scroll (0 yields to the page, 1 consumes). Older void exports consume unconditionally.
   (`phase`: `0=None, 1=MayBegin, 2=Began, 3=Changed, 4=Ended, 5=Cancelled`).

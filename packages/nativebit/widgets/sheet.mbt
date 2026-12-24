@@ -258,7 +258,7 @@ pub fn Ui::sheet(
           driver.bind_cursor(grip, _ => Some(ResizeRow)) |> ignore
           let timer = driver.timer(s, () => ())
           let mut start : Float = 0
-          driver.on_drag(grip, e => {
+          driver.on_drag(grip, touch_y=true, e => {
             let dy = e.window_y - start
             let height = stops[index.peek()].min(driver.viewport().1) - dy
             match e.phase {
@@ -290,7 +290,7 @@ pub fn Ui::sheet(
         }
         driver.set_ax_hidden(grip, true) |> ignore
         driver.bind_cursor(grip, grab_cursor) |> ignore
-        driver.on_drag(grip, event => {
+        driver.on_drag(grip, touch_x=horizontal, touch_y=!horizontal, event => {
           let moved = if horizontal {
             self.inline_delta(s, event.x - event.start_x)
           } else {

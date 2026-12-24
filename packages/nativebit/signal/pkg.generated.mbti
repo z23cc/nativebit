@@ -972,7 +972,7 @@ pub fn SceneDriver::on_ax_step(Self, NodeHandle, (Int32) -> Unit, small? : Float
 pub fn SceneDriver::on_blur(Self, NodeHandle, () -> Unit) -> Bool
 pub fn SceneDriver::on_context_menu(Self, NodeHandle, (Float, Float) -> Unit, owner? : Scope, accepts? : (Float, Float) -> Bool) -> Bool
 pub fn SceneDriver::on_context_menu_with_seq(Self, NodeHandle, (Float, Float, UInt32) -> Unit, owner? : Scope, accepts? : (Float, Float) -> Bool) -> Bool
-pub fn SceneDriver::on_drag(Self, NodeHandle, (DragEvent) -> Unit) -> Bool
+pub fn SceneDriver::on_drag(Self, NodeHandle, (DragEvent) -> Unit, touch_x? : Bool, touch_y? : Bool) -> Bool
 pub fn SceneDriver::on_file_drag(Self, NodeHandle, (FileDrag) -> Unit, accept? : Array[String]) -> Bool
 pub fn SceneDriver::on_files_dropped(Self, Scope, (Array[String]) -> Unit) -> Bool
 pub fn SceneDriver::on_keys(Self, NodeHandle, () -> Array[(UInt32, () -> Unit)], repeat? : (UInt32) -> Bool) -> Bool
@@ -1096,6 +1096,7 @@ pub fn SceneDriver::timer(Self, Scope, () -> Unit) -> Timer
 pub fn SceneDriver::titlebar_insets(Self) -> TitlebarInsets
 pub fn SceneDriver::toggle_maximize_window(Self) -> Bool
 pub fn SceneDriver::tooltip(Self, Scope, UInt64, UInt64, (Scope, NodeHandle) -> Unit, placement? : @engine.Placement, gap_pt? : Float) -> Bool
+pub fn SceneDriver::touch_axes(Self, Float, Float) -> Int32
 pub fn SceneDriver::track_drag_bounds(Self, NodeHandle) -> () -> @nativebit.Rect?
 pub fn SceneDriver::track_virtual_list(Self, VirtualListHandle, cursor? : Signal[Int32]) -> Unit
 pub fn SceneDriver::track_window_bounds(Self, NodeHandle) -> () -> @engine.ShownNode?

@@ -94,6 +94,12 @@ pub fn nb_wb_push_window_focus(focused : Int) -> Unit {
 }
 
 ///|
+#export_name("nb_wb_touch_axes")
+pub fn nb_wb_touch_axes(x : Float, y : Float) -> Int32 {
+  driver.touch_axes(x, y)
+}
+
+///|
 #export_name("nb_wb_push_pointer")
 pub fn nb_wb_push_pointer(
   x : Float,

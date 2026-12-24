@@ -113,3 +113,28 @@ test "empty, single and disabled carousels ignore next and automatic changes" {
     assert_true(changes.is_empty())
   }
 }
+
+///|
+test "a carousel reserves horizontal drags and advances one slide on release" {
+  let f = layered_fx()
+  let index = f.scope.signal(0)
+  let root = f.ui.carousel(
+    f.scope,
+    f.root,
+    90UL,
+    "Photos",
+    () => 3,
+    () => index.get(),
+    i => index.set(i),
+    (_, _, _) => (),
+  )
+  f.at_ms(1000UL)
+  let r = f.driver.scene().abs_rect(root.id()).unwrap()
+  let x = r.x + r.w / 2
+  let y = r.y + 40
+  assert_eq(f.driver.touch_axes(x, y), 1)
+  f.drag((x, y), (x - 32, y))
+  assert_eq(index.peek(), 1)
+  f.drag((x, y), (x - 2, y + 45))
+  assert_eq(index.peek(), 1)
+}

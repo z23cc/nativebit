@@ -186,7 +186,7 @@ fn Ui::diff_overview(
     ]
   })
   |> ignore
-  self.driver.on_drag(node, ev => {
+  self.driver.on_drag(node, touch_y=true, ev => {
     if ev.phase is Down && ev.rect.h > 0 {
       self.driver.focus_id(node.id()) |> ignore
       at((ev.y - ev.rect.y) / ev.rect.h)

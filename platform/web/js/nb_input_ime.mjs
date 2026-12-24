@@ -98,7 +98,7 @@ export function createInput(canvas, send, {
   let textareaCommit = null;
   // The text and the selection the browser's next edit starts from.
   let baseline = { text: "", start: 0, end: 0 };
-  let pointer = null, plane, nativeFocused;
+  let pointer = null, plane, nativeFocused, fingers;
   let nextSeq = 0;
   // Whether the last key asked for a paste without formatting.
   let barePaste = false;
@@ -693,23 +693,26 @@ export function createInput(canvas, send, {
 
   function pointerDown(event) {
     if (pointer || event.isPrimary === false) return;
-    const nativeLink = event.target?.href && event.pointerType !== "touch";
-    if (!nativeLink) event.preventDefault();
+    const touch = event.pointerType === "touch";
+    // A browser link needs its own mouse capture for native link drag.
+    if (touch || !event.target?.href) {
+      event.preventDefault();
+      try { (plane ?? canvas).setPointerCapture?.(event.pointerId); } catch {}
+    }
     reading = false;
     const [x, y] = point(event);
-    const touch = event.pointerType === "touch";
     const button = buttonOf(event.button);
-    nextSeq = ((nextSeq + 1) >>> 0) || 1;
+    const seq = nextSeq = ((nextSeq + 1) >>> 0) || 1;
     // Down can transfer editor focus before a later Cancel. While editing, only
     // a confirmed tap may move the caret or end the current IME session.
-    pointer = { id: event.pointerId, seq: nextSeq, button, touch, deferDown: touch && active,
-      initialX: x, initialY: y, x, y, scrolling: false };
+    pointer = {
+      id: event.pointerId, touch, initialX: x, initialY: y, x, y,
+      deferDown: touch && (active || fingers?.axes),
+      send: (x, y, phase, mods) => push(POINTER, x, y, phase, button, mods, seq),
+      scroll: (dx, dy, phase, mods) => push(SCROLL, x, y, dx, dy, 1, phase, 0, mods),
+    };
     if (!touch) { hovered = true; outside = false; if (!nativeFocused?.()) focus(); }
-    const target = plane ?? canvas;
-    if (!nativeLink && !target.hasPointerCapture?.(pointer.id)) {
-      try { target.setPointerCapture?.(pointer.id); } catch {}
-    }
-    if (!pointer.deferDown) push(POINTER, x, y, 0, button, modifiers(event), pointer.seq);
+    if (!pointer.deferDown) pointer.send(x, y, 0, modifiers(event));
   }
 
   function pointerMove(event) {
@@ -720,16 +723,17 @@ export function createInput(canvas, send, {
       if (!pointer) push(POINTER, x, y, 1, 0, mods, 0);
     }
     if (!pointer || pointer.id !== event.pointerId) return;
-    if (pointer.touch && !pointer.scrolling &&
+    // Undecided until slop, then true for a scroll or false for a reserved drag.
+    if (pointer.touch && pointer.scrolling == null &&
         Math.hypot(x - pointer.initialX, y - pointer.initialY) >= TOUCH_SLOP_PT) {
       pointer.scrolling = true;
-      if (!pointer.deferDown) push(POINTER, x, y, 3, pointer.button, mods, pointer.seq);
-      push(SCROLL, pointer.initialX, pointer.initialY, 0, 0, 1, 2, 0, mods);
+      if (!pointer.deferDown) pointer.send(x, y, 3, mods);
+      pointer.scroll(0, 0, 2, mods);
     }
     if (pointer.scrolling) {
-      push(SCROLL, pointer.initialX, pointer.initialY, pointer.x - x, pointer.y - y, 1, 3, 0, mods);
+      pointer.scroll(pointer.x - x, pointer.y - y, 3, mods);
     } else if (!pointer.deferDown) {
-      push(POINTER, x, y, 1, pointer.button, mods, pointer.seq);
+      pointer.send(x, y, 1, mods);
     }
     pointer.x = x;
     pointer.y = y;
@@ -743,24 +747,27 @@ export function createInput(canvas, send, {
     const [x, y] = point(event, rect);
     const mods = modifiers(event);
     if (ended.scrolling) {
-      push(SCROLL, ended.initialX, ended.initialY, 0, 0, 1, cancelled ? 5 : 4, 0, mods);
+      ended.scroll(0, 0, cancelled ? 5 : 4, mods);
     } else if (!ended.deferDown || !cancelled) {
       if (ended.touch && !cancelled && !nativeFocused?.()) focus();
-      if (ended.deferDown) push(POINTER, ended.initialX, ended.initialY, 0, ended.button, mods, ended.seq);
-      push(POINTER, x, y, cancelled ? 3 : 2, ended.button, mods, ended.seq);
+      if (ended.deferDown) ended.send(ended.initialX, ended.initialY, 0, mods);
+      ended.send(x, y, cancelled ? 3 : 2, mods);
     }
-    if (ended.touch) push(POINTER, -1, -1, 1, ended.button, mods, ended.seq);
+    if (ended.touch) ended.send(-1, -1, 1, mods);
     else if (outside || x < 0 || y < 0 || x >= rect.width || y >= rect.height) leave();
   }
 
-  function bindPointers(target) {
+  function bindPointers(target, handler) {
+    if (handler) fingers = handler;
     on(target, "pointerenter", () => { outside = false; });
-    on(target, "pointerdown", pointerDown);
-    on(target, "pointermove", pointerMove);
-    on(target, "pointerup", event => finishPointer(event, false));
-    const cancel = event => finishPointer(event, true);
-    on(target, "pointercancel", cancel);
-    on(target, "lostpointercapture", cancel);
+    for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel", "lostpointercapture"]) {
+      on(target, type, e => {
+        if (fingers?.(e, pointer, finishPointer, TOUCH_SLOP_PT)) return;
+        if (type === "pointerdown") pointerDown(e);
+        else if (type === "pointermove") pointerMove(e);
+        else finishPointer(e, type !== "pointerup");
+      });
+    }
     on(target, "pointerleave", event => {
       if (event.pointerType !== "touch") leave();
     });

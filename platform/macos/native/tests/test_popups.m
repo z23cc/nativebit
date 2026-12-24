@@ -1,4 +1,5 @@
 // CI only. This test orders real windows on screen.
+#import <ScreenCaptureKit/ScreenCaptureKit.h>
 #include <assert.h>
 #include <stdio.h>
 static int failAt;
@@ -30,19 +31,80 @@ static void tick(void) {
   [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
 }
 
-static double firstFrame(NbPresentTracker *tracker, double start, void (^retry)(void)) {
+// Some virtual displays never report a hardware scanout time. Capture only
+// this process's window. A different solid patch for each opening rejects a
+// stale image of the pooled panel, titlebar controls and transparent frames.
+static BOOL hasPatch(CGImageRef image, unsigned channel) {
+  if (!image) return NO;
+  uint8_t rgb[120 * 80 * 4] = {0};
+  CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGContextRef dst = CGBitmapContextCreate(rgb, 120, 80, 8, 120 * 4, space,
+      kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+  CGColorSpaceRelease(space);
+  assert(dst);
+  CGContextDrawImage(dst, CGRectMake(0,0,120,80), image);
+  CGContextRelease(dst);
+  int count = 0;
+  for (int i = 0; i < 120 * 80; i++) {
+    uint8_t *p = rgb + 4*i;
+    if (p[3] > 200 && p[channel] > 190 && p[(channel+1)%3] < 110 && p[(channel+2)%3] < 110)
+      count++;
+  }
+  return count > 120;
+}
+
+typedef struct { double hardware, server; } Sample;
+
+static Sample firstFrame(NSWindow *window, NbPresentTracker *tracker, double start,
+                         unsigned channel, void (^retry)(void)) {
+  __block double seen = 0;
+  const CGWindowID number = (CGWindowID)window.windowNumber;
   uint64_t count = 0;
-  for (int i = 0; i < 600; ++i) {
+  double hardware = 0;
+  double deadline = start + 8;
+  do {
     tick();
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    if (@available(macOS 14.4, *)) {
+      [SCShareableContent getCurrentProcessShareableContentWithCompletionHandler:
+        ^(SCShareableContent *content, NSError *error) {
+          for (SCWindow *item in content.windows) {
+            if (item.windowID != number || !item.isOnScreen) continue;
+            SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:item];
+            SCStreamConfiguration *cfg = [SCStreamConfiguration new];
+            cfg.width = 240;
+            cfg.height = 160;
+            cfg.showsCursor = NO;
+            cfg.ignoreShadowsSingleWindow = YES;
+            [SCScreenshotManager captureImageWithFilter:filter configuration:cfg
+              completionHandler:^(CGImageRef image, NSError *failure) {
+                double t = CACurrentMediaTime();
+                if (hasPatch(image,channel)) seen = t;
+                if (failure) NSLog(@"Popup window capture: %@",failure);
+                dispatch_semaphore_signal(done);
+              }];
+            return;
+          }
+          if (error) NSLog(@"Popup window lookup: %@",error);
+          dispatch_semaphore_signal(done);
+        }];
+    } else {
+      dispatch_semaphore_signal(done);
+    }
+    while (dispatch_semaphore_wait(done, DISPATCH_TIME_NOW) != 0) {
+      if (CACurrentMediaTime() >= deadline) return (Sample){hardware,0};
+      tick();
+    }
     os_unfair_lock_lock(&tracker->_lock);
     double time = tracker.firstPresentNs / 1e9;
     uint64_t skipped = tracker.skippedCount;
     os_unfair_lock_unlock(&tracker->_lock);
-    if (time == 0 && retry && skipped > count) { count = skipped; retry(); }
-    if (time > start) return (time - start) * 1000;
-  }
-  fprintf(stderr,"No Metal presentation timestamp for popup test\n");
-  return -1;
+    if (time > start) hardware = (time - start) * 1000;
+    if (seen > start) return (Sample){hardware, (seen - start) * 1000};
+    if (hardware > 0 && CACurrentMediaTime() > start + 0.5) break;
+    if (retry && skipped > count) { count = skipped; retry(); }
+  } while (CACurrentMediaTime() < deadline);
+  return (Sample){hardware, 0};
 }
 
 static void checkHit(int64_t win, NbWindowContext *ctx, NbPopupPanel *panel, float x) {
@@ -104,11 +166,13 @@ int main(void) {
     [ctx.presentTracker reset];
     double start = CACurrentMediaTime();
     assert(nb_host_window_submit(win,(const void *)&owner,sizeof(owner)) == NB_SUBMIT_ACCEPTED);
-    double inlineMs = firstFrame(ctx.presentTracker,start, ^{
+    Sample sample[3];
+    sample[0] = firstFrame(ctx.nsWindow,ctx.presentTracker,start,1, ^{
       nb_host_window_submit(win,(const void *)&owner,sizeof(owner));
     });
     NbPopupPanel *first = nil;
     for (int i=0; i<2; ++i) {
+      popup.quad.fill_rgba = i ? 0xffff0000U : 0xff0000ffU;
       start = CACurrentMediaTime();
       assert(nb_popup_stage(win,0,x,12,0,(const void *)&popup,sizeof(popup),NULL,0));
       nb_popup_finish(win,1);
@@ -116,12 +180,18 @@ int main(void) {
       assert(panel && panel.parentWindow == ctx.nsWindow && panel.visible);
       if (i) assert(panel == first);
       first = panel;
-      double ms = firstFrame(panel.tracker,start,nil);
-      printf("POPUP_TIME %s %.3f ms vs inline %.3f ms\n", i ? "warm" : "cold", ms, inlineMs);
-      assert(ms > 0 && inlineMs > 0);
+      sample[i+1] = firstFrame(panel,panel.tracker,start,i ? 2 : 0,nil);
       if (!i) checkHit(win,ctx,panel,x);
       nb_popup_finish(win,0);
       assert(!panel.visible);
+    }
+    BOOL hardware = sample[0].hardware && sample[1].hardware && sample[2].hardware;
+    const char *source = hardware ? "MTLDrawable.presentedTime" : "WindowServer-verified-pixels";
+    const char *kind[] = {"inline","cold","warm"};
+    double elapsed[3];
+    for (int i=0;i<3;i++) {
+      elapsed[i] = hardware ? sample[i].hardware : sample[i].server;
+      printf("POPUP_TIME %s %.3f ms source=%s\n", kind[i],elapsed[i],source);
     }
     for (failAt=1; failAt<=3; ++failAt) {
       assert(!nb_popup_stage(win,0,x,12,0,(const void *)&popup,sizeof(popup),NULL,0));
@@ -152,6 +222,14 @@ int main(void) {
     nb_host_window_destroy(win);
     assert(!first.visible && !first.parentWindow);
     nb_host_app_destroy(app);
+    assert(elapsed[0] > 0 && elapsed[1] > 0 && elapsed[2] > 0);
+    if (!hardware) {
+      // Allow three ordinary capture intervals for queue attachment, a discarded
+      // first drawable and its replacement. Capture overhead is in all timings.
+      double limit = 3 * elapsed[0];
+      printf("POPUP_BOUND %.3f ms source=3x-inline-WindowServer\n",limit);
+      assert(elapsed[1] <= limit && elapsed[2] <= limit);
+    }
     puts("POPUP_MAC_PASS");
   }
   return 0;

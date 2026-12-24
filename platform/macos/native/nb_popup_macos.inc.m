@@ -174,7 +174,9 @@ int32_t nb_popup_stage(int64_t handle, int32_t idx, float x, float y, int32_t pa
           os_unfair_lock_lock(&panel.tracker->_lock);
           BOOL retry = panel.tracker.skippedCount < 8;
           os_unfair_lock_unlock(&panel.tracker->_lock);
-          if (retry && nb_popup_stage(handle,idx,x,y,passive,base.bytes,n,side.bytes,m)) return;
+          // Virtual displays can omit every hardware timestamp. Absence
+          // alone is not evidence that the last accepted picture failed.
+          if (!retry || nb_popup_stage(handle,idx,x,y,passive,base.bytes,n,side.bytes,m)) return;
           owner.popupClose = 2;
           nb_popup_finish(handle,0);
           nb_post_wake_if_blocking(owner.app);

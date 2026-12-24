@@ -130,15 +130,17 @@ test "a code block is closed only when nothing that follows can change it" {
       ("1.     a\n\n       b\n2. x\n", ["a\n\nb"]),
       ("\ta\n\tb\nend\n", ["a\nb"]),
     ] {
-    let stream = @markdown.Stream::new()
-    let mut before = []
-    for i in 1..<=text.length() {
-      stream.update(text[:i].to_owned())
-      let now = closed_code(stream.blocks())
-      assert_true(now.length() >= before.length(), msg=text[:i].to_owned())
-      assert_eq(now[:before.length()].to_owned(), before)
-      before = now
+    for math in [None, Some(@markdown.MathSyntax::tex())] {
+      let stream = @markdown.Stream::new(math?)
+      let mut before = []
+      for i in 1..<=text.length() {
+        stream.update(text[:i].to_owned())
+        let now = closed_code(stream.blocks())
+        assert_true(now.length() >= before.length(), msg=text[:i].to_owned())
+        assert_eq(now[:before.length()].to_owned(), before)
+        before = now
+      }
+      assert_eq(before, all)
     }
-    assert_eq(before, all)
   }
 }

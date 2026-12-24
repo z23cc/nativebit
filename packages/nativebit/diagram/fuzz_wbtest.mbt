@@ -110,8 +110,9 @@ fn check_layout(g : Graph, source : String) -> Unit raise {
     }
   }
   for stroke in (placed.strokes)(palette)[outlines.length():] {
-    for k in 0..<17 {
-      let (x, y) = stroke.point_at(k.to_double() / 16)
+    let steps = (stroke.length() / 4).to_int() + 1
+    for k in 0..<=steps {
+      let (x, y) = stroke.point_at(k.to_double() / steps.to_double())
       // Half of a thick one.
       inside("a line", x - 1.25, y - 1.25, x + 1.25, y + 1.25)
       for t, a in texts {

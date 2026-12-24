@@ -296,15 +296,18 @@ fn Graph::read_group(self : Graph, r : Reader) -> Unit raise Refused {
       title = r.label([closer]).0
     } else {
       r.at = start
-      let line = r.statement()
-      title = match line.find("[") {
-        Some(k) => {
-          guard line is [.. inner, ']'] else { raise Refused }
-          bare(inner[k + 1:])
-        }
-        None => bare(line)
+      title = if r.take("\"") {
+        let quoted = r.run(c => c != '"')
+        guard r.take("\"") else { raise Refused }
+        clean(quoted)
+      } else {
+        clean(r.run(c => !(c is ('\n' | ';' | '[' | '"'))))
       }
-      id = if line == "" || title.contains(" ") {
+      r.blanks()
+      if r.take("[") {
+        title = r.label(["]"]).0
+      }
+      id = if title == "" || title.contains(" ") {
         "subgraph \{self.nodes.length()}"
       } else {
         title
@@ -312,6 +315,14 @@ fn Graph::read_group(self : Graph, r : Reader) -> Unit raise Refused {
     }
     r.blanks()
     guard r.is_done() else { raise Refused }
+  }
+  // A `;` that ends an entity ends no statement, and Mermaid takes neither here.
+  let head = r.since(start)
+  guard !(r.peek() == ';' &&
+    head.rev_find("#") is Some(k) &&
+    k + 1 < head.length() &&
+    head[k + 1:].iter().all(c => c.is_ascii_alphabetic() || c.is_ascii_digit())) else {
+    raise Refused
   }
   let i = self.mention(id)
   let node = self.nodes[i]

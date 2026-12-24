@@ -99,6 +99,11 @@ test "a directive ends at a semicolon outside its quotes" {
   let inner = "graph;subgraph S;direction LR;A;end;subgraph T u;B;end;A-->B"
   assert_eq(summary(inner), "group:S box:A@0 group:T u box:B@2 1->3")
   assert_true(refused("graph;A-->B;style A fill:red;C@{ shape: rect }"))
+  let titles = "graph\nsubgraph \"P [one]; x\"\nend\nsubgraph \"a b\" [\"c;d\"]\nend\nsubgraph Tom &amp; Jerry\nend"
+  assert_eq(
+    summary(titles),
+    "group:P [one]; x group:c;d group:Tom &amp box:Jerry@2",
+  )
 }
 
 ///|
@@ -114,7 +119,8 @@ test "bad or incomplete diagrams are refused as a whole" {
     body in [
       "A[foo (bar)]", "A[foo", "subgraph S\nA", "A; end", "A@{ shape: rect }", "subgraph S\nA\nend\nS --> A",
       "subgraph S [hello)\nA\nend", "subgraph S (hello}\nA\nend", "subgraph S {hello]\nA\nend",
-      "subgraph \"a b\" [c)\nA\nend",
+      "subgraph \"a b\" [c)\nA\nend", "subgraph a \"b\"\nA\nend", "subgraph Step #35;1\nA\nend",
+      "subgraph S#35;1\nA\nend",
     ] {
     assert_true(refused("graph\n" + body), msg=body)
   }

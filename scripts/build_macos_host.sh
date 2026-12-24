@@ -106,9 +106,9 @@ objs_for() {
 
 for src in "${SHARED_SRCS[@]}" "${MACOS_SRCS[@]}"; do
   flags=("${FLAGS[@]}")
+  [[ "$src" = platform/macos/* ]] && flags+=(-fmodules "-fmodules-cache-path=$OUT/modules")
   case "$src" in
-    */nb_window_macos.m|*/nb_notify.m|*/nb_secrets.m|*/nb_machine.m|*/nb_preview.m|*/nb_playing.m|*/nb_speech.m|*/nb_socket.m) flags+=(-fmodules "-fmodules-cache-path=$OUT/modules") ;;
-    */nb_hardware.m|*/nb_files.m|*/nb_process.m) flags+=(-x objective-c++ -std=c++17 -fcxx-modules -fmodules "-fmodules-cache-path=$OUT/modules") ;;
+    */nb_hardware.m|*/nb_files.m|*/nb_process.m) flags+=(-x objective-c++ -std=c++17 -fcxx-modules) ;;
   esac
   /usr/bin/clang "${flags[@]}" -c "${src}" -o "${OUT}/$(basename "${src}" .m).o"
 done

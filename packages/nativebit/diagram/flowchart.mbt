@@ -12,6 +12,9 @@ priv enum Shape {
   /// and bottom left.
   Slanted(Double, Double, Double, Double)
   Flag
+  /// A state without a name, by its word in Mermaid: `choice`, `fork` or `join`, or else `start` or
+  /// `end`.
+  Mark(String)
 }
 
 ///|
@@ -61,6 +64,13 @@ priv struct Graph {
   index : Map[String, Int32]
   /// The subgraphs that the text is in, from the outside.
   open : Array[Int32]
+  /// Each beside a node, and whether that is on its left.
+  notes : Array[(Int32, Bool, String)]
+}
+
+///|
+fn Graph::new() -> Graph {
+  { flow: Down, nodes: [], edges: [], index: Map([]), open: [], notes: [], }
 }
 
 ///|
@@ -96,13 +106,7 @@ fn flow_of(name : StringView) -> Flow? {
 ///|
 /// Reads a flowchart as Mermaid does. Styles, classes and clicks are read over.
 fn read_flowchart(r : Reader) -> Graph raise Refused {
-  let g : Graph = {
-    flow: Down,
-    nodes: [],
-    edges: [],
-    index: Map([]),
-    open: [],
-  }
+  let g = Graph::new()
   guard r.id() is ("graph" | "flowchart" | "flowchart-elk") else {
     raise Refused
   }
@@ -164,28 +168,38 @@ fn read_flowchart(r : Reader) -> Graph raise Refused {
     r.blanks()
     guard r.is_done() else { raise Refused }
   }
-  guard g.open.is_empty() && !g.nodes.is_empty() else { raise Refused }
-  // Only now is it known which names are those of subgraphs.
-  guard g.nodes.iter().filter(n => !n.group).count() <= max_nodes else {
+  g.check()
+  g
+}
+
+///|
+/// Only when all is read is it known which names are those of subgraphs, and what is in them.
+fn Graph::check(self : Graph) -> Unit raise Refused {
+  let { nodes, edges, .. } = self
+  let groups = nodes.iter().filter(n => n.group).count()
+  guard self.open.is_empty() &&
+    !nodes.is_empty() &&
+    nodes.length() - groups <= max_nodes &&
+    groups <= max_groups else {
     raise Refused
   }
-  for i, node in g.nodes {
+  for i, node in nodes {
     let mut depth = 0
     let mut at = if node.group { i } else { node.parent }
     while at >= 0 {
       depth += 1
-      at = g.nodes[at].parent
+      guard depth <= max_depth else { raise Refused }
+      at = nodes[at].parent
     }
-    guard depth <= max_depth && node.label.length() <= max_label else {
-      raise Refused
-    }
+    guard node.label.length() <= max_label else { raise Refused }
   }
-  guard g.edges.all(e => e.label.length() <= max_label) else { raise Refused }
+  guard edges.all(e => e.label.length() <= max_label) else { raise Refused }
   // A link from a subgraph to what is in it leads nowhere.
-  guard !g.edges.any(e => g.is_within(e.from, e.to) || g.is_within(e.to, e.from)) else {
+  guard !edges.any(e => {
+    self.is_within(e.from, e.to) || self.is_within(e.to, e.from)
+  }) else {
     raise Refused
   }
-  g
 }
 
 ///|

@@ -5,10 +5,16 @@ fn chart(source : String) -> Graph raise Refused {
 
 ///|
 fn summary(source : String) -> String raise Refused {
-  let g = chart(source)
+  chart(source).summary()
+}
+
+///|
+fn Graph::summary(self : Graph) -> String {
+  let g = self
   let nodes = g.nodes.map(n => {
     let shape = match n.shape {
-      Rect => if n.group { "group" } else { "box" }
+      _ if n.group => "group"
+      Rect => "box"
       Round => "round"
       Stadium => "pill"
       Circle => "circle"
@@ -19,6 +25,7 @@ fn summary(source : String) -> String raise Refused {
       Flag => "flag"
       Slanted(a, b, c, d) =>
         [a, b, c, d].map(x => if x > 0 { "1" } else { "0" }).join("")
+      Mark(word) => word
     }
     let parent = if n.parent < 0 { "" } else { "@\{n.parent}" }
     "\{shape}:\{n.label}\{parent}"

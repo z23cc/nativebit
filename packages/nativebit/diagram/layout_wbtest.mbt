@@ -17,10 +17,11 @@ fn checked_layout(g : Graph, pointed~ : Bool = false) -> Layout raise {
     flow: n.flow,
     pointed: (pointed, pointed),
     waist: 1,
+    bar: false,
   })
   let links = g.edges.map(e => {
     let { from, to, .. } = e
-    Link::{ from, to, width: 0, height: 0, }
+    Link::{ from, to, side: 0, width: 0, height: 0, }
   })
   let l = lay_out(items, links, flow=g.flow)
   assert_eq(l.routes.length(), g.edges.length())

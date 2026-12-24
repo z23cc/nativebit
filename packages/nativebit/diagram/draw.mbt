@@ -19,6 +19,10 @@ fn Shape::around(self : Shape, w : Double, h : Double) -> (Double, Double) {
     Cylinder => (wide, high + 8)
     Subroutine => (wide + 12, high)
     Rect | Round => (wide, high)
+    // The same without a text, and for a bar that lies across a flow that goes down.
+    Mark("choice") => (28, 28)
+    Mark("fork" | "join") => (70, 6)
+    Mark(_) => (14, 14)
     Stadium | Hexagon | Slanted(_, _, _, _) | Flag => (wide + high / 3, high)
   }
 }
@@ -40,7 +44,7 @@ fn Shape::corners(self : Shape, b : Box) -> Array[(Double, Double)] {
     ]
   }
   match self {
-    Diamond => six(w / 2)
+    Diamond | Mark("choice") => six(w / 2)
     Hexagon => six(s / 3)
     Slanted(a, b, c, d) =>
       [
@@ -70,7 +74,7 @@ fn Shape::draw(
     )
   }
   let corners = self.corners(b)
-  if self is (Diamond | Hexagon) {
+  if self is (Diamond | Hexagon | Mark("choice")) {
     // Filled with two triangles, and what is between them.
     let y = corners[2].1
     let (left, right) = (corners[0].0, corners[1].0)
@@ -107,6 +111,10 @@ fn Shape::draw(
         ),
       )
     }
+    Mark("end") => {
+      let (x, y) = (b.x + b.w / 2, b.y + b.h / 2)
+      out.push(@engine.Stroke::line(x, y, x, y, width=7, color~).round_ends())
+    }
     _ => ()
   }
 }
@@ -120,12 +128,17 @@ fn Shape::paint(
   let radius = match self {
     Rect | Subroutine => 4.0
     Round | Cylinder => 10.0
-    Stadium | Circle => b.h / 2
+    Stadium | Circle | Mark("start" | "end") => b.h / 2
+    Mark("fork" | "join") => 2.0
     _ => return @engine.PaintStyle::default()
   }
   {
     ..@engine.PaintStyle::default(),
-    bg: p.bg_input,
+    bg: if self is Mark("start" | "fork" | "join") {
+      p.text_muted
+    } else {
+      p.bg_input
+    },
     border_color: p.text_muted,
     radius: @nb.Corners::all(Float::from_double(radius)),
   }
@@ -253,15 +266,26 @@ fn Graph::layers(self : Graph) -> Array[(Int32, Int32)] {
 }
 
 ///|
-fn Graph::diagram(self : Graph, say : (Said) -> String) -> Diagram {
-  let { nodes, edges, .. } = self
+fn Graph::diagram(
+  self : Graph,
+  say : (Said) -> String,
+  states~ : Bool = false,
+) -> Diagram {
+  let { nodes, edges, notes, .. } = self
+  let names = nodes.map(node => {
+    if node.shape is Mark(word) {
+      say(Mark(word))
+    } else {
+      node.label
+    }
+  })
   let shown = edges.filter(e => !(e.pen is Hidden))
   let said : Array[Array[NodeLink]] = nodes.map(_ => [])
   for edge in shown {
     let { from, to, label, start, end, .. } = edge
     let way = edge.way()
     let add = (at : Int32, other : Int32) => {
-      said[at].push({ node: nodes[other].label, label, way, })
+      said[at].push({ node: names[other], label, way, })
     }
     if !(way is To && end is Plain) {
       add(from, to)
@@ -271,7 +295,7 @@ fn Graph::diagram(self : Graph, say : (Said) -> String) -> Diagram {
     }
   }
   let texts : Array[Label] = nodes.mapi((i, node) => {
-    let said = say(Node(node.label, said[i]))
+    let said = say(Node(names[i], said[i]))
     if node.group {
       {
         text: node.label,
@@ -305,6 +329,13 @@ fn Graph::diagram(self : Graph, say : (Said) -> String) -> Diagram {
     })
     texts.length() - 1
   })
+  let first_note = texts.length()
+  for note in notes {
+    let (i, _, text) = note
+    let said = say(Note([names[i]], text))
+    let width = label_width
+    texts.push({ text, size: 12.0, muted: false, width, said, within: -1, })
+  }
   let layers = self.layers()
   let place = (sizes : Array[(Double, Double)]) => {
     let items : Array[Item] = nodes.mapi((i, node) => {
@@ -315,14 +346,15 @@ fn Graph::diagram(self : Graph, say : (Said) -> String) -> Diagram {
       } else {
         shape.around(w, h)
       }
-      let tip = shape is (Diamond | Circle)
+      let tip = shape is (Diamond | Circle | Mark("start" | "end" | "choice"))
       let pointed = (tip, tip || shape is (Stadium | Hexagon | Flag))
       let waist = match shape {
-        Diamond => 0.5
+        Diamond | Mark("choice") => 0.5
         Circle => 0.87
         _ => 1.0
       }
-      { parent, group, width, height, flow, pointed, waist, }
+      let bar = shape is Mark("fork" | "join")
+      { parent, group, width, height, flow, pointed, waist, bar, }
     })
     let links : Array[Link] = edges.mapi((i, e) => {
       let (width, height) = if named[i] < 0 {
@@ -331,8 +363,14 @@ fn Graph::diagram(self : Graph, say : (Said) -> String) -> Diagram {
         // The line stops short of its label.
         (sizes[named[i]].0 + 12, sizes[named[i]].1 + 4)
       }
-      { from: e.from, to: e.to, width, height, }
+      { from: e.from, to: e.to, side: 0, width, height, }
     })
+    for k, note in notes {
+      let (i, left, _) = note
+      let (w, h) = sizes[first_note + k]
+      let side = if left { -1 } else { 1 }
+      links.push({ from: i, to: i, side, width: w + 16, height: h + 10, })
+    }
     let { width, height, boxes, routes, } = lay_out(
       items,
       links,
@@ -349,7 +387,7 @@ fn Graph::diagram(self : Graph, say : (Said) -> String) -> Diagram {
       (b.x + b.w / 2, y)
     })
     for i, route in routes {
-      if named[i] >= 0 {
+      if i >= edges.length() || named[i] >= 0 {
         middles.push(route.label)
       }
     }
@@ -365,37 +403,53 @@ fn Graph::diagram(self : Graph, say : (Said) -> String) -> Diagram {
           edge.draw(routes[i].curves, p.text_muted, out)
         }
       }
+      for route in routes[edges.length():] {
+        let line = route.curves.map(curve => curve.stroke(1, p.text_muted))
+        out.append(@engine.dash_route(line, 3, 3))
+      }
       out
     }
     let boxes = layers.map(layer => boxes[layer.1])
+    for i, route in routes[edges.length():] {
+      let { width: w, height: h, .. } = links[edges.length() + i]
+      let (x, y) = route.label
+      boxes.push({ x: x - w / 2, y: y - h / 2, w, h, })
+    }
     Placed::{ width, height, boxes, middles, strokes, }
   }
-  {
-    said: say(
-      Flowchart(
-        nodes=nodes.iter().filter(n => !n.group).count(),
-        links=shown.length(),
-      ),
-    ),
-    texts,
-    groups: [],
-    paints: layers.map(layer => {
-      let node = nodes[layer.1]
-      (p, b) => {
-        guard node.group else { return node.shape.paint(p, b) }
-        {
-          ..@engine.PaintStyle::default(),
-          // One within another stands out from it.
-          bg: if layer.0 % 2 == 0 {
-            p.bg_hover
-          } else {
-            p.bg_surface
-          },
-          border_color: p.border,
-          radius: @nb.Corners::all(6.0),
-        }
+  let paints = layers.map(layer => {
+    let node = nodes[layer.1]
+    (p, b) => {
+      guard node.group else { return node.shape.paint(p, b) }
+      {
+        ..@engine.PaintStyle::default(),
+        // One within another stands out from it.
+        bg: if layer.0 % 2 == 0 {
+          p.bg_hover
+        } else {
+          p.bg_surface
+        },
+        border_color: p.border,
+        radius: @nb.Corners::all(6.0),
       }
-    }),
-    place,
+    }
+  })
+  for _ in notes {
+    paints.push(paint_note)
   }
+  let said = if states {
+    let states = nodes.iter().filter(n => !(n.shape is Mark(_))).count()
+    say(States(states~, transitions=edges.length()))
+  } else {
+    let nodes = nodes.iter().filter(n => !n.group).count()
+    say(Flowchart(nodes~, links=shown.length()))
+  }
+  { said, texts, groups: [], paints, place, }
+}
+
+///|
+fn paint_note(p : @widgets.Palette, _ : Box) -> @engine.PaintStyle {
+  let (bg, border_color) = (p.bg_elevated, p.warning)
+  let radius = @nb.Corners::all(4)
+  { ..@engine.PaintStyle::default(), bg, border_color, radius, }
 }

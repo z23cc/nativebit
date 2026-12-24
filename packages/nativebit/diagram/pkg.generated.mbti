@@ -27,6 +27,8 @@ pub(all) struct NodeLink {
 
 pub(all) enum Said {
   Flowchart(nodes~ : Int32, links~ : Int32)
+  States(states~ : Int32, transitions~ : Int32)
+  Mark(String)
   Node(String, Array[NodeLink])
   Sequence(participants~ : Int32, messages~ : Int32)
   Message(String, NodeLink)

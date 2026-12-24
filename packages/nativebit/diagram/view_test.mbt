@@ -283,6 +283,44 @@ test "a sequence diagram tells its messages with both names, in the groups of it
 }
 
 ///|
+test "a state diagram is read out by state, with its marks and notes" {
+  let code = "stateDiagram-v2\n[*] --> 空闲\n空闲 --> Run: go<br/>on\nRun --> Run\nstate Run {\n[*] --> c\n" +
+    "state c <<choice>>\nc --> [*]: done\n}\nnote right of Run: 注意"
+  let p = page(Markdown("```mermaid\n\{code}\n```"))
+  assert_true(p.text(code) is None)
+  assert_eq(
+    p.names().filter(name => name.contains_any(chars="→,") || name == "end"),
+    [
+      "State diagram, 2 states, 5 transitions", "start → 空闲", "空闲 → Run: go\non",
+      "Run → Run", "start → choice", "choice → end: done", "end", "Note, Run: 注意",
+    ],
+  )
+  let marks = p.nodes().filter(id => p.scene.text_of(id) is Some(("", _)))
+  assert_eq(marks.length(), 4)
+  for id in marks {
+    let rect = p.scene.window_rect(id).unwrap()
+    assert_true(rect.w > 9 && rect.h > 9)
+  }
+  let say = said => {
+    match said {
+      @diagram.Mark("start") => "开始"
+      Node(name, _) => name
+      _ => "x"
+    }
+  }
+  let fence = Some(@diagram.markdown(say~))
+  assert_true(
+    page(Markdown("```mermaid\n\{code}\n```"), fence~)
+    .names()
+    .contains("开始"),
+  )
+  let bad = code + "\n--"
+  let p = page(Markdown("```mermaid\n\{bad}\n```"))
+  assert_true(p.text(bad) is Some(_))
+  assert_true(p.text("\u{fffc}") is None)
+}
+
+///|
 test "the size depends on the width alone, whatever was before" {
   let long = "字".repeat(100)
   let size = (p : Page) => {
@@ -295,6 +333,7 @@ test "the size depends on the width alone, whatever was before" {
       "flowchart TD\nA[We need to perform another operation each time]",
       "flowchart TD\nsubgraph S [\{long}]\nA\nend",
       "flowchart TD\nA -->|\{long}| B",
+      "stateDiagram\nA: \{long}\nA --> [*]: \{long}\nnote left of A: \{long}",
       "sequenceDiagram\nloop \{long}\nA->>B: \{long}\nend\nNote over A: \{long}",
     ] {
     let text = "```mermaid\n\{body}\n```\n\n```\n" +

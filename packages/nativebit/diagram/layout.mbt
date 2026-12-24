@@ -21,6 +21,8 @@ priv struct Item {
   pointed : (Bool, Bool)
   /// How much of its width is left at a quarter of its height, where its links to itself end.
   waist : Double
+  /// It lies across the flow: its size is that in a graph that goes down.
+  bar : Bool
 }
 
 ///|
@@ -28,6 +30,8 @@ priv struct Item {
 priv struct Link {
   from : Int32
   to : Int32
+  /// It is no link but a note of this size, which stands left of `from` at -1 and right of it at 1.
+  side : Int32
   width : Double
   height : Double
 }
@@ -107,7 +111,8 @@ priv struct Spot {
   item : Int32
   w : Double
   h : Double
-  /// What its links to itself take on its right, and how high they stand together.
+  /// What its links to itself and its notes take beside it, and how high they stand at most.
+  left : Double
   right : Double
   tall : Double
   mut rank : Int32
@@ -309,17 +314,22 @@ fn Work::level(
       }
       let flow = if into.is_empty() { it.flow.unwrap_or(flow) } else { flow }
       self.level(item, flow, into)
+    } else if it.bar {
+      turned(it.width, it.height)
     } else {
       (it.width, it.height)
     }
     let (w, h) = turned(width, height)
-    let mut right = 0.0
-    let mut tall = 0.0
-    for room in self.loop_rooms(loops[i], h, across) {
-      right = right.max(loop_width + room.0)
-      tall += room.1
+    let beside = left => {
+      self
+      .loop_rooms(loops[i], left, h, across)
+      .fold(init=(0.0, 0.0), (all, room) => {
+        (all.0.max(loop_width + room.1), all.1 + room.2)
+      })
     }
-    { item, w, h, right, tall, rank: 0, at: 0, x: 0.0, }
+    let (left, right) = (beside(true), beside(false))
+    let tall = left.1.max(right.1)
+    { item, w, h, left: left.0, right: right.0, tall, rank: 0, at: 0, x: 0.0, }
   })
   let ranks = self.rank(spots, wires, turned)
   let near = self.neighbours(spots, wires)
@@ -433,7 +443,17 @@ fn Work::rank(
         (0, 0)
       }
       wire.chain.push(spots.length())
-      spots.push({ item: -1, w, h, right: 0.0, tall: 0.0, rank, at: 0, x: 0.0, })
+      spots.push({
+        item: -1,
+        w,
+        h,
+        left: 0.0,
+        right: 0.0,
+        tall: 0.0,
+        rank,
+        at: 0,
+        x: 0.0,
+      })
     }
     if wire.lower >= 0 {
       wire.chain.push(wire.lower)
@@ -693,7 +713,7 @@ fn place_ranks(
 /// From the middle of a spot to that of the next.
 fn space(a : Spot, b : Spot) -> Double {
   let gap = if a.item < 0 || b.item < 0 { link_gap } else { node_gap }
-  a.w / 2 + a.right + gap + b.w / 2
+  a.w / 2 + a.right + gap + b.left + b.w / 2
 }
 
 ///|
@@ -711,7 +731,7 @@ fn Work::draw(
   let mut left = 1.0e9
   let mut right = -1.0e9
   for spot in spots {
-    left = left.min(spot.x - spot.w / 2)
+    left = left.min(spot.x - spot.w / 2 - spot.left)
     right = right.max(spot.x + spot.w / 2 + spot.right)
   }
   // The top and the bottom of each rank.
@@ -858,45 +878,58 @@ fn Work::draw(
     let { link, part, .. } = wire
     self.pieces.push({ link, part, group, curves: path, label, })
   }
-  // The links of each node to itself, one below the other beside it.
+  // The links of each node to itself, one below the other beside it, and its notes among them.
   for i, own in loops {
-    let spot = spots[i]
-    let count = own.length().to_double()
-    let far = spot.x + spot.w / 2 + loop_width
-    let mut low = middle(spot) - spot.tall / 2
-    for k, room in self.loop_rooms(own, spot.h, across) {
-      let y = low + room.1 / 2
-      low += room.1
-      let meet = (end : Int32) => {
-        // From the upper quarter of the node to its lower.
-        let part = (2 * k + end).to_double() / (count * 2 - 1) - 0.5
-        let waist = self.items[spot.item].waist
-        let half = spot.w / 2 * (1 - (1 - waist) * part.abs() * 2)
-        real(spot.x + half, middle(spot) + part * spot.h / 2)
+    for left in [false, true] {
+      let spot = spots[i]
+      let rooms = self.loop_rooms(own, left, spot.h, across)
+      let count = rooms.length().to_double()
+      let out = if left { -1.0 } else { 1.0 }
+      let far = spot.x + out * spot.w / 2 + out * loop_width
+      let tall = rooms.fold(init=0.0, (sum, room) => sum + room.2)
+      let mut low = middle(spot) - tall / 2
+      for k, room in rooms {
+        let (link, w, h) = room
+        let y = low + h / 2
+        low += h
+        let meet = (end : Double) => {
+          // From the upper quarter of the node to its lower.
+          let part = (k.to_double() * 2 + end) / (count * 2 - 1) - 0.5
+          let waist = self.items[spot.item].waist
+          let half = spot.w / 2 * (1 - (1 - waist) * part.abs() * 2)
+          real(spot.x + out * half, middle(spot) + part * spot.h / 2)
+        }
+        let curve = if self.links[link].side != 0 {
+          straight(meet(0.5), real(far, y))
+        } else {
+          let bend = spot.h / 4 / count + 10
+          let (b, c) = (real(far, y - bend), real(far, y + bend))
+          { a: meet(0), b, c, d: meet(1), }
+        }
+        let label = Some(real(far + out * w / 2, y))
+        self.pieces.push({ link, part: 0, group, curves: [curve], label, })
       }
-      let bend = spot.h / 4 / count + 10
-      let (a, d) = (meet(0), meet(1))
-      let curve = { a, b: real(far, y - bend), c: real(far, y + bend), d, }
-      let label = Some(real(far + room.0 / 2, y))
-      self.pieces.push({ link: own[k], part: 0, group, curves: [curve], label, })
     }
   }
   (box_w, box_h)
 }
 
 ///|
-/// How wide the label of each link from a node to itself is, and how high the link stands with it.
+/// The links from a node to itself on one side of it, how wide the label of each is, and how high the
+/// link stands with it. Notes have some room between them.
 fn Work::loop_rooms(
   self : Work,
   own : Array[Int32],
+  left : Bool,
   h : Double,
   across : Bool,
-) -> Array[(Double, Double)] {
+) -> Array[(Int32, Double, Double)] {
+  let own = own.filter(i => (self.links[i].side < 0) == left)
   let least = h / 2 / own.length().to_double() + 12
   own.map(i => {
-    let { width, height, .. } = self.links[i]
+    let { width, height, side, .. } = self.links[i]
     let (w, h) = if across { (height, width) } else { (width, height) }
-    (w, h.max(least))
+    (i, w, (if side == 0 { h } else { h + 8 }).max(least))
   })
 }
 

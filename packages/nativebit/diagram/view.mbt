@@ -3,13 +3,17 @@
 pub(all) enum Said {
   /// A whole flowchart.
   Flowchart(nodes~ : Int32, links~ : Int32)
-  /// A node, and its links but for those that only lead to it.
+  /// A whole state diagram. Its states are those with a name.
+  States(states~ : Int32, transitions~ : Int32)
+  /// What a state without a name is called, by its word: `start`, `end`, `choice`, `fork` or `join`.
+  Mark(String)
+  /// A node or a state, and its links but for those that only lead to it.
   Node(String, Array[NodeLink])
   /// A whole sequence diagram.
   Sequence(participants~ : Int32, messages~ : Int32)
   /// Who sends a message, and the message with who gets it.
   Message(String, NodeLink)
-  /// Whom a note is for, and its text.
+  /// Whom or what a note is for, and its text.
   Note(Array[String], String)
   /// A frame around messages or the next part of one: its word in Mermaid, such as `loop` or `else`,
   /// and its condition.
@@ -41,6 +45,9 @@ pub(all) enum LinkWay {
 fn in_english(said : Said) -> String {
   match said {
     Flowchart(nodes~, links~) => "Flowchart, \{nodes} nodes, \{links} links"
+    States(states~, transitions~) =>
+      "State diagram, \{states} states, \{transitions} transitions"
+    Mark(word) => word
     Node(name, links) => name + links.map(NodeLink::in_english).join(",")
     Sequence(participants~, messages~) =>
       "Sequence diagram, \{participants} participants, \{messages} messages"
@@ -75,6 +82,8 @@ pub fn markdown(
       let reader = Reader::new(block.code)
       let diagram = if reader.has("sequenceDiagram") {
         read_sequence(reader).diagram(say)
+      } else if reader.has("stateDiagram") {
+        read_states(reader).diagram(say, states=true)
       } else {
         read_flowchart(reader).diagram(say)
       }
@@ -261,6 +270,8 @@ fn Diagram::show(
     }
     for i, at in all.middles {
       let (w, h) = now[i]
+      // A mark has no text, but a place to be read out at.
+      let w = if w == 0 { 14.0 } else { w }
       let from = corner(self.texts[i].within)
       put(texts[i], at.0 - w / 2 - from.0, at.1 - h / 2 - from.1, w, h)
     }

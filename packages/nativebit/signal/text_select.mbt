@@ -23,8 +23,11 @@ pub(all) struct TextItems {
   key : (Int32) -> UInt64
   /// Where the item with this key is now, `None` when it is gone.
   index : (UInt64) -> Int32?
-  /// The whole text of item `i`: what its node shows, and what is copied.
+  /// The whole text of item `i`: what its node shows.
   text : (Int32) -> String
+  /// What a copy takes for item `i` from one offset to another, when it is not that part of its
+  /// text. A character that stands for a formula or a picture then copies as something to read.
+  copied : ((Int32, Int32, Int32) -> String)?
   /// The items with a text node now, in order.
   shown : () -> Array[(Int32, @engine.StableId)]
   /// What a copy puts between item `i - 1` and item `i`.
@@ -446,6 +449,7 @@ fn SceneDriver::plain_items(
     key: i => pack_id(ids[i]),
     index: k => ids.search_by(id => pack_id(id) == k),
     text: i => self.scene.text_of(ids[i]).map_or("", t => t.0),
+    copied: None,
     shown: () => ids.mapi((i, id) => (i, id)),
     joint: _ => "\n",
     reveal: _ => (),
@@ -507,7 +511,10 @@ fn TextItems::slice(
     let text = (self.text)(i)
     let start = if i == from.0 { from.1 } else { 0 }
     let end = if i == to.0 { to.1 } else { text.length() }
-    out.write_view(text[start:end])
+    match self.copied {
+      Some(copied) => out.write_string(copied(i, start, end))
+      None => out.write_view(text[start:end])
+    }
   }
   out.to_string()
 }

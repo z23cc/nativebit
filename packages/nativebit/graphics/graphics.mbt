@@ -1,5 +1,6 @@
 ///|
-/// Draw in points. The canvas borrows the node's pixels for this call only.
+/// Draw in points. The canvas borrows the node's pixels for this call only. `keep=false` holds no
+/// pixels while the drawing is out of sight.
 pub fn drawing(
   ui : @widgets.Ui,
   sc : @signal.Scope,
@@ -8,6 +9,7 @@ pub fn drawing(
   alt~ : String,
   key~ : UInt64 = 0UL,
   layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
+  keep~ : Bool = true,
 ) -> @signal.NodeHandle {
   let mut reduced : @engine.PixelBuffer? = None
   ui.canvas(
@@ -46,6 +48,7 @@ pub fn drawing(
     alt~,
     key~,
     layout~,
+    keep~,
   )
 }
 

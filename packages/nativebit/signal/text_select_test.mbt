@@ -142,6 +142,7 @@ test "a virtual list keeps unmounted ends, reveals a keyboard move and copies wi
     key: i => 10UL + i.to_uint64(),
     index: k => if k >= 10UL && k < 20UL { Some(k.to_int() - 10) } else { None },
     text: i => rows[i],
+    copied: None,
     shown: () => {
       let (first, end) = list.window()
       let shown = []

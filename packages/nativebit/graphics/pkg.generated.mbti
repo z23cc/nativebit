@@ -10,7 +10,7 @@ import {
 }
 
 // Values
-pub fn drawing(@widgets.Ui, @signal.Scope, @signal.NodeHandle, (@vector.Canvas, Double, Double) -> Unit, alt~ : String, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
+pub fn drawing(@widgets.Ui, @signal.Scope, @signal.NodeHandle, (@vector.Canvas, Double, Double) -> Unit, alt~ : String, key? : UInt64, layout? : @engine.LayoutStyle, keep? : Bool) -> @signal.NodeHandle
 
 pub fn svg(@widgets.Ui, @signal.Scope, @signal.NodeHandle, () -> @vector.Svg, color? : () -> @nativebit.Color, alt~ : String, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 

@@ -53,7 +53,8 @@ priv struct TextViewBuild {
 /// check its scheme before you open it. `image` gives the picture for an image, which then stands
 /// on its own between the text around it. Without it, or where it gives none, and in headings and
 /// table cells always, the alternative text is part of the text. It is asked once for each image of
-/// a text and should only name the source: `ImageSource` does the loading. `highlight` colors code: ranges in order,
+/// a text and should only name the source: `ImageSource` does the loading. `math` shows formulas, and
+/// without it `$` is text: see `@math.markdown`. `highlight` colors code: ranges in order,
 /// over the plain text of the block.
 pub fn Ui::text_view(
   self : Ui,
@@ -66,6 +67,7 @@ pub fn Ui::text_view(
   follow_end~ : Bool = false,
   on_link~ : (@markdown.Link) -> Unit = _ => (),
   image? : (@markdown.Image) -> @signal.ImageSource?,
+  math? : TextMath,
   highlight? : (@markdown.CodeBlock, Palette) -> Array[@engine.TextRun],
   selectable~ : Bool = true,
   label~ : String = "",
@@ -75,7 +77,11 @@ pub fn Ui::text_view(
   on_copy? : (@signal.ClipboardResult) -> Unit,
 ) -> TextView {
   let driver = self.driver
-  let rows = TextRows::new(sc, picture => image.bind(ask => ask(picture)))
+  let rows = TextRows::new(
+    sc,
+    picture => image.bind(ask => ask(picture)),
+    math~,
+  )
   sc.effect(() => {
     let now = source()
     sc.graph().untrack(() => sc.graph().batch(() => rows.update(now)))
@@ -304,6 +310,8 @@ fn TextViewBuild::row(
         }
       })
     Picture(image) => self.picture(sc, content, image)
+    Formula(formula, soft~) =>
+      self.formula(sc, content, item_key(key, 0, 0), formula, soft)
     Rule => {
       let rule = ui.surface(
         sc,
@@ -501,6 +509,7 @@ fn TextLinks::update(
     let (link, text) = match inline {
       Text(span) => (span.link, span.text)
       Image(image) => (image.link, image.alt)
+      Math(formula) => (formula.link, formula.source)
     }
     if link is Some(to) {
       if link == before && now.last() is Some(last) {
@@ -563,6 +572,11 @@ fn TextViewBuild::runs(
     let (span, picture) = match inline {
       Text(span) => (span, false)
       Image(image) => (@markdown.Span::new(image.alt, link?=image.link), true)
+      Math(formula) =>
+        (
+          @markdown.Span::new(formula.source, code=true, link?=formula.link),
+          false,
+        )
     }
     let joined = span.link is Some(_) && span.link == before
     if span.link is Some(_) && !joined {

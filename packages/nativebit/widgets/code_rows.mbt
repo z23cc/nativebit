@@ -539,6 +539,7 @@ fn Ui::code_pane(
           (b.key + (i - b.item).to_uint64())
         },
         index: k => rows.index(k),
+        copied: None,
         text: i => {
           let b = rows.at(i)
           fragment((b.read)(i - b.item).text, b)

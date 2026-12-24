@@ -210,7 +210,8 @@ fn Ui::image_failed(
 /// given (`@signal.SceneDriver::bind_canvas`). It runs again when a signal it
 /// reads changes, or the box's size in device pixels, while the box can be seen.
 ///
-/// `alt` says what the drawing shows, for assistive technology.
+/// `alt` says what the drawing shows, for assistive technology. `keep=false`
+/// holds no pixels while the box is out of sight.
 pub fn Ui::canvas(
   self : Ui,
   sc : @signal.Scope,
@@ -219,9 +220,10 @@ pub fn Ui::canvas(
   alt~ : String = "",
   key~ : UInt64 = 0UL,
   layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
+  keep~ : Bool = true,
 ) -> @signal.NodeHandle {
   let node = self.add_box(sc, parent, key, layout~)
-  self.driver.bind_canvas(node, draw)
+  self.driver.bind_canvas(node, draw, keep~)
   if alt != "" {
     self.driver.set_ax_role(node, Some(Image)) |> ignore
     self.driver.set_ax_label(node, alt) |> ignore

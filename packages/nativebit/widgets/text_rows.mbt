@@ -52,6 +52,8 @@ priv enum TextBody {
   Code(@markdown.CodeBlock)
   Grid(@markdown.Table)
   Picture(TextPicture)
+  /// A formula of its own line, which can be shown. `soft` as above.
+  Formula(soft~ : Bool, @markdown.Formula)
   Rule
   /// The room below the last block. It is always there, so the rows before it only grow in number.
   End
@@ -78,6 +80,8 @@ fn TextRow::is_like(self : TextRow, other : TextRow) -> Bool {
     (Words(level=a, soft=b, struck=c, _), Words(level=x, soft=y, struck=z, _)) =>
       a == x && b == y && c == z
     (Picture(a), Picture(b)) => a == b
+    // Another formula gets nodes of its own, so nothing measured for one is ever used for another.
+    (Formula(soft=a, b), Formula(soft=x, y)) => a == x && b == y
     (Code(_), Code(_)) | (Grid(_), Grid(_)) | (Rule, Rule) | (End, End) => true
     _ => false
   })
@@ -127,7 +131,7 @@ fn TextBody::goes_on_as(self : TextBody, now : TextBody) -> Bool {
 /// How many texts of the row can be selected: one, or one per cell of a table.
 fn TextBody::items(self : TextBody) -> Int32 {
   match self {
-    Words(_, ..) | Code(_) => 1
+    Words(_, ..) | Code(_) | Formula(_, ..) => 1
     Grid(table) => table.align.length() * (table.rows.length() + 1)
     Picture(_) | Rule | End => 0
   }
@@ -144,6 +148,10 @@ fn TextBody::columns(self : TextBody) -> Int32 {
 }
 
 ///|
+/// The character that stands for a formula, or for whatever else is one unit in a text.
+let object_character : String = "\u{FFFC}"
+
+///|
 fn TextBody::item_text(self : TextBody, i : Int32) -> String {
   match self {
     Words(inlines, ..) => @markdown.plain_text(inlines)
@@ -152,6 +160,7 @@ fn TextBody::item_text(self : TextBody, i : Int32) -> String {
       let columns = table.align.length()
       @markdown.plain_text(table_cell(table, i / columns, i % columns))
     }
+    Formula(_, ..) => object_character
     Picture(_) | Rule | End => ""
   }
 }
@@ -288,6 +297,13 @@ fn task_name(blocks : Array[@markdown.Block]) -> String {
 }
 
 ///|
+/// Which images and formulas of a paragraph have rows of their own.
+priv struct TextApart {
+  picture : (@markdown.Image) -> @signal.ImageSource?
+  formula : (@markdown.Formula) -> Bool
+}
+
+///|
 /// Adds the rows of a block. The nesting of a document from the parser is bounded; one that an app
 /// makes should be too.
 fn add_rows(
@@ -295,7 +311,7 @@ fn add_rows(
   block : @markdown.Block,
   place : TextPlace,
   top : Float,
-  pictures : (@markdown.Image) -> @signal.ImageSource?,
+  apart : TextApart,
 ) -> Unit {
   let add = (body : TextBody) => out.push(place.row(top, body))
   match block {
@@ -303,18 +319,34 @@ fn add_rows(
       let words = inlines => {
         TextBody::Words(level=0, soft=place.soft, struck=place.struck, inlines)
       }
-      let sources = inlines.map(inline => {
-        if inline is Image(image) {
-          pictures(image)
-        } else {
-          None
+      let alone : Array[TextBody?] = inlines.mapi((i, inline) => {
+        match inline {
+          Image(image) =>
+            (apart.picture)(image).map(source => {
+              let aside = image.link is Some(_) &&
+                inlines
+                .mapi((j, other) => {
+                  match other {
+                    Text(span) =>
+                      span.link == image.link && !span.text.is_blank()
+                    Image(other) => j < i && other.link == image.link
+                    Math(formula) => formula.link == image.link
+                  }
+                })
+                .contains(true)
+              Picture({ image, source, aside, })
+            })
+          Math({ display: true, link: None, .. } as formula) if (apart.formula)(
+              formula,
+            ) => Some(Formula(soft=place.soft, formula))
+          _ => None
         }
       })
-      if sources.all(source => source is None) {
+      if alone.all(body => body is None) {
         add(words(inlines))
         return
       }
-      // A picture stands on its own, between the text before it and after it.
+      // A picture or a formula stands on its own, between the text before it and after it.
       let mut run : Array[@markdown.Inline] = []
       let bodies : Array[TextBody] = []
       let flush = () => {
@@ -324,21 +356,11 @@ fn add_rows(
         run = []
       }
       for i, inline in inlines {
-        match (inline, sources[i]) {
-          (Image(image), Some(source)) => {
-            flush()
-            let aside = image.link is Some(_) &&
-              inlines
-              .mapi((j, other) => {
-                match other {
-                  Text(span) => span.link == image.link && !span.text.is_blank()
-                  Image(other) => j < i && other.link == image.link
-                }
-              })
-              .contains(true)
-            bodies.push(Picture({ image, source, aside, }))
-          }
-          _ => run.push(inline)
+        if alone[i] is Some(body) {
+          flush()
+          bodies.push(body)
+        } else {
+          run.push(inline)
         }
       }
       flush()
@@ -366,7 +388,7 @@ fn add_rows(
         { ..place.inner(level), soft: true, },
         top,
         false,
-        pictures,
+        apart,
       )
     }
     List(list) => {
@@ -411,7 +433,7 @@ fn add_rows(
           },
           top,
           list.tight,
-          pictures,
+          apart,
         )
         if out.get(first) is Some(row) {
           let pos = @signal.AxPosition::new(i + 1, list.items.length()).unwrap()
@@ -433,7 +455,7 @@ fn add_blocks(
   place : TextPlace,
   top : Float,
   tight : Bool,
-  pictures : (@markdown.Image) -> @signal.ImageSource?,
+  apart : TextApart,
 ) -> Unit {
   // An item or a quote with nothing in it still shows its marker.
   let blocks = if blocks.is_empty() {
@@ -445,9 +467,9 @@ fn add_blocks(
   let mut before = None
   for i, block in blocks {
     if i == 0 {
-      add_rows(out, block, place, top, pictures)
+      add_rows(out, block, place, top, apart)
     } else {
-      add_rows(out, block, rest, gap_between(before, block, tight), pictures)
+      add_rows(out, block, rest, gap_between(before, block, tight), apart)
     }
     before = Some(block)
   }
@@ -458,6 +480,7 @@ fn add_blocks(
 priv struct TextRows {
   /// The app's picture for an image. Without one its alternative text is part of the paragraph.
   ask : (@markdown.Image) -> @signal.ImageSource?
+  math : TextMath?
   /// What it said for the images of the text, by their address.
   mut asked : Map[String, Array[(@markdown.Image, @signal.ImageSource?)]]
   mut stream : @markdown.Stream
@@ -484,11 +507,13 @@ priv struct TextRows {
 fn TextRows::new(
   sc : @signal.Scope,
   ask : (@markdown.Image) -> @signal.ImageSource?,
+  math~ : TextMath? = None,
 ) -> TextRows {
   {
     ask,
+    math,
     asked: Map([]),
-    stream: @markdown.Stream::new(),
+    stream: @markdown.Stream::new(math?=math.map(m => m.syntax)),
     streamed: false,
     rows: [],
     blocks: [],
@@ -515,7 +540,7 @@ fn TextRows::update(self : TextRows, source : TextSource) -> Unit {
     }
     Markdown(text) | Growing(text) => {
       if !self.streamed {
-        self.stream = @markdown.Stream::new()
+        self.stream = @markdown.Stream::new(math?=self.math.map(m => m.syntax))
         self.streamed = true
       }
       self.stream.update(text, growing=source is Growing(_))
@@ -534,7 +559,7 @@ fn TextRows::update(self : TextRows, source : TextSource) -> Unit {
   if !grew {
     self.asked = Map([])
   }
-  let pictures = (image : @markdown.Image) => {
+  let picture = (image : @markdown.Image) => {
     let of_url = self.asked.get_or_init(image.url, () => [])
     let same = (seen : (@markdown.Image, @signal.ImageSource?)) => {
       seen.0.title == image.title && seen.0.alt == image.alt
@@ -549,6 +574,8 @@ fn TextRows::update(self : TextRows, source : TextSource) -> Unit {
     of_url.push((image, source))
     source
   }
+  let formula = formula => self.math is Some(m) && (m.accepts)(formula)
+  let apart : TextApart = { picture, formula, }
   let mut before = None
   for i, block in blocks {
     self.blocks.push(from + now.length())
@@ -557,7 +584,7 @@ fn TextRows::update(self : TextRows, source : TextSource) -> Unit {
     } else {
       gap_between(before, block, false)
     }
-    add_rows(now, block, place, top, pictures)
+    add_rows(now, block, place, top, apart)
     before = Some(block)
   }
   now.push(place.row(0.0, End))
@@ -752,6 +779,13 @@ fn TextRows::items(
       let (row, k) = self.locate(i)
       self.rows[row].body.item_text(k)
     },
+    copied: Some((i, start, end) => {
+      let (row, k) = self.locate(i)
+      match self.rows[row].body {
+        Formula(formula, ..) => if start < end { formula.source } else { "" }
+        body => body.item_text(k)[start:end].to_owned()
+      }
+    }),
     shown: () => {
       let shown = []
       for key, id in self.leaves {

@@ -62,6 +62,7 @@ priv struct Canvas {
   /// surface: it was too large, or there was no room. The canvas sleeps until
   /// one of them or what `draw` reads changes.
   mut refused : (Int32, Int32, UInt32)?
+  keep : Bool
 }
 
 ///|
@@ -80,10 +81,15 @@ priv struct Canvas {
 /// The node's `bg` shows through transparent pixels, and alone where the
 /// window has no surfaces; its border and shadow are not drawn. One canvas per
 /// node.
+///
+/// `keep=false` gives the surface and its buffer back while the node is out of
+/// sight, and draws again when it returns: for many small drawings in a long
+/// page.
 pub fn SceneDriver::bind_canvas(
   self : SceneDriver,
   node : NodeHandle,
   draw : (CanvasSize) -> @engine.PixelBuffer,
+  keep~ : Bool = true,
 ) -> Unit {
   let scope = node.scope()
   guard !scope.is_disposed() && node.is_alive() else { return }
@@ -97,6 +103,7 @@ pub fn SceneDriver::bind_canvas(
     buffer: None,
     ready: None,
     refused: None,
+    keep,
   }
   compute.run = () => {
     let (width_px, height_px) = canvas.size
@@ -172,7 +179,13 @@ fn Canvas::paint(
   size : (Int32, Int32)?,
   scale : Float,
 ) -> Unit {
-  guard size is Some(px) else { return }
+  guard size is Some(px) else {
+    if !self.keep && self.surface is Some(_) {
+      self.drop(host)
+      driver.show_surface(self.node.id(), host, None)
+    }
+    return
+  }
   guard host.fits(px) else {
     self.drop(host)
     driver.show_surface(self.node.id(), host, None)

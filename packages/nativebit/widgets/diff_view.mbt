@@ -132,9 +132,10 @@ pub fn DiffView::expand(
 
 ///|
 fn DiffView::go(self : DiffView, row : Int32) -> Unit {
-  self.left.scroll.set_offset(0.0, row.to_double() * code_pitch)
+  let y = row.to_double() * self.left.row_h_pt
+  self.left.scroll.set_offset(0.0, y)
   if self.right is Some(p) {
-    p.scroll.set_offset(0.0, row.to_double() * code_pitch)
+    p.scroll.set_offset(0.0, y)
   }
 }
 
@@ -508,7 +509,7 @@ fn Ui::diff_disclosure(
   row : @signal.NodeHandle,
   get : () -> CodeControl,
 ) -> Unit {
-  self.disclosure_header(
+  let header = self.disclosure_header(
     sc,
     row,
     self.next_key(),
@@ -518,7 +519,9 @@ fn Ui::diff_disclosure(
     always,
     embedded=true,
   )
-  |> ignore
+  header.bind_style_deltas(() => {
+    self.palette.get().control_style(Ghost).deltas(-2.0)
+  })
   row.bind_paint(() => {
     Some({ ..@engine.PaintStyle::default(), bg: self.palette.get().bg_hover, })
   })
@@ -567,9 +570,14 @@ fn DiffRows::gap(
             ("↓", Expand::Down, "Expand downward"),
           ] {
           let (mark, dir, label) = tuple
-          let link = ui.link(sc, row, ui.next_key(), () => mark, () => {
-            state.expand(i, dir)
-          })
+          let link = ui.link(
+            sc,
+            row,
+            ui.next_key(),
+            () => mark,
+            () => state.expand(i, dir),
+            embedded=true,
+          )
           ui.bind_ax_label(sc, link, () => tr(label))
         }
         let rest = ui.surface(sc, row, layout={
@@ -711,6 +719,7 @@ pub fn Ui::diff_view(
   key : UInt64,
   source : () -> DiffInput,
   viewport_h~ : Double,
+  row_h_pt~ : Double = default_code_row_h_pt,
   layout~ : () -> DiffLayout = () => Split,
   name? : String,
   translate~ : (String) -> String = s => s,
@@ -749,6 +758,7 @@ pub fn Ui::diff_view(
     self.next_key(),
     left,
     viewport_h,
+    row_h_pt,
     54.0,
     () => translate(if split() { "Before" } else { "Changes" }),
     translate,
@@ -759,6 +769,7 @@ pub fn Ui::diff_view(
     self.next_key(),
     right,
     viewport_h,
+    row_h_pt,
     54.0,
     () => translate("After"),
     translate,
@@ -898,7 +909,7 @@ pub fn Ui::diff_view(
     rows.left.width = if soft_wrap { 0 } else { width.min(1000000) * 8 + 80 }
     let old = left.peek()
     let y = pane.y()
-    let row = (y / code_pitch).to_int()
+    let row = (y / pane.row_h_pt).to_int()
     let position = match old.anchor(row) {
       Some(x) => Some(x)
       None => right.peek().anchor(row)
@@ -909,13 +920,13 @@ pub fn Ui::diff_view(
         None => rows.right.bind(after => after.locate(line, offset))
       }
       if target is Some(t) && t != row {
-        desired = Some(y + (t - row).to_double() * code_pitch)
+        desired = Some(y + (t - row).to_double() * pane.row_h_pt)
       }
     } else if old.controls.get(row) is Some(control) {
       for at, c in rows.left.controls {
         if c.key == control.key {
           if at != row {
-            desired = Some(y + (at - row).to_double() * code_pitch)
+            desired = Some(y + (at - row).to_double() * pane.row_h_pt)
           }
           break
         }

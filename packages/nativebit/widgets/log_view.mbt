@@ -166,6 +166,7 @@ pub fn Ui::log_view(
   key : UInt64,
   buffer : @terminal.LogBuffer,
   viewport_h~ : Double,
+  row_h_pt~ : Double = default_code_row_h_pt,
   line_numbers~ : Bool = false,
   timestamp? : (UInt64) -> String,
   filter~ : () -> String = () => "",
@@ -199,6 +200,7 @@ pub fn Ui::log_view(
     self.next_key(),
     data,
     viewport_h,
+    row_h_pt,
     gutter,
     () => translate("Log"),
     translate,
@@ -275,7 +277,7 @@ pub fn Ui::log_view(
       widest * 8 + gutter.to_double().to_int() + 24,
       cache,
     )
-    let row = (y / code_pitch).to_int()
+    let row = (y / pane.row_h_pt).to_int()
     if !following.peek() && old.anchor(row) is Some((line, offset)) {
       let target = next
         .locate(line, offset)
@@ -291,7 +293,7 @@ pub fn Ui::log_view(
           }
         })
       if target != row {
-        pending_y = Some(y + (target - row).to_double() * code_pitch)
+        pending_y = Some(y + (target - row).to_double() * pane.row_h_pt)
       }
     }
     data.set(next)

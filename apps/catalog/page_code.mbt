@@ -39,14 +39,30 @@ fn diff_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
         4022UL,
         () => Texts(pair.get().0, pair.get().1),
         name="config.mbt",
-        viewport_h=510.0,
+        viewport_h=374.0,
         layout=() => if unified.get() { Unified } else { Split },
         soft_wrap=() => true,
         context_lines=2,
         on_change=(a, b) => pair.set((a, b)),
         actions=(owner, row, h) => {
-          ui.link(owner, row, ui.next_key(), () => "Accept", h.accept) |> ignore
-          ui.link(owner, row, ui.next_key(), () => "Revert", h.revert) |> ignore
+          ui.link(
+            owner,
+            row,
+            ui.next_key(),
+            () => "Accept",
+            h.accept,
+            embedded=true,
+          )
+          |> ignore
+          ui.link(
+            owner,
+            row,
+            ui.next_key(),
+            () => "Revert",
+            h.revert,
+            embedded=true,
+          )
+          |> ignore
         },
         highlight=line => {
           match line.text.find(":") {

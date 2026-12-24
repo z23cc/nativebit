@@ -143,11 +143,11 @@ test "P36 100k changed lines stay virtualized on both sides while scrolling" {
   let right = view.right.unwrap()
   check_p36_window(view.left, 100001)
   check_p36_window(right, 100001)
-  right.scroll.set_offset(0.0, 1500000.0)
+  right.scroll.set_offset(0.0, 1100000.0)
   f.frame()
   assert_eq(view.left.list.window(), right.list.window())
   f.frame()
-  assert_eq(view.left.scroll.offset().1, 1500000.0)
+  assert_eq(view.left.scroll.offset().1, 1100000.0)
   assert_eq(view.left.list.window(), right.list.window())
   assert_true(view.left.list.row_id(50000) is Some(_))
   check_p36_window(view.left, 100001)
@@ -166,7 +166,7 @@ test "P36 log follows growth, preserves a paused row on eviction and jumps back"
   let scroll = view.pane.scroll
   assert_true(view.follows_end() && scroll.at_edge().3)
   assert_true(scroll.offset().1 > 0.0)
-  scroll.set_offset(0.0, 187.0)
+  scroll.set_offset(0.0, 139.0)
   f.frame()
   f.frame()
   assert_true(!view.follows_end())
@@ -177,14 +177,14 @@ test "P36 log follows growth, preserves a paused row on eviction and jumps back"
   f.frame()
   f.frame()
   assert_eq(buffer.first_key(), 3UL)
-  assert_eq(scroll.offset().1, 127.0)
+  assert_eq(scroll.offset().1, 95.0)
   assert_eq(view.pane.region.selected_text(), "line 6")
   assert_true(!view.follows_end())
   buffer.append_text("next\n".repeat(10))
   f.frame()
   f.frame()
   assert_true(!view.pane.region.has_selection())
-  assert_true(scroll.offset().1 < 30.0 && !view.follows_end())
+  assert_true(scroll.offset().1 < 22.0 && !view.follows_end())
   view.jump_to_latest()
   f.frame()
   assert_true(view.follows_end() && scroll.at_edge().3)
@@ -251,4 +251,74 @@ test "P36 wrap copies a single line and horizontal scrolling mirrors both ways" 
   g.frame()
   g.frame()
   assert_eq(diff.left.horizontal.offset().0, 32.0)
+}
+
+///|
+test "code rows default to 22 pt in both views" {
+  let f = fx()
+  let d = f.ui.diff_view(
+    f.scope,
+    f.root,
+    2UL,
+    () => Texts("a", "b"),
+    viewport_h=110.0,
+  )
+  let log = @terminal.LogBuffer::new()
+  log.append_text("one\ntwo\n")
+  let l = f.ui.log_view(f.scope, f.root, 3UL, log, viewport_h=110.0)
+  f.frame()
+  for pane in [d.left, d.right.unwrap(), l.pane] {
+    let a = f.scene().abs_rect(pane.list.row_id(0).unwrap()).unwrap()
+    let b = f.scene().abs_rect(pane.list.row_id(1).unwrap()).unwrap()
+    assert_eq((a.h, b.h, b.y - a.y), (22.0, 22.0, 22.0))
+  }
+}
+
+///|
+test "file, gap and action controls keep focus rings and hits inside their row" {
+  let f = fx(w=800.0)
+  let prefix = "same\n".repeat(40)
+  let mut accepted = false
+  let v = f.ui.diff_view(
+    f.scope,
+    f.root,
+    2UL,
+    () => Texts(prefix + "a", prefix + "b"),
+    viewport_h=110.0,
+    context_lines=0,
+    on_change=(a, b) => accepted = a == b,
+    actions=(sc, row, h) => {
+      f.ui.link(sc, row, 102UL, () => "Accept", h.accept, embedded=true)
+      |> ignore
+    },
+  )
+  f.frame()
+  f.step_key(@engine.vk_tab)
+  for i in [0, 1, 1, 1, 2] {
+    f.step_key(@engine.vk_tab)
+    let r = f.scene().abs_rect(v.left.list.row_id(i).unwrap()).unwrap()
+    let hit = f.scene().abs_rect(f.focused()).unwrap()
+    let paint = f.scene().resolved_paint(f.focused()).unwrap()
+    let reach = paint.outline_width_pt + paint.outline_offset_pt
+    assert_eq(paint.outline_width_pt, 2.0)
+    assert_true(
+      hit.h == 22.0 &&
+      hit.y - reach >= r.y &&
+      hit.y + hit.h + reach <= r.y + r.h,
+    )
+    assert_true(hit.x - reach >= r.x && hit.x + hit.w + reach <= r.x + r.w)
+  }
+  let target = f.key_rect(102UL)
+  f.click_at(target.x + target.w / 2.0, target.y + target.h - 1.0)
+  f.frame()
+  assert_true(accepted)
+  let header = f.scene().abs_rect(v.left.list.row_id(0).unwrap()).unwrap()
+  for count in [1, 4] {
+    f.click_at(header.x + 70.0, header.y + 1.0)
+    f.frame()
+    assert_eq(v.left.list.total_rows(), count)
+  }
+  f.click_at(header.x + 130.0, header.y + header.h + 1.0)
+  f.frame()
+  assert_eq(v.left.list.total_rows(), 43)
 }

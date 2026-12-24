@@ -1,6 +1,7 @@
 ///|
 /// Underlined text that goes somewhere: a page, a document, a route of the app. Pointer, Space
 /// and Return fire `on_open`; where it leads is the caller's business.
+/// Embedded links fill a fixed-height row, with the focus ring inside the hit area.
 pub fn Ui::link(
   self : Ui,
   sc : @signal.Scope,
@@ -9,15 +10,26 @@ pub fn Ui::link(
   label : () -> String,
   on_open : () -> Unit,
   enabled~ : () -> Bool = always,
+  embedded~ : Bool = false,
 ) -> @signal.NodeHandle {
   // A column stretches its children; the line and the focus ring stay as wide as the text.
+  let layout = if embedded {
+    @engine.LayoutStyle::default().with_h(Pct(100.0))
+  } else {
+    @engine.LayoutStyle::default()
+  }
   let slot = self.add_box(sc, parent, 0UL, layout={
-    ..@engine.LayoutStyle::default(),
+    ..layout,
     direction: Row,
     flex_shrink: 0.0,
   })
+  let hit = if embedded {
+    { ..layout, justify_content: Center, pad_l: 5.0, pad_r: 5.0, }
+  } else {
+    layout
+  }
   let node = self.add_box(sc, slot, key, layout={
-    ..@engine.LayoutStyle::default(),
+    ..hit,
     direction: Column,
     flex_shrink: 0.0,
     gap: 1.0,
@@ -34,7 +46,7 @@ pub fn Ui::link(
     node,
     part_key(key, 0x4C41424CUL),
     label,
-    size=m => m.font_size_pt,
+    size=m => if embedded { m.label_size_pt } else { m.font_size_pt },
     color~,
   )
   let line = self.add_box(sc, node, part_key(key, 0x4C494E45UL), layout={
@@ -54,7 +66,10 @@ pub fn Ui::link(
     })
   })
   node.bind_style_deltas(() => {
-    self.palette.get().control_style(Ghost, disabled=!enabled()).deltas(2.0)
+    self.palette
+    .get()
+    .control_style(Ghost, disabled=!enabled())
+    .deltas(if embedded { -2.0 } else { 2.0 })
   })
   node.bind_control_flags(() => control_flags(enabled(), 0U))
   self.driver.set_ax_hidden(text, true) |> ignore

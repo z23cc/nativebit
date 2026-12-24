@@ -41,6 +41,7 @@ pub struct CodePane {
   scroll : @signal.Scroll
   horizontal : @signal.Scroll
   region : @signal.TextRegion
+  priv row_h_pt : Double
 }
 
 ///|
@@ -407,7 +408,7 @@ fn Ui::code_row(
 }
 
 ///|
-let code_pitch : Double = 30.0
+let default_code_row_h_pt : Double = 22.0
 
 ///|
 fn Ui::code_pane(
@@ -417,11 +418,17 @@ fn Ui::code_pane(
   key : UInt64,
   data : @signal.Signal[CodeRows],
   height : Double,
+  row_h_pt : Double,
   gutter : Float,
   label : () -> String,
   tr : (String) -> String,
   visible~ : () -> Bool = () => true,
 ) -> CodePane {
+  let row_h_pt = if row_h_pt.is_finite() && row_h_pt > 0.0 {
+    row_h_pt
+  } else {
+    default_code_row_h_pt
+  }
   let viewport = self.surface(sc, parent, key~, layout={
     ..@engine.LayoutStyle::default()
     .with_w(Pt(0.0))
@@ -460,7 +467,7 @@ fn Ui::code_pane(
     sc,
     content,
     self.next_key(),
-    row_h=code_pitch,
+    row_h=row_h_pt,
     viewport_h=height,
     () => data.get().height,
     (scope, row, r) => {
@@ -485,7 +492,7 @@ fn Ui::code_pane(
         (child, _) => {
           let box = self.new_box(child, self.next_key(), layout={
             ..@engine.LayoutStyle::default().with_h(
-              Pt(Float::from_double(code_pitch)),
+              Pt(Float::from_double(row_h_pt)),
             ),
             direction: Row,
             align_items: Center,
@@ -558,13 +565,13 @@ fn Ui::code_pane(
         patch: @engine.patch().outline(
           2.0,
           self.palette.get().focus_ring,
-          offset_pt=2.0,
+          offset_pt=-2.0,
         ),
       },
     ]
   })
   self.selection_menu(sc, region, tr("Copy"), tr("Select all"))
-  { list, scroll, horizontal, region, }
+  { list, scroll, horizontal, region, row_h_pt, }
 }
 
 ///|

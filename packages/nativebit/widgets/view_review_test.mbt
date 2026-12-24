@@ -81,9 +81,15 @@ test "P1-3 anchor on continuation row" {
   })
   let b = @terminal.LogBuffer::new()
   b.append_text(("x".repeat(405) + "\n").repeat(200))
-  let v = f.ui.log_view(f.scope, host, 2UL, b, viewport_h=300.0, soft_wrap=() => {
-    true
-  })
+  let v = f.ui.log_view(
+    f.scope,
+    host,
+    2UL,
+    b,
+    viewport_h=300.0,
+    row_h_pt=30.0,
+    soft_wrap=() => true,
+  )
   f.p36r_ext(900.0)
   v.pane.scroll.set_offset(0.0, 6037.0)
   f.p36r_ext(900.0)
@@ -136,8 +142,24 @@ test "P1-7 focus after activating a control inside the diff" {
     viewport_h=300.0,
     on_change=(a, b) => src.set((a, b)),
     actions=(sc, row, h) => {
-      f.ui.link(sc, row, f.ui.next_key(), () => "Accept", h.accept) |> ignore
-      f.ui.link(sc, row, f.ui.next_key(), () => "Revert", h.revert) |> ignore
+      f.ui.link(
+        sc,
+        row,
+        f.ui.next_key(),
+        () => "Accept",
+        h.accept,
+        embedded=true,
+      )
+      |> ignore
+      f.ui.link(
+        sc,
+        row,
+        f.ui.next_key(),
+        () => "Revert",
+        h.revert,
+        embedded=true,
+      )
+      |> ignore
     },
   )
   f.frame()
@@ -219,7 +241,7 @@ test "R12 next change after an accept" {
   // The next hunk takes the slot vacated by the accepted hunk.
   assert_eq(v.left.scroll.offset().1, y)
   let scene = f.scene()
-  let row = v.left.list.row_id((y / 30.0).to_int()).unwrap()
+  let row = v.left.list.row_id((y / 22.0).to_int()).unwrap()
   let box = scene.children_ids(row)[0]
   assert_eq(scene.text_of(scene.children_ids(box)[1]).unwrap().0, "old 130")
 }
@@ -306,16 +328,16 @@ test "wrap switch and filter retain log source key" {
     filter=() => q.get(),
   )
   f.frame()
-  v.pane.scroll.set_offset(0.0, 607.0)
+  v.pane.scroll.set_offset(0.0, 447.0)
   f.frame()
   wrap.set(true)
   f.frame()
   f.frame()
-  assert_eq(v.pane.scroll.offset().1, 2407.0)
+  assert_eq(v.pane.scroll.offset().1, 1767.0)
   q.set("keep")
   f.frame()
   f.frame()
-  assert_eq(v.pane.scroll.offset().1, 1207.0)
+  assert_eq(v.pane.scroll.offset().1, 887.0)
 }
 
 ///|
@@ -329,6 +351,7 @@ test "split and unified reflow preserve visible context" {
     2UL,
     () => Texts(data, data),
     viewport_h=180.0,
+    row_h_pt=30.0,
     layout=() => mode.get(),
     soft_wrap=() => true,
   )

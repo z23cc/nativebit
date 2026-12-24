@@ -267,6 +267,13 @@ fn DocView::stretch(
   side : @engine.CaretAffinity,
 ) -> Unit {
   let (from, to) = (self.held)()
+  // From a place the drag is as the selection is, whose anchor keeps to the text selected.
+  let (from, to) = if from == to {
+    let (anchor, _) = (self.selection)()
+    (anchor, anchor)
+  } else {
+    (from, to)
+  }
   guard (items.index)(from.key) is Some(i) && (items.index)(to.key) is Some(j) else {
     self.end_press()
     return

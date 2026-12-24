@@ -310,6 +310,22 @@ test "a drag goes on from the word it began at, whatever a peer writes" {
 }
 
 ///|
+test "a drag keeps the anchor that the selection has" {
+  for back in [false, true] {
+    let page = RichPage("one two three")
+    let editor = page.editor
+    let (first, last) = if back { (1, 2) } else { (7, 9) }
+    page.pointer((0, 4), Down)
+    page.pointer((0, first), Move)
+    editor.peer((0, 4), peer => peer.insert("Y", at_ms=0UL))
+    page.frame()
+    let anchor = editor.ends().0
+    page.pointer((0, last), Move)
+    assert_eq(editor.ends(), (anchor, editor.at(0, last)))
+  }
+}
+
+///|
 test "the box of a task is for its own item" {
   let done = (editor : RichEditor) => {
     let levels = editor.doc.block(0).unwrap().levels

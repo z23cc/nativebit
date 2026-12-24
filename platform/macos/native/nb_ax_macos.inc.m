@@ -42,6 +42,7 @@ static const NSUInteger NB_AX_MAX_SET_VALUE_UTF8 = 4194304U; // 4 MiB max incomi
 
 @interface NbAxText : NSObject
 @property(nonatomic) int32_t focus;
+@property(nonatomic) BOOL upstream;
 @property(nonatomic, copy) NSData *marks, *lines, *boxes;
 @property(nonatomic) NbEdits history;
 @end
@@ -1098,7 +1099,10 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
 }
 
 - (NSInteger)accessibilityInsertionPointLineNumber {
-  return [self accessibilityLineForIndex:self.doc.focus];
+  NSInteger line = [self accessibilityLineForIndex:self.doc.focus];
+  if (self.doc.upstream && line != NSNotFound && line > 0 &&
+      self.doc.text.lines[line] == self.doc.focus) return line - 1;
+  return line;
 }
 
 - (NSRange)accessibilityRangeForLine:(NSInteger)i {
@@ -1154,7 +1158,8 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
   for (NSUInteger i=0; i<self.doc.boxes.length/sizeof(*b); ++i,++b) {
     NSRect rect = NSMakeRect(b->x,b->y,b->w,b->h);
     if (!r.length && b->start == (int32_t)r.location) {
-      frame = NSMakeRect(rect.origin.x,rect.origin.y,1,rect.size.height);
+      frame = NSMakeRect(b->caret,rect.origin.y,1,rect.size.height);
+      if (self.doc.upstream && self.doc.focus == b->start) break;
     } else if (r.length && b->start < (int32_t)NSMaxRange(r) && b->end > (int32_t)r.location && b->start != b->end) {
       frame = NSUnionRect(frame,rect);
     }
@@ -1523,22 +1528,22 @@ int32_t nb_host_window_ax_stage_value_chunk(
   }
 }
 
-// Decode UTF-16LE bytes with strict lone-surrogate -> U+FFFD replacement (bijective with MoonBit).
 // Text v1 is a private desktop attachment. The only borrowed buffers here
 // are the arguments. Commit together with NBAX after full validation.
 int32_t nb_host_window_ax_text_v1(int64_t handle, uint32_t rev, uint64_t pk,
-    const uint16_t *text, int32_t n, int32_t focus, const uint8_t *marks,
+    const uint16_t *text, int32_t n, int32_t focus, int32_t upstream, const uint8_t *marks,
     const int32_t *lines, int32_t count, const int32_t *boxes, int32_t words,
     int32_t start, int32_t removed, int32_t inserted) {
   NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)handle;
   if (!ctx.axActive || !ctx.windowInitialized || !pk || !nb_ax_rev_is_newer(rev,ctx.axSnapshotRev) ||
-      n < 0 || n > 8388608 || focus > n || count < 0 || words < 0 || words % 6) return 0;
+      n < 0 || n > 8388608 || focus > n || count < 0 || words < 0 || words % 7) return 0;
   if (ctx.axTextRev != rev) {
     ctx.axTextStage = [NSMutableDictionary dictionary];
     ctx.axTextRev = rev;
   }
   NbAxText *doc = [NbAxText new];
   doc.focus = focus;
+  doc.upstream = upstream != 0;
   if (focus >= 0) {
     if (n && (removed || inserted) && !nb_host_window_ax_stage_value_chunk(handle,rev,pk,0,text,n,n)) return 0;
     doc.marks = [NSData dataWithBytes:marks length:n+1];
@@ -1561,6 +1566,7 @@ int32_t nb_host_window_ax_text_v1(int64_t handle, uint32_t rev, uint64_t pk,
   return 1;
 }
 
+// Decode UTF-16LE bytes with strict lone-surrogate -> U+FFFD replacement (bijective with MoonBit).
 static NSString *nb_ax_decode_utf16_sanitized(const uint8_t *raw_bytes, uint32_t cu_len) {
   if (cu_len == 0U || raw_bytes == NULL) {
     return @"";
@@ -1861,7 +1867,8 @@ int32_t nb_host_window_publish_ax_snapshot(
         if (el.axRole != rec.role) {
           structureChanged = YES;
         }
-        if (doc.focus >= 0 && (el.selStart != rec.sel_start || el.selLen != rec.sel_len || el.doc.focus != doc.focus)) {
+        if (doc.focus >= 0 && (el.selStart != rec.sel_start || el.selLen != rec.sel_len ||
+            el.doc.focus != doc.focus || el.doc.upstream != doc.upstream)) {
           [selectionChangedEls addObject:el];
         }
         NSString *oldV = oldValues[pkNum];

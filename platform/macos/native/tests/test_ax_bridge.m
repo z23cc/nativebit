@@ -226,19 +226,19 @@ static void test_ranges(int64_t appH, NbAppContext *app) {
   const uint16_t text[] = {'e',0x301,'x','\n'};
   const uint8_t marks[] = {7,0,3,1,7};
   const int32_t lines[] = {0,2};
-  const NbTextBox boxes[] = {{0,2,5,10,8,16},{2,3,5,26,10,16}};
+  const NbTextBox boxes[] = {{0,2,5,10,8,16,5},{2,2,13,10,1,16,13},{2,3,5,26,10,16,15}};
   NbAxNodeRecord recs[] = {
     nb_test_make_rec(41,-1,4,0,0,100,100,1 | (3<<4)),
     nb_test_make_rec(42,-1,3,0,0,100,100,1)
   };
   recs[0].value_total_cu = 4;
   recs[0].sel_len = 2;
-  assert(!nb_host_window_ax_text_v1(h,1,41,text,4,0,marks,lines,2,NULL,0,0,0,4));
+  assert(!nb_host_window_ax_text_v1(h,1,41,text,4,0,0,marks,lines,2,NULL,0,0,0,4));
   assert(!ctx.axTextStage);
   nb_ax_mark_queried(ctx);
   for (int i=1;i<=2;i++) {
-    assert(nb_host_window_ax_text_v1(h,i,41,text,4,i==1?2:0,marks,lines,2,(const int32_t *)boxes,12,0,0,i==1?4:0));
-    assert(nb_host_window_ax_text_v1(h,i,42,NULL,0,-1,NULL,NULL,0,NULL,0,0,0,0));
+    assert(nb_host_window_ax_text_v1(h,i,41,text,4,i==1?2:0,i==1,marks,lines,2,(const int32_t *)boxes,21,0,0,i==1?4:0));
+    assert(nb_host_window_ax_text_v1(h,i,42,NULL,0,-1,0,NULL,NULL,0,NULL,0,0,0,0));
     NSData *pkt = nb_test_build_nbax_version(NB_AX_VERSION_V7,i,-1,i,recs,2,nil);
     NSData *secret = [@"hidden😀" dataUsingEncoding:NSUTF16LittleEndianStringEncoding];
     assert([pkt rangeOfData:secret options:0 range:NSMakeRange(0,pkt.length)].location==NSNotFound);
@@ -247,6 +247,10 @@ static void test_ranges(int64_t appH, NbAppContext *app) {
     assert(ctx.axSnapshotRev == (uint32_t)i-1);
     assert(nb_host_window_publish_ax_snapshot(h,pkt.bytes,(int32_t)pkt.length));
     if (i==2) assert(g_nb_test_ax_notifications_posted == posted+1);
+    NbAxElement *field = ctx.axElementsById[@41];
+    assert(field.accessibilityInsertionPointLineNumber == 0);
+    NSRect caret = [field accessibilityFrameForRange:NSMakeRange(2,0)];
+    assert(caret.origin.x == (i==1 ? -287 : -285));
     recs[0].flags = 1 | (2<<4);
   }
   NbAxElement *el = ctx.axElementsById[@41], *secure = ctx.axElementsById[@42];
@@ -290,7 +294,7 @@ static void test_ranges(int64_t appH, NbAppContext *app) {
   for (int rev=3;rev<=23;rev++) {
     large[length/2] = 'b'+rev%2;
     if (rev==4) begin = nb_host_now_ns();
-    assert(nb_host_window_ax_text_v1(h,rev,41,large,length,2,bits,starts,length/5,NULL,0,
+    assert(nb_host_window_ax_text_v1(h,rev,41,large,length,2,0,bits,starts,length/5,NULL,0,
         rev==3 ? 0 : length/2,rev==3 ? 4 : 1,rev==3 ? length : 1));
     assert(nb_test_publish_nbax_v3(h,rev,recs,1,nil));
   }

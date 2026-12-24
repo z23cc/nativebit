@@ -119,6 +119,7 @@ pub struct AxText {
   lines : FixedArray[Int32]
   boxes : FixedArray[Int32]
   focus : Int32
+  upstream : Bool
   splice : (Int32, Int32, Int32)
 }
 

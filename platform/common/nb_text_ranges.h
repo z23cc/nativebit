@@ -14,7 +14,7 @@ typedef struct {
 typedef struct { int32_t start, end; } NbTextRange;
 typedef struct { int32_t start, removed, inserted; } NbSplice;
 typedef struct { uint64_t revision; NbSplice edits[64]; } NbEdits;
-typedef struct { int32_t start, end; float x, y, w, h; } NbTextBox;
+typedef struct { int32_t start, end; float x, y, w, h, caret; } NbTextBox;
 
 static inline void nb_text_edit(NbEdits *log, NbSplice change) {
   log->edits[log->revision++ % 64] = change;

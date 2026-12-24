@@ -103,6 +103,7 @@ extern "C" fn stage_ax_text(
   text : String,
   length : Int32,
   focus : Int32,
+  upstream : Int32,
   marks : FixedArray[Byte],
   lines : FixedArray[Int32],
   count : Int32,
@@ -129,6 +130,11 @@ pub impl SignalWindowPort for NativeWindow with fn encode_ax(
       t.value,
       t.value.length(),
       t.focus,
+      if t.upstream {
+        1
+      } else {
+        0
+      },
       t.marks,
       t.lines,
       t.lines.length(),

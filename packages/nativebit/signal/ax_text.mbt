@@ -7,6 +7,7 @@ pub struct AxText {
   lines : FixedArray[Int32]
   boxes : FixedArray[Int32]
   focus : Int32
+  upstream : Bool
   splice : (Int32, Int32, Int32)
 }
 
@@ -63,14 +64,14 @@ fn ax_breaks(
   bits[n] = b'\x07'
   i = a
   while i < b {
-    let end = character_end(text, @engine.next_word_boundary(text, i))
-    let start = character_start(text, @engine.prev_word_boundary(text, end)).max(
-      i,
-    )
-    if start < b {
+    let end = @engine.next_word_boundary(text, i)
+    // Backward motion over trailing space returns the previous word.
+    // It must not create another word at the start of the whitespace.
+    let start = character_start(text, @engine.prev_word_boundary(text, end))
+    if start >= i && start < b {
       bits[start] = bits[start] | b'\x02'
     }
-    i = end
+    i = character_end(text, end)
   }
   (bits, splice)
 }
@@ -84,10 +85,19 @@ fn SceneDriver::ax_layout(
 ) -> (FixedArray[Int32], FixedArray[Int32]) {
   guard self.input_shaper is Some(shaper) &&
     self.scene.laid_out_text_shape(id, text, shaper.font_epoch())
-    is Some((sp, _)) else {
+    is Some((sp, size)) else {
     return ([], [])
   }
-  let lines = sp.lines
+  let lines = if sp.lines.is_empty() ||
+    (
+      text.has_suffix("\n") &&
+      sp.lines.last() is Some(last) &&
+      last.utf16_start < text.length()
+    ) {
+    @engine.editable_visual_lines(text, sp, size)
+  } else {
+    sp.lines
+  }
   let starts = FixedArray::makei(lines.length(), i => lines[i].utf16_start)
   guard self.scene.accepted_text(id) is Some(map) &&
     self.scene.accepted_node(id) is Some(node) &&
@@ -127,9 +137,11 @@ fn SceneDriver::ax_layout(
     while p <= limit {
       let q = if p == stop { p } else { @graphemes.next_boundary(text, p) }
       let spans = if p == q {
-        let x = shaper
-          .caret_x_for_utf16(sp.shape_id, i, p)
-          .unwrap_or(line.width_pt)
+        let x = if i >= sp.lines.length() {
+          0.0F
+        } else {
+          shaper.caret_x_for_utf16(sp.shape_id, i, p).unwrap_or(line.width_pt)
+        }
         [(x, x + 1.0)]
       } else {
         shaper.line_spans(
@@ -146,7 +158,16 @@ fn SceneDriver::ax_layout(
         if map.map_rect(box).intersect(clip) is Some(r) {
           data.push(p)
           data.push(q)
-          for v in [r.x, r.y, r.w, r.h] {
+          // The insertion edge of a right-to-left glyph is its right edge.
+          let edge = if p == q {
+            r.x
+          } else {
+            let x = shaper
+              .caret_x_for_utf16(sp.shape_id, i, p)
+              .unwrap_or(span.0)
+            map.map_point(line.x_pt + x, top).0.clamp(min=r.x, max=r.x + r.w)
+          }
+          for v in [r.x, r.y, r.w, r.h, edge] {
             data.push(v.reinterpret_as_uint().reinterpret_as_int())
           }
         }
@@ -185,6 +206,7 @@ pub fn SceneDriver::encode_ax_text_v1(
           id: pk,
           value: "",
           focus: -1,
+          upstream: false,
           marks: [],
           lines: [],
           boxes: [],
@@ -212,6 +234,7 @@ pub fn SceneDriver::encode_ax_text_v1(
       id: pk,
       value: st.text,
       focus: st.focus,
+      upstream: st.affinity is Upstream,
       marks,
       lines,
       boxes,

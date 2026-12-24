@@ -114,13 +114,17 @@ test "blanks go beside a formula, and stay beside a picture and in code" {
 }
 
 ///|
-test "a new width asks once for the text to be read again" {
+test "the real room says what fits, and a new width asks once for the text" {
   let sc = @signal.Scope::root(@signal.Graph::new())
   defer sc.dispose()
+  let wide : Ref[@markdown.Formula?] = Ref(None)
   let math = TextMath::new(
     @markdown.MathSyntax::tex(),
     measure=(f, _) => {
-      let width : Float = if f.tex == "x" { 20.0 } else { 300.0 }
+      let width : Float = if f.tex == "x" { 20.0 } else { 400.0 }
+      if f.tex == "wide" {
+        wide.val = Some(f)
+      }
       Some({ width, ascent: 12.0, descent: 4.0, })
     },
     show=(_, _, parent, _, _, _, _) => parent,
@@ -129,15 +133,28 @@ test "a new width asks once for the text to be read again" {
   for source in [TextSource::Growing(text), Markdown(text)] {
     let rows = TextRows::new(sc, _ => None, math=Some(math))
     rows.update(source)
-    for width in [(480.0 : Float), 60.0, 480.0, 60.0] {
+    let show = fn(width : Float, shows : Bool) raise {
       if rows.set_width(width) {
         rows.update(source)
       }
       assert_false(rows.set_width(width))
       assert_eq(
         rows.rows[0].body.item_text(0),
-        "\u{fffc} and " + (if width == 60.0 { "$wide$." } else { "\u{fffc}." }),
+        "\u{fffc} and " + (if shows { "\u{fffc}." } else { "$wide$." }),
       )
+    }
+    for width in [(480.0 : Float), 60.0, 480.0, 350.0] {
+      show(width, true)
+    }
+    let box = { width: 300.0, ascent: 12.0, descent: 4.0, }
+    let tell = () => {
+      (rows.rooms.unwrap().tell)(wide.val.unwrap(), text_size, box)
+    }
+    assert_true(tell())
+    assert_false(tell())
+    // A view narrower than its padding has no room, and is not read in each frame.
+    for width in [(350.0 : Float), 60.0, 350.0, -4.0] {
+      show(width, width == 350)
     }
   }
 }
@@ -148,12 +165,13 @@ test "a table column makes room for a formula wider than the view" {
   defer sc.dispose()
   let math = TextMath::new(
     @markdown.MathSyntax::tex(),
-    measure=(_, _) => Some({ width: 320, ascent: 12, descent: 4, }),
+    measure=(_, size) => Some({ width: size * 20, ascent: 12, descent: 4, }),
     show=(_, _, parent, _, _, _, _) => parent,
   )
   let rows = TextRows::new(sc, _ => None, math=Some(math))
   rows.set_width(100) |> ignore
-  rows.update(Markdown("a|b\n-|-\nc|$wide$"))
+  rows.update(Markdown("$wide$|b\n-|-\nc|$wide$"))
   guard rows.rows[0].body is Grid(t) else { fail("expected a table") }
-  assert_true(rows.column_widths(t)[1].0 >= 320)
+  let least = rows.column_widths(t).map(w => w.0)
+  assert_eq(least, [header_size * 20 + 26, cell_size * 20 + 26])
 }

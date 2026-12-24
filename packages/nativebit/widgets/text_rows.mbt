@@ -103,20 +103,20 @@ fn TextRow::is_same(self : TextRow, other : TextRow) -> Bool {
 
 ///|
 /// Whether one of two bodies begins with the other: one text that got longer or shorter at its end,
-/// or a table that did, a cell at a time.
+/// or a table that did, a cell at a time. What is written counts, not whether a formula shows.
 fn TextBody::goes_on_as(self : TextBody, now : TextBody) -> Bool {
   let begins = (a : String, b : String) => a.has_prefix(b) || b.has_prefix(a)
   match (self, now) {
     (Words(_, ..), Words(_, ..)) | (Code(_), Code(_)) => {
-      let (a, b) = (self.item_text(0), now.item_text(0))
+      let (a, b) = (self.written(0), now.written(0))
       a != "" && b != "" && begins(a, b)
     }
     (Grid(a), Grid(b)) => {
       let mut shared = false
       for r in 0..<(a.rows.length().min(b.rows.length()) + 1) {
         for c in 0..<a.align.length().min(b.align.length()) {
-          let was = shown_text(table_cell(a, r, c))
-          let is_now = shown_text(table_cell(b, r, c))
+          let was = self.written(r * a.align.length() + c)
+          let is_now = now.written(r * b.align.length() + c)
           guard begins(was, is_now) else { return false }
           shared = shared || (was != "" && is_now != "")
         }
@@ -225,6 +225,16 @@ fn TextBody::item_text(self : TextBody, i : Int32) -> String {
     Code(block) => block.code
     Formula(_, ..) => object_character
     _ => self.item_inlines(i).map_or("", shown_text)
+  }
+}
+
+///|
+/// What a copy takes of all of item `i`.
+fn TextBody::written(self : TextBody, i : Int32) -> String {
+  match (self, self.item_inlines(i)) {
+    (_, Some(inlines)) => text_with(inlines, f => f.source)
+    (Formula(formula, ..), _) => formula.source
+    _ => self.item_text(i)
   }
 }
 
@@ -833,10 +843,13 @@ fn TextRows::replace(
   }
   let goes_on = (i : Int32) => {
     let was = rows[from + i].body
-    if gone == come && was == now[i].body {
+    let is_now = now[i].body
+    if gone == come &&
+      was.items() == is_now.items() &&
+      (0).until(was.items()).all(k => was.written(k) == is_now.written(k)) {
       return true
     }
-    guard gone == 1 && was.goes_on_as(now[i].body) else { return false }
+    guard gone == 1 && was.goes_on_as(is_now) else { return false }
     now[i + 1:i + come].iter().all(row => !was.goes_on_as(row.body))
   }
   let start = a

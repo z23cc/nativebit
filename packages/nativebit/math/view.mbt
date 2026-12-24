@@ -193,6 +193,10 @@ fn View::new(
     text: None,
     own: 0.0,
   }
+  // Without words of the host there is nothing left to measure.
+  if words.is_empty() && resize is Some(resize) {
+    resize(room(first, em))
+  }
   ui.driver.on_layout(node, _ => view.settle()) |> ignore
   view
 }

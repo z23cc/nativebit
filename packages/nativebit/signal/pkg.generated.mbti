@@ -676,6 +676,7 @@ pub fn SceneDriver::work_wait_ms(Self, UInt64, Int32) -> Int32
 type Scope
 pub fn Scope::child(Self) -> Self
 pub fn Scope::child_count(Self) -> Int32
+pub fn Scope::cleanup_count(Self) -> Int32
 pub fn Scope::dispose(Self) -> Unit
 pub fn Scope::effect(Self, () -> Unit) -> Unit
 pub fn Scope::graph(Self) -> Graph

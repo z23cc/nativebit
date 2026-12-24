@@ -376,16 +376,78 @@ test "inline math appears at the closing mark and keeps its canvas as words move
 }
 
 ///|
+fn Page::resize(self : Page, w : Float) -> Unit raise {
+  let layout = @engine.LayoutStyle::default().with_w(Pt(w))
+  self.scene.set_layout(self.view.node.id(), layout) |> ignore
+  self.frame()
+}
+
+///|
 test "only the formula too wide for its paragraph falls back to source" {
-  let wide = "$abcdefghijklmnop$"
-  let p = page(Markdown("$x$ and " + wide))
-  for w in [60.0F, 480.0F] {
-    let layout = @engine.LayoutStyle::default().with_w(Pt(w))
-    p.scene.set_layout(p.view.node.id(), layout) |> ignore
+  // The host measures less for the words than they were taken for.
+  let words = "$\\text{中文中文中文}$"
+  for wide in ["$abcdefghijklmnop$", words] {
+    let p = page(Markdown("$x$ and " + wide))
+    for w in [60.0F, 480.0F, 110.0F, 60.0F, 110.0F] {
+      p.resize(w)
+      let shows = w == 480 || (w == 110 && wide == words)
+      p.text("\u{fffc} and " + (if shows { "\u{fffc}" } else { wide }))
+      |> ignore
+      assert_eq(p.pixels.live_count(), if shows { 2 } else { 1 })
+    }
+  }
+  let p = page(Markdown("a"))
+  p.resize(110)
+  p.source.set(Markdown("$x$ and " + words))
+  p.frame(steps=1)
+  assert_eq(p.pixels.live_count(), 2)
+}
+
+///|
+test "a formula that is replaced leaves nothing behind" {
+  let p = page(Markdown("value $x$"))
+  let sc = p.ui.driver.root().unwrap().scope()
+  let held = sc.cleanup_count()
+  for i in 0..<200 {
+    p.source.set(Markdown(if i % 2 == 0 { "value $y$" } else { "value $x$" }))
     p.frame()
-    p.text("\u{fffc} and " + (if w == 60 { wide } else { "\u{fffc}" }))
-    |> ignore
-    assert_eq(p.pixels.live_count(), if w == 60 { 1 } else { 2 })
+  }
+  assert_eq(sc.cleanup_count(), held)
+}
+
+///|
+test "a selection keeps to what is written, whatever shows of it" {
+  let wide = "$abcdefghijklmnop$"
+  let p = page(Markdown("one \{wide} two\n\nthree \{wide} four"))
+  let r = p.view.region.unwrap()
+  let select = fn(from, to) raise {
+    r.select_all()
+    let (first, last) = r.selection().unwrap()
+    let end = n => { ..(if n < 0 { last } else { first }), offset: n.abs(), }
+    assert_true(r.select(end(from), end(to)))
+    r.selected_text()
+  }
+  assert_eq(select(4, -7), "\{wide} two\nthree \{wide}")
+  let all = r.selected_text()
+  for w in [60.0F, 480] {
+    p.resize(w)
+    assert_eq(r.selected_text(), all)
+  }
+  // Within the source, and all of the formula while that shows.
+  p.resize(60)
+  assert_eq(select(5, 8), "abc")
+  p.resize(480)
+  assert_eq(r.selected_text(), wide)
+  p.resize(60)
+  assert_eq(r.selected_text(), "abc")
+  p.resize(480)
+  for (md, at) in [("abc $x$ xyz", 4), ("$x$|b\n-|-\nc|d", 0)] {
+    p.source.set(Markdown(md))
+    p.frame()
+    assert_eq(select(at, at + 1), "$x$")
+    p.source.set(Markdown(md.replace(old="x", new="y^2")))
+    p.frame()
+    assert_true(r.selection() is None)
   }
 }
 

@@ -1290,4 +1290,6 @@ pub using @nativebit {type ColorChannels}
 
 pub using @nativebit {type ColorSpace}
 
+pub type ShowFormula = (Ui, @signal.Scope, @signal.NodeHandle, @markdown.Formula, Float, (Palette) -> @nativebit.Color, ((TextBox) -> Unit)?) -> @signal.NodeHandle
+
 // Traits

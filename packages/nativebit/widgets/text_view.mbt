@@ -466,7 +466,11 @@ fn TextViewBuild::words(
     }
   }
   let links : TextLinks = { known: [], next: 0UL, }
-  let formulas = self.rows.math.map(math => (math.formulas)(sc, size))
+  let formulas = if self.rows is { math: Some(math), rooms: Some(rooms), .. } {
+    Some((math.formulas)(sc, size, rooms))
+  } else {
+    None
+  }
   let (node, text) = ui.rich_paragraph(
     sc,
     parent,
@@ -483,7 +487,7 @@ fn TextViewBuild::words(
     layout=@engine.LayoutStyle::default(),
   )
   if formulas is Some(formulas) {
-    (formulas.mount)(ui, node, text, inlines, color, cell || header)
+    (formulas.mount)(ui, text, inlines, color, cell || header)
   }
   self.add_leaf(sc, key, node)
   node
@@ -614,35 +618,35 @@ fn TextViewBuild::runs(
       at += 1
     }
     before = span.link
-    let run = RichRun::new(
-      span.text,
-      color?=if picture && span.link is None {
-        Some(palette.text_muted)
-      } else {
-        None
-      },
-      background=if span.code {
-        mix_color(palette.bg_hover, palette.bg_input, 128)
-      } else {
-        @nb.Color::transparent()
-      },
-      weight?=if span.strong { Some(Semibold) } else { None },
-      italic?=if span.emphasis || picture { Some(true) } else { None },
-      family?=if span.code { Some(Mono) } else { None },
-      scale=if span.code { 0.88 } else { 1.0 },
-      strikethrough=span.strikethrough || struck,
-      on_press?=span.link.map(link => () => (self.on_link)(link)),
-      key?=if span.link is Some(_) { Some(links.known[at].key) } else { None },
-      joined~,
-    )
     runs.push(
-      if inline is Math(formula) && boxes.get(formulas_seen) is Some(box) {
-        formulas_seen += 1
-        { ..run, said: formula.tex, style: (start, _, _, _) => box(start), }
-      } else {
-        run
-      },
+      RichRun::new(
+        span.text,
+        color?=if picture && span.link is None {
+          Some(palette.text_muted)
+        } else {
+          None
+        },
+        background=if span.code {
+          mix_color(palette.bg_hover, palette.bg_input, 128)
+        } else {
+          @nb.Color::transparent()
+        },
+        weight?=if span.strong { Some(Semibold) } else { None },
+        italic?=if span.emphasis || picture { Some(true) } else { None },
+        family?=if span.code { Some(Mono) } else { None },
+        scale=if span.code { 0.88 } else { 1.0 },
+        strikethrough=span.strikethrough || struck,
+        on_press?=span.link.map(link => () => (self.on_link)(link)),
+        key?=if span.link is Some(_) { Some(links.known[at].key) } else { None },
+        joined~,
+      ),
     )
+    if inline is Math({ tex: said, .. }) &&
+      boxes.get(formulas_seen) is Some(box) &&
+      runs.pop() is Some(run) {
+      formulas_seen += 1
+      runs.push({ ..run, said, style: (start, _, _, _) => box(start), })
+    }
   }
   runs
 }
@@ -850,16 +854,17 @@ fn TextRows::column_widths(
 ) -> Array[(Float, Float)] {
   // The widest text, and the widest formula: that one does not wrap.
   let widest : Array[(Float, Float)] = table.header.map(_ => (0.0, 0.0))
-  for row in [table.header, ..table.rows] {
+  for r, row in [table.header, ..table.rows] {
+    let size = if r == 0 { header_size } else { cell_size }
     for i, cell in row {
       // An app's own document may have a row that is too long.
       guard i < widest.length() else { break }
-      let mut whole = guess_width(text_with(cell, _ => ""), cell_size)
+      let mut whole = guess_width(text_with(cell, _ => ""), size)
       let mut formula : Float = 0.0
       for inline in cell {
         if inline is Math(f) &&
           self.rooms is Some(rooms) &&
-          (rooms.box)(f, cell_size) is Some(box) {
+          (rooms.box)(f, size) is Some(box) {
           whole += box.width
           formula = formula.max(box.width)
         }

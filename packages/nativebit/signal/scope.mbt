@@ -110,6 +110,15 @@ pub fn Scope::child_count(self : Scope) -> Int32 {
 }
 
 ///|
+/// How many teardowns wait in this scope and in those below it. Work that begins and ends within a
+/// living scope leaves it as it was.
+pub fn Scope::cleanup_count(self : Scope) -> Int32 {
+  self.children.fold(init=self.cleanups.length(), (n, sc) => {
+    n + sc.cleanup_count()
+  })
+}
+
+///|
 /// Registers a teardown. Running it immediately on a disposed scope is the
 /// honest behaviour: the resource it releases has no owner left to release it.
 pub fn Scope::on_cleanup(self : Scope, f : () -> Unit) -> Unit {

@@ -3,18 +3,10 @@
 /// takes `$` as text, and links neither the parser, the layout nor the font of formulas.
 struct TextMath {
   syntax : @markdown.MathSyntax
-  show : (
-    Ui,
-    @signal.Scope,
-    @signal.NodeHandle,
-    @markdown.Formula,
-    Float,
-    (Palette) -> @nb.Color,
-    ((TextBox) -> Unit)?,
-  ) -> @signal.NodeHandle
+  show : ShowFormula
   // Held here and not called by name, so that a view without formulas does not link them.
   rooms : () -> FormulaRooms
-  formulas : (@signal.Scope, Float) -> TextFormulas
+  formulas : (@signal.Scope, Float, FormulaRooms) -> TextFormulas
 }
 
 ///|
@@ -27,33 +19,36 @@ pub(all) struct TextBox {
 }
 
 ///|
-/// `syntax` finds the formulas. `measure` gives the room that one needs in a text of so many points,
-/// or `None` when it cannot be shown: then its source is. The room may turn out smaller than that.
-///
-/// `show` adds the nodes of a formula to the parent it is given, for a text of this size and in this
-/// color. The nodes are made again for another formula.
-/// - One in a line of text gets a function to call when its room is another than `measure` said. Its
-///   parent begins at the top left corner of that room. The answer is not used.
+/// Adds the nodes of a formula to the parent it is given, for a text of this size and in this color.
+/// The nodes are made again for another formula.
+/// - One in a line of text gets a function to call with its real room, as soon as that is known. That
+///   room decides whether it fits in the view. Its parent begins at the top left corner of the room.
+///   The answer is not used.
 /// - One with a line of its own answers with a text node as large as the formula and with the
 ///   character U+FFFC in it. The selection takes the formula for that one character.
+pub type ShowFormula = (
+  Ui,
+  @signal.Scope,
+  @signal.NodeHandle,
+  @markdown.Formula,
+  Float,
+  (Palette) -> @nb.Color,
+  ((TextBox) -> Unit)?,
+) -> @signal.NodeHandle
+
+///|
+/// `syntax` finds the formulas. `measure` gives the room that one needs in a text of so many points,
+/// or `None` when it cannot be shown: then its source is. The room may turn out smaller than that.
 pub fn TextMath::new(
   syntax : @markdown.MathSyntax,
   measure~ : (@markdown.Formula, Float) -> TextBox?,
-  show~ : (
-    Ui,
-    @signal.Scope,
-    @signal.NodeHandle,
-    @markdown.Formula,
-    Float,
-    (Palette) -> @nb.Color,
-    ((TextBox) -> Unit)?,
-  ) -> @signal.NodeHandle,
+  show~ : ShowFormula,
 ) -> TextMath {
   {
     syntax,
     show,
     rooms: () => FormulaRooms::new(measure),
-    formulas: (sc, size) => TextFormulas::new(sc, size, measure, show),
+    formulas: (sc, size, rooms) => TextFormulas::new(sc, size, rooms, show),
   }
 }
 
@@ -68,36 +63,45 @@ priv struct FormulaRooms {
   renew : () -> Unit
   /// Takes the width of the view, and says whether another formula than before is too wide for it.
   set_width : (Float) -> Bool
+  /// Takes the real room of a formula, and says whether that is another than before.
+  tell : (@markdown.Formula, Float, TextBox) -> Bool
 }
 
 ///|
 fn FormulaRooms::new(
   measure : (@markdown.Formula, Float) -> TextBox?,
 ) -> FormulaRooms {
-  // By what is written and the size of the text.
-  let mut known : Map[(String, Float), TextBox?] = Map([])
+  // By what is written and the size of the text, and whether that is its real room.
+  let mut known : Map[(String, Float), (TextBox?, Bool)] = Map([])
   let mut old = known
   let mut width = any_width
   // The most of it that a text needs for a formula, and the least that was too much.
   let mut fits : Float = 0.0
   let mut over = any_width
-  let box = (formula : @markdown.Formula, size) => {
+  // Whether a formula shows that may be too wide, and whether one was measured since.
+  let mut doubt = false
+  let mut told = false
+  let find = (formula : @markdown.Formula, size) => {
     let name = (formula.source, size)
     known.get_or_init(name, () => {
-      old.get(name).unwrap_or_else(() => measure(formula, size))
+      old.get(name).unwrap_or_else(() => (measure(formula, size), false))
     })
   }
   {
-    box,
+    box: (formula, size) => find(formula, size).0,
     within: (formula, size, beside) => {
-      guard box(formula, size) is Some(box) else { return false }
+      guard find(formula, size) is (Some(box), real) else { return false }
       let needs = box.width + beside
       if needs <= width {
         fits = fits.max(needs)
         true
-      } else {
+      } else if real {
         over = over.min(needs)
         false
+      } else {
+        // Only a formula that shows gets its real room.
+        doubt = true
+        true
       }
     },
     renew: () => {
@@ -105,10 +109,19 @@ fn FormulaRooms::new(
       known = Map([])
       fits = 0.0
       over = any_width
+      doubt = false
     },
     set_width: now => {
-      width = now
-      now < fits || now >= over
+      width = now.max(0.0)
+      let stale = width < fits || width >= over || (doubt && told)
+      told = false
+      stale
+    },
+    tell: (formula, size, box) => {
+      let was = find(formula, size)
+      known[(formula.source, size)] = (Some(box), true)
+      told = told || !was.1
+      was.0 != Some(box)
     },
   }
 }
@@ -141,25 +154,14 @@ fn TextViewBuild::formula(
 }
 
 ///|
-/// A formula within a text.
-priv struct TextFormula {
-  key : UInt64
-  formula : @markdown.Formula
-  /// Where it is now.
-  at : Int32
-  room : @signal.Signal[TextBox]
-}
-
-///|
 /// The formulas within one text.
 priv struct TextFormulas {
   /// Takes the pieces of the text, and gives the run of each formula in it by where that starts.
   update : (Array[@markdown.Inline]) -> Array[(Int32) -> @engine.TextRun]
-  /// Puts the formulas on their places in the text, which is in the node, and names the text. One in
-  /// a cell has the name of the cell.
+  /// Puts the formulas on their places in the text, and names it. One in a cell has the name of the
+  /// cell.
   mount : (
     Ui,
-    @signal.NodeHandle,
     @signal.NodeHandle,
     () -> Array[@markdown.Inline],
     (Palette) -> @nb.Color,
@@ -173,26 +175,22 @@ priv struct TextFormulas {
 fn TextFormulas::new(
   scope : @signal.Scope,
   size : Float,
-  measure : (@markdown.Formula, Float) -> TextBox?,
-  show : (
-    Ui,
-    @signal.Scope,
-    @signal.NodeHandle,
-    @markdown.Formula,
-    Float,
-    (Palette) -> @nb.Color,
-    ((TextBox) -> Unit)?,
-  ) -> @signal.NodeHandle,
+  rooms : FormulaRooms,
+  show : ShowFormula,
 ) -> TextFormulas {
-  // By what is written, whether it is in a link, and how many like it stand before it.
-  let mut known : Map[(String, Bool, Int32), TextFormula] = Map([])
+  // The key of each, by what is written, whether it is in a link, and how many like it stand before.
+  let mut known : Map[(String, Bool, Int32), UInt64] = Map([])
   let mut next = 0UL
-  let keys = scope.signal([])
-  let find = key => known.values().find_first(it => it.key == key)
+  // The formulas by their keys, in order, and where they are. Nothing is held for one that is gone.
+  let placed : @signal.Signal[Map[UInt64, (@markdown.Formula, Int32)]] = scope.signal(
+    Map([]),
+  )
+  // Moves when one of them gets another room.
+  let resized = scope.signal(0)
   let update = (inlines : Array[@markdown.Inline]) => {
     let now = Map([])
     let seen : Map[(String, Bool), Int32] = Map([])
-    let shown : Array[TextFormula] = []
+    let shown = Map([])
     let mut at = 0
     for inline in inlines {
       match inline {
@@ -203,26 +201,28 @@ fn TextFormulas::new(
           let n = seen.get(like).unwrap_or(0)
           seen[like] = n + 1
           let name = (like.0, like.1, n)
-          let it = match known.get(name) {
-            Some(old) => { ..old, at, }
-            None => {
+          let key = known
+            .get(name)
+            .unwrap_or_else(() => {
               next += 1UL
-              let none : TextBox = { width: 0.0, ascent: 0.0, descent: 0.0, }
-              let room = measure(formula, size).unwrap_or(none)
-              { key: next, formula, at, room: scope.signal(room), }
-            }
-          }
-          now[name] = it
-          shown.push(it)
+              next
+            })
+          now[name] = key
+          shown[key] = (formula, at)
           at += object_character.length()
         }
       }
     }
     known = now
-    keys.set(shown.map(it => it.key))
-    shown.map(it => {
+    placed.set(shown)
+    shown
+    .values()
+    .to_array()
+    .map(it => {
       (start : Int32) => {
-        let room = it.room.get()
+        resized.get() |> ignore
+        let none : TextBox = { width: 0.0, ascent: 0.0, descent: 0.0, }
+        let room = (rooms.box)(it.0, size).unwrap_or(none)
         @engine.TextRun::inline_box(
           start,
           room.width,
@@ -234,24 +234,30 @@ fn TextFormulas::new(
   }
   let mount = (
     ui : Ui,
-    node,
     text,
     inlines : () -> Array[@markdown.Inline],
     color,
     in_cell,
   ) => {
-    @signal.for_each_in(scope, node, () => keys.get(), (sc, key) => {
+    @signal.for_each_in(scope, text, () => placed.get().keys().to_array(), (
+      sc,
+      key,
+    ) => {
       let place = ui.driver.inline_box_place(sc, text, () => {
-        find(key).map_or(-1, it => it.at)
+        placed.get().get(key).map_or(-1, it => it.1)
       })
-      if find(key) is Some({ formula, room, .. }) {
+      if placed.peek().get(key) is Some((formula, _)) {
         let color = if formula.link is Some(_) {
           (p : Palette) => p.accent
         } else {
           color
         }
-        show(ui, sc, place, formula, size, color, Some(now => room.set(now)))
-        |> ignore
+        let tell = room => {
+          if (rooms.tell)(formula, size, room) {
+            resized.update(n => n + 1)
+          }
+        }
+        show(ui, sc, place, formula, size, color, Some(tell)) |> ignore
       }
       // The name of the text has their TeX, where it stands.
       ui.driver.set_ax_hidden(place, true) |> ignore

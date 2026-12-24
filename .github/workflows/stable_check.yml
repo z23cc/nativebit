@@ -76,6 +76,10 @@ jobs:
         if: matrix.os == 'ubuntu-24.04'
         run: sh tests/alloc_regression/run.sh
 
+      - name: Compare SVG drawing with reference pictures
+        if: matrix.os == 'ubuntu-24.04'
+        run: python3 -B scripts/check_svg_suite.py
+
       - name: Test standalone apps on all targets and probe native linking on macOS
         run: ${{ env.CORE_PYTHON }} scripts/test_nativebit.py -v
 

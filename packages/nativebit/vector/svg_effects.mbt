@@ -288,12 +288,18 @@ fn SvgJob::composite(
 }
 
 ///|
-/// `mask-mode` of the masked element goes before `mask-type` of the mask.
+/// `mask-mode` of the masked element goes before `mask-type` of the mask. It is a list for the
+/// layers of a mask, of which there is only one here.
 fn masks_by_alpha(n : Node, mask : Node) -> Bool {
-  match attr(n.attrs, "mask-mode").split(",").head().unwrap_or("").trim() {
-    "alpha" => true
-    "luminance" => false
-    _ => attr(mask.attrs, "mask-type") == "alpha"
+  let modes = attr(n.attrs, "mask-mode")
+    .split(",")
+    .map(w => w.trim())
+    .to_array()
+  if modes.all(w => w is ("alpha" | "luminance" | "match-source")) &&
+    modes[0] is ("alpha" | "luminance") {
+    modes[0] is "alpha"
+  } else {
+    attr(mask.attrs, "mask-type") == "alpha"
   }
 }
 

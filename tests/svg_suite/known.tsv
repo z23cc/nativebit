@@ -1,0 +1,118 @@
+# A file of the suite that may differ from its reference, a tab, and why.
+filters/feFlood/complex-transform.svg	a filter region that ends inside of a pixel is rounded to another pixel
+filters/feOffset/complex-transform.svg	a filter region that ends inside of a pixel is rounded to another pixel
+filters/filter/on-a-thin-rect.svg	a filter region that ends inside of a pixel is rounded to another pixel
+filters/filter/on-group-with-child-outside-of-canvas.svg	reported as missing: feImage
+filters/filter/with-transform-outside-of-canvas.svg	reported as missing: feImage
+masking/clipPath/clip-path-with-transform-on-text.svg	reported as missing: text
+masking/clipPath/clipping-with-complex-text-1.svg	reported as missing: text|tspan
+masking/clipPath/clipping-with-complex-text-2.svg	reported as missing: text|tspan
+masking/clipPath/clipping-with-complex-text-and-clip-rule.svg	reported as missing: text|tspan
+masking/clipPath/clipping-with-text.svg	reported as missing: text
+masking/mask/color-interpolation=linearRGB.svg	reported as missing: color-interpolation
+masking/mask/recursive-on-child.svg	a reference that closes a circle is left out at another place
+masking/mask/recursive-on-inherited-marker.svg	a reference that closes a circle is left out at another place
+masking/mask/recursive-on-self.svg	a reference that closes a circle is left out at another place
+paint-servers/linearGradient/color-interpolation=linearRGB-on-parent.svg	reported as missing: color-interpolation
+paint-servers/linearGradient/color-interpolation=linearRGB-with-stop-opacity.svg	reported as missing: color-interpolation
+paint-servers/linearGradient/color-interpolation=linearRGB.svg	reported as missing: color-interpolation
+paint-servers/linearGradient/href-with-invalid-prefix.svg	a prefix without a namespace is an error in the reference too
+paint-servers/pattern/text-child.svg	reported as missing: text
+paint-servers/pattern/transform-and-patternTransform.svg	whole-pixel tiles are not smoothed
+paint-servers/radialGradient/focal-point-correction.svg	`Paint::Radial` moves the focus into the circle
+painting/context/with-gradient-on-text-decoration-in-use.svg	reported as missing: text|tspan
+painting/context/with-pattern-in-use.svg	antialiasing at a few edges
+painting/context/with-text.svg	reported as missing: text
+painting/display/none-on-tref.svg	reported as missing: text|tref
+painting/display/none-on-tspan-1.svg	reported as missing: text|tspan
+painting/display/none-on-tspan-2.svg	reported as missing: text|tspan
+painting/fill-opacity/on-text.svg	reported as missing: text
+painting/fill/linear-gradient-on-text.svg	reported as missing: text
+painting/fill/pattern-on-text.svg	reported as missing: text
+painting/fill/radial-gradient-on-text.svg	reported as missing: text
+painting/fill/rgba-0-127-0-50percent.svg	CSS Color 4 allows it
+painting/fill/rgba-0-50percent-0-0.5.svg	CSS Color 4 allows it
+painting/fill/valid-FuncIRI-with-a-fallback-ICC-color.svg	the broken fallback is ignored and the gradient is used
+painting/image-rendering/on-feImage.svg	reported as missing: feImage
+painting/marker/marker-on-text.svg	reported as missing: text
+painting/marker/orient=auto-on-M-C-C-4.svg	a turn by exactly half a circle, or a segment without a length, has more than one answer
+painting/marker/orient=auto-on-M-L-L-L-with-zero-length-L.svg	a turn by exactly half a circle, or a segment without a length, has more than one answer
+painting/marker/recursive-5.svg	a reference that closes a circle is left out at another place
+painting/marker/recursive-via-mask.svg	a reference that closes a circle is left out at another place
+painting/marker/recursive-via-pattern.svg	a reference that closes a circle is left out at another place
+painting/marker/with-a-text-child.svg	reported as missing: text
+painting/marker/with-an-image-child.svg	reported as missing: image: not in the file
+painting/paint-order/on-text.svg	reported as missing: text
+painting/paint-order/on-tspan.svg	reported as missing: text|tspan
+painting/shape-rendering/crispEdges-on-circle.svg	reported as missing: shape-rendering
+painting/shape-rendering/inheritance.svg	reported as missing: shape-rendering
+painting/shape-rendering/on-horizontal-line.svg	reported as missing: shape-rendering
+painting/shape-rendering/optimizeSpeed-on-circle.svg	reported as missing: shape-rendering
+painting/shape-rendering/optimizeSpeed-on-text.svg	reported as missing: shape-rendering|text
+painting/shape-rendering/path-with-marker.svg	reported as missing: shape-rendering
+painting/stroke-dasharray/comma-ws-separator.svg	the reference measures curves less exactly, so its dashes drift
+painting/stroke-dasharray/even-count.svg	the reference measures curves less exactly, so its dashes drift
+painting/stroke-dasharray/mm-units.svg	the reference measures curves less exactly, so its dashes drift
+painting/stroke-dasharray/n-0.svg	the reference measures curves less exactly, so its dashes drift
+painting/stroke-dasharray/odd-count.svg	the reference measures curves less exactly, so its dashes drift
+painting/stroke-dasharray/on-a-circle.svg	the reference measures curves less exactly, so its dashes drift
+painting/stroke-dasharray/path-length-zero-with-leading-zero-dash.svg	pathLength=0 turns dashes off here
+painting/stroke-dasharray/ws-separator.svg	the reference measures curves less exactly, so its dashes drift
+painting/stroke-dashoffset/default.svg	the reference measures curves less exactly, so its dashes drift
+painting/stroke-dashoffset/em-units.svg	the reference measures curves less exactly, so its dashes drift
+painting/stroke-dashoffset/mm-units.svg	the reference measures curves less exactly, so its dashes drift
+painting/stroke-dashoffset/negative-value.svg	the reference measures curves less exactly, so its dashes drift
+painting/stroke-dashoffset/percent-units.svg	the reference measures curves less exactly, so its dashes drift
+painting/stroke-dashoffset/px-units.svg	the reference measures curves less exactly, so its dashes drift
+painting/stroke-opacity/on-text.svg	reported as missing: text
+painting/stroke/line-as-curve-1.svg	antialiasing at a few edges
+painting/stroke/line-as-curve-2.svg	antialiasing at a few edges
+painting/stroke/linear-gradient-on-text.svg	reported as missing: text
+painting/stroke/pattern-on-text.svg	reported as missing: text
+painting/stroke/radial-gradient-on-text.svg	reported as missing: text
+painting/visibility/bbox-impact-3.svg	reported as missing: text
+painting/visibility/collapse-on-tspan.svg	reported as missing: text|tspan
+painting/visibility/hidden-on-tspan.svg	reported as missing: text|tspan
+structure/a/inside-text.svg	reported as missing: text
+structure/a/inside-tspan.svg	reported as missing: text|tspan
+structure/a/on-text.svg	reported as missing: text
+structure/a/on-tspan.svg	reported as missing: text|tspan
+structure/defs/style-inheritance-on-text.svg	reported as missing: text
+structure/image/embedded-gif.svg	the script decodes only PNG
+structure/image/embedded-jpeg-as-image-jpeg.svg	the script decodes only PNG
+structure/image/embedded-jpeg-as-image-jpg.svg	the script decodes only PNG
+structure/image/embedded-jpeg-luma.svg	the script decodes only PNG
+structure/image/embedded-jpeg-without-mime.svg	the script decodes only PNG
+structure/image/embedded-svg-with-text.svg	reported as missing: text
+structure/image/embedded-svgz.svg	reported as missing: image: compressed SVG
+structure/image/embedded-webp.svg	the script decodes only PNG
+structure/image/external-gif.svg	reported as missing: image: not in the file
+structure/image/external-jpeg.svg	reported as missing: image: not in the file
+structure/image/external-png.svg	reported as missing: image: not in the file
+structure/image/external-svg-with-transform.svg	antialiasing at a few edges
+structure/image/external-svg.svg	reported as missing: image: not in the file
+structure/image/external-svgz.svg	reported as missing: image: not in the file
+structure/image/external-webp.svg	reported as missing: image: not in the file
+structure/image/float-size.svg	reported as missing: image: not in the file
+structure/image/no-height-on-svg.svg	reported as missing: image: not in the file
+structure/image/no-height.svg	reported as missing: image: not in the file
+structure/image/no-width-and-height-on-svg.svg	reported as missing: image: not in the file
+structure/image/no-width-and-height.svg	reported as missing: image: not in the file
+structure/image/no-width-on-svg.svg	reported as missing: image: not in the file
+structure/image/no-width.svg	reported as missing: image: not in the file
+structure/image/percent-encoded-href.svg	reported as missing: image: not in the file
+structure/image/raster-image-and-size-with-odd-numbers.svg	reported as missing: image: not in the file
+structure/image/recursive-2.svg	reported as missing: image: not in the file
+structure/image/width-and-height-set-to-auto.svg	reported as missing: image: not in the file
+structure/svg/background-color-with-viewbox.svg	reported as missing: background-color
+structure/svg/background-color.svg	reported as missing: background-color
+structure/svg/mixed-namespaces.svg	reported as missing: text
+structure/svg/negative-size.svg	300 by 150 like in browsers, not the size of the content
+structure/svg/no-size.svg	300 by 150 like in browsers, not the size of the content
+structure/svg/not-UTF-8-encoding.svg	reported as missing: text
+structure/svg/zero-size.svg	300 by 150 like in browsers, not the size of the content
+structure/switch/non-SVG-child.svg	reported as missing: random
+structure/symbol/with-size-on-use-and-relative-units.svg	percentages in a symbol do not see the size on the `use`
+structure/systemLanguage/on-tspan.svg	reported as missing: text|tspan
+structure/transform-origin/on-text-path.svg	reported as missing: text|textPath
+structure/transform-origin/on-text.svg	reported as missing: text

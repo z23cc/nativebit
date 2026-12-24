@@ -156,6 +156,17 @@ test "SVG markers sit on the vertices, turned and scaled by the stroke" {
 }
 
 ///|
+test "SVG markers at the corner where a path closes point halfway" {
+  let marker = "<marker id='m' orient='auto' markerUnits='userSpaceOnUse' markerWidth='6' markerHeight='6' overflow='visible'><path d='M0 -1H6V1H0Z'/></marker>"
+  // In from the right and out to the bottom: down and to the left.
+  let b = svg_feature(
+    marker + "<path d='M12 2V14L20 2Z' fill='none' marker-start='url(#m)'/>",
+  )
+  assert_true(alpha(b, 9, 4) > 200)
+  assert_eq(alpha(b, 12, 6), 0)
+}
+
+///|
 test "SVG blend modes mix with what is below, inside of their group" {
   let two = "<rect width='24' height='16' fill='#80ff40'/><rect width='24' height='16' fill='#ff8000' style='mix-blend-mode:multiply'/>"
   check_color(svg_feature(two), 9, 9, @nb.Color::rgb(128, 128, 0))

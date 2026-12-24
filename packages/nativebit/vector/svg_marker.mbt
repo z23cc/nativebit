@@ -117,42 +117,33 @@ fn Path::vertex(p : Path, i : Int32) -> Point? {
 }
 
 ///|
-/// The direction of a marker at the end of command `i`: halfway between the way in and out.
+/// The direction of a marker at the end of command `i`: halfway between the way in and out. The
+/// start and the end of a closed subpath are one corner.
 fn Path::angle(p : Path, i : Int32) -> Double {
-  let here = p.vertex(i).unwrap_or(pt(0, 0))
-  // A segment without a length has no direction: the next one along the path counts.
-  let empty = (k : Int32) => {
-    k > 0 &&
-    k < p.commands.length() &&
-    p.commands[k] is (Line(_) | Close) &&
-    p.vertex(k) is Some(a) &&
-    p.vertex(k - 1) is Some(b) &&
-    a.sub(b).norm() < 1.0e-10
+  let list = p.commands
+  let mut from = i
+  while from > 0 && !(list[from] is Move(_)) {
+    from -= 1
   }
-  let mut last = i
-  while empty(last) && !(p.commands[last - 1] is Move(_)) {
-    last -= 1
+  let mut end = from + 1
+  while end < list.length() && !(list[end] is (Move(_) | Close)) {
+    end += 1
   }
-  let mut next = i + 1
-  while empty(next) {
-    next += 1
+  let closed = end < list.length() && list[end] is Close
+  let last = if closed { end } else { end - 1 }
+  let corner = closed && (i == from || i == end)
+  // The first direction there is among segments from `k` on: one without a length has none.
+  let way = (k : Int32, step : Int32) => {
+    let mut k = k
+    let mut found : Point? = None
+    while k > from && k <= last && found is None {
+      found = p.tangent(k, step < 0)
+      k += step
+    }
+    found
   }
-  let before = p.vertex(last - 1).unwrap_or(here)
-  let first = (points : Array[Point]) => {
-    points.iter().find_first(d => d.dot(d) > 1.0e-20)
-  }
-  let way_in = match p.commands[last] {
-    Move(_) => None
-    Line(a) => first([a.sub(before)])
-    Curve(b, c, d) => first([d.sub(c), d.sub(b), d.sub(before)])
-    Close => first([here.sub(before)])
-  }
-  let way_out = match p.commands.get(next) {
-    Some(Line(a)) => first([a.sub(here)])
-    Some(Curve(b, c, d)) => first([b.sub(here), c.sub(here), d.sub(here)])
-    Some(Close) => first([p.vertex(next).unwrap_or(here).sub(here)])
-    _ => None
-  }
+  let way_in = way(if corner { end } else { i }, -1)
+  let way_out = way(if corner { from + 1 } else { i + 1 }, 1)
   let angle = (d : Point) => @math.atan2(d.y, d.x)
   match (way_in, way_out) {
     (Some(a), Some(b)) => {
@@ -163,4 +154,21 @@ fn Path::angle(p : Path, i : Int32) -> Double {
     (Some(a), None) | (None, Some(a)) => angle(a)
     _ => 0
   }
+}
+
+///|
+/// The direction at one end of segment `k`, if it has any length.
+fn Path::tangent(p : Path, k : Int32, last : Bool) -> Point? {
+  let a = p.vertex(k - 1).unwrap_or(pt(0, 0))
+  let d = p.vertex(k).unwrap_or(a)
+  let ways = match p.commands[k] {
+    Curve(b, c, _) =>
+      if last {
+        [d.sub(c), d.sub(b), d.sub(a)]
+      } else {
+        [b.sub(a), c.sub(a), d.sub(a)]
+      }
+    _ => [d.sub(a)]
+  }
+  ways.iter().find_first(w => w.dot(w) > 1.0e-20)
 }

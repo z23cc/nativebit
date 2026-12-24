@@ -31,11 +31,7 @@ test "SVG blur follows the normal distribution of its deviation on both axes" {
     // A deviation that is wrong by a tenth is off by 0.024.
     for i in 0..<200 {
       let d = i.to_double() + 0.5 - 100
-      near(
-        alpha(c.bitmap, i, 20).to_double() / 255,
-        1 - below(d / sigma),
-        0.02,
-      )
+      near(alpha(c.bitmap, i, 20).to_double() / 255, 1 - below(d / sigma), 0.02)
       near(
         alpha(c.bitmap, 20, i).to_double() / 255,
         1 - below(d / (sigma * 1.6)),

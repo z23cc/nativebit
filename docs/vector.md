@@ -18,7 +18,7 @@ canvas.fill(path, Solid(@nb.Color::rgb(32, 96, 224)))
 - 矩形用 `@vector.VectorRect`，字段为 `x`、`y`、`w`、`h`。坐标向右、向下为正。路径和矩阵用 Double，角度用弧度。`a.multiply(b)` 先应用 b。圆角顺序从左上开始，顺时针到左下。`arc_to` 依次接收两个半径、旋转角、大弧标记、正向标记和终点。
 - `flatten` 的容差按传入路径的坐标计算。曲线按设备倍率自适应细分，填充按扫描线上的有向面积积分。命中测试与填充都支持 NonZero 和 EvenOdd。长度查询沿子路径累计，不计移动距离。`bounds`、`length`、`point_at_length` 的 `tolerance~` 默认 0.001，`contains` 默认 0.01。`path.clear()` 清空命令并复位原点。
 - 渐变色标按偏移递增传入，颜色在预乘空间插值。径向渐变指定圆心、半径和焦点。`Paint::gradient(gradient, rect)` 按 CSS 的规则把 `@nb.Gradient` 铺满一个矩形，同一个值也能直接作[方块背景](box-fill.md)。位图图案的矩阵把图像像素映射到用户坐标。用 `StrokeStyle::new(width, cap~, join~, dash~)` 配置描边。虚线按实段、空段交替，奇数项重复一次。单个子路径的周期小于 0.25 个设备像素或拆分超过 65536 步时改画实线。
-- `save` 和 `restore` 成对保护变换、裁剪和透明度。画布复用覆盖率、裁剪缓冲，最多缓存 8 个小型 SVG 描边的覆盖率数据，透明组按内容包围盒临时分配并在合成后释放。`clear` 清空整张位图并重置脏区。`dirty_rect()` 返回随后绘制涉及的设备像素包围盒，空时返回 None。
+- `save` 和 `restore` 成对保护变换、裁剪和透明度。画布复用覆盖率、裁剪缓冲，最多缓存 8 个小型 SVG 描边的覆盖率数据，SVG 的图层按内容包围盒临时分配并在合成后释放。`clear` 清空整张位图并重置脏区。`dirty_rect()` 返回随后绘制涉及的设备像素包围盒，空时返回 None。
 - `bitmap.bytes` 为从上到下、逐行排列的预乘 BGRA8，可与 `width_px`、`height_px`、`stride` 一起传入桌面宿主的 `upload_bgra8`。每行字节数是宽度的四倍。`Bitmap::new(width, height)` 与 `Bitmap::from_bytes(width, height, bytes)` 拒绝负尺寸、单边超过 16384 像素或总计超过 16777216 像素的请求，抛出 `BitmapError::InvalidSize`。后者共享传入的数组，长度必须恰为 `width * height * 4`，否则抛出 `InvalidBuffer`。
 
 ## 渐变精度
@@ -31,10 +31,58 @@ canvas.fill(path, Solid(@nb.Color::rgb(32, 96, 224)))
 
 每行最多 128 条边且交点事件未超过该行边数的 8 倍加 4 时，按顶点和交点分段，先确定绕数再积分。更密集的行直接累加有向面积，再按填充规则处理，工作量随边穿过的像素数增长。密集行内反向重叠的部分可能相消，同向重叠可能加深边缘。长描边按连续边分批提交，只有完整轮廓才闭合。单独移动不会绘制端帽，零长度线段或闭合指令可绘制圆形或方形端帽。
 
-## SVG 图标
+## SVG
 
-`parse_svg(source)` 解析一次后可多次调用 `svg.render(canvas, dst, current_color)`。目标矩形使用逻辑坐标，默认按 viewBox 等比居中。支持基本图形、路径、组、内部引用、渐变、裁剪和内联样式。支持百分比几何、嵌套视口、HSL 颜色和裁剪子图形并集。未知元素名及未实现的 `filter`、`mix-blend-mode`、`mask` 属性见 `svg.unsupported`。不加载网络资源，不执行脚本，不排版文字，也不处理滤镜或外部样式表。
+```moonbit
+let svg = @vector.parse_svg(source)
+svg.render(canvas, { x: 0, y: 0, w: 24, h: 24 }, ink)
+```
 
-`SvgError` 区分格式错误 Invalid 和超限 Limit，附带位置。输入最多 4194304 个 UTF-16 单元，嵌套至多 64 层，内部引用展开最多 65536 个节点和 262144 条路径命令。校验会沿 use、裁剪和渐变引用展开。`render` 返回是否完成，单次绘制的细分、描边、裁剪、色标、透明组和扫描线共享工作量上限。返回 `false` 时可能已经绘制部分内容，应丢弃该帧。极端坐标会被限幅，过密的曲线细分可能降精度。
+解析一次后可以反复绘制。目标矩形用逻辑坐标，默认按 viewBox 等比居中，`currentColor` 取最后一个参数。没有尺寸也没有 viewBox 的文件按 300 × 150 计算，与浏览器相同。
+
+### 支持的内容
+
+- 结构：基本图形、路径、组、`use`、`symbol`、嵌套 `svg`、`switch`、实体、CDATA 和命名空间。
+- 样式：`<style>` 样式表、`style` 属性和展示属性。选择器支持类型、类、id、属性、后代、子元素和 `:first-child`，按优先级和 `!important` 层叠。长度可用 px、pt、pc、mm、cm、in、em、ex 和百分比。
+- 填充与描边：线性和径向渐变、`pattern`、`marker`、`paint-order`、虚线、`vector-effect: non-scaling-stroke`、`context-fill` 和 `context-stroke`。
+- 合成：`clip-path`、`mask`（亮度或 alpha）、`opacity`、`mix-blend-mode`、`isolation`。
+- 滤镜：`feGaussianBlur`、`feOffset`、`feFlood`、`feColorMatrix`、`feComponentTransfer`、`feBlend`、`feComposite`、`feMerge`、`feDropShadow`、`feMorphology`。默认在线性光中计算。
+
+文件用到但没有画出的元素和属性列在 `svg.unsupported`，例如 `text`、`feTurbulence` 或 `filter: blur(2px)`。滤镜含有不支持的步骤时整个滤镜不生效，元素照常画出。
+
+### 图片与安全
+
+**SVG 不执行脚本，也不读取文件以外的任何内容**：外部图片、外部 `use`、`@import` 和外部实体一律忽略。只接受 `data:` 里的图片。内嵌的 SVG 会直接画出。PNG、JPEG 等像素图在 `svg.pictures` 里，本包没有解码器，需要先解码再交回：
+
+```moonbit
+for picture in svg.pictures {
+  picture.set(decode(picture.mime, picture.bytes))
+}
+```
+
+没有交回像素的图片留空。
+
+### 分段绘制与上限
+
+大图可以分几帧画完。`step` 大约每半毫秒问一次是否该停，返回 true 表示已经画完。画完之前不要在同一画布上画别的内容。
+
+```moonbit
+let job = svg.start(canvas, dst, ink)
+while !job.step(() => out_of_time()) {
+  wait_for_next_frame()
+}
+```
+
+`SvgError::Invalid(position)` 表示格式错误。路径数据有错时画到出错的位置为止，不报错。`SvgError::Limit(position, reason)` 表示超过上限。单个文件从解析到画完共用一份工作量，约相当于 1.3 亿个像素操作，引用成倍展开时会在此停下。另有输入 4194304 个 UTF-16 单元、嵌套 256 层、200000 个元素和图层内存的上限。绘制中途超限时画布上留有部分内容，清空后可以继续使用。
+
+### 已知差异
+
+- `symbol` 里的百分比不参考 `use` 给出的宽高。
+- 径向渐变的焦点在圆外时会被移到圆内。
+- 旋转或倾斜的元素先在自身坐标轴上计算滤镜，再转到画面上，边缘会略微变软。
+
+`python3 -B scripts/check_svg_suite.py` 把结果与 resvg 测试集的参考图比较，见[对照测试](../tests/svg_suite/README.md)。
+
+## 测试
 
 在仓库根目录执行 `moon test --target all --deny-warn packages/nativebit/vector`。用 `moon test --release --target native tests/microbench/vector_test.mbt` 测量折线、矩形与圆角矩形的渐变和已解析图标的绘制时间。

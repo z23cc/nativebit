@@ -131,7 +131,7 @@
 | SVG、Path | 有 | `vector` 包用纯 MoonBit 把路径、描边和 SVG 画进位图，见[矢量绘制](vector.md)。SVG 支持样式表、遮罩、图案、标记、混合和常用滤镜，文字用宿主提供的字体轮廓，Web 上要[另外启用](images.md#web-上的-svg-文字)。`Ui::image` 启用后可以直接打开 SVG，见[图片与画布](images.md#svg)和目录第 307 页。`graphics.svg` 跟随主题和布局 |
 | Gradient、Pattern | 有 | `Ui::gradient`、`Ui::stripes` 给任意方块画线性、径向、锥形渐变或斜线，也能画在文字和边框上，可移动，见[渐变与图案背景](box-fill.md)和目录第 306 页。`Ui::soft_picture` 画多点融色和云雾，`Ui::tiled` 重复位图，自带细颗粒。普通方块没有混合模式和滤镜 |
 | Box shadow | 有 | `PaintStyle.shadows` 最多四层，可内投影、扩张或收缩，见[方块阴影](box-fill.md#方块阴影)和目录第 306 页 |
-| Border | 有 | `Ui::bordered` 支持[四边不同的宽度和颜色](box-fill.md#四边边框)，相邻边按斜线分色，见目录第 306 页 |
+| Border | 有 | `Ui::bordered` 支持[四边不同的宽度和颜色、虚线和圆点](box-fill.md#四边边框)，相邻边按斜线分色，见目录第 306 页 |
 | Edge fade、Group opacity | 有 | `bind_group` 将图片或滚动视口先合成再[淡化四边或整体](box-fill.md#边缘渐隐与组透明度)。Web 需启用 `boxEffects`，不嵌套 |
 | Backdrop blur | 有 | `PaintStyle.backdrop_blur_pt` 模糊面板身后的内容，见[背景模糊](box-fill.md#背景模糊)和目录第 306 页。只模糊本窗口的内容，压在宿主视图上时显示纯色，还没有窗口级的系统材质 |
 | Path stroke | 有 | `Ui::strokes` 由宿主直接画直线、三次曲线、虚线和渐细线，自带命中判断，见[线条](strokes.md)和目录第 302 页。端点是平头或圆头，没有填充路径 |

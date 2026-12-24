@@ -190,7 +190,7 @@ fn backgrounds_page(
     body => {
       let row = d.swatches(sc, body)
       let blue = @nb.Color::rgb(48, 115, 211)
-      let sample = (border : @widgets.Border, name : String) => {
+      let sample = (border : @widgets.Border, name : String, radius : Float) => {
         ui.bordered(
           sc,
           row,
@@ -201,12 +201,16 @@ fn backgrounds_page(
             align_items: Center,
             justify_content: Center,
           },
-          paint=p => { ..@engine.PaintStyle::default(), bg: p.bg_hover, },
+          paint=p => {
+            ..@engine.PaintStyle::default(),
+            bg: p.bg_hover,
+            radius: @nb.Corners::all(radius),
+          },
           content=node => d.note(sc, node, () => name),
         )
         |> ignore
       }
-      sample(@widgets.Border::all(4, blue), "Equal sides")
+      sample(@widgets.Border::all(4, blue), "Equal sides", 0)
       sample(
         @widgets.Border::new(
           top=(6, blue),
@@ -215,7 +219,10 @@ fn backgrounds_page(
           left=(4, @nb.Color::rgb(139, 89, 203)),
         ),
         "Four sides",
+        0,
       )
+      sample(@widgets.Border::all(3, blue).dashed(10, 5), "Dashed", 14)
+      sample(@widgets.Border::all(5, blue).dotted(5), "Dotted", 16)
     },
   )
   d.section(

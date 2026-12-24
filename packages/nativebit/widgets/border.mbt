@@ -6,6 +6,7 @@ pub struct Border {
   right : (Float, @nb.Color)
   bottom : (Float, @nb.Color)
   left : (Float, @nb.Color)
+  pattern : BorderPattern
 }
 
 ///|
@@ -21,6 +22,7 @@ pub fn Border::new(
     right: clean(right),
     bottom: clean(bottom),
     left: clean(left),
+    pattern: Solid,
   }
 }
 
@@ -45,7 +47,7 @@ fn Border::inner(self : Border, r : @nb.Corners) -> @nb.Corners {
 
 ///|
 /// The returned box owns focus, hit testing, background and shadows. Put the contents in
-/// the box passed to `content`. Equal sides use a plain surface, with no second node.
+/// the box passed to `content`. Equal solid sides use a plain surface, with no second node.
 pub fn Ui::bordered(
   self : Ui,
   sc : @signal.Scope,
@@ -56,8 +58,8 @@ pub fn Ui::bordered(
   paint~ : (Palette) -> @engine.PaintStyle = _ => @engine.PaintStyle::default(),
   key~ : UInt64 = 0UL,
 ) -> @signal.NodeHandle {
-  let { top, right, bottom, left, } = border
-  if top == right && top == bottom && top == left {
+  let { top, right, bottom, left, pattern, } = border
+  if pattern is Solid && top == right && top == bottom && top == left {
     let box = self.surface(
       sc,
       parent,
@@ -140,25 +142,26 @@ fn Border::draw(
   let tr = radius(inner.tr)
   let br = radius(inner.br)
   let bl = radius(inner.bl)
+  let covered = self.pattern.mask(scale, w, h, l, t, r, b, tl, tr, br, bl)
   let paint = (x : Double, y : Double) => {
     // A tie in normalized distance is exactly the diagonal join, even for unequal widths.
     let mut distance = 1.0e100
-    let mut color = @nb.Color::transparent()
+    let mut edge = 0
     if l > 0 {
       distance = x / l
-      color = self.left.1
+      edge = 3
     }
     if r > 0 && (w - x) / r < distance {
       distance = (w - x) / r
-      color = self.right.1
+      edge = 1
     }
     if t > 0 && y / t < distance {
       distance = y / t
-      color = self.top.1
+      edge = 0
     }
     if b > 0 && (h - y) / b < distance {
       distance = (h - y) / b
-      color = self.bottom.1
+      edge = 2
     }
     if distance >= 1 {
       let a = x - l
@@ -182,7 +185,15 @@ fn Border::draw(
         return @nb.Color::transparent()
       }
     }
-    color
+    if !covered(x, y, edge) {
+      return @nb.Color::transparent()
+    }
+    match edge {
+      0 => self.top.1
+      1 => self.right.1
+      2 => self.bottom.1
+      _ => self.left.1
+    }
   }
   for j in 0..<buffer.height_px {
     let y = j.to_double()

@@ -650,6 +650,8 @@ test "only application text remains in Latin script across the catalog" {
       #|Conic
       #|Shift
       #|Clouds
+      #|Dashed
+      #|Dotted
       #|Radial
       #|Borders
       #|Gradients

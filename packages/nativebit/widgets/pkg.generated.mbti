@@ -177,9 +177,19 @@ pub struct Border {
   right : (Float, @nativebit.Color)
   bottom : (Float, @nativebit.Color)
   left : (Float, @nativebit.Color)
+  pattern : BorderPattern
 }
 pub fn Border::all(Float, @nativebit.Color) -> Self
+pub fn Border::dashed(Self, Float, Float) -> Self
+pub fn Border::dotted(Self, Float) -> Self
 pub fn Border::new(top? : (Float, @nativebit.Color), right? : (Float, @nativebit.Color), bottom? : (Float, @nativebit.Color), left? : (Float, @nativebit.Color)) -> Self
+
+#derive(Eq, @debug.Debug)
+pub enum BorderPattern {
+  Solid
+  Dashes(Float, Float)
+  Dots(Float)
+}
 
 #derive(Compare, Eq)
 pub struct CalendarDate {

@@ -109,8 +109,8 @@ class DevNativebitTests(unittest.TestCase):
         self.project = self.root / "Counter project"
         for directory in (self.sdk, self.cwd, self.project / "app"):
             directory.mkdir(parents=True)
-        shutil.copyfile(CLI, self.sdk / CLI.name)
-        shutil.copyfile(CLI.with_name("dev_preview.mjs"), self.sdk / "dev_preview.mjs")
+        for name in (CLI.name, "dev_preview.mjs", "local_server.py"):
+            shutil.copyfile(CLI.with_name(name), self.sdk / name)
         (self.sdk / "nativebit.py").write_text(FAKE_RUNNER, encoding="utf-8")
         (self.project / "moon.mod").write_text('name = "outside/counter"\n', encoding="utf-8")
         (self.project / "moon.work").write_text("members = []\n", encoding="utf-8")

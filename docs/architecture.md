@@ -133,7 +133,7 @@ CoreText 在逻辑单位下排版，返回行度量、命中映射和宿主管�
 
 | 工作流 | 触发条件 | 覆盖 |
 |---|---|---|
-| [check](https://github.com/z23cc/nativebit/blob/main/.github/workflows/stable_check.yml) | PR 或推送到 main | 三系统四后端共享包及四个模板、格式与 ABI、[Web 预览检查](../scripts/check_web_preview.py)、只读 SDK 复建与[快照测试](../scripts/test_sdk_cli.py)、macOS 宿主与双浏览器、Windows 宿主与 WARP、Linux Chrome 工作台 |
+| [check](https://github.com/z23cc/nativebit/blob/main/.github/workflows/stable_check.yml) | PR 或推送到 main | 三系统四后端共享包及四个模板、格式与 ABI、[Web 预览检查](../scripts/check_web_preview.py)、只读 SDK 复建与[快照测试](../scripts/test_sdk_cli.py)、macOS 宿主与 WebKit、Windows 宿主与 WARP、Linux 上的 Chrome 工作台与 Chromium 检查 |
 | [phase4-probes](https://github.com/z23cc/nativebit/blob/main/.github/workflows/phase4_probes.yml) | 手动或 main 上匹配指定路径的变更 | Web 桥接与字体、iOS 准入判定测试、双目标构建与 Simulator |
 | [android-spike](https://github.com/z23cc/nativebit/blob/main/.github/workflows/android_spike.yml) | 手动 | 生命周期与混排校验器测试、锁定 NDK 下的两个双 ABI APK |
 

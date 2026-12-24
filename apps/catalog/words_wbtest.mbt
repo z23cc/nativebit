@@ -686,13 +686,19 @@ test "only application text remains in Latin script across the catalog" {
       #|The colors come from the theme. It is drawn at half the size and 30 times a second.
       #|It does not read the time, so it is drawn when an input changes and costs nothing between.
       #|== system ==
+      #|Allow
       #|Trash
+      #|Notify
       #|Reveal
       #|Open URL
       #|Open file
+      #|Update app
+      #|Notifications
       #|System services
       #|Choose an action
+      #|Permission not requested
       #|Simulation only. Files stay untouched.
+      #|Simulated permission and app indicators.
       #|== fonts ==
       #|Lilex
       #|Bold · 700

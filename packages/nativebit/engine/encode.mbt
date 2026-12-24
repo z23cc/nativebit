@@ -508,6 +508,7 @@ fn Scene::encode_node(
   }
   // M1.2 non-layout focus outline Quad: expands outward by outline_offset + outline_width,
   // draws as a pure stroked Quad (fill.a == 0 && shadow.a == 0), subject to parent clip stack.
+  let mut inset : NbQuad? = None
   let ow_pt = max_f(0.0, @nb.sanitize_float(rp.outline_width_pt))
   if ow_pt > 0.0 &&
     rp.outline_color.a() > 0 &&
@@ -561,7 +562,11 @@ fn Scene::encode_node(
       shadow_offset_y: 0.0,
       shadow_offset_x: 0.0,
     }
-    enc.push_clipped_quad(oquad, node_opacity, clip)
+    if expand_pt <= 0 {
+      inset = Some(oquad)
+    } else {
+      enc.push_clipped_quad(oquad, node_opacity, clip)
+    }
   }
 
   let clipped = st.overflow is Clip
@@ -652,6 +657,9 @@ fn Scene::encode_node(
     } else {
       self.next_sibling[c]
     }
+  }
+  if inset is Some(q) {
+    enc.push_clipped_quad(q, node_opacity, child_clip)
   }
   if clipped {
     enc.pop_clip()

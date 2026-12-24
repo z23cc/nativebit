@@ -191,6 +191,7 @@ fn Scene::encode_node_presented(
     enc.push_clipped_quad(quad, eff_opacity, clip)
   }
 
+  let mut inset : NbQuad? = None
   let ow_pt = max_f(0.0, @nb.sanitize_float(rp.outline_width_pt))
   if ow_pt > 0.0 &&
     rp.outline_color.a() > 0 &&
@@ -250,7 +251,11 @@ fn Scene::encode_node_presented(
       shadow_offset_y: 0.0,
       shadow_offset_x: 0.0,
     }
-    enc.push_clipped_quad(oquad, eff_opacity, clip)
+    if expand_pt <= 0 {
+      inset = Some(oquad)
+    } else {
+      enc.push_clipped_quad(oquad, eff_opacity, clip)
+    }
   }
 
   let clipped = st.overflow is Clip
@@ -348,6 +353,9 @@ fn Scene::encode_node_presented(
     }
   }
 
+  if inset is Some(q) {
+    enc.push_clipped_quad(q, eff_opacity, child_clip)
+  }
   if clipped {
     enc.pop_clip()
   }

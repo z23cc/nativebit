@@ -3,11 +3,18 @@ package "z23cc/nativebit/sound"
 
 import {
   "moonbitlang/core/debug",
+  "z23cc/nativebit/services/files",
   "z23cc/nativebit/signal",
 }
 
 // Values
 pub fn clip_metadata(Int32, Int32) -> Result[(Int32, Int32, Int32), Failure]
+
+pub fn input_port(() -> Permission, (Int32) -> Capture) -> InputPort
+
+pub fn recording_state(Int32) -> Recording
+
+pub fn write_wav(@files.Port, @signal.Scope, String, Int32, Array[Bytes], (Result[Unit, @files.Failure]) -> Unit) -> () -> Unit
 
 // Errors
 
@@ -30,6 +37,14 @@ pub fn Audio::step(Self) -> Unit
 pub fn Audio::stop_all(Self) -> Unit
 pub fn Audio::track(Self) -> @signal.Media
 pub fn Audio::video_port(Self, @signal.MediaPort) -> @signal.MediaPort
+
+pub(all) struct Capture {
+  state : () -> Recording
+  rate : () -> Int32
+  pull : () -> Bytes
+  stop : () -> Unit
+  close : () -> Unit
+}
 
 type Clip
 pub fn Clip::dispose(Self) -> Unit
@@ -91,6 +106,19 @@ pub(all) enum Group {
   Music
 }
 
+type InputPort
+
+type Microphone
+pub fn Microphone::bind_start(Self, @signal.SceneDriver, @signal.NodeHandle, max_frames? : Int32) -> Bool
+pub fn Microphone::level(Self) -> Double
+pub fn Microphone::new(@signal.Scope, InputPort) -> Self
+pub fn Microphone::permission(Self) -> Permission
+pub fn Microphone::pull(Self) -> Bytes
+pub fn Microphone::sample_rate(Self) -> Int32
+pub fn Microphone::state(Self) -> Recording
+pub fn Microphone::step(Self) -> Unit
+pub fn Microphone::stop(Self) -> Unit
+
 #derive(Eq, @debug.Debug)
 pub(all) struct Mix {
   volume : Double
@@ -111,9 +139,30 @@ pub(all) enum Output {
   Closed
 }
 
+#derive(Eq, @debug.Debug)
+pub(all) enum Permission {
+  Unknown
+  Granted
+  Denied
+  Unavailable
+}
+
 type Port
 pub fn Port::new(() -> Result[Unit, Failure], clips? : () -> ClipPort) -> Self
 pub fn Port::silent() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Recording {
+  Idle
+  Requesting
+  Recording
+  Stopped
+  Denied
+  Overrun
+  Unavailable
+  Failed
+  Closed
+}
 
 type Voice
 pub fn Voice::stop(Self) -> Unit

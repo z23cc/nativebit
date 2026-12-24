@@ -232,11 +232,12 @@ async test "Late diagnostics during IME cancellation publish once composition en
       replay.key(0U, chars="a", interps=[SetMarkedText(-1, 0, 1, 0, "a", [])])
       assert_true(editor.is_composing())
       @fs.write_text(studio.root + "/release", "")
+      // The peer can still have a message in the pipe when the batch arrives.
       wait_language(replay, () => {
-        session.workspace.diagnostics.get(save_test_path) is Some([_])
+        session.workspace.diagnostics.get(save_test_path) is Some([_]) &&
+        !session.active()
       })
       assert_true(editor.is_composing())
-      assert_false(session.active())
       replay.key(@engine.key_code_synthetic_ime, interps=[InsertText(-1, 0, "")])
       assert_false(editor.is_composing())
       assert_eq(editor.text(), "project_ans")

@@ -258,6 +258,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Labels
       #|London
       #|Urgent
+      #|Message
       #|MoonBit
       #|New tab
       #|Opacity
@@ -278,6 +279,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Range calendar
       #|Shortcut input
       #|Find by initial
+      #|Write a message…
       #|All notifications
       #|At least 10 apart.
       #|Gain  8×
@@ -298,6 +300,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Each step doubles the value. Use Up and Down.
       #|Open the list or focus the tree. Press B twice.
       #|Picked options are tags. Backspace removes the last.
+      #|Write up to four lines before scrolling. Tab back to select all.
       #|== pickers ==
       #|L
       #|M
@@ -690,6 +693,19 @@ test "only application text remains in Latin script across the catalog" {
       #|System services
       #|Choose an action
       #|Simulation only. Files stay untouched.
+      #|== fonts ==
+      #|Lilex
+      #|Bold · 700
+      #|Failed → Ui
+      #|Hello, 世界 🌏
+      #|Mixed scripts
+      #|Regular · 400
+      #|Aa Bb 0123 {} =>
+      #|Unavailable → Ui
+      #|Compare with the interface font
+      #|The system supplies missing glyphs.
+      #|A monospaced family bundled with the catalog.
+      #|A damaged file leaves the interface font in place.
       #|== charts ==
       #|Fri
       #|Mon

@@ -66,7 +66,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         </script>"""
         if path.startswith("/state/evil"):
             data = b"""<title>Evil</title><script>addEventListener('message',e=>{
-            nativebit.postMessage('evil:'+e.data);fetch('/heard?'+e.data)})</script>"""
+            nativebit.postMessage('evil:'+e.data)
+            fetch('/heard?'+e.data).then(()=>nativebit.postMessage('heard:'+e.data))})</script>"""
             if path.startswith("/state/evil/rename"):
                 data = b"<script>history.replaceState(null,'','/NO-PUSH')</script>" + data
         if path == "/frame":

@@ -186,6 +186,8 @@ fn Judge::stays(
   assert_eq(j.page.state().error, Some(error))
   assert_true(j.page.send("open"))
   j.until("answer", () => j.page.take_message() == Some("evil:open"))
+  // The script counts what the server heard. A closed page would not ask it.
+  j.until("server", () => j.page.take_message() == Some("heard:open"))
 }
 
 ///|

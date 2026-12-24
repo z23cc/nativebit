@@ -232,11 +232,20 @@ class PackageAppTests(unittest.TestCase):
             self.invoke_mocked(*self.args("web"), ok=False).assert_not_called()
             self.assert_no_output()
 
+    def test_notify_stages_launch_and_root_worker_only_on_import(self):
+        wasm = self.root / "built.wasm"
+        wasm.write_bytes(b"wasm")
+        (self.project / "web/app.mjs").write_text('import "./js/notify.mjs";', encoding="utf-8")
+        nativebit.stage_web(self.output, self.project, wasm)
+        self.assertTrue((self.output / "js/launch.mjs").is_file())
+        self.assertTrue((self.output / "notify-worker.mjs").is_file())
+        self.assertFalse((self.output / "js/indicators.mjs").exists())
+
     def test_web_adapters_are_staged_only_when_imported(self):
         wasm = self.root / "built.wasm"
         wasm.write_bytes(b"\x00asm")
         entry = self.project / "web/app.mjs"
-        adapters = {"http_client.mjs", "image_decoder.mjs", "video.mjs", "host_views.mjs", "effects.mjs", "text_outlines.mjs", "links.mjs", "launch.mjs"}
+        adapters = {"http_client.mjs", "image_decoder.mjs", "video.mjs", "host_views.mjs", "effects.mjs", "text_outlines.mjs", "links.mjs", "launch.mjs", "indicators.mjs"}
         for name in sorted(adapters):
             with self.subTest(adapter=name):
                 output = self.root / f"site {name}"

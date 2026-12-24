@@ -175,3 +175,8 @@ int nb_launch_start(const uint16_t *key, int length) {
   if (!length) return 0;
   return election_result(elect([[NSString alloc] initWithCharacters:key length:length], body));
 }
+
+// Activation shares the pre-window launch FIFO. Called on the main queue only.
+void nb_launch_notification(NSArray<NSString *> *fields) {
+  if (inbox.active) push_text('n', [fields componentsJoinedByString:@"\0"]);
+}

@@ -92,3 +92,45 @@ match @startup.start(schemes=["web+notes"], single_instance="org.example.notes")
 `moon run` 可以测试参数、单实例及 Mac 的 Dock 再次打开。系统关联需要安装。macOS 包在 Info.plist 声明协议和文档类型。Windows 的 associations.reg 仅供用户检查后导入，作用于当前用户，引用打包时的绝对路径，移动程序后需重新生成。关联文件会出现在“打开方式”中。
 
 Web 入口导入 `z23cc/nativebit/platform/web_services/launch` 并调用 `events(schemes=["web+notes"])`。在 app.mjs 从 `./js/launch.mjs` 导入 connectLaunch，传 `setup: connectLaunch`。支持相应能力的浏览器安装应用后读取 app.webmanifest，仅为 web+ 后接小写字母的协议生成处理程序。普通页面仅解析 `./index.html?nb-url=%s` 模板。Files 中的键通过 startApp 返回对象的 takeLaunchFile(key) 一次性取出 FileSystemFileHandle，最多保留 4096 个未取句柄，关闭时释放。需在安全上下文中按浏览器要求提供安装图标并获得用户同意。
+
+## 系统通知和应用图标
+
+共享层分别导入 `z23cc/nativebit/services/notify` 和 `services/indicators`。目录 313 用 `@notify.fake` 和 `@indicators.fake` 演示，不接触系统。
+
+| 功能 | macOS | Windows | Web |
+|---|---|---|---|
+| 通知和权限 | .app 内的 UNUserNotificationCenter | 安装后用 WinRT Toast，权限由系统设置决定 | 安全上下文的 Notification 和活动的 Service Worker |
+| 点击与按钮 | 委托，支持文字回复 | 协议激活，无回复 | notificationclick，按钮受 maxActions 限制，无回复 |
+| 角标 | Dock 数字 | 任务栏覆盖图标，超过 99 显示 99+ | 有 Badging API 时可用，显示取决于安装状态 |
+| 进度和请求注意 | Dock 进度条、图标跳动 | 任务栏进度条、闪烁 | 不支持 |
+
+`(notes.permission.call)(Read, done)` 只查询。仅显式传入 Request 才请求授权，Web 须在用户手势中调用。Windows 的 Request 只读系统开关。结果为 Undecided、Granted 或 Denied。发送前也会查询，未授权时原样返回权限状态，不弹窗。Granted 表示系统已接受提交，不保证用户看见。用 `notes.replies is Available` 判断能否添加 Reply。
+
+```moonbit
+(notes.show.call)({
+  id: "sync-1", title: "同步完成", body: "已保存",
+  actions: [Button("view", "查看")],
+}, done) |> ignore
+```
+
+ID 和动作键为 1 到 64 个 ASCII 字母、数字或 `._-`，同一通知中键不得重复。标题、正文、动作标签分别最多 128、1024、48 个 UTF-16 单元，均为纯文本，仅正文可空。最多两个动作。每次会话最多保留 32 个 ID，同 ID 替换。点击后仍计入，调用 `(notes.withdraw.call)(One("sync-1"), done)` 或传 All 释放。一次只处理一个请求，重叠或超额返回 Busy。取消只放弃回调，关闭会撤回本会话的通知并停止回调。异常退出可能留下通知。
+
+点击通过启动队列到达，匹配 Arrival 的新增分支 `Notification(Click(id))`、`Notification(Action(id, key))` 或 `Notification(Reply(id, key, text))`，穷举匹配的应用需补上该分支。回复最多 4096 个 UTF-16 单元。协议、网页参数和回复均可来自外部，不能据此授权或执行命令。声明过的协议保留 `nb-toast/ID[/动作键]` 路径。
+
+桌面入口分别导入 `platform/services` 为 @desktop、`platform/services/notify` 为 @native_notify。在上节取得 session 后、启动宿主前创建一次。应用级回调在 UI 线程执行，在回调内再路由到存活的窗口。
+
+```moonbit
+let bus = @desktop.Desktop::new(f => f())
+let notes = @native_notify.notifications(bus, aumid="org.example.notes", scheme="web+notes")
+let services = h => {
+  let (arrive, end) = session.attach(h)
+  let (drain, stop) = bus.attach(h)
+  (() => { drain(); arrive() }, () => { (notes.close)(); stop(); end() })
+}
+```
+
+将 services 传给宿主入口。macOS 由应用独占通知中心委托和分类。裸可执行文件（包括 moon run）返回 Absent(NeedsPackage)。Windows 缺少下列安装条件也返回 NeedsPackage。安装程序须在当前用户的开始菜单 Programs 目录提供 `<AppUserModelID>.lnk`，目标是本程序，属性包含同一 AppUserModelID 和占位 ToastActivatorCLSID。另须注册与 launch.start 一致的协议，命令为 `"程序绝对路径" --nb-url "%1"`。构建和运行都不会写快捷方式或注册表。要回到原进程需启用单实例。旧系统无法保存完整标签时拒绝发送，不截断 ID。
+
+Web 入口使用 `platform/web_services/notify` 的 notifications() 和上节的 events()。显式注册 `./notify-worker.mjs` 并等待 navigator.serviceWorker.ready，已有工作线程的应用应把点击处理并入现有脚本。由 `./js/notify.mjs` 导入 connectNotifications，传 `setup: ctx => connectNotifications(ctx, registration)`，其中已包含 connectLaunch。点击会聚焦现有 index.html 或打开 `index.html?nb-notice=…`。
+
+图标操作独立于通知，无须通知授权。桌面在 services 钩子中用 `platform/services/indicators` 的 `indicators(h)` 创建，多窗口的 Windows 应指定 window，窗口显示后再调用。Web 由 `./js/indicators.mjs` 导入 connectIndicators，传 `setup: connectIndicators`，再调用 `platform/web_services/indicators` 的 indicators()。badge 接受非负数，0 清除。progress 接受 Some(0) 到 Some(100)，None 清除。attention 传 true 请求，false 取消。每个应用创建一份，宿主销毁前调用 close 清除。

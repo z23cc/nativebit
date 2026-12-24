@@ -10,13 +10,19 @@ export function connectLaunch({ canvas, wake }) {
     wake();
     return !overflow;
   }
+  function notice(value) {
+    if (/^[\w.-]{1,64}(\/[\w.-]{1,64})?$/.test(value)) push("n" + value.replace("/", "\0"));
+  }
   function protocol(target) {
     if (!target) return;
     const url = new URL(target);
     const value = url.searchParams.get("nb-url");
     if (url.origin === view.location.origin && url.pathname === view.location.pathname &&
         url.pathname.endsWith("/index.html") && url.searchParams.size === 1 &&
-        value && !value.includes("\0")) push("u" + value);
+        !url.hash) {
+      if (value && !value.includes("\0")) push("u" + value);
+      else if (url.searchParams.has("nb-notice")) notice(url.searchParams.get("nb-notice"));
+    }
   }
   let initial = view.location.href;
   protocol(initial);
@@ -30,6 +36,7 @@ export function connectLaunch({ canvas, wake }) {
     if (push("f" + keys.join("\0"))) keys.forEach((key, i) => files.set(key, handles[i]));
   });
   return {
+    notice,
     imports: {
       launch_register(f) { drain = f; },
       launch_take() {

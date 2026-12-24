@@ -385,6 +385,9 @@ test "page 313 exercises all four simulated operations without a native adapter"
       (31302UL, "Open · /demo/notes.txt"),
       (31303UL, "Reveal · /demo/notes.txt"),
       (31304UL, "Trash · /demo/notes.txt"),
+      (31305UL, "Permission granted"),
+      (31306UL, "Notice sent"),
+      (31307UL, "Badge 3 · Progress 50%"),
     ] {
     assert_true(driver.focus_id(scene.find_unique_by_key(key)))
     driver.push_key(@signal.KeyInput::key(@engine.vk_return)) |> ignore

@@ -31,4 +31,53 @@ fn system_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
       d.note(sc, body, () => last.get())
     },
   )
+  let state = sc.signal("Permission not requested")
+  let notes = @notify.fake(Undecided, (_, _) => ())
+  let marks = @indicators.fake((_, _) => ())
+  sc.on_cleanup(notes.close)
+  sc.on_cleanup(marks.close)
+  d.section(
+    sc,
+    page,
+    "Notifications",
+    "Simulated permission and app indicators.",
+    body => {
+      let row = d.line(sc, body)
+      d.ui.button(sc, row, 31305UL, () => "Allow", () => {
+        (notes.permission.call)(Request, _ => state.set("Permission granted"))
+        |> ignore
+      })
+      |> ignore
+      d.ui.button(sc, row, 31306UL, () => "Notify", () => {
+        (notes.show.call)(
+          {
+            id: "demo",
+            title: "Sync",
+            body: "Ready",
+            actions: [Button("view", "View")],
+          },
+          r => {
+            state.set(
+              if r is Ok(Granted) {
+                "Notice sent"
+              } else {
+                "Allow first"
+              },
+            )
+          },
+        )
+        |> ignore
+      })
+      |> ignore
+      d.ui.button(sc, row, 31307UL, () => "Update app", () => {
+        (marks.badge.call)(3, _ => ()) |> ignore
+        (marks.progress.call)(Some(50), _ => {
+          state.set("Badge 3 · Progress 50%")
+        })
+        |> ignore
+      })
+      |> ignore
+      d.note(sc, body, () => state.get())
+    },
+  )
 }

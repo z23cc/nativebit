@@ -6,6 +6,7 @@ pub(all) enum Arrival {
   Args(Array[String], String)
   Reopen(Bool)
   Overflow
+  Notification(Activation)
 }
 
 ///|
@@ -42,6 +43,11 @@ fn Source::url(self : Source, s : String) -> Arrival? {
     self.schemes.contains(s[:i].to_owned().to_lower()) else {
     return None
   }
+  let rest = s[i + 1:]
+  if rest.has_prefix("nb-toast/") {
+    let parts = rest[9:].split("/").map(x => x.to_owned()).collect()
+    return if parts.length() <= 2 { activation(parts) } else { None }
+  }
   Some(Url(s))
 }
 
@@ -49,6 +55,7 @@ fn Source::url(self : Source, s : String) -> Arrival? {
 fn Source::decode(self : Source, wire : String) -> Arrival? {
   let body = wire[1:].to_owned()
   match wire[0] {
+    110 => activation(body.split("\u0000").map(x => x.to_owned()).collect())
     117 => self.url(body)
     102 => Some(Files(body.split("\u0000").map(s => s.to_owned()).collect()))
     97 => {
@@ -116,4 +123,35 @@ pub fn Source::events(self : Source) -> @services.Events[Arrival] {
 pub fn Source::close(self : Source) -> Unit {
   self.closed = true
   self.listeners.clear()
+}
+
+///|
+#derive(Eq)
+pub(all) enum Activation {
+  Click(String)
+  Action(String, String)
+  Reply(String, String, String)
+}
+
+///|
+pub fn identifier(s : String) -> Bool {
+  guard s.length() > 0 && s.length() <= 64 else { return false }
+  for c in s {
+    if !(c.is_ascii_alphabetic() || c.is_ascii_digit() || c is ('_' | '-' | '.')) {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn activation(parts : Array[String]) -> Arrival? {
+  guard parts.length() > 0 && identifier(parts[0]) else { return None }
+  match parts {
+    [id] => Some(Notification(Click(id)))
+    [id, key] if identifier(key) => Some(Notification(Action(id, key)))
+    [id, key, text] if identifier(key) && text.length() <= 4096 =>
+      Some(Notification(Reply(id, key, text)))
+    _ => None
+  }
 }

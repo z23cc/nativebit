@@ -68,10 +68,15 @@ class BuildWindowsHostTests(unittest.TestCase):
             [tuple(call.args[0]) for call in self.run_process.call_args_list],
         )
 
+    def test_notify_uses_standard_coroutines_in_the_source_build(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(build, "ROOT", Path(tmp)):
+            build.compile_obj("cl.exe", build.NATIVE / "nb_win_notify.cpp")
+        self.assertIn("/std:c++20", self.run_process.call_args.args[0])
+
     def test_external_build_compiles_only_the_host_library(self):
         native = build.ROOT / "platform/windows/native"
         sources = [native / name for name in (
-            "nb_win_d3d11.cpp", "nb_win_dwrite.cpp", "nb_win_image.cpp", "nb_win_video.cpp", "nb_win_views.cpp", "nb_win_services.cpp", "nb_win_links.cpp", "nb_win_launch.cpp",
+            "nb_win_d3d11.cpp", "nb_win_dwrite.cpp", "nb_win_image.cpp", "nb_win_video.cpp", "nb_win_views.cpp", "nb_win_services.cpp", "nb_win_links.cpp", "nb_win_launch.cpp", "nb_win_notify.cpp", "nb_win_indicators.cpp",
             "nb_win_outline.cpp", "nb_win_effect.cpp",
             "nb_win_ledger.cpp", "nb_win_window.cpp", "nb_win_tsf.cpp", "nb_win_uia.cpp",
         )]
@@ -108,6 +113,8 @@ class BuildWindowsHostTests(unittest.TestCase):
             )
             objects = []
             for args in compiles:
+                standard = "/std:c++20" if Path(args[-1]).name == "nb_win_notify.cpp" else "/std:c++17"
+                self.assertEqual([a for a in args if a.startswith("/std:")], [standard])
                 outputs = [Path(arg.removeprefix("/Fo")) for arg in args if arg.startswith("/Fo")]
                 self.assertEqual(len(outputs), 1, args)
                 self.assertTrue(outputs[0].is_relative_to(out), args)

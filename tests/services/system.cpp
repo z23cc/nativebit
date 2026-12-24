@@ -21,6 +21,9 @@
 #endif
 extern "C" void nb_links_send(int64_t, int32_t, int, const char16_t *, int);
 
+extern "C" int nb_notify_init(const char16_t *, int);
+extern "C" int nb_indicate(int64_t, uint32_t, int, int);
+
 using namespace std::chrono;
 namespace fs = std::filesystem;
 
@@ -141,6 +144,15 @@ int main(int argc, char **argv) {
   auto win = nb_host_window_create(app, nullptr, 0, 240, 200);
   assert(win);
   wake(app, q, 2);
+  const char16_t config[] = u"NativeBit.Uninstalled.CI\0nb-test";
+  assert(nb_notify_init(config, int(sizeof(config) / 2 - 1)) == 0);
+  nb_host_window_show(win);
+  poll(app, 0);
+  for (int op : {0, 1, 2, 3}) {
+    int code = nb_indicate(app, nb_host_window_id(win), op, op == 3 ? 0 : op == 1 ? 50 : 1);
+    std::fprintf(stderr, "[indicators] op=%d code=0x%08X\n", op, unsigned(code));
+    assert(!code);
+  }
 #ifdef _WIN32
   const auto root = fs::current_path().root_path();
   SHQUERYRBINFO bin{};

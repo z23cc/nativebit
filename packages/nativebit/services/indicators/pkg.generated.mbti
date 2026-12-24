@@ -1,0 +1,29 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/services/indicators"
+
+import {
+  "z23cc/nativebit/services",
+}
+
+// Values
+pub fn connect(Bool, Bool, (Int32, Int32, (Result[Receipt, @services.Failure]) -> Unit) -> Unit) -> Indicators
+
+pub fn fake((Int32, Int32) -> Unit) -> Indicators
+
+// Errors
+
+// Types and methods
+pub(all) struct Indicators {
+  badge : @services.Op[Int32, Receipt]
+  progress : @services.Op[Int32?, Receipt]
+  attention : @services.Op[Bool, Receipt]
+  close : () -> Unit
+}
+
+pub(all) enum Receipt {
+  Applied
+}
+
+// Type aliases
+
+// Traits

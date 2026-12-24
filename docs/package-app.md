@@ -108,3 +108,7 @@ extra Web assets require a separate application-specific packaging step.
 This command creates local build output without launching the application.
 Signing, notarization, installer creation, store submission, and deployment
 are separate steps.
+
+### Notification prerequisites
+
+A macOS app needs a bundle identifier. Windows desktop toasts require a separately installed current-user Programs shortcut named `<AppUserModelID>.lnk` targeting the executable, with that AppUserModelID and a stub ToastActivatorCLSID, plus the registered launch scheme. Neither the build nor the runtime creates shortcuts or imports the registry file. Web staging copies the notification worker to the site root when the entry imports `./js/notify.mjs`. The app registers it explicitly. See [系统通知和应用图标](system.md#系统通知和应用图标).

@@ -75,3 +75,29 @@ test "reserved system intake never falls through to user arguments" {
   (source.events().listen)(e => log.push(e)) |> ignore
   assert_true(log == [Args(["--user", "--nb-url"], "/tmp")])
 }
+
+///|
+test "notification activations share the cold and warm queue and untrusted replies stay data" {
+  let q = [
+    "nitem", "a/tmp\u0000--nb-url\u0000notes:nb-toast/other/go", "uundeclared:nb-toast/foo",
+    "unotes:nb-toast/foo/key/text", "nbad/id", "nitem\u0000reply\u0000<text> --exec 你好",
+  ]
+  let source = @launch.Source::new(
+    () => if q.is_empty() { "" } else { q.remove(0) },
+    ["notes"],
+  )
+  let log = []
+  (source.events().listen)(e => log.push(e)) |> ignore
+  q.push("nitem\u0000ok")
+  q.push("nitem\u0000reply\u0000" + "a".repeat(4097))
+  source.drain()
+  assert_true(
+    log ==
+    [
+      Notification(Click("item")),
+      Notification(Action("other", "go")),
+      Notification(Reply("item", "reply", "<text> --exec 你好")),
+      Notification(Action("item", "ok")),
+    ],
+  )
+}

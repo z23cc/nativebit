@@ -200,7 +200,7 @@ jobs:
         run: python3 -B scripts/test_launch_ci.py
 
       - name: Check web popup policy with fakes
-        run: node platform/web/js/test_links.mjs && node platform/web/js/test_launch.mjs
+        run: node platform/web/js/test_links.mjs && node platform/web/js/test_launch.mjs && node platform/web/js/test_notify.mjs
 
       - name: Test FileInbox routing and one-shot wakeup
         run: moon test --target native --deny-warn packages/nativebit/platform/macos

@@ -2,7 +2,7 @@
 """Build and verify the Phase 4.1 Windows x64 host.
 
 On Windows (x64 Visual Studio developer shell):
-  1. cl.exe /W4 /WX /EHsc /std:c++17 /MT every nb_win_*.cpp -> _build/windows/libnb_host_win.lib
+  1. cl.exe /W4 /WX /EHsc /MT C++17 (C++20 for WinRT notifications) every nb_win_*.cpp -> _build/windows/libnb_host_win.lib
   2. build and run the damage planner, WARP renderer, and shell/TSF/UIA tests
   3. build apps/workbench_win and run --ci-smoke (WARP), then run each script of
      apps/workbench_gates once except `builtin`, which must produce byte-identical
@@ -44,7 +44,7 @@ MOON_PACKAGES = (*HOST_PACKAGES, "examples/signal_min_win", EXAMPLE, GATES)
 LANE_A_SOURCES = (
     "nb_win_d3d11.cpp", "nb_win_dwrite.cpp", "nb_win_image.cpp", "nb_win_outline.cpp", "nb_win_effect.cpp")
 LANE_B_SOURCES = ("nb_win_ledger.cpp", "nb_win_window.cpp", "nb_win_tsf.cpp", "nb_win_uia.cpp")
-HOST_SOURCES = LANE_A_SOURCES + LANE_B_SOURCES + ("nb_win_video.cpp", "nb_win_views.cpp", "nb_win_services.cpp", "nb_win_links.cpp", "nb_win_launch.cpp")
+HOST_SOURCES = LANE_A_SOURCES + LANE_B_SOURCES + ("nb_win_video.cpp", "nb_win_views.cpp", "nb_win_services.cpp", "nb_win_links.cpp", "nb_win_launch.cpp", "nb_win_notify.cpp", "nb_win_indicators.cpp")
 
 # Lane A (D3D11 / DXGI / DirectWrite / D2D / WIC) + Lane B (Win32 shell / DWM / IMM / TSF / UIA).
 # Keep in sync with apps/workbench_win/moon.pkg `cc-link-flags`.
@@ -75,7 +75,11 @@ SCRIPTS = (
 )
 CI_SMOKE_MARKER = "WIN_WORKBENCH_CI_SMOKE_PASS"
 
-CL_FLAGS = ("/nologo", "/c", "/W4", "/WX", "/EHsc", "/std:c++17", "/MT")
+
+def cl_flags(source: Path) -> tuple[str, ...]:
+    # C++/WinRT needs standard coroutines with current MSVC.
+    standard = "/std:c++20" if source.name == "nb_win_notify.cpp" else "/std:c++17"
+    return "/nologo", "/c", "/W4", "/WX", "/EHsc", standard, "/MT"
 
 
 def run(*args: str, **kwargs) -> subprocess.CompletedProcess:
@@ -134,7 +138,7 @@ def build_library_into(cc: str, librarian: str, build_root: Path) -> Path:
         obj = out / "obj" / (Path(name).stem + ".obj")
         source = ROOT / NATIVE / name
         print(f"+ cl.exe {NATIVE / name}", flush=True)
-        subprocess.run([cc, *CL_FLAGS, f"/I{ROOT / NATIVE}", f"/Fo{obj}", str(source)],
+        subprocess.run([cc, *cl_flags(source), f"/I{ROOT / NATIVE}", f"/Fo{obj}", str(source)],
                        cwd=build_root, check=True)
         objs.append(obj)
     lib = out / LIB.name
@@ -148,7 +152,7 @@ def build_library_into(cc: str, librarian: str, build_root: Path) -> Path:
 def compile_obj(cc: str, source: Path) -> Path:
     obj = OUT / "obj" / (source.stem + ".obj")
     (ROOT / obj).parent.mkdir(parents=True, exist_ok=True)
-    run(cc, *CL_FLAGS, f"/I{NATIVE}", f"/Fo{obj}", str(source))
+    run(cc, *cl_flags(source), f"/I{NATIVE}", f"/Fo{obj}", str(source))
     return obj
 
 

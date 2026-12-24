@@ -1,0 +1,59 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/services/notify"
+
+import {
+  "z23cc/nativebit/services",
+}
+
+// Values
+pub fn connect(@services.Status, Bool, (Int32, String, (Result[Int32, @services.Failure]) -> Unit) -> Unit, () -> Unit) -> Notifications
+
+pub fn fake(Permission, (Int32, String) -> Unit) -> Notifications
+
+// Errors
+
+// Types and methods
+pub(all) enum Access {
+  Read
+  Request
+}
+
+pub(all) enum Action {
+  Button(String, String)
+  Reply(String, String)
+}
+
+pub(all) struct Notice {
+  id : String
+  title : String
+  body : String
+  actions : Array[Action]
+}
+
+pub(all) struct Notifications {
+  permission : @services.Op[Access, Permission]
+  show : @services.Op[Notice, Permission]
+  withdraw : @services.Op[Target, Receipt]
+  replies : @services.Status
+  close : () -> Unit
+}
+
+#derive(Eq)
+pub(all) enum Permission {
+  Undecided
+  Granted
+  Denied
+}
+
+pub(all) enum Receipt {
+  Withdrawn
+}
+
+pub(all) enum Target {
+  One(String)
+  All
+}
+
+// Type aliases
+
+// Traits

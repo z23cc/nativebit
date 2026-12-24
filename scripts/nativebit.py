@@ -361,9 +361,12 @@ def web_assets(project: Path, sdk: Path) -> list[Path]:
         ):
             raise ValueError("missing web/files-worker.mjs required by the Explorer entry point")
     sources = [web / name for name in assets]
-    for adapter in ("http_client.mjs", "image_decoder.mjs", "video.mjs", "host_views.mjs", "effects.mjs", "text_outlines.mjs", "links.mjs", "launch.mjs"):
+    for adapter in ("http_client.mjs", "image_decoder.mjs", "video.mjs", "host_views.mjs", "effects.mjs", "text_outlines.mjs", "links.mjs", "launch.mjs", "indicators.mjs"):
         if f"./js/{adapter}" in entry:
             sources.append(sdk / "platform/web" / adapter)
+    if "./js/notify.mjs" in entry:
+        for asset in ("notify.mjs", "notify-worker.mjs", "launch.mjs"):
+            sources.append(sdk / "platform/web" / asset)
     host_files = {sdk / name for name in WEB_HOST_FILES}
     host_files.update((sdk / "platform/web/js").glob("nb_*.mjs"))
     sources.extend(sorted(host_files))
@@ -376,7 +379,7 @@ def web_assets(project: Path, sdk: Path) -> list[Path]:
 def stage_web(site: Path, project: Path, wasm: Path) -> None:
     (site / "js").mkdir(parents=True)
     for source in web_assets(project, SDK):
-        folder = site if source.parent == project / "web" else site / "js"
+        folder = site if source.parent == project / "web" or source.name == "notify-worker.mjs" else site / "js"
         shutil.copyfile(source, folder / source.name)
     shutil.copyfile(wasm, site / "web.wasm")
 

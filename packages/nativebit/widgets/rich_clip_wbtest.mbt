@@ -245,6 +245,34 @@ test "the field that takes a paste decides what is read for it" {
   driver.on_submit_result_ext(Accepted)
   assert_eq((took(), editor.markdown()), ([], "cut merich"))
   assert_eq(writes(), ["cut me"])
+  // A cut in the editor itself is as new for it.
+  let hold = () => {
+    driver.scene().mark_dirty(@engine.dirty_paint)
+    let ground = @nb.Color::rgb(0, 0, 0)
+    ignore(driver.begin_frame_ext(480.0, 640.0, 1.0, ground, page.shaper))
+    driver.on_submit_result_ext(Retry)
+    assert_true(driver.phase() is InFlight)
+  }
+  editor.pick((0, 0), (0, 6))
+  hold()
+  chord("x", false)
+  chord("v", true)
+  driver.on_submit_result_ext(Accepted)
+  assert_eq((took(), writes()), ([], ["cut me"]))
+  assert_eq(editor.markdown(), "cut merich")
+  // The focus is on its way out of the editor, to a field that has no such paste.
+  ignore(buffer.set_text("cut too"))
+  hold()
+  let at = driver.scene().abs_rect(plain.id()).unwrap()
+  for phase in ([Down, Up] : Array[@engine.PointerPhase]) {
+    driver.push_pointer(at.x + 5.0, at.y + 5.0, phase, now_ns=page.now_ns)
+  }
+  chord("a", false)
+  chord("x", false)
+  chord("v", true)
+  driver.on_submit_result_ext(Accepted)
+  assert_eq((took(), writes(), buffer.text()), ([], ["cut too"], ""))
+  page.click((0, 6))
   // What the editor takes it reads as one, and without formatting the text alone.
   chord("v", false)
   assert_eq((took(), editor.markdown()), (["rich"], "cut me**old**rich"))

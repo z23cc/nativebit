@@ -108,15 +108,15 @@ pub fn SceneDriver::push_host_key(
   batch~ : UInt64 = 0UL,
 ) -> Unit {
   let chord = @engine.normalize_chord(code, mods, chars)
-  let styled = chord == @engine.chord_char(self.primary_mod, 'v')
-  let rich = self.takes_html()
+  // One without formatting is for some fields only, so it reads when it runs.
   let paste = match self.clipboard_reader {
-    Some(read) if (styled && self.focused_field() is Some(_)) ||
-      (rich && self.is_bare_paste(chord)) => {
+    Some(read) if chord == @engine.chord_char(self.primary_mod, 'v') &&
+      self.focused_field() is Some(_) => {
       if batch > self.keys.read_batch {
         self.keys.read_batch = batch
       }
-      Some((self.read_clip(read, rich && styled), rich))
+      let rich = self.takes_html()
+      Some((self.read_clip(read, rich), rich))
     }
     _ => None
   }

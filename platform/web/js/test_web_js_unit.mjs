@@ -2745,6 +2745,25 @@ async function testRichClipboard() {
   assert.deepEqual(written, ["b"]);
   assert.equal(dispatch(document, "copy"), true, "a copy of the page is its own");
   input.dispose();
+
+  // The app says what its focused field takes. One built before that export takes text.
+  await withWebHostFixture(async ({ start, sessions, canvas, document }) => {
+    const { exports } = await start();
+    const [{ host, calls }] = sessions;
+    exports.nb_wb_push_clip = (...args) => { calls.push(["clip", ...args]); };
+    host.sync_ime_model(1, 1, 0, "", 0, 0);
+    canvas.focus();
+    for (const takes of [undefined, 0, 1]) {
+      if (takes !== undefined) exports.nb_wb_takes_html = () => takes;
+      const data = { "text/plain": "a", "text/html": "<b>a</b>" }, read = [];
+      calls.length = 0;
+      dispatch(document, "paste", { clipboardData: {
+        types: Object.keys(data), getData: type => (read.push(type), data[type]),
+      } });
+      assert.deepEqual(calls.map(([name]) => name).filter(name => /clip|paste/.test(name)), [takes ? "clip" : "paste"]);
+      assert.equal(read.includes("text/html"), Boolean(takes));
+    }
+  });
 }
 
 async function testPasteAcrossWebHostRestart() {

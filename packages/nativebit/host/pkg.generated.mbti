@@ -221,6 +221,7 @@ pub(all) enum AxAction {
   Increment(UInt64)
   Decrement(UInt64)
   SetRange(UInt64, Float)
+  TextRange(UInt64, Int32, Int32, Int32)
 }
 pub fn AxAction::from_wire(UInt32, UInt64, String) -> Self?
 

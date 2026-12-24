@@ -121,6 +121,10 @@ test "an AX action is read from the kind and text a native host queued" {
   }
   assert_eq(read(0U, ""), None)
   assert_eq(read(9U, ""), None)
+  assert_eq(read(9U, "00000000000002"), Some(TextRange(7UL, 9, 0, 2)))
+  assert_eq(read(10U, "00000020000003"), Some(TextRange(7UL, 10, 2, 3)))
+  assert_eq(read(9U, "00000030000002"), None)
+  assert_eq(read(9U, "00000028888888"), None)
 }
 
 ///|

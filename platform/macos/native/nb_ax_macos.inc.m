@@ -804,6 +804,22 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
 // stays hidden on roles that do not carry it (v1/v2 elements keep their previous surface).
 - (BOOL)isAccessibilitySelectorAllowed:(SEL)selector {
   uint32_t role = self.axRole;
+  if (selector == @selector(setAccessibilitySelectedTextRange:) ||
+      selector == @selector(setAccessibilityVisibleCharacterRange:))
+    return [self nbHasText] && (self.axFlags & NB_AX_NODE_FLAG_ENABLED);
+  if (selector == @selector(accessibilitySelectedText) ||
+      selector == @selector(accessibilityVisibleCharacterRange) ||
+      selector == @selector(accessibilityLineForIndex:) ||
+      selector == @selector(accessibilityRangeForLine:) ||
+      selector == @selector(accessibilityRangeForIndex:) ||
+      selector == @selector(accessibilityRangeForPosition:) ||
+      selector == @selector(accessibilityFrameForRange:) ||
+      selector == @selector(accessibilityAttributedStringForRange:) ||
+      selector == @selector(accessibilityInsertionPointLineNumber))
+    return [self nbHasText];
+  if (self.doc.focus < 0 && (selector == @selector(accessibilitySelectedTextRange) ||
+      selector == @selector(accessibilityNumberOfCharacters) ||
+      selector == @selector(accessibilityStringForRange:) || selector == @selector(accessibilityValue))) return NO;
   BOOL table = role == NB_AX_ROLE_TABLE || role == NB_AX_ROLE_GRID;
   if (selector == @selector(accessibilityRowCount) || selector == @selector(accessibilityColumnCount)) return table;
   if (selector == @selector(accessibilitySortDirection)) return role == NB_AX_ROLE_COLUMN_HEADER;
@@ -1065,6 +1081,98 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
   [self nbTouchQueried];
   return self.axRelTarget;
 }
+
+- (BOOL)nbHasText {
+  return !self.invalidated && self.winCtx && self.doc && self.doc.focus >= 0;
+}
+
+- (BOOL)nbValidRange:(NSRange)r {
+  if (![self nbHasText]) return NO;
+  [self nbTouchQueried];
+  return r.location <= self.valueTotalCu && r.length <= self.valueTotalCu - r.location;
+}
+
+- (NSInteger)accessibilityLineForIndex:(NSInteger)i {
+  if (i < 0 || ![self nbValidRange:NSMakeRange(i,0)]) return NSNotFound;
+  return nb_text_line(self.doc.text, (int32_t)i);
+}
+
+- (NSInteger)accessibilityInsertionPointLineNumber {
+  return [self accessibilityLineForIndex:self.doc.focus];
+}
+
+- (NSRange)accessibilityRangeForLine:(NSInteger)i {
+  if (![self nbHasText]) return NSMakeRange(NSNotFound,0);
+  [self nbTouchQueried];
+  NbText t = self.doc.text;
+  if (i < 0 || i >= t.count) return NSMakeRange(NSNotFound,0);
+  int32_t end = (i+1 < t.count) ? t.lines[i+1] : t.length;
+  return NSMakeRange(t.lines[i],end-t.lines[i]);
+}
+
+- (NSRange)accessibilityRangeForIndex:(NSInteger)i {
+  if (i < 0 || ![self nbValidRange:NSMakeRange(i,0)]) return NSMakeRange(NSNotFound,0);
+  if (i == self.valueTotalCu) return NSMakeRange(i,0);
+  NbTextRange r = nb_text_unit(self.doc.text,(int32_t)i,NB_CHAR);
+  return NSMakeRange(r.start,r.end-r.start);
+}
+
+- (NSString *)accessibilitySelectedText {
+  return [self nbHasText] ? [self accessibilityStringForRange:self.accessibilitySelectedTextRange] : nil;
+}
+
+- (NSAttributedString *)accessibilityAttributedStringForRange:(NSRange)range {
+  if (![self nbValidRange:range]) return nil;
+  return [[NSAttributedString alloc] initWithString:[self accessibilityStringForRange:range]];
+}
+
+- (NSRange)accessibilityVisibleCharacterRange {
+  if (![self nbHasText]) return NSMakeRange(NSNotFound,0);
+  [self nbTouchQueried];
+  NSUInteger n = self.doc.boxes.length / sizeof(NbTextBox);
+  if (!n) return NSMakeRange(NSNotFound,0);
+  const NbTextBox *boxes = self.doc.boxes.bytes;
+  return NSMakeRange(boxes[0].start,boxes[n-1].end-boxes[0].start);
+}
+
+- (NSRange)accessibilityRangeForPosition:(NSPoint)point {
+  NbWindowContext *ctx = self.winCtx;
+  if (![self nbHasText] || !ctx.nsWindow) return NSMakeRange(NSNotFound,0);
+  [self nbTouchQueried];
+  NSPoint p = [ctx.metalView convertPoint:[ctx.nsWindow convertPointFromScreen:point] fromView:nil];
+  const NbTextBox *b = self.doc.boxes.bytes;
+  for (NSUInteger i=0; i<self.doc.boxes.length/sizeof(*b); ++i,++b)
+    if (NSPointInRect(p,NSMakeRect(b->x,b->y,b->w,b->h))) return NSMakeRange(b->start,b->end-b->start);
+  return NSMakeRange(NSNotFound,0);
+}
+
+- (NSRect)accessibilityFrameForRange:(NSRange)r {
+  NbWindowContext *ctx = self.winCtx;
+  if (![self nbValidRange:r] || !ctx.nsWindow) return NSZeroRect;
+  const NbTextBox *b = self.doc.boxes.bytes;
+  NSRect frame = NSZeroRect;
+  for (NSUInteger i=0; i<self.doc.boxes.length/sizeof(*b); ++i,++b) {
+    NSRect rect = NSMakeRect(b->x,b->y,b->w,b->h);
+    if (!r.length && b->start == (int32_t)r.location) {
+      frame = NSMakeRect(rect.origin.x,rect.origin.y,1,rect.size.height);
+    } else if (r.length && b->start < (int32_t)NSMaxRange(r) && b->end > (int32_t)r.location && b->start != b->end) {
+      frame = NSUnionRect(frame,rect);
+    }
+  }
+  if (NSIsEmptyRect(frame)) return NSZeroRect;
+  return [ctx.nsWindow convertRectToScreen:[ctx.metalView convertRect:frame toView:nil]];
+}
+
+- (void)nbRequestText:(NSRange)r kind:(uint32_t)kind {
+  if (![self nbValidRange:r] || !(self.axFlags & NB_AX_NODE_FLAG_ENABLED)) return;
+  NbText t = self.doc.text;
+  if (!(t.marks[r.location]&NB_CHAR) || !(t.marks[NSMaxRange(r)]&NB_CHAR)) return;
+  nb_ax_enqueue_action(self.winCtx,kind,self.packedId,
+      [NSString stringWithFormat:@"%07u%07u",(unsigned)r.location,(unsigned)NSMaxRange(r)]);
+}
+
+- (void)setAccessibilitySelectedTextRange:(NSRange)r { [self nbRequestText:r kind:9]; }
+- (void)setAccessibilityVisibleCharacterRange:(NSRange)r { [self nbRequestText:r kind:10]; }
 
 - (NSInteger)accessibilityNumberOfCharacters {
   NSString *s = [self nbCurrentCommittedString];

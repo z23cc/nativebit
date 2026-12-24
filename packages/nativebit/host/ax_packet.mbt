@@ -699,6 +699,8 @@ pub(all) enum AxAction {
   Decrement(UInt64)
   /// v6 `ax_action_set_range`: the target position, `0.0` to `1.0`.
   SetRange(UInt64, Float)
+  /// Desktop Text v1. Select (9) or reveal (10) two UTF-16 endpoints.
+  TextRange(UInt64, Int32, Int32, Int32)
 }
 
 ///|
@@ -717,6 +719,22 @@ pub fn AxAction::from_wire(
     5U => Some(Collapse(packed_id))
     6U => Some(Increment(packed_id))
     7U => Some(Decrement(packed_id))
+    9U | 10U => {
+      guard text.length() == 14 else { return None }
+      let mut a = 0
+      let mut b = 0
+      for i in 0..<14 {
+        let digit = text.code_unit_at(i).to_int() - 48
+        guard digit >= 0 && digit <= 9 else { return None }
+        if i < 7 {
+          a = a * 10 + digit
+        } else {
+          b = b * 10 + digit
+        }
+      }
+      guard a <= b && b <= 8388608 else { return None }
+      Some(TextRange(packed_id, kind.reinterpret_as_int(), a, b))
+    }
     8U => {
       guard text.length() is (1..<=5) else { return None }
       let mut position = 0

@@ -38,4 +38,66 @@ test "desktop text uses only acknowledged edits and never sends a secret" {
   docs.clear()
   d.encode_ax_text_v1(4U, false, send).unwrap() |> ignore
   assert_eq(docs[0].splice, (2, 0, 1))
+  d.ax_published()
+  let pk = docs[0].id
+  let select = (a, b) => d.push_ax_action_packed(9, pk, rev=4U, span=(a, b))
+  assert_false(select(1, 2))
+  assert_false(select(0, 100))
+  assert_false(d.push_ax_action_packed(9, pk, rev=1U, span=(0, 2)))
+  assert_true(select(0, 2))
+  assert_eq(b.selected_text(), "é")
+  assert_true(d.push_ax_action_packed(10, pk, rev=4U, span=(2, 3)))
+  assert_eq(b.selected_text(), "é")
+  d.scene().set_control_flags(f.id(), @engine.ctrl_disabled) |> ignore
+  assert_false(select(0, 0))
+  assert_false(d.push_ax_action_packed(10, pk, rev=4U, span=(2, 3)))
+  d.ax_expired()
+  assert_false(select(0, 2))
+}
+
+///|
+test "code field arrows and deletion keep family emoji intact in history" {
+  let family = "👨‍👩‍👧‍👦"
+  let fx = code_fx("é" + family)
+  fx.frame()
+  let d = fx.driver
+  assert_eq(d.push_key(@signal.KeyInput::key(@engine.vk_tab)), L4)
+  assert_eq(d.push_key(@signal.KeyInput::selector(@engine.sel_move_left)), L1)
+  assert_eq(fx.buffer.state().focus, 2)
+  assert_eq(
+    d.push_key(@signal.KeyInput::selector(@engine.sel_delete_forward)),
+    L1,
+  )
+  assert_eq(fx.buffer.text(), "é")
+  assert_eq(fx.ops[0].removed, family)
+  assert_eq(
+    d.push_key(@signal.KeyInput::selector(@engine.sel_delete_backward)),
+    L1,
+  )
+  assert_eq(fx.buffer.text(), "")
+  assert_eq(fx.ops[1].removed, "é")
+}
+
+///|
+test "desktop AX reveals a line without moving selection" {
+  let fx = code_fx("one\ntwo\nthree\n".repeat(20))
+  let d = fx.driver
+  assert_true(d.frame(fx.shaper) is Staged(_))
+  let docs : Array[@signal.AxText] = []
+  let send = (_, t) => {
+    docs.push(t)
+    true
+  }
+  d.encode_ax_text_v1(1U, true, send).unwrap() |> ignore
+  d.ax_published()
+  let top = docs[0]
+  let target = 200
+  let sel = fx.buffer.selection()
+  assert_true(
+    d.push_ax_action_packed(10, top.id, rev=1U, span=(target, target)),
+  )
+  assert_true(d.frame(fx.shaper) is Staged(_))
+  d.encode_ax_text_v1(2U, false, send).unwrap() |> ignore
+  assert_true(docs[1].boxes[0] > 0)
+  assert_eq(fx.buffer.selection(), sel)
 }

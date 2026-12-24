@@ -205,7 +205,109 @@ static BOOL nb_test_super_allows_help(NbAxElement *el) {
       &fromElement, @selector(isAccessibilitySelectorAllowed:), @selector(accessibilityHelp));
 }
 
-int main(void) {
+@interface TestScreen : NSObject
+@end
+@implementation TestScreen
+- (NSPoint)convertPointFromScreen:(NSPoint)p { return NSMakePoint(p.x+300,200-p.y); }
+- (NSRect)convertRectToScreen:(NSRect)r { return NSMakeRect(r.origin.x-300,200-NSMaxY(r),r.size.width,r.size.height); }
+- (NSPoint)convertPoint:(NSPoint)p fromView:(NSView *)v { (void)v; return p; }
+- (NSRect)convertRect:(NSRect)r toView:(NSView *)v { (void)v; return r; }
+@end
+
+static void test_ranges(int64_t appH, NbAppContext *app) {
+  NbWindowContext *ctx = [NbWindowContext new];
+  ctx.windowInitialized = YES;
+  ctx.app = app;
+  ctx.windowId = 1;
+  ctx.nsWindow = (id)[TestScreen new];
+  ctx.metalView = (id)[TestScreen new];
+  app.windows[@1] = ctx;
+  int64_t h = (int64_t)(uintptr_t)(__bridge void *)ctx;
+  const uint16_t text[] = {'e',0x301,'x','\n'};
+  const uint8_t marks[] = {7,0,3,1,7};
+  const int32_t lines[] = {0,2};
+  const NbTextBox boxes[] = {{0,2,5,10,8,16},{2,3,5,26,10,16}};
+  NbAxNodeRecord recs[] = {
+    nb_test_make_rec(41,-1,4,0,0,100,100,1 | (3<<4)),
+    nb_test_make_rec(42,-1,3,0,0,100,100,1)
+  };
+  recs[0].value_total_cu = 4;
+  recs[0].sel_len = 2;
+  assert(!nb_host_window_ax_text_v1(h,1,41,text,4,0,marks,lines,2,NULL,0,0,0,4));
+  assert(!ctx.axTextStage);
+  nb_ax_mark_queried(ctx);
+  for (int i=1;i<=2;i++) {
+    assert(nb_host_window_ax_text_v1(h,i,41,text,4,i==1?2:0,marks,lines,2,(const int32_t *)boxes,12,0,0,i==1?4:0));
+    assert(nb_host_window_ax_text_v1(h,i,42,NULL,0,-1,NULL,NULL,0,NULL,0,0,0,0));
+    NSData *pkt = nb_test_build_nbax_version(NB_AX_VERSION_V7,i,-1,i,recs,2,nil);
+    NSData *secret = [@"hidden😀" dataUsingEncoding:NSUTF16LittleEndianStringEncoding];
+    assert([pkt rangeOfData:secret options:0 range:NSMakeRange(0,pkt.length)].location==NSNotFound);
+    int posted = g_nb_test_ax_notifications_posted;
+    assert(!nb_host_window_publish_ax_snapshot(h,pkt.bytes,(int32_t)pkt.length-1));
+    assert(ctx.axSnapshotRev == (uint32_t)i-1);
+    assert(nb_host_window_publish_ax_snapshot(h,pkt.bytes,(int32_t)pkt.length));
+    if (i==2) assert(g_nb_test_ax_notifications_posted == posted+1);
+    recs[0].flags = 1 | (2<<4);
+  }
+  NbAxElement *el = ctx.axElementsById[@41], *secure = ctx.axElementsById[@42];
+  assert([secure.accessibilitySubrole isEqualToString:NSAccessibilitySecureTextFieldSubrole]);
+  assert(!secure.accessibilityValue && !secure.accessibilitySelectedText && !secure.accessibilityNumberOfCharacters);
+  assert(![secure accessibilityStringForRange:NSMakeRange(0,100)].length);
+  assert(![secure accessibilityAttributedStringForRange:NSMakeRange(0,100)]);
+  assert(NSEqualRanges([el accessibilityRangeForIndex:1],NSMakeRange(0,2)));
+  assert(el.accessibilityInsertionPointLineNumber == 0);
+  assert([el accessibilityLineForIndex:2]==1 && [el accessibilityLineForIndex:4]==2);
+  assert([el accessibilityLineForIndex:-1]==NSNotFound);
+  assert(NSEqualRanges([el accessibilityRangeForLine:2],NSMakeRange(4,0)));
+  assert(NSEqualRanges(el.accessibilityVisibleCharacterRange,NSMakeRange(0,3)));
+  assert([el.accessibilitySelectedText isEqualToString:@"e\u0301"]);
+  assert([[el accessibilityAttributedStringForRange:NSMakeRange(2,2)].string isEqualToString:@"x\n"]);
+  NSRect frame = [el accessibilityFrameForRange:NSMakeRange(2,1)];
+  assert(NSEqualRects(frame,NSMakeRect(-295,158,10,16)));
+  assert(NSEqualRanges([el accessibilityRangeForPosition:NSMakePoint(-290,160)],NSMakeRange(2,1)));
+  [el setAccessibilitySelectedTextRange:NSMakeRange(1,1)];
+  [el setAccessibilitySelectedTextRange:NSMakeRange(0,2)];
+  nb_test_expect_ax_action_text(appH,9,41,2,@"00000000000002");
+  [el setAccessibilityVisibleCharacterRange:NSMakeRange(2,1)];
+  nb_test_expect_ax_action_text(appH,10,41,2,@"00000020000003");
+  el.axFlags = 0;
+  [el setAccessibilitySelectedTextRange:NSMakeRange(0,2)];
+  assert(app.axActions.count==0);
+  // Native part of the same 100k-line case as the Signal benchmark.
+  const int32_t length = 500000;
+  uint16_t *large = calloc(length,sizeof(uint16_t));
+  uint8_t *bits = calloc(length+1,1);
+  int32_t *starts = calloc(length/5,sizeof(int32_t));
+  for (int32_t i=0;i<length;i++) {
+    large[i] = i%5==4 ? '\n' : 'a';
+    bits[i] = i%5==0 ? 7 : 1;
+    if (i%5==0) starts[i/5] = i;
+  }
+  bits[length] = 7;
+  recs[0].flags = 1 | (3<<4);
+  recs[0].value_total_cu = length;
+  uint64_t begin = 0;
+  for (int rev=3;rev<=23;rev++) {
+    large[length/2] = 'b'+rev%2;
+    if (rev==4) begin = nb_host_now_ns();
+    assert(nb_host_window_ax_text_v1(h,rev,41,large,length,2,bits,starts,length/5,NULL,0,
+        rev==3 ? 0 : length/2,rev==3 ? 4 : 1,rev==3 ? length : 1));
+    assert(nb_test_publish_nbax_v3(h,rev,recs,1,nil));
+  }
+  printf("Native AX publication 1 MB UTF-16 mean %.3f ms\n",(nb_host_now_ns()-begin)/2e7);
+  assert([el accessibilityLineForIndex:length]==100000);
+  assert([[el accessibilityStringForRange:NSMakeRange(length-5,5)] isEqualToString:@"aaaa\n"]);
+  free(large);
+  free(bits);
+  free(starts);
+  ctx.nsWindow = nil;
+  ctx.metalView = nil;
+  nb_ax_invalidate_window(ctx);
+  assert([el accessibilityLineForIndex:0]==NSNotFound);
+  [app.windows removeObjectForKey:@1];
+}
+
+int main(int argc, char **argv) {
   @autoreleasepool {
     [NSApplication sharedApplication];
     g_nb_test_force_voiceover_off = YES;
@@ -215,6 +317,8 @@ int main(void) {
     assert(appH != 0);
     NbAppContext *app = (__bridge NbAppContext *)(void *)(uintptr_t)appH;
     assert(app != nil);
+    test_ranges(appH,app);
+    if (argc == 2 && !strcmp(argv[1],"--ranges-only")) return 0;
 
     // Create a headless borderless window positioned at a negative-origin multi-monitor coordinate!
     NbWindowContext *ctx = [[NbWindowContext alloc] init];

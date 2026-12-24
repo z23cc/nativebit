@@ -821,6 +821,8 @@ fn SignalHost::apply_item(self : SignalHost, item : @host.DispatchItem) -> Unit 
         Decrement(pk) => d.push_ax_action_packed(7, pk, rev~) |> ignore
         SetRange(pk, position) =>
           d.push_ax_action_packed(8, pk, rev~, position~) |> ignore
+        TextRange(pk, kind, a, b) =>
+          d.push_ax_action_packed(kind, pk, rev~, span=(a, b)) |> ignore
       }
     }
   }
@@ -994,6 +996,7 @@ fn SignalHost::sync_ax(self : SignalHost, code : Int32) -> Unit {
   guard !(code is (1 | 2)) else { return }
   let now = self.window.now_ns()
   if self.window.ax_expire(now) {
+    self.host.driver().ax_expired()
     self.ax_synced = false
   }
   if !self.window.ax_active() {

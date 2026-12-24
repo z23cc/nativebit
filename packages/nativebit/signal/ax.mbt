@@ -558,17 +558,7 @@ fn ax_truncate_utf16(s : String, max_cu : Int32) -> (String, Bool) {
   if s.length() <= max_cu {
     return (s, false)
   }
-  let buf = StringBuilder()
-  let mut used = 0
-  for ch in s {
-    let cu = if ch.to_int() > 0xFFFF { 2 } else { 1 }
-    if used + cu > max_cu {
-      break
-    }
-    buf.write_char(ch)
-    used = used + cu
-  }
-  (buf.to_string(), true)
+  (s.unsafe_substring(start=0, end=@engine.align_utf16_down(s, max_cu)), true)
 }
 
 ///|

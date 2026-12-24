@@ -47,6 +47,7 @@ fn AxOffers::none() -> AxOffers {
 ///|
 /// An AX request on its way to its node.
 priv struct AxRequest {
+  span : (Int32, Int32)?
   kind : Int32
   id : UInt64
   offer : AxOffer
@@ -82,7 +83,7 @@ const AX_SET_RANGE : Int32 = 8
 
 ///|
 fn ax_can(abilities : UInt32, kind : Int32) -> Bool {
-  kind >= AX_PRESS && kind <= AX_SET_RANGE && ((abilities >> kind) & 1U) != 0U
+  kind >= AX_PRESS && kind <= 10 && ((abilities >> kind) & 1U) != 0U
 }
 
 ///|
@@ -170,6 +171,9 @@ fn SceneDriver::ax_abilities(
     !(field is Doc(t, _) && (t.is_read_only)()) &&
     (!(wire is Some(r) && r.code() > 24U) || wire is Some(SpinButton(_))) {
     can = can | (1U << AX_SET_VALUE)
+    if field is Plain(_, _) {
+      can = can | (1U << 9) | (1U << 10)
+    }
   }
   if role is Some(Slider(_) | SpinButton(_)) {
     if step {
@@ -291,13 +295,24 @@ pub fn SceneDriver::push_ax_action_packed(
   packed_id : UInt64,
   value~ : String = "",
   position? : Float,
+  span? : (Int32, Int32),
   rev~ : UInt32 = 0U,
 ) -> Bool {
   guard self.ax_offer(packed_id, rev, sets_value=kind == AX_SET_VALUE)
     is Some(offer) else {
     return false
   }
-  let request : AxRequest = { kind, id: packed_id, offer, value, position, }
+  if kind is (9 | 10) && rev != self.ax_acked.rev {
+    return false
+  }
+  let request : AxRequest = {
+    kind,
+    id: packed_id,
+    offer,
+    value,
+    position,
+    span,
+  }
   guard self.begin_consume(Ax(request)) else { return true }
   let result = self.apply_ax(request)
   self.end_consume()
@@ -353,6 +368,7 @@ fn SceneDriver::apply_ax(self : SceneDriver, request : AxRequest) -> Bool {
   let ok = match (request.kind, self.native) {
     (AX_PRESS, _) => self.ax_press(id)
     (AX_FOCUS, _) => self.focus_node(id)
+    (9 | 10, _) => self.ax_move_text(id, request)
     (AX_SET_VALUE, _) =>
       self.ax_set_value(id, request.value, request.offer.text.0)
     (AX_EXPAND, _) => self.ax_expand(id, true)

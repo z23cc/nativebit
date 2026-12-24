@@ -114,7 +114,17 @@ fn SceneDriver::ax_layout(
     let line = lines[i]
     let stop = line.utf16_start + line.utf16_len
     let mut p = line.utf16_start
-    while p <= stop {
+    let mut limit = stop
+    // Don't enumerate every glyph in a horizontally clipped source line.
+    if line.utf16_len > 2048 && line.width_pt > view.w {
+      let x = view.x - line.x_pt
+      if shaper.utf16_for_x(sp.shape_id, i, x) is Some(left) &&
+        shaper.utf16_for_x(sp.shape_id, i, x + view.w) is Some(right) {
+        p = @graphemes.prev_boundary(text, left.min(right)).max(p)
+        limit = @graphemes.next_boundary(text, left.max(right)).min(stop)
+      }
+    }
+    while p <= limit {
       let q = if p == stop { p } else { @graphemes.next_boundary(text, p) }
       let spans = if p == q {
         let x = shaper
@@ -148,6 +158,12 @@ fn SceneDriver::ax_layout(
     }
   }
   (starts, FixedArray::makei(data.length(), i => data[i]))
+}
+
+///|
+pub fn SceneDriver::ax_expired(self : SceneDriver) -> Unit {
+  self.ax_staged = AxOffers::none()
+  self.ax_acked = AxOffers::none()
 }
 
 ///|
@@ -212,4 +228,39 @@ pub fn SceneDriver::encode_ax_text_v1(
     }
   }
   self.encode_ax(rev, baseline~, prepare~).map(p => p.0)
+}
+
+///|
+fn SceneDriver::ax_move_text(
+  self : SceneDriver,
+  id : @engine.StableId,
+  r : AxRequest,
+) -> Bool {
+  guard r.offer.doc is Some(doc) &&
+    r.span is Some((a, b)) &&
+    self.fields.get(pack_id(id)) is Some(Plain(buffer, key)) &&
+    !buffer.is_composing() &&
+    buffer.state.text == doc.value &&
+    a >= 0 &&
+    b >= a &&
+    b < doc.marks.length() &&
+    (doc.marks[a] & b'\x01') != 0 &&
+    (doc.marks[b] & b'\x01') != 0 else {
+    return false
+  }
+  if r.kind == 9 {
+    return self.edit_field(Plain(buffer, key), _ => {
+      buffer.install(buffer.state.apply_pointer_range((a, a), (b, b))) |> ignore
+      true
+    })
+  }
+  guard self.input_shaper is Some(shaper) &&
+    self.settled_node(id) is Some({ map, .. }) &&
+    self.scene.text_caret_rect(shaper, id, a) is Some(caret) else {
+    return false
+  }
+  let level = map.group()
+  let rect = map.within(level).map_rect(caret)
+  self.scroll_to_rect(id, { level, rect, }, None) |> ignore
+  true
 }

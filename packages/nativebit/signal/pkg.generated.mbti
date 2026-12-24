@@ -582,6 +582,7 @@ pub fn SceneDriver::accepts_file_drops(Self) -> Bool
 pub fn SceneDriver::admit_proposal(Self, NodeHandle, ProposalSpec) -> Array[RejectReason]
 pub fn SceneDriver::adopt_text_target(Self, NodeHandle, UInt64, TextTarget) -> Bool
 pub fn SceneDriver::attach_window(Self, UInt32) -> UInt64?
+pub fn SceneDriver::ax_expired(Self) -> Unit
 pub fn SceneDriver::ax_published(Self) -> Unit
 pub fn SceneDriver::ax_revision(Self) -> Int32
 pub fn SceneDriver::begin_file_dialog(Self, Scope, UInt32, @host.FileDialogKind, @host.FileDialogSpec, (@host.DialogResult) -> Unit) -> Result[UInt64, String]
@@ -692,7 +693,7 @@ pub fn SceneDriver::push_alt_release(Self) -> Unit
 pub fn SceneDriver::push_app_input(Self, Scope, () -> Unit) -> Bool
 pub fn SceneDriver::push_appearance(Self, Bool) -> Unit
 pub fn SceneDriver::push_ax_action(Self, Int32, UInt64, value? : String, position? : Float, rev? : UInt32) -> Bool
-pub fn SceneDriver::push_ax_action_packed(Self, Int32, UInt64, value? : String, position? : Float, rev? : UInt32) -> Bool
+pub fn SceneDriver::push_ax_action_packed(Self, Int32, UInt64, value? : String, position? : Float, span? : (Int32, Int32), rev? : UInt32) -> Bool
 pub fn SceneDriver::push_dialog_completed(Self, UInt64, @host.DialogResult) -> Bool
 pub fn SceneDriver::push_files_dropped(Self, Array[String]) -> Bool
 pub fn SceneDriver::push_host_key(Self, KeySource, UInt32, UInt32, repeat? : Bool, ime? : Bool, session? : UInt32, seq? : UInt64, chars? : String, interps? : Array[@engine.KeyInterp], batch? : UInt64) -> Unit

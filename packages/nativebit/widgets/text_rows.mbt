@@ -315,6 +315,12 @@ fn TextPlace::inner(
 }
 
 ///|
+/// How much of the view its levels take.
+fn TextPlace::width(self : TextPlace) -> Float {
+  self.levels.fold(init=(0.0 : Float), (sum, l) => sum + l.width)
+}
+
+///|
 /// The place for the rows after the first.
 fn TextPlace::later(self : TextPlace) -> TextPlace {
   {
@@ -347,9 +353,15 @@ fn TextPlace::row(self : TextPlace, top : Float, body : TextBody) -> TextRow {
 
 ///|
 /// What an item says, the lists in it left out: their items speak for themselves.
-fn task_name(blocks : Array[@markdown.Block]) -> String {
+fn TextApart::task_name(
+  self : TextApart,
+  blocks : Array[@markdown.Block],
+  beside : Float,
+) -> String {
   let parts = []
-  let say = inlines => text_with(inlines, formula => formula.tex)
+  let say = inlines => {
+    text_with(self.pieces(inlines, text_size, beside), formula => formula.tex)
+  }
   letrec read = (blocks : Array[@markdown.Block]) => {
     for block in blocks {
       match block {
@@ -435,8 +447,7 @@ fn add_rows(
 ) -> Unit {
   let add = (body : TextBody) => out.push(place.row(top, body))
   let words = (level, size, inlines) => {
-    let beside = place.levels.fold(init=(0.0 : Float), (sum, l) => sum + l.width)
-    let pieces = apart.pieces(inlines, size, beside)
+    let pieces = apart.pieces(inlines, size, place.width())
     TextBody::Words(level~, soft=place.soft, struck=place.struck, pieces)
   }
   match block {
@@ -563,7 +574,11 @@ fn add_rows(
           {
             ..around.inner(
               { width, bar: NoBar, marker: Some(marker), },
-              task=if marker is Task(_) { task_name(item.blocks) } else { "" },
+              task=if marker is Task(_) {
+                apart.task_name(item.blocks, place.width() + width)
+              } else {
+                ""
+              },
             ),
             soft: place.soft || done,
             struck: done,

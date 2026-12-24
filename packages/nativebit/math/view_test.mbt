@@ -415,6 +415,17 @@ test "inline math is named once in its text and cell without separate images" {
 }
 
 ///|
+test "a task with a formula that shows its source is named once" {
+  let wide = "$" + "x+".repeat(60) + "x$"
+  for formula in ["$\\nosuch$", wide] {
+    let p = page(Markdown("- [ ] prove \{formula}"))
+    assert_eq(p.ax().filter(n => n.2.has_prefix("prove ")).map(n => n.2), [
+      "prove " + formula,
+    ])
+  }
+}
+
+///|
 test "a selection starts on a formula, on a word in it, and by a double click" {
   for tex in ["x^2", "\\text{中文}"] {
     let p = page(Markdown("a $\{tex}$, b"))

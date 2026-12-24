@@ -22,6 +22,10 @@ precision highp int;
 uniform vec4 rect, radii, shade;
 uniform uvec3 colors;
 uniform float lineWidth;
+uniform bool inset;
+uniform int clipCount, fillCount, fillKind;
+uniform vec4 clipBox[8], clipRadii[8], stops[8], fill;
+uniform float offsets[8], fill4;
 out vec4 pixel;
 
 float sat(float f) { return clamp(f, 0.0, 1.0); }
@@ -41,6 +45,37 @@ vec4 premul(vec4 c, float mask) {
                  lessThanEqual(c.rgb, vec3(0.04045)));
   return vec4(rgb, 1) * (c.a * mask);
 }
+float clipMask(vec2 p) {
+  float a = 1.0;
+  for (int i = 0; i < clipCount; ++i)
+    a *= sat(0.5 - distanceTo(p, clipBox[i], clipRadii[i]));
+  return a;
+}
+float stripe(float x) {
+  return floor(x / fill.z) * fill.y + min(mod(x, fill.z), fill.y);
+}
+vec4 gradient(vec2 p) {
+  float t = fill.x;
+  vec2 d = p - fill.yz;
+  if (fillKind == 0) t += dot(p, fill.yz);
+  if (fillKind == 1) t += length(d * vec2(fill.w, fill4));
+  if (fillKind == 2) {
+    float turn = d.y != 0.0 ? atan(d.x, -d.y) / 6.28318531
+                           : (d.x > 0.0 ? 0.25 : (d.x < 0.0 ? 0.75 : 0.0));
+    t = fract(t + turn);
+  }
+  if (fillKind == 3) {
+    float a = mod(t + (p.x + p.y) * 0.70710678 - 0.5, fill.z);
+    t = stripe(a + 1.0) - stripe(a);
+  }
+  vec4 c = stops[0];
+  for (int i = 1; i < fillCount; ++i) {
+    float a = offsets[i-1], b = offsets[i];
+    if (t >= b) c = stops[i];
+    else if (t >= a) c = mix(stops[i-1], stops[i], (t-a) / max(b-a, 1e-30));
+  }
+  return vec4(clamp(c.rgb / max(c.a, 1e-30), 0.0, 1.0), c.a);
+}
 float erfApprox(float x) {
   float t = 1.0 / (1.0 + 0.3275911 * abs(x));
   float y = ((((1.061405429*t - 1.453152027)*t + 1.421413741)*t - 0.284496736)*t + 0.254829592)*t;
@@ -50,12 +85,18 @@ void main() {
   vec2 p = gl_FragCoord.xy;
   float d = distanceTo(p, rect, radii);
   float body = sat(0.5 - d), inner = sat(0.5 - d - lineWidth);
-  pixel = premul(rgba(colors.x), inner) + premul(rgba(colors.y), body - inner);
+  vec4 bg = fillCount > 0 ? gradient(p - rect.xy - rect.zw * 0.5) : rgba(colors.x);
+  pixel = premul(bg, inner) + premul(rgba(colors.y), body - inner);
   if ((colors.z >> 24) != 0u) {
-    float edge = distanceTo(p - shade.xy, rect, radii);
+    float delta = inset ? -shade.w - lineWidth : shade.w;
+    vec4 box = vec4(rect.xy - delta, max(rect.zw + 2.0 * delta, vec2(0)));
+    vec4 r = mix(vec4(0), max(radii + delta, vec4(0)), greaterThan(radii, vec4(0)));
+    float edge = distanceTo(p - shade.xy, box, r);
     float cov = shade.z > 0.0 ? sat(0.5 * (1.0 - erfApprox(edge / (1.41421356 * shade.z))))
                              : 1.0 - smoothstep(-0.5, 0.5, edge);
-    pixel += premul(rgba(colors.z), cov * (1.0 - body));
+    if (min(box.z, box.w) <= 0.0) cov = 0.0;
+    pixel += premul(rgba(colors.z), inset ? (1.0 - cov) * inner : cov * (1.0 - body));
   }
+  pixel *= clipMask(p);
 }
 )glsl";

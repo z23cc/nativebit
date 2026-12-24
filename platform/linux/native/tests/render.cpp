@@ -1,4 +1,5 @@
 #include "../nb_linux.h"
+#include "../../../common/tests/shadow_pixels.h"
 #include <cassert>
 #include <cstdio>
 #include <cmath>
@@ -65,11 +66,38 @@ static void basic(int64_t app) {
   nb_host_offscreen_destroy(t);
 }
 
+static void boxes(int64_t app) {
+  auto target = nb_host_offscreen_create(app, nb_bt_w, nb_bt_h);
+  NbBlurTest t{};
+  nb_bt_clip(&t, 8, 8, 100, 100, 40);
+  auto *e = nb_bt_entry(&t, NB_EXT_FILL_QUAD, NB_CAP_BOX_FILL);
+  e->p[0] = 2 << 8;
+  e->p[2] = nb_bt_bits(0.5f);
+  e->p[3] = nb_bt_bits(0.02f);
+  t.stops[0] = {0.f, 0xff0000ff};
+  t.stops[1] = {1.f, 0xffff0000};
+  t.stop_count = 2;
+  nb_bt_quad(&t, 8, 8, 100, 100, 0);
+  nb_bt_cmd(&t, NB_CMD_POP_CLIP);
+  nb_bt_quad(&t, 112, 8, 20, 20, 0xff00ff00);
+  auto at = [&](int x, int y) { return nb_host_offscreen_read_pixel(target, x, y); };
+  assert(nb_bt_submit(&t, target) == NB_SUBMIT_ACCEPTED);
+  assert(!at(8, 8) && at(58, 8) && at(112, 8) == 0xff00ff00);
+  assert(at(10, 58) == 0xff0000ff && at(100, 58) == 0xffff0000);
+  assert(std::abs(int(at(58, 58) & 255) - 125) < 2);
+  t.stops[1].rgba = 0xff00ff00;
+  assert(nb_bt_submit(&t, target) == NB_SUBMIT_ACCEPTED && at(100, 58) == 0xff00ff00);
+  nb_host_offscreen_destroy(target);
+}
+
 int main() {
   int64_t app = nb_host_app_create();
   assert(app);
   std::printf("%s · %s\n", glGetString(GL_RENDERER), glGetString(GL_VERSION));
-  assert(nb_host_app_caps(app) == NB_CAP_NONE);
+  assert(nb_host_app_caps(app) == (NB_CAP_ROUNDED_CLIP | NB_CAP_SHADOW | NB_CAP_BOX_FILL));
+  boxes(app);
+  assert(check_shadow_pixels(app));
+  if (nb_host_app_caps(app) & NB_CAP_BACKDROP_BLUR) assert(check_backdrop_blur_pixels(app, nullptr));
   basic(app);
   nb_host_app_destroy(app);
   puts("LINUX_RENDER_PASS");

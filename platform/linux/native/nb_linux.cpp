@@ -1,4 +1,5 @@
 #include "nb_linux.h"
+#include "../../common/nb_clips.h"
 #include "../../common/nb_damage.h"
 #include "../../common/nb_packet.h"
 #include <EGL/egl.h>
@@ -12,7 +13,7 @@ namespace {
 using namespace nb_packet;
 using nb_damage::Rect;
 
-constexpr uint32_t caps = NB_CAP_NONE;
+constexpr uint32_t caps = NB_CAP_ROUNDED_CLIP | NB_CAP_SHADOW | NB_CAP_BOX_FILL;
 
 GLuint program(const char *vs, const char *fs) {
   GLuint id = glCreateProgram();
@@ -176,13 +177,37 @@ void clear(uint32_t rgba) {
   glClear(GL_COLOR_BUFFER_BIT);
 }
 
-void draw(Device &gpu, const NbQuad &q) {
+void setClip(Device &gpu, const NbClipUniform &clip) {
+  glUniform1i(gpu.uniform("clipCount"), clip.count);
+  if (clip.count) {
+    glUniform4fv(gpu.uniform("clipBox"), clip.count, clip.rects[0]);
+    glUniform4fv(gpu.uniform("clipRadii"), clip.count, clip.radii[0]);
+  }
+}
+
+void setFill(Device &gpu, const Packet &packet, const NbSidecarEntry &e, uint32_t tag) {
+  NbBoxFill f{};
+  if (e.kind == NB_EXT_FILL_QUAD) {
+    nb_read_box_fill(packet.extra, &packet.sidecar, &e, tag, e.p[1], &f);
+    glUniform4fv(gpu.uniform("fill"), 1, f.f);
+    glUniform1f(gpu.uniform("fill4"), f.f[4]);
+    glUniform1i(gpu.uniform("fillKind"), f.shape);
+    glUniform1fv(gpu.uniform("offsets"), f.count, f.offsets);
+    glUniform4fv(gpu.uniform("stops"), f.count, f.colors[0]);
+  }
+  glUniform1i(gpu.uniform("fillCount"), f.count);
+}
+
+void draw(Device &gpu, NbQuad q, const NbSidecarEntry &e) {
   if (q.w <= 0 || q.h <= 0) return;
+  if (e.kind == NB_EXT_SHADOW) nb_shadow_instance(&q, e.p);
+  glUniform1i(gpu.uniform("inset"), q.reserved & 1);
   glUniform4f(gpu.uniform("rect"), q.x, q.y, q.w, q.h);
   glUniform4f(gpu.uniform("radii"), q.r_tl, q.r_tr, q.r_br, q.r_bl);
   glUniform3ui(gpu.uniform("colors"), q.fill_rgba, q.border_rgba, q.shadow_rgba);
   glUniform1f(gpu.uniform("lineWidth"), std::max(q.border_width, 0.f));
-  glUniform4f(gpu.uniform("shade"), q.shadow_offset_x, q.shadow_offset_y, q.shadow_blur, 0);
+  glUniform4f(gpu.uniform("shade"), q.shadow_offset_x, q.shadow_offset_y, q.shadow_blur,
+              read_wire<float>(&q.reserved));
   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
@@ -193,7 +218,7 @@ int Target::submit(const Packet &p) {
   if (!ready()) return NB_SUBMIT_RETRY;
   nb_damage::Frame next;
   next.header = h0;
-  bool partial = nb_damage::bounded(h0);
+  bool partial = nb_damage::bounded(h0) && !p.sidecar.entry_count;
   for (unsigned i = 0; i < h0.cmd_count; ++i) {
     auto cmd = record<NbCmdWire>(p.commands, i);
     if (cmd.tag == NB_CMD_DRAW_SHAPE) return NB_SUBMIT_NEED_RESHAPE;
@@ -216,18 +241,31 @@ int Target::submit(const Packet &p) {
   glUseProgram(gpu.shader);
   glUniform2f(gpu.uniform("viewport"), float(w), float(h));
   Rect stack[kMaxClipDepth + 1]{region};
+  NbClipMark marks[kMaxClipDepth]{};
+  NbClipUniform clip{};
   size_t depth = 0;
+  unsigned ordinal = 0;
   scissor(region);
   if ((h0.flags & 1) || !accepted) clear(h0.flags & 1 ? h0.clear_rgba : 0);
   for (unsigned i = 0; i < h0.cmd_count; ++i) {
     auto c = record<NbCmdWire>(p.commands, i);
+    NbSidecarEntry e{};
+    if (ordinal < p.sidecar.entry_count) {
+      auto entry = record<NbSidecarEntry>(p.entries, ordinal);
+      if (entry.cmd_ordinal == i) { e = entry; ++ordinal; }
+    }
     if (c.tag == NB_CMD_PUSH_CLIP) {
+      marks[depth] = nb_clip_mark(&clip);
+      nb_clip_push(&clip, &c, &e);
       stack[depth + 1] = intersect(stack[depth], c);
       scissor(stack[++depth]);
     } else if (c.tag == NB_CMD_POP_CLIP) {
       scissor(stack[--depth]);
+      nb_clip_pop(&clip, &marks[depth]);
     } else if (stack[depth].area()) {
-      for (unsigned j = 0; j < c.w2; ++j) draw(gpu, record<NbQuad>(p.quads, c.w1 + j));
+      setClip(gpu, clip);
+      setFill(gpu, p, e, c.tag);
+      for (unsigned j = 0; j < c.w2; ++j) draw(gpu, record<NbQuad>(p.quads, c.w1 + j), e);
     }
   }
   if (glGetError() != GL_NO_ERROR) {

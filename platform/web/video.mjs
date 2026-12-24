@@ -59,7 +59,7 @@ export function connectVideo(context) {
     p.playing = false;
     control(p);
     const el = p.el;
-    el.onloadedmetadata = el.onloadeddata = el.onseeked = el.onended = el.onerror = null;
+    el.onloadedmetadata = el.onloadeddata = el.oncanplay = el.onseeked = el.onended = el.onerror = null;
     el.removeAttribute("src");
     el.load();
   }
@@ -80,10 +80,13 @@ export function connectVideo(context) {
         el.crossOrigin = "anonymous";
         el.playsInline = true;
         el.onloadedmetadata = () => { seek(p); notify(p); };
-        el.onloadeddata = el.onended = () => { p.frame = true; notify(p); };
+        el.onloadeddata = el.oncanplay = el.onended = () => {
+          p.frame = true;
+          notify(p);
+        };
         el.onseeked = () => {
           if (el.seeking) return;
-          p.completed = p.request;
+          p.positioned = p.request;
           notify(p);
           p.frame = true;
         };
@@ -135,7 +138,10 @@ export function connectVideo(context) {
           case 1: return el.videoHeight;
           case 2: return el.currentTime;
           case 3: return Number.isFinite(el.duration) ? el.duration : 0;
-          case 4: return p.completed;
+          case 4:
+            // A seek can leave the clock at the target before current data is available.
+            if (p.positioned === p.request && !el.seeking && el.readyState >= 2) p.completed = p.request;
+            return p.completed;
           case 5:
             if (!el.videoWidth || !el.videoHeight) return 0;
             if (el.readyState >= 2 && !el.seeking && !doc.hidden &&

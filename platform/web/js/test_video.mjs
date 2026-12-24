@@ -92,3 +92,22 @@ test("surface reuse replaces translucent pixels and opaque load errors stay uncl
   assert.equal(api.video_read(id, 8), 5);
   dispose();
 });
+
+test("seeked before HAVE_CURRENT_DATA does not settle or publish", () => {
+  const { api, open, dispose } = fixture();
+  const [id, el] = open();
+  el.readyState = 1;
+  api.video_seek(id, 1, 2);
+  el.onseeked();
+  assert.equal(api.video_read(id, 4), 0);
+  assert.equal(api.video_place(id, 1, 1), 0);
+  api.video_read(id, 8);
+  assert.equal(api.video_changed(id, 10000), 0);
+  el.readyState = 2;
+  el.onloadeddata();
+  assert.equal(api.video_changed(id, 10000), 1);
+  assert.equal(api.video_read(id, 4), 1);
+  assert.equal(api.video_read(id, 5), 1);
+  assert.equal(api.video_place(id, 1, 1), 1);
+  dispose();
+});

@@ -61,6 +61,7 @@ static BOOL loadVideo(void) {
 @property(nonatomic) BOOL changed;
 @property(nonatomic) BOOL shown;
 @property(nonatomic) BOOL sought;
+@property(nonatomic) BOOL retry;
 @property(nonatomic) BOOL deferred;
 @property(nonatomic) double target;
 @property(nonatomic) CGAffineTransform transform;
@@ -105,7 +106,11 @@ static void observe(NbVideo *v) {
       }];
 }
 
-int32_t nb_video_changed(int64_t h, int32_t delay) { (void)delay; return video(h).changed; }
+int32_t nb_video_changed(int64_t h, int32_t delay) {
+  NbVideo *v = video(h);
+  if (delay < 0) v.retry = NO;
+  return v.changed;
+}
 
 int64_t nb_video_open(int64_t app, const unichar *src, int32_t length) {
   @autoreleasepool {
@@ -139,6 +144,7 @@ void nb_video_control(int64_t h, int32_t play, double volume, double rate) {
 void nb_video_seek(int64_t h, int32_t n, double t) {
   NbVideo *v = video(h);
   v.request = n;
+  v.sought = v.retry = NO;
   observe(v);
   v.ended = NO;
   v.buffer = nil;
@@ -154,12 +160,52 @@ void nb_video_seek(int64_t h, int32_t n, double t) {
     dispatch_async(dispatch_get_main_queue(), ^{
       NbVideo *live = weak;
       if (!live || live.request != n) return;
-      if (ok) { live.completed = n; live.sought = YES; }
+      if (ok) live.sought = YES;
       else live.failed = YES;
       live.changed = YES;
       nb_apple_notify_surface_changed(live.app);
     });
   }];
+}
+
+// A null buffer can be decoder latency. Only a missing video track or an
+// empty edit at this time proves that the seek has no picture to deliver.
+static BOOL expectsPicture(AVPlayerItem *item, CMTime time) {
+  double t = seconds(time);
+  BOOL video = NO;
+  for (AVPlayerItemTrack *part in item.tracks) {
+    AVAssetTrack *track = part.assetTrack;
+    if (!part.enabled || ![track.mediaType isEqual:@"vide"]) continue;
+    video = YES;
+    CMTimeRange r = track.timeRange;
+    double start = seconds(r.start);
+    if (CMTIME_IS_NUMERIC(r.duration) &&
+        (t < start || t >= start + seconds(r.duration))) continue;
+    BOOL gap = NO;
+    for (AVAssetTrackSegment *segment in track.segments) {
+      if (!segment.empty) continue;
+      CMTimeRange target = segment.timeMapping.target;
+      double begin = seconds(target.start);
+      if (t >= begin && t < begin + seconds(target.duration)) { gap = YES; break; }
+    }
+    if (!gap) return YES;
+  }
+  // Some streaming assets expose the display size before the track metadata.
+  return !video && item.presentationSize.width > 0;
+}
+
+static void retryPicture(NbVideo *v) {
+  if (v.retry) return;
+  v.retry = YES;
+  int32_t n = v.request;
+  __weak NbVideo *weak = v;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 40 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    NbVideo *live = weak;
+    if (!live || live.request != n || !live.retry || !live.sought) return;
+    live.retry = NO;
+    live.changed = YES;
+    nb_apple_notify_surface_changed(live.app);
+  });
 }
 
 int32_t nb_video_sample(int64_t h, double *out) {
@@ -187,14 +233,21 @@ int32_t nb_video_sample(int64_t h, double *out) {
                      item.playbackBufferEmpty)) out[6] = 2;
     out[7] = v.ended || (duration > 0 && out[2] >= duration);
     out[0] = out[1] = out[5] = 0;
-    if (v.request != v.completed || item.status != AVPlayerItemStatusReadyToPlay) return 0;
+    if ((!v.sought && v.request != v.completed) || item.status != AVPlayerItemStatusReadyToPlay) return 0;
     // The duration itself may already be beyond the last sample.
     if (out[7] && time.value > 0) time.value--;
     BOOL sought = v.sought;
     if (sought || [v.output hasNewPixelBufferForItemTime:time]) {
-      v.sought = NO;
       CVPixelBufferRef px = [v.output copyPixelBufferForItemTime:time itemTimeForDisplay:NULL];
       if (px) v.buffer = CFBridgingRelease(px);
+    }
+    if (sought) {
+      if (!v.buffer && expectsPicture(item, time)) {
+        retryPicture(v);
+        return 0;
+      }
+      v.sought = v.retry = NO;
+      out[4] = v.completed = v.request;
     }
     if (v.buffer) {
       CVPixelBufferRef px = (__bridge CVPixelBufferRef)v.buffer;

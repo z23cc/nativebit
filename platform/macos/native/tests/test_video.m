@@ -1,6 +1,6 @@
 #import "../nb_internal.h"
 #include "../../../common/tests/video_pixels.h"
-#include <assert.h>
+#import <AVFoundation/AVFoundation.h>
 #include <stdio.h>
 
 int64_t nb_video_open(int64_t, const unichar *, int32_t);
@@ -11,77 +11,107 @@ int32_t nb_video_place(int64_t, uint32_t, uint32_t);
 int32_t nb_video_changed(int64_t, int32_t);
 void nb_video_close(int64_t);
 
+static double out[8];
+#define CHECK(expr) do { if (!(expr)) { \
+  fprintf(stderr, "AVPLAYER_FAIL line=%d %s out=[", __LINE__, #expr); \
+  for (int k = 0; k < 8; ++k) fprintf(stderr, "%s%.8g", k ? ", " : "", out[k]); \
+  fprintf(stderr, "]\n"); abort(); \
+} } while (0)
+
+// Simulate the VM decoder returning no pixels after the time jump. Nothing in
+// the production player knows about the test or changes its scheduling for it.
+@interface DelayedOutput : NSObject
+@property(nonatomic, strong) AVPlayerItemVideoOutput *real;
+@property(nonatomic) int remaining;
+@end
+@implementation DelayedOutput
+- (BOOL)hasNewPixelBufferForItemTime:(CMTime)t {
+  return [self.real hasNewPixelBufferForItemTime:t];
+}
+- (CVPixelBufferRef)copyPixelBufferForItemTime:(CMTime)t itemTimeForDisplay:(CMTime *)display {
+  if (self.remaining) { self.remaining--; return NULL; }
+  return [self.real copyPixelBufferForItemTime:t itemTimeForDisplay:display];
+}
+@end
+
 static void fixture(int64_t app, NSString *path, double t, int w, int height, const int samples[][5]) {
   unichar raw[1024];
-  assert(path.length <= 1024);
+  CHECK(path.length <= 1024);
   [path getCharacters:raw range:NSMakeRange(0, path.length)];
   int64_t h = nb_video_open(app, raw, (int32_t)path.length);
-  assert(h);
+  CHECK(h);
   nb_video_control(h, 0, 0, 1);
   nb_video_seek(h, 1, t);
-  double out[8] = {};
+  memset(out, 0, sizeof(out));
   for (int i = 0; i < 400 && !out[4]; ++i) {
     [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
-    if (nb_video_changed(h, 10000)) assert(!nb_video_sample(h, out));
+    if (nb_video_changed(h, 10000)) CHECK(!nb_video_sample(h, out));
   }
   fprintf(stderr, "%s: %.0fx%.0f picture=%.0f\n", path.lastPathComponent.UTF8String, out[0], out[1], out[5]);
-  assert(out[4] == 1);
+  CHECK(out[4] == 1);
   if (w) {
-    assert(out[5] == 1 && out[0] == w && out[1] == height);
+    CHECK(out[5] == 1 && out[0] == w && out[1] == height);
     uint32_t s[2];
-    assert(nb_host_surface_create(app, w, height, NB_SURFACE_STORAGE_SHARED, s));
-    assert(nb_video_place(h, s[0], s[1]));
-    assert(check_video_pixels(app, s, samples, 2));
+    CHECK(nb_host_surface_create(app, w, height, NB_SURFACE_STORAGE_SHARED, s));
+    CHECK(nb_video_place(h, s[0], s[1]));
+    CHECK(check_video_pixels(app, s, samples, 2));
     nb_host_surface_destroy(app, s[0], s[1]);
-  } else assert(!out[5]);
+  } else CHECK(!out[5]);
   nb_video_close(h);
 }
 
 int main(void) {
   @autoreleasepool {
     int64_t app = nb_host_app_create();
-    assert(app);
+    CHECK(app);
     NSString *path = [NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:@"apps/catalog/sunrise.mp4"];
     unichar raw[4096];
-    assert(path.length + 10 <= 4096);
+    CHECK(path.length + 10 <= 4096);
     [path getCharacters:raw range:NSMakeRange(0, path.length)];
     int64_t h = nb_video_open(app, raw, (int32_t)path.length);
-    assert(h);
+    CHECK(h);
     uint32_t s[2];
-    assert(nb_host_surface_create(app, 320, 180, NB_SURFACE_STORAGE_SHARED, s));
+    CHECK(nb_host_surface_create(app, 320, 180, NB_SURFACE_STORAGE_SHARED, s));
     nb_video_control(h, 1, 0.0, 1.0);
-    double out[8] = {};
+    memset(out, 0, sizeof(out));
     for (int i = 0; i < 400 && !out[5]; i++) {
       [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
-      assert(!nb_video_sample(h,out));
+      CHECK(!nb_video_sample(h,out));
     }
-    assert(out[0] == 320 && out[1] == 180 && out[5]);
-    assert(nb_video_place(h,s[0],s[1]));
+    CHECK(out[0] == 320 && out[1] == 180 && out[5]);
+    CHECK(nb_video_place(h,s[0],s[1]));
     nb_video_control(h, 0, 0.0, 1.0);
+    NSObject *ticket = (__bridge NSObject *)(void *)(uintptr_t)h;
+    DelayedOutput *slow = [DelayedOutput new];
+    slow.real = [ticket valueForKey:@"output"];
+    slow.remaining = 3;
+    [ticket setValue:slow forKey:@"output"];
     nb_video_seek(h, 1, 1.0);
     nb_video_seek(h, 2, 2.0);
     for (int i = 0; i < 400; i++) {
       [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
-      assert(!nb_video_sample(h,out));
-      if (out[4] == 2 && out[5]) break;
+      if (!nb_video_changed(h, 10000)) continue;
+      CHECK(!nb_video_sample(h,out));
+      if (out[4] == 2) break;
     }
-    assert(out[4] == 2 && out[5] && fabs(out[2] - 2.0) < 0.1);
-    assert(nb_video_place(h,s[0],s[1]));
+    CHECK(out[4] == 2 && out[5] == 1 && fabs(out[2] - 2.0) < 0.1);
+    CHECK(slow.remaining == 0);
+    CHECK(nb_video_place(h,s[0],s[1]));
     nb_video_close(h);
     h = nb_video_open(app, raw, (int32_t)path.length);
-    assert(h);
+    CHECK(h);
     nb_video_control(h, 0, 0.0, 1.0);
     for (int n = 1; n <= 3; n++) {
       nb_video_seek(h, n, n < 3 ? 1.0 : 4.0);
       for (int i = 0; i < 400; i++) {
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
         if (!nb_video_changed(h, 10000)) continue;
-        assert(!nb_video_sample(h,out));
+        CHECK(!nb_video_sample(h,out));
         if (out[4] == n) break;
       }
-      assert(out[4] == n && out[5] == 1 && out[7] == (n == 3));
-      assert(nb_video_place(h,s[0],s[1]));
-      if (n == 1) assert(video_pixels(app, s));
+      CHECK(out[4] == n && out[5] == 1 && out[7] == (n == 3));
+      CHECK(nb_video_place(h,s[0],s[1]));
+      if (n == 1) CHECK(video_pixels(app, s));
     }
     nb_video_close(h);
     nb_host_surface_destroy(app,s[0],s[1]);
@@ -100,14 +130,14 @@ int main(void) {
     NSString *missing = [path stringByAppendingPathExtension:@"missing"];
     [missing getCharacters:raw range:NSMakeRange(0, missing.length)];
     h = nb_video_open(app, raw, (int32_t)missing.length);
-    assert(h);
+    CHECK(h);
     nb_video_seek(h, 1, 0.5);
     int error = nb_video_sample(h, out);
     for (int i = 0; i < 400 && !error; i++) {
       [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
       if (nb_video_changed(h, 10000)) error = nb_video_sample(h, out);
     }
-    assert(error == 5);
+    CHECK(error == 5);
     nb_video_close(h);
     nb_host_app_destroy(app);
     puts("AVPlayer offscreen frame and latest paused seek passed");

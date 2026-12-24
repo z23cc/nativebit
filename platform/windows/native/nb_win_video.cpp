@@ -211,10 +211,15 @@ extern "C" int32_t nb_video_sample(int64_t h, double *out) {
     }
   }
   if (v->in_flight) {
-    const bool settled = v->events->seeked.exchange(false) && !e->IsSeeking();
+    const bool settled = v->events->seeked.load() && !e->IsSeeking();
     const bool at_target = std::abs(e->GetCurrentTime() - v->seeking_to) < 0.001;
     const bool target_picture = v->frame && std::abs(double(v->pts) / 1e7 - v->seeking_to) < 0.001;
-    if (settled || (at_target && (target_picture || !video_track))) {
+    const bool current = ready >= MF_MEDIA_ENGINE_READY_HAVE_CURRENT_DATA;
+    const bool same = v->shown >= 0 && std::abs(double(v->shown) / 1e7 - v->seeking_to) < 0.001;
+    // SEEKED alone settles the clock, never the picture of a video stream.
+    if (current && ((!video_track && (settled || at_target)) ||
+                    (video_track && w && height && ((settled && (v->frame || same)) ||
+                                                     (at_target && target_picture))))) {
       v->completed = v->in_flight;
       v->in_flight = 0;
     }

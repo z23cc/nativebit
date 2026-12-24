@@ -166,11 +166,15 @@ test "only application text remains in Latin script across the catalog" {
       #|Switch languages without resetting the file count.
       #|Signals, retained layout and GPU painting for desktop and web apps written in MoonBit. A long value wraps under itself.
       #|== disclosure ==
+      #|Orders
+      #|Delivery
       #|Accordion
       #|Questions
+      #|NB 482 016
       #|Collapsible
       #|Several open
       #|Order summary
+      #|Track package
       #|More questions
       #|Welcome credit
       #|Price breakdown
@@ -188,6 +192,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Toggle the breakdown to check the total.
       #|Orders placed before 2 pm leave the same day.
       #|Each section opens on its own; one always stays.
+      #|Follow a shipment from the list to its tracking page.
       #|Print the label from your order within 30 days and drop the parcel at any pickup point. The refund arrives a few days after we receive it.
       #|== feedback ==
       #|Tip

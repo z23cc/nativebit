@@ -300,8 +300,10 @@ pub fn Scene::encode_host_views(
     let cuts = []
     for i in start..<capture.blockers.length() {
       let r = capture.blockers[i]
-      if r.scissor.intersect(box.scissor) is Some(_) {
-        cuts.push(r)
+      // Hosts can materialize cuts above all views. Keep each cut local
+      // to this view without moving the rounded paths in device space.
+      if r.scissor.intersect(box.scissor) is Some(scissor) {
+        cuts.push({ ..r, scissor, })
       }
     }
     boxes.push({ ..box, subtract: ReadOnlyArray::from_array(cuts), })

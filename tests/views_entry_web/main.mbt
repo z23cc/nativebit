@@ -42,6 +42,24 @@ impl @runtime_abi.BundlePort for App with fn mount(self, _, _) {
     layout=@engine.LayoutStyle::default().with_w(Pt(320)).with_h(Pt(100)),
   )
   |> ignore
+  // The panel covers the lower right of the fields, but its native
+  // child is beside them. The fields must not shield that child.
+  let panel = @signal.NodeHandle::box(sc, self.host.driver().scene(), 13UL, layout={
+    ..@engine.LayoutStyle::default().with_w(Pt(240)).with_h(Pt(48)),
+    pad_l: 120,
+  })
+  panel.bind_control_flags(() => @engine.ctrl_pointer_barrier)
+  root.append(panel) |> ignore
+  self.ext.bind_zoom(panel, () => (1, 240, -48))
+  self.views.host_view(
+    sc,
+    panel,
+    14UL,
+    @web_signal.web_view_factory(sc, "neighbor"),
+    label="Neighbor",
+    layout=@engine.LayoutStyle::default().with_w(Pt(100)).with_h(Pt(48)),
+  )
+  |> ignore
   0
 }
 
@@ -143,6 +161,15 @@ pub fn nb_wb_push_window_focus(focused : Int32) -> Unit {
 }
 
 ///|
+let presses : Ref[Int32] = Ref(0)
+
+///|
+#export_name("downs")
+pub fn downs() -> Int32 {
+  presses.val
+}
+
+///|
 #export_name("nb_wb_push_pointer")
 pub fn nb_wb_push_pointer(
   x : Float,
@@ -152,6 +179,9 @@ pub fn nb_wb_push_pointer(
   mods : Int32,
   seq : Int32,
 ) -> Unit {
+  if phase == 0 {
+    presses.val += 1
+  }
   entry.entry().push_pointer(x, y, phase, button, mods, seq)
 }
 

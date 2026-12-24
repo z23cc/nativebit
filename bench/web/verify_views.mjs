@@ -179,10 +179,16 @@ async function entryTest(browser) {
   await page.evaluate(async () => {
     const { startApp } = await import("/js/nb_web_host.mjs");
     const { connectHostViews } = await import("/host_views.mjs");
+    window.native = [];
     const fields = new Map([["fields", () => {
       const fieldset = document.createElement("div");
       fieldset.innerHTML = '<input id="from" aria-label="From"><input id="to" aria-label="To">';
+      fieldset.onclick = () => window.native.push("fields");
       return fieldset;
+    }], ["neighbor", () => {
+      const neighbor = document.createElement("div");
+      neighbor.onclick = () => window.native.push("neighbor");
+      return neighbor;
     }]]);
     const canvas = document.querySelector("canvas");
     window.app = await startApp(canvas, document.querySelector("#mirror"), "/entry.wasm",
@@ -201,6 +207,11 @@ async function entryTest(browser) {
   assert.equal(await focus(), "to");
   await page.keyboard.type("Bay");
   assert.equal(await page.locator("#to").inputValue(), "Bay");
+  await page.mouse.click(400, 76);
+  await page.mouse.click(275, 76);
+  await page.mouse.click(150, 76);
+  assert.deepEqual(await page.evaluate(() => [window.native, window.app.exports.downs()]),
+    [["neighbor", "fields"], 1]);
   await page.evaluate(() => window.app.dispose());
   assert.equal(await page.locator("#mirror input").count(), 0);
   console.log(browser.browserType().name(), "DOM views, focus and AX passed");

@@ -670,3 +670,23 @@ test "synchronous creation while hidden sleeps before a frame exists" {
   canvas_frame(f.d) |> ignore
   assert_eq(f.changes, [true, false])
 }
+
+///|
+test "a later panel only subtracts the part inside this view" {
+  let f = fake_views()
+  let sc = f.root.scope()
+  f.add(sc, f.root, 2UL) |> ignore
+  let panel = @signal.NodeHandle::box(
+    sc,
+    f.d.scene(),
+    3UL,
+    layout=canvas_box(40, 20),
+  )
+  panel.bind_control_flags(() => @engine.ctrl_pointer_barrier)
+  f.root.append(panel) |> ignore
+  f.ext.bind_zoom(panel, () => (1, 30, -10))
+  canvas_frame(f.d) |> ignore
+  let p = f.views.accepted().unwrap().placements[0]
+  let cut = p.box.subtract[0].scissor
+  assert_eq((cut.x, cut.y, cut.w, cut.h), (30, 10, 10, 10))
+}

@@ -772,7 +772,11 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
     if (ext.id !== frame.id) return retry;
     // The kinds of the entries on the open clips.
     const clips = [];
-    const deep = kind => clips.filter(open => open === kind).length;
+    let rounded = 0, turned = 0;
+    const count = (kind, by) => {
+      if (kind === roundedClip) rounded += by;
+      else if (kind === turnedGroup) turned += by;
+    };
     let entryIndex = 0;
     let inkFills = 0;
     for (let i = 0; i < frame.commands.length; ++i) {
@@ -780,12 +784,13 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
       const entry = ext.entries[entryIndex]?.ordinal === i ? ext.entries[entryIndex++] : null;
       if (tag === pushClip) {
         clips.push(entry?.kind);
-        if (entry && (deep(roundedClip) > 8 || deep(turnedGroup) > 4)) return unsupportedFeature;
-      } else if (tag === popClip) clips.pop();
+        count(entry?.kind, 1);
+        if (rounded > 8 || turned > 4) return unsupportedFeature;
+      } else if (tag === popClip) count(clips.pop(), -1);
       if (!entry) continue;
       if (entry.kind === roundedClip || entry.kind === turnedGroup) {
         if (tag !== pushClip) return entry.kind === roundedClip ? retry : unsupportedFeature;
-      } else if (entry.kind === blurredQuad && deep(turnedGroup)) {
+      } else if (entry.kind === blurredQuad && turned) {
         return unsupportedFeature;
       } else if (entry.fill && tag === drawShape) {
         if (!(ext.caps & 16) || entry.fill.onBorder) return unsupportedFeature;

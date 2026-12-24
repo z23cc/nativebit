@@ -97,6 +97,14 @@ pub fn ColorChannels::parse(text : String) -> ColorChannels? {
     for v in args.split(",") {
       parts.push(v.trim())
     }
+    // Only the newer form without commas may mix numbers and percentages.
+    if space == Rgb && parts.length() >= 3 {
+      let percent = parts[0].has_suffix("%")
+      guard parts[1].has_suffix("%") == percent &&
+        parts[2].has_suffix("%") == percent else {
+        return None
+      }
+    }
   } else {
     let sections = args.split("/").collect()
     guard sections.length() <= 2 else { return None }

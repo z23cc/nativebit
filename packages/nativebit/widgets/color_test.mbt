@@ -50,7 +50,7 @@ test "invalid color text never produces a partial color" {
     css in [
       "", "#12", "#12345", "#1234567", "#0fg", "rgb(1,2)", "rgb(1 2 3 4)", "rgb(1, 2 3 / .5)",
       "rgb(1 2 3/)", "hsl(0 0% 50% / 1 / 2)", "oklab(NaN 0 0)", "oklch(60% 0.1 1e999)",
-      "rgb(1 2 3)junk",
+      "rgb(1 2 3)junk", "rgba(0,50%,0,0.5)", "rgb(255,0,1_0)", "rgb(255 0 1_0)",
     ] {
     assert_eq(@widgets.parse_color(css), None, msg=css)
   }
@@ -564,13 +564,17 @@ test "numeric input previews each valid edit and commits the clamped channel onc
   f.picture_frames()
   t.type_text(field, "72")
   assert_eq(t.value.get(), @nb.Color::rgb(72, 255, 0))
+  t.type_text(field, "1_00")
+  assert_eq(t.value.get(), @nb.Color::rgb(72, 255, 0))
+  t.type_text(field, "1E2")
+  assert_eq(t.value.get(), @nb.Color::rgb(100, 255, 0))
   t.type_text(field, "300")
   let yellow = @nb.Color::rgb(255, 255, 0)
   assert_eq(t.value.get(), yellow)
   assert_eq(t.commits.length(), 0)
   t.key(field, @engine.vk_return)
   assert_eq(t.record("Color", role=3U).value, "255")
-  assert_eq(t.changes.length(), 2)
+  assert_eq(t.changes.length(), 3)
   assert_eq(t.commits, [yellow])
 }
 

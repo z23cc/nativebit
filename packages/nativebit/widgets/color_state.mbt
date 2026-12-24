@@ -407,7 +407,8 @@ fn ColorPicker::choose(self : ColorPicker, color : @nb.Color) -> Unit {
 /// A plain finite number, as a channel's own field takes it.
 fn color_text_number(text : String) -> Double? {
   let v = @string.parse_double(text) catch { _ => return None }
-  if v.is_finite() {
+  // The parser of the core library takes `1_0`.
+  if v.is_finite() && !text.contains("_") {
     Some(v)
   } else {
     None

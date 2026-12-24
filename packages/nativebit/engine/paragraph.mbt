@@ -48,6 +48,21 @@ fn plan_words(
     !text.contains("\r") else {
     return req
   }
+  // A request has one base. With different bases across hard breaks,
+  // keep the original paragraphs intact for the host.
+  let mut direction = req.direction
+  for paragraph in text.split("\n") {
+    if req.direction is Some(_) {
+      break
+    }
+    let first = paragraph.iter().filter_map(c => strong_rtl(c.to_int())).next()
+    let dir = if first == Some(true) { WritingDirection::Rtl } else { Ltr }
+    if direction is Some(previous) && previous != dir {
+      return req
+    }
+    direction = Some(dir)
+  }
+  let req = { ..req, direction, }
   let sample = text.replace_all(old=" ", new="\n") + "\nx x\nx"
   let metrics = measure({
     ..req,

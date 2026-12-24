@@ -60,3 +60,29 @@ test "balance reduces a short last line, honors hard breaks and recomputes when 
   assert_eq(p.ids.length(), 4)
   assert_true(a.width_pt > b.width_pt)
 }
+
+///|
+test "word measurements and final runs agree on the original base, distinct hard bases stay independent" {
+  for flow in [ParagraphFlow::Balance, Justify] {
+    let p = StylePort::new()
+    for
+      (text, base) in [
+        ("42 שלום ABC שלום", WritingDirection::Rtl),
+        ("42 ABC שלום", Ltr),
+      ] {
+      let req = StyledText::new(text, { ..ten_pt(), wrap: true, }, 57)
+      let measured = []
+      let plan = plan_words(req, flow, r => {
+        measured.push(r.direction)
+        TextLayoutPort::shape_styled(p, r).lines
+      })
+      assert_eq(measured, [Some(base)])
+      assert_eq(plan.direction, Some(base))
+    }
+    let mixed = "שלום שלום ABC שלום\nHello שלום ABC"
+    let req = StyledText::new(mixed, { ..ten_pt(), wrap: true, }, 57)
+    let plan = plan_words(req, flow, _ => abort("mixed base"))
+    assert_eq(plan.text, mixed)
+    assert_eq(plan.direction, None)
+  }
+}

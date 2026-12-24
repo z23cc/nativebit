@@ -66,7 +66,7 @@ test "rejected fonts never publish or spend a slot, pending requests share the f
     book.register(batch, done~)
     assert_eq(results.pop(), Some(Err(InvalidFace)))
   }
-  book.register(Array::make(33, fixture_face()), done~)
+  book.register(Array::make(256, fixture_face()), done~)
   assert_eq(results.pop(), Some(Err(FontLimit)))
   assert_eq(calls, 0)
   for _ in 0..<40 {
@@ -153,4 +153,17 @@ test "compressed directories charge expanded size, reject forged lengths before 
   book.register([put(32, 0)], done~)
   assert_eq(results.pop(), Some(Err(FontLimit)))
   assert_eq(calls, 1)
+}
+
+///|
+test "all nonzero eight-bit family indices are usable without wrapping to Ui" {
+  let book = FontBook::deterministic(DeterministicMetricsShaper::new())
+  let answers = []
+  for i in 1..<=256 {
+    book.register([FontFace::installed("Face \{i}")], done=r => answers.push(r))
+  }
+  assert_eq(answers, [Err(FontLimit)])
+  assert_true(book.flush())
+  assert_eq(answers.length(), 256)
+  assert_eq(answers[255], Ok(App({ slot: 255U, })))
 }

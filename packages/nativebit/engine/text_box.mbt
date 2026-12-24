@@ -146,30 +146,12 @@ fn box_directions(
       close(None)
       first = base
       before = None
-    } else if !extends_cluster(c) {
-      // Letters alone say a direction. Marks, digits and signs take the one around them.
-      let rtl = c
-        is (0x5BE..<=0x5FF
-        | 0x61B..<=0x65F
-        | 0x66D..<=0x6D5
-        | 0x6FA..<=0x8FF
-        | 0xFB1D..<=0xFDFF
-        | 0xFE70..<=0xFEFC
-        | 0xD802..<=0xD803
-        | 0xD83A..<=0xD83B)
-      if rtl ||
-        c
-        is (0x41..<=0x5A
-        | 0x61..<=0x7A
-        | 0xC0..<=0x58F
-        | 0x900..<=0x1FFF
-        | 0x3040..<=0xD7FF) {
-        if first is None {
-          first = Some(rtl)
-        }
-        close(Some(rtl))
-        before = Some(rtl)
+    } else if strong_rtl(c) is Some(rtl) {
+      if first is None {
+        first = Some(rtl)
       }
+      close(Some(rtl))
+      before = Some(rtl)
     }
   }
   close(None)
@@ -246,4 +228,32 @@ pub fn[T : TextLayoutPort] Scene::inline_box_rect(
     }
   }
   None
+}
+
+///|
+/// Ignore digits, punctuation and combining marks when choosing a base.
+fn strong_rtl(c : Int32) -> Bool? {
+  guard !extends_cluster(c) else { return None }
+  let rtl = c
+    is (0x5BE..<=0x5FF
+    | 0x620..<=0x64A
+    | 0x66E..<=0x6D5
+    | 0x6FA..<=0x8FF
+    | 0xFB1D..<=0xFDFF
+    | 0xFE70..<=0xFEFC
+    | 0xD802..<=0xD803
+    | 0xD83A..<=0xD83B
+    | 0x10800..<=0x10FFF
+    | 0x1E800..<=0x1EFFF)
+  if rtl ||
+    c
+    is (0x41..<=0x5A
+    | 0x61..<=0x7A
+    | 0xC0..<=0x58F
+    | 0x900..<=0x1FFF
+    | 0x3040..<=0xD7FF) {
+    Some(rtl)
+  } else {
+    None
+  }
 }

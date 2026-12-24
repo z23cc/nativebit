@@ -212,6 +212,13 @@ const cases = {
       await page.waitForFunction(() => apps.a.app.font_status() !== "pending");
       assert.equal(await page.evaluate(() => apps.a.app.font_status()), "nb-app-" + (index + 1));
     }
+    for (const [slot, delta] of [[6, -4], [7, 4]]) {
+      const bytes = Buffer.from(data, "latin1");
+      bytes.writeUInt32BE(bytes.readUInt32BE(16) + delta, 16);
+      await page.evaluate(file => apps.a.app.variant(file, 0), bytes.toString("latin1"));
+      await page.waitForFunction(() => apps.a.app.font_status() !== "pending");
+      assert.equal(await page.evaluate(() => apps.a.app.font_status()), "nb-app-" + slot);
+    }
     const widths = await page.evaluate(() => {
       const { shaper, handle } = apps.a;
       return [1, 2, 3, 4, 5].map(slot => {

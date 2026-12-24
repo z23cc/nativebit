@@ -224,11 +224,11 @@ fn web_font_size(b : Bytes, second : Bool) -> Result[Int32, FontError] {
     raw += (len + 3) & -4
     stream += decoded
   }
-  guard raw.reinterpret_as_uint() == total &&
+  guard (second || raw.reinterpret_as_uint() == total) &&
     (!second || font_word(b, 20) <= (b.length() - cursor).reinterpret_as_uint()) else {
     return Err(InvalidFont)
   }
-  Ok(raw.max(stream).max(b.length()))
+  Ok(raw.max(total.reinterpret_as_int()).max(stream).max(b.length()))
 }
 
 ///|
@@ -276,7 +276,7 @@ pub fn FontBook::register(
   done~ : (FontResult) -> Unit,
 ) -> Unit {
   guard !faces.is_empty() else { return done(Err(InvalidFace)) }
-  guard faces.length() <= 32 else { return done(Err(FontLimit)) }
+  guard faces.length() <= 255 else { return done(Err(FontLimit)) }
   let mut size = 0
   for i, f in faces {
     guard f.weight >= 1 && f.max_weight >= f.weight && f.max_weight <= 1000 else {
@@ -317,7 +317,7 @@ pub fn FontBook::register(
       return
     }
   }
-  if self.bytes + size > 67108864 || self.count + faces.length() > 32 {
+  if self.bytes + size > 67108864 || self.count + faces.length() > 255 {
     return done(Err(FontLimit))
   }
   let mut slot = 1U

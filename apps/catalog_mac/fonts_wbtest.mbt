@@ -210,3 +210,39 @@ test "OpenType settings shape distinct instances and respect the font's width li
   assert_eq(plain, sample([("FAKE", 42)], []))
   assert_true(plain > sample([], [("pnum", 1U)]))
 }
+
+///|
+test "CoreText visual lines starting in Latin inherit the base of the Hebrew paragraph" {
+  let ctx = @mac.AppContext::new()
+  defer ctx.destroy()
+  let host : &@engine.TextLayoutPort = @mac.MacosTextShaper::new(ctx)
+  let text = "שלום שלום ABC שלום"
+  for
+    flow in (
+      [None, Some(Justify), Some(Balance)] : Array[@engine.ParagraphFlow?]) {
+    let s = @engine.Scene::new()
+    let root = s.create_box(1UL, @engine.LayoutStyle::default().with_w(Pt(105)))
+    s.set_root_node(root) |> ignore
+    let format = match flow {
+      Some(mode) =>
+        @engine.TextFormat::plain().with_flow(mode, () => Some(host))
+      None => @engine.TextFormat::plain()
+    }
+    let n = s.create_text(
+      2UL,
+      @engine.LayoutStyle::default().with_w(Pt(105)),
+      text,
+      { ..@engine.TextStyle::default(), wrap: true, font_size_pt: 19, format, },
+    )
+    s.append_child(root, n) |> ignore
+    s.layout(105, 200, host)
+    let p = s.shaped_of(n).unwrap()
+    defer s.release_all_shapes(host)
+    assert_eq(p.lines.length(), 2)
+    assert_eq(p.lines[1].utf16_start, 10)
+    let x = i => {
+      host.line_spans(@engine.SpanQuery::new(p.shape_id, 1, i, i + 1))[0].0
+    }
+    assert_true(x(10) > x(14), msg="Latin should be right of Hebrew")
+  }
+}

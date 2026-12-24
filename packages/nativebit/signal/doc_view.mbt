@@ -217,6 +217,75 @@ pub fn DocView::hovered(self : DocView) -> TextPoint? {
 }
 
 ///|
+/// Where the text between two places is drawn, the first of them before the other, from the top left
+/// of `group`. A reactive read that follows the text and its scrolling. `None` while nothing of it
+/// is in sight. It lasts as long as `node`.
+pub fn DocView::watch_range(
+  self : DocView,
+  node : NodeHandle,
+  range : () -> (TextPoint, TextPoint)?,
+) -> () -> @nb.Rect? {
+  self.driver.watch_node(
+    node,
+    ctl => ctl.window_rects,
+    _ => {
+      Some(
+        self.driver.graph.untrack(range).bind(range => self.range_rect(range)),
+      )
+    },
+    None,
+  )
+}
+
+///|
+fn DocView::range_rect(
+  self : DocView,
+  range : (TextPoint, TextPoint),
+) -> @nb.Rect? {
+  let { scene, text_shaper, .. } = self.driver
+  let items = self.texts()
+  guard text_shaper is Some(shaper) &&
+    (items.index)(range.0.key) is Some(i) &&
+    (items.index)(range.1.key) is Some(j) &&
+    self.driver.settled_node(self.group.id()) is Some(home) &&
+    self.driver.settled_node(self.list.node().id()) is Some(list) else {
+    return None
+  }
+  let level = home.map.group()
+  let sight = list.rect_in(level)
+  let mut out : @nb.Rect? = None
+  for item in (items.shown)() {
+    let (k, id) = item
+    guard k >= i && k <= j && self.driver.settled_node(id) is Some(shown) else {
+      continue
+    }
+    let rects = if scene.text_of(id) is None {
+      [shown.rect_in(level)]
+    } else {
+      let from = if k == i { range.0.offset } else { 0 }
+      let to = if k == j { range.1.offset } else { (items.text)(k).length() }
+      scene
+      .text_range_rects(shaper, id, from, to)
+      .map(rect => shown.map.within(level).map_rect(rect))
+    }
+    for rect in rects {
+      guard rect.intersect(sight) is Some(r) else { continue }
+      out = Some(
+        match out {
+          Some(o) => {
+            let (x, y) = (o.x.min(r.x), o.y.min(r.y))
+            let w = (o.x + o.w).max(r.x + r.w) - x
+            { x, y, w, h: (o.y + o.h).max(r.y + r.h) - y, }
+          }
+          None => r
+        },
+      )
+    }
+  }
+  out.map(r => home.local_rect(r))
+}
+
+///|
 fn DocView::pointer(self : DocView, ev : DragEvent) -> Unit {
   let (x, y) = (ev.window_x, ev.window_y)
   match ev.phase {

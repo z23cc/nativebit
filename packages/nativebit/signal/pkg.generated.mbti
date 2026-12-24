@@ -183,6 +183,7 @@ pub fn DocView::line_edge(Self, Bool) -> TextPoint?
 pub fn DocView::line_end(Self, Bool, extends~ : Bool) -> Unit
 pub fn DocView::page(Self, Bool, extends~ : Bool) -> Unit
 pub fn DocView::reveal(Self) -> Unit
+pub fn DocView::watch_range(Self, NodeHandle, () -> (TextPoint, TextPoint)?) -> () -> @nativebit.Rect?
 
 #derive(Eq, @debug.Debug)
 pub(all) struct DragEvent {

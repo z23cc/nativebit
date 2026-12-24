@@ -23,6 +23,8 @@ struct RichEditor {
   /// The node that has the focus and the input method for it, once it is shown.
   mut field : @engine.StableId?
   mut on_edits : ((Array[@richdoc.Edit]) -> Unit)?
+  /// A mark that was typed for a list, and the place before it. See `Ui::rich_menu`.
+  asked : @signal.Signal[(Char, @richdoc.Pos)?]
   /// See `@richdoc.read_html`.
   allow : (@richdoc.Claim) -> Bool
 }
@@ -57,6 +59,7 @@ pub fn RichEditor::new(
     held: (start, start),
     field: None,
     on_edits: None,
+    asked: scope.signal(None),
     allow,
   }
 }
@@ -222,6 +225,12 @@ fn RichEditor::show(
     let (from, to) = held
     (edit.map(from, after=from != to), edit.map(to, after=false))
   })
+  if self.asked.peek() is Some((mark, at)) {
+    let at = edits.fold(init=at, (at, edit) => edit.map(at, after=true))
+    let asked = (mark, at)
+    // Once the caret has left it is over.
+    self.asked.set(self.question(asked).map(_ => asked))
+  }
   let changed = self.unsettled || !edits.is_empty()
   self.unsettled = changed && self.doc.is_composing()
   let kept = changed &&
@@ -287,9 +296,13 @@ fn RichEditor::target(self : RichEditor) -> @signal.TextTarget {
     edit: edit => {
       // It is told of a refusal as of any text that is not what it has.
       self.driver.graph().untrack(() => self.open()) |> ignore
+      let was_composing = doc.is_composing()
       let (update, lost) = self.host.apply(edit, now())
       if update is Some(_) || lost {
         self.show(update, lost)
+      }
+      if edit.change is Insert(text) && !was_composing && update is Some(_) {
+        self.ask(text)
       }
       // The app hears of it once all of it is done.
       if update is Some(update) {

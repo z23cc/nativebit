@@ -14,9 +14,16 @@ pub(all) enum RichAction {
 priv struct RichView {
   on_link : ((@richdoc.Link) -> Unit)?
   editor : RichEditor
+  field : @signal.NodeHandle
   rows : RichRows
   places : @signal.DocView
   keys : Map[UInt32, RichAction]
+  /// What stands on the text for layers to go by, see `Ui::rich_spot`.
+  spots : @signal.NodeHandle
+  /// Asked for what a key does before the editor is, see `RichView::chord`.
+  hooks : Array[(@signal.KeyInput) -> (() -> Unit)?]
+  /// The characters that open a list, see `Ui::rich_menu`.
+  marks : Array[Char]
 }
 
 ///|
@@ -123,6 +130,8 @@ pub fn Ui::rich_editor(
     overflow: Clip,
   })
   driver.set_ax_role(group, Some(Group)) |> ignore
+  let spots = self.add_box(sc, group, 0UL)
+  driver.set_ax_hidden(spots, true) |> ignore
   // The field is behind the rows and not around them: on the Web it is one editable element, whose
   // text the rows in it would be.
   let field = self.surface(
@@ -242,7 +251,17 @@ pub fn Ui::rich_editor(
   for entry in keys.unwrap_or(rich_keys(driver.primary_mod())) {
     table[entry.0] = entry.1
   }
-  let view : RichView = { on_link, editor, rows, places, keys: table, }
+  let view : RichView = {
+    on_link,
+    editor,
+    field,
+    rows,
+    places,
+    keys: table,
+    spots,
+    hooks: [],
+    marks: [],
+  }
   sc.effect(() => {
     editor.rev.get() |> ignore
     sc.graph().untrack(() => sc.graph().batch(() => view.rows.refresh()))
@@ -441,6 +460,11 @@ fn plain_mods(ev : @signal.KeyInput) -> UInt32 {
 /// What a key does for which the app or the editor has a meaning of its own, whatever the platform
 /// makes of it.
 fn RichView::chord(self : RichView, ev : @signal.KeyInput) -> (() -> Unit)? {
+  for hook in self.hooks {
+    if hook(ev) is Some(act) {
+      return Some(act)
+    }
+  }
   let editor = self.editor
   let chord = @engine.normalize_chord(ev.key_code, ev.mods, ev.chars)
   let extends = (ev.mods & @engine.mod_shift) != 0U

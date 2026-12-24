@@ -1,0 +1,53 @@
+///|
+async fn main {
+  let doc = @pdf.PdfDocument::new(
+    @outline.system_outlines,
+    title="Report (1) 文",
+    lang="zh-CN",
+  )
+  let page = doc.page(320, 160)
+  let bg = @vector.Bitmap::new(320, 160)
+  let canvas = @vector.Canvas::new(bg)
+  let path = @vector.Path::new()
+  let blue = @nb.Color::rgb(15, 97, 172)
+  let black = @nb.Color::rgb(24, 24, 24)
+  path.rect({ x: 0, y: 0, w: 320, h: 160, })
+  canvas.fill(path, Solid(@nb.Color::rgb(255, 255, 255)))
+  path.clear()
+  path.round_rect({ x: 12, y: 12, w: 296, h: 42, }, 6, 6, 6, 6)
+  page.path(path, blue)
+  canvas.fill(path, Solid(blue))
+  let text = "Office report 123 中文"
+  page.text(text, 16, 100, 22, black) |> ignore
+  let cache = @vector.TextCache::new(glyphs=q => {
+    let (families, spans) = q.packed()
+    @outline.system_outlines(q.text, families, spans, q.rtl)
+  })
+  canvas.text(cache.measure(text, size=22), 16, 100, Solid(black))
+  page.link({ x: 16, y: 75, w: 180, h: 30, }, "https://example.org/a(b)?q=2")
+  doc.page(96, 96).text("Next", 10, 40, 15, blue) |> ignore
+  let result = doc.finish()
+  assert_eq(result.bytes, doc.finish().bytes)
+  @fs.write_binary("_build/sample.pdf", result.bytes)
+  @fs.write_binary(
+    "_build/sample.bgra",
+    Bytes::from_array(bg.bytes.iter().collect()),
+  )
+  let start = @env.now()
+  let book = @pdf.PdfDocument::new(@outline.system_outlines)
+  for _ in 0..<100 {
+    let p = book.page(612, 792)
+    for line in 0..<32 {
+      p.text(
+        "Monthly report, row \{line}: costs and payments.",
+        30,
+        50 + 20 * line.to_double(),
+        14,
+        black,
+      )
+      |> ignore
+    }
+  }
+  let pdf = book.finish()
+  println("100 pages: \{@env.now()-start} ms \{pdf.bytes.length()} bytes")
+}

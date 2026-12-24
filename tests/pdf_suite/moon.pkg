@@ -1,0 +1,20 @@
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/env",
+  "z23cc/nativebit" @nb,
+  "z23cc/nativebit/pdf",
+  "z23cc/nativebit/vector",
+  "z23cc/nativebit/platform/outline",
+}
+
+supported_targets = "native"
+
+pkgtype(kind: "executable")
+
+options(
+  link: {
+    "native": {
+      "cc-link-flags": "_build/macos/libnb_host_macos.a -framework Foundation -framework AppKit -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers",
+    },
+  },
+)

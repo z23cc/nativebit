@@ -226,6 +226,9 @@ jobs:
       - name: Build libnb_host_macos.a + run Apple-shared smoke, F3 key norm & AX bridge tests (-fobjc-arc)
         run: ./scripts/build_macos_host.sh --run-tests
 
+      - name: Check vector PDF output with PDFKit and PDFium
+        run: bash tests/pdf_suite/check.sh
+
       - name: Wake services with and without a window, reveal and recycle a temporary file
         run: python3 -B scripts/test_services_ci.py
 

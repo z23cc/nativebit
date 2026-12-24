@@ -6,6 +6,8 @@ import {
 }
 
 // Values
+pub fn outline_paths(FixedArray[Double]) -> Array[(Int32, Double, Path)] raise TextError
+
 pub fn parse_svg(String, glyphs? : (FontQuery) -> FixedArray[Double]) -> Svg raise SvgError
 
 // Errors
@@ -145,6 +147,7 @@ pub fn Path::quad_to(Self, Double, Double, Double, Double) -> Unit
 pub fn Path::rect(Self, VectorRect) -> Unit
 pub fn Path::round_rect(Self, VectorRect, Double, Double, Double, Double) -> Unit
 pub fn Path::transform(Self, Affine) -> Self
+pub fn Path::visit(Self, (Point) -> Unit, (Point) -> Unit, (Point, Point, Point) -> Unit, () -> Unit) -> Unit
 
 pub(all) struct Point {
   x : Double

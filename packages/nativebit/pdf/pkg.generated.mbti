@@ -1,0 +1,50 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/pdf"
+
+import {
+  "moonbitlang/core/debug",
+  "z23cc/nativebit",
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/vector",
+}
+
+// Values
+
+// Errors
+#derive(@debug.Debug)
+pub suberror PdfError {
+  InvalidPage
+  Limit
+  MissingResource
+  InvalidLink
+}
+
+// Types and methods
+type Page
+pub fn Page::clip(Self, @nativebit.Rect) -> Unit
+pub fn Page::image(Self, @nativebit.Rect, @engine.PixelBuffer) -> Unit
+pub fn Page::link(Self, @nativebit.Rect, String) -> Unit raise PdfError
+pub fn Page::path(Self, @vector.Path, @nativebit.Color) -> Unit
+pub fn Page::restore(Self) -> Unit
+pub fn Page::text(Self, String, Double, Double, Double, @nativebit.Color, format? : @engine.TextFormat, rtl? : Bool) -> Double raise PdfError
+
+pub struct PdfDocument {
+  outlines : (String, String, FixedArray[Double], Bool) -> FixedArray[Double]
+  title : String
+  lang : String
+  // private fields
+}
+pub fn PdfDocument::finish(Self) -> PreparedPdf raise PdfError
+pub fn PdfDocument::new((String, String, FixedArray[Double], Bool) -> FixedArray[Double], title? : String, lang? : String) -> Self
+pub fn PdfDocument::page(Self, Float, Float) -> Page raise PdfError
+
+pub struct PreparedPdf {
+  bytes : Bytes
+  // private fields
+}
+pub fn PreparedPdf::count(Self) -> Int32
+
+// Type aliases
+pub type Outlines = (String, String, FixedArray[Double], Bool) -> FixedArray[Double]
+
+// Traits

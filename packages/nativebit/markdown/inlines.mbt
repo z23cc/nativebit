@@ -147,24 +147,7 @@ fn read_inlines(
     r.match_delimiters(-1)
   }
   r.tokens.push(end)
-  let out = r.collect()
-  // A link without a title of its own is hovered by its address; an
-  // internationalized host of mixed scripts says its punycode too.
-  out.map(inline => {
-    match inline {
-      Text(span) =>
-        match span.link {
-          Some(link) if link.title == "" =>
-            match idn_hover(link.url) {
-              Some(hover) =>
-                Text({ ..span, link: Some({ ..link, title: hover, }), })
-              None => inline
-            }
-          _ => inline
-        }
-      _ => inline
-    }
-  })
+  r.collect()
 }
 
 ///|
@@ -190,7 +173,7 @@ fn Inlines::step(self : Inlines) -> Unit {
             Some((end, url)) => {
               self.push(start, p)
               let text = slice(s, p, end)
-              self.tokens.push(token(text, auto=Link::new(url)))
+              self.tokens.push(token(text, auto=found_link(url)))
               self.pos = end
               return
             }
@@ -743,7 +726,7 @@ fn Inlines::push_auto(
   scheme : String,
 ) -> Unit {
   let text = slice(self.s, start, end)
-  self.tokens.push(token(text, auto=Link::new(scheme + text)))
+  self.tokens.push(token(text, auto=found_link(scheme + text)))
 }
 
 ///|
@@ -955,7 +938,7 @@ fn read_target(s : String, start : Int32) -> Target {
     p = past_space(s, next)
   }
   if at(s, p) == ')' {
-    Found(Link::new(url, title~), p + 1)
+    Found(found_link(url, title~), p + 1)
   } else if p >= s.length() {
     Open
   } else {
@@ -1095,11 +1078,11 @@ fn read_definition(s : String, start : Int32) -> (String, Link, Int32)? {
     if read_title(s, p) is Some((title, next)) &&
       next >= 0 &&
       line_end(next) is Some(next) {
-      return Some((label, Link::new(url, title~), next))
+      return Some((label, found_link(url, title~), next))
     }
   }
   match line_end(end) {
-    Some(next) => Some((label, Link::new(url), next))
+    Some(next) => Some((label, found_link(url), next))
     None => None
   }
 }
@@ -1113,6 +1096,8 @@ fn Inlines::collect(self : Inlines) -> Array[Inline] {
   let mut emphasis = 0
   let mut strike = 0
   let tags : Array[Int32] = []
+  // How many of each inline tag are open, so that a close with no open costs nothing.
+  let open_tags = FixedArray::make(6, 0)
   let mut link : Link? = None
   // How many links have begun, which tells two links with one target apart.
   let mut links = 0
@@ -1136,15 +1121,15 @@ fn Inlines::collect(self : Inlines) -> Array[Inline] {
     }
     if t.tag_open > 0 {
       tags.push(t.tag_open)
+      open_tags[t.tag_open] += 1
     }
-    if t.tag_close > 0 {
+    if t.tag_close > 0 && open_tags[t.tag_close] > 0 {
       // A close ends the nearest open of its kind, and any inside it.
-      let mut i = tags.length() - 1
-      while i >= 0 && tags[i] != t.tag_close {
-        i -= 1
-      }
-      while tags.length() > i && i >= 0 {
-        tags.pop() |> ignore
+      while tags.pop() is Some(tag) {
+        open_tags[tag] -= 1
+        if tag == t.tag_close {
+          break
+        }
       }
     }
     if images > 0 {
@@ -1226,7 +1211,8 @@ fn Inlines::collect(self : Inlines) -> Array[Inline] {
       }
       if t.image is Some(target) {
         flush()
-        image = target
+        // The hover address of a link says nothing about a picture.
+        image = if target.number == 0 { Link::new(target.url) } else { target }
       }
     }
     if t.image is Some(_) {

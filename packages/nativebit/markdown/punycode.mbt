@@ -177,6 +177,8 @@ pub fn idn_hover(url : String) -> String? {
     Some(host) => host
     None => return None
   }
+  // No name in the DNS is longer, and the encoding is quadratic.
+  guard host.length() <= 253 else { return None }
   let mut scripts = 0
   let mut mask = 0
   let mut non_ascii = false
@@ -210,4 +212,17 @@ pub fn idn_hover(url : String) -> String? {
     })
     .join(".")
   Some(url + " (" + ascii + ")")
+}
+
+///|
+/// The link that the source names once. Without a title of its own it is hovered by its address
+/// when `idn_hover` has more to say. This is worked out here and not for each piece of text in
+/// the link, because one definition can stand behind 100,000 of them. Such a link has number 0
+/// until `Inlines::collect` counts it.
+fn found_link(url : String, title~ : String = "") -> Link {
+  if title == "" && idn_hover(url) is Some(hover) {
+    Link::new(url, title=hover, number=0)
+  } else {
+    Link::new(url, title~)
+  }
 }

@@ -132,3 +132,51 @@ test "deep emphasis stacks flatten without losing the innermost text" {
     assert_true(piece.text == "a ".repeat(n) + "b" + " a".repeat(n))
   }
 }
+
+///|
+test "inline tags that nothing opened cost no more than their text" {
+  for n in sizes {
+    let count = n / 11
+    let source = "<sub>".repeat(count) + "z" + "</kbd>".repeat(count) + "y"
+    guard @markdown.parse(source).blocks is [Paragraph([Text(span)])] else {
+      fail("expected one piece of text")
+    }
+    assert_true(span == @markdown.Span::new("zy", tag=Subscript))
+  }
+}
+
+///|
+test "a definition used many times has its hover address worked out once" {
+  let host = "https://ex\u{0430}mple.org/"
+  for n in sizes {
+    let url = host + "x".repeat(n)
+    let text = "[a]: \{url}\n\n" + "[a] **[a]** ".repeat(n / 12)
+    guard @markdown.parse(text).blocks is [Paragraph(runs)] else {
+      fail("expected one paragraph")
+    }
+    let links = runs.filter_map(run => {
+      if run is Text({ link: Some(link), .. }) {
+        Some(link)
+      } else {
+        None
+      }
+    })
+    assert_eq(links.length(), n / 12 * 2)
+    assert_eq(links[1].number, 2)
+    assert_true(links[1].title.has_suffix(" (xn--exmple-4nf.org)"))
+  }
+  // The encoding is quadratic, so a host longer than any name keeps its address.
+  let long = "https://a" + "\u{0430}\u{0431}".repeat(100000) + ".org"
+  assert_eq(@markdown.idn_hover(long), None)
+}
+
+///|
+test "a picture keeps its own title and never gets a hover address" {
+  let url = "https://ex\u{0430}mple.org/a.png"
+  for source in ["![a](\{url})", "![a]\n\n[a]: \{url}"] {
+    guard @markdown.parse(source).blocks is [Paragraph([Image(image)])] else {
+      fail("expected a picture")
+    }
+    assert_eq((image.url, image.title), (url, ""))
+  }
+}

@@ -1,5 +1,6 @@
 ///|
 priv struct DropZone[T] {
+  driver : @signal.SceneDriver
   node : @signal.NodeHandle
   accept : (T) -> Bool
   over : @signal.Signal[Bool]
@@ -25,7 +26,7 @@ pub fn[T] Ui::drop_target(
   drop : (T) -> Unit,
 ) -> () -> Bool {
   let over = node.scope().signal(false)
-  let zone : DropZone[T] = { node, accept, over, drop, }
+  let zone : DropZone[T] = { driver: self.driver, node, accept, over, drop, }
   if physical_equal(self.scene(), node.scene()) {
     group.zones.push(zone)
   }
@@ -42,15 +43,24 @@ pub fn[T] Ui::drop_target(
 ///|
 fn[T] DragGroup::target(
   self : DragGroup[T],
+  owner : @signal.SceneDriver,
   value : T?,
   path : Array[@engine.StableId],
 ) -> DropZone[T]? {
   let mut hit : DropZone[T]? = None
   if value is Some(v) {
+    let serial = owner.window_serial()
     for id in path {
-      if self.zones.search_by(z => z.node.id() == id && (z.accept)(v))
-        is Some(i) {
-        hit = Some(self.zones[i])
+      for z in self.zones {
+        if physical_equal(z.driver, owner) && z.node.id() == id && (z.accept)(v) {
+          // The predicate itself may close this window or unmount the target.
+          if z.node.is_alive() && owner.window_serial() == serial {
+            hit = Some(z)
+          }
+          break
+        }
+      }
+      if hit is Some(_) || owner.window_serial() != serial {
         break
       }
     }
@@ -59,6 +69,23 @@ fn[T] DragGroup::target(
     z.over.set_if_changed(hit is Some(h) && physical_equal(h, z)) |> ignore
   }
   hit
+}
+
+///|
+fn[T] DragGroup::peer(
+  self : DragGroup[T],
+  source : @signal.SceneDriver,
+  item : T,
+  id : UInt32,
+  x : Float,
+  y : Float,
+) -> DropZone[T]? {
+  guard id != 0U &&
+    self.zones.search_by(z => z.driver.window_id() == id) is Some(i) else {
+    return self.target(source, None, [])
+  }
+  let owner = self.zones[i].driver
+  self.target(owner, Some(item), owner.drop_path(x, y))
 }
 
 ///|
@@ -89,17 +116,26 @@ pub fn[T] Ui::draggable(
 ) -> Bool {
   let attempted = Ref(false)
   let value : Ref[T?] = Ref(None)
+  let tracking = Ref(false)
   let clear = () => {
     if value.val is Some(_) {
       value.val = None
-      group.target(None, []) |> ignore
+      tracking.val = false
+      group.target(self.driver, None, []) |> ignore
     }
   }
   node.scope().on_cleanup(clear)
   node
   .scope()
-  .effect(() => if !enabled() || !self.driver.window_active() { clear() })
+  .effect(() => {
+    if !enabled() || (!self.driver.window_active() && !tracking.val) {
+      clear()
+    }
+  })
   self.driver.on_drag(node, e => {
+    if tracking.val {
+      return
+    }
     if e.phase is Down {
       attempted.val = false
     }
@@ -118,25 +154,50 @@ pub fn[T] Ui::draggable(
       value.val = Some(payload())
     }
     if value.val is Some(item) {
-      let zone = group.target(
-        value.val,
-        self.driver.drop_path(e.window_x, e.window_y),
-      )
+      let (w, h) = self.driver.viewport()
+      let outside = e.window_x < 0 ||
+        e.window_y < 0 ||
+        e.window_x >= w ||
+        e.window_y >= h
+      let peers = group.zones.any(z => !physical_equal(z.driver, self.driver))
+      let zone = if outside && peers {
+        match self.driver.drag_destination(e.window_x, e.window_y) {
+          Some((id, x, y)) => group.peer(self.driver, item, id, x, y)
+          None => group.target(self.driver, None, [])
+        }
+      } else {
+        group.target(
+          self.driver,
+          value.val,
+          self.driver.drop_path(e.window_x, e.window_y),
+        )
+      }
       if e.phase is Up {
         clear()
         if zone is Some(z) {
           (z.drop)(item)
         }
-      } else if zone is None && !attempted.val && external is Some(make) {
-        let (w, h) = self.driver.viewport()
-        if e.window_x < 0.0 ||
-          e.window_y < 0.0 ||
-          e.window_x >= w ||
-          e.window_y >= h {
-          attempted.val = true
+      } else if outside && zone is None && !attempted.val {
+        attempted.val = true
+        if external is Some(make) {
           if self.driver.drag_out(make(item), on_end) {
             clear()
           }
+        } else if peers {
+          tracking.val = self.driver.track_peer_drag((status, id, x, y) => {
+            guard tracking.val else { return }
+            if status < 0 {
+              clear()
+              return
+            }
+            let hit = group.peer(self.driver, item, id, x, y)
+            if status == 1 {
+              clear()
+              if hit is Some(z) {
+                (z.drop)(item)
+              }
+            }
+          })
         }
       }
     }

@@ -2028,6 +2028,26 @@ void nb_host_window_destroy(int64_t window_handle) {
   nb_destroy_window_internal(win, true);
 }
 
+int32_t nb_host_peer_point(int64_t window, int32_t mode, float x, float y, uint32_t *id, float *xy) {
+  auto src = nb_win_from_handle(window);
+  if (mode || !src || !src->alive || !std::isfinite(x) || !std::isfinite(y)) return -1;
+  POINT p{std::lround(x * src->scale_factor), std::lround(y * src->scale_factor)};
+  if (!ClientToScreen(src->hwnd, &p)) return -1;
+  HWND target = WindowFromPoint(p);
+  RECT r{};
+  if (!target || !ScreenToClient(target, &p) || !GetClientRect(target, &r) || !PtInRect(&r,p)) return -1;
+  NbWinSrwReadGuard guard(&src->app->windows_lock);
+  for (const auto &entry : src->app->windows) {
+    auto w = entry.second;
+    if (w && w->alive && w->hwnd == target) {
+      *id = entry.first;
+      nb_pointer_xy(w, p.x, p.y, xy[0], xy[1]);
+      return 0;
+    }
+  }
+  return -1;
+}
+
 void nb_host_file_hover(int64_t window, NbFileHover cb) {
   if (auto win = nb_win_from_handle(window)) nb_extra(win).hover = cb;
 }

@@ -4299,6 +4299,25 @@ void nb_host_window_set_cursor(int64_t window_handle, int32_t cursor_kind) {
   }
 }
 
+int32_t nb_host_peer_point(int64_t window, int32_t mode, float x, float y, uint32_t *id, float *xy) {
+  if (!window || mode || !isfinite(x) || !isfinite(y)) return -1;
+  @autoreleasepool {
+    NbWindowContext *src = (__bridge NbWindowContext *)(void *)window;
+    NSPoint screen = [src.nsWindow convertPointToScreen:[src.metalView convertPoint:NSMakePoint(x,y) toView:nil]];
+    NSInteger number = [NSWindow windowNumberAtPoint:screen belowWindowWithWindowNumber:0];
+    for (NbWindowContext *w in src.app.windows.allValues) {
+      if (!w.nsWindow.visible || w.nsWindow.windowNumber != number) continue;
+      NSPoint p = [w.metalView convertPoint:[w.nsWindow convertPointFromScreen:screen] fromView:nil];
+      if (!NSPointInRect(p,w.metalView.bounds)) break;
+      *id = w.windowId;
+      xy[0] = (float)p.x;
+      xy[1] = (float)p.y;
+      return 0;
+    }
+    return -1;
+  }
+}
+
 void nb_host_file_hover(int64_t window, NbFileHover cb) {
   ((__bridge NbWindowContext *)(void *)window).fileHover = cb;
 }

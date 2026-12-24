@@ -912,6 +912,7 @@ pub fn SceneDriver::dismiss_popups(Self) -> Bool
 pub fn SceneDriver::dismiss_window_popups(Self, Array[@engine.PopupPacket]) -> Unit
 pub fn SceneDriver::dispatch_log(Self) -> DispatchLog
 pub fn SceneDriver::doc_view(Self, NodeHandle, NodeHandle, VarListHandle, items~ : () -> TextItems, selection~ : () -> (TextPoint, TextPoint), select~ : (TextPoint, TextPoint) -> Unit, hold~ : (TextPoint, TextPoint) -> Unit, held~ : () -> (TextPoint, TextPoint), click_on~ : (TextPoint, UInt32) -> (() -> Unit)?) -> DocView
+pub fn SceneDriver::drag_destination(Self, Float, Float) -> (UInt32, Float, Float)?
 pub fn SceneDriver::drag_out(Self, DragPayload, (DragResult) -> Unit) -> Bool
 pub fn SceneDriver::drag_pending(Self) -> Bool
 pub fn SceneDriver::dragging(Self) -> Bool
@@ -1059,6 +1060,7 @@ pub fn SceneDriver::set_default_font(Self, @engine.FontFamily) -> Bool
 pub fn SceneDriver::set_dialog_port(Self, &@host.DialogPort) -> Bool
 pub fn SceneDriver::set_dictionary(Self, (String, Float, Float, UInt32, Float, String) -> Unit) -> Unit
 pub fn SceneDriver::set_double_click_interval_ns(Self, UInt64) -> Unit
+pub fn SceneDriver::set_drag_picker(Self, ((Int32, Float, Float) -> (Int32, UInt32, Float, Float))?) -> Unit
 pub fn SceneDriver::set_drag_writer(Self, ((Int32, Bytes, String, String) -> Int32)?) -> Unit
 pub fn SceneDriver::set_draws_window_controls(Self, Bool) -> Unit
 pub fn SceneDriver::set_edit_state(Self, TextBuffer, @engine.TextEditState) -> Bool
@@ -1108,6 +1110,7 @@ pub fn SceneDriver::toggle_maximize_window(Self) -> Bool
 pub fn SceneDriver::tooltip(Self, Scope, UInt64, UInt64, (Scope, NodeHandle) -> Unit, placement? : @engine.Placement, gap_pt? : Float) -> Bool
 pub fn SceneDriver::touch_axes(Self, Float, Float) -> Int32
 pub fn SceneDriver::track_drag_bounds(Self, NodeHandle) -> () -> @nativebit.Rect?
+pub fn SceneDriver::track_peer_drag(Self, (Int32, UInt32, Float, Float) -> Unit) -> Bool
 pub fn SceneDriver::track_virtual_list(Self, VirtualListHandle, cursor? : Signal[Int32]) -> Unit
 pub fn SceneDriver::track_window_bounds(Self, NodeHandle) -> () -> @engine.ShownNode?
 pub fn SceneDriver::tracked_virtual_lists(Self) -> Int32

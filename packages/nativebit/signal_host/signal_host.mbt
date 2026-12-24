@@ -33,6 +33,12 @@ pub(open) trait SignalWindowPort {
   fn read_clip(Self) -> @signal.Clip = _
   fn read_clip_data(Self) -> @signal.ClipData? = _
   fn transfer(Self, Int32, Bytes, String, String) -> Int32 = _
+  fn drag_picker(Self) -> ((Int32, Float, Float) -> (
+    Int32,
+    UInt32,
+    Float,
+    Float,
+  ))? = _
   /// Whether an assistive client is reading the window's AX tree. A query
   /// with no side effect.
   fn ax_active(Self) -> Bool
@@ -109,6 +115,11 @@ impl SignalWindowPort with fn read_clip_data(_) {
 ///|
 impl SignalWindowPort with fn transfer(_, _, _, _, _) {
   -1
+}
+
+///|
+impl SignalWindowPort with fn drag_picker(_) {
+  None
 }
 
 ///|
@@ -383,6 +394,7 @@ pub fn SignalHost::new(
   host
   .driver()
   .set_drag_writer(Some((k, p, f, s) => window.transfer(k, p, f, s)))
+  host.driver().set_drag_picker(window.drag_picker())
   {
     host,
     window,
@@ -1159,9 +1171,9 @@ pub fn SignalHost::shutdown(self : SignalHost) -> Int32 {
   self.sync_file_drop()
   d.set_draws_window_controls(false)
   d.set_window_action(None)
-  d.set_drag_writer(None)
   d.set_data_writer(None)
   d.detach_window(self.files) |> ignore
+  d.set_drag_writer(None)
   let rc = self.host.close()
   d.graph().drain_deferred() |> ignore
   rc

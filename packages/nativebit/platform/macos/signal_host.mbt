@@ -214,6 +214,11 @@ pub impl SignalWindowPort for NativeWindow with fn window_id(self) {
 }
 
 ///|
+pub impl SignalWindowPort for NativeWindow with fn drag_picker(self) {
+  Some(@effects.drag_picker(self.handle))
+}
+
+///|
 pub impl SignalWindowPort for NativeWindow with fn set_file_hover(self, cb) {
   @effects.file_hover(self.handle, cb)
 }

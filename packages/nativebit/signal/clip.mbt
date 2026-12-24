@@ -133,34 +133,90 @@ pub fn SceneDriver::drag_out(
     Url(s) => (2, None, s)
     Data(d) => (1, Some(d), "")
   }
-  guard self.drag_done is None &&
+  guard self.drag_poll is None &&
     self.drag_writer is Some(write) &&
     prepare_transfer(data, text) is Ok((png, paths)) &&
     write(kind, png, paths, text) == 1 else {
     done(Unsupported)
     return false
   }
-  self.drag_done = Some(done)
+  self.drag_poll = Some(() => {
+    let status = match self.drag_writer {
+      Some(send) => send(-1, b"", "", "")
+      None => -1
+    }
+    if status != 0 {
+      self.drag_poll = None
+      self.invoke_app(() => done(if status == 1 { Copied } else { Cancelled }))
+    }
+  })
   true
 }
 
 ///|
 pub fn SceneDriver::drag_pending(self : SceneDriver) -> Bool {
-  self.drag_done is Some(_)
+  self.drag_poll is Some(_)
 }
 
 ///|
 pub fn SceneDriver::poll_drag(self : SceneDriver) -> Unit {
-  guard self.drag_done is Some(done) else { return }
-  let status = match self.drag_writer {
-    Some(write) => write(-1, b"", "", "")
-    None => -1
+  if self.drag_poll is Some(poll) {
+    poll()
   }
-  if status != 0 {
-    self.drag_done = None
-    let result : DragResult = if status == 1 { Copied } else { Cancelled }
-    self.invoke_app(() => done(result))
+}
+
+///|
+/// Host adapter. Resolve a point (0), begin compositor tracking (1),
+/// poll it (2), or cancel (3). No payload goes to this port.
+pub fn SceneDriver::set_drag_picker(
+  self : SceneDriver,
+  picker : ((Int32, Float, Float) -> (Int32, UInt32, Float, Float))?,
+) -> Unit {
+  if picker is None && self.drag_picker is Some(old) {
+    old(3, 0, 0) |> ignore
+    self.drag_picker = None
+    self.poll_drag()
   }
+  self.drag_picker = picker
+}
+
+///|
+pub fn SceneDriver::drag_destination(
+  self : SceneDriver,
+  x : Float,
+  y : Float,
+) -> (UInt32, Float, Float)? {
+  guard self.drag_picker is Some(pick) else { return None }
+  let (_, id, px, py) = pick(0, x, y)
+  if id == 0U {
+    None
+  } else {
+    Some((id, px, py))
+  }
+}
+
+///|
+/// Compositors that hide global coordinates relay the point after taking the grab.
+pub fn SceneDriver::track_peer_drag(
+  self : SceneDriver,
+  receive : (Int32, UInt32, Float, Float) -> Unit,
+) -> Bool {
+  guard self.drag_poll is None &&
+    self.drag_picker is Some(start) &&
+    start(1, 0, 0).0 == 2 else {
+    return false
+  }
+  self.drag_poll = Some(() => {
+    let (status, id, x, y) = match self.drag_picker {
+      Some(pick) => pick(2, 0, 0)
+      None => (-1, 0U, 0.0, 0.0)
+    }
+    if status != 0 {
+      self.drag_poll = None
+    }
+    self.invoke_app(() => receive(status, id, x, y))
+  })
+  true
 }
 
 ///|

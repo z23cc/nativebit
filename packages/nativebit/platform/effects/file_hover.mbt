@@ -2,6 +2,30 @@
 let receivers : Map[Int64, (Float, Float, String) -> Bool] = Map([])
 
 ///|
+#borrow(id, point)
+extern "C" fn peer_point(
+  window : Int64,
+  mode : Int32,
+  x : Float,
+  y : Float,
+  id : FixedArray[UInt32],
+  point : FixedArray[Float],
+) -> Int32 = "nb_host_peer_point"
+
+///|
+pub fn drag_picker(
+  window : Int64,
+) -> (Int32, Float, Float) -> (Int32, UInt32, Float, Float) {
+  let id = FixedArray::make(1, 0U)
+  let point = FixedArray::make(2, 0.0F)
+  (mode, x, y) => {
+    id[0] = 0U
+    let status = peer_point(window, mode, x, y, id, point)
+    (status, id[0], point[0], point[1])
+  }
+}
+
+///|
 extern "C" fn listen(
   window : Int64,
   cb : FuncRef[(Int64, Float, Float, Int64, Int32) -> Int32],

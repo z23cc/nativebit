@@ -183,6 +183,9 @@ void nb_host_window_show(int64_t window_handle);
 int32_t nb_host_window_op(int64_t app, uint32_t id, int32_t op, double *values14,
                           const uint16_t *text, int32_t length);
 uint32_t nb_host_window_id(int64_t window_handle);
+/* Resolve (0), start compositor tracking (1), poll (2), cancel (3).
+ * Returns 0 for motion, 1 for drop, 2 for handoff, -1 for cancel/unavailable. */
+int32_t nb_host_peer_point(int64_t window, int32_t mode, float x, float y, uint32_t *id, float *xy);
 int64_t nb_host_window_resource_domain(int64_t window_handle);
 int32_t nb_host_window_is_key(int64_t window_handle);
 uint32_t nb_host_window_metrics_gen(int64_t window_handle);

@@ -1401,6 +1401,30 @@ static void origin_after_show() {
   nb_host_window_destroy(handle);
 }
 
+static void peer_coordinates(int64_t app) {
+  auto a = nb_host_window_create(app,nullptr,0,200,150);
+  auto b = nb_host_window_create(app,nullptr,0,200,150);
+  auto src = reinterpret_cast<NbWinWindowContext *>(a);
+  auto dst = reinterpret_cast<NbWinWindowContext *>(b);
+  CHECK(src && dst);
+  CHECK(SetWindowPos(src->hwnd,HWND_TOP,30,40,0,0,SWP_NOSIZE));
+  CHECK(SetWindowPos(dst->hwnd,HWND_TOP,420,90,0,0,SWP_NOSIZE));
+  nb_host_window_show(a);
+  nb_host_window_show(b);
+  pump(nullptr);
+  POINT p{72,65};
+  CHECK(ClientToScreen(dst->hwnd,&p) && ScreenToClient(src->hwnd,&p));
+  float x=float(p.x)/src->scale_factor, y=float(p.y)/src->scale_factor, xy[2]{};
+  uint32_t id=0;
+  SetCapture(src->hwnd);
+  CHECK(nb_host_peer_point(a,0,x,y,&id,xy)==0 && id==dst->window_id);
+  CHECK(std::fabs(xy[0]*dst->scale_factor-72)<1 && std::fabs(xy[1]*dst->scale_factor-65)<1);
+  ReleaseCapture();
+  nb_host_window_destroy(b);
+  CHECK(nb_host_peer_point(a,0,x,y,&id,xy)<0);
+  nb_host_window_destroy(a);
+}
+
 int main(int argc, char **argv) {
   if (argc == 2 && std::string(argv[1]) == "--background") return background();
   if (argc == 1) {
@@ -1423,6 +1447,7 @@ int main(int argc, char **argv) {
   auto app = nb_host_app_create_warp();
   CHECK(app);
   if (hosted && argc == 1) popup_windows(app);
+  if (hosted && argc == 1) peer_coordinates(app);
   if (hosted && argc == 2 && std::string(argv[1]) == "--timing") {
     timing(app);
     nb_host_app_destroy(app);

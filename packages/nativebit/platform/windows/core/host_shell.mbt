@@ -217,6 +217,13 @@ pub fn NativeWindow::set_file_hover(
 }
 
 ///|
+pub fn NativeWindow::drag_picker(
+  self : NativeWindow,
+) -> (Int32, Float, Float) -> (Int32, UInt32, Float, Float) {
+  @effects.drag_picker(self.handle)
+}
+
+///|
 /// Accept or refuse Explorer file drops; drops arrive as `HostCommand::FilesDropped`.
 pub fn NativeWindow::set_file_drop(self : NativeWindow, enabled : Bool) -> Unit {
   let _ = nb_host_window_set_file_drop(self.handle, if enabled { 1 } else { 0 })

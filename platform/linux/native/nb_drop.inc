@@ -1,4 +1,49 @@
 namespace {
+// Only GDK carries the pointer across surfaces. Never deserialize a marker
+// offered by another process, even if its MIME type is identical.
+constexpr const char *peerMime="application/x-nativebit-peer-drag";
+Window *sourceOf(Window *w,GdkDrop *drop) {
+  auto drag=gdk_drop_get_drag(drop);
+  if (drag) for (auto &entry:w->app->windows) {
+    auto src=entry.second;
+    if (src->peerTracking && src->dragging==drag) return src;
+  }
+  return nullptr;
+}
+
+GdkDragAction peerMotion(GtkDropTargetAsync *,GdkDrop *drop,double x,double y,Window *w) {
+  auto src=sourceOf(w,drop);
+  if (!src) return GdkDragAction(0);
+  src->peerId=w->id;
+  src->peerX=x;
+  src->peerY=y;
+  src->app->ledger.frame=true;
+  return GDK_ACTION_COPY;
+}
+
+void addPeerTarget(Window *w) {
+  if (w->peerTarget) return;
+  w->peerTarget=true;
+  const char *formats[]={peerMime};
+  auto target=gtk_drop_target_async_new(gdk_content_formats_new(formats,1),GDK_ACTION_COPY);
+  g_signal_connect(target,"drag-enter",G_CALLBACK(peerMotion),w);
+  g_signal_connect(target,"drag-motion",G_CALLBACK(peerMotion),w);
+  g_signal_connect(target,"drag-leave",G_CALLBACK(+[](GtkDropTargetAsync *,GdkDrop *drop,Window *win){
+    auto src=sourceOf(win,drop);
+    if (src && !src->peerDropped && src->peerId==win->id) {
+      src->peerId=0;
+      src->app->ledger.frame=true;
+    }
+  }),w);
+  g_signal_connect(target,"drop",G_CALLBACK(+[](GtkDropTargetAsync *t,GdkDrop *drop,double x,double y,Window *win)->gboolean {
+    if (!peerMotion(t,drop,x,y,win)) return FALSE;
+    sourceOf(win,drop)->peerDropped=true;
+    gdk_drop_finish(drop,GDK_ACTION_COPY);
+    return TRUE;
+  }),w);
+  gtk_widget_add_controller(GTK_WIDGET(w->area),GTK_EVENT_CONTROLLER(target));
+}
+
 struct FileDrop {
   uint32_t count=0;
   std::string paths,types;
@@ -48,6 +93,33 @@ struct FileDrop {
 } // namespace
 
 extern "C" {
+int32_t nb_host_peer_point(int64_t handle,int32_t mode,float,float,uint32_t *id,float *xy) {
+  if (!handle || !mode) return -1;
+  auto w=window(handle);
+  if (mode==1) {
+    if (!w->active[0] || w->dragging) return -1;
+    for (auto &entry:w->app->windows) addPeerTarget(entry.second);
+    if (publish({},w,false,peerMime,g_bytes_new_static("1",1))!=1) return -1;
+    w->peerTracking=true;
+    w->peerDropped=false;
+    w->peerId=0;
+    return 2;
+  }
+  if (!w->peerTracking) return -1;
+  if (mode==3 && w->dragging) {
+    g_signal_handlers_disconnect_by_data(w->dragging,w);
+    gdk_drag_drop_done(w->dragging,FALSE);
+    g_clear_object(&w->dragging);
+    w->dragResult=-1;
+  }
+  *id=w->app->windows.count(w->peerId) ? w->peerId : 0;
+  xy[0]=w->peerX;
+  xy[1]=w->peerY;
+  if (w->dragResult==0) return 0;
+  w->peerTracking=false;
+  return w->peerDropped && *id && w->dragResult==1 ? 1 : -1;
+}
+
 int nb_host_window_set_file_drop(int64_t handle,int enable) {
   if (!handle) return 0;
   auto w=window(handle);

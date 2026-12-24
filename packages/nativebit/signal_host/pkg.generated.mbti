@@ -85,6 +85,7 @@ pub(open) trait SignalWindowPort {
   fn read_clip(Self) -> @signal.Clip = _
   fn read_clip_data(Self) -> @signal.ClipData? = _
   fn transfer(Self, Int32, Bytes, String, String) -> Int32 = _
+  fn drag_picker(Self) -> ((Int32, Float, Float) -> (Int32, UInt32, Float, Float))? = _
   fn ax_active(Self) -> Bool
   fn ax_expire(Self, UInt64) -> Bool
   fn publish_ax(Self, FixedArray[Byte], UInt32) -> Bool

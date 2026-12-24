@@ -213,6 +213,13 @@ pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn set_file_hove
 }
 
 ///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn drag_picker(
+  self,
+) {
+  Some(self.win.drag_picker())
+}
+
+///|
 pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn set_file_drop(
   self,
   enabled,

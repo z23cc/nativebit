@@ -173,6 +173,7 @@ pub fn SceneDriver::detach_window(self : SceneDriver, serial : UInt64) -> Bool {
   self.unlock_pointer()
   self.lock_port = None
   s.live = false
+  self.set_drag_picker(None)
   self.end_pointer(Cancel) |> ignore
   if s.dialogs is Some(st) {
     for req in st.requests.copy() {

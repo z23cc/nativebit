@@ -88,6 +88,12 @@ name.bind(input) |> ignore
 
 底部 `Ui::sheet` 传入 `heights=[200, 400, 600]` 后自动显示手柄。初始高度取最接近 `size` 的档位，快划移动一档，慢拖就近停靠。允许外部关闭时，拖出最低档三成即可关闭。列表仍在内容区滚动。
 
+## 窗口之间拖放
+
+在应用中建一次 `let group = @widgets.DragGroup::new()`，把它交给两个窗口。来源调用 `ui.draggable(card, group, () => item)`，目标用 `let over = ui.drop_target(row, group, can_take, take)`，绘制高亮时读 `over()`。进入其他窗口时按该窗口已显示的画面命中，从内向外找第一个接受者。松手时再判断一次，先清高亮再调用 `take`。按 Esc、关闭来源或移除目标都不会投递到失效节点。
+
+传递的值留在应用内。macOS 和 Windows 用捕获的指针坐标查找窗口。Linux 通过 GTK 跟踪跨窗口位置，只认本进程发起的同一次拖动。部分 Wayland 合成器在接管后不转发 Esc，此时拖到窗口外松手即可取消。需要拖到其他应用时，传 `external` 提供可导出的文字、链接、图片或文件。指针离开且没有命中目标时，显式导出优先。独立网页之间不能共享这个组。
+
 ## 鼠标光标
 
 [SceneDriver::bind_cursor](../packages/nativebit/signal/cursor.mbt) 给一个节点及其内容指定光标。读取函数收到指针在该节点布局坐标里的位置、节点的矩形，以及拖动是否从这个节点开始，返回 `CursorKind`，返回 `None` 则交给外层节点决定。

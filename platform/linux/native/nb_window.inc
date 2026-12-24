@@ -133,6 +133,9 @@ struct Window : Presenter {
   GtkDropTarget *drop=nullptr;
   int (*hover)(int64_t,float,float,int64_t,int)=nullptr;
   GdkDrag *dragging=nullptr;
+  bool peerTarget=false,peerTracking=false,peerDropped=false;
+  uint32_t peerId=0;
+  float peerX=0,peerY=0;
   int dragResult=-1;
   Snapshot ax;
   GtkWidget *access=nullptr;

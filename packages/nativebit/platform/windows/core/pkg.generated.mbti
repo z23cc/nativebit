@@ -103,6 +103,7 @@ pub fn NativeWindow::ax_is_active(Self) -> Bool
 pub fn NativeWindow::close_window(Self) -> Bool
 pub fn NativeWindow::destroy(Self) -> Unit
 pub fn NativeWindow::discard_ime(Self, UInt32) -> Unit
+pub fn NativeWindow::drag_picker(Self) -> (Int32, Float, Float) -> (Int32, UInt32, Float, Float)
 pub fn NativeWindow::ime_edit_seq(Self) -> UInt64
 pub fn NativeWindow::install_host_views(Self, AppContext, @signal.SceneDriver, session~ : UInt64, commands? : Array[String]) -> @signal.HostViews?
 pub fn NativeWindow::install_popups(Self, @runtime_abi.RuntimeHost) -> Unit

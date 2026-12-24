@@ -6,6 +6,8 @@ import {
 }
 
 // Values
+pub fn drag_picker(Int64) -> (Int32, Float, Float) -> (Int32, UInt32, Float, Float)
+
 pub fn file_hover(Int64, ((Float, Float, String) -> Bool)?) -> Unit
 
 // Errors

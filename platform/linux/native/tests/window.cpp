@@ -320,6 +320,61 @@ static void captionClicks() {
   puts("LINUX_TITLEBAR_GESTURES_PASS");
 }
 
+// Run under a nested compositor with two tiled windows and a seat.
+static void peerDrag(int64_t app) {
+  setbuf(stdout,nullptr);
+  auto a=nb_host_window_create(app,reinterpret_cast<const uint8_t *>("first"),5,640,400);
+  nb_host_window_show(a);
+  int px[2];
+  float scale;
+  until([&]{return nb_host_window_get_metrics(a,px,&scale) && px[0]>400;});
+  auto b=nb_host_window_create(app,reinterpret_cast<const uint8_t *>("second"),6,640,400);
+  nb_host_window_show(b);
+  until([&]{return nb_host_window_get_metrics(b,px,&scale) && px[0]>400;});
+  puts("READY");
+  bool pressed=false, outside=false;
+  until([&]{
+    NbDispatchEntry events[32];
+    int n=nb_host_peek_dispatch(app,0,events,32);
+    for(int i=0;i<n;++i) {
+      uint32_t words[64]{};
+      auto e=events[i];
+      int len=nb_host_take_event_group(app,e.payload_handle,reinterpret_cast<uint8_t *>(words),sizeof words,nullptr);
+      nb_host_consume_dispatch_entry(app,e.channel,e.payload_handle);
+      nb_host_ack_barrier(app,e.barrier_serial);
+      if (len>0 && (words[0]&65535)==1 && !words[5]) {
+        if (e.window_id==nb_host_window_id(b)) std::swap(a,b);
+        pressed=true;
+      }
+      if (pressed && len>0 && (words[0]&65535)==1 && words[5]==1 && e.window_id==nb_host_window_id(a)) {
+        float x;
+        std::memcpy(&x,&words[6],sizeof x);
+        if (x>=640) outside=true;
+      }
+    }
+    return outside;
+  });
+  uint32_t target=0;
+  float point[2]{};
+  assert(nb_host_peer_point(a,1,0,0,&target,point)==2);
+  puts("DRAG");
+  int status=0;
+  bool over=false;
+  until([&]{
+    if (status) return true;
+    status=nb_host_peer_point(a,2,0,0,&target,point);
+    if (!status && target==nb_host_window_id(b)) over=true;
+    return status!=0;
+  });
+  printf("peer %u, status %d, hover %d, point %.0f %.0f\n",target,status,over,point[0],point[1]);
+  assert(over);
+  if (g_getenv("NB_PEER_CANCEL")) assert(status==-1);
+  else assert(status==1 && target==nb_host_window_id(b) && point[0]>0 && point[1]>0);
+  nb_host_window_destroy(b);
+  nb_host_window_destroy(a);
+  puts("PEER_DROP_OK");
+}
+
 int main(int argc,char **argv) {
   if (argc==2 && !strcmp(argv[1],"--caption")) { captionClicks(); return 0; }
   if (argc==2 && !strcmp(argv[1],"--views")) {
@@ -351,6 +406,11 @@ int main(int argc,char **argv) {
     while (true) g_main_context_iteration(nullptr,TRUE);
   }
   auto app = nb_host_app_create();
+  if (g_getenv("NB_DRAG_PEERS")) {
+    peerDrag(app);
+    nb_host_app_destroy(app);
+    return 0;
+  }
   uint32_t iconEpoch=0;
   auto themed=nb_linux_icon(app,"xmark",24,&iconEpoch);
   assert(themed && nb_host_app_icon_count(app)==1);

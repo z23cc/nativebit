@@ -99,6 +99,14 @@ void Window::listen() {
   g_signal_connect(keys,"key-pressed",G_CALLBACK(+[](GtkEventControllerKey *c,guint sym,guint code,
                                                     GdkModifierType state,Window *w)->gboolean {
     if (gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(c))) copyInput=true;
+    if (sym==GDK_KEY_Escape) for (auto &entry:w->app->windows) {
+      auto src=entry.second;
+      if (src->peerTracking && src->dragging) {
+        src->peerTracking=false;
+        src->app->ledger.frame=true;
+        return TRUE;
+      }
+    }
     if (w->nativeKey(sym,state)) return FALSE;
     w->key(c,sym,code,state,true);
     return TRUE;

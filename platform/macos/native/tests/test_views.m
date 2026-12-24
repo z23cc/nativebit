@@ -475,6 +475,20 @@ static void materials(int64_t app) {
     BOOL capture = CGPreflightScreenCaptureAccess();
     printf("MAC_MATERIAL_REDUCED %d\n", nb_host_prefers_reduced_transparency());
     [ctx.nsWindow center];
+    int64_t peer = nb_host_window_create(app, NULL, 0, 180, 100);
+    NbWindowContext *source = (__bridge NbWindowContext *)(void *)(uintptr_t)peer;
+    [source.nsWindow setFrameOrigin:NSMakePoint(30,40)];
+    nb_host_window_show(peer);
+    nb_host_window_show(win);
+    [ctx.nsWindow orderFrontRegardless];
+    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+    NSPoint screen = [ctx.nsWindow convertPointToScreen:[ctx.metalView convertPoint:NSMakePoint(80,60) toView:nil]];
+    NSPoint p = [source.metalView convertPoint:[source.nsWindow convertPointFromScreen:screen] fromView:nil];
+    uint32_t found = 0;
+    float xy[2];
+    assert(nb_host_peer_point(peer,0,(float)p.x,(float)p.y,&found,xy)==0 && found==wid);
+    assert(fabsf(xy[0]-80)<1 && fabsf(xy[1]-60)<1);
+    nb_host_window_destroy(peer);
     NSWindow *bg = [[NSWindow alloc] initWithContentRect:NSInsetRect(ctx.nsWindow.frame,-50,-50)
         styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
     bg.releasedWhenClosed = NO;

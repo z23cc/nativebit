@@ -16,6 +16,8 @@ import stat
 import subprocess
 import sys
 import tempfile
+import mimetypes
+from urllib.parse import unquote
 import threading
 import time
 from collections.abc import Callable
@@ -235,14 +237,14 @@ class PreviewHandler(http.server.BaseHTTPRequestHandler):
 
     def serve_asset(self, *, head: bool) -> None:
         assert isinstance(self.server, WebPreview)
-        path = self.path.partition("?")[0]
+        path = unquote(self.path.partition("?")[0])
         data = self.server.current.files.get(path)
         if data is None:
             self.send_error(404)
             return
         mime = {".wasm": "application/wasm", ".mjs": "text/javascript"}
         self.send_response(200)
-        self.send_header("Content-Type", mime.get(Path(path).suffix, "text/html; charset=utf-8"))
+        self.send_header("Content-Type", mime.get(Path(path).suffix) or mimetypes.guess_type(path)[0] or ("text/html; charset=utf-8" if path == "/" else "application/octet-stream"))
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()

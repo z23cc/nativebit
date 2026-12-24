@@ -4,7 +4,10 @@ fn system_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
   machine_section(d, sc, page)
   let last = sc.signal("Choose an action")
   let links = @links.fake((verb, value) => last.set("\{verb} · \{value}"))
-  let file = "/demo/notes.txt"
+  let info = @launch.AppInfo::decode(
+    "/demo\u0000Notes\u00001.0.0\u00001\u0000demo.notes",
+  )
+  let file = @launch.asset("notes.txt", info?=info.to_option()).unwrap()
   d.section(
     sc,
     page,

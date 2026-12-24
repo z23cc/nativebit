@@ -1,4 +1,5 @@
 """Author tools for signed, whole-app releases."""
+import bundle
 import getpass
 import hashlib
 import json
@@ -36,21 +37,24 @@ def config(value, version):
     return value
 
 
-def windows_resource(exe, info=None, meta=None):
+def windows_resource(exe, resources=None, *, resource_id=30002):
     if sys.platform != "win32":
         raise ValueError("Windows resources require Windows")
     import ctypes as c
     k = c.WinDLL("kernel32", use_last_error=True)
     ptr = c.c_void_p
-    if info is not None and meta is not None:
+    if resources is not None:
         k.BeginUpdateResourceW.restype = ptr
         h = ptr(k.BeginUpdateResourceW(str(exe), False))
         if not h:
             raise c.WinError(c.get_last_error())
-        ok = (k.UpdateResourceW(h, ptr(10), ptr(30001), 0, info, len(info)) and
-              k.UpdateResourceW(h, ptr(10), ptr(30002), 0, meta, len(meta)))
-        if not k.EndUpdateResourceW(h, not ok) or not ok:
-            raise ValueError("could not embed update resources")
+        ok = False
+        try:
+            ok = all(k.UpdateResourceW(h, ptr(kind), ptr(number), 0, data, len(data))
+                     for (kind, number), data in resources.items())
+        finally:
+            if not k.EndUpdateResourceW(h, not ok) or not ok:
+                raise ValueError("could not embed Windows resources")
         return
     # Read data only. Never run the candidate to ask its version.
     k.LoadLibraryExW.restype = k.FindResourceW.restype = ptr
@@ -58,7 +62,7 @@ def windows_resource(exe, info=None, meta=None):
     h = ptr(k.LoadLibraryExW(str(exe.resolve()), None, 0x40 | 0x20))
     if h:
         try:
-            r = ptr(k.FindResourceW(h, ptr(30002), ptr(10)))
+            r = ptr(k.FindResourceW(h, ptr(resource_id), ptr(10)))
             if r and 0 < (size := k.SizeofResource(h, r)) <= 16384:
                 data = k.LockResource(ptr(k.LoadResource(h, r)))
                 if data:
@@ -68,20 +72,29 @@ def windows_resource(exe, info=None, meta=None):
     raise ValueError("missing update metadata")
 
 
-def embed(output, name, target, settings):
+def embed(output, name, target, settings, *, folder=None):
     app = settings["app"]
     arch = {"arm64": "arm64", "x86_64": "x64", "amd64": "x64"}.get(platform.machine().lower())
     if target == "windows":
         arch = "x64"
     if not arch:
         raise ValueError("unsupported update architecture")
-    meta = json.dumps(dict(settings["updates"], identifier=app["identifier"],
-                           version=app["version"], target=f"{target}-{arch}")).encode()
-    if target == "macos":
-        (output / f"{name}.app/Contents/Resources" / META).write_bytes(meta)
-    else:
-        info = "\0".join(app.values()).encode("utf-16-le")
-        windows_resource(output / f"{name}.exe", info, meta)
+    resources = {}
+    if "updates" in settings:
+        meta = json.dumps(dict(settings["updates"], identifier=app["identifier"],
+                               version=app["version"], target=f"{target}-{arch}")).encode()
+        if target == "macos":
+            (output / f"{name}.app/Contents/Resources" / META).write_bytes(meta)
+            return
+        resources[10, 30002] = meta
+    if target == "windows":
+        if "icon" in settings:
+            resources.update(bundle.win_icons(settings["icon"]))
+        info = list(app.values())
+        if folder:
+            info.append(folder)
+        resources[10, 30001] = "\0".join(info).encode("utf-16-le")
+        windows_resource(output / f"{name}.exe", resources)
 
 
 def archive(app, out):
@@ -91,8 +104,14 @@ def archive(app, out):
         root = app / "Contents"
         files = ["Info.plist", "Resources/nativebit.info", "Resources/" + META,
                  "MacOS/" + app.stem, "_CodeSignature/CodeResources"]
+        if (root / "Resources/AppIcon.icns").exists():
+            files.append("Resources/AppIcon.icns")
+        assets = root / "Resources/assets"
+        if assets.exists():
+            files.extend("Resources/assets/" + n for n, _ in bundle.files(assets))
         paths = [root / p for p in files]
-        if any(p.is_symlink() or (not p.is_dir() and p not in paths) for p in app.rglob("*")):
+        allowed = set(paths)
+        if any(p.is_symlink() or (not p.is_dir() and p not in allowed) for p in app.rglob("*")):
             raise ValueError("unexpected bundle contents")
         subprocess.run(["codesign", "--verify", "--strict", "--deep", "-R",
                         "anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists",
@@ -107,6 +126,17 @@ def archive(app, out):
     elif app.suffix == ".exe" and sys.platform == "win32":
         meta = windows_resource(app)
         entries = [(app.name, app)]
+        fields = windows_resource(app, resource_id=30001).decode("utf-16-le").split("\0")
+        if len(fields) == 5:
+            folder = fields[-1]
+            if not re.fullmatch("assets-[0-9a-f]{16}", folder):
+                raise ValueError("invalid asset folder")
+            assets = bundle.files(app.parent / folder)
+            if bundle.content_name(assets) != folder:
+                raise ValueError("asset contents changed since packaging")
+            entries.extend((folder + "/" + name, path) for name, path in assets)
+        elif len(fields) != 4:
+            raise ValueError("invalid app information")
     else:
         raise ValueError("archive the packaged .app or .exe on its native platform")
     if any(not p.is_file() for _, p in entries):

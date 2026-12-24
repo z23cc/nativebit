@@ -941,7 +941,13 @@ bool nb_register_class() {
   wc.hInstance = GetModuleHandleW(nullptr);
   wc.hCursor = nullptr;
   wc.lpszClassName = kWindowClassName;
-  wc.hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
+  auto icon = [&](int side) {
+    return static_cast<HICON>(LoadImageW(wc.hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON,
+                                         side, side, LR_SHARED));
+  };
+  wc.hIcon = icon(GetSystemMetrics(SM_CXICON));
+  if (wc.hIcon) wc.hIconSm = icon(GetSystemMetrics(SM_CXSMICON));
+  else wc.hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512));
   if (RegisterClassExW(&wc) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
   ok.store(true);
   return true;

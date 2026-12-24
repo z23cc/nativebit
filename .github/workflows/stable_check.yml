@@ -257,6 +257,7 @@ jobs:
           python3 -B scripts/test_dev_nativebit.py -v
           python3 -B scripts/test_package_app.py -v
           python3 -B scripts/test_updates.py -v
+          python3 -B scripts/test_bundle.py -v
           moon test --target native --deny-warn packages/nativebit/platform/updates
           python3 -B scripts/test_android_lifecycle.py -v
           python3 -B scripts/test_check_ios_admission.py -v
@@ -421,6 +422,8 @@ jobs:
         run: |
           $env:MOON_CC = "cl"
           python -B scripts/test_updates.py -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B scripts/test_bundle.py -v
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           moon test --target native --deny-warn packages/nativebit/platform/updates
 

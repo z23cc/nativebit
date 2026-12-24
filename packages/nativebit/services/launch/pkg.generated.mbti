@@ -8,6 +8,8 @@ import {
 // Values
 pub fn absent() -> @services.Events[Arrival]
 
+pub fn asset(String, info? : AppInfo) -> String?
+
 pub fn identifier(String) -> Bool
 
 // Errors
@@ -26,6 +28,7 @@ pub struct AppInfo {
   build : String
   identifier : String
   resources : String
+  // private fields
 }
 pub fn AppInfo::decode(String) -> Result[Self, @services.Failure]
 

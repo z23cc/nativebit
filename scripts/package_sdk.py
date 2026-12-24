@@ -41,6 +41,7 @@ REQUIRED = {
     "moon.mod",
     "scripts/nativebit.py",
     "scripts/updates.py",
+    "scripts/bundle.py",
     "packages/nativebit/updates/policy.mbt", "packages/nativebit/updates/moon.pkg",
     "packages/nativebit/platform/updates/verify.c", "packages/nativebit/platform/updates/verify.mbt",
     "packages/nativebit/platform/updates/moon.pkg",

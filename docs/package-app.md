@@ -104,8 +104,21 @@ Applications using the [optional HTTP adapter](../platform/web/WEB_ABI.md#6-opti
 Packaging copies the compiled application and the listed Web deployment files.
 Project source trees, SDK source trees, build caches, and user data directories
 stay outside the output. Native entry points should use the system libraries
-and statically linked dependencies. Custom DLLs, dylibs, resource bundles, and
-extra Web assets require a separate application-specific packaging step.
+and statically linked dependencies. Dynamic libraries require separate packaging.
+
+## 应用图标和随包文件
+
+在项目的 `nativebit.json` 中可任选以下两项，路径从项目目录算起。省略时保留原来的输出。
+
+```json
+{"format":1,"app":{"icon":"art/icon.png"},"assets":"assets"}
+```
+
+图标使用 1024 × 1024 的正方形 PNG。macOS 在签名前生成 AppIcon.icns，Windows 在 EXE 中存放 16 到 256 像素的图标，Web 使用同一张图作为网站图标和触屏图标。
+
+随包目录最多 4096 个文件，共 256 MiB。相对路径按 / 分段，使用英文字母、数字、空格、点、下划线或连字符。每段不能以点开头或以点、空格结尾。禁止 Windows 设备名、大小写冲突、符号链接和目录联接。macOS 放在 Contents/Resources/assets，Web 放在站点的 assets，Windows 放在 EXE 旁边的 assets- 加 16 位内容哈希目录。分发时保留此目录，更新时先放入新版目录，再替换 EXE。旧版仍可使用原目录。
+
+从 services/launch 导入 @launch。桌面端从 platform/services/launch、Web 从 platform/web_services/launch 导入 @host。调用 `@launch.asset("font/Regular.ttf", info?=@host.app_info().to_option())` 得到可选文件路径或 Web URL，不会检查文件是否存在。直接用 moon run 时省略 info，从工作目录的 assets/ 读取。命令行 run 和 dev 读取配置的目录。
 
 This command creates local build output without launching the application.
 Signing, notarization, installer creation, store submission, and deployment

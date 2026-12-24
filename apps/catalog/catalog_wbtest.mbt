@@ -382,9 +382,9 @@ test "page 313 exercises simulated links and sound without a native adapter" {
   for
     (key, expected) in [
       (31301UL, "URL · https://example.org"),
-      (31302UL, "Open · /demo/notes.txt"),
-      (31303UL, "Reveal · /demo/notes.txt"),
-      (31304UL, "Trash · /demo/notes.txt"),
+      (31302UL, "Open · /demo/assets/notes.txt"),
+      (31303UL, "Reveal · /demo/assets/notes.txt"),
+      (31304UL, "Trash · /demo/assets/notes.txt"),
       (31305UL, "Permission granted"),
       (31306UL, "Notice sent"),
       (31307UL, "Badge 3 · Progress 50%"),

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import bundle
 import io
 import json
 import plistlib
@@ -120,6 +121,8 @@ def package(project: Path, target: str, output: Path, *, locked: bool = False) -
     project = project.resolve()
     module = nativebit.preflight(project, "package", target, locked=locked)
     config = nativebit.launch_config(project)
+    if "assets" in config and nativebit.within_directory(output, config["assets"]):
+        raise ValueError("choose an output directory outside the assets directory")
     name = module.rsplit("/", 1)[-1]
     if target in DESKTOP_HOSTS and not re.fullmatch(
         r"[A-Za-z0-9_][A-Za-z0-9_.-]*", name
@@ -143,21 +146,30 @@ def package(project: Path, target: str, output: Path, *, locked: bool = False) -
         # Claim the path exclusively even if another build finished while Moon was running.
         output.mkdir()
         try:
+            folder = None
             if target == "macos":
                 stage_macos(output, binary, name, config["app"], accessory=config["accessory"])
+                contents = output / f"{name}.app/Contents"
+                if "assets" in config:
+                    bundle.copy_assets(config["assets"], contents / "Resources")
+                if "icon" in config:
+                    bundle.mac_icon(contents, config["icon"])
             elif target == "windows":
                 shutil.copy2(binary, output / f"{name}.exe")
-                if "updates" not in config:
+                if "assets" in config:
+                    folder = bundle.copy_assets(config["assets"], output, versioned=True)
+                if not config.keys() & {"updates", "icon", "assets"}:
                     nativebit.write_info(output, config["app"])
             else:
                 nativebit.stage_web(output, project, binary)
-            if target in DESKTOP_HOSTS and "updates" in config:
+            if ((target == "macos" and "updates" in config)
+                    or (target == "windows" and config.keys() & {"updates", "icon", "assets"})):
                 import updates
-                updates.embed(output, name, target, config)
+                updates.embed(output, name, target, config, folder=folder)
             stage_launch(output, target, name, config)
             if target == "macos":
-                bundle = output / f"{name}.app"
-                strip_and_sign(bundle / "Contents" / "MacOS" / name, bundle)
+                app_bundle = output / f"{name}.app"
+                strip_and_sign(app_bundle / "Contents" / "MacOS" / name, app_bundle)
         except BaseException:
             shutil.rmtree(output)
             raise

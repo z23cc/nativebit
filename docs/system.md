@@ -66,7 +66,7 @@ Web 入口导入 `z23cc/nativebit/platform/web_services/links` 为 `@web_links`�
 }
 ```
 
-桌面和 Web 的启动适配器都提供 `app_info()`，读取名称、版本、构建号、标识符和资源目录。默认用 `moon.mod` 的模块末段、版本、构建号 `"1"` 和由模块名转换的标识符。`nativebit run` 和打包使用同一份配置。macOS 包的 `Contents/Resources` 下有 `nativebit.info`，Windows 和未打包运行时它在可执行文件旁。Web 接入 `connectLaunch` 后从页面读取信息，资源目录是页面所在目录的 URL。直接用 `moon run` 等方式绕过准备步骤时，缺少信息会返回 `Absent(NeedsPackage)`。
+桌面和 Web 的启动适配器都提供 `app_info()`，读取名称、版本、构建号、标识符和资源目录。默认用 `moon.mod` 的模块末段、版本、构建号 `"1"` 和由模块名转换的标识符。`nativebit run` 和打包使用同一份配置。macOS 包的 `Contents/Resources` 下有 `nativebit.info`，Windows 打包时如启用了图标、文件或更新则嵌在 EXE 中，其他 Windows 包和未打包运行时放在可执行文件旁。Web 接入 `connectLaunch` 后从页面读取信息，资源目录是页面所在目录的 URL。直接用 `moon run` 等方式绕过准备步骤时，缺少信息会返回 `Absent(NeedsPackage)`。
 
 | 到达事件 | macOS | Windows | Web |
 |---|---|---|---|

@@ -341,7 +341,11 @@ def build_app(
         raise ValueError(f"moon build failed for {target} (exit {build.returncode})")
     binary = artifact(build.stdout, f"{module}/{target}", backend, work)
     if target != "web" and not release:
-        write_info(binary.parent, launch_config(project)["app"])
+        config = launch_config(project)
+        info = config["app"]
+        if "assets" in config:
+            info = dict(info, assets=str(config["assets"]))
+        write_info(binary.parent, info)
     return binary
 
 
@@ -385,10 +389,19 @@ def stage_web(site: Path, project: Path, wasm: Path) -> None:
         folder = site if source.parent == project / "web" or source.name == "notify-worker.mjs" else site / "js"
         shutil.copyfile(source, folder / source.name)
     shutil.copyfile(wasm, site / "web.wasm")
+    config = launch_config(project)
+    if "assets" in config:
+        import bundle
+        bundle.copy_assets(config["assets"], site)
+    tag = ""
+    if "icon" in config:
+        shutil.copyfile(config["icon"], site / "icon.png")
+        tag = '<link rel="icon" href="./icon.png"><link rel="apple-touch-icon" href="./icon.png">'
     if (site / "js/launch.mjs").exists():
-        info = html.escape(json.dumps(list(launch_config(project)["app"].values())))
+        info = html.escape(json.dumps(list(config["app"].values())))
+        tag += f'<meta name="nativebit-app" content="{info}">'
+    if tag:
         page = site / "index.html"
-        tag = f'<meta name="nativebit-app" content="{info}">'
         text = page.read_text(encoding="utf-8")
         anchor = re.search(r"(?i)</head>|<title\b|<body\b|<main\b", text)
         at = anchor.start() if anchor else len(text)
@@ -477,12 +490,13 @@ def check_entry_imports(project: Path, source: Path, entries: tuple[str, ...]) -
 
 
 def launch_config(project: Path) -> dict:
+    import bundle
     import sdk_snapshot
 
     marker = project / "nativebit.json"
     data = sdk_snapshot.read_json(marker)
     if (not isinstance(data, dict) or type(data.get("format")) is not int or
-            data["format"] != 1 or data.keys() - {"format", "launch", "app", "updates"}):
+            data["format"] != 1 or data.keys() - {"format", "launch", "app", "updates", "assets"}):
         raise ValueError(f"expected a format 1 nativebit.json: {marker}")
     config = data.get("launch", {})
     if not isinstance(config, dict) or config.keys() - {"schemes", "types"}:
@@ -512,8 +526,8 @@ def launch_config(project: Path) -> dict:
     manifest = (project / "moon.mod").read_text(encoding="utf-8")
     module = field(manifest, "name")
     app = data.get("app", {})
-    if not isinstance(app, dict) or app.keys() - {"name", "build", "identifier", "accessory"}:
-        raise ValueError("expected app.name, app.build and app.identifier")
+    if not isinstance(app, dict) or app.keys() - {"name", "build", "identifier", "accessory", "icon"}:
+        raise ValueError("expected app.name, app.build, app.identifier, app.accessory and app.icon")
     info = dict(name=app.get("name", module.rsplit("/", 1)[-1]),
                 version=field(manifest, "version", default="0.0.0"),
                 build=app.get("build", "1"),
@@ -525,6 +539,11 @@ def launch_config(project: Path) -> dict:
     if not isinstance(app.get("accessory", False), bool):
         raise ValueError("expected app.accessory to be a boolean")
     result = dict(config, app=info, accessory=app.get("accessory", False))
+    if "assets" in data:
+        result["assets"] = bundle.source(project, data["assets"])
+        bundle.files(result["assets"])
+    if "icon" in app:
+        result["icon"] = bundle.icon(bundle.source(project, app["icon"]))
     if "updates" in data:
         import updates
         result["updates"] = updates.config(data["updates"], info["version"])

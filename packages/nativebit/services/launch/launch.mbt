@@ -182,13 +182,54 @@ pub struct AppInfo {
   build : String
   identifier : String
   resources : String
+  priv assets : String
 }
 
 ///|
 pub fn AppInfo::decode(text : String) -> Result[AppInfo, @services.Failure] {
   match text.split("\u0000").map(s => s.to_owned()).collect() {
     [resources, name, version, build, identifier] =>
-      Ok({ name, version, build, identifier, resources, })
+      Ok({ name, version, build, identifier, resources, assets: "assets", })
+    [resources, name, version, build, identifier, assets] =>
+      Ok({ name, version, build, identifier, resources, assets, })
     _ => Err(Absent(NeedsPackage))
   }
+}
+
+///|
+/// Resolve a portable file name under the bundle's assets. Without app
+/// information (plain moon run), use assets/ in the working directory.
+pub fn asset(name : String, info? : AppInfo) -> String? {
+  for part in name.split("/") {
+    guard !part.is_empty() &&
+      !part.has_prefix(".") &&
+      !part.has_suffix(".") &&
+      !part.has_suffix(" ") &&
+      part
+      .iter()
+      .all(c => {
+        c is ('a'..<='z' | 'A'..<='Z' | '0'..<='9' | ' ' | '.' | '_' | '-')
+      }) else {
+      return None
+    }
+  }
+  guard info is Some(app) else { return Some("assets/" + name) }
+  let base = app.resources
+  let web = base.has_prefix("https://") || base.has_prefix("http://")
+  if web {
+    return Some(
+      base.trim_end(chars="/").to_owned() +
+      "/assets/" +
+      name.replace_all(old=" ", new="%20"),
+    )
+  }
+  // The CLI records the project's absolute directory in development.
+  let root = if app.assets.has_prefix("/") ||
+    app.assets.contains(":") ||
+    app.assets.has_prefix("\\") {
+    app.assets
+  } else {
+    base + "/" + app.assets
+  }
+  Some(root + "/" + name)
 }

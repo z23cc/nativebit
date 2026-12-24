@@ -301,6 +301,7 @@ fn Scene::slot_is_ext(self : Scene, slot : Int32) -> Bool {
   self.alive[slot] &&
   (
     (self.control_flags[slot] & ctrl_clip_rounded) != 0U ||
+    self.resolved_paints[slot].needs_shadow_layers() ||
     (self.had_fill && self.paints[slot] is Some(p) && p.needs_ext())
   )
 }

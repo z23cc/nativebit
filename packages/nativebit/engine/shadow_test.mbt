@@ -83,3 +83,10 @@ test "nonfinite shadow properties are sanitized before style comparison" {
   )
   assert_eq(p.shadows, [sh])
 }
+
+///|
+test "a lone shadow list selects extended encoding without any other effects" {
+  let scene = shadow_scene([@engine.Shadow::new(fill_red, inset=true)])
+  scene.prune_direct_ext()
+  assert_true(scene.needs_ext_encode())
+}

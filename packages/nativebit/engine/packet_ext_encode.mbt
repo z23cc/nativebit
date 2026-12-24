@@ -354,7 +354,7 @@ fn[H : HostPass] Scene::encode_node_ext(
     let layers = own_visible &&
       rp.has_quad &&
       (effective_caps & host_cap_shadow) != 0U &&
-      (rp.shadows.length() > 1 || first.inset || first.spread_pt != 0.0)
+      rp.needs_shadow_layers()
     let sh = if layers || first.inset { no_shadow } else { first }
     let quad : NbQuad = {
       x: Float::from_double(px0.to_double()),

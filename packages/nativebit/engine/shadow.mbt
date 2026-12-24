@@ -101,3 +101,12 @@ fn PacketEncoder::shadow_layers(
     }
   }
 }
+
+///|
+fn PaintProps::needs_shadow_layers(self : PaintProps) -> Bool {
+  match self.shadows {
+    [] => false
+    [sh] => sh.inset || sh.spread_pt != 0.0
+    _ => true
+  }
+}

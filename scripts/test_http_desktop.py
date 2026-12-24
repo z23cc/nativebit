@@ -19,6 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 BIG = bytes(8 << 20)
 cancel_seen = threading.Event()
 paused = threading.Event()
+send_order = threading.Event()
+ignored_close = threading.Event()
 
 
 def make_burst():
@@ -91,6 +93,20 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(bytes([0x8a, len(data)]) + data)
 
         peer = b"\x88\x06\x0b\xbapeer"
+        if mode == 17:
+            time.sleep(3)
+            self.wfile.write(b"\x81\x05awake" + peer)
+        if mode in (18, 19):
+            if mode == 18:
+                for i in range(100):
+                    item = read()
+                    assert item == (0x81, str(i).encode()), (i, item)
+            assert read() == (0x88, b"\x0b\xb9bye")
+            if mode == 18:
+                send_order.set()
+                return self.wfile.write(b"\x88\x05\x0b\xb9bye")
+            ignored_close.set()
+            return time.sleep(12)  # Outlast even the test driver without replying or closing.
         if mode == 16:
             self.wfile.write(b"\x81\x00\x82\x00" + peer)
         if mode == 15:
@@ -276,6 +292,7 @@ def main():
             Handler.other = f"http://127.0.0.1:{server.server_port}"
             threading.Thread(target=server.serve_forever, daemon=True).start()
             subprocess.run(["node", "scripts/test_socket.mjs", Handler.other], cwd=ROOT, check=True, timeout=90)
+            assert send_order.is_set() and ignored_close.is_set()
         return
     if not WINDOWS:
         check_link_table()
@@ -313,6 +330,7 @@ def main():
             threading.Thread(target=host.serve_forever, daemon=True).start()
         try:
             subprocess.run([exe, "--socket", str(server.server_port), str(tls.server_port)], check=True, timeout=45)
+            assert send_order.is_set() and ignored_close.is_set()
             if "--socket-only" in sys.argv:
                 return
             (Path(tmp) / "Library/Caches").mkdir(parents=True)

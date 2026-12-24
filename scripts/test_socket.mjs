@@ -20,7 +20,7 @@ for (const engine of engines) {
       const hooks = connectSockets({wake() {}});
       const {exports} = await WebAssembly.instantiate(code, {host:hooks.imports});
       const pause = n => new Promise(resolve => setTimeout(resolve,n));
-      for (let mode=0;mode<17;mode++) {
+      for (let mode=0;mode<20;mode++) {
         if (mode === 14) continue;
         console.log("socket " + mode);
         exports.start(location.origin.replace("http","ws"), mode);

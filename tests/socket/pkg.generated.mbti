@@ -6,7 +6,7 @@ import {
 }
 
 // Values
-pub fn scenario((String, Int32, Int32, Int32) -> Result[@http.SocketWire, @http.Failure], String, Int32, web~ : Bool) -> (Int32) -> Bool
+pub fn scenario((String, Int32, Int32, Int32) -> Result[@http.SocketWire, @http.Failure], String, Int32, web~ : Bool, mac? : Bool) -> (Int32) -> Bool
 
 // Errors
 

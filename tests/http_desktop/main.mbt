@@ -254,7 +254,7 @@ pub fn run(windows~ : Bool) -> Unit {
     let bus = @desktop.Desktop::new(f => f())
     let (drain, stop) = bus.attach(1L)
     defer stop()
-    for mode in 0..<17 {
+    for mode in 0..<20 {
       if mode == 12 {
         continue
       }
@@ -269,6 +269,7 @@ pub fn run(windows~ : Bool) -> Unit {
         base,
         mode,
         web=false,
+        mac=!windows,
       )
       for i in 1..<800 {
         sleep(10000)

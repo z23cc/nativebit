@@ -9,8 +9,9 @@ export function connectSockets({wake}) {
     catch { return -1; }
     ws.binaryType = "arraybuffer";
     const id = ++serial, q = {ws, items:[], used:0};
+    q.timeout = () => finish(-2);
     live.set(id,q);
-    q.timer = setTimeout(()=>finish(-2),timeout);
+    q.timer = setTimeout(q.timeout,timeout);
     function finish(k,reason="") {
       if (q.end) return;
       clearTimeout(q.timer);
@@ -64,7 +65,10 @@ export function connectSockets({wake}) {
       if (ws.readyState!==1) return -1;
       const b = new Uint8Array(n);
       for (let i=0;i<n;i++) b[i]=packed.charCodeAt(i>>1) >> (8*(i&1));
-      if (k>=1000) ws.close(k,decoder.decode(b));
+      if (k>=1000) {
+        ws.close(k,decoder.decode(b));
+        q.timer = setTimeout(q.timeout,3000);
+      }
       else ws.send(k===2 ? b : decoder.decode(b));
     }
     return 0;

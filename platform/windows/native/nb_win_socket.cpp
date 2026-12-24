@@ -57,6 +57,8 @@ struct Socket {
     wchar_t proto[8193]; n=sizeof proto;
     if (WinHttpQueryHeaders(req,WINHTTP_QUERY_CUSTOM,L"Sec-WebSocket-Protocol",proto,&n,nullptr))
       for (DWORD p=0;p<n/2;++p) data+=char(proto[p]);
+    // The upgrade must not inherit the handshake deadline for idle reads.
+    if (!WinHttpSetTimeouts(req,timeout,timeout,30000,0)) return -5;
     ws=WinHttpWebSocketCompleteUpgrade(req,0);
     return ws ? 0 : -5;
   }
@@ -76,6 +78,7 @@ struct Socket {
       lock.lock();
       if (k<1000) pending-=int(n);
       if (error) finish(-5);
+      else if (k>=1000 && !cv.wait_for(lock,std::chrono::seconds(3),[&]{return end!=0;})) finish(-2);
     }
     lock.unlock();
     WinHttpWebSocketClose(ws,WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS,nullptr,0);

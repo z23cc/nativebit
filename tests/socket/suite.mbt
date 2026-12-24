@@ -11,6 +11,7 @@ pub fn scenario(
   base : String,
   mode : Int32,
   web~ : Bool,
+  mac~ : Bool = false,
 ) -> (Int32) -> Bool {
   let driver = @signal.SceneDriver::new(@signal.Graph::new())
   driver.mount_root(1UL).unwrap() |> ignore
@@ -45,9 +46,19 @@ pub fn scenario(
           )
           opened = true
           check(s.send(Binary(Bytes::make(65, 0))) is Err(Limit), "limit")
-          check(s.send(Binary(Bytes::make(33, 0))) is Err(Busy), "pending")
+          if mode != 18 {
+            check(s.send(Binary(Bytes::make(33, 0))) is Err(Busy), "pending")
+          }
           check(s.close(code=999) is Err(Invalid), "close validation")
           match mode {
+            18 | 19 => {
+              if mode == 18 {
+                for i in 0..<100 {
+                  s.send(Text(i.to_string())).unwrap()
+                }
+              }
+              s.close(code=3001, reason="bye").unwrap()
+            }
             0 => s.cancel()
             1 => life.dispose()
             2 => s.close(code=3001, reason="bye").unwrap()
@@ -58,6 +69,9 @@ pub fn scenario(
         Received(m) => {
           check(opened, "data before open")
           received += 1
+          if mode == 17 {
+            check(m is Text("awake"), "idle message")
+          }
           if mode == 16 {
             check(
               (received == 1 && m is Text("")) ||
@@ -92,7 +106,15 @@ pub fn scenario(
           let ok = match mode {
             0 | 1 => opened && received == 0 && r is Err(Closed)
             4 | 5 => received == 1 && r is Err(Closed)
-            2 | 6 => r is Ok((3001, "bye"))
+            17 => received == 1 && r is Ok((3002, "peer"))
+            19 =>
+              opened &&
+              (if mac {
+                r is Ok((3001, "bye"))
+              } else {
+                r is Err(Timeout(Total))
+              })
+            2 | 6 | 18 => r is Ok((3001, "bye"))
             3 | 7 => received == 2 && r is Ok((3002, "peer"))
             8 => received == 0 && r is Err(Limit)
             9 => !opened && r is Err(Timeout(Total))
@@ -121,8 +143,8 @@ pub fn scenario(
     headers=if web || mode == 16 { [] } else { headers },
     protocols=if mode == 16 { [] } else { ["unused", "chat"] },
     max_message=64,
-    max_pending=32,
-    timeout_ms=if mode == 9 { 100 } else { 4000 },
+    max_pending=if mode == 18 { 1024 } else { 32 },
+    timeout_ms=if mode == 9 { 100 } else if mode == 17 { 1000 } else { 4000 },
   ).unwrap()
   live = Some(s)
   let mut ticks = 0

@@ -6,9 +6,9 @@
   NSURLSessionWebSocketTask *task;
   NSURLSession *session;
   int64_t queue;
-  int ticket, kind, end, pending, count;
+  int ticket, kind, end, pending, count, closing;
   BOOL dirty, opened;
-  NSData *value, *reason;
+  NSData *value, *reason, *closeReason;
 }
 @end
 @implementation NBSocket
@@ -48,6 +48,9 @@
     n==NSURLErrorDataLengthExceedsMaximum ? -3 : n==NSURLErrorCannotDecodeContentData ? -7 : -5;
   [self finish:task.closeCode ? (int)task.closeCode : code reason:task.closeReason];
 }
+- (void)closeIfDrained {
+  if (!end && closing && !count) [task cancelWithCloseCode:closing reason:closeReason];
+}
 - (void)read {
   [task receiveMessageWithCompletionHandler:^(NSURLSessionWebSocketMessage *m,NSError *error) {
     if (error) return; // didComplete or didClose owns termination.
@@ -71,6 +74,7 @@ int64_t nb_ws_open(const unichar *s,int n,int limit,int timeout) {
   }
   NBSocket *w=[NBSocket new];
   NSURLSessionConfiguration *c=NSURLSessionConfiguration.ephemeralSessionConfiguration;
+  c.timeoutIntervalForRequest=24*60*60;
   c.HTTPCookieStorage=nil; c.HTTPShouldSetCookies=NO; c.URLCredentialStorage=nil; c.URLCache=nil;
   w->session=[NSURLSession sessionWithConfiguration:c delegate:w delegateQueue:nil];
   w->task=[w->session webSocketTaskWithRequest:req];
@@ -100,13 +104,24 @@ int nb_ws_control(int64_t h,int k,const void *b,int n) {
     if (k==-2) { w->kind=0; w->value=nil; if (!w->end) [w read]; return 0; }
     if (w->end) return -1;
     NSData *d=[NSData dataWithBytes:b length:n];
-    if (k>=1000) { [w->task cancelWithCloseCode:k reason:d]; return 0; }
+    if (k>=1000) {
+      w->closing=k; w->closeReason=d;
+      [w closeIfDrained];
+      __weak NBSocket *weak=w;
+      dispatch_after(dispatch_time(DISPATCH_TIME_NOW,3*NSEC_PER_SEC),dispatch_get_global_queue(0,0),^{
+        [weak finish:-2 reason:nil];
+      });
+      return 0;
+    }
     if (w->count>=1024) return -9;
     w->pending+=n; w->count++;
     NSURLSessionWebSocketMessage *m=k==2 ? [[NSURLSessionWebSocketMessage alloc] initWithData:d] :
       [[NSURLSessionWebSocketMessage alloc] initWithString:[[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding]];
     [w->task sendMessage:m completionHandler:^(NSError *e) {
-      @synchronized(w) { w->pending-=n; w->count--; if (e) [w finish:-5 reason:nil]; }
+      @synchronized(w) {
+        w->pending-=n; w->count--;
+        if (e) [w finish:-5 reason:nil]; else [w closeIfDrained];
+      }
     }];
     return 0;
   }

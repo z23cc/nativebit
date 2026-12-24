@@ -238,11 +238,14 @@ fn Scanner::path_into(
 
 ///|
 /// The numbers of a list, or none when one of them is wrong.
-fn numbers(s : String) -> Array[Double] {
+fn numbers(s : String, most~ : Int32 = 0x7fffffff) -> Array[Double] {
   let t = scan(s)
   let v = []
   t.space()
   while t.peek() >= 0 {
+    if v.length() >= most {
+      return []
+    }
     v.push(t.num() catch { _ => return [] })
     t.space()
   }

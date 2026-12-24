@@ -744,7 +744,7 @@ fn Trace::next(t : Trace, c : Canvas) -> Bool {
       }
       if f.next() is Some(contour) {
         t.points = contour.points
-        c.spend(12 * t.points.length())
+        c.spend(12 * t.points.length().min(4 * Piece))
       } else {
         c.spend(4 * Piece)
       }
@@ -778,7 +778,7 @@ fn Stroker::next(s : Stroker, t : Trace, c : Canvas) -> Bool {
     s.runs = if s.dasher is None { [run] } else { [] }
     s.at = 0
   }
-  c.spend(32 * run.edges.length())
+  c.spend(32 * run.edges.length().min(4 * Piece))
 }
 
 ///|

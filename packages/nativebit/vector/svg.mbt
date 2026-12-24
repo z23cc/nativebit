@@ -300,7 +300,7 @@ fn Scanner::until(t : Scanner, end : String) -> Unit raise SvgError {
 /// and nothing in it is drawn.
 fn box_of(a : Map[String, String]) -> VectorRect? {
   guard a.get("viewBox") is Some(s) else { return None }
-  match numbers(s) {
+  match numbers(s, most=4) {
     [x, y, w, h] if w >= 0 && h >= 0 => Some({ x, y, w, h, })
     _ => None
   }
@@ -570,6 +570,10 @@ fn Builder::style(b : Builder, n : Node) -> Unit raise SvgError {
   }
   for key, v in a {
     n.relative = n.relative || is_relative(key, v)
+  }
+  // Every use of it in another space reads all of it again.
+  if n.relative {
+    n.cost *= 8
   }
 }
 

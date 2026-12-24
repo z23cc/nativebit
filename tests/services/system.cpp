@@ -70,27 +70,29 @@ static void poll(int64_t app, int wait) {
   }
 }
 
-static int expect(const char *step, int64_t app, int64_t q, int id, std::optional<int> expected, bool sleeping = false) {
+// `limit` covers work that another process does, such as Explorer opening a window.
+static int expect(const char *step, int64_t app, int64_t q, int id, std::optional<int> expected, bool sleeping = false,
+                  seconds limit = seconds(8)) {
   char want[16] = "failure";
   if (expected) std::snprintf(want, sizeof(want), "0x%08X", unsigned(*expected));
   std::fprintf(stderr, "[services] %s waiting for ticket=%d expected=%s\n", step, id, want);
   int32_t code = -100;
   auto begin = steady_clock::now();
-  // A missed wake cannot pass by waiting for a polling timeout.
+  // One poll outlasts the limit, so a missed wake cannot pass by waiting for its timeout.
   int ticket = 0;
   milliseconds longest(0);
   while (!ticket) {
     auto before = steady_clock::now();
-    poll(app, 10000);
+    poll(app, static_cast<int>(milliseconds(limit + seconds(2)).count()));
     auto after = steady_clock::now();
     longest = std::max(longest, duration_cast<milliseconds>(after - before));
     ticket = nb_services_take(q, &code);
-    if (after - begin >= seconds(8)) break;
+    if (after - begin >= limit) break;
   }
   std::fprintf(stderr, "[services] %s ticket=%d expected_ticket=%d code=0x%08X expected=%s longest_poll_ms=%lld\n",
                step, ticket, id, unsigned(code), want, static_cast<long long>(longest.count()));
   std::fflush(stderr);
-  assert(steady_clock::now() - begin < seconds(8));
+  assert(steady_clock::now() - begin < limit);
   assert(ticket == id && (!expected || code == *expected));
   if (sleeping) assert(longest >= milliseconds(30));
   poll(app, 0);
@@ -465,7 +467,7 @@ int main(int argc, char **argv) {
   std::ofstream(path) << "throwaway";
   auto s = path.u16string();
   nb_links_send(q, 3, 3, s.data(), static_cast<int>(s.size()));
-  expect("reveal", app, q, 3, 0);
+  expect("reveal", app, q, 3, 0, false, seconds(30));
   assert(fs::exists(path));
   nb_links_send(q, 4, 4, s.data(), static_cast<int>(s.size()));
   expect("trash", app, q, 4, 0);

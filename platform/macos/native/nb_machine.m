@@ -211,7 +211,9 @@ int nb_machine_reason(int64_t app) {
 }
 
 int nb_machine_shell(int op, const uint16_t *src, int n, uint16_t *buf) {
-  if (op == 3) {
+  if (op == 3 || op == 4) {
+    NSString *path = NSBundle.mainBundle.executablePath;
+    if (op == 4) return path && [NSFileManager.defaultManager isExecutableFileAtPath:path];
     NSTask *task = [NSTask new];
     task.executableURL = NSBundle.mainBundle.executableURL;
     return task.executableURL && [task launchAndReturnError:nil];

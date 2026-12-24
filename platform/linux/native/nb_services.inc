@@ -120,6 +120,20 @@ struct Notice : Service {
   int run() {
     if (!state || fields.empty()) return -1;
     auto bus=state->bus;
+    bool silent=op==6;
+    if (silent) op=2;
+    if (op==7 || op==9) return 3;
+    if (op==8) {
+      g_autoptr(GVariant) reply=g_dbus_connection_call_sync(bus,"org.freedesktop.Notifications",
+        "/org/freedesktop/Notifications","org.freedesktop.DBus.Properties","Get",
+        g_variant_new("(ss)","org.freedesktop.Notifications","Inhibited"),
+        G_VARIANT_TYPE("(v)"),G_DBUS_CALL_FLAGS_NO_AUTO_START,1500,nullptr,nullptr);
+      if (!reply) return 3;
+      g_autoptr(GVariant) value=nullptr;
+      g_variant_get(reply,"(v)",&value);
+      if (!g_variant_is_of_type(value,G_VARIANT_TYPE_BOOLEAN)) return 3;
+      return g_variant_get_boolean(value) ? 2 : 1;
+    }
     if (!bus) return -1;
     auto call=[&](const char *method,GVariant *args,const char *type) {
       return g_dbus_connection_call_sync(bus,"org.freedesktop.Notifications",
@@ -137,7 +151,7 @@ struct Notice : Service {
       g_autoptr(GVariant) caps=g_dbus_connection_call_sync(bus,"org.freedesktop.Notifications",
         "/org/freedesktop/Notifications","org.freedesktop.Notifications","GetCapabilities",nullptr,
         G_VARIANT_TYPE("(as)"),G_DBUS_CALL_FLAGS_NONE,3000,nullptr,&error);
-      if (!caps) return g_error_matches(error,G_DBUS_ERROR,G_DBUS_ERROR_SERVICE_UNKNOWN) ? viaPortal() : -1;
+      if (!caps) return g_error_matches(error,G_DBUS_ERROR,G_DBUS_ERROR_SERVICE_UNKNOWN) ? (silent ? 3 : viaPortal()) : -1;
       g_autoptr(GVariant) list=g_variant_get_child_value(caps,0);
       g_autofree const char **names=g_variant_get_strv(list,nullptr);
       actions=g_strv_contains(names,"actions");
@@ -155,8 +169,11 @@ struct Notice : Service {
         if (actions) g_variant_builder_add(&keys,"s",fields[i+2].c_str());
       }
       CString body(g_markup_escape_text(fields[2].c_str(),-1),g_free);
+      GVariantBuilder hints;
+      g_variant_builder_init(&hints,G_VARIANT_TYPE_VARDICT);
+      if (silent) g_variant_builder_add(&hints,"{sv}","suppress-sound",g_variant_new_boolean(true));
       auto args=g_variant_new("(susssasa{sv}i)",state->name.c_str(),live.count(id) ? live[id] : 0u,
-        "",fields[1].c_str(),markup ? body.get() : fields[2].c_str(),&keys,nullptr,-1);
+        "",fields[1].c_str(),markup ? body.get() : fields[2].c_str(),&keys,&hints,-1);
       auto v=call("Notify",args,"(u)");
       if (v) {
         std::lock_guard<std::mutex> guard(state->lock);
@@ -248,6 +265,9 @@ void nb_notify_send(int64_t q,int ticket,int op,const uint16_t *s,int n) {
   if (worker) g_thread_pool_push(worker,job,nullptr);
   else { job->done(-1); delete job; }
 }
+
+int nb_notify_develop(const uint16_t *,int) { return -1; }
+int nb_notify_ids(void *,int) { return -1; }
 
 int nb_linux_notification_actions() { return notices ? notices->buttons.load() : -1; }
 

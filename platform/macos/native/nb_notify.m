@@ -1,4 +1,5 @@
 @import UserNotifications;
+#import <Intents/INFocusStatusCenter.h>
 #import <AppKit/AppKit.h>
 #include "../../common/nb_services.h"
 
@@ -8,6 +9,32 @@ extern void nb_launch_notification(NSArray<NSString *> *);
 static NbNotifications *owner;
 static NSMutableDictionary<NSString *, UNNotificationCategory *> *categories;
 static UNUserNotificationCenter *center;
+static NSString *delivered;
+
+int nb_notify_develop(const uint16_t *name, int n) { (void)name; (void)n; return -1; }
+
+int nb_notify_ids(uint16_t *buf, int cap) {
+  if (!cap) return 0;
+  NSUInteger n = delivered.length;
+  if (n > (NSUInteger)cap) return 0;
+  [delivered getCharacters:buf range:NSMakeRange(0,n)];
+  delivered = nil;
+  return (int)n;
+}
+
+static int interruptions(void) {
+  if (@available(macOS 12, *)) {
+    if (![NSBundle.mainBundle objectForInfoDictionaryKey:@"NSFocusStatusUsageDescription"]) return 3;
+    NSBundle *framework = [NSBundle bundleWithPath:@"/System/Library/Frameworks/Intents.framework"];
+    Class cls = [framework classNamed:@"INFocusStatusCenter"];
+    INFocusStatusCenter *focus = (INFocusStatusCenter *)[cls defaultCenter];
+    if (focus.authorizationStatus == INFocusStatusAuthorizationStatusAuthorized) {
+      NSNumber *on = focus.focusStatus.isFocused;
+      if (on) return on.boolValue ? 2 : 1;
+    }
+  }
+  return 3;
+}
 
 @implementation NbNotifications
 - (void)userNotificationCenter:(UNUserNotificationCenter *)sender
@@ -58,6 +85,7 @@ static void withdraw(NSArray *ids) {
 void nb_notify_close(void) {
   withdraw(categories.allKeys);
   center.delegate = nil;
+  delivered = nil;
   categories = nil;
   owner = nil;
   center = nil;
@@ -98,7 +126,32 @@ void nb_notify_send(int64_t q, int ticket, int op, const uint16_t *s, int n) {
   nb_services_hold(q);
   void (^done)(int) = ^(int code){ nb_services_done(q, ticket, code); };
   NSString *value = [[NSString alloc] initWithCharacters:s length:n];
-  if (op >= 3) { withdraw(op == 3 ? @[value] : categories.allKeys); return done(1); }
+  if (op == 8) return done(interruptions());
+  if (op == 7) {
+    [center removeAllPendingNotificationRequests];
+    [center removeAllDeliveredNotifications];
+    [categories removeAllObjects];
+    [center setNotificationCategories:[NSSet set]];
+    return done(1);
+  }
+  if (op == 9) {
+    NbNotifications *current = owner;
+    [center getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification *> *items) {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        if (owner != current) return done(-1);
+        NSMutableArray *ids = [NSMutableArray array];
+        for (UNNotification *item in items) {
+          UNNotificationRequest *r = item.request;
+          if ([r.identifier isEqual:r.content.categoryIdentifier]) [ids addObject:r.identifier];
+        }
+        delivered = [ids componentsJoinedByString:@"\n"];
+        if (delivered.length > 65536) { delivered = nil; return done(-2); }
+        done(1);
+      });
+    }];
+    return;
+  }
+  if (op == 3 || op == 4) { withdraw(op == 3 ? @[value] : categories.allKeys); return done(1); }
   if (op == 1) {
     [center requestAuthorizationWithOptions:(UNAuthorizationOptionAlert | UNAuthorizationOptionBadge) completionHandler:^(BOOL granted, NSError *err) {
       done(err ? -(int)(err.code ?: 1) : granted ? 1 : 2);

@@ -294,6 +294,7 @@ moon run --target native apps/catalog_mac
 | 关联文件 | 有 | 桌面路径和 Web 文件句柄键 |
 | 单实例 | 有 | 桌面入口按需启用，转交参数和目录 |
 | 再次打开 | 有 | 桌面用 `manager.hold()` 无窗口驻留，macOS Dock 可触发重开 |
+| 通知历史、静音、免打扰、开发注册 | 部分 | [通知中心](system.md#静音历史和免打扰)，Linux 缺历史，Web 缺免打扰，开发注册限 Windows |
 | 通知、权限、动作、角标、进度、请求注意 | 部分 | [系统通知和应用图标](system.md#系统通知和应用图标)，仅 Mac 支持文字回复，Web 无进度和请求注意。Arrival 新增 Notification 分支 |
 | 应用信息 | 有 | [启动适配器](system.md) 提供名称、版本、构建号、标识符、资源目录和[图标与随包文件](package-app.md) |
 | 系统菜单 | 有 | macOS 原生菜单，Windows 在窗口菜单中调用系统命令，见[系统菜单](README.md#系统菜单) |

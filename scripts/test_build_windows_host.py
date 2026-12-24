@@ -145,7 +145,7 @@ class BuildWindowsHostTests(unittest.TestCase):
             )
             objects = []
             for args in compiles:
-                standard = "/std:c++20" if Path(args[-1]).name in ("nb_win_notify.cpp", "nb_win_share.cpp", "nb_win_playing.cpp", "test_win_playing.cpp", "nb_win_speech.cpp", "test_win_speech.cpp", "nb_win_pdf.cpp") else "/std:c++17"
+                standard = "/std:c++20" if Path(args[-1]).name in ("nb_win_notify.cpp", "test_win_notify.cpp", "nb_win_share.cpp", "nb_win_playing.cpp", "test_win_playing.cpp", "nb_win_speech.cpp", "test_win_speech.cpp", "nb_win_pdf.cpp") else "/std:c++17"
                 self.assertEqual([a for a in args if a.startswith("/std:")], [standard])
                 outputs = [Path(arg.removeprefix("/Fo")) for arg in args if arg.startswith("/Fo")]
                 self.assertEqual(len(outputs), 1, args)

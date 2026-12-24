@@ -2,6 +2,8 @@
 package "z23cc/nativebit/platform/web_services/notify"
 
 // Values
+pub fn center() -> @z23cc/nativebit/services/notify.Center
+
 pub fn notifications() -> @z23cc/nativebit/services/notify.Notifications
 
 // Errors

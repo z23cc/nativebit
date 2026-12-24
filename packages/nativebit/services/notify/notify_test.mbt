@@ -111,3 +111,65 @@ test "unsupported replies, cancellation, reentrancy and close with pending respo
   (api.permission.call)(Read, done) |> ignore
   assert_true(seen is [Err(Absent(Unsupported)), Err(Busy), Err(Closed)])
 }
+
+///|
+test "silent and normal notices share IDs and quota, history survives withdrawal" {
+  let ids = Ref("old\nnew")
+  let ops = []
+  let center = @notify.connect_center(
+    Available,
+    false,
+    (op, _, done) => {
+      ops.push(op)
+      done(Ok(if op == 8 { 2 } else { 1 }))
+    },
+    () => (),
+    history=Some(() => ids.val),
+    focus=true,
+  )
+  let post = (id : String) => @notify.Notice::{
+    id,
+    title: "t",
+    body: "",
+    actions: [],
+  }
+  let results = []
+  for i in 0..<32 {
+    (center.silent.call)(post(i.to_string()), r => results.push(r)) |> ignore
+  }
+  let notes = center.notifications
+  (notes.show.call)(post("0"), r => results.push(r)) |> ignore
+  (notes.show.call)(post("33"), r => results.push(r)) |> ignore
+  assert_true(results[32] is Ok(Granted))
+  assert_true(results[33] is Err(Busy))
+  let history = []
+  (notes.withdraw.call)(All, _ => ()) |> ignore
+  (center.delivered.call)((), r => history.push(r)) |> ignore
+  assert_true(history is [Ok(["old", "new"])])
+  ids.val = "invalid\n"
+  (center.delivered.call)((), r => history.push(r)) |> ignore
+  assert_true(history[1] is Err(Invalid))
+  let policy = []
+  (center.interruptions.call)((), r => policy.push(r)) |> ignore
+  assert_true(policy is [Ok(false)])
+  (center.clear_history.call)((), _ => ()) |> ignore
+  assert_eq(ops[31:].to_owned(), [6, 2, 4, 9, 9, 8, 7])
+  (notes.close)()
+  (center.silent.call)(post("1"), r => results.push(r)) |> ignore
+  assert_true(results[34] is Err(Closed))
+}
+
+///|
+test "no system history or focus API is distinct from an empty list and permission" {
+  let center = @notify.connect_center(
+    Available,
+    false,
+    (_, _, _) => abort("no request"),
+    () => (),
+    history=None,
+    focus=false,
+  )
+  assert_true((center.delivered.status)() is Unsupported)
+  assert_true((center.clear_history.status)() is Unsupported)
+  assert_true((center.interruptions.status)() is Unsupported)
+}

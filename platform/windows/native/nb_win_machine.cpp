@@ -231,11 +231,15 @@ extern "C" int nb_machine_login(int op) {
 }
 
 extern "C" int nb_machine_shell(int op, const wchar_t *, int, void *) {
-  if (op != 3) return -1;
+  if (op != 3 && op != 4) return -1;
   std::wstring path(32768, 0);
   DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
   if (!length || length >= path.size()) return 0;
   path.resize(length);
+  if (op == 4) {
+    DWORD attrs = GetFileAttributesW(path.c_str());
+    return attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY);
+  }
   std::wstring command = L"\"" + path + L"\"";
   STARTUPINFOW start{};
   start.cb = sizeof(start);

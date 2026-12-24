@@ -1,4 +1,5 @@
 import {
+  "moonbitlang/core/encoding/utf16",
   "z23cc/nativebit/services",
   "z23cc/nativebit/services/notify" @api,
   "z23cc/nativebit/platform/services" @desktop,

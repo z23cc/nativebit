@@ -9,8 +9,18 @@ let pending : Ref[((Int32) -> Unit)?] = Ref(None)
 
 ///|
 pub fn notifications() -> @api.Notifications {
+  center().notifications
+}
+
+///|
+fn ids() -> String = "host" "notify_ids"
+
+///|
+pub fn center() -> @api.Center {
   let status = if supported() == 1 { @services.Available } else { Unsupported }
-  @api.connect(
+  @api.connect_center(
+    history=Some(ids),
+    focus=false,
     status,
     false,
     (op, s, done) => {

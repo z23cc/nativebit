@@ -8,6 +8,8 @@ import {
 // Values
 pub fn connect(@services.Status, Bool, (Int32, String, (Result[Int32, @services.Failure]) -> Unit) -> Unit, () -> Unit) -> Notifications
 
+pub fn connect_center(@services.Status, Bool, (Int32, String, (Result[Int32, @services.Failure]) -> Unit) -> Unit, () -> Unit, history~ : (() -> String)?, focus~ : Bool) -> Center
+
 pub fn fake(Permission, (Int32, String) -> Unit) -> Notifications
 
 // Errors
@@ -21,6 +23,14 @@ pub(all) enum Access {
 pub(all) enum Action {
   Button(String, String)
   Reply(String, String)
+}
+
+pub struct Center {
+  notifications : Notifications
+  silent : @services.Op[Notice, Permission]
+  clear_history : @services.Op[Unit, Receipt]
+  delivered : @services.Op[Unit, Array[String]]
+  interruptions : @services.Op[Unit, Bool]
 }
 
 pub(all) struct Notice {

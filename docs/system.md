@@ -172,7 +172,17 @@ let services = h => {
 }
 ```
 
-将 services 传给宿主入口。macOS 由应用独占通知中心委托和分类。裸可执行文件（包括 moon run）返回 Absent(NeedsPackage)。Windows 缺少下列安装条件也返回 NeedsPackage。安装程序须在当前用户的开始菜单 Programs 目录提供 `<AppUserModelID>.lnk`，目标是本程序，属性包含同一 AppUserModelID 和占位 ToastActivatorCLSID。另须注册与 launch.start 一致的协议，命令为 `"程序绝对路径" --nb-url "%1"`。构建和运行都不会写快捷方式或注册表。要回到原进程需启用单实例。旧系统无法保存完整标签时拒绝发送，不截断 ID。
+将 services 传给宿主入口。macOS 由应用独占通知中心委托和分类。裸可执行文件（包括 moon run）返回 Absent(NeedsPackage)。Windows 缺少下列安装条件也返回 NeedsPackage。安装程序须在当前用户的开始菜单 Programs 目录提供 `<AppUserModelID>.lnk`，目标是本程序，属性包含同一 AppUserModelID 和占位 ToastActivatorCLSID。另须注册与 launch.start 一致的协议，命令为 `"程序绝对路径" --nb-url "%1"`。常规构建和运行都不会写快捷方式或注册表。要回到原进程需启用单实例。旧系统无法保存完整标签时拒绝发送，不截断 ID。
+
+### 静音、历史和免打扰
+
+需要这些能力时用 `@native_notify.center(bus, aumid~, scheme~)` 创建一个中心，Web 用 `platform/web_services/notify` 的 `center()`。`let notes = center.notifications` 取得上述接口。所有操作共用一次请求和同一组 ID。
+
+- `(center.silent.call)(notice, done)` 只让本条通知静音。Windows 和 Web 显式要求静音，macOS 原本就不指定声音。Linux 向桌面通知服务传 suppress-sound 提示，是否遵守取决于服务。只有门户或浏览器没有静音功能时返回 `Absent(Unsupported)`。
+- `(center.delivered.call)((), done)` 返回系统仍列出的本应用通知 ID，包括上次会话遗留的通知。结果为空表示查询成功。用 `(center.clear_history.call)((), done)` 在退出账号时清理历史。macOS 清空本应用的待发和已送达通知，Windows 清理当前 AppUserModelID 的 NativeBit 组，Web 清理当前注册下的 `nb:` 标签。Linux 未提供跨会话枚举和清理，返回 `Absent(Unsupported)`。普通的 `withdraw(All)` 继续只撤回本次会话。
+- `(center.interruptions.call)((), done)` 查询系统是否允许打扰。false 表示当前应静默，与通知授权分开。Windows 读取 Shell 状态，Linux 查询通知服务的 Inhibited 属性。macOS 12 起要求应用已有 NSFocusStatusUsageDescription 和专注状态授权，此调用不会申请权限。Web 和无法获知状态的桌面返回 `Absent(Unsupported)`。
+
+Windows 开发时可显式调用 `@native_notify.register_development(bus, "notes")` 取得中心。仅接收 1 到 100 位 ASCII 字母、数字或 `._-`。在当前用户的开始菜单创建 `NativeBit.Dev.notes.lnk`，不覆盖同名项，不注册协议，不支持按钮和点击回调。退出前调用 `(center.notifications.close)()` 删除本次创建的快捷方式。崩溃后遗留的快捷方式会使下次注册返回 Busy，确认归属后可手动删除。其他桌面返回 `Absent(Unsupported)`。
 
 Web 入口使用 `platform/web_services/notify` 的 notifications() 和上节的 events()。显式注册 `./notify-worker.mjs` 并等待 navigator.serviceWorker.ready，已有工作线程的应用应把点击处理并入现有脚本。由 `./js/notify.mjs` 导入 connectNotifications，传 `setup: ctx => connectNotifications(ctx, registration)`，其中已包含 connectLaunch。点击会聚焦现有 index.html 或打开 `index.html?nb-notice=…`。
 
@@ -231,7 +241,7 @@ Web 入口导入 `z23cc/nativebit/platform/web_services/settings` 为 `@web_sett
 
 用 `source.accent()` 读取 0xRRGGBB，没有值时用应用配色。`scope.on_cleanup((source.changes().listen)(changed))` 订阅 `Accent(rgb)`、`MemoryPressure(critical~)` 和 macOS 的 `SpaceChanged`。macOS 读取控件强调色，Windows 读取 DWM 颜色，Linux 先读 GTK 主题，桌面门户提供强调色时优先采用。内存压力来自 macOS 调度源、Windows 低内存通知和 GLib 内存监视器。Windows 只报告警告，Linux 需要桌面提供监视服务。Web 不提供这些系统状态。
 
-在退出投票中读 `source.quit_reason()`。普通退出为 `Interactive`，macOS 可以报告 `Logout`、`Shutdown` 和 `Restart`，Windows 可识别注销，其他关机或重启请求合为 `SessionEnd`。Linux 门户只报告会话结束。未接入时为 `None`。在桌面事件处理中调用 `@device.restart(manager, failed=on_error)`，返回值表示是否开始投票。所有窗口同意并正常结束后，释放单实例服务，以原可执行文件无参数启动新进程。新进程启动失败时调用 on_error，原窗口已关闭。
+在退出投票中读 `source.quit_reason()`。普通退出为 `Interactive`，macOS 可以报告 `Logout`、`Shutdown` 和 `Restart`，Windows 可识别注销，其他关机或重启请求合为 `SessionEnd`。Linux 门户只报告会话结束。未接入时为 `None`。在桌面事件处理中调用 `@device.restart(manager, failed=on_error)`，若可执行文件不存在，返回 false 并保留窗口。返回值表示是否开始投票。所有窗口同意并正常结束后，释放单实例服务，以原可执行文件无参数启动新进程。新进程启动失败时调用 on_error，原窗口已关闭。
 
 在 nativebit.json 设置 `"launch": {"folders": true}`，打包时给 Finder 声明 public.folder，给 Windows 的 associations.reg 增加文件夹右键命令，给 Linux 的桌面入口声明 inode/directory。安装后按打开文件的路径接收文件夹。Web 没有这项关联。
 

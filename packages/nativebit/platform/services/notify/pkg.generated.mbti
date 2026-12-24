@@ -1,12 +1,12 @@
 // Generated file, DON'T EDIT IT
 package "z23cc/nativebit/platform/services/notify"
 
-import {
-  "z23cc/nativebit/platform/services",
-}
-
 // Values
-pub fn notifications(@services.Desktop, aumid? : String, scheme? : String) -> @z23cc/nativebit/services/notify.Notifications
+pub fn center(@z23cc/nativebit/platform/services.Desktop, aumid? : String, scheme? : String) -> @z23cc/nativebit/services/notify.Center
+
+pub fn notifications(@z23cc/nativebit/platform/services.Desktop, aumid? : String, scheme? : String) -> @z23cc/nativebit/services/notify.Notifications
+
+pub fn register_development(@z23cc/nativebit/platform/services.Desktop, String) -> Result[@z23cc/nativebit/services/notify.Center, @z23cc/nativebit/services.Failure]
 
 // Errors
 

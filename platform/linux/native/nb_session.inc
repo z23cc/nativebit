@@ -116,9 +116,12 @@ extern "C" int nb_machine_reason(int64_t h) {
   auto a=reinterpret_cast<App *>(h);
   return a && a->session && a->session->token ? 4 : 0;
 }
+// Remember the original path before an upgrade can add " (deleted)" to the proc link.
+static const CString launchPath(g_file_read_link("/proc/self/exe",nullptr),g_free);
 extern "C" int nb_machine_shell(int op,const char16_t *,int,void *) {
-  if (op!=3) return -1;
-  g_autofree char *exe=g_file_read_link("/proc/self/exe",nullptr);
+  if (op!=3 && op!=4) return -1;
+  auto exe=launchPath.get();
+  if (op==4) return exe && g_file_test(exe,G_FILE_TEST_IS_REGULAR) && access(exe,X_OK)==0;
   char *args[]={exe,nullptr};
   return exe && g_spawn_async(nullptr,args,nullptr,G_SPAWN_DEFAULT,nullptr,nullptr,nullptr,nullptr);
 }

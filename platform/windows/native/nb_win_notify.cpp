@@ -22,6 +22,93 @@ using namespace winrt::Windows::Data::Xml::Dom;
 static std::wstring identity, protocol;
 static std::set<std::wstring> live;
 static bool uninit;
+static std::wstring shortcut, delivered;
+static GUID activator;
+
+static winrt::com_ptr<IShellLinkW> shell_link() {
+  winrt::com_ptr<IShellLinkW> link;
+  winrt::check_hresult(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(link.put())));
+  return link;
+}
+
+static void discard_shortcut() {
+  if (shortcut.empty()) return;
+  try {
+    auto link = shell_link();
+    winrt::check_hresult(link.as<IPersistFile>()->Load(shortcut.c_str(), STGM_READ));
+    PROPVARIANT value{};
+    winrt::check_hresult(link.as<IPropertyStore>()->GetValue(PKEY_AppUserModel_ToastActivatorCLSID, &value));
+    bool ours = value.vt == VT_CLSID && IsEqualGUID(*value.puuid, activator);
+    PropVariantClear(&value);
+    if (ours) {
+      DeleteFileW(shortcut.c_str());
+      SHChangeNotify(SHCNE_DELETE, SHCNF_PATHW, shortcut.c_str(), nullptr);
+    }
+  } catch (...) {}
+  shortcut.clear();
+}
+
+static int create_shortcut(const std::wstring &id, const std::wstring &dir) {
+  wchar_t path[MAX_PATH]{};
+  DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
+  if (!n || n >= MAX_PATH) return E_FAIL;
+  auto link = shell_link();
+  winrt::check_hresult(link->SetPath(path));
+  auto props = link.as<IPropertyStore>();
+  PROPVARIANT value{};
+  winrt::check_hresult(InitPropVariantFromString(id.c_str(), &value));
+  HRESULT hr = props->SetValue(PKEY_AppUserModel_ID, value);
+  PropVariantClear(&value);
+  winrt::check_hresult(hr);
+  GUID guid{};
+  winrt::check_hresult(CoCreateGuid(&guid));
+  winrt::check_hresult(InitPropVariantFromCLSID(guid, &value));
+  hr = props->SetValue(PKEY_AppUserModel_ToastActivatorCLSID, value);
+  PropVariantClear(&value);
+  winrt::check_hresult(hr);
+  winrt::check_hresult(props->Commit());
+  std::wstring file = dir + L"\\" + id + L".lnk";
+  wchar_t temp[MAX_PATH]{};
+  auto persist = link.as<IPersistFile>();
+  if (!GetTempFileNameW(dir.c_str(), L"nbd", 0, temp)) return E_FAIL;
+  hr = persist->Save(temp, FALSE);
+  if (FAILED(hr) || !MoveFileW(temp, file.c_str())) {
+    DeleteFileW(temp);
+    return FAILED(hr) ? hr : -3;
+  }
+  shortcut.swap(file);
+  activator = guid;
+  SHChangeNotify(SHCNE_CREATE, SHCNF_PATHW, shortcut.c_str(), nullptr);
+  return 1;
+}
+
+extern "C" int nb_notify_develop(const wchar_t *s, int n) {
+  if (!identity.empty()) return -3;
+  if (n <= 0 || n > 100) return -2;
+  std::wstring id(s, n);
+  if (id.find_first_not_of(L"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-_") != id.npos) return -2;
+  id = L"NativeBit.Dev." + id;
+  HRESULT hr = RoInitialize(RO_INIT_SINGLETHREADED);
+  if (FAILED(hr) && hr != RPC_E_CHANGED_MODE) return hr;
+  uninit = SUCCEEDED(hr);
+  wchar_t path[MAX_PATH]{};
+  int result = E_FAIL;
+  try {
+    if (SUCCEEDED(SHGetFolderPathW(nullptr, CSIDL_PROGRAMS, nullptr, 0, path)))
+      result = create_shortcut(id, path);
+  } catch (...) { result = winrt::to_hresult().value; }
+  if (result == 1) identity.swap(id);
+  else if (uninit) { RoUninitialize(); uninit = false; }
+  return result;
+}
+
+extern "C" int nb_notify_ids(wchar_t *buf, int cap) {
+  if (cap <= 0 || delivered.size() > static_cast<size_t>(cap)) return 0;
+  int n = static_cast<int>(delivered.size());
+  memcpy(buf, delivered.data(), delivered.size()*sizeof(wchar_t));
+  delivered.clear();
+  return n;
+}
 
 static bool installed(const std::wstring &id, const std::wstring &scheme) {
   wchar_t path[MAX_PATH], target[MAX_PATH], exe[MAX_PATH];
@@ -75,12 +162,47 @@ static void remove_notice(const std::wstring &id) {
   live.erase(id);
 }
 
+static XmlDocument content(const std::wstring &, bool);
 static int submit(int op, const std::wstring &s) {
   if (op == 3) { remove_notice(s); return 1; }
   if (op == 4) { while (!live.empty()) remove_notice(*live.begin()); return 1; }
+  if (op == 7) {
+    ToastNotificationManager::History().RemoveGroup(L"NativeBit", identity);
+    live.clear();
+    return 1;
+  }
+  if (op == 8) {
+    QUERY_USER_NOTIFICATION_STATE state{};
+    HRESULT hr = SHQueryUserNotificationState(&state);
+    if (FAILED(hr)) return hr;
+    return state == QUNS_ACCEPTS_NOTIFICATIONS ? 1 : 2;
+  }
+  if (op == 9) {
+    delivered.clear();
+    for (auto const &note : ToastNotificationManager::History().GetHistory(identity)) {
+      if (note.Group() != L"NativeBit") continue;
+      if (!delivered.empty()) delivered += L'\n';
+      delivered += note.Tag().c_str();
+      if (delivered.size() > 65536) { delivered.clear(); return -2; }
+    }
+    return 1;
+  }
   auto notifier = ToastNotificationManager::CreateToastNotifier(identity);
   if (notifier.Setting() != NotificationSetting::Enabled) return 2;
-  if (op != 2) return 1;
+  if (op != 2 && op != 6) return 1;
+  auto xml = content(s, op == 6);
+  if (!xml) return 3;
+  ToastNotification note(xml);
+  auto id = s.substr(0,s.find(L'\0'));
+  note.Group(L"NativeBit");
+  note.Tag(id);
+  if (std::wstring_view(note.Tag()) != std::wstring_view(id)) return E_INVALIDARG;
+  notifier.Show(note);
+  live.insert(id);
+  return 1;
+}
+
+static XmlDocument content(const std::wstring &s, bool silent) {
   std::vector<std::wstring> fields;
   for (size_t i = 0; i <= s.size();) {
     auto end = s.find(L'\0', i);
@@ -89,10 +211,19 @@ static int submit(int op, const std::wstring &s) {
     i = end+1;
   }
   XmlDocument xml;
-  xml.LoadXml(L"<toast activationType='protocol'><visual><binding template='ToastGeneric'/></visual></toast>");
+  if (protocol.empty() && fields.size() > 3) return nullptr;
+  xml.LoadXml(L"<toast><visual><binding template='ToastGeneric'/></visual></toast>");
   auto toast = xml.DocumentElement();
   const auto launch = protocol + fields[0];
-  toast.SetAttribute(L"launch", launch);
+  if (!protocol.empty()) {
+    toast.SetAttribute(L"activationType", L"protocol");
+    toast.SetAttribute(L"launch", launch);
+  }
+  if (silent) {
+    auto audio = xml.CreateElement(L"audio");
+    audio.SetAttribute(L"silent", L"true");
+    toast.AppendChild(audio);
+  }
   auto binding = xml.SelectSingleNode(L"//binding");
   for (int i : {1, 2}) {
     auto text = xml.CreateElement(L"text");
@@ -110,13 +241,7 @@ static int submit(int op, const std::wstring &s) {
     }
     toast.AppendChild(actions);
   }
-  ToastNotification note(xml);
-  note.Group(L"NativeBit");
-  note.Tag(fields[0]);
-  if (std::wstring_view(note.Tag()) != std::wstring_view(fields[0])) return E_INVALIDARG;
-  notifier.Show(note);
-  live.insert(fields[0]);
-  return 1;
+  return xml;
 }
 
 extern "C" void nb_notify_send(int64_t q, int ticket, int op, const wchar_t *s, int n) {
@@ -132,6 +257,9 @@ extern "C" void nb_notify_close() {
     try { ToastNotificationManager::History().Remove(id, L"NativeBit", identity); } catch (...) {}
   }
   live.clear();
+  discard_shortcut();
+  protocol.clear();
+  delivered.clear();
   identity.clear();
   if (uninit) RoUninitialize();
 }

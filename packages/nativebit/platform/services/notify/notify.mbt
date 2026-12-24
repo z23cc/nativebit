@@ -22,14 +22,51 @@ pub fn notifications(
   aumid~ : String = "",
   scheme~ : String = "",
 ) -> @api.Notifications {
+  center(bus, aumid~, scheme~).notifications
+}
+
+///|
+#borrow(buf)
+extern "C" fn take_ids(buf : Bytes, cap : Int32) -> Int32 = "nb_notify_ids"
+
+///|
+#borrow(id)
+extern "C" fn develop(id : String, n : Int32) -> Int32 = "nb_notify_develop"
+
+///|
+/// Explicit opt-in for a Windows development build. Close before exit to remove its shortcut.
+pub fn register_development(
+  bus : @desktop.Desktop,
+  id : String,
+) -> Result[@api.Center, @services.Failure] {
+  match develop(id, id.length()) {
+    1 => Ok(open_center(bus, 1))
+    -1 => Err(Absent(Unsupported))
+    -2 => Err(Invalid)
+    -3 => Err(Busy)
+    code => Err(Os(code))
+  }
+}
+
+///|
+pub fn center(
+  bus : @desktop.Desktop,
+  aumid~ : String = "",
+  scheme~ : String = "",
+) -> @api.Center {
   let config = aumid + "\u0000" + scheme
   let mode = setup(config, config.length())
+  open_center(bus, mode)
+}
+
+///|
+fn open_center(bus : @desktop.Desktop, mode : Int32) -> @api.Center {
   let status = match mode {
     1 | 2 => @services.Available
     0 => NeedsPackage
     _ => Unsupported
   }
-  @api.connect(
+  @api.connect_center(
     status,
     mode == 2,
     (op, s, done) => {
@@ -45,5 +82,15 @@ pub fn notifications(
       |> ignore
     },
     () => if mode > 0 { shutdown() },
+    focus=true,
+    history=if take_ids(b"", 0) < 0 {
+      None
+    } else {
+      Some(() => {
+        let buf = Bytes::make(131072, 0)
+        let n = take_ids(buf, 65536)
+        @utf16.decode_lossy(buf[:n * 2], endianness=Little)
+      })
+    },
   )
 }

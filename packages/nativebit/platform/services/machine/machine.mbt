@@ -116,6 +116,7 @@ pub fn restart(
   manager : @desktop.SignalWindowManager,
   failed~ : (@services.Failure) -> Unit = _ => (),
 ) -> Bool {
+  guard run(4, "") is Ok(_) else { return false }
   manager.request_guarded_quit(() => {
     manager.on_exit(normal => {
       if normal {

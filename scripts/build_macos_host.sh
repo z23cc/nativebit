@@ -147,6 +147,7 @@ if [[ "${BUILD_TESTS}" -eq 1 ]]; then
     "${OUT}/libnb_host_macos.a" "${FRAMEWORKS[@]}" -o "${OUT}/test_views"
   /usr/bin/clang "${FLAGS[@]}" -I. platform/macos/native/tests/test_search.m \
     "${OUT}/libnb_host_macos.a" "${FRAMEWORKS[@]}" -o "${OUT}/test_search"
+  /usr/bin/clang "${FLAGS[@]}" platform/macos/native/tests/test_notify.m "${FRAMEWORKS[@]}" -o "$OUT/test_notify"
   # The macOS shell suites #include nb_window_macos.m directly, so link every other object.
   for t in test_f3_key_norm test_ax_bridge test_quit test_popups; do
     test_frameworks=("${FRAMEWORKS[@]}")
@@ -171,6 +172,7 @@ if [[ "${RUN_TESTS}" -eq 1 ]]; then
   fi
   "$OUT/test_pdf"
   "${OUT}/test_sound"
+  "$OUT/test_notify"
   "${OUT}/test_hardware"
   "${OUT}/test_text_ranges"
   "${OUT}/test_apple_shared_smoke"

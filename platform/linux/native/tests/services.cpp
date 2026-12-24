@@ -102,6 +102,10 @@ static void method(GDBusConnection *,const char *,const char *,const char *,cons
   } else if (!std::strcmp(name,"Notify")) {
     g_autoptr(GVariant) keys=g_variant_get_child_value(params,5);
     assert(g_variant_n_children(keys)==(shown<2 ? 4 : 0));
+    g_autoptr(GVariant) hints=g_variant_get_child_value(params,6);
+    gboolean silent=false;
+    g_variant_lookup(hints,"suppress-sound","b",&silent);
+    assert(silent==(shown==1));
     uint32_t prior;
     const char *body;
     g_variant_get_child(params,1,"u",&prior);
@@ -144,6 +148,10 @@ static void services(int64_t app) {
   nb_notify_send(q,7,0,nullptr,0);
   wait(0);
   assert(nb_linux_notification_actions()==-1);
+  nb_notify_send(q,8,8,nullptr,0);
+  wait(3);
+  nb_notify_send(q,8,6,reinterpret_cast<const uint16_t *>(withKey),sizeof(withKey)/2-1);
+  wait(3);
   nb_notify_send(q,8,2,reinterpret_cast<const uint16_t *>(withKey),sizeof(withKey)/2-1);
   wait(1);
   std::u16string clicked;
@@ -160,21 +168,26 @@ static void services(int64_t app) {
   g_variant_unref(result);
   auto info=g_dbus_node_info_new_for_xml(
     "<node><interface name='org.freedesktop.Notifications'><method name='GetCapabilities'><arg direction='out' type='as'/></method>"
-    "<method name='Notify'>"
+    "<property name='Inhibited' type='b' access='read'/><method name='Notify'>"
     "<arg type='s'/><arg type='u'/><arg type='s'/><arg type='s'/><arg type='s'/>"
     "<arg type='as'/><arg type='a{sv}'/><arg type='i'/><arg direction='out' type='u'/></method>"
     "<method name='CloseNotification'><arg type='u'/></method></interface></node>",nullptr);
   GDBusInterfaceVTable table{};
   table.method_call=method;
+  table.get_property=[](GDBusConnection *,const char *,const char *,const char *,const char *,GError **,void *){
+    return g_variant_new_boolean(true);
+  };
   auto reg=g_dbus_connection_register_object(bus,"/org/freedesktop/Notifications",info->interfaces[0],
                                               &table,nullptr,nullptr,nullptr);
   assert(reg);
   uint16_t notice[]={'a',0,'T',0,'<','a','>'};
+  nb_notify_send(q,3,8,nullptr,0);
+  wait(2);
   nb_notify_send(q,3,1,nullptr,0);
   wait(0);
   assert(nb_linux_notification_actions()==1);
   for (int i=0;i<2;++i) {
-    nb_notify_send(q,4+i,2,reinterpret_cast<const uint16_t *>(withKey),sizeof(withKey)/2-1);
+    nb_notify_send(q,4+i,i ? 6 : 2,reinterpret_cast<const uint16_t *>(withKey),sizeof(withKey)/2-1);
     wait(1);
   }
   for (auto key:{"default","nb-open"}) {
@@ -241,13 +254,35 @@ int main(int argc,char **argv) {
   if (argc>1 && !strcmp(argv[1],"proc-helper")) return proc_test::helper(argc,argv);
   if (g_getenv("NB_TEST_SECOND") || (argc>1 && !strncmp(argv[1],"--nb-file",9))) return nb_launch_start(std::u16string(80,u'x').c_str(),80)==-1 ? 0 : 1;
   if (auto marker=g_getenv("NB_TEST_RESTART")) return !g_file_set_contents(marker,"ok",2,nullptr);
-  auto marker=std::string(g_get_home_dir())+"/restarted";
-  g_setenv("NB_TEST_RESTART",marker.c_str(),true);
-  assert(nb_machine_shell(3,u"",0,nullptr)==1);
-  g_unsetenv("NB_TEST_RESTART");
-  for (int i=0;i<200 && !g_file_test(marker.c_str(),G_FILE_TEST_EXISTS);++i) g_usleep(10000);
-  assert(g_file_test(marker.c_str(),G_FILE_TEST_EXISTS));
-  assert(nb_machine_shell(1,u"",0,nullptr)==-1);
+  if (argc>1 && !strcmp(argv[1],"restart-helper")) {
+    g_autoptr(GFile) exe=g_file_new_for_path(argv[0]);
+    auto temp=std::string(argv[0])+".new";
+    g_autoptr(GFile) replacement=g_file_new_for_path(temp.c_str());
+    assert(g_file_copy(exe,replacement,G_FILE_COPY_NONE,nullptr,nullptr,nullptr,nullptr));
+    assert(!rename(temp.c_str(),argv[0]));
+    g_autofree auto link=g_file_read_link("/proc/self/exe",nullptr);
+    fprintf(stderr,"replaced binary link: %s\n",link);
+    assert(nb_machine_shell(4,u"",0,nullptr)==1);
+    auto marker=std::string(g_get_home_dir())+"/restarted";
+    g_setenv("NB_TEST_RESTART",marker.c_str(),true);
+    assert(nb_machine_shell(3,u"",0,nullptr)==1);
+    g_unsetenv("NB_TEST_RESTART");
+    for (int i=0;i<200 && !g_file_test(marker.c_str(),G_FILE_TEST_EXISTS);++i) g_usleep(10000);
+    assert(g_file_test(marker.c_str(),G_FILE_TEST_EXISTS));
+    assert(nb_machine_shell(1,u"",0,nullptr)==-1);
+    assert(!unlink(argv[0]));
+    assert(!nb_machine_shell(4,u"",0,nullptr));
+    return 0;
+  }
+  auto helper=std::string(g_get_home_dir())+"/restart";
+  g_autoptr(GFile) current=g_file_new_for_path(argv[0]);
+  g_autoptr(GFile) copy=g_file_new_for_path(helper.c_str());
+  assert(g_file_copy(current,copy,G_FILE_COPY_NONE,nullptr,nullptr,nullptr,nullptr));
+  char arg[]="restart-helper";
+  char *args[]={helper.data(),arg,nullptr};
+  int status=0;
+  assert(g_spawn_sync(nullptr,args,nullptr,G_SPAWN_DEFAULT,nullptr,nullptr,nullptr,nullptr,&status,nullptr) && !status);
+  puts("LINUX_REPLACED_RESTART_PASS");
   files(argv[0]);
   g_set_prgname("NativeBit");
   auto app=nb_host_app_create();

@@ -23,7 +23,7 @@ const registration = {
   async showNotification(title, opts) {
     shown.set(opts.tag, {title, ...opts, close:()=>shown.delete(opts.tag)});
   },
-  async getNotifications({tag}) { return shown.has(tag) ? [shown.get(tag)] : []; },
+  async getNotifications({tag} = {}) { return !tag ? [...shown.values()] : shown.has(tag) ? [shown.get(tag)] : []; },
 };
 const api = connectNotifications(ctx,registration);
 const send = (op, value = "") => new Promise(resolve => api.imports.notify_send(op, value, resolve));
@@ -54,6 +54,19 @@ await send(2,payload);
 await send(2,payload.replace("abc","def"));
 await send(4);
 assert.equal(shown.size,0);
+
+assert.equal(await send(6,payload),3);
+Object.defineProperty(Notification,"prototype",{value:{silent:false}});
+assert.equal(await send(6,payload),1);
+assert.equal(shown.get("nb:abc").silent,true);
+await registration.showNotification("old",{tag:"nb:old"});
+await registration.showNotification("other",{tag:"other"});
+await send(4);
+assert.equal(await send(9),1);
+assert.equal(api.imports.notify_ids(),"old");
+await send(7);
+assert.deepEqual([...shown.keys()],["other"]);
+shown.clear();
 
 globalThis.self = {
   registration, addEventListener(name,f) { assert.equal(name,"notificationclick"); clicks = f; },

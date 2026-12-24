@@ -216,3 +216,37 @@ test("panel releases targets, old commands and cover URLs on every owner change"
   assert.equal(session.playbackState,"none");
   assert.equal(wakes,2);
 });
+
+test("speech uses real UTF-16 starts, derives missing ends and drops late events", () => {
+  class Utterance { constructor(text) { this.text = text; } }
+  Utterance.prototype.onboundary = null;
+  const said = [], turns = [];
+  const engine = {
+    speak(u) { said.push(u); }, cancel() { turns.push("stop"); },
+    pause() { turns.push("pause"); }, resume() { turns.push("resume"); },
+    getVoices: () => [{name:"Test",lang:"en-US",voiceURI:"test"}],
+  };
+  const win = {speechSynthesis:engine, SpeechSynthesisUtterance:Utterance, Intl};
+  const doc = {defaultView:win,addEventListener(){},removeEventListener(){}};
+  const host = connectSound({canvas:{ownerDocument:doc},wake(){}});
+  const {speaker,say,speech_cmd:cmd} = host.imports;
+  assert.equal(cmd(0,0),7);
+  assert.equal(speaker(0),"test\tTest\ten-US");
+  const h = say("Red 🐦 blue sky.","test",1.5,.75,.5);
+  const u = said[0];
+  assert.deepEqual([u.voice.name,u.rate,u.pitch,u.volume],["Test",1.5,.75,.5]);
+  u.onboundary({charIndex:4,charLength:2});
+  u.onboundary({charIndex:7});
+  u.onboundary({name:"sentence",charIndex:12});
+  u.onboundary({name:"word"});
+  assert.deepEqual([cmd(h,0),cmd(h,0),cmd(h,0),cmd(h,0)],[6<<16|4,11<<16|7,1,0]);
+  cmd(h,1); cmd(h,2); cmd(h,3);
+  const next = say("Hello","",1,1,1);
+  u.onboundary({charIndex:12});
+  u.onend();
+  assert.equal(cmd(next,0),0);
+  host.dispose();
+  assert.deepEqual(turns,["pause","resume","stop","stop"]);
+  delete win.speechSynthesis;
+  assert.equal(cmd(0,0),0);
+});

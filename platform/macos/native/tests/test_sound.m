@@ -1,15 +1,47 @@
+#import "../nb_speech.m"
 #import "../nb_playing.m"
 #import "../nb_sound.m"
 #include <assert.h>
 #include "../../../../tests/sound/capture_test.h"
 
 static dispatch_semaphore_t wake;
+static void testSpeech(void) {
+    assert(nb_speech_cmd(0,0) == 7);
+    unichar row[2048];
+    assert(nb_speaker(0,row) > 0);
+    AVSpeechSynthesisVoice *en = [AVSpeechSynthesisVoice voiceWithLanguage:@"en-US"];
+    AVSpeechUtterance *u = utterance(@"Red 🐦 blue sky.",en.identifier,1,1.25,0.5);
+    assert(u.voice && u.pitchMultiplier == 1.25 && u.volume == .5);
+    NBSpeech *s = [NBSpeech new];
+    static atomic_int frames, finished;
+    [s->engine writeUtterance:u toBufferCallback:^(AVAudioBuffer *buffer) {
+        unsigned n = ((AVAudioPCMBuffer *)buffer).frameLength;
+        if (n > 1) frames += n; else finished = 1;
+    }];
+    for (int i=0; i<400 && !finished; i++)
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
+    assert(frames && finished);
+    int64_t h = (int64_t)(__bridge_retained void *)s;
+    int code, words = 0;
+    bool blue = false;
+    while ((code = nb_speech_cmd(h,0)) > 0) {
+        words++;
+        blue |= code == ((11<<16)|7);
+    }
+    printf("MAC_SPEECH_BUFFER frames=%d words=%d blue=%d\n",frames,words,blue);
+    if (words) assert(blue);
+    [s speechSynthesizer:s->engine willSpeakRangeOfSpeechString:NSMakeRange(7,4) utterance:u];
+    assert(nb_speech_cmd(h,0) == ((11<<16)|7));
+    nb_speech_cmd(h,3);
+}
 void nb_panel_wake(int64_t h) { assert(h == 1); dispatch_semaphore_signal(wake); }
 
 // Test the actual callback and upload path, without constructing an audio graph.
 int main(void) {
     @autoreleasepool {
         test_capture_ring();
+        testSpeech();
         pending = [NSMutableArray array];
         NSMutableArray *old = pending;
         app = 1;

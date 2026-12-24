@@ -100,3 +100,20 @@ let result = panel.publish(Track(audio), "散步", "北岸", [
 桌面传入应用句柄，在销毁宿主前释放面板作用域。把单调纳秒时钟传给 `Audio::new`。收到唤醒时在 UI 线程先推进播放器，再调用 `panel.step()`。媒体键会主动唤醒，即使暂停也无需定时器。每次最多处理一条，返回 `Some(处理函数的结果)` 或 `None`。支持 Play、Pause、Stop、Previous、Next 和 Seek（秒）。未注册的操作会禁用，Web 移除对应处理器。macOS 向系统报告是否成功入队，Windows 和 Web 没有逐条回执。
 
 `publish` 在宿主不可用时返回 `Err(Unsupported)`。用 `panel.capabilities()` 与 `MediaKey::bit()` 检查当前可用的操作，64、128、256 分别表示元数据、封面、进度。没有来源时为零。Chromium 和 WebKit 可以暴露 Media Session API，但仅用 Web Audio 混音时不能保证出现系统面板，故声部返回不支持。音轨用 HTML 音频元素，能力位表示浏览器接受了设置，系统是否实际显示仍由浏览器决定。
+
+## 朗读
+
+用 `@sound.Speech::new(scope, @device.speech())`，Web 用 `@web_sound.speech()`。在用户操作中调用 `speak`，同一实例朗读时再次调用返回 `Busy`。浏览器可能需要用户手势，声音列表也可能稍后才就绪。用 `voices()` 读取标识、名称和语言，选中的条目传给 `voice`，省略则用系统默认声音。
+
+```moonbit
+let result = speech.speak(text, rate=1.0, pitch=1.0, volume=0.8, on_word=word => {
+  match word {
+    Some(r) => current.set(text[r.start:r.end].to_owned())
+    None => current.set("")
+  }
+})
+```
+
+原文最长 32,767 个 UTF-16 单元。语速和音高为 0.5–2，音量为 0–1。读到词首时回调给出原文的 UTF-16 半开区间，重复区间只通知一次。浏览器只给起点时按原文分词补足终点。缺少位置或结束时为 `None`，没有边界的声音不会产生高亮。不要用朗读时长估算词的位置。
+
+朗读期间在 UI 线程定期调用 `speech.step()`，`Ok(true)` 表示仍在处理，`Ok(false)` 表示结束。用 `pause(true)` 暂停、`pause(false)` 恢复、`stop()` 取消。销毁作用域自动停止。Web 的暂停和取消作用于页面的语音队列，应用应共用一个实例。能力位 `capabilities()` 中 1 表示朗读、2 表示暂停和恢复、4 表示可接收边界事件，具体取决于声音。不支持时操作返回 `Unsupported`。测试传入假的 `SpeechPort`，不要用音量为零代替离线渲染。

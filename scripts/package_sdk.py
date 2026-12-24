@@ -269,6 +269,8 @@ REQUIRED = {
     "docs/images.md",
     "docs/effects.md",
     "docs/sound.md",
+    "platform/windows/native/nb_win_speech.cpp", "platform/macos/native/nb_speech.m",
+    *(f"packages/nativebit/{p}/speech.mbt" for p in ("sound", "platform/sound", "platform/web_sound")),
     "platform/windows/native/nb_win_playing.cpp",
     "platform/macos/native/nb_playing.m",
     *(f"packages/nativebit/{p}/panel.mbt" for p in ("sound", "platform/sound", "platform/web_sound")),

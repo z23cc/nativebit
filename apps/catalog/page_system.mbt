@@ -324,6 +324,30 @@ fn system_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
       |> ignore
     },
   )
+  d.section(sc, page, "Speech", "Step through word boundaries without sound.", body => {
+    let words = [4 << 16, (9 << 16) | 5, (16 << 16) | 10]
+    let i = Ref(0)
+    let text = "Blue moon rising"
+    let line = sc.signal(text)
+    let speech = @sound.Speech::new(sc, {
+      voice: _ => "",
+      begin: (_, _, _, _, _) => 1L,
+      command: (h, _) => if h == 0L { 5 } else { words[i.val] },
+    })
+    speech.speak(text, on_word=w => {
+      if w is Some(r) {
+        line.set("\{text[:r.start]}[\{text[r.start:r.end]}]\{text[r.end:]}")
+      }
+    })
+    |> ignore
+    speech.step() |> ignore
+    d.note(sc, body, () => line.get())
+    d.ui.button(sc, body, 31333UL, () => "Next word", () => {
+      i.val = (i.val + 1) % 3
+      speech.step() |> ignore
+    })
+    |> ignore
+  })
 }
 
 ///|

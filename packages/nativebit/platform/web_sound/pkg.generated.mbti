@@ -10,6 +10,8 @@ pub fn microphone() -> @sound.InputPort
 
 pub fn panel() -> @sound.PanelPort
 
+pub fn speech() -> @sound.SpeechPort
+
 pub fn web_sound() -> @sound.Port
 
 // Errors

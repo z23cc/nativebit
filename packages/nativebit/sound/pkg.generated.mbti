@@ -193,8 +193,35 @@ pub(all) enum Source {
   Voice(Voice)
 }
 
+pub struct Speaker {
+  id : String
+  name : String
+  language : String
+}
+
+type Speech
+pub fn Speech::capabilities(Self) -> Int32
+pub fn Speech::new(@signal.Scope, SpeechPort) -> Self
+pub fn Speech::pause(Self, Bool) -> Result[Unit, Failure]
+pub fn Speech::speak(Self, String, voice? : Speaker, rate? : Double, pitch? : Double, volume? : Double, on_word? : (Word?) -> Unit) -> Result[Unit, Failure]
+pub fn Speech::step(Self) -> Result[Bool, Failure]
+pub fn Speech::stop(Self) -> Unit
+pub fn Speech::voices(Self) -> Array[Speaker]
+
+pub(all) struct SpeechPort {
+  voice : (Int32) -> String
+  begin : (String, String, Double, Double, Double) -> Int64
+  command : (Int64, Int32) -> Int32
+}
+
 type Voice
 pub fn Voice::stop(Self) -> Unit
+
+#derive(Eq, @debug.Debug)
+pub struct Word {
+  start : Int32
+  end : Int32
+}
 
 // Type aliases
 

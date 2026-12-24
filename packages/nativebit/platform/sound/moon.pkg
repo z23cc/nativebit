@@ -1,4 +1,5 @@
 import {
+  "moonbitlang/core/encoding/utf16",
   "z23cc/nativebit/sound" @api,
 }
 

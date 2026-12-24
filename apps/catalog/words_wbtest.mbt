@@ -749,9 +749,11 @@ test "only application text remains in Latin script across the catalog" {
       #|Notify
       #|Online
       #|Reveal
+      #|Speech
       #|#2786da
       #|Seconds
       #|Open URL
+      #|Next word
       #|Open file
       #|Tray icon
       #|Add recent
@@ -770,6 +772,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Choose an action
       #|No pending update
       #|Window preferences
+      #|[Blue] moon rising
       #|0 / 12 s · Sound on
       #|No recent documents
       #|TW · Sun · 12h · 100%
@@ -784,6 +787,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Simulate a sample and save it in memory.
       #|Simulated permission and app indicators.
       #|Simulated tray. Show it, then pause sync.
+      #|Step through word boundaries without sound.
       #|Switch profiles here without changing the system.
       #|Simulated here; a phone reports the real safe area and keyboard.
       #|== fonts ==

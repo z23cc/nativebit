@@ -206,6 +206,7 @@ moon run --target native apps/catalog_mac
 | 从右到左布局 | 部分 | [显式绑定窗口或子树方向](language.md#阅读方向)，支持行、换行、网格、文字对齐、滚动、弹层和混排段向、视觉光标和跨方向选区，横向控件、冻结列、抽屉和菜单按当前方向响应键盘与拖动 |
 | 声音 | 部分 | [应用静音、系统提示音、静默回放、桌面和 Web 短音效混音、分组音量、压缩格式、长音轨和麦克风录音](sound.md)，Web 无系统提示音 |
 | 正在播放和媒体键 | 有 | [macOS、Windows 与 Web 的主动发布和可用指令](sound.md#正在播放和媒体键)，Web 仅音轨 |
+| 朗读 | 有 | [三端语音合成、选声、暂停和词边界](sound.md#朗读)，边界取决于声音 |
 | 应用更新 | 部分 | 可[发布、检查、下载、校验和解包更新](package-app.md)，支持进度和取消。macOS 和 Windows 支持安装、重启和失败回退 |
 | 测试替身 | 有 | [`@http.fake`](phase7.md#71-http) 记录请求，由测试给出头、正文和结束 |
 | 剪贴板图片与文件 | 有 | [`copy_data` 和 `on_paste_data`](rich-editor.md#复制与粘贴) 读写 PNG 和桌面文件路径，可附文字，上限 64 MiB。Web 文件只读，`ClipData` 穷举匹配需补 `WebFiles` |

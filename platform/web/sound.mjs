@@ -5,6 +5,7 @@ export function connectSound(context) {
   const doc = context.canvas.ownerDocument;
   const win = doc.defaultView;
   const mic = inputs(win);
+  const speech = speechOutput(win, () => context.wake());
   const panel = nowPlaying(win, () => context.wake());
   const devices = win.navigator?.mediaDevices;
   const apps = new Map();
@@ -119,6 +120,7 @@ export function connectSound(context) {
   return {
     imports: {
       ...mic.imports,
+      ...speech.imports,
       panel_send: panel.panel_send, panel_poll: panel.panel_poll,
       sound_open() {
         const id = ++serial;
@@ -232,6 +234,7 @@ export function connectSound(context) {
     },
     dispose() {
       panel.clear();
+      speech.close();
       mic.dispose();
       for (const event of gestures) doc.removeEventListener(event, unlock, true);
       devices?.removeEventListener("devicechange", changed);
@@ -417,4 +420,73 @@ function nowPlaying(win, wake) {
     } catch { clear(); return 0; }
   }
   return { panel_send, panel_poll: () => pending?.shift() ?? -64, clear };
+}
+
+function speechOutput(win, wake) {
+  let serial = 0, active;
+  function close() {
+    if (!active) return;
+    const ended = active.done;
+    active = null;
+    if (!ended) win.speechSynthesis.cancel();
+  }
+  return {close, imports: {
+    speaker(i) {
+      const v = win.speechSynthesis?.getVoices()[i];
+      return v ? [v.voiceURI,v.name,v.lang].join("\t") : "";
+    },
+    say(text, id, rate, pitch, volume) {
+      const engine = win.speechSynthesis;
+      if (active || !engine || engine.speaking || engine.pending) return 0;
+      try {
+        const u = new win.SpeechSynthesisUtterance(text);
+        if (id) {
+          const voice = engine.getVoices().find(v => v.voiceURI === id);
+          if (!voice) return 0;
+          u.voice = voice;
+          u.lang = voice.lang;
+        }
+        Object.assign(u, {rate,pitch,volume});
+        const a = active = {id: ++serial, queue: [], done: false};
+        const emit = code => {
+          if (active !== a || a.done) return;
+          a.done = code < 0;
+          a.queue.push(code);
+          wake();
+        };
+        let words;
+        u.onboundary = e => {
+          if (e.name === "sentence") return;
+          const i = e.charIndex;
+          if (!Number.isInteger(i) || i < 0 || i >= text.length) return emit(1);
+          let n = e.charLength;
+          if (!n) {
+            if (win.Intl?.Segmenter) {
+              words ??= new win.Intl.Segmenter(undefined, {granularity:"word"}).segment(text);
+              const s = words.containing(i);
+              n = s.index + s.segment.length - i;
+            } else n = text.slice(i).match(/^[\p{L}\p{M}\p{N}]+|^./u)?.[0].length;
+          }
+          emit(n > 0 && i + n <= text.length ? ((i+n) << 16) | i : 1);
+        };
+        u.onend = () => emit(-1);
+        u.onerror = () => emit(-2);
+        engine.speak(u);
+        return a.id;
+      } catch { active = null; return 0; }
+    },
+    speech_cmd(id, op) {
+      const engine = win.speechSynthesis, Utterance = win.SpeechSynthesisUtterance;
+      if (!id) return engine?.speak && Utterance ? 1 | (engine.pause && engine.resume ? 2 : 0) |
+        ("onboundary" in Utterance.prototype ? 4 : 0) : 0;
+      if (!active || active.id !== id) return op ? 0 : -2;
+      if (!op) return active.queue.shift() ?? 0;
+      try {
+        if (op === 3) close();
+        else if (op === 1) engine.pause();
+        else engine.resume();
+        return 1;
+      } catch { return 0; }
+    },
+  }};
 }

@@ -15,6 +15,21 @@ for (const engine of engines) {
     await page.goto("https://audio.test/");
     await page.addScriptTag({ content: source.replace("export function", "function") });
     // Never play through a real device. Only hosted runners may set system metadata.
+    const speech = await page.evaluate(() => {
+      if (!window.SpeechSynthesisUtterance) return null;
+      let u;
+      const speechSynthesis = {speak(v){ u = v; }, cancel(){}};
+      const host = speechOutput({SpeechSynthesisUtterance,Intl,speechSynthesis},()=>{});
+      const api = host.imports;
+      const h = api.say("Red 🐦 blue sky.", "", 1, 1, .5);
+      if (!h) throw Error("utterance");
+      u.onboundary({name:"word",charIndex:7});
+      const code = api.speech_cmd(h,0);
+      host.close();
+      return [api.speech_cmd(0,0),code];
+    });
+    console.log(engine.name(),"speech",speech);
+    if (speech) assert.equal(speech[1],(11 << 16) | 7);
     const panel = await page.evaluate(hosted => {
       const element = document.createElement("audio");
       const api = nowPlaying(window, () => {});

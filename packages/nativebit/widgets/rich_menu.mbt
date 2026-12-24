@@ -55,21 +55,16 @@ pub fn match_entries(
 fn opens_question(text : @richdoc.Inlines, at : Int32) -> Bool {
   let text = text.text()
   match text.get_char(@graphemes.prev_boundary(text, at)) {
-    // An atom is U+FFFC.
+    // An atom, Han with its radicals, punctuation and kana, and the wide forms without digits and
+    // Latin letters.
     Some(' ' | '\t' | '\n' | '(' | '[' | '{' | '\u{FFFC}')
-    // Han and its radicals.
     | Some('\u{2E80}'..<='\u{2FDF}' | '\u{3400}'..<='\u{4DBF}')
     | Some('\u{4E00}'..<='\u{9FFF}' | '\u{F900}'..<='\u{FAFF}')
     | Some('\u{20000}'..<='\u{3FFFD}')
     | Some('\u{3000}'..<='\u{30FF}' | '\u{31F0}'..<='\u{31FF}')
     | Some('\u{FE30}'..<='\u{FE4F}' | '\u{1B000}'..<='\u{1B16F}')
     | Some('\u{FF01}'..<='\u{FF0F}' | '\u{FF1A}'..<='\u{FF20}')
-    | Some(
-      '\u{FF3B}'..<='\u{FF40}'
-      // Punctuation and kana.
-      // The wide forms, but not of digits and Latin letters.
-      | '\u{FF5B}'..<='\u{FF9F}',
-    ) => true
+    | Some('\u{FF3B}'..<='\u{FF40}' | '\u{FF5B}'..<='\u{FF9F}') => true
     _ => false
   }
 }
@@ -255,10 +250,11 @@ fn menu_event(ev : @signal.KeyInput) -> SelectEvent? {
 /// list that is there already.
 ///
 /// The mark opens the list at the start of a block or after a space, a bracket, a mention or a
-/// Chinese or Japanese character, and not in code. Text of an input method opens nothing, and does
-/// not count before it is settled. The focus stays in the editor. Up, Down, Page Up and Page Down
-/// move the active entry, and Return, Tab or a click picks it. Escape, a press elsewhere and moving
-/// the caret away close the list, and what was typed stays.
+/// Chinese or Japanese character, and not in code or a link. Text of an input method opens nothing,
+/// and nothing is picked before it is settled. The focus stays in the editor. Up, Down, Page Up and
+/// Page Down move the active entry, and Return, Tab or a click picks it. Escape, a press elsewhere,
+/// moving the caret away and a change that others make to the query close the list, and what was
+/// typed stays. The list is not shown while the mark is out of sight.
 ///
 /// AX: the field owns the list, which is named `label`.
 ///

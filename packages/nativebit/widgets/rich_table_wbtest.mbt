@@ -602,5 +602,31 @@ test "a drag of the line after a cell makes its column wider in every row, as on
     page.driver.push_pointer(x + 60.0 * out, y, Up, now_ns=page.now_ns)
     assert_eq(widths(), [None, None])
     assert_eq(editor.spot(), "[2,0 2,1]")
+    // The lines that come back are those of the columns that are there now.
+    page.locked.set(false)
+    page.frame()
+    editor.select(editor.in_table(0, 0, 0), editor.in_table(0, 0, 0)) |> ignore
+    for _ in 0..<2 {
+      assert_true(editor.run(Table(AddColumn(after=false))))
+      page.frame()
+    }
+    page.locked.set(true)
+    page.frame()
+    page.locked.set(false)
+    page.frame()
+    let last = rect(2)
+    let ids = () => {
+      guard editor.doc.block(0).unwrap().body is Table(table) else { return [] }
+      table.columns.iter().map(column => (column.id, column.width)).collect()
+    }
+    let third = ids()[2].0
+    let x = if is_rtl { last.x - 12.5 } else { last.x + last.w + 11.5 }
+    page.driver.push_pointer(x, y, Down, now_ns=page.now_ns)
+    page.driver.push_pointer(x - 20.0 * out, y, Move, now_ns=page.now_ns)
+    page.driver.push_pointer(x - 20.0 * out, y, Up, now_ns=page.now_ns)
+    assert_eq(
+      ids().filter(column => column.1 is Some(_)).map(column => column.0),
+      [third],
+    )
   }
 }

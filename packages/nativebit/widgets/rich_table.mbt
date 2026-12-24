@@ -267,7 +267,7 @@ fn RichRows::table_row(
       )
       |> ignore
       @signal.show_in(sc, box, () => !(self.read_only)(), sc => {
-        self.column_border(sc, id, grid, box, now.columns[k.peek()].id)
+        self.column_border(sc, id, grid, box, now.columns[first].id)
       })
       box
     },

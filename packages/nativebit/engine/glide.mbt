@@ -14,6 +14,9 @@ priv struct GlideItem {
   id : StableId
   track : MotionTrack
   shared : UInt64
+  shared_group : UInt64
+  fade : (SharedScale, Bool)?
+  mut blend : (Blend, SharedBox)?
   returning : Bool
   mut visible : Bool
   mut enter : Bool
@@ -26,14 +29,16 @@ priv struct Projection {
   rect : LayoutRect
   alpha : Float
   clip : Bool
+  stack : PictureStack?
+  corners : @nb.Corners?
 }
 
 ///|
 struct Glides {
   scene : Scene
   items : Map[Int32, GlideItem]
-  mut previous : Map[(UInt64, UInt64), SharedBox?]
-  mut destinations : Map[(UInt64, UInt64), SharedBox?]
+  mut previous : Map[(UInt64, UInt64, UInt64), SharedBox?]
+  mut destinations : Map[(UInt64, UInt64, UInt64), SharedBox?]
   sources : Map[Int32, (@nb.Rect, Float)]
   claimed : Map[Int32, Bool]
   ghosts : Array[Ghost]
@@ -70,9 +75,14 @@ pub fn Glides::watch(
   id : StableId,
   curve : Curve,
   shared~ : UInt64 = 0UL,
+  shared_group~ : UInt64 = 0UL,
+  fade? : SharedScale,
+  clip~ : Bool = true,
 ) -> Bool {
   let scene = self.scene
-  guard scene.is_valid(id) && MotionTrack::to(0, 0, 1, curve) is Some(track) else {
+  guard (fade is None || shared != 0) &&
+    scene.is_valid(id) &&
+    MotionTrack::to(0, 0, 1, curve) is Some(track) else {
     return false
   }
   if self.items.get(id.idx) is Some(item) && item.id == id {
@@ -84,6 +94,9 @@ pub fn Glides::watch(
     id,
     track,
     shared,
+    shared_group,
+    fade: fade.map(mode => (mode, clip)),
+    blend: None,
     visible: true,
     returning: false,
     enter,
@@ -140,8 +153,15 @@ fn GlideItem::sample(
         _ => (target, 1.0F, now)
       }
   }
-  if !still && (from != target || initial != 1) {
-    let (p, _, done) = self.track.sample(
+  let fade_only = still && self.blend is Some(_)
+  let from = if fade_only { target } else { from }
+  if (!still || fade_only) && (from != target || initial != 1) {
+    let track = if fade_only {
+      MotionTrack::to(0, 0, 1, Timed(100, Linear)).unwrap()
+    } else {
+      self.track
+    }
+    let (p, _, done) = track.sample(
       if now >= start {
         now - start
       } else {
@@ -177,13 +197,16 @@ pub fn Glides::stage(
   now : UInt64,
   viewport : (Float, Float),
   still : Bool,
+  project~ : Bool = true,
 ) -> Bool {
   let scene = self.scene
   self.next = viewport
-  let still = still || (self.viewport is Some(old) && old != viewport)
+  let still = still ||
+    !project ||
+    (self.viewport is Some(old) && old != viewport)
   self.draw.clear()
   let dead = []
-  self.pair(still)
+  self.pair(still, project && self.viewport == Some(viewport))
   let mut moving = self.stage_exits(now, still)
   for slot, item in self.items {
     if !scene.is_valid(item.id) {
@@ -221,6 +244,8 @@ pub fn Glides::stage(
         rect,
         alpha: s.alpha,
         clip: r.w != rect.w || r.h != rect.h,
+        stack: self.mix(item, s),
+        corners: None,
       }
     }
   }
@@ -240,7 +265,13 @@ pub fn Glides::accept(self : Glides) -> Unit {
     let i = unpack_stable_id(pk).idx
     let frame = self.draw
       .get(i)
-      .unwrap_or({ rect: self.scene.rects[i], alpha: 1, clip: false, })
+      .unwrap_or({
+        rect: self.scene.rects[i],
+        alpha: 1,
+        clip: false,
+        stack: None,
+        corners: None,
+      })
     self.exits[pk] = (entry.0, frame)
   }
   for _, item in self.items {

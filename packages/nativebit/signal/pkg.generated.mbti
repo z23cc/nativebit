@@ -1359,7 +1359,7 @@ pub fn WorkbenchExt::detach(Self, ExtPart) -> Unit
 pub fn WorkbenchExt::driver(Self) -> SceneDriver
 pub fn WorkbenchExt::effective_caps(Self) -> UInt32
 pub fn WorkbenchExt::exit(Self, NodeHandle, @engine.Curve) -> Bool
-pub fn WorkbenchExt::glide(Self, NodeHandle, @engine.Curve, shared? : UInt64) -> Bool
+pub fn WorkbenchExt::glide(Self, NodeHandle, @engine.Curve, shared? : UInt64, shared_group? : UInt64, fade? : @engine.SharedScale, clip? : Bool) -> Bool
 pub fn WorkbenchExt::held_icons(Self) -> Int32
 pub fn WorkbenchExt::host_caps(Self) -> UInt32
 pub fn WorkbenchExt::install(Self) -> Bool

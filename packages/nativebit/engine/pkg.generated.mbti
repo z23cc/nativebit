@@ -969,8 +969,8 @@ pub fn Glides::hold(Self, StableId, () -> Unit) -> Bool
 pub fn Glides::leave(Self, StableId) -> Unit
 pub fn Glides::new(Scene) -> Self
 pub fn Glides::on_exit(Self, StableId, Curve) -> Bool
-pub fn Glides::stage(Self, UInt64, (Float, Float), Bool) -> Bool
-pub fn Glides::watch(Self, StableId, Curve, shared? : UInt64) -> Bool
+pub fn Glides::stage(Self, UInt64, (Float, Float), Bool, project? : Bool) -> Bool
+pub fn Glides::watch(Self, StableId, Curve, shared? : UInt64, shared_group? : UInt64, fade? : SharedScale, clip? : Bool) -> Bool
 
 #derive(Eq, @debug.Debug)
 pub(all) enum GridRepeat {
@@ -1869,6 +1869,12 @@ pub(all) struct ShapedParagraph {
   width_pt : Float
   height_pt : Float
   lines : Array[ShapedLine]
+}
+
+pub(all) enum SharedScale {
+  Fit
+  Cover
+  Unscaled
 }
 
 #derive(Eq, @debug.Debug)

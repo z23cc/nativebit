@@ -208,4 +208,77 @@ fn disclosure_page(
     )
     |> ignore
   })
+  section("Boarding pass", "Open the pass, then fold it during the fade.", body => {
+    let opened = sc.signal(false)
+    let stage = ui.surface(sc, body, layout={
+      ..@engine.LayoutStyle::default().with_h(Pt(112)),
+      flex_shrink: 0,
+      justify_content: Center,
+    })
+    @signal.for_each_in(
+      sc,
+      stage,
+      () => if opened.get() { [1251UL] } else { [1250UL] },
+      (s, k) => {
+        let full = k == 1251
+        let pass = @signal.NodeHandle::box(
+          s,
+          ui.driver.scene(),
+          k,
+          layout={
+            ..@engine.LayoutStyle::default()
+            .with_w(Pt(if full { 216 } else { 126 }))
+            .with_h(Pt(if full { 96 } else { 56 })),
+            align_self: if full {
+              End
+            } else {
+              Start
+            },
+            justify_content: Center,
+            align_items: Center,
+            gap: 6,
+          },
+          paint={
+            ..@engine.PaintStyle::default(),
+            bg: if full {
+              @nb.Color::rgb(25, 92, 100)
+            } else {
+              @nb.Color::rgb(52, 69, 170)
+            },
+            radius: @nb.Corners::all(if full { 12 } else { 28 }),
+          },
+        )
+        motion.glide(
+          pass,
+          Timed(400, InOut),
+          shared=1250UL,
+          shared_group=12UL,
+          fade=Fit,
+        )
+        |> ignore
+        let line = (title : String, size : Float) => {
+          ui.text(s, pass, () => title, size~, color=_ => {
+            @nb.Color::rgb(255, 255, 255)
+          })
+          |> ignore
+        }
+        if full {
+          line("Central to Harbor", 18)
+          line("08:30    ·    Seat 14A", 14)
+        } else {
+          line("Express  82", 14)
+        }
+        pass
+      },
+    )
+    ui.button(
+      sc,
+      body,
+      1252UL,
+      () => if opened.get() { "Fold pass" } else { "Open pass" },
+      () => opened.update(v => !v),
+      primary=true,
+    )
+    |> ignore
+  })
 }

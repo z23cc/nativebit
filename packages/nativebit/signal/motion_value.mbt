@@ -113,7 +113,7 @@ fn WorkbenchExt::motion_book(self : WorkbenchExt) -> MotionBook {
         }
       }
       if m.glides is Some(g) {
-        if g.stage(now, d.viewport(), still || !project) {
+        if g.stage(now, d.viewport(), still, project~) {
           m.wake = true
           m.draw = Some((w, h, s, c, caps, revs) => {
             g.encode(w, h, s, c, caps, revs)
@@ -395,13 +395,17 @@ fn MotionValue::add_binding(
 
 ///|
 /// Glide a layout box or fade in an insertion. Matching nonzero shared keys
-/// pass the last visible box to the new node in the same layer. False for a dead or
+/// pass the last visible box within a layer and group. Set fade on both ends
+/// to retain their content. A fade requires a nonzero key. False for a dead or
 /// foreign node, an uninstalled extension, a second registration or a bad curve.
 pub fn WorkbenchExt::glide(
   self : WorkbenchExt,
   node : NodeHandle,
   curve : @engine.Curve,
   shared~ : UInt64 = 0UL,
+  shared_group~ : UInt64 = 0UL,
+  fade? : @engine.SharedScale,
+  clip~ : Bool = true,
 ) -> Bool {
   guard node.is_alive() &&
     physical_equal(node.scene(), self.driver.scene) &&
@@ -415,8 +419,13 @@ pub fn WorkbenchExt::glide(
     Some(g) => g
     None => @engine.Glides::new(self.driver.scene)
   }
-  guard glides.watch(node.id(), curve, shared~) else { return false }
+  guard glides.watch(node.id(), curve, shared~, shared_group~, fade?, clip~) else {
+    return false
+  }
   book.glides = Some(glides)
+  if fade is Some(_) {
+    self.register_exit(node, curve, true) |> ignore
+  }
   book.wake = true
   true
 }

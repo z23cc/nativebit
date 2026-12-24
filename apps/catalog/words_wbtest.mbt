@@ -204,10 +204,13 @@ test "only application text remains in Latin script across the catalog" {
       #|Orders
       #|Delivery
       #|Accordion
+      #|Open pass
       #|Questions
       #|NB 482 016
       #|Collapsible
+      #|Express  82
       #|Several open
+      #|Boarding pass
       #|Order summary
       #|Track package
       #|More questions
@@ -225,6 +228,7 @@ test "only application text remains in Latin script across the catalog" {
       #|One section open at a time.
       #|Yes, until the parcel leaves.
       #|Toggle the breakdown to check the total.
+      #|Open the pass, then fold it during the fade.
       #|Orders placed before 2 pm leave the same day.
       #|Each section opens on its own; one always stays.
       #|Follow a shipment from the list to its tracking page.

@@ -15,6 +15,16 @@ pub fn WorkbenchExt::exit(
   node : NodeHandle,
   curve : @engine.Curve,
 ) -> Bool {
+  self.register_exit(node, curve, false)
+}
+
+///|
+fn WorkbenchExt::register_exit(
+  self : WorkbenchExt,
+  node : NodeHandle,
+  curve : @engine.Curve,
+  shared : Bool,
+) -> Bool {
   let d = self.driver
   let sc = node.scope()
   guard node.is_alive() &&
@@ -41,7 +51,7 @@ pub fn WorkbenchExt::exit(
       d.root is Some(root) &&
       root.is_alive() &&
       !d.root_scope.is_disposed() &&
-      !self.motion_still() {
+      (shared || !self.motion_still()) {
       g.leave(id)
     }
     if prev is Some(f) {

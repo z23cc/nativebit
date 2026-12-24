@@ -167,6 +167,122 @@ fn[H : HostPass] Scene::encode_node_ext(
   let abs_y = parent_layout_y + r.y.to_double()
   let w_d = r.w.to_double()
   let h_d = r.h.to_double()
+  if glide is Some({ stack: Some(stack), .. }) && projections is Some(draw) {
+    let (x, y, w, h) = parent_m.map_rect_d(abs_x, abs_y, w_d, h_d)
+    guard w > 0 && h > 0 else { return }
+    let depth = active_rclips.length()
+    let inner = if stack.clip {
+      let k = scale.to_double()
+      let l = snap_edge_px_i64_d(x, k)
+      let t = snap_edge_px_i64_d(y, k)
+      let r = snap_edge_px_i64_d(x + w, k)
+      let b = snap_edge_px_i64_d(y + h, k)
+      let next = enc.push_clip_in(turn, clip, l, t, r, b)
+      if !next.is_empty() &&
+        (effective_caps & host_cap_rounded_clip) != 0U &&
+        round_depth(turn, active_rclips) < max_rounded_clip_depth {
+        let factor = Float::from_double(parent_m.sx.min(parent_m.sy)) * scale
+        let radius = stack.radius
+        let width = Float::from_double((r - l).to_double())
+        let height = Float::from_double((b - t).to_double())
+        let corner = (f : Float) => {
+          (f * factor).clamp(min=0, max=width.min(height) / 2)
+        }
+        let rounded = [
+          Float::from_double(l.to_double()),
+          Float::from_double(t.to_double()),
+          width,
+          height,
+          corner(radius.tl),
+          corner(radius.tr),
+          corner(radius.br),
+          corner(radius.bl),
+        ]
+        if rounded[4] + rounded[5] + rounded[6] + rounded[7] > 0 {
+          sidecar.push_rounded_clip(
+            (enc.current_cmd_count() - 1).reinterpret_as_uint(),
+            rounded[0],
+            rounded[1],
+            width,
+            height,
+            rounded[4],
+            rounded[5],
+            rounded[6],
+            rounded[7],
+          )
+          for x in rounded {
+            active_rclips.push(x / scale)
+          }
+        }
+      }
+      next
+    } else {
+      clip
+    }
+    // Keep accepted weights independent of draw order. For opaque roots,
+    // source-over needs each weight relative to the prefix it covers.
+    let solid = stack.faces.all(face => {
+      let root = self.candidate_paint_for(st_opt, face.id.idx)
+      root.has_quad && root.bg.a() == 255 && root.opacity == 1
+    })
+    let mut weight = 0.0F
+    for face in stack.faces {
+      let i = face.id.idx
+      let rw = face.rect.w.to_double()
+      let rh = face.rect.h.to_double()
+      guard rw > 0 && rh > 0 && !inner.is_empty() else { continue }
+      let factor = match stack.mode {
+        Fit => (w_d / rw).min(h_d / rh)
+        Cover => (w_d / rw).max(h_d / rh)
+        Unscaled => 1.0
+      }
+      let sx = parent_m.sx * factor
+      let sy = parent_m.sy * factor
+      let map = Affine2D::{
+        tx: x + (w - rw * sx) / 2,
+        ty: y + (h - rh * sy) / 2,
+        sx,
+        sy,
+        text: parent_m.text * factor,
+      }
+      // Reuse the subtree encoder at its natural size. Clear the stack on
+      // this root during recursion, then restore its own projection.
+      let old = draw.get(i)
+      let r = stack.radius
+      let f = Float::from_double(factor)
+      let corners = @nb.Corners::{
+        tl: r.tl / f,
+        tr: r.tr / f,
+        br: r.br / f,
+        bl: r.bl / f,
+      }
+      weight += face.alpha
+      let divisor = if solid && weight > 0 { weight } else { 1.0F }
+      draw[i] = {
+        rect: { ..face.rect, x: 0, y: 0, },
+        alpha: face.alpha / divisor,
+        clip: false,
+        stack: None,
+        corners: Some(corners),
+      }
+      self.encode_node_ext(
+        i, 0, 0, map, parent_opacity, st_opt, ext, effective_caps, scale, inner,
+        active_rclips, turn, enc, pass,
+      )
+      if old is Some(p) {
+        draw[i] = p
+      } else {
+        draw.remove(i)
+      }
+    }
+    while active_rclips.length() > depth {
+      active_rclips.pop() |> ignore
+    }
+    if stack.clip {
+      enc.pop_clip()
+    }
+    return
+  }
   let xforms_opt = match st_opt {
     Some(st) => Some(st.candidate_local_xforms)
     None => None
@@ -177,7 +293,12 @@ fn[H : HostPass] Scene::encode_node_ext(
     None => parent_m
   }
 
-  let rp = self.candidate_paint_for(st_opt, slot)
+  let base = self.candidate_paint_for(st_opt, slot)
+  let rp = if glide is Some({ corners: Some(radius), .. }) {
+    { ..base, radius, }
+  } else {
+    base
+  }
   let own_op = @nb.sanitize_float(rp.opacity).clamp(min=0.0, max=1.0)
   let inherited = parent_opacity
   let parent_opacity = match glide {

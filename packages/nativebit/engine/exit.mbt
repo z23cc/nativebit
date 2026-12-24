@@ -1,5 +1,7 @@
 ///|
 priv struct Ghost {
+  original : StableId
+  shared_only : Bool
   mut parent : StableId
   key : UInt64
   slots : Array[Int32]
@@ -21,7 +23,13 @@ pub fn Glides::on_exit(self : Glides, id : StableId, curve : Curve) -> Bool {
   }
   self.exits[k] = (
     t,
-    { rect: self.scene.rects[id.idx], alpha: 1, clip: false, },
+    {
+      rect: self.scene.rects[id.idx],
+      alpha: 1,
+      clip: false,
+      stack: None,
+      corners: None,
+    },
   )
   true
 }
@@ -138,6 +146,8 @@ pub fn Glides::leave(self : Glides, id : StableId) -> Unit {
   s.mark_structural_change(p)
   self.used += slots.length()
   self.ghosts.push({
+    original: id,
+    shared_only: self.items.get(i) is Some({ fade: Some(_), .. }),
     parent,
     key,
     slots,
@@ -168,7 +178,10 @@ fn Glides::stage_exits(self : Glides, now : UInt64, still : Bool) -> Bool {
   self.exits.retain((k, _) => s.is_valid(unpack_stable_id(k)))
   for g in self.ghosts {
     g.next = 0
-    guard !still && !self.claimed.contains(g.slots[0]) && s.is_valid(g.parent) else {
+    guard !g.shared_only &&
+      !still &&
+      !self.claimed.contains(g.slots[0]) &&
+      s.is_valid(g.parent) else {
       continue
     }
     let p = g.parent.idx
@@ -194,6 +207,9 @@ fn Glides::stage_exits(self : Glides, now : UInt64, still : Bool) -> Bool {
             id,
             track: g.track,
             shared: 0,
+            shared_group: 0,
+            fade: None,
+            blend: None,
             visible: true,
             returning: true,
             enter: false,
@@ -212,7 +228,13 @@ fn Glides::stage_exits(self : Glides, now : UInt64, still : Bool) -> Bool {
     let list = self.trailing.get(p).unwrap_or([])
     list.push(i)
     self.trailing[p] = list
-    self.draw[i] = { rect: r, alpha: g.next, clip: false, }
+    self.draw[i] = {
+      rect: r,
+      alpha: g.next,
+      clip: false,
+      stack: None,
+      corners: None,
+    }
   }
   !self.trailing.is_empty()
 }

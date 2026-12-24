@@ -94,7 +94,7 @@ fn random_command(dice : Dice, editor : Editor) -> Command {
   let ink = () => {
     dice.pick([None, Some(Ink::Tone(Blue)), Some(Rgb({ r: 1, g: 2, b: 3, }))])
   }
-  match dice.below(28) {
+  match dice.below(30) {
     0 | 1 | 2 => Enter
     3 => HardBreak
     4 | 5 | 6 => Backspace
@@ -114,6 +114,11 @@ fn random_command(dice : Dice, editor : Editor) -> Command {
     24 => MoveDown
     25 => InsertAtom(Mention({ kind: "u", id: "1", label: "@bo", }))
     26 => InsertBlock(dice.body())
+    28 => {
+      let gap = editor.blocks.boundary(dice.below(editor.count() + 1))
+      MoveTo(dice.pick(editor.blocks.list).id, gap)
+    }
+    29 => SetBody(dice.pick(editor.blocks.list).id, dice.body())
     _ =>
       if dice.below(2) == 0 {
         Paste(editor.copy())

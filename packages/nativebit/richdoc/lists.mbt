@@ -439,19 +439,61 @@ fn Editor::set_checked(
 }
 
 ///|
+/// What moves when the blocks of a span do, as `unit` gives it: the head of an item takes it along.
+fn Blocks::moving(self : Blocks, span : Span) -> (Int32, Int32, Int32) {
+  let (depth, from, to) = self.unit(span)
+  let mut depth = depth
+  let mut to = to
+  while depth > 0 &&
+        self.list[from].levels[depth - 1] is Item(_, _) &&
+        self.head_of(from, depth - 1) == from {
+    depth -= 1
+    to = to.max(self.end_of(from, depth))
+  }
+  (depth, from, to)
+}
+
+///|
+fn Editor::move_to(self : Editor, id : UInt64, gap : Gap) -> Unit raise Stop {
+  let blocks = self.blocks
+  let list = blocks.list
+  guard blocks.find(id) is Some(i) &&
+    blocks.place(gap) is Some({ block: at, offset: None, .. }) else {
+    raise Refused
+  }
+  let (depth, from, to) = blocks.moving({ first: i, from: 0, last: i, to: 0, })
+  guard at < from || at > to else { raise Refused }
+  // It comes into the containers that go on over the gap, with its own in them.
+  let around = if at > 0 && at < list.length() {
+    let kept = shared(list[at - 1], list[at])
+    list[at].levels[:kept].iter().collect()
+  } else {
+    []
+  }
+  let moved = []
+  for block in list[from:to] {
+    let levels = [..around, ..block.levels[depth:]]
+    if levels.length() > max_levels {
+      raise Refused
+    }
+    moved.push({ ..block, levels: ReadOnlyArray::from_array(levels), })
+  }
+  let (start, end, come) = if at < from {
+    (at, to, [..moved, ..list[at:from]])
+  } else {
+    (from, at, [..list[to:at], ..moved])
+  }
+  self.edit(Before(list[start].id), blocks.boundary(end), {
+    head: no_inlines,
+    blocks: ReadOnlyArray::from_array(come),
+  })
+}
+
+///|
 fn Editor::move_blocks(self : Editor, up : Bool) -> Unit raise Stop {
   let blocks = self.blocks
   let list = blocks.list
-  let (depth, from, to) = blocks.unit(blocks.span(self.state.selection))
-  let mut depth = depth
-  let mut to = to
-  // The head of an item takes it along.
-  while depth > 0 &&
-        list[from].levels[depth - 1] is Item(_, _) &&
-        blocks.head_of(from, depth - 1) == from {
-    depth -= 1
-    to = to.max(blocks.end_of(from, depth))
-  }
+  let (depth, from, to) = blocks.moving(blocks.span(self.state.selection))
   // The neighbor in the same container, as large as it is.
   let (start, middle, end) = if up {
     guard from > 0 && shared(list[from - 1], list[from]) >= depth else {

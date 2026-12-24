@@ -49,9 +49,14 @@ pub(all) enum Command {
   /// Moves the blocks, or the items they start, before the block or item in front of them.
   MoveUp
   MoveDown
+  /// Moves the block with this id, with the item that it starts, between two blocks: before one or
+  /// to the end. It comes into the lists and quotes that both of them are in.
+  MoveTo(UInt64, Gap)
   InsertAtom(Atom)
   /// Puts a block in at the caret.
   InsertBlock(Body)
+  /// Gives the block with this id other contents, whatever is selected.
+  SetBody(UInt64, Body)
   Paste(Slice)
 }
 
@@ -153,6 +158,7 @@ fn Editor::perform(self : Editor, command : Command) -> Unit raise Stop {
     Outdent => self.outdent()
     MoveUp => self.move_blocks(true)
     MoveDown => self.move_blocks(false)
+    MoveTo(id, gap) => self.move_to(id, gap)
     InsertAtom(atom) => {
       let span = self.blocks.span(self.state.selection)
       guard !(self.blocks.list[span.first].body is Code(_, _)) else {
@@ -162,6 +168,14 @@ fn Editor::perform(self : Editor, command : Command) -> Unit raise Stop {
       self.state = { ..self.state, pending: None, }
     }
     InsertBlock(body) => self.insert_block(Block::new(body).body)
+    SetBody(id, body) => {
+      guard self.blocks.find(id) is Some(i) else { raise Refused }
+      let block = { ..self.blocks.list[i], body: Block::new(body).body, }
+      self.edit(Before(id), self.blocks.boundary(i + 1), {
+        head: no_inlines,
+        blocks: [block],
+      })
+    }
     Paste(slice) => self.paste(slice)
   }
 }

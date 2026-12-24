@@ -86,8 +86,10 @@ pub(all) enum Command {
   Outdent
   MoveUp
   MoveDown
+  MoveTo(UInt64, Gap)
   InsertAtom(Atom)
   InsertBlock(Body)
+  SetBody(UInt64, Body)
   Paste(Slice)
 }
 

@@ -307,6 +307,61 @@ test "moves" {
 }
 
 ///|
+test "a block goes between two others" {
+  // Lists and quotes that go over the gap take it in, and its own item comes along.
+  let cases : Array[(String, Int32, Int32, String)] = [
+    ("a⏎b⏎c", 0, 3, "b\nc|\na"),
+    ("a⏎b⏎c", 2, 0, "c|\na\nb"),
+    ("- a⏎⇥b⏎⇤c", 0, 3, "- c|\n- a\n  - b"),
+    ("- a⏎⇥b⏎⇥c", 2, 0, "- c|\n- a\n  - b"),
+    ("- a⏎⇥b⏎c", 1, 3, "- a\n  - c|\n- b"),
+    ("- a⏎b⏎⏎c", 2, 1, "- a\nc|\n- b"),
+    ("- a⏎⇥b⏎⇤⏎c", 2, 1, "- a\n  c|\n  - b"),
+    ("> a⏎b⏎⏎c", 2, 1, "> a\n> c|\n> b"),
+    ("> a⏎b⏎⏎c", 0, 3, "> b\nc|\na"),
+  ]
+  for case in cases {
+    let (keys, from, to, after) = case
+    let editor = played(keys)
+    let before = editor.draw()
+    let id = editor.block(from).unwrap().id
+    let gap = editor.blocks.boundary(to)
+    assert_true(editor.now(MoveTo(id, gap)))
+    assert_eq((keys, editor.draw()), (keys, after))
+    ignore(editor.undo())
+    assert_eq(editor.draw(), before)
+  }
+  // Not where it is, not into itself, and not into a text.
+  let editor = played("- a⏎⇥b⏎⇤c")
+  let id = (i : Int32) => editor.block(i).unwrap().id
+  assert_true(!editor.now(MoveTo(id(0), Before(id(0)))))
+  assert_true(!editor.now(MoveTo(id(0), Before(id(1)))))
+  assert_true(!editor.now(MoveTo(id(0), Before(id(2)))))
+  assert_true(!editor.now(MoveTo(id(0), At({ text: id(2), offset: 0, }))))
+  assert_true(!editor.now(MoveTo(99UL, End)))
+}
+
+///|
+test "other contents for a block" {
+  let editor = played("- a⏎b")
+  let id = (i : Int32) => editor.block(i).unwrap().id
+  let picture = Picture::new("p")
+  assert_true(editor.now(SetBody(id(0), Picture(picture))))
+  assert_eq(editor.draw(), "- (p)\n- b|")
+  let small = { ..picture, width: Some(20), }
+  assert_true(editor.now(SetBody(id(0), Picture(small))))
+  assert_true(editor.block(0).unwrap().body == Picture(small))
+  assert_true(!editor.now(SetBody(id(0), Picture(small))))
+  assert_true(!editor.now(SetBody(99UL, Divider)))
+  ignore(editor.undo())
+  assert_true(editor.block(0).unwrap().body == Picture(picture))
+  // The caret keeps its text.
+  editor.pick((1, 1), (1, 1))
+  assert_true(editor.now(SetBody(id(1), Code("c", "xb"))))
+  assert_eq(editor.draw(), "- (p)\n- `c` xb|")
+}
+
+///|
 test "blocks and pictures" {
   let editor = played("abcd←←")
   assert_true(editor.now(InsertBlock(Divider)))

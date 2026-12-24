@@ -12,7 +12,7 @@ rule(
   command: "moon tool embed --binary --name bold -i $input -o $output",
 )
 
-dev_build(rule: "regular", input: "Regular.ttf", output: "regular.mbt")
+dev_build(rule: "regular", input: "Regular.woff", output: "regular.mbt")
 
 dev_build(rule: "bold", input: "Bold.ttf", output: "bold.mbt")
 
@@ -21,4 +21,4 @@ rule(
   command: "moon tool embed --binary --name flex -i $input -o $output",
 )
 
-dev_build(rule: "flex", input: "Flex.ttf", output: "flex.mbt")
+dev_build(rule: "flex", input: "Flex.woff2", output: "flex.mbt")

@@ -1676,7 +1676,7 @@ void test_private_fonts(int64_t app) {
     return status;
   };
   const auto first = nb_host_app_font_epoch(app);
-  const auto regular = load(L"apps/catalog/fonts/Regular.ttf");
+  const auto regular = load(L"apps/catalog/fonts/Regular.woff");
   const auto bold = load(L"apps/catalog/fonts/Bold.ttf");
   // A valid first face followed by a static file claiming variable weights.
   stage(3, regular, 400, 400, false);
@@ -1712,7 +1712,7 @@ void test_private_fonts(int64_t app) {
   };
   CHECK(path(400) != path(700));
 
-  const auto flex = load(L"apps/catalog/fonts/Flex.ttf");
+  const auto flex = load(L"apps/catalog/fonts/Flex.woff2");
   const auto variant = [&](uint32_t slot, std::initializer_list<uint32_t> options) {
     CHECK(nb_win_stage_font(app, slot, flex.data(), length(flex), 400, 400, 0, nullptr, 0,
                             options.begin(), static_cast<int32_t>(options.size()), 1) == 1);

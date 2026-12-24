@@ -109,6 +109,7 @@ pub type FontResult = Result[FontFamily, FontError]
 
 ///|
 priv struct FamilyLoad {
+  cost : Int32
   faces : Array[FontFace]
   callbacks : Array[(FontResult) -> Unit]
   slot : UInt32
@@ -152,25 +153,106 @@ fn font_word(bytes : Bytes, at : Int32) -> UInt32 {
 }
 
 ///|
-/// Bound the sfnt directory and every referenced range before invoking a host parser.
-fn check_font(bytes : Bytes) -> FontError? {
-  guard bytes.length() >= 4 else { return Some(InvalidFont) }
-  match font_word(bytes, 0) {
-    0x774F4646U | 0x774F4632U | 0x74746366U => return Some(UnsupportedFormat)
-    0x00010000U | 0x4F54544FU => ()
-    _ => return Some(InvalidFont)
+/// Account for both reconstructed sfnt bytes and the stream decoded before
+/// WOFF2's glyf/loca/hmtx transforms. A forged totalSfntSize is not a bound.
+fn web_font_size(b : Bytes, second : Bool) -> Result[Int32, FontError] {
+  let header = if second { 48 } else { 44 }
+  guard b.length() >= header else { return Err(UnsupportedFormat) }
+  guard font_word(b, 4) is (0x00010000U | 0x4F54544FU) else {
+    return Err(UnsupportedFormat)
   }
-  guard bytes.length() >= 12 else { return Some(InvalidFont) }
+  let n = b[12].to_int() * 256 + b[13].to_int()
+  let total = font_word(b, 16)
+  guard total <= 33554432U && font_word(b, header - 12) <= 33554432U else {
+    return Err(FontLimit)
+  }
+  guard font_word(b, 8) == b.length().reinterpret_as_uint() &&
+    n > 0 &&
+    n <= 4095 else {
+    return Err(InvalidFont)
+  }
+  let mut cursor = header
+  let base128 = () => {
+    let mut size = 0
+    for _ in 0..<5 {
+      guard cursor < b.length() && size <= 262144 else { return -1 }
+      let c = b[cursor].to_int()
+      cursor += 1
+      size = size * 128 + (c & 127)
+      if c < 128 {
+        return size
+      }
+    }
+    -1
+  }
+  let mut raw = 12 + 16 * n
+  let mut stream = 0
+  for i in 0..<n {
+    let (len, decoded) = if second {
+      guard cursor < b.length() else { return Err(InvalidFont) }
+      let flags = b[cursor].to_int()
+      cursor += 1
+      let tag = flags & 63
+      let outlines = if tag == 63 {
+        guard cursor + 4 <= b.length() else { return Err(InvalidFont) }
+        cursor += 4
+        font_word(b, cursor - 4) is (0x676C7966U | 0x6C6F6361U)
+      } else {
+        tag == 10 || tag == 11
+      }
+      let original = base128()
+      let transformed = if outlines { flags >> 6 != 3 } else { flags >> 6 != 0 }
+      (original, if transformed { base128() } else { original })
+    } else {
+      let at = 44 + i * 20
+      guard at + 20 <= b.length() else { return Err(InvalidFont) }
+      let pos = font_word(b, at + 4)
+      let size = font_word(b, at + 8)
+      let original = font_word(b, at + 12)
+      guard pos >= (44 + 20 * n).reinterpret_as_uint() &&
+        pos <= b.length().reinterpret_as_uint() &&
+        size <= b.length().reinterpret_as_uint() - pos &&
+        size <= original else {
+        return Err(InvalidFont)
+      }
+      (original.reinterpret_as_int(), 0)
+    }
+    guard len >= 0 && decoded >= 0 else { return Err(InvalidFont) }
+    guard len <= 33554432 - raw && decoded <= 33554432 - stream else {
+      return Err(FontLimit)
+    }
+    raw += (len + 3) & -4
+    stream += decoded
+  }
+  guard raw.reinterpret_as_uint() == total &&
+    (!second || font_word(b, 20) <= (b.length() - cursor).reinterpret_as_uint()) else {
+    return Err(InvalidFont)
+  }
+  Ok(raw.max(stream).max(b.length()))
+}
+
+///|
+/// Bound the sfnt directory and every referenced range before invoking a host parser.
+fn check_font(bytes : Bytes) -> Result[Int32, FontError] {
+  guard bytes.length() >= 4 else { return Err(InvalidFont) }
+  match font_word(bytes, 0) {
+    0x774F4646U => return web_font_size(bytes, false)
+    0x774F4632U => return web_font_size(bytes, true)
+    0x74746366U => return Err(UnsupportedFormat)
+    0x00010000U | 0x4F54544FU => ()
+    _ => return Err(InvalidFont)
+  }
+  guard bytes.length() >= 12 else { return Err(InvalidFont) }
   let n = bytes[4].to_int() * 256 + bytes[5].to_int()
   let start = 12 + n * 16
-  guard n <= 4095 && start <= bytes.length() else { return Some(InvalidFont) }
+  guard n <= 4095 && start <= bytes.length() else { return Err(InvalidFont) }
   let mut required = 0
   for i in 0..<n {
     let pos = 12 + i * 16
     let at = font_word(bytes, pos + 8).reinterpret_as_int()
     let len = font_word(bytes, pos + 12).reinterpret_as_int()
     guard at >= start && len >= 0 && len <= bytes.length() - at else {
-      return Some(InvalidFont)
+      return Err(InvalidFont)
     }
     match font_word(bytes, pos) {
       0x68656164U if len >= 54 => required = required | 1 // head
@@ -180,9 +262,9 @@ fn check_font(bytes : Bytes) -> FontError? {
     }
   }
   if required == 7 {
-    None
+    Ok(bytes.length())
   } else {
-    Some(InvalidFont)
+    Err(InvalidFont)
   }
 }
 
@@ -218,10 +300,12 @@ pub fn FontBook::register(
         name.has_prefix("nb-app-") {
         return done(Err(InvalidFace))
       }
-    } else if check_font(f.bytes) is Some(e) {
-      return done(Err(e))
+    } else {
+      match check_font(f.bytes) {
+        Err(e) => return done(Err(e))
+        Ok(cost) => size += cost
+      }
     }
-    size += f.bytes.length()
   }
   for load in self.loads {
     if faces == load.faces {
@@ -242,6 +326,7 @@ pub fn FontBook::register(
   }
   let load : FamilyLoad = {
     faces: faces.copy(),
+    cost: size,
     callbacks: [done],
     slot,
     result: None,
@@ -283,9 +368,7 @@ pub fn FontBook::flush(self : FontBook) -> Bool {
       Err(e) => {
         self.loads.retain(l => l.slot != load.slot)
         self.count -= load.faces.length()
-        for f in load.faces {
-          self.bytes -= f.bytes.length()
-        }
+        self.bytes -= load.cost
         Err(e)
       }
     }

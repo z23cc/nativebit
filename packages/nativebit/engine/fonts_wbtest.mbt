@@ -108,3 +108,49 @@ test "OpenType variants freeze their tags and have distinct slots for features a
   assert_true(book.flush())
   assert_true(seen[0] != seen[1] && seen[1] != seen[2] && seen[2] == seen[3])
 }
+
+///|
+test "compressed directories charge expanded size, reject forged lengths before prepare, and refund failed slots" {
+  let file : FixedArray[Byte] = FixedArray::make(68, 0)
+  file.blit_from_bytes(0, b"wOFF\x00\x01\x00\x00", 0, 8)
+  file[11] = 68
+  file[13] = 1
+  file[51] = 64
+  file[55] = 4
+  let put = (total : Int32, original : Int32) => {
+    for i in 0..<4 {
+      file[19 - i] = (total >> (i * 8)).to_byte()
+      file[59 - i] = (original >> (i * 8)).to_byte()
+    }
+    FontFace::new(Bytes::from_array(file[:]))
+  }
+  let mut calls = 0
+  let book = FontBook::new(
+    prepare=(_, _, cb) => {
+      calls += 1
+      cb(Err(InvalidFont))
+    },
+    publish=() => abort("published"),
+  )
+  let results = []
+  let done = r => results.push(r)
+  for (total, original) in [(33554433, 4), (32, 33554432)] {
+    book.register([put(total, original)], done~)
+    assert_eq(results.pop(), Some(Err(FontLimit)))
+  }
+  book.register([put(32, 5000)], done~)
+  assert_eq(results.pop(), Some(Err(InvalidFont)))
+  assert_eq(calls, 0)
+  book.register([put(33554432, 33554404)], done~)
+  assert_eq(book.bytes, 33554432)
+  assert_false(book.flush())
+  assert_eq(book.bytes, 0)
+  assert_eq(calls, 1)
+  file[3] = 50
+  file[48] = 10
+  file[49] = 4
+  file.blit_from_bytes(50, b"\x90\x80\x80\x01", 0, 4)
+  book.register([put(32, 0)], done~)
+  assert_eq(results.pop(), Some(Err(FontLimit)))
+  assert_eq(calls, 1)
+}

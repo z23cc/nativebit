@@ -265,7 +265,7 @@ ui.driver.register_font([
 
 Web 通过私有 `FontFace` 的 `featureSettings` 和 `variationSettings` 描述符设置，没有通用可变轴描述符的 WebKit 只转交 `wdth`、`wght`、`slnt`，忽略 `GRAD`、`opsz` 等其余轴。Canvas 不能给任意系统字体字符串附加这两组设置，须先注册字体。
 
-仅接受 TTF、OTF，每个文件最多 32 MiB，每个应用最多 32 个字面、64 MiB。文件由应用提供，随包分发时附上字体许可。损坏、格式不支持、描述错误、超过上限、宿主或已安装字体不可用分别返回 `InvalidFont`、`UnsupportedFormat`、`InvalidFace`、`FontLimit`、`Unavailable`。同一应用的窗口共享字体，在输入法组字结束后的帧边界一次发布就绪的字体族。重复请求复用原值。字体只在当前应用有效，关闭应用时释放。确定性回放用界面字体的度量。
+接受 TTF、OTF、WOFF 和 WOFF2。按压缩前后较大的长度计算，单个文件最多 32 MiB，每个应用最多 32 个字面、64 MiB。浏览器按声明的字重范围加载压缩字体，无法预先检查压缩的 fvar 表。文件由应用提供，随包分发时附上字体许可。损坏、格式不支持、描述错误、超过上限、宿主或已安装字体不可用分别返回 `InvalidFont`、`UnsupportedFormat`、`InvalidFace`、`FontLimit`、`Unavailable`。同一应用的窗口共享字体，在输入法组字结束后的帧边界一次发布就绪的字体族。重复请求复用原值。字体只在当前应用有效，关闭应用时释放。确定性回放用界面字体的度量。
 
 Windows 在工作线程上用 DirectWrite 检查文件，通过 `AppContext::poll_dispatch` 接收结果。内存字体需要 Windows 10 1703，可变字重需要 1709 或更新版本。
 

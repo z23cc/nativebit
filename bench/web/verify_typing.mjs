@@ -206,7 +206,7 @@ const cases = {
     assert.equal(await read("picked"), "cancel");
   },
   async "OpenType variants retain their own shaped widths"({ page }) {
-    const data = (await readFile(new URL("apps/catalog/fonts/Flex.ttf", root))).toString("latin1");
+    const data = (await readFile(new URL("apps/catalog/fonts/Flex.woff2", root))).toString("latin1");
     for (let index = 0; index < 5; ++index) {
       await page.evaluate(([bytes, i]) => apps.a.app.variant(bytes, i), [data, index]);
       await page.waitForFunction(() => apps.a.app.font_status() !== "pending");
@@ -227,7 +227,7 @@ const cases = {
   },
 
   async "private fonts publish one epoch after all faces succeed"({ page, settle }) {
-    const read = async name => (await readFile(new URL("apps/catalog/fonts/" + name + ".ttf", root))).toString("latin1");
+    const read = async name => (await readFile(new URL("apps/catalog/fonts/" + name + (name === "Regular" ? ".woff" : ".ttf"), root))).toString("latin1");
     const regular = await read("Regular"), bold = await read("Bold");
     const state = () => page.evaluate(() => [apps.a.handle.stat(1), apps.b.handle.stat(1), document.fonts.size]);
     const initial = await state();

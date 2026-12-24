@@ -5,7 +5,8 @@ function verify() {
   self.onmessage = async ({ data }) => {
     try {
       const { buffer, weight, high } = data;
-      if (weight !== high) {
+      // WOFF directories do not expose fvar. The browser applies its axis limits.
+      if (weight !== high && new Uint8Array(buffer)[0] !== 0x77) {
         const view = new DataView(buffer);
         const word = i => view.getUint16(i), long = i => view.getUint32(i);
         let covers = false;

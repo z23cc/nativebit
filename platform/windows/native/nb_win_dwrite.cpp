@@ -961,7 +961,24 @@ struct PrivateFace {
     ComPtr<IDWriteFontFamily> first;
     ComPtr<IDWriteLocalizedStrings> names;
     if (FAILED(base->QueryInterface(IID_PPV_ARGS(&factory))) ||
-        FAILED(factory->CreateInMemoryFontFileLoader(&loader)) ||
+        bytes.size() < 4) return false;
+    const auto type = factory->AnalyzeContainerType(bytes.data(), static_cast<UINT32>(bytes.size()));
+    if (type != DWRITE_CONTAINER_TYPE_UNKNOWN) {
+      ComPtr<IDWriteFontFileStream> stream;
+      UINT64 size = 0;
+      if (bytes.size() < 20 || bytes[16] > 2 ||
+          (bytes[16] == 2 && (bytes[17] | bytes[18] | bytes[19])) ||
+          FAILED(factory->UnpackFontFile(type, bytes.data(), static_cast<UINT32>(bytes.size()), &stream)) ||
+          FAILED(stream->GetFileSize(&size)) || size == 0 || size > 33554432) return false;
+      const void *data = nullptr;
+      void *cookie = nullptr;
+      if (FAILED(stream->ReadFileFragment(&data, 0, size, &cookie))) return false;
+      const auto *start = static_cast<const uint8_t *>(data);
+      std::vector<uint8_t> decoded(start, start + static_cast<size_t>(size));
+      stream->ReleaseFileFragment(cookie);
+      bytes.swap(decoded);
+    }
+    if (FAILED(factory->CreateInMemoryFontFileLoader(&loader)) ||
         FAILED(factory->RegisterFontFileLoader(loader.Get())) ||
         FAILED(loader->CreateInMemoryFontFileReference(base, bytes.data(),
             static_cast<UINT32>(bytes.size()), nullptr, &file)) ||

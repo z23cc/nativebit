@@ -1,16 +1,23 @@
 ///|
+/// Something in HTML that says it is the app's own, as `write_html` marks it. Any page can say so.
+pub(all) enum Claim {
+  Mention(Mention)
+  Custom(Custom)
+}
+
+///|
 /// The document in HTML from the clipboard: text, styles, links, lists, quotes, code, pictures and
 /// what `write_html` marks as its own. The rows of a table become paragraphs with tabs.
 ///
 /// It is safe for any text. Nothing of a script, a style sheet or a frame comes in, links go to
 /// http, https or mailto and pictures come from http or https. It looks at each character once and
-/// has at most 128 elements open. A `custom` block comes in only when the app says so, for the page
-/// that was copied chose its data. Else it is its text.
+/// has at most 128 elements open. A mention or a custom block comes in only when `allow` says so,
+/// for the page that was copied chose what is in it. Else it is its text.
 ///
 /// Grays are left out: a page has them on all its text, and they would not follow the theme.
 pub fn read_html(
   text : String,
-  custom~ : (Custom) -> Bool = _ => false,
+  allow~ : (Claim) -> Bool = _ => false,
   max_units~ : Int32 = max_units,
   max_blocks~ : Int32 = max_blocks,
 ) -> Imported {
@@ -19,7 +26,7 @@ pub fn read_html(
     text,
     at: 0,
     out: Collector(max_blocks, text.length()),
-    allows: custom,
+    allow,
     open: [],
     unopened: Map([]),
     lists: [],
@@ -47,7 +54,7 @@ priv struct HtmlReader {
   text : String
   mut at : Int32
   out : Collector
-  allows : (Custom) -> Bool
+  allow : (Claim) -> Bool
   open : Array[HtmlOpen]
   /// How many elements of each name did not open, so that their ends close no other ones.
   unopened : Map[String, Int32]
@@ -378,13 +385,16 @@ fn HtmlReader::start(self : HtmlReader, tag : HtmlTag) -> Unit {
     return
   }
   if attributes.get("data-mention") is Some(kind) {
-    self.put_atom(
-      Mention({
-        kind,
-        id: attributes.get("data-id").unwrap_or(""),
-        label: attributes.get("data-label").unwrap_or(""),
-      }),
-    )
+    let mention : Mention = {
+      kind,
+      id: attributes.get("data-id").unwrap_or(""),
+      label: attributes.get("data-label").unwrap_or(""),
+    }
+    if (self.allow)(Mention(mention)) {
+      self.put_atom(Mention(mention))
+    } else {
+      self.put_text(mention.label)
+    }
     return self.skip_element(name)
   }
   if attributes.get("data-custom") is Some(kind) && self.row is None {
@@ -393,7 +403,7 @@ fn HtmlReader::start(self : HtmlReader, tag : HtmlTag) -> Unit {
       data: attributes.get("data-custom-data").unwrap_or(""),
       text: attributes.get("data-custom-text").unwrap_or(""),
     }
-    if (self.allows)(custom) {
+    if (self.allow)(Custom(custom)) {
       self.flush()
       self.out.add(self.levels[:], Custom(custom))
       return self.skip_element(name)

@@ -11,7 +11,7 @@ fn html_drawn(html : String) -> String {
 ///|
 fn check_html(document : Document) -> Unit raise {
   let html = html_of(document)
-  let back = read_html(html, custom=_ => true)
+  let back = read_html(html, allow=_ => true)
   assert_true(!back.cut)
   if seen(back.document) != seen(document) {
     let draw = (document : Document) => Editor::new(document).draw()
@@ -105,7 +105,7 @@ test "what is copied is the same through HTML" {
     two.state = one.state
     let html = write_html(slice)
     let did = one.now(Paste(slice))
-    let read = read_html(html, custom=_ => true)
+    let read = read_html(html, allow=_ => true)
     let did_too = !slice.is_empty() && two.now(Paste(read.to_slice()))
     if did != did_too || seen(one.document()) != seen(two.document()) {
       fail("\n\{html}\nis\n\{two.draw()}\nand not\n\{one.draw()}")
@@ -232,6 +232,10 @@ test "nothing of a page that runs or leads elsewhere comes in" {
     (
       "<div data-custom=\"chart\" data-custom-data=\"x\">a chart</div>", "a chart",
     ),
+    (
+      "a <b><span data-mention=\"user\" data-id=\"1\" data-label=\"@ann\">@bob</span></b>",
+      "a {b:@ann}",
+    ),
   ]
   for case in cases {
     let (html, drawn) = case
@@ -334,7 +338,7 @@ test "any text is HTML" {
     for _ in 0..<dice.below(24) {
       html.write_string(dice.pick(parts))
     }
-    let read = read_html(html.to_string(), custom=_ => i % 2 == 0).document
+    let read = read_html(html.to_string(), allow=_ => i % 2 == 0).document
     check_blocks(Blocks(read))
     check_html(read)
   }

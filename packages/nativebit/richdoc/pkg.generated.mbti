@@ -10,7 +10,7 @@ pub let markdown_table : String
 
 pub fn read_edits(String, max_units? : Int32, max_blocks? : Int32) -> Array[Edit] raise FormatError
 
-pub fn read_html(String, custom? : (Custom) -> Bool, max_units? : Int32, max_blocks? : Int32) -> Imported
+pub fn read_html(String, allow? : (Claim) -> Bool, max_units? : Int32, max_blocks? : Int32) -> Imported
 
 pub fn read_json(String, max_units? : Int32, max_blocks? : Int32) -> Document raise FormatError
 
@@ -61,6 +61,11 @@ pub(all) enum Body {
   Custom(Custom)
 }
 pub fn Body::inlines(Self) -> Inlines?
+
+pub(all) enum Claim {
+  Mention(Mention)
+  Custom(Custom)
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Command {

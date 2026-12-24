@@ -77,7 +77,12 @@ let opened = Editor::new(@richdoc.read_json(saved))
 写出 HTML、Markdown 和纯文本时传入片段：`editor.copy()` 是选中的内容，`document.to_slice()` 是整个文档。粘贴时用读取结果的 `to_slice()`：
 
 ```moonbit
-let read = @richdoc.read_html(html, custom=one => one.kind == "chart")
+let read = @richdoc.read_html(html, allow=claim => {
+  match claim {
+    Mention(who) => who.kind == "user" && is_known(who.id)
+    Custom(block) => block.kind == "chart"
+  }
+})
 editor.run(Paste(read.to_slice()), at_ms=now) |> ignore
 if read.cut {
   // 告诉用户内容太长，只粘贴了开头。
@@ -88,11 +93,9 @@ if read.cut {
 
 ### 大小限制
 
-读入函数默认最多接受 200 万个 UTF-16 单元和 2 万个块，可以用 `max_units` 和 `max_blocks` 修改。
-
-- HTML、Markdown 和纯文本超出时保留开头，并把 `cut` 设为 `true`。
-- JSON 超出时抛出 `TooLarge`，不会只打开半个文档。格式不对、版本不认识或编号重复时抛出 `Invalid`，说明里有出错的位置。
-- **打开自己保存的长文档时要调大限制**。写出 JSON 没有大小限制，1 万个各约 100 字的块已经略超 200 万个单元。
+- HTML、Markdown 和纯文本默认最多读入 200 万个 UTF-16 单元和 2 万个块，超出时保留开头，并把 `cut` 设为 `true`。可以用 `max_units` 和 `max_blocks` 修改。
+- JSON 默认没有大小限制，`write_json` 和 `write_edits` 写出的内容都能读回。**读取来自陌生人的 JSON 时请自己设限**，例如 `read_json(text, max_units=2000000, max_blocks=20000)`。超出时抛出 `TooLarge`，不会只打开半个文档。
+- JSON 格式不对、版本不认识或编号重复时抛出 `Invalid`，说明里有出错的位置。
 
 ### HTML
 
@@ -101,8 +104,7 @@ if read.cut {
 - 脚本、样式表、框架和隐藏的元素连同内容一起丢弃。
 - 网页里的相对链接和不允许的链接只留下文字。图片只接受 `http` 和 `https` 地址，其他图片换成说明文字。`write_html` 写出的相对地址可以读回，`data:` 等其他地址的图片不行。
 - 同一个超长地址被大量文字引用时，超出限额的部分只留下文字，避免文档膨胀。Markdown 也是如此。
-- `Custom` 块默认只留下文字，因为 `data` 可能由网页伪造。只对应用能安全解释的种类让 `custom` 返回 `true`。
-- 提及会原样读入，网页同样可以伪造。使用 `kind` 和 `id` 之前要自行核对。
+- `Custom` 块和提及默认只留下文字，因为网页可以伪造其中的内容。只对应用核对过、能安全使用的内容让 `allow` 返回 `true`。
 - 表格的每一行变成一个段落，单元格之间是制表符。单元格里的多个段落会连成一行，所以用表格排版的邮件粘贴后可能只有一段。
 - 灰色和黑白的文字颜色会忽略，这样粘贴的文字能适应深色主题。
 

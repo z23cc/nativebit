@@ -114,7 +114,7 @@ fn Ui::text_input_with(
       } else {
         p.text_disabled
       },
-      wrap: false,
+      wrap: buffer.is_multiline(),
     }
     style
   }
@@ -276,4 +276,37 @@ fn Ui::text_input_with(
     msg
   })
   field
+}
+
+///|
+/// Grow a multiline field up to the last visible line, then reveal the caret by scrolling.
+pub fn Ui::grow_lines(
+  self : Ui,
+  sc : @signal.Scope,
+  field : @signal.NodeHandle,
+  min~ : Int32,
+  max~ : Int32,
+) -> Unit {
+  let lo = min.max(1)
+  let hi = max.max(lo)
+  sc.effect(() => {
+    let m = self.metrics.get()
+    let p = m.padding_pt
+    let height = (n : Int32) => {
+      @engine.Dim::Pt((p + 1.0) * 2 + Float::from_int(n) * m.font_size_pt * 1.2)
+    }
+    field.write_layout({
+      ..@engine.LayoutStyle::default()
+      .with_min_h(height(lo))
+      .with_max_h(height(hi)),
+      border_width: 1.0,
+      pad_l: p,
+      pad_r: p,
+      pad_t: p,
+      pad_b: p,
+      flex_grow: 1.0,
+      overflow: Clip,
+    })
+    |> ignore
+  })
 }

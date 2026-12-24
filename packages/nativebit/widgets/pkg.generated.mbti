@@ -1275,6 +1275,7 @@ pub fn Ui::emoji_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, EmojiSe
 pub fn Ui::empty_state(Self, @signal.Scope, @signal.NodeHandle, () -> String, text? : () -> String, build? : (@signal.NodeHandle) -> Unit, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::gradient(Self, @nativebit.Gradient) -> @engine.BoxFill
 pub fn Ui::grid(Self, @signal.Scope, @signal.NodeHandle, Int32, columns~ : Int32, gap? : Float) -> Array[@signal.NodeHandle]
+pub fn Ui::grow_lines(Self, @signal.Scope, @signal.NodeHandle, min~ : Int32, max~ : Int32) -> Unit
 pub fn Ui::hover_card(Self, @signal.Scope, UInt64, @signal.NodeHandle, () -> Bool, (Bool) -> Unit, (@signal.Scope, @signal.NodeHandle) -> Unit, label? : String, placement? : @engine.Placement, width? : () -> Float, open_delay_ms? : Int32, close_delay_ms? : Int32, enabled? : () -> Bool, fade_out? : @signal.WorkbenchExt) -> Bool
 pub fn Ui::image(Self, @signal.Scope, @signal.NodeHandle, () -> @signal.ImageSource, alt~ : String, fit? : ImageFit, radius? : Float, placeholder? : (@signal.Scope, @signal.ImageStatus) -> @signal.NodeHandle, cache? : @signal.ImageCache, max_side? : Int32, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::inspector_geometry(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> @engine.InspectorSnapshot?, selected~ : @signal.Signal[Int32]) -> @signal.NodeHandle

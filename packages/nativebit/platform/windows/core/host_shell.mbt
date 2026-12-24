@@ -112,6 +112,50 @@ pub fn NativeWindow::ax_check_inactivity(
 }
 
 ///|
+#borrow(text, marks, lines, boxes)
+extern "C" fn stage_ax_text(
+  window : Int64,
+  rev : UInt32,
+  id : UInt64,
+  text : String,
+  length : Int32,
+  focus : Int32,
+  upstream : Int32,
+  marks : FixedArray[Byte],
+  lines : FixedArray[Int32],
+  count : Int32,
+  boxes : FixedArray[Int32],
+  words : Int32,
+  changed : Int32,
+) -> Int32 = "nb_host_window_ax_text_v1"
+
+///|
+pub fn NativeWindow::stage_text(
+  self : NativeWindow,
+  rev : UInt32,
+  t : @signal.AxText,
+) -> Bool {
+  let upstream = if t.upstream { 1 } else { 0 }
+  let changed = if t.splice == (0, 0, 0) { 0 } else { 1 }
+  stage_ax_text(
+    self.handle,
+    rev,
+    t.id,
+    t.value,
+    t.value.length(),
+    t.focus,
+    upstream,
+    t.marks,
+    t.lines,
+    t.lines.length(),
+    t.boxes,
+    t.boxes.length(),
+    changed,
+  ) ==
+  1
+}
+
+///|
 /// Stage any out-of-band external values in 32,768-CU (64 KiB) contiguous UTF-16LE chunks
 /// and atomically publish `pkt` (any negotiated `NBAX` version) to the window's UI Automation provider.
 /// Returns `true` iff ALL chunks and `publish_ax_snapshot` succeeded.

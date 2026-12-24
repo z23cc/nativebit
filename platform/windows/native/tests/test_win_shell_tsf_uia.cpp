@@ -1,4 +1,5 @@
 #include "../../../common/nb_ax_test_packet.h"
+#include "../../../common/nb_text_ranges.h"
 // Headless Lane B test: 64-bit focus barriers over dual logical windows, VK mapping, Retry
 // geometry proof (TSF + UIA, negative origin, 150% DPI), UIA provider / NBAX validation /
 // stale wrappers / action enqueue / 30 s hysteresis, the silent 0-tick pump, file drops, and
@@ -27,6 +28,8 @@
 #include <vector>
 
 IRawElementProviderFragmentRoot *nb_win_uia_test_root(NbWinWindowContext *win);
+extern "C" int32_t nb_host_window_ax_text_v1(int64_t,uint32_t,uint64_t,const uint16_t *,int,int,int,
+    const uint8_t *,const int32_t *,int,const int32_t *,int,int);
 void nb_win_uia_test_status_log(NbWinWindowContext *, std::vector<uint64_t> *);
 int32_t nb_win_uia_test_notification_count(NbWinWindowContext *win);
 void nb_win_uia_on_live_sizing_end(NbWinWindowContext *win);
@@ -573,6 +576,157 @@ void check_uia_action(int64_t app, int64_t w, uint32_t rev, uint64_t expected_pk
   CHECK(pk == expected_pk);
   CHECK(std::string(reinterpret_cast<const char *>(utf8), static_cast<size_t>(nbytes)) == text);
   nb_host_ack_barrier(app, entry.barrier_serial);
+}
+
+void test_uia_text(int64_t app) {
+  const int64_t w = nb_win_test_create_logical_window(app,800,600,1.0f);
+  CHECK(nb_win_test_window_set_origin_px(w,-300,200,1.5f)==1);
+  CHECK(submit(w)==NB_SUBMIT_ACCEPTED);
+  auto *root = nb_win_uia_test_root(ctx(w));
+  IRawElementProviderFragment *focus = nullptr;
+  CHECK(root->GetFocus(&focus)==S_OK && !focus);
+  drain(app);
+  // A combined e, space, x, LF and y. The final field is protected.
+  const uint8_t marks[] = {7,0,1,3,1,7,7};
+  const int32_t lines[] = {0,5};
+  const NbTextBox boxes[] = {{0,2,10,20,8,12,10},{2,3,18,20,4,12,18},{3,4,22,20,7,12,22},{5,6,10,32,8,12,10}};
+  const auto commit = [&](uint32_t rev, bool changed, int caret, bool enabled) {
+    const uint16_t text[] = {'e',0x301,' ',static_cast<uint16_t>(rev%2 ? 'x' : 'z'),'\n','y'};
+    CHECK(nb_host_window_ax_text_v1(w,rev,71,text,6,caret,0,marks,lines,2,
+        reinterpret_cast<const int32_t *>(boxes),28,changed ? 1 : 0));
+    CHECK(nb_host_window_ax_text_v1(w,rev,72,nullptr,0,0,0,marks,nullptr,0,nullptr,0,0));
+    CHECK(nb_host_window_ax_text_v1(w,rev,73,nullptr,0,-1,0,nullptr,nullptr,0,nullptr,0,0));
+    const std::vector<AxNodeSpec> fields = {
+      {71,-1,4,0,0,100,60,enabled ? 11U : 2U,u"Code",u"",changed ? 3U : 2U,6},
+      {72,-1,3,0,60,100,30,9,u"Empty",u"",0,0},
+      {73,-1,3,0,90,100,30,9,u"Password",u"",0,0},
+    };
+    auto packet = build_ax(rev,0,fields);
+    std::memcpy(packet.data()+32+52,&caret,4);
+    const std::u16string secret = u"hidden\U0001F600";
+    for (size_t i=0;i+secret.size()*2<=packet.size();++i)
+      CHECK(std::memcmp(packet.data()+i,secret.data(),secret.size()*2)!=0);
+    CHECK(publish(w,packet)==1);
+  };
+  commit(1,true,2,true);
+  CHECK(root->GetFocus(&focus)==S_OK && focus);
+  auto *field = uia_interface<IRawElementProviderSimple>(focus);
+  auto *pattern = uia_pattern<ITextProvider>(field,UIA_TextPatternId);
+  auto *second = uia_pattern<ITextProvider2>(field,UIA_TextPattern2Id);
+  auto *next = uia_navigate(focus,NavigateDirection_NextSibling);
+  auto *empty = uia_interface<IRawElementProviderSimple>(next);
+  auto *other = uia_pattern<ITextProvider>(empty,UIA_TextPatternId);
+  auto *last = uia_navigate(next,NavigateDirection_NextSibling);
+  auto *password = uia_interface<IRawElementProviderSimple>(last);
+  VARIANT prop{};
+  CHECK(password->GetPropertyValue(UIA_IsPasswordPropertyId,&prop)==S_OK && prop.vt==VT_BOOL && prop.boolVal);
+  for (auto id : {UIA_ValuePatternId,UIA_TextPatternId,UIA_TextPattern2Id}) {
+    IUnknown *p = nullptr;
+    CHECK(password->GetPatternProvider(id,&p)==S_OK && !p);
+  }
+  IValueProvider *value = nullptr;
+  CHECK(password->QueryInterface(__uuidof(IValueProvider),reinterpret_cast<void **>(&value))==E_NOINTERFACE && !value);
+  CHECK(password->GetPropertyValue(UIA_ValueValuePropertyId,&prop)==S_OK && prop.vt==VT_EMPTY);
+  const auto read = [](ITextRangeProvider *range,int limit=-1) {
+    BSTR text = nullptr;
+    CHECK(range->GetText(limit,&text)==S_OK && text);
+    std::wstring result(text,SysStringLen(text));
+    SysFreeString(text);
+    return result;
+  };
+  ITextRangeProvider *doc = nullptr, *caret = nullptr, *foreign = nullptr;
+  CHECK(pattern->get_DocumentRange(&doc)==S_OK && read(doc)==L"e\u0301 x\ny");
+  CHECK(read(doc,1).empty());
+  CHECK(other->get_DocumentRange(&foreign)==S_OK && read(foreign).empty());
+  constexpr auto start = TextPatternRangeEndpoint_Start;
+  constexpr auto end = TextPatternRangeEndpoint_End;
+  int delta = 0;
+  CHECK(doc->CompareEndpoints(start,foreign,start,&delta)==E_INVALIDARG);
+  CHECK(doc->MoveEndpointByRange(end,foreign,start)==E_INVALIDARG);
+  BOOL active = FALSE;
+  CHECK(second->GetCaretRange(&active,&caret)==S_OK && active && read(caret).empty());
+  CHECK(caret->Move(TextUnit_Character,-1,&delta)==S_OK && delta==-1);
+  CHECK(caret->ExpandToEnclosingUnit(TextUnit_Character)==S_OK && read(caret)==L"e\u0301");
+  CHECK(caret->ExpandToEnclosingUnit(TextUnit_Word)==S_OK && read(caret)==L"e\u0301 ");
+  CHECK(caret->Move(TextUnit_Line,1,&delta)==S_OK && delta==1 && read(caret)==L"y");
+  CHECK(caret->Move(TextUnit_Paragraph,-1,&delta)==S_OK && delta==-1 && read(caret)==L"e\u0301 x\n");
+  CHECK(caret->MoveEndpointByUnit(end,TextUnit_Character,INT_MAX,&delta)==S_OK && delta==1);
+  CHECK(caret->MoveEndpointByUnit(start,TextUnit_Character,INT_MIN,&delta)==S_OK && delta==0);
+  BSTR query = SysAllocString(L"X");
+  ITextRangeProvider *match = nullptr;
+  CHECK(doc->FindText(query,TRUE,TRUE,&match)==S_OK && match && read(match)==L"x");
+  SysFreeString(query);
+  CHECK(match->Select()==S_OK);
+  check_uia_action(app,w,1,71,9,"00000030000004");
+  CHECK(match->ScrollIntoView(TRUE)==S_OK);
+  check_uia_action(app,w,1,71,10,"00000030000004");
+  SAFEARRAY *bounds = nullptr;
+  CHECK(match->GetBoundingRectangles(&bounds)==S_OK && bounds->rgsabound[0].cElements==4);
+  CHECK(static_cast<double *>(bounds->pvData)[0]==-267 && static_cast<double *>(bounds->pvData)[1]==230);
+  SafeArrayDestroy(bounds);
+  ITextRangeProvider *hit = nullptr;
+  CHECK(pattern->RangeFromPoint({-267,231},&hit)==S_OK && hit->CompareEndpoints(start,match,start,&delta)==S_OK && delta==0);
+  hit->Release();
+  SAFEARRAY *selection = nullptr;
+  CHECK(pattern->GetSelection(&selection)==S_OK && selection->rgsabound[0].cElements==1);
+  LONG index = 0;
+  IUnknown *item = nullptr;
+  CHECK(SafeArrayGetElement(selection,&index,&item)==S_OK);
+  auto *selected = uia_interface<ITextRangeProvider>(item);
+  CHECK(read(selected)==L"e\u0301");
+  item->Release(); selected->Release(); SafeArrayDestroy(selection);
+  CHECK(pattern->GetVisibleRanges(&selection)==S_OK && selection->rgsabound[0].cElements==2);
+  SafeArrayDestroy(selection);
+  const int before = nb_win_uia_test_notification_count(ctx(w));
+  commit(2,false,2,true);
+  CHECK(nb_win_uia_test_notification_count(ctx(w))==before);
+  commit(3,false,0,true);
+  CHECK(nb_win_uia_test_notification_count(ctx(w))==before+1 && read(match)==L"x");
+  commit(4,true,0,true);
+  CHECK(nb_win_uia_test_notification_count(ctx(w))==before+3);
+  BSTR stale = nullptr;
+  CHECK(doc->GetText(-1,&stale)==kElementNotAvailable && !stale);
+  CHECK(match->Select()==kElementNotAvailable);
+  commit(5,false,0,false);
+  ITextRangeProvider *locked = nullptr;
+  CHECK(pattern->get_DocumentRange(&locked)==S_OK && locked->Select()==static_cast<HRESULT>(0x80040200UL));
+  locked->Release();
+
+  // A reader never pumps messages or waits for a reply from the publishing thread.
+  std::atomic<bool> stop{false};
+  std::atomic<int> reads{0};
+  bool ok = true;
+  std::thread reader([&] {
+    while (!stop.load()) {
+      ITextRangeProvider *current = nullptr;
+      if (pattern->get_DocumentRange(&current)!=S_OK || !current) { ok = false; break; }
+      BSTR text = nullptr;
+      HRESULT hr = current->GetText(-1,&text);
+      if (hr==S_OK) {
+        if (!text || (std::wstring_view(text)!=L"e\u0301 x\ny" && std::wstring_view(text)!=L"e\u0301 z\ny")) ok = false;
+      } else if (hr!=kElementNotAvailable) ok = false;
+      SysFreeString(text);
+      current->Release();
+      ++reads;
+    }
+    if (!ok) reads = -1;
+  });
+  while (!reads.load()) std::this_thread::yield();
+  for (uint32_t rev=6;rev<=106;++rev) {
+    commit(rev,true,0,true);
+    if (rev==50 && reads.load()>0) {
+      const int seen = reads.load();
+      while (reads.load()==seen) std::this_thread::yield();
+    }
+  }
+  stop = true;
+  reader.join();
+  CHECK(ok && reads.load()>1);
+  match->Release(); doc->Release(); caret->Release(); foreign->Release();
+  password->Release(); last->Release(); other->Release(); empty->Release(); next->Release();
+  second->Release(); pattern->Release(); field->Release(); focus->Release(); root->Release();
+  nb_host_window_destroy(w);
+  drain(app);
 }
 
 void check_uia_press(int64_t app, int64_t w, uint32_t rev, uint64_t expected_pk) {
@@ -2577,6 +2731,7 @@ int main() {
   test_shared_ends();
   test_retry_geometry(app);
   test_uia(app);
+  test_uia_text(app);
   test_uia_v2(app);
   test_uia_v3(app);
   test_uia_v4(app);

@@ -15,6 +15,9 @@
 
 #include "nb_win_views.h"
 #include "../../common/nb_ax_wire.h"
+#include "../../common/nb_text_ranges.h"
+#include <algorithm>
+#include <cstdio>
 
 #include <ole2.h>
 #include <uiautomation.h>
@@ -44,7 +47,20 @@ constexpr size_t kAxMaxSetValueUtf8 = 4194304U;
 // HeadingLevel_None; HeadingLevel1..HeadingLevel9 follow it. Older SDK headers lack the names.
 constexpr LONG kHeadingLevelNone = 80050;
 
+struct NbDocument {
+  int focus;
+  bool upstream;
+  std::vector<uint8_t> marks;
+  std::vector<int32_t> lines;
+  std::vector<NbTextBox> boxes;
+  NbText text() const {
+    return {marks.data(), static_cast<int>(marks.size())-1, lines.data(), static_cast<int>(lines.size())};
+  }
+};
+
 struct NbAxNode {
+  std::shared_ptr<const NbDocument> doc;
+  bool password() const { return doc && doc->focus < 0; }
   uint64_t packed_id = 0ULL;
   int32_t parent = -1;
   uint32_t role = 0U;
@@ -87,6 +103,12 @@ struct NbAxStaged {
 
 using NbSnapPtr = std::shared_ptr<const NbAxSnapshot>;
 
+struct NbTextView {
+  NbSnapPtr snap;
+  const NbAxNode *node = nullptr;
+  double x = 0, y = 0, scale = 1;
+};
+
 // Shared (refcounted) by the window and every live COM wrapper so a wrapper outliving its
 // window only ever observes `alive == false`.
 struct NbAxShared {
@@ -112,6 +134,8 @@ struct NbAxShared {
   int32_t accepted_origin_y = 0;
   float accepted_scale = 1.0f;
   uint32_t staged_rev = 0U;
+  uint32_t doc_rev = 0;
+  std::unordered_map<uint64_t, std::shared_ptr<const NbDocument>> docs;
   std::unordered_map<uint64_t, NbAxStaged> staged;
   uint64_t staged_bytes = 0ULL;
   bool active = false;
@@ -336,7 +360,10 @@ bool nb_has_pattern(const NbAxNode &n, PATTERNID pattern) {
     case UIA_GridItemPatternId:
     case UIA_TableItemPatternId: return n.state.rows > 0;
     case UIA_InvokePatternId: return !nb_is_choice_role(n.role) && (n.flags & NB_AX_NODE_FLAG_PRESS) != 0U;
+    case UIA_TextPatternId:
+    case UIA_TextPattern2Id: return n.doc && !n.password();
     case UIA_ValuePatternId:
+      if (n.password()) return false;
       return n.role == NB_AX_ROLE_SPIN_BUTTON || nb_is_settable(n) || n.role == NB_AX_ROLE_TEXT_FIELD || n.role == NB_AX_ROLE_TEXT_AREA ||
              n.role == NB_AX_ROLE_COMBO_BOX || (n.role != NB_AX_ROLE_COLUMN_HEADER && n.value && !n.value->empty());
     case UIA_TogglePatternId: return nb_is_toggle_role(n.role);
@@ -467,7 +494,8 @@ class NbUiaProvider final : public IRawElementProviderSimple,
                             public IGridItemProvider,
                             public ITableProvider,
                             public ITableItemProvider,
-                            public NbRangeValuePattern {
+                            public NbRangeValuePattern, public ITextProvider2 {
+  friend class NbUiaRange;
  public:
   NbUiaProvider(std::shared_ptr<NbAxShared> sh, uint32_t epoch, uint64_t packed_id,
                 HWND child = nullptr, uint64_t instance = 0)
@@ -500,7 +528,13 @@ class NbUiaProvider final : public IRawElementProviderSimple,
       *ppv = static_cast<ITableItemProvider *>(this);
     } else if (!is_root() && IsEqualIID(riid, __uuidof(IInvokeProvider))) {
       *ppv = static_cast<IInvokeProvider *>(this);
+    } else if (!is_root() && (IsEqualIID(riid, __uuidof(ITextProvider)) || IsEqualIID(riid, __uuidof(ITextProvider2)))) {
+      NbTextView v;
+      if (!ReadText(v)) return E_NOINTERFACE;
+      *ppv = static_cast<ITextProvider2 *>(this);
     } else if (!is_root() && IsEqualIID(riid, __uuidof(IValueProvider))) {
+      NbAxNode n; NbSnapPtr snap;
+      if (FAILED(Resolve(&snap, &n)) || n.password()) return E_NOINTERFACE;
       *ppv = static_cast<IValueProvider *>(this);
     } else if (!is_root() && IsEqualIID(riid, __uuidof(IToggleProvider))) {
       *ppv = static_cast<IToggleProvider *>(this);
@@ -565,6 +599,8 @@ class NbUiaProvider final : public IRawElementProviderSimple,
       case UIA_TableItemPatternId: *pRetVal = static_cast<ITableItemProvider *>(this); break;
       case UIA_InvokePatternId: *pRetVal = static_cast<IInvokeProvider *>(this); break;
       case UIA_ValuePatternId: *pRetVal = static_cast<IValueProvider *>(this); break;
+      case UIA_TextPatternId:
+      case UIA_TextPattern2Id: *pRetVal = static_cast<ITextProvider2 *>(this); break;
       case UIA_TogglePatternId: *pRetVal = static_cast<IToggleProvider *>(this); break;
       case UIA_SelectionPatternId: *pRetVal = static_cast<ISelectionProvider *>(this); break;
       case UIA_SelectionItemPatternId: *pRetVal = static_cast<ISelectionItemProvider *>(this); break;
@@ -589,6 +625,9 @@ class NbUiaProvider final : public IRawElementProviderSimple,
       return S_OK;
     }
     switch (propertyId) {
+      case UIA_IsPasswordPropertyId: SetBool(pRetVal, n.password()); break;
+      case UIA_IsTextPatternAvailablePropertyId:
+      case UIA_IsTextPattern2AvailablePropertyId: SetBool(pRetVal, nb_has_pattern(n, UIA_TextPatternId)); break;
       case UIA_PositionInSetPropertyId:
       case UIA_SizeOfSetPropertyId:
         if (n.state.position) {
@@ -1089,8 +1128,10 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     *pRetVal = nullptr;
     NbAxNode n;
     NbSnapPtr snap;
-    const HRESULT hr = Resolve(&snap, &n, UIA_SelectionPatternId);
+    const HRESULT hr = Resolve(&snap, &n);
     if (FAILED(hr)) return hr;
+    if (nb_has_pattern(n, UIA_TextPatternId)) return TextRanges(false, pRetVal);
+    if (!nb_has_pattern(n, UIA_SelectionPatternId)) return kNotSupported;
     const int32_t self = snap->index.at(packed_id_);
     std::vector<uint64_t> picked;
     for (size_t i = 0; i < snap->nodes.size(); i++) {
@@ -1184,6 +1225,39 @@ class NbUiaProvider final : public IRawElementProviderSimple,
   }
 
  private:
+  STDMETHODIMP get_DocumentRange(ITextRangeProvider **out) override;
+  STDMETHODIMP GetCaretRange(BOOL *active, ITextRangeProvider **out) override;
+  STDMETHODIMP RangeFromPoint(UiaPoint point, ITextRangeProvider **out) override;
+  STDMETHODIMP RangeFromChild(IRawElementProviderSimple *, ITextRangeProvider **out) override {
+    if (out) *out = nullptr;
+    return E_INVALIDARG;
+  }
+  STDMETHODIMP RangeFromAnnotation(IRawElementProviderSimple *child, ITextRangeProvider **out) override {
+    return RangeFromChild(child, out);
+  }
+  STDMETHODIMP get_SupportedTextSelection(SupportedTextSelection *out) override {
+    if (!out) return E_INVALIDARG;
+    NbTextView v;
+    if (!ReadText(v)) return kElementNotAvailable;
+    *out = SupportedTextSelection_Single;
+    return S_OK;
+  }
+  STDMETHODIMP GetVisibleRanges(SAFEARRAY **out) override { return TextRanges(true, out); }
+  HRESULT TextRanges(bool visible, SAFEARRAY **out);
+  bool ReadText(NbTextView &v) {
+    {
+      NbWinSrwReadGuard guard(&sh_->lock);
+      if (child_ || !sh_->alive || epoch_ != sh_->epoch || window_gen_ != sh_->window_gen) return false;
+      v.snap = sh_->committed;
+      v.x = sh_->accepted_origin_x; v.y = sh_->accepted_origin_y; v.scale = sh_->accepted_scale;
+    }
+    if (!v.snap) return false;
+    auto it = v.snap->index.find(packed_id_);
+    if (it == v.snap->index.end()) return false;
+    v.node = &v.snap->nodes[it->second];
+    nb_mark_queried(sh_);
+    return nb_has_pattern(*v.node, UIA_TextPatternId);
+  }
   ~NbUiaProvider() = default;
 
   // `basis_points` picks a number of the node, reported as a percentage.
@@ -1271,11 +1345,12 @@ class NbUiaProvider final : public IRawElementProviderSimple,
 
   // The snapshot that allows the action is the one the action names, so the runtime can tell
   // whether the node still is what the client acted on.
-  HRESULT Enqueue(uint32_t kind, const std::string *utf8, PATTERNID required = 0) {
+  HRESULT Enqueue(uint32_t kind, const std::string *utf8, PATTERNID required = 0, uint32_t rev = 0) {
     if (is_root()) return kNotSupported;
     NbAxNode n;
     NbSnapPtr snap;
     HRESULT hr = Resolve(&snap, &n, required);
+    if (rev && (FAILED(hr) || snap->rev != rev)) return kElementNotAvailable;
     if (SUCCEEDED(hr)) hr = nb_action_error(n, kind);
     if (FAILED(hr)) return hr;
     NbWinSrwReadGuard app_guard(&sh_->app_lock);
@@ -1296,6 +1371,289 @@ class NbUiaProvider final : public IRawElementProviderSimple,
   HWND child_;
   uint64_t instance_;
 };
+
+// A range pins a content identity, never a shape handle. Scroll and selection
+// commits reuse the value. A replacement supplies a different shared buffer.
+class __declspec(uuid("7D544783-3186-444F-A223-526241F6E084")) NbUiaRange final : public ITextRangeProvider {
+  std::atomic<ULONG> refs_{1};
+  NbUiaProvider *owner_;
+  std::shared_ptr<const std::vector<uint16_t>> value_;
+  std::atomic<NbTextRange> span_;
+  ~NbUiaRange() { owner_->Release(); }
+  bool Read(NbTextView &v) const { return owner_->ReadText(v) && v.node->value == value_; }
+  HRESULT Current() const { NbTextView v; return Read(v) ? S_OK : kElementNotAvailable; }
+  HRESULT Other(ITextRangeProvider *range, NbTextRange &span) const {
+    NbUiaRange *other = nullptr;
+    if (!range || FAILED(range->QueryInterface(__uuidof(NbUiaRange), reinterpret_cast<void **>(&other)))) return E_INVALIDARG;
+    const bool same = owner_->sh_ == other->owner_->sh_ && owner_->packed_id_ == other->owner_->packed_id_;
+    const bool valid = value_ == other->value_;
+    span = other->span_.load();
+    other->Release();
+    return !same ? E_INVALIDARG : valid ? Current() : kElementNotAvailable;
+  }
+  static int Unit(TextUnit u) {
+    switch (u) {
+      case TextUnit_Character: return NB_CHAR;
+      case TextUnit_Format: case TextUnit_Word: return NB_WORD;
+      case TextUnit_Line: return NB_LINE;
+      case TextUnit_Paragraph: return NB_PARAGRAPH;
+      case TextUnit_Page: case TextUnit_Document: return NB_DOCUMENT;
+      default: return 0;
+    }
+  }
+  using End = TextPatternRangeEndpoint;
+  static bool Valid(End e) { return e == TextPatternRangeEndpoint_Start || e == TextPatternRangeEndpoint_End; }
+  static int At(NbTextRange r, End e) { return e == TextPatternRangeEndpoint_Start ? r.start : r.end; }
+  void Set(End e, int p) {
+    auto r = span_.load();
+    if (e == TextPatternRangeEndpoint_Start) span_.store({p, std::max(r.end,p)});
+    else span_.store({std::min(r.start,p),p});
+  }
+  HRESULT Step(TextUnit u, int count, int *moved, bool whole, End e) {
+    if (!moved || !Valid(e) || !Unit(u)) return E_INVALIDARG;
+    *moved = 0;
+    NbTextView v;
+    if (!Read(v)) return kElementNotAvailable;
+    NbText t = v.node->doc->text();
+    auto r = span_.load();
+    const bool expand = whole && r.start != r.end;
+    int p = expand ? nb_text_unit(t, r.start, Unit(u)).start : At(r,e);
+    while (*moved != count) {
+      int q = nb_text_step(t,p,Unit(u),count);
+      if (q == p || (expand && q == t.length)) break;
+      p = q;
+      *moved += count < 0 ? -1 : 1;
+    }
+    if (!whole) Set(e,p);
+    else if (*moved) span_.store({p,expand ? nb_text_step(t,p,Unit(u),1) : p});
+    return S_OK;
+  }
+  HRESULT Action(uint32_t kind, bool bottom) {
+    NbTextView v;
+    if (!Read(v)) return kElementNotAvailable;
+    if (!(v.node->flags & NB_AX_NODE_FLAG_ENABLED)) return kNotEnabled;
+    auto r = span_.load();
+    if (bottom) r.start = r.end;
+    char buf[32];
+    std::snprintf(buf,sizeof(buf),"%07d%07d",r.start,r.end);
+    std::string target(buf);
+    return owner_->Enqueue(kind,&target,UIA_TextPatternId,v.snap->rev);
+  }
+ public:
+  NbUiaRange(NbUiaProvider *owner, const NbTextView &v, NbTextRange r)
+      : owner_(owner), value_(v.node->value), span_(r) { owner_->AddRef(); }
+  STDMETHODIMP QueryInterface(REFIID iid, void **out) override {
+    if (!out) return E_INVALIDARG;
+    *out = nullptr;
+    if (iid != IID_IUnknown && iid != __uuidof(ITextRangeProvider) && iid != __uuidof(NbUiaRange)) return E_NOINTERFACE;
+    *out = static_cast<ITextRangeProvider *>(this);
+    AddRef();
+    return S_OK;
+  }
+  STDMETHODIMP_(ULONG) AddRef() override { return ++refs_; }
+  STDMETHODIMP_(ULONG) Release() override {
+    const ULONG n = --refs_;
+    if (!n) delete this;
+    return n;
+  }
+  STDMETHODIMP Clone(ITextRangeProvider **out) override {
+    if (!out) return E_INVALIDARG;
+    *out = nullptr;
+    NbTextView v;
+    if (!Read(v)) return kElementNotAvailable;
+    *out = new NbUiaRange(owner_,v,span_.load());
+    return S_OK;
+  }
+  STDMETHODIMP Compare(ITextRangeProvider *range, BOOL *out) override {
+    if (!out) return E_INVALIDARG;
+    NbTextRange other{};
+    HRESULT hr = Other(range,other);
+    auto r = span_.load();
+    *out = SUCCEEDED(hr) && r.start == other.start && r.end == other.end;
+    return hr;
+  }
+  STDMETHODIMP CompareEndpoints(End e, ITextRangeProvider *range, End target, int *out) override {
+    if (!out || !Valid(e) || !Valid(target)) return E_INVALIDARG;
+    NbTextRange other{};
+    HRESULT hr = Other(range,other);
+    if (SUCCEEDED(hr)) *out = At(span_.load(),e) - At(other,target);
+    return hr;
+  }
+  STDMETHODIMP ExpandToEnclosingUnit(TextUnit u) override {
+    if (!Unit(u)) return E_INVALIDARG;
+    NbTextView v;
+    if (!Read(v)) return kElementNotAvailable;
+    span_.store(nb_text_unit(v.node->doc->text(),span_.load().start,Unit(u)));
+    return S_OK;
+  }
+  STDMETHODIMP FindAttribute(TEXTATTRIBUTEID, VARIANT, BOOL, ITextRangeProvider **out) override {
+    if (!out) return E_INVALIDARG;
+    *out = nullptr;
+    return Current();
+  }
+  STDMETHODIMP FindText(BSTR query, BOOL backward, BOOL ignoreCase, ITextRangeProvider **out) override {
+    if (!out || !query) return E_INVALIDARG;
+    *out = nullptr;
+    NbTextView v;
+    if (!Read(v)) return kElementNotAvailable;
+    const UINT len = SysStringLen(query);
+    auto r = span_.load();
+    if (!len || len > static_cast<UINT>(r.end-r.start)) return S_OK;
+    auto *s = reinterpret_cast<const wchar_t *>(value_->data());
+    const auto &marks = v.node->doc->marks;
+    const int last = r.end-static_cast<int>(len);
+    for (int i=0; i<=last-r.start; ++i) {
+      const int p = backward ? last-i : r.start+i;
+      const int q = p+static_cast<int>(len);
+      if ((marks[p]&marks[q]&NB_CHAR) && CompareStringOrdinal(s+p,q-p,query,q-p,ignoreCase)==CSTR_EQUAL) {
+        *out = new NbUiaRange(owner_,v,{p,q});
+        break;
+      }
+    }
+    return S_OK;
+  }
+  STDMETHODIMP GetAttributeValue(TEXTATTRIBUTEID attr, VARIANT *out) override {
+    if (!out) return E_INVALIDARG;
+    VariantInit(out);
+    NbTextView v;
+    if (!Read(v)) return kElementNotAvailable;
+    if (attr == UIA_IsReadOnlyAttributeId) {
+      NbUiaProvider::SetBool(out,!nb_is_settable(*v.node));
+      return S_OK;
+    }
+    out->vt = VT_UNKNOWN;
+    return UiaGetReservedNotSupportedValue(&out->punkVal);
+  }
+  STDMETHODIMP GetBoundingRectangles(SAFEARRAY **out) override {
+    if (!out) return E_INVALIDARG;
+    *out = nullptr;
+    NbTextView v;
+    if (!Read(v)) return kElementNotAvailable;
+    auto r = span_.load();
+    std::vector<double> rects;
+    if (r.start != r.end) for (const auto &b : v.node->doc->boxes) {
+      if (b.start >= r.end || b.end <= r.start || b.start == b.end) continue;
+      double x = v.x + b.x*v.scale, y = v.y + b.y*v.scale, right = x + b.w*v.scale;
+      if (!rects.empty()) {
+        auto *prev = rects.data()+rects.size()-4;
+        if (y == prev[1] && x <= prev[0]+prev[2]+0.01 && right+0.01 >= prev[0]) {
+          prev[2] = std::max(right,prev[0]+prev[2])-std::min(x,prev[0]);
+          prev[0] = std::min(x,prev[0]);
+          continue;
+        }
+      }
+      rects.insert(rects.end(),{x,y,right-x,b.h*v.scale});
+    }
+    *out = SafeArrayCreateVector(VT_R8,0,static_cast<ULONG>(rects.size()));
+    if (!*out) return E_OUTOFMEMORY;
+    if (!rects.empty()) std::memcpy((*out)->pvData,rects.data(),rects.size()*sizeof(double));
+    return S_OK;
+  }
+  STDMETHODIMP GetEnclosingElement(IRawElementProviderSimple **out) override {
+    if (!out) return E_INVALIDARG;
+    *out = nullptr;
+    if (FAILED(Current())) return kElementNotAvailable;
+    owner_->AddRef(); *out = owner_;
+    return S_OK;
+  }
+  STDMETHODIMP GetText(int limit, BSTR *out) override {
+    if (!out || limit < -1) return E_INVALIDARG;
+    *out = nullptr;
+    NbTextView v;
+    if (!Read(v)) return kElementNotAvailable;
+    auto r = span_.load();
+    if (limit >= 0 && limit < r.end-r.start) {
+      r.end = r.start+limit;
+      while (r.end > r.start && !(v.node->doc->marks[r.end]&NB_CHAR)) --r.end;
+    }
+    *out = SysAllocStringLen(r.end==r.start ? L"" : reinterpret_cast<const wchar_t *>(value_->data()+r.start),
+                             static_cast<UINT>(r.end-r.start));
+    return *out ? S_OK : E_OUTOFMEMORY;
+  }
+  STDMETHODIMP Move(TextUnit u,int count,int *moved) override {
+    return Step(u,count,moved,true,TextPatternRangeEndpoint_Start);
+  }
+  STDMETHODIMP MoveEndpointByUnit(End e,TextUnit u,int count,int *moved) override {
+    return Step(u,count,moved,false,e);
+  }
+  STDMETHODIMP MoveEndpointByRange(End e,ITextRangeProvider *range,End target) override {
+    if (!Valid(e) || !Valid(target)) return E_INVALIDARG;
+    NbTextRange other{};
+    HRESULT hr = Other(range,other);
+    if (SUCCEEDED(hr)) Set(e,At(other,target));
+    return hr;
+  }
+  STDMETHODIMP Select() override { return Action(9,false); }
+  STDMETHODIMP AddToSelection() override { return FAILED(Current()) ? kElementNotAvailable : kInvalidOperation; }
+  STDMETHODIMP RemoveFromSelection() override { return AddToSelection(); }
+  STDMETHODIMP ScrollIntoView(BOOL top) override { return Action(10,!top); }
+  STDMETHODIMP GetChildren(SAFEARRAY **out) override {
+    if (!out) return E_INVALIDARG;
+    *out = nullptr;
+    if (FAILED(Current())) return kElementNotAvailable;
+    *out = SafeArrayCreateVector(VT_UNKNOWN,0,0);
+    return *out ? S_OK : E_OUTOFMEMORY;
+  }
+};
+
+STDMETHODIMP NbUiaProvider::get_DocumentRange(ITextRangeProvider **out) {
+  if (!out) return E_INVALIDARG;
+  *out = nullptr;
+  NbTextView v;
+  if (!ReadText(v)) return kElementNotAvailable;
+  *out = new NbUiaRange(this,v,{0,v.node->doc->text().length});
+  return S_OK;
+}
+
+STDMETHODIMP NbUiaProvider::GetCaretRange(BOOL *active,ITextRangeProvider **out) {
+  if (!out || !active) return E_INVALIDARG;
+  *out = nullptr;
+  NbTextView v;
+  if (!ReadText(v)) return kElementNotAvailable;
+  *active = (v.node->flags & NB_AX_NODE_FLAG_FOCUSED) != 0;
+  int pos = v.node->doc->focus;
+  *out = new NbUiaRange(this,v,{pos,pos});
+  return S_OK;
+}
+
+STDMETHODIMP NbUiaProvider::RangeFromPoint(UiaPoint point,ITextRangeProvider **out) {
+  if (!out || !std::isfinite(point.x) || !std::isfinite(point.y)) return E_INVALIDARG;
+  *out = nullptr;
+  NbTextView v;
+  if (!ReadText(v)) return kElementNotAvailable;
+  int pos = v.node->doc->focus;
+  double best = HUGE_VAL;
+  for (const auto &b : v.node->doc->boxes) {
+    double x = (point.x-v.x)/v.scale, y = (point.y-v.y)/v.scale;
+    double dist = std::hypot(x-b.caret,y-std::clamp(y,double(b.y),double(b.y)+b.h));
+    if (dist < best) { best = dist; pos = b.start; }
+  }
+  *out = new NbUiaRange(this,v,{pos,pos});
+  return S_OK;
+}
+
+HRESULT NbUiaProvider::TextRanges(bool visible, SAFEARRAY **out) {
+  if (!out) return E_INVALIDARG;
+  *out = nullptr;
+  NbTextView v;
+  if (!ReadText(v)) return kElementNotAvailable;
+  std::vector<NbTextRange> spans;
+  if (!visible) spans.push_back({v.node->sel_start,v.node->sel_start+v.node->sel_len});
+  else for (const auto &b : v.node->doc->boxes) {
+    if (spans.empty() || b.start > spans.back().end) spans.push_back({b.start,b.end});
+    else spans.back().end = std::max(spans.back().end,b.end);
+  }
+  auto *sa = SafeArrayCreateVector(VT_UNKNOWN,0,static_cast<ULONG>(spans.size()));
+  if (!sa) return E_OUTOFMEMORY;
+  for (LONG i=0; i<static_cast<LONG>(spans.size()); ++i) {
+    auto *range = new NbUiaRange(this,v,spans[i]);
+    HRESULT hr = SafeArrayPutElement(sa,&i,static_cast<ITextRangeProvider *>(range));
+    range->Release();
+    if (FAILED(hr)) { SafeArrayDestroy(sa); return hr; }
+  }
+  *out = sa;
+  return S_OK;
+}
 
 NbWinUiaState *nb_uia_of(int64_t window_handle) {
   NbWinWindowContext *win = reinterpret_cast<NbWinWindowContext *>(static_cast<uintptr_t>(window_handle));
@@ -1340,6 +1698,7 @@ struct NbNotify {
   bool focus = false;
   bool structure = false;
   std::vector<NbStateChange> states;
+  std::vector<std::pair<uint64_t, EVENTID>> text;
   std::vector<NbRangeChange> ranges;
   std::vector<NbValueChange> values;
   std::vector<NbHelpChange> helps;
@@ -1385,6 +1744,8 @@ const NbPatternState kPatternStates[] = {
 const std::pair<PATTERNID, PROPERTYID> kPatternAvailability[] = {
     {UIA_InvokePatternId, UIA_IsInvokePatternAvailablePropertyId},
     {UIA_ValuePatternId, UIA_IsValuePatternAvailablePropertyId},
+    {UIA_TextPatternId, UIA_IsTextPatternAvailablePropertyId},
+    {UIA_TextPattern2Id, UIA_IsTextPattern2AvailablePropertyId},
     {UIA_RangeValuePatternId, UIA_IsRangeValuePatternAvailablePropertyId},
 };
 
@@ -1425,7 +1786,12 @@ void nb_diff_states(const NbAxSnapshot *prev, const NbAxSnapshot &next, NbNotify
       }
     }
     const auto kept = [&a, &b](PATTERNID pattern) { return nb_has_pattern(a, pattern) && nb_has_pattern(b, pattern); };
-    if ((b.role == NB_AX_ROLE_COMBO_BOX || nb_is_range_role(b.role)) && kept(UIA_ValuePatternId) &&
+    if (kept(UIA_TextPatternId)) {
+      if (a.value != b.value) out->text.emplace_back(b.packed_id, UIA_Text_TextChangedEventId);
+      if (a.sel_start != b.sel_start || a.sel_len != b.sel_len || a.doc->focus != b.doc->focus ||
+          a.doc->upstream != b.doc->upstream) out->text.emplace_back(b.packed_id, UIA_Text_TextSelectionChangedEventId);
+    }
+    if ((b.doc || b.role == NB_AX_ROLE_COMBO_BOX || nb_is_range_role(b.role)) && kept(UIA_ValuePatternId) &&
         !nb_same_value(a.value, b.value)) {
       out->values.push_back(NbValueChange{b.packed_id, a.value, b.value});
     }
@@ -1445,6 +1811,7 @@ void nb_commit_locked(NbAxShared *sh, NbNotify *out) {
   const NbSnapPtr next = sh->candidate;
   sh->candidate.reset();
   sh->committed = next;
+  if (sh->doc_rev == next->rev) sh->docs.clear();
   if (sh->staged_rev != 0U && !nb_rev_is_newer(sh->staged_rev, next->rev)) {
     sh->staged_rev = 0U;
     sh->staged.clear();
@@ -1496,7 +1863,7 @@ BSTR nb_value_bstr(const std::shared_ptr<const std::vector<uint16_t>> &v) {
 
 void nb_raise(const std::shared_ptr<NbAxShared> &sh, NbUiaProvider *root, const NbNotify &n) {
   if (!n.focus && !n.structure && n.states.empty() && n.ranges.empty() && n.values.empty() &&
-      n.helps.empty() && n.statuses.empty()) {
+      n.helps.empty() && n.statuses.empty() && n.text.empty()) {
     return;
   }
   HWND hwnd = nullptr;
@@ -1506,7 +1873,7 @@ void nb_raise(const std::shared_ptr<NbAxShared> &sh, NbUiaProvider *root, const 
     NbWinSrwWriteGuard g(&sh->lock);
     if (sh->test_status_log) sh->test_status_log->insert(sh->test_status_log->end(), n.statuses.begin(), n.statuses.end());
     sh->notifications_raised += (n.focus ? 1 : 0) + (n.structure ? 1 : 0) + static_cast<int32_t>(n.statuses.size()) +
-                                static_cast<int32_t>(n.states.size() + n.ranges.size() + n.values.size());
+                                static_cast<int32_t>(n.states.size() + n.ranges.size() + n.values.size() + n.text.size());
     for (const NbHelpChange &c : n.helps) {
       sh->notifications_raised += (c.help_changed ? 1 : 0) + (c.described_changed ? 1 : 0);
     }
@@ -1517,6 +1884,11 @@ void nb_raise(const std::shared_ptr<NbAxShared> &sh, NbUiaProvider *root, const 
     }
   }
   if (hwnd == nullptr || root == nullptr || !UiaClientsAreListening()) return;
+  for (const auto &[pk, event] : n.text) {
+    auto *provider = new NbUiaProvider(sh, epoch, pk);
+    (void)UiaRaiseAutomationEvent(provider, event);
+    provider->Release();
+  }
   if (n.structure) {
     (void)UiaRaiseStructureChangedEvent(
         static_cast<IRawElementProviderSimple *>(root), StructureChangeType_ChildrenInvalidated, nullptr, 0);
@@ -1748,6 +2120,19 @@ NbSnapPtr nb_validate(NbAxShared *sh, const uint8_t *bytes, int32_t byte_len) {
         static_cast<uint64_t>(rec.sel_start) + static_cast<uint64_t>(rec.sel_len) > rec.value_total_cu) {
       return nullptr;
     }
+    if (sh->doc_rev == rev && sh->docs.count(rec.packed_id)) {
+      n.doc = sh->docs.at(rec.packed_id);
+      if (n.password()) {
+        if (rec.value_total_cu) return nullptr;
+      } else {
+        if (n.doc->marks.size() != rec.value_total_cu + 1ULL) return nullptr;
+        if (!n.value && baseline && baseline->index.count(rec.packed_id)) {
+          const auto &old = baseline->nodes[baseline->index.at(rec.packed_id)];
+          if (old.value && old.value->empty()) n.value = old.value;
+        }
+        if (!n.value) n.value = std::make_shared<const std::vector<uint16_t>>();
+      }
+    }
     n.packed_id = rec.packed_id;
     n.parent = rec.parent_idx;
     n.role = rec.role;
@@ -1778,6 +2163,7 @@ NbSnapPtr nb_validate(NbAxShared *sh, const uint8_t *bytes, int32_t byte_len) {
 }
 
 void nb_invalidate_locked(NbAxShared *sh) {
+  sh->docs.clear(); sh->doc_rev = 0;
   sh->committed.reset();
   sh->candidate.reset();
   sh->staged.clear();
@@ -2017,6 +2403,33 @@ int32_t nb_host_window_ax_stage_value_chunk(
     it->second.data.insert(it->second.data.end(), utf16_ptr, utf16_ptr + len_cu);
     it->second.received_cu += len_cu;
   }
+  return 1;
+}
+
+int32_t nb_host_window_ax_text_v1(int64_t handle, uint32_t rev, uint64_t pk, const uint16_t *text,
+    int n, int focus, int upstream, const uint8_t *marks, const int32_t *lines, int count,
+    const int32_t *boxes, int words, int changed) {
+  auto *st = nb_uia_of(handle);
+  if (!st || !pk || n < 0 || n > 8388608 || focus > n || count < 0 || words < 0 || words%7) return 0;
+  auto doc = std::make_shared<NbDocument>();
+  doc->focus = focus; doc->upstream = upstream != 0;
+  if (focus >= 0) {
+    if (!marks || (n && !text) || (count && !lines) || (words && !boxes)) return 0;
+    if (changed && n && !nb_host_window_ax_stage_value_chunk(handle, rev, pk, 0, text, n, n)) return 0;
+    doc->marks.assign(marks, marks+n+1);
+    if (count) doc->lines.assign(lines, lines+count);
+    else for (int i=0; i<n; ++i) if (marks[i]&NB_PARAGRAPH) doc->lines.push_back(i);
+    if (doc->lines.empty() || (n && text[n-1]=='\n' && doc->lines.back()!=n)) doc->lines.push_back(n);
+    if (doc->lines.front()!=0 || doc->lines.back()>n || !std::is_sorted(doc->lines.begin(), doc->lines.end())) return 0;
+    doc->boxes.resize(words/7);
+    if (words) std::memcpy(doc->boxes.data(), boxes, words*sizeof(int32_t));
+    for (const auto &b : doc->boxes) if (b.start<0 || b.start>b.end || b.end>n) return 0;
+  }
+  auto sh = st->shared;
+  NbWinSrwWriteGuard g(&sh->lock);
+  if (!sh->alive || !sh->active || !nb_rev_is_newer(rev, nb_latest_rev_locked(sh.get()))) return 0;
+  if (rev != sh->doc_rev) { sh->docs.clear(); sh->doc_rev = rev; }
+  sh->docs[pk] = doc;
   return 1;
 }
 

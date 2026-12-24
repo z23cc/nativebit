@@ -133,7 +133,18 @@ pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn now_ns(_) {
 }
 
 ///|
-/// Signal encodes every value inline, so the packet goes to the UIA bridge as is.
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn encode_ax(
+  self,
+  driver,
+  rev,
+  baseline,
+) {
+  driver.encode_ax_text_v1(rev, baseline, (stamp, t) => {
+    self.win.stage_text(stamp, t)
+  })
+}
+
+///|
 pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn publish_ax(
   self,
   bytes,

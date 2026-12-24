@@ -116,6 +116,7 @@ pub fn NativeWindow::set_frame_demand(Self, Bool) -> Unit
 pub fn NativeWindow::set_unified_titlebar(Self, Bool) -> Unit
 pub fn NativeWindow::set_window_controls(Self, UInt32, Array[(Float, @nativebit.Rect)]) -> Unit
 pub fn NativeWindow::show(Self) -> Unit
+pub fn NativeWindow::stage_text(Self, UInt32, @signal.AxText) -> Bool
 pub fn NativeWindow::standard(AppContext, String, Int32, Int32) -> Self raise HostError
 pub fn NativeWindow::submit_packet(Self, FixedArray[Byte]) -> @engine.SubmitResult
 pub fn NativeWindow::submit_packet_ext(Self, FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult

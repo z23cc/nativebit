@@ -936,11 +936,11 @@ pub fn Panel::with_hidden(Self, Bool) -> Self
 pub struct PdfBook {
   text : Bool
   printable : Bool
-  outline : Array[(String, Int32)]
+  outline : Array[(String, Int32, Int32)]
   // private fields
 }
 pub fn PdfBook::count(Self) -> Int32
-pub fn PdfBook::new(Array[(Float, Float)], (@signal.Scope, Int32, Int32, Int32, (Result[@engine.PixelBuffer, String]) -> Unit) -> Unit, layer? : (@signal.Scope, Int32, (PdfLayer) -> Unit) -> Unit, text? : Bool, printable? : Bool, outline? : Array[(String, Int32)]) -> Result[Self, PdfOpenError]
+pub fn PdfBook::new(Array[(Float, Float)], (@signal.Scope, Int32, Int32, Int32, (Result[@engine.PixelBuffer, String]) -> Unit) -> Unit, layer? : (@signal.Scope, Int32, (PdfLayer) -> Unit) -> Unit, text? : Bool, printable? : Bool, outline? : Array[(String, Int32, Int32)]) -> Result[Self, PdfOpenError]
 
 pub(all) struct PdfLayer {
   boxes : Array[PositionedBox]

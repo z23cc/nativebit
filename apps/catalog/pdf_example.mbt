@@ -60,7 +60,7 @@ fn pdf_example(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
         done(Ok(pixels))
       },
       text=true,
-      outline=[("2024", 1), ("2025", 2), ("2026", 3)],
+      outline=[("2024", 1, 0), ("2025", 2, 0), ("2026", 3, 0)],
       layer=(_, n, done) => {
         done({
           boxes: [

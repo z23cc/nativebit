@@ -45,7 +45,8 @@ pub struct PdfBook {
   priv layer : ((@signal.Scope, Int32, (PdfLayer) -> Unit) -> Unit)?
   text : Bool
   printable : Bool
-  outline : Array[(String, Int32)]
+  // Title, one-based page, zero-based nesting level.
+  outline : Array[(String, Int32, Int32)]
 }
 
 ///|
@@ -66,7 +67,7 @@ pub fn PdfBook::new(
   layer? : (@signal.Scope, Int32, (PdfLayer) -> Unit) -> Unit,
   text~ : Bool = false,
   printable~ : Bool = false,
-  outline~ : Array[(String, Int32)] = [],
+  outline~ : Array[(String, Int32, Int32)] = [],
 ) -> Result[PdfBook, PdfOpenError] {
   guard sizes.length() is (1..<=10000) && outline.length() <= 10000 else {
     return Err(TooLarge)
@@ -88,7 +89,10 @@ pub fn PdfBook::new(
     }
   }
   let outline = outline.filter(pair => {
-    pair.0.length() is (1..<=512) && pair.1 >= 1 && pair.1 <= pages.length()
+    pair.0.length() is (1..<=512) &&
+    pair.1 >= 1 &&
+    pair.1 <= pages.length() &&
+    pair.2 is (0..<=32)
   })
   Ok({
     pages,
@@ -324,6 +328,7 @@ fn PdfPane::paper(
   let zoom = sc.memo(() => if thumb { 1.0 } else { self.zoom.scale() })
   let mut task : @signal.Scope? = None
   sc.effect(() => {
+    let initial = task is None
     if task is Some(old) {
       old.dispose()
     }
@@ -339,15 +344,32 @@ fn PdfPane::paper(
       b.height_px == (r.h.to_double() * scale).to_int() {
       return
     }
-    self.book.raster(job, i, scale, result => {
-      match result {
-        Ok(b) => {
-          self.cache.remember(id, b)
-          pixels.set(Some(b))
+    let draw = () => {
+      self.book.raster(job, i, scale, result => {
+        match result {
+          Ok(b) => {
+            self.cache.remember(id, b)
+            number.set((i + 1).to_string())
+            pixels.set(Some(b))
+          }
+          Err(e) => number.set(e)
         }
-        Err(e) => number.set(e)
-      }
-    })
+      })
+    }
+    if initial {
+      draw()
+    } else {
+      ui.driver.timer(job, draw).start(80)
+    }
+  })
+  ui.driver.set_ax_role(paper, Some(Group)) |> ignore
+  ui.bind_ax_label(sc, paper, () => {
+    let page = ui.word(Page(i + 1), "Page \{i+1}")
+    if number.get() == "PDF ×" {
+      page + " · " + ui.word(LoadFailed, "Load failed")
+    } else {
+      page
+    }
   })
   if !thumb && self.book.layer is Some(load) {
     let data : @signal.Signal[PdfLayer?] = sc.signal(None)
@@ -382,7 +404,7 @@ fn PdfPane::paper(
       for (rect, target) in layer.links {
         let (label, open) = match target {
           Page(n) if n > 0 && n <= self.book.count() =>
-            (n.to_string(), () => self.jump(n - 1))
+            (ui.word(Page(n), "Page \{n}"), () => self.jump(n - 1))
           Url(url) if self.open_url is Some(f) &&
             url.length() <= 4096 &&
             (url.has_prefix("https://") || url.has_prefix("http://")) &&
@@ -503,7 +525,10 @@ fn PdfPane::toolbar(
     )
     |> ignore
   })
-  ui.text(sc, nav, () => "/ \{count}", size=14, color=p => p.text_primary)
+  ui.text(sc, nav, () => "/ \{count}", size=14, color=p => p.text_primary, layout={
+    ..@engine.LayoutStyle::default(),
+    align_self: Center,
+  })
   |> ignore
   let toggle = sc.signal(0)
   let tool = (id : UInt64, icon : String, name : () -> String, go : () -> Unit) => {
@@ -586,7 +611,16 @@ fn PdfPane::toolbar(
             b.outline[i].0
           }
           ui.driver.set_ax_label(row, label) |> ignore
-          let line = ui.row(t, row, gap=4)
+          let line = ui.add_box(t, row, 0UL, layout={
+            ..@engine.LayoutStyle::default(),
+            direction: Row,
+            gap: 4,
+            pad_l: if thumbs {
+              0
+            } else {
+              12 * Float::from_int(b.outline[i].2)
+            },
+          })
           if thumbs {
             line.append(self.paper(t, i, true)) |> ignore
           }

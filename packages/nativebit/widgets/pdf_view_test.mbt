@@ -101,19 +101,23 @@ test "PDF links, find focus and printing only after confirmation" {
   let (f, _) = picture_fx()
   let draws = []
   let doc = @widgets.PdfBook::new(
-    [(240, 200), (240, 200)],
+    [(240, 200), (240, 200), (240, 200)],
     (_, n, w, h, done) => {
       draws.push(n)
       done(Ok(@engine.PixelBuffer::new(w, h).unwrap()))
     },
     text=true,
     printable=true,
-    outline=[("One", 1)],
+    outline=[("One", 1, 0)],
     layer=(_, _, done) => {
       let r = @nb.Rect::new(20, 20, 100, 20)
       done({
         boxes: [@widgets.PositionedBox::new("Forest", r)],
-        links: [(r, Url("file:///tmp/test")), (r, Url("https://example.org"))],
+        links: [
+          (r, Page(3)),
+          (r, Url("file:///tmp/test")),
+          (r, Url("https://example.org")),
+        ],
       })
     },
   ).unwrap()
@@ -140,6 +144,7 @@ test "PDF links, find focus and printing only after confirmation" {
   let labels = ax_view(f.driver.encode_ax_packet_v7(1U).unwrap()).map(r => {
     r.label
   })
+  assert_true(labels.contains("Page 3"))
   assert_true(labels.contains("https://example.org"))
   assert_false(labels.contains("file:///tmp/test"))
   assert_true(links.is_empty())
@@ -170,7 +175,7 @@ test "PDF page submission, page turns, thumbnail and outline switches" {
   let book = @widgets.PdfBook::new(
     Array::make(30, (480, 400)),
     (_, n, w, _, _) => requests.push((n, w)),
-    outline=[("First", 1), ("Last", 30)],
+    outline=[("First", 1, 0), ("Last", 30, 1)],
   ).unwrap()
   let pos = f.scope.signal(@widgets.PdfPosition::{
     page: 1,
@@ -213,4 +218,51 @@ test "PDF page submission, page turns, thumbnail and outline switches" {
   f.press(@engine.vk_page_up) |> ignore
   f.picture_frames()
   assert_true(pos.get().y < 1)
+}
+
+///|
+test "PDF 30 zoom frames start only the initial and final rasters" {
+  let (f, _) = picture_fx()
+  let widths = []
+  let book = @widgets.PdfBook::new([(300, 400)], (_, _, w, h, done) => {
+    widths.push(w)
+    done(Ok(@engine.PixelBuffer::new(w, h).unwrap()))
+  }).unwrap()
+  let pos = f.scope.signal(@widgets.PdfPosition::{
+    page: 1,
+    x: 0,
+    y: 0,
+    zoom: 1,
+  })
+  f.ui.pdf_viewer(f.scope, f.root, 91UL, () => book, pos, height=150) |> ignore
+  f.driver.set_frame_time(100UL)
+  f.picture_frames()
+  for i in 1..<=30 {
+    f.driver.set_frame_time(100UL + i.to_uint64() * 16UL)
+    pos.set({ ..pos.peek(), zoom: 1.0 + i.to_double() / 30.0, })
+    f.picture_frames()
+  }
+  f.driver.set_frame_time(800UL)
+  f.picture_frames()
+  assert_eq(widths, [600, 1200])
+}
+
+///|
+test "PDF pages report failed rasters to assistive technology" {
+  let (f, _) = picture_fx()
+  let book = @widgets.PdfBook::new([(300, 400)], (_, _, _, _, done) => {
+    done(Err("IO"))
+  }).unwrap()
+  let pos = f.scope.signal(@widgets.PdfPosition::{
+    page: 1,
+    x: 0,
+    y: 0,
+    zoom: 1,
+  })
+  f.ui.pdf_viewer(f.scope, f.root, 93UL, () => book, pos, height=150) |> ignore
+  f.picture_frames()
+  let labels = ax_view(f.driver.encode_ax_packet_v7(1U).unwrap()).map(r => {
+    r.label
+  })
+  assert_true(labels.contains("Page 1 · Load failed"), msg=labels.join(","))
 }

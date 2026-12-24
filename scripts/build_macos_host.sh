@@ -64,6 +64,7 @@ MACOS_SRCS=(
   platform/macos/native/nb_speech.m
   platform/macos/native/nb_hardware.m
   platform/macos/native/nb_spell.m
+  platform/macos/native/nb_pdf.m
   platform/macos/native/nb_files.m
   platform/macos/native/nb_process.m
   platform/macos/native/nb_services.m
@@ -113,7 +114,7 @@ for src in "${SHARED_SRCS[@]}" "${MACOS_SRCS[@]}"; do
   flags=("${FLAGS[@]}")
   [[ "$src" = platform/macos/* ]] && flags+=(-fmodules "-fmodules-cache-path=$OUT/modules")
   case "$src" in
-    */nb_hardware.m|*/nb_files.m|*/nb_process.m) flags+=(-x objective-c++ -std=c++17 -fcxx-modules) ;;
+    */nb_pdf.m|*/nb_hardware.m|*/nb_files.m|*/nb_process.m) flags+=(-x objective-c++ -std=c++17 -fcxx-modules) ;;
   esac
   /usr/bin/clang "${flags[@]}" -c "${src}" -o "${OUT}/$(basename "${src}" .m).o"
 done
@@ -128,6 +129,7 @@ rm -f "${OUT}/libnb_apple_shared_macos.a" "${OUT}/libnb_host_macos.a"
 /usr/bin/libtool -static -D -o "${OUT}/libnb_host_macos.a" "${SHARED_OBJS[@]}" "${MACOS_OBJS[@]}"
 
 if [[ "${BUILD_TESTS}" -eq 1 ]]; then
+  /usr/bin/clang++ -std=c++17 -Wall -Wextra -Werror platform/common/tests/test_pdf.cpp "$OUT/nb_pdf.o" -framework Quartz -framework AppKit -framework CoreFoundation -framework CoreGraphics -o "$OUT/test_pdf"
   /usr/bin/clang "${FLAGS[@]}" -fmodules "-fmodules-cache-path=$OUT/modules" platform/macos/native/tests/test_sound.m "${FRAMEWORKS[@]}" -o "${OUT}/test_sound"
   /usr/bin/clang++ "${FLAGS[@]}" -std=c++17 -fmodules -fcxx-modules "-fmodules-cache-path=$OUT/modules" platform/macos/native/tests/test_hardware.mm -o "${OUT}/test_hardware"
   /usr/bin/clang -Wall -Wextra -Werror platform/common/tests/test_text_ranges.c -o "${OUT}/test_text_ranges"
@@ -166,6 +168,7 @@ if [[ "${RUN_TESTS}" -eq 1 ]]; then
     codesign -fs - "$OUT/SearchFixture.app"
     "$fixture/MacOS/search"
   fi
+  "$OUT/test_pdf"
   "${OUT}/test_sound"
   "${OUT}/test_hardware"
   "${OUT}/test_text_ranges"

@@ -1,0 +1,18 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/platform/services/pdf"
+
+import {
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/widgets",
+}
+
+// Values
+pub fn desktop(@signal.SceneDriver) -> @widgets.PdfPort
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

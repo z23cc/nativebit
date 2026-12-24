@@ -10,6 +10,8 @@ import {
 
 import {
   "moonbitlang/core/encoding/utf8",
+  "z23cc/nativebit/platform/services/pdf" @reader,
+  "z23cc/nativebit/pdf",
   "z23cc/nativebit" @nb,
   "z23cc/nativebit/signal",
   "z23cc/nativebit/engine",
@@ -23,7 +25,7 @@ pkgtype(kind: "executable")
 options(
   link: {
     "native": {
-      "cc-link-flags": "_build/macos/libnb_host_macos.a -framework Foundation -framework AppKit -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers",
+      "cc-link-flags": "_build/macos/libnb_host_macos.a -lc++ -framework Foundation -framework AppKit -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers",
     },
   },
 )

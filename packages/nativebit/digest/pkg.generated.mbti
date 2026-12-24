@@ -1,0 +1,19 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/digest"
+
+// Values
+pub fn constant_time_equal(BytesView, BytesView) -> Bool
+
+// Errors
+
+// Types and methods
+pub(all) enum Algorithm {
+  Sha256
+  Sha512
+}
+pub fn Algorithm::hash(Self, BytesView) -> Bytes
+pub fn Algorithm::hmac(Self, BytesView, BytesView) -> Bytes
+
+// Type aliases
+
+// Traits

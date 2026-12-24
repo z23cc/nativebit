@@ -11,6 +11,7 @@ fn main {
         Some(@spelling.desktop)
       },
       video=@video.native_video(),
+      uuid=@entropy.uuid_v4,
       width=960,
       height=720,
       page=@env.get_env_var("NATIVEBIT_CATALOG_PAGE").unwrap_or(""),

@@ -1,0 +1,7 @@
+import {
+  "moonbitlang/core/encoding/hex",
+}
+
+options(
+  "native-stub": [ "entropy.c" ],
+)

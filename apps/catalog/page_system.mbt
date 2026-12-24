@@ -350,8 +350,11 @@ fn system_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
   })
   d.section(sc, page, "Export notes", "Check the archive before sharing it.", body => {
     let feedback = sc.signal("Ready to compress")
+    let notes = () => {
+      @utf8.encode("Order paid, ready for dispatch.\n".repeat(60))
+    }
     d.ui.button(sc, body, 31394UL, () => "Pack notes", () => {
-      let src = @utf8.encode("Order paid, ready for dispatch.\n".repeat(60))
+      let src = notes()
       let packed = @compress.Gzip.compress(src, max_output=4096).unwrap()
       if @compress.Gzip.decompress(packed, max_output=src.length()) == Ok(src) {
         feedback.set(
@@ -361,6 +364,14 @@ fn system_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
     })
     |> ignore
     d.note(sc, body, () => feedback.get())
+    let receipt = sc.signal("No receipt")
+    d.ui.button(sc, body, 31377UL, () => "Create receipt", () => {
+      let digest = @digest.Sha256.hash(notes())
+      let id = (d.uuid)().unwrap_or("ID unavailable")
+      receipt.set("\{id}\nSHA-256 · \{@hex.encode(digest[:8])}…")
+    })
+    |> ignore
+    d.note(sc, body, () => receipt.get())
   })
 }
 

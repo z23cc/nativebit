@@ -16,6 +16,7 @@ fn direction_tree(page : Page) -> (@signal.SceneDriver, @signal.NodeHandle) {
   let demo : Demo = {
     spelling: sample_spelling,
     ui: @widgets.Ui::new(driver, sc),
+    uuid: () => None,
     video: { base: Desktop("/"), open: (_, _, _) => None, },
     open: if page.slug == "labels" {
       "rtl"

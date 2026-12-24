@@ -456,3 +456,9 @@ Windows 宿主的绑定已移到不依赖 `element` 的 `platform/windows/core`�
 ## 7.21 Bounded streams
 
 分批消费数据并从上次进度恢复。参见[接口和验证步骤](streams.md)。
+
+## 摘要与随机数
+
+导入 `z23cc/nativebit/digest`。用 `@digest.Sha256.hash(data)`、`@digest.Sha256.hmac(key, data)`，也可改用 `Sha512`。用 `@digest.constant_time_equal(a, b)` 比较同长度的标签，长度公开。源码逐字节累积差异，不因内容提前返回；没有验证每个编译器及 JIT 的机器码耗时。
+
+导入 `z23cc/nativebit/platform/entropy`。用 `@entropy.bytes(n)` 获取 0 至 65,536 字节，或用 `uuid_v4()`、`uuid_v7(unix_ms)`。v7 接收 48 位 Unix 毫秒，同毫秒内随机排列。无效参数或熵源失败返回 `None`。macOS 用 arc4random_buf，Windows 用 BCryptGenRandom，JS 用 Web Crypto。Web 的 Wasm 入口从 `./js/entropy.mjs` 导入 `connectEntropy` 作为 setup；已有 setup 时合并返回的 imports。

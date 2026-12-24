@@ -20,6 +20,7 @@ fn app_words(page : Page) -> String raise {
   let demo : Demo = {
     spelling: sample_spelling,
     ui,
+    uuid: () => None,
     video: { base: Desktop("/"), open: (_, _, _) => None, },
     open: "zh-Hans",
     window_keys: Ref(() => []),
@@ -757,6 +758,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Open file
       #|Tray icon
       #|Add recent
+      #|No receipt
       #|Pack notes
       #|Update app
       #|Voice memo
@@ -767,6 +769,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Check updates
       #|Device status
       #|Notifications
+      #|Create receipt
       #|Keyboard opens
       #|Start at login
       #|Keyboard closes

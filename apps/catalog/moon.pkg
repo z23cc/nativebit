@@ -2,6 +2,8 @@
 // Pure on all targets; `apps/catalog_mac` opens it in a macOS window.
 import {
   "z23cc/nativebit/compress",
+  "z23cc/nativebit/digest",
+  "moonbitlang/core/encoding/hex",
   "z23cc/nativebit/updates",
   "moonbitlang/core/encoding/utf8",
   "z23cc/nativebit" @nb,

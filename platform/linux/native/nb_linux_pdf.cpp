@@ -90,12 +90,21 @@ struct NativePdf {
       bool line = false;
       char *p = text;
       for (guint j = 0; j < n && p && *p && !a.cancelled; j++) {
-        const auto &r = rects[j];
+        auto r = rects[j];
         auto start = p;
         p = g_utf8_next_char(p);
         if (*start == '\n' || *start == '\r') {
           line = true;
           continue;
+        }
+        // Poppler can give a vertical space the preceding word's height and a reversed x span.
+        // Use the gap along the line and the overlap across it.
+        if (*start == ' ' && r.x2 <= r.x1 && j > 0 && j + 1 < n) {
+          const auto &prev = rects[j - 1], &next = rects[j + 1];
+          r.x1 = std::max(prev.x1, next.x1);
+          r.x2 = std::min(prev.x2, next.x2);
+          r.y1 = std::min(prev.y2, next.y2);
+          r.y2 = std::max(prev.y1, next.y1);
         }
         a.box(0, r.x1, r.y1, r.x2 - r.x1, r.y2 - r.y1, (line ? "\n" : "") + std::string(start, p));
         line = false;

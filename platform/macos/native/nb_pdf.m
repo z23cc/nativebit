@@ -81,15 +81,19 @@ struct NativePdf {
         NSString *s = p.string;
         if (s.length > 65536) throw -3;
         bool line = false;
-        for (NSUInteger i = 0; i < s.length && i < p.numberOfCharacters && !a.cancelled;) {
+        for (NSUInteger i = 0; i < s.length && !a.cancelled;) @autoreleasepool {
           auto range = [s rangeOfComposedCharacterSequenceAtIndex:i];
-          auto r = CGRectApplyAffineTransform([p characterBoundsAtIndex:i], t);
           NSString *ch = [s substringWithRange:range];
           i = NSMaxRange(range);
           if ([ch rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet].location != NSNotFound) {
             line = true;
             continue;
           }
+          // Selection ranges use the same UTF-16 offsets as p.string, including synthetic breaks
+          // and multi-unit glyphs. characterBoundsAtIndex: uses a different index space.
+          PDFSelection *selection = [p selectionForRange:range];
+          if (!selection) continue;
+          auto r = CGRectApplyAffineTransform([selection boundsForPage:p], t);
           std::string text = ch.UTF8String ?: "";
           a.box(0, r.origin.x, r.origin.y, r.size.width, r.size.height, line ? "\n" + text : text);
           line = false;

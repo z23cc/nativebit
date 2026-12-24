@@ -18,6 +18,7 @@ from sdk_snapshot import MANIFEST, TARGETS
 
 # One name per line, so that two branches can each add one.
 SERVICES = (
+    "clipboard",
     "gamepad",
     "indicators",
     "notify",
@@ -162,6 +163,7 @@ REQUIRED = {
     "packages/nativebit/platform/macos/files/file_identity.h",
     "packages/nativebit/platform/services/store/folders.h",
     "platform/common/nb_files.h", "platform/web/files.mjs",
+    "platform/web/clipboard.mjs",
     "packages/nativebit/platform/macos/files/moon.pkg",
     "packages/nativebit/platform/macos/files/service.mbt",
     "docs/streams.md",

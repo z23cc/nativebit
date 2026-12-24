@@ -162,9 +162,13 @@ void Window::readClipboard(uint64_t token) {
   paste->next();
 }
 
-static int publish(Clip c,Window *w=nullptr,bool url=false) {
-  GdkContentProvider *providers[4];
+static int publish(Clip c,Window *w=nullptr,bool url=false,const char *type=nullptr,GBytes *extra=nullptr) {
+  GdkContentProvider *providers[5];
   unsigned count=0;
+  if (extra) {
+    providers[count++]=gdk_content_provider_new_for_bytes(type,extra);
+    g_bytes_unref(extra);
+  }
   auto add=[&](const char *type,const std::string &s) {
     if (s.empty()) return;
     auto bytes=g_bytes_new(s.data(),s.size());
@@ -215,6 +219,153 @@ static int publish(Clip c,Window *w=nullptr,bool url=false) {
   return ok;
 }
 } // namespace
+
+int nb_clip_cf_html() { return 0; }
+namespace {
+struct PrivateRead {
+  std::string format,data;
+  int result=-3;
+  GCancellable *cancel=g_cancellable_new();
+  GInputStream *stream=nullptr;
+  unsigned timeout=0;
+  ~PrivateRead() {
+    if (timeout) g_source_remove(timeout);
+    g_clear_object(&cancel);
+    g_clear_object(&stream);
+  }
+};
+struct ClipClient {
+  App *app;
+  bool changed=false;
+  gulong watch=0;
+  guint timer=0;
+  unsigned secret=0;
+  PrivateRead *request=nullptr;
+  void wake() {
+    if (app) {
+      app->ledger.services.store(true);
+      g_main_context_wakeup(nullptr);
+    }
+  }
+};
+thread_local ClipClient *client=nullptr;
+
+void clipReady(PrivateRead *r,int code) {
+  if (!client || client->request!=r) return delete r;
+  r->result=code;
+  if (r->timeout) g_source_remove(r->timeout);
+  r->timeout=0;
+  client->wake();
+}
+
+void clipMore(PrivateRead *r) {
+  g_input_stream_read_bytes_async(r->stream,65536,G_PRIORITY_DEFAULT,r->cancel,
+    [](GObject *source,GAsyncResult *res,void *p) {
+      auto job=static_cast<PrivateRead *>(p);
+      auto b=g_input_stream_read_bytes_finish(G_INPUT_STREAM(source),res,nullptr);
+      if (!b) return clipReady(job,-2);
+      size_t n=g_bytes_get_size(b);
+      if (n && job->data.size()+n<=(16u<<20)) {
+        job->data.append(static_cast<const char *>(g_bytes_get_data(b,nullptr)),n);
+        g_bytes_unref(b);
+        return clipMore(job);
+      }
+      g_bytes_unref(b);
+      clipReady(job,n ? -4 : int(job->data.size()));
+    },r);
+}
+
+void expireSecret(ClipClient *c) {
+  if (c->secret==version && gdk_clipboard_is_local(clipboard())) gdk_clipboard_set_content(clipboard(),nullptr);
+  c->timer=0;
+}
+}
+
+int64_t nb_clip_open(int64_t h) {
+  if (client) return 0;
+  clipboard();
+  client=new ClipClient{reinterpret_cast<App *>(h)};
+  return reinterpret_cast<int64_t>(client);
+}
+
+int nb_clip_watch(int64_t h,int mode) {
+  auto c=reinterpret_cast<ClipClient *>(h);
+  bool changed=c->changed;
+  c->changed=false;
+  if (mode==2) return changed;
+  if (c->watch) g_signal_handler_disconnect(clipboard(),c->watch);
+  c->watch=mode ? g_signal_connect(clipboard(),"changed",G_CALLBACK(+[](GdkClipboard *board,void *) {
+    if (!gdk_clipboard_is_local(board)) {
+      client->changed=true;
+      client->wake();
+    }
+  }),nullptr) : 0;
+  return 1;
+}
+
+void nb_clip_close(int64_t h) {
+  auto c=reinterpret_cast<ClipClient *>(h);
+  nb_clip_watch(h,0);
+  if (c->timer) {
+    g_source_remove(c->timer);
+    expireSecret(c);
+  }
+  auto r=c->request;
+  client=nullptr;
+  if (r && r->result==-3) g_cancellable_cancel(r->cancel);
+  else delete r;
+  delete c;
+}
+
+int nb_clip_read(int64_t h,const uint8_t *name,int len,uint8_t *out,int cap) {
+  auto &r=reinterpret_cast<ClipClient *>(h)->request;
+  if (!r) {
+    std::string type(reinterpret_cast<const char *>(name),len);
+    if (!gdk_content_formats_contain_mime_type(gdk_clipboard_get_formats(clipboard()),type.c_str())) return -1;
+    r=new PrivateRead;
+    r->format=type;
+    const char *types[]={r->format.c_str(),nullptr};
+    r->timeout=g_timeout_add(5000,[](void *p) {
+      auto job=static_cast<PrivateRead *>(p);
+      job->timeout=0;
+      g_cancellable_cancel(job->cancel);
+      return G_SOURCE_REMOVE;
+    },r);
+    gdk_clipboard_read_async(clipboard(),types,G_PRIORITY_DEFAULT,r->cancel,
+      [](GObject *obj,GAsyncResult *res,void *data) {
+        auto job=static_cast<PrivateRead *>(data);
+        job->stream=gdk_clipboard_read_finish(GDK_CLIPBOARD(obj),res,nullptr,nullptr);
+        if (job->stream) clipMore(job);
+        else clipReady(job,-2);
+      },r);
+    return -3;
+  }
+  int n=r->result;
+  if (n!=-3 && (n<=0 || cap>=n)) {
+    if (n>0) std::memcpy(out,r->data.data(),n);
+    delete r;
+    r=nullptr;
+  }
+  return n;
+}
+
+int nb_clip_offer(int64_t h,const uint8_t *name,int len,const uint8_t *bytes,int n,
+                  const uint16_t *text,int units,const uint8_t *html,int size,int ttl) {
+  if (n<0 || n>(16<<20)) return 0;
+  auto c=reinterpret_cast<ClipClient *>(h);
+  Clip value;
+  if (units) value.text.assign(text,text+units);
+  if (size) value.html.assign(reinterpret_cast<const char *>(html),size);
+  std::string type=ttl ? "x-kde-passwordManagerHint" : std::string(reinterpret_cast<const char *>(name),len);
+  if (!publish(std::move(value),nullptr,false,type.c_str(),ttl ? g_bytes_new_static("secret",6) : g_bytes_new(bytes,n))) return 0;
+  if (c->timer) g_source_remove(c->timer);
+  c->secret=version;
+  c->timer=ttl ? g_timeout_add(ttl,[](void *p) {
+    expireSecret(static_cast<ClipClient *>(p));
+    return G_SOURCE_REMOVE;
+  },c) : 0;
+  return 1;
+}
 
 int nb_host_clipboard_set_rich(const uint16_t *s,int n,const uint8_t *html,int len) {
   if (n<0 || n>clipLimit/2 || (n && !s) || len<0 || len>6100000 || (len && !html)) return 0;

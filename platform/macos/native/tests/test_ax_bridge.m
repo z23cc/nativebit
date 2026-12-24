@@ -458,7 +458,49 @@ static void test_alpha_output(void) {
 - (void)selectPreviousTab:(id)sender { (void)sender; self.actions |= 8; }
 @end
 
+@interface NbPrivateBoard : NSObject
+@property(nonatomic) NSInteger changeCount, reads;
+@property(nonatomic,strong) NSPasteboardItem *item;
+@end
+@implementation NbPrivateBoard
+- (NSInteger)clearContents { self.item=nil; self.changeCount++; return self.changeCount; }
+- (BOOL)writeObjects:(NSArray *)items { self.item=items.firstObject; return YES; }
+- (NSData *)dataForType:(NSString *)type { self.reads++; return [self.item dataForType:type]; }
+@end
+
+static void test_private(void) {
+  NbPrivateBoard *pb=[NbPrivateBoard new];
+  NbClipboard *c=[NbClipboard new];
+  c.board=(id)pb;
+  c.secret=-1;
+  int64_t h=(int64_t)CFBridgingRetain(c);
+  assert(nb_clip_watch(h,1));
+  const uint8_t name[]="application/x-caret";
+  const uint8_t payload[]={1,0,2,0};
+  const uint16_t text[]={'x'};
+  const uint8_t html[]="<b>x</b>";
+  assert(nb_clip_offer(h,name,sizeof(name)-1,payload,4,text,1,html,8,0));
+  [c tick];
+  assert(!nb_clip_watch(h,2));
+  assert([[pb.item stringForType:NSPasteboardTypeString] isEqual:@"x"]);
+  assert([[pb.item dataForType:NSPasteboardTypeHTML] length]==8);
+  uint8_t data[4]={};
+  assert(nb_clip_read(h,name,sizeof(name)-1,data,4)==4 && !memcmp(data,payload,4));
+  assert(nb_clip_offer(h,NULL,0,NULL,0,text,1,NULL,0,2000));
+  assert([pb.item.types containsObject:@"org.nspasteboard.ConcealedType"]);
+  pb.changeCount++;
+  [c tick];
+  assert(nb_clip_watch(h,2) && !nb_clip_watch(h,2) && pb.reads==1);
+  [c expire];
+  assert(pb.item);
+  assert(nb_clip_offer(h,NULL,0,NULL,0,text,1,NULL,0,2000));
+  [c.expiry fire];
+  assert(!pb.item);
+  nb_clip_close(h);
+}
+
 static void test_drag_data(void) {
+  test_private();
   test_alpha_output();
   NbAppContext *app = [NbAppContext new];
   NbWindowContext *ctx = [NbWindowContext new];

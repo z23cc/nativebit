@@ -2435,6 +2435,39 @@ void test_silent_pump(int64_t app) {
   HWND holder = CreateWindowExW(
       0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
   CHECK(holder != nullptr);
+  {
+  int64_t ticket = nb_clip_open(0);
+  CHECK(ticket && nb_clip_watch(ticket,1));
+  const uint8_t name[]="application/x-caret",raw[]={1,0,3,0};
+  CHECK(nb_clip_offer(ticket,name,sizeof(name)-1,raw,4,clip,3,html,4,0));
+  CHECK(nb_clip_read(ticket,name,sizeof(name)-1,rich,64)==4 && !std::memcmp(rich,raw,4));
+  CHECK(nb_host_clipboard_get_rich(rich,64,32)>=14 && !std::memcmp(rich,packed,14));
+  auto messages=[] {
+    MSG msg;
+    for (auto end=GetTickCount64()+120; GetTickCount64()<end; Sleep(2))
+      while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&msg);
+  };
+  messages();
+  CHECK(!nb_clip_watch(ticket,2));
+  CHECK(nb_clip_offer(ticket,nullptr,0,nullptr,0,clip,3,nullptr,0,30));
+  CHECK(IsClipboardFormatAvailable(RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing")));
+  // Let Win32 synthesize ANSI text while the original item is still ours.
+  CHECK(OpenClipboard(holder) && GetClipboardData(CF_TEXT) && CloseClipboard());
+  messages();
+  CHECK(!IsClipboardFormatAvailable(CF_UNICODETEXT));
+  CHECK(nb_clip_offer(ticket,nullptr,0,nullptr,0,clip,3,nullptr,0,30));
+  CHECK(nb_host_clipboard_set_utf16(clip,3));
+  messages();
+  CHECK(IsClipboardFormatAvailable(CF_UNICODETEXT));
+  CHECK(nb_clip_offer(ticket,nullptr,0,nullptr,0,clip,3,nullptr,0,30));
+  CHECK(OpenClipboard(holder) && EmptyClipboard());
+  HGLOBAL one=GlobalAlloc(GHND,4);
+  CHECK(one && SetClipboardData(CF_UNICODETEXT,one) && CloseClipboard());
+  messages();
+  CHECK(nb_clip_watch(ticket,2) && !nb_clip_watch(ticket,2) && IsClipboardFormatAvailable(CF_UNICODETEXT));
+  nb_clip_close(ticket);
+  CHECK(nb_host_clipboard_set_utf16(clip,3));
+  }
   if (OpenClipboard(holder)) {
     int32_t written = -1;
     int32_t kept = -1;

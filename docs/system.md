@@ -46,6 +46,14 @@ scope.on_cleanup(cancel)
 
 进入时收到 `Enter` 和 `Over(x, y)`，移动时继续收到 `Over`。坐标以窗口左上角为原点，单位为点。离开或取消时收到 `Leave`，放下时收到 `Drop(x, y, files)`，两者都结束这次访问。节点随作用域销毁后不再收到回调。桌面返回路径，Web 返回与文件选择器相同的一次性键。自建 Web 入口还要按模板导出 `nb_wb_file_drag`。
 
+## 剪贴板的应用格式
+
+共享代码使用 `services/clipboard` 的 `Clipboard`。桌面在服务钩子中调用 `platform/services/clipboard` 的 `open(app)`，每个应用一次，返回剪贴板和每轮调用的 `drain`。关闭前调用 `board.close()`。Web 在 `startApp` 的 `setup` 接入 `platform/web/clipboard.mjs` 的 `connectClipboard`，在 MoonBit 调用 `platform/web_services/clipboard` 的 `open()`，读写放在用户手势中。
+
+- `board.write("example.editor", bytes, text="ab", html="<b>ab</b>", done)` 一次写入三种表示，HTML 可省略。`board.read("example.editor", done)` 只读附加数据，`Ok(None)` 表示没有该格式，应用可按普通方式粘贴。名称限 1 到 96 个小写英文字母、数字、点或连字符。附加数据最多 16 MiB。名称只用于区分格式，任何程序都能读写，使用前须校验。
+- `board.copy_secret(text, clear_after_ms=30000, done)` 请求历史工具忽略这次复制，不能阻止其他程序读取。macOS 写入 ConcealedType 和 TransientType，Windows 使用 [ExcludeClipboardContentFromMonitorProcessing](https://learn.microsoft.com/en-us/windows/win32/dataxchg/clipboard-formats)，Linux 使用 KDE 的口令提示。到期或关闭时只清除仍由本次复制持有的内容。Web 无法保证，返回 `Absent(Unsupported)`。
+- `board.watch(changed)` 成功返回取消函数。通知会合并，不读取内容。Windows 和 Linux 监听系统事件，macOS 只在订阅期间每 250 毫秒检查变化计数。Web 依赖 [clipboardchange](https://developer.mozilla.org/en-US/docs/Web/API/Clipboard/clipboardchange_event)，受焦点和权限限制，可能包含本页复制。浏览器缺少相应能力返回 `Absent(Unsupported)`，访问被拒返回 `Blocked`。
+
 ## 连接宿主
 
 桌面入口另导入 `z23cc/nativebit/platform/services` 为 `@desktop` 和 `z23cc/nativebit/platform/services/links` 为 `@native`。每个应用上下文新建一条队列。下面的 `driver` 是窗口的 SceneDriver。

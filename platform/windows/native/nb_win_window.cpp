@@ -1354,12 +1354,48 @@ void nb_dialog_cancel_for_window(NbWinAppContext *app, uint32_t window_id) {
   for (uint64_t req : reqs) (void)nb_host_dialog_cancel(static_cast<int64_t>(reinterpret_cast<uintptr_t>(app)), req);
 }
 
+struct NbClipboard {
+  NbWinAppContext *app;
+  UINT_PTR secret = 0;
+  bool watching = false, changed = false;
+};
+thread_local NbClipboard *nbClip = nullptr;
+
+UINT concealedFormat() {
+  return RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
+}
+
+void disarmClip(HWND hwnd) {
+  if (nbClip && nbClip->secret) KillTimer(hwnd,std::exchange(nbClip->secret,UINT_PTR(0)));
+}
+
+void expireClip(HWND hwnd) {
+  if (!nbClip || !nbClip->secret) return;
+  if (!OpenClipboard(hwnd)) { SetTimer(hwnd,nbClip->secret,100,nullptr); return; }
+  if (GetClipboardOwner()==hwnd && nbClip->secret && IsClipboardFormatAvailable(concealedFormat()))
+    EmptyClipboard();
+  CloseClipboard();
+  disarmClip(hwnd);
+}
+
+LRESULT CALLBACK clipProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
+  // Synthesized formats can advance the sequence without replacing the item.
+  // EmptyClipboard revokes it even when the next writer is this same window.
+  if (msg==WM_DESTROYCLIPBOARD) { disarmClip(hwnd); return 0; }
+  if (nbClip && msg==WM_CLIPBOARDUPDATE && nbClip->watching && GetClipboardOwner()!=hwnd) {
+    nbClip->changed=true;
+    if (nbClip->app) nb_win_ledger_wake_ui(nbClip->app);
+  }
+  if (msg==WM_TIMER && nbClip && w==nbClip->secret) expireClip(hwnd);
+  return DefWindowProcW(hwnd,msg,w,l);
+}
+
 HWND nb_clipboard_owner() {
   thread_local HWND owner = nullptr;
   if (owner != nullptr) return owner;
   WNDCLASSEXW wc{};
   wc.cbSize = sizeof(wc);
-  wc.lpfnWndProc = DefWindowProcW;
+  wc.lpfnWndProc = clipProc;
   wc.hInstance = GetModuleHandleW(nullptr);
   wc.lpszClassName = kClipboardClassName;
   (void)RegisterClassExW(&wc);
@@ -2323,6 +2359,84 @@ static bool nb_put_clipboard(UINT format, const void *data, size_t bytes, size_t
     ok = SetClipboardData(format, mem) != nullptr;
   }
   if (!ok) GlobalFree(mem);
+  return ok;
+}
+
+int nb_clip_cf_html(void) { return 1; }
+int64_t nb_clip_open(int64_t app) {
+  if (nbClip || !nb_clipboard_owner()) return 0;
+  nbClip=new NbClipboard{reinterpret_cast<NbWinAppContext *>(app)};
+  return reinterpret_cast<int64_t>(nbClip);
+}
+
+int nb_clip_watch(int64_t h,int mode) {
+  auto &c=*reinterpret_cast<NbClipboard *>(h);
+  if (mode==2) return std::exchange(c.changed,false);
+  if (mode && !c.watching && !AddClipboardFormatListener(nb_clipboard_owner())) return 0;
+  if (!mode && c.watching) RemoveClipboardFormatListener(nb_clipboard_owner());
+  c.watching=mode!=0;
+  c.changed=false;
+  return 1;
+}
+
+void nb_clip_close(int64_t h) {
+  nb_clip_watch(h,0);
+  expireClip(nb_clipboard_owner());
+  disarmClip(nb_clipboard_owner());
+  delete std::exchange(nbClip,nullptr);
+}
+
+static UINT nb_private_type(const uint8_t *name,int len) {
+  return RegisterClipboardFormatA(std::string(reinterpret_cast<const char *>(name),len).c_str());
+}
+
+int nb_clip_read(int64_t,const uint8_t *name,int len,uint8_t *out,int cap) {
+  UINT fmt=nb_private_type(name,len);
+  if (!fmt || !nb_open_clipboard()) return -2;
+  int n=-1;
+  if (HANDLE data=GetClipboardData(fmt)) {
+    n=-4;
+    if (auto p=static_cast<const uint8_t *>(GlobalLock(data))) {
+      const size_t size=GlobalSize(data);
+      uint32_t used=0;
+      if (size>=4) std::memcpy(&used,p,4);
+      if (size>=4 && used<=size-4 && used<=(16u<<20)) {
+        n=static_cast<int>(used);
+        if (out && cap>=n) std::memcpy(out,p+4,used);
+      }
+      GlobalUnlock(data);
+    }
+  }
+  CloseClipboard();
+  return n;
+}
+
+int nb_clip_offer(int64_t h,const uint8_t *name,int len,const uint8_t *bytes,int n,
+                  const uint16_t *text,int units,const uint8_t *html,int size,int ttl) {
+  if (n<0 || n>(16<<20)) return 0;
+  auto &c=*reinterpret_cast<NbClipboard *>(h);
+  const UINT fmt=ttl ? concealedFormat() : nb_private_type(name,len);
+  // GlobalSize includes allocator padding. Preserve binary trailing zeros explicitly.
+  std::vector<uint8_t> packed(4+static_cast<size_t>(n));
+  std::memcpy(packed.data(),&n,4);
+  if (n) std::memcpy(packed.data()+4,bytes,n);
+  if (!fmt || !nb_open_clipboard()) return 0;
+  const HWND hwnd=nb_clipboard_owner();
+  bool ok=EmptyClipboard()!=FALSE;
+  if (ok) {
+    disarmClip(hwnd);
+    ok=nb_put_clipboard(fmt,packed.data(),packed.size(),0) &&
+       (!size || nb_put_clipboard(nb_html_format(),html,size,1)) &&
+       nb_put_clipboard(CF_UNICODETEXT,text,static_cast<size_t>(units)*2,2);
+    if (ok && ttl) {
+      // A posted WM_TIMER from a previous copy must not expire the new one.
+      static thread_local UINT_PTR next=0;
+      c.secret=SetTimer(hwnd,++next,static_cast<UINT>(ttl),nullptr);
+      ok=c.secret!=0;
+    }
+    if (!ok) EmptyClipboard();
+  }
+  CloseClipboard();
   return ok;
 }
 

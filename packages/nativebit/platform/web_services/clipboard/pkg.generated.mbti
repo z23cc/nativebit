@@ -1,0 +1,13 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/platform/web_services/clipboard"
+
+// Values
+pub fn open() -> @z23cc/nativebit/services/clipboard.Clipboard
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

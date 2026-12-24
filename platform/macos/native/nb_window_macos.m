@@ -4425,6 +4425,99 @@ void nb_host_window_set_unified_titlebar(int64_t window_handle, int32_t enabled)
   }
 }
 
+int nb_clip_cf_html(void) { return 0; }
+@interface NbClipboard : NSObject
+@property(nonatomic,weak) NbAppContext *app;
+@property(nonatomic,strong) NSPasteboard *board;
+@property(nonatomic,strong) NSTimer *timer, *expiry;
+@property(nonatomic) NSInteger seen, secret;
+@property(nonatomic) BOOL changed;
+@end
+
+// Only compare generations. Reading types or data here could trigger a privacy prompt.
+static NSInteger nb_own_change = -1;
+@implementation NbClipboard
+- (void)tick {
+  NSInteger next = self.board.changeCount;
+  if (next != self.seen && next != nb_own_change) {
+    self.changed = YES;
+    if (self.app) nb_apple_notify_surface_changed(self.app);
+  }
+  self.seen = next;
+}
+- (void)expire {
+  [self.expiry invalidate];
+  self.expiry = nil;
+  if (self.secret >= 0 && self.board.changeCount == self.secret)
+    nb_own_change = [self.board clearContents];
+  self.secret = -1;
+}
+@end
+
+static NbClipboard *nb_clip(int64_t h) { return (__bridge NbClipboard *)(void *)h; }
+
+int64_t nb_clip_open(int64_t app) {
+  NbClipboard *c = [NbClipboard new];
+  c.app = (__bridge NbAppContext *)(void *)app;
+  c.secret = -1;
+  c.board = NSPasteboard.generalPasteboard;
+  return (int64_t)CFBridgingRetain(c);
+}
+
+void nb_clip_close(int64_t h) {
+  NbClipboard *c = CFBridgingRelease((void *)h);
+  [c.timer invalidate];
+  [c expire];
+}
+
+int nb_clip_watch(int64_t h, int mode) {
+  NbClipboard *c = nb_clip(h);
+  BOOL changed = c.changed;
+  c.changed = NO;
+  if (mode == 2) return changed;
+  [c.timer invalidate];
+  c.timer = nil;
+  if (mode) {
+    c.seen = c.board.changeCount;
+    c.timer = [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *t) { (void)t; [c tick]; }];
+  }
+  return 1;
+}
+
+static NSString *nb_clip_type(const uint8_t *name,int len) {
+  NSString *s = [[NSString alloc] initWithBytes:name length:len encoding:NSASCIIStringEncoding];
+  return [@"org.nativebit." stringByAppendingString:[s lastPathComponent]];
+}
+
+int nb_clip_read(int64_t h,const uint8_t *name,int len,uint8_t *out,int cap) {
+  NSData *data = [nb_clip(h).board dataForType:nb_clip_type(name,len)];
+  if (!data) return -1;
+  if (data.length > (16u<<20)) return -4;
+  if (out && data.length <= (NSUInteger)cap) [data getBytes:out length:data.length];
+  return (int)data.length;
+}
+
+int nb_clip_offer(int64_t h,const uint8_t *name,int len,const uint8_t *bytes,int n,
+                  const uint16_t *text,int units,const uint8_t *html,int size,int ttl) {
+  NbClipboard *c = nb_clip(h);
+  NSPasteboardItem *item = [NSPasteboardItem new];
+  if (n<0 || n>(16<<20) || ![item setString:[NSString stringWithCharacters:text length:units]
+                                     forType:NSPasteboardTypeString]) return 0;
+  if (ttl) {
+    if (![item setData:NSData.data forType:@"org.nspasteboard.ConcealedType"] ||
+        ![item setData:NSData.data forType:@"org.nspasteboard.TransientType"]) return 0;
+  } else {
+    if (![item setData:[NSData dataWithBytes:bytes length:n] forType:nb_clip_type(name,len)]) return 0;
+    if (size && ![item setData:[NSData dataWithBytes:html length:size] forType:NSPasteboardTypeHTML]) return 0;
+  }
+  [c.expiry invalidate];
+  nb_own_change = [c.board clearContents];
+  if (![c.board writeObjects:@[item]]) return 0;
+  c.secret = ttl ? nb_own_change : -1;
+  if (ttl) c.expiry = [NSTimer scheduledTimerWithTimeInterval:ttl/1000. repeats:NO block:^(NSTimer *t) { (void)t; [c expire]; }];
+  return 1;
+}
+
 static int32_t nb_pasteboard_set_rich(
     NSPasteboard *pb, const uint16_t *utf16, int32_t len, const uint8_t *html, int32_t html_len) {
   if (pb == nil || len < 0 || html_len < 0) return 0;
@@ -4432,7 +4525,7 @@ static int32_t nb_pasteboard_set_rich(
                     ? [[NSString alloc] initWithCharacters:utf16 length:(NSUInteger)len]
                     : @"";
   if (s == nil) return 0;
-  [pb clearContents];
+  nb_own_change = [pb clearContents];
   if (html != NULL && html_len > 0) {
     NSData *data = [NSData dataWithBytes:html length:(NSUInteger)html_len];
     [pb setData:data forType:NSPasteboardTypeHTML];
@@ -4568,7 +4661,7 @@ static NSArray *nb_transfer_items(NSData *png, NSString *paths, NSString *text) 
 
 static int32_t nb_write_data(NSPasteboard *pb, NSArray *items) {
   if (!items.count) return -2;
-  [pb clearContents];
+  nb_own_change = [pb clearContents];
   return [pb writeObjects:items] ? 1 : 0;
 }
 

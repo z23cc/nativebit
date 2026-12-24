@@ -1,0 +1,23 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/services/clipboard"
+
+import {
+  "z23cc/nativebit/services",
+}
+
+// Values
+pub fn connect(write~ : (String, Bytes, String, String, Int32, (Result[Unit, @services.Failure]) -> Unit) -> Unit, read~ : (String, (Result[Bytes?, @services.Failure]) -> Unit) -> Unit, watch~ : ((() -> Unit)?) -> Bool, close~ : () -> Unit) -> Clipboard
+
+// Errors
+
+// Types and methods
+type Clipboard
+pub fn Clipboard::close(Self) -> Unit
+pub fn Clipboard::copy_secret(Self, String, clear_after_ms~ : Int32, (Result[Unit, @services.Failure]) -> Unit) -> Unit
+pub fn Clipboard::read(Self, String, (Result[Bytes?, @services.Failure]) -> Unit) -> Unit
+pub fn Clipboard::watch(Self, () -> Unit) -> Result[() -> Unit, @services.Failure]
+pub fn Clipboard::write(Self, String, Bytes, text~ : String, html? : String, (Result[Unit, @services.Failure]) -> Unit) -> Unit
+
+// Type aliases
+
+// Traits

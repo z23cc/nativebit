@@ -1,0 +1,7 @@
+import {
+  "z23cc/nativebit/services",
+  "z23cc/nativebit/services/clipboard" @api,
+  "z23cc/nativebit/platform/web_core" @web,
+}
+
+supported_targets = "wasm-gc"

@@ -280,6 +280,16 @@ int32_t nb_host_ime_spill_take(
     uint32_t *out_clauses3,
     int32_t clause_cap);
 
+// One optional clipboard per app. Watch 0 stops, 1 starts, 2 consumes a change.
+// Read returns the byte count, -1 absent, -2 failed, -3 pending or -4 too large.
+int64_t nb_clip_open(int64_t app);
+void nb_clip_close(int64_t h);
+int nb_clip_watch(int64_t h, int mode);
+int nb_clip_read(int64_t h, const uint8_t *name, int len, uint8_t *out, int cap);
+int nb_clip_offer(int64_t h, const uint8_t *name, int len, const uint8_t *bytes, int n,
+                  const uint16_t *text, int units, const uint8_t *html, int size, int ttl);
+int nb_clip_cf_html(void);
+
 // Synchronous UTF-16 clipboard (active when NB_SHELLCAP_SYNC_CLIPBOARD is set)
 int32_t nb_host_clipboard_set_utf16(const uint16_t *utf16, int32_t len);
 int32_t nb_host_clipboard_get_utf16(uint16_t *out_utf16, int32_t cap_u16);

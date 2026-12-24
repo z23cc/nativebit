@@ -15,6 +15,22 @@ static void rich() {
 static void transfers(int64_t app,int64_t win,GObject *keys) {
   auto clipboard=gdk_display_get_clipboard(gdk_display_get_default());
   uint8_t data[128]{};
+  auto c=nb_clip_open(app);
+  assert(c && nb_clip_watch(c,1));
+  const uint8_t name[]="application/x-caret",raw[]={1,0,3,0},html[]="<b>t</b>";
+  const uint16_t t[]={'t'};
+  assert(nb_clip_offer(c,name,sizeof(name)-1,raw,4,t,1,html,8,0));
+  int size;
+  until([&]{size=nb_clip_read(c,name,sizeof(name)-1,nullptr,0);return size!=-3;});
+  assert(size==4 && nb_clip_read(c,name,sizeof(name)-1,data,4)==4 && !memcmp(data,raw,4));
+  assert(nb_host_clipboard_get_rich(data,128,128)>6 && !nb_clip_watch(c,2));
+  assert(nb_clip_offer(c,nullptr,0,nullptr,0,t,1,nullptr,0,25));
+  assert(gdk_content_formats_contain_mime_type(gdk_clipboard_get_formats(clipboard),"x-kde-passwordManagerHint"));
+  until([&] {return !nb_host_clipboard_get_utf16(nullptr,0);});
+  assert(nb_clip_offer(c,nullptr,0,nullptr,0,t,1,nullptr,0,25));
+  rich();
+  nb_clip_close(c);
+  assert(nb_host_clipboard_get_utf16(nullptr,0)==3);
   uint16_t paths[]={'/','a',0,'/',0x4e2d};
   assert(nb_host_transfer(win,0,nullptr,0,paths,5,nullptr,0)==1);
   assert(nb_host_clipboard_get_data(data,128,128)==-7 && !std::memcmp(data,"/a\0/中",7));
@@ -27,12 +43,16 @@ static void transfers(int64_t app,int64_t win,GObject *keys) {
   rich();
   GSubprocess *child=nullptr;
   if (GDK_IS_X11_DISPLAY(gdk_display_get_default())) {
+    auto listener=nb_clip_open(app);
+    assert(listener && nb_clip_watch(listener,1));
     child=g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE,nullptr,"/proc/self/exe","--owner",nullptr);
     char ready[6];
     assert(child && g_input_stream_read_all(g_subprocess_get_stdout_pipe(child),ready,6,nullptr,nullptr,nullptr));
     assert(!std::memcmp(ready,"ready\n",6));
     until([&] { return !gdk_clipboard_is_local(clipboard) &&
       gdk_content_formats_contain_mime_type(gdk_clipboard_get_formats(clipboard),"text/html"); });
+    assert(nb_clip_watch(listener,2) && !nb_clip_watch(listener,2));
+    nb_clip_close(listener);
 
     gboolean done=FALSE;
     g_signal_emit_by_name(keys,"key-pressed",GDK_KEY_Insert,118,GDK_SHIFT_MASK,&done);

@@ -1,0 +1,7 @@
+import {
+  "z23cc/nativebit/services/clipboard" @api,
+  "moonbitlang/core/encoding/utf8",
+  "z23cc/nativebit/host/clip_codec",
+}
+
+supported_targets = "-all+native"

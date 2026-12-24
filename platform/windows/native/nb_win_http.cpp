@@ -167,13 +167,12 @@ int open_request(Work *w) {
                                 WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
   if (!req) return failure(GetLastError());
   w->request = req;
-  DWORD disable = WINHTTP_DISABLE_AUTHENTICATION | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_REDIRECTS;
   DWORD decompress = WINHTTP_DECOMPRESSION_FLAG_ALL;
   DWORD_PTR context = reinterpret_cast<DWORD_PTR>(w);
-  if (!WinHttpSetOption(req, WINHTTP_OPTION_DISABLE_FEATURE, &disable, sizeof(disable)) ||
-      !WinHttpSetOption(req, WINHTTP_OPTION_CONTEXT_VALUE, &context, sizeof(context)))
+  if (!WinHttpSetOption(req, WINHTTP_OPTION_CONTEXT_VALUE, &context, sizeof(context)))
     return failure(GetLastError());
-  if (!nb_win_route(req, &w->slot->port->proxy, host)) return HTTP_NETWORK;
+  int route = nb_win_route(req, &w->slot->port->proxy, host);
+  if (route) return route == -8 ? HTTP_UNSUPPORTED : HTTP_NETWORK;
   // Invert WinHTTP's Windows-1252 header encoding to preserve UTF-8 wire bytes.
   // In particular, byte 0x80 in Last-Event-ID must be U+20AC, not U+0080.
   std::string wire;

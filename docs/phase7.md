@@ -57,11 +57,11 @@ GET 和 DELETE 不能带正文。文本用 `@utf8.encode` 和 [跨块解码](str
 | 平台 | HTTP、SSE | WebSocket |
 | --- | --- | --- |
 | macOS | 系统、直连，14 起支持 HTTP CONNECT 和 SOCKS5 | 默认系统策略，14 起支持 HTTP CONNECT 和 SOCKS5。直连或命中绕过列表时返回 Unsupported |
-| Windows | 系统、直连、HTTP，SOCKS5 返回 Unsupported | 同左 |
+| Windows | 系统、直连、HTTP Basic，SOCKS5 和强制代理回环目标返回 Unsupported | 同左 |
 | Linux | 系统、直连、HTTP、SOCKS5 | 仅默认传输，传其他配置返回 Unsupported |
 | Web | 浏览器决定，不提供代理参数 | 同左 |
 
-macOS 的 Network.framework 会自行绕过回环目标。指定代理访问回环地址时，HTTP 返回 `Unsupported`，需要直连就把该主机加到 `bypass` 中。macOS 14 以前指定代理也返回 `Unsupported`。显式代理认证失败不会改走直连。HTTP 代理拒绝凭据时，HTTP 请求返回 `ProxyAuthentication`。用户名和密码仅交给系统的代理认证接口，不要把它们写进 URL 或请求头。
+macOS 和 Windows 的系统客户端可能自行绕过回环目标。指定代理访问回环地址时，HTTP 和 WebSocket 返回 `Unsupported`，允许直连时可把该主机加到 `bypass` 中（macOS WebSocket 不支持强制直连）。macOS 14 以前指定代理也返回 `Unsupported`。显式代理认证失败不会改走直连。HTTP 代理拒绝凭据时，HTTP 请求返回 `ProxyAuthentication`。用户名和密码仅交给系统的代理认证接口，不要把它们写进 URL 或请求头。
 
 绕过规则只比较 URL 主机，每次重定向重新判断。忽略 ASCII 大小写及末尾的点，`example.org` 只匹配本身，`.example.org` 也匹配其子域，`*` 匹配全部。IP 按文本比较，IPv6 在配置中不加方括号。不解析 DNS、不匹配端口或网段。最多 128 条，配置共 8,190 字节以内。主机或规则最长 253 个 ASCII 字符。用户名和密码各最多 255 个可打印 ASCII 字符，用户名不含冒号。非法配置返回 `Invalid`。
 
@@ -75,7 +75,7 @@ macOS 的 `suspend` 只请求暂停。未读数据达到 1 MiB 后，系统仍�
 
 ### Windows
 
-与 [macOS](#macos) 共用 `@desktop_http.port(bus)` 和服务队列。每端口共用一个异步 WinHTTP 会话，默认采用系统代理和证书校验，禁用 Cookie 和自动认证。上传和下载都有进度。连接超时为 15 秒，归为 Network。证书校验失败返回 Tls。
+与 [macOS](#macos) 共用 `@desktop_http.port(bus)` 和服务队列。每端口共用一个异步 WinHTTP 会话，默认采用系统代理和证书校验，禁用 Cookie 和默认账户登录。只向指定代理提供调用方配置的 Basic 凭据，不回答源站的 401 质询。上传和下载都有进度。连接超时为 15 秒，归为 Network。证书校验失败返回 Tls。
 
 每票只发起一个读取操作，长度不超过预读窗口剩余空间。未确认字节达到 1 MiB 就停止读取，消费确认腾出空间后恢复。等候确认期间暂停静默计时，总时限仍然有效。调用取消函数会关闭请求，工作引用保留到 WinHTTP 确认关闭。
 
@@ -108,7 +108,7 @@ macOS、Windows 和 Linux 支持 `upload=Stream(@http.Source::new(read, length=�
 
 `read(offset, room, wake)` 在 UI 线程运行，必须立即返回。每次只索取一块，最多 64 KiB，macOS 另有 64 KiB 管道。返回 `Ok(Some(bytes))`，空块表示结束，已知长度提前结束为 `Invalid`，超过本次容量或累计上限为 `Limit`。还没有数据就返回 `Ok(None)`，准备好后在 UI 线程调用本次的 `wake()`，框架从同一偏移重试。重复或过期的唤醒无效。等待期间暂停空闲计时，`total_ms` 继续计时。
 
-调用方用 `cancel`，来源用 `Err(Closed)` 取消，来源的其他错误原样交付。默认只发一次，要求重发正文时返回 `Redirect`。只有能从偏移零重新生成相同数据时才设 `replayable=true`。系统交付提前响应后停止取块。Linux 和 Windows 使用 `Expect: 100-continue` 让服务器可在读取正文前拒绝请求。若服务器在写入中途直接断开，系统可能只报告 `Network`。
+调用方用 `cancel`，来源用 `Err(Closed)` 取消，来源的其他错误原样交付。默认只发一次，要求重发正文时返回 `Redirect`。只有能从偏移零重新生成相同数据时才设 `replayable=true`。系统交付提前响应后停止取块。Linux 和 Windows 使用 `Expect: 100-continue` 让服务器可在读取正文前拒绝请求。若服务器在写入中途直接断开，系统可能只报告 `Network`。例如 Windows 在收到 413 和 `Connection: close` 后可能因连接重置丢失响应；若服务器保持连接并读完正文，仍能交付 413。
 
 ### WebSocket
 

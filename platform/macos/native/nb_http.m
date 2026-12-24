@@ -27,7 +27,7 @@
   NbProxy *p = &slot->port->proxy;
   if (!p->host) return primary;
   if (nb_direct(p, url.host.UTF8String)) return direct;
-  return nb_loopback(url.host) ? nil : primary;
+  return nb_loopback(url.host.UTF8String) ? nil : primary;
 }
 
 - (NSInputStream *)stream {

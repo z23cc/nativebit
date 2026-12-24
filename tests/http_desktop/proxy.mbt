@@ -9,13 +9,19 @@ fn proxy_check(
   windows : Bool,
   linux : Bool,
 ) -> Unit {
+  let failures : Array[String] = []
+  fn require(ok : Bool, why : String) {
+    if !ok {
+      println("PROXY_FAIL " + why)
+      failures.push(why)
+    }
+  }
   require(bypass_table() == 1, "bypass table")
   let bus = @desktop.Desktop::new(f => f())
   let (drain, stop) = bus.attach(1L)
   defer stop()
   let host = "127.0.0.1"
-  let mac = !windows && !linux
-  let target = if mac { "origin.nativebit.invalid" } else { host }
+  let target = if linux { host } else { "origin.nativebit.invalid" }
   let url = "http://" + target + ":" + addr
   let number = (s : String) => {
     s.iter().fold(init=0, (p, c) => p * 10 + c.to_int() - 48)
@@ -70,10 +76,16 @@ fn proxy_check(
     }
     let result = port.start(id, request)
     if expected == b"unsupported" {
-      require(result is Err(Unsupported), "unsupported")
+      require(result is Err(Unsupported), "unsupported SOCKS5")
+      if result is Ok(_) {
+        port.cancel(id)
+      }
       return
     }
-    result.unwrap()
+    if result is Err(e) {
+      require(false, base + " start " + @debug.to_string(e))
+      return
+    }
     let mut received = b""
     for _ in 0..<500 {
       sleep(10000)
@@ -84,7 +96,8 @@ fn proxy_check(
       while port.poll() is Some((_, item)) {
         match item {
           Data(_, Head(status, _)) => {
-            require(status == 200, "status " + status.to_string())
+            let code = if path == "/origin-auth" { 401 } else { 200 }
+            require(status == code, base + " status " + status.to_string())
             port.ack(id)
           }
           Data(_, Chunk(b)) => {
@@ -97,16 +110,19 @@ fn proxy_check(
               return
             }
             if expected == b"auth" {
-              require(r is Err(ProxyAuthentication), "proxy authentication")
+              require(
+                r is Err(ProxyAuthentication),
+                "wrong password " + @debug.to_string(r),
+              )
               return
             }
             if expected == b"loopback" {
-              require(r is Err(Unsupported), "explicit loopback")
+              require(r is Err(Unsupported), base + " explicit loopback")
               return
             }
             require(
               r is Ok(_) && received == expected,
-              "route failed " + @debug.to_string((r, received)),
+              @debug.to_string((base, id, r, received)),
             )
             return
           }
@@ -114,17 +130,20 @@ fn proxy_check(
         }
       }
     }
-    abort("proxy timeout")
+    port.cancel(id)
+    require(false, base + " proxy timeout")
   }
   check(plain, 1, "http://" + host + ":" + addr + "/route", b"local")
   check(routed, 1, "/route", b"proxy")
   check(routed, 2, "/route-switch", b"local")
   check(routed, 3, "/route", b"proxy")
   check(tunnel, 1, "/route", if windows { b"unsupported" } else { b"socks" })
-  if mac {
+  if !linux {
     check(routed, 4, "http://" + host + ":" + addr + "/route", b"loopback")
     check(routed, 5, "/redirect-local", b"loopback")
   }
+  check(routed, 6, "/origin-auth", b"denied")
+  check(routed, 7, "http://localhost:" + addr + "/route", b"local")
   check(wrong, 1, "/route", b"auth")
   if linux {
     for (path, expected) in [("/auth-again", b"proxy"), ("/auth-once", b"once")] {
@@ -134,6 +153,33 @@ fn proxy_check(
     }
   }
   let ws = @desktop_http.sockets(bus, proxy~)
+  if windows {
+    let scene = @signal.SceneDriver::new(@signal.Graph::new())
+    scene.mount_root(1UL).unwrap() |> ignore
+    let life = scene.root_scope().child()
+    defer life.dispose()
+    let work = @signal_work.FrameWork::install(scene).unwrap()
+    let mut blocked = false
+    let socket = @http.connect(
+      ws,
+      work,
+      life,
+      "ws://127.0.0.1:" + addr + "/socket/0",
+      event => blocked = event is End(Err(Unsupported)),
+    )
+    if socket is Ok(_) {
+      for i in 1..<200 {
+        sleep(10000)
+        drain()
+        scene.set_frame_time(i.to_uint64())
+        scene.frame(@engine.DeterministicMetricsShaper::new()) |> ignore
+        if blocked {
+          break
+        }
+      }
+    }
+    require(blocked, "WebSocket loopback")
+  }
   if linux {
     require(
       ws("ws://127.0.0.1:" + addr + "/socket/0\n", 1024, 1024, 1000)
@@ -155,8 +201,10 @@ fn proxy_check(
         break
       }
     } nobreak {
-      abort("proxy socket")
+      require(false, "proxy socket")
     }
   }
-  println("HTTP_PROXY_PASS")
+  if !failures.is_empty() {
+    abort(failures.join(", "))
+  }
 }

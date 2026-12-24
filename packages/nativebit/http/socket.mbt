@@ -108,7 +108,9 @@ fn Socket::deliver(self : Socket, k : Int32, b : Bytes) -> Unit {
       -4 => Redirect
       -6 => Tls
       -7 | 1007 => Protocol
+      -8 => Unsupported
       -9 => Busy
+      -10 => ProxyAuthentication
       _ => Network
     }
     return self.finish(Err(e))

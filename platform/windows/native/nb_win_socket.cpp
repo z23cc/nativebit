@@ -45,18 +45,17 @@ struct Socket {
     if (u.dwExtraInfoLength) path.append(u.lpszExtraInfo,u.dwExtraInfoLength);
     session=WinHttpOpen(nullptr,proxy.mode ? WINHTTP_ACCESS_TYPE_NO_PROXY : WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,nullptr,nullptr,0);
     DWORD flags=u.nScheme==INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0;
-    DWORD off=WINHTTP_DISABLE_AUTHENTICATION|WINHTTP_DISABLE_COOKIES|WINHTTP_DISABLE_REDIRECTS;
     if (!session || !WinHttpSetTimeouts(session,timeout,timeout,timeout,timeout) ||
         !(conn=WinHttpConnect(session,host.c_str(),u.nPort,0)) ||
-        !(req=WinHttpOpenRequest(conn,L"GET",path.c_str(),nullptr,nullptr,nullptr,flags)) ||
-        !WinHttpSetOption(req,WINHTTP_OPTION_DISABLE_FEATURE,&off,sizeof off) ||
-        !nb_win_route(req,&proxy,host) ||
-        !WinHttpSetOption(req,WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET,nullptr,0) ||
+        !(req=WinHttpOpenRequest(conn,L"GET",path.c_str(),nullptr,nullptr,nullptr,flags))) return -5;
+    int route=nb_win_route(req,&proxy,host);
+    if (route) return route;
+    if (!WinHttpSetOption(req,WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET,nullptr,0) ||
         !WinHttpSendRequest(req,head.c_str(),DWORD(head.size()),nullptr,0,0,0) || !WinHttpReceiveResponse(req,nullptr))
       return GetLastError()==ERROR_WINHTTP_SECURE_FAILURE ? -6 : GetLastError()==ERROR_WINHTTP_TIMEOUT ? -2 : -5;
     DWORD status=0, n=sizeof status;
     if (!WinHttpQueryHeaders(req,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,nullptr,&status,&n,nullptr) ||
-        status!=101) return status>=300 && status<400 ? -4 : -7;
+        status!=101) return status==407 ? -10 : status>=300 && status<400 ? -4 : -7;
     wchar_t proto[8193]; n=sizeof proto;
     if (WinHttpQueryHeaders(req,WINHTTP_QUERY_CUSTOM,L"Sec-WebSocket-Protocol",proto,&n,nullptr))
       for (DWORD p=0;p<n/2;++p) data+=char(proto[p]);

@@ -70,6 +70,14 @@ class Handler(BaseHTTPRequestHandler):
             if self.path.endswith("/early"):
                 self.close_connection = True
                 return self.send(b"early", 413, Connection="close")
+            if self.path == "/generate/drain":
+                self.send(b"early", 413)
+                # A half-duplex client may finish its body before reading the response.
+                while line := self.rfile.readline():
+                    size = int(line, 16)
+                    if len(self.rfile.read(size)) != size or not self.rfile.readline() or not size:
+                        break
+                return
             if self.headers.get("Transfer-Encoding", "").lower() == "chunked":
                 body = b""
                 while size := int(self.rfile.readline(), 16):
@@ -356,14 +364,15 @@ class Server(ThreadingHTTPServer):
 
 class LocalProxy(Handler):
     # A closed fixture, never a forwarder. Accept only the loopback test destination.
-    ws_seen = connected = refused = False
+    ws_seen = connected = leaked = False
+    refused = challenged = 0
     target = 0
 
     def authorized(self):
         if self.headers.get("Proxy-Authorization") == "Basic " + base64.b64encode(b"alice:v:1").decode():
             return True
         if "Proxy-Authorization" in self.headers:
-            LocalProxy.refused = True
+            LocalProxy.refused += 1
         self.send(b"", 407, Proxy_Authenticate='Basic realm="loopback"')
         return False
 
@@ -377,7 +386,7 @@ class LocalProxy(Handler):
     def do_CONNECT(self):
         if not self.authorized():
             return
-        origin = "127.0.0.1" if WINDOWS else "origin.nativebit.invalid"
+        origin = "origin.nativebit.invalid"
         assert self.path == f"{origin}:{self.target}"
         LocalProxy.connected = True
         self.send_response_only(200)
@@ -385,12 +394,16 @@ class LocalProxy(Handler):
         self.tunnel = True
 
     def do_GET(self):
-        if getattr(self, "tunnel", False):
-            assert "Proxy-Authorization" not in self.headers
-        else:
+        if "Authorization" in self.headers or (getattr(self, "tunnel", False) and "Proxy-Authorization" in self.headers):
+            LocalProxy.leaked = True
+        if not getattr(self, "tunnel", False):
             if not self.authorized():
                 return
-            assert self.path.startswith(f"http://127.0.0.1:{self.target}/")
+            host = "origin.nativebit.invalid" if WINDOWS else "127.0.0.1"
+            assert self.path.startswith(f"http://{host}:{self.target}/")
+        if self.path.endswith("/origin-auth"):
+            LocalProxy.challenged += 1
+            return self.send(b"denied", 401, WWW_Authenticate='Basic realm="origin"')
         if self.path.endswith("/socket/0"):
             LocalProxy.ws_seen = True
             return self.socket_peer(0)
@@ -430,11 +443,17 @@ def proxy_check(exe, port):
         for host in (proxy, socks):
             threading.Thread(target=host.serve_forever, daemon=True).start()
         try:
-            subprocess.run([exe, "--proxy", str(port), str(proxy.server_port), str(socks.server_port)],
-                           check=True, timeout=25)
-            assert LINUX or LocalProxy.ws_seen
-            assert LINUX or WINDOWS or LocalProxy.connected
-            assert LocalProxy.refused
+            run = subprocess.run([exe, "--proxy", str(port), str(proxy.server_port), str(socks.server_port)],
+                                 timeout=60)
+            checks = {"client": run.returncode == 0, "WebSocket": LINUX or LocalProxy.ws_seen,
+                      "CONNECT": LINUX or WINDOWS or LocalProxy.connected,
+                      "origin credentials": not LocalProxy.leaked,
+                      # CFNetwork can retry the GET once without credentials on a fresh tunnel.
+                      "origin challenge": LocalProxy.challenged in ((1,) if WINDOWS or LINUX else (1, 2)),
+                      "wrong password": LocalProxy.refused == 1 if WINDOWS else LocalProxy.refused > 0}
+            failed = [name for name, passed in checks.items() if not passed]
+            assert not failed, f"proxy failures: {failed}"
+            print("HTTP_PROXY_PASS", flush=True)
         finally:
             proxy.shutdown()
             socks.shutdown()
@@ -535,11 +554,12 @@ def main():
             threading.Thread(target=host.serve_forever, daemon=True).start()
         try:
             if "--socket-only" not in sys.argv:
-                proxy_check(exe, server.server_port)
-                if "--proxy-only" in sys.argv:
-                    return
-                subprocess.run([exe, "--source", str(server.server_port)], check=True, timeout=40)
-                if "--source-only" in sys.argv:
+                try:
+                    proxy_check(exe, server.server_port)
+                finally:
+                    if "--proxy-only" not in sys.argv:
+                        subprocess.run([exe, "--source", str(server.server_port)], check=True, timeout=40)
+                if "--proxy-only" in sys.argv or "--source-only" in sys.argv:
                     return
                 file = Path(tmp) / "附件"
                 file.write_bytes(b"a\0\xffbc")

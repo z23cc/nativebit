@@ -114,7 +114,7 @@ int64_t nb_ws_client(const unichar *s, int n, int limit, int timeout, const uint
   nw_privacy_context_t privacy = nil;
   if (size) {
     NbProxy p = {0};
-    if (!nb_proxy_init(&p, bytes, size) || nb_direct(&p, url.host.UTF8String) || nb_loopback(url.host)) return -1;
+    if (!nb_proxy_init(&p, bytes, size) || nb_direct(&p, url.host.UTF8String) || nb_loopback(url.host.UTF8String)) return -1;
     if (@available(macOS 14, *)) {
       nw_proxy_config_t proxy = nb_proxy_config(&p);
       privacy = nw_privacy_context_create("nativebit.ws");

@@ -812,6 +812,15 @@ int32_t nb_host_prefers_reduced_motion(void) {
   return SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0) && !animate ? 1 : 0;
 }
 
+// "Transparency effects" in the settings. A change arrives as WM_SETTINGCHANGE like the colours.
+int32_t nb_host_prefers_reduced_transparency(void) {
+  DWORD on = 1U, size = sizeof(on);
+  (void)RegGetValueW(HKEY_CURRENT_USER,
+                     L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                     L"EnableTransparency", RRF_RT_REG_DWORD, nullptr, &on, &size);
+  return on == 0U ? 1 : 0;
+}
+
 uint64_t nb_host_double_click_interval_ns(void) {
   uint64_t ms = static_cast<uint64_t>(GetDoubleClickTime());
   if (ms < 150ULL) {

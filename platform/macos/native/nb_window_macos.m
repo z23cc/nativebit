@@ -2769,6 +2769,13 @@ int64_t nb_host_window_create_ex(
     view.layerContentsPlacement = NSViewLayerContentsPlacementTopLeft;
     view.wantsLayer = YES;
     ctx.metalView = view;
+    // Less motion or transparency changes what the app draws, but not the appearance. The event
+    // makes the loop look, also while the settings are in front.
+    [NSWorkspace.sharedWorkspace.notificationCenter
+        addObserver:view
+           selector:@selector(viewDidChangeEffectiveAppearance)
+               name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
+             object:nil];
 
     NbWindowDelegate *del = [[NbWindowDelegate alloc] init];
     del.winCtx = ctx;
@@ -5136,6 +5143,12 @@ void nb_host_dialog_release(int64_t app_handle, uint64_t req_id) {
 int32_t nb_host_prefers_reduced_motion(void) {
   @autoreleasepool {
     return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? 1 : 0;
+  }
+}
+
+int32_t nb_host_prefers_reduced_transparency(void) {
+  @autoreleasepool {
+    return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency ? 1 : 0;
   }
 }
 

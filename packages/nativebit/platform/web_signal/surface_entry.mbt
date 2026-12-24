@@ -102,6 +102,7 @@ fn SignalWebDriver::lend_surfaces(
         icons~,
         images?,
         reduced_motion=@web.prefers_reduced_motion,
+        reduced_transparency=@web.prefers_reduced_transparency,
         frame_cost_ms=@web.frame_cost_ms,
       ),
     ),

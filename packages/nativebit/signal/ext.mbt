@@ -30,6 +30,8 @@ struct WorkbenchExt {
   surface_revs : Map[UInt64, UInt64]
   /// Pictures were written since the packet was encoded.
   mut revs_moved : Bool
+  /// What `held_back_caps` said when the last frame was prepared.
+  mut held_back : UInt32
   /// Springs declared per node, by `StableId` index and generation. The scene
   /// holds them only while motion is not reduced.
   springs : Map[(Int32, UInt32), Array[@engine.SpringSpec]]
@@ -104,6 +106,7 @@ pub fn WorkbenchExt::new(
     icons: IconCache::new(),
     surface_revs: Map([]),
     revs_moved: false,
+    held_back: 0U,
     springs: Map([]),
     reduced_motion: false,
     parts: [],
@@ -411,6 +414,7 @@ fn WorkbenchExt::hook(self : WorkbenchExt) -> FrameExtHook {
     needs_frame=() => {
       d.scene.has_active_springs() ||
       d.scene.has_moving_fill() ||
+      self.held_back != self.held_back_caps() ||
       self.parts.iter().any(p => p.live && (p.needs_frame)()) ||
       (d.pictures is Some(b) && (b.needs_frame)(d, self))
     },
@@ -561,7 +565,7 @@ fn[T] WorkbenchExt::encode_pictures(
   scale : Float,
   encode : (UInt32) -> T raise @engine.PacketError,
 ) -> T raise @engine.PacketError {
-  let caps = self.effective_caps & self.held_back_caps().lnot()
+  let caps = self.effective_caps & self.held_back.lnot()
   let packet = encode(caps)
   self.revs_moved = false
   if self.driver.pictures is Some(b) &&
@@ -584,6 +588,8 @@ fn WorkbenchExt::prepare_paint(
 ) -> Unit {
   let scene = self.driver.scene
   scene.prune_direct_ext()
+  // Here and not where it is used: a frame without a sidecar has to clear it too.
+  self.held_back = self.held_back_caps()
   let now = (self.clock)()
   scene.sync_spring_targets(now)
   scene.evaluate_springs_and_xforms(now) |> ignore

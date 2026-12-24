@@ -31,14 +31,22 @@ test "a system set to less transparency gets the flat box, for as long as it is 
   assert_eq(driver.blur_cost().drawn, 1)
   // An idle window stays idle.
   assert_false(driver.needs_frame() || driver.ext_needs_frame())
-  less.val = true
-  paint.set({ ..paint.get(), opacity: 0.5, })
-  assert_eq(caps(), 0U)
-  assert_eq(driver.blur_cost().drawn, 0)
-  less.val = false
-  paint.set({ ..paint.get(), opacity: 1.0, })
-  assert_eq(caps(), 64U)
+  // The setting alone asks for the one frame it changes.
+  for case in [(true, 0U, 0), (false, 64U, 1)] {
+    let (setting, needed, drawn) = case
+    less.val = setting
+    assert_true(driver.ext_needs_frame())
+    assert_eq(caps(), needed)
+    assert_eq(driver.blur_cost().drawn, drawn)
+    assert_false(driver.needs_frame() || driver.ext_needs_frame())
+  }
   assert_eq(ext.effective_caps(), 383U)
+  // Nor does it keep a window awake whose last blur is gone.
+  less.val = true
+  assert_eq(caps(), 0U)
+  paint.set({ ..paint.get(), backdrop_blur_pt: 0, })
+  assert_true(canvas_frame(driver) is Staged(_))
+  assert_false(driver.needs_frame() || driver.ext_needs_frame())
 }
 
 ///|

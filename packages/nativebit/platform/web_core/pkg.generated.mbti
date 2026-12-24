@@ -26,6 +26,8 @@ pub fn pack_bytes_view_u16(BytesView) -> String
 
 pub fn prefers_reduced_motion() -> Bool
 
+pub fn prefers_reduced_transparency() -> Bool
+
 pub fn protocol_version(Int32) -> Int32
 
 pub fn submit_code(@engine.SubmitResult?) -> Int32

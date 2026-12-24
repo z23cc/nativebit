@@ -2936,17 +2936,20 @@ async function testWebHostDisposeDuringStep() {
   });
 }
 
-async function testWebHostWakesWhenReducedMotionChanges() {
+async function testWebHostWakesWhenReducedMotionOrTransparencyChanges() {
   await withWebHostFixture(async ({ start, sessions, frames, queries }) => {
     const handle = await start();
     const { host } = sessions[0];
-    const motion = queries.filter(query => query.listenerCount("change") > 0 && /reduced-motion/.test(query.query));
-    assert.equal(motion.length, 1);
+    const settings = ["motion", "transparency"].map(name => {
+      const found = queries.filter(query => query.listenerCount("change") > 0 && query.query.includes("reduced-" + name));
+      assert.equal(found.length, 1);
+      return [found[0], host["reduced_" + name]];
+    });
     assert.equal(handle.pendingFrame, false);
-    for (const reduced of [true, false]) {
-      motion[0].matches = reduced;
-      dispatch(motion[0], "change");
-      assert.equal(host.reduced_motion(), Number(reduced));
+    for (const [query, answer] of settings) for (const reduced of [true, false]) {
+      query.matches = reduced;
+      dispatch(query, "change");
+      assert.equal(answer(), Number(reduced));
       assert.equal(frames.size, 1);
       const [[id, step]] = frames;
       frames.delete(id);
@@ -2954,8 +2957,10 @@ async function testWebHostWakesWhenReducedMotionChanges() {
       assert.equal(handle.pendingFrame, false);
     }
     handle.dispose();
-    assert.equal(motion[0].listenerCount("change"), 0);
-    dispatch(motion[0], "change");
+    for (const [query] of settings) {
+      assert.equal(query.listenerCount("change"), 0);
+      dispatch(query, "change");
+    }
     assert.equal(frames.size, 0);
   }, { needsFrame: false });
 }
@@ -3116,7 +3121,7 @@ await testWebHostCommandCopiesOutOfOrder();
 await testWebHostStartupFailureCleanup();
 await testWebHostDisposeDuringStep();
 await testWebHostDebugGlobalCollisionCleanup();
-await testWebHostWakesWhenReducedMotionChanges();
+await testWebHostWakesWhenReducedMotionOrTransparencyChanges();
 await testWebHostTimerKeepsTheEarliestDeadline();
 // The focused timeline list owns the active clip even without a combo box.
 await withWebHostFixture(async ({ start, mirror }) => {

@@ -201,3 +201,12 @@ extern "C" fn nb_host_prefers_reduced_motion() -> Int32 = "nb_host_prefers_reduc
 pub fn prefers_reduced_motion() -> Bool {
   nb_host_prefers_reduced_motion() != 0
 }
+
+///|
+extern "C" fn nb_host_prefers_reduced_transparency() -> Int32 = "nb_host_prefers_reduced_transparency"
+
+///|
+/// Whether the desktop asks for less transparency, now.
+pub fn prefers_reduced_transparency() -> Bool {
+  nb_host_prefers_reduced_transparency() != 0
+}

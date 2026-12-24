@@ -33,6 +33,9 @@ fn host_device_scale() -> Double = "host" "device_scale"
 fn host_reduced_motion() -> Int32 = "host" "reduced_motion"
 
 ///|
+fn host_reduced_transparency() -> Int32 = "host" "reduced_transparency"
+
+///|
 fn host_frame_cost() -> Double = "host" "frame_cost"
 
 ///|
@@ -66,6 +69,12 @@ pub fn device_scale() -> Float {
 /// The page's `prefers-reduced-motion`, now.
 pub fn prefers_reduced_motion() -> Bool {
   host_reduced_motion() != 0
+}
+
+///|
+/// The page's `prefers-reduced-transparency`, now. WebKit does not know it and answers no.
+pub fn prefers_reduced_transparency() -> Bool {
+  host_reduced_transparency() != 0
 }
 
 ///|

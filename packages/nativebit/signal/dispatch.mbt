@@ -1488,6 +1488,9 @@ fn SceneDriver::apply_key_inner(
       from.is_present() &&
       scene.focused_id() == from {
       (h.wrapped)()
+      if h.native_focus is Some(notify) && scene.focused_id() == from {
+        notify(backwards, true)
+      }
     }
     self.log.record(L4)
     return L4

@@ -191,8 +191,8 @@ pub fn WorkbenchExt::install_host_views(
   }) else {
     return None
   }
-  self.driver.focus_hook().native_focus = Some(backwards => {
-    views.sync_focus(backwards)
+  self.driver.focus_hook().native_focus = Some((backwards, wrapped) => {
+    views.sync_focus(backwards, wrapped~)
   })
   board.works.push(work)
   Some(views)
@@ -238,7 +238,9 @@ pub fn HostViews::report(
   guard self.lookup(id) is Some(e) else { return false }
   if e.reported != readiness {
     e.reported = readiness
-    self.sync_awake(e)
+    if self.shown is Some(_) || self.ext.driver.is_occluded() {
+      self.sync_awake(e)
+    }
     self.changed = true
     self.ext.driver.scene.mark_dirty(@engine.dirty_paint)
   }
@@ -302,7 +304,7 @@ fn HostViews::encode(
       clear,
       ext.effective_caps,
       nodes,
-      id => ext.driver.takes_pointer(id),
+      id => ext.driver.takes_pointer(id, observers=true),
     )
   })
   let metrics = (ext.metrics_gen)()
@@ -431,7 +433,11 @@ pub fn HostViews::tab(self : HostViews, dir : HostDirection) -> Unit {
 
 ///|
 /// Reconcile from scene focus after every input path and after frame-driven focus changes.
-fn HostViews::sync_focus(self : HostViews, backwards : Bool) -> Unit {
+fn HostViews::sync_focus(
+  self : HostViews,
+  backwards : Bool,
+  wrapped~ : Bool = false,
+) -> Unit {
   guard !self.closed else { return }
   let d = self.ext.driver
   let node = d.scene.focused_id()
@@ -445,12 +451,12 @@ fn HostViews::sync_focus(self : HostViews, backwards : Bool) -> Unit {
     None
   }
   let old = self.focused
-  guard next != old else { return }
+  guard next != old || wrapped else { return }
   self.focused = next
   if self.native_origin is Some(id) && next == Some(id) {
     return
   }
-  if old is Some(id) && self.lookup(id) is Some(e) {
+  if old != next && old is Some(id) && self.lookup(id) is Some(e) {
     self.with_live(id, () => (e.factory.give_up)(id)) |> ignore
   }
   if self.focused == next && next is Some(id) && self.lookup(id) is Some(e) {
@@ -606,7 +612,7 @@ pub fn HostViews::host_view(
   self.with_live(id, () => {
     let result = (factory.create)(id)
     if entry.reported is Creating {
-      entry.reported = result
+      self.report(id, result) |> ignore
     }
   })
   |> ignore

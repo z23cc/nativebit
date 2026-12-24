@@ -593,3 +593,80 @@ test "a delayed ready while hidden sleeps until a placement is accepted" {
   f.d.on_submit_result_ext(Accepted)
   assert_eq(f.changes, [true, false])
 }
+
+///|
+test "a disabled card above native content blocks the press" {
+  let f = fake_views()
+  f.add(f.root.scope(), f.root, 2UL) |> ignore
+  let card = @signal.NodeHandle::box(
+    f.root.scope(),
+    f.d.scene(),
+    3UL,
+    layout=canvas_box(16, 20),
+  )
+  f.root.append(card) |> ignore
+  card.bind_control_flags(() => @engine.ctrl_disabled)
+  f.ext.bind_zoom(card, () => (1.0, 0.0, -20.0))
+  canvas_frame(f.d) |> ignore
+  let row = f.views.accepted().unwrap().placements[0]
+  assert_false(row.contains(8, 8))
+  assert_true(row.contains(24, 8))
+}
+
+///|
+fn drag_over_child(disabled : Bool) -> Bool {
+  let (d, root, _) = canvas_window()
+  d.window_drag_region(root) |> ignore
+  let child = @signal.NodeHandle::box(
+    root.scope(),
+    d.scene(),
+    2UL,
+    layout=canvas_box(40, 20),
+  )
+  root.append(child) |> ignore
+  if disabled {
+    child.bind_control_flags(() => @engine.ctrl_disabled)
+  } else {
+    d.watch_pointer(child) |> ignore
+  }
+  canvas_frame(d) |> ignore
+  d
+  .window_drag_rects()
+  .unwrap()
+  .iter()
+  .any(r => r.x <= 8 && r.x + r.w > 8 && r.y <= 8 && r.y + r.h > 8)
+}
+
+///|
+test "a disabled button excludes its area from the title bar" {
+  assert_false(drag_over_child(true))
+}
+
+///|
+test "watching pointer position leaves the title bar draggable" {
+  assert_true(drag_over_child(false))
+}
+
+///|
+test "only native tab stop reenters once in traversal direction" {
+  let f = fake_views()
+  f.add(f.root.scope(), f.root, 2UL) |> ignore
+  canvas_frame(f.d) |> ignore
+  let id = f.made[0]
+  assert_true(f.views.native_focus(id))
+  assert_true(f.views.leave(id, Forward))
+  assert_true(f.views.leave(id, Backward))
+  assert_eq(f.enters, [Forward, Backward])
+  assert_eq(f.released, [])
+}
+
+///|
+test "synchronous creation while hidden sleeps before a frame exists" {
+  let f = fake_views()
+  f.d.set_occluded(true)
+  f.add(f.root.scope(), f.root, 2UL) |> ignore
+  assert_eq(f.changes, [true])
+  f.d.set_occluded(false)
+  canvas_frame(f.d) |> ignore
+  assert_eq(f.changes, [true, false])
+}

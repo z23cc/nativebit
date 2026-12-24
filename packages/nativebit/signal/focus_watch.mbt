@@ -7,7 +7,7 @@ priv struct FocusHook {
   outside : Map[UInt64, () -> Bool]
   press_outside : (Float, Float) -> Bool
   after_input : () -> Unit
-  mut native_focus : ((Bool) -> Unit)?
+  mut native_focus : ((Bool, Bool) -> Unit)?
   /// Tab traversal that wrapped back onto the node it started from: focus left and came back.
   wrapped : () -> Unit
 }
@@ -116,6 +116,6 @@ pub fn SceneDriver::on_press_outside(
 fn FocusHook::sync_focus(self : FocusHook, backwards~ : Bool = false) -> Unit {
   (self.after_input)()
   if self.native_focus is Some(notify) {
-    notify(backwards)
+    notify(backwards, false)
   }
 }

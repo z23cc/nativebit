@@ -523,12 +523,43 @@ pub enum WidgetText {
   ToneDark
   UnexpectedClosingDelimiter
   UnclosedDelimiter
-  StandardMenu(String)
+  MenuServices
+  MenuEdit
+  MenuWindow
+  AboutApp(String)
+  HideApp(String)
+  QuitApp(String)
+  HideOthers
+  ShowAll
+  Cut
+  Paste
+  BringAllToFront
 }
 
 ///|
+/// The words of `@menu_codec.standard_menu`, which puts the app's name in place of `{app}`.
 pub fn Ui::menu_word(self : Ui, label : String) -> String {
-  self.word(StandardMenu(label), label)
+  let key : WidgetText = match label {
+    "Services" => MenuServices
+    "Edit" => MenuEdit
+    "Window" => MenuWindow
+    "About {app}" => AboutApp("{app}")
+    "Hide {app}" => HideApp("{app}")
+    "Quit {app}" => QuitApp("{app}")
+    "Hide Others" => HideOthers
+    "Show All" => ShowAll
+    "Undo" => Undo
+    "Redo" => Redo
+    "Cut" => Cut
+    "Copy" => Copy
+    "Paste" => Paste
+    "Select All" => SelectAll
+    "Minimize" => Minimize
+    "Zoom" => Zoom
+    "Bring All to Front" => BringAllToFront
+    _ => return label
+  }
+  self.word(key, label)
 }
 
 ///|

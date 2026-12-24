@@ -848,7 +848,7 @@ test "truncating any prefix of a valid wire is rejected, never accepted" {
 ///|
 test "native menu groups round trip with translated words and stable parent ids" {
   let items = [@menu_codec.MenuRow::submenu(1U, 0U, "Notes")]
-  let words = s => "test " + s
+  let words = s => if s == "Quit {app}" { "{app} beenden" } else { "test " + s }
   for
     role in [
       @menu_codec.MenuRole::Standard(About),
@@ -878,6 +878,7 @@ test "native menu groups round trip with translated words and stable parent ids"
   let snap = @menu_codec.decode_menu_snapshot(bytes)
   assert_eq(snap.items, items)
   assert_eq(items[1].title, "test About Notes")
+  assert_eq(items[6].title, "Notes beenden")
   assert_true(items[2].kind is Submenu)
   assert_true(items[6].role is AppQuit)
   assert_eq(items[6].shortcut.unwrap().key, "q")

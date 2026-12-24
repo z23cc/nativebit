@@ -234,5 +234,16 @@
   "DiffOverview": "變更概覽",
   "DiffChanges": {
     "other": "{count} 處變更"
-  }
+  },
+  "MenuServices": "服務",
+  "MenuEdit": "編輯",
+  "MenuWindow": "視窗",
+  "AboutApp": "關於 {name}",
+  "HideApp": "隱藏 {name}",
+  "QuitApp": "結束 {name}",
+  "HideOthers": "隱藏其他",
+  "ShowAll": "顯示全部",
+  "Cut": "剪下",
+  "Paste": "貼上",
+  "BringAllToFront": "將此程式所有視窗移至最前"
 }

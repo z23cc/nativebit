@@ -234,5 +234,16 @@
   "DiffOverview": "変更の概要",
   "DiffChanges": {
     "other": "{count} 件の変更"
-  }
+  },
+  "MenuServices": "サービス",
+  "MenuEdit": "編集",
+  "MenuWindow": "ウインドウ",
+  "AboutApp": "{name}について",
+  "HideApp": "{name}を非表示",
+  "QuitApp": "{name}を終了",
+  "HideOthers": "ほかを非表示",
+  "ShowAll": "すべてを表示",
+  "Cut": "カット",
+  "Paste": "ペースト",
+  "BringAllToFront": "すべてを手前に移動"
 }

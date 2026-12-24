@@ -237,6 +237,17 @@ pub fn for_language(
         ToneDark => "深色"
         UnexpectedClosingDelimiter => "多余的右括号"
         UnclosedDelimiter => "括号未闭合"
+        MenuServices => "服务"
+        MenuEdit => "编辑"
+        MenuWindow => "窗口"
+        AboutApp(name) => "关于 \{name}"
+        HideApp(name) => "隐藏 \{name}"
+        QuitApp(name) => "退出 \{name}"
+        HideOthers => "隐藏其他"
+        ShowAll => "全部显示"
+        Cut => "剪切"
+        Paste => "粘贴"
+        BringAllToFront => "全部置于顶层"
       }
     }
     if tag == "zh-hant" ||
@@ -469,6 +480,17 @@ pub fn for_language(
         ToneDark => "深色"
         UnexpectedClosingDelimiter => "多餘的右括號"
         UnclosedDelimiter => "括號未閉合"
+        MenuServices => "服務"
+        MenuEdit => "編輯"
+        MenuWindow => "視窗"
+        AboutApp(name) => "關於 \{name}"
+        HideApp(name) => "隱藏 \{name}"
+        QuitApp(name) => "結束 \{name}"
+        HideOthers => "隱藏其他"
+        ShowAll => "顯示全部"
+        Cut => "剪下"
+        Paste => "貼上"
+        BringAllToFront => "將此程式所有視窗移至最前"
       }
     }
     if tag == "ja" || tag.has_prefix("ja-") {
@@ -696,6 +718,17 @@ pub fn for_language(
         ToneDark => "濃い肌色"
         UnexpectedClosingDelimiter => "予期しない閉じ括弧"
         UnclosedDelimiter => "閉じ括弧がありません"
+        MenuServices => "サービス"
+        MenuEdit => "編集"
+        MenuWindow => "ウインドウ"
+        AboutApp(name) => "\{name}について"
+        HideApp(name) => "\{name}を非表示"
+        QuitApp(name) => "\{name}を終了"
+        HideOthers => "ほかを非表示"
+        ShowAll => "すべてを表示"
+        Cut => "カット"
+        Paste => "ペースト"
+        BringAllToFront => "すべてを手前に移動"
       }
     }
     if tag == "de" || tag.has_prefix("de-") {
@@ -952,6 +985,17 @@ pub fn for_language(
         ToneDark => "dunkel"
         UnexpectedClosingDelimiter => "Unerwartete schließende Klammer"
         UnclosedDelimiter => "Nicht geschlossene Klammer"
+        MenuServices => "Dienste"
+        MenuEdit => "Bearbeiten"
+        MenuWindow => "Fenster"
+        AboutApp(name) => "Über \{name}"
+        HideApp(name) => "\{name} ausblenden"
+        QuitApp(name) => "\{name} beenden"
+        HideOthers => "Andere ausblenden"
+        ShowAll => "Alle einblenden"
+        Cut => "Ausschneiden"
+        Paste => "Einsetzen"
+        BringAllToFront => "Alle nach vorne bringen"
       }
     }
     english

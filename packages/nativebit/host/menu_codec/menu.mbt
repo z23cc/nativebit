@@ -71,7 +71,7 @@ let standard_items : Array[(StandardItem, String)] = [
   (Services, "Services"),
   (Edit, "Edit"),
   (Window, "Window"),
-  (About, "About"),
+  (About, "About {app}"),
   (HideOthers, "Hide Others"),
   (ShowAll, "Show All"),
   (Undo, "Undo"),
@@ -119,8 +119,9 @@ pub fn MenuRole::system_code(self : MenuRole) -> Int32 {
 }
 
 ///|
-/// Pass ui.menu_word as words. Edit and Window consume seven and four
-/// consecutive ids respectively. All other entries consume one.
+/// Pass ui.menu_word as words. A word holds `{app}` where the app's name goes.
+/// Edit and Window consume seven and four consecutive ids respectively. All
+/// other entries consume one.
 pub fn standard_menu(
   role : MenuRole,
   id : UInt32,
@@ -128,9 +129,9 @@ pub fn standard_menu(
   words~ : (String) -> String,
   app~ : String,
 ) -> Array[MenuRow] {
+  let word = (s : String) => words(s).replace(old="{app}", new=app)
   fn row(item : StandardItem, i : UInt32, p : UInt32) -> MenuRow {
-    let label = words(standard_items[item.index()].1)
-    let title = if item is About { label + " " + app } else { label }
+    let title = word(standard_items[item.index()].1)
     let kind : MenuItemKind = if item.index() < 3 { Submenu } else { Action }
     { ..MenuRow::action(i, p, title, role=Standard(item)), kind, }
   }
@@ -138,15 +139,15 @@ pub fn standard_menu(
     Normal => []
     AppQuit | AppHide => {
       let (key, label) = if role is AppQuit {
-        ("q", "Quit")
+        ("q", "Quit {app}")
       } else {
-        ("h", "Hide")
+        ("h", "Hide {app}")
       }
       [
         MenuRow::action(
           id,
           parent,
-          words(label) + " " + app,
+          word(label),
           role~,
           shortcut=MenuShortcut::system(key, @engine.mod_meta),
         ),

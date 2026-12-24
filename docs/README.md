@@ -141,6 +141,6 @@ QuickJS 只链接进选择使用它的可执行文件和该包自己的测试。
 
 ### 系统菜单
 
-从 `host/menu_codec` 用 `standard_menu(Standard(Edit), 8U, 0U, words=s => ui.menu_word(s), app=name)` 生成菜单行。编辑、窗口分别占用连续的 7、4 个编号，其他项各占一个。在应用子菜单下添加 `Standard(About)`、`Standard(Services)`、`AppHide`、`Standard(HideOthers)`、`Standard(ShowAll)` 和 `AppQuit`。穷举 `MenuRole` 时补上 `Standard`，通过 `WidgetText::StandardMenu` 提供译文。
+从 `host/menu_codec` 用 `standard_menu(Standard(Edit), 8U, 0U, words=s => ui.menu_word(s), app=name)` 生成菜单行。编辑、窗口分别占用连续的 7、4 个编号，其他项各占一个。在应用子菜单下添加 `Standard(About)`、`Standard(Services)`、`AppHide`、`Standard(HideOthers)`、`Standard(ShowAll)` 和 `AppQuit`。穷举 `MenuRole` 时补上 `Standard`。`ui.menu_word` 按当前词条翻译这些标签，译文里的 `{app}` 换成应用名。
 
 macOS 用 `manager.set_menu(id, snapshot)` 安装到系统菜单栏，更新时递增版本号。编辑快捷键和 Cmd+M 仍由应用处理。Windows 用 `Ui::menu_bar` 展示行，在回调中调用 `manager.perform_menu_role(id, row.role)`，支持撤销、重做、剪切、复制、粘贴、全选、最小化、最大化切换和退出。没有对应系统动作或原生菜单栏时返回 `Unsupported`。

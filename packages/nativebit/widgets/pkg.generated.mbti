@@ -1650,7 +1650,17 @@ pub enum WidgetText {
   ToneDark
   UnexpectedClosingDelimiter
   UnclosedDelimiter
-  StandardMenu(String)
+  MenuServices
+  MenuEdit
+  MenuWindow
+  AboutApp(String)
+  HideApp(String)
+  QuitApp(String)
+  HideOthers
+  ShowAll
+  Cut
+  Paste
+  BringAllToFront
 }
 
 type ZoomPan

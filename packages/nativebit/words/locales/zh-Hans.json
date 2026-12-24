@@ -234,5 +234,16 @@
   "DiffOverview": "更改概览",
   "DiffChanges": {
     "other": "{count} 处更改"
-  }
+  },
+  "MenuServices": "服务",
+  "MenuEdit": "编辑",
+  "MenuWindow": "窗口",
+  "AboutApp": "关于 {name}",
+  "HideApp": "隐藏 {name}",
+  "QuitApp": "退出 {name}",
+  "HideOthers": "隐藏其他",
+  "ShowAll": "全部显示",
+  "Cut": "剪切",
+  "Paste": "粘贴",
+  "BringAllToFront": "全部置于顶层"
 }

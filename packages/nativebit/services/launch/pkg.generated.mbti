@@ -13,6 +13,13 @@ pub fn identifier(String) -> Bool
 // Errors
 
 // Types and methods
+#derive(Eq)
+pub(all) enum Activation {
+  Click(String)
+  Action(String, String)
+  Reply(String, String, String)
+}
+
 pub struct AppInfo {
   name : String
   version : String
@@ -21,13 +28,6 @@ pub struct AppInfo {
   resources : String
 }
 pub fn AppInfo::decode(String) -> Result[Self, @services.Failure]
-
-#derive(Eq)
-pub(all) enum Activation {
-  Click(String)
-  Action(String, String)
-  Reply(String, String, String)
-}
 
 #derive(Eq)
 pub(all) enum Arrival {

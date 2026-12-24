@@ -242,5 +242,16 @@
   "DiffChanges": {
     "one": "{count} Änderung",
     "other": "{count} Änderungen"
-  }
+  },
+  "MenuServices": "Dienste",
+  "MenuEdit": "Bearbeiten",
+  "MenuWindow": "Fenster",
+  "AboutApp": "Über {name}",
+  "HideApp": "{name} ausblenden",
+  "QuitApp": "{name} beenden",
+  "HideOthers": "Andere ausblenden",
+  "ShowAll": "Alle einblenden",
+  "Cut": "Ausschneiden",
+  "Paste": "Einsetzen",
+  "BringAllToFront": "Alle nach vorne bringen"
 }

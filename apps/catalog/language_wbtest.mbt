@@ -102,3 +102,51 @@ test "ready words follow each window, regional tags and German result counts" {
     assert_eq(Texts::preferred([tag, "de"]), "de")
   }
 }
+
+///|
+test "every entry of the standard menus has a translation" {
+  let driver = @signal.SceneDriver::new(@signal.Graph::new())
+  let root = driver.mount_root(1UL).unwrap()
+  let ui = @widgets.Ui::new(driver, root.scope())
+  let titles = tag => {
+    let own = ui.with_words(@words.for_language(() => tag))
+    let all : Array[String] = []
+    for
+      role in [
+        @menu_codec.MenuRole::Standard(About),
+        Standard(Services),
+        AppHide,
+        Standard(HideOthers),
+        Standard(ShowAll),
+        AppQuit,
+        Standard(Edit),
+        Standard(Window),
+      ] {
+      for
+        row in @menu_codec.standard_menu(
+          role,
+          1U,
+          0U,
+          words=s => own.menu_word(s),
+          app="Paint",
+        ) {
+        all.push(row.title)
+      }
+    }
+    all
+  }
+  let english = titles("en")
+  assert_eq(english.length(), 17)
+  assert_true(english.contains("About Paint") && english.contains("Quit Paint"))
+  for tag in ["de", "ja", "zh-Hans", "zh-Hant"] {
+    let own = titles(tag)
+    for i, title in own {
+      // German calls the command Zoom too.
+      if title == english[i] && title != "Zoom" {
+        fail("\{tag}: \{title}")
+      }
+    }
+    assert_true(!own.iter().any(s => s.contains("{")))
+  }
+  assert_true(titles("ja").contains("Paintについて"))
+}

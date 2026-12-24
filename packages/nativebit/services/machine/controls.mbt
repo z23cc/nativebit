@@ -1,0 +1,127 @@
+///|
+pub(all) enum ShortcutError {
+  Taken
+  NeedsModifier
+  Failure(@services.Failure)
+}
+
+///|
+pub(all) enum LoginState {
+  Off
+  On
+  NeedsApproval
+  Unavailable
+}
+
+///|
+pub(all) enum LoginAction {
+  Read
+  Set(Bool)
+  OpenSettings
+}
+
+///|
+/// Desktop adapter. A zero chord releases a ticket. Bind returns 0 on
+/// success, 1 for a collision. Login operations are read, off, on, settings
+/// (0–3), results follow LoginState order. Other results are OS errors.
+pub fn Source::controls(
+  self : Source,
+  bind~ : (Int32, UInt32) -> Int32,
+  login~ : (Int32) -> Int32,
+) -> Unit {
+  self.bind = Some(bind)
+  self.startup = Some(login)
+}
+
+///|
+pub fn Source::login(
+  self : Source,
+  action : LoginAction,
+) -> Result[LoginState, @services.Failure] {
+  guard !self.closed else { return Err(Closed) }
+  guard self.startup is Some(call) else {
+    return if action is Read {
+      Ok(Unavailable)
+    } else {
+      Err(Absent(Unsupported))
+    }
+  }
+  let op = match action {
+    Read => 0
+    Set(false) => 1
+    Set(true) => 2
+    OpenSettings => 3
+  }
+  match call(op) {
+    0 => Ok(Off)
+    1 => Ok(On)
+    2 => Ok(NeedsApproval)
+    3 => Ok(Unavailable)
+    e => Err(Os(e))
+  }
+}
+
+///|
+pub fn Source::shortcut(
+  self : Source,
+  sc : @signal.Scope,
+  id : UInt64,
+  chord : UInt32,
+) -> Result[() -> Unit, ShortcutError] {
+  guard !self.closed && !sc.is_disposed() else { return Err(Failure(Closed)) }
+  guard self.bind is Some(bind) else {
+    return Err(Failure(Absent(Unsupported)))
+  }
+  let key = chord >> 8
+  let tag = (chord >> 4) & 15U
+  guard (
+      tag == @engine.chord_tag_key &&
+      key < 128U &&
+      @engine.chord_key(chord, key) == chord
+    ) ||
+    (
+      tag == @engine.chord_tag_char &&
+      key >= 33U &&
+      key <= 126U &&
+      !(65U <= key && key <= 90U)
+    ) else {
+    return Err(Failure(Invalid))
+  }
+  if (chord & 15U) == 0U {
+    let keys = [
+      @engine.vk_f1, @engine.vk_f2, @engine.vk_f3, @engine.vk_f4, @engine.vk_f5,
+      @engine.vk_f6, @engine.vk_f7, @engine.vk_f8, @engine.vk_f9, @engine.vk_f10,
+      @engine.vk_f11, @engine.vk_f12,
+    ]
+    guard tag == @engine.chord_tag_key && keys.contains(key) else {
+      return Err(NeedsModifier)
+    }
+  }
+  for _, (other, registered) in self.shortcuts {
+    if other == id || registered == chord {
+      return Err(Taken)
+    }
+  }
+  // Never reuse a ticket while a late key press could still be queued.
+  guard self.ticket < 0xbfff else { return Err(Failure(Busy)) }
+  let ticket = self.ticket + 1
+  match bind(ticket, chord) {
+    0 => ()
+    1 => return Err(Taken)
+    e => return Err(Failure(Os(e)))
+  }
+  self.ticket = ticket
+  self.shortcuts[ticket] = (id, chord)
+  self.serial += 1
+  let listener = self.serial
+  let release = () => {
+    if self.shortcuts.contains(ticket) {
+      self.shortcuts.remove(ticket)
+      self.listeners.remove(listener)
+      bind(ticket, 0U) |> ignore
+    }
+  }
+  self.listeners[listener] = e => if e is End { release() }
+  sc.on_cleanup(release)
+  Ok(release)
+}

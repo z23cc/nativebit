@@ -16,6 +16,7 @@ pub(all) enum Event {
   Unavailable
   End
   DisplayLock(WakeState)
+  Shortcut(UInt64)
   Sleep
   Wake
   Screen(Bool)
@@ -36,6 +37,19 @@ pub fn Layout::printed(Self, Char) -> String?
 pub struct Lease {
   state : @signal.Memo[WakeState]
   release : () -> Unit
+}
+
+pub(all) enum LoginAction {
+  Read
+  Set(Bool)
+  OpenSettings
+}
+
+pub(all) enum LoginState {
+  Off
+  On
+  NeedsApproval
+  Unavailable
 }
 
 pub(all) enum Mode {
@@ -64,6 +78,12 @@ pub(all) struct Session {
   active : Bool
 }
 
+pub(all) enum ShortcutError {
+  Taken
+  NeedsModifier
+  Failure(@services.Failure)
+}
+
 pub(all) struct Snapshot {
   session : Session?
   power : Power?
@@ -74,10 +94,13 @@ pub(all) struct Snapshot {
 type Source
 pub fn Source::accept(Self, Int32, String) -> Unit
 pub fn Source::close(Self) -> Unit
+pub fn Source::controls(Self, bind~ : (Int32, UInt32) -> Int32, login~ : (Int32) -> Int32) -> Unit
 pub fn Source::events(Self) -> @services.Events[Event]
 pub fn Source::keep_awake(Self, @signal.Scope, Mode, String) -> Result[Lease, @services.Failure]
+pub fn Source::login(Self, LoginAction) -> Result[LoginState, @services.Failure]
 pub fn Source::new(desktop? : Bool, acquire? : (Mode, String) -> Result[() -> Unit, @services.Failure]) -> Self
 pub fn Source::publish(Self, Event) -> Unit
+pub fn Source::shortcut(Self, @signal.Scope, UInt64, UInt32) -> Result[() -> Unit, ShortcutError]
 pub fn Source::snapshot(Self) -> Snapshot
 pub fn Source::watch(Self, @signal.Scope) -> Window
 

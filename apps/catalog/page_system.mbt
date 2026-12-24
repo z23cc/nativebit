@@ -220,6 +220,17 @@ fn machine_section(
   page : @signal.NodeHandle,
 ) -> Unit {
   let s = @machine.Source::new(desktop=true)
+  let startup = sc.signal(false)
+  s.controls(bind=(_, _) => 0, login=op => {
+    if op == 1 || op == 2 {
+      startup.set(op == 2)
+    }
+    if startup.get() {
+      1
+    } else {
+      0
+    }
+  })
   let view = s.watch(sc)
   let asleep = () => view.session.get().unwrap().sleeping
   let toggle = () => {
@@ -227,10 +238,21 @@ fn machine_section(
     s.publish(if wake { Wake } else { Sleep })
     s.accept(if wake { 17 } else { 16 }, "")
   }
-  d.section(sc, page, "Device status", "Simulated sleep and network changes.", body => {
-    let label = () => if asleep() { "Wake" } else { "Sleep" }
-    d.ui.button(sc, d.line(sc, body), 31380UL, label, toggle) |> ignore
-    let offline = () => view.network.get() is Some({ online: false, .. })
-    d.note(sc, body, () => if offline() { "Offline" } else { "Online" })
-  })
+  d.section(
+    sc,
+    page,
+    "Device status",
+    "Simulated sleep, network and startup.",
+    body => {
+      let label = () => if asleep() { "Wake" } else { "Sleep" }
+      d.ui.button(sc, d.line(sc, body), 31380UL, label, toggle) |> ignore
+      let enabled = () => s.login(Read) is Ok(On)
+      d.ui.checkbox(sc, body, 31381UL, "Start at login", enabled, () => {
+        s.login(Set(!enabled())) |> ignore
+      })
+      |> ignore
+      let offline = () => view.network.get() is Some({ online: false, .. })
+      d.note(sc, body, () => if offline() { "Offline" } else { "Online" })
+    },
+  )
 }

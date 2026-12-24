@@ -22,6 +22,8 @@
 #include <wtsapi32.h>
 #else
 #import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
+#import "../../platform/macos/native/nb_login.h"
 #endif
 extern "C" void nb_links_send(int64_t, int32_t, int, const char16_t *, int);
 
@@ -141,6 +143,8 @@ extern "C" int64_t nb_machine_start(int64_t);
 extern "C" int nb_machine_next(int64_t,char16_t *,int);
 extern "C" void nb_machine_stop(int64_t);
 extern "C" int64_t nb_machine_hold(int,const char16_t *,int);
+extern "C" int nb_machine_bind(int64_t, int, uint32_t);
+extern "C" int nb_machine_login(int);
 extern "C" void nb_machine_release(int64_t);
 
 static void machine(int64_t app) {
@@ -182,6 +186,42 @@ static void machine(int64_t app) {
     assert(hold);
     nb_machine_release(hold);
   }
+  constexpr uint32_t ctrl_alt_shift_f8 = (NB_VK_F8 << 8) | 0x20 | NB_MOD_CTRL | NB_MOD_ALT | NB_MOD_SHIFT;
+  assert(nb_machine_bind(h, 1, ctrl_alt_shift_f8) == 0);
+  assert(nb_machine_bind(h, 2, ctrl_alt_shift_f8) == 1);
+#ifdef _WIN32
+  SendMessageW(hwnd, WM_HOTKEY, 1, 0);
+#else
+  EventRef press;
+  EventHotKeyID id = {0x4e424954, 1};
+  assert(CreateEvent(nullptr, kEventClassKeyboard, kEventHotKeyPressed, 0, 0, &press) == noErr);
+  assert(SetEventParameter(press, kEventParamDirectObject, typeEventHotKeyID, sizeof(id), &id) == noErr);
+  assert(SendEventToEventTarget(press, GetApplicationEventTarget()) == noErr);
+  ReleaseEvent(press);
+#endif
+  char16_t out[2048];
+  int event;
+  do { event = nb_machine_next(h, out, 2048); } while (event != 0 && event != 1025);
+  assert(event == 1025);
+  assert(nb_machine_bind(h, 1, 0) == 0);
+  assert(nb_machine_bind(h, 2, ctrl_alt_shift_f8) == 0);
+  assert(nb_machine_bind(h, 2, 0) == 0);
+#ifdef _WIN32
+  assert(nb_machine_login(0) == 0);
+  assert(nb_machine_login(2) == 1);
+  int state = nb_machine_login(0);
+  assert(nb_machine_login(1) == 0);
+  assert(state == 1 && nb_machine_login(0) == 0);
+#else
+  if (@available(macOS 13, *)) {
+    assert(nb_login_state(SMAppServiceStatusNotRegistered) == 0);
+    assert(nb_login_state(SMAppServiceStatusEnabled) == 1);
+    assert(nb_login_state(SMAppServiceStatusRequiresApproval) == 2);
+    assert(nb_login_state(SMAppServiceStatusNotFound) == 0);
+  }
+  assert(nb_machine_login(0) == 3); // Unbundled test executable.
+#endif
+  std::puts("MACHINE_SHORTCUT_LOGIN_PASS");
   nb_machine_stop(h);
   std::puts("MACHINE_READ_INJECT_LEASE_PASS");
 }

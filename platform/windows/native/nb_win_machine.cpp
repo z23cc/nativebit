@@ -1,5 +1,6 @@
 #define _WIN32_WINNT 0x0A00
 #include "nb_win_internal.h"
+#include <shellapi.h>
 #include <ocidl.h>
 #include <netlistmgr.h>
 #include <wtsapi32.h>
@@ -35,6 +36,7 @@ struct Machine {
 LRESULT CALLBACK receive(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
   auto *s = reinterpret_cast<Machine *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
   if (!s) return DefWindowProcW(hwnd, msg, w, l);
+  if (msg == WM_HOTKEY) s->push(1024 + static_cast<int>(w));
   if (msg == WM_APP) s->push(8);
   if (msg == WM_INPUTLANGCHANGE) s->push(9);
   if (msg == WM_WTSSESSION_CHANGE) {
@@ -133,3 +135,50 @@ extern "C" int64_t nb_machine_hold(int display, const wchar_t *text, int n) {
   return reinterpret_cast<int64_t>(h);
 }
 extern "C" void nb_machine_release(HANDLE h) { CloseHandle(h); }
+
+extern "C" int nb_machine_bind(Machine *s, int ticket, uint32_t chord) {
+  HWND hwnd = s->app->machine;
+  if (!chord) return UnregisterHotKey(hwnd, ticket) ? 0 : -static_cast<int>(GetLastError());
+  UINT key = chord >> 8, vk = 1;
+  if ((chord & 240) == 16) {
+    SHORT scan = VkKeyScanExW(static_cast<wchar_t>(key), GetKeyboardLayout(0));
+    if (scan < 0 || HIBYTE(scan) != 0) return -ERROR_INVALID_PARAMETER;
+    vk = LOBYTE(scan);
+  } else {
+    while (vk < 255 && nb_win_translate_vk(vk, 0) != key) ++vk;
+    if (vk == 255) return -ERROR_INVALID_PARAMETER;
+  }
+  UINT mods = MOD_NOREPEAT | (chord & NB_MOD_SHIFT ? MOD_SHIFT : 0) | (chord & NB_MOD_CTRL ? MOD_CONTROL : 0) |
+      (chord & NB_MOD_ALT ? MOD_ALT : 0) | (chord & NB_MOD_META ? MOD_WIN : 0);
+  if (RegisterHotKey(hwnd, ticket, mods, vk)) return 0;
+  DWORD error = GetLastError();
+  return error == ERROR_HOTKEY_ALREADY_REGISTERED ? 1 : -static_cast<int>(error);
+}
+
+extern "C" int nb_machine_login(int op) {
+  wchar_t path[MAX_PATH]{}, current[MAX_PATH + 1]{};
+  DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
+  if (!n || n + 2 > MAX_PATH) return 3;
+  if (op == 3) {
+    auto result = ShellExecuteW(nullptr, L"open", L"ms-settings:startupapps", nullptr, nullptr, SW_SHOWNORMAL);
+    if (reinterpret_cast<INT_PTR>(result) <= 32) return -ERROR_OPEN_FAILED;
+  }
+  const wchar_t *run = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+  const wchar_t *name = wcsrchr(path, L'\\');
+  if (!name) return 3;
+  ++name;
+  std::wstring command = std::wstring(L"\"") + path + L"\"";
+  DWORD bytes = sizeof(current);
+  LONG status = RegGetValueW(HKEY_CURRENT_USER, run, name, RRF_RT_REG_SZ, nullptr, current, &bytes);
+  bool on = status == ERROR_SUCCESS;
+  if (!on && status != ERROR_FILE_NOT_FOUND) return -status;
+  // Never replace or remove a different program with the same file name.
+  if (on && command != current) return -ERROR_ALREADY_EXISTS;
+  if (op == 2 && !on) {
+    status = RegSetKeyValueW(HKEY_CURRENT_USER, run, name, REG_SZ, command.c_str(),
+        static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)));
+    return status == ERROR_SUCCESS ? 1 : -status;
+  }
+  if (op == 1 && on) return -RegDeleteKeyValueW(HKEY_CURRENT_USER, run, name);
+  return on ? 1 : 0;
+}

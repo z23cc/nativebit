@@ -38,6 +38,7 @@ REQUIRED = {
     "platform/web/notify.mjs", "platform/web/notify-worker.mjs", "platform/web/indicators.mjs", "platform/web/machine.mjs",
     *(f"packages/nativebit/{p}/{n}/{f}" for n in ("indicators", "notify", "store", "secrets", "machine")
       for p in ("services", "platform/services", "platform/web_services") for f in ("moon.pkg", f"{n}.mbt")),
+    "packages/nativebit/services/machine/controls.mbt", "platform/macos/native/nb_login.h",
     "platform/common/nb_launch.h", "platform/web/launch.mjs", "platform/web/settings.mjs",
     "docs/system.md", "platform/common/nb_services.h", "platform/web/links.mjs",
     *(f"platform/macos/native/nb_{n}.m" for n in ("services", "links", "launch", "notify", "indicators", "settings", "secrets", "machine")),

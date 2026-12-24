@@ -1,5 +1,7 @@
 @import AppKit;
 @import Network;
+@import ServiceManagement;
+#import "nb_login.h"
 @import Carbon;
 #import <IOKit/ps/IOPowerSources.h>
 #import <IOKit/ps/IOPSKeys.h>
@@ -23,6 +25,13 @@ static int supply(void) {
   return flags | percent;
 }
 
+static NSString *baseCharacter(CFDataRef data, UInt16 key) {
+  UniChar out[8]; UInt32 dead = 0; UniCharCount n = 0;
+  if (data && UCKeyTranslate((const UCKeyboardLayout *)CFDataGetBytePtr(data), key, kUCKeyActionDisplay,
+      0, LMGetKbdType(), kUCKeyTranslateNoDeadKeysMask, &dead, 8, &n, out) == noErr)
+    return [NSString stringWithCharacters:out length:n];
+  return @"";
+}
 static NSString *layout(void) {
   TISInputSourceRef src = TISCopyCurrentKeyboardLayoutInputSource();
   if (!src) return nil;
@@ -31,13 +40,7 @@ static NSString *layout(void) {
       (__bridge NSString *)TISGetInputSourceProperty(src, kTISPropertyLocalizedName)];
   CFDataRef data = TISGetInputSourceProperty(src, kTISPropertyUnicodeKeyLayoutData);
   const UInt16 keys[] = {0,11,8,2,14,3,5,4,34,38,40,37,46,45,31,35,12,15,1,17,32,9,13,7,16,6,29,18,19,20,21,23,22,26,28,25};
-  for (unsigned i = 0; i < 36; i++) {
-    UniChar out[8]; UInt32 dead = 0; UniCharCount n = 0;
-    [text appendString:@"\n"];
-    if (data && UCKeyTranslate((const UCKeyboardLayout *)CFDataGetBytePtr(data), keys[i], kUCKeyActionDisplay,
-        0, LMGetKbdType(), kUCKeyTranslateNoDeadKeysMask, &dead, 8, &n, out) == noErr)
-      [text appendString:[NSString stringWithCharacters:out length:n]];
-  }
+  for (unsigned i = 0; i < 36; i++) [text appendFormat:@"\n%@", baseCharacter(data, keys[i])];
   CFRelease(src);
   return text;
 }
@@ -48,6 +51,8 @@ static NSString *layout(void) {
 @property NSArray<NSString *> *edges;
 @property nw_path_monitor_t monitor;
 @property CFRunLoopSourceRef power;
+@property NSMutableDictionary<NSNumber *, NSValue *> *hotkeys;
+@property EventHandlerRef handler;
 @end
 @implementation NbMachine
 - (void)push:(int)code {
@@ -104,6 +109,8 @@ int32_t nb_machine_next(int64_t h, uint16_t *buf, int32_t cap) {
 void nb_machine_stop(int64_t h) {
   NbMachine *s = (__bridge_transfer NbMachine *)(void *)h;
   s.app = nil;
+  for (NSValue *v in s.hotkeys.allValues) UnregisterEventHotKey(v.pointerValue);
+  if (s.handler) RemoveEventHandler(s.handler);
   nw_path_monitor_cancel(s.monitor);
   if (s.power) { CFRunLoopSourceInvalidate(s.power); CFRelease(s.power); }
   [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:s];
@@ -118,3 +125,64 @@ int64_t nb_machine_hold(int display, const uint16_t *s, int n) {
   return result == kIOReturnSuccess ? handle : 0;
 }
 void nb_machine_release(int64_t h) { IOPMAssertionRelease((IOPMAssertionID)h); }
+
+static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *ctx) {
+  (void)next;
+  EventHotKeyID key;
+  if (GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, NULL,
+      sizeof(key), NULL, &key) != noErr || key.signature != 0x4e424954) return eventNotHandledErr;
+  [(__bridge NbMachine *)ctx push:1024 + (int)key.id];
+  return noErr;
+}
+int nb_machine_bind(int64_t h, int ticket, uint32_t chord) {
+  NbMachine *s = (__bridge NbMachine *)(void *)h;
+  if (!chord) {
+    EventHotKeyRef ref = s.hotkeys[@(ticket)].pointerValue;
+    [s.hotkeys removeObjectForKey:@(ticket)];
+    return ref ? UnregisterEventHotKey(ref) : noErr;
+  }
+  UInt32 code = chord >> 8;
+  if ((chord & 240) == 16) {
+    TISInputSourceRef src = TISCopyCurrentKeyboardLayoutInputSource();
+    if (!src) return paramErr;
+    CFDataRef data = TISGetInputSourceProperty(src, kTISPropertyUnicodeKeyLayoutData);
+    for (code = 0; code < 128; code++) {
+      NSString *ch = baseCharacter(data, (UInt16)code).lowercaseString;
+      if (ch.length == 1 && [ch characterAtIndex:0] == chord >> 8) break;
+    }
+    CFRelease(src);
+    if (code == 128) return paramErr;
+  }
+  if (!s.handler) {
+    EventTypeSpec type = {kEventClassKeyboard, kEventHotKeyPressed};
+    EventHandlerRef handler;
+    OSStatus err = InstallApplicationEventHandler(pressed, 1, &type, (void *)h, &handler);
+    if (err) return err;
+    s.handler = handler;
+    s.hotkeys = [NSMutableDictionary new];
+  }
+  UInt32 mods = (chord & NB_MOD_SHIFT ? shiftKey : 0) | (chord & NB_MOD_CTRL ? controlKey : 0) |
+      (chord & NB_MOD_ALT ? optionKey : 0) | (chord & NB_MOD_META ? cmdKey : 0);
+  EventHotKeyRef ref;
+  EventHotKeyID key = {0x4e424954, (UInt32)ticket};
+  OSStatus err = RegisterEventHotKey(code, mods, key, GetApplicationEventTarget(), kEventHotKeyExclusive, &ref);
+  if (err == eventHotKeyExistsErr) return 1;
+  if (!err) s.hotkeys[@(ticket)] = [NSValue valueWithPointer:ref];
+  return err;
+}
+int nb_machine_login(int op) {
+  if (@available(macOS 13, *)) {
+    NSBundle *bundle = NSBundle.mainBundle;
+    if (!bundle.bundleIdentifier || ![bundle.bundlePath.pathExtension isEqual:@"app"]) return 3;
+    SMAppService *service = SMAppService.mainAppService;
+    SMAppServiceStatus state = nb_login_state(service.status);
+    if (op == 3) [SMAppService openSystemSettingsLoginItems];
+    NSError *error = nil;
+    if (op == 2 && state == SMAppServiceStatusNotRegistered) [service registerAndReturnError:&error];
+    if (op == 1 && (state == SMAppServiceStatusEnabled || state == SMAppServiceStatusRequiresApproval))
+      [service unregisterAndReturnError:&error];
+    if (error && service.status != SMAppServiceStatusRequiresApproval) return -abs((int)error.code);
+    return (int)nb_login_state(service.status);
+  }
+  return 3;
+}

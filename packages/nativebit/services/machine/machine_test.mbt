@@ -116,3 +116,77 @@ test "the absent port and the Web never report a visibility change as system sle
   assert_true(s.keep_awake(sc, System, "run") is Err(Absent(Unsupported)))
   sc.dispose()
 }
+
+///|
+test "only function keys work alone and late messages cannot activate a replacement" {
+  let s = @machine.Source::new()
+  let sc = @signal.Scope::root(@signal.Graph::new())
+  let next = @signal.Scope::root(@signal.Graph::new())
+  let ids : Array[UInt64] = []
+  let calls : Array[Int32] = []
+  let letter = @engine.chord_char(@engine.mod_ctrl, 'a')
+  let f = @engine.chord_key(0U, @engine.vk_f8)
+  assert_true(s.shortcut(sc, 1UL, f) is Err(Failure(Absent(Unsupported))))
+  s.controls(
+    bind=(ticket, chord) => {
+      if chord == letter {
+        return 1
+      }
+      calls.push(if chord == 0U { -ticket } else { ticket })
+      0
+    },
+    login=_ => 3,
+  )
+  next.on_cleanup(
+    (s.events().listen)(e => if e is Shortcut(id) { ids.push(id) }),
+  )
+  assert_true(s.shortcut(sc, 1UL, 0U) is Err(Failure(Invalid)))
+  assert_true(
+    s.shortcut(sc, 1UL, @engine.chord_char(0U, 'd')) is Err(NeedsModifier),
+  )
+  assert_true(
+    s.shortcut(sc, 1UL, @engine.chord_key(0U, @engine.vk_left))
+    is Err(NeedsModifier),
+  )
+  assert_true(s.shortcut(sc, 1UL, letter) is Err(Taken))
+  guard s.shortcut(sc, 1UL, f) is Ok(release) else { fail("F key") }
+  assert_true(s.shortcut(sc, 2UL, f) is Err(Taken))
+  s.accept(1025, "")
+  sc.dispose()
+  release()
+  assert_true(s.shortcut(sc, 1UL, f) is Err(Failure(Closed)))
+  assert_true(s.shortcut(next, 2UL, f) is Ok(_))
+  s.accept(1025, "")
+  s.accept(1026, "")
+  assert_eq(ids, [1UL, 2UL])
+  s.close()
+  next.dispose()
+  assert_eq(calls, [1, -1, 2, -2])
+}
+
+///|
+test "login reads do not opt in, approval, unavailable and errors stay distinct" {
+  let s = @machine.Source::new()
+  assert_true(s.login(Read) is Ok(Unavailable))
+  assert_true(s.login(Set(true)) is Err(Absent(Unsupported)))
+  let calls = []
+  s.controls(bind=(_, _) => 1, login=op => {
+    calls.push(op)
+    match calls.length() {
+      1 => 0
+      2 => 2
+      3 => 1
+      4 => -42
+      _ => 3
+    }
+  })
+  assert_true(calls.is_empty())
+  assert_true(s.login(Read) is Ok(Off))
+  assert_true(s.login(Set(true)) is Ok(NeedsApproval))
+  assert_true(s.login(OpenSettings) is Ok(On))
+  assert_true(s.login(Set(false)) is Err(Os(-42)))
+  assert_true(s.login(Read) is Ok(Unavailable))
+  s.close()
+  assert_true(s.login(Set(true)) is Err(Closed))
+  assert_eq(calls, [0, 2, 3, 1, 0])
+}

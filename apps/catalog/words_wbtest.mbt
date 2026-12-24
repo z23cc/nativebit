@@ -713,6 +713,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Voice memo
       #|Device status
       #|Notifications
+      #|Start at login
       #|System services
       #|Choose an action
       #|Window preferences
@@ -721,7 +722,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Permission not requested
       #|Full motion · Normal contrast
       #|Silent simulation · 12 seconds
-      #|Simulated sleep and network changes.
+      #|Simulated sleep, network and startup.
       #|Simulation only. Files stay untouched.
       #|Simulated permission and app indicators.
       #|Switch profiles here without changing the system.

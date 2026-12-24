@@ -25,9 +25,18 @@ pub fn source() -> @api.Source {
 }
 
 ///|
+extern "C" fn bind_key(h : Int64, ticket : Int32, chord : UInt32) -> Int32 = "nb_machine_bind"
+
+///|
+extern "C" fn login(op : Int32) -> Int32 = "nb_machine_login"
+
+///|
 pub fn attach(source : @api.Source, app : Int64) -> (() -> Unit, () -> Unit) {
   let h = start(app)
   let mut live = h != 0L
+  if live {
+    source.controls(bind=(ticket, chord) => bind_key(h, ticket, chord), login~)
+  }
   let buf = Bytes::make(4096, 0)
   let drain = () => {
     while live {

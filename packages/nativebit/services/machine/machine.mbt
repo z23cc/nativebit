@@ -53,6 +53,7 @@ pub(all) enum Event {
   Unavailable
   End
   DisplayLock(WakeState)
+  Shortcut(UInt64)
   Sleep
   Wake
   Screen(Bool)
@@ -87,6 +88,10 @@ pub struct Lease {
 ///|
 struct Source {
   mut current : Snapshot
+  mut ticket : Int32
+  shortcuts : Map[Int32, (UInt64, UInt32)]
+  mut bind : ((Int32, UInt32) -> Int32)?
+  mut startup : ((Int32) -> Int32)?
   mut serial : Int32
   mut closed : Bool
   listeners : Map[Int32, (Event) -> Unit]
@@ -104,6 +109,10 @@ pub fn Source::new(
   let session = if desktop { Some(awake) } else { None }
   {
     current: { session, power: None, network: None, layout: None, },
+    ticket: 0,
+    shortcuts: {},
+    bind: None,
+    startup: None,
     serial: 0,
     closed: false,
     listeners: {},
@@ -136,7 +145,7 @@ pub fn Source::publish(self : Source, event : Event) -> Unit {
   self.closed = event is End
   let s = self.current
   self.current = match event {
-    Unavailable | End | DisplayLock(_) => s
+    Unavailable | End | DisplayLock(_) | Shortcut(_) => s
     Supply(power) => { ..s, power: Some(power), }
     Path(network) => { ..s, network: Some(network), }
     Keyboard(layout) => { ..s, layout: Some(layout), }
@@ -234,6 +243,10 @@ pub fn Source::accept(self : Source, code : Int32, data : String) -> Unit {
     -3 => DisplayLock(Denied)
     -4 => DisplayLock(Pending)
     10 => Unavailable
+    1025..<=50175 => {
+      guard self.shortcuts.get(code - 1024) is Some((id, _)) else { return }
+      Shortcut(id)
+    }
     1 => Sleep
     2 => Wake
     3 | 4 => Screen(code == 4)

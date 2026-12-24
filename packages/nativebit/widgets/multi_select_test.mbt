@@ -512,6 +512,109 @@ test "multi select keeps missing keys out of AX and overflow and never removes t
 }
 
 ///|
+test "wrapped chip count respects lines, room and hostile sizes" {
+  assert_eq(@widgets.wrapped_chip_count([], 100.0, 4.0, 2, 40.0), 0)
+  assert_eq(
+    @widgets.wrapped_chip_count([50.0, 50.0, 50.0], 0.0, 4.0, 1, 40.0),
+    3,
+  )
+  assert_eq(
+    @widgets.wrapped_chip_count([50.0, 50.0, 50.0], 110.0, 4.0, 0, 40.0),
+    3,
+  )
+  assert_eq(
+    @widgets.wrapped_chip_count([50.0, 50.0, 50.0], 110.0, 4.0, 1, 40.0),
+    2,
+  )
+  assert_eq(
+    @widgets.wrapped_chip_count([50.0, 50.0, 50.0], 110.0, 4.0, 2, 40.0),
+    3,
+  )
+  assert_eq(@widgets.wrapped_chip_count([200.0, 10.0], 100.0, 4.0, 1, 40.0), 1)
+  assert_eq(
+    @widgets.wrapped_chip_count([-1.0e30, 10.0], 100.0, 4.0, 1, 40.0),
+    2,
+  )
+}
+
+///|
+test "tag group wraps onto a second line and the field grows" {
+  let f = fx(w=200.0)
+  let tags = f.scope.signal(
+    Array::makei(6, i => {
+      @widgets.Choice::new((i + 1).to_uint64(), "Label \{i + 1}")
+    }),
+  )
+  let row = f.ui.tag_group(f.scope, f.root, 80UL, "Tags", () => tags.get(), _ => {
+    ()
+  })
+  f.frame()
+  f.frame()
+  let box = f.scene().abs_rect(row.id()).unwrap()
+  assert_true(box.h > 40.0, msg="wrapped height \{box.h}")
+  let last = f
+    .scene()
+    .abs_rect(f.scene().find_unique_by_key(tag_key(80UL, 6UL)))
+    .unwrap()
+  assert_true(last.y > box.y + 20.0, msg="last tag on second line")
+  assert_true(last.x >= box.x && last.x + last.w <= box.x + box.w + 1.0)
+}
+
+///|
+test "tag group folds chips past max lines into a count" {
+  let f = fx(w=200.0)
+  let tags = f.scope.signal(
+    Array::makei(15, i => {
+      @widgets.Choice::new((i + 1).to_uint64(), "Label \{i + 1}")
+    }),
+  )
+  f.ui.tag_group(
+    f.scope,
+    f.root,
+    80UL,
+    "Tags",
+    () => tags.get(),
+    _ => (),
+    max_lines=1,
+  )
+  |> ignore
+  f.frame()
+  f.frame()
+  f.frame()
+  let text = input_scene_text(f.scene(), f.scene().root_id())
+  assert_true(text.iter().any(s => s.has_prefix("+")), msg="overflow badge")
+  // Chips past the first line are not Tab stops.
+  f.step_key(@engine.vk_tab)
+  assert_true(f.on(tag_key(80UL, 1UL)))
+}
+
+///|
+test "multi select wraps chips and grows while the popup stays anchored" {
+  let f = layered_fx()
+  let selected = f.scope.signal([1UL, 2UL, 3UL])
+  let model = f.scope.signal(@widgets.SelectModel::closed())
+  let trigger = f.ui.multi_select(
+    f.scope,
+    f.root,
+    50UL,
+    "Fruit",
+    () => multi_options(),
+    () => selected.get(),
+    ks => selected.set(ks),
+    model,
+    max_tags=3,
+    width=140.0,
+  )
+  f.frame()
+  f.frame()
+  let box = f.scene().abs_rect(trigger.id()).unwrap()
+  assert_true(box.h > 40.0, msg="grown trigger \{box.h}")
+  f.click_key(50UL)
+  f.frame()
+  assert_true(model.get().open)
+}
+
+///|
 test "Backspace edits the search query before removing a selected option" {
   let t = multi_fixture([1UL, 2UL])
   let f = t.f

@@ -146,8 +146,8 @@ let diagram_text : String =
   #|```mermaid
   #|stateDiagram-v2
   #|  [*] --> 待付款
-  #|  待付款 --> pay : 付款
   #|  state pay <<choice>>
+  #|  待付款 --> pay : 付款
   #|  pay --> 待付款 : declined
   #|  pay --> Fulfil : accepted
   #|  state "Being fulfilled" as Fulfil {

@@ -557,6 +557,9 @@ fn LayerCtl::open(self : LayerCtl, r : LayerRow) -> Unit {
   // Layers live under the stack but inherit values from their declaration.
   scope.context_parent = Some(r.owner)
   let wrapper = NodeHandle::box(scope, scene, r.spec.key)
+  if d.writing is Some(w) {
+    (w.layer)(scope, wrapper)
+  }
   let content = NodeHandle::box(
     scope,
     scene,
@@ -916,7 +919,11 @@ impl LayerHooks for LayerCtl with fn layout(self, vw, vh, shaper) {
 
 ///|
 impl LayerHooks for LayerCtl with fn place(self, vw, vh, shaper, budget) {
-  let lost = self.driver.scene.place_overlay_layers(vw, vh, shaper)
+  let lost = self.driver.scene.place_overlay_layers(
+    vw,
+    vh,
+    self.driver.layout_port(shaper),
+  )
   let mut left = budget
   let mut ran = false
   for item in lost {

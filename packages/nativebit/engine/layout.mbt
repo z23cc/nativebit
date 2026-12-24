@@ -840,6 +840,7 @@ fn[T : TextLayoutPort] Scene::layout_box(
   pct_h : Float,
   shaper : T,
 ) -> Unit {
+  shaper.flow_box(self, slot, false)
   let cache = self.measure_cache[slot]
   let rect = self.rects[slot]
   if cache.placed_nodes != 0UL &&
@@ -1128,6 +1129,7 @@ fn[T : TextLayoutPort] Scene::layout_box(
     (content_w, content_h)
   }
   self.rects[slot] = { x, y, w, h, content_w, content_h, }.sanitize()
+  shaper.flow_box(self, slot, true)
   let (max_sx, max_sy) = self.max_scroll_d(slot)
   self.scroll_x[slot] = self.scroll_x[slot].clamp(min=0.0, max=max_sx)
   self.scroll_y[slot] = self.scroll_y[slot].clamp(min=0.0, max=max_sy)

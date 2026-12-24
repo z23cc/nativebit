@@ -42,8 +42,19 @@ pub struct Scroll {
 }
 
 ///|
+/// Distance from the inline start and top. The underlying scene uses physical x.
 pub fn Scroll::offset(self : Scroll) -> (Double, Double) {
-  self.pos.get()
+  let (x, y) = self.pos.get()
+  if self.direction() is Rtl {
+    ((self.content().0 - self.viewport().0 - x).max(0.0), y)
+  } else {
+    (x, y)
+  }
+}
+
+///|
+pub fn Scroll::direction(self : Scroll) -> WritingDirection {
+  self.driver.direction(self.node.scope())
 }
 
 ///|
@@ -272,6 +283,11 @@ pub fn Scroll::set_offset(
   guard self.node.is_alive() && scene.scroll_offset_d(id) is Some((a, b)) else {
     return
   }
+  let x = if self.direction() is Rtl {
+    scene.scroll_limits(id).0 - x
+  } else {
+    x
+  }
   for s in self.peers() {
     s.timer.stop()
   }
@@ -317,7 +333,12 @@ pub fn Scroll::scroll_by(
   smooth~ : Bool = false,
 ) -> Unit {
   if self.driver.scene.scroll_offset_d(self.node.id()) is Some((x, y)) {
-    self.set_offset(x + dx, y + dy, smooth~)
+    let start = if self.direction() is Rtl {
+      self.driver.scene.scroll_limits(self.node.id()).0 - x
+    } else {
+      x
+    }
+    self.set_offset(start + dx, y + dy, smooth~)
   }
 }
 
@@ -367,7 +388,12 @@ fn Scroll::reveal(
     return
   }
   self.scroll_by(
-    scroll_delta(c.x.to_double(), c.w.to_double(), r.w.to_double(), align),
+    scroll_delta(
+      self.direction().offset(c.x.to_double(), (r.w - c.w).to_double()),
+      c.w.to_double(),
+      r.w.to_double(),
+      align,
+    ),
     scroll_delta(
       c.y.to_double() - inset,
       c.h.to_double(),

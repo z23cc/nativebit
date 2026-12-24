@@ -1,6 +1,25 @@
 ///|
 fn labels_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
   let ui = d.ui
+  let mirrored = sc.signal(d.open == "rtl")
+  ui.driver.bind_direction(
+    sc,
+    () => if mirrored.get() { Rtl } else { Ltr },
+    root=page,
+  )
+  d.section(
+    sc,
+    page,
+    "Reading direction",
+    "Mirror this page without changing its language.",
+    body => {
+      let row = d.line(sc, body)
+      ui.toggle_switch(sc, row, 1119UL, "Right to left", () => mirrored.get(), () => {
+        mirrored.update(on => !on)
+      })
+      |> ignore
+    },
+  )
   d.section(
     sc,
     page,
@@ -76,7 +95,8 @@ fn labels_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
       })
       ui.text(sc, cell, () => name, size=13, color=p => p.text_primary, layout={
         ..@engine.LayoutStyle::default(),
-        pad_l: 8,
+        pad_l: 6,
+        pad_r: 6,
         pad_t: 6,
         pad_b: 6,
       })

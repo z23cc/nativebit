@@ -383,9 +383,25 @@ fn place_styled_slot(
   inner_w : Float,
   spans : (SpanQuery) -> Array[(Float, Float)],
 ) -> Unit {
+  place_aligned_lines(
+    scene,
+    slot,
+    inner_w,
+    spans,
+    scene.text_styles[slot].format.align(),
+  )
+}
+
+///|
+fn place_aligned_lines(
+  scene : Scene,
+  slot : Int32,
+  inner_w : Float,
+  spans : (SpanQuery) -> Array[(Float, Float)],
+  align : TextAlign,
+) -> Unit {
   guard scene.shaped[slot] is Some(sp) else { return }
   let style = scene.text_styles[slot]
-  let align = style.format.align()
   let sp = if align is Start && sp.lines.all(ln => ln.x_pt == 0.0) {
     sp
   } else {

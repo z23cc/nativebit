@@ -153,16 +153,19 @@ test "only application text remains in Latin script across the catalog" {
       #|Ada Lovelace
       #|Ctrl+Shift+P
       #|Grace Hopper
+      #|Right to left
       #|Letter spacing
       #|z23cc/nativebit
       #|Description list
       #|Names and values.
+      #|Reading direction
       #|A short status or count.
       #|NativeBit   RELEASE   01
       #|Shortcuts next to what they do.
       #|A paragraph setting and a wider run.
       #|Initials on a colour picked by the name.
       #|One label spans two columns and two rows.
+      #|Mirror this page without changing its language.
       #|Switch languages without resetting the file count.
       #|Signals, retained layout and GPU painting for desktop and web apps written in MoonBit. A long value wraps under itself.
       #|== disclosure ==

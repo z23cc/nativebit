@@ -60,6 +60,9 @@ pub(all) struct ShapedParagraph {
 ///|
 /// Whole-paragraph measurement, hit testing and resource lifetime.
 pub(open) trait TextLayoutPort {
+  /// A direction-aware window wraps the port only during layout.
+  fn flow_box(Self, Scene, Int32, Bool) -> Unit = _
+  fn flow_placement(Self, Int32, Placement) -> Placement = _
   fn font_epoch(Self) -> UInt32
   /// Regular interface text: all lines, wrapped at the width when it is not negative.
   fn shape_paragraph(Self, String, Float, Float) -> ShapedParagraph

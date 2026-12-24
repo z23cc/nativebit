@@ -748,7 +748,7 @@ pub fn[T : TextLayoutPort] Scene::place_overlay_layers(
       base_w,
       base_h,
       vp,
-      anchor.placement,
+      shaper.flow_placement(slot, anchor.placement),
       gap_pt=anchor.gap_pt,
       margin_pt=anchor.margin_pt,
     )
@@ -767,7 +767,7 @@ pub fn[T : TextLayoutPort] Scene::place_overlay_layers(
         r2.w,
         r2.h,
         vp,
-        anchor.placement,
+        shaper.flow_placement(slot, anchor.placement),
         gap_pt=anchor.gap_pt,
         margin_pt=anchor.margin_pt,
       )

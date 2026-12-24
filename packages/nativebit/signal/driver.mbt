@@ -160,6 +160,7 @@ struct SceneDriver {
   /// The control whose click handler is running: a layer it opens restores focus to it.
   mut opener : @engine.StableId
   mut focus_hook : FocusHook?
+  mut writing : Writing?
   mut layout_hook : LayoutHook?
   mut cursor_hook : CursorHook?
   /// The shaper of the last frame, for text queries between frames (`text_query.mbt`).
@@ -323,6 +324,7 @@ pub fn SceneDriver::new(
     context_hook: None,
     opener: @engine.StableId::invalid(),
     focus_hook: None,
+    writing: None,
     layout_hook: None,
     cursor_hook: None,
     text_shaper: None,
@@ -659,6 +661,7 @@ fn SceneDriver::run_layout(
   for pass in 0..<8 {
     let due = self.scene.needs_layout()
     if due {
+      let shaper = self.layout_port(shaper)
       match self.layers {
         Some(l) => l.layout(self.vw, self.vh, shaper)
         None => self.scene.layout(self.vw, self.vh, shaper)

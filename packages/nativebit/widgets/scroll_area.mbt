@@ -10,6 +10,7 @@ fn scroll_keys(
   s : @signal.Scroll,
   horizontal : Bool,
 ) -> Array[(UInt32, () -> Unit)] {
+  let right = () => if s.direction() is Rtl { -36.0 } else { 36.0 }
   let page = () => if horizontal { s.viewport().0 } else { s.viewport().1 }
   let advance = (n : Double) => {
     if horizontal {
@@ -21,8 +22,8 @@ fn scroll_keys(
   [
     (@engine.chord_key(0U, @engine.vk_up), () => s.scroll_by(0.0, -36.0)),
     (@engine.chord_key(0U, @engine.vk_down), () => s.scroll_by(0.0, 36.0)),
-    (@engine.chord_key(0U, @engine.vk_left), () => s.scroll_by(-36.0, 0.0)),
-    (@engine.chord_key(0U, @engine.vk_right), () => s.scroll_by(36.0, 0.0)),
+    (@engine.chord_key(0U, @engine.vk_left), () => s.scroll_by(-right(), 0.0)),
+    (@engine.chord_key(0U, @engine.vk_right), () => s.scroll_by(right(), 0.0)),
     (@engine.chord_key(0U, @engine.vk_page_up), () => advance(-page())),
     (@engine.chord_key(0U, @engine.vk_page_down), () => advance(page())),
     (@engine.chord_key(0U, @engine.vk_space), () => advance(page())),
@@ -100,11 +101,10 @@ pub fn Ui::scrollbar(
       {
         ..@engine.LayoutStyle::default().with_w(Pt(t)).with_h(Pt(height)),
         direction: Column,
-        margin_l: (width - t).max(0.0),
         margin_t: -height,
         flex_shrink: 0.0,
         align_items: Center,
-      }
+      }.with_inline(s.direction(), margin_start=(width - t).max(0.0))
     }
   })
   thumb.bind_layout(() => {
@@ -121,9 +121,8 @@ pub fn Ui::scrollbar(
     if horizontal {
       {
         ..@engine.LayoutStyle::default().with_w(Pt(len)).with_h(Pt(thick)),
-        margin_l: off,
         flex_shrink: 0.0,
-      }
+      }.with_inline(s.direction(), margin_start=off)
     } else {
       {
         ..@engine.LayoutStyle::default().with_w(Pt(thick)).with_h(Pt(len)),
@@ -178,7 +177,7 @@ pub fn Ui::scrollbar(
   |> ignore
   self.driver.on_drag(track, e => {
     let p = if horizontal {
-      (e.x - e.rect.x).to_double()
+      s.direction().offset((e.x - e.rect.x).to_double(), e.rect.w.to_double())
     } else {
       (e.y - e.rect.y).to_double()
     }

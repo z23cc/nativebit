@@ -105,3 +105,19 @@ fields.date_input(sc, body, 2UL, "日期", () => date.get(), d => date.set(d)) |
 `number` 和 `percent` 最多保留十位小数，显式 `precision` 固定为 0 到 10 位，正中远离零。非有限值返回空串，负零显示为零。货币支持 USD、GBP、EUR、JPY、CNY、TWD、HKD，其他使用传入的代码。日元默认零位小数，其他两位。字节用 1024 进位。相对时间由调用者传有符号的 Minutes、Hours 或 Days。
 
 `date` 和 `range` 可选 Short、Medium、Long。公历年份限 1 到 9999，不换时区。键入日期时用 Short 的顺序和分隔符，`parse_date` 与 `parse_number` 失败返回 None。数字可省略分组符，写出时每组三位。接受全角数字和多种负号。数字或日期草稿在切换地区时保留原解析规则，回车或失焦后用新地区显示提交值。
+
+## 阅读方向
+
+默认从左到右。系统语言、地区格式和文案表都不会自行改变布局。应用在创建窗口时用实际选中的译文语言绑定方向，切换语言时复用原来的控件和焦点。
+
+```moonbit
+driver.bind_direction(scope, () => @signal.WritingDirection::for_language(language.get()))
+```
+
+常用的阿拉伯语、希伯来语、波斯语和乌尔都语等从右开始。显式文字标记优先，`ar-Latn` 从左开始，`az-Arab` 从右开始。未知语言从左开始。也可直接指定 `Ltr` 或 `Rtl`。同一窗口或子树只绑定一次，后续通过信号切换。
+
+为子树创建独立的子作用域，构建控件前调用 `driver.bind_direction(child, () => Ltr, root=box)`。子项沿布局树继承，弹层沿声明它的作用域继承。根节点本身的位置仍由父容器决定。代码、图表、播放器和时间轴可用此方式固定方向。照片、图标和文字字形不会翻转，应用按 `driver.direction(child)` 选择前进、返回等方向图标。
+
+行和换行中的每一行从起侧排起，网格列、列内横向对齐、文字 Start 和 End、弹层的起止对齐和左右弹出侧随方向切换。纵轴、声明顺序、读屏顺序和绝对坐标保留。物理边距 `pad_l`、`margin_r` 等始终指同一侧。在布局绑定里用 `style.with_inline(driver.direction(child), pad_start=12, margin_end=8)` 指定逻辑边距。对自绘浮层，`dir.offset(distance, available_width)` 把距起侧的距离换成左侧偏移，可用宽度为容器宽减去浮层宽。
+
+横向滚动从起侧算起。`Scroll::offset`、`set_offset`、`scroll_by` 的横向正值在从右到左时朝左，`at_edge` 仍按左、上、右、下返回，底层 Scene 保留物理坐标。方向改变或内容增减时，尽可能保留原来距起侧的距离。目录 Labels 页提供独立的方向开关。当前只切换布局和对齐，宿主继续自行判断混排段落方向。

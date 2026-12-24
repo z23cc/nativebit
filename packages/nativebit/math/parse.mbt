@@ -658,7 +658,10 @@ fn read_length(text : String) -> Double raise MathError {
     }
     end = i + 1
   }
-  guard digits else { raise Unsupported("the length \{text.to_owned()}") }
+  // A number of many digits is infinite, and two of those cancel to no number at all.
+  guard digits && n < 100000 else {
+    raise Unsupported("the length \{text.to_owned()}")
+  }
   let unit = match text[end:].trim().to_owned() {
     "em" => 1.0
     "ex" => 0.43

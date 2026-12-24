@@ -107,6 +107,10 @@ fn blank(w : Double) -> Box {
 let max_items : Int32 = 6000
 
 ///|
+/// The longest side of a formula in em, and of a piece of one.
+let max_side_em : Double = 150
+
+///|
 fn check_items(n : Int32) -> Unit raise MathError {
   guard n <= max_items else { raise Unsupported("a formula of this size") }
 }
@@ -179,6 +183,8 @@ fn grown(
   guard glyph_of(code) is Some(g) else {
     raise Unsupported("the fence \{code.unsafe_to_char()}")
   }
+  // Refused in the end, and by then many of them would have been built side by side.
+  guard size < max_side_em else { raise Unsupported("a formula of this size") }
   let growth = if wide { metrics(g).wide } else { metrics(g).tall }
   // An accent's glyph has no advance of its own, so its length is what it takes in a row.
   let whole = (one : (Int32, Double)) => {
@@ -853,7 +859,7 @@ pub fn typeset(
   }
   // Not a number is refused as well.
   let (w, h) = (right - left, box.h + box.d)
-  guard box.w > 0 && w < 150 && h > 0 && h < 150 && w * h < 3000 else {
+  guard box.w > 0 && w < max_side_em && h > 0 && h < max_side_em && w * h < 3000 else {
     raise Unsupported("a formula of this size")
   }
   {

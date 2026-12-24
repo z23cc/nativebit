@@ -137,6 +137,13 @@ test "braces around room that is taken back again are refused before they are bu
     assert_true(refused(braces(n)), msg="\{n}")
   }
   assert_true(refused("\\overbrace{x\\hspace{99999999999em}}"))
+  // Side by side they are in no box together until all of them are there.
+  let wide = "\\overbrace{x\\hspace{3900em}}"
+  assert_true(refused(wide.repeat(130)))
+  let endless = "9".repeat(400)
+  assert_true(
+    refused("\\frac{x\\hspace{\{endless}em}\\hspace{-\{endless}em}y}{zzz}"),
+  )
   // Each stays small, and together they are too many.
   let one = "\\overbrace{x\\hspace{140em}}\\hspace{-140em}"
   assert_false(refused(one))

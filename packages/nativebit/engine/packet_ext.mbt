@@ -14,7 +14,7 @@ pub let host_cap_r8_icon_atlas : UInt32 = 2U
 pub let host_cap_offscreen_surface : UInt32 = 4U
 
 ///|
-pub let host_cap_all : UInt32 = 15U
+pub let host_cap_all : UInt32 = 31U
 
 ///|
 /// Little-endian `"NBEX"` magic (`0x5845424EU`).
@@ -73,6 +73,10 @@ pub(all) enum SidecarEntry {
     FillShape,
     Array[(Float, @nb.Color)],
   ) // stops: offset, colour
+  /// `FillQuad` over the border of the quad instead of its body.
+  FillBorder(UInt32, FillShape, Array[(Float, @nb.Color)])
+  /// The same over the glyphs of an NB_CMD_DRAW_SHAPE, places counted from the command's origin.
+  FillText(UInt32, FillShape, Array[(Float, @nb.Color)])
 }
 
 ///|
@@ -254,7 +258,10 @@ pub fn SidecarEncoder::finish(self : SidecarEncoder) -> FixedArray[Byte] {
   // Counted from what is written below: the writes are unchecked.
   let mut stop_count = 0
   for entry in self.entries {
-    if entry is FillQuad(_, _, stops) {
+    if entry
+      is (FillQuad(_, _, stops)
+      | FillBorder(_, _, stops)
+      | FillText(_, _, stops)) {
       stop_count += stops.length()
     }
   }
@@ -310,10 +317,15 @@ pub fn SidecarEncoder::finish(self : SidecarEncoder) -> FixedArray[Byte] {
         buf.unsafe_write_uint32_le(off + 20, flags_u32)
         // p4..p9 remain zero
       }
-      FillQuad(ord, shape, stops) => {
+      FillQuad(ord, shape, stops)
+      | FillBorder(ord, shape, stops)
+      | FillText(ord, shape, stops) as entry => {
         buf.unsafe_write_uint32_le(off + 0, ord)
         buf.unsafe_write_uint32_le(off + 4, ext_kind_fill_quad)
         write_fill_entry(buf, off, stops_off, next_stop, shape, stops)
+        if entry is FillBorder(_, _, _) {
+          buf.unsafe_write_uint32_le(off + 36, fill_place_border)
+        }
         next_stop += stops.length()
       }
     }
@@ -670,17 +682,40 @@ pub fn decode_sidecar_ext(
     } else if kind == ext_kind_fill_quad {
       seen_caps = seen_caps | host_cap_box_fill
       let stops_off = sidecar_header_bytes + entry_count_i * sidecar_entry_bytes
-      guard base.cmds[ord_i] is DrawQuadRange(first, 1U) &&
-        base.quads[first.reinterpret_as_int()] is q &&
-        q.w > 0.0 &&
-        q.h > 0.0 &&
+      let on_text = match base.cmds[ord_i] {
+        DrawShape(_, _, _, _, _, _, _, _) => true
+        DrawQuadRange(first, 1U) => {
+          let q = base.quads[first.reinterpret_as_int()]
+          guard q.w > 0.0 && q.h > 0.0 else { raise InvalidFill(ei) }
+          false
+        }
+        _ => raise InvalidFill(ei)
+      }
+      let place = pkt_read_u32_le(sidecar_bytes, off + 36)
+      let on_border = !on_text && place == fill_place_border
+      guard (place == 0U || on_border) &&
         read_fill_entry(sidecar_bytes, off, stops_off, next_stop, stop_count)
         is Some((shape, stops)) else {
         raise InvalidFill(ei)
       }
+      if on_text || on_border {
+        // A host that has never seen the bit reads neither of the two.
+        guard (required_caps & host_cap_ink_fill) != 0U else {
+          raise InvalidFill(ei)
+        }
+        seen_caps = seen_caps | host_cap_ink_fill
+      }
       next_stop = next_stop + stops.length().reinterpret_as_uint()
       ci = ord_i + 1
-      entries.push(FillQuad(ord, shape, stops))
+      entries.push(
+        if on_text {
+          FillText(ord, shape, stops)
+        } else if on_border {
+          FillBorder(ord, shape, stops)
+        } else {
+          FillQuad(ord, shape, stops)
+        },
+      )
     } else {
       raise UnknownEntryKind(ei, kind)
     }

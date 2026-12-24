@@ -598,9 +598,26 @@ fn Scene::encode_node_ext(
           } else {
             self.text_styles[slot].color
           }
+          let first_cmd = enc.current_cmd_count()
           self.encode_text_layers(
             slot, sp, color, tx_px_d, ty_px_d, scale_d, m, eff_opacity, child_clip,
             enc,
+          )
+          self.push_text_fill(
+            slot,
+            pk,
+            sp,
+            color,
+            (px0.to_double(), py0.to_double(), pw.to_double(), ph.to_double()),
+            min_ms_d * scale_d,
+            (tx_px_d, ty_px_d),
+            text_px_per_pt(m, scale_d),
+            first_cmd,
+            child_clip,
+            ext,
+            effective_caps,
+            enc,
+            sidecar,
           )
         }
       None => ()

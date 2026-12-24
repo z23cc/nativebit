@@ -1,13 +1,17 @@
 ///|
-/// What a box draws over its flat `bg`: a gradient, slanted lines, or nothing.
+/// What a node draws over one of its flat colours: a gradient, slanted lines, or nothing.
 ///
 /// It lies over `bg` and under the border, the text and the children. The corner radii cut it and
 /// the node's opacity applies to it and `bg` as one layer. It never changes layout or hits.
+/// `on_border` and `on_text` put it over the colour of the border or of the text instead, with
+/// its places still counted over the whole box. A node has one fill, so a box with two is two
+/// boxes, one in the other.
 ///
 /// - Only a window with a `WorkbenchExt` whose host takes `host_cap_box_fill` draws it
-///   (`SceneDriver::surface_ext` makes one in a window with a `SurfaceHost`). Anywhere else the
-///   box shows `bg`, so give `bg` the colour the fill reads as. A box that shows a surface or a
-///   picture draws no fill.
+///   (`SceneDriver::surface_ext` makes one in a window with a `SurfaceHost`), and on a border or
+///   on text it takes `host_cap_ink_fill` too. Anywhere else the node shows the flat colour, so
+///   give that the colour the fill reads as. A box that shows a surface or a picture draws no
+///   fill.
 /// - The value is immutable and compares by content, so a changed stop is a changed paint.
 ///
 /// Packed into a string because `PaintStyle` is compared on every path: string equality is linked
@@ -35,6 +39,13 @@ let fill_stripes : UInt32 = 3U
 ///|
 /// The circle bit of a packed radial, clear of the shape and the stop count.
 let fill_circle : UInt32 = 0x10000U
+
+///|
+/// The bits that move a packed fill from `bg` to the border or the text.
+let fill_border : UInt32 = 0x20000U
+
+///|
+let fill_text : UInt32 = 0x40000U
 
 ///|
 let fill_head_words : Int32 = 4
@@ -149,6 +160,33 @@ pub fn BoxFill::stripes(
     0.0,
     [{ offset: 0.0, color, }],
   )
+}
+
+///|
+/// This fill over `border_color`, in the ring that `border_width` leaves. `bg` stays flat.
+pub fn BoxFill::on_border(self : BoxFill) -> BoxFill {
+  self.over(fill_border)
+}
+
+///|
+/// This fill over the colour of the text in a `Text` node; on any other node it draws nothing.
+///
+/// - A range with a colour of its own keeps that colour, and so do colour glyphs, the selection,
+///   the caret and every line drawn under or through the text.
+/// - It is laid over the box of the node, not over the letters, so it runs on through wrapped
+///   lines and stays in place while the text scrolls. A text node as wide as its column shows
+///   only the start of a gradient across it: let the node hug its text.
+pub fn BoxFill::on_text(self : BoxFill) -> BoxFill {
+  self.over(fill_text)
+}
+
+///|
+fn BoxFill::over(self : BoxFill, target : UInt32) -> BoxFill {
+  guard !self.is_none() else { return self }
+  let units = FixedArray::makei(self.0.length(), i => self.0.code_unit_at(i))
+  let head = (self.word(0) & (fill_border | fill_text).lnot()) | target
+  units[1] = (head >> 16).to_uint16()
+  BoxFill(fill_pack(units))
 }
 
 ///|
@@ -333,8 +371,8 @@ fn BoxFill::shape(
 }
 
 ///|
-/// The stops as a host draws them: laid over the box's own `bg` and scaled by `opacity`, so the
-/// fill replaces the quad's flat colour instead of blending with it. Laying a premultiplied
+/// The stops as a host draws them: laid over the flat colour `bg` and scaled by `opacity`, so the
+/// fill replaces that colour instead of blending with it. Laying a premultiplied
 /// interpolation over one colour is the interpolation of its ends laid over it, so nothing is
 /// lost, and every host composites the box itself in sRGB.
 fn BoxFill::stops_over(
@@ -356,8 +394,9 @@ fn BoxFill::stops_over(
 }
 
 ///|
-/// Draws the box `quad` of `slot` with its fill, as one isolated quad and one sidecar entry.
-/// `false` when it has none, or none the host can draw, and the caller draws the flat quad.
+/// Draws the box `quad` of `slot` with its fill over `bg` or the border, as one isolated quad and
+/// one sidecar entry. `false` when it has none, or none the host can draw, and the caller draws
+/// the flat quad.
 ///
 /// The quad still carries `bg`, its border and its shadow, so a packet read without its sidecar
 /// shows the flat box.
@@ -374,52 +413,191 @@ fn Scene::push_filled_quad(
   enc : PacketEncoder,
   sidecar : SidecarEncoder,
 ) -> Bool {
-  guard self.paints[slot] is Some({ fill, .. }) &&
-    !fill.is_none() &&
-    (caps & host_cap_box_fill) != 0U else {
+  guard self.paints[slot] is Some({ fill, .. }) && !fill.is_none() else {
     return false
   }
+  let place = fill.place()
+  let on_border = place == fill_border
   let scaled = sanitize_quad(quad, opacity)
-  guard scaled.w > 0.0 && scaled.h > 0.0 else { return false }
+  guard place != fill_text &&
+    (caps & fill_caps(place)) == fill_caps(place) &&
+    scaled.w > 0.0 &&
+    scaled.h > 0.0 &&
+    (!on_border || scaled.border_width > 0.0) else {
+    return false
+  }
   let (x0, y0, x1, y1) = quad_paint_extents_px_d(scaled)
   // Out of view: nothing to draw, and nothing for the flat quad to draw either.
   guard clip.intersects(x0, y0, x1, y1) else { return true }
   let motion = ext.fill_motions.get(pk)
-  let phase = match motion {
-    Some(m) => m.phase(ext.fill_now_ns, ext.fill_still)
-    None => 0.0
-  }
   let shape = fill.shape(
     scaled.w.to_double(),
     scaled.h.to_double(),
     unit_px.to_double(),
-    phase,
+    ext.fill_phase(motion),
   )
-  let stops = fill.stops_over(quad.fill, opacity)
+  let under = if on_border { quad.border } else { quad.fill }
+  let stops = fill.stops_over(under, opacity)
   // A host refuses a packet with a bad entry, and the window then does without every capability
   // that packet used, icons and rounded clips too.
   guard shape.is_valid() else { return false }
-  let ord = enc.push_isolated_quad(scaled)
-  sidecar.push_fill_quad(ord.reinterpret_as_uint(), shape, stops)
-  if motion is Some(m) &&
-    m.period_ns != 0UL &&
-    !ext.fill_still &&
-    shape.can_change(stops) {
-    let border = scaled.border_width.to_double()
-    let x0 = scaled.x.to_double() + border
-    let y0 = scaled.y.to_double() + border
-    let x1 = scaled.x.to_double() + scaled.w.to_double() - border
-    let y1 = scaled.y.to_double() + scaled.h.to_double() - border
-    // Without the margin and the shadow above: a row that ends at the clip's edge shows no light.
-    if x1 > x0 && y1 > y0 && clip.intersects(x0, y0, x1, y1) {
-      ext.fill_moving = true
-    }
+  let ord = enc.push_isolated_quad(scaled).reinterpret_as_uint()
+  sidecar.push_fill(place, ord, shape, stops)
+  // Without the margin and the shadow above: a row that ends at the clip's edge shows no light.
+  if ext.is_looping(motion) &&
+    shape.can_change(stops) &&
+    (if on_border {
+      clip.shows_ring(scaled)
+    } else {
+      clip.shows_inset(scaled, scaled.border_width.to_double())
+    }) {
+    ext.fill_moving = true
   }
   true
 }
 
 ///|
-/// Whether moving this fill over `stops`, `bg` and opacity already in them, changes any pixel.
+/// Whether the box of `q`, its sides moved in by `inset`, is in view.
+fn PixelClip::shows_inset(self : PixelClip, q : NbQuad, inset : Double) -> Bool {
+  let x0 = q.x.to_double() + inset
+  let y0 = q.y.to_double() + inset
+  let x1 = q.x.to_double() + q.w.to_double() - inset
+  let y1 = q.y.to_double() + q.h.to_double() - inset
+  x1 > x0 && y1 > y0 && self.intersects(x0, y0, x1, y1)
+}
+
+///|
+/// Whether any of the border of `q` is in view. The window above a list with a border shows none
+/// of it once the clip lies inside; the two boxes cut the corners that its radius rounds.
+fn PixelClip::shows_ring(self : PixelClip, q : NbQuad) -> Bool {
+  let border = q.border_width.to_double()
+  let corner = max_f(max_f(q.r_tl, q.r_tr), max_f(q.r_br, q.r_bl)).to_double()
+  let deep = max_d(border, corner)
+  let inside = (dx : Double, dy : Double) => {
+    self.x0.to_double() >= q.x.to_double() + dx &&
+    self.y0.to_double() >= q.y.to_double() + dy &&
+    self.x1.to_double() <= q.x.to_double() + q.w.to_double() - dx &&
+    self.y1.to_double() <= q.y.to_double() + q.h.to_double() - dy
+  }
+  self.shows_inset(q, 0.0) && !inside(border, deep) && !inside(deep, border)
+}
+
+///|
+fn SceneExtState::is_looping(
+  self : SceneExtState,
+  motion : FillMotion?,
+) -> Bool {
+  motion is Some(m) && m.period_ns != 0UL && !self.fill_still
+}
+
+///|
+fn SceneExtState::fill_phase(
+  self : SceneExtState,
+  motion : FillMotion?,
+) -> Double {
+  match motion {
+    Some(m) => m.phase(self.fill_now_ns, self.fill_still)
+    None => 0.0
+  }
+}
+
+///|
+/// What the fill lies over: 0 for `bg`, `fill_border` or `fill_text`.
+fn BoxFill::place(self : BoxFill) -> UInt32 {
+  self.word(0) & (fill_border | fill_text)
+}
+
+///|
+/// Puts the fill of a text node over its lines: one entry for each of the `DrawShape` commands
+/// from `first_cmd` on, all of them lines of `sp`. The commands keep the flat colour, so a packet
+/// read without its sidecar shows flat text.
+///
+/// Every line gets the shape of the whole box, moved to count from the line's own origin: a host
+/// knows where it draws a line and nothing of the node around it. The opacity is in the command,
+/// not in the stops.
+fn Scene::push_text_fill(
+  self : Scene,
+  slot : Int32,
+  pk : UInt64,
+  sp : ShapedParagraph,
+  color : @nb.Color,
+  box_px : (Double, Double, Double, Double),
+  unit_px : Double,
+  text_at : (Double, Double),
+  text_px : Double,
+  first_cmd : Int32,
+  clip : PixelClip,
+  ext : SceneExtState,
+  caps : UInt32,
+  enc : PacketEncoder,
+  sidecar : SidecarEncoder,
+) -> Unit {
+  let (x, y, w, h) = box_px
+  guard self.paints[slot] is Some({ fill, .. }) &&
+    !fill.is_none() &&
+    fill.place() == fill_text &&
+    (caps & fill_caps(fill_text)) == fill_caps(fill_text) &&
+    w > 0.0 &&
+    h > 0.0 else {
+    return
+  }
+  let motion = ext.fill_motions.get(pk)
+  let shape = fill.shape(w, h, unit_px, ext.fill_phase(motion))
+  let stops = fill.stops_over(color, 1.0)
+  let moves = ext.is_looping(motion) && shape.can_change(stops)
+  for i in first_cmd..<enc.cmds.length() {
+    guard enc.cmds[i] is DrawShape(_, line, _, ox, oy, _, opacity, _) else {
+      continue
+    }
+    let shape = shape.seen_from(
+      ox.to_double() - (x + 0.5 * w),
+      oy.to_double() - (y + 0.5 * h),
+    )
+    guard shape.is_valid() else { continue }
+    sidecar.push_fill(fill_text, i.reinterpret_as_uint(), shape, stops)
+    if moves && opacity != 0U {
+      let ln = sp.lines[line.reinterpret_as_int()]
+      let px = (pt : Float) => pt.to_double() * text_px
+      let baseline = (text_at.1 + px(ln.baseline_y_pt)).round()
+      // `shaped_line_touches_clip` without its margin. A line of no known ink counts as seen.
+      if !(ln.ink_right_pt > ln.ink_left_pt && ln.ink_bottom_pt > ln.ink_top_pt) ||
+        clip.intersects(
+          text_at.0 + px(ln.ink_left_pt),
+          baseline + px(ln.ink_top_pt),
+          text_at.0 + px(ln.ink_right_pt),
+          baseline + px(ln.ink_bottom_pt),
+        ) {
+        ext.fill_moving = true
+      }
+    }
+  }
+}
+
+///|
+/// The same shape for places counted from a point `dx`, `dy` away from the centre it has now.
+fn FillShape::seen_from(
+  self : FillShape,
+  dx : Double,
+  dy : Double,
+) -> FillShape {
+  let f = Float::from_double
+  match self {
+    Linear(at, x, y) =>
+      Linear(f(at.to_double() + dx * x.to_double() + dy * y.to_double()), x, y)
+    Radial(at, x, y, sx, sy) =>
+      Radial(at, f(x.to_double() - dx), f(y.to_double() - dy), sx, sy)
+    Conic(at, x, y) => Conic(at, f(x.to_double() - dx), f(y.to_double() - dy))
+    Stripes(at, width, period) => {
+      let u = at.to_double() + (dx + dy) / 2.0.sqrt()
+      let p = period.to_double()
+      Stripes(f(u - (u / p).ceil() * p), width, period)
+    }
+  }
+}
+
+///|
+/// Whether moving this fill over `stops`, the flat colour and opacity already in them, changes
+/// any pixel.
 fn FillShape::can_change(
   self : FillShape,
   stops : Array[(Float, @nb.Color)],

@@ -9,8 +9,12 @@
 /// entry    kind = 4, cmd_ordinal -> DRAW_QUAD_RANGE(first, 1) of a quad with w > 0 and h > 0
 ///   p0     shape (0 linear, 1 radial, 2 conic, 3 stripes) | stop_count << 8
 ///   p1     first_stop
-///   p2..p6 f0..f4 (f32), p7..p9 = 0
+///   p2..p6 f0..f4 (f32)
+///   p7     0 the body of the quad, 1 its border; p8 and p9 = 0
 /// ```
+///
+/// With host_cap_ink_fill in required_caps, `cmd_ordinal` may also name a DRAW_SHAPE, with p7 = 0,
+/// and p7 may be 1. Without that bit both are refused, as by a host from before it.
 ///
 /// - total_bytes = 32 + 48 * entry_count + 8 * stop_count. A sidecar without a fill has the bytes
 ///   it always had, and a decoder that knows fills reads it the same.
@@ -20,7 +24,8 @@
 ///   1: what lies between the lines and the lines. Numbers a shape does not use are zero.
 /// - A fill that breaks a rule is `UnsupportedFeature`, not `Retry`: the bytes would be sent again
 ///   for ever. The window sends the flat box instead.
-/// - With `p` the distance of a pixel centre from the centre of the quad, in physical px, `t` is
+/// - With `p` the distance of a pixel centre from the centre of the quad, or from the origin of the
+///   DRAW_SHAPE, in physical px, `t` is
 ///   - linear:  `f0 + p.x * f1 + p.y * f2`, with `f1` or `f2` not zero
 ///   - radial:  `f0 + length((p - (f1, f2)) * (f3, f4))`, with `f3` and `f4` above zero
 ///   - conic:   `fract(f0 + turn(p - (f1, f2)))`, where `turn` is 0 at the top, clockwise
@@ -28,11 +33,21 @@
 ///              `u = f0 + (p.x + p.y) / sqrt(2)` and `0 < f1 <= f2`
 /// - The colour at `t` is the premultiplied sRGB interpolation of the stops around it, the last
 ///   stop at or before `t` winning where several share an offset, and the end colours beyond them.
-///   It takes the place of the quad's fill colour. `bg` and the opacity are in the stops already.
+///   It takes the place of the quad's fill or border colour, and the flat colour and the opacity
+///   are in the stops already. On a DRAW_SHAPE it takes the place of the command's colour for
+///   every glyph that is not in colour and not in a run with a colour of its own; the command's
+///   opacity still applies.
 ///
 /// Hosts do no CSS geometry of their own, so they cannot disagree about it. The angle of a pixel
 /// exactly at the centre of a conic is undefined: any colour of the gradient is right there.
 pub let host_cap_box_fill : UInt32 = 8U
+
+///|
+/// Fills over borders and text. Never set without `host_cap_box_fill`.
+pub let host_cap_ink_fill : UInt32 = 16U
+
+///|
+let fill_place_border : UInt32 = 1U
 
 ///|
 pub let ext_kind_fill_quad : UInt32 = 4U
@@ -72,16 +87,37 @@ fn FillShape::is_valid(self : FillShape) -> Bool {
 }
 
 ///|
-/// Adds the fill of the isolated quad at `cmd_ordinal`. `shape` is valid and `stops` are two to
-/// eight in order. They are copied, so nothing outside can change them before `finish`.
-fn SidecarEncoder::push_fill_quad(
+/// Adds the fill of the command at `cmd_ordinal`: an isolated quad, or a `DrawShape` when `place`
+/// is `fill_text`. `shape` is valid and `stops` are two to eight in order. They are copied, so
+/// nothing outside can change them before `finish`.
+fn SidecarEncoder::push_fill(
   self : SidecarEncoder,
+  place : UInt32,
   cmd_ordinal : UInt32,
   shape : FillShape,
   stops : Array[(Float, @nb.Color)],
 ) -> Unit {
-  self.req_caps = self.req_caps | host_cap_box_fill
-  self.entries.push(FillQuad(cmd_ordinal, shape, stops.copy()))
+  self.req_caps = self.req_caps | fill_caps(place)
+  let stops = stops.copy()
+  self.entries.push(
+    if place == fill_text {
+      FillText(cmd_ordinal, shape, stops)
+    } else if place == fill_border {
+      FillBorder(cmd_ordinal, shape, stops)
+    } else {
+      FillQuad(cmd_ordinal, shape, stops)
+    },
+  )
+}
+
+///|
+/// What a host needs to draw a fill at `place`: 0, `fill_border` or `fill_text`.
+fn fill_caps(place : UInt32) -> UInt32 {
+  if place == 0U {
+    host_cap_box_fill
+  } else {
+    host_cap_box_fill | host_cap_ink_fill
+  }
 }
 
 ///|
@@ -110,7 +146,7 @@ fn write_fill_entry(
 
 ///|
 /// Reads what `write_fill_entry` wrote; `None` when it breaks a rule above. The caller has
-/// checked the target and that the table holds `stop_count` stops.
+/// checked the target and p7, and that the table holds `stop_count` stops.
 fn read_fill_entry(
   bytes : FixedArray[Byte],
   off : Int32,
@@ -125,7 +161,7 @@ fn read_fill_entry(
     n <= max_fill_stops.reinterpret_as_uint() &&
     word(1) == first_stop &&
     n <= stop_count - first_stop &&
-    (word(7) | word(8) | word(9)) == 0U else {
+    (word(8) | word(9)) == 0U else {
     return None
   }
   let f = (i : Int32) => Float::reinterpret_from_uint(word(2 + i))
@@ -161,13 +197,19 @@ fn read_fill_entry(
 }
 
 ///|
-/// The fill as attributes of the group around the flat box: SVG has no conic gradient and interpolates straight
-/// alpha, so an export states the fill instead of drawing one that differs.
-fn write_fill_svg_attrs(
+/// Opens the group around a flat box or text with its fill as attributes: SVG has no conic
+/// gradient and interpolates straight alpha, so an export states the fill instead of drawing one
+/// that differs. `place` names what it lies over when that is not `bg`.
+fn write_fill_svg_group(
   shape : FillShape,
   stops : Array[(Float, @nb.Color)],
   buf : StringBuilder,
+  place? : String,
 ) -> Unit {
+  buf.write_string("<g")
+  if place is Some(name) {
+    buf.write_string(" data-fill-place=\"\{name}\"")
+  }
   let (tag, numbers) = shape.numbers()
   let names = ["linear", "radial", "conic", "stripes"]
   buf.write_string(
@@ -188,5 +230,5 @@ fn write_fill_svg_attrs(
     buf.write_char(':')
     write_color_hex(stop.1, buf)
   }
-  buf.write_char('"')
+  buf.write_string("\">")
 }

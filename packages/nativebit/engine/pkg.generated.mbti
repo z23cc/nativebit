@@ -141,6 +141,8 @@ pub let host_cap_all : UInt32
 
 pub let host_cap_box_fill : UInt32
 
+pub let host_cap_ink_fill : UInt32
+
 pub let host_cap_none : UInt32
 
 pub let host_cap_offscreen_surface : UInt32
@@ -627,6 +629,8 @@ pub struct BoxFill(String)
 pub fn BoxFill::gradient(@nativebit.Gradient) -> Self
 pub fn BoxFill::is_none(Self) -> Bool
 pub fn BoxFill::none() -> Self
+pub fn BoxFill::on_border(Self) -> Self
+pub fn BoxFill::on_text(Self) -> Self
 pub fn BoxFill::stripes(Float, Float, @nativebit.Color) -> Self
 
 #derive(Eq, @debug.Debug)
@@ -1585,6 +1589,8 @@ pub(all) enum SidecarEntry {
   IconQuad(UInt32, UInt32, @nativebit.Color, UInt32)
   SurfaceQuad(UInt32, UInt32, UInt32, UInt32, UInt32)
   FillQuad(UInt32, FillShape, Array[(Float, @nativebit.Color)])
+  FillBorder(UInt32, FillShape, Array[(Float, @nativebit.Color)])
+  FillText(UInt32, FillShape, Array[(Float, @nativebit.Color)])
 }
 
 pub struct SpanQuery {

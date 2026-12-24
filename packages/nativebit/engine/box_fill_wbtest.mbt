@@ -6,8 +6,8 @@ test "a queued fill keeps the stops it was given" {
   let packet = (edit : (Array[(Float, @nb.Color)]) -> Unit) => {
     let stops = given.copy()
     let enc = SidecarEncoder::new(1U, 0U)
-    enc.push_fill_quad(0U, Linear(0.5, 0.02, 0), stops)
-    enc.push_fill_quad(1U, Stripes(0, 3, 8), [(0, blue), (1, red)])
+    enc.push_fill(0U, 0U, Linear(0.5, 0.02, 0), stops)
+    enc.push_fill(0U, 1U, Stripes(0, 3, 8), [(0, blue), (1, red)])
     edit(stops)
     enc.finish()
   }
@@ -17,6 +17,46 @@ test "a queued fill keeps the stops it was given" {
   assert_eq(packet(stops => stops.pop() |> ignore), kept)
   assert_eq(packet(stops => stops[1] = (0.25, blue)), kept)
   assert_eq(packet(stops => stops.push((2, red))), kept)
+}
+
+///|
+test "the selection, the caret and underlines over filled text stay flat" {
+  let ink = @nb.Color::rgb(0, 0, 255)
+  let mark = @nb.Color::rgb(255, 0, 0)
+  let frame = (fill : BoxFill) => {
+    let scene = Scene::new()
+    let style = TextStyle::{ ..TextStyle::default(), color: ink, }.with_runs([
+      TextRun::new(0, 3, underline=true),
+    ])
+    let node = scene.create_text(1UL, LayoutStyle::default(), "ink", style, paint={
+      ..PaintStyle::default(),
+      fill,
+    })
+    scene.set_root_node(node) |> ignore
+    scene.layout(200, 100, DeterministicMetricsShaper::new())
+    let shaped = scene.shaped_paragraph(node).unwrap()
+    let at = @nb.Rect::new(2, 1, 20, 12)
+    scene.text_overlays[node.idx] = {
+      shape_id: shaped.shape_id,
+      font_epoch: shaped.font_epoch,
+      selection_rects: [{ rect: at, color: mark, }],
+      marked_underlines: [{ rect: at, color: mark, }],
+      caret_rect: Some(at),
+      caret_color: mark,
+    }
+    let (base, side, _) = scene.encode_ext(200, 100, 2, ink, host_cap_all)
+    decode_sidecar_ext(base, side, host_cap_all)
+  }
+  let (flat, none) = frame(BoxFill::none())
+  let (packet, some) = frame(BoxFill::stripes(2, 3, mark).on_text())
+  assert_true(none is None)
+  assert_eq(packet, flat)
+  // The selection, the run's underline, the marked one and the caret.
+  assert_eq(packet.quads.map(q => q.fill), [mark, ink, mark, mark])
+  assert_true(
+    some is Some({ entries: [FillText(ord, _, _)], .. }) &&
+    packet.cmds[ord.reinterpret_as_int()] is DrawShape(_, _, _, _, _, _, _, _),
+  )
 }
 
 ///|

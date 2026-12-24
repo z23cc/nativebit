@@ -531,7 +531,8 @@ pub fn nbfp_to_svg_ext(
         entry_by_ord[ord.reinterpret_as_int()] = e
       IconQuad(ord, _, _, _) => entry_by_ord[ord.reinterpret_as_int()] = e
       SurfaceQuad(ord, _, _, _, _) => entry_by_ord[ord.reinterpret_as_int()] = e
-      FillQuad(ord, _, _) => entry_by_ord[ord.reinterpret_as_int()] = e
+      FillQuad(ord, _, _) | FillBorder(ord, _, _) | FillText(ord, _, _) =>
+        entry_by_ord[ord.reinterpret_as_int()] = e
     }
   }
 
@@ -632,9 +633,13 @@ pub fn nbfp_to_svg_ext(
           }
           Some(FillQuad(_, shape, stops)) => {
             let qi = first.reinterpret_as_int()
-            buf.write_string("<g")
-            write_fill_svg_attrs(shape, stops, buf)
-            buf.write_char('>')
+            write_fill_svg_group(shape, stops, buf)
+            write_quad_svg(decoded.quads[qi], qi, buf)
+            buf.write_string("</g>")
+          }
+          Some(FillBorder(_, shape, stops)) => {
+            let qi = first.reinterpret_as_int()
+            write_fill_svg_group(shape, stops, buf, place="border")
             write_quad_svg(decoded.quads[qi], qi, buf)
             buf.write_string("</g>")
           }
@@ -646,7 +651,14 @@ pub fn nbfp_to_svg_ext(
             }
           }
         }
-      DrawShape(_, _, _, _, _, _, _, _) as cmd => write_shape_svg(cmd, buf)
+      DrawShape(_, _, _, _, _, _, _, _) as cmd =>
+        if entry_by_ord.get(ci) is Some(FillText(_, shape, stops)) {
+          write_fill_svg_group(shape, stops, buf, place="text")
+          write_shape_svg(cmd, buf)
+          buf.write_string("</g>")
+        } else {
+          write_shape_svg(cmd, buf)
+        }
     }
   }
   buf.write_string("</svg>")

@@ -380,6 +380,8 @@ static void test_clip_data(void) {
   clip.tiff = nil;
   clip.types = @[NSPasteboardTypeString, NSPasteboardTypePNG];
   assert(nb_read_clip_data(pb, out, n, sizeof(out)) == 0);
+  clip.types = @[NSPasteboardTypeURL, NSPasteboardTypeString, NSPasteboardTypePNG];
+  assert(nb_read_clip_data(pb, out, n, sizeof(out)) == 8);
   clip.changeCount++;
   clip.types = @[NSPasteboardTypePNG];
   assert(nb_read_clip_data(pb, out, sizeof(out), 7) == 0);

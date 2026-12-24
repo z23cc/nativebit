@@ -4356,7 +4356,8 @@ static int32_t nb_read_clip_data(NSPasteboard *pb, uint8_t *out, int32_t cap, NS
       if (out && cap >= (int32_t)paths.length) [paths getBytes:out length:paths.length];
       return -(int32_t)paths.length;
     }
-    if ([pb.types containsObject:NSPasteboardTypeString]) return 0;
+    // The text next to an image copied in Safari is only its address.
+    if ([pb.types containsObject:NSPasteboardTypeString] && ![pb.types containsObject:NSPasteboardTypeURL]) return 0;
     data = [pb dataForType:NSPasteboardTypePNG];
     if (!data) {
       version = pb.changeCount;

@@ -162,13 +162,22 @@ fn grown(
     raise Unsupported("the fence \{code.unsafe_to_char()}")
   }
   let growth = if wide { metrics(g).wide } else { metrics(g).tall }
+  // An accent's glyph has no advance of its own, so its length is what it takes in a row.
+  let whole = (one : (Int32, Double)) => {
+    let box = glyph_box(one.0, s)
+    if wide {
+      { ..box, w: one.1 * s, }
+    } else {
+      box
+    }
+  }
   for one in growth.sizes {
     if one.1 * s >= size {
-      return glyph_box(one.0, s)
+      return whole(one)
     }
   }
   if growth.parts.is_empty() {
-    return glyph_box(growth.sizes.last().map_or(g, one => one.0), s)
+    return growth.sizes.last().map_or(glyph_box(g, s), whole)
   }
   let want = size / s
   // The length with as few overlaps as may be, and how much each round of extenders adds.
@@ -597,8 +606,11 @@ fn Node::layout(self : Node, st : Setting) -> Box raise MathError {
         // The mark is drawn for a letter as high as `accent_base_height`.
         (body.accent - mark.accent, (body.h - accent_base_height * s).max(0))
       }
+      // The shortest arrow is longer than a letter.
+      let w = if wide { body.w.max(mark.w) } else { body.w }
+      let left = (w - body.w) / 2
       {
-        ..join(body.w, [(body, 0, 0), (mark, x, y)]),
+        ..join(w, [(body, left, 0), (mark, left + x, y)]),
         italic: body.italic,
         single: body.single,
       }

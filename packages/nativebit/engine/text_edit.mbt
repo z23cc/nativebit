@@ -830,6 +830,26 @@ pub fn[T : TextLayoutPort] caret_x_on_visual_line(
 }
 
 ///|
+/// `caret_x_on_visual_line` for a caret that is drawn. In text that wraps, it stays in the box of
+/// node `slot` when it is in blanks that hang out of it. Only the box as it is now has the edge: a
+/// shape can come from a wider one, and alignment moves its lines.
+fn[T : TextLayoutPort] Scene::caret_x_in_box(
+  self : Scene,
+  shaper : T,
+  slot : Int32,
+  sp : ShapedParagraph,
+  lines : Array[ShapedLine],
+  li : Int32,
+  at : Int32,
+) -> Float? {
+  let caret = caret_x_on_visual_line(shaper, sp, lines, li, at)
+  guard caret is Some(x) && self.text_styles[slot].wrap else { return caret }
+  let (_, _, _, _, pad_h, _) = box_edges(self.layouts[slot])
+  let ln = lines[li]
+  Some(min_f(x, max_f(ln.x_pt + ln.width_pt, self.rects[slot].w - pad_h)))
+}
+
+///|
 /// Maps text-local `(local_x_pt, local_y_pt)` to `(abs_utf16, CaretAffinity)` via the shaped lines.
 pub fn[T : TextLayoutPort] hit_test_visual_text(
   shaper : T,

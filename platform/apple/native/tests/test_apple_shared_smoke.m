@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include "platform/common/nb_box_fill.h"
 #include "platform/common/tests/backdrop_blur_pixels.h"
+#include "platform/common/tests/line_end_blanks.h"
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -408,6 +409,27 @@ static void test_run_color_and_gap(int64_t appH, int64_t target, uint8_t *rgba, 
   }
   CHECK(red_ink);
   CHECK(black_ink);
+  nb_host_release_shape(appH, sid);
+}
+
+// The blanks of right-to-left text that does not wrap have their place on the left of its letters.
+static void test_blanks_before_ink(int64_t appH, int64_t target, uint8_t *rgba, int32_t cap) {
+  const uint16_t text[] = {0x05D0U, 0x05D1U, 0x05D2U, 0x3000U, 0x3000U};
+  uint32_t meta[4] = {0};
+  float size2[2] = {0.0f};
+  uint32_t sid = nb_host_shape_styled(appH, text, 5, 16.0f, -1.0f, kMono, 2, 0U, meta, size2);
+  NbTestFrame frame = {0};
+  frame_add_shape(&frame, sid, meta[2], 0.0f, 2.0f, 0xFF000000U);
+  CHECK(submit(target, frame_encode(&frame, 102U, 0xFFFFFFFFU), nil) == NB_SUBMIT_ACCEPTED);
+  CHECK(nb_host_offscreen_read_rgba(target, rgba, cap) == cap);
+  uint32_t left = VIEW_W, right = 0U;
+  for (uint32_t i = 0; i < VIEW_W * VIEW_H; i++) {
+    if (rgba[i * 4U] < 100U) {
+      left = MIN(left, i % VIEW_W);
+      right = MAX(right, i % VIEW_W);
+    }
+  }
+  CHECK(left >= 30U && right > left + 10U && (float)right < size2[0]);
   nb_host_release_shape(appH, sid);
 }
 
@@ -895,6 +917,8 @@ int main(void) {
     test_wrap_and_caret_with_out_of_range_runs(appH);
     test_ellipsis_and_queries(appH);
     test_line_spans_bidi(appH);
+    CHECK(check_line_end_blanks(appH));
+    test_blanks_before_ink(appH, target, rgba, rgba_cap);
     test_recolor_shares_lines(appH);
     test_faces_differ(appH);
     test_run_color_and_gap(appH, target, rgba, rgba_cap);

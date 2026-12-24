@@ -1576,7 +1576,7 @@ pub fn[T : TextLayoutPort] Scene::apply_text_edit_overlay(
     norm.affinity,
   )
   let caret_x = match
-    caret_x_on_visual_line(shaper, sp, lines, caret_line, norm.focus) {
+    self.caret_x_in_box(shaper, text_slot, sp, lines, caret_line, norm.focus) {
     Some(v) => v
     None => {
       self.text_overlays.remove(text_slot)

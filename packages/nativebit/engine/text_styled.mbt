@@ -377,19 +377,17 @@ fn place_styled_slot(
   spans : (SpanQuery) -> Array[(Float, Float)],
 ) -> Unit {
   guard scene.shaped[slot] is Some(sp) else { return }
-  let text = scene.texts[slot]
   let style = scene.text_styles[slot]
   let align = style.format.align()
   let sp = if align is Start && sp.lines.all(ln => ln.x_pt == 0.0) {
     sp
   } else {
     let share : Float = if align is Center { 0.5 } else { 1.0 }
-    let lines = sp.lines.mapi((li, ln) => {
+    let lines = sp.lines.map(ln => {
       let x : Float = if align is Start {
         0.0
       } else {
-        let (left, w) = shown_extent(spans, sp, li, text)
-        max_f(0.0, inner_w - w) * share - left
+        max_f(0.0, inner_w - ln.width_pt) * share
       }
       {
         ..ln,
@@ -408,29 +406,6 @@ fn place_styled_slot(
   }
   if style.format.runs is Some(runs) {
     measure_run_quads(scene, slot, sp, runs, style.font_size_pt, spans)
-  }
-}
-
-///|
-/// Left edge and width of what alignment places on line `li`. Blanks at its end do not count, and
-/// they sit on its left in right-to-left text. Hosts differ in whether `width_pt` has them.
-fn shown_extent(
-  spans : (SpanQuery) -> Array[(Float, Float)],
-  sp : ShapedParagraph,
-  li : Int32,
-  text : String,
-) -> (Float, Float) {
-  let ln = sp.lines[li]
-  let end = ln.utf16_start + ln.utf16_len
-  let mut at = end
-  while at > ln.utf16_start && text[at - 1] is (' ' | '\t') {
-    at -= 1
-  }
-  guard at < end else { return (0.0, ln.width_pt) }
-  match
-    span_extent(spans(SpanQuery::new(sp.shape_id, li, ln.utf16_start, at))) {
-    Some((left, right)) => (left, right - left)
-    None => (0.0, 0.0)
   }
 }
 
@@ -484,6 +459,27 @@ fn styled_line_spans(
 }
 
 ///|
+/// Where the blanks at the end of `[start, end)` begin that hang past a line that wraps. The native
+/// hosts have the same ones in `nb_blank_hangs`.
+fn solid_end(text : String, start : Int32, end : Int32) -> Int32 {
+  let mut end = end
+  while end > start &&
+        text[end - 1]
+        is (' '
+        | '\t'..<='\r'
+        | '\u{1680}'
+        | '\u{2000}'..<='\u{2006}'
+        | '\u{2008}'..<='\u{200B}'
+        | '\u{2028}'
+        | '\u{2029}'
+        | '\u{205F}'
+        | '\u{3000}') {
+    end -= 1
+  }
+  end
+}
+
+///|
 fn measure_run_quads(
   scene : Scene,
   slot : Int32,
@@ -517,10 +513,7 @@ fn measure_run_quads(
       let mut end = run.end
       let stop = ln.utf16_start + ln.utf16_len
       if end >= stop && stop < text.length() && !(text[stop] is ('\n' | '\r')) {
-        end = stop
-        while end > ln.utf16_start && text[end - 1] is (' ' | '\t') {
-          end -= 1
-        }
+        end = solid_end(text, ln.utf16_start, stop)
       }
       for span in styled_line_spans(spans, sp, li, run.start, end) {
         let (left, right) = span
@@ -623,7 +616,13 @@ fn shape_deterministic(
   let lines : Array[ShapedLine] = []
   let mut y : Float = 0.0
   let mut widest : Float = 0.0
-  let push = (start : Int32, end : Int32, width_pt : Float, cut : LineCut) => {
+  let push = (start : Int32, end : Int32, w : Float, cut : LineCut) => {
+    let mut width_pt = w
+    if req.wrap && bounded && !(cut is Dotted) {
+      for i in solid_end(text, start, end)..<end {
+        width_pt -= adv[i]
+      }
+    }
     let mut tall : Float = if start == end { base } else { 0.0 }
     for i in start..<end {
       tall = max_f(tall, size[i])

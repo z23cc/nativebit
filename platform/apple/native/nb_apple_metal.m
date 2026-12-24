@@ -2156,7 +2156,8 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
               glyphs = grown;
               glyphCap = next_cap;
             }
-            float gx = roundf(origin_x_px + (float)rp[gi].x * text_scale) + cg.bearing_x_px;
+            float x_pt = (float)rp[gi].x - ln->left_pt;
+            float gx = roundf(origin_x_px + x_pt * text_scale) + cg.bearing_x_px;
             float gy = roundf(baseline_y_px - (float)rp[gi].y * text_scale) - cg.bearing_y_px;
             NbGlyphInstance inst;
             inst.x = gx;

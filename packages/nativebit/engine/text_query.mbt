@@ -192,7 +192,7 @@ pub fn[T : TextLayoutPort] Scene::text_caret_rect(
   let ln = lines[li]
   let (top, bottom) = visual_line_band(lines, li)
   let at = pos.clamp(min=ln.utf16_start, max=ln.utf16_start + ln.utf16_len)
-  guard caret_x_on_visual_line(shaper, sp, lines, li, at) is Some(cx) else {
+  guard self.caret_x_in_box(shaper, slot, sp, lines, li, at) is Some(cx) else {
     return None
   }
   Some(@nb.Rect::new(x + cx, y + top, 0.0, bottom - top))

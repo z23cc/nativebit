@@ -1333,6 +1333,38 @@ static uint32_t nb_recolor_shape(
   return sid;
 }
 
+// The x where the first run of `line` starts: 0, or the width of the blanks at the end before it.
+static double nb_line_run_left(CTLineRef line) {
+  CFArrayRef runs = CTLineGetGlyphRuns(line);
+  if (CFArrayGetCount(runs) == 0) {
+    return 0.0;
+  }
+  CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, 0);
+  CFRange range = CTRunGetStringRange(run);
+  CFRange text = CTLineGetStringRange(line);
+  BOOL ends = range.location + range.length == text.location + text.length;
+  BOOL rtl = (CTRunGetStatus(run) & kCTRunStatusRightToLeft) != 0;
+  return ends && rtl ? -CTLineGetTrailingWhitespaceWidth(line) : 0.0;
+}
+
+static double nb_glyphs_width(CTLineRef line, CFIndex start, CFIndex end) {
+  double width = 0.0;
+  CFArrayRef runs = CTLineGetGlyphRuns(line);
+  for (CFIndex r = 0; r < CFArrayGetCount(runs); r++) {
+    CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, r);
+    CFRange range = CTRunGetStringRange(run);
+    CFIndex count = range.location + range.length > start ? CTRunGetGlyphCount(run) : 0;
+    for (CFIndex g = 0; g < count; g++) {
+      CFIndex at = 0;
+      CTRunGetStringIndices(run, CFRangeMake(g, 1), &at);
+      if (at >= start && at < end) {
+        width += CTRunGetTypographicBounds(run, CFRangeMake(g, 1), NULL, NULL, NULL);
+      }
+    }
+  }
+  return width;
+}
+
 // `words` is NULL for a paragraph in the plain interface font.
 static uint32_t nb_shape_paragraph_impl(
     int64_t app_handle,
@@ -1399,7 +1431,7 @@ static uint32_t nb_shape_paragraph_impl(
     if (len == 0) {
       NbHostShapedLine empty_ln = {
           0, 0, 0.0f, default_asc, default_desc, default_lead, default_asc,
-          0.0f, 0.0f, 0.0f, 0.0f, NULL, NB_LINE_WHOLE};
+          0.0f, 0.0f, 0.0f, 0.0f, NULL, NB_LINE_WHOLE, 0.0f, 0.0f, 0};
       ok = nb_append_shaped_line(&lines, &count, &cap, &empty_ln);
       total_h = default_asc + default_desc + default_lead;
     } else {
@@ -1432,7 +1464,7 @@ static uint32_t nb_shape_paragraph_impl(
           NbHostShapedLine blank_ln = {
               (int32_t)start, 0, 0.0f, default_asc, default_desc, default_lead,
               total_h + default_asc, 0.0f, 0.0f, 0.0f, 0.0f, NULL,
-              more && count + 1 == max_lines ? NB_LINE_HIDDEN : NB_LINE_WHOLE};
+              more && count + 1 == max_lines ? NB_LINE_HIDDEN : NB_LINE_WHOLE, 0.0f, 0.0f, 0};
           if (!nb_append_shaped_line(&lines, &count, &cap, &blank_ln)) {
             ok = NO;
             break;
@@ -1459,6 +1491,14 @@ static uint32_t nb_shape_paragraph_impl(
           }
           if (suggested < take) {
             take = suggested;
+          }
+          // CoreText starts a line with a tab after a space, which would hang there.
+          for (CFIndex at = seg_pos + take;
+               at < hard_end && nb_blank_hangs(utf16[at]) && !nb_is_line_break(utf16[at]) &&
+               !nb_is_line_break(utf16[at - 1]) &&
+               [str rangeOfComposedCharacterSequenceAtIndex:(NSUInteger)at].length == 1U;
+               at++) {
+            take++;
           }
           CTLineRef ct_line = NULL;
           BOOL hides = last && (take < hard_end - seg_pos || more);
@@ -1491,9 +1531,21 @@ static uint32_t nb_shape_paragraph_impl(
           double w = (ct_line != NULL)
                          ? CTLineGetTypographicBounds(ct_line, &asc, &desc, &lead)
                          : 0.0;
-          double trailing_ws =
-              (ct_line != NULL) ? CTLineGetTrailingWhitespaceWidth(ct_line) : 0.0;
-          double visible_w = w - trailing_ws;
+          CFIndex end = seg_pos + take;
+          CFIndex solid = end;
+          while (cut != NB_LINE_DOTTED && solid > seg_pos && nb_blank_hangs(utf16[solid - 1])) {
+            solid--;
+          }
+          CFIndex tail = end;
+          while (tail > solid && utf16[tail - 1] == 0x200BU) {
+            tail--;
+          }
+          double run_left = ct_line != NULL ? nb_line_run_left(ct_line) : 0.0;
+          double hang = constrained && ct_line != NULL && solid < end
+                            ? nb_glyphs_width(ct_line, solid, end)
+                            : 0.0;
+          double left = run_left < 0.0 ? run_left + hang : 0.0;
+          double visible_w = w - hang;
           float line_asc = (asc > 0.0) ? (float)asc : default_asc;
           float line_desc = (desc > 0.0) ? (float)desc : default_desc;
           float line_lead = (lead > 0.0) ? (float)lead : default_lead;
@@ -1505,8 +1557,8 @@ static uint32_t nb_shape_paragraph_impl(
             if (!CGRectIsEmpty(gpb) &&
                 isfinite(gpb.origin.x) && isfinite(gpb.origin.y) &&
                 isfinite(gpb.size.width) && isfinite(gpb.size.height)) {
-              ink_l = (float)gpb.origin.x;
-              ink_r = (float)(gpb.origin.x + gpb.size.width);
+              ink_l = (float)(gpb.origin.x - left);
+              ink_r = (float)(gpb.origin.x + gpb.size.width - left);
               ink_t = (float)(-(gpb.origin.y + gpb.size.height));
               ink_b = (float)(-gpb.origin.y);
             }
@@ -1514,7 +1566,8 @@ static uint32_t nb_shape_paragraph_impl(
 
           NbHostShapedLine ln = {
               (int32_t)seg_pos, (int32_t)take, line_w, line_asc, line_desc, line_lead,
-              total_h + line_asc, ink_l, ink_t, ink_r, ink_b, ct_line, cut};
+              total_h + line_asc, ink_l, ink_t, ink_r, ink_b, ct_line, cut,
+              (float)left, (float)run_left, (int32_t)tail};
           if (!nb_append_shaped_line(&lines, &count, &cap, &ln)) {
             ok = NO;
             break;
@@ -1637,8 +1690,7 @@ static double nb_run_edge(NSString *text, CTLineRef line, CTRunRef run, double l
   return x;
 }
 
-static double nb_spaced_caret(NSString *source, CTLineRef line, CFIndex at) {
-  double x = 0;
+static double nb_spaced_caret(NSString *source, CTLineRef line, double x, CFIndex at) {
   CFArrayRef runs = CTLineGetGlyphRuns(line);
   CFRange text = CTLineGetStringRange(line);
   CFIndex end = text.location + text.length;
@@ -1680,6 +1732,10 @@ int32_t nb_host_shape_line_spans(
     const NbHostShapedLine *ln = &para.lines[line_idx];
     CFIndex lo = MAX(start, ln->utf16_start);
     CFIndex hi = MIN(end, ln->utf16_start + ln->utf16_len);
+    lo = lo >= ln->tail ? hi : lo;
+    hi = hi >= ln->tail ? ln->utf16_start + ln->utf16_len : hi;
+    const double line_left = ln->left_pt;
+    double pen = ln->run_left_pt;
     CTLineRef ct_line = ln->ct_line != NULL ? (CTLineRef)CFRetain(ln->ct_line) : NULL;
     os_unfair_lock_unlock(&domain->_lock);
     if (ct_line == NULL) {
@@ -1689,7 +1745,6 @@ int32_t nb_host_shape_line_spans(
     int32_t count = 0;
     double open_left = 0.0;
     double open_right = 0.0;
-    double pen = 0.0;
     BOOL open = NO;
     CFArrayRef runs = CTLineGetGlyphRuns(ct_line);
     CFIndex run_count = runs != NULL ? CFArrayGetCount(runs) : 0;
@@ -1730,8 +1785,8 @@ int32_t nb_host_shape_line_spans(
       }
       if (open) {
         if (count < capacity) {
-          out_spans[count * 2] = (float)open_left;
-          out_spans[count * 2 + 1] = (float)open_right;
+          out_spans[count * 2] = (float)(open_left - line_left);
+          out_spans[count * 2 + 1] = (float)(open_right - line_left);
         }
         count++;
       }
@@ -1848,10 +1903,14 @@ int32_t nb_host_shape_caret_x(
       return 1;
     }
     ct_line = (CTLineRef)CFRetain(ln->ct_line);
+    const CFIndex at = abs_utf16 >= ln->tail ? hi : abs_utf16;
+    const double left = ln->left_pt;
+    const double run_left = ln->run_left_pt;
     os_unfair_lock_unlock(&domain->_lock);
 
-    CGFloat off = para.spacedText ? nb_spaced_caret(para.spacedText, ct_line, abs_utf16)
-                              : CTLineGetOffsetForStringIndex(ct_line, (CFIndex)abs_utf16, NULL);
+    CGFloat off = para.spacedText ? nb_spaced_caret(para.spacedText, ct_line, run_left, at)
+                              : CTLineGetOffsetForStringIndex(ct_line, at, NULL);
+    off -= left;
     CFRelease(ct_line);
     *out_x_pt = (isfinite(off) && off >= 0.0) ? (float)off : 0.0f;
     return 1;
@@ -1891,6 +1950,8 @@ int32_t nb_host_shape_utf16_for_x(
       return 1;
     }
     ct_line = (CTLineRef)CFRetain(ln->ct_line);
+    x_pt += ln->left_pt;
+    double pen = ln->run_left_pt;
     os_unfair_lock_unlock(&domain->_lock);
 
     if (isnan(x_pt) || (isinf(x_pt) && x_pt < 0.0f)) {
@@ -1907,7 +1968,6 @@ int32_t nb_host_shape_utf16_for_x(
     NSString *text = para.spacedText;
     if (text && idx >= lo && idx <= hi) {
       CFArrayRef runs = CTLineGetGlyphRuns(ct_line);
-      double pen = 0;
       for (CFIndex r = 0; r < CFArrayGetCount(runs); ++r) {
         CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, r);
         double right = pen + CTRunGetTypographicBounds(run, CFRangeMake(0, 0), NULL, NULL, NULL);
@@ -1974,6 +2034,7 @@ int32_t nb_host_shape_glyph_utf16_for_x(
       return 1;
     }
     ct_line = (CTLineRef)CFRetain(ln->ct_line);
+    x_pt += ln->left_pt;
     os_unfair_lock_unlock(&domain->_lock);
 
     if (isnan(x_pt)) {

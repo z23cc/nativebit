@@ -81,6 +81,13 @@ enum {
   NB_LINE_HIDDEN = 1,
   NB_LINE_DOTTED = 2,
 };
+// Can `c` hang at the end of a line that wraps? A blank that does is not in the width of the line,
+// and lies before 0 in right-to-left text. Text that does not wrap has all its blanks in its width.
+static inline int nb_blank_hangs(uint16_t c) {
+  return c == 0x20U || (c >= 0x09U && c <= 0x0DU) || c == 0x1680U ||
+         (c >= 0x2000U && c <= 0x200BU && c != 0x2007U) || c == 0x2028U || c == 0x2029U ||
+         c == 0x205FU || c == 0x3000U;
+}
 // Three ints a line in `out_ints`: UTF-16 start, length and one of the values above. Nine floats
 // in `out_floats`: width, ascent, descent, leading, baseline y, and the ink box as left, top,
 // right and bottom. `capacity` counts lines. Returns the lines written, or -1 for a stale shape.

@@ -70,6 +70,12 @@ typedef struct {
   CTLineRef ct_line;
   // NB_LINE_WHOLE, NB_LINE_HIDDEN or NB_LINE_DOTTED
   int32_t cut;
+  // Where the line has its 0 and where its first run starts, in x of `ct_line`. CoreText puts the
+  // blanks at the end of right-to-left text before 0.
+  float left_pt;
+  float run_left_pt;
+  // Where the U+200B at the end begin. CoreText has no x for them.
+  int32_t tail;
 } NbHostShapedLine;
 
 typedef struct {

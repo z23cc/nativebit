@@ -98,7 +98,7 @@ pub fn Scene::apply_code_decorations(
       if item is Secondary(_, focus) &&
         focus >= lo &&
         (focus < hi || (focus == hi && !is_soft_wrap_boundary(lines, li))) &&
-        caret_x_on_visual_line(shaper, sp, lines, li, focus) is Some(x) {
+        self.caret_x_in_box(shaper, slot, sp, lines, li, focus) is Some(x) {
         ov.marked_underlines.push({
           rect: @nb.Rect::new(x, y, style.caret_w_pt, max_f(1.0, bottom - y)),
           color: style.caret_color,

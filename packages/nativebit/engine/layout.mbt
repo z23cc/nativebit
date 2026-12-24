@@ -227,6 +227,14 @@ fn is_unwrapped_shape(text : String, sp : ShapedParagraph) -> Bool {
     if end_pos < len && text.code_unit_at(end_pos).to_int() != 0x0A {
       return false
     }
+    // Only text that does not wrap has the blanks at the end of a line in its width. Every
+    // character that hangs is in here, and one that does not costs no more than a new shape.
+    if end_pos > start_pos {
+      let last = text.code_unit_at(end_pos - 1).to_int()
+      if last <= 0x20 || (last >= 0x1680 && last <= 0x3000) {
+        return false
+      }
+    }
     let mut k = start_pos
     while k < end_pos && k < len {
       let c = text.code_unit_at(k).to_int()

@@ -80,7 +80,7 @@ const cases = {
     side: 40, state: tooComplex,
   },
   "two thousand brackets": {
-    svg: `<svg ${ns} viewBox="0 0 4 4"><rect width="4" height="4" fill="#0f0"/><text x="5">${"(".repeat(2000)}</text></svg>`,
+    svg: `<svg ${ns} viewBox="0 0 4 4"><rect width="4" height="4" fill="#0f0"/><text x="5" font-family="Arial">${"(".repeat(2000)}</text></svg>`,
     side: 40, points: [[20, 30]], want: ["0,255,0,255"],
   },
   "nothing from outside": {
@@ -119,6 +119,9 @@ const texts = {
     <text x="10" y="110" dx="0 8 8" dy="0 6 -12">st<tspan fill="#c00">ep</tspan></text><text x="10" y="180" textLength="180">wide</text>`),
   "other scripts": text(`<g font-size="30"><text x="5" y="40">中文字体，漢字</text><text x="190" y="90" direction="rtl">السلام (اثنان) ab</text>
     <text x="190" y="140" direction="rtl">שלום (א) 12</text><text x="10" y="180">e\u0301 नमस्ते Ωж</text></g>`),
+  "a long word": text(`<text x="190" y="110" font-size="20" font-weight="700" direction="rtl">${"ببسـ".repeat(7)}</text>`),
+  "tiny and huge units": text(`<g transform="translate(10 80) scale(20)"><text font-size="2" fill="#c00">Tiny</text></g>
+    <g transform="translate(10 160) scale(.01)"><text font-size="6000">Huge</text></g>`),
   "a slant that the font does not have": text(`<text x="10" y="110" font-family="PingFang SC" font-style="italic">字 fly</text>`),
   "a blur": text(`<filter id="f"><feGaussianBlur stdDeviation="3"/></filter><text x="10" y="110" font-size="60" filter="url(#f)">Blur</text>`),
 };
@@ -134,7 +137,7 @@ async function run(type) {
     const errors = [];
     page.on("pageerror", error => errors.push(String(error)));
     await page.goto(origin);
-    const { results, inks, late, ends, calls } = await page.evaluate(async ({ cases, texts }) => {
+    const { results, inks, late, ends, odd, calls } = await page.evaluate(async ({ cases, texts }) => {
       const { createRenderer } = await import("/js/nb_canvas_renderer.mjs");
       const { connectImages } = await import("/image_decoder.mjs");
       const { connectOutlines } = await import("/text_outlines.mjs");
@@ -215,8 +218,8 @@ async function run(type) {
       ends.push(data.reduce((end, v, i) => i % 4 === 3 && v > 127 ? Math.max(end, (i >> 2) % side) : end, 0) * 250 / side);
       ruler.font = "13px system-ui";
       ends.push(ruler.measureText(small).actualBoundingBoxRight);
-      // Only the letters of Late reach the points. Its bold face starts to load once the other is there.
-      const late = [], points = [[130, 35], [130, 85]];
+      // Only the feet of the letters in Late reach the points. Its bold face starts to load once the other is there.
+      const late = [], points = [[144, 47], [144, 97]];
       app.show("late", `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100" font-size="50" font-family="Late, Arial"
         stroke="#000" stroke-width="9"><text y="50">iiiii</text><text y="100" font-weight="700">iiiii</text></svg>`, 200);
       for (let i = 0; i < 3; i++) {
@@ -225,9 +228,10 @@ async function run(type) {
         await document.fonts.ready;
         app.fonts_changed();
       }
+      const odd = outlines.imports.text_outline("", 'No"ne\\', "", 0);
       images.dispose();
       outlines.dispose();
-      return { results, inks, late, ends,
+      return { results, inks, late, ends, odd,
         calls: calls.canvases.map(canvas => [canvas.width, canvas.height, canvas.isConnected]) };
     }, { cases, texts });
     assert.equal(results["before install_svg"].state, notLoaded);
@@ -245,6 +249,7 @@ async function run(type) {
       assert.ok(ink > 1e6 && off < tolerance, `${type.name()}: ${name} differs by ${off} of the ink`);
     }
     assert.ok(Math.abs(ends[0] - ends[1]) < 1, `${type.name()}: a label in the system font ends at ${ends}`);
+    assert.equal(odd, "", `${type.name()}: a missing family with a quote in its name`);
     const [no, yes] = ["0,0,0,0", "0,0,0,255"];
     assert.deepEqual(late, [[no, no], [yes, no], [yes, yes]], `${type.name()}: a font that loads late`);
     assert.deepEqual(calls, [[1024, 1024, false]], `${type.name()}: canvases for text`);

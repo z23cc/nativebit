@@ -698,7 +698,7 @@ fn rich_runs(
       Some(ink) => mix_color(palette.bg_elevated, palette.ink(ink), 56)
       None =>
         if style.code {
-          mix_color(palette.bg_hover, palette.bg_input, 128)
+          palette.bg_hover
         } else if atom is Some(Mention(_)) {
           mix_color(palette.bg_elevated, palette.accent, 28)
         } else {

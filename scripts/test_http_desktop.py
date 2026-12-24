@@ -46,6 +46,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if "Cookie" in self.headers:
             return self.send(b"", 400)
+        if self.path == "/unchanged":
+            self.send_response(304)
+            self.send_header("Content-Length", "5")
+            return self.end_headers()
         if self.path == "/big":
             return self.send(BIG)
         if self.path == "/headers":

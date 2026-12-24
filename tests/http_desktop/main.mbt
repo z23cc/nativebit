@@ -124,7 +124,18 @@ fn Suite::run(
       require(ticket == id, "stale update")
       match u {
         Data(1UL, Head(status, headers)) => {
-          require(status == 200 && !headed, "bad head")
+          if path == "/unchanged" {
+            require(
+              !headed &&
+              status == 304 &&
+              headers
+              .iter()
+              .any(h => h.0.to_lower() == "content-length" && h.1 == "5"),
+              "304 headers",
+            )
+          } else {
+            require(status == 200 && !headed, "bad head")
+          }
           require(
             !headers.iter().any(h => h.0.to_lower() == "set-cookie"),
             "cookie",
@@ -224,6 +235,7 @@ fn main {
   let binary = Bytes::makei(256 * 1024, i => i.to_byte())
   let big = 8 * 1024 * 1024
   let suite = { bus, port, drain, base, tls, binary, id: 0, }
+  suite.run("/unchanged", Ok(()), 0)
   suite.run("/echo", Ok(()), binary.length())
   suite.run("/big", Ok(()), big)
   suite.run("/big", Ok(()), big, idle=150, hold=500)

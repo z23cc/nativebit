@@ -104,7 +104,8 @@ static int head(NbHttpSlot *s, NSHTTPURLResponse *response) {
     [bytes appendData:[[NSString stringWithFormat:@"%@:%@\n", name, value]
                        dataUsingEncoding:NSUTF8StringEncoding]];
   }
-  if (!encoded) s->expected = response.expectedContentLength;
+  // On 304 the advertised length describes the stored representation.
+  if (!encoded && response.statusCode != 304) s->expected = response.expectedContentLength;
   if (s->limit >= 0 && s->expected > s->limit) return HTTP_LIMIT;
   if (bytes.length) {
     s->headers = malloc(bytes.length);

@@ -50,6 +50,8 @@ priv struct Work {
   mut touched : Bool
   mut placed : (Pos, Int32)?
   mut composition_ended : Bool
+  /// How many edits had been made when a composition ended of which nothing is left.
+  mut took_back : Int32?
   /// Stop before the first change, which says that there would be one.
   probe : Bool
 }
@@ -63,6 +65,7 @@ fn Work::Work(probe~ : Bool = false) -> Work {
     touched: false,
     placed: None,
     composition_ended: false,
+    took_back: None,
     probe,
   }
 }
@@ -392,7 +395,7 @@ fn Editor::entry(
 /// The one way into the history. `joins` makes one step of this one and the last. A step that did
 /// nothing is none, and after another one there is nothing to make again.
 fn Editor::record(self : Editor, entry : Entry, joins~ : Bool = false) -> Unit {
-  if entry.steps.iter().all(step => step.edit.removed == step.edit.inserted) {
+  if entry.is_nothing() {
     return
   }
   self.redos.clear()
@@ -464,8 +467,9 @@ fn Editor::finish(self : Editor, done : Bool) -> Update? {
       work.report.done(
         self.blocks,
         self.state.selection,
-        work.placed,
-        work.composition_ended,
+        placed=work.placed,
+        composition_ended=work.composition_ended,
+        took_back=work.took_back == Some(work.report.edits.length()),
       ),
     )
   } else {
@@ -809,6 +813,9 @@ fn Blocks::within(
 fn Editor::end_compose(self : Editor) -> Unit {
   if self.state.compose is Some(composing) {
     self.state = { ..self.state, compose: None, }
+    if composing.entry.is_nothing() {
+      self.work.took_back = Some(self.work.report.edits.length())
+    }
     self.record(composing.entry)
   }
 }
@@ -850,6 +857,7 @@ pub fn Editor::cancel(self : Editor) -> Update? {
   self.begin()
   self.replay_steps(entry.steps)
   self.land(entry.before.selection, pending)
+  self.work.took_back = Some(self.work.report.edits.length())
   self.finish(true)
 }
 

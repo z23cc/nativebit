@@ -42,6 +42,12 @@ let max_entries : Int32 = 200
 let pause_ms : UInt64 = 500UL
 
 ///|
+/// Whether the document is the same with and without it.
+fn Entry::is_nothing(self : Entry) -> Bool {
+  self.steps.iter().all(step => step.edit.removed == step.edit.inserted)
+}
+
+///|
 /// This entry and the one right before it as one.
 fn Entry::after(self : Entry, last : Entry) -> Entry {
   { ..self, before: last.before, steps: absorb(self.steps, last.steps), }

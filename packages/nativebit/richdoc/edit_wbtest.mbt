@@ -340,6 +340,39 @@ test "places keep their order in an edit" {
 }
 
 ///|
+test "a place in a block that went whole goes where its neighbours meet" {
+  // From code over a picture and a paragraph into text that comes to the code without its mark.
+  let bold = { ..plain_style, bold: true, }
+  let blocks = Blocks(
+    Document::new([
+      Block::new(Code("", "abc"), id=1UL),
+      Block::new(Divider, id=2UL),
+      paragraph(3UL, "gone"),
+      Block::new(Paragraph(Inlines::new("defg", style=bold)), id=4UL),
+    ]),
+  )
+  let edit = must_fit(
+    blocks,
+    At({ text: 1UL, offset: 1, }),
+    At({ text: 4UL, offset: 4, }),
+    Slice::text(Inlines::new("fg")),
+  )
+  let join : Pos = { text: 1UL, offset: 1, }
+  for
+    pos in (
+      [
+        { text: 1UL, offset: 2, },
+        { text: 2UL, offset: 0, },
+        { text: 2UL, offset: 1, },
+        { text: 3UL, offset: 2, },
+        { text: 4UL, offset: 1, },
+      ] : Array[Pos]) {
+    assert_eq(edit.map(pos, after=false), join)
+    assert_eq(edit.map(pos, after=true), join)
+  }
+}
+
+///|
 fn paragraph(id : UInt64, text : String, levels~ : Array[Level] = []) -> Block {
   Block::new(Paragraph(Inlines::new(text)), levels~, id~)
 }

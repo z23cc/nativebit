@@ -23,6 +23,9 @@ pub struct Update {
   /// An edit of a peer changed the text of a composition, which is over. The host has to drop its
   /// marked text. What it had stays as text that was typed.
   composition_ended : Bool
+  /// It ended a composition of which nothing is left, and did nothing else: the document is what it
+  /// was before that.
+  took_back : Bool
 }
 
 ///|
@@ -86,8 +89,9 @@ fn Report::done(
   self : Report,
   blocks : Blocks,
   selection : Selection,
-  placed : (Pos, Int32)?,
-  composition_ended : Bool,
+  placed~ : (Pos, Int32)?,
+  composition_ended~ : Bool,
+  took_back~ : Bool,
 ) -> Update {
   {
     changed: self.changed
@@ -112,5 +116,6 @@ fn Report::done(
     placed,
     selection,
     composition_ended,
+    took_back,
   }
 }

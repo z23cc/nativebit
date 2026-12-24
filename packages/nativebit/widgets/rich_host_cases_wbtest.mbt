@@ -242,10 +242,23 @@ test "the app hears of an edit only when there was one" {
   editor.host([SetMarkedText(-1, 0, 2, 0, "ni", [])])
   assert_eq(edited(), 0)
   editor.host([SetMarkedText(-1, 0, 0, 0, "", [])])
-  ignore(edited())
+  assert_eq(edited(), 0)
   editor.host([SetMarkedText(-1, 0, 2, 0, "ni", [])])
   editor.host([InsertText(-1, 0, "你")])
   assert_eq(edited(), 1)
+  // What it replaced is gone also when nothing came for it.
+  editor.pick((0, 0), (0, 1))
+  editor.host([SetMarkedText(-1, 0, 2, 0, "ni", [])])
+  assert_eq(edited(), 0)
+  editor.host([SetMarkedText(-1, 0, 0, 0, "", [])])
+  assert_eq(editor.draw(), "|abc")
+  assert_eq(edited(), 1)
+  // Text as it was is no change either.
+  editor.pick((0, 0), (0, 1))
+  editor.host([SetMarkedText(-1, 0, 1, 0, "a", [])])
+  editor.host([InsertText(-1, 0, "a")])
+  assert_eq(editor.draw(), "a|bc")
+  assert_eq(edited(), 0)
 }
 
 ///|

@@ -350,6 +350,7 @@ pub struct Update {
   placed : (Pos, Int32)?
   selection : Selection
   composition_ended : Bool
+  took_back : Bool
 }
 
 // Type aliases

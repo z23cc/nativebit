@@ -122,7 +122,7 @@ pub fn RichEditor::run(
 
 ///|
 pub fn RichEditor::undo(self : RichEditor) -> Bool {
-  self.change(doc => doc.undo(), cancels=self.doc.is_composing())
+  self.change(doc => doc.undo())
 }
 
 ///|
@@ -169,11 +169,10 @@ fn RichEditor::is_held(self : RichEditor) -> Bool {
 fn RichEditor::change(
   self : RichEditor,
   f : (@richdoc.Editor) -> @richdoc.Update?,
-  cancels~ : Bool = false,
 ) -> Bool {
   guard !self.is_held() && f(self.doc) is Some(update) else { return false }
   self.follow(update.edits)
-  self.show(update, cancels~)
+  self.show(update)
   self.send(update)
   true
 }
@@ -194,15 +193,10 @@ fn RichEditor::lose_composition(self : RichEditor) -> Unit {
 }
 
 ///|
-/// `cancels` says that it took a composition back, so that the document is what it was before.
-fn RichEditor::show(
-  self : RichEditor,
-  update : @richdoc.Update,
-  cancels~ : Bool = false,
-) -> Unit {
+fn RichEditor::show(self : RichEditor, update : @richdoc.Update) -> Unit {
   let changed = self.unsettled || !update.edits.is_empty()
   self.unsettled = changed && self.doc.is_composing()
-  if changed && !self.unsettled && !cancels {
+  if changed && !self.unsettled && !update.took_back {
     self.settled += 1UL
   }
   self.wake()
@@ -288,7 +282,7 @@ fn RichEditor::target(self : RichEditor) -> @signal.TextTarget {
       }
       if update is Some(update) {
         self.host.follow(update.edits) |> ignore
-        self.show(update, cancels=!keep)
+        self.show(update)
         self.send(update)
       }
     },

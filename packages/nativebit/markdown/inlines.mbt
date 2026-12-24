@@ -153,7 +153,7 @@ fn Inlines::step(self : Inlines) -> Unit {
             Some((end, url)) => {
               self.push(start, p)
               let text = slice(s, p, end)
-              self.tokens.push(token(text, auto={ url, title: "", }))
+              self.tokens.push(token(text, auto=Link::new(url)))
               self.pos = end
               return
             }
@@ -485,7 +485,7 @@ fn Inlines::close_all(self : Inlines, end : Token) -> Unit {
     guard bracket.image || i >= self.taken else { continue }
     bracket.token.text = ""
     if bracket.image {
-      bracket.token.image = Some({ url: "", title: "", })
+      bracket.token.image = Some(Link::new(""))
       end.image_end = true
       break
     }
@@ -520,8 +520,7 @@ fn Inlines::close_bracket(self : Inlines, p : Int32) -> Unit {
   if at(s, p + 1) == '(' {
     match read_target(s, p + 1) {
       Found(link, next) => target = Some((link, next))
-      Open if self.growing =>
-        target = Some(({ url: "", title: "", }, s.length()))
+      Open if self.growing => target = Some((Link::new(""), s.length()))
       _ => ()
     }
   }
@@ -544,7 +543,7 @@ fn Inlines::close_bracket(self : Inlines, p : Int32) -> Unit {
     }
   }
   if target is None && self.growing && p + 1 >= s.length() {
-    target = Some(({ url: "", title: "", }, p + 1))
+    target = Some((Link::new(""), p + 1))
   }
   guard target is Some((link, next)) else {
     self.push(p, p + 1)
@@ -618,7 +617,7 @@ fn Inlines::push_auto(
   scheme : String,
 ) -> Unit {
   let text = slice(self.s, start, end)
-  self.tokens.push(token(text, auto={ url: scheme + text, title: "", }))
+  self.tokens.push(token(text, auto=Link::new(scheme + text)))
 }
 
 ///|
@@ -824,12 +823,13 @@ fn read_target(s : String, start : Int32) -> Target {
   p = past_space(s, p)
   let mut title = ""
   if p > gap && at(s, p) is ('"' | '\'' | '(') {
-    guard read_title(s, p) is Some((text, next)) else { return Open }
+    guard read_title(s, p) is Some((text, next)) else { return Not }
+    guard next >= 0 else { return Open }
     title = text
     p = past_space(s, next)
   }
   if at(s, p) == ')' {
-    Found({ url, title, }, p + 1)
+    Found(Link::new(url, title~), p + 1)
   } else if p >= s.length() {
     Open
   } else {
@@ -889,13 +889,17 @@ fn read_destination(s : String, start : Int32) -> (String, Int32)? {
 }
 
 ///|
+/// The title at `start` and where it ends, or -1 when the text ends first.
 fn read_title(s : String, start : Int32) -> (String, Int32)? {
   let open = at(s, start)
   let close = if open == '(' { 41 } else { open }
   let mut p = start + 1
   while at(s, p) != close {
     let c = at(s, p)
-    guard c >= 0 && !(open == '(' && c == '(') else { return None }
+    if c < 0 {
+      return Some(("", -1))
+    }
+    guard !(open == '(' && c == '(') else { return None }
     p += if c == '\\' && is_ascii_punctuation(at(s, p + 1)) { 2 } else { 1 }
   }
   Some((unescape(slice(s, start + 1, p)), p + 1))
@@ -962,12 +966,14 @@ fn read_definition(s : String, start : Int32) -> (String, Link, Int32)? {
   }
   let p = past_space(s, end)
   if p > end && at(s, p) is ('"' | '\'' | '(') {
-    if read_title(s, p) is Some((title, next)) && line_end(next) is Some(next) {
-      return Some((label, { url, title, }, next))
+    if read_title(s, p) is Some((title, next)) &&
+      next >= 0 &&
+      line_end(next) is Some(next) {
+      return Some((label, Link::new(url, title~), next))
     }
   }
   match line_end(end) {
-    Some(next) => Some((label, { url, title: "", }, next))
+    Some(next) => Some((label, Link::new(url), next))
     None => None
   }
 }
@@ -981,10 +987,10 @@ fn Inlines::collect(self : Inlines) -> Array[Inline] {
   let mut emphasis = 0
   let mut strike = 0
   let mut link : Link? = None
-  // The number of the link, which tells two links with one target apart.
-  let mut link_no = 0
+  // How many links have begun, which tells two links with one target apart.
+  let mut links = 0
   let mut images = 0
-  let mut image : Link = { url: "", title: "", }
+  let mut image : Link = Link::new("")
   // The style of what is in `text`.
   let mut held = Span::new("")
   let mut held_no = 0
@@ -1012,20 +1018,23 @@ fn Inlines::collect(self : Inlines) -> Array[Inline] {
       strike -= t.strike_end
       if t.link_end {
         link = None
-        link_no += 1
       }
     }
     if t.count > 0 || t.text != "" {
       if images == 0 {
-        let auto = link is None && t.auto is Some(_)
-        if auto {
-          link_no += 1
+        let here = match (link, t.auto) {
+          (None, Some(address)) => {
+            links += 1
+            Some({ ..address, number: links, })
+          }
+          _ => link
         }
+        let here_no = here.map_or(0, link => link.number)
         if held.strong != (strong > 0) ||
           held.emphasis != (emphasis > 0) ||
           held.strikethrough != (strike > 0) ||
           held.code != t.code ||
-          held_no != link_no {
+          held_no != here_no {
           flush()
           held = {
             text: "",
@@ -1033,16 +1042,9 @@ fn Inlines::collect(self : Inlines) -> Array[Inline] {
             emphasis: emphasis > 0,
             strikethrough: strike > 0,
             code: t.code,
-            link: if auto {
-              t.auto
-            } else {
-              link
-            },
+            link: here,
           }
-          held_no = link_no
-        }
-        if auto {
-          link_no += 1
+          held_no = here_no
         }
       }
       for _ in 0..<t.count {
@@ -1054,9 +1056,9 @@ fn Inlines::collect(self : Inlines) -> Array[Inline] {
       strong += t.strong
       emphasis += t.emphasis
       strike += t.strike
-      if t.link is Some(_) {
-        link = t.link
-        link_no += 1
+      if t.link is Some(target) {
+        links += 1
+        link = Some({ ..target, number: links, })
       }
       if t.image is Some(target) {
         flush()

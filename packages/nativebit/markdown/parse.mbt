@@ -35,11 +35,12 @@ struct Stream {
   mut tail : Array[Block]
   mut from : Int32
   mut kept : Int32
+  mut grew : Bool
 }
 
 ///|
 pub fn Stream::new() -> Stream {
-  { text: "", settled: [], tail: [], from: 0, kept: 0, }
+  { text: "", settled: [], tail: [], from: 0, kept: 0, grew: true, }
 }
 
 ///|
@@ -49,7 +50,8 @@ pub fn Stream::update(
   text : String,
   growing~ : Bool = true,
 ) -> Unit {
-  if !text.has_prefix(self.text) {
+  self.grew = text.has_prefix(self.text)
+  if !self.grew {
     self.settled.clear()
     self.from = 0
   }
@@ -87,8 +89,15 @@ pub fn Stream::kept(self : Stream) -> Int32 {
 }
 
 ///|
+/// Whether the last update only added to the text: what stood in it still stands where it was.
+pub fn Stream::grew(self : Stream) -> Bool {
+  self.grew
+}
+
+///|
 /// The blocks from `start` on.
 pub fn Stream::blocks(self : Stream, start~ : Int32 = 0) -> Array[Block] {
+  let start = start.max(0)
   let settled = self.settled.length()
   let blocks = self.settled[start.min(settled):].to_owned()
   blocks.append(self.tail[(start - settled).max(0).min(self.tail.length()):])

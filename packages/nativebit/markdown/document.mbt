@@ -92,6 +92,18 @@ pub(all) struct Span {
 pub(all) struct Link {
   url : String
   title : String
+  /// Which link of its paragraph, heading or cell this is. The pieces of one link stand together
+  /// and have one number, so that two links side by side stay two. The parser counts from 1.
+  number : Int32
+}
+
+///|
+pub fn Link::new(
+  url : String,
+  title~ : String = "",
+  number~ : Int32 = 1,
+) -> Link {
+  { url, title, number, }
 }
 
 ///|

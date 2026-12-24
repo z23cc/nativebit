@@ -64,7 +64,7 @@ test "bare addresses keep balanced parentheses and stop before prose" {
       fail(source)
     }
     assert_true(
-      span == @markdown.Span::new(address, link={ url: target, title: "", }),
+      span == @markdown.Span::new(address, link=@markdown.Link::new(target)),
       msg=source,
     )
     assert_true(after == @markdown.Span::new(rest), msg=source)

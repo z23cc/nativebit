@@ -1,0 +1,224 @@
+///|
+priv struct Page {
+  ui : @widgets.Ui
+  scene : @engine.Scene
+  view : @widgets.TextView
+  source : @signal.Signal[@widgets.TextSource]
+  shaper : @engine.DeterministicMetricsShaper
+}
+
+///|
+fn page(
+  initial : @widgets.TextSource,
+  bounded~ : Bool = false,
+  fence~ : ((@markdown.CodeBlock) -> @widgets.ShowFence?)? = Some(
+    @diagram.markdown(),
+  ),
+) -> Page raise {
+  let d = @signal.SceneDriver::new(@signal.Graph::new())
+  let layout = @engine.LayoutStyle::default().with_w(Pt(480)).with_h(Pt(640))
+  let root = d.mount_layered_root(1UL, layout~).unwrap()
+  let sc = root.scope()
+  let pixels = @engine.MockPixelPort::new()
+  d.set_surface_host(Some(@signal.SurfaceHost::new(pixels)))
+  let ui = @widgets.Ui::new(d, sc, palette=@widgets.Palette::light())
+  let source = sc.signal(initial)
+  let height = if bounded { Some(() => (140.0 : Float)) } else { None }
+  let view = ui.text_view(sc, root, 2UL, () => source.get(), fence?, height?)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let p : Page = { ui, view, scene: d.scene(), source, shaper, }
+  p.frame()
+  p
+}
+
+///|
+fn Page::frame(p : Page) -> Unit raise {
+  let d = p.ui.driver
+  for _ in 0..<8 {
+    let frame = d.frame_ext(p.shaper, viewport_w=480, viewport_h=640)
+    assert_true(frame is (Staged(_) | Unchanged))
+    if !d.ext_needs_frame() {
+      break
+    }
+  }
+}
+
+///|
+fn Page::nodes(p : Page) -> Array[@engine.StableId] {
+  let ids = [p.view.node.id()]
+  for i = 0; i < ids.length(); i = i + 1 {
+    ids.append(p.scene.children_ids(ids[i]))
+  }
+  ids
+}
+
+///|
+fn Page::text(p : Page, value : String) -> @engine.StableId? {
+  let texts = p.nodes().iter()
+  texts.find_first(id => p.scene.text_of(id) is Some((s, _)) && s == value)
+}
+
+///|
+fn Page::names(p : Page) -> Array[String] {
+  let b = p.ui.driver.encode_ax_packet_v7(1U).unwrap()
+  let unit = i => b[i].to_int() | (b[i + 1].to_int() << 8)
+  let read = i => unit(i) | (unit(i + 2) << 16)
+  Array::makei(read(16), i => {
+    let r = 32 + i * 72
+    let at = read(20) + read(r + 32)
+    let name = StringBuilder()
+    for j in 0..<read(r + 36) {
+      name.write_char(unit(at + 2 * j).unsafe_to_char())
+    }
+    name.to_string()
+  })
+}
+
+///|
+let route = "graph LR\nA[仓库] -->|发货| B[门店]"
+
+///|
+let block : String = "```mermaid\n" + route + "\n```"
+
+///|
+test "only a supported Mermaid block with the hook replaces its code" {
+  let p = page(Markdown(block))
+  for label in ["仓库", "发货", "门店"] {
+    assert_true(p.text(label) is Some(_))
+  }
+  assert_true(p.text(route) is None)
+  let names = p.names()
+  assert_true(names.contains("Flowchart, 2 nodes, 1 links"))
+  assert_true(names.contains("仓库 → 门店: 发货"))
+  let fence = Some(@diagram.markdown(say=_ => "配送路线"))
+  let spoken = page(Markdown(block), fence~).names()
+  assert_true(spoken.contains("配送路线"))
+  let bad = "graph\nA[broken"
+  for
+    (other, code) in [
+      (page(Markdown("```text\n" + route + "\n```")), route),
+      (page(Markdown("```mermaid\n" + bad + "\n```")), bad),
+      (page(Markdown(block), fence=None), route),
+    ] {
+    assert_true(other.text(code) is Some(_))
+    assert_true(other.text("\u{fffc}") is None)
+  }
+}
+
+///|
+test "one selection step takes the diagram and copy lengthens its fence" {
+  let code = "graph; a[\"text ``` here\"] --> b"
+  let p = page(Markdown("left\n\n~~~mermaid\n" + code + "\n~~~\n\nright"))
+  let r = p.view.region.unwrap()
+  let d = p.ui.driver
+  let writes = []
+  d.set_clipboard_writer(Some((s, _) => writes.push(s)))
+  r.select_all()
+  r.copy()
+  let source = "````mermaid\n" + code + "\n````"
+  assert_eq(writes, ["left\n" + source + "\nright"])
+  let start = { ..r.selection().unwrap().0, offset: 4, }
+  assert_true(r.select(start, start))
+  let step = @signal.KeyInput::key(@engine.vk_right, mods=@engine.mod_shift)
+  for offset in [0, 1] {
+    d.push_key(step) |> ignore
+    assert_eq(r.selection().unwrap().1.offset, offset)
+  }
+  assert_eq(r.selected_text(), "\n" + source)
+}
+
+///|
+test "growing fences become diagrams once at the closing mark or container end" {
+  let open = "```mermaid\n" + route
+  for
+    (prefix, finish) in [("", false), ("", true), ("> ", false), ("- ", false)] {
+    let mut calls = 0
+    let show = @diagram.markdown()
+    let hook = code => {
+      calls += 1
+      show(code)
+    }
+    let indent = if prefix == "- " { "  " } else { prefix }
+    let text = prefix + open.replace_all(old="\n", new="\n" + indent)
+    let p = page(Growing(text), fence=Some(hook))
+    assert_true(p.text(route) is Some(_))
+    assert_eq(calls, 0)
+    let update = fn(source) raise {
+      p.source.set(source)
+      p.frame()
+    }
+    if prefix == "" {
+      for marks in ["``", "```"] {
+        update(Growing(text + "\n" + marks))
+        assert_true(p.text(route) is Some(_))
+        assert_eq(calls, 0)
+      }
+    }
+    let end = text + (if prefix == "" { "\n```" } else { "\n\noutside" })
+    update(if finish { Markdown(end) } else { Growing(end + "\n") })
+    let id = p.text("门店").unwrap()
+    assert_eq(calls, 1)
+    if !finish {
+      update(Growing(end + "\n\nmore"))
+      assert_eq(p.text("门店"), Some(id))
+      assert_eq(calls, 1)
+    }
+  }
+  assert_true(page(Markdown(open)).text("门店") is Some(_))
+}
+
+///|
+test "rebuilding a virtual diagram restores its row and the total content height" {
+  // One tall neighbour, so there are no other rows left to measure.
+  let text = block + "\n\n```\n" + "row\n".repeat(160) + "```"
+  let p = page(Markdown(text), bounded=true)
+  let s = p.view.scroll.unwrap()
+  let id = p.text("\u{fffc}").unwrap()
+  let height = p.scene.window_rect(id).unwrap().h
+  let total = s.content().1
+  s.set_offset(0, 2200)
+  p.frame()
+  assert_false(p.scene.is_valid(id))
+  s.set_offset(0, 0)
+  p.frame()
+  let now = p.text("\u{fffc}").unwrap()
+  assert_eq(p.scene.window_rect(now).unwrap().h, height)
+  assert_eq(s.content().1, total)
+}
+
+///|
+test "a narrow diagram stops at eighty percent and scrolls, then grows back" {
+  let p = page(Markdown(block))
+  let rect = () => p.scene.window_rect(p.text("仓库").unwrap()).unwrap()
+  let wide = rect()
+  let resize = fn(w) raise {
+    let layout = @engine.LayoutStyle::default().with_w(Pt(w))
+    p.scene.set_layout(p.view.node.id(), layout) |> ignore
+    p.frame()
+  }
+  resize(80)
+  let narrow = rect()
+  assert_true((narrow.w / wide.w - 0.8).abs() < 0.001)
+  assert_true(p.ui.driver.push_scroll(narrow.x + 2, narrow.y + 2, 30, 0))
+  p.frame()
+  assert_true(rect().x < narrow.x)
+  resize(480)
+  assert_eq(rect().w, wide.w)
+}
+
+///|
+test "changing theme recolors the diagram without moving its labels" {
+  let p = page(Markdown(block))
+  let id = p.text("\u{fffc}").unwrap()
+  let size = p.scene.window_rect(id)
+  for palette in [@widgets.Palette::light(), @widgets.Palette::dark()] {
+    p.ui.palette.set(palette)
+    p.frame()
+    assert_eq(p.scene.window_rect(id), size)
+    let ink = s => p.scene.text_of(p.text(s).unwrap()).unwrap().1.color
+    assert_eq(ink("门店"), palette.text_primary)
+    assert_eq(ink("发货"), palette.text_muted)
+    let fills = p.nodes().map(id => p.scene.resolved_paint(id).unwrap().bg)
+    assert_true(fills.contains(palette.bg_input))
+  }
+}

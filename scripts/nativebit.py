@@ -361,12 +361,11 @@ def web_assets(project: Path, sdk: Path) -> list[Path]:
         ):
             raise ValueError("missing web/files-worker.mjs required by the Explorer entry point")
     sources = [web / name for name in assets]
-    for adapter in ("http_client.mjs", "image_decoder.mjs", "video.mjs", "host_views.mjs", "effects.mjs", "text_outlines.mjs", "links.mjs", "launch.mjs", "indicators.mjs", "window.mjs", "settings.mjs", "fonts.mjs"):
-        if f"./js/{adapter}" in entry:
-            sources.append(sdk / "platform/web" / adapter)
+    # An adapter is a file in platform/web that the entry imports from ./js. The nb_ modules always ship.
+    for name in sorted(set(re.findall(r"\./js/((?!nb_)[\w-]+\.mjs)", entry))):
+        sources.append(sdk / "platform/web" / name)
     if "./js/notify.mjs" in entry:
-        for asset in ("notify.mjs", "notify-worker.mjs", "launch.mjs"):
-            sources.append(sdk / "platform/web" / asset)
+        sources.extend(sdk / "platform/web" / name for name in ("notify-worker.mjs", "launch.mjs"))
     host_files = {sdk / name for name in WEB_HOST_FILES}
     host_files.update((sdk / "platform/web/js").glob("nb_*.mjs"))
     sources.extend(sorted(host_files))

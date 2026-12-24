@@ -245,7 +245,9 @@ class PackageAppTests(unittest.TestCase):
         wasm = self.root / "built.wasm"
         wasm.write_bytes(b"\x00asm")
         entry = self.project / "web/app.mjs"
-        adapters = {"http_client.mjs", "image_decoder.mjs", "video.mjs", "host_views.mjs", "effects.mjs", "text_outlines.mjs", "links.mjs", "launch.mjs", "indicators.mjs", "window.mjs", "settings.mjs", "fonts.mjs"}
+        web = nativebit.SDK / "platform/web"
+        adapters = {path.name for path in web.glob("*.mjs")} - {"notify.mjs", "notify-worker.mjs"}
+        self.assertIn("http_client.mjs", adapters)
         for name in sorted(adapters):
             with self.subTest(adapter=name):
                 output = self.root / f"site {name}"
@@ -253,10 +255,13 @@ class PackageAppTests(unittest.TestCase):
                 nativebit.stage_web(output, self.project, wasm)
                 self.assertEqual(
                     (output / "js" / name).read_bytes(),
-                    (nativebit.SDK / "platform/web" / name).read_bytes(),
+                    (web / name).read_bytes(),
                 )
                 staged = {path.name for path in (output / "js").iterdir()}
                 self.assertEqual(staged & adapters, {name})
+        entry.write_text('import "./js/not_there.mjs";', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "missing Web asset"):
+            nativebit.stage_web(self.root / "site missing", self.project, wasm)
 
     def test_explorer_requires_web_files_module(self):
         explorer = self.root / "Explorer"

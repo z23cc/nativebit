@@ -533,6 +533,92 @@ test "a quarter turn moves by whole pixels, and its command has the scissor in t
 }
 
 ///|
+test "the border and the shadow of a turned box turn with the picture they lie on" {
+  let frame = shows => {
+    let scene = turn_scene([
+      turn_box(-1, 400.0, 300.0),
+      turn_box(
+        0,
+        60.0,
+        40.0,
+        top=80.0,
+        left=120.0,
+        xf=turned_by(30.0, scale=1.5),
+      ),
+    ])
+    let node = scene.find_unique_by_key(2UL)
+    scene.set_paint(
+      node,
+      Some({
+        ..@engine.PaintStyle::default(),
+        bg: @nb.Color::rgb(0, 0, 255),
+        border_color: @nb.Color::rgb(255, 0, 0),
+        shadow_color: @nb.Color::rgb(0, 0, 0),
+        shadow_blur_pt: 4.0,
+        shadow_offset_y_pt: 2.0,
+      }),
+    )
+    |> ignore
+    scene.set_layout(node, {
+      ..@engine.LayoutStyle::default().with_w(Pt(60)).with_h(Pt(40)),
+      border_width: 3.0,
+    })
+    |> ignore
+    scene.layout(400.0, 300.0, @engine.DeterministicMetricsShaper::new())
+    if shows {
+      let surface = @engine.SurfaceRef::{ id: 7U, gen: 3U, }
+      scene.set_node_surface(
+        node,
+        Some({ surface, fit: Stretch, straight_alpha: true, }),
+      )
+      |> ignore
+    }
+    let packet = turn_frame(scene, scale=2.0)
+    let (base, sidecar) = @engine.decode_sidecar_ext(
+      packet.0,
+      packet.1,
+      turn_caps,
+    )
+    let turns = sidecar.unwrap().entries.filter_map(e => {
+      if e is Turn(at, t) {
+        Some((at, t))
+      } else {
+        None
+      }
+    })
+    // The quads of the group, in the order they are drawn.
+    let inside = []
+    let mut open = false
+    for i, cmd in base.cmds {
+      match cmd {
+        PushClip(_, _, _, _, _) =>
+          open = open || turns.any(t => t.0.reinterpret_as_int() == i)
+        PopClip => open = false
+        DrawQuadRange(first, count) if open =>
+          for at in first..<(first + count) {
+            inside.push(base.quads[at.reinterpret_as_int()])
+          }
+        _ => ()
+      }
+    }
+    (turns.map(t => t.1), inside)
+  }
+  let (turn, whole) = frame(false)
+  let (turn_shown, shown) = frame(true)
+  assert_eq(turn.length(), 1)
+  assert_eq(turn_shown, turn)
+  guard whole is [whole] && shown is [picture, border] else {
+    fail("one quad for the box, and one more for the picture")
+  }
+  assert_eq(border, { ..whole, fill: @nb.Color::transparent(), })
+  assert_eq(
+    (picture.x, picture.y, picture.w, picture.h),
+    (whole.x, whole.y, whole.w, whole.h),
+  )
+  assert_true(whole.border_width > 0.0 && whole.shadow_blur > 0.0)
+}
+
+///|
 test "a press on a turned box clicks where the box is, not in the upright box around it" {
   let boxes = [
     turn_box(-1, 400.0, 300.0),

@@ -3,6 +3,7 @@ constexpr int clipLimit=64<<20;
 struct Clip {
   Units text;
   std::string html,png,paths;
+  bool partial=false;
 };
 thread_local Clip clip;
 thread_local unsigned version;
@@ -48,9 +49,11 @@ struct Paste {
   unsigned start=version,timer=0;
   const char *types[2]{};
   int part=-1;
+  size_t remaining=1<<20;
+  bool preview;
   std::string bytes;
 
-  explicit Paste(Window *w) : owner(w) {
+  Paste(Window *w,bool ahead) : owner(w),preview(ahead) {
     timer=g_timeout_add(4000,[](void *data) {
       auto p=static_cast<Paste *>(data);
       p->timer=0;
@@ -63,8 +66,8 @@ struct Paste {
     if (!owner) return;
     auto &l=owner->app->ledger;
     if (ok && version==start) clip=std::move(result);
-    else l.entries.erase(l.blocked);
-    l.blocked=0;
+    else if (!preview && !l.barriers.count(l.blocked)) l.entries.erase(l.blocked);
+    if (!preview) l.blocked=0;
     l.frame=true;
     owner->paste=nullptr;
     owner=nullptr;
@@ -85,6 +88,12 @@ struct Paste {
         auto b=g_input_stream_read_bytes_finish(G_INPUT_STREAM(stream),r,nullptr);
         gsize n=b ? g_bytes_get_size(b) : 0;
         bool ok=b && p->bytes.size()+n<=(p->part==1 ? 6100000 : clipLimit);
+        if (p->preview) {
+          if (n>p->remaining || !ok) {
+            p->result.partial=true;
+            ok=false;
+          } else p->remaining-=n;
+        }
         if (ok && n) p->bytes.append(static_cast<const char *>(g_bytes_get_data(b,nullptr)),n);
         if (b) g_bytes_unref(b);
         if (ok && n && p->owner) return p->chunk();
@@ -108,6 +117,10 @@ struct Paste {
       types[0]=mime[part];
       if (!part && !gdk_content_formats_contain_mime_type(formats,types[0])) types[0]="text/plain";
       if (!gdk_content_formats_contain_mime_type(formats,types[0])) continue;
+      if (preview && (part==3 || !remaining)) {
+        result.partial=true;
+        continue;
+      }
       gdk_clipboard_read_async(clipboard(),types,G_PRIORITY_DEFAULT,cancel,
         [](GObject *obj,GAsyncResult *r,void *data) {
           auto p=static_cast<Paste *>(data);
@@ -126,9 +139,19 @@ void Window::cancelPaste() {
 
 #ifdef NB_LINUX_TEST
 } // namespace
+bool nb_test_preview() { return clip.partial && clip.png.empty(); }
 void nb_test_cancel_paste(int64_t h) { window(h)->cancelPaste(); }
 namespace {
 #endif
+
+void Window::readClipboard(uint64_t token) {
+  auto &l=app->ledger;
+  if (l.blocked || gdk_clipboard_is_local(clipboard())) return;
+  cancelPaste();
+  l.blocked=token;
+  paste=new Paste(this,!token);
+  paste->next();
+}
 
 static int publish(Clip c,Window *w=nullptr,bool url=false) {
   GdkContentProvider *providers[4];

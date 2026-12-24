@@ -6,6 +6,7 @@ extern "C" fn turn() -> Bool = "nb_test_turn"
 
 ///|
 fn main {
+  menu_test() catch { err => abort(@debug.to_string(err)) }
   let idle = @app.Counter::load(platform="linux") catch { err => abort(@debug.to_string(err)) }
   @linux.run_signal_windows(m => {
     m.open(() => idle.host(),width=480,height=320,primary=true,extended_packets=true) |> ignore

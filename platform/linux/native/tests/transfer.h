@@ -4,6 +4,7 @@ extern "C" int nb_host_window_set_file_drop(int64_t,int);
 extern "C" void nb_host_file_hover(int64_t,int (*)(int64_t,float,float,int64_t,int));
 
 void nb_test_cancel_paste(int64_t);
+bool nb_test_preview();
 
 static void rich() {
   const uint16_t text[]={0x4e2d,0xd83d,0xde00};
@@ -32,10 +33,10 @@ static void transfers(int64_t app,int64_t win,GObject *keys) {
     assert(!std::memcmp(ready,"ready\n",6));
     until([&] { return !gdk_clipboard_is_local(clipboard) &&
       gdk_content_formats_contain_mime_type(gdk_clipboard_get_formats(clipboard),"text/html"); });
-    assert(!nb_host_clipboard_get_utf16(nullptr,0));
+
     gboolean done=FALSE;
-    g_signal_emit_by_name(keys,"key-pressed",GDK_KEY_v,55,GDK_CONTROL_MASK,&done);
-    g_signal_emit_by_name(keys,"key-released",GDK_KEY_v,55,GDK_CONTROL_MASK);
+    g_signal_emit_by_name(keys,"key-pressed",GDK_KEY_Insert,118,GDK_SHIFT_MASK,&done);
+    g_signal_emit_by_name(keys,"key-released",GDK_KEY_Insert,118,GDK_SHIFT_MASK);
     NbDispatchEntry e[2]{};
     uint32_t words[64];
     int phase=0;
@@ -63,6 +64,33 @@ static void transfers(int64_t app,int64_t win,GObject *keys) {
     g_subprocess_wait(child,nullptr,nullptr);
     g_object_unref(child);
     puts("LINUX_CROSS_PROCESS_PASTE_PASS");
+    auto display=gdk_x11_display_get_xdisplay(gdk_display_get_default());
+    auto widget=gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(keys));
+    auto surface=gtk_native_get_surface(gtk_widget_get_native(widget));
+    auto other=XCreateSimpleWindow(display,DefaultRootWindow(display),0,0,16,16,0,0,0);
+    XMapWindow(display,other);
+    XSetInputFocus(display,other,RevertToParent,CurrentTime);
+    XFlush(display);
+    until([&] { return !nb_host_window_is_key(win); });
+    child=g_subprocess_new(G_SUBPROCESS_FLAGS_NONE,nullptr,"/proc/self/exe","--image",nullptr);
+    assert(child);
+    until([&] { return gdk_content_formats_contain_mime_type(gdk_clipboard_get_formats(clipboard),"image/png"); });
+    auto start=g_get_monotonic_time();
+    XSetInputFocus(display,gdk_x11_surface_get_xid(surface),RevertToParent,CurrentTime);
+    XFlush(display);
+    until([&] { return nb_host_window_is_key(win) && nb_test_preview(); });
+    XDestroyWindow(display,other);
+    std::fprintf(stderr,"focus with 5.7 MB PNG: %ld us, preview skipped PNG\n",long(g_get_monotonic_time()-start));
+    NbDispatchEntry entries[64];
+    int n=nb_host_poll_dispatch(app,0,entries,64);
+    for (int i=0;i<n;++i) nb_host_ack_barrier(app,entries[i].barrier_serial);
+    g_signal_emit_by_name(keys,"key-pressed",GDK_KEY_v,55,GDK_CONTROL_MASK,&done);
+    until([&] { return nb_host_clipboard_get_data(nullptr,0,1<<24)>5000000; });
+    assert(nb_host_poll_dispatch(app,0,entries,64)>=1);
+    g_subprocess_force_exit(child);
+    g_subprocess_wait(child,nullptr,nullptr);
+    g_object_unref(child);
+    puts("LINUX_ON_DEMAND_PNG_PASS");
   }
 }
 

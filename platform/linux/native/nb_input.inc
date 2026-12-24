@@ -18,12 +18,9 @@ void Window::process(const Key &key) {
   auto token=l.next;
   ime.key(key);
   // Keep the key and all subsequent entries behind the asynchronous clipboard read.
-  if (key.phase!=1 && (key.mods & ~NB_MOD_SHIFT)==NB_MOD_CTRL && key.plain=='v' &&
-      l.next>token && !gdk_clipboard_is_local(clipboard())) {
-    l.blocked=token;
-    paste=new Paste(this);
-    paste->next();
-  }
+  bool pasteKey=(key.mods & ~NB_MOD_SHIFT)==NB_MOD_CTRL && key.plain=='v';
+  bool menu=key.symbol==GDK_KEY_Menu || (key.symbol==GDK_KEY_F10 && key.mods==NB_MOD_SHIFT);
+  if (key.phase!=1 && (pasteKey || menu) && l.next>token) readClipboard(token);
 }
 
 void Window::key(GtkEventControllerKey *c, guint symbol, guint hardware, GdkModifierType state, bool down) {
@@ -38,7 +35,9 @@ void Window::key(GtkEventControllerKey *c, guint symbol, guint hardware, GdkModi
   unsigned phase = down ? (pressed.insert(hardware).second ? 0 : 2) : 1;
   if (!down) pressed.erase(hardware);
   Key k{id,virtualKey(unmodified),modifiers(state),phase,symbol,printable(unmodified),{}};
-  if (event) k.event.reset(gdk_event_ref(event),gdk_event_unref);
+  if (symbol==GDK_KEY_Insert && k.mods==NB_MOD_SHIFT)
+    k={id,virtualKey('v'),NB_MOD_CTRL,phase,'v','v',{}};
+  else if (event) k.event.reset(gdk_event_ref(event),gdk_event_unref);
   auto &l = app->ledger;
   if (!l.blocked && l.barriers.empty() && l.deferred.empty()) process(k);
   else l.deferred.push_back(std::move(k));
@@ -57,17 +56,24 @@ void Window::pointer(GtkEventController *c, unsigned phase, unsigned button, flo
   mouseX=x;
   mouseY=y;
   l.emit(id,1,{seq,phase | (button<<8) | (mods<<16),bits(x),bits(y)},!phase);
+  // A menu or toolbar command may read synchronously after the press.
+  if (!phase && (button==1 || paste || clip.partial)) readClipboard(l.next-1);
   if (phase>=2) seq=0;
 }
 
 void Window::listen() {
+  clipWatch=g_signal_connect(clipboard(),"changed",G_CALLBACK(+[](GdkClipboard *,Window *w) {
+    w->cancelPaste();
+    if (gtk_window_is_active(w->shell)) w->readClipboard();
+  }),this);
   g_signal_connect(shell,"close-request",G_CALLBACK(+[](GtkWindow *,Window *w) {
     w->app->ledger.signal(w->id,1);
     return TRUE;
   }),this);
   g_signal_connect(shell,"notify::is-active",G_CALLBACK(+[](GtkWindow *s,GParamSpec *,Window *w) {
     bool focus = gtk_window_is_active(s);
-    if (!focus) {
+    if (focus) w->readClipboard();
+    else {
       w->cancelPaste();
       w->pressed.clear();
       for (unsigned i=0;i<3;++i) w->pointer(nullptr,3,i,w->mouseX,w->mouseY);

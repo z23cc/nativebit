@@ -175,10 +175,24 @@ static void input(int64_t app, int64_t win, GtkWindow *top) {
   nb_host_window_destroy(other);
 }
 
-int main(int argc,char **) {
-  if (argc==2) {
+int main(int argc,char **argv) {
+  if (argc>=2) {
     gtk_init();
-    rich();
+    if (argc==3) gdk_clipboard_set_text(gdk_display_get_clipboard(gdk_display_get_default()),argv[2]);
+    else if (!std::strcmp(argv[1],"--image")) {
+      auto pixels=gdk_pixbuf_new(GDK_COLORSPACE_RGB,TRUE,8,1200,1200);
+      auto bytes=gdk_pixbuf_get_pixels(pixels);
+      auto random=g_rand_new_with_seed(42);
+      for (int i=0;i<1200*1200*4;++i) bytes[i]=g_rand_int(random);
+      g_rand_free(random);
+      char *png=nullptr;
+      size_t size=0;
+      assert(gdk_pixbuf_save_to_buffer(pixels,&png,&size,"png",nullptr,"compression","0",nullptr));
+      assert(size>5000000);
+      assert(nb_host_transfer(0,0,reinterpret_cast<uint8_t *>(png),size,nullptr,0,nullptr,0)==1);
+      g_object_unref(pixels);
+      g_free(png);
+    } else rich();
     gdk_display_sync(gdk_display_get_default());
     puts("ready");
     std::fflush(stdout);

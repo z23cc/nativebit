@@ -50,9 +50,6 @@
 | Form | 有 | `FormField` 与校验。内置规则有必填 `required`、正则 `pattern`（与查找栏同一引擎，无回溯）和最短、最长长度 `min_length`、`max_length`，每条规则一条本地化消息；空值只由必填拦截 |
 | Calendar | 有 | `calendar`、`range_calendar` 按实测宽度并排显示整月。点击标题或按 Alt+↑ 逐级选择月份和年份 |
 | Number input | 有 | `number_input` 和可留空的 `optional_number_input`，支持步进、范围、精度与按住连发 |
-| 路由页元数据 | 有 | Web 的 [page_head](system.md) 按页面作用域设置标题、规范网址和搜索信息 |
-| 站点更新 | 有 | Web [等待新版](system.md)，由应用决定何时接管和刷新 |
-| 单节点导出 | 部分 | [透明背景导出](images.md#导出一个节点)支持 macOS、Windows 和 Linux，Web 返回 Unsupported |
 | OTP input | 有 | `otp_input`，分格输入、整段粘贴、可遮盖 |
 | Time field | 有 | `time_field`，时、分、秒与上下午分段编辑 |
 | 地区格式 | 有 | [按需导入的地区格式](language.md#按需导入的地区格式)，日历和输入框共用 Locale |
@@ -174,6 +171,7 @@
 | Timeline | 有 | [时间线编辑器](timeline.md)，见目录第 305 页。Shift 扩选不能反向收缩，触控板轻微横移可能拦截页面滚动，Windows 读屏尚不能跟随活动片段 |
 | Node graph | 有 | [节点图](node-graph.md)可以浏览、缩放、检查规则，`node_editor` 用鼠标、键盘和读屏软件选择、移动和连线，见目录第 308 页。接入 [Web 触摸](images.md#web-触摸)后可用手指拖动节点 |
 | Shader | 有 | `Ui::effect` 由显卡逐像素执行用 MoonBit 写的效果，见[自写效果](effects.md)和目录第 311 页。[画面采样](effects.md#读取画面)可读子树、父层、上一帧和转场两端。支持 Metal、D3D11、WebGL 2 和 GLES 3 |
+| 单节点导出 | 部分 | [透明背景导出](images.md#导出一个节点)支持 macOS、Windows 和 Linux，Web 返回 Unsupported |
 | QR、条码 | 有 | `codes` 包生成 QR（版本 1 到 40、四档纠错、最短分段）和 Code 128、EAN-13、UPC-A，`Ui::qr_code`、`Ui::bar_code` 按模块绘制，读屏只读应用给的名称，见目录媒体页末尾 |
 | Video | 有 | [`Ui::video`](video.md) 支持封面、定位、变速、循环和静音，见目录第 309 页。编码格式取决于系统，Web 跨域视频需允许 CORS，Windows 仅在 WARP 上验证 |
 | 外部 GPU 帧 | 有 | [`Ui::frames`](video.md#外部帧) 复用视频表面。macOS 接 IOSurface 或 CVPixelBuffer，Windows 接共享 D3D11 纹理，Web 接 VideoFrame 或 ImageBitmap，Linux 只接同上下文的 GLES 3.1 纹理 |
@@ -265,6 +263,8 @@ moon run --target native apps/catalog_mac
 | 窗口材质 | 有 | [跟随主题的全窗或局部背景](README.md#窗口材质)支持 macOS 最多八个跟随节点的圆角区域、视觉效果与玻璃、Windows 11 云母与亚克力。减少透明度时显示应用底色 |
 | 浮动面板 | 有 | [桌面窗口](README.md#窗口设置)支持不抢焦点的浮动面板和透明边缘。Windows 分层窗口每个变化帧有一次复制 |
 | 网页标题与安全区 | 有 | 运行时标题用 SignalWindow；打包的链接预览文字由 `nativebit.json` 的 `page` 写入 index.html；安全区与键盘边距见 `services/insets`（桌面为 0） |
+| 路由页元数据 | 有 | Web 的 [page_head](system.md) 按页面作用域设置标题、规范网址和搜索信息 |
+| 站点更新 | 有 | Web [等待新版](system.md)，由应用决定何时接管和刷新 |
 | Web 按需拆包 | 暂不支持 | 打包仍是单个 wasm，工具链暂不支持拆分。 |
 | 系统文字大小 | 有 | [`prefs.text_scale`](system.md#窗口偏好) 给出相对默认大小的倍数，应用自己决定哪些字号跟随 |
 | 键盘布局 | 有 | [桌面与 Web](system.md#设备状态)的无修饰键位和布局变化，Web 取决于浏览器支持 |

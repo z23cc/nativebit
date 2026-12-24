@@ -1562,13 +1562,19 @@ static int32_t nb_clip_dib(const void *src, DWORD size, Microsoft::WRL::ComPtr<I
   return static_cast<int32_t>(stat.cbSize.LowPart);
 }
 
-bool nb_open_clipboard() {
-  HWND owner = nb_clipboard_owner();
+// Another process, such as the clipboard history, may hold the clipboard for a moment.
+template <class Take>
+bool nb_retry_clipboard(Take take) {
   for (int i = 0; i < 10; i++) {
-    if (OpenClipboard(owner)) return true;
+    if (take()) return true;
     Sleep(5);
   }
   return false;
+}
+
+bool nb_open_clipboard() {
+  HWND owner = nb_clipboard_owner();
+  return nb_retry_clipboard([&] { return OpenClipboard(owner) != 0; });
 }
 
 void nb_destroy_window_internal(NbWinWindowContext *win, bool unregister) {
@@ -2566,8 +2572,8 @@ int32_t nb_host_transfer(int64_t window, int32_t kind, const uint8_t *png, int32
   Microsoft::WRL::ComPtr<IDataObject> object;
   if (FAILED(SHCreateDataObject(nullptr, 0, nullptr, nullptr, IID_PPV_ARGS(object.GetAddressOf())))) return -1;
   if (!nb_transfer_data(object.Get(), png, n, paths, units, text, length)) return -2;
-  if (FAILED(OleSetClipboard(object.Get()))) return 0;
-  OleFlushClipboard();
+  if (!nb_retry_clipboard([&] { return SUCCEEDED(OleSetClipboard(object.Get())); })) return 0;
+  nb_retry_clipboard([] { return SUCCEEDED(OleFlushClipboard()); });
   return 1;
 }
 

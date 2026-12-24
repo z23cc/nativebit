@@ -133,4 +133,4 @@ let services = h => {
 
 Web 入口使用 `platform/web_services/notify` 的 notifications() 和上节的 events()。显式注册 `./notify-worker.mjs` 并等待 navigator.serviceWorker.ready，已有工作线程的应用应把点击处理并入现有脚本。由 `./js/notify.mjs` 导入 connectNotifications，传 `setup: ctx => connectNotifications(ctx, registration)`，其中已包含 connectLaunch。点击会聚焦现有 index.html 或打开 `index.html?nb-notice=…`。
 
-图标操作独立于通知，无须通知授权。桌面在 services 钩子中用 `platform/services/indicators` 的 `indicators(h)` 创建，多窗口的 Windows 应指定 window，窗口显示后再调用。Web 由 `./js/indicators.mjs` 导入 connectIndicators，传 `setup: connectIndicators`，再调用 `platform/web_services/indicators` 的 indicators()。badge 接受非负数，0 清除。progress 接受 Some(0) 到 Some(100)，None 清除。attention 传 true 请求，false 取消。每个应用创建一份，宿主销毁前调用 close 清除。
+进度和请求注意无须通知授权。macOS 角标是否显示取决于系统通知设置中该应用的“标记”开关。显式调用 Request 时会一并请求提醒和角标权限。桌面在 services 钩子中用 `platform/services/indicators` 的 `indicators(h)` 创建，多窗口的 Windows 应指定 window，窗口显示后再调用。Web 由 `./js/indicators.mjs` 导入 connectIndicators，传 `setup: connectIndicators`，再调用 `platform/web_services/indicators` 的 indicators()。badge 接受非负数，0 清除。progress 接受 Some(0) 到 Some(100)，None 清除。attention 传 true 请求，false 取消。每个应用创建一份，宿主销毁前调用 close 清除。

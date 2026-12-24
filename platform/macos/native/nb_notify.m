@@ -100,7 +100,7 @@ void nb_notify_send(int64_t q, int ticket, int op, const uint16_t *s, int n) {
   NSString *value = [[NSString alloc] initWithCharacters:s length:n];
   if (op >= 3) { withdraw(op == 3 ? @[value] : categories.allKeys); return done(1); }
   if (op == 1) {
-    [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert completionHandler:^(BOOL granted, NSError *err) {
+    [center requestAuthorizationWithOptions:(UNAuthorizationOptionAlert | UNAuthorizationOptionBadge) completionHandler:^(BOOL granted, NSError *err) {
       done(err ? -(int)(err.code ?: 1) : granted ? 1 : 2);
     }];
     return;

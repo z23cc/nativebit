@@ -15,7 +15,9 @@
 /// - When the text is what is there already, nothing changes but the caret.
 /// - Without a range the edit is for the composition, or else for what is selected now. An edit with
 ///   a range that only gives what this gives in the text of the host is the same: a host that
-///   compares its text to say what changed leaves out what the two have in common.
+///   compares its text to say what changed leaves out what the two have in common. The key came
+///   after what selected the text that is selected now, only the host's copy is old, so it is for
+///   that selection. Any other edit with a range never looks at the selection.
 /// - The caret goes behind the text, or into it where a composition says. The text and the caret
 ///   are one change.
 /// - It is dropped when it is of another session, when its number is not greater than that of an

@@ -49,11 +49,13 @@ language.set("zh-Hans")
 | he | one、two、other |
 | ar | zero、one、two、few、many、other |
 
+接入[窗口偏好](system.md#窗口偏好)后，可用 `let language = sc.memo(() => Texts::preferred(prefs.languages.get()))` 跟随系统首选语言。地区与语言独立。
+
 ## 组件的默认文案
 
 `ui.with_words` 返回共享原窗口状态的 Ui。回调接收 `WidgetText` 和英文原文。应用可在这里读语言信号，按需翻译默认文字和读屏标签。显式传给组件的文字优先。带参数的键表示整句话，例如 `Results(title, count)`，译文可以调整顺序和复数形式。
 
-应用可选择导入 `"z23cc/nativebit/words"`，内置简体中文、繁体中文、日语和德语。支持 `zh-Hans`、`zh-Hant`、`ja`、`de` 和带地区后缀的标签，忽略大小写，接受下划线。其余使用组件提供的英语。应用文案可以独立选择语言，例如目录的阿拉伯语模式下，问候和计数用阿拉伯语，复制按钮用英语。
+应用可选择导入 `"z23cc/nativebit/words"`，内置简体中文、繁体中文、日语和德语。支持 `zh-Hans`、`zh-Hant`、`ja`、`de` 和带地区后缀的标签，忽略大小写，接受下划线。应用译表和预置词都把 zh、zh-CN、zh-SG、zh-MY 归为简体，zh-TW、zh-HK、zh-MO 归为繁体。有明确文字标记时以标记为准，例如 zh-Hant-CN 用繁体。应用有精确地区译表时先用该表。其余预置词使用组件提供的英语。应用文案可以独立选择语言，例如目录的阿拉伯语模式下，问候和计数用阿拉伯语，复制按钮用英语。
 
 ```moonbit
 let localized = ui.with_words(@words.for_language(() => language.get()))

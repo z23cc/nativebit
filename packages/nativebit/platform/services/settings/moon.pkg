@@ -1,0 +1,6 @@
+import {
+  "moonbitlang/core/encoding/utf16",
+  "z23cc/nativebit/services/settings" @api,
+}
+
+supported_targets = "-all+native"

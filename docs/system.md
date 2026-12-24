@@ -134,3 +134,17 @@ let services = h => {
 Web 入口使用 `platform/web_services/notify` 的 notifications() 和上节的 events()。显式注册 `./notify-worker.mjs` 并等待 navigator.serviceWorker.ready，已有工作线程的应用应把点击处理并入现有脚本。由 `./js/notify.mjs` 导入 connectNotifications，传 `setup: ctx => connectNotifications(ctx, registration)`，其中已包含 connectLaunch。点击会聚焦现有 index.html 或打开 `index.html?nb-notice=…`。
 
 进度和请求注意无须通知授权。macOS 角标是否显示取决于系统通知设置中该应用的“标记”开关。显式调用 Request 时会一并请求提醒和角标权限。桌面在 services 钩子中用 `platform/services/indicators` 的 `indicators(h)` 创建，多窗口的 Windows 应指定 window，窗口显示后再调用。Web 由 `./js/indicators.mjs` 导入 connectIndicators，传 `setup: connectIndicators`，再调用 `platform/web_services/indicators` 的 indicators()。badge 接受非负数，0 清除。progress 接受 Some(0) 到 Some(100)，None 清除。attention 传 true 请求，false 取消。每个应用创建一份，宿主销毁前调用 close 清除。
+
+## 窗口偏好
+
+导入 `z23cc/nativebit/services/settings`。每个宿主提供一个 `Source`，用 `source.snapshot()` 读取当前值，`source.changes()` 只发送变化后的完整快照。每个窗口挂载时调用一次 `let prefs = source.watch(sc)`，作用域销毁时自动退订。七个只读信号同时更新，应用自己决定哪些跟随系统。
+
+- `languages` 按偏好顺序排列的语言标签，`region` 是地区代码，未知时为空。可将语言列表交给 [Texts::preferred](language.md)。
+- `first_day` 从周一的 1 到周日的 7。`hour24` 表示使用 24 小时制。
+- `text_scale` 为正文相对默认大小的倍数，不含屏幕像素倍率。`reduced_motion` 和 `increased_contrast` 分别表示减少动态效果和增强对比度。
+
+桌面入口导入 `z23cc/nativebit/platform/services/settings` 为 `@native_settings`。主线程上用 `@native_settings.Session::new()` 读取偏好，成功时传 `services=h => session.attach(h)` 给 `run_signal` 或 `run_signal_windows`，窗口使用 `session.source`。宿主收到设置通知或重回前台时再读。macOS 按系统正文字号估算文字比例，Windows 读取文字缩放设置。
+
+Web 入口导入 `z23cc/nativebit/platform/web_services/settings` 为 `@web_settings`，在 app.mjs 从 `./js/settings.mjs` 导入 `connectSettings`，向 startApp 传 `setup: connectSettings`。用 `@web_settings.source()` 获取来源。地区、周首日和时制来自浏览器的 Intl 格式环境；若不支持周信息，按常用地区估算，缺省周一。文字大小用 CSS medium 相对 16px 估算，高对比度也包括强制颜色模式。
+
+初始化返回 None 时可使用应用默认值。组件目录的 System 页使用 `@settings.Source::new(initial)` 和 `source.publish(next)` 模拟偏好切换，不会修改系统。

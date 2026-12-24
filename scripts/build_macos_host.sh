@@ -64,6 +64,7 @@ MACOS_SRCS=(
   platform/macos/native/nb_launch.m
   platform/macos/native/nb_indicators.m
   platform/macos/native/nb_notify.m
+  platform/macos/native/nb_settings.m
   platform/macos/native/nb_views_macos.m
 )
 FRAMEWORKS=(

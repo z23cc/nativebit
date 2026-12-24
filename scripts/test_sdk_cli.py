@@ -135,6 +135,10 @@ class SdkCliTests(unittest.TestCase):
 test "plural families and explicit fallback" {
   let t = Texts::new(() => "zh-Hant-TW")
   assert_eq(t.hi(name="A"), "zh-Hant \\"A\\"")
+  for tag in ["zh-TW", "zh_HK", "zh-MO", "zh-Hant-CN"] {
+    assert_eq(Texts::preferred([tag]), "zh-hant")
+    assert_eq(Texts::new(() => tag).hi(name="A"), "zh-Hant \\"A\\"")
+  }
   for (tag, n, expected) in [
     ("fr", 0, "one"), ("hi", 0, "one"), ("de", 0, "other"),
     ("pt-PT", 0, "other"), ("pt-BR", 0, "one"), ("es", 1000000, "many"),

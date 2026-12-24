@@ -89,4 +89,16 @@ test "ready words follow each window, regional tags and German result counts" {
     assert_eq(title.get(), label)
     assert_eq(@widgets.rich_entries(ui=en)[2].label, "Heading 2")
   }
+
+  for tag in ["zh", "zh-CN", "zh-SG", "zh_MY", "zh-Hans-TW", "zh-Hans-CN"] {
+    language.set(tag)
+    assert_eq(title.get(), "标题 2")
+    assert_eq(Texts::preferred([tag]), "zh-hans")
+    assert_eq(Texts::new(() => tag).files(count=2), "2 个文件已就绪")
+  }
+  for tag in ["zh-TW", "zh-HK", "zh-MO", "zh-Hant-CN", "zh_Hant_HK"] {
+    language.set(tag)
+    assert_eq(title.get(), "標題 2")
+    assert_eq(Texts::preferred([tag, "de"]), "de")
+  }
 }

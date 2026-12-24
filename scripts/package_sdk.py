@@ -37,11 +37,12 @@ REQUIRED = {
     "platform/web/notify.mjs", "platform/web/notify-worker.mjs", "platform/web/indicators.mjs",
     *(f"packages/nativebit/{p}/{n}/{f}" for n in ("indicators", "notify")
       for p in ("services", "platform/services", "platform/web_services") for f in ("moon.pkg", f"{n}.mbt")),
-    "platform/common/nb_launch.h", "platform/web/launch.mjs",
+    "platform/common/nb_launch.h", "platform/web/launch.mjs", "platform/web/settings.mjs",
     "docs/system.md", "platform/common/nb_services.h", "platform/web/links.mjs",
-    *(f"platform/macos/native/nb_{n}.m" for n in ("services", "links", "launch", "notify", "indicators")),
-    *(f"platform/windows/native/nb_win_{n}.cpp" for n in ("services", "links", "launch", "notify", "indicators")),
+    *(f"platform/macos/native/nb_{n}.m" for n in ("services", "links", "launch", "notify", "indicators", "settings")),
+    *(f"platform/windows/native/nb_win_{n}.cpp" for n in ("services", "links", "launch", "notify", "indicators", "settings")),
     *(f"packages/nativebit/{p}/{n}" for p, src in (
+        ("services/settings", "settings"), ("platform/services/settings", "settings"), ("platform/web_services/settings", "settings"),
         ("services/launch", "launch"), ("platform/services/launch", "launch"), ("platform/web_services/launch", "launch"),
         ("services", "port"), ("services/links", "links"), ("platform/services", "desktop"),
         ("platform/services/links", "links"), ("platform/web_services/links", "links"),

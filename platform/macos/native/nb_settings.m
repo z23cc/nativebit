@@ -1,0 +1,76 @@
+#import <AppKit/AppKit.h>
+#import "nb_internal.h"
+
+int32_t nb_settings_read(uint16_t *buf, int32_t cap) {
+  @autoreleasepool {
+    NSLocale *locale = NSLocale.currentLocale;
+    NSArray *languages = NSLocale.preferredLanguages;
+    NSString *region = [locale objectForKey:NSLocaleCountryCode] ?: @"";
+    NSString *hours = [NSDateFormatter dateFormatFromTemplate:@"j" options:0 locale:locale];
+    BOOL hour24 = [hours rangeOfCharacterFromSet:
+        [NSCharacterSet characterSetWithCharactersInString:@"Hk"]].location != NSNotFound;
+    NSInteger day = (NSCalendar.currentCalendar.firstWeekday + 5) % 7 + 1;
+    NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
+    long scale = 100;
+    if (@available(macOS 11.0, *)) {
+      NSFont *font = [NSFont preferredFontForTextStyle:NSFontTextStyleBody options:@{}];
+      if (font.pointSize > 0) scale = lround(100 * font.pointSize / NSFont.systemFontSize);
+    }
+    NSString *text = [NSString stringWithFormat:@"%@\n%@\n%ld\n%d\n%ld\n%d\n%d",
+      [languages componentsJoinedByString:@","], region, (long)day, hour24, scale,
+      workspace.accessibilityDisplayShouldReduceMotion, workspace.accessibilityDisplayShouldIncreaseContrast];
+    if ((NSInteger)text.length > cap) return 0;
+    [text getCharacters:buf range:NSMakeRange(0, text.length)];
+    return (int32_t)text.length;
+  }
+}
+
+@interface NbSettings : NSObject
+@property(nonatomic, weak) NbAppContext *app;
+@property(nonatomic) BOOL dirty;
+@end
+@implementation NbSettings
+- (void)changed:(NSNotification *)note {
+  (void)note;
+  if (!NSThread.isMainThread) {
+    [self performSelectorOnMainThread:@selector(changed:) withObject:nil waitUntilDone:NO];
+    return;
+  }
+  NbAppContext *app = self.app;
+  if (app && !self.dirty) {
+    self.dirty = YES;
+    nb_apple_notify_surface_changed(app);
+  }
+}
+@end
+
+int64_t nb_settings_start(int64_t handle) {
+  @autoreleasepool {
+    NbSettings *s = [NbSettings new];
+    s.app = (__bridge NbAppContext *)(void *)(uintptr_t)handle;
+    s.dirty = YES;
+    for (NSString *name in @[NSCurrentLocaleDidChangeNotification, NSApplicationDidBecomeActiveNotification,
+                            NSUserDefaultsDidChangeNotification]) {
+      [NSNotificationCenter.defaultCenter addObserver:s selector:@selector(changed:) name:name object:nil];
+    }
+    [NSWorkspace.sharedWorkspace.notificationCenter addObserver:s selector:@selector(changed:)
+       name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification object:nil];
+    return (int64_t)(uintptr_t)(__bridge_retained void *)s;
+  }
+}
+
+int32_t nb_settings_take(int64_t handle) {
+  NbSettings *s = (__bridge NbSettings *)(void *)(uintptr_t)handle;
+  BOOL dirty = s.dirty;
+  s.dirty = NO;
+  return dirty;
+}
+
+void nb_settings_stop(int64_t handle) {
+  @autoreleasepool {
+    NbSettings *s = (__bridge_transfer NbSettings *)(void *)(uintptr_t)handle;
+    s.app = nil;
+    [NSNotificationCenter.defaultCenter removeObserver:s];
+    [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:s];
+  }
+}

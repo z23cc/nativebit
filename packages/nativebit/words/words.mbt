@@ -6,7 +6,15 @@ pub fn for_language(
 ) -> (@widgets.WidgetText, String) -> String {
   (key, english) => {
     let tag = language().to_lower().replace_all(old="_", new="-")
-    if tag == "zh-hans" || tag.has_prefix("zh-hans-") {
+    if tag == "zh-hans" ||
+      tag.has_prefix("zh-hans-") ||
+      tag == "zh-cn" ||
+      tag.has_prefix("zh-cn-") ||
+      tag == "zh-sg" ||
+      tag.has_prefix("zh-sg-") ||
+      tag == "zh-my" ||
+      tag.has_prefix("zh-my-") ||
+      tag == "zh" {
       return match key {
         CommandTitle => "命令面板"
         SearchPrompt => "输入命令"
@@ -220,7 +228,14 @@ pub fn for_language(
         UnclosedDelimiter => "括号未闭合"
       }
     }
-    if tag == "zh-hant" || tag.has_prefix("zh-hant-") {
+    if tag == "zh-hant" ||
+      tag.has_prefix("zh-hant-") ||
+      tag == "zh-tw" ||
+      tag.has_prefix("zh-tw-") ||
+      tag == "zh-hk" ||
+      tag.has_prefix("zh-hk-") ||
+      tag == "zh-mo" ||
+      tag.has_prefix("zh-mo-") {
       return match key {
         CommandTitle => "命令面板"
         SearchPrompt => "輸入命令"

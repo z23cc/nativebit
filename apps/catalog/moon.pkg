@@ -20,6 +20,7 @@ import {
   "z23cc/nativebit/services/links",
   "z23cc/nativebit/services/notify",
   "z23cc/nativebit/services/indicators",
+  "z23cc/nativebit/services/settings",
   "z23cc/nativebit/vector",
   "z23cc/nativebit/terminal",
   "z23cc/nativebit/widgets",

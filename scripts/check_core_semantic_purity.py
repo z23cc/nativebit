@@ -36,6 +36,7 @@ PURE_PACKAGES = (
     f"{SDK}/services/launch",
     f"{SDK}/services/notify",
     f"{SDK}/services/indicators",
+    f"{SDK}/services/settings",
     f"{SDK}/signal",
     f"{SDK}/signal_work",
     "tests/regression",

@@ -80,4 +80,67 @@ fn system_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
       d.note(sc, body, () => state.get())
     },
   )
+  let tw : @settings.Snapshot = {
+    languages: ["zh-TW"],
+    region: "TW",
+    first_day: 7,
+    hour24: false,
+    text_scale: 1.0,
+    reduced_motion: false,
+    increased_contrast: false,
+  }
+  let de : @settings.Snapshot = {
+    languages: ["de-DE"],
+    region: "DE",
+    first_day: 1,
+    hour24: true,
+    text_scale: 1.25,
+    reduced_motion: true,
+    increased_contrast: true,
+  }
+  let source = @settings.Source::new(tw)
+  let prefs = source.watch(sc)
+  d.section(
+    sc,
+    page,
+    "Window preferences",
+    "Switch profiles here without changing the system.",
+    body => {
+      let row = d.line(sc, body)
+      for i, item in [tw, de] {
+        d.ui.button(
+          sc,
+          row,
+          31308UL + i.to_uint64(),
+          () => item.languages[0],
+          () => source.publish(item),
+          enabled=() => prefs.region.get() != item.region,
+        )
+        |> ignore
+      }
+      d.note(sc, body, () => {
+        let day = if prefs.first_day.get() == 7 { "Sun" } else { "Mon" }
+        let clock = if prefs.hour24.get() { "24h" } else { "12h" }
+        let size = (prefs.text_scale.get() * 100).to_int()
+        "\{prefs.region.get()} · \{day} · \{clock} · \{size}%"
+      })
+      d.note(sc, body, () => {
+        let motion = if prefs.reduced_motion.get() {
+          "Reduced motion"
+        } else {
+          "Full motion"
+        }
+        let contrast = if prefs.increased_contrast.get() {
+          "High contrast"
+        } else {
+          "Normal contrast"
+        }
+        "\{motion} · \{contrast}"
+      })
+      let ui = d.ui.with_words(
+        @words.for_language(() => prefs.languages.get()[0]),
+      )
+      ui.copy_button(sc, row, 31310UL, () => prefs.languages.get()[0]) |> ignore
+    },
+  )
 }

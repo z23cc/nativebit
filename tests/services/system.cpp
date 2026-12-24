@@ -24,6 +24,22 @@ extern "C" void nb_links_send(int64_t, int32_t, int, const char16_t *, int);
 extern "C" int nb_notify_init(const char16_t *, int);
 extern "C" int nb_indicate(int64_t, uint32_t, int, int);
 
+extern "C" int32_t nb_settings_read(uint16_t *, int32_t);
+extern "C" int64_t nb_settings_start(int64_t);
+extern "C" int32_t nb_settings_take(int64_t);
+extern "C" void nb_settings_stop(int64_t);
+
+static void settings(int64_t app) {
+  auto handle = nb_settings_start(app);
+  assert(handle && nb_settings_take(handle));
+  assert(!nb_settings_take(handle));
+  uint16_t buf[32768];
+  assert(!nb_settings_read(buf, 1));
+  int n = nb_settings_read(buf, 32768);
+  assert(n > 0 && n <= 32768 && std::count(buf, buf + n, 10) == 6);
+  nb_settings_stop(handle);
+}
+
 using namespace std::chrono;
 namespace fs = std::filesystem;
 
@@ -140,6 +156,7 @@ int main(int argc, char **argv) {
   (void)argc;
   (void)argv;
 #endif
+  settings(app);
   wake(app, q, 1);
   auto win = nb_host_window_create(app, nullptr, 0, 240, 200);
   assert(win);

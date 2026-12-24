@@ -12,7 +12,15 @@ pub fn Texts::new(language : () -> String) -> Texts {
 pub fn Texts::preferred(tags : Array[String]) -> String {
   for tag in tags {
     let code = tag.to_lower().replace_all(old="_", new="-")
-    if code == "zh-hans" || code.has_prefix("zh-hans-") {
+    if code == "zh-hans" ||
+      code.has_prefix("zh-hans-") ||
+      code == "zh-cn" ||
+      code.has_prefix("zh-cn-") ||
+      code == "zh-sg" ||
+      code.has_prefix("zh-sg-") ||
+      code == "zh-my" ||
+      code.has_prefix("zh-my-") ||
+      code == "zh" {
       return "zh-hans"
     }
     if code == "ar" || code.has_prefix("ar-") {
@@ -31,7 +39,15 @@ pub fn Texts::preferred(tags : Array[String]) -> String {
 ///|
 pub fn Texts::files(self : Texts, count~ : Int32) -> String {
   let _lang = (self.0)().to_lower().replace_all(old="_", new="-")
-  if _lang == "zh-hans" || _lang.has_prefix("zh-hans-") {
+  if _lang == "zh-hans" ||
+    _lang.has_prefix("zh-hans-") ||
+    _lang == "zh-cn" ||
+    _lang.has_prefix("zh-cn-") ||
+    _lang == "zh-sg" ||
+    _lang.has_prefix("zh-sg-") ||
+    _lang == "zh-my" ||
+    _lang.has_prefix("zh-my-") ||
+    _lang == "zh" {
     return "\{count} 个文件已就绪"
   }
   if _lang == "ar" || _lang.has_prefix("ar-") {
@@ -59,7 +75,15 @@ pub fn Texts::files(self : Texts, count~ : Int32) -> String {
 ///|
 pub fn Texts::greeting(self : Texts, name~ : String) -> String {
   let _lang = (self.0)().to_lower().replace_all(old="_", new="-")
-  if _lang == "zh-hans" || _lang.has_prefix("zh-hans-") {
+  if _lang == "zh-hans" ||
+    _lang.has_prefix("zh-hans-") ||
+    _lang == "zh-cn" ||
+    _lang.has_prefix("zh-cn-") ||
+    _lang == "zh-sg" ||
+    _lang.has_prefix("zh-sg-") ||
+    _lang == "zh-my" ||
+    _lang.has_prefix("zh-my-") ||
+    _lang == "zh" {
     return "你好，\{name}"
   }
   if _lang == "ar" || _lang.has_prefix("ar-") {

@@ -388,6 +388,8 @@ test "page 313 exercises all four simulated operations without a native adapter"
       (31305UL, "Permission granted"),
       (31306UL, "Notice sent"),
       (31307UL, "Badge 3 · Progress 50%"),
+      (31309UL, "DE · Mon · 24h · 125%"),
+      (31308UL, "TW · Sun · 12h · 100%"),
     ] {
     assert_true(driver.focus_id(scene.find_unique_by_key(key)))
     driver.push_key(@signal.KeyInput::key(@engine.vk_return)) |> ignore

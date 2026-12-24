@@ -112,13 +112,28 @@ def expression(value, tag, plural, args, used):
     return f"match texts_{family}(count) {{\n" + "\n".join(cases) + "\n_ => " + texts[-1] + "\n}"
 
 
+SCRIPTS = {"zh-hans": ("zh-cn", "zh-sg", "zh-my"), "zh-hant": ("zh-tw", "zh-hk", "zh-mo")}
+
+
+def specificity(tag):
+    # Prefer the app's regional catalog, then the inferred script, then plain zh.
+    return 4 if tag in SCRIPTS else len(tag)
+
+
+def language_test(var, tag):
+    tests = [f'{var} == "{t}" || {var}.has_prefix("{t}-")' for t in (tag, *SCRIPTS.get(tag, ()))]
+    if tag == "zh-hans":
+        tests.append(f'{var} == "zh"')
+    return " || ".join(tests)
+
+
 def generate(catalogs):
     lines = [HEADER, "///|", "struct Texts(() -> String)", "///|",
              "pub fn Texts::new(language : () -> String) -> Texts { Texts(language) }",
              "///|", "pub fn Texts::preferred(tags : Array[String]) -> String {",
              "for tag in tags {", 'let code = tag.to_lower().replace_all(old="_", new="-")']
-    for tag in sorted(catalogs, key=len, reverse=True):
-        lines.append(f'if code == "{tag}" || code.has_prefix("{tag}-") {{ return "{tag}" }}')
+    for tag in sorted(catalogs, key=specificity, reverse=True):
+        lines.append(f'if {language_test("code", tag)} {{ return "{tag}" }}')
     lines.extend(["}", '"en"', "}"])
     used = set()
     for key, en in sorted(catalogs["en"].items()):
@@ -147,8 +162,8 @@ def generate(catalogs):
         fallback = values.pop("en")
         if values:
             lines.append('let _lang = (self.0)().to_lower().replace_all(old="_", new="-")')
-            for tag in sorted(values, key=len, reverse=True):
-                lines.append(f'if _lang == "{tag}" || _lang.has_prefix("{tag}-") {{ return {values[tag]} }}')
+            for tag in sorted(values, key=specificity, reverse=True):
+                lines.append(f'if {language_test("_lang", tag)} {{ return {values[tag]} }}')
         else:
             lines.append("(self.0)() |> ignore")
         lines.extend([fallback, "}"])

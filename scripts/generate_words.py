@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import re
 
-from generate_texts import expression, finish, unique
+from generate_texts import expression, finish, language_test, unique
 
 ROOT = Path(__file__).resolve().parents[1] / "packages/nativebit"
 WORDS = ROOT / "words"
@@ -30,7 +30,7 @@ def generate():
         if diff:
             raise ValueError(f"{locale}: missing or unknown keys {sorted(diff)}")
         code = locale.lower()
-        lines.append(f'if tag=="{code}" || tag.has_prefix("{code}-") {{ return match key {{')
+        lines.append(f'if {language_test("tag", code)} {{ return match key {{')
         for key, types in cases.items():
             args = ARGS[types].split()
             pattern = key + ("(" + ", ".join(args) + ")" if args else "")

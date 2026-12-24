@@ -662,6 +662,12 @@ LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   if (win == nullptr || !win->alive || win->app == nullptr) {
     return DefWindowProcW(hwnd, msg, wp, lp);
   }
+  if (win->app->watch_settings && (msg == WM_SETTINGCHANGE ||
+      msg == WM_THEMECHANGED || (msg == WM_ACTIVATEAPP && wp))) {
+    win->app->settings_dirty = true;
+    win->app->service_ready.store(true);
+    nb_win_ledger_wake_ui(win->app);
+  }
   if (msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL ||
       msg == WM_KILLFOCUS || msg == WM_CANCELMODE || msg == WM_IME_STARTCOMPOSITION ||
       msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN ||

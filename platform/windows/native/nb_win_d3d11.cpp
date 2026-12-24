@@ -26,7 +26,7 @@ constexpr uint32_t kMaxTexture = D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
 constexpr size_t kMaxClipDepth = 64;
 constexpr DXGI_FORMAT kColor = DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
 
-enum Pipeline : unsigned { Quad, Glyph, Icon, Surface, Fill, PipelineCount };
+enum Pipeline : unsigned { Quad, Glyph, Icon, Surface, Fill, GlyphFill, PipelineCount };
 
 struct ClipUniform {
   uint32_t count = 0;
@@ -91,7 +91,7 @@ cbuffer FillUniform : register(b2) {
   float fill_f4;
   uint fill_shape;
   uint fill_count;
-  uint fill_pad;
+  uint fill_on_border;
   float4 fill_offsets[2];
   float4 fill_colors[8];
 };
@@ -158,13 +158,13 @@ float shadow_erf(float x) {
                    - 0.284496736) * t + 0.254829592) * t * exp(-ax * ax);
   return x < 0.0 ? -y : y;
 }
-// The box at `p`, body, border and shadow, with the straight sRGB `fill` for its body.
-float4 shade_box(Instance q, float2 p, float4 fill) {
+// The box at `p`, body, border and shadow. `fill` and `border` are straight sRGB.
+float4 shade_box(Instance q, float2 p, float4 fill, float4 border) {
   float sd = distance_to_rect(p, q.rect, q.radii);
   float body = saturate(0.5 - sd);
   float inner = saturate(0.5 - sd - max(q.border_width, 0.0));
   float4 c = premul(fill, inner) +
-             premul(unpack_rgba(q.border), max(0.0, body - inner));
+             premul(border, max(0.0, body - inner));
   if ((q.shadow >> 24) != 0u && body < 1.0) {
     float sh = distance_to_rect(p - float2(q.shadow_dx, q.shadow_dy), q.rect, q.radii);
     float cov = 1.0 - smoothstep(-0.5, 0.5, sh);
@@ -178,7 +178,7 @@ float4 shade_box(Instance q, float2 p, float4 fill) {
 float4 ps_quad(Varying input) : SV_Target {
   Instance q = instances[input.index];
   float2 p = input.pos.xy;
-  return shade_box(q, p, unpack_rgba(q.fill)) * clip_mask(p);
+  return shade_box(q, p, unpack_rgba(q.fill), unpack_rgba(q.border)) * clip_mask(p);
 }
 // How much of a stripe pattern lies between 0 and `x`.
 float stripe_length(float x) {
@@ -228,11 +228,25 @@ float4 fill_color(float t) {
 float4 ps_fill(Varying input) : SV_Target {
   Instance q = instances[input.index];
   float2 p = input.pos.xy;
-  float4 fill = fill_color(fill_place(p - (q.rect.xy + q.rect.zw * 0.5)));
-  return shade_box(q, p, fill) * clip_mask(p);
+  float4 color = fill_color(fill_place(p - (q.rect.xy + q.rect.zw * 0.5)));
+  float4 fill = unpack_rgba(q.fill);
+  float4 border = unpack_rgba(q.border);
+  if (fill_on_border != 0u) {
+    border = color;
+  } else {
+    fill = color;
+  }
+  return shade_box(q, p, fill, border) * clip_mask(p);
 }
 float2 atlas_uv(float2 p, Instance q) {
   return lerp(q.uv.xy, q.uv.zw, saturate((p - q.rect.xy) / q.rect.zw));
+}
+// A glyph pixel covered by `coverage` in the straight sRGB `fg`.
+float4 shade_glyph(float coverage, float4 fg, float opacity) {
+  float3 rgb = linear_rgb(fg.rgb);
+  float gamma = lerp(0.46, 1.0, smoothstep(0.0, 0.5, dot(rgb, float3(0.2126, 0.7152, 0.0722))));
+  float a = pow(max(coverage, 0.0), gamma) * fg.a * opacity;
+  return float4(rgb * a, a);
 }
 float4 ps_glyph(Varying input) : SV_Target {
   Instance q = instances[input.index];
@@ -242,11 +256,14 @@ float4 ps_glyph(Varying input) : SV_Target {
   if (q.mode != 0u) {
     return texel * opacity;
   }
-  float4 fg = unpack_rgba(q.fill);
-  float3 rgb = linear_rgb(fg.rgb);
-  float gamma = lerp(0.46, 1.0, smoothstep(0.0, 0.5, dot(rgb, float3(0.2126, 0.7152, 0.0722))));
-  float a = pow(max(texel.r, 0.0), gamma) * fg.a * opacity;
-  return float4(rgb * a, a);
+  return shade_glyph(texel.r, unpack_rgba(q.fill), opacity);
+}
+// Text under a fill. `tex_size` is where the places of the fill are counted from.
+float4 ps_glyph_fill(Varying input) : SV_Target {
+  Instance q = instances[input.index];
+  float2 p = input.pos.xy;
+  float coverage = image.Sample(linear_clamp, atlas_uv(p, q)).r;
+  return shade_glyph(coverage, fill_color(fill_place(p - q.tex_size)), q.opacity * clip_mask(p));
 }
 float4 ps_icon(Varying input) : SV_Target {
   Instance q = instances[input.index];
@@ -377,7 +394,7 @@ struct Batch {
   uint32_t first = 0;
   uint32_t count = 0;
   Pipeline pipeline = Quad;
-  uint32_t fill = 0; // of FrameDraws::fills, for Pipeline::Fill
+  uint32_t fill = 0; // of FrameDraws::fills, for Pipeline::Fill and GlyphFill
 };
 
 template <typename T> T read_wire(const void *bytes) {
@@ -560,14 +577,18 @@ int32_t validate(const uint8_t *base, int32_t base_len, const uint8_t *extra, in
     }
     case NB_EXT_FILL_QUAD: {
       caps |= NB_CAP_BOX_FILL;
-      if (cmd.tag != NB_CMD_DRAW_QUAD_RANGE || cmd.w2 != 1) {
+      NbBoxFill fill;
+      if (nb_read_box_fill(packet.extra, &packet.sidecar, &entry, cmd.tag, next_stop, &fill) == 0) {
         return NB_SUBMIT_UNSUPPORTED_FEATURE;
       }
-      const auto q = record<NbQuad>(packet.quads, cmd.w1);
-      NbBoxFill fill;
-      if (q.w <= 0.0f || q.h <= 0.0f ||
-          nb_read_box_fill(packet.extra, &packet.sidecar, &entry, next_stop, &fill) == 0) {
-        return NB_SUBMIT_UNSUPPORTED_FEATURE;
+      if (cmd.tag == NB_CMD_DRAW_QUAD_RANGE) {
+        const auto q = cmd.w2 == 1 ? record<NbQuad>(packet.quads, cmd.w1) : NbQuad{};
+        if (q.w <= 0.0f || q.h <= 0.0f) {
+          return NB_SUBMIT_UNSUPPORTED_FEATURE;
+        }
+      }
+      if (cmd.tag == NB_CMD_DRAW_SHAPE || fill.on_border != 0) {
+        caps |= NB_CAP_INK_FILL;
       }
       next_stop += fill.count;
       break;
@@ -738,7 +759,8 @@ bool make_pipelines(NbWinD3D11State &d) {
                                           d.vertex.GetAddressOf()))) {
     return false;
   }
-  const char *const entries[] = {"ps_quad", "ps_glyph", "ps_icon", "ps_surface", "ps_fill"};
+  const char *const entries[] = {"ps_quad",    "ps_glyph", "ps_icon",
+                                 "ps_surface", "ps_fill",  "ps_glyph_fill"};
   for (unsigned i = 0; i < PipelineCount; ++i) {
     code.Reset();
     if (!compile(entries[i], "ps_5_0", code) ||
@@ -920,7 +942,7 @@ struct FrameDraws {
 
 void batch_draw(FrameDraws &frame, size_t first, Pipeline pipeline,
                 const ComPtr<ID3D11ShaderResourceView> &view, const D3D11_RECT &scissor,
-                const ClipUniform &clip) {
+                const ClipUniform &clip, uint32_t fill = 0) {
   if (frame.instances.size() == first) {
     return;
   }
@@ -928,7 +950,7 @@ void batch_draw(FrameDraws &frame, size_t first, Pipeline pipeline,
   if (!frame.batches.empty()) {
     auto &last = frame.batches.back();
     const auto clip_bytes = 16U + static_cast<size_t>(clip.count) * sizeof(clip.rect[0]);
-    if (last.pipeline == pipeline && last.view.Get() == view.Get() &&
+    if (last.pipeline == pipeline && last.fill == fill && last.view.Get() == view.Get() &&
         std::memcmp(&last.scissor, &scissor, sizeof(scissor)) == 0 &&
         std::memcmp(&last.clip, &clip, clip_bytes) == 0 &&
         std::memcmp(last.clip.radii, clip.radii, clip_bytes - 16U) == 0) {
@@ -936,7 +958,8 @@ void batch_draw(FrameDraws &frame, size_t first, Pipeline pipeline,
       return;
     }
   }
-  frame.batches.push_back({view, scissor, clip, static_cast<uint32_t>(first), count, pipeline, 0});
+  frame.batches.push_back(
+      {view, scissor, clip, static_cast<uint32_t>(first), count, pipeline, fill});
 }
 
 bool prepare_draws(NbWinAppContext *app, const Packet &p, FrameDraws &frame,
@@ -984,11 +1007,24 @@ bool prepare_draws(NbWinAppContext *app, const Packet &p, FrameDraws &frame,
                                      p.header.scale_factor, glyphs)) {
         return false;
       }
+      const auto fill_index = static_cast<uint32_t>(frame.fills.size());
+      NbBoxFill fill{};
+      const bool filled =
+          e.kind == NB_EXT_FILL_QUAD &&
+          nb_read_box_fill(p.extra, &p.sidecar, &e, cmd.tag, e.p[1], &fill) != 0;
+      if (filled) {
+        frame.fills.push_back(fill);
+      }
       for (const auto &g : glyphs) {
         const size_t position = frame.instances.size();
         append_atlas(frame.instances, g, g.tint, opacity(cmd.w7 & 0xFFFFU), nullptr);
         if (snapshot) snapshot->ink[i].include(snapshot->bounds(frame.instances.back().quad));
-        batch_draw(frame, position, Glyph, g.view, scissor, clip);
+        if (filled && !g.color && !g.own_tint) {
+          std::memcpy(frame.instances.back().texture_size, &cmd.w4, 2 * sizeof(float));
+          batch_draw(frame, position, GlyphFill, g.view, scissor, clip, fill_index);
+        } else {
+          batch_draw(frame, position, Glyph, g.view, scissor, clip);
+        }
       }
       continue;
     }
@@ -1020,7 +1056,7 @@ bool prepare_draws(NbWinAppContext *app, const Packet &p, FrameDraws &frame,
     }
     if (e.kind == NB_EXT_FILL_QUAD) {
       NbBoxFill fill;
-      if (nb_read_box_fill(p.extra, &p.sidecar, &e, e.p[1], &fill) != 0) {
+      if (nb_read_box_fill(p.extra, &p.sidecar, &e, cmd.tag, e.p[1], &fill) != 0) {
         DrawInstance draw{};
         draw.quad = record<NbQuad>(p.quads, cmd.w1);
         frame.instances.push_back(draw);
@@ -1180,7 +1216,7 @@ int32_t render(NbWinAppContext *app, const Target &target, const Packet &p,
       const DrawUniform u{w, h, batch.first, batch.pipeline};
       ctx->UpdateSubresource(d.draw_uniform.Get(), 0, nullptr, &u, 0, 0);
       ctx->UpdateSubresource(d.clip_uniform.Get(), 0, nullptr, &batch.clip, 0, 0);
-      if (batch.pipeline == Fill) {
+      if (batch.pipeline == Fill || batch.pipeline == GlyphFill) {
         ctx->UpdateSubresource(d.fill_uniform.Get(), 0, nullptr, &frame.fills[batch.fill], 0, 0);
       }
       ctx->RSSetScissorRects(1, &scissor);

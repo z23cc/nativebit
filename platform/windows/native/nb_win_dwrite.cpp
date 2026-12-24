@@ -688,11 +688,12 @@ std::vector<ColorRange> run_colors(const Fonts &fonts, int32_t length) {
   return colors;
 }
 
-uint32_t color_at(const Shape &shape, int32_t position, uint32_t fallback) {
+// The range with a color of its own at `position`, or none.
+const ColorRange *color_at(const Shape &shape, int32_t position) {
   const auto it =
       std::upper_bound(shape.colors.begin(), shape.colors.end(), position,
                        [](int32_t at, const ColorRange &range) { return at < range.end; });
-  return it != shape.colors.end() && it->start <= position ? it->rgba : fallback;
+  return it != shape.colors.end() && it->start <= position ? &*it : nullptr;
 }
 
 bool make_page(ID3D11Device *device, UINT dim, bool color, AtlasPage &page) {
@@ -1612,7 +1613,9 @@ bool nb_win_dwrite_shape_quads(NbWinAppContext *app, ID3D11Device *device,
         quad.rect[1] = baseline + std::round(glyph.origin.y * scale) + quad.rect[1] * factor;
         quad.rect[2] *= factor;
         quad.rect[3] *= factor;
-        quad.tint = color_at(shape, std::min(glyph.position, last), cmd.w6);
+        const auto *own = color_at(shape, std::min(glyph.position, last));
+        quad.tint = own ? own->rgba : cmd.w6;
+        quad.own_tint = own != nullptr;
         out.push_back(std::move(quad));
       }
     }

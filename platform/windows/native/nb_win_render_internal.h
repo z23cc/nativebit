@@ -12,6 +12,7 @@ struct NbWinAtlasQuad {
   float uv[4]{};
   bool color = false;
   uint32_t tint = 0;
+  bool own_tint = false; // from a range with a color of its own, not from the command
 };
 
 // The caller holds render_lock throughout preflight and atlas resolution.

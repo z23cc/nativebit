@@ -210,8 +210,9 @@ void test_png(int64_t target) {
 }
 
 std::vector<uint8_t> fill_sidecar(const NbSidecarEntry &entry,
-                                  const std::vector<NbSidecarStop> &stops) {
-  auto extra = sidecar(NB_CAP_BOX_FILL, 0, {entry});
+                                  const std::vector<NbSidecarStop> &stops,
+                                  uint32_t caps = NB_CAP_BOX_FILL) {
+  auto extra = sidecar(caps, 0, {entry});
   for (const auto &stop : stops) {
     append(extra, stop);
   }
@@ -777,6 +778,90 @@ void test_styled_colors(int64_t app, int64_t target) {
   release(app, fresh.id);
 }
 
+// A fill over the border of a quad and over the glyphs of a shape.
+void test_ink_fill(int64_t app, int64_t target) {
+  constexpr uint32_t caps = NB_CAP_BOX_FILL | NB_CAP_INK_FILL;
+  constexpr uint32_t red = rgba(255, 0, 0), blue = rgba(0, 0, 255), body = rgba(51, 102, 153);
+  const auto ramp = [](double t) {
+    return rgba(static_cast<uint32_t>(std::round(255 * (1 - t))), 0,
+                static_cast<uint32_t>(std::round(255 * t)));
+  };
+  const auto refuses = [&](const std::vector<uint8_t> &base, const std::vector<uint8_t> &extra,
+                           size_t at, uint32_t word) {
+    auto bad = extra;
+    std::memcpy(bad.data() + at, &word, sizeof(word));
+    CHECK(submit(target, base, bad) == NB_SUBMIT_UNSUPPORTED_FEATURE);
+  };
+
+  auto framed = quad(8, 8, 32, 32, body);
+  framed.border_rgba = rgba(0, 255, 0);
+  framed.border_width = 3;
+  auto base = base_packet(0xffffffffU, {draw_quads(0)}, {framed});
+  NbSidecarEntry entry{
+      0, NB_EXT_FILL_QUAD, {0x200U | NB_FILL_LINEAR, 0, bits(0.5f), bits(1.0f / 32)}};
+  entry.p[7] = NB_FILL_ON_BORDER;
+  auto extra = fill_sidecar(entry, {{0.0f, red}, {1.0f, blue}}, caps);
+  CHECK(submit(target, base, extra) == NB_SUBMIT_ACCEPTED);
+  pixel(target, 24, 24, body);
+  for (const int x : {9, 20, 30, 38}) {
+    pixel(target, x, 9, ramp((x - 7.5) / 32));
+    pixel(target, x, 38, ramp((x - 7.5) / 32));
+  }
+  refuses(base, extra, 12, NB_CAP_BOX_FILL);
+  refuses(base, extra, 68, 2);
+
+  // An emoji and a range with a color of its own, between letters that take the fill.
+  constexpr uint16_t text[]{'M', 'H', 0xD83D, 0xDE00, 'M', 'H'};
+  const auto s =
+      shape_styled(app, text, 24.0f, -1.0f, {kMono, 0, 4, 5, kMono | kColored, bits(1.0f), red});
+  const auto read = [&] {
+    std::vector<uint8_t> pixels(static_cast<size_t>(kWidth * kHeight * 4));
+    CHECK(nb_host_offscreen_read_rgba(target, pixels.data(), length(pixels)) == length(pixels));
+    return pixels;
+  };
+  auto cmd = draw_shape(s.id, s.lines, 8.25f, 8);
+  cmd.w7 = 40000;
+  const uint32_t tints[] = {rgba(20, 40, 120), rgba(250, 230, 120, 140)};
+  entry.p[7] = 0;
+  for (const uint32_t tint : tints) {
+    cmd.w6 = tint;
+    CHECK(submit(target, base_packet(0xffffffffU, {cmd}, {})) == NB_SUBMIT_ACCEPTED);
+    const auto flat = read();
+    cmd.w6 = rgba(0, 0, 0);
+    CHECK(submit(target, base_packet(0xffffffffU, {cmd}, {}),
+                 fill_sidecar(entry, {{0.0f, tint}, {1.0f, tint}}, caps)) == NB_SUBMIT_ACCEPTED);
+    const auto filled = read();
+    for (size_t i = 0; i < flat.size(); ++i) {
+      CHECK(std::abs(flat[i] - filled[i]) <= 1);
+    }
+  }
+
+  // Where flat white text covers all of a pixel, the fill is all there is.
+  cmd.w6 = 0xffffffffU;
+  cmd.w7 = 65535;
+  base = base_packet(rgba(0, 0, 0), {cmd}, {});
+  CHECK(submit(target, base) == NB_SUBMIT_ACCEPTED);
+  const auto flat = read();
+  entry.p[2] = 0;
+  entry.p[3] = bits(1.0f / 128);
+  extra = fill_sidecar(entry, {{0.0f, red}, {1.0f, blue}}, caps);
+  CHECK(submit(target, base, extra) == NB_SUBMIT_ACCEPTED);
+  int covered = 0;
+  for (int y = 0; y < kHeight; ++y) {
+    for (int x = 0; x < kWidth; ++x) {
+      const auto *p = flat.data() + 4 * (y * kWidth + x);
+      if (p[0] == 255 && p[1] == 255 && p[2] == 255) {
+        pixel(target, x, y, ramp((x + 0.5 - 8.25) / 128));
+        ++covered;
+      }
+    }
+  }
+  CHECK(covered > 40);
+  refuses(base, extra, 12, NB_CAP_BOX_FILL);
+  refuses(base, extra, 68, NB_FILL_ON_BORDER);
+  release(app, s.id);
+}
+
 void test_styled_ellipsis(int64_t app) {
   constexpr uint16_t text[]{'a', 'b', 'c', 'd', ' ', 'a', 'b', 'c', 'd', ' ', 'a', 'b',
                             'c', 'd', ' ', 'a', 'b', 'c', 'd', ' ', 'a', 'b', 'c', 'd'};
@@ -1103,6 +1188,7 @@ int main() {
   test_zoom(app, target);
   test_styled_fonts(app);
   test_styled_colors(app, target);
+  test_ink_fill(app, target);
   test_styled_ellipsis(app);
   test_styled_cut_state(app);
   test_right_to_left_cut(app);

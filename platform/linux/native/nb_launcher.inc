@@ -46,6 +46,16 @@ extern "C" int nb_tasks(int64_t,const uint8_t *menu,int n) {
       !g_key_file_load_from_file(file,path.c_str(),G_KEY_FILE_KEEP_COMMENTS,nullptr) ||
       !g_key_file_get_boolean(file,group,"X-NativeBit",nullptr)) return 0;
   auto exe=command();
+  g_autofree char *entry=g_key_file_get_string(file,group,"Exec",nullptr);
+  g_auto(GStrv) args=nullptr;
+  if (entry && g_shell_parse_argv(entry,nullptr,&args,nullptr) && g_path_is_absolute(args[0])) {
+    exe="\"";
+    for (char c:std::string(args[0])) {
+      if (strchr("\\\"`$",c)) exe+='\\';
+      exe+=c;
+    }
+    exe+='"';
+  }
   if (exe.empty()) return 0;
   std::vector<TrayRow> rows;
   if (!menu_rows(menu,n,rows)) return 0;

@@ -91,6 +91,8 @@ Web 入口导入 `z23cc/nativebit/platform/web_services/links` 为 `@web_links`�
 
 [Linux](linux.md#启动与关联) 从程序旁的 `nativebit.info` 读取应用信息，使用会话 D-Bus 转交 Args。无参数再次启动还会发出 Reopen。URL 和文件参数与 Windows 相同。
 
+Linux 的系统保活使用 login1 的 `sleep` 阻止锁，也会阻止用户主动请求的睡眠。macOS 和 Windows 仅阻止空闲睡眠。
+
 共享应用导入 `z23cc/nativebit/services/launch`，接收 `@services.Events[@launch.Arrival]`。桌面入口另导入 `z23cc/nativebit/platform/services/launch` 为 `@startup`。先选主，再创建宿主和窗口。将下例的 `run` 换成应用入口，向 `run_signal` 或 `run_signal_windows` 传递 `services=h => session.attach(h)`。在窗口挂载时订阅，用 `scope.on_cleanup((events.listen)(on_arrival))` 解除订阅。
 
 ```moonbit

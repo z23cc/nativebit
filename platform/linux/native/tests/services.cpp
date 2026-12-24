@@ -189,7 +189,7 @@ static void services(int64_t app) {
 
 int main(int argc,char **argv) {
   if (argc>1 && !strcmp(argv[1],"proc-helper")) return proc_test::helper(argc,argv);
-  if (g_getenv("NB_TEST_SECOND") || (argc>1 && !strcmp(argv[1],"--nb-file"))) return nb_launch_start(u"org.notes",9)==-1 ? 0 : 1;
+  if (g_getenv("NB_TEST_SECOND") || (argc>1 && !strcmp(argv[1],"--nb-file"))) return nb_launch_start(std::u16string(80,u'x').c_str(),80)==-1 ? 0 : 1;
   files(argv[0]);
   g_set_prgname("NativeBit");
   auto app=nb_host_app_create();

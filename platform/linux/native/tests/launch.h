@@ -27,7 +27,7 @@ static void launch(const char *exe,int64_t app) {
   auto ends=[](std::u16string s,std::u16string suffix) {
     return s.size()>=suffix.size() && s.compare(s.size()-suffix.size(),suffix.size(),suffix)==0;
   };
-  assert(nb_launch_start(u"org.notes",9)==0 && nb_launch_attach(app));
+  assert(nb_launch_start(std::u16string(80,u'x').c_str(),80)==0 && nb_launch_attach(app));
   assert(arrival().empty());
   gchar *args[]={const_cast<char *>(exe),const_cast<char *>("--nb-file"),const_cast<char *>("/a b"),nullptr};
   int status;
@@ -41,12 +41,12 @@ static void launch(const char *exe,int64_t app) {
   int n=nb_app_info(meta);
   assert(n>0 && ends(std::u16string(meta,meta+n/2),u"\0Notes\0" u"1.0\0" u"42\0org.notes"s));
   auto path=std::string(g_get_user_data_dir())+"/applications/org.notes.desktop";
-  std::ofstream(path)<<"[Desktop Entry]\nType=Application\nName=Notes\nX-NativeBit=true\nExec=services\n";
+  std::ofstream(path)<<"[Desktop Entry]\nType=Application\nName=Notes\nX-NativeBit=true\nExec=\"/opt/My App/services\"\n";
   uint32_t menu[]={0x4E424D4E,1,0,0,0,1,42,0,0x100,4,0x6e65704f};
   assert(nb_tasks(app,reinterpret_cast<uint8_t *>(menu),sizeof menu));
   std::ifstream file(path);
   std::string content{std::istreambuf_iterator<char>(file),{}};
-  assert(content.find("--nb-task 42")!=content.npos);
+  assert(content.find("\"/opt/My App/services\" --nb-task 42")!=content.npos);
   menu[5]=0;
   assert(nb_tasks(app,reinterpret_cast<uint8_t *>(menu),24));
   assert(nb_recent(u"/a b",4) && nb_recent(u"",0));

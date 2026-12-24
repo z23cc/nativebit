@@ -41,8 +41,8 @@ static int elect(const std::string &id,const Units &args) {
     G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT|G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION),
     nullptr,nullptr,nullptr);
   if (!bus) return ENOTCONN;
-  std::string name="org.nativebit.App";
-  for (unsigned char ch:id) name+="_"+std::to_string(ch);
+  g_autofree char *hash=g_compute_checksum_for_string(G_CHECKSUM_SHA256,id.c_str(),-1);
+  std::string name=std::string("org.nativebit.App_")+hash;
   static auto spec=g_dbus_node_info_new_for_xml(
     "<node><interface name='org.nativebit.Arrivals'><method name='Forward'>"
     "<arg type='aq'/><arg direction='out' type='b'/></method></interface></node>",nullptr);

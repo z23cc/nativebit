@@ -838,23 +838,24 @@ fn TextBuffer::apply_unshaped_selector(self : TextBuffer, sel : UInt32) -> Bool 
   let mut st = self.state
   if is_delete_selector(sel) && !st.has_marked() {
     let (a, b) = st.selection_range()
-    let mut lo = character_start(st.text, a)
-    let mut hi = character_end(st.text, b)
-    if lo == hi {
-      if sel == @engine.sel_delete_backward {
-        lo = @graphemes.prev_boundary(st.text, a)
-      } else if sel == @engine.sel_delete_forward {
-        hi = @graphemes.next_boundary(st.text, b)
-      } else if sel == @engine.sel_delete_word_backward {
-        lo = character_start(st.text, @engine.prev_word_boundary(st.text, a))
-      } else if sel == @engine.sel_delete_word_forward {
-        hi = character_end(st.text, @engine.next_word_boundary(st.text, b))
-      }
+    let mut lo = a
+    let mut hi = b
+    if a != b {
+      lo = character_start(st.text, a)
+      hi = character_end(st.text, b)
+    } else if sel == @engine.sel_delete_backward {
+      lo = @graphemes.prev_boundary(st.text, a)
+    } else if sel == @engine.sel_delete_forward {
+      hi = @graphemes.next_boundary(st.text, b)
+    } else if sel == @engine.sel_delete_word_backward {
+      lo = character_start(st.text, @engine.prev_word_boundary(st.text, a))
+    } else if sel == @engine.sel_delete_word_forward {
+      hi = character_end(st.text, @engine.next_word_boundary(st.text, b))
     }
     st = { ..st, anchor: lo, focus: hi, }
   }
   let (next, _) = st.apply_unshaped_selector(sel, multiline=self.multiline)
-  self.install_step(next, false)
+  self.install_step(next, @engine.is_visual_line_selector(sel))
   true
 }
 
@@ -878,8 +879,12 @@ fn TextBuffer::install_step(
     focus,
     anchor: if next.anchor == next.focus {
       focus
-    } else {
+    } else if next.has_marked() {
       next.anchor
+    } else if next.anchor < focus {
+      character_start(next.text, next.anchor)
+    } else {
+      character_end(next.text, next.anchor)
     },
   })
   |> ignore

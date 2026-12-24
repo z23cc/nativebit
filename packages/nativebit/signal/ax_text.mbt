@@ -122,7 +122,13 @@ fn SceneDriver::ax_layout(
       break
     }
     let line = lines[i]
-    let stop = line.utf16_start + line.utf16_len
+    let end = if i + 1 < lines.length() { starts[i + 1] } else { text.length() }
+    // A line's insertion edge covers its omitted LF, including a preceding CR.
+    let stop = if end > line.utf16_start && text[end - 1] == 10 {
+      @graphemes.prev_boundary(text, end)
+    } else {
+      line.utf16_start + line.utf16_len
+    }
     let mut p = line.utf16_start
     let mut limit = stop
     // Don't enumerate every glyph in a horizontally clipped source line.
@@ -157,7 +163,7 @@ fn SceneDriver::ax_layout(
         )
         if map.map_rect(box).intersect(clip) is Some(r) {
           data.push(p)
-          data.push(q)
+          data.push(if p == q { end } else { q })
           // The insertion edge of a right-to-left glyph is its right edge.
           let edge = if p == q {
             r.x
@@ -277,13 +283,18 @@ fn SceneDriver::ax_move_text(
       true
     })
   }
-  guard self.input_shaper is Some(shaper) &&
-    self.settled_node(id) is Some({ map, .. }) &&
-    self.scene.text_caret_rect(shaper, id, a) is Some(caret) else {
-    return false
+  guard self.input_shaper is Some(shaper) else { return false }
+  for at in [b, a] {
+    guard self.settled_node(id) is Some({ map, .. }) &&
+      self.scene.text_caret_rect(shaper, id, at) is Some(caret) else {
+      return false
+    }
+    let level = map.group()
+    let rect = map.within(level).map_rect(caret)
+    self.scroll_to_rect(id, { level, rect, }, None) |> ignore
+    if a == b {
+      break
+    }
   }
-  let level = map.group()
-  let rect = map.within(level).map_rect(caret)
-  self.scroll_to_rect(id, { level, rect, }, None) |> ignore
   true
 }

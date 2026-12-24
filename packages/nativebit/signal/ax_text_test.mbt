@@ -1,4 +1,70 @@
 ///|
+test "page motion targets a whole cluster" {
+  let fx = code_fx("ab\n" + "é̂z\n".repeat(10))
+  fx.frame()
+  assert_true(fx.driver.focus_id(fx.field.id()))
+  fx.driver.set_edit_state(fx.buffer, {
+    ..fx.buffer.state(),
+    anchor: 1,
+    focus: 1,
+  })
+  |> ignore
+  fx.driver.push_key(@signal.KeyInput::key(@engine.vk_page_down)) |> ignore
+  let p = fx.buffer.state().focus
+  assert_true(p >= 3 && (p - 3) % 5 == 0)
+}
+
+///|
+test "each visible hard break owns a nonempty frame" {
+  for text in ["hello\n\nworld", "a\n\r\nb", "éx\n"] {
+    let fx = code_fx(text)
+    fx.frame()
+    let docs = []
+    fx.driver.encode_ax_text_v1(1U, true, (_, doc) => {
+      docs.push(doc)
+      true
+    })
+    |> ignore
+    let boxes = docs[0].boxes
+    for i in 0..<text.length() {
+      if text[i] == 10 {
+        let mut found = false
+        for j in 0..<(boxes.length() / 7) {
+          if boxes[j * 7] <= i && boxes[j * 7 + 1] == i + 1 {
+            found = true
+          }
+        }
+        assert_true(found)
+      }
+    }
+  }
+}
+
+///|
+test "AX reveal includes the far end of a fitting range" {
+  let (d, _, _) = field_fixture(initial="0123456789".repeat(12))
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  d.frame(shaper) |> ignore
+  let docs = []
+  let send = (_, doc) => {
+    docs.push(doc)
+    true
+  }
+  d.encode_ax_text_v1(1U, true, send) |> ignore
+  d.ax_published()
+  let top = docs[0].boxes
+  let edge = top[top.length() - 6]
+  assert_true(edge < 110)
+  assert_true(
+    d.push_ax_action_packed(10, docs[0].id, rev=1U, span=(edge - 3, edge + 6)),
+  )
+  d.frame(shaper) |> ignore
+  d.encode_ax_text_v1(2U, false, send) |> ignore
+  let boxes = docs[1].boxes
+  assert_true(boxes[0] <= edge - 3 && boxes[boxes.length() - 6] >= edge + 6)
+}
+
+///|
 test "desktop text uses only acknowledged edits and never sends a secret" {
   let (_, d) = sig_driver()
   let root = d.mount_root(1UL, layout=sig_root_layout()).unwrap()

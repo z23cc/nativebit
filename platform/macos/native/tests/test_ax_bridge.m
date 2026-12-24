@@ -226,7 +226,7 @@ static void test_ranges(int64_t appH, NbAppContext *app) {
   const uint16_t text[] = {'e',0x301,'x','\n'};
   const uint8_t marks[] = {7,0,3,1,7};
   const int32_t lines[] = {0,2};
-  const NbTextBox boxes[] = {{0,2,5,10,8,16,5},{2,2,13,10,1,16,13},{2,3,5,26,10,16,15}};
+  const NbTextBox boxes[] = {{0,2,5,10,8,16,5},{2,2,13,10,1,16,13},{2,3,5,26,10,16,15},{3,4,15,26,1,16,15}};
   NbAxNodeRecord recs[] = {
     nb_test_make_rec(41,-1,4,0,0,100,100,1 | (3<<4)),
     nb_test_make_rec(42,-1,3,0,0,100,100,1)
@@ -237,7 +237,7 @@ static void test_ranges(int64_t appH, NbAppContext *app) {
   assert(!ctx.axTextStage);
   nb_ax_mark_queried(ctx);
   for (int i=1;i<=2;i++) {
-    assert(nb_host_window_ax_text_v1(h,i,41,text,4,i==1?2:0,i==1,marks,lines,2,(const int32_t *)boxes,21,0,0,i==1?4:0));
+    assert(nb_host_window_ax_text_v1(h,i,41,text,4,i==1?2:0,i==1,marks,lines,2,(const int32_t *)boxes,28,0,0,i==1?4:0));
     assert(nb_host_window_ax_text_v1(h,i,42,NULL,0,-1,0,NULL,NULL,0,NULL,0,0,0,0));
     NSData *pkt = nb_test_build_nbax_version(NB_AX_VERSION_V7,i,-1,i,recs,2,nil);
     NSData *secret = [@"hidden😀" dataUsingEncoding:NSUTF16LittleEndianStringEncoding];
@@ -263,7 +263,8 @@ static void test_ranges(int64_t appH, NbAppContext *app) {
   assert([el accessibilityLineForIndex:2]==1 && [el accessibilityLineForIndex:4]==2);
   assert([el accessibilityLineForIndex:-1]==NSNotFound);
   assert(NSEqualRanges([el accessibilityRangeForLine:2],NSMakeRange(4,0)));
-  assert(NSEqualRanges(el.accessibilityVisibleCharacterRange,NSMakeRange(0,3)));
+  assert(NSEqualRanges(el.accessibilityVisibleCharacterRange,NSMakeRange(0,4)));
+  assert(!NSIsEmptyRect([el accessibilityFrameForRange:NSMakeRange(3,1)]));
   assert([el.accessibilitySelectedText isEqualToString:@"e\u0301"]);
   assert([[el accessibilityAttributedStringForRange:NSMakeRange(2,2)].string isEqualToString:@"x\n"]);
   NSRect frame = [el accessibilityFrameForRange:NSMakeRange(2,1)];

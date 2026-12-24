@@ -542,9 +542,11 @@ fn SceneDriver::code_page(
       _ => self.vh
     }
     self.edit_field(Plain(b, cf.key), _ => {
-      b.install(
+      b.install_step(
         b.state.apply_page_move(dir, vh, expand, shaper, Some(shape), size),
+        true,
       )
+      true
     })
     |> ignore
   })

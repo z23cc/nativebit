@@ -37,7 +37,7 @@ static inline bool nb_text_track(const NbEdits *log, uint64_t rev, NbTextRange *
 }
 
 static inline int32_t nb_text_line(NbText t, int32_t pos) {
-  if (pos < 0 || pos > t.length || !t.count) return -1;
+  if (pos < 0 || pos > t.length || t.count <= 0 || !t.lines) return -1;
   int32_t lo = 0, hi = t.count;
   while (lo + 1 < hi) {
     int32_t mid = lo + (hi - lo) / 2;
@@ -48,6 +48,9 @@ static inline int32_t nb_text_line(NbText t, int32_t pos) {
 }
 
 static inline int32_t nb_text_step(NbText t, int32_t pos, int unit, int dir) {
+  if (pos < 0) return 0;
+  if (pos > t.length) return t.length;
+  if (t.count <= 0 || !t.lines || !t.marks) return pos;
   if (unit == NB_DOCUMENT) return dir < 0 ? 0 : t.length;
   if (unit == NB_LINE) {
     int32_t i = nb_text_line(t, pos);
@@ -62,6 +65,12 @@ static inline int32_t nb_text_step(NbText t, int32_t pos, int unit, int dir) {
 }
 
 static inline NbTextRange nb_text_unit(NbText t, int32_t pos, int unit) {
+  if (pos < 0 || pos > t.length || t.count <= 0 || !t.lines || !t.marks ||
+      (pos == t.length && (unit == NB_LINE || unit == NB_PARAGRAPH) && t.lines[t.count-1] == pos)) {
+    int32_t at = pos < 0 ? 0 : pos > t.length ? t.length : pos;
+    NbTextRange empty = {at,at};
+    return empty;
+  }
   int32_t start = pos ? nb_text_step(t, pos + (pos < t.length), unit, -1) : 0;
   int32_t end = nb_text_step(t, start, unit, 1);
   NbTextRange r = {start, end};

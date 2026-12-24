@@ -1,5 +1,6 @@
 #include "../nb_text_ranges.h"
 #include <assert.h>
+#include <stddef.h>
 int main(void) {
   // e + accent, space, word, CRLF, then an empty line
   const uint8_t marks[] = {7,0,1,3,1,0,7};
@@ -11,6 +12,15 @@ int main(void) {
   assert(nb_text_step(t,6,NB_PARAGRAPH,-1) == 0);
   assert(nb_text_step(t,0,NB_DOCUMENT,1) == 6);
   assert(nb_text_line(t,6) == 2 && nb_text_line(t,7) == -1);
+  assert(nb_text_step(t,-1,NB_LINE,-1)==0);
+  assert(nb_text_unit(t,-2,NB_CHAR).end==0);
+  assert(nb_text_step(t,7,NB_WORD,-1)==6);
+  assert(nb_text_unit(t,7,NB_LINE).start==6);
+  assert(nb_text_unit(t,6,NB_LINE).start==6);
+  assert(nb_text_unit(t,6,NB_PARAGRAPH).start==6);
+  NbText empty = {marks,6,NULL,0};
+  assert(nb_text_unit(empty,3,NB_LINE).end==3);
+  assert(nb_text_step(empty,3,NB_LINE,-1)==3);
   NbEdits edits = {0};
   NbTextRange r = {2,4}, caret = {2,2};
   NbSplice insert = {2,0,3}, remove = {1,3,0};

@@ -246,6 +246,45 @@ pub fn sanitize_single_line(s : String) -> String {
 }
 
 ///|
+// Word runs classify the base, never its combining suffix. Keep this small
+// tokenizer independent of the full grapheme tables used by the field.
+fn word_suffix(text : String, p : Int32) -> Bool {
+  let c = text[p].to_int()
+  c
+  is (0x0300..<=0x036F
+  | 0x1AB0..<=0x1AFF
+  | 0x1DC0..<=0x1DFF
+  | 0x200C
+  | 0x200D
+  | 0x20D0..<=0x20FF
+  | 0xFE00..<=0xFE0F
+  | 0xFE20..<=0xFE2F) ||
+  (
+    c == 0xDB40 &&
+    p + 1 < text.length() &&
+    text[p + 1].to_int() is (0xDD00..<=0xDDEF)
+  )
+}
+
+///|
+fn word_base(text : String, pos : Int32) -> Int32 {
+  let mut p = pos
+  while p > 0 && word_suffix(text, p) {
+    p = prev_code_point(text, p)
+  }
+  p
+}
+
+///|
+fn word_next(text : String, pos : Int32) -> Int32 {
+  let mut p = next_code_point(text, pos)
+  while p < text.length() && word_suffix(text, p) {
+    p = next_code_point(text, p)
+  }
+  p
+}
+
+///|
 /// Word class: 0 = whitespace, 1 = word (ASCII/Latin/digits/underscore), 2 = CJK/emoji, 3 = punctuation.
 fn char_word_class(text : String, pos : Int32) -> Int32 {
   let c = text.code_unit_at(pos).to_int()
@@ -275,7 +314,7 @@ pub fn prev_word_boundary(text : String, pos : Int32) -> Int32 {
   let mut p = align_utf16_down(text, pos)
   // Skip whitespace left
   while p > 0 {
-    let prev = prev_code_point(text, p)
+    let prev = word_base(text, prev_code_point(text, p))
     if char_word_class(text, prev) == 0 {
       p = prev
     } else {
@@ -285,7 +324,7 @@ pub fn prev_word_boundary(text : String, pos : Int32) -> Int32 {
   if p <= 0 {
     return 0
   }
-  let first = prev_code_point(text, p)
+  let first = word_base(text, prev_code_point(text, p))
   let cls = char_word_class(text, first)
   p = first
   // CJK/Emoji step one scalar per word; word/punct group contiguous runs of the same class
@@ -293,7 +332,7 @@ pub fn prev_word_boundary(text : String, pos : Int32) -> Int32 {
     return p
   }
   while p > 0 {
-    let prev = prev_code_point(text, p)
+    let prev = word_base(text, prev_code_point(text, p))
     if char_word_class(text, prev) == cls {
       p = prev
     } else {
@@ -309,9 +348,12 @@ pub fn next_word_boundary(text : String, pos : Int32) -> Int32 {
   let len = text.length()
   let mut p = align_utf16_down(text, pos)
   // Skip whitespace right
+  if p < len {
+    p = word_base(text, p)
+  }
   while p < len {
     if char_word_class(text, p) == 0 {
-      p = next_code_point(text, p)
+      p = word_next(text, p)
     } else {
       break
     }
@@ -320,13 +362,13 @@ pub fn next_word_boundary(text : String, pos : Int32) -> Int32 {
     return len
   }
   let cls = char_word_class(text, p)
-  p = next_code_point(text, p)
+  p = word_next(text, p)
   if cls == 2 {
     return p
   }
   while p < len {
     if char_word_class(text, p) == cls {
-      p = next_code_point(text, p)
+      p = word_next(text, p)
     } else {
       break
     }
@@ -1337,17 +1379,18 @@ pub fn word_range_at(text : String, pos : Int32) -> (Int32, Int32) {
     p = prev_code_point(text, len)
   }
   // If clicked right on a hard newline, select the newline itself.
+  p = word_base(text, p)
   if text.code_unit_at(p).to_int() == 0x0A {
     return (p, p + 1)
   }
   let cls = char_word_class(text, p)
   if cls == 2 {
     // CJK / Emoji: single scalar word unit (matches Opt+Arrow tokenizer).
-    return (p, next_code_point(text, p))
+    return (p, word_next(text, p))
   }
   let mut start = p
   while start > 0 {
-    let prev = prev_code_point(text, start)
+    let prev = word_base(text, prev_code_point(text, start))
     if text.code_unit_at(prev).to_int() == 0x0A {
       break
     }
@@ -1357,13 +1400,13 @@ pub fn word_range_at(text : String, pos : Int32) -> (Int32, Int32) {
       break
     }
   }
-  let mut end = next_code_point(text, p)
+  let mut end = word_next(text, p)
   while end < len {
     if text.code_unit_at(end).to_int() == 0x0A {
       break
     }
     if char_word_class(text, end) == cls {
-      end = next_code_point(text, end)
+      end = word_next(text, end)
     } else {
       break
     }

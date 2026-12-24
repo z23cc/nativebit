@@ -146,52 +146,6 @@ pub fn Scene::hit_test_accepted_ext(
 }
 
 ///|
-fn Scene::hit_test_click_accepted_ext(
-  self : Scene,
-  x_pt : Float,
-  y_pt : Float,
-) -> HitProbe {
-  let x = @nb.sanitize_float(x_pt)
-  let y = @nb.sanitize_float(y_pt)
-  for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
-    let e = self.accepted_hits[i]
-    if !e.contains(x, y) {
-      continue
-    }
-    if (e.control_flags & (ctrl_disabled | ctrl_pointer_barrier)) != 0U {
-      return BlockedDisabled
-    }
-    if e.has_action {
-      return Hit(e)
-    }
-  }
-  Miss
-}
-
-///|
-fn Scene::hit_test_focus_accepted_ext(
-  self : Scene,
-  x_pt : Float,
-  y_pt : Float,
-) -> HitProbe {
-  let x = @nb.sanitize_float(x_pt)
-  let y = @nb.sanitize_float(y_pt)
-  for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
-    let e = self.accepted_hits[i]
-    if !e.contains(x, y) {
-      continue
-    }
-    if (e.control_flags & (ctrl_disabled | ctrl_pointer_barrier)) != 0U {
-      return BlockedDisabled
-    }
-    if (e.control_flags & ctrl_focusable) != 0U {
-      return Hit(e)
-    }
-  }
-  Miss
-}
-
-///|
 fn Scene::hit_test_interactive_accepted_ext(
   self : Scene,
   x_pt : Float,

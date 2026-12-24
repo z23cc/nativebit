@@ -564,6 +564,7 @@ fn Scene::publish_node_snapshot(
     None
   }
   self.accepted_hits.push({
+    press: self.layouts[slot].grid.press,
     id: { idx: slot, gen: self.slot_gen[slot], },
     rect: node_rect,
     clip,
@@ -654,49 +655,38 @@ pub fn Scene::hit_test_accepted(
 }
 
 ///|
-fn Scene::hit_test_click_accepted(
+fn Scene::down_target(
   self : Scene,
-  x_pt : Float,
-  y_pt : Float,
+  x : Float,
+  y : Float,
+  focus : Bool,
+  block : UInt32,
 ) -> HitProbe {
-  let x = @nb.sanitize_float(x_pt)
-  let y = @nb.sanitize_float(y_pt)
+  // Keep only the topmost inset hit and continue looking for an actual box.
+  let mut fallback = Miss
   for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
     let e = self.accepted_hits[i]
-    if !e.contains(x, y) {
-      continue
-    }
-    if (e.control_flags & ctrl_disabled) != 0U {
-      return BlockedDisabled
-    }
-    if e.has_action {
-      return Hit(e)
-    }
-  }
-  Miss
-}
-
-///|
-fn Scene::hit_test_focus_accepted(
-  self : Scene,
-  x_pt : Float,
-  y_pt : Float,
-) -> HitProbe {
-  let x = @nb.sanitize_float(x_pt)
-  let y = @nb.sanitize_float(y_pt)
-  for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
-    let e = self.accepted_hits[i]
-    if !e.contains(x, y) {
-      continue
-    }
-    if (e.control_flags & ctrl_disabled) != 0U {
-      return BlockedDisabled
-    }
-    if (e.control_flags & ctrl_focusable) != 0U {
-      return Hit(e)
+    if e.contains(x, y) {
+      if (e.control_flags & block) != 0U {
+        return BlockedDisabled
+      }
+      if focus {
+        if (e.control_flags & ctrl_focusable) != 0U {
+          return Hit(e)
+        }
+      } else if e.has_action {
+        return Hit(e)
+      }
+    } else if !focus &&
+      fallback is Miss &&
+      e.has_action &&
+      (e.control_flags & block) == 0U &&
+      e.press is Some(_) &&
+      e.contains(x, y, press=true) {
+      fallback = Hit(e)
     }
   }
-  Miss
+  fallback
 }
 
 ///|
@@ -736,13 +726,15 @@ pub fn Scene::apply_pointer(
 ) -> PointerOutcome {
   let x = @nb.sanitize_float(x_pt)
   let y = @nb.sanitize_float(y_pt)
-  match phase {
+  if !(phase is Cancel) {
+    self.last_pointer_x = x
+    self.last_pointer_y = y
+    self.has_pointer_pos = true
+  }
+  let outcome = match phase {
     Down => {
-      self.last_pointer_x = x
-      self.last_pointer_y = y
-      self.has_pointer_pos = true
       // 1. Focus target (independent of click target; Disabled blocks focus-through)
-      match self.hit_test_focus_accepted(x, y) {
+      match self.down_target(x, y, true, ctrl_disabled) {
         Hit(fe) =>
           if self.is_valid(fe.id) {
             let _ = self.set_focused(fe.id, false)
@@ -753,17 +745,13 @@ pub fn Scene::apply_pointer(
         }
       }
       // 2. Click / capture target (skips style-only / focusable-only children; Disabled blocks)
-      match self.hit_test_click_accepted(x, y) {
+      match self.down_target(x, y, false, ctrl_disabled) {
         BlockedDisabled => {
           self.clear_pointer_capture()
           let _ = self.set_hovered(StableId::invalid())
-          NoOp
+          return NoOp
         }
-        Hit(e) => {
-          let outcome = self.capture_hit(e, seq_id, x, y)
-          let _ = self.refresh_hover()
-          outcome
-        }
+        Hit(e) => self.capture_hit(e, seq_id, x, y)
         Miss =>
           // No clickable ancestor; allow ctrl_text_input or pure style-delta target to capture
           match self.hit_test_interactive_accepted(x, y) {
@@ -771,53 +759,38 @@ pub fn Scene::apply_pointer(
               (
                 (se.control_flags & ctrl_text_input) != 0U ||
                 se.has_style_deltas
-              ) => {
-              let outcome = self.capture_hit(
+              ) =>
+              self.capture_hit(
                 { ..se, action_scope: -1, action_slot: -1, },
                 seq_id,
                 x,
                 y,
               )
-              let _ = self.refresh_hover()
-              outcome
-            }
             _ => {
               self.clear_pointer_capture()
               self.captured_seq_id = seq_id
-              let _ = self.refresh_hover()
               NoOp
             }
           }
       }
     }
-    Move => {
-      self.last_pointer_x = x
-      self.last_pointer_y = y
-      self.has_pointer_pos = true
-      let outcome = self.move_captured(x, y)
-      let _ = self.refresh_hover()
-      outcome
-    }
-    Up => {
-      self.last_pointer_x = x
-      self.last_pointer_y = y
-      self.has_pointer_pos = true
-      if seq_id == 0U || seq_id != self.captured_seq_id {
-        let _ = self.refresh_hover()
-        return NoOp
-      }
-      let outcome = self.release_captured(x, y)
-      let _ = self.refresh_hover()
-      outcome
-    }
-    Cancel =>
+    Move => self.move_captured(x, y)
+    Up =>
       if seq_id != 0U && seq_id == self.captured_seq_id {
+        self.release_captured(x, y)
+      } else {
+        NoOp
+      }
+    Cancel =>
+      return if seq_id != 0U && seq_id == self.captured_seq_id {
         self.clear_pointer_capture()
         Cancelled
       } else {
         NoOp
       }
   }
+  self.refresh_hover() |> ignore
+  outcome
 }
 
 ///|
@@ -851,7 +824,7 @@ fn Scene::move_captured(self : Scene, x : Float, y : Float) -> PointerOutcome {
   guard self.captured_pointer.is_present() && self.captured_hit is Some(e) else {
     return NoOp
   }
-  let inside = e.contains(x, y)
+  let inside = e.contains(x, y, press=true)
   if inside != self.pointer_in_captured {
     self.pointer_in_captured = inside
     let _ = self.sync_id_and_mark_paint(e.id)
@@ -876,7 +849,7 @@ fn Scene::release_captured(
     e.action_slot >= 0 &&
     !(self.is_valid(e.id) &&
     (self.control_flags[e.id.idx] & ctrl_disabled) != 0U) &&
-    e.contains(x, y) {
+    e.contains(x, y, press=true) {
     ClickCompleted(e.id, e.action_scope, e.action_slot)
   } else {
     NoOp

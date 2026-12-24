@@ -76,7 +76,13 @@ fn AcceptedHitEntry::contains(
   self : AcceptedHitEntry,
   x : Float,
   y : Float,
+  press~ : Bool = false,
 ) -> Bool {
+  let self = if press && self.press is Some(insets) {
+    (insets.expand)(self)
+  } else {
+    self
+  }
   match self.finer {
     None => point_in_rect(x, y, self.clip) && point_in_rect(x, y, self.rect)
     Some(finer) => self.contains_finer(finer, x, y)

@@ -19,6 +19,7 @@ struct GridStyle {
   leaf : ((Float?, Float?, Float, Float) -> (Float, Float))?
   flip : Bool
   line_gap : Float
+  press : PressInsets?
   column_wrap : Bool
   col : Int32
   row : Int32
@@ -34,6 +35,7 @@ let plain_grid : GridStyle = {
   leaf: None,
   flip: false,
   line_gap: -1,
+  press: None,
   column_wrap: false,
   col: -1,
   row: -1,
@@ -80,6 +82,7 @@ fn layout_options_equal(a : GridStyle, b : GridStyle) -> Bool {
     b.leaf is Some(_) ||
     a.flip != b.flip ||
     a.line_gap != b.line_gap ||
+    a.press != b.press ||
     a.col != b.col ||
     a.row != b.row {
     return false
@@ -664,4 +667,51 @@ pub fn LayoutStyle::with_gaps(
       equal: Some(layout_options_equal),
     },
   }
+}
+
+///|
+/// Extra distances in local points for presses only. An action's actual box has priority.
+pub fn LayoutStyle::with_press_insets(
+  self : LayoutStyle,
+  left~ : Float = 0,
+  top~ : Float = 0,
+  right~ : Float = 0,
+  bottom~ : Float = 0,
+) -> LayoutStyle {
+  let clean = x => @nb.sanitize_float(x).max(0)
+  let (l, t, r, b) = (clean(left), clean(top), clean(right), clean(bottom))
+  let expand = (e : AcceptedHitEntry) => {
+    let rect = e.layout_rect
+    if rect.w <= 0 || rect.h <= 0 {
+      e
+    } else {
+      let area = @nb.Rect::new(-l, -t, rect.w + l + r, rect.h + t + b)
+      { ..e, rect: e.shown().group_rect(area), }
+    }
+  }
+  {
+    ..self,
+    grid: {
+      ..self.grid,
+      press: Some({ edges: (l, t, r, b), expand, }),
+      equal: Some(layout_options_equal),
+    },
+  }
+}
+
+///|
+/// Freeze just the press geometry with the hit, without retaining a measurement callback.
+priv struct PressInsets {
+  edges : (Float, Float, Float, Float)
+  expand : (AcceptedHitEntry) -> AcceptedHitEntry
+}
+
+///|
+impl Eq for PressInsets with fn equal(a, b) {
+  a.edges == b.edges
+}
+
+///|
+impl Debug for PressInsets with fn to_repr(self) {
+  Debug::to_repr(self.edges)
 }

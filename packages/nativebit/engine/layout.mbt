@@ -471,11 +471,6 @@ fn[T : TextLayoutPort] Scene::measure_node(
   let st = self.layouts[slot]
   let (_, _, _, _, pad_h, pad_v) = box_edges(st)
 
-  let forced_w_opt : Float? = if forced_w >= 0.0 {
-    Some(max_f(0.0, @nb.sanitize_float(forced_w)))
-  } else {
-    None
-  }
   let requested = resolve_dim(st.w(), pct_w)
   let clamped_eh = if resolve_dim(st.h(), pct_h) is Some(h) {
     Some(st.limit(false, h, pct_h))
@@ -483,8 +478,8 @@ fn[T : TextLayoutPort] Scene::measure_node(
     None
   }
   let ratio = st.grid.aspect
-  let clamped_ew = if forced_w_opt is Some(_) {
-    forced_w_opt
+  let clamped_ew = if forced_w >= 0 {
+    Some(@nb.sanitize_float(forced_w))
   } else if requested is Some(w) {
     Some(st.limit(true, w, pct_w))
   } else if ratio > 0 && clamped_eh is Some(h) {
@@ -890,11 +885,12 @@ fn[T : TextLayoutPort] Scene::flex_layout(
       shaper,
     )
     let ratio = cst.grid.aspect
+    // Stretch supplies the cross size only for two auto dimensions (width and height occupy the low four bits).
+    let both_auto = (cst.dim_kinds & 15U) == 0U
     final_main[i] = if ratio > 0 &&
+      both_auto &&
       !wrap &&
       inner_cross >= 0 &&
-      cst.w() is Auto &&
-      cst.h() is Auto &&
       cst.alignment(st) is Stretch {
       if is_row {
         cst.limit(false, inner_h - mv, child_pct_h) * ratio
@@ -1168,8 +1164,7 @@ fn[T : TextLayoutPort] Scene::flex_layout(
       prev_top = placed.y
       max_right = max_f(max_right, placed.x + placed.w + mr)
       max_bottom = max_f(max_bottom, placed.y + placed.h + mb)
-      let margin_main = if is_row { ml + mr } else { mt + mb }
-      cursor_main = cursor_main + m + margin_main + gap + extra_gap
+      cursor_main = cursor_main + m + main_margin[i] + gap + extra_gap
     }
 
     start = end

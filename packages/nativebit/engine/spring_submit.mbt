@@ -206,6 +206,7 @@ fn Scene::publish_node_snapshot_presented(
     None
   }
   self.accepted_hits.push({
+    press: self.layouts[slot].grid.press,
     id,
     rect: node_rect,
     clip,

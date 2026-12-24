@@ -1277,6 +1277,7 @@ pub fn LayoutStyle::with_max_w(Self, Dim) -> Self
 pub fn LayoutStyle::with_measure(Self, (Float?, Float?, Float, Float) -> (Float, Float)) -> Self
 pub fn LayoutStyle::with_min_h(Self, Dim) -> Self
 pub fn LayoutStyle::with_min_w(Self, Dim) -> Self
+pub fn LayoutStyle::with_press_insets(Self, left? : Float, top? : Float, right? : Float, bottom? : Float) -> Self
 pub fn LayoutStyle::with_repeat(Self, Float, GridRepeat, rows? : Array[GridTrack]) -> Self
 pub fn LayoutStyle::with_span(Self, columns? : Int32, rows? : Int32) -> Self
 pub fn LayoutStyle::with_w(Self, Dim) -> Self

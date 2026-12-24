@@ -33,13 +33,16 @@ pub fn Scene::apply_pointer_ext(
 ) -> PointerOutcome {
   let x = @nb.sanitize_float(x_pt)
   let y = @nb.sanitize_float(y_pt)
-  match phase {
+  if !(phase is Cancel) {
+    self.last_pointer_x = x
+    self.last_pointer_y = y
+    self.has_pointer_pos = true
+  }
+  let outcome = match phase {
     Down => {
-      self.last_pointer_x = x
-      self.last_pointer_y = y
-      self.has_pointer_pos = true
       if !preserve_focus {
-        match self.hit_test_focus_accepted_ext(x, y) {
+        match
+          self.down_target(x, y, true, ctrl_disabled | ctrl_pointer_barrier) {
           Hit(fe) =>
             if self.is_valid(fe.id) {
               let _ = self.set_focused(fe.id, false)
@@ -50,70 +53,52 @@ pub fn Scene::apply_pointer_ext(
           }
         }
       }
-      match self.hit_test_click_accepted_ext(x, y) {
+      match
+        self.down_target(x, y, false, ctrl_disabled | ctrl_pointer_barrier) {
         BlockedDisabled => {
           self.clear_pointer_capture()
           let _ = self.set_hovered(StableId::invalid())
-          NoOp
+          return NoOp
         }
-        Hit(e) => {
-          let outcome = self.capture_hit(e, seq_id, x, y)
-          let _ = self.refresh_hover_ext()
-          outcome
-        }
+        Hit(e) => self.capture_hit(e, seq_id, x, y)
         Miss =>
           match self.hit_test_interactive_accepted_ext(x, y) {
             Some(se) if (se.control_flags & ctrl_disabled) == 0U &&
               (
                 (se.control_flags & ctrl_text_input) != 0U ||
                 se.has_style_deltas
-              ) => {
-              let outcome = self.capture_hit(
+              ) =>
+              self.capture_hit(
                 { ..se, action_scope: -1, action_slot: -1, },
                 seq_id,
                 x,
                 y,
               )
-              let _ = self.refresh_hover_ext()
-              outcome
-            }
             _ => {
               self.clear_pointer_capture()
               self.captured_seq_id = seq_id
-              let _ = self.refresh_hover_ext()
               NoOp
             }
           }
       }
     }
-    Move => {
-      self.last_pointer_x = x
-      self.last_pointer_y = y
-      self.has_pointer_pos = true
-      let outcome = self.move_captured(x, y)
-      let _ = self.refresh_hover_ext()
-      outcome
-    }
-    Up => {
-      self.last_pointer_x = x
-      self.last_pointer_y = y
-      self.has_pointer_pos = true
-      if seq_id == 0U || seq_id != self.captured_seq_id {
-        let _ = self.refresh_hover_ext()
-        return NoOp
-      }
-      let outcome = self.release_captured(x, y)
-      let _ = self.refresh_hover_ext()
-      outcome
-    }
-    Cancel =>
+    Move => self.move_captured(x, y)
+    Up =>
       if seq_id != 0U && seq_id == self.captured_seq_id {
+        self.release_captured(x, y)
+      } else {
+        NoOp
+      }
+    Cancel =>
+      return if seq_id != 0U && seq_id == self.captured_seq_id {
         self.clear_pointer_capture()
         Cancelled
       } else {
         NoOp
       }
   }
+  self.refresh_hover_ext() |> ignore
+  outcome
 }
 
 ///|

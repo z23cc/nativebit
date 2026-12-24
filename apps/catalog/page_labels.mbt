@@ -37,6 +37,9 @@ fn labels_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
   if d.open == "pretty" {
     return paragraphs()
   }
+  if d.open == "scan" {
+    scan_demo(d, sc, page)
+  }
   let mirrored = sc.signal(d.open == "rtl")
   ui.driver.bind_direction(
     sc,
@@ -333,4 +336,122 @@ fn labels_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
     },
   )
   paragraphs()
+  if d.open != "scan" {
+    scan_demo(d, sc, page)
+  }
+}
+
+///|
+fn scan_demo(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
+  let ui = d.ui
+  d.section(
+    sc,
+    page,
+    "Find in a scan",
+    "Drag to select. Double-click a word or triple-click a line.",
+    body => {
+      let bar = d.line(sc, body)
+      let room = ui.surface(sc, body, layout={
+        ..@engine.LayoutStyle::default(),
+        pad_t: 22,
+        pad_b: 22,
+        align_items: Center,
+      })
+      let sheet = ui.surface(
+        sc,
+        room,
+        layout=@engine.LayoutStyle::default().with_w(Pt(272)).with_h(Pt(244)),
+        paint=_ => {
+          ..@engine.PaintStyle::default(),
+          bg: @nb.Color::rgb(252, 245, 222),
+          shadows: [
+            @engine.Shadow::new(
+              @nb.Color::rgba(0, 0, 0, 65),
+              blur_pt=9,
+              offset_y_pt=4,
+            ),
+          ],
+        },
+      )
+      ui.driver
+      .surface_ext()
+      .bind_transform(sheet, () => {
+        ..@engine.TransformStyle::default(),
+        rotate: -6,
+      })
+      let boxes = []
+      for
+        i, line in [
+          "NORTH COAST RAIL", "BOARDING PASS   08:15", "-------------------------",
+          "FROM     West Station", "TO       Lake View", "SEAT     12A    CAR 04",
+          "-------------------------", "LAKE LINE    /   0724",
+        ] {
+        let y : Float = 19 + Float::from_int(i) * 26
+        let ink = if i == 0 || i == 7 {
+          @nb.Color::rgb(17, 99, 88)
+        } else {
+          @nb.Color::rgb(51, 47, 37)
+        }
+        let image = ui.text(
+          sc,
+          sheet,
+          () => line,
+          format=@engine.TextFormat::new(family=Mono),
+          size=15,
+          color=_ => ink,
+          layout=@engine.LayoutStyle::default().with_absolute(
+            top=Pt(y),
+            left=Pt(20),
+          ),
+        )
+        ui.driver.set_ax_hidden(image, true) |> ignore
+        boxes.push(
+          @widgets.PositionedBox::new(
+            line,
+            @nb.Rect::new(20, y - 1, Float::from_int(line.length()) * 9.03, 20),
+            before="\n",
+          ),
+        )
+      }
+      let view = ui.positioned_text(
+        sc,
+        sheet,
+        1161UL,
+        @widgets.PositionedPage::new(boxes),
+      )
+      if d.open == "scan" {
+        view.region.select({ key: 4UL, offset: 9, }, { key: 4UL, offset: 21, })
+        |> ignore
+      }
+      let find = view.finder
+      let query = @signal.TextBuffer::new(sc, initial="Lake")
+      sc.effect(() => {
+        let text = query.display()
+        sc
+        .graph()
+        .untrack(() => {
+          find.find(text, ignore_case=true)
+          find.step() |> ignore
+        })
+      })
+      ui.text_input(
+        sc,
+        bar,
+        1162UL,
+        query,
+        label="Find in a scan",
+        show_label=false,
+        width=132,
+        on_submit=_ => find.step() |> ignore,
+      )
+      |> ignore
+      ui.button(sc, bar, 1163UL, () => "Next", () => find.step() |> ignore)
+      |> ignore
+      d.note(sc, bar, () => {
+        let at = find.current().map_or(0, i => i + 1)
+        let n = find.matches().length()
+        "\{at} / \{n}"
+      })
+    },
+  )
 }

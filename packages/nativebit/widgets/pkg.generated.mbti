@@ -923,6 +923,18 @@ pub struct Panel {
 pub fn Panel::new(size? : Float, min? : Float, max? : Float, fixed? : Bool, hidden? : Bool) -> Self
 pub fn Panel::with_hidden(Self, Bool) -> Self
 
+type PositionedBox
+pub fn PositionedBox::new(String, @nativebit.Rect, before? : String, angle? : Float, stops? : Array[Float]) -> Self
+
+type PositionedPage
+pub fn PositionedPage::new(Array[PositionedBox]) -> Self
+
+pub struct PositionedText {
+  node : @signal.NodeHandle
+  region : @signal.TextRegion
+  finder : TextFinder
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) enum Radius {
   Square
@@ -1451,6 +1463,7 @@ pub fn Ui::pagination(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, (
 pub fn Ui::panels(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Array[Panel], (Array[Panel]) -> Unit, (@signal.Scope, @signal.NodeHandle, Int32) -> Unit, on_commit? : (Array[Panel]) -> Unit, vertical? : Bool, enabled? : () -> Bool, label? : String, handle_pt? : Float, step_pt? : Float, page_pt? : Float, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::placeholder(Self, @signal.Scope, @signal.NodeHandle, () -> String, color? : () -> @nativebit.Color) -> Unit
 pub fn Ui::popover(Self, @signal.Scope, UInt64, @signal.NodeHandle, () -> Bool, (@signal.Scope, @signal.NodeHandle) -> Unit, (@signal.DismissReason) -> Unit, placement? : @engine.Placement, width? : () -> Float, dismiss_on_outside? : Bool, autofocus? : Bool, restore_focus? : Bool, topmost? : Bool, gap_pt? : Float, margin_pt? : Float, label? : String, fade_out? : @signal.WorkbenchExt, on_exit_done? : () -> Unit) -> Bool
+pub fn Ui::positioned_text(Self, @signal.Scope, @signal.NodeHandle, UInt64, PositionedPage, on_reveal? : (@nativebit.Rect) -> Unit) -> PositionedText
 pub fn Ui::progress(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Float, indeterminate? : () -> Bool, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
 pub fn Ui::progress_circle(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Float, size_pt? : Float, text? : () -> String, indeterminate? : () -> Bool, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
 pub fn Ui::radio_group(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Choice], () -> UInt64, (UInt64) -> Unit, enabled? : () -> Bool, direction? : @engine.FlexDirection, gap? : Float) -> @signal.NodeHandle

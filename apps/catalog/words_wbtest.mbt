@@ -126,6 +126,8 @@ test "only application text remains in Latin script across the catalog" {
       #|Esc
       #|Grid
       #|Info
+      #|Lake
+      #|Next
       #|Badge
       #|Draft
       #|guest
@@ -158,13 +160,20 @@ test "only application text remains in Latin script across the catalog" {
       #|Ctrl+Shift+P
       #|Grace Hopper
       #|Right to left
+      #|Find in a scan
       #|Letter spacing
       #|Greedy / Pretty
       #|z23cc/nativebit
       #|Description list
+      #|NORTH COAST RAIL
       #|Names and values.
       #|Reading direction
+      #|TO       Lake View
       #|Press ￼ to count: 0
+      #|BOARDING PASS   08:15
+      #|FROM     West Station
+      #|LAKE LINE    /   0724
+      #|SEAT     12A    CAR 04
       #|Inbox 42 · שלום · مرحبا
       #|A short status or count.
       #|NativeBit   RELEASE   01
@@ -184,6 +193,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Underlines, strikethrough and an inline button
       #|Mirror this page without changing its language.
       #|Switch languages without resetting the file count.
+      #|Drag to select. Double-click a word or triple-click a line.
       #|After sunset, let your eyes adjust to the dark. Look for the brightest stars first, then trace the lines between them.
       #|Signals, retained layout and GPU painting for desktop and web apps written in MoonBit. A long value wraps under itself.
       #|At the edge of the forest the last train slows down. For a moment, every window fills with the evening sky. Then it is dark.

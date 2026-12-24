@@ -144,6 +144,7 @@ pub struct TextRegion {
   /// The node that has keyboard focus for the region.
   priv focus : NodeHandle
   priv timer : Timer
+  priv mut hits : ((Float, Float, Bool) -> (Int32, Int32)?)?
   priv copied : ((ClipboardResult) -> Unit)?
 }
 
@@ -265,6 +266,7 @@ pub fn SceneDriver::text_region(
     focus: focus.unwrap_or(node),
     timer: self.timer(sc, () => (tick.val)()),
     copied: on_copy,
+    hits: None,
   }
   guard !self.graph.is_write_gate_closed() &&
     physical_equal(region.focus.scene(), self.scene) &&
@@ -865,7 +867,7 @@ fn TextRegion::press_down(self : TextRegion, x : Float, y : Float) -> Unit {
     return
   }
   let items = (self.items)()
-  guard driver.text_point_at(items, x, y) is Some((i, offset, affinity)) else {
+  guard self.text_point_at(items, x, y) is Some((i, offset, affinity)) else {
     return
   }
   let start = (from : SelectEnd, to : SelectEnd, unit : Int32) => {
@@ -912,9 +914,7 @@ fn TextRegion::press_down(self : TextRegion, x : Float, y : Float) -> Unit {
     return
   }
   let unit = hook.clicks - 1
-  guard driver.text_unit_at(items, x, y, unit) is Some((i, a, b)) else {
-    return
-  }
+  guard self.text_unit_at(items, x, y, unit) is Some((i, a, b)) else { return }
   let (from, to) = (items.end_at(i, a), items.end_at(i, b))
   start(from, to, unit)
   self.put(from, to)
@@ -956,12 +956,12 @@ fn TextRegion::drag_to(self : TextRegion, p : SelectPress) -> Unit {
     return
   }
   if p.unit == 0 {
-    if self.driver.text_point_at(items, x, y) is Some((i, offset, affinity)) {
+    if self.text_point_at(items, x, y) is Some((i, offset, affinity)) {
       self.put(p.from, items.end_at(i, offset), affinity~)
     }
     return
   }
-  guard self.driver.text_unit_at(items, x, y, p.unit) is Some((i, a, b)) else {
+  guard self.text_unit_at(items, x, y, p.unit) is Some((i, a, b)) else {
     return
   }
   if (i, a) < from {
@@ -1234,7 +1234,13 @@ fn TextRegion::move_focus(self : TextRegion, step : SelectStep) -> Unit {
             driver.settled_node(item.1) is Some(n) &&
             n.visible_rect() is Some(_)
           })
-        guard first is Some((i, _)) else { return }
+        let i = if first is Some((i, _)) {
+          i
+        } else if self.hits is Some(_) && (items.count)() > 0 {
+          0
+        } else {
+          return
+        }
         let at = items.end_at(i, 0)
         (at, at, @engine.CaretAffinity::Downstream, None)
       }
@@ -1650,4 +1656,62 @@ pub fn SceneDriver::reveal_text_range(
   let level = map.group()
   self.scroll_to_rect(id, { level, rect: map.within(level).map_rect(r), }, None)
   |> ignore
+}
+
+///|
+/// For items without shaped nodes. Map local points to item index and UTF-16
+/// offset. The last argument asks for the glyph under the point rather than
+/// the closest caret (double/triple click).
+pub fn TextRegion::bind_hits(
+  self : TextRegion,
+  hit : (Float, Float, Bool) -> (Int32, Int32)?,
+) -> Unit {
+  self.hits = Some((x, y, glyph) => {
+    guard self.driver.scene.accepted_node(self.node.id()) is Some(n) else {
+      return None
+    }
+    let (u, v) = n.local_point(x, y)
+    hit(u, v, glyph)
+  })
+}
+
+///|
+fn TextRegion::text_point_at(
+  self : TextRegion,
+  items : TextItems,
+  x : Float,
+  y : Float,
+) -> (Int32, Int32, @engine.CaretAffinity)? {
+  guard self.hits is Some(hit) else {
+    return self.driver.text_point_at(items, x, y)
+  }
+  guard hit(x, y, false) is Some((i, p)) &&
+    p >= 0 &&
+    i >= 0 &&
+    i < (items.count)() else {
+    return None
+  }
+  Some((i, character_start((items.text)(i), p), Downstream))
+}
+
+///|
+fn TextRegion::text_unit_at(
+  self : TextRegion,
+  items : TextItems,
+  x : Float,
+  y : Float,
+  unit : Int32,
+) -> (Int32, Int32, Int32)? {
+  guard self.hits is Some(hit) else {
+    return self.driver.text_unit_at(items, x, y, unit)
+  }
+  guard hit(x, y, true) is Some((i, p)) &&
+    p >= 0 &&
+    i >= 0 &&
+    i < (items.count)() else {
+    return None
+  }
+  let text = (items.text)(i)
+  let (a, b) = code_unit_range(text, unit, character_start(text, p))
+  Some((i, a, b))
 }

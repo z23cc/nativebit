@@ -1146,6 +1146,7 @@ pub struct TextRegion {
   node : NodeHandle
   // private fields
 }
+pub fn TextRegion::bind_hits(Self, (Float, Float, Bool) -> (Int32, Int32)?) -> Unit
 pub fn TextRegion::bounds(Self) -> @nativebit.Rect?
 pub fn TextRegion::clear(Self) -> Unit
 pub fn TextRegion::copy(Self) -> Unit

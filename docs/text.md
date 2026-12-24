@@ -239,6 +239,14 @@ ui.rich_text(sc, area.node, () => body.get(), size=15.0, color=p => p.text_prima
 
 复制通过宿主的剪贴板命令完成，`on_copy` 收到 `Done`、`Denied` 或 `Unavailable`。
 
+### 图片上的文字层
+
+用 `PositionedBox::new(text, rect, before=" ", angle=0)` 记录扫描件或 PDF 中的一段文字及其页内点坐标。角度是绕左上角顺时针旋转的弧度。`stops` 可传从行进方向起点量到各字素边界的点数，含 0 和宽度。缺省或无效时等分。希伯来文等从右侧起算，混排框只看首个强方向字符，精确双向定位需按方向拆框。
+
+按阅读顺序将数组交给 `PositionedPage::new`，再用 `ui.positioned_text(sc, parent, key, page)` 覆盖在同一父框里的图片上。缩放和旋转施加于父框。空串、非有限或负坐标和非正尺寸的框会跳过。每框开头的 `before` 决定复制时的分隔符，首框省略，含 LF 则另起一行。行键是首个有效框在原数组中的下标加一。页面建好后复用，换页时重建作用域。
+
+文字层只绘制选区和匹配框。用返回的 `region` 选择和复制，双击选词，三击选行。用 `finder.find(query)` 和 `finder.step()` 查找并定位，匹配可以跨同一行的多个框。`on_reveal` 收到匹配行的页内边界。无障碍树按顺序合并整行，最多 64 组，每组使用所含文字框的外接矩形。目录 Labels 页用模拟车票演示，不做文字识别。
+
 ### 虚拟列表与自定义排版
 
 虚拟列表只为可见的行创建节点，差异视图和日志也是如此。这类控件直接调用 `SceneDriver::text_region`，用 [TextItems](../packages/nativebit/signal/text_select.mbt) 列出全部文字的顺序、`key`、内容和连接符，再报告当前有哪些节点。全选和复制读取 `TextItems`，不需要创建节点。`TextItems` 的函数应读取保存文字的信号，这样端点所在的文字改变时，选区才能在同一轮更新中结束。

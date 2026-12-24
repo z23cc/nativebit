@@ -56,6 +56,8 @@ let plain_key : KeyOrigin = { batch: 0UL, paste: None, types: true, }
 ///|
 /// Edit sequences and clipboard state of host keys.
 priv struct HostKeys {
+  mut replaying : Bool
+  mut active : KeyInput?
   /// The IME session whose host edits `ack_seq` counts, and the highest edit
   /// sequence the driver applied in it.
   mut ack_session : UInt32
@@ -74,6 +76,8 @@ priv struct HostKeys {
 ///|
 fn HostKeys::new() -> HostKeys {
   {
+    replaying: false,
+    active: None,
     ack_session: 0U,
     ack_seq: 0UL,
     running: (0U, 0UL),

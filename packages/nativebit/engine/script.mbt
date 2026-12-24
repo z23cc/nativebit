@@ -930,6 +930,8 @@ pub fn ScriptParser::feed_line(
                   "primary" => Primary
                   "secondary" => Secondary
                   "aux" => Aux
+                  "back" => Back
+                  "forward" => Forward
                   _ => raise InvalidSyntax(line_no, "invalid btn: " + v)
                 }
                 has_btn = true

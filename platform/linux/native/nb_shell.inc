@@ -9,6 +9,7 @@ namespace {
 #pragma weak XSendEvent
 #pragma weak XChangeWindowAttributes
 #pragma weak XGetWindowProperty
+#pragma weak XQueryTree
 #pragma weak XFree
 
 static GdkSurface *native(Window *w) { return gtk_native_get_surface(GTK_NATIVE(w->shell)); }

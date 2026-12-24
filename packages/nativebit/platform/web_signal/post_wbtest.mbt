@@ -86,3 +86,102 @@ test "disposing without reinitializing drops a post queued during Retry" {
   assert_eq(entry.post(_ => calls += 1), 0)
   assert_eq(calls, 0)
 }
+
+///|
+test "browser thumb buttons bubble without primary clicks, middle clicks or late navigation" {
+  let entry = mounted_entry()
+  let host = entry.app().unwrap()
+  let d = host.driver()
+  let root = d.root().unwrap()
+  let button = @signal.NodeHandle::box(
+    root.scope(),
+    d.scene(),
+    41UL,
+    layout=@engine.LayoutStyle::default().with_w(Pt(100)).with_h(Pt(24)),
+  )
+  assert_true(root.append(button))
+  let log = []
+  assert_true(d.on_action(button, () => log.push(0)))
+  assert_true(d.on_aux_press(button, () => log.push(1)))
+  assert_true(
+    d.on_navigation(button, b => {
+      log.push(if b is Back { 3 } else { 4 })
+      b is Back
+    }),
+  )
+  assert_true(
+    d.on_navigation(root, _ => {
+      log.push(5)
+      false
+    }),
+  )
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(host.flush(shaper, submit=_ => Retry) is Frame(_, Some(Retry)))
+  assert_eq(entry.try_pointer(50, 10, 0, 3, 0, 1), 0)
+  assert_true(host.flush(shaper) is Frame(_, Some(Accepted)))
+  assert_true(log.is_empty())
+  for b in [1, 3, 4, 5] {
+    assert_eq(entry.try_pointer(50, 10, 0, b, 0, b), if b == 3 { 1 } else { 0 })
+    assert_eq(entry.try_pointer(50, 10, 2, b, 0, b), 0)
+  }
+  assert_eq(log, [1, 3, 4, 5])
+  assert_eq(host.close(), 0)
+}
+
+///|
+test "an active IME bridge still sends printable continuation keys and replays a mismatch once" {
+  let entry = mounted_entry()
+  let host = entry.app().unwrap()
+  let d = host.driver()
+  let root = d.root().unwrap()
+  let sc = root.scope()
+  let buffer = @signal.TextBuffer::new(sc)
+  let input = d
+    .mount_text_field(
+      sc,
+      root,
+      78UL,
+      buffer,
+      layout=@engine.LayoutStyle::default().with_h(Pt(24)),
+    )
+    .unwrap()
+  let calls = []
+  let r = @widgets.CommandRegistry::new(sc, id => calls.push(id), driver=d)
+  assert_true(r.register(sc, [@widgets.Command::new(7U, "Run", 7)]))
+  assert_true(
+    r.set_sequence(7U, [
+      @engine.chord_char(d.primary_mod(), 'k'),
+      @engine.chord_char(0U, 'a'),
+    ]),
+  )
+  assert_true(d.on_keys(root, () => r.bindings()))
+  assert_true(
+    host.flush(@engine.DeterministicMetricsShaper::new())
+    is Frame(_, Some(Accepted)),
+  )
+  assert_true(d.focus_id(input.id()))
+  assert_true(d.ime_model() is Some({ active: true, .. }))
+  let web = entry.web.unwrap()
+  for c in ["a", "b"] {
+    assert_eq(
+      web.push_key(
+        40,
+        d.primary_mod().reinterpret_as_int(),
+        0,
+        0,
+        "k",
+        "",
+        0,
+        0,
+      ),
+      5,
+    )
+    assert_eq(
+      web.push_key(if c == "a" { 0 } else { 11 }, 0, 0, 0, c, "", 0, 0),
+      5,
+    )
+  }
+  assert_eq(calls, [7])
+  assert_eq(buffer.text(), "b")
+  assert_eq(host.close(), 0)
+}

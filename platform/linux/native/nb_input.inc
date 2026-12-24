@@ -82,7 +82,7 @@ void Window::listen() {
     else {
       w->cancelPaste();
       w->pressed.clear();
-      for (unsigned i=0;i<3;++i) w->pointer(nullptr,3,i,w->mouseX,w->mouseY);
+      for (unsigned i=0;i<5;++i) w->pointer(nullptr,3,i,w->mouseX,w->mouseY);
     }
     if (w->ime.context) w->ime.focus(w->ime.enabled && focus);
     w->app->ledger.signal(w->id,5,focus);
@@ -123,7 +123,7 @@ void Window::listenPointer(GtkWidget *widget) {
   gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click),0);
   auto button = +[](GtkGestureClick *g,int presses,double x,double y,Window *w) {
     unsigned b = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(g));
-    if (b>3) return;
+    if (b>3 && b!=8 && b!=9) return;
     auto signal = g_signal_get_invocation_hint(g)->signal_id;
     bool down = signal==g_signal_lookup("pressed",GTK_TYPE_GESTURE_CLICK);
     auto event = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(g));
@@ -158,22 +158,22 @@ void Window::listenPointer(GtkWidget *widget) {
         return;
       }
     }
-    w->pointer(GTK_EVENT_CONTROLLER(g),down ? 0 : 2,b==3 ? 1 : b==2 ? 2 : 0,x,y);
+    w->pointer(GTK_EVENT_CONTROLLER(g),down ? 0 : 2,b>=8 ? b-5 : b==3 ? 1 : b==2 ? 2 : 0,x,y);
   };
   g_signal_connect(click,"pressed",G_CALLBACK(button),this);
   g_signal_connect(click,"released",G_CALLBACK(button),this);
   g_signal_connect(click,"cancel",G_CALLBACK(+[](GtkGesture *,GdkEventSequence *,Window *w) {
-    for (unsigned i=0;i<3;++i) w->pointer(nullptr,3,i,w->mouseX,w->mouseY);
+    for (unsigned i=0;i<5;++i) w->pointer(nullptr,3,i,w->mouseX,w->mouseY);
   }),this);
   gtk_widget_add_controller(widget,GTK_EVENT_CONTROLLER(click));
   auto motion = gtk_event_controller_motion_new();
   g_signal_connect(motion,"motion",G_CALLBACK(+[](GtkEventController *c,double x,double y,Window *w) {
     if (capture.granted && capture.area==GTK_WIDGET(w->area)) return capture.motion(x,y);
     translate(c,x,y);
-    w->pointer(c,1,w->active[0] ? 0 : w->active[1] ? 1 : w->active[2] ? 2 : 0,x,y);
+    w->pointer(c,1,w->active[0] ? 0 : w->active[1] ? 1 : w->active[2] ? 2 : w->active[3] ? 3 : w->active[4] ? 4 : 0,x,y);
   }),this);
   g_signal_connect(motion,"leave",G_CALLBACK(+[](GtkEventController *c,Window *w) {
-    if (!w->active[0] && !w->active[1] && !w->active[2]) w->pointer(c,1,0,-1,-1);
+    if (!w->active[0] && !w->active[1] && !w->active[2] && !w->active[3] && !w->active[4]) w->pointer(c,1,0,-1,-1);
   }),this);
   gtk_widget_add_controller(widget,motion);
   auto wheel = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);

@@ -46,6 +46,8 @@ test "the grant separates queued buttons and wheels, all relative motion survive
   d.on_submit_result_ext(Accepted)
   assert_eq(motion.val, 300)
   assert_true(buttons == [Down])
+  assert_true(d.try_navigation(1, 1, Back, 99U, 0U))
+  assert_true(buttons == [Down, Down])
   assert_eq(wheels, [4, -7])
   assert_true(results == [Acquired])
   d.unlock_pointer()

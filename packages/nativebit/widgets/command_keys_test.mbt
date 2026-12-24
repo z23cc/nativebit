@@ -78,7 +78,7 @@ test "shortcut import skips invalid, duplicate, unknown, huge and reserved rows"
 }
 
 ///|
-test "a sequence owns a shared prefix, consumes the next field key and cancels on blur, timeout and IME" {
+test "a shared prefix falls back on mismatch and timeout, cancels on blur and IME" {
   let f = fx()
   let sent = []
   let r = @widgets.CommandRegistry::new(
@@ -108,7 +108,7 @@ test "a sequence owns a shared prefix, consumes the next field key and cancels o
   assert_true(r.set_shortcut(3U, first.chord, second=alt))
   assert_eq(r.shortcuts(after=first.chord).map(k => k.second), [second, alt])
   assert_eq(r.bindings().length(), 1)
-  assert_eq(r.menu_item(1U).shortcut_label, "")
+  assert_eq(r.menu_item(1U).shortcut_label, "⌘K")
   assert_eq(r.menu_item(3U).shortcut_label, "⌘K  ⌘S")
   assert_true(f.driver.on_keys(f.root, () => r.bindings()))
   f.at_ms(1UL)
@@ -131,7 +131,7 @@ test "a sequence owns a shared prefix, consumes the next field key and cancels o
   assert_true(prefix() is L3)
   assert_true(f.driver.push_key(@signal.KeyInput::chord(0U, 'x')) is L3)
   assert_eq(wait.get(), 0U)
-  assert_eq(buffer.text(), "")
+  assert_eq(buffer.text(), "x")
   assert_true(prefix() is L3)
   assert_true(f.press(@engine.vk_escape) is L3)
   assert_eq(wait.get(), 0U)
@@ -153,7 +153,7 @@ test "a sequence owns a shared prefix, consumes the next field key and cancels o
   assert_eq(wait.get(), 0U)
   assert_true(prefix() is L1)
   assert_eq(buffer.marked(), "か")
-  assert_eq(sent, [2, 3])
+  assert_eq(sent, [2, 3, 1, 1])
 }
 
 ///|
@@ -206,7 +206,7 @@ test "shortcut sheet groups, filters and records a sequence by keyboard with AX 
   assert_true(f.ax().any(row => row.label == "Reserved shortcut"))
   f.driver.push_key(@signal.KeyInput::chord(@engine.mod_meta, 'k')) |> ignore
   f.frame()
-  assert_eq(r.shortcuts()[0].label, "")
+  assert_eq(r.shortcuts()[0].label, "⌘K")
   assert_true(f.ax().any(row => row.label == "Export, ⌘K"))
   f.step_key(@engine.vk_tab)
   f.step_key(@engine.vk_return)
@@ -273,4 +273,163 @@ test "pending shortcut readers detach when the registry leaves a longer-lived gr
   graph.flush() |> ignore
   assert_eq(graph.live_subscriptions(), 0)
   reader.dispose()
+}
+
+///|
+test "four strokes use the longest complete match and replay the rest" {
+  let f = fx()
+  let sent = []
+  let r = @widgets.CommandRegistry::new(
+    f.scope,
+    id => sent.push(id),
+    driver=f.driver,
+  )
+  let buffer = @signal.TextBuffer::new(f.scope)
+  let input = f.ui.text_input(f.scope, f.root, 31UL, buffer)
+  assert_true(
+    r.register(
+      f.scope,
+      [1U, 2U, 3U, 4U].map(id => @widgets.Command::new(id, "Run", id)),
+    ),
+  )
+  let a = @engine.chord_char(@engine.mod_meta, 'k')
+  let b = @engine.chord_char(0U, 'a')
+  let c = @engine.chord_char(0U, 'b')
+  let d = @engine.chord_char(0U, 'c')
+  assert_true(r.set_sequence(1U, [a]))
+  assert_true(r.set_sequence(2U, [a, b]))
+  assert_true(
+    r.set_sequence(3U, [a, b, c, d], condition="editor and (plain or not rich)"),
+  )
+  assert_true(r.set_sequence(4U, [a, b, c, d], condition="not editor"))
+  assert_false(r.set_sequence(4U, [a, b, c, d, b]))
+  assert_false(r.set_sequence(4U, [a], condition="plain and"))
+  assert_true(
+    r.sequence_owner([a, b, c, d], condition="editor and rich and not plain")
+    is None,
+  )
+  assert_eq(
+    r.sequence_owner([a, b, c, d], condition="editor and plain").unwrap().id,
+    3U,
+  )
+  let saved = r.export_shortcuts()
+  assert_eq(r.import_shortcuts(saved), 0)
+  assert_eq(r.menu_item(3U).shortcut_label, "⌘K  A  B  C")
+  assert_true(r.key_context(f.root, () => ["editor"]))
+  assert_true(r.key_context(input, () => ["plain"]))
+  assert_true(f.driver.on_keys(f.root, () => r.bindings()))
+  f.at_ms(1UL)
+  assert_true(f.driver.focus_id(input.id()))
+  let start = () => {
+    f.driver.push_key(@signal.KeyInput::chord(@engine.mod_meta, 'k')) |> ignore
+  }
+  let type_in = (c : Char) => {
+    f.driver.push_key(@signal.KeyInput::chord(0U, c)) |> ignore
+  }
+  start()
+  type_in('a')
+  type_in('b')
+  type_in('c')
+  assert_eq(sent, [3U])
+  start()
+  type_in('a')
+  type_in('b')
+  type_in('x')
+  assert_eq(sent, [3U, 2U])
+  assert_eq(buffer.text(), "bx")
+  start()
+  type_in('a')
+  f.at_ms(20UL)
+  f.at_ms(1202UL)
+  assert_eq(sent, [3U, 2U, 2U])
+}
+
+///|
+test "nearest context wins, disjoint predicates coexist and an impossible overlap is rejected conservatively" {
+  let f = fx()
+  let sent = []
+  let r = @widgets.CommandRegistry::new(
+    f.scope,
+    id => sent.push(id),
+    driver=f.driver,
+  )
+  let input = f.ui.button(f.scope, f.root, 23UL, () => "Target", () => ())
+  let mode = f.scope.signal("insert")
+  assert_true(r.key_context(f.root, () => ["editor"]))
+  assert_true(r.key_context(input, () => [mode.get()]))
+  assert_true(
+    r.register(
+      f.scope,
+      [1U, 2U, 3U].map(id => @widgets.Command::new(id, "Run", id)),
+    ),
+  )
+  let a = @engine.chord_char(@engine.mod_meta, 'k')
+  let press = () => {
+    f.driver.push_key(@signal.KeyInput::chord(@engine.mod_meta, 'k'))
+  }
+  assert_true(r.set_sequence(1U, [a], condition="editor"))
+  assert_true(r.set_sequence(2U, [a], condition="insert"))
+  assert_true(f.driver.on_keys(f.root, () => r.bindings()))
+  f.at_ms(1UL)
+  assert_true(f.driver.focus_id(input.id()))
+  assert_true(press() is L3)
+  mode.set("read")
+  assert_true(press() is L3)
+  assert_eq(sent, [2U, 1U])
+  assert_eq(
+    r.import_shortcuts(
+      "1 \{a} 0 when editor and not insert\n2 \{a} 0 when insert\n3 \{a} 0 when editor",
+    ),
+    1,
+  )
+  assert_true(
+    r.sequence_owner([a], condition="not insert and not editor") is None,
+  )
+  assert_true(
+    r.sequence_owner(
+      [a],
+      condition="a and b and c and d and e and f and g and h and i and not insert and not editor",
+    )
+    is Some(_),
+  )
+  assert_eq(
+    r.import_shortcuts(
+      "1 \{a} 0 when (broken\n2 \{a} 0 when not\n3 \{a} 0 when editor bad",
+    ),
+    3,
+  )
+  assert_eq(r.import_shortcuts("1 \{a} 0 when edit\n2 \{a} 0 when not edit"), 0)
+}
+
+///|
+test "no complete prefix returns ordinary keys and cannot re-enter the sequence" {
+  let f = fx()
+  let sent = []
+  let r = @widgets.CommandRegistry::new(
+    f.scope,
+    id => sent.push(id),
+    driver=f.driver,
+  )
+  let buffer = @signal.TextBuffer::new(f.scope)
+  let node = f.ui.text_input(f.scope, f.root, 33UL, buffer)
+  assert_true(r.register(f.scope, [@widgets.Command::new(1U, "Three", 1)]))
+  let first = @engine.chord_char(@engine.mod_meta, 'k')
+  assert_true(
+    r.set_sequence(1U, [
+      first,
+      @engine.chord_char(0U, 'x'),
+      @engine.chord_char(0U, 'y'),
+    ]),
+  )
+  assert_true(f.driver.on_keys(f.root, () => r.bindings()))
+  f.at_ms(1UL)
+  assert_true(f.driver.focus_id(node.id()))
+  for c in ['z', 'y'] {
+    f.driver.push_key(@signal.KeyInput::chord(@engine.mod_meta, 'k')) |> ignore
+    f.driver.push_key(@signal.KeyInput::chord(0U, 'x')) |> ignore
+    f.driver.push_key(@signal.KeyInput::chord(0U, c)) |> ignore
+  }
+  assert_eq(sent, [1])
+  assert_eq(buffer.text(), "xz")
+  assert_eq(r.pending_shortcut(), 0U)
 }

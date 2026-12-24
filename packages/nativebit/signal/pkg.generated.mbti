@@ -858,6 +858,7 @@ type SceneDriver
 pub fn SceneDriver::accepted_action_count(Self) -> Int32
 pub fn SceneDriver::accepted_frames(Self) -> Int32
 pub fn SceneDriver::accepts_file_drops(Self) -> Bool
+pub fn SceneDriver::accepts_shortcut(Self, Bool) -> Bool
 pub fn SceneDriver::admit_proposal(Self, NodeHandle, ProposalSpec) -> Array[RejectReason]
 pub fn SceneDriver::adopt_text_target(Self, NodeHandle, UInt64, TextTarget) -> Bool
 pub fn SceneDriver::attach_window(Self, UInt32) -> UInt64?
@@ -957,6 +958,7 @@ pub fn SceneDriver::live_action_count(Self) -> Int32
 pub fn SceneDriver::lock_pointer(Self, NodeHandle, (Float, Float) -> Unit, (LockResult) -> Unit, on_button? : (@engine.PointerPhase, @engine.PointerButton) -> Unit, on_wheel? : (Float, Float) -> Unit) -> Bool
 pub fn SceneDriver::lookup_title(Self, Scope, NodeHandle, () -> String) -> Unit
 pub fn SceneDriver::mark_link(Self, NodeHandle) -> Bool
+pub fn SceneDriver::match_keys(Self, Scope, UInt32, (Array[UInt32], Bool) -> Int32?) -> Unit
 pub fn SceneDriver::minimize_window(Self) -> Bool
 pub fn SceneDriver::mount_code_field(Self, Scope, NodeHandle, UInt64, TextBuffer, style? : @engine.TextStyle, layout? : @engine.LayoutStyle, paint? : @engine.PaintStyle, code? : () -> Array[@engine.TextRun], line_numbers? : () -> @nativebit.Color, tab_inserts? : Bool, on_edit_op? : (@engine.EditOp) -> Unit, keys? : () -> Array[(UInt32, () -> Unit)]) -> (NodeHandle, NodeHandle)?
 pub fn SceneDriver::mount_layered_root(Self, UInt64, layout? : @engine.LayoutStyle, focus_scope_flags? : UInt32) -> NodeHandle?
@@ -982,6 +984,7 @@ pub fn SceneDriver::on_file_drag(Self, NodeHandle, (FileDrag) -> Unit, accept? :
 pub fn SceneDriver::on_files_dropped(Self, Scope, (Array[String]) -> Unit) -> Bool
 pub fn SceneDriver::on_keys(Self, NodeHandle, () -> Array[(UInt32, () -> Unit)], repeat? : (UInt32) -> Bool) -> Bool
 pub fn SceneDriver::on_layout(Self, NodeHandle, (Bool) -> Bool) -> Bool
+pub fn SceneDriver::on_navigation(Self, NodeHandle, (@engine.PointerButton) -> Bool) -> Bool
 pub fn SceneDriver::on_paste_data(Self, NodeHandle, (ClipData) -> Unit) -> Unit
 pub fn SceneDriver::on_pinch(Self, NodeHandle, (PinchEvent) -> Bool) -> Bool
 pub fn SceneDriver::on_press_outside(Self, NodeHandle, () -> Bool) -> Bool
@@ -1106,9 +1109,11 @@ pub fn SceneDriver::track_drag_bounds(Self, NodeHandle) -> () -> @nativebit.Rect
 pub fn SceneDriver::track_virtual_list(Self, VirtualListHandle, cursor? : Signal[Int32]) -> Unit
 pub fn SceneDriver::track_window_bounds(Self, NodeHandle) -> () -> @engine.ShownNode?
 pub fn SceneDriver::tracked_virtual_lists(Self) -> Int32
+pub fn SceneDriver::try_navigation(Self, Float, Float, @engine.PointerButton, UInt32, UInt32) -> Bool
 pub fn SceneDriver::unchanged_frames(Self) -> Int32
 pub fn SceneDriver::unlock_pointer(Self) -> Unit
 pub fn SceneDriver::viewport(Self) -> (Float, Float)
+pub fn SceneDriver::waiting_for_key(Self) -> Bool
 pub fn SceneDriver::watch_camera(Self, Scope, CameraPort) -> Camera
 pub fn SceneDriver::watch_focus(Self, NodeHandle) -> () -> Bool
 pub fn SceneDriver::watch_hover(Self, NodeHandle) -> () -> Bool

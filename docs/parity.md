@@ -261,7 +261,7 @@ moon run --target native apps/catalog_mac
 | Web 按需拆包 | 暂不支持 | 打包仍是单个 wasm，工具链暂不支持拆分。 |
 | 系统文字大小 | 有 | [`prefs.text_scale`](system.md#窗口偏好) 给出相对默认大小的倍数，应用自己决定哪些字号跟随 |
 | 键盘布局 | 有 | [桌面与 Web](system.md#设备状态)的无修饰键位和布局变化，Web 取决于浏览器支持 |
-| 应用级快捷键表 | 有 | [CommandRegistry](actions.md#应用级快捷键表) 按作用域列出命令，支持搜索、录制、冲突查询、用户改绑与导入导出、两键序列及后续键提示。浏览器保留的组合键除外 |
+| 应用级快捷键表 | 有 | [CommandRegistry](actions.md#应用级快捷键表) 按作用域列出命令，支持搜索、录制、冲突查询、用户改绑与导入导出、一至四键序列、超时回退和节点条件。同页说明侧键和大写锁定。[桌面窗口](README.md) 支持按前后顺序查询和首次显示不激活，Wayland 除外 |
 | 后代取值 | 有 | [ContextKey 和 Scope::provide](actions.md#派生值与异步加载) 取最近的值，弹层继承声明处的值 |
 | [WebSocket](phase7.md#websocket) | 有 | macOS、Windows、Linux 和 Web 支持文本与二进制消息、子协议、收发限额和关闭原因。只有桌面可加握手头 |
 | 网络进度与取消 | 有 | [macOS](phase7.md#macos)、[Windows](phase7.md#windows) 和 [Web](phase7.md#web) 共用字节流、下载进度、限时、取消和 [SSE](phase7.md#服务器发送事件sse)。三端支持[文件、切片和表单上传](phase7.md#文件上传)，桌面还报告已上传字节和总量 |

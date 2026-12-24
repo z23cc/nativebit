@@ -43,8 +43,10 @@ static int resumes, result;
 
 @interface ProbeWindow : NSWindow
 @property(nonatomic) BOOL minimized;
+@property(nonatomic) BOOL quiet;
 @end
 @implementation ProbeWindow
+- (void)orderFront:(id)sender { (void)sender; self.quiet = YES; }
 - (BOOL)isMiniaturized { return self.minimized; }
 - (void)deminiaturize:(id)sender { (void)sender; self.minimized = NO; }
 - (void)orderWindow:(NSWindowOrderingMode)mode relativeTo:(NSInteger)other {
@@ -103,6 +105,13 @@ int main(void) {
     probe.metalView.metalLayer.device = MTLCreateSystemDefaultDevice();
     app.windows[@1] = probe;
     double v[14] = {0};
+    for (int b = 0; b <= 4; b++) assert(nb_wire_button_from_number(b) == b);
+    assert(nb_host_window_op(h, 0, 32, v, NULL, 0));
+    assert(v[0] == ((NSEvent.modifierFlags & NSEventModifierFlagCapsLock) != 0));
+    assert(nb_host_window_op(h, 1, 30, v, NULL, 0) && v[0] < 0);
+    assert(nb_host_window_op(h, 1, 31, v, NULL, 0));
+    nb_host_window_show((int64_t)(uintptr_t)(__bridge void *)probe);
+    assert(((ProbeWindow *)probe.nsWindow).quiet && !probe.quietShow);
     assert(nb_host_window_op(h, 0, 0, v, NULL, 0) && v[9] > 0 && v[10]);
     memset(v, 0, sizeof(v));
     v[4] = 16.0 / 9;

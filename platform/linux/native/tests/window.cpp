@@ -190,6 +190,13 @@ static void input(int64_t app, int64_t win, GtkWindow *top) {
   assert(words[4]==0 && words[5]==NB_MOD_CTRL && words[10]=='a');
   take(1);
   assert(words[5]==(NB_MOD_CTRL | (1u<<16)));
+  g_signal_emit_by_name(keys,"key-pressed",GDK_KEY_F13,191,0,&handled);
+  g_signal_emit_by_name(keys,"key-released",GDK_KEY_F13,191,0);
+  assert(handled && peek()==2);
+  for (unsigned i=0;i<2;i++) {
+    take(i);
+    assert((words[0]&65535)==3 && words[4]==105 && words[5]==i<<16 && words[7]==0);
+  }
   g_object_unref(controllers);
   ime(app,win,keys);
   transfers(app,win,keys);
@@ -238,6 +245,27 @@ static void input(int64_t app, int64_t win, GtkWindow *top) {
     assert(lock());
     drain();
     puts("LINUX_X11_CAPTURE_PASS");
+    // The lock test above owns relative motion until it has restored the pointer.
+    XWarpPointer(x,None,xid,0,0,0,0,30,30);
+    for (unsigned b : {8,9}) {
+      XTestFakeButtonEvent(x,b,True,0);
+      XTestFakeButtonEvent(x,b,False,0);
+      XFlush(x);
+      unsigned received=0;
+      until([&] {
+        for (int n=peek(),i=0;i<n;i++) {
+          take(i);
+          if ((words[0]&65535)==1 && (words[5]&255)!=1) {
+            assert(((words[5]>>8)&255)==b-5 && (words[5]&255)==received*2);
+            ++received;
+          }
+          nb_host_ack_barrier(app,events[i].barrier_serial);
+        }
+        return received==2;
+      });
+    }
+    drain();
+    puts("LINUX_X11_NAVIGATION_PASS");
   }
   auto other=nb_host_window_create_ex(app,0,0,nb_host_window_id(win),nullptr,0,320,200);
   assert(other && nb_host_window_id(other)>nb_host_window_id(win));
@@ -355,6 +383,8 @@ int main(int argc,char **argv) {
   assert(nb_host_window_op(app,id,3,v,nullptr,0));
   auto top = GTK_WINDOW(g_list_model_get_item(gtk_window_get_toplevels(),0));
   assert(top && !std::strcmp(gtk_window_get_title(top),"Test *"));
+  bool x11=GDK_IS_X11_DISPLAY(gdk_display_get_default());
+  assert(bool(nb_host_window_op(app,id,31,v,nullptr,0))==x11);
   nb_host_window_show(window);
   int px[2];
   float scale;
@@ -363,6 +393,12 @@ int main(int argc,char **argv) {
            nb_host_window_get_metrics(window,px,&scale) && scale>=1;
   });
   std::printf("%s scale=%g width=%d height=%d\n",g_getenv("GDK_BACKEND"),scale,px[0],px[1]);
+  assert(bool(nb_host_window_op(app,id,30,v,nullptr,0))==x11);
+  if (x11) assert(v[0]>=0);
+  auto seat=gdk_display_get_default_seat(gdk_display_get_default());
+  auto keyboard=seat ? gdk_seat_get_keyboard(seat) : nullptr;
+  assert(bool(nb_host_window_op(app,0,32,v,nullptr,0))==bool(keyboard));
+  if (keyboard) assert(v[0]==gdk_device_get_caps_lock_state(keyboard));
   assert(px[0] == 320*scale && px[1] == 200*scale);
   if (g_getenv("GDK_SCALE")) assert(scale == std::atoi(g_getenv("GDK_SCALE")));
   struct { NbFrameHeader h; NbCmdWire c; NbQuad q; } frame{};
@@ -409,7 +445,6 @@ int main(int argc,char **argv) {
     g_object_unref(top);
     return 0;
   }
-  auto x11=GDK_IS_X11_DISPLAY(gdk_display_get_default());
   if (!x11) {
     auto m=nb_machine_start(app);
     assert(m && nb_machine_bind(m,1,(NB_VK_F8<<8)|32)==-ENOTSUP);

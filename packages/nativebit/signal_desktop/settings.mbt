@@ -430,3 +430,33 @@ pub fn SignalWindowManager::perform_menu_role(
   v[0] = role.system_code().to_double()
   guard call(id, 14, v, "") else { raise Unsupported }
 }
+
+///|
+/// Visible windows in this group, frontmost first. Unsupported on Wayland.
+pub fn SignalWindowManager::front_to_back(
+  self : SignalWindowManager,
+) -> Array[UInt32] raise WindowError {
+  guard !self.group.stopped else { raise WindowClosed }
+  guard self.group.window_port is Some(call) else { raise Unsupported }
+  let ranked = []
+  let v = FixedArray::make(14, 0.0)
+  for id in self.group.ids() {
+    guard call(id, 30, v, "") else { raise Unsupported }
+    if v[0] >= 0 {
+      ranked.push((v[0], id))
+    }
+  }
+  ranked.sort_by((a, b) => a.0.compare(b.0))
+  ranked.map(item => item.1)
+}
+
+///|
+pub fn SignalWindowManager::caps_lock(self : SignalWindowManager) -> Bool? {
+  let v = FixedArray::make(14, 0.0)
+  guard !self.group.stopped &&
+    self.group.window_port is Some(call) &&
+    call(0U, 32, v, "") else {
+    return None
+  }
+  Some(v[0] != 0)
+}

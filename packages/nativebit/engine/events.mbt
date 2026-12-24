@@ -200,6 +200,8 @@ pub(all) enum PointerButton {
   Primary
   Secondary
   Aux
+  Back
+  Forward
 }
 
 ///|
@@ -429,6 +431,8 @@ pub fn decode_event_ring(
           0U => Primary
           1U => Secondary
           2U => Aux
+          3U => Back
+          4U => Forward
           _ => raise UnknownEnumTag("PointerButton", btn_raw)
         }
         let modifiers = ev_read_u16_le(buf, payload_off + 6)
@@ -713,6 +717,8 @@ pub fn encode_event_ring(
           Primary => b'\x00'
           Secondary => b'\x01'
           Aux => b'\x02'
+          Back => b'\x03'
+          Forward => b'\x04'
         }
         out.push(ph)
         out.push(bt)

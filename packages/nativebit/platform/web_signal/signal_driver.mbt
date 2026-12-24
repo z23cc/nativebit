@@ -151,6 +151,8 @@ fn SignalWebDriver::route_pointer(
     0 => Primary
     1 => Aux
     2 => Secondary
+    3 => Back
+    4 => Forward
     _ => return
   }
   self
@@ -350,7 +352,10 @@ fn SignalWebDriver::push_key_to(
   let driver = self.driver()
   let keyed = composing == 0 &&
     insert_text.is_empty() &&
-    !(driver.ime_model() is Some({ active: true, .. }))
+    (
+      driver.waiting_for_key() ||
+      !(driver.ime_model() is Some({ active: true, .. }))
+    )
   let ev : @signal.KeyInput = {
     key_code: code,
     mods,
@@ -392,6 +397,7 @@ fn SignalWebDriver::push_key_to(
             )
             is Command(_)
           ) ||
+          driver.waiting_for_key() ||
           driver.has_key_meaning(ev)
         ) {
         9

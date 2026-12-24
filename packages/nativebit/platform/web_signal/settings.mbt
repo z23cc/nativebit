@@ -26,3 +26,14 @@ pub fn[A] SignalWebEntry::full_screen(
   guard state >= 0 else { raise Unsupported }
   state == 1
 }
+
+///|
+/// Unknown before the first keyboard event or after the window lost focus.
+pub fn[A] SignalWebEntry::caps_lock(self : SignalWebEntry[A]) -> Bool? {
+  guard self.web is Some(_) || self.in_init else { return None }
+  match window_op(32, "") {
+    0 => Some(false)
+    1 => Some(true)
+    _ => None
+  }
+}

@@ -1278,7 +1278,9 @@ fn SceneDriver::apply_key(
   ev : KeyInput,
   origin~ : KeyOrigin = plain_key,
 ) -> KeyTier {
+  self.keys.active = Some(ev)
   let tier = self.apply_key_inner(ev, origin)
+  self.keys.active = None
   if self.focus_hook is Some(h) {
     h.sync_focus(
       backwards=if tier is L4 {
@@ -1355,11 +1357,11 @@ fn SceneDriver::apply_key_inner(
       // Modifier positions are contiguous from MetaRight through Fn. Older Web
       // hosts sent UNKNOWN_KEY without text for the same press.
       if ev.key_code == @engine.vk_escape {
-        f(0U)
+        f(None)
       } else if chord != 0U &&
         !(ev.key_code >= 54U && ev.key_code <= 63U) &&
         !(ev.key_code == 0x100U && ev.chars.is_empty()) {
-        f(chord)
+        f(Some(ev))
       }
     }
     self.log.record(L3)

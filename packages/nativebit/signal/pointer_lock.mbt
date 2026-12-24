@@ -68,6 +68,7 @@ pub fn SceneDriver::lock_pointer(
   let finish = (reason : LockResult) => {
     guard self.lock_gen == gen && self.lock is Some(_) else { return }
     self.lock = None
+    self.prune_listeners()
     self.releasing = true
     lease.dispose()
     port(gen, false) |> ignore
@@ -84,6 +85,9 @@ pub fn SceneDriver::lock_pointer(
             Down if !active => {
               // This grant record is the border: earlier untagged clicks and wheels hit-test normally.
               active = true
+              if on_button is Some(_) {
+                self.listeners() |> ignore
+              }
               self.end_pointer(Cancel) |> ignore
               if self.lock is Some(_) && self.lock_gen == gen {
                 self.invoke_app(() => on_result(Acquired))
@@ -99,6 +103,9 @@ pub fn SceneDriver::lock_pointer(
         return true
       }
       if active && !(phase is Move) && on_button is Some(f) {
+        if self.trace is Some(t) && phase is Down && button is (Back | Forward) {
+          t.listeners.taken = true
+        }
         self.invoke_app(() => f(phase, button))
       }
       active

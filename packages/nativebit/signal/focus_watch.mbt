@@ -8,7 +8,7 @@ priv struct FocusHook {
   outside : Map[UInt64, () -> Bool]
   press_outside : (Float, Float) -> Bool
   after_input : () -> Unit
-  mut continuation : ((UInt32) -> Unit)?
+  mut continuation : ((KeyInput?) -> Unit)?
   mut native_focus : ((Bool?, Bool) -> Unit)?
   /// Tab traversal that wrapped back onto the node it started from: focus left and came back.
   wrapped : () -> Unit
@@ -131,7 +131,7 @@ fn FocusHook::sync_focus(self : FocusHook, backwards~ : Bool? = None) -> Unit {
 ///|
 fn SceneDriver::cancel_continuation(self : SceneDriver) -> Unit {
   if self.focus_hook is Some(h) && h.continuation is Some(f) {
-    f(0U)
+    f(None)
   }
 }
 
@@ -143,17 +143,102 @@ pub fn SceneDriver::continue_keys(
   owner : Scope,
   run : (UInt32) -> Unit,
 ) -> Unit {
+  self.wait_key(
+    owner,
+    ev => {
+      run(
+        ev.map_or(0U, e => @engine.normalize_chord(e.key_code, e.mods, e.chars)),
+      )
+    },
+    () => run(0U),
+  )
+}
+
+///|
+/// None cancels without replay (Escape, focus change or composition).
+fn SceneDriver::wait_key(
+  self : SceneDriver,
+  owner : Scope,
+  run : (KeyInput?) -> Unit,
+  timeout : () -> Unit,
+) -> Unit {
   guard !owner.is_disposed() && physical_equal(owner.graph(), self.graph) else {
     return
   }
   self.cancel_continuation()
   let h = self.focus_hook()
   let lease = owner.child()
-  let finish = (chord : UInt32) => {
+  h.continuation = Some(ev => {
     lease.dispose()
-    self.invoke_app(() => run(chord))
-  }
-  h.continuation = Some(finish)
+    self.invoke_app(() => run(ev))
+  })
   lease.on_cleanup(() => h.continuation = None)
-  self.timer(lease, () => finish(0U)).start(1000)
+  self
+  .timer(lease, () => {
+    lease.dispose()
+    self.invoke_app(timeout)
+  })
+  .start(1000)
+}
+
+///|
+pub fn SceneDriver::accepts_shortcut(
+  self : SceneDriver,
+  sequence : Bool,
+) -> Bool {
+  !(sequence && self.keys.replaying) &&
+  !(self.focused_field() is Some(field) && field_composing(field))
+}
+
+///|
+/// Called from a first-stroke binding. Return the length claimed, or None to
+/// wait. An empty sequence cancels. Only the driver keeps the original events.
+pub fn SceneDriver::match_keys(
+  self : SceneDriver,
+  owner : Scope,
+  first : UInt32,
+  decide : (Array[UInt32], Bool) -> Int32?,
+) -> Unit {
+  let events = []
+  if self.keys.active is Some(e) {
+    events.push(e)
+  }
+  let offset = 1 - events.length()
+  let pressed = [first]
+  fn advance(timeout : Bool) -> Unit {
+    let settled = timeout || self.keys.replaying || pressed.length() == 4
+    if decide(pressed.copy(), settled) is Some(n) {
+      if n >= 0 && n < pressed.length() {
+        let previous = self.keys.replaying
+        self.keys.replaying = true
+        defer {
+          self.keys.replaying = previous
+        }
+        for i in (n - offset).max(0)..<events.length() {
+          self.apply_key(events[i]) |> ignore
+        }
+      }
+    } else if !settled {
+      self.wait_key(
+        owner,
+        key => {
+          guard key is Some(e) else {
+            decide([], true) |> ignore
+            return
+          }
+          events.push(e)
+          pressed.push(@engine.normalize_chord(e.key_code, e.mods, e.chars))
+          advance(false)
+        },
+        () => advance(true),
+      )
+    }
+  }
+  advance(false)
+}
+
+///|
+/// Plain keydown text is needed now. The native text event will be suppressed.
+pub fn SceneDriver::waiting_for_key(self : SceneDriver) -> Bool {
+  self.focus_hook is Some(h) && h.continuation is Some(_)
 }

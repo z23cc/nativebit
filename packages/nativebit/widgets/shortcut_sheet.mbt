@@ -77,17 +77,21 @@ pub fn[A] CommandRegistry::shortcut_sheet(
         ui.text(child, box, title, size=15, color~, wrap=true) |> ignore
         let bar = ui.row(child, box, gap=6)
         let cid = current().id
-        // A new first stroke may be hidden by another sequence until the second is recorded.
-        let first = () => {
-          self.edits.get().get(cid).map_or(current().first, pair => pair.0)
-        }
+        let first = () => current().first
         for next in [false, true] {
-          let pair = (v : UInt32) => {
-            if next {
-              (first(), v)
+          let edit = (v : UInt32) => {
+            let keys = current().keys.copy()
+            let i = if next { 1 } else { 0 }
+            if v == 0U {
+              while keys.length() > i {
+                keys.pop() |> ignore
+              }
+            } else if i < keys.length() {
+              keys[i] = v
             } else {
-              (v, if v == 0U { 0U } else { current().second })
+              keys.push(v)
             }
+            keys
           }
           let then_label = ui.word(Next, "Next")
           let name = if next { title() + " · " + then_label } else { title() }
@@ -102,12 +106,16 @@ pub fn[A] CommandRegistry::shortcut_sheet(
             ui.next_key(),
             name,
             () => if next { current().second } else { first() },
-            v => self.set_shortcut(cid, pair(v).0, second=pair(v).1) |> ignore,
+            v => {
+              self.set_sequence(cid, edit(v), condition=current().condition)
+              |> ignore
+            },
             validate=v => {
-              let (a, b) = pair(v)
-              if !self.valid_keys(a, b) {
+              let keys = edit(v)
+              if self.sequence(keys, current().condition) is None {
                 ui.word(ReservedKey, "Reserved shortcut")
-              } else if self.shortcut_owner(a, second=b) is Some(k) &&
+              } else if self.sequence_owner(keys, condition=current().condition)
+                is Some(k) &&
                 k.id != cid {
                 ui.word(KeyTaken(k.title), "Used by " + k.title)
               } else {

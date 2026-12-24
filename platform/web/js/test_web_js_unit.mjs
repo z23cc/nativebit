@@ -3546,7 +3546,7 @@ await withWebHostFixture(async ({ start, mirror }) => {
   { role: 19, flags: 19, parent: 0, label: "Timeline" },
   { role: 20, flags: 0x485, parent: 1, label: "Scene, Picture, selected" },
 ] }) });
-console.log("WEB_JS_UNIT_PASS");
+
 
 // Keep the optional WebGL program in sync without an extra fetch during application startup.
 {
@@ -3561,3 +3561,18 @@ console.log("WEB_JS_UNIT_PASS");
     fs.writeFileSync(new URL(file,import.meta.url),source.replace(/    (SHADER|float fxChannel\(.*)/,"    "+glsl));
   else assert.ok(source.includes(glsl),"regenerate WebGL via test_web_js_unit.mjs --shader");
 }
+
+for (const tier of [0, 1]) {
+  const { canvas, input, events } = inputFixture({ tier });
+  for (const button of [3, 4, 5]) {
+    for (const name of ["pointerdown", "pointerup", "mouseup", "auxclick"]) {
+      assert.equal(dispatch(canvas, name, {
+        pointerType: "mouse", pointerId: 5, button, clientX: 55, clientY: 60,
+      }), button > 4 || !tier);
+    }
+  }
+  assert.deepEqual(events.filter(e => e[0] === "pointer").map(e => [e[3], e[4]]),
+    [[0, 3], [2, 3], [0, 4], [2, 4]]);
+  input.dispose();
+}
+console.log("WEB_JS_UNIT_PASS");

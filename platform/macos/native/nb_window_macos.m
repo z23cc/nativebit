@@ -674,6 +674,7 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 @property(nonatomic, assign) uint32_t role;
 @property(nonatomic, assign) uint32_t ownerWindowId;
 @property(nonatomic, assign) BOOL isInspectorPanel;
+@property(nonatomic, assign) BOOL quietShow;
 @property(nonatomic, assign) uint32_t windowId;
 @property(nonatomic, strong) NSWindow *nsWindow;
 @property(nonatomic) BOOL passThrough;
@@ -1181,9 +1182,7 @@ static void nb_window_discard_ime_internal(NbWindowContext *ctx) {
 }
 
 static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
-  if (buttonNumber <= 0) return 0U; // Primary
-  if (buttonNumber == 1) return 1U; // Secondary
-  return 2U;                        // Aux (middle, back, forward, ...)
+  return (uint8_t)buttonNumber;
 }
 
 static NSPoint nb_event_point(NSView *view, NSEvent *event) {
@@ -1495,6 +1494,7 @@ static void nb_scene_cursor(NbWindowContext *ctx) {
                    useActiveSeq:(BOOL)useActiveSeq {
   NbWindowContext *ctx = self.winCtx;
   if (ctx == nil || ctx.app == nil) return;
+  if (buttonNumber < 0 || buttonNumber > 4) return;
   if (nbLocked == ctx && phase == 1U) {
     nb_event_append_pointer(ctx.app, ctx.windowId, nb_host_now_ns(), nbGeneration,
                             1, 0, 0x8000, (float)event.deltaX, (float)event.deltaY);
@@ -3102,7 +3102,8 @@ void nb_host_window_show(int64_t window_handle) {
   @autoreleasepool {
     NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
     if (ctx.nsWindow != nil) {
-      if (ctx.isInspectorPanel) {
+      if (ctx.isInspectorPanel || ctx.quietShow) {
+        ctx.quietShow = NO;
         [ctx.nsWindow orderFront:nil];
       } else {
         [ctx.nsWindow makeKeyAndOrderFront:nil];
@@ -5922,6 +5923,7 @@ static NSView *nb_material_view(int kind) {
 int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, double *v,
                           const uint16_t *text, int32_t len) {
   @autoreleasepool {
+    if (op == 32) { v[0] = (NSEvent.modifierFlags & NSEventModifierFlagCapsLock) != 0; return 1; }
     if (op == 0) {
       NSArray<NSScreen *> *screens = NSScreen.screens;
       if (id >= screens.count) return 0;
@@ -5935,6 +5937,12 @@ int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, double *v,
     NbWindowContext *ctx = ((__bridge NbAppContext *)(void *)(uintptr_t)handle).windows[@(id)];
     NSWindow *w = ctx.nsWindow;
     if (!w) return 0;
+    if (op == 30) {
+      NSUInteger rank = !w.visible || w.miniaturized ? NSNotFound : [NSApp.orderedWindows indexOfObjectIdenticalTo:w];
+      v[0] = rank == NSNotFound ? -1 : (double)rank;
+      return 1;
+    }
+    if (op == 31) { ctx.quietShow = YES; return 1; }
     if (op == 24 && len > 0) {
       NSPoint point = NSMakePoint(v[0], v[1]);
       if (!(v[4] >= 1 && v[4] <= len)) return 0;

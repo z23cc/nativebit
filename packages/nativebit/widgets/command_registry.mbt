@@ -67,7 +67,8 @@ struct CommandRegistry[A] {
   owner : @signal.Scope
   groups : @signal.Signal[Array[CommandGroup[A]]]
   driver : @signal.SceneDriver?
-  edits : @signal.Signal[Map[UInt32, (UInt32, UInt32)]]
+  edits : @signal.Signal[Map[UInt32, Sequence]]
+  contexts : Map[UInt64, () -> Array[String]]
   pending : @signal.Signal[UInt32]
   mut send : ((A) -> Unit)?
 }
@@ -83,12 +84,14 @@ pub fn[A] CommandRegistry::new(
     owner,
     driver: driver.filter(d => physical_equal(owner.graph(), d.graph())),
     edits: owner.signal(Map([])),
+    contexts: Map([]),
     pending: owner.signal(0U),
     groups: owner.signal([]),
     send: Some(send),
   }
   // Registered after the signal, so readers outside `owner` are notified before it is released.
   owner.on_cleanup(() => {
+    registry.contexts.clear()
     registry.send = None
     registry.pending.set(0U)
     let groups = registry.groups.peek()
@@ -224,26 +227,38 @@ pub fn[A] CommandRegistry::bindings(
   let revision = () => (self.groups.writes(), self.edits.writes())
   let bound = revision()
   let seen = Map([])
-  for (entry, c, k) in self.resolved() {
-    if k.first != 0U && !seen.contains(k.first) && (c.enabled)() {
+  for (_, c, k) in self.resolved() {
+    if k.first != 0U &&
+      !seen.contains(k.first) &&
+      (c.enabled)() &&
+      !(self.driver is Some(d) && !d.accepts_shortcut(k.second != 0U)) &&
+      self.rank(k) >= 0 {
       seen[k.first] = ()
-      let run = () => {
-        guard revision() == bound && entry.live() is Some(_) else { return }
-        if k.second == 0U {
-          self.dispatch(entry) |> ignore
-        } else if self.driver is Some(driver) {
-          driver.continue_keys(self.owner, second => {
-            self.pending.set(0U)
-            if second != 0U &&
-              revision() == bound &&
-              self.shortcut_owner(k.first, second~) is Some(target) {
-              self.run(target.id) |> ignore
+      out.push(
+        (
+          k.first,
+          () => {
+            guard revision() == bound && !self.owner.is_disposed() else {
+              return
             }
-          })
-          self.pending.set(k.first)
-        }
-      }
-      out.push((k.first, run))
+            let decide = (keys : Array[UInt32], settled) => {
+              if revision() != bound ||
+                keys.is_empty() ||
+                self.owner.is_disposed() {
+                self.pending.set(0U)
+                Some(keys.length())
+              } else {
+                self.stroke(keys, settled)
+              }
+            }
+            if self.driver is Some(driver) {
+              driver.match_keys(self.owner, k.first, decide)
+            } else {
+              decide([k.first], true) |> ignore
+            }
+          },
+        ),
+      )
     }
   }
   out
@@ -325,4 +340,42 @@ pub fn[A] CommandRegistry::palette(
     id => self.run(id) |> ignore,
     options=CommandOptions::new(details=read),
   )
+}
+
+///|
+fn[A] CommandRegistry::stroke(
+  self : CommandRegistry[A],
+  pressed : Array[UInt32],
+  timeout : Bool,
+) -> Int32? {
+  let mut best = None
+  let mut length = 0
+  let mut rank = -1
+  let mut longer = false
+  for (entry, c, k) in self.resolved() {
+    let n = k.keys.length()
+    guard n > 0 &&
+      (c.enabled)() &&
+      k.keys[:n.min(pressed.length())] == pressed[:n.min(pressed.length())] else {
+      continue
+    }
+    let score = self.rank(k)
+    guard score >= 0 else { continue }
+    if n > pressed.length() {
+      longer = true
+    } else if n > length || (n == length && score > rank) {
+      best = Some(entry)
+      length = n
+      rank = score
+    }
+  }
+  if longer && !timeout {
+    self.pending.set_if_changed(pressed[0]) |> ignore
+    return None
+  }
+  self.pending.set_if_changed(0U) |> ignore
+  if best is Some(entry) {
+    self.dispatch(entry) |> ignore
+  }
+  Some(length)
 }

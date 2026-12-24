@@ -153,7 +153,8 @@ struct Window : Presenter {
   float scale = 1;
   bool edited = false, initial = true;
   std::string title;
-  unsigned tick = 0, active[3]{};
+  unsigned tick = 0, active[5]{};
+  bool quietShow = false;
   double zoom=1;
   void releasePointer();
   float mouseX = 0, mouseY = 0;
@@ -311,6 +312,10 @@ void nb_host_window_show(int64_t handle) {
       XChangeWindowAttributes(d,gdk_x11_surface_get_xid(native(w)),CWOverrideRedirect,&attrs);
     }
     gtk_widget_set_visible(GTK_WIDGET(w->shell),true);
+  } else if (w->quietShow) {
+    w->quietShow=false;
+    gdk_x11_surface_set_user_time(native(w),0);
+    gtk_widget_set_visible(GTK_WIDGET(w->shell),true);
   } else gtk_window_present(w->shell);
   if (w->maxW || w->aspect) hints(w);
 }
@@ -373,6 +378,13 @@ void nb_host_window_set_cursor(int64_t handle, int kind) {
 int32_t nb_host_window_op(int64_t handle, uint32_t id, int op, double *v, const uint16_t *name, int n) {
   auto app = reinterpret_cast<App *>(handle);
   if (!app || !app->device.desktop || !v) return 0;
+  if (op==32) {
+    auto seat=gdk_display_get_default_seat(gdk_display_get_default());
+    auto keyboard=seat ? gdk_seat_get_keyboard(seat) : nullptr;
+    if (!keyboard) return 0;
+    v[0]=gdk_device_get_caps_lock_state(keyboard);
+    return 1;
+  }
   if (!op) {
     auto displays = gdk_display_get_monitors(gdk_display_get_default());
     auto monitor = GDK_MONITOR(g_list_model_get_item(displays,id));
@@ -394,6 +406,28 @@ int32_t nb_host_window_op(int64_t handle, uint32_t id, int op, double *v, const 
   if (it == app->windows.end()) return 0;
   auto win = it->second;
   auto shell = win->shell;
+  if (op==31) { win->quietShow=xdisplay(win)!=nullptr; return win->quietShow; }
+  if (op==30) {
+    auto d=xdisplay(win);
+    if (!d || !XQueryTree || !XFree) return 0;
+    v[0]=-1;
+    if (!gtk_widget_get_mapped(GTK_WIDGET(shell))) return 1;
+    // Reparenting window managers stack frames, not the client windows.
+    XWindow child=gdk_x11_surface_get_xid(native(win)), root, parent, *list=nullptr;
+    unsigned n=0;
+    for (int depth=0;depth<64;++depth) {
+      if (!XQueryTree(d,child,&root,&parent,&list,&n)) return 0;
+      if (list) XFree(list);
+      if (root==parent) {
+        if (!XQueryTree(d,root,&root,&parent,&list,&n)) return 0;
+        for (unsigned i=0;i<n;++i) if (list[i]==child) v[0]=n-i-1;
+        if (list) XFree(list);
+        return 1;
+      }
+      child=parent;
+    }
+    return 0;
+  }
   switch (op) {
     case 1: {
       auto surface = gtk_native_get_surface(GTK_NATIVE(shell));

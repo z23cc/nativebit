@@ -74,6 +74,8 @@ priv struct TraceHook {
 priv struct InputListeners {
   mut recording : InputTrace?
   aux : Map[UInt64, () -> Unit]
+  navigation : Map[UInt64, (@engine.PointerButton) -> Bool]
+  mut taken : Bool
 }
 
 ///|
@@ -81,7 +83,12 @@ fn SceneDriver::listeners(self : SceneDriver) -> InputListeners {
   if self.trace is Some(h) {
     return h.listeners
   }
-  let listeners : InputListeners = { recording: None, aux: Map([]), }
+  let listeners : InputListeners = {
+    recording: None,
+    aux: Map([]),
+    navigation: Map([]),
+    taken: false,
+  }
   self.trace = Some({
     listeners,
     node: (kind, id) => if listeners.recording is Some(r) { r.record(kind, id) },
@@ -109,6 +116,22 @@ fn SceneDriver::listeners(self : SceneDriver) -> InputListeners {
             }
         }
       }
+      if button is (Back | Forward) && phase is Down {
+        let id = self.hit_accepted(x, y, false)
+        if id.is_present() &&
+          !self.is_hidden(id) &&
+          !(self.layers is Some(l) && !l.eligible(id)) {
+          let callbacks = []
+          self.scene.ax_live_is_hidden(id, key => {
+            if listeners.navigation.get(key) is Some(f) {
+              callbacks.push(f)
+            }
+            false
+          })
+          |> ignore
+          self.invoke_app(() => listeners.taken = callbacks.any(f => f(button)))
+        }
+      }
       if button is Aux && phase is Down {
         let id = self.hit_accepted(x, y, true)
         if listeners.aux.get(pack_id(id)) is Some(f) &&
@@ -125,8 +148,10 @@ fn SceneDriver::listeners(self : SceneDriver) -> InputListeners {
 ///|
 fn SceneDriver::prune_listeners(self : SceneDriver) -> Unit {
   if self.trace is Some({ listeners, .. }) &&
+    self.lock is None &&
     listeners.recording is None &&
-    listeners.aux.is_empty() {
+    listeners.aux.is_empty() &&
+    listeners.navigation.is_empty() {
     self.trace = None
   }
 }
@@ -277,4 +302,50 @@ fn InputTrace::record(
     self.ring[self.head] = event
     self.head = (self.head + 1) % n
   }
+}
+
+///|
+/// The innermost handler gets first refusal on Back and Forward presses.
+pub fn SceneDriver::on_navigation(
+  self : SceneDriver,
+  node : NodeHandle,
+  run : (@engine.PointerButton) -> Bool,
+) -> Bool {
+  guard self.owns_node(node) else { return false }
+  let listeners = self.listeners()
+  let key = engine_pack(node.id())
+  listeners.navigation[key] = run
+  node
+  .scope()
+  .on_cleanup(() => {
+    listeners.navigation.remove(key)
+    self.prune_listeners()
+  })
+  true
+}
+
+///|
+/// A browser default must be decided in the DOM event. Never navigate later
+/// if a frame in flight prevented the synchronous dispatch.
+pub fn SceneDriver::try_navigation(
+  self : SceneDriver,
+  x : Float,
+  y : Float,
+  button : @engine.PointerButton,
+  seq : UInt32,
+  mods : UInt32,
+) -> Bool {
+  guard button is (Back | Forward) && self.trace is Some(t) else {
+    return false
+  }
+  let mut live = true
+  t.listeners.taken = false
+  self.push_app_input(self.root_scope(), () => {
+    if live {
+      self.apply_pointer(x, y, Down, button, 0UL, seq, mods)
+    }
+  })
+  |> ignore
+  live = false
+  t.listeners.taken
 }

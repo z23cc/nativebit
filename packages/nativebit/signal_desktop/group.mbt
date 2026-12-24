@@ -1025,6 +1025,7 @@ pub fn SignalWindowManager::open(
   role~ : WindowRole = Peer,
   domain~ : WindowDomain = Shared,
   primary~ : Bool = false,
+  activate~ : Bool = true,
   toolbar? : ToolbarSpec,
   on_close? : () -> Bool,
   on_menu_command? : (UInt64, UInt32) -> Unit,
@@ -1078,6 +1079,12 @@ pub fn SignalWindowManager::open(
     rt.close() |> ignore
     (native.destroy)()
     raise @signal_host.DriverInUse
+  }
+  if !activate &&
+    !(g.window_port is Some(call) && call(id, 31, FixedArray::make(14, 0.0), "")) {
+    rt.close() |> ignore
+    (native.destroy)()
+    raise WindowError::Unsupported
   }
   if unified_titlebar {
     native.port.set_unified_titlebar(true)

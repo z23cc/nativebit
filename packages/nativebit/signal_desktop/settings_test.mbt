@@ -314,3 +314,41 @@ test "explicit quit and native quit both win over outstanding holds" {
     assert_eq(confirmed, if native { [1UL] } else { [] })
   }
 }
+
+///|
+test "front order comes from the host and quiet show precedes visibility" {
+  let backend = @signal_desktop.HeadlessWindows::new()
+  let quiet = []
+  let supported = Ref(true)
+  let group = @signal_desktop.SignalWindowGroup::new(
+    create=req => backend.create(req),
+    cancel_quit=_ => (),
+    window_port=(id, op, v, _) => {
+      match op {
+        30 => v[0] = 10 - id.to_double()
+        31 => quiet.push(id)
+        32 => v[0] = 1
+        _ => return false
+      }
+      supported.val
+    },
+  )
+  defer group.finish()
+  group.turn(m => {
+    let a = m.open(one_text)
+    let b = m.open(one_text, activate=false)
+    assert_eq(quiet, [b])
+    assert_eq(m.front_to_back(), [b, a])
+    assert_eq(m.caps_lock(), Some(true))
+    supported.val = false
+    assert_eq(m.caps_lock(), None)
+    let unsupported = try {
+      m.front_to_back() |> ignore
+      false
+    } catch {
+      Unsupported => true
+      e => raise e
+    }
+    assert_true(unsupported)
+  })
+}

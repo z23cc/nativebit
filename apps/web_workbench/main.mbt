@@ -146,8 +146,8 @@ pub fn nb_wb_push_pointer(
   button : Int32,
   mods : Int32,
   seq : Int32,
-) -> Unit {
-  entry.entry().push_pointer(x, y, phase, button, mods, seq)
+) -> Int32 {
+  entry.entry().try_pointer(x, y, phase, button, mods, seq)
 }
 
 ///|

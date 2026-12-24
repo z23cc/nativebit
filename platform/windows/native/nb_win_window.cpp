@@ -119,7 +119,8 @@ struct NbDrag {
 
 struct NbWindowExtra {
   std::shared_ptr<NbDrag> drag;
-  uint32_t active_seq[3] = {0U, 0U, 0U};
+  uint32_t active_seq[5]{};
+  bool quiet_show = false;
   int32_t cursor_kind = 0;
   bool tracking_leave = false;
   bool tracking_nc = false;
@@ -453,7 +454,7 @@ uint16_t nb_mods_from_mk(WPARAM wp) {
 void nb_pointer_leave(NbWinWindowContext *win) {
   NbWindowExtra &ex = nb_extra(win);
   if (!ex.pointer_inside) return;
-  ex.pending_leave = ex.active_seq[0] || ex.active_seq[1] || ex.active_seq[2];
+  ex.pending_leave = ex.active_seq[0] || ex.active_seq[1] || ex.active_seq[2] || ex.active_seq[3] || ex.active_seq[4];
   if (ex.pending_leave) return;
   ex.pointer_inside = false;
   nb_win_ledger_push_pointer(win->app, win->window_id, 0U, 1U, 0U, 0U, -1.0f, -1.0f);
@@ -488,6 +489,7 @@ void nb_pointer_button(NbWinWindowContext *win, int btn, bool down, WPARAM wp, L
     seq = ex.active_seq[bi];
     ex.active_seq[bi] = 0U;
     if (ex.active_seq[0] == 0U && ex.active_seq[1] == 0U && ex.active_seq[2] == 0U &&
+        !ex.active_seq[3] && !ex.active_seq[4] &&
         GetCapture() == win->hwnd) {
       ReleaseCapture();
     }
@@ -521,7 +523,7 @@ void nb_pointer_move(NbWinWindowContext *win, WPARAM wp, LPARAM lp, bool nc = fa
   }
   uint32_t seq = 0U;
   uint8_t btn = 0U;
-  for (uint8_t b = 0U; b < 3U; b++) {
+  for (uint8_t b = 0U; b < 5U; b++) {
     if (ex.active_seq[b] != 0U) {
       seq = ex.active_seq[b];
       btn = b;
@@ -536,7 +538,7 @@ void nb_pointer_move(NbWinWindowContext *win, WPARAM wp, LPARAM lp, bool nc = fa
 void nb_pointer_cancel_all(NbWinWindowContext *win) {
   NbWindowExtra &ex = nb_extra(win);
   bool cancelled = false;
-  for (uint8_t b = 0U; b < 3U; b++) {
+  for (uint8_t b = 0U; b < 5U; b++) {
     if (ex.active_seq[b] == 0U) continue;
     cancelled = true;
     nb_win_ledger_push_pointer(win->app, win->window_id, ex.active_seq[b], 3U, b, 0U, 0.0f, 0.0f);
@@ -1080,8 +1082,13 @@ LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_RBUTTONUP: nb_pointer_button(win, 1, false, wp, lp); return 0;
     case WM_MBUTTONDOWN: nb_pointer_button(win, 2, true, wp, lp); return 0;
     case WM_MBUTTONUP: nb_pointer_button(win, 2, false, wp, lp); return 0;
-    case WM_XBUTTONDOWN: nb_pointer_button(win, 2, true, wp, lp); return TRUE;
-    case WM_XBUTTONUP: nb_pointer_button(win, 2, false, wp, lp); return TRUE;
+    case WM_XBUTTONDOWN:
+    case WM_XBUTTONUP: {
+      const auto x = GET_XBUTTON_WPARAM(wp);
+      if (x == XBUTTON1 || x == XBUTTON2)
+        nb_pointer_button(win, x == XBUTTON1 ? 3 : 4, msg == WM_XBUTTONDOWN, wp, lp);
+      return TRUE;
+    }
     case WM_MOUSEMOVE: nb_pointer_move(win, wp, lp); return 0;
     case WM_NCMOUSELEAVE:
     case WM_MOUSELEAVE: {
@@ -2016,7 +2023,8 @@ void nb_host_window_show(int64_t window_handle) {
   NbWinWindowContext *win = nb_win_from_handle(window_handle);
   if (win == nullptr) return;
   if (win->hwnd != nullptr) {
-    const bool panel = nb_extra(win).panel;
+    const bool panel = nb_extra(win).panel || nb_extra(win).quiet_show;
+    nb_extra(win).quiet_show = false;
     ShowWindow(win->hwnd, panel ? SW_SHOWNOACTIVATE : SW_SHOW);
     if (!panel) SetForegroundWindow(win->hwnd);
     (void)nb_sync_metrics(win, false);
@@ -2625,6 +2633,7 @@ BOOL CALLBACK nb_monitor(HMONITOR monitor, HDC, LPRECT, LPARAM data) {
 extern "C" int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, double *v,
                                      const uint16_t *text, int32_t len) {
   if (!handle) return 0;
+  if (op == 32) { v[0] = GetKeyState(VK_CAPITAL) & 1; return 1; }
   if (op == 0) {
     nb_ensure_process_dpi_awareness();
     NbMonitorQuery query{id, v, false};
@@ -2633,6 +2642,16 @@ extern "C" int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, do
   }
   auto *win = nb_find_window(nb_app_from_handle(handle), id);
   if (!win || !win->hwnd) return 0;
+  if (op == 30) {
+    v[0] = -1;
+    if (IsWindowVisible(win->hwnd) && !IsIconic(win->hwnd)) {
+      int rank = 0;
+      for (HWND p = GetTopWindow(nullptr); p && rank < 65536; p = GetWindow(p, GW_HWNDNEXT), ++rank)
+        if (p == win->hwnd) { v[0] = rank; break; }
+    }
+    return 1;
+  }
+  if (op == 31) { nb_extra(win).quiet_show = true; return 1; }
   if (op == 23) return nb_lock(win, static_cast<uint32_t>(v[0]), v[1] != 0);
   HWND h = win->hwnd;
   auto &ex = nb_extra(win);

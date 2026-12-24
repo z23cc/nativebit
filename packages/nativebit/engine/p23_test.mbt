@@ -190,3 +190,24 @@ test "Phase 2 P2.3 compile_script DSL parser, quote-aware ;; splitting, and stri
   assert_true(expect_err("frame 1000 accepted\npaste \"a\"\npaste \"b\""))
   assert_true(expect_err("frame 2000 accepted\nframe 1000 accepted"))
 }
+
+///|
+test "wire mouse button numbers are stable" {
+  let buttons : Array[@engine.PointerButton] = [
+    Primary,
+    Secondary,
+    Aux,
+    Back,
+    Forward,
+  ]
+  for i, b in buttons {
+    let wire = @engine.encode_event_ring([
+      Pointer(1U, 2UL, 3U, Down, b, 0U, 5, 5),
+    ])
+    assert_eq(wire[21].to_int(), i)
+    assert_true(
+      @engine.decode_event_ring(wire) is [Pointer(_, _, _, Down, got, _, _, _)] &&
+      got == b,
+    )
+  }
+}

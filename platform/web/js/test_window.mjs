@@ -33,3 +33,19 @@ port.dispose();
 doc.dispatchEvent(new Event("fullscreenchange"));
 assert.equal(ticks, 3);
 assert.equal(op(1), -1);
+
+const view = new EventTarget();
+const parent = Object.assign(new EventTarget(), { defaultView: view });
+const keys = connectWindow({ canvas: { ownerDocument: parent }, wake: () => ++ticks });
+const read = () => keys.imports.window_op(32);
+assert.equal(read(), -1);
+for (const on of [true, false]) {
+  view.dispatchEvent(Object.assign(new Event("keydown"), { getModifierState: key => key === "CapsLock" && on }));
+  assert.equal(read(), Number(on));
+}
+view.dispatchEvent(new Event("blur"));
+assert.equal(read(), -1);
+keys.dispose();
+const before = ticks;
+view.dispatchEvent(Object.assign(new Event("keyup"), { getModifierState: () => true }));
+assert.equal(ticks, before);

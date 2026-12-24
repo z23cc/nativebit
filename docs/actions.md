@@ -21,13 +21,21 @@ let command = @widgets.CommandItem::new(12U, "跳转", shortcut_label=hint)
 
 ## 应用级快捷键表
 
-每个窗口建一个 `CommandRegistry::new(sc, send, driver~)`，在根节点用 `driver.on_keys(root, () => registry.bindings())` 接入。焦点路径上的绑定优先。创建命令时用 `group` 分组，`shortcut` 指定首键，`second` 指定可选的第二键。两键序列需要传入同一信号图上的 `driver`。在[控件目录](../apps/catalog/page_overlays.mbt)的 Overlays 页打开 Keyboard shortcuts，可以按组名、标题或按键搜索，用两个录制框依次设置按键。
+每个窗口建一个 `CommandRegistry::new(sc, send, driver~)`，在根节点用 `driver.on_keys(root, () => registry.bindings())` 接入。焦点路径上的绑定优先。创建命令时用 `group` 分组，`shortcut` 指定首键，`second` 指定可选的第二键。多键序列和上下文条件需要传入同一信号图上的 `driver`。在[控件目录](../apps/catalog/page_overlays.mbt)的 Overlays 页打开 Keyboard shortcuts，可以按组名、标题或按键搜索，用两个录制框依次设置按键。
 
 `registry.shortcuts()` 列出所有仍在作用域内的命令，包括禁用项。修改前用 `shortcut_owner(first, second~)` 查占用者。设置页会提示冲突。程序调用 `set_shortcut(id, first, second~)` 时，用户设置优先于默认值，后设置的命令接管相同组合，原有的用户绑定被清除。传入首键 `0U` 取消绑定，`reset_shortcut(id)` 恢复默认值。菜单、命令面板和按键同步更新。用户设置的首键不能占用系统菜单的主修饰键加 Q、W、H、O、S。AppKit 菜单只显示序列文字。Web 无法接管浏览器保留的 Cmd+W、Cmd+T、Cmd+N 等组合键。
 
-单键与序列前缀相同时，序列优先，超时不会执行单键。等候期间 `pending_shortcut()` 响应式返回首键，`shortcuts(after=first)` 给出可继续的命令和按键。按错键、Escape、失焦、开始组字或一秒超时均结束等候，返回值恢复为 `0U`。第二键不输入文本框，输入法组字优先。
+用 `set_sequence(id, [k, x, y, z], condition="editor and not readonly")` 绑定一至四键。空数组解除绑定。`CommandKeys.keys`、`condition` 和菜单文字保留整个序列，录制框仍编辑前两键。删除某一键也会删除其后各键。序列和单键共用前缀时，匹配器等下一键。每次等一秒，超时或按错时执行已匹配的最长完整命令，再把剩余按键依次交还普通输入处理。没有完整命令时交还全部按键，交还时不会启动新序列。Escape、失焦和开始组字则直接取消。等候期间 `pending_shortcut()` 返回首键，`shortcuts(after=first)` 列出候选。
 
-应用自行保存 `export_shortcuts()` 的文本。注册命令后用 `import_shortcuts(text)` 载入，每行依次是十进制命令编号、首键、第二键，以空格分隔。空文本清空设置。重复的编号或组合只取第一条有效记录，未知编号、格式错误和过长的行都会跳过，返回拒绝的行数。
+用 `registry.key_context(node, () => ["editor", "readonly"])` 给节点指定上下文。匹配时从焦点往外查找，最内层命中的绑定优先，同层按注册顺序。没有焦点时查根节点。名称由英文字母、数字、点、下划线和短横线组成，区分大小写。保留字 `not`、`and`、`or` 按此顺序降优先级，支持括号。`when` 用来引出条件。条件最长 192 个 UTF-16 单元。用 `sequence_owner(keys, condition~)` 查冲突，只有相同序列的条件可能同时成立才冲突。合计超过 8 个不同名称时保守地报告冲突。
+
+应用自行保存 `export_shortcuts()`，注册命令后用 `import_shortcuts(text)` 载入。每行依次是十进制命令编号、两至四个键码和可选的 `when 条件`，用空格分隔。单键的第二个键码写 0，解除绑定写 `0 0`。空文本清空设置。重复编号和冲突只取第一条有效记录。未知编号、语法错误或超过 256 个 UTF-16 单元的行会被跳过，返回拒绝行数。
+
+## 鼠标侧键和大写锁定
+
+`driver.on_navigation(node, button => ...)` 接收后退和前进按下，从命中的节点向外传递，返回 `true` 表示已处理。在网页上，只有同步接手才拦截浏览器自己的导航。穷举 `PointerButton` 的应用需补 `Back`、`Forward`，`Aux` 只表示中键。Linux 使用 8、9 号侧键，F13 到 F20 可用 `@signal.key_position` 查键码。
+
+桌面在窗口激活时即可读取 `manager.caps_lock()`。网页用 `connectWindow` 和 `entry.caps_lock()`，收到键盘或指针按下事件之前以及窗口失焦后返回 `None`。设备不提供状态时也是 `None`。
 
 ## 从声明到执行
 

@@ -364,6 +364,8 @@ pub struct CommandKeys {
   group : String
   first : UInt32
   second : UInt32
+  keys : Array[UInt32]
+  condition : String
   label : String
 }
 
@@ -411,6 +413,7 @@ pub fn[A] CommandRegistry::bindings(Self[A]) -> Array[(UInt32, () -> Unit)]
 pub fn[A] CommandRegistry::export_shortcuts(Self[A]) -> String
 pub fn[A] CommandRegistry::import_shortcuts(Self[A], String) -> Int32
 pub fn[A] CommandRegistry::items(Self[A]) -> Array[CommandItem]
+pub fn[A] CommandRegistry::key_context(Self[A], @signal.NodeHandle, () -> Array[String]) -> Bool
 pub fn[A] CommandRegistry::menu_item(Self[A], UInt32, label? : String) -> MenuItem
 pub fn[A] CommandRegistry::new(@signal.Scope, (A) -> Unit, driver? : @signal.SceneDriver) -> Self[A]
 pub fn[A] CommandRegistry::palette(Self[A], Ui, @signal.Scope, UInt64, @signal.Signal[CommandPaletteModel], details? : (UInt32) -> CommandDetails) -> Bool
@@ -418,6 +421,8 @@ pub fn[A] CommandRegistry::pending_shortcut(Self[A]) -> UInt32
 pub fn[A] CommandRegistry::register(Self[A], @signal.Scope, Array[Command[A]]) -> Bool
 pub fn[A] CommandRegistry::reset_shortcut(Self[A], UInt32) -> Unit
 pub fn[A] CommandRegistry::run(Self[A], UInt32) -> Bool
+pub fn[A] CommandRegistry::sequence_owner(Self[A], Array[UInt32], condition? : String) -> CommandKeys?
+pub fn[A] CommandRegistry::set_sequence(Self[A], UInt32, Array[UInt32], condition? : String) -> Bool
 pub fn[A] CommandRegistry::set_shortcut(Self[A], UInt32, UInt32, second? : UInt32) -> Bool
 pub fn[A] CommandRegistry::shortcut_owner(Self[A], UInt32, second? : UInt32) -> CommandKeys?
 pub fn[A] CommandRegistry::shortcut_sheet(Self[A], Ui, @signal.Scope, UInt64, @signal.Signal[Bool]) -> Bool

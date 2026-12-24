@@ -96,10 +96,10 @@ static uint32_t modifiers(GdkModifierType flags) {
 static uint32_t virtualKey(guint key) {
   static const uint8_t letters[] = {0,11,8,2,14,3,5,4,34,38,40,37,46,45,31,35,12,15,1,17,32,9,13,7,16,6};
   static const uint8_t digits[] = {29,18,19,20,21,23,22,26,28,25};
-  static const uint8_t functions[] = {122,120,99,118,96,97,98,100,101,109,103,111};
+  static const uint8_t functions[] = {122,120,99,118,96,97,98,100,101,109,103,111,105,107,113,106,64,79,80,90};
   if (key>='a' && key<='z') return letters[key-'a'];
   if (key>='0' && key<='9') return digits[key-'0'];
-  if (key>=GDK_KEY_F1 && key<=GDK_KEY_F12) return functions[key-GDK_KEY_F1];
+  if (key>=GDK_KEY_F1 && key<=GDK_KEY_F20) return functions[key-GDK_KEY_F1];
   if (key>=GDK_KEY_KP_0 && key<=GDK_KEY_KP_9) return 82 + key-GDK_KEY_KP_0 + (key>=GDK_KEY_KP_8);
   switch (key) {
     case GDK_KEY_Left: return NB_VK_LEFT;

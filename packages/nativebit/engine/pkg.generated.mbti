@@ -1547,6 +1547,8 @@ pub(all) enum PointerButton {
   Primary
   Secondary
   Aux
+  Back
+  Forward
 }
 
 #derive(Eq, @debug.Debug)

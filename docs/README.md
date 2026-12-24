@@ -139,6 +139,8 @@ QuickJS 只链接进选择使用它的可执行文件和该包自己的测试。
 
 桌面用 `Topmost(true)` 置顶，macOS 用 `AllDesktops(true)` 加入所有空间。`PassThrough(true)` 将清屏色改为透明，点击穿过已提交画面中完全透明的像素。不要给根节点铺满底色。Windows 切换为无边框分层窗口，半透明边缘与桌面混合，局部重绘只提交变化区域。每个变化帧仍有一次复制，适合小型浮层。嵌入原生视图时不支持穿透。Windows 如果无法建立 DirectComposition 而退回直接向窗口呈现，穿透和材质都返回 `Unsupported`。
 
+普通窗口用 `manager.open(..., activate=false)` 可在显示时保留当前焦点，点按新窗口仍能激活。用 `manager.front_to_back()` 读取同组可见窗口的从前到后顺序。`group.ids()` 仍按打开顺序。macOS、Windows 和 X11 支持这两项，X11 窗口管理器可自行决定是否遵从不激活请求。Wayland 对两项都返回 `Unsupported`。
+
 用 `open(..., role=AuxPanel(owner), settings=[Topmost(true)])` 打开不抢焦点的浮动面板。面板跟随所属窗口关闭。
 
 macOS 普通窗口可在打开时传 `TabGroup(Some("docs"))`，将相同标识的窗口编入原生标签组；传 `TabGroup(None)` 禁止编组。用 `manager.tab(id, MergeAll)` 合并，也可用 `MoveToNewWindow` 拆出当前标签、`Next` 或 `Previous` 切换。其他平台返回 `Unsupported`。穷举 `WindowSetting` 时需补上 `TabGroup`。

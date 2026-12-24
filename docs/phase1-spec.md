@@ -105,7 +105,7 @@ M1.2 在不破坏 M1.1 `lower()` 签名的前提下，于 `element`/`engine` 增
    每条记录为固定 **16 字节记录头** + 变长载荷（按 4 字节对齐）：
    - **记录头（16B）**：`0..2 u16 kind`，`2..4 u16 byte_len`（含头总字节长），`4..8 u32 window_id`，`8..16 u64 now_ns`。
    - **共用位表**：`modifiers : u16`（`bit0=Shift, bit1=Ctrl, bit2=Alt/Option, bit3=Meta/Cmd`）；UTF-16 区间中 `-1` 表示 `NSNotFound`。
-   - **`kind = 1` (`Pointer`)**：`u32 seq_id`（供 `Cancel` 精确匹配捕获序列）、`u8 phase`（`0=Down, 1=Move, 2=Up, 3=Cancel`）、`u8 button`（`0=Primary, 1=Secondary, 2=Aux`）、`u16 modifiers`、`f32 x_pt`、`f32 y_pt`。
+   - **`kind = 1` (`Pointer`)**：`u32 seq_id`（供 `Cancel` 精确匹配捕获序列）、`u8 phase`（`0=Down, 1=Move, 2=Up, 3=Cancel`）、`u8 button`（`0=Primary, 1=Secondary, 2=Aux, 3=Back, 4=Forward`）、`u16 modifiers`、`f32 x_pt`、`f32 y_pt`。
    - **`kind = 2` (`Scroll`)**：`u8 phase`（`0=None, 1=Began, 2=Changed, 3=Ended, 4=Cancelled`）、`u8 momentum_phase`（`0=None, 1=Began, 2=Changed, 3=Ended`）、`u8 precise`（`0=Discrete, 1=Trackpad/Precise`）、`u8 reserved(0)`、`u16 modifiers`、`u16 pad(0)`、`f32 x_pt`、`f32 y_pt`、`f32 dx_pt`、`f32 dy_pt`。
    - **`kind = 3` (`Key`，M1.1 定形不消费、M1.2 消费 `chord`，根除 `bridge.m` 双派发)**：
      - 固定载荷：`u32 keycode`、`u16 modifiers`、`u8 phase`（`0=Down, 1=Up, 2=Repeat`）、`u8 flags`（`bit0 = composing_before`）、`u16 unmod_utf16_len`（不含修饰键的逻辑键码 UTF-16 码元数，与 `keycode`+`modifiers` 构成唯一 `chord`，无重复 `chars`/`phase`）、`u16 interp_count`。

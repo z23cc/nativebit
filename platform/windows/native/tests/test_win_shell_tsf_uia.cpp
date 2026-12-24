@@ -64,7 +64,7 @@ struct Rec {
   // key
   uint32_t keycode = 0;
   uint16_t mods = 0;
-  uint8_t phase = 0;
+  uint8_t phase = 0, button = 0;
   uint8_t flags = 0;
   std::u16string unmod;
   uint16_t interp_count = 0;
@@ -87,6 +87,7 @@ std::vector<Rec> decode(const std::vector<uint8_t> &b) {
     r.kind = rd16(p);
     const uint16_t len = rd16(p + 2);
     r.window_id = rd32(p + 4);
+    if (r.kind == 1) { r.phase = p[20]; r.button = p[21]; }
     if (r.kind == 3) {
       r.keycode = rd32(p + 16);
       r.mods = rd16(p + 20);
@@ -2799,6 +2800,30 @@ void test_physical_peer_windows(int64_t app) {
   const uint32_t first_id = win_id(first);
   const uint32_t second_id = win_id(second);
   CHECK(first_hwnd != second_hwnd && first_id != 0 && second_id > first_id);
+  double state[14]{};
+  CHECK(nb_host_window_op(app, 0, 32, state, nullptr, 0) && state[0] == (GetKeyState(VK_CAPITAL)&1));
+  CHECK(nb_host_window_op(app, second_id, 31, state, nullptr, 0));
+  const HWND old_active = GetActiveWindow();
+  nb_host_window_show(second);
+  CHECK(IsWindowVisible(second_hwnd) && GetActiveWindow() == old_active);
+  CHECK(nb_host_window_op(app, second_id, 30, state, nullptr, 0) && state[0] >= 0);
+  ShowWindow(second_hwnd, SW_HIDE);
+  drain(app);
+  for (WORD thumb : {WORD(XBUTTON1), WORD(XBUTTON2)}) {
+    int seen = 0;
+    for (UINT msg : {UINT(WM_XBUTTONDOWN), UINT(WM_XBUTTONUP)}) {
+      SendMessageW(first_hwnd, msg, MAKEWPARAM(0, thumb), MAKELPARAM(10, 10));
+      for (const auto &item : poll_all(app)) {
+        for (const auto &rec : item.recs) {
+          if (rec.kind != 1 || rec.phase == 1) continue;
+          CHECK(rec.button == thumb + 2 && rec.phase == seen * 2);
+          ++seen;
+        }
+        if (item.e.barrier_serial) nb_host_ack_barrier(app, item.e.barrier_serial);
+      }
+    }
+    CHECK(seen == 2);
+  }
   drain(app);
 
   if (GetEnvironmentVariableW(L"GITHUB_ACTIONS", nullptr, 0)) {

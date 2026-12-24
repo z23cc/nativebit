@@ -512,3 +512,34 @@ pub fn[A] SignalWebEntry::stat(self : SignalWebEntry[A], kind : Int32) -> Int32 
     _ => 0
   }
 }
+
+///|
+pub fn[A] SignalWebEntry::try_pointer(
+  self : SignalWebEntry[A],
+  x : Float,
+  y : Float,
+  phase : Int32,
+  button : Int32,
+  mods : Int32,
+  seq : Int32,
+) -> Int32 {
+  if phase == 0 && (button == 3 || button == 4) && self.web is Some(web) {
+    let took = web
+      .driver()
+      .try_navigation(
+        x,
+        y,
+        if button == 3 {
+          Back
+        } else {
+          Forward
+        },
+        seq.reinterpret_as_uint(),
+        mods.reinterpret_as_uint(),
+      )
+    self.input_boundary()
+    return if took { 1 } else { 0 }
+  }
+  self.push_pointer(x, y, phase, button, mods, seq)
+  0
+}

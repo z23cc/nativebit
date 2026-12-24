@@ -406,6 +406,9 @@ fn SceneDriver::register_field(
         self.release_owner()
       }
       self.fields.remove(k)
+      if self.field_styles is Some(styles) {
+        styles.remove(k)
+      }
       if plain {
         self.text_fields -= 1
         if self.text_fields == 0 {
@@ -414,6 +417,23 @@ fn SceneDriver::register_field(
       }
     }
   })
+}
+
+///|
+pub fn SceneDriver::style_field(
+  self : SceneDriver,
+  field : NodeHandle,
+  style : @engine.TextOverlayStyle,
+) -> Unit {
+  if field.is_alive() && physical_equal(field.scene(), self.scene) {
+    let key = pack_id(field.id())
+    guard self.fields.contains(key) else { return }
+    match self.field_styles {
+      Some(styles) => styles[key] = style
+      None => self.field_styles = Some(Map([(key, style)]))
+    }
+    self.scene.mark_dirty(@engine.dirty_paint)
+  }
 }
 
 ///|

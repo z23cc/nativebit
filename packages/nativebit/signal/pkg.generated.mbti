@@ -756,6 +756,7 @@ pub fn SceneDriver::staged_frames(Self) -> Int32
 pub fn SceneDriver::staged_packet(Self) -> FixedArray[Byte]?
 pub fn SceneDriver::staged_packet_digest(Self) -> UInt64
 pub fn SceneDriver::staged_packet_len(Self) -> Int32
+pub fn SceneDriver::style_field(Self, NodeHandle, @engine.TextOverlayStyle) -> Unit
 pub fn SceneDriver::surface_ext(Self) -> WorkbenchExt
 pub fn SceneDriver::surface_host(Self) -> SurfaceHost?
 pub fn SceneDriver::take_actions(Self) -> Array[HostAction]

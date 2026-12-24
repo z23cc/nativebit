@@ -279,6 +279,23 @@ fn Ui::text_input_with(
 }
 
 ///|
+pub fn Ui::field_colors(
+  self : Ui,
+  sc : @signal.Scope,
+  field : @signal.NodeHandle,
+  caret~ : () -> @nb.Color,
+  selection~ : () -> @nb.Color,
+) -> Unit {
+  sc.effect(() => {
+    self.driver.style_field(field, {
+      ..@engine.TextOverlayStyle::default(),
+      caret_color: caret(),
+      selection_bg: selection(),
+    })
+  })
+}
+
+///|
 /// Grow a multiline field up to the last visible line, then reveal the caret by scrolling.
 pub fn Ui::grow_lines(
   self : Ui,

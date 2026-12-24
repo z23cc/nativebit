@@ -1273,6 +1273,7 @@ pub fn[T] Ui::drop_target(Self, @signal.NodeHandle, DragGroup[T], (T) -> Bool, (
 pub fn Ui::effect(Self, @signal.Scope, @signal.NodeHandle, @effect.Effect, inputs? : () -> Array[@effect.EffectInput], fps? : Double, detail? : Double, paint? : (Palette) -> @engine.PaintStyle, alt? : String, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::emoji_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, EmojiSet, (String) -> Unit, spec? : EmojiPickerSpec, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::empty_state(Self, @signal.Scope, @signal.NodeHandle, () -> String, text? : () -> String, build? : (@signal.NodeHandle) -> Unit, key? : UInt64) -> @signal.NodeHandle
+pub fn Ui::field_colors(Self, @signal.Scope, @signal.NodeHandle, caret~ : () -> @nativebit.Color, selection~ : () -> @nativebit.Color) -> Unit
 pub fn Ui::gradient(Self, @nativebit.Gradient) -> @engine.BoxFill
 pub fn Ui::grid(Self, @signal.Scope, @signal.NodeHandle, Int32, columns~ : Int32, gap? : Float) -> Array[@signal.NodeHandle]
 pub fn Ui::grow_lines(Self, @signal.Scope, @signal.NodeHandle, min~ : Int32, max~ : Int32) -> Unit

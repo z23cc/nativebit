@@ -150,6 +150,7 @@ struct SceneDriver {
   /// What draws over laid out text besides the focused field: code decorations and the selection
   /// of read-only text. They run in every staged frame, over overlays that were just cleared.
   mut painters : Array[(&@engine.TextLayoutPort) -> Unit]?
+  mut field_styles : Map[UInt64, @engine.TextOverlayStyle]?
   /// The regions of read-only text and the window's selection in them (`text_select.mbt`).
   mut selecting : SelectHook?
   /// Pointer presses of any button so far; a click run counts only adjacent ones.
@@ -311,6 +312,7 @@ pub fn SceneDriver::new(
     wheeled: -1,
     code: None,
     painters: None,
+    field_styles: None,
     selecting: None,
     presses: 0U,
     double_click_ns: 500_000_000UL,
@@ -883,7 +885,10 @@ fn[X : FramePoints] SceneDriver::stage_frame(
         early = Some(Unchanged)
       } else if next_overlay is Some({ text: id, edit, offset, .. }) {
         self.scene.clear_all_text_overlays()
-        let style = @engine.TextOverlayStyle::default()
+        let style = match self.field_styles {
+          Some(styles) if styles.get(pack_id(id)) is Some(s) => s
+          _ => @engine.TextOverlayStyle::default()
+        }
         let mut caret = self.scene.apply_text_edit_overlay(
           id,
           edit,

@@ -24,6 +24,9 @@ with tempfile.TemporaryDirectory(prefix="nb install ") as tmp:
     (stage / "nativebit.info").write_bytes(b"metadata")
     (stage / "assets/sub dir").mkdir(parents=True)
     (stage / "assets/sub dir/file").write_bytes(b"kept")
+    special = Path("assets") / """a' "$HOME `""" / """b' "$HOME `"""
+    (stage / special).parent.mkdir()
+    (stage / special).write_bytes(b"literal")
     (home / "icon.png").write_bytes(b"icon")
     package_app.linux_entries(stage, name, {
         "app": {"identifier": key, "name": "Notebook"}, "icon": home / "icon.png",
@@ -53,6 +56,7 @@ with tempfile.TemporaryDirectory(prefix="nb install ") as tmp:
         run(install)
         assert link.is_symlink() and link.resolve() == root / name
         assert icon.read_bytes() == b"icon" and mime.is_file()
+        assert (root / special).read_bytes() == b"literal"
         assert (root / "assets/sub dir/file").read_bytes() == b"kept"
     def delivered(count):
         out = home / "received"

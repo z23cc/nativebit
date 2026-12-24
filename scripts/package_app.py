@@ -62,17 +62,17 @@ def linux_entries(folder: Path, name: str, config: dict) -> None:
     assets = folder / "assets"
     paths = sorted(assets.rglob("*"))
     manifest.extend(p.relative_to(folder).as_posix() for p in paths if p.is_file())
-    lines = [f'  file "{f}" "$base/{f}"' for f in manifest]
+    lines = [f'  file {shlex.quote(f)} "$base"/{shlex.quote(f)}' for f in manifest]
     for suffix, directory in ((".desktop", "applications"), ("-url.desktop", "applications"),
                               ("-file.desktop", "applications"), (".xml", "mime/packages"),
                               (".png", "icons/hicolor/1024x1024/apps")):
         if (folder / (key + suffix)).is_file():
-            lines.append(f'  file "{key}{suffix}" "$data/{directory}/{key}{suffix}"')
+            lines.append(f'  file {shlex.quote(key + suffix)} "$data"/{shlex.quote(directory + "/" + key + suffix)}')
     directories = [p.relative_to(folder) for p in [*reversed(paths), assets] if p.is_dir()]
     source = Path(__file__).with_name("linux_install.sh.in").read_text(encoding="utf-8")
-    script = (source.replace("@NAME@", shlex.quote(name)).replace("@ID@", shlex.quote(key))
-              .replace("@FILES@", "\n".join(lines))
-              .replace("@RMDIRS@", "\n".join(f'  rmdir "$base/{d.as_posix()}" 2>/dev/null || :' for d in directories)))
+    values = {"NAME": shlex.quote(name), "ID": shlex.quote(key), "FILES": "\n".join(lines),
+              "RMDIRS": "\n".join(f'  rmdir "$base"/{shlex.quote(d.as_posix())} 2>/dev/null || :' for d in directories)}
+    script = re.sub(r"@(NAME|ID|FILES|RMDIRS)@", lambda m: values[m[1]], source)
     for filename, body in (("install.sh", script),
                            ("uninstall.sh", '#!/bin/sh\nexec sh "$(dirname "$0")/install.sh" --remove\n')):
         with (folder / filename).open("x", encoding="utf-8", newline="\n") as dest:

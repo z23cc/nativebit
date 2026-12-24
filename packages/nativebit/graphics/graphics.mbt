@@ -29,7 +29,9 @@ pub fn drawing(
         guard @engine.PixelBuffer::new(w, h) is Some(buf) else {
           return size.buffer()
         }
-        reduced = Some(buf)
+        if keep {
+          reduced = Some(buf)
+        }
         buf
       }
       let bitmap = @vector.Bitmap::from_bytes(w, h, pixels.pixels) catch {

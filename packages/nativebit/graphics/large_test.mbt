@@ -1,4 +1,51 @@
 ///|
+test "a reduced drawing keeps its pixels out of sight only when asked to" {
+  for keep in [false, true] {
+    let (ui, root, _) = drawing_window()
+    let port = @engine.MockPixelPort::new(max_size=20000)
+    ui.driver.set_surface_host(Some(@signal.SurfaceHost::new(port)))
+    let sc = root.scope()
+    let shown = sc.signal(true)
+    let paint = sc.signal(0)
+    let seen = []
+    let node = @graphics.drawing(
+      ui,
+      sc,
+      root,
+      (canvas, _, _) => {
+        paint.get() |> ignore
+        seen.push(canvas.bitmap.bytes)
+      },
+      alt="",
+      keep~,
+      layout={
+        ..@engine.LayoutStyle::default().with_w(Pt(16385)).with_h(Pt(2)),
+        flex_shrink: 0,
+      },
+    )
+    node.bind_paint(() => {
+      Some({
+        ..@engine.PaintStyle::default(),
+        opacity: if shown.get() {
+          1
+        } else {
+          0
+        },
+      })
+    })
+    draw_frame(ui)
+    shown.set(false)
+    draw_frame(ui)
+    assert_eq(port.live_count(), if keep { 1 } else { 0 })
+    shown.set(true)
+    paint.set(1)
+    draw_frame(ui)
+    assert_eq(seen.length(), 2)
+    assert_eq(physical_equal(seen[0], seen[1]), keep)
+  }
+}
+
+///|
 test "drawing renders a 3008 by 1692 point window at 2x without aborting" {
   let (ui, root, port) = drawing_window()
   let logical = []

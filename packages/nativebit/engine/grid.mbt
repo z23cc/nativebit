@@ -17,6 +17,8 @@ struct GridStyle {
   reverse : ((Array[Int32]) -> Unit)?
   aspect : Float
   leaf : ((Float?, Float?, Float, Float) -> (Float, Float))?
+  flip : Bool
+  line_gap : Float
   column_wrap : Bool
   col : Int32
   row : Int32
@@ -30,6 +32,8 @@ let plain_grid : GridStyle = {
   reverse: None,
   aspect: 0,
   leaf: None,
+  flip: false,
+  line_gap: -1,
   column_wrap: false,
   col: -1,
   row: -1,
@@ -74,6 +78,8 @@ fn layout_options_equal(a : GridStyle, b : GridStyle) -> Bool {
     a.aspect != b.aspect ||
     a.leaf is Some(_) ||
     b.leaf is Some(_) ||
+    a.flip != b.flip ||
+    a.line_gap != b.line_gap ||
     a.col != b.col ||
     a.row != b.row {
     return false
@@ -374,6 +380,12 @@ fn solve_grid(
   let style = scene.layouts[slot]
   guard style.grid.tracks is Some(grid) else { return (0, 0) }
   let gap = @nb.sanitize_float(style.gap).max(0)
+  let cross = if style.grid.line_gap >= 0 { style.grid.line_gap } else { gap }
+  let (gap, row_gap) = if style.direction is Row {
+    (gap, cross)
+  } else {
+    (cross, gap)
+  }
   let mut columns = grid.columns
   if grid.repeat is Some(_) && w >= 0 && columns[0] is MinMax(minimum, _) {
     let count = ((w.to_double() + gap.to_double()) /
@@ -561,23 +573,23 @@ fn solve_grid(
     let cw = track_extent(widths, c.col, c.cols, gap)
     c.need = measure(c.slot, cw, avail_h, cw, -1, cw).1
   }
-  let heights = grid_axis(tracks, cells, false, h, gap)
+  let heights = grid_axis(tracks, cells, false, h, row_gap)
   if place is Some(put) {
     if complex || grid.column_first {
       scene.children_y_sorted[slot] = false
     }
     let xs = grid_offsets(widths, gap)
-    let ys = grid_offsets(heights, gap)
+    let ys = grid_offsets(heights, row_gap)
     let (pl, _, pt, _, _, _) = box_edges(style)
     for c in cells {
       let cw = track_extent(widths, c.col, c.cols, gap)
-      let ch = track_extent(heights, c.row, c.rows, gap)
+      let ch = track_extent(heights, c.row, c.rows, row_gap)
       put(c.slot, pl + xs[c.col], pt + ys[c.row], cw, ch, cw, ch)
     }
   }
   (
     track_extent(widths, 0, widths.length(), gap),
-    track_extent(heights, 0, height, gap),
+    track_extent(heights, 0, height, row_gap),
   )
 }
 
@@ -620,6 +632,35 @@ pub fn LayoutStyle::with_measure(
     grid: {
       ..self.grid,
       leaf: Some(checked),
+      equal: Some(layout_options_equal),
+    },
+  }
+}
+
+///|
+pub fn LayoutStyle::wrap_reverse(self : LayoutStyle) -> LayoutStyle {
+  let st = self.with_flow(wrap=true, reverse=self.grid.reverse is Some(_))
+  { ..st, grid: { ..st.grid, flip: true, }, }
+}
+
+///|
+/// Set direction first. The gap field controls the main axis, line_gap the cross axis.
+pub fn LayoutStyle::with_gaps(
+  self : LayoutStyle,
+  row~ : Float,
+  column~ : Float,
+) -> LayoutStyle {
+  let (main, cross) = if self.direction is Row {
+    (column, row)
+  } else {
+    (row, column)
+  }
+  {
+    ..self,
+    gap: main,
+    grid: {
+      ..self.grid,
+      line_gap: @nb.sanitize_float(cross).max(0),
       equal: Some(layout_options_equal),
     },
   }

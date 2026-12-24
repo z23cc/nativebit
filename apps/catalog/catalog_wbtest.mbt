@@ -240,3 +240,26 @@ test "keyboard switches from buttons to labels through the sidebar and the compa
     app.host().close() |> ignore
   }
 }
+
+///|
+test "timeline fills the auto sized card at desktop and phone widths" {
+  for w in ([1100, 960, 390] : Array[Float]) {
+    let app = Catalog::load(
+      platform="test",
+      width=w,
+      height=760,
+      page="timeline",
+    )
+    assert_eq(app.host().mount(), 0)
+    for _ in 0..<4 {
+      catalog_frame(app, w)
+    }
+    let scene = app.host().driver().scene()
+    let rect = scene.abs_rect(scene.find_unique_by_key(305001UL)).unwrap()
+    assert_true(
+      rect.w > w - (if w >= 640 { 300 } else { 100 }),
+      msg="width \{w} gives \{rect.w}",
+    )
+    app.host().close() |> ignore
+  }
+}

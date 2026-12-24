@@ -1,6 +1,7 @@
 ///|
 #derive(Eq)
 pub struct Mapping {
+  priv offsets : Array[Double]
   origin : Int64
   scale : Double
   width : Double
@@ -20,6 +21,7 @@ pub fn Mapping::new(
   scroll~ : Double = 0.0,
 ) -> Mapping {
   {
+    offsets: [],
     width: width.max(1),
     height: height.max(1),
     scale: scale.max(1.0e-16).min(128),
@@ -47,20 +49,24 @@ pub fn Mapping::frame(self : Mapping, x : Double) -> Int64 {
 
 ///|
 fn Mapping::row(self : Mapping, y : Double) -> Int32 {
-  ((self.scroll + y) / Row).floor().to_int()
+  if self.offsets.is_empty() {
+    return ((self.scroll + y) / Row).floor().to_int()
+  }
+  lower(self.offsets.length(), i => self.offsets[i] > self.scroll + y) - 1
 }
 
 ///|
 fn Mapping::y(self : Mapping, row : Int32) -> Double {
-  row.to_double() * Row - self.scroll
+  self.offsets.get(row).unwrap_or(row.to_double() * Row) - self.scroll
 }
 
 ///|
 fn Mapping::bound(self : Mapping, d : Document) -> Mapping {
-  let bottom = (Row * d.lanes.length().to_double() - self.height).max(0)
+  let bottom = (d.offsets[d.lanes.length()] - self.height).max(0)
   let span = (self.width / self.scale).floor().min(Limit.to_double()).to_int64()
   {
     ..self,
+    offsets: d.offsets,
     origin: self.origin.min((d.length - span).max(0L)).max(0L),
     scroll: self.scroll.min(bottom).max(0),
   }
@@ -100,7 +106,7 @@ fn Mapping::reveal(
   let dx = if x < 0 || x >= self.width { x - self.width * 0.25 } else { 0.0 }
   let dy = match r {
     None => 0.0
-    Some(i) => self.y(i).min(0) + (self.y(i) + Row - self.height).max(0)
+    Some(i) => self.y(i).min(0) + (self.y(i + 1) - self.height).max(0)
   }
   self.pan(d, dx, dy)
 }

@@ -12,7 +12,16 @@ pub suberror Problem {
 
 ///|
 #derive(Eq)
+pub(all) enum Color {
+  Semantic(@widgets.Tone)
+  Custom(@nb.Color)
+}
+
+///|
+#derive(Eq)
 pub(all) struct Track {
+  height : Double
+  color : Color
   key : UInt64
   name : String
   locked : Bool
@@ -27,13 +36,16 @@ pub fn Track::new(
   locked~ : Bool = false,
   muted~ : Bool = false,
   overlap~ : Bool = false,
+  height~ : Double = 44,
+  color~ : Color = Semantic(Accent),
 ) -> Track {
-  { key, name, locked, muted, overlap, }
+  { key, name, locked, muted, overlap, height, color, }
 }
 
 ///|
 #derive(Eq)
 pub(all) struct Clip {
+  color : Color?
   key : UInt64
   track : UInt64
   name : String
@@ -57,8 +69,9 @@ pub fn Clip::new(
   source_in~ : Int64 = 0L,
   source_length~ : Int64 = 9007199254740991L,
   locked~ : Bool = false,
+  color? : Color,
 ) -> Clip {
-  { key, track, name, start, length, source_in, source_length, locked, }
+  { color, key, track, name, start, length, source_in, source_length, locked, }
 }
 
 ///|
@@ -194,6 +207,7 @@ fn Lane::first(self : Lane, f : Int64) -> Int32 {
 
 ///|
 pub struct Document {
+  priv offsets : Array[Double]
   priv lanes : Array[Lane]
   priv rows : Map[UInt64, Int32]
   priv index : @hashmap.HashMap[UInt64, Clip]
@@ -221,7 +235,10 @@ pub fn Document::new(
   }
   let rows : Map[UInt64, Int32] = Map([])
   let groups : Array[Array[Clip]] = Array::makei(tracks.length(), _ => [])
+  let offsets = [0.0]
   for i, t in tracks {
+    guard t.height >= 24 && t.height <= 100000 else { raise Bounds(t.key) }
+    offsets.push(offsets[i] + t.height)
     if rows.contains(t.key) {
       raise Duplicate(t.key)
     }
@@ -256,6 +273,7 @@ pub fn Document::new(
   let extent = length.max(if markers.last() is Some(m) { m.frame } else { 0L })
   {
     lanes,
+    offsets,
     rows,
     index,
     markers,

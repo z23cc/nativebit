@@ -112,7 +112,7 @@ test "dense query, exact hit and contrast" {
         { ..tracks[0], locked: true, },
       ] {
       for selected in [false, true] {
-        let (bg, fg) = clip_colors(p, t, false, selected)
+        let (bg, fg) = clip_colors(p, t.color, t.muted, selected, false)
         assert_true(@widgets.contrast_ratio(bg, fg) >= 4.5)
       }
     }
@@ -200,4 +200,111 @@ test "wheel and keyboard use the current viewport and app selection" {
   driver.push_pointer(316, 16, Up)
   settle(driver)
   assert_eq(head.peek(), 100L)
+}
+
+///|
+fn active_option(driver : @signal.SceneDriver, label : String) -> Int32 raise {
+  let b = driver.encode_ax_packet_v6(1U).unwrap()
+  let word = (i : Int32) => {
+    b[i].to_int() |
+    (b[i + 1].to_int() << 8) |
+    (b[i + 2].to_int() << 16) |
+    (b[i + 3].to_int() << 24)
+  }
+  let mut id = None
+  for i in 0..<word(16) {
+    let r = 32 + 72 * i
+    if word(r + 12) == 20 && (word(r + 56) & 1024) != 0 {
+      assert_true(id is None)
+      assert_eq(word(32 + 72 * word(r + 8) + 12), 19)
+      assert_eq(word(r + 36), label.length())
+      for j in 0..<label.length() {
+        let k = word(20) + word(r + 32) + 2 * j
+        assert_eq(b[k].to_int() | (b[k + 1].to_int() << 8), label[j].to_int())
+      }
+      id = Some(word(r))
+    }
+  }
+  guard id is Some(v) else { fail("missing active list option") }
+  v
+}
+
+///|
+test "keyboard changes the active NBAX list child and names the edge" {
+  let driver = @signal.SceneDriver::new(@signal.Graph::new())
+  let root = driver
+    .mount_root(1UL, layout={
+      ..@engine.LayoutStyle::default().with_w(Pt(600)).with_h(Pt(320)),
+      direction: Column,
+    })
+    .unwrap()
+  let sc = root.scope()
+  let doc = Document::new(
+    [
+      Track::new(1UL, "Picture", height=72),
+      Track::new(2UL, "Sound", muted=true, height=52),
+    ],
+    [
+      Clip::new(1UL, 1UL, "Arrival", 0L, 50L),
+      Clip::new(2UL, 1UL, "The bridge", 54L, 62L),
+    ],
+  )
+  let node = timeline(
+    @widgets.Ui::new(driver, sc),
+    sc,
+    root,
+    2UL,
+    () => doc,
+    playhead=() => 0L,
+    on_seek=_ => (),
+    on_edit=_ => None,
+  )
+  settle(driver)
+  driver.focus_id(node.id()) |> ignore
+  driver.push_key(@signal.KeyInput::key(@engine.vk_right), target=node.id())
+  |> ignore
+  settle(driver)
+  let a = active_option(
+    driver, "Arrival, Picture, start 00:00:00:00, length 00:00:01:20, selected",
+  )
+  driver.push_key(@signal.KeyInput::key(@engine.vk_right), target=node.id())
+  |> ignore
+  settle(driver)
+  let name = "The bridge, Picture, start 00:00:01:24, length 00:00:02:02, selected"
+  assert_true(active_option(driver, name) != a)
+  driver.push_key(@signal.KeyInput::chord(0U, ']'), target=node.id()) |> ignore
+  settle(driver)
+  active_option(driver, name + ", trim end") |> ignore
+  let m = Mapping::new(600, 90).bound(doc)
+  assert_eq(m.row(71), 0)
+  assert_eq(m.row(72), 1)
+  assert_eq(m.reveal(doc, 0L, Some(1)).y(1), 38.0)
+}
+
+///|
+test "ruler follows the rate and semantic and custom fills keep readable text" {
+  assert_eq(ticks(30L, 2.5).0, 60L)
+  assert_eq(ticks(24L, 24).0, 24L)
+  assert_eq(ticks(48000L, 0.001).0, 240000L)
+  for p in [@widgets.Palette::light(), @widgets.Palette::dark()] {
+    for
+      color in [
+        Semantic(Accent),
+        Semantic(Neutral),
+        Semantic(Warning),
+        Semantic(Success),
+        Semantic(Danger),
+        Semantic(Info),
+        Custom(@nb.Color::rgb(125, 123, 124)),
+      ] {
+      for muted in [false, true] {
+        for selected in [false, true] {
+          for hover in [false, true] {
+            let (bg, fg) = clip_colors(p, color, muted, selected, hover)
+            assert_true(@widgets.contrast_ratio(bg, fg) >= 4.5)
+          }
+        }
+      }
+    }
+  }
 }

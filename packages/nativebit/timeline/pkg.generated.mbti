@@ -3,6 +3,7 @@ package "z23cc/nativebit/timeline"
 
 import {
   "moonbitlang/core/debug",
+  "z23cc/nativebit",
   "z23cc/nativebit/signal",
   "z23cc/nativebit/widgets",
 }
@@ -41,6 +42,7 @@ pub(all) struct Change {
 
 #derive(Eq)
 pub(all) struct Clip {
+  color : Color?
   key : UInt64
   track : UInt64
   name : String
@@ -50,7 +52,13 @@ pub(all) struct Clip {
   source_length : Int64
   locked : Bool
 }
-pub fn Clip::new(UInt64, UInt64, String, Int64, Int64, source_in? : Int64, source_length? : Int64, locked? : Bool) -> Self
+pub fn Clip::new(UInt64, UInt64, String, Int64, Int64, source_in? : Int64, source_length? : Int64, locked? : Bool, color? : Color) -> Self
+
+#derive(Eq)
+pub(all) enum Color {
+  Semantic(@widgets.Tone)
+  Custom(@nativebit.Color)
+}
 
 pub struct Document {
   minimum : Int64
@@ -74,6 +82,7 @@ pub struct Mapping {
   width : Double
   scroll : Double
   height : Double
+  // private fields
 }
 pub fn Mapping::frame(Self, Double) -> Int64
 pub fn Mapping::new(Double, Double, scale? : Double, origin? : Int64, scroll? : Double) -> Self
@@ -89,13 +98,15 @@ pub(all) struct Marker {
 
 #derive(Eq)
 pub(all) struct Track {
+  height : Double
+  color : Color
   key : UInt64
   name : String
   locked : Bool
   muted : Bool
   overlap : Bool
 }
-pub fn Track::new(UInt64, String, locked? : Bool, muted? : Bool, overlap? : Bool) -> Self
+pub fn Track::new(UInt64, String, locked? : Bool, muted? : Bool, overlap? : Bool, height? : Double, color? : Color) -> Self
 
 // Type aliases
 

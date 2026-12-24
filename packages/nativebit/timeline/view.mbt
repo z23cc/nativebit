@@ -24,6 +24,7 @@ priv struct Mark {
   bg : @nb.Color
   fg : @nb.Color
   label : String
+  option : (Bool, Bool)?
   ax : String
 }
 
@@ -37,8 +38,9 @@ fn bar(
   label~ : String = "",
   fg~ : @nb.Color = @nb.Color::rgb(255, 255, 255),
   ax~ : String = "",
+  option? : (Bool, Bool),
 ) -> Mark {
-  { x, y, w, h, bg, fg, label, ax, }
+  { x, y, w, h, bg, fg, label, ax, option, }
 }
 
 ///|
@@ -94,7 +96,7 @@ fn Editor::layer(
       )
       label.bind_layout(() => {
         match s.get() {
-          Some(b) => place(6, (b.h - 16) / 2, b.w - 12, 16)
+          Some(b) => place(8, (b.h - 16) / 2, b.w - 16, 16)
           None => place(0, 0, 0, 0)
         }
       })
@@ -105,7 +107,17 @@ fn Editor::layer(
           None => ""
         }
         ui.driver.set_ax_hidden(node, ax == "") |> ignore
-        ui.driver.set_ax_role(node, Some(StaticText)) |> ignore
+        ui.driver.set_ax_role(
+          node,
+          Some(
+            match s.get() {
+              Some({ option: Some((sel, active)), .. }) =>
+                ListOption(sel, active)
+              _ => StaticText
+            },
+          ),
+        )
+        |> ignore
         ui.driver.set_ax_label(node, ax) |> ignore
       })
     }
@@ -132,30 +144,57 @@ fn Editor::describe(self : Editor, d : Document, c : Clip) -> String {
 }
 
 ///|
-fn clip_colors(
-  p : @widgets.Palette,
-  t : Track,
-  locked : Bool,
-  selected : Bool,
-) -> (@nb.Color, @nb.Color) {
-  let style = p.control_style(if selected { Solid } else { Soft })
-  let bg = if locked || t.locked {
-    p.border
-  } else if t.muted {
-    p.bg_hover
-  } else {
-    style.background.unwrap_or(p.bg_selected)
-  }
-  let fg = if @widgets.contrast_ratio(bg, style.foreground) >= 4.5 {
-    style.foreground
-  } else if @widgets.contrast_ratio(bg, p.text_primary) >= 4.5 {
+fn tint(bg : @nb.Color, ink : @nb.Color, n : Int32) -> @nb.Color {
+  let mix = (a, b) => (a * (100 - n) + b * n) / 100
+  @nb.Color::rgb(
+    mix(bg.r(), ink.r()),
+    mix(bg.g(), ink.g()),
+    mix(bg.b(), ink.b()),
+  )
+}
+
+///|
+fn ink(bg : @nb.Color, p : @widgets.Palette) -> @nb.Color {
+  let black = @nb.Color::rgb(0, 0, 0)
+  if @widgets.contrast_ratio(bg, p.text_primary) >= 4.5 {
     p.text_primary
-  } else if @widgets.contrast_ratio(bg, @nb.Color::rgb(0, 0, 0)) >= 4.5 {
-    @nb.Color::rgb(0, 0, 0)
+  } else if @widgets.contrast_ratio(bg, black) >= 4.5 {
+    black
   } else {
     @nb.Color::rgb(255, 255, 255)
   }
-  (bg, fg)
+}
+
+///|
+fn Color::resolve(self : Color, p : @widgets.Palette) -> @nb.Color {
+  match self {
+    Semantic(t) => p.tone(t)
+    Custom(c) => @nb.Color::rgb(c.r(), c.g(), c.b())
+  }
+}
+
+///|
+fn clip_colors(
+  p : @widgets.Palette,
+  color : Color,
+  muted : Bool,
+  selected : Bool,
+  hover : Bool,
+) -> (@nb.Color, @nb.Color) {
+  let bg = tint(
+    p.bg_elevated,
+    color.resolve(p),
+    if selected {
+      78
+    } else if muted {
+      16
+    } else if hover {
+      52
+    } else {
+      35
+    },
+  )
+  (bg, ink(bg, p))
 }
 
 ///|
@@ -192,6 +231,102 @@ fn Mapping::visible(
 }
 
 ///|
+fn Editor::paint_clip(
+  self : Editor,
+  out : Array[Mark],
+  d : Document,
+  m : Mapping,
+  p : @widgets.Palette,
+  c : Clip,
+  x : Double,
+  width : Double,
+  selected~ : Bool = false,
+  active~ : Bool = false,
+  hover~ : Bool = false,
+  ghost~ : Bool = false,
+  dim~ : Bool = false,
+) -> Unit {
+  let r = d.rows[c.track]
+  let t = d.lanes[r].track
+  let y = m.y(r) + 4
+  let h = m.y(r + 1) - m.y(r) - 8
+  let w = (width - 2).max(1)
+  let locked = t.locked || c.locked
+  let color = c.color.unwrap_or(t.color)
+  let (fill, fg) = clip_colors(p, color, t.muted, selected || ghost, hover)
+  let bg = if dim { tint(p.bg_surface, fill, 32) } else { fill }
+  let fg = if dim { ink(bg, p) } else { fg }
+  let edge = if active { self.edge.get() } else { None }
+  let desc = self.describe(d, c) +
+    (if selected { ", selected" } else { "" }) +
+    (match edge {
+      Some(Left) => ", trim start"
+      Some(Right) => ", trim end"
+      _ => ""
+    })
+  let label = if dim || w < 34 {
+    ""
+  } else {
+    (if locked { "🔒 " } else { "" }) + c.name
+  }
+  out.push(
+    bar(
+      x,
+      y,
+      w,
+      h,
+      bg,
+      label~,
+      fg~,
+      ax=if ghost { "" } else { desc },
+      option=(selected, active),
+    ),
+  )
+  if w < 8 {
+    return
+  }
+  if (selected || active || ghost) && !dim {
+    let ring = if active { p.focus_ring } else { fg }
+    for yy in [y + 1, y + h - 3] {
+      out.push(bar(x + 2, yy, w - 4, 2, ring))
+    }
+    for xx in [x, x + w - 2] {
+      out.push(bar(xx, y + 2, 2, h - 4, ring))
+    }
+  } else if !dim {
+    out.push(
+      bar(
+        x + 2,
+        y + 3,
+        3,
+        h - 6,
+        tint(bg, color.resolve(p), if t.muted { 32 } else { 78 }),
+      ),
+    )
+  }
+  if !locked && !dim && !ghost {
+    for a in [Left, Right] {
+      if hover || edge == Some(a) || selected {
+        let size = if edge == Some(a) { 5.0 } else { 2.0 }
+        out.push(
+          bar(
+            if a == Left {
+              x + 3
+            } else {
+              x + w - 3 - size
+            },
+            y + h * 0.25,
+            size,
+            h * 0.5,
+            fg,
+          ),
+        )
+      }
+    }
+  }
+}
+
+///|
 fn Editor::lanes(
   self : Editor,
   d : Document,
@@ -204,53 +339,91 @@ fn Editor::lanes(
     chosen[k] = true
   }
   let focus = self.focus.get()
-  let edge = self.edge.get()
+  let hover = (self.hover)()
+  let seen = Map([])
+  let drag = self.drag.get()
   let emit = (c : Clip, x : Double, w : Double) => {
-    let r = d.rows[c.track]
-    let t = d.lanes[r].track
-    let selected = chosen.get(c.key) == Some(true)
     let active = focus == Some(c.key)
-    let (bg, fg) = clip_colors(p, t, c.locked, selected)
-    let y = m.y(r) + 4
-    let label = if w < 18 {
-      ""
-    } else if c.locked {
-      "L · " + c.name
-    } else {
-      c.name
-    }
-    let ax = self.describe(d, c) + (if selected { ", selected" } else { "" })
-    out.push(bar(x, y, w, Row - 8, bg, label~, fg~, ax~))
+    let selected = chosen.get(c.key) == Some(true)
     if selected || active {
-      out.push(bar(x, y, w, 3, if active { p.focus_ring } else { p.accent }))
+      seen[c.key] = true
     }
-    if active && edge is Some(a) {
-      out.push(bar(if a == Left { x } else { x + w - 4 }, y, 4, Row - 8, fg))
+    let dim = match drag {
+      Some({ op: Grab(cs, action), moved: true, .. }) =>
+        if action is Move(_) {
+          selected
+        } else {
+          cs[0].key == c.key ||
+          ((self.ripple)() && c.track == cs[0].track && order(c, cs[0]) > 0)
+        }
+      _ => false
     }
+    self.paint_clip(
+      out,
+      d,
+      m,
+      p,
+      c,
+      x,
+      w,
+      selected~,
+      active~,
+      hover=hover is Some((k, _)) && k == c.key,
+      dim~,
+    )
   }
   for r in m.row(0).max(0)..<(m.row(m.height) + 1).min(d.lanes.length()) {
     let l = d.lanes[r]
-    out.push(bar(0, m.y(r) + Row - 1, m.width, 1, p.border))
-    m.visible(l, 0L, 0, (c, x, w) => {
-      if !chosen.contains(c.key) && focus != Some(c.key) {
-        emit(c, x, w)
-      }
-    })
+    out.push(bar(0, m.y(r + 1) - 1, m.width, 1, p.border))
+    m.visible(l, 0L, 0, emit)
   }
   if focus is Some(k) && !chosen.contains(k) {
     chosen[k] = false
   }
   for k, _ in chosen {
-    if d.clip(k) is Some(c) {
-      let y = m.y(d.rows[c.track])
+    if !seen.contains(k) && d.clip(k) is Some(c) {
+      let r = d.rows[c.track]
       let x = m.x(c.start).max(0)
       let end = m.x(c.end()).min(m.width)
-      if y < m.height && y > -Row && end > x {
-        emit(c, x, (end - x).max(2))
+      if m.y(r) < m.height && m.y(r + 1) > 0 && end > x {
+        emit(c, x, (end - x).max(4))
       }
     }
   }
   out
+}
+
+///|
+fn ticks(rate : Int64, scale : Double) -> (Int64, Int64) {
+  let steps = [1L]
+  for f in [2L, 5L, 10L, 15L] {
+    if f < rate && rate % f == 0L {
+      steps.push(f)
+    }
+  }
+  for s in [1L, 2L, 5L, 10L, 15L, 30L, 60L, 120L, 300L, 600L, 1800L, 3600L] {
+    steps.push(rate * s)
+  }
+  let mut step = rate * 3600L
+  while step < Limit / 10L {
+    steps.push(step * 2L)
+    steps.push(step * 5L)
+    step = step * 10L
+    steps.push(step)
+  }
+  let mut major = step
+  for n in steps {
+    if n.to_double() * scale >= 108 {
+      major = n
+      break
+    }
+  }
+  for n in steps {
+    if major % n == 0L && n.to_double() * scale >= 10 {
+      return (major, n)
+    }
+  }
+  (major, major)
 }
 
 ///|
@@ -260,27 +433,28 @@ fn Editor::ruler(
   m : Mapping,
   p : @widgets.Palette,
 ) -> Array[Mark] {
-  let out = []
-  let mut step = 1L
-  while step.to_double() * m.scale < 112 && step < Limit / 2 {
-    step = step * 2L
-  }
-  let mut tick = m.origin / step * step
+  let out = [bar(0, 0, m.width, Ruler, p.bg_input)]
+  let (major, minor) = ticks(self.rate, m.scale)
+  let mut tick = m.origin / minor * minor
   while m.x(tick) < m.width && tick <= Limit {
     let x = m.x(tick)
-    out.push(bar(x, 0, 1, Ruler, p.border))
-    out.push(
-      bar(
-        x + 1,
-        0,
-        110,
-        Ruler,
-        p.bg_input,
-        label=(self.format)(tick),
-        fg=p.text_primary,
-      ),
-    )
-    tick = tick + step
+    let big = tick % major == 0L
+    let h = if big { 13.0 } else { 6.0 }
+    out.push(bar(x, Ruler - h, 1, h, p.text_muted))
+    if big && x >= 0 && x + 88 <= m.width {
+      out.push(
+        bar(
+          x,
+          16,
+          106,
+          18,
+          p.bg_input,
+          label=(self.format)(tick),
+          fg=p.text_muted,
+        ),
+      )
+    }
+    tick = tick + minor
   }
   let mut i = lower(d.markers.length(), i => d.markers[i].frame >= m.origin)
   while i < d.markers.length() {
@@ -289,10 +463,27 @@ fn Editor::ruler(
     if x >= m.width {
       break
     }
-    let name = marker.name + " " + (self.format)(marker.frame)
-    out.push(bar(x, 0, 3, Ruler, p.warning, ax=name))
+    let bg = tint(p.bg_elevated, p.warning, 52)
     out.push(
-      bar(x + 3, 0, 88, 14, p.bg_input, label=marker.name, fg=p.text_primary),
+      bar(
+        x,
+        0,
+        2,
+        16,
+        p.warning,
+        ax=marker.name + " " + (self.format)(marker.frame),
+      ),
+    )
+    out.push(
+      bar(
+        x + 2,
+        0,
+        marker.name.length().to_double() * 7 + 18,
+        16,
+        bg,
+        label=marker.name,
+        fg=ink(bg, p),
+      ),
     )
     i = i + 1
   }
@@ -319,19 +510,32 @@ fn Editor::overlay(
           y.min(g.y),
           (x - g.x).abs(),
           (y - g.y).abs(),
-          @nb.Color::rgba(60, 130, 240, 70),
+          p.accent.with_opacity(0.25),
         ),
       )
     }
-    Grab(_, _) => {
+    Grab(_, action) => {
+      let x = (g.x + 12).min(m.width - 96).max(0)
+      let y = (g.y - 42).min(m.height - 24).max(0)
       let (plan, guide) = self.evaluate(g) catch {
         _ => {
           out.push(bar(g.x, 0, 2, m.height, p.border_error))
+          out.push(
+            bar(
+              x,
+              y,
+              96,
+              24,
+              p.border_error,
+              label="Not allowed",
+              fg=ink(p.border_error, p),
+            ),
+          )
           return out
         }
       }
       let ghost = (c : Clip, x, w) => {
-        out.push(bar(x, m.y(d.rows[c.track]) + 8, w, Row - 16, p.focus_ring))
+        self.paint_clip(out, d, m, p, c, x, w, ghost=true)
       }
       for change in plan.changes {
         let c = change.after
@@ -341,7 +545,16 @@ fn Editor::overlay(
         m.visible(l, shift, i, ghost)
       }
       if guide is Some(f) {
-        out.push(bar(m.x(f), 0, 1, m.height, p.warning))
+        out.push(bar(m.x(f), 0, 2, m.height, p.warning))
+      }
+      if plan.changes.get(0) is Some(c) {
+        let delta = match action {
+          Move(_) => c.after.start - c.before.start
+          Left => c.after.source_in - c.before.source_in
+          Right => c.after.length - c.before.length
+        }
+        let text = (if delta > 0L { "+" } else { "" }) + "\{delta} frames"
+        out.push(bar(x, y, 96, 24, p.text_primary, label=text, fg=p.bg_surface))
       }
     }
   }

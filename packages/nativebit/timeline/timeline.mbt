@@ -22,7 +22,7 @@ fn Editor::headers(
       rows.push((track, node))
       node.bind_layout(() => {
         let v = self.view.get()
-        place(0, v.y(v.row(0) + j), Header - 1, Row - 1)
+        place(0, v.y(v.row(0) + j), Header - 1, track.get().height - 1)
       })
       ui.driver.set_ax_role(node, Some(Row)) |> ignore
       sc.effect(() => {
@@ -30,17 +30,31 @@ fn Editor::headers(
       })
       match header {
         Some(build) => build(sc, node, () => track.get())
-        None =>
-          ui.text(
+        None => {
+          ui
+          .surface(sc, node, paint=p => {
+            ..@engine.PaintStyle::default(),
+            bg: track.get().color.resolve(p),
+            radius: @nb.Corners::all(2),
+          })
+          .bind_layout(() => place(6, (track.get().height - 16) / 2, 4, 16))
+          ui
+          .text(
             sc,
             node,
-            () => track_label(track.get()),
+            () => {
+              let t = track.get()
+              (if t.locked { "🔒 " } else if t.muted { "M  " } else { "" }) +
+              t.name
+            },
             size=12,
             color=p => p.text_primary,
             wrap=false,
-            layout=place(6, 12, Header - 10, 18),
           )
-          |> ignore
+          .bind_layout(() => {
+            place(16, (track.get().height - 18) / 2, Header - 20, 18)
+          })
+        }
       }
     }
     for j, (s, node) in rows {
@@ -80,7 +94,7 @@ pub fn timeline(
     parent,
     key~,
     layout={
-      ..@engine.LayoutStyle::default().with_w(Pct(100)).with_h(Pt(height)),
+      ..@engine.LayoutStyle::default().with_h(Pt(height)),
       flex_shrink: 0,
       overflow: Clip,
       direction: Column,
@@ -90,8 +104,19 @@ pub fn timeline(
   )
   let view = sc.signal(Mapping::new(1, 1, scale~))
   let owned = sc.signal([])
+  let pointer = driver.watch_pointer(root)
+  let hover = sc.memo(() => {
+    let m = view.get()
+    guard pointer() is Some((px, py)) else { return None }
+    let x = px.to_double() - Header
+    guard source().hit(m, x, py.to_double() - Ruler) is Some(c) else {
+      return None
+    }
+    Some((c.key, m.zone(c, x)))
+  })
   let ed : Editor = {
     ui,
+    hover: () => hover.get(),
     root,
     source,
     view,
@@ -121,7 +146,7 @@ pub fn timeline(
     let old = view.peek()
     let m = Mapping::new(
       r.w.to_double() - Header,
-      r.h.to_double() - Ruler,
+      r.h.to_double() - Ruler - 24,
       origin=old.origin,
       scale=old.scale,
       scroll=old.scroll,
@@ -161,6 +186,8 @@ pub fn timeline(
   let body = surface(Header, Ruler, 0, 0)
   let overlay = surface(Header, Ruler, 0, 0)
   ed.layer(sc, ruler, (d, m, p) => ed.ruler(d, m, p))
+  driver.set_ax_role(body, Some(ListBox)) |> ignore
+  driver.set_ax_label(body, label + " clips") |> ignore
   ed.layer(sc, body, (d, m, p) => ed.lanes(d, m, p))
   ed.layer(sc, overlay, (d, m, p) => ed.overlay(d, m, p))
   let cursor = ui.surface(sc, root, paint=p => {
@@ -172,13 +199,32 @@ pub fn timeline(
     let x = m.x(playhead())
     place(
       Header + x.min(m.width - 2),
-      0,
+      Ruler - 4,
       if x >= 0 && x <= m.width {
         2
       } else {
         0
       },
-      m.height + Ruler,
+      m.height + 4,
+    )
+  })
+  let cap = ui.surface(sc, root, paint=p => {
+    ..@engine.PaintStyle::default(),
+    bg: p.text_error,
+    radius: @nb.Corners::all(3),
+  })
+  cap.bind_layout(() => {
+    let m = view.get()
+    let x = m.x(playhead())
+    place(
+      Header + x - 5,
+      Ruler - 13,
+      if x >= 0 && x <= m.width {
+        12
+      } else {
+        0
+      },
+      13,
     )
   })
   let slider = surface(0, 0, Header, Ruler)
@@ -188,7 +234,7 @@ pub fn timeline(
     () => (ed.format)(playhead()),
     size=12,
     color=p => p.text_primary,
-    layout=place(6, 6, Header - 8, 18),
+    layout=place(9, 15, Header - 12, 18),
   )
   |> ignore
   for node in [root, slider] {
@@ -218,8 +264,8 @@ pub fn timeline(
   })
   status.bind_layout(() => {
     place(
-      Header + 4,
       4,
+      Ruler + view.get().height + 2,
       if ed.message.get() == "" {
         0
       } else {

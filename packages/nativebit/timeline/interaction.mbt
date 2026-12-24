@@ -1,6 +1,7 @@
 ///|
 priv struct Editor {
   ui : @widgets.Ui
+  hover : () -> (UInt64, Action)?
   root : @signal.NodeHandle
   source : () -> Document
   head : () -> Int64
@@ -213,14 +214,7 @@ fn Editor::begin(self : Editor, x : Double, y : Double, mods : UInt32) -> Unit {
       (self.select)([c.key])
       [c.key]
     }
-    let handle = (m.x(c.end()) - m.x(c.start)).min(24) / 4
-    let action = if x - m.x(c.start) < handle {
-      Left
-    } else if m.x(c.end()) - x < handle {
-      Right
-    } else {
-      Move(0)
-    }
+    let action = m.zone(c, x)
     let clips = if action is Move(_) {
       selected.filter_map(k => d.clip(k))
     } else {
@@ -300,7 +294,7 @@ fn Editor::pan(self : Editor, dx : Double, dy : Double) -> Bool {
 const Header : Double = 116.0
 
 ///|
-const Ruler : Double = 30.0
+const Ruler : Double = 48.0
 
 ///|
 fn Editor::pointer(self : Editor, sc : @signal.Scope) -> Unit {
@@ -390,4 +384,16 @@ fn Editor::pointer(self : Editor, sc : @signal.Scope) -> Unit {
       }
     }
   })
+}
+
+///|
+fn Mapping::zone(self : Mapping, c : Clip, x : Double) -> Action {
+  let handle = (self.x(c.end()) - self.x(c.start)).min(28) / 4
+  if x - self.x(c.start) < handle {
+    Left
+  } else if self.x(c.end()) - x < handle {
+    Right
+  } else {
+    Move(0)
+  }
 }

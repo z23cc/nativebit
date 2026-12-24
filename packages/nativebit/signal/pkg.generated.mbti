@@ -104,6 +104,7 @@ pub(all) struct AxTreeItem {
 type CanvasSize
 pub fn CanvasSize::buffer(Self) -> @engine.PixelBuffer
 pub fn CanvasSize::height_px(Self) -> Int32
+pub fn CanvasSize::phase(Self) -> Double
 pub fn CanvasSize::scale(Self) -> Float
 pub fn CanvasSize::width_px(Self) -> Int32
 
@@ -400,7 +401,7 @@ pub fn SceneDriver::ax_revision(Self) -> Int32
 pub fn SceneDriver::begin_file_dialog(Self, Scope, UInt32, @host.FileDialogKind, @host.FileDialogSpec, (@host.DialogResult) -> Unit) -> Result[UInt64, String]
 pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(Self, Float, Float, Float, @nativebit.Color, T) -> FrameOutcome
 pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame_ext(Self, Float, Float, Float, @nativebit.Color, T) -> FrameOutcome
-pub fn SceneDriver::bind_canvas(Self, NodeHandle, (CanvasSize) -> @engine.PixelBuffer, keep? : Bool) -> Unit
+pub fn SceneDriver::bind_canvas(Self, NodeHandle, (CanvasSize) -> @engine.PixelBuffer, keep? : Bool, loop_ms? : UInt64, fit? : @engine.SurfaceFit) -> Unit
 pub fn SceneDriver::bind_code_commands(Self, NodeHandle, handle~ : (UInt32) -> Bool, copy~ : () -> String?, same~ : ((Int32, Int32)) -> Unit) -> Bool
 pub fn SceneDriver::bind_code_decorations(Self, NodeHandle, () -> Array[@engine.CodeDecoration], on_hover? : (Int32?) -> Unit) -> Bool
 pub fn SceneDriver::bind_cursor(Self, NodeHandle, (CursorPoint) -> @host.CursorKind?) -> Bool
@@ -667,7 +668,7 @@ pub fn[T : Eq] StyleRegistry::set(Self[T], Int32, T) -> Unit
 type SurfaceHost
 pub fn SurfaceHost::device_scale(Self) -> Float
 pub fn SurfaceHost::images(Self) -> &@engine.ImagePort?
-pub fn SurfaceHost::new(&@engine.PixelPort, video_context? : Int64, snapshot? : Bool, caps? : UInt32, icons? : &@engine.IconPort, images? : &@engine.ImagePort, reduced_motion? : () -> Bool) -> Self
+pub fn SurfaceHost::new(&@engine.PixelPort, video_context? : Int64, snapshot? : Bool, caps? : UInt32, icons? : &@engine.IconPort, images? : &@engine.ImagePort, reduced_motion? : () -> Bool, frame_cost_ms? : () -> Double) -> Self
 pub fn SurfaceHost::pixels(Self) -> &@engine.PixelPort
 
 type TextBuffer

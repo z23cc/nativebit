@@ -33,6 +33,16 @@ fn host_device_scale() -> Double = "host" "device_scale"
 fn host_reduced_motion() -> Int32 = "host" "reduced_motion"
 
 ///|
+fn host_frame_cost() -> Double = "host" "frame_cost"
+
+///|
+/// Milliseconds the page lately took to draw a frame, without what the browser
+/// leaves to the GPU.
+pub fn frame_cost_ms() -> Double {
+  host_frame_cost()
+}
+
+///|
 /// Device pixels per CSS pixel, now.
 pub fn device_scale() -> Float {
   let scale = Float::from_double(host_device_scale())

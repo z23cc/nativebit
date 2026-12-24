@@ -18,12 +18,15 @@ struct SurfaceHost {
   icons : &@engine.IconPort?
   images : &@engine.ImagePort?
   reduced_motion : () -> Bool
+  frame_cost_ms : () -> Double
 }
 
 ///|
 /// `caps` are the extended packet capabilities the window takes, `icons`
 /// resolves icons and `images` decodes files; a window without one of them
 /// draws the placeholder instead. `reduced_motion` answers the system setting.
+/// `frame_cost_ms` is for a host that draws on the app's own thread: how long a
+/// frame lately took. `bind_canvas` loops slow down by it.
 pub fn SurfaceHost::new(
   pixels : &@engine.PixelPort,
   video_context~ : Int64 = 0L,
@@ -32,6 +35,7 @@ pub fn SurfaceHost::new(
   icons? : &@engine.IconPort,
   images? : &@engine.ImagePort,
   reduced_motion? : () -> Bool,
+  frame_cost_ms? : () -> Double,
 ) -> SurfaceHost {
   {
     video_context,
@@ -41,6 +45,7 @@ pub fn SurfaceHost::new(
     icons,
     images,
     reduced_motion: reduced_motion.unwrap_or(() => false),
+    frame_cost_ms: frame_cost_ms.unwrap_or(() => 0.0),
   }
 }
 
@@ -388,10 +393,11 @@ fn SceneDriver::show_surface(
   id : @engine.StableId,
   host : SurfaceHost,
   surface : @engine.SurfaceRef?,
+  fit~ : @engine.SurfaceFit = Stretch,
 ) -> Unit {
   let spec : @engine.SurfaceSpec? = surface.map(surface => {
     surface,
-    fit: Stretch,
+    fit,
     // `PixelPort` surfaces hold straight alpha: the premultiplied mode blends
     // in linear light, which would darken the soft edges of an sRGB picture.
     straight_alpha: true,

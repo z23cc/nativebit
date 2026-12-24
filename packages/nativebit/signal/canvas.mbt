@@ -27,6 +27,13 @@ pub fn CanvasSize::scale(self : CanvasSize) -> Float {
 }
 
 ///|
+/// How far the loop of `bind_canvas(loop_ms~)` has come, from 0 up to 1. Always
+/// 0 without a loop and while motion is reduced.
+pub fn CanvasSize::phase(self : CanvasSize) -> Double {
+  self.canvas.phase()
+}
+
+///|
 /// A transparent buffer of this size to fill and return. The canvas keeps it
 /// from one draw to the next, so redrawing at the same size allocates nothing;
 /// do not hold on to it.
@@ -52,6 +59,7 @@ priv struct Canvas {
   /// and it runs only from `paint`.
   draw : Node
   mut surface : @engine.SurfaceRef?
+  fit : @engine.SurfaceFit
   /// What the last draw ran at.
   mut size : (Int32, Int32)
   mut scale : Float
@@ -63,12 +71,21 @@ priv struct Canvas {
   /// one of them or what `draw` reads changes.
   mut refused : (Int32, Int32, UInt32)?
   keep : Bool
+  /// How long one turn of the loop takes, 0 without one.
+  loop_ns : UInt64
+  /// The loop step of the last draw, 0 at rest.
+  mut step : UInt64
 }
 
 ///|
+/// A loop redraws at most this often: each draw is an upload, and a surface
+/// that changed repaints more than a box fill does.
+let canvas_step_ns : UInt64 = 33_333_333UL
+
+///|
 /// Draws `node` with `draw`: premultiplied BGRA8 pixels, sRGB encoded, for the
-/// size it is given (`CanvasSize::buffer`). A buffer of another size is
-/// stretched over the node; one over `PixelPort::max_size` is not shown.
+/// size it is given (`CanvasSize::buffer`). A buffer of another size goes over
+/// the node by `fit`; one over `PixelPort::max_size` is not shown.
 ///
 /// `draw` runs just before a frame is sent, at most once per frame: when a
 /// signal or memo it read last time changed, when the node's size in device
@@ -85,11 +102,19 @@ priv struct Canvas {
 /// `keep=false` gives the surface and its buffer back while the node is out of
 /// sight, and draws again when it returns: for many small drawings in a long
 /// page.
+///
+/// With `loop_ms` above 0 the drawing moves: `draw` also runs up to 30 times a
+/// second, less often where a frame takes long, and reads `CanvasSize::phase`
+/// off the clock that `WorkbenchExt::loop_fill_phase` goes by. The window sleeps
+/// while nothing of the node shows, and motion rests at phase 0 while it is
+/// reduced.
 pub fn SceneDriver::bind_canvas(
   self : SceneDriver,
   node : NodeHandle,
   draw : (CanvasSize) -> @engine.PixelBuffer,
   keep~ : Bool = true,
+  loop_ms~ : UInt64 = 0UL,
+  fit~ : @engine.SurfaceFit = Stretch,
 ) -> Unit {
   let scope = node.scope()
   guard !scope.is_disposed() && node.is_alive() else { return }
@@ -98,12 +123,15 @@ pub fn SceneDriver::bind_canvas(
     node,
     draw: compute,
     surface: None,
+    fit,
     size: (0, 0),
     scale: 0.0,
     buffer: None,
     ready: None,
     refused: None,
     keep,
+    loop_ns: loop_ms * 1_000_000UL,
+    step: 0UL,
   }
   compute.run = () => {
     let (width_px, height_px) = canvas.size
@@ -113,11 +141,69 @@ pub fn SceneDriver::bind_canvas(
   }
   self.add_picture(scope, {
     id: node.id(),
-    wants: (_, host, size) => canvas.wants(host, size),
+    wants: (d, host, size) => canvas.wants(d, host, size),
     paint: (d, host, size, scale) => canvas.paint(d, host, size, scale),
     drop: host => canvas.drop(host),
-    due_ns: _ => None,
+    due_ns: d => canvas.due_ns(d),
   })
+}
+
+///|
+fn Canvas::phase(self : Canvas) -> Double {
+  guard self.step != 0UL else { return 0.0 }
+  (self.step * canvas_step_ns % self.loop_ns).to_double() /
+  self.loop_ns.to_double()
+}
+
+///|
+/// The step the loop is at now, 0 at rest.
+fn Canvas::step_now(
+  self : Canvas,
+  d : SceneDriver,
+  host : SurfaceHost,
+) -> UInt64 {
+  if self.loop_ns == 0UL || d.is_still(host) {
+    0UL
+  } else {
+    d.frame_ns / canvas_step_ns
+  }
+}
+
+///|
+/// The step to draw after the last one. Where frames are slow and take the
+/// app's own thread, it leaves some out: a loop never fills more than an eighth
+/// of the time.
+fn Canvas::next_step(self : Canvas, host : SurfaceHost) -> UInt64 {
+  let slow = ((host.frame_cost_ms)() / 4.0).clamp(min=0.0, max=14.0)
+  self.step + 1UL + slow.to_uint64()
+}
+
+///|
+/// Whether the loop has moved on from what the surface shows.
+fn Canvas::moved(self : Canvas, d : SceneDriver, host : SurfaceHost) -> Bool {
+  guard self.surface is Some(_) else { return false }
+  let now = self.step_now(d, host)
+  if now == 0UL || now < self.step {
+    now != self.step
+  } else {
+    now >= self.next_step(host)
+  }
+}
+
+///|
+/// Only where `paint` would draw: a deadline nothing takes up is a wait of zero
+/// for ever.
+fn Canvas::due_ns(self : Canvas, d : SceneDriver) -> UInt64? {
+  guard self.loop_ns != 0UL &&
+    d.surface_host() is Some(host) &&
+    !d.is_still(host) &&
+    self.surface is Some(_) &&
+    d.takes_surfaces() &&
+    d.picture_size(self.node.id(), d.last_scale) is Some(px) &&
+    host.fits(px) else {
+    return None
+  }
+  Some(self.next_step(host) * canvas_step_ns)
 }
 
 ///|
@@ -161,12 +247,14 @@ fn SurfaceHost::fits(self : SurfaceHost, size : (Int32, Int32)) -> Bool {
 ///|
 fn Canvas::wants(
   self : Canvas,
+  d : SceneDriver,
   host : SurfaceHost,
   size : (Int32, Int32)?,
 ) -> Bool {
   guard size is Some(px) && host.fits(px) else { return false }
   self.ready is Some(_) ||
   px != self.size ||
+  self.moved(d, host) ||
   (self.lost(host) && !self.is_refused(host, px)) ||
   self.draw.is_stale()
 }
@@ -193,9 +281,11 @@ fn Canvas::paint(
   }
   if px != self.size ||
     scale != self.scale ||
-    (self.lost(host) && !self.is_refused(host, px)) {
+    (self.lost(host) && !self.is_refused(host, px)) ||
+    self.moved(driver, host) {
     self.size = px
     self.scale = scale
+    self.step = self.step_now(driver, host)
     self.draw.state = Dirty
   }
   self.draw.settle() |> ignore
@@ -234,7 +324,7 @@ fn Canvas::paint(
     ) {
     self.ready = None
   }
-  driver.show_surface(self.node.id(), host, Some(s))
+  driver.show_surface(self.node.id(), host, Some(s), fit=self.fit)
 }
 
 ///|

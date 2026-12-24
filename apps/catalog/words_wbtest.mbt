@@ -734,9 +734,11 @@ test "only application text remains in Latin script across the catalog" {
       #|It does not read the time, so it is drawn when an input changes and costs nothing between.
       #|== system ==
       #|Mute
+      #|Next
       #|Play
       #|Show
       #|Allow
+      #|Pause
       #|Sleep
       #|Trash
       #|de-DE
@@ -755,6 +757,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Add recent
       #|Update app
       #|Voice memo
+      #|Now playing
       #|Page insets
       #|Screen color
       #|Check updates
@@ -770,12 +773,14 @@ test "only application text remains in Latin script across the catalog" {
       #|0 / 12 s · Sound on
       #|No recent documents
       #|TW · Sun · 12h · 100%
+      #|First light · North Pier
       #|Permission not requested
       #|Full motion · Normal contrast
       #|Top 0 · bottom 0 · keyboard 0
       #|Silent simulation · 12 seconds
       #|Simulated sleep, network and startup.
       #|Simulation only. Files stay untouched.
+      #|Try the media keys in a silent preview.
       #|Simulate a sample and save it in memory.
       #|Simulated permission and app indicators.
       #|Simulated tray. Show it, then pause sync.

@@ -169,3 +169,45 @@ test("capture requires user activation and disposes a late grant without creatin
   assert.equal(stopped, 1);
   host.dispose();
 });
+
+test("panel releases targets, old commands and cover URLs on every owner change", () => {
+  const actions = new Map(), revoked = [], frames = [];
+  const session = {
+    setActionHandler(key, fn) {
+      if (key === "nexttrack") throw Error("unsupported");
+      actions.set(key, fn);
+    },
+    setPositionState(info) { frames.push(info); },
+  };
+  const win = {
+    navigator: {mediaSession: session},
+    MediaMetadata: class { constructor(info) { Object.assign(this,info); } },
+    URL: {createObjectURL: b => "blob:" + b.size, revokeObjectURL: src => revoked.push(src)},
+  };
+  const doc = {defaultView: win, addEventListener() {}, removeEventListener() {}};
+  let wakes = 0;
+  const host = connectSound({canvas:{ownerDocument:doc}, wake() { wakes++; }});
+  const {panel_send: send, panel_poll: poll} = host.imports;
+  assert.equal(send(3,"voice","","",0,4,0,1,1),0);
+  assert.equal(actions.size,0);
+  assert.equal(send(2,"A","artist","XY",3,50,1,3,1),448 | 34);
+  assert.equal(session.metadata.artwork[0].src,"blob:3");
+  assert.equal(actions.get("play"),null);
+  const old = actions.get("pause");
+  old();
+  assert.equal(wakes,1);
+  assert.equal(send(2,"B","","",0,33,1,3,0),448 | 33);
+  assert.deepEqual(revoked, ["blob:3"]);
+  old();
+  assert.equal(poll(),-64);
+  assert.equal(actions.get("pause"),null);
+  actions.get("seekto")({seekTime: 1.75});
+  assert.equal(poll(),1.75);
+  assert.deepEqual(frames.at(-1),{position:1, duration:3, playbackRate:1});
+  assert.equal(session.playbackState,"paused");
+  host.dispose();
+  assert.equal(actions.get("play"),null);
+  assert.equal(session.metadata,null);
+  assert.equal(session.playbackState,"none");
+  assert.equal(wakes,2);
+});

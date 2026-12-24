@@ -224,6 +224,7 @@ jobs:
         run: moon update
 
       - name: Build libnb_host_macos.a + run Apple-shared smoke, F3 key norm & AX bridge tests (-fobjc-arc)
+        env: { NB_TEST_PANEL: "1" }
         run: ./scripts/build_macos_host.sh --run-tests
 
       - name: Check vector PDF output with PDFKit and PDFium
@@ -321,6 +322,7 @@ jobs:
           npm ci --prefix bench/web --ignore-scripts --no-audit --no-fund
           PLAYWRIGHT_SKIP_BROWSER_GC=1 bench/web/node_modules/.bin/playwright install chromium webkit
           node bench/web/verify_clipboard.mjs
+          NB_TEST_PANEL=1 node bench/web/verify_sound.mjs
 
   # The SDK archive, the command line and the packaging tools.
   macos-tools:
@@ -554,6 +556,7 @@ jobs:
         run: python scripts/test_windows_acceptance.py
 
       - name: Build Windows host, test D3D11/DirectWrite/Shell/TSF/UIA and smoke the extracted kit
+        env: { NB_TEST_PANEL: "1" }
         run: python scripts/build_windows_host.py --package
 
       - name: Wake services with and without a window, reveal and recycle a temporary file

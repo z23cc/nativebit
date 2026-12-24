@@ -5,6 +5,7 @@ export function connectSound(context) {
   const doc = context.canvas.ownerDocument;
   const win = doc.defaultView;
   const mic = inputs(win);
+  const panel = nowPlaying(win, () => context.wake());
   const devices = win.navigator?.mediaDevices;
   const apps = new Map();
   const gestures = ["pointerup", "click", "keydown"];
@@ -118,6 +119,7 @@ export function connectSound(context) {
   return {
     imports: {
       ...mic.imports,
+      panel_send: panel.panel_send, panel_poll: panel.panel_poll,
       sound_open() {
         const id = ++serial;
         apps.set(id, { id, state: activated ? Cold : Locked, turn: 0,
@@ -229,6 +231,7 @@ export function connectSound(context) {
       },
     },
     dispose() {
+      panel.clear();
       mic.dispose();
       for (const event of gestures) doc.removeEventListener(event, unlock, true);
       devices?.removeEventListener("devicechange", changed);
@@ -354,4 +357,62 @@ function inputs(win) {
     },
     dispose() { for (const s of sessions.values()) close(s); sessions.clear(); },
   };
+}
+
+// Only HTML media tracks are eligible. A Web Audio voice cannot promise a session.
+function nowPlaying(win, wake) {
+  const keys = ["play", "pause", "stop", "previoustrack", "nexttrack", "seekto"];
+  let session, pending, cover, bits = 0;
+  function clear() {
+    if (!session) return;
+    pending = null;
+    for (const key of keys) try { session.setActionHandler(key, null); } catch {}
+    try { session.setPositionState?.(); } catch {}
+    try { session.metadata = null; session.playbackState = "none"; } catch {}
+    if (cover) win.URL.revokeObjectURL(cover);
+    session = cover = null;
+    bits = 0;
+  }
+  function panel_send(mode, title, artist, png, n, mask, position, duration, rate) {
+    try {
+      if (mode !== 1) {
+        clear();
+        if (mode !== 2 || !win.MediaMetadata || !win.navigator?.mediaSession?.setActionHandler) return 0;
+        session = win.navigator.mediaSession;
+        const queue = pending = [];
+        if (n) {
+          const bytes = new Uint8Array(n);
+          for (let i = 0; i < n; i++) bytes[i] = png.charCodeAt(i >> 1) >> (i % 2 * 8);
+          cover = win.URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
+        }
+        session.metadata = new win.MediaMetadata({title, artist, artwork: cover ? [{src: cover, type: "image/png"}] : []});
+        bits = 64 | 128;
+        keys.forEach((key, i) => {
+          const bit = 1 << i;
+          try {
+            session.setActionHandler(key, mask & bit ? event => {
+              if (queue !== pending || queue.length === 16) return;
+              if (bit === 32 && !(event.seekTime >= 0 && Number.isFinite(event.seekTime))) return;
+              queue.push(bit === 32 ? event.seekTime : -bit);
+              wake();
+            } : null);
+            bits |= mask & bit;
+          } catch {}
+        });
+      }
+      if (!session) return 0;
+      session.playbackState = rate ? "playing" : "paused";
+      if (session.setPositionState) {
+        bits &= ~256;
+        try {
+          if (duration) {
+            session.setPositionState({duration, position, playbackRate: rate || 1});
+            bits |= 256;
+          } else session.setPositionState();
+        } catch {}
+      }
+      return bits;
+    } catch { clear(); return 0; }
+  }
+  return { panel_send, panel_poll: () => pending?.shift() ?? -64, clear };
 }

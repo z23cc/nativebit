@@ -1,3 +1,4 @@
+#import "../nb_playing.m"
 #import "../nb_sound.m"
 #include <assert.h>
 #include "../../../../tests/sound/capture_test.h"
@@ -6,6 +7,26 @@
 int main(void) {
     @autoreleasepool {
         test_capture_ring();
+        pending = [NSMutableArray array];
+        NSMutableArray *old = pending;
+        for (int i = 0; i < 16; i++) assert(pushKey(old, i) == MPRemoteCommandHandlerStatusSuccess);
+        assert(pushKey(old, 16) == MPRemoteCommandHandlerStatusCommandFailed);
+        assert(nb_panel_poll() == 0 && nb_panel_poll() == 1);
+        pending = nil;
+        assert(pushKey(old, 1) == MPRemoteCommandHandlerStatusNoActionableNowPlayingItem);
+        assert(nb_panel_poll() == -64);
+        if (getenv("NB_TEST_PANEL") && getenv("GITHUB_ACTIONS")) {
+            const unichar title[] = {'N', 'B'};
+            assert(nb_panel_send(2,title,2,title,0,NULL,0,34,1,3,1) == (34|448));
+            MPRemoteCommandCenter *remote = MPRemoteCommandCenter.sharedCommandCenter;
+            assert(remote.pauseCommand.enabled && !remote.playCommand.enabled && !remote.nextTrackCommand.enabled);
+            assert(MPNowPlayingInfoCenter.defaultCenter.playbackState == MPNowPlayingPlaybackStatePlaying);
+            assert(nb_panel_send(2,title,2,title,0,NULL,0,1,1,3,0));
+            assert(remote.playCommand.enabled && !remote.pauseCommand.enabled);
+            nb_panel_send(0,NULL,0,NULL,0,NULL,0,0,0,0,0);
+            assert(!buttons && !targets && !pending && !remote.playCommand.enabled);
+            puts("MAC_PANEL_TEST_PASS");
+        }
         assert(![NSBundle.mainBundle objectForInfoDictionaryKey:@"NSMicrophoneUsageDescription"]);
         assert(nb_mic_permission() == 3);
         int64_t mic = nb_mic_open(0);

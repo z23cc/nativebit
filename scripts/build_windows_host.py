@@ -59,6 +59,7 @@ HOST_SOURCES = LANE_A_SOURCES + LANE_B_SOURCES + (
     "nb_win_http.cpp",
     "nb_win_secrets.cpp",
     "nb_win_sound.cpp",
+    "nb_win_playing.cpp",
     "nb_win_machine.cpp",
     "nb_win_tray.cpp",
     "nb_win_recents.cpp",
@@ -83,6 +84,7 @@ TEST_TARGETS = (
     ("test_win_render_dwrite", LANE_A_SOURCES,
      ("test_stubs_lane_a.cpp", "test_win_render_dwrite.cpp"), "WIN_RENDER_DWRITE_TEST_PASS"),
     ("test_win_sound", (), ("test_win_sound.cpp",), "WIN_SOUND_TEST_PASS"),
+    ("test_win_playing", (), ("test_win_playing.cpp",), "WIN_PANEL_TEST_PASS"),
     ("test_win_video", LANE_A_SOURCES,
      ("test_stubs_lane_a.cpp", "test_win_video.cpp"), "WIN_VIDEO_TEST_PASS"),
     ("test_win_shell_tsf_uia", LANE_B_SOURCES,
@@ -100,7 +102,7 @@ CI_SMOKE_MARKER = "WIN_WORKBENCH_CI_SMOKE_PASS"
 
 def cl_flags(source: Path) -> tuple[str, ...]:
     # C++/WinRT needs standard coroutines with current MSVC.
-    standard = "/std:c++20" if source.name in ("nb_win_notify.cpp", "nb_win_share.cpp") else "/std:c++17"
+    standard = "/std:c++20" if source.name in ("nb_win_notify.cpp", "nb_win_share.cpp", "nb_win_playing.cpp", "test_win_playing.cpp") else "/std:c++17"
     return "/nologo", "/c", "/W4", "/WX", "/EHsc", standard, "/MT"
 
 

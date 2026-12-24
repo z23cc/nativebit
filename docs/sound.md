@@ -76,4 +76,27 @@ macOS 应用在 `nativebit.json` 里写 `{"format": 1, "app": {"microphone": "�
 
 每轮调用 `mic.step()`，`mic.state()` 与 `mic.level()` 是可订阅的读操作。`Recording` 时读 `mic.sample_rate()`，反复调用 `mic.pull()` 直到返回空字节。每块是单声道 PCM16 小端，电平是最近一块的峰值（0–1）。Web 首次拉取异步，下一轮再读。停止后仍需读完尾块。积压超过 10 秒返回 `Overrun`，保留此前未读帧。下一次录制会清空旧数据。
 
+macOS 输入设备的采样率高于 48 kHz 时返回 `Unavailable`，不做重采样。
+
 短录音收齐后，`@sound.write_wav(files, scope, path, rate, chunks, done)` 按最终帧数写 WAV 文件，返回取消函数。长录音可边读边用文件端口追加原始 PCM 数据。不要在内存里累计整个长录音。
+
+## 正在播放和媒体键
+
+每个应用共用一个 `@sound.Panel::new(app_scope, @device.panel())`，Web 用 `@web_sound.panel()`。只有应用主动发布的音轨或混音声部才会接管系统面板。回放、测试和目录页传自己的 `PanelPort`，不注册系统服务。
+
+```moonbit
+let wish = @signal.MediaWish::new("memo.m4a", paused=false)
+audio.set_track(wish)
+let result = panel.publish(Track(audio), "散步", "北岸", [
+  (Pause, _ => { audio.set_track({ ..wish, paused: true }); true }),
+  (Play, _ => { audio.set_track(wish); true }),
+  (Seek, seconds => audio.track().seek(seconds) > 0),
+  (Stop, _ => { audio.set_track(@signal.MediaWish::new("")); true }),
+])
+```
+
+声音开始播放后发布。最近开始或恢复播放的来源优先，暂停保留位置。切换文件、结束、失败、停止声部或调用 `panel.withdraw(Track(audio))` 都会归还面板。可传 `Voice(voice)` 发布混音声部，不支持定位。可选 `cover` 只接受两边不超过 512 像素的 `@vector.Bitmap`，解码后的 RGBA 最多 1 MiB。更换来源时旧封面和排队的旧指令一起失效。
+
+在 UI 线程先推进播放器，再定期调用 `panel.step()`，暂停时仍要轮询。每次最多处理一条，返回 `Some(处理函数的结果)` 或 `None`。支持 Play、Pause、Stop、Previous、Next 和 Seek（秒）。未注册的操作会禁用，Web 移除对应处理器。macOS 向系统报告是否成功入队，Windows 和 Web 没有逐条回执。
+
+`publish` 在宿主不可用时返回 `Err(Unsupported)`。用 `panel.capabilities()` 与 `MediaKey::bit()` 检查当前可用的操作，64、128、256 分别表示元数据、封面、进度。没有来源时为零。Chromium 和 WebKit 可以暴露 Media Session API，但仅用 Web Audio 混音时不能保证出现系统面板，故声部返回不支持。音轨用 HTML 音频元素，能力位表示浏览器接受了设置，系统是否实际显示仍由浏览器决定。

@@ -59,6 +59,7 @@ MACOS_SRCS=(
   platform/macos/native/nb_window_macos.m
   platform/macos/native/nb_video_macos.m
   platform/macos/native/nb_sound.m
+  platform/macos/native/nb_playing.m
   platform/macos/native/nb_spell.m
   platform/macos/native/nb_files.m
   platform/macos/native/nb_process.m
@@ -103,7 +104,7 @@ objs_for() {
 for src in "${SHARED_SRCS[@]}" "${MACOS_SRCS[@]}"; do
   flags=("${FLAGS[@]}")
   case "$src" in
-    */nb_window_macos.m|*/nb_notify.m|*/nb_secrets.m|*/nb_machine.m|*/nb_preview.m) flags+=(-fmodules "-fmodules-cache-path=$OUT/modules") ;;
+    */nb_window_macos.m|*/nb_notify.m|*/nb_secrets.m|*/nb_machine.m|*/nb_preview.m|*/nb_playing.m) flags+=(-fmodules "-fmodules-cache-path=$OUT/modules") ;;
     */nb_files.m|*/nb_process.m) flags+=(-x objective-c++ -std=c++17 -fcxx-modules -fmodules "-fmodules-cache-path=$OUT/modules") ;;
   esac
   /usr/bin/clang "${flags[@]}" -c "${src}" -o "${OUT}/$(basename "${src}" .m).o"
@@ -119,7 +120,7 @@ rm -f "${OUT}/libnb_apple_shared_macos.a" "${OUT}/libnb_host_macos.a"
 /usr/bin/libtool -static -D -o "${OUT}/libnb_host_macos.a" "${SHARED_OBJS[@]}" "${MACOS_OBJS[@]}"
 
 if [[ "${BUILD_TESTS}" -eq 1 ]]; then
-  /usr/bin/clang "${FLAGS[@]}" platform/macos/native/tests/test_sound.m "${FRAMEWORKS[@]}" -o "${OUT}/test_sound"
+  /usr/bin/clang "${FLAGS[@]}" -fmodules "-fmodules-cache-path=$OUT/modules" platform/macos/native/tests/test_sound.m "${FRAMEWORKS[@]}" -o "${OUT}/test_sound"
   /usr/bin/clang -Wall -Wextra -Werror platform/common/tests/test_text_ranges.c -o "${OUT}/test_text_ranges"
   /usr/bin/clang "${FLAGS[@]}" -I. \
     platform/apple/native/tests/test_apple_shared_smoke.m \

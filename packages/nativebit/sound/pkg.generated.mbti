@@ -5,6 +5,7 @@ import {
   "moonbitlang/core/debug",
   "z23cc/nativebit/services/files",
   "z23cc/nativebit/signal",
+  "z23cc/nativebit/vector",
 }
 
 // Values
@@ -108,6 +109,17 @@ pub(all) enum Group {
 
 type InputPort
 
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum MediaKey {
+  Play
+  Pause
+  Stop
+  Previous
+  Next
+  Seek
+}
+pub fn MediaKey::bit(Self) -> Int32
+
 type Microphone
 pub fn Microphone::bind_start(Self, @signal.SceneDriver, @signal.NodeHandle, max_frames? : Int32) -> Bool
 pub fn Microphone::level(Self) -> Double
@@ -139,6 +151,18 @@ pub(all) enum Output {
   Closed
 }
 
+type Panel
+pub fn Panel::capabilities(Self) -> Int32
+pub fn Panel::new(@signal.Scope, PanelPort) -> Self
+pub fn Panel::publish(Self, Source, String, String, Array[(MediaKey, (Double) -> Bool)], cover? : @vector.Bitmap) -> Result[Unit, Failure]
+pub fn Panel::step(Self) -> Bool?
+pub fn Panel::withdraw(Self, Source) -> Unit
+
+pub(all) struct PanelPort {
+  send : (Int32, String, String, Bytes, Int32, Double, Double, Double) -> Int32
+  poll : () -> Double
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) enum Permission {
   Unknown
@@ -162,6 +186,11 @@ pub(all) enum Recording {
   Unavailable
   Failed
   Closed
+}
+
+pub(all) enum Source {
+  Track(Audio)
+  Voice(Voice)
 }
 
 type Voice

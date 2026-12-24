@@ -14,6 +14,24 @@ for (const engine of engines) {
     await page.route("https://audio.test/", route => route.fulfill({ contentType: "text/html", body: "<!doctype html>" }));
     await page.goto("https://audio.test/");
     await page.addScriptTag({ content: source.replace("export function", "function") });
+    // Never play through a real device. Only hosted runners may set system metadata.
+    const panel = await page.evaluate(hosted => {
+      const element = document.createElement("audio");
+      const api = nowPlaying(window, () => {});
+      const voice = api.panel_send(3,"effect","","",0,4,0,1,1);
+      const available = !!(navigator.mediaSession?.setActionHandler && window.MediaMetadata);
+      let track = null;
+      try {
+        if (hosted && available && element instanceof HTMLMediaElement) {
+          track = api.panel_send(2,"NB","test","",0,2,1,3,1);
+          if (navigator.mediaSession.metadata?.title !== "NB") throw Error("metadata");
+        }
+      } finally { api.clear(); }
+      return {voice, available, track};
+    }, process.env.GITHUB_ACTIONS === "true" && process.env.NB_TEST_PANEL === "1");
+    console.log(engine.name(), panel);
+    assert.equal(panel.voice, 0);
+    if (panel.track !== null) assert.ok(panel.track & 64);
     for (const limit of [511, 0]) {
       const capture = await page.evaluate(async limit => {
         const ctx = new OfflineAudioContext(1, limit ? 1024 : 480128, 48000);

@@ -263,6 +263,67 @@ fn system_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
       })
     },
   )
+  d.section(
+    sc,
+    page,
+    "Now playing",
+    "Try the media keys in a silent preview.",
+    body => {
+      let title = sc.signal("First light")
+      let key = Ref(-64.0)
+      let paused = sc.signal(false)
+      let panel = @sound.Panel::new(sc, {
+        send: (_, name, _, _, mask, _, _, rate) => {
+          title.set(name)
+          paused.set(rate == 0)
+          mask | 64
+        },
+        poll: () => key.val,
+      })
+      let audio = @sound.Audio::new(sc)
+      audio.simulate_track(90)
+      fn song(name : String) -> Bool {
+        let w = @signal.MediaWish::new(name, paused=false)
+        audio.set_track(w)
+        audio.step()
+        let play = paused => {
+          audio.set_track({ ..w, paused, })
+          true
+        }
+        let next = if name == "First light" {
+          "High tide"
+        } else {
+          "First light"
+        }
+        panel.publish(Track(audio), name, "North Pier", [
+          (Play, _ => play(false)),
+          (Pause, _ => play(true)),
+          (Next, _ => song(next)),
+        ])
+        is Ok(_)
+      }
+      ignore(song("First light"))
+      d.note(sc, body, () => "\{title.get()} · North Pier")
+      let row = d.line(sc, body)
+      d.ui.button(
+        sc,
+        row,
+        31331UL,
+        () => if paused.get() { "Play" } else { "Pause" },
+        () => {
+          key.val = if paused.get() { -1 } else { -2 }
+          ignore(panel.step())
+        },
+        primary=true,
+      )
+      |> ignore
+      d.ui.button(sc, row, 31332UL, () => "Next", () => {
+        key.val = -16
+        ignore(panel.step())
+      })
+      |> ignore
+    },
+  )
 }
 
 ///|

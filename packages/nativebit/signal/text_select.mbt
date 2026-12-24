@@ -216,6 +216,10 @@ fn SceneDriver::select_hook(self : SceneDriver) -> SelectHook {
 /// `color` paints the selection behind the glyphs. Keyboard focus is on `focus`, or on `node`
 /// itself, which then becomes a stop in the Tab order. `on_copy` hears how every copy went.
 ///
+/// The region takes the one key handler (`on_keys`) and the one drag handler (`on_drag`) that `node`
+/// has. When `node` already has them or needs them later, put the texts in a box of their own.
+/// Everything else on the node stays: its flags, its action, its role.
+///
 /// A node has one region: another one on it takes its place. The region goes with the scope of
 /// `node`. It is refused, and does nothing, when it is made while a frame is in flight, or when
 /// `node` or `focus` is not alive or is of another window, or `node` is bound to the host.
@@ -690,10 +694,12 @@ fn TextRegion::put(
 }
 
 ///|
-/// Selects every text of the region, and gives the region keyboard focus.
+/// Selects every text of the region, and gives the region keyboard focus. It does nothing when a
+/// text field keeps focus because the region cannot take it.
 pub fn TextRegion::select_all(self : TextRegion) -> Unit {
   guard self.is_live() else { return }
   self.take_focus()
+  guard self.driver.focused_field() is None else { return }
   self.driver.graph.untrack(() => {
     let items = (self.items)()
     let n = (items.count)()
@@ -1018,7 +1024,12 @@ fn TextRegion::nearest(
   let mut row : (Float, (Int32, @engine.StableId), @nb.Rect)? = None
   let mut above : (Float, (Int32, @engine.StableId), @nb.Rect)? = None
   let mut any : (Float, Float, (Int32, @engine.StableId))? = None
-  for item in (items.shown)() {
+  let shown = (items.shown)()
+  let top = driver.hit_accepted(x, y, false)
+  if shown.iter().find_first(item => item.1 == top) is Some(item) {
+    return Some(item)
+  }
+  for item in shown {
     guard driver.seen_rect(item.1) is Some(r) && r.h > 0.0 else {
       continue
     }
@@ -1352,6 +1363,13 @@ fn TextRegion::reveal(
     scene.text_caret_rect(shaper, id, o, affinity~) is Some(caret) else {
     return
   }
+  let hook = match self.driver.watch_ctl {
+    Some({ reveal: Some(hook), .. }) => {
+      hook.selection_shown = true
+      Some(hook)
+    }
+    _ => None
+  }
   let mut at = map.map_rect(caret)
   scene.ax_live_is_hidden(id, p => {
     let around = engine_unpack(p)
@@ -1381,8 +1399,7 @@ fn TextRegion::reveal(
         )
       }
     }
-    if self.driver.watch_ctl is Some({ reveal: Some(hook), .. }) &&
-      self.driver.reveal_at(hook, around, at) is Some(moved) {
+    if hook is Some(h) && self.driver.reveal_at(h, around, at) is Some(moved) {
       at = moved
     }
     false

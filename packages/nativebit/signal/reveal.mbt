@@ -2,6 +2,9 @@
 /// Made by the first `on_reveal`.
 priv struct RevealHook {
   nodes : Map[UInt64, (@nb.Rect) -> @nb.Rect]
+  /// The moving end of a text selection was just brought into view. It says more exactly what the
+  /// user looks at than the focused node around it, which must not be brought back over it.
+  mut selection_shown : Bool
 }
 
 ///|
@@ -25,7 +28,7 @@ pub fn SceneDriver::on_reveal(
   let nodes = match ctl.reveal {
     Some(h) => h.nodes
     None => {
-      let h : RevealHook = { nodes: Map([]), }
+      let h : RevealHook = { nodes: Map([]), selection_shown: false, }
       ctl.reveal = Some(h)
       ctl.focuses.push(self.reveal_watch(h))
       h.nodes
@@ -78,6 +81,10 @@ fn SceneDriver::reveal_watch(
       if typed != caret {
         caret_at = typed.map(_ => self.accepted + 1)
       }
+    }
+    if hook.selection_shown {
+      hook.selection_shown = false
+      focus_at = None
     }
     focus = now
     caret = typed

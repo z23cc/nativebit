@@ -76,7 +76,7 @@ pub fn Ui::lazy_grid(
       let grid = self.add_box(
         s,
         row,
-        part_key(key, r.to_uint64()),
+        part_key_at(key, 0x47524944UL, r.to_uint64()),
         layout=@engine.LayoutStyle::default(),
       )
       grid.bind_layout(() => {
@@ -99,7 +99,7 @@ pub fn Ui::lazy_grid(
           let cell = @signal.NodeHandle::box(
             cell_scope,
             self.driver.scene(),
-            k,
+            part_key_at(key, 0x43454c4cUL, k),
             layout={ ..@engine.LayoutStyle::default(), overflow: Clip, },
           )
           self.bind_list_row(cell, i, total, enabled, row_key, index_of, pick)

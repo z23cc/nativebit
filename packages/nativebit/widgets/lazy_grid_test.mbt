@@ -30,6 +30,7 @@ test "grid virtualizes rows, keeps item indices when resized and types beyond th
   f.frame()
   assert_eq(list.window(), (0, 3))
   assert_eq(cells.length(), 9)
+  assert_eq(f.scene().duplicate_key_count(), 0)
   let r = f.scene().abs_rect(cells[2].id()).unwrap()
   assert_eq((r.x, r.w, r.h), (200.0, 100.0, 20.0))
   let ax = f.ax().filter(n => n.role == 7U)

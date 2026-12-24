@@ -14,6 +14,7 @@
 #include <dwmapi.h>
 #include <objbase.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <shellscalingapi.h>
 #pragma comment(lib, "Shcore.lib")
 #include <shobjidl.h>
@@ -1178,6 +1179,74 @@ HWND nb_clipboard_owner() {
   return owner;
 }
 
+static bool nb_set_format(IDataObject *object, UINT fmt, const void *data, size_t bytes, size_t zeros = 0) {
+  FORMATETC format{static_cast<CLIPFORMAT>(fmt), nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+  STGMEDIUM medium{};
+  medium.tymed = TYMED_HGLOBAL;
+  medium.hGlobal = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, bytes + zeros);
+  if (!medium.hGlobal) return false;
+  if (void *p = GlobalLock(medium.hGlobal)) {
+    std::memcpy(p, data, bytes);
+    GlobalUnlock(medium.hGlobal);
+    if (fmt && SUCCEEDED(object->SetData(&format, &medium, TRUE))) return true;
+  }
+  GlobalFree(medium.hGlobal);
+  return false;
+}
+
+static bool nb_clip_bitmap(IDataObject *object, const uint8_t *png, DWORD n) {
+  using Microsoft::WRL::ComPtr;
+  ComPtr<IWICImagingFactory> factory;
+  ComPtr<IWICStream> stream;
+  ComPtr<IWICBitmapDecoder> decoder;
+  ComPtr<IWICBitmapFrameDecode> frame;
+  ComPtr<IWICBitmapSource> source;
+  UINT w = 0, h = 0;
+  if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(factory.GetAddressOf()))) ||
+      FAILED(factory->CreateStream(&stream)) ||
+      FAILED(stream->InitializeFromMemory(const_cast<BYTE *>(png), n)) ||
+      FAILED(factory->CreateDecoder(GUID_ContainerFormatPng, nullptr, &decoder)) ||
+      FAILED(decoder->Initialize(stream.Get(), WICDecodeMetadataCacheOnDemand)) ||
+      FAILED(decoder->GetFrame(0, &frame)) || FAILED(frame->GetSize(&w, &h)) ||
+      !w || !h || w > (64U << 20) / 4 / h ||
+      FAILED(WICConvertBitmapSource(GUID_WICPixelFormat32bppBGRA, frame.Get(), &source))) return false;
+  BITMAPV5HEADER b{};
+  b.bV5Size = sizeof(b);
+  b.bV5Width = static_cast<LONG>(w);
+  b.bV5Height = -static_cast<LONG>(h);
+  b.bV5Planes = 1;
+  b.bV5BitCount = 32;
+  b.bV5Compression = BI_BITFIELDS;
+  b.bV5SizeImage = w * h * 4;
+  b.bV5RedMask = 0xff0000; b.bV5GreenMask = 0xff00; b.bV5BlueMask = 0xff; b.bV5AlphaMask = 0xff000000;
+  b.bV5CSType = LCS_sRGB;
+  std::vector<BYTE> dib(sizeof(b) + b.bV5SizeImage);
+  std::memcpy(dib.data(), &b, sizeof(b));
+  return SUCCEEDED(source->CopyPixels(nullptr, w * 4, b.bV5SizeImage, dib.data() + sizeof(b))) &&
+      nb_set_format(object, RegisterClipboardFormatW(L"PNG"), png, n) &&
+      nb_set_format(object, CF_DIBV5, dib.data(), dib.size());
+}
+
+static bool nb_transfer_data(IDataObject *object, const uint8_t *png, int32_t n, const uint16_t *paths,
+                             int32_t units, const uint16_t *text, int32_t length) {
+  if (units) {
+    for (int32_t i = 0; i < units; ++i) {
+      if (i + 2 >= units || !((paths[i] == '\\' && paths[i+1] == '\\') ||
+          (IsCharAlphaW(paths[i]) && paths[i+1] == ':' && (paths[i+2] == '\\' || paths[i+2] == '/')))) return false;
+      while (i < units && paths[i]) ++i;
+    }
+    DROPFILES header{};
+    header.pFiles = sizeof(header);
+    header.fWide = TRUE;
+    std::vector<BYTE> drop(sizeof(header) + size_t(units) * 2 + 4);
+    std::memcpy(drop.data(), &header, sizeof(header));
+    std::memcpy(drop.data() + sizeof(header), paths, size_t(units) * 2);
+    if (!nb_set_format(object, CF_HDROP, drop.data(), drop.size())) return false;
+  }
+  return (!n || nb_clip_bitmap(object, png, static_cast<DWORD>(n))) &&
+      (!length || nb_set_format(object, CF_UNICODETEXT, text, size_t(length) * 2, 2));
+}
+
 // WIC's BMP decoder expects the file header that a packed CF_DIBV5 omits.
 static int32_t nb_clip_dib(const void *src, DWORD size, Microsoft::WRL::ComPtr<IStream> &stream, DWORD limit) {
   using Microsoft::WRL::ComPtr;
@@ -1939,6 +2008,18 @@ static bool nb_read_clipboard(
   }
   CloseClipboard();
   return true;
+}
+
+int32_t nb_host_clipboard_set_data(const uint8_t *png, int32_t n, const uint16_t *paths, int32_t units,
+                                   const uint16_t *text, int32_t length) {
+  if (FAILED(OleInitialize(nullptr))) return -1;
+  struct End { ~End() { OleUninitialize(); } } end;
+  Microsoft::WRL::ComPtr<IDataObject> object;
+  if (FAILED(SHCreateDataObject(nullptr, 0, nullptr, nullptr, IID_PPV_ARGS(object.GetAddressOf())))) return -1;
+  if (!nb_transfer_data(object.Get(), png, n, paths, units, text, length)) return -2;
+  if (FAILED(OleSetClipboard(object.Get()))) return 0;
+  OleFlushClipboard();
+  return 1;
 }
 
 int32_t nb_host_clipboard_get_data(uint8_t *out, int32_t cap, int32_t limit) {

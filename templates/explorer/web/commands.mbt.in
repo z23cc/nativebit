@@ -1,5 +1,0 @@
-///|
-#export_name("nb_wb_finish_copy")
-pub fn nb_wb_finish_copy(lo : Int32, hi : Int32, result : Int32, generation : Int32) -> Unit {
-  driver.finish_copy(lo, hi, result, generation)
-}

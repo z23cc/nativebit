@@ -32,6 +32,7 @@ pub(open) trait SignalWindowPort {
   /// comes.
   fn read_clip(Self) -> @signal.Clip = _
   fn read_clip_data(Self) -> @signal.ClipData? = _
+  fn write_clip_data(Self, Bytes, String, String) -> Int32 = _
   /// Whether an assistive client is reading the window's AX tree. A query
   /// with no side effect.
   fn ax_active(Self) -> Bool
@@ -102,6 +103,11 @@ impl SignalWindowPort with fn read_clip(self) {
 ///|
 impl SignalWindowPort with fn read_clip_data(_) {
   None
+}
+
+///|
+impl SignalWindowPort with fn write_clip_data(_, _, _, _) {
+  -1
 }
 
 ///|
@@ -353,6 +359,20 @@ pub fn SignalHost::new(
   host
   .driver()
   .set_clipboard_writer(Some((text, done) => window.request_copy(text, done)))
+  host
+  .driver()
+  .set_data_writer(
+    Some((png, paths, text, done) => {
+      done(
+        match window.write_clip_data(png, paths, text) {
+          1 => Done
+          0 => Denied
+          -1 => Unsupported
+          _ => Invalid
+        },
+      )
+    }),
+  )
   {
     host,
     window,

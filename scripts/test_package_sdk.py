@@ -104,7 +104,7 @@ class PackageSdkTests(unittest.TestCase):
             names = {entry.filename for entry in entries}
             self.assertEqual(len(entries), len(names))
             self.assertTrue({"LICENSE", "moon.mod", TEMPLATE, RESOURCE}.issubset(names))
-            self.assertIn("templates/logviewer/web/commands.mbt.in", names)
+            self.assertIn("templates/counter/web/main.mbt.in", names)
             self.assertIn("templates/explorer/web/files.mjs.in", names)
             self.assertIn("templates/explorer/desktop/explorer_file.c.in", names)
             required = {

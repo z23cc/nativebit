@@ -57,10 +57,11 @@ class ExplorerTests(unittest.TestCase):
             "web/files.mjs",
             "web/files-worker.mjs",
             "web/files.mbt",
-            "web/commands.mbt",
             *entries,
         )
         self.assertEqual({Path(path) for path in required} - files, set())
+        web = (self.project / "web/main.mbt").read_text(encoding="utf-8")
+        self.assertEqual(web.count('#export_name("nb_wb_finish_copy")'), 1)
         self.assertFalse(any(path.suffix == ".mbti" for path in files))
         module = (self.project / "moon.mod").read_text(encoding="utf-8")
         self.assertRegex(module, r'(?m)^\s*name\s*=\s*"outside/explorer"\s*$')

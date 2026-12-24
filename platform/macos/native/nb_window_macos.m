@@ -4337,7 +4337,7 @@ int32_t nb_host_clipboard_set_rich(
   }
 }
 
-static NSData *nb_clip_tiff(NSData *data, NSUInteger limit) {
+static NSBitmapImageRep *nb_clip_bitmap(NSData *data, NSUInteger limit) {
   if (!data.length || data.length > limit) return nil;
   CGImageSourceRef src = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
   if (!src) return nil;
@@ -4350,7 +4350,54 @@ static NSData *nb_clip_tiff(NSData *data, NSUInteger limit) {
   if (!image) return nil;
   NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:image];
   CGImageRelease(image);
-  return [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+  return rep;
+}
+
+@interface NbClipTIFF : NSObject <NSPasteboardItemDataProvider>
+@property(nonatomic,strong) NSBitmapImageRep *bitmap;
+@end
+@implementation NbClipTIFF
+- (void)pasteboard:(NSPasteboard *)pb item:(NSPasteboardItem *)item provideDataForType:(NSString *)type {
+  [item setData:self.bitmap.TIFFRepresentation forType:type];
+}
+@end
+
+static NSArray *nb_transfer_items(NSData *png, NSString *paths, NSString *text) {
+  NSMutableArray *items = [NSMutableArray array];
+  if (paths.length) {
+    for (NSString *path in [paths componentsSeparatedByString:@"\0"]) {
+      if (![path hasPrefix:@"/"]) return nil;
+      NSPasteboardItem *file = [NSPasteboardItem new];
+      NSURL *url = [NSURL fileURLWithPath:path];
+      if (![file setString:url.absoluteString forType:NSPasteboardTypeFileURL]) return nil;
+      [items addObject:file];
+    }
+  } else {
+    NSPasteboardItem *item = [NSPasteboardItem new];
+    if (png.length) {
+      NbClipTIFF *provider = [NbClipTIFF new];
+      provider.bitmap = nb_clip_bitmap(png, 64U << 20);
+      if (!provider.bitmap || ![item setData:png forType:NSPasteboardTypePNG] ||
+          ![item setDataProvider:provider forTypes:@[NSPasteboardTypeTIFF]]) return nil;
+    }
+    [items addObject:item];
+  }
+  if (text.length && ![items.firstObject setString:text forType:NSPasteboardTypeString]) return nil;
+  return items;
+}
+
+static int32_t nb_write_data(NSPasteboard *pb, NSArray *items) {
+  if (!items.count) return -2;
+  [pb clearContents];
+  return [pb writeObjects:items] ? 1 : 0;
+}
+
+int32_t nb_host_clipboard_set_data(const uint8_t *png, int32_t n, const uint16_t *paths, int32_t units,
+                                   const uint16_t *text, int32_t length) {
+  @autoreleasepool {
+    return nb_write_data(NSPasteboard.generalPasteboard, nb_transfer_items([NSData dataWithBytes:png length:n],
+        [NSString stringWithCharacters:paths length:units], [NSString stringWithCharacters:text length:length]));
+  }
 }
 
 static int32_t nb_read_clip_data(NSPasteboard *pb, uint8_t *out, int32_t cap, NSUInteger limit) {
@@ -4377,7 +4424,8 @@ static int32_t nb_read_clip_data(NSPasteboard *pb, uint8_t *out, int32_t cap, NS
     data = [pb dataForType:NSPasteboardTypePNG];
     if (!data) {
       version = pb.changeCount;
-      data = nb_clip_tiff([pb dataForType:NSPasteboardTypeTIFF], limit);
+      data = [nb_clip_bitmap([pb dataForType:NSPasteboardTypeTIFF], limit)
+              representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
       if (!cap && data.length <= limit) pending = data;
     }
   }

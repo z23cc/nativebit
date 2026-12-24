@@ -2968,6 +2968,41 @@ async function testPastePng() {
   }, { clipboard });
 }
 
+async function testClipboardTransfers() {
+  const writes = [], files = [], clipboard = { write: async items => { writes.push(items); } };
+  await withWebHostFixture(async ({ start, sessions, canvas, document, view }) => {
+    view.ClipboardItem = class { constructor(parts) { this.parts = parts; } };
+    const handle = await start();
+    const [{ host, calls }] = sessions;
+    host.sync_ime_model(1, 1, 0, "", 0, 0);
+    canvas.focus();
+    const png = Uint8Array.of(137,80,78,71,13,10,26,10,255);
+    const copy = () => host.copy_png(1,2,3,packBytesU16(png),png.length,"url");
+    assert.equal(copy(), -1);
+    assert.equal(writes.length, 1, "within user activation");
+    const { parts } = writes[0][0];
+    assert.deepEqual(new Uint8Array(await parts["image/png"].arrayBuffer()), png);
+    assert.equal(await parts["text/plain"].text(), "url");
+    clipboard.write = async () => { throw Error("refused"); };
+    assert.equal(copy(), -1);
+    await nextTick();
+    assert.deepEqual(calls.filter(([n]) => n === "finish_copy"),
+      [["finish_copy",1,2,0,3], ["finish_copy",1,2,1,3]]);
+    view.ClipboardItem = undefined;
+    assert.equal(copy(), 2);
+    const f = { name:"é.txt", type:"text/plain", size:12, arrayBuffer() { assert.fail("eager read"); } };
+    handle.exports.nb_wb_takes_png = () => 1;
+    handle.exports.nb_wb_push_files = json => files.push(...JSON.parse(json));
+    dispatch(document,"paste",{ clipboardData: { types:["Files"], files:[f,f] } });
+    assert.deepEqual(files[0].slice(0,3), [f.name, f.type, f.size]);
+    assert.notEqual(files[0][3],files[1][3]);
+    assert.equal(handle.takePasteFile(files[0][3]),f);
+    assert.equal(handle.takePasteFile(files[0][3]),undefined);
+    handle.dispose();
+    assert.equal(handle.takePasteFile(files[1][3]),undefined);
+  }, { clipboard, hasFinishCopy:true });
+}
+
 async function testPasteAcrossWebHostRestart() {
   await withWebHostFixture(async ({ start, sessions, canvas, document, view }) => {
     const { promise, resolve } = Promise.withResolvers();
@@ -3435,6 +3470,7 @@ await testWebHostWakesOnContextRestored();
 await testWebHostDisposeAndRestart();
 await testRichClipboard();
 await testPastePng();
+await testClipboardTransfers();
 await testPasteAcrossWebHostRestart();
 await testWebHostCommandCopyCompletion();
 await testWebHostCommandCopySyncFailure();

@@ -321,7 +321,6 @@ REQUIRED = {
                    "layers_parity_wbtest.mbt", "overlay_host_wbtest.mbt")),
     *(f"apps/logviewer_app/{name}" for name in ("moon.pkg", "logviewer.mbt", "logviewer_wbtest.mbt",
                                                     "rig_wbtest.mbt", "rule_l_wbtest.mbt", "smoke_wbtest.mbt")),
-    "templates/logviewer/web/commands.mbt.in",
     *(f"apps/explorer_app/{name}"
       for name in ("moon.pkg", "app.mbt", "explorer.mbt", "view.mbt", "desktop_files.mbt",
                    "search.mbt", "sort.mbt", "tasks.mbt", "import_files.mbt",
@@ -346,7 +345,7 @@ REQUIRED = {
                    "session.mbt", "session_wbtest.mbt", "preferences.mbt",
                    "preferences_wbtest.mbt", "explorer_prefs.c", "window.mbt")),
     *(f"templates/explorer/web/{name}.in"
-      for name in ("index.html", "app.mjs", "files.mjs", "files-worker.mjs", "files.mbt", "commands.mbt")),
+      for name in ("index.html", "app.mjs", "files.mjs", "files-worker.mjs", "files.mbt")),
 }
 
 

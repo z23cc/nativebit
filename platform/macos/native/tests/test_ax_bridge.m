@@ -386,6 +386,21 @@ static void test_clip_data(void) {
   clip.types = @[NSPasteboardTypePNG];
   assert(nb_read_clip_data(pb, out, sizeof(out), 7) == 0);
   assert(nb_read_clip_data(pb, out, sizeof(out), 8) == 8);
+  NSPasteboard *named = [NSPasteboard pasteboardWithUniqueName];
+  NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+  assert(nb_write_data(named, nb_transfer_items(png, @"", @"one")) == 1);
+  assert([[named dataForType:NSPasteboardTypePNG] isEqual:png]);
+  assert([named dataForType:NSPasteboardTypeTIFF].length > 0);
+  assert([[named stringForType:NSPasteboardTypeString] isEqual:@"one"]);
+  NSInteger before = named.changeCount;
+  assert(nb_write_data(named, nb_transfer_items(nil, @"relative", @"two")) == -2);
+  assert(nb_write_data(named, nb_transfer_items(clip.png, @"", @"two")) == -2);
+  assert(named.changeCount == before && [[named dataForType:NSPasteboardTypePNG] isEqual:png]);
+  assert(nb_write_data(named, nb_transfer_items(nil, @"/a\0/b", @"names")) == 1);
+  assert(nb_read_clip_data(named, out, sizeof(out), sizeof(out)) == -5);
+  assert(!memcmp(out, "/a\0/b", 5));
+  assert([[named stringForType:NSPasteboardTypeString] isEqual:@"names"]);
+  [named releaseGlobally];
   puts("CLIP_DATA_OK");
 }
 

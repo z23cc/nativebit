@@ -761,6 +761,7 @@ pub fn SignalWebDriver::dispose(self : SignalWebDriver) -> Int32 {
   let closed = self.host.close()
   self.form_statuses.clear()
   self.driver().set_clipboard_writer(None)
+  self.driver().set_data_writer(None)
   self.copies.clear()
   // No shapes survive the final presentation epoch.
   self.shaper.request_reshape()

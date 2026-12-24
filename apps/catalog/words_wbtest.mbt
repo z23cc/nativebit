@@ -286,6 +286,7 @@ test "only application text remains in Latin script across the catalog" {
       #|One-time code
       #|Range calendar
       #|Shortcut input
+      #|Copy attachment
       #|Find by initial
       #|Write a message…
       #|All notifications

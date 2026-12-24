@@ -247,7 +247,7 @@ python3 scripts/nativebit.py run "../Log viewer" --target web
 
 **最小复现**。输入“超时”，完成组字后按 Enter，初始样本应有 1,000 个命中，定位到第 100 行。按 Next 后选择第 200 行，Clear 恢复完整列表并保留选择。搜索 `#37` 加一个空格，按 Copy line，确认复制的原文以 `end-of-record` 结尾。按 Append 100 验证新增数据。浏览器自动回放使用受控的剪贴板替身，真实授权需另测。
 
-**入口接线**。桌面调用 `run_with_commands` 并传入 `@app.commands()`。Web 使用 `driver.runtime_with_commands`，由[生成的导出函数](../templates/logviewer/web/commands.mbt.in)把命令编号、结果和会话代次交回驱动。Counter 和 Gallery 沿用原入口。
+**入口接线**。桌面调用 `run_with_commands` 并传入 `@app.commands()`。Web 使用 `driver.runtime_with_commands`，四个模板共用[入口的导出函数](../templates/counter/web/main.mbt.in)，把命令编号、结果和会话代次交回驱动。
 
 [命令驱动](https://github.com/z23cc/nativebit/blob/d2297127ca3bbf5f66b61d65356d0486c870d169/element/command.mbt)按编号消费批次内的命令。桌面以系统剪贴板实际写入为成功条件。Web 将复制结果和初始化代次一起回传，旧会话的回执不能确认新请求。滚动等待布局，目标键必须唯一且对应滚动容器。查询切换后丢弃旧代追加，清除查询时按源行号恢复。示例的每次追加从确定性样本生成 100 行，只把批次标记送入流。文件选择、磁盘读取和编码处理未接入。
 

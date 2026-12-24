@@ -37,14 +37,38 @@ fn inputs_page(
       ui.placeholder(sc, field, () => "Write a message…")
       ui.grow_lines(sc, field, min=2, max=4)
       let hint = sc.signal("Paste a PNG or files to attach them.")
+      let attachment : @signal.Signal[@signal.ClipData?] = sc.signal(None)
       ui.driver.on_paste_data(field, data => {
+        attachment.set(Some(data))
         hint.set(
           match data {
             Png(bytes) => "PNG · \{bytes.length()} bytes"
             Files(paths) => "Files · \{paths.length()}"
+            WebFiles(files) => "Files · \{files.length()}"
           },
         )
       })
+      ui.button(
+        sc,
+        body,
+        105931UL,
+        () => "Copy attachment",
+        () => {
+          if attachment.peek() is Some(data) {
+            ui.driver.copy_data(data, result => {
+              hint.set(
+                if result is Done {
+                  "Copied"
+                } else {
+                  "Copy unavailable"
+                },
+              )
+            })
+          }
+        },
+        enabled=() => attachment.get() is Some(_),
+      )
+      |> ignore
       ui.text(
         sc,
         body,

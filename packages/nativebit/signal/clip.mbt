@@ -18,10 +18,71 @@ pub let max_clip_html : Int32 = 2000000
 pub(all) enum ClipData {
   Png(Bytes)
   Files(Array[String])
+  WebFiles(Array[PasteFile])
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) struct PasteFile {
+  name : String
+  mime : String
+  size : Int64
+  key : String
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) enum CopyResult {
+  Done
+  Invalid
+  TooLarge
+  Unsupported
+  Denied
 }
 
 ///|
 pub const MAX_CLIP_BYTES : Int32 = 67108864
+
+///|
+pub fn SceneDriver::set_data_writer(
+  self : SceneDriver,
+  write : ((Bytes, String, String, (CopyResult) -> Unit) -> Unit)?,
+) -> Unit {
+  self.data_writer = write
+}
+
+///|
+pub fn SceneDriver::copy_data(
+  self : SceneDriver,
+  data : ClipData,
+  text~ : String = "",
+  done : (CopyResult) -> Unit,
+) -> Unit {
+  guard self.data_writer is Some(write) else { return done(Unsupported) }
+  guard text.length() <= MAX_CLIP_BYTES / 2 else { return done(TooLarge) }
+  guard !text.contains_char('\u{0}') else { return done(Invalid) }
+  let left = MAX_CLIP_BYTES - text.length() * 2
+  match data {
+    WebFiles(_) => done(Unsupported)
+    Png(bytes) => {
+      guard bytes.length() <= left else { return done(TooLarge) }
+      guard bytes.has_prefix(b"\x89PNG\r\n\x1a\n") else { return done(Invalid) }
+      write(bytes, "", text, done)
+    }
+    Files(paths) => {
+      guard !paths.is_empty() else { return done(Invalid) }
+      let mut space = left / 2 - 1
+      for p in paths {
+        guard !p.is_empty() && !p.contains_char('\u{0}') else {
+          return done(Invalid)
+        }
+        guard p.length() < space else { return done(TooLarge) }
+        space -= p.length() + 1
+      }
+      write(b"", paths.join("\u{0}"), text, done)
+    }
+  }
+}
 
 ///|
 /// Register on the field returned by text_input or rich_editor.
@@ -79,7 +140,16 @@ pub fn SceneDriver::push_png(
   guard png.length() <= MAX_CLIP_BYTES && png.has_prefix(b"\x89PNG\r\n\x1a\n") else {
     return
   }
-  let apply = () => self.deliver_data(session, Png(png))
+  self.push_clip_data(session, Png(png))
+}
+
+///|
+pub fn SceneDriver::push_clip_data(
+  self : SceneDriver,
+  session : UInt32,
+  data : ClipData,
+) -> Unit {
+  let apply = () => self.deliver_data(session, data)
   if self.begin_consume(Deliver(apply)) {
     apply()
     self.end_consume()

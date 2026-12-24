@@ -161,6 +161,7 @@ pub fn Clip::text(String) -> Self
 pub(all) enum ClipData {
   Png(Bytes)
   Files(Array[String])
+  WebFiles(Array[PasteFile])
 }
 
 #derive(Eq, @debug.Debug)
@@ -180,6 +181,15 @@ pub(all) struct ContextMenuRequest {
   x_pt : Float
   y_pt : Float
   trigger_seq_id : UInt32
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CopyResult {
+  Done
+  Invalid
+  TooLarge
+  Unsupported
+  Denied
 }
 
 #derive(Eq, @debug.Debug)
@@ -643,6 +653,14 @@ pub fn NodeHandle::text_line_at(Self, Int32) -> (Int32, Int32)?
 pub fn NodeHandle::text_word_at(Self, Int32) -> (Int32, Int32)?
 pub fn NodeHandle::write_layout(Self, @engine.LayoutStyle) -> Bool
 
+#derive(Eq, @debug.Debug)
+pub(all) struct PasteFile {
+  name : String
+  mime : String
+  size : Int64
+  key : String
+}
+
 pub struct PinchEvent {
   phase : PinchPhase
   factor : Double
@@ -717,6 +735,7 @@ pub fn SceneDriver::committed_source(Self, TextBuffer) -> String
 pub fn SceneDriver::composition_ended(Self, @engine.StableId, kept~ : Bool) -> Unit
 pub fn SceneDriver::confirmed_edit(Self) -> (UInt32, UInt64)
 pub fn SceneDriver::continue_keys(Self, Scope, (UInt32) -> Unit) -> Unit
+pub fn SceneDriver::copy_data(Self, ClipData, text? : String, (CopyResult) -> Unit) -> Unit
 pub fn SceneDriver::cursor(Self) -> @host.CursorKind?
 pub fn SceneDriver::dark_appearance(Self) -> Bool
 pub fn SceneDriver::detach_window(Self, UInt64) -> Bool
@@ -810,6 +829,7 @@ pub fn SceneDriver::push_app_input(Self, Scope, () -> Unit) -> Bool
 pub fn SceneDriver::push_appearance(Self, Bool) -> Unit
 pub fn SceneDriver::push_ax_action(Self, Int32, UInt64, value? : String, position? : Float, rev? : UInt32) -> Bool
 pub fn SceneDriver::push_ax_action_packed(Self, Int32, UInt64, value? : String, position? : Float, span? : (Int32, Int32), rev? : UInt32) -> Bool
+pub fn SceneDriver::push_clip_data(Self, UInt32, ClipData) -> Unit
 pub fn SceneDriver::push_dialog_completed(Self, UInt64, @host.DialogResult) -> Bool
 pub fn SceneDriver::push_files_dropped(Self, Array[String]) -> Bool
 pub fn SceneDriver::push_host_key(Self, KeySource, UInt32, UInt32, repeat? : Bool, ime? : Bool, session? : UInt32, seq? : UInt64, chars? : String, interps? : Array[@engine.KeyInterp], batch? : UInt64) -> Unit
@@ -846,6 +866,7 @@ pub fn SceneDriver::set_ax_role(Self, NodeHandle, AxRole?) -> Bool
 pub fn SceneDriver::set_ax_value(Self, NodeHandle, String) -> Bool
 pub fn SceneDriver::set_clipboard_reader(Self, (() -> String)?, rich? : () -> Clip, data? : () -> ClipData?) -> Unit
 pub fn SceneDriver::set_clipboard_writer(Self, ((String, (ClipboardResult) -> Unit) -> Unit)?) -> Unit
+pub fn SceneDriver::set_data_writer(Self, ((Bytes, String, String, (CopyResult) -> Unit) -> Unit)?) -> Unit
 pub fn SceneDriver::set_dialog_port(Self, &@host.DialogPort) -> Bool
 pub fn SceneDriver::set_double_click_interval_ns(Self, UInt64) -> Unit
 pub fn SceneDriver::set_draws_window_controls(Self, Bool) -> Unit

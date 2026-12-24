@@ -18,6 +18,10 @@ struct RichEditor {
   mut settled : UInt64
   mut unsettled : Bool
   mut rejected : Int32
+  mut copy_picture : (
+    (@richdoc.Picture) -> Bytes?,
+    (@signal.CopyResult) -> Unit,
+  )?
   /// What the last press selected, in the order of the document.
   mut held : (@richdoc.Pos, @richdoc.Pos)
   /// The node that has the focus and the input method for it, once it is shown.
@@ -56,6 +60,7 @@ pub fn RichEditor::new(
     settled: 0UL,
     unsettled: false,
     rejected: 0,
+    copy_picture: None,
     held: (start, start),
     field: None,
     on_edits: None,

@@ -124,9 +124,12 @@ effect 在每次输入后都会运行，长文档要由应用延迟写盘。
 在 `ui.text_input` 或 `ui.rich_editor` 返回的节点上调用 `ui.driver.on_paste_data(field, take)`。按主键 + V 时，桌面依次优先粘贴文件、文字、图片，Web 仅在同时有纯文本和 HTML 时优先粘贴文字，否则优先取 PNG。粘贴图片或文件时，`take` 收到一次 `@signal.ClipData`，由应用决定是否插入。未注册时不读图片或路径。密码框、只读编辑器和组字期间不接收附件。
 
 - `Png(Bytes)` 是一张 PNG。macOS 也把 TIFF、Windows 也把 CF_DIBV5 转成 PNG。只检查 PNG 签名，应用仍需验证内容。
-- `Files(Array[String])` 是桌面文件路径列表，不读取文件内容。Web 从粘贴事件或 `ClipboardItem` 取第一张 PNG，不提供路径或文件句柄。
+- `Files(Array[String])` 是桌面文件路径列表，不读取文件内容。
+- Web 取第一张 PNG。粘贴其他文件时，新增分支 `WebFiles(Array[PasteFile])` 给出 `name`、`mime`、字节数 `size` 和 `key`。在 JS 里用 `startApp` 返回对象的 `takePasteFile(key)` 一次性取得 `File`，再按需读取。最多保留 4096 个未取文件，关闭时清空。
 
-图片数据或 UTF-8 路径列表超过 `@signal.MAX_CLIP_BYTES`（64 MiB）时不交给应用。自建 Web 入口参照 `templates/counter/web`，导出 `nb_wb_takes_png` 和 `nb_wb_push_png` 并给 `startApp` 传入 `pastePng`。
+用 `ui.driver.copy_data(Png(bytes), text=address, done)` 复制 PNG，也可用 `Files(paths)` 复制绝对路径。`text` 可省略。`done` 收到 `Done`、`Invalid`、`TooLarge`、`Unsupported` 或 `Denied`。桌面先准备所有格式再替换剪贴板，准备失败保留原内容。系统清空后再报错时无法保证恢复。写入的 PNG 或 UTF-16 路径与附带文字合计不超过 `@signal.MAX_CLIP_BYTES`（64 MiB）。粘贴时图片或 UTF-8 路径列表也有相同上限。
+
+调用 `editor.on_copy_picture(png, done)` 后，单独复制一张图片时向 `png(picture)` 要原图字节，返回 `None` 则照常复制文字和 HTML。Web 需在用户手势中复制，文件写入返回 `Unsupported`。自建入口参照 `templates/counter/web` 的图片和文件导出、`enable_data_copy` 及 `pastePng` 选项。
 
 复制时剪贴板里同时有纯文本和 HTML。在编辑器之间粘贴，块、样式、列表、任务状态和代码语言都不变，只选中一个完整的块时也一样。单独一个块粘贴到已有文字的段落里时，只接入它的文字。只收文字的应用得到的内容与以前相同。
 

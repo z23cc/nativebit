@@ -191,7 +191,7 @@ class NativeBitTests(unittest.TestCase):
             self.assertNotRegex(source, r"\bnbax_v[234]\s*=\s*true\b", entry)
             self.assertIn("@app.LogViewer::load(", source, entry)
             self.assertRegex(source, run, entry)
-        commands = (self.project / "web" / "commands.mbt").read_text(encoding="utf-8")
+        commands = (self.project / "web" / "main.mbt").read_text(encoding="utf-8")
         self.assertIn('#export_name("nb_wb_finish_copy")', commands)
         self.assertIn("driver.finish_copy(", commands)
 

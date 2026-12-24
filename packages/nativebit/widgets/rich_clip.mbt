@@ -1,9 +1,29 @@
 ///|
+pub fn RichEditor::on_copy_picture(
+  self : RichEditor,
+  png : (@richdoc.Picture) -> Bytes?,
+  done : (@signal.CopyResult) -> Unit,
+) -> Unit {
+  self.copy_picture = Some((png, done))
+}
+
+///|
 /// The selection for the clipboard, and with `cut` it goes. The text of one block has none of the
 /// markers around it, which the HTML has.
 fn RichEditor::copy(self : RichEditor, cut : Bool) -> @signal.Clip? {
   let slice = self.doc.copy()
   guard !slice.is_empty() else { return None }
+  if !cut && self.copy_picture is Some((get, done)) {
+    let picture = match slice.blocks {
+      [{ body: Picture(p), .. }] if slice.head.is_empty() => Some(p)
+      [] if slice.head.runs() is [{ atom: Some(Picture(p)), .. }] => Some(p)
+      _ => None
+    }
+    if picture is Some(p) && get(p) is Some(bytes) {
+      self.driver.copy_data(Png(bytes), done)
+      return None
+    }
+  }
   if cut {
     self.run(Delete) |> ignore
     self.reveal()

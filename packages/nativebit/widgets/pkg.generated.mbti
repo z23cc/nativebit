@@ -918,6 +918,7 @@ pub fn RichEditor::can_undo(Self) -> Bool
 pub fn RichEditor::document(Self) -> @richdoc.Document
 pub fn RichEditor::is_composing(Self) -> Bool
 pub fn RichEditor::new(@signal.SceneDriver, @signal.Scope, @richdoc.Document, site? : UInt32, input_rules? : Bool, allow? : (@richdoc.Claim) -> Bool) -> Self
+pub fn RichEditor::on_copy_picture(Self, (@richdoc.Picture) -> Bytes?, (@signal.CopyResult) -> Unit) -> Unit
 pub fn RichEditor::on_edits(Self, (Array[@richdoc.Edit]) -> Unit) -> Unit
 pub fn RichEditor::redo(Self) -> Bool
 pub fn RichEditor::rejected(Self) -> Int32

@@ -18,9 +18,23 @@ pub fn nb_wb_init(
   primary_mod : Int32,
   shell_caps : Int32,
 ) -> Int32 {
-  driver.init(vw, vh, dpr, primary_mod, shell_caps, () => {
+  let result = driver.init(vw, vh, dpr, primary_mod, shell_caps, () => {
     @@NB_LOAD@@(platform="web")
   })
+  if result == 0 { driver.enable_data_copy() }
+  result
+}
+
+///|
+#export_name("nb_wb_finish_copy")
+pub fn nb_wb_finish_copy(lo : Int32, hi : Int32, code : Int32, generation : Int32) -> Unit {
+  driver.finish_copy(lo, hi, code, generation)
+}
+
+///|
+#export_name("nb_wb_push_files")
+pub fn nb_wb_push_files(data : String) -> Unit {
+  driver.push_files(data)
 }
 
 ///|

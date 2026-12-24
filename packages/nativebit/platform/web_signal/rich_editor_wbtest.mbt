@@ -60,6 +60,13 @@ test "packed PNG paste validates byte counts and waits for the pending frame" {
   assert_eq(got.length(), 0)
   rich_frame(entry, Accepted)
   assert_eq(got, [Png(b"\x89PNG\r\n\x1a\n\xff")])
+  entry.push_files("bad")
+  entry.push_files("[[\"résumé\",\"text/plain\",5000000000,\"paste:1\"]]")
+  guard got is [Png(_), WebFiles([f])] else { fail("missing file") }
+  assert_eq(
+    (f.name, f.mime, f.size, f.key),
+    ("résumé", "text/plain", 5000000000L, "paste:1"),
+  )
 }
 
 ///|

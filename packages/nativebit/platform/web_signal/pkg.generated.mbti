@@ -83,6 +83,7 @@ type SignalWebEntry[A]
 pub fn[A] SignalWebEntry::app(Self[A]) -> A?
 pub fn[A] SignalWebEntry::configure(Self[A], @signal_desktop.WindowSetting) -> Unit raise @signal_desktop.WindowError
 pub fn[A] SignalWebEntry::dispose(Self[A]) -> Int32
+pub fn[A] SignalWebEntry::enable_data_copy(Self[A]) -> Unit
 pub fn[A] SignalWebEntry::finish_copy(Self[A], Int32, Int32, Int32, Int32) -> Unit
 pub fn[A] SignalWebEntry::font_ready(Self[A]) -> Unit
 pub fn[A] SignalWebEntry::full_screen(Self[A]) -> Bool raise @signal_desktop.WindowError
@@ -93,6 +94,7 @@ pub fn[A] SignalWebEntry::new((A) -> @runtime_abi.RuntimeHost) -> Self[A]
 pub fn[A] SignalWebEntry::post(Self[A], (A) -> Unit) -> Int32
 pub fn[A] SignalWebEntry::protocol_version(Self[A], Int32) -> Int32
 pub fn[A] SignalWebEntry::push_ax_action(Self[A], Int32, Int32, Int32, Int32, String) -> Unit
+pub fn[A] SignalWebEntry::push_files(Self[A], String) -> Unit
 pub fn[A] SignalWebEntry::push_ime_commit(Self[A], String) -> Unit
 pub fn[A] SignalWebEntry::push_ime_marked(Self[A], String, Int32, Int32, Int32, Int32, Int32) -> Unit
 pub fn[A] SignalWebEntry::push_ime_unmark(Self[A]) -> Unit

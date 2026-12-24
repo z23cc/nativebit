@@ -113,6 +113,27 @@ pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn read_clip(_) 
 }
 
 ///|
+#borrow(png, paths, text)
+extern "C" fn write_data(
+  png : Bytes,
+  n : Int32,
+  paths : String,
+  units : Int32,
+  text : String,
+  len : Int32,
+) -> Int32 = "nb_host_clipboard_set_data"
+
+///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn write_clip_data(
+  _,
+  png,
+  paths,
+  text,
+) {
+  write_data(png, png.length(), paths, paths.length(), text, text.length())
+}
+
+///|
 #borrow(out)
 extern "C" fn read_data(
   out : FixedArray[Byte],

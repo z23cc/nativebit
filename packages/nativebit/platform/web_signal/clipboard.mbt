@@ -7,6 +7,73 @@ fn host_command_copy(
 ) -> Int32 = "host" "command_copy"
 
 ///|
+fn copy_png(
+  id : Int32,
+  instance : Int32,
+  generation : Int32,
+  data : String,
+  size : Int32,
+  text : String,
+) -> Int32 = "host" "copy_png"
+
+///|
+pub fn[A] SignalWebEntry::enable_data_copy(self : SignalWebEntry[A]) -> Unit {
+  guard self.web is Some(web) else { return }
+  web
+  .driver()
+  .set_data_writer(
+    Some((png, _, text, done) => {
+      guard !png.is_empty() && web.host.state() is Mounted else {
+        return done(Unsupported)
+      }
+      web.next_copy += 1
+      let id = web.next_copy
+      let g = web.host.generation()
+      web.copies[id] = r => {
+        done(
+          match r {
+            Done => Done
+            Denied => Denied
+            Unavailable => Unsupported
+          },
+        )
+      }
+      let code = copy_png(
+        id,
+        web.copy_session,
+        g,
+        @web.pack_bytes_view_u16(png[:]),
+        png.length(),
+        text,
+      )
+      if code != -1 {
+        web.finish_copy(id, code, g)
+      }
+    }),
+  )
+}
+
+///|
+pub fn[A] SignalWebEntry::push_files(
+  self : SignalWebEntry[A],
+  data : String,
+) -> Unit {
+  guard self.web is Some(web) && self.takes_png() else { return }
+  let rows : Array[(String, String, Double, String)] = @json.from_json(
+    @json.parse(data),
+  ) catch {
+    _ => return
+  }
+  guard !rows.is_empty() && rows.length() <= 4096 else { return }
+  let files : Array[@signal.PasteFile] = rows.map(row => {
+    let (name, mime, size, key) = row
+    { name, mime, size: size.to_int64(), key, }
+  })
+  web.driver().push_clip_data(web.published_session(), WebFiles(files))
+  self.input_boundary()
+}
+
+///|
 /// Requests a clipboard write using the browser's current user activation.
 /// Completion reports whether the platform accepted the write.
 pub fn SignalWebDriver::copy_text(

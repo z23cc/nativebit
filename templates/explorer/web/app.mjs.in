@@ -1,4 +1,4 @@
-import { startApp } from "./js/nb_web_host.mjs";
+import { startApp, pastePng } from "./js/nb_web_host.mjs";
 import { connectFileInputs, createImporter, createPreferences } from "./files.mjs";
 
 const main = document.querySelector("main");
@@ -17,6 +17,7 @@ try {
   const handle = await startApp(canvas, document.querySelector("#mirror"),
     new URL("./web.wasm", import.meta.url), {
       debugGlobal: "__nbWebHost",
+      pastePng,
       setup(context) {
         wake = context.wake;
         // The microtask runs right after this step, which may be the last before idling.

@@ -25,6 +25,75 @@ fn RichEditor::chord(
 }
 
 ///|
+test "copying the selected picture asks for PNG once and preserves text fallback" {
+  let png = b"\x89PNG\r\n\x1a\npayload"
+  for with_bytes in [false, true] {
+    let editor = rich("![a](https://a.b/i.png)")
+    let results : Array[@signal.CopyResult] = []
+    let writes = []
+    editor.driver.set_data_writer(
+      Some((bytes, paths, text, done) => {
+        writes.push((bytes, paths, text))
+        done(Done)
+      }),
+    )
+    editor.on_copy_picture(
+      p => if with_bytes && p.alt == "a" { Some(png) } else { None },
+      r => results.push(r),
+    )
+    ignore(editor.run(SelectAll))
+    editor.chord('c')
+    if with_bytes {
+      assert_eq(writes, [(png, "", "")])
+      assert_eq(results, [Done])
+      assert_true(editor.driver.take_clipboard_writes().is_empty())
+    } else {
+      assert_true(writes.is_empty())
+      assert_eq(editor.driver.take_clipboard_writes().length(), 1)
+    }
+  }
+}
+
+///|
+test "copy data validates before writing, reports the host result and keeps optional text" {
+  let d = @signal.SceneDriver::new(@signal.Graph::new())
+  let got : Array[@signal.CopyResult] = []
+  let done = r => got.push(r)
+  let files : @signal.ClipData = Files(["/é", "/b"])
+  d.copy_data(files, done)
+  let writes = []
+  d.set_data_writer(
+    Some((png, paths, text, finish) => {
+      writes.push((png, paths, text))
+      finish(Denied)
+    }),
+  )
+  let invalid : Array[@signal.ClipData] = [
+    Png(b"bad"),
+    Files([]),
+    Files([""]),
+    Files(["/x\u{0}y"]),
+  ]
+  for bad in invalid {
+    d.copy_data(bad, done)
+  }
+  d.copy_data(files, text="a\u{0}b", done)
+  d.copy_data(WebFiles([]), done)
+  d.copy_data(files, text="names", done)
+  assert_eq(writes, [(b"", "/é\u{0}/b", "names")])
+  assert_eq(got, [
+    Unsupported,
+    Invalid,
+    Invalid,
+    Invalid,
+    Invalid,
+    Invalid,
+    Unsupported,
+    Denied,
+  ])
+}
+
+///|
 test "one attachment callback on either field, only when paste is wanted" {
   let page = RichPage("rich")
   let { driver, editor, field, around, .. } = page

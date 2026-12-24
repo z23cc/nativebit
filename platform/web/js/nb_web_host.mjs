@@ -2,15 +2,29 @@ import { createRenderer } from "./nb_canvas_renderer.mjs";
 import { createShaper } from "./nb_text_shaper.mjs";
 import { createInput, startClipboardWrite } from "./nb_input_ime.mjs";
 import { createMirror } from "./nb_aria_mirror.mjs";
-import { AX_VERSION, packBytesU16 } from "./nb_wire.mjs";
+import { AX_VERSION, packBytesU16, unpackU16Bytes } from "./nb_wire.mjs";
 
 // Optional so an app with only text fields can leave the reader out of its bundle.
-export function pastePng(get, push, nav) {
+export function pastePng(get, push, view, handle) {
+  const nav = view.navigator, held = new Map();
+  let serial = 0;
+  handle.takePasteFile = key => { const f = held.get(key); held.delete(key); return f; };
   const mime = "image/png", limit = 64 * 1024 * 1024;
   const richText = types => types?.includes("text/plain") && types.includes("text/html");
-  return (clipboard, live, fallback) => {
+  const paste = (clipboard, live, fallback) => {
     if (!get()?.nb_wb_takes_png?.() || richText(clipboard?.types)) return false;
-    const file = Array.from(clipboard?.files ?? []).find(f => f.type === mime);
+    const files = Array.from(clipboard?.files ?? []);
+    const file = files.find(f => f.type === mime);
+    if (!file && files.length && get()?.nb_wb_push_files) {
+      if (files.length + held.size > 4096) return true;
+      const rows = files.map(f => {
+        const key = "paste:" + (++serial);
+        held.set(key, f);
+        return [f.name, f.type, f.size, key];
+      });
+      push("nb_wb_push_files", JSON.stringify(rows));
+      return true;
+    }
     if (!file && (clipboard?.types?.length || !nav?.clipboard?.read)) return false;
     async function read() {
       let blob = file;
@@ -29,6 +43,18 @@ export function pastePng(get, push, nav) {
     read().catch(() => {});
     return true;
   };
+  paste.dispose = () => held.clear();
+  paste.write = (lo, hi, generation, data, size, text) => {
+    if (!view.ClipboardItem || !nav.clipboard?.write || !get()?.nb_wb_finish_copy) return 2;
+    try {
+      const parts = { [mime]: new Blob([unpackU16Bytes(data, size)], { type: mime }) };
+      if (text) parts["text/plain"] = new Blob([text], { type: "text/plain" });
+      const finish = code => push("nb_wb_finish_copy", lo, hi, code, generation);
+      nav.clipboard.write([new view.ClipboardItem(parts)]).then(() => finish(0), () => finish(1));
+      return -1;
+    } catch { return 1; }
+  };
+  return paste;
 }
 
 // Arm before startApp, as with inspectFrames.
@@ -146,7 +172,7 @@ export async function startApp(canvas, mirror, wasmURL, {
   const fonts = canvas.ownerDocument.fonts;
   const shaper = createShaper();
   const renderer = createRenderer(canvas, shaper, () => wasm && wake());
-  let input;
+  let input, clipboard;
 
   function size() {
     const rect = canvas.getBoundingClientRect();
@@ -229,6 +255,7 @@ export async function startApp(canvas, mirror, wasmURL, {
     } finally {
       renderer.dispose();
       input?.dispose();
+      clipboard?.dispose();
       mirrorHost?.dispose();
       if (debugGlobal && Object.getOwnPropertyDescriptor(view, debugGlobal)?.value === handle) {
         delete view[debugGlobal];
@@ -268,10 +295,11 @@ export async function startApp(canvas, mirror, wasmURL, {
   };
 
   try {
+    clipboard = pastePng?.(() => wasm, push, view, handle);
     input = createInput(canvas, push, {
       mirror, forceTextarea, pasteWhileImeInactive: true, scriptKeymap: true,
       takesClip: () => Boolean(wasm?.nb_wb_takes_html?.()),
-      pasteImage: pastePng?.(() => wasm, push, view.navigator),
+      pasteImage: clipboard,
     });
     mirrorHost = createMirror(mirror, input);
     hooks = setup?.({
@@ -290,6 +318,7 @@ export async function startApp(canvas, mirror, wasmURL, {
         return Number(transparency.matches);
       },
       wake_after: wakeAfter,
+      copy_png: clipboard?.write ?? (() => 2),
       publish_ax_snapshot: mirrorHost.publish_ax_snapshot,
       ax_stage_value: mirrorHost.ax_stage_value,
       clipboard_write(text, html) {

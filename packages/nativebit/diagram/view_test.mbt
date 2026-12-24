@@ -246,6 +246,43 @@ test "a link tells both of its nodes which way it leads" {
 }
 
 ///|
+test "a sequence diagram tells its messages with both names, in the groups of its frames" {
+  let code = "sequenceDiagram\nactor A as 访客\nA->>B: go\nalt x > 1\nloop\nB->>+B: again\nend\n" +
+    "Note over A,B: 注意\nelse\nB--xA: no\nend\nA<<->>B: both\nA->B: line\nB-)A:"
+  let p = page(Markdown("```mermaid\n\{code}\n```"))
+  let names = p.names()
+  let at = names.search("Sequence diagram, 2 participants, 6 messages").unwrap()
+  let end = at + 11
+  assert_eq(names[at + 1:end].to_owned(), [
+    "访客", "B", "访客 → B: go", "alt: x > 1", "loop", "B → B: again", "Note, 访客, B: 注意",
+    "else", "B → 访客: no", "访客 ↔ B: both",
+  ])
+  assert_eq(names[end:end + 2].to_owned(), [
+    "访客 – B: line", "B → 访客",
+  ])
+  // A text in two frames is where the message is.
+  let middle = (text : String) => {
+    let rect = p.scene.window_rect(p.text(text).unwrap()).unwrap()
+    (rect.x + rect.w / 2, rect.y)
+  }
+  assert_true(
+    (middle("no").0 * 2 - middle("访客").0 - middle("B").0).abs() < 12,
+  )
+  assert_true(middle("again").0 > middle("B").0)
+  let rows = ["B", "go", "alt [x > 1]", "loop", "again", "注意", "else", "no"].map(t => {
+      middle(t).1
+    },
+  )
+  for i in 1..<rows.length() {
+    assert_true(rows[i - 1] < rows[i])
+  }
+  let bad = code + "\ncreate participant C"
+  let p = page(Markdown("```mermaid\n\{bad}\n```"))
+  assert_true(p.text(bad) is Some(_))
+  assert_true(p.text("\u{fffc}") is None)
+}
+
+///|
 test "the size depends on the width alone, whatever was before" {
   let long = "字".repeat(100)
   let size = (p : Page) => {
@@ -254,12 +291,13 @@ test "the size depends on the width alone, whatever was before" {
   }
   for
     body in [
-      "A[\{long}]",
-      "A[We need to perform another operation each time]",
-      "subgraph S [\{long}]\nA\nend",
-      "A -->|\{long}| B",
+      "flowchart TD\nA[\{long}]",
+      "flowchart TD\nA[We need to perform another operation each time]",
+      "flowchart TD\nsubgraph S [\{long}]\nA\nend",
+      "flowchart TD\nA -->|\{long}| B",
+      "sequenceDiagram\nloop \{long}\nA->>B: \{long}\nend\nNote over A: \{long}",
     ] {
-    let text = "```mermaid\nflowchart TD\n\{body}\n```\n\n```\n" +
+    let text = "```mermaid\n\{body}\n```\n\n```\n" +
       "row\n".repeat(160) +
       "```\n\n"
     let p = page(Growing(text), bounded=true)

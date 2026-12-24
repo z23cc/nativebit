@@ -178,6 +178,7 @@ REQUIRED = {
     "packages/nativebit/platform/macos/http_client/sse.c",
     "platform/web/http_client.mjs",
     "docs/images.md",
+    "docs/effects.md",
     "docs/video.md",
     "docs/host-views.md",
     "packages/nativebit/engine/host_box.mbt",

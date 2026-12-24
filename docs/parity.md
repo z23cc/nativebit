@@ -128,7 +128,7 @@
 | Zoom pan、Media viewer | 有 | `Ui::zoom_pan`、`Ui::zoom_controls`、`Ui::media_viewer`，见[图片与画布](images.md#缩放与平移)。原生触控板捏合要等宿主上报 |
 | Timeline | 有 | [时间线编辑器](timeline.md)，见目录第 305 页。Shift 扩选不能反向收缩，触控板轻微横移可能拦截页面滚动，Windows 读屏尚不能跟随活动片段 |
 | Node graph | 有 | [节点图](node-graph.md)可以浏览、缩放、检查规则，`node_editor` 用鼠标、键盘和读屏软件选择、移动和连线，见目录第 308 页。触摸还不能拖动节点 |
-| Shader | P36 | 各平台着色语言不同，先做预置效果 |
+| Shader | 部分 | `Ui::effect` 由显卡逐像素执行用 MoonBit 写的效果，见[自写效果](effects.md)和目录第 307 页。macOS 和网页可用，Windows 还没有接入，显示 `paint`。效果读不到身后的画面和盒子自己的内容 |
 | Video | 有 | [`Ui::video`](video.md) 支持封面、定位、变速、循环和静音，见目录第 309 页。编码格式取决于系统，Web 跨域视频需允许 CORS，Windows 仅在 WARP 上验证 |
 | Host view | 有 | [HostViews::host_view](host-views.md) 可嵌入 macOS 的 NSView、Windows 10 及以上的分层子窗口和 Web 的 DOM 元素。菜单和弹层绘制在上方。视图重叠时下层显示占位 |
 | Web view | 宿主 | 使用系统网页控件 |

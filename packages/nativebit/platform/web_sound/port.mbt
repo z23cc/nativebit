@@ -17,6 +17,8 @@ fn play(
   id : Int32,
   gain : Double,
   rate : Double,
+  pan : Double,
+  looping : Int32,
 ) -> Int32 = "host" "sound_play"
 
 ///|
@@ -54,7 +56,11 @@ fn clips() -> @api.ClipPort {
       }
       true
     },
-    play: (i, id, v, r) => play(h, i, id, v, r) != 0,
+    play: (i, id, m) => {
+      play(h, i, id, m.volume, m.rate, m.pan, if m.looping { 1 } else { 0 }) !=
+      0
+    },
+    gain: (i, v) => play(h, i, 0, v, 1, 0, 0) |> ignore,
   }
 }
 

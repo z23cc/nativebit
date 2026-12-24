@@ -22,6 +22,7 @@ pub fn Audio::new(@signal.Scope, port? : Port, now_ns? : () -> UInt64, record? :
 pub fn Audio::output(Self) -> Output
 pub fn Audio::replay(@signal.Scope, Array[Entry], now_ns~ : () -> UInt64) -> Self
 pub fn Audio::replayed(Self) -> Bool
+pub fn Audio::set_group_volume(Self, Group, Double) -> Result[Unit, Failure]
 pub fn Audio::set_track(Self, @signal.MediaWish) -> Unit
 pub fn Audio::simulate_track(Self, Double) -> Unit
 pub fn Audio::step(Self) -> Unit
@@ -31,13 +32,14 @@ pub fn Audio::video_port(Self, @signal.MediaPort) -> @signal.MediaPort
 
 type Clip
 pub fn Clip::dispose(Self) -> Unit
-pub fn Clip::play(Self, volume? : Double, rate? : Double) -> Result[Voice, Failure]
+pub fn Clip::play(Self, volume? : Double, rate? : Double, pan? : Double, looping? : Bool, group? : Group) -> Result[Voice, Failure]
 
 pub(all) struct ClipPort {
   output : () -> Output
   enable : () -> Unit
   load : (Int32, Bytes, Int32, Int32, Int32, Int32) -> Bool
-  play : (Int32, Int32, Double, Double) -> Bool
+  play : (Int32, Int32, Mix) -> Bool
+  gain : (Int32, Double) -> Unit
   active : (Int32) -> Bool
   stop : (Int32) -> Unit
   drop : (Int32) -> Unit
@@ -48,7 +50,8 @@ pub(all) struct ClipPort {
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Command {
-  Play(Int32, Double, Double, Int32)
+  Play(Int32, Mix, Int32)
+  GroupVolume(Group, Double)
   Stop(Int32)
   Mute(Bool)
   Alert
@@ -77,6 +80,21 @@ pub(all) enum Failure {
   NotReady
   Locked
   NoDevice
+}
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum Group {
+  Effects
+  Music
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Mix {
+  volume : Double
+  rate : Double
+  pan : Double
+  looping : Bool
+  group : Group
 }
 
 #derive(Eq, @debug.Debug)

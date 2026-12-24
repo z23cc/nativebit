@@ -12,7 +12,8 @@ typedef struct {
     int clip, frames, channels;
     double position, step;
     const float *data;
-    float gain;
+    float gain, left, right;
+    bool looping;
 } Slot;
 
 // Only the control queue can wait. The render thread never touches an object.
@@ -23,12 +24,14 @@ static void render(Slot *v, unsigned count, float *left, float *right) {
     unsigned key = v->scheduled;
     if (key && key == v->ticket) {
         int c = v->channels;
-        for (unsigned i = 0; i < count && v->position < v->frames; i++, v->position += v->step) {
+        for (unsigned i = 0; i < count && v->position < v->frames; i++) {
             int j = (int)v->position;
             float t = v->position - j;
-            const float *p = v->data + c * j, *q = j + 1 == v->frames ? p : p + c;
-            left[i] = v->gain * (p[0] + t * (q[0] - p[0]));
-            right[i] = v->gain * (p[c-1] + t * (q[c-1] - p[c-1]));
+            const float *p = v->data + c * j, *q = j + 1 == v->frames ? (v->looping ? v->data : p) : p + c;
+            left[i] = v->left * v->gain * (p[0] + t * (q[0] - p[0]));
+            right[i] = v->right * v->gain * (p[c-1] + t * (q[c-1] - p[c-1]));
+            v->position += v->step;
+            if (v->looping) while (v->position >= v->frames) v->position -= v->frames;
         }
         if (v->position >= v->frames) atomic_compare_exchange_strong(&v->ticket, &key, 0);
     }
@@ -191,9 +194,18 @@ int nb_sound_upload(int64_t h, int key, const uint8_t *bytes, int start, int n, 
     return 1;
 }
 
-int nb_sound_play(int64_t h, int slot, int key, double gain, double rate) {
+int nb_sound_play(int64_t h, int slot, int key, double gain, double rate, double pan, int looping) {
     NBClipEngine *e = (__bridge id)(void *)h;
     Slot *v = e->voices + slot;
+    if (!key) {
+        unsigned current = v->ticket;
+        dispatch_async(e->queue, ^{
+            while (atomic_exchange(&v->busy, true)) sched_yield();
+            if (v->ticket == current) v->gain = gain;
+            v->busy = false;
+        });
+        return 1;
+    }
     unsigned ticket = ++e->serial ?: ++e->serial;
     v->ticket = ticket;
     dispatch_async(e->queue, ^{
@@ -203,6 +215,7 @@ int nb_sound_play(int64_t h, int slot, int key, double gain, double rate) {
         while (atomic_exchange(&v->busy, true)) sched_yield();
         v->clip = key; v->frames = p->frames; v->channels = p->channels;
         v->position = 0; v->step = rate * p->hz / 48000; v->data = p->samples;
+        v->looping = looping; v->left = 1 - fmax(0, pan); v->right = 1 + fmin(0, pan);
         v->scheduled = ticket; v->gain = gain;
         v->busy = false;
         e->idle = 0;

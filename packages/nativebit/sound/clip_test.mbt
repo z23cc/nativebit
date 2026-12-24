@@ -151,7 +151,8 @@ test "locked host and automatic recovery, first play after rest, route loss and 
     output: () => state.val,
     enable: () => (),
     load: (_, _, _, _, _, _) => !(state.val is Warming),
-    play: (i, _, _, _) => {
+    gain: (_, _) => (),
+    play: (i, _, _) => {
       playing[i] = true
       state.val = Ready
       true
@@ -205,4 +206,51 @@ test "locked host and automatic recovery, first play after rest, route loss and 
   assert_true(saved[saved.length() - 1].command is Track(_, true, _, _, _, _))
   sc.dispose()
   assert_true(closed.val)
+}
+
+///|
+test "loops retain their slots and group volume adjusts only matching live voices" {
+  let sc = @signal.Scope::root(@signal.Graph::new())
+  defer sc.dispose()
+  let time = Ref(0UL)
+  let a = @sound.Audio::new(sc, now_ns=() => time.val)
+  let c = load_clip(a, wav(1))
+  assert_true(c.play(pan=0.0 / 0.0) is Err(Invalid))
+  assert_true(c.play(pan=1.01) is Err(Invalid))
+  assert_true(a.set_group_volume(Music, -1) is Err(Invalid))
+  for _ in 0..<16 {
+    assert_true(c.play(looping=true) is Ok(_))
+  }
+  time.val = 60000000000UL
+  assert_true(c.play() is Err(Busy))
+  a.mute(true)
+  a.mute(false)
+  assert_true(c.play() is Ok(_))
+  let gains = []
+  let host : @sound.ClipPort = {
+    output: () => Ready,
+    enable: () => (),
+    load: (_, _, _, _, _, _) => true,
+    play: (i, _, m) => {
+      gains.push((i, m.volume))
+      true
+    },
+    gain: (i, v) => gains.push((i, v)),
+    active: _ => true,
+    stop: _ => (),
+    drop: _ => (),
+    track: _ => (),
+    unplug: () => false,
+    close: () => (),
+  }
+  let b = @sound.Audio::new(
+    sc,
+    port=@sound.Port::new(() => Err(Unsupported), clips=() => host),
+  )
+  let clip = load_clip(b, wav(1))
+  assert_true(clip.play(group=Music, volume=0.5, pan=-1, looping=true) is Ok(_))
+  assert_true(clip.play() is Ok(_))
+  assert_true(b.set_group_volume(Music, 0.5) is Ok(_))
+  assert_true(clip.play(group=Music) is Ok(_))
+  assert_eq(gains, [(0, 0.5), (1, 1.0), (0, 0.25), (2, 0.5)])
 }

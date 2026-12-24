@@ -37,6 +37,7 @@ export function connectSound(context) {
     if (cancel) voice.src.stop();
     voice.src.disconnect();
     voice.gain.disconnect();
+    for (const node of voice.nodes) node.disconnect();
     idle(a);
   }
 
@@ -157,18 +158,37 @@ export function connectSound(context) {
         }
         return 1;
       },
-      sound_play(id, slot, key, volume, rate) {
+      sound_play(id, slot, key, volume, rate, pan = 0, looping = 0) {
         const a = apps.get(id);
+        if (!key) {
+          const v = a?.voices.get(slot);
+          if (v) v.gain.gain.value = volume;
+          return +!!v;
+        }
         if (!a || !a.bank.has(key) || a.voices.has(slot)) return 0;
         if (a.state === Resting && !a.voices.size) enable(a, true);
         if (!a.ctx || (a.state !== Ready && a.state !== Resting)) return 0;
         try {
           const src = a.ctx.createBufferSource(), gain = a.ctx.createGain();
-          const voice = { src, gain };
+          const voice = { src, gain, nodes: [] };
+          src.loop = !!looping;
           src.buffer = a.bank.get(key);
           src.playbackRate.value = rate;
           gain.gain.value = volume;
-          src.connect(gain);
+          if (!pan) src.connect(gain);
+          else {
+            const split = a.ctx.createChannelSplitter(2), join = a.ctx.createChannelMerger(2);
+            voice.nodes.push(split, join);
+            src.connect(split);
+            for (let c = 0; c < 2; c++) {
+              const level = a.ctx.createGain();
+              level.gain.value = 1 - Math.max(0, c ? -pan : pan);
+              split.connect(level, c % src.buffer.numberOfChannels);
+              level.connect(join, 0, c);
+              voice.nodes.push(level);
+            }
+            join.connect(gain);
+          }
           gain.connect(a.ctx.destination);
           src.onended = () => finish(a, slot, voice, false);
           src.start();

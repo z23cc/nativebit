@@ -23,6 +23,8 @@ extern "C" fn play(
   id : Int32,
   volume : Double,
   rate : Double,
+  pan : Double,
+  looping : Int32,
 ) -> Int32 = "nb_sound_play"
 
 ///|
@@ -46,6 +48,10 @@ fn clips() -> @api.ClipPort {
     track: on => send(h, 5, if on { 1 } else { 0 }) |> ignore,
     close: () => send(h, 6, 0) |> ignore,
     load: (id, b, off, n, ch, hz) => upload(h, id, b, off, n, ch, hz) != 0,
-    play: (i, id, v, r) => play(h, i, id, v, r) != 0,
+    play: (i, id, m) => {
+      play(h, i, id, m.volume, m.rate, m.pan, if m.looping { 1 } else { 0 }) !=
+      0
+    },
+    gain: (i, v) => play(h, i, 0, v, 1, 0, 0) |> ignore,
   }
 }

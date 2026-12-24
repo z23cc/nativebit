@@ -1,4 +1,21 @@
 ///|
+#derive(Eq, Debug, Hash)
+pub(all) enum Group {
+  Effects
+  Music
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) struct Mix {
+  volume : Double
+  rate : Double
+  pan : Double
+  looping : Bool
+  group : Group
+}
+
+///|
 #derive(Eq, Debug)
 pub(all) enum Output {
   Cold
@@ -16,7 +33,8 @@ pub(all) struct ClipPort {
   output : () -> Output
   enable : () -> Unit
   load : (Int32, Bytes, Int32, Int32, Int32, Int32) -> Bool
-  play : (Int32, Int32, Double, Double) -> Bool
+  play : (Int32, Int32, Mix) -> Bool
+  gain : (Int32, Double) -> Unit
   active : (Int32) -> Bool
   stop : (Int32) -> Unit
   drop : (Int32) -> Unit
@@ -29,6 +47,7 @@ pub(all) struct ClipPort {
 priv struct Bank {
   host : ClipPort?
   slots : FixedArray[Voice?]
+  groups : Map[Group, Double]
   mut serial : Int32
   mut bytes : Int32
   mut count : Int32
@@ -48,6 +67,7 @@ struct Clip {
 struct Voice {
   clip : Clip
   slot : Int32
+  mix : Mix
   end : UInt64
 }
 
@@ -56,6 +76,7 @@ fn Bank::new(port : Port) -> Bank {
   {
     host: port.clips.map(f => f()),
     slots: FixedArray::make(16, None),
+    groups: {},
     serial: 0,
     bytes: 0,
     count: 0,
@@ -170,7 +191,7 @@ fn Voice::active(self : Voice) -> Bool {
   if a.bank.host is Some(h) {
     (h.active)(self.slot)
   } else {
-    (a.clock)() < self.end
+    self.mix.looping || (a.clock)() < self.end
   }
 }
 
@@ -179,17 +200,26 @@ pub fn Clip::play(
   self : Clip,
   volume~ : Double = 1.0,
   rate~ : Double = 1.0,
+  pan~ : Double = 0,
+  looping~ : Bool = false,
+  group~ : Group = Effects,
 ) -> Result[Voice, Failure] {
   let a = self.audio
   let b = a.bank
   if self.dead || a.scope.is_disposed() {
     return Err(Closed)
   }
-  guard volume >= 0 && volume <= 1 && rate >= 0.5 && rate <= 2 else {
+  guard volume >= 0 &&
+    volume <= 1 &&
+    rate >= 0.5 &&
+    rate <= 2 &&
+    pan >= -1 &&
+    pan <= 1 else {
     return Err(Invalid)
   }
+  let mix : Mix = { volume, rate, pan, looping, group, }
   let reject = (e : Failure) => {
-    a.event(Play(self.id, volume, rate, -1), Err(e)) |> ignore
+    a.event(Play(self.id, mix, -1), Err(e)) |> ignore
     Err(e)
   }
   if a.muted.peek() {
@@ -204,7 +234,7 @@ pub fn Clip::play(
   let mut recorded = -1
   if a.expected is Some(log) &&
     a.cursor < log.length() &&
-    log[a.cursor].command is Play(_, _, _, i) {
+    log[a.cursor].command is Play(_, _, i) {
     if log[a.cursor].result is Err(e) {
       return reject(e)
     }
@@ -215,13 +245,17 @@ pub fn Clip::play(
       (recorded < 0 && b.slots[slot] is Some(v) && v.active()) {
       continue
     }
-    if b.host is Some(h) && !(h.play)(slot, self.id, volume, rate) {
+    if b.host is Some(h) &&
+      !(h.play)(slot, self.id, {
+        ..mix,
+        volume: volume * b.groups.get(group).unwrap_or(1),
+      }) {
       return reject(NoDevice)
     }
     let end = (a.clock)() + (self.seconds * 1000000000.0 / rate).to_uint64()
-    let v : Voice = { clip: self, slot, end, }
+    let v : Voice = { clip: self, slot, end, mix, }
     b.slots[slot] = Some(v)
-    if a.event(Play(self.id, volume, rate, slot), Ok(())) is Err(e) {
+    if a.event(Play(self.id, mix, slot), Ok(())) is Err(e) {
       b.slots[slot] = None
       return Err(e)
     }
@@ -269,4 +303,23 @@ pub fn Clip::dispose(self : Clip) -> Unit {
   }
   b.bytes -= self.size
   b.count -= 1
+}
+
+///|
+pub fn Audio::set_group_volume(
+  self : Audio,
+  group : Group,
+  volume : Double,
+) -> Result[Unit, Failure] {
+  guard !self.scope.is_disposed() else { return Err(Closed) }
+  guard volume >= 0 && volume <= 1 else { return Err(Invalid) }
+  self.bank.groups[group] = volume
+  if self.bank.host is Some(h) {
+    for slot in self.bank.slots {
+      if slot is Some(v) && v.mix.group == group && v.active() {
+        (h.gain)(v.slot, volume * v.mix.volume)
+      }
+    }
+  }
+  self.event(GroupVolume(group, volume), Ok(()))
 }

@@ -36,7 +36,7 @@ int main() {
     drain(d);
     if (waveOutGetNumDevs() == 0) {
       assert(nb_sound_cmd(h, 0, 0) == NoDevice);
-      assert(!nb_sound_play(h, 0, 1, 0.0, 1.0));
+      assert(!nb_sound_play(h, 0, 1, 0.0, 1.0, 0, 0));
       d->post([=] {
         assert(!d->engine && !d->master && d->timeout() == INFINITE);
         d->OnCriticalError(XAUDIO2_E_DEVICE_INVALIDATED);
@@ -53,7 +53,7 @@ int main() {
       drain(d);
       assert(nb_sound_cmd(h, 0, 0) == Resting);
       ULONGLONG start = GetTickCount64();
-      for (int i = 0; i < 16; i++) assert(nb_sound_play(h, i, 1, 0.0, 1.0));
+      for (int i = 0; i < 16; i++) assert(nb_sound_play(h, i, 1, 0.0, 1.0, 0, 0));
       drain(d);
       std::printf("XAudio2 restart through submit %llu ms\n", GetTickCount64() - start);
       for (int i = 0; i < 16; i++) assert(nb_sound_cmd(h, 2, i));

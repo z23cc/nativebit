@@ -17,7 +17,8 @@ pub(all) enum Failure {
 ///|
 #derive(Eq, Debug)
 pub(all) enum Command {
-  Play(Int32, Double, Double, Int32)
+  Play(Int32, Mix, Int32)
+  GroupVolume(Group, Double)
   Stop(Int32)
   Mute(Bool)
   Alert

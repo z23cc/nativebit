@@ -191,7 +191,7 @@ struct Device final : IXAudio2EngineCallback {
     enable();
   }
 
-  void play(int slot, uintptr_t ticket, int clip, double gain, double rate) {
+  void play(int slot, uintptr_t ticket, int clip, double gain, double rate, double pan, int looping) {
     Voice &v = voices[slot];
     if (v.ticket != ticket) return;
     if (state == Resting) enable();
@@ -203,8 +203,11 @@ struct Device final : IXAudio2EngineCallback {
       b.AudioBytes = static_cast<UINT32>(p.samples.size() * sizeof(int16_t));
       b.Flags = XAUDIO2_END_OF_STREAM;
       b.pContext = reinterpret_cast<void *>(ticket);
+      b.LoopCount = looping ? XAUDIO2_LOOP_INFINITE : 0;
+      float balance[] = {float(1 - (pan > 0 ? pan : 0)), float(1 + (pan < 0 ? pan : 0))};
       v.clip = clip;
-      if (SUCCEEDED(v.source->SetVolume(static_cast<float>(gain), XAUDIO2_COMMIT_NOW)) &&
+      if (SUCCEEDED(v.source->SetChannelVolumes(2, balance, XAUDIO2_COMMIT_NOW)) &&
+          SUCCEEDED(v.source->SetVolume(static_cast<float>(gain), XAUDIO2_COMMIT_NOW)) &&
           SUCCEEDED(v.source->SetFrequencyRatio(static_cast<float>(rate * p.hz / 48000), XAUDIO2_COMMIT_NOW)) &&
           SUCCEEDED(v.source->SubmitSourceBuffer(&b, nullptr))) return;
     }
@@ -274,13 +277,21 @@ extern "C" int nb_sound_upload(int64_t h, int key, const uint8_t *bytes, int sta
   return 1;
 }
 
-extern "C" int nb_sound_play(int64_t h, int slot, int key, double gain, double rate) {
+extern "C" int nb_sound_play(int64_t h, int slot, int key, double gain, double rate, double pan, int looping) {
   auto *d = reinterpret_cast<Device *>(h);
   if (!d || d->state == NoDevice) return 0;
+  if (!key) {
+    uintptr_t current = d->voices[slot].ticket;
+    d->post([=] {
+      Voice &v = d->voices[slot];
+      if (current && current == v.ticket && v.source) v.source->SetVolume(float(gain), XAUDIO2_COMMIT_NOW);
+    });
+    return 1;
+  }
   if (!++d->serial) ++d->serial;
   uintptr_t ticket = d->serial;
   d->voices[slot].ticket = ticket;
-  d->post([=] { d->play(slot, ticket, key, gain, rate); });
+  d->post([=] { d->play(slot, ticket, key, gain, rate, pan, looping); });
   return 1;
 }
 

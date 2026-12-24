@@ -507,6 +507,7 @@ jobs:
         run: |
           node bench/web/test_files.mjs
           node bench/web/test_page_input.mjs
+          node bench/web/test_web_page.mjs
 
       - name: Test the Signal counter, gallery and log viewer in WebKit
         env:
@@ -784,6 +785,7 @@ jobs:
         run: |
           node bench/web/test_files.mjs
           node bench/web/test_page_input.mjs
+          node bench/web/test_web_page.mjs
 
       - name: Check byte HTTP streams in Chromium
         run: |

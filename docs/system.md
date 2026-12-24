@@ -130,6 +130,7 @@ Web 入口导入 `z23cc/nativebit/platform/web_services/launch` 并调用 `event
 
 - 原生用 `@history.memory(scope, initial=restored)`，省略时从 `/` 开始。内存保留最近 1,000 项。跨进程只需在应用的恢复数据中保存当前位置。
 - Web 导入 `z23cc/nativebit/platform/web_services/history` 为 `@web`，挂载时调用 `@web.history(scope, leave~)`。地址栏优先于保存的位置。在 app.mjs 中从 `./js/history.mjs` 导入 `connectHistory`，传 `setup: connectHistory`。若还接收启动事件，传 `setup: ctx => connectHistory(ctx, { setup: connectLaunch })`。
+- 在路由页自己的作用域调用 `@web.page_head(page_scope, "收件箱", canonical="/inbox", description="邮件", keywords="收件箱", robots="noindex", language="zh")`。地址是同源的规范网址，不跳转；无效或跨源时返回 false 且不改页面。标题、简介、网址也写入 Open Graph。每项取最后挂载的非空文本，作用域释放时恢复上一页。
 - 子目录部署时，在入口页的其他资源前写 `<base href="/app/">`。适配器读取时去掉此前缀，写入时补回，前缀外读为 `/`。也可在 setup 中传 `base: "/app/"` 指定历史前缀。未指定时依次采用文档 base 和入口所在目录。打包和本地服务对引用此适配器且未声明 base 的入口补上根目录 `/`。部署服务器须把子目录内找不到的文档导航送回入口页，静态资源仍按文件提供并保留 404。
 
 已有 `launch.events` 时，窗口挂载后先用 `h.launch(events, handle)` 接收启动事件。`handle` 接收原来的 `Arrival`，把认可的协议映射为站内路径并返回 Some，文件等其他事件照旧处理后返回 None。冷启动的 URL 替换当前位置，运行中的 URL 新增一项。没有冷启动 URL 时，回调收到一次 `Url(h.current())`。外部链接仍使用 `links.open_url`。

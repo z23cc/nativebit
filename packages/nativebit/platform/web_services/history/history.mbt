@@ -35,3 +35,35 @@ pub fn history(scope : @signal.Scope, leave? : @api.Leave) -> @api.History {
   }
   h
 }
+
+///|
+fn mount_head(
+  title : String,
+  address : String,
+  description : String,
+  keywords : String,
+  robots : String,
+  language : String,
+) -> Int32 = "host" "page_head"
+
+///|
+fn drop_head(id : Int32) -> Unit = "host" "page_drop"
+
+///|
+/// Bind to a route scope. The last live page wins for each non-empty
+/// value. A cross-origin or invalid canonical URL rejects the whole change.
+pub fn page_head(
+  scope : @signal.Scope,
+  title : String,
+  canonical~ : String = "",
+  description~ : String = "",
+  keywords~ : String = "",
+  robots~ : String = "",
+  language~ : String = "",
+) -> Bool {
+  guard !scope.is_disposed() else { return false }
+  let id = mount_head(title, canonical, description, keywords, robots, language)
+  guard id != 0 else { return false }
+  scope.on_cleanup(() => drop_head(id))
+  true
+}

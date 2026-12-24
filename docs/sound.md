@@ -16,7 +16,7 @@ audio.mute(settings.muted())
 
 ## 应用音轨
 
-macOS 的实时入口用 `@video.native_track()`（`z23cc/nativebit/platform/video`）。在窗口组的 `services` 回调里调用 `audio.attach_track(@video.native_track(), app, now_ns=@mac.host_now_ns, hold~)`。它返回应用轮次处理函数和清理函数。只有一个宿主入口，同时接入其他服务时顺序调用各自的处理函数，销毁前逆序清理。传入的 `hold : () -> (() -> Unit)` 在开始播放时取得窗口组保活令牌，暂停、结束、出错或清理时释放。没有窗口组保活时可传 `() => () => ()`，最后一个窗口关闭即退出。
+macOS 和 Windows 的实时入口用 `@video.native_track()`（`z23cc/nativebit/platform/video`）。在窗口组的 `services` 回调里调用 `audio.attach_track(@video.native_track(), app, now_ns=@mac.host_now_ns, hold~)`。它返回应用轮次处理函数和清理函数。只有一个宿主入口，同时接入其他服务时顺序调用各自的处理函数，销毁前逆序清理。传入的 `hold : () -> (() -> Unit)` 在开始播放时取得窗口组保活令牌，暂停、结束、出错或清理时释放。没有窗口组保活时可传 `() => () => ()`，最后一个窗口关闭即退出。
 
 ```moonbit
 let wish = @signal.MediaWish::new("/recordings/memo.m4a", paused=false)
@@ -26,6 +26,6 @@ let ticket = media.seek(12.0)
 audio.set_track({ ..wish, paused: true })
 ```
 
-应用只持有一条音轨，切换来源关闭旧播放器，空字符串清空。支持文件路径和 HTTPS，编码取决于系统。页面关闭不打断播放。`state()` 的进度、时长、定位编号、循环次数和错误与[视频](video.md)相同。原有的 Video、VideoWish、VideoPort、VideoPlayer、VideoBase、VideoSample、VideoState、VideoError 已统一换用 Media 前缀，画面类型保留 VideoPicture。
+应用只持有一条音轨，切换来源关闭旧播放器，空字符串清空。支持文件路径和 HTTPS，编码取决于系统。Windows 用 Media Foundation 的纯音频模式，不依赖图形设备。缺少媒体组件时返回 MissingDecoder。页面关闭不打断播放。`state()` 的进度、时长、定位编号、循环次数和错误与[视频](video.md)相同。原有的 Video、VideoWish、VideoPort、VideoPlayer、VideoBase、VideoSample、VideoState、VideoError 已统一换用 Media 前缀，画面类型保留 VideoPicture。
 
 目录 313 页用静默端口，`audio.simulate_track(12.0)` 设置时长，每次推进模拟时钟后调用 `audio.step()`。回放沿用记录中的进度样本，在原轮次调用 `step()` 即可。

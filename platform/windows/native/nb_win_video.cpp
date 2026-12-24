@@ -39,6 +39,20 @@ class Notifications final : public IMFMediaEngineNotify {
   std::mutex lock;
   NbWinAppContext *waiting = nullptr;
   std::atomic<bool> changed{false};
+  bool armed = false;
+  static void CALLBACK deadline(PTP_CALLBACK_INSTANCE, void *data, PTP_TIMER timer) {
+    CloseThreadpoolTimer(timer);
+    auto *event = static_cast<Notifications *>(data);
+    {
+      std::lock_guard<std::mutex> guard(event->lock);
+      event->armed = false;
+      if (event->waiting) {
+        event->changed = true;
+        nb_win_window_notify_surface_changed(event->waiting);
+      }
+    }
+    event->Release();
+  }
   std::atomic<int32_t> error{0};
   std::atomic<bool> seeked{false};
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **out) override {
@@ -81,6 +95,7 @@ struct Player {
   bool frame = false;
   bool needs_tick = false;
   bool remote = false;
+  bool audio = false;
   ~Player() {
     if (events) {
       std::lock_guard<std::mutex> guard(events->lock);
@@ -112,9 +127,9 @@ bool transfer(void *owner, ID3D11Texture2D *texture, ID3D11RenderTargetView *) {
 }
 } // namespace
 
-extern "C" int64_t nb_video_open(int64_t app, const wchar_t *src, int32_t length) {
+static int64_t open_media(int64_t app, const wchar_t *src, int32_t length, bool audio) {
   static Platform api;
-  if (!app || !src || length <= 0 || !api.start || !api.stop || !api.manager || !api.attributes) return 0;
+  if (!app || !src || length <= 0 || !api.start || !api.stop || !api.attributes) return 0;
   std::wstring url(src, static_cast<size_t>(length));
   if (url.find(L'\0') != std::wstring::npos) return 0;
   if (url.compare(0, 8, L"https://") != 0) {
@@ -127,23 +142,27 @@ extern "C" int64_t nb_video_open(int64_t app, const wchar_t *src, int32_t length
   v->platform = &api;
   v->app = app;
   v->events.Attach(new Notifications());
-  auto device = nb_win_surface_device(app);
-  ComPtr<ID3D10Multithread> guard;
-  if (!device || FAILED(device.As(&guard))) return 0;
-  guard->SetMultithreadProtected(TRUE);
-  UINT token = 0;
-  ComPtr<IMFDXGIDeviceManager> manager;
+  v->audio = audio;
   ComPtr<IMFAttributes> attrs;
+  if (FAILED(api.attributes(&attrs, 3)) ||
+      FAILED(attrs->SetUnknown(MF_MEDIA_ENGINE_CALLBACK, v->events.Get()))) return 0;
+  if (!audio) {
+    auto device = nb_win_surface_device(app);
+    ComPtr<ID3D10Multithread> guard;
+    if (!api.manager || !device || FAILED(device.As(&guard))) return 0;
+    guard->SetMultithreadProtected(TRUE);
+    UINT token = 0;
+    ComPtr<IMFDXGIDeviceManager> manager;
+    if (FAILED(api.manager(&token, &manager)) ||
+        FAILED(manager->ResetDevice(device.Get(), token)) ||
+        FAILED(attrs->SetUnknown(MF_MEDIA_ENGINE_DXGI_MANAGER, manager.Get())) ||
+        FAILED(attrs->SetUINT32(MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM))) return 0;
+  }
   ComPtr<IMFMediaEngineClassFactory> factory;
-  if (FAILED(api.manager(&token, &manager)) ||
-      FAILED(manager->ResetDevice(device.Get(), token)) ||
-      FAILED(api.attributes(&attrs, 3)) ||
-      FAILED(attrs->SetUnknown(MF_MEDIA_ENGINE_DXGI_MANAGER, manager.Get())) ||
-      FAILED(attrs->SetUnknown(MF_MEDIA_ENGINE_CALLBACK, v->events.Get())) ||
-      FAILED(attrs->SetUINT32(MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM)) ||
-      FAILED(CoCreateInstance(CLSID_MFMediaEngineClassFactory, nullptr, CLSCTX_INPROC_SERVER,
+  const DWORD flags = audio ? static_cast<DWORD>(MF_MEDIA_ENGINE_AUDIOONLY) : 0u;
+  if (FAILED(CoCreateInstance(CLSID_MFMediaEngineClassFactory, nullptr, CLSCTX_INPROC_SERVER,
                               IID_PPV_ARGS(&factory))) ||
-      FAILED(factory->CreateInstance(0, attrs.Get(), &v->engine))) return 0;
+      FAILED(factory->CreateInstance(flags, attrs.Get(), &v->engine))) return 0;
   // A paused first seek must load more than just metadata.
   v->engine->SetPreload(MF_MEDIA_ENGINE_PRELOAD_AUTOMATIC);
   BSTR source = SysAllocString(url.c_str());
@@ -152,6 +171,14 @@ extern "C" int64_t nb_video_open(int64_t app, const wchar_t *src, int32_t length
   SysFreeString(source);
   if (FAILED(hr) || FAILED(v->engine->Load())) v->events->error = 1;
   return reinterpret_cast<int64_t>(v.release());
+}
+
+extern "C" int64_t nb_video_open(int64_t app, const wchar_t *src, int32_t length) {
+  return open_media(app, src, length, false);
+}
+
+extern "C" int64_t nb_track_open(int64_t app, const wchar_t *src, int32_t length) {
+  return open_media(app, src, length, true);
 }
 
 extern "C" void nb_video_control(int64_t h, int32_t play, double volume, double rate) {
@@ -174,6 +201,22 @@ extern "C" int32_t nb_video_changed(int64_t h, int32_t delay) {
   auto *v = video(h);
   std::lock_guard<std::mutex> guard(v->events->lock);
   v->events->waiting = delay < 0 ? nullptr : reinterpret_cast<NbWinAppContext *>(v->app);
+  // No frame clock for audio. A one-shot owns only the notification sink.
+  // The player clears waiting under this lock before the app can be freed.
+  if (v->audio && delay > 0 && !v->events->armed) {
+    PTP_TIMER timer = CreateThreadpoolTimer(Notifications::deadline, v->events.Get(), nullptr);
+    if (timer) {
+      v->events->armed = true;
+      v->events->AddRef();
+      LARGE_INTEGER relative{};
+      relative.QuadPart = -10000LL * delay;
+      FILETIME due{relative.LowPart, static_cast<DWORD>(relative.HighPart)};
+      SetThreadpoolTimer(timer, &due, 0, 0);
+    } else {
+      v->events->error = 3;
+      nb_win_window_notify_surface_changed(v->events->waiting);
+    }
+  }
   // MF may deliver only the preroll notification and wait for our next tick
   // to finish a seek. With no data, sleep until the engine signals again.
   return v->needs_tick || v->events->changed.load();
@@ -191,7 +234,7 @@ extern "C" int32_t nb_video_sample(int64_t h, double *out) {
   const USHORT ready = e->GetReadyState();
   const double duration = e->GetDuration();
   out[3] = std::isfinite(duration) && duration > 0 ? duration : 0;
-  const bool video_track = e->HasVideo() != FALSE;
+  const bool video_track = !v->audio && e->HasVideo() != FALSE;
   DWORD w = 0, height = 0;
   if (video_track) e->GetNativeVideoSize(&w, &height);
   // Drain the initial preroll before requesting a seek. Frame-server mode can

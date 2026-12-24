@@ -135,11 +135,49 @@ static void decode(int64_t app) {
   puts("WARP Media Engine: paused seek, surface colors, 20 reopen cycles and missing file passed");
 }
 
+// A paused seek on a silent mono file must settle without any video ticks.
+// Only the Windows host CI binary runs this test.
+static void audio_seek(int64_t app) {
+  if (!system_library(L"mfplat.dll") || !system_library(L"mfmediaengine.dll")) return;
+  wchar_t dir[MAX_PATH]{}, file[MAX_PATH]{};
+  CHECK(GetTempPathW(MAX_PATH, dir) && GetTempFileNameW(dir, L"nba", 0, file));
+  const std::wstring path = std::wstring(file) + L".wav";
+  CHECK(MoveFileW(file, path.c_str()));
+  const HANDLE out = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, TRUNCATE_EXISTING,
+                                 FILE_ATTRIBUTE_NORMAL, nullptr);
+  CHECK(out != INVALID_HANDLE_VALUE);
+  const unsigned char silent[16044] = {
+    'R','I','F','F', 0xa4,0x3e,0,0, 'W','A','V','E', 'f','m','t',' ',
+    16,0,0,0, 1,0,1,0, 0x40,0x1f,0,0, 0x80,0x3e,0,0, 2,0,16,0,
+    'd','a','t','a', 0x80,0x3e,0,0
+  };
+  DWORD written = 0;
+  CHECK(WriteFile(out, silent, sizeof(silent), &written, nullptr) && written == sizeof(silent));
+  CloseHandle(out);
+  const auto player = nb_track_open(app, path.c_str(), static_cast<int32_t>(path.size()));
+  CHECK(player && video(player)->audio);
+  nb_video_control(player, 0, 0.0, 1.0);
+  ticks = 0;
+  nb_video_seek(player, 1, 0.25);
+  double sample[8]{};
+  for (int i = 0; i < 500 && sample[4] != 1; ++i) {
+    if (!i || nb_video_changed(player, 16)) CHECK(nb_video_sample(player, sample) == 0);
+    Sleep(10);
+  }
+  CHECK(ticks == 0 && sample[4] == 1 && sample[5] == 0 && std::abs(sample[2] - 0.25) < 0.05);
+  nb_video_changed(player, 16);
+  nb_video_close(player);
+  Sleep(40);
+  DeleteFileW(path.c_str());
+  puts("Media Engine audio: paused seek without frame server passed");
+}
+
 int main() {
   CHECK(SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)));
   const int64_t app = nb_host_app_create_warp();
   CHECK(app && nb_host_app_is_warp(app));
   decode(app);
+  audio_seek(app);
   nb_host_app_destroy(app);
   CoUninitialize();
   puts("WIN_VIDEO_TEST_PASS");

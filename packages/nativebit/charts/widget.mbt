@@ -27,7 +27,7 @@ fn Frame::step(
     if Some(hit.selection()) == current {
       continue
     }
-    if hit.target is (Sector(_, _, _, _) | Node) {
+    if hit.target is (Sector(_, _, _, _) | Node | Region(_)) {
       let distance = match here {
         None => if delta > 0 { hit.row } else { -hit.row }
         Some(old) => (hit.row - old.row) * delta

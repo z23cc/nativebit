@@ -6,6 +6,7 @@ priv enum Target {
   Tile
   Leaf
   Node
+  Region(@vector.Path)
   Sector(Double, Double, Double, Double)
 }
 
@@ -32,6 +33,7 @@ priv struct Caption {
 
 ///|
 priv struct Shape {
+  even : Bool
   path : @vector.Path
   ink : @nb.Color
   width : Double
@@ -57,8 +59,9 @@ fn Frame::shape(
   path : @vector.Path,
   ink : @nb.Color,
   width~ : Double = 0,
+  even~ : Bool = false,
 ) -> Unit {
-  self.shapes.push({ path, ink, width, })
+  self.shapes.push({ path, ink, width, even, })
 }
 
 ///|
@@ -77,7 +80,11 @@ pub fn Frame::draw(self : Frame, c : @vector.Canvas) -> Unit {
         @vector.StrokeStyle::new(shape.width),
       )
     } else {
-      c.fill(shape.path, Solid(shape.ink))
+      c.fill(
+        shape.path,
+        Solid(shape.ink),
+        rule=if shape.even { EvenOdd } else { NonZero },
+      )
     }
   }
   if self.clip {
@@ -98,6 +105,12 @@ pub fn Frame::nearest(self : Frame, x : Double, y : Double) -> Selection? {
     let dx = (hit.x - x).abs()
     let dy = (hit.y - y).abs()
     let d = match hit.target {
+      Region(path) => {
+        if path.contains(x, y, EvenOdd) {
+          return Some(hit.selection())
+        }
+        continue
+      }
       Leaf | Node | Tile =>
         if dx <= hit.w / 2 && dy <= hit.h / 2 {
           return Some(hit.selection())
@@ -404,6 +417,10 @@ pub fn Plot::frame(
 
         continue
       }
+      Regions(geo, fmt) => {
+        f.regions(geo, m, self.label, fmt, dark, scale)
+        continue
+      }
       Treemap(parent) => {
         f.tree(self, m, parent, dark)
         continue
@@ -585,6 +602,11 @@ pub fn Plot::frame(
           envelope(points, scale)
         } else {
           points
+        }
+        let pts = if m.curve is Linear && f.view is Some(_) {
+          simplified(pts, scale)
+        } else {
+          pts
         }
         trace_path(path, pts, m.curve, back~)
       }

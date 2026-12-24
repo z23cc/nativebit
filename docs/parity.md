@@ -137,7 +137,7 @@
 | 组件 | 状态 | 说明 |
 |---|---|---|
 | Progress | 有 | `progress` 和 `progress_circle` 用 `indeterminate` 切换未知进度，此时读屏不报百分比。圆环可加居中文字。`spinner` 无名称时仅作装饰。传入 `motion` 才播放动画，减少动态效果时静止 |
-| Plot、Charts | 有 | [图表](charts.md)支持组合图形、双轴、键盘、提示、受控图例、框选、联动缩放和 SVG、PNG 导出，见目录第 302 页 |
+| Plot、Charts | 有 | [图表](charts.md)支持组合图形、双轴、键盘、提示、受控图例、框选、联动缩放、SVG 和 PNG 导出及 GeoJSON 分区地图，见目录第 302 页 |
 | Image、GIF | 有 | `Ui::image` 支持 PNG、JPEG、WebP、GIF、SVG，APNG 和 WebP 可播放动画。AVIF、JPEG XL 按系统能力显示首帧，穷举 `ImageFormat` 时补上 `Avif`、`Jxl`。支持像素画放大，按需解码、按预算缓存，可[调整亮度、对比度和灰度](images.md#图片调色)。`Ui::web_image` 用 img 显示未开放跨域读取的网页图片，桌面走网址加载。Windows 的 WebP 依赖系统解码器，见[图片与画布](images.md) |
 | OpenEXR | 部分 | [纯 MoonBit 解码](images.md#openexr)支持分片、取消和读取线性像素。查看器尚未接入 |
 | Canvas | 有 | `Ui::canvas` 按设备像素自绘，`graphics.drawing` 按点绘制。支持[文字测量与绘制、描边命中测试](vector.md#画布文字)，文字需要宿主提供轮廓 |

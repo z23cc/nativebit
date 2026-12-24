@@ -399,4 +399,49 @@ fn charts_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
       |> ignore
     },
   )
+  d.section(
+    sc,
+    page,
+    "分区着色",
+    "示例港区的日均客流。移动指针或按方向键查看各区。",
+    body => {
+      let names = ["北湾", "港西", "旧城", "东丘", "南站", "新港"]
+      let volume = [25.0, 14.0, 52.0, 37.0, 68.0, 41.0]
+      let rings : Array[Json] = [
+        [[0, 3], [1, 5], [4, 6], [5, 4], [3, 3], [0, 3]],
+        [[0, 3], [3, 3], [2, 1], [0, 2], [0, 3]],
+        [[3, 3], [5, 4], [6, 2], [5, 1], [2, 1], [3, 3]],
+        [[4, 6], [7, 5], [9, 3], [6, 2], [5, 4], [4, 6]],
+        [[2, 1], [5, 1], [6, 2], [7, 0], [4, -1], [2, 1]],
+        [[6, 2], [9, 3], [10, 1], [7, 0], [6, 2]],
+      ]
+      let features = rings.map(r => {
+        (
+          {
+            "type": "Feature",
+            "geometry": { "type": "Polygon", "coordinates": [r] },
+          } : Json)
+      })
+      let geo = try! @charts.regions({
+        "type": "FeatureCollection",
+        "features": Json::array(features),
+      })
+      @charts.chart(
+        ui,
+        sc,
+        body,
+        () => {
+          geo
+          .map_chart(i => volume.get(i), format=integer)
+          .describe(
+            s => names[s.row] + " · " + integer(volume[s.row]) + " 万人",
+            label=i => names[i],
+          )
+        },
+        alt="各区客流，南站最多",
+        height=220,
+      )
+      |> ignore
+    },
+  )
 }

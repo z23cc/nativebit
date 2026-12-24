@@ -23,6 +23,7 @@ priv enum Kind {
   RadialGrid(Int32)
   Sankey(Array[Flow])
   Treemap((Int32) -> Int32?)
+  Regions(Regions, ((Double) -> String)?)
 }
 
 ///|
@@ -245,7 +246,8 @@ fn collect(p : Plot) -> (Array[Series], Int32, Array[Extent]) {
       | RadialLine(_)
       | RadialGrid(_)
       | Sankey(_)
-      | Treemap(_)) {
+      | Treemap(_)
+      | Regions(_, _)) {
       continue
     }
     for i in 0..<p.rows {

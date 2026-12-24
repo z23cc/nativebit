@@ -41,6 +41,9 @@ pub fn Frame::svg(self : Frame, family~ : String = "system-ui") -> String {
     } else {
       add("<path " + paint("fill", s.ink))
     }
+    if s.even {
+      add(" fill-rule='evenodd'")
+    }
     add(" d='")
     s.path.visit(
       p => add("M\{xy(p)}"),

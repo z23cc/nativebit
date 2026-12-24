@@ -3,6 +3,7 @@ package "z23cc/nativebit/charts"
 
 import {
   "moonbitlang/core/debug",
+  "moonbitlang/core/json",
   "z23cc/nativebit",
   "z23cc/nativebit/engine",
   "z23cc/nativebit/signal",
@@ -59,6 +60,8 @@ pub fn radial_grid(levels? : Int32) -> Mark
 
 pub fn radial_line((Int32) -> Double?, maximum? : Double, color? : (Int32) -> @nativebit.Color, width? : Double) -> Mark
 
+pub fn regions(@json.Json, projection? : Projection) -> Regions raise MapError
+
 pub fn rule((Int32) -> Double?, x? : (Int32) -> Double?, base? : (Int32) -> Double?, color? : (Int32) -> @nativebit.Color, width? : Double, secondary? : Bool) -> Mark
 
 pub fn sankey(Int32, Array[Flow]) -> Plot
@@ -76,6 +79,10 @@ pub fn treemap(Int32, (Int32) -> Double?, parent? : (Int32) -> Int32?) -> Plot
 pub fn treemap_mark((Int32) -> Double?, parent? : (Int32) -> Int32?, color? : (Int32) -> @nativebit.Color) -> Mark
 
 // Errors
+pub suberror MapError {
+  InvalidGeometry
+  MapLimit
+}
 
 // Types and methods
 pub struct Axis {
@@ -151,6 +158,15 @@ pub struct Plot {
 pub fn Plot::describe(Self, (Selection) -> String, label? : (Int32) -> String) -> Self
 pub fn Plot::frame(Self, Double, Double, dark? : Bool, scale? : Double, measure? : (String, Float) -> Double, compact? : Bool, domain? : (Double, Double)) -> Frame
 pub fn Plot::indexed(Self) -> Self
+
+pub(all) enum Projection {
+  Mercator
+  EqualEarth
+  Albers
+}
+
+type Regions
+pub fn Regions::map_chart(Self, (Int32) -> Double?, format? : (Double) -> String) -> Plot
 
 pub struct Scale {
   domain : (Double, Double)?

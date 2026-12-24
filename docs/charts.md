@@ -91,3 +91,9 @@ Tab 聚焦后用方向键移动，Home 和 End 选首末有效行，Escape 清�
 给 `chart` 传 `on_frame=f => latest = f`，其中 `latest` 是 `@charts.Frame?`。每次生成画面都会更新，容器没有尺寸时收到 `None`。也可以直接用 `plot.frame(w, h)`。导出复用画面中的路径、裁剪和文字位置，背景透明，省略交互中的提示和选框。
 
 `frame.svg(family="system-ui")` 返回字符串，保留曲线和可编辑的文字。用 `frame.png(@graphics.text_cache(ui.driver), scale=2)` 得到两倍像素的 PNG 字节，可用 `family` 指定字体。尺寸无效、没有文字轮廓或含彩色字形时会抛出错误。
+
+## 按数值给地图着色
+
+`let map = @charts.regions(json, projection=EqualEarth)` 读取应用传入的 GeoJSON。传入 Polygon、MultiPolygon、Feature 或 FeatureCollection，位置按经度、纬度排列。每个环必须闭合，内环为孔洞，跨日界线的边走短弧。支持 4,096 个区域、合计 200,000 个位置，越界抛出 `MapLimit`，结构或坐标无效抛出 `InvalidGeometry`。
+
+`map.map_chart(i => values.get(i)).describe(s => names[s.row])` 按要素顺序取值，缺失值为灰色。指针查看区域，方向键逐区移动。投影只算一次，绘制时按物理像素简化。可选 `Mercator`（纬度限制为 ±85.05113°）、[Equal Earth](https://github.com/d3/d3-geo/blob/main/src/projection/equalEarth.js) 和 [Albers](https://github.com/d3/d3-geo/blob/main/src/projection/conicEqualArea.js)（标准纬线为北纬 20°、50°）。

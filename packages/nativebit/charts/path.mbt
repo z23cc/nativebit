@@ -92,3 +92,53 @@ fn envelope(pts : Array[@vector.Point], scale : Double) -> Array[@vector.Point] 
   }
   out
 }
+
+///|
+/// Bound recursion and scan cost by reducing at most 32 edges at a time.
+/// Preserve reversals and every sample farther than a quarter pixel from its chord.
+fn simplified(
+  pts : Array[@vector.Point],
+  scale : Double,
+) -> Array[@vector.Point] {
+  guard pts.length() > 4 else { return pts }
+  let out = [pts[0]]
+  let tol = 0.25 / scale.max(1)
+  fn span(i : Int32, j : Int32) -> Unit {
+    let a = pts[i]
+    let b = pts[j]
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let length2 = dx * dx + dy * dy
+    let mut best = tol * tol * length2
+    let mut split = i
+    for k in (i + 1)..<j {
+      let p = pts[k]
+      let cross = (p.x - a.x) * dy - (p.y - a.y) * dx
+      let along = (p.x - a.x) * dx + (p.y - a.y) * dy
+      // A closed ring has a zero-length chord. Always subdivide it.
+      if length2 == 0 ||
+        along < 0 ||
+        along > length2 ||
+        (p.y - pts[k - 1].y) * (pts[k + 1].y - p.y) < 0 ||
+        (p.x - pts[k - 1].x) * (pts[k + 1].x - p.x) < 0 {
+        split = k
+        break
+      }
+      if cross * cross > best {
+        best = cross * cross
+        split = k
+      }
+    }
+    if split == i {
+      out.push(b)
+    } else {
+      span(i, split)
+      span(split, j)
+    }
+  }
+  let last = pts.length() - 1
+  for i = 0; i < last; i = i + 32 {
+    span(i, (i + 32).min(last))
+  }
+  out
+}

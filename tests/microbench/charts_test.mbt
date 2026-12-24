@@ -29,3 +29,22 @@ test "chart window 100k" {
     p.frame(800, 300, domain=(offset, offset + 85000)).draw(c)
   })
 }
+
+///|
+test "region raster 50k" {
+  let coords : Array[Json] = Array::makei(49999, i => {
+    let a = i.to_double() * 2 * @math.PI / 49999
+    [Json::number(30.0 * @math.cos(a)), Json::number(20.0 * @math.sin(a))]
+  })
+  coords.push(coords[0])
+  let map = @charts.regions({
+    "type": "Polygon",
+    "coordinates": [Json::array(coords)],
+  })
+  let plot = map.map_chart(_ => Some(42))
+  let c = @vector.Canvas::new(try! @vector.Bitmap::new(800, 300))
+  vector_sample("50000 points, simplify, clear and draw 800x300", () => {
+    c.clear()
+    plot.frame(800, 300).draw(c)
+  })
+}

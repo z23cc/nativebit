@@ -84,6 +84,9 @@ fn[H : HostPass] Scene::encode_pass(
     )
   }
 
+  if desktop_popups() {
+    self.encode_popups(scold, ext, effective_caps, wrap)
+  }
   let base_bytes = enc.finish()
   let sidecar_bytes = sidecar.finish()
   if !ext.candidate_blurs.is_empty() {
@@ -365,7 +368,16 @@ fn[H : HostPass] Scene::encode_node_ext(
       r_tr: rp.radius.tr * min_ms_f * scale,
       r_br: rp.radius.br * min_ms_f * scale,
       r_bl: rp.radius.bl * min_ms_f * scale,
-      fill: rp.bg,
+      fill: if desktop_popups() &&
+        self.blur_count > 0 &&
+        self.cold is Some(cold) &&
+        cold.popups() is Some({ drawing: Some(_), .. }) &&
+        self.paints[slot] is Some(paint) &&
+        paint.blurs() {
+        @nb.Color(paint.backdrop_tint.to_uint() | 0xff000000U)
+      } else {
+        rp.bg
+      },
       border: rp.border_color,
       border_width: bw_pt * min_ms_f * scale,
       shadow_blur: sh.blur_pt * min_ms_f * scale,
@@ -628,7 +640,14 @@ fn[H : HostPass] Scene::encode_node_ext(
         return
       }
       // Freeze the actual intersected hardware scissor for descendants (preserving self e.clip = inherited_clip).
-      ext.candidate_rounds.inner[pk] = child_clip.points(scale_d)
+      let scissor = child_clip.points(scale_d)
+      ext.candidate_rounds.inner[pk] = if desktop_popups() &&
+        self.cold is Some(cold) &&
+        cold.popups() is Some({ drawing: Some(b), .. }) {
+        { ..scissor, x: scissor.x + b.x, y: scissor.y + b.y, }
+      } else {
+        scissor
+      }
       let half_min_px = (if iw < ih { iw } else { ih }) * 0.5
       let ir_tl = clamp_d_ext(
         max_d(0.0, rp.radius.tl.to_double() * min_ms_d * scale_d - bw_px),
@@ -784,10 +803,16 @@ fn[H : HostPass] Scene::encode_node_ext(
       stop_below {
       break
     }
-    self.encode_node_ext(
-      c, child_ox, child_oy, m, eff_opacity, st_opt, ext, effective_caps, scale,
-      child_clip, active_rclips, turn, enc, pass,
-    )
+    if !(desktop_popups() &&
+      slot == self.root.idx &&
+      self.cold is Some(cold) &&
+      cold.popups() is Some(p) &&
+      p.planes.contains(self.slot_pack(c))) {
+      self.encode_node_ext(
+        c, child_ox, child_oy, m, eff_opacity, st_opt, ext, effective_caps, scale,
+        child_clip, active_rclips, turn, enc, pass,
+      )
+    }
     c = if order is Some(ids) {
       pos += 1
       if pos < ids.length() {

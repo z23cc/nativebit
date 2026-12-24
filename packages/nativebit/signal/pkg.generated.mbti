@@ -767,6 +767,7 @@ pub fn SceneDriver::direction(Self, Scope) -> @engine.WritingDirection
 pub fn SceneDriver::direction_at(Self, @engine.StableId) -> @engine.WritingDirection
 pub fn SceneDriver::discard_pending_input(Self) -> Int32
 pub fn SceneDriver::dismiss_popups(Self) -> Bool
+pub fn SceneDriver::dismiss_window_popups(Self, Array[@engine.PopupPacket]) -> Unit
 pub fn SceneDriver::dispatch_log(Self) -> DispatchLog
 pub fn SceneDriver::doc_view(Self, NodeHandle, NodeHandle, VarListHandle, items~ : () -> TextItems, selection~ : () -> (TextPoint, TextPoint), select~ : (TextPoint, TextPoint) -> Unit, hold~ : (TextPoint, TextPoint) -> Unit, held~ : () -> (TextPoint, TextPoint), click_on~ : (TextPoint, UInt32) -> (() -> Unit)?) -> DocView
 pub fn SceneDriver::drag_out(Self, DragPayload, (DragResult) -> Unit) -> Bool
@@ -907,6 +908,7 @@ pub fn SceneDriver::set_frame_time_ns(Self, UInt64) -> Unit
 pub fn SceneDriver::set_hidden(Self, NodeHandle, Bool) -> Bool
 pub fn SceneDriver::set_list_cursor(Self, VirtualListHandle, Int32) -> Unit
 pub fn SceneDriver::set_occluded(Self, Bool) -> Unit
+pub fn SceneDriver::set_popups_enabled(Self, Bool) -> Unit
 pub fn SceneDriver::set_primary_mod(Self, UInt32) -> Unit
 pub fn SceneDriver::set_surface_host(Self, SurfaceHost?) -> Unit
 pub fn SceneDriver::set_test_name(Self, NodeHandle, String) -> Bool

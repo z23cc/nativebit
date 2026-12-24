@@ -66,6 +66,7 @@
 | Tabs、Nav list | 有 | `tabs` 支持 `vertical=true`，上下键切换、Home/End 跳转。另有 `Ui::nav_list` |
 | Dialog、Alert dialog | 有 | `dialog`、`Ui::alert_dialog` |
 | Popover、Tooltip、Menu、Context menu | 有 | `popover`、`tooltip`、`menu`、`context_menu` |
+| 独立弹窗 | 部分 | [弹层与菜单](headless.md#弹层与菜单)支持按屏幕工作区布局和独立绘制包，内置宿主仍在窗内绘制 |
 | Command | 有 | `command_palette` 支持分组、隐藏关键词、禁用与勾选、应用搜索和保留旧结果。注册表用 `CommandRegistry::palette`，见[命令](actions.md) |
 | Callout、Empty state | 有 | `Ui::callout`、`Ui::empty_state` |
 | Skeleton | 有 | `Ui::skeleton`，传入 `motion` 时有流光，看不见时休眠，减少动态效果时静止 |

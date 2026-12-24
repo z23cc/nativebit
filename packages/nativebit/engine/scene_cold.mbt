@@ -203,7 +203,7 @@ fn Scene::cold_release_walk(
   scold.focus_group_mode.remove(pk)
   scold.focus_group_last.remove(pk)
   scold.keymaps.remove(pk)
-  scold.anchor_lost_notified.remove(pk)
+  scold.lost_anchors().remove(pk)
   scold.var_vl_indexed_heights.remove(pk)
   for i = 0; i < scold.layers.length(); i = i + 1 {
     if scold.layers[i].id == id {

@@ -310,13 +310,16 @@ fn Scene::accept_presented(self : Scene, vw : Float, vh : Float) -> Unit {
       }
       let exiting = (layer.flags & layer_flag_exiting) != 0U
       let hit_start = self.accepted_hits.length()
-      if li >= scold.inert_floor && !exiting {
+      let clip = scold.popup_clip(layer, vp)
+      if li >= scold.inert_floor &&
+        !exiting &&
+        (layer.flags & layer_flag_passive) == 0U {
         self.publish_node_snapshot_presented(
           layer.id.idx,
           0.0,
           0.0,
           upright,
-          vp,
+          clip,
           st_opt,
           turns,
           None,
@@ -334,7 +337,7 @@ fn Scene::accept_presented(self : Scene, vw : Float, vh : Float) -> Unit {
         layer_idx: li,
         flags: layer.flags,
         logical_parent_layer: layer.logical_parent_layer,
-        at: self.shown_accepted(layer.id, vp),
+        at: self.shown_accepted(layer.id, clip),
         anchor_id,
         anchor_region: self.anchor_region(layer, vp),
         regions,

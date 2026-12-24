@@ -288,6 +288,11 @@ pub fn Scene::encode(
   scale_factor : Float,
   clear_color : @nb.Color,
 ) -> FixedArray[Byte] raise PacketError {
+  if desktop_popups() && self.has_popup_planes() {
+    return self.encode_ext(
+        viewport_w_pt, viewport_h_pt, scale_factor, clear_color, 0U,
+      ).0
+  }
   let clean_scale = @nb.sanitize_float(scale_factor)
   let scale : Float = if clean_scale > 0.0 { clean_scale } else { 1.0 }
   let vw_px = snap_edge_px(max_f(0.0, @nb.sanitize_float(viewport_w_pt)), scale)

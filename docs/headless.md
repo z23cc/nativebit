@@ -132,6 +132,8 @@ driver.bind_cursor(edge, at => {
 
 传入 `fade_out=ext` 可让弹层在关闭时淡出。退出中的面板不再接收输入。最后一帧成功提交后，下一帧边界执行 `on_exit_done`。淡出期间重新打开会创建新面板并取消旧面板的完成回调。
 
+支持独立弹窗的桌面宿主通过 `RuntimeHost::set_popup_host` 提供工作区与缩放比例，在提交父窗口时读取 `Scene::popup_packets()`，只在父帧成功后显示这一组画面。锚定弹层和右键菜单按锚点所在屏幕的工作区翻转与收缩，背景模糊改用不透明的着色。父窗口保留焦点、按键和无障碍树。应用可用 `driver.set_popups_enabled(false)` 限制在窗内。当前内置宿主尚未接入独立弹窗，和 Web、快照、无头驱动一样沿用窗内布局。
+
 ## 验证
 
 在仓库根目录运行 `moon test --target all packages/nativebit/widgets`。

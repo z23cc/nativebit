@@ -1474,6 +1474,32 @@ pub(all) enum PointerPhase {
   Cancel
 }
 
+pub(all) struct PopupHost {
+  owner : () -> PopupMap
+  screen : (Float, Float) -> PopupScreen
+}
+
+pub(all) struct PopupMap {
+  x : Float
+  y : Float
+  scale : Float
+}
+pub fn PopupMap::point(Self, Float, Float, inverse? : Bool) -> (Float, Float)
+
+pub(all) struct PopupPacket {
+  id : StableId
+  passive : Bool
+  map : PopupMap
+  bounds : @nativebit.Rect
+  base : FixedArray[Byte]
+  sidecar : FixedArray[Byte]
+}
+
+pub(all) struct PopupScreen {
+  work : @nativebit.Rect
+  scale : Float
+}
+
 type Scene
 pub fn Scene::abs_rect(Self, StableId) -> @nativebit.Rect?
 pub fn Scene::accepted_frame_id(Self) -> UInt32
@@ -1605,6 +1631,7 @@ pub fn Scene::overflow_of(Self, StableId) -> Overflow?
 pub fn[T : TextLayoutPort] Scene::paint_text_selection(Self, T, StableId, Int32, Int32, @nativebit.Color, Float, Float) -> Unit
 pub fn Scene::picture_px(Self, StableId, Float) -> (Int32, Int32)?
 pub fn[T : TextLayoutPort] Scene::place_overlay_layers(Self, Float, Float, T) -> Array[(StableId, Int32, Int32)]
+pub fn Scene::popup_packets(Self) -> Array[PopupPacket]
 pub fn Scene::presented_rect(Self, StableId) -> @nativebit.Rect?
 pub fn Scene::prune_direct_ext(Self) -> Unit
 pub fn Scene::prune_var_vl_indexed_heights(Self) -> Unit
@@ -1649,6 +1676,8 @@ pub fn Scene::set_node_transform(Self, StableId, TransformStyle, Array[Transform
 pub fn Scene::set_node_zoom(Self, StableId, Double, Double, Double) -> Bool
 pub fn Scene::set_paint(Self, StableId, PaintStyle?) -> Bool
 pub fn Scene::set_picture_fault(Self, StableId, String?) -> Unit
+pub fn Scene::set_popup_host(Self, PopupHost?) -> Unit
+pub fn Scene::set_popups_enabled(Self, Bool) -> Unit
 pub fn Scene::set_resolved_icons(Self, Map[UInt64, UInt32], UInt32) -> Unit
 pub fn Scene::set_root_node(Self, StableId) -> Bool
 pub fn Scene::set_scroll_offset(Self, StableId, Float, Float) -> Unit

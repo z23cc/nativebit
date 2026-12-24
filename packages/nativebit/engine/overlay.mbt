@@ -536,7 +536,7 @@ fn Scene::apply_layer_decls(
 
   // Prune dead anchor_lost notifications so re-mounted layers get fresh notifications.
   let dead_al : Array[UInt64] = []
-  for pk, _ in scold.anchor_lost_notified {
+  for pk, _ in scold.lost_anchors() {
     let mut alive_match = false
     for l in scold.layers {
       if pack_stable_id(l.id) == pk {
@@ -549,7 +549,7 @@ fn Scene::apply_layer_decls(
     }
   }
   for pk in dead_al {
-    scold.anchor_lost_notified.remove(pk)
+    scold.lost_anchors().remove(pk)
   }
 
   // Immediately clear pointer capture, hover, scroll inertia/settle, and exiting focus on inert layers!
@@ -689,6 +689,11 @@ pub fn[T : TextLayoutPort] Scene::place_overlay_layers(
   self.dirty = self.dirty | dirty_hit
   let vp = @nb.Rect::new(0.0, 0.0, vw, vh)
 
+  let floor = if desktop_popups() {
+    scold.popup_floor()
+  } else {
+    scold.layers.length()
+  }
   for li = 1; li < scold.layers.length(); li = li + 1 {
     let layer = scold.layers[li]
     if !self.is_valid(layer.id) {
@@ -697,6 +702,11 @@ pub fn[T : TextLayoutPort] Scene::place_overlay_layers(
     let slot = layer.id.idx
     // Exiting layers preserve their last placed position (no jump during exit) and never emit AnchorLost.
     if (layer.flags & layer_flag_exiting) != 0U {
+      if desktop_popups() && li >= floor {
+        let area = scold.popup_clip(layer, vp)
+        let r = layer.placed_rect
+        self.layout_box(slot, 0.0, 0.0, r.w, r.h, area.w, area.h, shaper)
+      }
       let cur_r = self.rects[slot]
       let px = layer.placed_rect.x
       let py = layer.placed_rect.y
@@ -707,6 +717,7 @@ pub fn[T : TextLayoutPort] Scene::place_overlay_layers(
 
     let anchor = layer.anchor
     let mut anchor_rect = vp
+    let mut parent = -1
     let mut has_anchor_rect = false
     if anchor.anchor_key != 0UL {
       let aid = self.find_unique_by_key(anchor.anchor_key)
@@ -714,6 +725,7 @@ pub fn[T : TextLayoutPort] Scene::place_overlay_layers(
       if aid.is_present() && anc_li >= 0 && anc_li < li {
         match self.window_rect(aid) {
           Some(ar) => {
+            parent = anc_li
             anchor_rect = ar
             has_anchor_rect = true
           }
@@ -722,14 +734,26 @@ pub fn[T : TextLayoutPort] Scene::place_overlay_layers(
       }
       if !has_anchor_rect {
         let pk = pack_stable_id(layer.id)
-        if !scold.anchor_lost_notified.contains(pk) {
-          scold.anchor_lost_notified[pk] = true
+        if !scold.lost_anchors().contains(pk) {
+          scold.lost_anchors()[pk] = true
           lost.push((layer.id, layer.action_scope, layer.action_slot))
         }
         continue
       }
     }
 
+    let vp = if desktop_popups() && li >= floor {
+      let area = scold.popup_area(layer, parent, anchor_rect, vp)
+      // The first measurement used the owner and may already have shrunk the content.
+      self.layout_sized_root(slot, area.w, area.h, shaper)
+      layer.intrinsic_w = self.rects[slot].w
+      layer.intrinsic_h = self.rects[slot].h
+      area
+    } else {
+      vp
+    }
+    let vw = vp.w
+    let vh = vp.h
     // Pass #1 intrinsic size (saved from layout_layer_stack so scroll-only frames can also
     // expand a previously constrained popover back up when scrolling frees viewport space).
     let r1 = self.rects[slot]
@@ -780,13 +804,13 @@ pub fn[T : TextLayoutPort] Scene::place_overlay_layers(
     let cur_r = self.rects[slot]
     let fx = clamp_range_f(
       res.rect.x + @nb.sanitize_float(anchor.drag_dx),
-      mx,
-      vw - mx - cur_r.w,
+      vp.x + mx,
+      vp.x + vw - mx - cur_r.w,
     )
     let fy = clamp_range_f(
       res.rect.y + @nb.sanitize_float(anchor.drag_dy),
-      my,
-      vh - my - cur_r.h,
+      vp.y + my,
+      vp.y + vh - my - cur_r.h,
     )
     self.rects[slot] = { ..cur_r, x: fx, y: fy, }
     self.retire_child_order(slot)
@@ -833,7 +857,12 @@ pub fn Scene::republish_layer_hits(
     if li >= scold.inert_floor &&
       !exiting &&
       (layer.flags & layer_flag_passive) == 0U {
-      self.publish_node_snapshot(layer.id.idx, 0.0, 0.0, vp)
+      self.publish_node_snapshot(
+        layer.id.idx,
+        0.0,
+        0.0,
+        scold.popup_clip(layer, vp),
+      )
     }
     let hit_end = self.accepted_hits.length()
     let regions = self.collect_layer_regions(layer.id.idx, hit_start, hit_end)
@@ -847,7 +876,7 @@ pub fn Scene::republish_layer_hits(
       layer_idx: li,
       flags: layer.flags,
       logical_parent_layer: layer.logical_parent_layer,
-      at: ShownNode::upright(lrect, vp),
+      at: ShownNode::upright(lrect, scold.popup_clip(layer, vp)),
       anchor_id,
       anchor_region: self.anchor_region(layer, vp),
       regions,
@@ -924,6 +953,15 @@ fn Scene::anchor_region(
   if layer.anchor.anchor_key != 0UL &&
     self.find_unique_by_key(layer.anchor.anchor_key) is id &&
     self.is_valid(id) {
+    let vp = if desktop_popups() &&
+      self.cold is Some(cold) &&
+      cold.popups() is Some(_) &&
+      self.layer_index_of(id) is i &&
+      i >= 0 {
+      cold.popup_clip(cold.layers[i], vp)
+    } else {
+      vp
+    }
     Some(self.freeze_shown(id, vp))
   } else {
     Some(ShownNode::upright(layer.anchor_rect, vp))

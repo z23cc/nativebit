@@ -161,7 +161,7 @@ priv struct SceneColdState {
   mut accepted_inert_floor : Int32
   /// `Scene::layer_root_at`, once a frame with layers was accepted.
   mut wheel_root : ((Scene, Float, Float) -> Int32)?
-  anchor_lost_notified : Map[UInt64, Bool]
+  overlays : OverlayState
   // P2.10 closed-form springs, presentation transforms, hover latch & exact-once exit tracking.
   mut springs : SpringState?
   /// How the frame encoded last or next turns nodes, and how the accepted one did.
@@ -201,7 +201,7 @@ fn SceneColdState::new() -> SceneColdState {
     accepted_layers: [],
     accepted_inert_floor: 0,
     wheel_root: None,
-    anchor_lost_notified: Map([]),
+    overlays: overlay_state(),
     springs: None,
     turns: no_turns,
     accepted_turns: no_turns,

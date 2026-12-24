@@ -1,0 +1,28 @@
+///|
+async test "write beside the original, quarantine corruption and reload" {
+  let dir = @fs.tmpdir(prefix="nb-test-store")
+  defer @fs.remove(dir, recursive=true)
+  let file = dir + "/nativebit-store.json"
+  let store = @store.open(dir)
+  assert_false(@fs.exists(file))
+  store.set("主题", "海")
+  store.set("empty", "")
+  @fs.write_text(file + ".tmp", "incomplete")
+  let next = @store.open(dir)
+  assert_eq(next.get("主题"), Some("海"))
+  assert_eq(next.get("empty"), Some(""))
+  next.remove("主题")
+  assert_eq(@store.open(dir).names(), ["empty"])
+  @fs.write_text(file, "{")
+  let reset = @store.open(dir)
+  assert_true(reset.recovered is Some(BrokenFile))
+  assert_true(reset.names().is_empty())
+  assert_false(@fs.exists(file))
+  let backup = @fs.readdir(dir).filter(s => s.contains(".broken."))
+  assert_eq(backup.length(), 1)
+  assert_eq(@fs.read_text(dir + "/" + backup[0]), "{")
+  reset.set("x", "y")
+  assert_eq(@store.open(dir).get("x"), Some("y"))
+  reset.clear()
+  assert_true(@store.open(dir).names().is_empty())
+}

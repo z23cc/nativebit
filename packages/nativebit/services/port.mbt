@@ -10,6 +10,9 @@ pub(all) enum Failure {
   Absent(Status)
   Invalid
   Blocked
+  Locked
+  Refused
+  Cancelled
   Busy
   Closed
   Os(Int32)

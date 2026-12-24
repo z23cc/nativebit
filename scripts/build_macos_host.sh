@@ -65,6 +65,7 @@ MACOS_SRCS=(
   platform/macos/native/nb_indicators.m
   platform/macos/native/nb_notify.m
   platform/macos/native/nb_settings.m
+  platform/macos/native/nb_secrets.m
   platform/macos/native/nb_views_macos.m
 )
 FRAMEWORKS=(
@@ -93,7 +94,7 @@ objs_for() {
 
 for src in "${SHARED_SRCS[@]}" "${MACOS_SRCS[@]}"; do
   flags=("${FLAGS[@]}")
-  if [[ "$src" == */nb_notify.m ]]; then flags+=(-fmodules "-fmodules-cache-path=$OUT/modules"); fi
+  if [[ "$src" == */nb_notify.m || "$src" == */nb_secrets.m ]]; then flags+=(-fmodules "-fmodules-cache-path=$OUT/modules"); fi
   /usr/bin/clang "${flags[@]}" -c "${src}" -o "${OUT}/$(basename "${src}" .m).o"
 done
 

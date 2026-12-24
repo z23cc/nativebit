@@ -1,0 +1,40 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/services/store"
+
+import {
+  "z23cc/nativebit/signal",
+}
+
+// Values
+pub fn connect(String, (String) -> Int32) -> Store raise StoreError
+
+pub fn fake() -> Store
+
+// Errors
+pub(all) suberror StoreError {
+  Invalid
+  DiskFull
+  BrokenFile
+  Io
+  Limit
+  Closed
+  Busy
+}
+
+// Types and methods
+pub struct Store {
+  recovered : StoreError?
+  // private fields
+}
+pub fn Store::clear(Self) -> Unit raise StoreError
+pub fn Store::close(Self) -> Unit
+pub fn Store::get(Self, String) -> String? raise StoreError
+pub fn Store::names(Self) -> Array[String] raise StoreError
+pub fn Store::reload(Self, String) -> Unit raise StoreError
+pub fn Store::remove(Self, String) -> Unit raise StoreError
+pub fn Store::set(Self, String, String) -> Unit raise StoreError
+pub fn Store::watch(Self, @signal.Scope, String) -> @signal.Signal[String?] raise StoreError
+
+// Type aliases
+
+// Traits

@@ -54,6 +54,17 @@ def main():
     if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         raise SystemExit("requires a hosted GitHub runner")
     with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as cwd:
+        subprocess.run(["moon", "test", "--target", "native", "--deny-warn",
+                        "packages/nativebit/platform/services/store"], cwd=root, check=True)
+        probe = Path(cwd) / "secret.exe"
+        if sys.platform == "win32":
+            compile_secret = ["cl", "/std:c++17", "/EHsc", "/MT", root / "tests/services/test_secrets.cpp",
+                              root / LIB, *SYSTEM_LIBS, "/Fe:" + str(probe)]
+        else:
+            compile_secret = ["clang", "-fobjc-arc", "-fmodules", root / "tests/services/test_secrets.m",
+                              "-framework", "Foundation", "-framework", "Security", "-o", probe]
+        subprocess.run(compile_secret, cwd=cwd, check=True)
+        subprocess.run([probe], cwd=cwd, timeout=30, check=True)
         source = root / "tests/services/system.cpp"
         exe = Path(cwd) / "services.exe"
         if sys.platform == "win32":

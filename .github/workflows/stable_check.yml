@@ -204,7 +204,7 @@ jobs:
 
       - name: Check the Web adapters with fakes
         run: |
-          for name in links launch notify settings window video; do
+          for name in links launch notify settings window video store; do
             node "platform/web/js/test_$name.mjs"
           done
 

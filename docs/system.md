@@ -151,3 +151,11 @@ Web 入口使用 `platform/web_services/notify` 的 notifications() 和上节的
 Web 入口导入 `z23cc/nativebit/platform/web_services/settings` 为 `@web_settings`，在 app.mjs 从 `./js/settings.mjs` 导入 `connectSettings`，向 startApp 传 `setup: connectSettings`。用 `@web_settings.source()` 获取来源。地区、周首日和时制来自浏览器的 Intl 格式环境；若不支持周信息，按常用地区估算，缺省周一。文字大小用 CSS medium 相对 16px 估算，高对比度也包括强制颜色模式。
 
 初始化返回 None 时可使用应用默认值。组件目录的 System 页使用 `@settings.Source::new(initial)` 和 `source.publish(next)` 模拟偏好切换，不会修改系统。
+
+## 字符串与密钥
+
+`signal_persist` 保存整份界面状态，`services/store` 按名称保存少量普通文本。桌面用 `platform/services/store` 的 `open(应用私有数据目录)` 打开已有目录内的 nativebit-store.json，先写同目录临时文件再替换。Web 使用 `platform/web_services/store` 的 `open()`，从 `./js/store.mjs` 导入 connectStore，传 `setup: ctx => connectStore(ctx, "org.example.notes")`，同源窗口通过 storage 事件同步。
+
+每个应用打开一次，所有窗口共享。调用 get、names 同步读取，set、remove、clear 串行保存，成功后才更新 `store.watch(scope, name)` 返回的信号。最多 256 项，序列化后不超过 64 KiB，名称 1 至 128、值 0 至 32767 个 UTF-16 单元，不能含 NUL。超额报 Limit，空间不足报 DiskFull，关闭后报 Closed。文件损坏时保留带 .broken. 后缀的副本，从空表开始，recovered 为 Some(BrokenFile)。多进程或多标签同时写入时最后一次完整保存生效。
+
+桌面用 `platform/services/secrets` 的 `secrets("org.example.notes")`，按应用服务名和键访问钥匙串或 Windows 凭据管理器。两种名称均限 1 至 64 个 ASCII 字母、数字或 `._-`。用 `(vault.set.call)((name, @secrets.Secret::new(bytes)), done)` 写入最多 2560 字节。get 缺失返回 Ok(None)，只在需要时调用 reveal()，remove 可重复。调用同步完成，系统可能要求解锁。Failure 新增 Locked、Refused 和 Cancelled。Web 无等价的安全存储，返回 Unsupported。测试用 `@store.fake()` 和仅记录键名的 `@secrets.fake(record)`。

@@ -403,6 +403,7 @@ int transfer(Work *w) {
     if (result && result != HTTP_NETWORK) return result;
     // An early response may interrupt the write. Ask for the pending response.
     HTTP_LOCK(s->port);
+    http_stop_source(s);
     w->error = 0;
     bool stop = s->cancelled || s->end;
     HTTP_UNLOCK(s->port);

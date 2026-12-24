@@ -379,7 +379,8 @@ fn palette_chords() -> Array[(UInt32, CommandPaletteEvent)] {
 }
 
 ///|
-/// A themed command palette keyed `key`: a modal panel named `title`, open while `model` says so.
+/// A themed command palette keyed `key`: a modal panel named `title`, a tracked read, open while
+/// `model` says so.
 /// The caller opens it by dispatching `Open` through `command_palette_update` (or writing an open
 /// model) and owns `items`, a reactive read. Keep ids unique and stable. While the query
 /// stays the same, reordering items preserves the active id if it is still present.
@@ -398,7 +399,7 @@ pub fn Ui::command_palette(
   model : @signal.Signal[CommandPaletteModel],
   items : () -> Array[CommandItem],
   on_run : (UInt32) -> Unit,
-  title~ : String = "Command Palette",
+  title~ : () -> String = () => "Command Palette",
   placeholder~ : String = "Type a command",
   empty_text~ : () -> String = () => "No matching commands",
   width~ : Float = 460.0,
@@ -511,12 +512,12 @@ pub fn Ui::command_palette(
       })
       panel.bind_paint(() => Some(self.overlay_paint(96, 16.0, 6.0)))
       self.driver.set_ax_role(panel, Some(ModalDialog)) |> ignore
-      self.driver.set_ax_label(panel, title) |> ignore
+      s.effect(() => self.driver.set_ax_label(panel, title()) |> ignore)
       let header = self.add_text(
         s,
         panel,
         part_key(key, 0x50414C5F48454144UL),
-        () => "\{title} · \{total()} results",
+        () => "\{title()} · \{total()} results",
         size=m => m.label_size_pt,
         color=p => p.text_muted,
         layout={
@@ -560,7 +561,7 @@ pub fn Ui::command_palette(
         flex_shrink: 0.0,
       })
       self.driver.set_ax_role(list, Some(ListBox)) |> ignore
-      self.driver.set_ax_label(list, title) |> ignore
+      s.effect(() => self.driver.set_ax_label(list, title()) |> ignore)
       self.driver.set_ax_owner(list, Some(field)) |> ignore
       @signal.show_in(s, list, () => total() == 0, empty_scope => {
         self.new_text(

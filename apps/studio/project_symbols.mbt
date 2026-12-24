@@ -200,7 +200,7 @@ fn Studio::symbol_picker(
       let hit = hits[index]
       self.jump_to_symbol(session, hit.path, hit.range, Declaration(hit.name))
     },
-    title="Project symbols",
+    title=() => "Project symbols",
     placeholder="Search symbols",
     empty_text=() => picker.status.get(),
     width=(self.bounds().w - 24).clamp(min=180, max=600),

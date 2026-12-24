@@ -41,8 +41,8 @@ fn Desk::focus(self : Desk) -> @engine.StableId {
 }
 
 ///|
-/// The names of the options, with `*` for a selected one and `>` for the active one.
-fn Desk::options(self : Desk) -> Array[String] {
+/// What a screen reader gets: each name with its flags, its place and how many there are.
+fn Desk::spoken(self : Desk) -> Array[(String, Int32, Int32, Int32)] {
   let packet = self.driver.encode_ax_packet_v7(1).unwrap()
   let int = (at : Int32) => {
     packet[at].to_int() |
@@ -53,7 +53,6 @@ fn Desk::options(self : Desk) -> Array[String] {
   let out = []
   for i in 0..<int(16) {
     let at = 32 + i * 72
-    let flags = int(at + 56)
     let text = StringBuilder()
     for j in 0..<int(at + 36) {
       let c = int(20) + int(at + 32) + 2 * j
@@ -61,15 +60,24 @@ fn Desk::options(self : Desk) -> Array[String] {
         (packet[c].to_int() | (packet[c + 1].to_int() << 8)).unsafe_to_char(),
       )
     }
-    let name = text.to_string()
-    if name.contains(", inputs ") {
-      let name = name.split(",").next().unwrap().to_owned()
-      let marks = (if (flags & 0x80) != 0 { "*" } else { "" }) +
-        (if (flags & 0x400) != 0 { ">" } else { "" })
-      out.push("\{marks}\{name} \{int(at + 60)}/\{int(at + 64)}")
-    }
+    out.push((text.to_string(), int(at + 56), int(at + 60), int(at + 64)))
   }
   out
+}
+
+///|
+/// The names of the nodes, with `*` for a selected one and `>` for the active one.
+fn Desk::options(self : Desk) -> Array[String] {
+  self
+  .spoken()
+  .filter(s => s.0.contains(", inputs "))
+  .map(s => {
+    let (name, flags, at, all) = s
+    let name = name.split(",").next().unwrap().to_owned()
+    let marks = (if (flags & 0x80) != 0 { "*" } else { "" }) +
+      (if (flags & 0x400) != 0 { ">" } else { "" })
+    "\{marks}\{name} \{at}/\{all}"
+  })
 }
 
 ///|
@@ -216,9 +224,16 @@ test "C lists the ports that can be connected, and Return connects" {
   r.type_("c")
   let list = () => r.driver.scene().active_focus_trap().is_present()
   assert_true(list())
-  // Its own ports first, for it has three. The query is typed into the field of the list.
-  r.keys([@engine.vk_down, @engine.vk_down, @engine.vk_return])
+  // The dialog and the list in it say what is connected.
+  let titled = (title : String) => r.spoken().filter(s => s.0 == title).length()
+  assert_eq(titled("Connect Node 3"), 2)
+  // Its own ports first, for it has three. What finds one is gone from the field after that.
+  r.driver.push_paste("output") |> ignore
+  r.go()
+  r.keys([@engine.vk_return])
   assert_true(list())
+  assert_eq(titled("Connect Node 3, output Out"), 2)
+  assert_eq(titled("Node 6, input In"), 1)
   r.keys([@engine.vk_return])
   assert_false(list())
   assert_true(r.focus() == r.graph.root.id())

@@ -1693,7 +1693,7 @@ fn Workbench::build(
     s.palette,
     () => wb_commands_with_shortcuts(shortcuts),
     cmd => self.execute(cmd),
-    title="NativeBit 命令面板",
+    title=() => "NativeBit 命令面板",
     width=wb_min_f(460.0, s.geometry(self.unified_titlebar).inner_w),
     visible_rows=7,
   )

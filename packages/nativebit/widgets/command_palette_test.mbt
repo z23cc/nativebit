@@ -20,7 +20,7 @@ test "command palette filters typed text, steps with arrows and runs on Return" 
       model,
       palette_items,
       id => ran.push(id),
-      title="Open buffers",
+      title=() => "Open buffers",
     ),
   )
   f.frame()

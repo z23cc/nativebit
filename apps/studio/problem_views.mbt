@@ -19,7 +19,7 @@ fn Studio::problem_views(
     panel.model,
     () => panel.rows.get().map(row => row.item),
     id => self.pick_problem(session, id),
-    title="Project problems",
+    title=() => "Project problems",
     placeholder="Filter by severity, code, file or message",
     empty_text=() => panel.status.get(),
     width=(self.bounds().w - 24).clamp(min=180, max=740),

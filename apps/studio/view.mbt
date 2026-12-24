@@ -695,10 +695,12 @@ fn editor_panel(
             }
           },
           id => s.pick_reference(session, id),
-          title=if s.language_drafts {
-            "Project references · disk index"
-          } else {
-            "Project references"
+          title=() => {
+            if s.language_drafts {
+              "Project references · disk index"
+            } else {
+              "Project references"
+            }
           },
           placeholder="Filter by file or line",
           width=(s.bounds().w - 24).clamp(min=180, max=560),
@@ -1154,7 +1156,7 @@ fn view(
       s.buffer_items()
     },
     id => s.send(PickBuffer(id)),
-    title="Open buffers",
+    title=() => "Open buffers",
     placeholder="Open buffers",
     width=(s.bounds().w - 24).clamp(min=180, max=480),
   )
@@ -1165,7 +1167,7 @@ fn view(
     s.commands,
     () => host.items(),
     id => host.run(id) |> ignore,
-    title="Commands",
+    title=() => "Commands",
     width=(s.bounds().w - 24).clamp(min=180, max=480),
   )
 }

@@ -20,6 +20,7 @@ fn Cursor::on(self : Cursor, doc : Document) -> Cursor? {
 ///|
 /// What the list for `C` offers: ends for the loose end of `draft`, or, without one, ports to begin at.
 priv struct Ports {
+  title : String
   draft : Draft?
   ends : Array[End]
   items : Array[@widgets.CommandItem]
@@ -224,7 +225,7 @@ fn Editor::connect(self : Editor) -> Unit {
   if ends is [end] {
     self.offer(self.start(end))
   } else {
-    self.ask(None, ends)
+    self.ask(n.name, None, ends)
   }
 }
 
@@ -239,20 +240,23 @@ fn Editor::start(self : Editor, end : End) -> Draft? {
 
 ///|
 fn Editor::offer(self : Editor, draft : Draft?) -> Unit {
-  let ends = match draft {
-    Some(d) => (self.doc)().targets(d.edge, d.fixed, d.input)
-    None => []
-  }
-  self.ask(draft, ends)
+  guard draft is Some(d) else { return }
+  let ends = (self.doc)().targets(d.edge, d.fixed, d.input)
+  self.ask(self.name(d.fixed), draft, ends)
 }
 
 ///|
-fn Editor::ask(self : Editor, draft : Draft?, ends : Array[End]) -> Unit {
+fn Editor::ask(
+  self : Editor,
+  name : String,
+  draft : Draft?,
+  ends : Array[End],
+) -> Unit {
   self.say("")
   let items = ends.mapi((i, end) => {
     @widgets.CommandItem::new(i.reinterpret_as_uint(), self.name(end))
   })
-  self.ports.set({ draft, ends, items, })
+  self.ports.set({ title: (self.words.connect)(name), draft, ends, items, })
   let (open, _) = @widgets.command_palette_update(
     self.list.peek(),
     Open,

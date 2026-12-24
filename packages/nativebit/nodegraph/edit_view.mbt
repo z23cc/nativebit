@@ -140,7 +140,7 @@ pub fn node_editor(
     pointed: sc.signal(false),
     held: false,
     inside,
-    ports: sc.signal({ draft: None, ends: [], items: [], }),
+    ports: sc.signal({ title: "", draft: None, ends: [], items: [], }),
     list: sc.signal(@widgets.CommandPaletteModel::closed()),
   }
   sc.effect(() => {
@@ -164,7 +164,7 @@ pub fn node_editor(
     ed.list,
     () => ed.ports.get().items,
     i => ed.choose(i.reinterpret_as_int()),
-    title=edit_words.connect,
+    title=() => ed.ports.get().title,
     placeholder=edit_words.find,
     empty_text=() => edit_words.nothing,
   )

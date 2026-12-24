@@ -26,8 +26,9 @@ pub(all) struct EditWords {
   connected : (String, String) -> String
   /// The same for the edge at the cursor, and which of how many of its node it is.
   edge : (String, String, Int32, Int32) -> String
-  /// The title of the list of ports, the label of its field, and what it says when it is empty.
-  connect : String
+  /// The title of the list of ports with the name of what is connected: a node, or a port of it as
+  /// `port` says it. The label of the field of the list, and what it says when it is empty.
+  connect : (String) -> String
   find : String
   nothing : String
 }
@@ -56,7 +57,7 @@ pub fn EditWords::english() -> EditWords {
     },
     connected: (from, to) => "Connected \{from} to \{to}",
     edge: (from, to, i, n) => "\{from} to \{to}, \{i} of \{n}",
-    connect: "Connect",
+    connect: name => "Connect \{name}",
     find: "Find a port",
     nothing: "Nothing to connect to",
   }

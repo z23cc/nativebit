@@ -114,7 +114,7 @@ pub(all) struct EditWords {
   port : (String, String, Bool) -> String
   connected : (String, String) -> String
   edge : (String, String, Int32, Int32) -> String
-  connect : String
+  connect : (String) -> String
   find : String
   nothing : String
 }

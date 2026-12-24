@@ -1,0 +1,46 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/math"
+
+import {
+  "moonbitlang/core/debug",
+  "z23cc/nativebit",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/vector",
+  "z23cc/nativebit/widgets",
+}
+
+// Values
+pub fn formula(@widgets.Ui, @signal.Scope, @signal.NodeHandle, String, display? : Bool, size? : Float, color? : (@widgets.Palette) -> @nativebit.Color) -> @signal.NodeHandle
+
+pub fn markdown() -> @widgets.TextMath
+
+pub fn typeset(String, display? : Bool, measure? : (Word) -> Double?) -> Formula raise MathError
+
+// Errors
+#derive(@debug.Debug)
+pub(all) suberror MathError {
+  Unsupported(String)
+}
+
+// Types and methods
+pub struct Formula {
+  width : Double
+  ascent : Double
+  descent : Double
+  words : Array[Word]
+  // private fields
+}
+pub fn Formula::path(Self, Double, Double, Double) -> @vector.Path
+
+pub struct Word {
+  text : String
+  bold : Bool
+  italic : Bool
+  x : Double
+  y : Double
+  size : Double
+}
+
+// Type aliases
+
+// Traits

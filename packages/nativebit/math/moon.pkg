@@ -1,0 +1,12 @@
+// TeX formulas from a small math font of their own, drawn on a canvas. Nothing links this package
+// unless the app names it.
+import {
+  "moonbitlang/core/math" @core_math,
+  "z23cc/nativebit" @nb,
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/graphics",
+  "z23cc/nativebit/markdown",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/vector",
+  "z23cc/nativebit/widgets",
+}

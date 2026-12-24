@@ -19,6 +19,10 @@ priv struct Entry {
   /// Closed: no input, steps or frame demand any more; `flush` tears it down.
   mut closing : Bool
   mut torn_down : Bool
+  mut size_to_content : Bool
+  mut auto_pending : ((Int32, Int32), UInt32)?
+  mut auto_last_req : (Int32, Int32)?
+  mut auto_settled : (Int32, Int32)?
 }
 
 ///|
@@ -784,6 +788,125 @@ fn SignalWindowGroup::may_step(self : SignalWindowGroup, e : Entry) -> Bool {
 }
 
 ///|
+fn near_size(a : (Int32, Int32), b : (Int32, Int32)) -> Bool {
+  (a.0 - b.0).abs() <= 1 && (a.1 - b.1).abs() <= 1
+}
+
+///|
+fn SignalWindowGroup::content_limits(
+  self : SignalWindowGroup,
+  id : UInt32,
+) -> (Float, Float, Float, Float) {
+  let mgr = SignalWindowManager::{ group: self, }
+  let st = mgr.state(id) catch {
+    _ => return (1.0F, 1.0F, 1000000.0F, 1000000.0F)
+  }
+  let screens = mgr.displays() catch { _ => [] }
+  let mut work = @nb.Rect::new(0, 0, 1000000, 1000000)
+  if !screens.is_empty() {
+    let mut best = screens[0]
+    let mut area = -1.0F
+    for d in screens {
+      let overlap = match st.bounds.intersect(d.work) {
+        Some(r) => r.w * r.h
+        None => 0.0F
+      }
+      if overlap > area || (overlap == area && d.primary) {
+        best = d
+        area = overlap
+      }
+    }
+    work = best.work
+  }
+  let scale = if st.pixel_scale > 0.0F { st.pixel_scale } else { 1.0F }
+  let sw = (work.w / scale).max(1.0F)
+  let sh = (work.h / scale).max(1.0F)
+  let min_w = st.min.map(s => s.w).unwrap_or(1.0F).max(1.0F)
+  let min_h = st.min.map(s => s.h).unwrap_or(1.0F).max(1.0F)
+  let max_w = (match st.max {
+    Some(s) => s.w.min(sw)
+    None => sw
+  }).max(min_w)
+  let max_h = (match st.max {
+    Some(s) => s.h.min(sh)
+    None => sh
+  }).max(min_h)
+  (min_w, min_h, max_w, max_h)
+}
+
+///|
+fn SignalWindowGroup::set_size_to_content(
+  self : SignalWindowGroup,
+  e : Entry,
+  on : Bool,
+) -> Unit {
+  e.size_to_content = on
+  e.auto_pending = None
+  e.auto_last_req = None
+  e.auto_settled = None
+  if on {
+    let (_, _, max_w, max_h) = self.content_limits(e.id)
+    e.sig.set_content_bounds(Some((max_w, max_h)))
+  } else {
+    e.sig.set_content_bounds(None)
+  }
+}
+
+///|
+fn SignalWindowGroup::sync_content_size(
+  self : SignalWindowGroup,
+  e : Entry,
+) -> Unit {
+  guard e.size_to_content else { return }
+  let mgr = SignalWindowManager::{ group: self, }
+  let st = Some(mgr.state(e.id)) catch { _ => None }
+  if st is Some(s) && (s.full_screen || s.minimized) {
+    return
+  }
+  let (vw, vh) = e.sig.viewport_pt()
+  let cur = ((vw + 0.5F).to_int(), (vh + 0.5F).to_int())
+  let vp_seq = e.sig.viewport_seq()
+  match e.auto_pending {
+    Some((req, seq0)) =>
+      if vp_seq != seq0 {
+        e.auto_pending = None
+        e.auto_last_req = Some(req)
+        e.auto_settled = Some(cur)
+      }
+    None =>
+      if e.auto_settled is Some(s) && !near_size(cur, s) {
+        self.set_size_to_content(e, false)
+        return
+      }
+  }
+  let (min_w, min_h, max_w, max_h) = self.content_limits(e.id)
+  e.sig.set_content_bounds(Some((max_w, max_h)))
+  guard e.sig.measured_content() is Some((mw, mh)) else { return }
+  let lo_w = min_w.ceil()
+  let hi_w = max_w.floor().max(lo_w)
+  let lo_h = min_h.ceil()
+  let hi_h = max_h.floor().max(lo_h)
+  let tw = mw.ceil().clamp(min=lo_w, max=hi_w).to_int().max(1)
+  let th = mh.ceil().clamp(min=lo_h, max=hi_h).to_int().max(1)
+  if e.auto_pending is Some((req, _)) && req == (tw, th) {
+    return
+  }
+  if e.auto_pending is None &&
+    (e.auto_last_req == Some((tw, th)) || near_size(cur, (tw, th))) {
+    e.auto_settled = Some(cur)
+    return
+  }
+  if self.window_port is Some(call) {
+    let v = FixedArray::make(14, 0.0)
+    v[0] = tw.to_double()
+    v[1] = th.to_double()
+    if call(e.id, 17, v, "") {
+      e.auto_pending = Some(((tw, th), vp_seq))
+    }
+  }
+}
+
+///|
 fn SignalWindowGroup::step_entry(
   self : SignalWindowGroup,
   e : Entry,
@@ -791,6 +914,9 @@ fn SignalWindowGroup::step_entry(
   (e.native.step)(e.sig) |> ignore
   e.sig.check_mount()
   e.sig.check_stall()
+  if e.size_to_content {
+    self.sync_content_size(e)
+  }
   if e.after_step is Some(f) {
     f(e.sig)
   }
@@ -1090,13 +1216,17 @@ pub fn SignalWindowManager::open(
   if unified_titlebar {
     native.port.set_unified_titlebar(true)
   }
+  let mut fit_content = false
   if settings is Some(options) {
     errdefer {
       rt.close() |> ignore
       (native.destroy)()
     }
     for option in options {
-      if !(option is (Minimized(_) | FullScreen(_) | Zoomed(_))) {
+      if option is SizeToContent(on) {
+        guard g.window_port is Some(_) else { raise WindowError::Unsupported }
+        fit_content = on
+      } else if !(option is (Minimized(_) | FullScreen(_) | Zoomed(_))) {
         self.apply(id, option)
       }
     }
@@ -1141,6 +1271,13 @@ pub fn SignalWindowManager::open(
     held: [],
     closing: false,
     torn_down: false,
+    size_to_content: false,
+    auto_pending: None,
+    auto_last_req: None,
+    auto_settled: None,
+  }
+  if fit_content {
+    g.set_size_to_content(entry, true)
   }
   g.entries.push(entry)
   g.highest = id

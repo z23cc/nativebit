@@ -3121,6 +3121,13 @@ void test_physical_peer_windows(int64_t app) {
   capture[0] = 0.0;
   CHECK(nb_host_window_op(app, first_id, 16, capture, nullptr, 0));
   CHECK(GetWindowDisplayAffinity(first_hwnd, &affinity) && affinity == WDA_NONE);
+  double fit[14]{420.0, 260.0};
+  CHECK(nb_host_window_op(app, first_id, 17, fit, nullptr, 0));
+  RECT fit_cr{};
+  CHECK(GetClientRect(first_hwnd, &fit_cr));
+  const double fit_scale = ctx(first)->scale;
+  CHECK(std::abs((fit_cr.right - fit_cr.left) - std::lround(420.0 * fit_scale)) <= 2);
+  CHECK(std::abs((fit_cr.bottom - fit_cr.top) - std::lround(260.0 * fit_scale)) <= 2);
   test_pointer_leave(app, first_hwnd);
   // A precision touchpad reports Ctrl and fractions of a notch.
   float previous = 0;

@@ -3104,6 +3104,37 @@ extern "C" int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, do
       return SetWindowDisplayAffinity(
                  h, on ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE) != FALSE;
     }
+    case 17: {
+      if (ex.saved_style) return 0;
+      if (!(v[0] >= 1 && v[1] >= 1 && v[0] <= 1000000 && v[1] <= 1000000)) return 0;
+      const double scale = nb_scale_for_hwnd(h);
+      RECT wr{}, cr{};
+      if (!GetWindowRect(h, &wr) || !GetClientRect(h, &cr)) return 0;
+      const LONG dx = (wr.right - wr.left) - (cr.right - cr.left);
+      const LONG dy = (wr.bottom - wr.top) - (cr.bottom - cr.top);
+      LONG ow = std::lround(v[0] * scale) + dx;
+      LONG oh = std::lround(v[1] * scale) + dy;
+      LONG ox = wr.left, oy = wr.top;
+      MONITORINFO m{};
+      m.cbSize = sizeof(m);
+      if (GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &m)) {
+        const RECT &work = m.rcWork;
+        const LONG max_w = work.right - work.left;
+        const LONG max_h = work.bottom - work.top;
+        if (ow > max_w) ow = max_w;
+        if (oh > max_h) oh = max_h;
+        if (ox + ow > work.right) ox = work.right - ow;
+        if (ox < work.left) ox = work.left;
+        if (oy + oh > work.bottom) oy = work.bottom - oh;
+        if (oy < work.top) oy = work.top;
+      }
+      ex.placing = true;
+      const BOOL ok = SetWindowPos(h, nullptr, ox, oy, ow, oh, flags);
+      ex.placing = false;
+      if (nb_sync_metrics(win, true) && !win->in_live_sizing)
+        nb_win_d3d11_window_on_resize(win, win->width_px, win->height_px);
+      return ok;
+    }
     case 14: {
       const int code = static_cast<int>(v[0]);
       if (code == 1) return nb_win_ledger_request_quit(win->app) != 0;

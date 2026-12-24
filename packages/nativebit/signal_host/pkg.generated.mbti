@@ -43,6 +43,7 @@ pub fn SignalHost::has_close_guard(Self) -> Bool
 pub fn SignalHost::has_deadline(Self) -> Bool
 pub fn SignalHost::host(Self) -> @runtime_abi.RuntimeHost
 pub fn SignalHost::last_unaccepted(Self) -> @engine.SubmitResult?
+pub fn SignalHost::measured_content(Self) -> (Float, Float)?
 pub fn SignalHost::metrics_gen(Self) -> UInt32
 pub fn SignalHost::needs_frame(Self) -> Bool
 pub fn SignalHost::new(@runtime_abi.RuntimeHost, &SignalWindowPort, unified_titlebar? : Bool, width_pt? : Float, height_pt? : Float, scale? : Float, keys? : @signal.KeySource, on_close? : () -> Bool, cancel_quit? : (UInt64) -> Unit, on_toolbar_action? : (UInt32) -> Unit, on_menu_command? : (UInt32, UInt64, UInt32) -> Unit) -> Self
@@ -53,6 +54,7 @@ pub fn SignalHost::quit_ready(Self) -> Bool
 pub fn SignalHost::quit_token(Self) -> UInt64
 pub fn SignalHost::request_exit(Self) -> Unit
 pub fn SignalHost::set_backdrop_sync(Self, ((Float, Float, Bool) -> Unit)?) -> Unit
+pub fn SignalHost::set_content_bounds(Self, (Float, Float)?) -> Unit
 pub fn SignalHost::set_cursor(Self, @host.CursorKind) -> Unit
 pub fn SignalHost::set_drag_rects(Self, UInt32, Array[@nativebit.Rect]) -> Unit
 pub fn SignalHost::set_menu(Self, FixedArray[Byte], UInt64) -> Bool
@@ -63,6 +65,7 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step_paced(Self, T, generation~ :
 pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(Self, T) -> StepReport
 pub fn SignalHost::titlebar_insets(Self) -> (Float, Float)
 pub fn SignalHost::unaccepted_submits(Self) -> Int32
+pub fn SignalHost::viewport_pt(Self) -> (Float, Float)
 pub fn SignalHost::wait_ms(Self) -> Int32
 
 pub(all) struct StepReport {

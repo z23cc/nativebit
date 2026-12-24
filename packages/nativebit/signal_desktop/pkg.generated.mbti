@@ -219,6 +219,7 @@ pub(all) enum WindowSetting {
   PassThrough(Bool)
   Taskbar(Bool)
   ExcludeFromCapture(Bool)
+  SizeToContent(Bool)
 }
 
 #derive(Eq)

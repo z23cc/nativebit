@@ -319,6 +319,7 @@ test "explicit quit and native quit both win over outstanding holds" {
     assert_eq(confirmed, if native { [1UL] } else { [] })
   }
 }
+<<<<<<< HEAD
 
 ///|
 test "front order comes from the host and quiet show precedes visibility" {
@@ -357,3 +358,178 @@ test "front order comes from the host and quiet show precedes visibility" {
     assert_true(unsupported)
   })
 }
+||||||| parent of 92aa317 (Add SizeToContent window setting with fixed-ceiling measurement)
+=======
+
+///|
+struct WrapBundle {
+  driver : @signal.SceneDriver
+  text : @signal.Signal[String]
+}
+
+///|
+impl @runtime_abi.BundlePort for WrapBundle with fn load(_, _) {
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for WrapBundle with fn mount(self, _, _) {
+  let d = self.driver
+  let root = d
+    .mount_root(1UL, layout={
+      ..@engine.LayoutStyle::default(),
+      direction: Column,
+      pad_t: 10.0,
+      pad_b: 10.0,
+      pad_l: 10.0,
+      pad_r: 10.0,
+    })
+    .unwrap()
+  let t = @signal.NodeHandle::text(
+    d.root_scope(),
+    d.scene(),
+    2UL,
+    self.text.get(),
+    style={ ..@engine.TextStyle::default(), wrap: true, font_size_pt: 14.0, },
+  )
+  root.append(t) |> ignore
+  t.bind_text(() => self.text.get())
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for WrapBundle with fn dispatch(_, _, _, _) {
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for WrapBundle with fn flush(_) {
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for WrapBundle with fn drain(_, _) {
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for WrapBundle with fn dispose(_, _) {
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for WrapBundle with fn close(_) {
+  0
+}
+
+///|
+test "size_to_content fits wrapping text without looping and yields to user resize" {
+  let backend = @signal_desktop.HeadlessWindows::new()
+  let resizes : Array[(Int32, Int32)] = []
+  let state = FixedArray::make(14, 0.0)
+  state[2] = 900
+  state[3] = 600
+  let mut pending_vp : (Int32, Int32)? = None
+  let group = @signal_desktop.SignalWindowGroup::new(
+    create=req => backend.create(req),
+    cancel_quit=_ => (),
+    window_port=(id, op, v, _) => {
+      match op {
+        0 => {
+          if id > 0U {
+            return false
+          }
+          v[2] = 1000
+          v[3] = 800
+          v[6] = 1000
+          v[7] = 760
+          v[8] = 1
+          v[9] = 1
+          v[10] = 1
+        }
+        1 =>
+          for i in 0..<14 {
+            v[i] = state[i]
+          }
+        6 =>
+          for i in 0..<5 {
+            state[i + 4] = v[i]
+          }
+        17 => {
+          let w = v[0].to_int()
+          let h = v[1].to_int()
+          resizes.push((w, h))
+          state[2] = v[0]
+          state[3] = v[1]
+          pending_vp = Some((w, h))
+        }
+        _ => return false
+      }
+      true
+    },
+  )
+  defer group.finish()
+  let text_sig : Ref[@signal.Signal[String]?] = Ref(None)
+  let make_host = () => {
+    let driver = @signal.SceneDriver::new(@signal.Graph::new())
+    let s = driver.root_scope().signal("hi")
+    text_sig.val = Some(s)
+    let rt = @runtime_abi.RuntimeHost::new(
+      driver,
+      @runtime_abi.HostConfig::new(contract_version="t@1", platform="test"),
+    )
+    assert_eq(rt.load_static(WrapBundle::{ driver, text: s, }), 0)
+    rt
+  }
+  fn deliver_vp(id : UInt32, w : Int32, h : Int32) -> Unit {
+    group.dispatch(
+      batch([Events(id, [Signal(0U, 0UL, ViewportChanged(w, h, 1.0F))])]),
+      _ => (),
+    )
+  }
+  group.turn(m => {
+    let id = m.open(make_host, settings=[
+      Limits(
+        min=Some(@nb.Size::new(120, 60)),
+        max=Some(@nb.Size::new(240, 300)),
+        aspect=None,
+      ),
+      SizeToContent(true),
+    ])
+    // Short text at open is clamped to min (120, 60).
+    assert_eq(resizes.length(), 1)
+    assert_eq(resizes[0], (120, 60))
+    if pending_vp is Some((w, h)) {
+      pending_vp = None
+      deliver_vp(id, w, h)
+    }
+    group.step_all()
+    assert_eq(resizes.length(), 1)
+    // Long wrapping paragraph grows within max_w=240 and settles in one resize.
+    text_sig.val
+    .unwrap()
+    .set(
+      "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau",
+    )
+    group.step_all()
+    assert_eq(resizes.length(), 2)
+    let (w2, h2) = resizes[1]
+    assert_true(w2 >= 120 && w2 <= 240 && h2 > 60 && h2 <= 300)
+    if pending_vp is Some((w, h)) {
+      pending_vp = None
+      deliver_vp(id, w, h)
+    }
+    // Stepping repeatedly with wrapping text must not oscillate or resize again.
+    for _ in 0..<4 {
+      group.step_all()
+    }
+    assert_eq(resizes.length(), 2)
+    // User resize wins from then on.
+    deliver_vp(id, 320, 180)
+    group.step_all()
+    text_sig.val.unwrap().set("short again")
+    group.step_all()
+    assert_eq(resizes.length(), 2)
+  })
+}
+>>>>>>> 92aa317 (Add SizeToContent window setting with fixed-ceiling measurement)

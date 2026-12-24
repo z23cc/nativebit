@@ -25,6 +25,7 @@ pub(all) enum WindowSetting {
   PassThrough(Bool)
   Taskbar(Bool)
   ExcludeFromCapture(Bool)
+  SizeToContent(Bool)
 }
 
 ///|
@@ -209,7 +210,12 @@ pub fn SignalWindowManager::configure(
   id : UInt32,
   option : WindowSetting,
 ) -> Unit raise WindowError {
-  guard self.group.live(id) is Some(_) else { raise WindowClosed }
+  guard self.group.live(id) is Some(entry) else { raise WindowClosed }
+  if option is SizeToContent(on) {
+    guard self.group.window_port is Some(_) else { raise Unsupported }
+    self.group.set_size_to_content(entry, on)
+    return
+  }
   self.apply(id, option)
 }
 
@@ -282,6 +288,7 @@ fn SignalWindowManager::apply(
     PassThrough(b) => flag(13, b)
     Taskbar(b) => flag(15, b)
     ExcludeFromCapture(b) => flag(16, b)
+    SizeToContent(_) => return
   }
   let text = match option {
     Title(s) | RepresentedFile(Some(s)) | TabGroup(Some(s)) => s

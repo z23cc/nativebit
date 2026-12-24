@@ -290,6 +290,8 @@ struct SignalHost {
   mut backdrop : ((Float, Float, Bool) -> Unit)?
   /// Staged extended packets go to `submit_ext` (`enable_extended_packets`).
   mut ext_packets : Bool
+  mut content_bounds : (Float, Float)?
+  mut content_size : (Float, Float)?
 }
 
 ///|
@@ -448,6 +450,8 @@ pub fn SignalHost::new(
     // Before the first step, which may already show a picture.
     ext_packets: window.supports_ext() &&
     host.driver().surface_host() is Some(_),
+    content_bounds: None,
+    content_size: None,
   }
 }
 
@@ -598,6 +602,27 @@ fn SignalHost::submit(
 ///|
 /// Sets the cursor the window has where nothing under the pointer asks for one of its own
 /// (`SceneDriver::bind_cursor`, a text field, an inline link).
+pub fn SignalHost::set_content_bounds(
+  self : SignalHost,
+  bounds : (Float, Float)?,
+) -> Unit {
+  self.content_bounds = bounds
+  if bounds is None {
+    self.content_size = None
+  }
+}
+
+///|
+pub fn SignalHost::measured_content(self : SignalHost) -> (Float, Float)? {
+  self.content_size
+}
+
+///|
+pub fn SignalHost::viewport_pt(self : SignalHost) -> (Float, Float) {
+  (self.vw, self.vh)
+}
+
+///|
 pub fn SignalHost::set_cursor(
   self : SignalHost,
   cursor : @host.CursorKind,
@@ -1479,6 +1504,11 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(
     viewport_h=self.vh,
     scale=self.scale,
   )
+  self.content_size = match self.content_bounds {
+    Some((cap_w, cap_h)) =>
+      self.host.driver().scene().measure_content(cap_w, cap_h, shaper)
+    None => None
+  }
   let code = match outcome {
     Frame(frame_res, Some(Accepted)) => {
       self.accepted_frames = self.accepted_frames + 1

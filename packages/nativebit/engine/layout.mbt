@@ -603,6 +603,46 @@ fn[T : TextLayoutPort] Scene::layout_sized_root(
 }
 
 ///|
+/// Sets the fixed ceiling `(max_w_pt, max_h_pt)` for measuring intrinsic root content size
+/// during full layout passes. Changing the cap dirties layout; `None` clears the measurement.
+pub fn Scene::set_content_cap(self : Scene, cap : (Float, Float)?) -> Unit {
+  let next = cap.map(p => {
+    (
+      if p.0 >= 0.0 {
+        @nb.sanitize_float(p.0)
+      } else {
+        -1.0F
+      },
+      if p.1 >= 0.0 {
+        @nb.sanitize_float(p.1)
+      } else {
+        -1.0F
+      },
+    )
+  })
+  match (self.cold, next) {
+    (None, None) => return
+    (Some(c), _) if c.content_cap == next => return
+    _ => ()
+  }
+  let c = self.ensure_cold()
+  c.content_cap = next
+  if next is None {
+    c.content_size = None
+  } else {
+    self.mark_dirty(dirty_layout)
+  }
+}
+
+///|
+pub fn Scene::content_size(self : Scene) -> (Float, Float)? {
+  match self.cold {
+    Some(c) => c.content_size
+    None => None
+  }
+}
+
+///|
 /// Run M1.1 single-line border-box Flexbox layout for the entire `Scene`
 /// inside `(viewport_w_pt, viewport_h_pt)` using `shaper`.
 pub fn[T : TextLayoutPort] Scene::layout(
@@ -628,8 +668,11 @@ pub fn[T : TextLayoutPort] Scene::layout(
     root_cache.placed_pct_w == vw &&
     root_cache.placed_pct_h == vh
   if root_placed_ok && (self.dirty & dirty_layout) == 0U {
-    if self.flush_relayout_boundaries(shaper) {
-      return
+    let has_cap = self.cold is Some(c) && c.content_cap is Some(_)
+    if !has_cap || self.relayout_leaves.is_empty() {
+      if self.flush_relayout_boundaries(shaper) {
+        return
+      }
     }
   }
   // A full pass subsumes the queue, but only once every queued boundary's ancestor chain is
@@ -641,6 +684,11 @@ pub fn[T : TextLayoutPort] Scene::layout(
   // A full pass rewrites every rect, scroll clamp and content extent that
   // `AcceptedHitEntry` freezes, so the frozen snapshot must be rebuilt.
   self.dirty = self.dirty | dirty_hit
+  if self.cold is Some(c) && c.content_cap is Some((cap_w, cap_h)) {
+    c.content_size = Some(
+      self.measure_node(self.root.idx, cap_w, cap_h, -1.0, -1.0, shaper),
+    )
+  }
   self.layout_sized_root(self.root.idx, vw, vh, shaper)
   self.clear_all_layout_dirty()
 }

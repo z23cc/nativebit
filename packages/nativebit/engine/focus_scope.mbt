@@ -173,6 +173,8 @@ priv struct SceneColdState {
   mut ext : SceneExtState?
   // P3.3b variable-height VirtualList mounted-row indexed heights (keyed by packed StableId) for audit_scene_ext.
   var_vl_indexed_heights : Map[UInt64, Array[Float]]
+  mut content_cap : (Float, Float)?
+  mut content_size : (Float, Float)?
 }
 
 ///|
@@ -208,6 +210,8 @@ fn SceneColdState::new() -> SceneColdState {
     accept_presented: None,
     ext: None,
     var_vl_indexed_heights: Map([]),
+    content_cap: None,
+    content_size: None,
   }
 }
 

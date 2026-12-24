@@ -139,6 +139,10 @@ int main(void) {
     v[0] = 0;
     assert(nb_host_window_op(h, 1, 16, v, NULL, 0) &&
         pw.lastSharingType == NSWindowSharingReadOnly);
+    v[0] = 420; v[1] = 260;
+    assert(nb_host_window_op(h, 1, 17, v, NULL, 0));
+    NSRect cr = [pw contentRectForFrameRect:pw.frame];
+    assert(fabs(cr.size.width - 420.0) < 1.0 && fabs(cr.size.height - 260.0) < 1.0);
     [app.windows removeObjectForKey:@1];
     app.testSuppressTerminateCall = YES;
     Class cls = NSAppleEventManager.class;

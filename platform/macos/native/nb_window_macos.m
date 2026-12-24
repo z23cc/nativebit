@@ -6273,6 +6273,26 @@ int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, double *v,
       case 16:
         w.sharingType = on ? NSWindowSharingNone : NSWindowSharingReadOnly;
         break;
+      case 17: {
+        if (w.styleMask & NSWindowStyleMaskFullScreen) return 0;
+        if (!(v[0] >= 1 && v[1] >= 1 && v[0] <= 1000000 && v[1] <= 1000000)) return 0;
+        NSRect cur = w.frame;
+        NSRect target = [w frameRectForContentRect:NSMakeRect(0, 0, v[0], v[1])];
+        target.origin.x = cur.origin.x;
+        target.origin.y = NSMaxY(cur) - target.size.height;
+        NSScreen *scr = w.screen ?: NSScreen.screens.firstObject;
+        if (scr) {
+          NSRect vis = scr.visibleFrame;
+          if (target.size.width > vis.size.width) target.size.width = vis.size.width;
+          if (target.size.height > vis.size.height) target.size.height = vis.size.height;
+          if (NSMaxX(target) > NSMaxX(vis)) target.origin.x = NSMaxX(vis) - target.size.width;
+          if (target.origin.x < vis.origin.x) target.origin.x = vis.origin.x;
+          if (target.origin.y < vis.origin.y) target.origin.y = vis.origin.y;
+          if (NSMaxY(target) > NSMaxY(vis)) target.origin.y = NSMaxY(vis) - target.size.height;
+        }
+        [w setFrame:target display:YES];
+        break;
+      }
       default: return 0;
     }
     return 1;

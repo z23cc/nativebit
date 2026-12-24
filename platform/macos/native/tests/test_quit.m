@@ -86,6 +86,13 @@ int main(void) {
     assert(copy.action == @selector(copy:) && copy.keyEquivalent.length == 0);
     assert(menu.windows.itemArray.firstObject.action == @selector(performMiniaturize:));
     assert(!nb_validate_and_build_menu(app, 1, NO, (const uint8_t *)rows, sizeof(rows), &revision, nil));
+    // A tray or Dock menu: a checked item and a standard one, both at the top.
+    const uint32_t tray[] = {NB_MENU_WIRE_MAGIC, NB_MENU_WIRE_VERSION, 0, 1, 0, 2,
+        42, 0, 0x300, 0, 43, 0, 0x115, 0};
+    NSMenu *service = nb_service_menu(app, delegate, (const uint8_t *)tray, sizeof(tray));
+    assert(service.numberOfItems == 2 && [service itemAtIndex:0].state == NSControlStateValueOn);
+    assert([service itemAtIndex:0].tag == 42 && [service itemAtIndex:1].target == delegate);
+    assert([[service itemAtIndex:1].representedObject isEqual:@"unhideAllApplications:"]);
     NbWindowContext *probe = [NbWindowContext new];
     probe.nsWindow = [[ProbeWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 180)
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable

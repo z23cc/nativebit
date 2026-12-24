@@ -4774,7 +4774,7 @@ static NSMenu *nb_validate_and_build_menu(
     }
     uint8_t standard = 0;
     if (kind >= 16 && kind <= 30) {
-      if (!is_main_menu || flags > 1) return nil;
+      if ((!is_main_menu && !serviceTarget) || flags > 1) return nil;
       standard = kind;
       kind = standard <= 18;
     }
@@ -4886,8 +4886,8 @@ static NSMenu *nb_validate_and_build_menu(
       subItem.enabled = enabled;
       NSMenu *subMenu = [[NSMenu alloc] initWithTitle:title];
       subMenu.autoenablesItems = standard != 0;
-      if (standard == 16) ((NbMainMenu *)root).services = subMenu;
-      if (standard == 18) ((NbMainMenu *)root).windows = subMenu;
+      if (is_main_menu && standard == 16) ((NbMainMenu *)root).services = subMenu;
+      if (is_main_menu && standard == 18) ((NbMainMenu *)root).windows = subMenu;
       [subItem setSubmenu:subMenu];
       [parentMenu addItem:subItem];
       submenus[@(item_id)] = subMenu;
@@ -4941,8 +4941,9 @@ static NSMenu *nb_validate_and_build_menu(
   return root;
 }
 
+// Tray and Dock menus take standard items too, and plain items at the top.
 NSMenu *nb_service_menu(NbAppContext *app, id target, const uint8_t *bytes, int len) {
-  return nb_validate_and_build_menu(app, 0, YES, bytes, len, NULL, target);
+  return nb_validate_and_build_menu(app, 0, NO, bytes, len, NULL, target);
 }
 
 static void nb_install_main_menu_for_window(NbWindowContext *ctx) {

@@ -41,6 +41,8 @@ pub fn drive(
     on_app_menu?,
     on_window_error?,
   )
+  @signal.turn_stage(App) |> ignore
+  defer @signal.turn_stage(Idle) |> ignore
   defer group.finish()
   group.turn(start)
   group.flush()
@@ -53,6 +55,8 @@ pub fn drive(
     }
     guard tracking_poll is Some(drain) else { return }
     in_resize.val = true
+    @signal.turn_stage(Input) |> ignore
+    defer @signal.turn_stage(Idle) |> ignore
     try {
       for _i = 0; _i < LIVE_RESIZE_MAX_BATCHES; _i = _i + 1 {
         let batch = drain()
@@ -64,6 +68,7 @@ pub fn drive(
           break
         }
       }
+      @signal.turn_stage(App) |> ignore
       group.advance()
       group.step_all()
       group.advance()
@@ -90,7 +95,9 @@ pub fn drive(
     } else {
       None
     }
+    @signal.turn_stage(Idle) |> ignore
     let batch = poll(group.wait_ms(), resize)
+    @signal.turn_stage(Input) |> ignore
     if resize_error.val is Some(err) {
       // Not delivered: its quit tokens go back once the windows are gone.
       group.abandon(batch, ack)
@@ -102,6 +109,7 @@ pub fn drive(
       group.clear_frame_demand()
     }
     group.dispatch(batch, ack)
+    @signal.turn_stage(App) |> ignore
     group.advance()
     group.flush()
     if !group.running() {

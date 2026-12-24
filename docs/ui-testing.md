@@ -130,3 +130,15 @@ trace off
 ```
 
 有效查询会先提交尚未结束的回放帧。重复查询空闲场景不会触发新提交。`query inspector` 返回帧号和统计，`query pick` 返回节点身份、键及呈现矩形，未命中时返回 `pick=none`。没有已接受帧或场景已变化时，这两个查询返回错误。`query trace` 按时间顺序输出最近 64 条事件。追踪控制命令不会提交帧。`clear` 清空记录并继续编号，`off` 释放该会话持有的追踪器。
+
+## 桌面卡顿
+
+在 macOS、Windows 或 Linux 的 UI 线程上调用 `z23cc/nativebit/platform/stall` 的
+`@stall.watch(limit_ms=200, e => println(e.duration_ms))`。每进程只开一个，阈值至少 50 毫秒。
+成功得到 `Ok(stop)`，退出时调用 `stop()`。默认不开线程。
+
+一次事件处理超时，观察线程立即向标准错误写入 `NB_UI_STALL`，记录当时正在处理输入、应用回调、
+布局、绘制还是提交。该轮结束时写入 `NB_UI_RESUMED`，并在 UI 线程回调，给出
+`stage`、单调时钟上的恢复时刻 `resumed_ms` 和整轮耗时 `duration_ms`。
+等待输入和原生菜单不计时。自行打开同步模态窗口时用 `@stall.modal(() => ...)` 包住调用。
+观察线程约每 8 毫秒采样，采样间隔超过 40 毫秒会重新计时，以排除休眠和进程暂停。

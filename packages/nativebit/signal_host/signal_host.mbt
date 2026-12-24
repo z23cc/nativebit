@@ -573,6 +573,8 @@ fn SignalHost::submit(
   self : SignalHost,
   bytes : FixedArray[Byte],
 ) -> @engine.SubmitResult {
+  let prior_stage = @signal.turn_stage(Submit)
+  defer @signal.turn_stage(prior_stage) |> ignore
   if self.backdrop is Some(sync) {
     sync(self.vw, self.vh, false)
   }
@@ -687,6 +689,8 @@ pub fn SignalHost::popup_context_menu(
     return false
   }
   self.host.driver().cancel_pointer_capture() |> ignore
+  let prior_stage = @signal.turn_stage(Idle)
+  defer @signal.turn_stage(prior_stage) |> ignore
   let ok = self.window.popup_context_menu(bytes, trigger_seq_id, x_pt, y_pt)
   if ok {
     self.window_dirty = true
@@ -703,6 +707,8 @@ fn SignalHost::drain_context_menu(self : SignalHost) -> Unit {
     return
   }
   if self.host.driver().take_context_menu_request() is Some(req) {
+    let prior_stage = @signal.turn_stage(Idle)
+    defer @signal.turn_stage(prior_stage) |> ignore
     if self.window.popup_context_menu(
         req.bytes,
         req.trigger_seq_id,
@@ -1132,6 +1138,8 @@ pub fn SignalHost::process(
   self : SignalHost,
   batch : @host.DispatchBatch,
 ) -> UInt64 {
+  let prior_stage = @signal.turn_stage(Input)
+  defer @signal.turn_stage(prior_stage) |> ignore
   for item in batch.items {
     self.pending.push(Item(item))
   }
@@ -1429,6 +1437,8 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(
   self : SignalHost,
   shaper : T,
 ) -> StepReport {
+  let prior_stage = @signal.turn_stage(App)
+  defer @signal.turn_stage(prior_stage) |> ignore
   guard !self.in_step else { return { code: -1, submitted: None, error: -1, } }
   if self.host.state() is Loaded && self.mount_error != 0 {
     return { code: self.mount_error, submitted: None, error: self.mount_error, }

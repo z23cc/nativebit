@@ -40,7 +40,11 @@ pub fn screen_point((Float, Float), Float, Float) -> (Float, Float)
 
 pub let secret_mask_char : Char
 
+pub fn set_turn_monitor(((TurnStage) -> TurnStage)?) -> Unit
+
 pub fn show_in(Scope, NodeHandle, () -> Bool, (Scope) -> NodeHandle) -> Unit
+
+pub fn turn_stage(TurnStage) -> TurnStage
 
 pub fn virtual_list_row_key(UInt64, Int32) -> UInt64
 
@@ -1400,6 +1404,16 @@ pub(all) enum TraceKind {
   Ax
 }
 pub fn TraceKind::name(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TurnStage {
+  Idle
+  Input
+  App
+  Layout
+  Paint
+  Submit
+}
 
 type VarListHandle
 pub fn VarListHandle::active_row(Self) -> Int32

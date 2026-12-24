@@ -142,6 +142,8 @@ fn SceneDriver::settle(self : SceneDriver, lifecycle : Bool) -> Bool {
 /// nested in a batch, a flush, a settle or a frame being built commits nothing early:
 /// whoever is outermost settles.
 pub fn SceneDriver::invoke_app(self : SceneDriver, f : () -> Unit) -> Unit {
+  let prior_stage = turn_stage(App)
+  defer turn_stage(prior_stage) |> ignore
   self.graph.batch(f)
   if !self.graph.is_busy() && !self.settling && !self.in_frame {
     self.settle(true) |> ignore

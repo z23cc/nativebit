@@ -451,6 +451,8 @@ pub fn run_signal(
     sig.check_mount()
     sig.check_stall()
   }
+  @signal_core.turn_stage(App) |> ignore
+  defer @signal_core.turn_stage(Idle) |> ignore
   step()
   while !sig.exit_requested() {
     win.set_frame_demand(sig.needs_frame())
@@ -458,8 +460,11 @@ pub fn run_signal(
     // acknowledge, even for the closing batch: the pump stops taking OS input while a focus
     // barrier is outstanding.
     sync_reason()
+    @signal_core.turn_stage(Idle) |> ignore
     let batch = ctx.poll_dispatch(wait_ms=sig.wait_ms())
+    @signal_core.turn_stage(Input) |> ignore
     ctx.ack_barrier(sig.process(batch))
+    @signal_core.turn_stage(App) |> ignore
     if sig.exit_requested() {
       break
     }

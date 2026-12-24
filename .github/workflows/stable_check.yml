@@ -119,7 +119,7 @@ jobs:
           sh scripts/test_linux_wayland.sh _build/linux
           python3 -B scripts/test_http_desktop.py
           sh scripts/test_linux_images.sh _build/linux
-          moon test --target native --deny-warn packages/nativebit/platform/macos/pty packages/nativebit/platform/zone
+          moon test --target native --deny-warn packages/nativebit/platform/macos/pty packages/nativebit/platform/zone packages/nativebit/platform/stall
           for probe in socket tcp; do
             g++ -O2 -Wall -Wextra -Werror -std=c++17 "platform/linux/native/tests/$probe.cpp" _build/linux/host.o _build/linux/libnb_http.a $(pkg-config --cflags --libs gtk4 pangofc libsecret-1 libsoup-3.0) -lEGL -lGLESv2 -o "_build/linux/$probe"
             python3 -B "scripts/test_linux_$probe.py" "_build/linux/$probe"
@@ -398,7 +398,8 @@ jobs:
           python3 -B scripts/test_package_app.py -v
           python3 -B scripts/test_updates.py -v
           python3 -B scripts/test_bundle.py -v
-          moon test --target native --deny-warn packages/nativebit/platform/updates packages/nativebit/platform/entropy
+          moon test --target native --deny-warn packages/nativebit/platform/updates packages/nativebit/platform/entropy packages/nativebit/platform/stall
+          cc -Wall -Wextra -Werror platform/common/tests/test_stall.c -o _build/test_stall && _build/test_stall
           python3 -B scripts/test_android_lifecycle.py -v
           python3 -B scripts/test_check_ios_admission.py -v
           python3 -B scripts/test_device_evidence.py -v
@@ -572,7 +573,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -B scripts/test_bundle.py -v
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          moon test --target native --deny-warn packages/nativebit/platform/updates packages/nativebit/platform/entropy
+          moon test --target native --deny-warn packages/nativebit/platform/updates packages/nativebit/platform/entropy packages/nativebit/platform/stall
 
       - name: Exercise ConPTY startup, resize, exit and teardown under load
         timeout-minutes: 3

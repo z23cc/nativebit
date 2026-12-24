@@ -727,6 +727,8 @@ fn SceneDriver::run_layout(
   self : SceneDriver,
   shaper : &@engine.TextLayoutPort,
 ) -> Unit {
+  let prior_stage = turn_stage(Layout)
+  defer turn_stage(prior_stage) |> ignore
   // A measured list may need to fill the window again after measuring new rows.
   for pass in 0..<8 {
     let due = self.scene.needs_layout()
@@ -823,6 +825,8 @@ fn[X : FramePoints] SceneDriver::stage_frame(
   shaper : &@engine.TextLayoutPort,
   points : X,
 ) -> FrameOutcome {
+  let prior_stage = turn_stage(App)
+  defer turn_stage(prior_stage) |> ignore
   // Teardown that happened while the gate was shut comes first: the frame has
   // to be staged from a tree with no nodes awaiting removal.
   self.graph.drain_deferred() |> ignore
@@ -1013,6 +1017,7 @@ fn[X : FramePoints] SceneDriver::stage_frame(
         self.staged_caret = None
         self.overlay_revision = revision
       }
+      turn_stage(Paint) |> ignore
       // The primary overlay owns reveal and IME. Add decorations only after
       // its final post-scroll pass, including diagnostics on unfocused fields.
       if early is None && self.painters is Some(painters) {
@@ -1044,6 +1049,7 @@ fn[X : FramePoints] SceneDriver::stage_frame(
     }
     return outcome
   }
+  turn_stage(Paint) |> ignore
   let ext_packet = try
     points.encode(self, viewport_w, viewport_h, scale, clear_color)
   catch {

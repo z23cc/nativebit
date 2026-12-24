@@ -479,6 +479,8 @@ pub fn run_signal(
       return
     }
     in_resize.val = true
+    @signal.turn_stage(Input) |> ignore
+    defer @signal.turn_stage(Idle) |> ignore
     try {
       for _i = 0; _i < live_resize_max_batches; _i = _i + 1 {
         let batch = ctx.poll_dispatch(wait_ms=0)
@@ -490,6 +492,7 @@ pub fn run_signal(
           break
         }
       }
+      @signal.turn_stage(App) |> ignore
       if !mac.exit_requested() && mac.needs_frame() {
         step()
       }
@@ -503,6 +506,8 @@ pub fn run_signal(
     }
     in_resize.val = false
   }
+  @signal.turn_stage(App) |> ignore
+  defer @signal.turn_stage(Idle) |> ignore
   step()
   after_turn()
   bench.emit_signal("start", ctx, win, host)
@@ -525,6 +530,7 @@ pub fn run_signal(
     }
     // Commands and AX actions arrive through the same ordered ledger as
     // events; a plain event poll would fail on the first one.
+    @signal.turn_stage(Idle) |> ignore
     let batch = ctx.poll_dispatch(wait_ms~, on_live_resize~)
     if resize_error.val is Some(err) {
       raise err
@@ -534,7 +540,9 @@ pub fn run_signal(
       resize_demand.val = false
       win.set_frame_demand(false)
     }
+    @signal.turn_stage(Input) |> ignore
     ctx.ack_barrier(mac.process(batch))
+    @signal.turn_stage(App) |> ignore
     if mac.exit_requested() {
       break
     }

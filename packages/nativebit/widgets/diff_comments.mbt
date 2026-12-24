@@ -26,9 +26,8 @@ priv struct DiffComments {
   // The rows that a thread takes. It is not known before the thread was in view once.
   rows : Map[UInt64, Int32]
   mut current : UInt64?
-  // The thread to scroll to as soon as the rows are made again.
-  mut goal : UInt64?
-  mut focus : UInt64?
+  // The thread on its way into view, whether it gets the focus, and what had it when asked for.
+  mut goal : (UInt64, Bool, @engine.StableId)?
 }
 
 ///|
@@ -114,9 +113,11 @@ fn DiffRows::place_comments(
       left += rows
     }
   }
-  self.left.height = start + left.max(right)
-  if self.right is Some(r) {
-    r.height = self.left.height
+  if left + right > 0 {
+    self.left.leave_free(left.max(right))
+    if self.right is Some(r) {
+      r.leave_free(left.max(right))
+    }
   }
 }
 
@@ -188,8 +189,10 @@ pub fn DiffView::go_to_comment(
   }
   state.open_line(s, c.side, c.line)
   state.comments.current = Some(key)
-  state.comments.goal = Some(key)
-  state.comments.focus = if focus { Some(key) } else { None }
+  let from = self.left.list.node().scene().focused_id()
+  state.comments.goal = Some((key, focus, from))
+  // A scroll before this one is not a reason to drop it.
+  state.y = self.left.y()
   state.refresh()
   true
 }
@@ -241,6 +244,7 @@ fn Ui::comment_layer(
   view : DiffView,
   height : Double,
   width : (DiffSide) -> (Float, Float),
+  tr : (String) -> String,
   build : (@signal.Scope, @signal.NodeHandle, UInt64) -> Unit,
 ) -> Unit {
   let state = view.state
@@ -253,24 +257,23 @@ fn Ui::comment_layer(
     direction: Column,
     flex_shrink: 0.0,
   })
-  let boxes : Map[UInt64, (@signal.NodeHandle, () -> Bool)] = Map([])
+  // The box of a thread, whether the focus is in it, and whether it has the rows it needs.
+  let boxes : Map[UInt64, (@signal.NodeHandle, () -> Bool, () -> Bool)] = Map([])
+  let need = (h : Float) => (h.to_double() / row_h - 0.01).ceil().to_int()
+  let end = (s : CommentSpot) => {
+    s.row + rows.get_or_default(s.comment.key, unseen_comment_rows)
+  }
+  let near = (s : CommentSpot, y : Double) => {
+    s.row >= 0 &&
+    s.row.to_double() * row_h < y + 2.0 * height &&
+    end(s).to_double() * row_h > y - height
+  }
   let mounted = sc.memo(() => {
-    let top = view.left.scroll.offset().1 / row_h
-    let page = height / row_h
-    let keys = []
-    for s in spots.get() {
-      let key = s.comment.key
-      if boxes.contains(key) ||
-        (
-          s.row >= 0 &&
-          s.row.to_double() < top + 2.0 * page &&
-          (s.row + rows.get_or_default(key, unseen_comment_rows)).to_double() >
-          top - page
-        ) {
-        keys.push(key)
-      }
-    }
-    keys
+    let y = view.left.scroll.offset().1
+    spots
+    .get()
+    .filter(s => boxes.contains(s.comment.key) || near(s, y))
+    .map(s => s.comment.key)
   })
   let spot = (key : UInt64) => {
     spots.get().iter().find_first(s => s.comment.key == key)
@@ -294,6 +297,13 @@ fn Ui::comment_layer(
     let hidden = child.memo(() => spot(key).map_or(true, s => s.row < 0))
     child.effect(() => self.driver.set_hidden(outer, hidden.get()) |> ignore)
     self.driver.set_ax_role(outer, Some(Group)) |> ignore
+    self.bind_ax_label(child, outer, () => {
+      guard spot(key) is Some({ comment: { path, side, line, .. }, .. }) else {
+        return ""
+      }
+      let side = tr(if side is Before { "Before" } else { "After" })
+      tr("Comment") + " \{path} \{side} \{line}"
+    })
     // The box around the card is placed and stretched to whole rows; this one has its own height.
     let inner = self.surface(child, outer, layout={
       ..@engine.LayoutStyle::default(),
@@ -326,9 +336,7 @@ fn Ui::comment_layer(
     })
     build(child, card, key)
     let size = self.driver.watch_layout(inner)
-    let taken = child.memo(() => {
-      (size().h.to_double() / row_h - 0.01).ceil().to_int()
-    })
+    let taken = child.memo(() => need(size().h))
     child.effect(() => {
       let n = taken.get()
       if n > 0 && !hidden.get() && rows.get(key) != Some(n) {
@@ -336,8 +344,19 @@ fn Ui::comment_layer(
         state.refresh()
       }
     })
-    boxes[key] = (outer, self.driver.watch_focus(outer))
-    child.on_cleanup(() => boxes.remove(key))
+    boxes[key] = (
+      outer,
+      self.driver.watch_focus(outer),
+      () => {
+        scene
+        .layout_rect(inner.id())
+        .map_or(false, r => rows.get(key) == Some(need(r.h)))
+      },
+    )
+    child.on_cleanup(() => {
+      boxes.remove(key)
+      rows.remove(key)
+    })
     outer
   })
   let place = () => {
@@ -346,7 +365,7 @@ fn Ui::comment_layer(
     for s in spots.peek() {
       let key = s.comment.key
       guard s.row >= 0 &&
-        boxes.get(key) is Some((outer, _)) &&
+        boxes.get(key) is Some((outer, _, _)) &&
         scene.layout_rect(outer.id()) is Some(own) else {
         continue
       }
@@ -356,50 +375,118 @@ fn Ui::comment_layer(
         x: x - origin.x,
         y: Float::from_double(s.row.to_double() * row_h - y) - origin.y,
         w,
-        h: Float::from_double(
-          rows.get_or_default(key, unseen_comment_rows).to_double() * row_h,
-        ),
+        h: Float::from_double((end(s) - s.row).to_double() * row_h),
       }
       if at != own {
         scene.set_layout_rect(outer.id(), at)
       }
     }
   }
-  // A thread comes into view when something in it gets the focus or it grows, and a thread higher
-  // than the view with what has the focus. The scene cannot do it: nothing around them scrolls.
-  let mut last = (@engine.StableId::invalid(), 0)
-  self.driver.on_layout(layer, _ => {
-    sc
-    .graph()
-    .untrack(() => {
-      place()
-      if state.comments.focus is Some(key) &&
-        boxes.get(key) is Some((outer, _)) &&
+  // The one place that keeps something in sight: the thread that was asked for, until it and all
+  // around it have their height, and otherwise what has the focus in a thread. It is looked at
+  // again when it is elsewhere in the view for another reason than a scroll of the user, who is
+  // left alone and drops the thread that was asked for.
+  let mut last = (@engine.StableId::invalid(), @nb.Rect::zero())
+  let look = () => {
+    let all = state.comments
+    place()
+    guard scene.abs_rect(root.id()) is Some(port) else { return }
+    let limit = scene.scroll_limits(view.left.list.id()).1
+    let y = view.left.y()
+    // A list that got shorter pulls its end down, which is no scroll.
+    let by_user = if y < state.y && y == limit { 0.0 } else { y - state.y }
+    state.y = y
+    let held = scene.focused_id()
+    // A focus that only went away, with a control that its press disabled, went to nothing else.
+    if by_user != 0.0 ||
+      (all.goal is Some((_, _, from)) && held.is_present() && held != from) {
+      all.goal = None
+    }
+    let show = (r : @nb.Rect, top : Bool) => {
+      let above = r.y - port.y
+      let below = r.y + r.h - port.y - port.h
+      let by = if above < 0.0 || r.h > port.h || (top && below > 0.0) {
+        above
+      } else {
+        below.max(0.0)
+      }
+      if by != 0.0 {
+        view.move_to((view.left.y() + by.to_double()).max(0.0))
+        place()
+      }
+    }
+    if all.goal is Some((key, focus, _)) &&
+      spots.peek().iter().find_first(s => s.comment.key == key) is Some(s) &&
+      s.row >= 0 {
+      // With its line, unless too much is between them.
+      let start = if (end(s) - s.line_row).to_double() * row_h <= height {
+        s.line_row
+      } else {
+        s.row
+      }
+      show(
+        {
+          ..port,
+          y: port.y + Float::from_double(start.to_double() * row_h - y),
+          h: Float::from_double((end(s) - start).to_double() * row_h),
+        },
+        true,
+      )
+      if focus &&
+        boxes.get(key) is Some((outer, _, _)) &&
         focusable_in(scene, outer.id()).get(0) is Some(first) &&
         self.driver.focus_id(first) {
-        state.comments.focus = None
+        all.goal = None
       }
-      let id = scene.focused_id()
-      let mut now = (id, 0)
-      for key, box in boxes {
-        if (box.1)() {
-          now = (id, rows.get_or_default(key, 0))
-          if now != last &&
-            scene.abs_rect(box.0.id()) is Some(all) &&
-            scene.abs_rect(id) is Some(one) &&
-            scene.abs_rect(root.id()) is Some(port) {
-            let r = if all.h <= port.h { all } else { one }
-            let by = (r.y - port.y).min(0.0) +
-              (r.y + r.h - port.y - port.h).max(0.0)
-            if by != 0.0 {
-              view.move_to((view.left.y() + by.to_double()).max(0.0))
-              place()
-            }
+      let y = view.left.y()
+      if spots
+        .peek()
+        .iter()
+        .all(s => {
+          !near(s, y) || boxes.get(s.comment.key).map_or(false, b => (b.2)())
+        }) {
+        all.goal = None
+      }
+    }
+    let id = scene.focused_id()
+    let at = () => {
+      for _, box in boxes {
+        if (box.1)() &&
+          scene.abs_rect(box.0.id()) is Some(card) &&
+          scene.abs_rect(id) is Some(one) {
+          return if card.h <= port.h {
+            card
+          } else if one.h > port.h &&
+            self.driver.ime_caret_rect() is Some((_, caret)) &&
+            scene.accepted_node(id) is Some(shown) {
+            { ..caret, y: one.y + caret.y - shown.window_rect.y, }
+          } else {
+            one
           }
         }
       }
-      last = now
-    })
+      @nb.Rect::zero()
+    }
+    let now = at()
+    if id != last.0 ||
+      (now.y - last.1.y + Float::from_double(by_user)).abs() > 0.5 ||
+      now.h != last.1.h {
+      if now.h > 0.0 {
+        show(now, false)
+      }
+    }
+    last = (id, at())
+  }
+  let looking = () => {
+    let y = view.left.y()
+    sc.graph().untrack(look)
+    Float::from_double(view.left.y() - y)
+  }
+  self.driver.on_layout(layer, _ => looking() != 0.0) |> ignore
+  // Where a caret went is known only after the frame that shows it.
+  self.driver.on_reveal(root, r => { ..r, y: r.y - looking(), }) |> ignore
+  self.driver.on_press_outside(layer, () => {
+    state.comments.goal = None
     false
   })
   |> ignore

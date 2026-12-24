@@ -117,7 +117,7 @@ test "a line without a line end gets one when another follows" {
 }
 
 ///|
-test "the lines of a hunk one by one, in any order, are the hunk" {
+test "distinct lines of a hunk one by one, in any order, are the hunk" {
   let mut seed = 4211
   let random = (n : Int32) => {
     seed = seed * 48271 % 32749

@@ -331,8 +331,9 @@ test "only the selected lines are accepted or reverted" {
   v.accept_lines()
   f.frame()
   assert_eq(texts.peek(), ("a\nb\nB\nend\n", "A\nB\nC\nend\n"))
-  // The new text did not change, so the selection stays; the line has nothing left to accept.
-  assert_eq(shown_lines(v), "f new 2-2")
+  // The new text did not change, but the selection is used up; the line has nothing left to accept.
+  assert_eq(shown_lines(v), "none")
+  pick(After, 2, 2)
   v.accept_lines()
   assert_eq(texts.peek().0, "a\nb\nB\nend\n")
   pick(Before, 1, 2)
@@ -350,13 +351,126 @@ test "only the selected lines are accepted or reverted" {
 test "a drag cancelled after new texts gives back the lines, not their old numbers" {
   let f = fx(w=800.0)
   let texts = f.scope.signal(long_pair())
-  let v = f.lines_view(() => texts.get())
-  f.pick_rows(v.right.unwrap(), 2.0, 3.0)
-  assert_eq(shown_lines(v), "f new 2-3")
-  f.on_number(v.right.unwrap(), 1.0, Down)
+  let v = f.ui.diff_view(
+    f.scope,
+    f.root,
+    2UL,
+    () => Texts(texts.get().0, texts.get().1),
+    viewport_h=220.0,
+    context_lines=100,
+    name="f",
+  )
+  f.frame()
+  f.frame()
+  let right = v.right.unwrap()
+  v.left.scroll.set_offset(0.0, 220.0)
+  f.frame()
+  f.frame()
+  f.pick_rows(right, 2.0, 3.0)
+  let before = v.selected_lines().unwrap()
+  f.on_number(right, 1.0, Down)
+  // What is in view stays, so the same line is under the pointer and the drag goes on.
   texts.set((texts.peek().0, "top\n" + texts.peek().1))
   f.frame()
+  f.frame()
+  f.on_number(right, 4.0, Move)
+  assert_eq(shown_lines(v), "f new \{before.first}-\{before.last + 2}")
   f.press(@engine.vk_escape) |> ignore
   f.frame()
-  assert_eq(shown_lines(v), "f new 3-4")
+  assert_eq(shown_lines(v), "f new \{before.first + 1}-\{before.last + 1}")
+}
+
+///|
+test "a drag is over when other rows come under it, and keeps the lines it had" {
+  for accept in [true, false] {
+    let f = fx(w=800.0)
+    let lines = "one\ntwo\nthree\n"
+    let text = f.scope.signal(lines)
+    let v = f.ui.diff_view(
+      f.scope,
+      f.root,
+      2UL,
+      () => if accept { Texts(text.get(), "") } else { Texts("", text.get()) },
+      viewport_h=220.0,
+      name="f",
+      on_change=(a, b) => text.set(if accept { a } else { b }),
+    )
+    f.frame()
+    f.frame()
+    let pane = if accept { v.left } else { v.right.unwrap() }
+    f.on_number(pane, 2.0, Down)
+    text.set("inserted\n" + lines)
+    f.frame()
+    f.on_number(pane, 2.0, Up)
+    assert_true(shown_lines(v).has_suffix(" 3-3"))
+    // Over for good, wherever the pointer goes.
+    f.on_number(pane, 1.0, Move)
+    assert_true(shown_lines(v).has_suffix(" 3-3"))
+    if accept {
+      v.accept_lines()
+    } else {
+      v.revert_lines()
+    }
+    assert_eq(text.peek(), "inserted\none\nthree\n")
+  }
+}
+
+///|
+test "accepting or reverting lines uses the selection up" {
+  let f = fx(w=800.0)
+  let texts = f.scope.signal(("head\nx\nx\nend\n", "head\nend\n"))
+  let v = f.ui.diff_view(
+    f.scope,
+    f.root,
+    2UL,
+    () => Texts(texts.get().0, texts.get().1),
+    viewport_h=220.0,
+    name="f",
+    on_change=(a, b) => texts.set((a, b)),
+  )
+  f.frame()
+  f.frame()
+  // Nothing changed in the first line, so nothing is used up.
+  f.pick_rows(v.left, 1.0, 1.0)
+  v.accept_lines()
+  f.frame()
+  assert_eq(shown_lines(v), "f old 1-1")
+  f.pick_rows(v.left, 2.0, 2.0)
+  v.accept_lines()
+  f.frame()
+  assert_eq(shown_lines(v), "none")
+  v.accept_lines()
+  assert_eq(texts.peek(), ("head\nx\nend\n", "head\nend\n"))
+}
+
+///|
+test "Left and Right stay in their section" {
+  let f = fx(w=800.0)
+  let patch = (first : String) => {
+    @diff.parse_patch("--- a\n+++ a\n@@ -1 +1 @@\n-a\n+b\n" + first)
+  }
+  let files = patch(
+    "--- b\n+++ b\n@@ -1 +1,3 @@\n+top\n+more\n z\n--- /dev/null\n+++ c\n@@ -0,0 +1 @@\n+new\n",
+  )
+  let v = f.ui.diff_view(
+    f.scope,
+    f.root,
+    2UL,
+    () => Patch(files),
+    viewport_h=330.0,
+  )
+  f.frame()
+  f.frame()
+  f.pick_rows(v.right.unwrap(), 5.0, 5.0)
+  assert_eq(shown_lines(v), "b new 1-1")
+  f.press(@engine.vk_left) |> ignore
+  f.frame()
+  assert_eq(shown_lines(v), "b old 1-1")
+  // A new file has no old lines.
+  assert_true(
+    v.select_lines(Some({ path: "c", side: After, first: 1, last: 1, })),
+  )
+  f.press(@engine.vk_left) |> ignore
+  f.frame()
+  assert_eq(shown_lines(v), "c new 1-1")
 }

@@ -1,6 +1,7 @@
 ///|
 /// Where the old lines `start..<end` stand among the new ones. `None` when one of them was changed
-/// or deleted, or when something was put between them.
+/// or deleted, or when something was put between them. Among equal lines it goes by the comparison
+/// and not by which of them it was: when one of two is gone, it may name the other.
 pub fn Diff::follow(self : Diff, start : Int32, end : Int32) -> (Int32, Int32)? {
   guard start >= 0 && start < end && end <= self.old.length() else {
     return None

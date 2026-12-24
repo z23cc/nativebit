@@ -29,6 +29,8 @@ priv struct CodeRows {
   controls : Map[Int32, CodeControl]
   // The low bits identify a source line. A continuation adds its UTF-16 start above them.
   line_bits : Int32
+  // Rows that show no line, by their start, their end and how many there are up to that end.
+  free : Array[(Int32, Int32, Int32)]
   mut height : Int32
   mut count : Int32
   mut width : Int32
@@ -53,6 +55,7 @@ fn CodeRows::new(line_bits~ : Int32 = 33) -> CodeRows {
     by_key: [],
     controls: Map([]),
     line_bits,
+    free: [],
     height: 0,
     count: 0,
     width: 0,
@@ -72,6 +75,27 @@ priv struct CodeControl {
 fn CodeRows::control(self : CodeRows, control : CodeControl) -> Unit {
   self.controls[self.height] = control
   self.height += 1
+}
+
+///|
+fn CodeRows::leave_free(self : CodeRows, rows : Int32) -> Unit {
+  let end = self.height + rows
+  let before = self.free.last().map_or(0, f => f.2)
+  self.free.push((self.height, end, before + rows))
+  self.height = end
+}
+
+///|
+/// The place of a row in the list that is read out. `None` for a free one, which is no part of it.
+fn CodeRows::position(self : CodeRows, row : Int32) -> @signal.AxPosition? {
+  let size = self.height - self.free.last().map_or(0, f => f.2)
+  let i = last_before(self.free.length(), i => self.free[i].0 <= row)
+  let before = if i < 0 { 0 } else { self.free[i].2 }
+  if (i >= 0 && row < self.free[i].1) || row >= self.height {
+    None
+  } else {
+    @signal.AxPosition::new(row - before + 1, size)
+  }
 }
 
 ///|
@@ -518,6 +542,20 @@ fn Ui::code_pane(
     viewport_h=height,
     () => data.get().height,
     (scope, row, r) => {
+      scope.effect(() => {
+        let rows = data.get()
+        let at = rows.position(r)
+        self.driver.set_ax_hidden(row, at is None) |> ignore
+        self.driver.set_ax_role(
+          row,
+          if rows.free.is_empty() {
+            None
+          } else {
+            at.map(p => @signal.AxRole::ListItem(p))
+          },
+        )
+        |> ignore
+      })
       let mut identity : String? = None
       let mut generation = 0UL
       @signal.for_each_in(

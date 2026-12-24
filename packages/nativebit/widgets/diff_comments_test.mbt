@@ -456,3 +456,270 @@ test "a thread grows with the lines typed into it, on both sides and with its fo
   step()
   assert_eq(y, start)
 }
+
+///|
+/// Where something is in the view: how far below its top it starts and how far above its end it
+/// stops. Neither is negative while all of it is shown.
+fn Fx::room(
+  self : Fx,
+  view : @widgets.DiffView,
+  r : @nb.Rect,
+) -> (Float, Float) {
+  let port = self.scene().abs_rect(view.left.list.node().id()).unwrap()
+  (r.y - port.y, port.y + port.h - r.y - r.h)
+}
+
+///|
+fn Fx::shows(
+  self : Fx,
+  t : Threads,
+  key : UInt64,
+  frames~ : Int32 = 8,
+) -> Bool raise {
+  for _ in 0..<frames {
+    self.frame()
+  }
+  guard t.nodes.get(key) is Some(node) &&
+    self.scene().abs_rect(node.id()) is Some(r) else {
+    return false
+  }
+  let (above, below) = self.room(t.view, r)
+  above >= 0.0 && below >= 0.0
+}
+
+///|
+test "a thread that grows above a press does not widen the selection" {
+  let f = fx(w=800.0)
+  let t = f.threads([at_line(1UL, After, 2)], viewport_h=220.0)
+  f.on_number(t.view.left, 6.0, Down)
+  let picked = shown_lines(t.view)
+  assert_eq(picked, "f old 3-3")
+  t.heights.get(1UL).unwrap().set(150.0)
+  f.frame()
+  f.frame()
+  f.on_number(t.view.left, 6.0, Up)
+  assert_eq(shown_lines(t.view), picked)
+}
+
+///|
+test "next brings each of many threads under one line into view" {
+  let f = fx(w=800.0)
+  let t = f.threads(
+    Array::makei(10, i => at_line(i.to_uint64() + 1UL, After, 2)),
+    viewport_h=110.0,
+  )
+  for key in 1UL..<4UL {
+    t.view.next_comment()
+    assert_true(f.shows(t, key))
+  }
+  for focus in [false, true] {
+    assert_true(t.view.go_to_comment(10UL, focus~))
+    assert_true(f.shows(t, 10UL))
+    assert_eq(f.focused() == f.scene().find_unique_by_key(510UL), focus)
+    // A scroll right before the next call is no reason to drop that one.
+    t.view.left.scroll.set_offset(0.0, 0.0)
+  }
+}
+
+///|
+test "a thread stays on its way while the cards around it get shorter" {
+  // Under the first line, and at the end, where a shorter list pulls the view up with it.
+  for at in [(2, 2, 2), (82, 5, 3), (82, 6, 4), (82, 12, 11)] {
+    let (line, n, target) = at
+    let f = fx(w=800.0)
+    let t = f.threads(
+      Array::makei(n, i => at_line(i.to_uint64() + 1UL, After, line)),
+      viewport_h=110.0,
+    )
+    for key in 1UL..<13UL {
+      t.heights.get(key).unwrap().set(10.0)
+    }
+    assert_true(t.view.go_to_comment(target.to_uint64()))
+    assert_true(f.shows(t, target.to_uint64()))
+  }
+}
+
+///|
+test "a scroll, a press or another focus drops the thread that was on its way" {
+  for act in 0..<4 {
+    let f = fx(w=800.0)
+    let t = f.threads(
+      Array::makei(10, i => at_line(i.to_uint64() + 1UL, After, 2)),
+      viewport_h=110.0,
+    )
+    let pane = t.view.left
+    f.pick_rows(pane, 1.0, 1.0)
+    let keys = f.focused()
+    assert_true(t.view.go_to_comment(10UL, focus=true))
+    match act {
+      0 => pane.scroll.set_offset(0.0, 44.0)
+      1 => f.on_number(pane, 1.0, Down)
+      2 => pane.region.take_focus()
+      _ => f.driver.push_scroll(200.0, 50.0, 0.0, 60.0) |> ignore
+    }
+    f.frame()
+    let focus = f.focused()
+    let y = pane.scroll.offset().1
+    for _ in 0..<6 {
+      f.frame()
+    }
+    assert_eq(pane.scroll.offset().1, y)
+    assert_eq(f.focused(), focus)
+    if act != 2 {
+      assert_eq(focus, keys)
+    }
+    // Nor does it come when the user gets there later.
+    for i in 1..<9 {
+      pane.scroll.set_offset(0.0, i.to_double() * 110.0)
+      f.frame()
+      f.frame()
+    }
+    assert_true(t.nodes.contains(10UL))
+    assert_eq(f.focused(), focus)
+  }
+}
+
+///|
+test "a focused field stays in view when the layout or a thread above moves it" {
+  let f = fx(w=800.0)
+  let unified = f.scope.signal(false)
+  let t = f.threads(
+    [at_line(1UL, Before, 2), at_line(2UL, After, 2)],
+    viewport_h=110.0,
+    layout=() => if unified.get() { Unified } else { Split },
+  )
+  assert_true(t.view.go_to_comment(2UL, focus=true))
+  assert_true(f.shows(t, 2UL))
+  unified.set(true)
+  assert_true(f.shows(t, 2UL))
+  t.heights.get(1UL).unwrap().set(200.0)
+  assert_true(f.shows(t, 2UL))
+  // Who scrolls away stays there, also when the thread grows out of view.
+  t.view.left.scroll.set_offset(0.0, 0.0)
+  assert_true(!f.shows(t, 2UL))
+}
+
+///|
+test "a card without the focus grows without a scroll" {
+  let f = fx(w=800.0)
+  let t = f.threads([at_line(1UL, After, 2)], viewport_h=154.0)
+  assert_true(t.view.go_to_comment(1UL))
+  assert_true(f.shows(t, 1UL))
+  let y = t.view.left.scroll.offset().1
+  t.heights.get(1UL).unwrap().set(100.0)
+  assert_true(!f.shows(t, 1UL))
+  assert_eq(t.view.left.scroll.offset().1, y)
+}
+
+///|
+test "the caret stays in view in a field that is higher than the view" {
+  let f = fx(w=800.0)
+  let draft = @signal.TextBuffer::new(f.scope, multiline=true)
+  let view = f.ui.diff_view(
+    f.scope,
+    f.root,
+    2UL,
+    () => Texts("a\n", "b\n"),
+    viewport_h=110.0,
+    name="f",
+    comments=() => [at_line(1UL, After, 1)],
+    comment=(sc, card, _) => {
+      f.driver.mount_text_field(sc, card, 501UL, draft) |> ignore
+    },
+  )
+  // As a host does: a frame for the input, and more only while the view asks for them.
+  let caret = () => {
+    f.frame()
+    while f.scene().dirty_flags() != 0U || f.scene().needs_layout() {
+      f.frame()
+    }
+    guard f.driver.ime_caret_rect() is Some((_, r)) else {
+      return draft.text().is_empty()
+    }
+    let (above, below) = f.room(view, r)
+    above >= 0.0 && below >= 0.0
+  }
+  for _ in 0..<4 {
+    f.frame()
+  }
+  assert_true(view.go_to_comment(1UL, focus=true))
+  assert_true(caret())
+  for _ in 0..<14 {
+    assert_true(draft.insert_text("line\n"))
+    assert_true(caret())
+  }
+  assert_true(f.key_rect(501UL).h > 110.0)
+  for _ in 0..<14 {
+    f.press(@engine.vk_up) |> ignore
+    assert_true(caret())
+  }
+}
+
+///|
+test "a thread is named after its line, and its rows are no list items" {
+  let f = fx(w=800.0)
+  let t = f.threads([
+    at_line(1UL, After, 2),
+    at_line(2UL, Before, 2),
+    at_line(3UL, Before, 2),
+  ])
+  let names = () => {
+    f
+    .ax()
+    .filter(n => n.role == 1U && n.label.contains("omment"))
+    .map(n => n.label)
+  }
+  assert_eq(names(), [
+    "Comment f After 2", "Comment f Before 2", "Comment f Before 2",
+  ])
+  let items = f.ax().filter(n => n.role == 7U)
+  let size = items[0].row_count
+  for i, n in items {
+    assert_eq(n.row_count, size)
+    assert_true(
+      i == 0 || items[i - 1].row_index + 1 == n.row_index || n.row_index == 1,
+    )
+  }
+  // A thread takes no number, so without the threads it is the same list.
+  t.places.set([])
+  f.frame()
+  f.frame()
+  let bare = f.ax().filter(n => n.role == 7U)
+  assert_eq(bare[0].row_count, size)
+}
+
+///|
+test "a control that goes away with its press leaves the focus to the thread it opened" {
+  // Disabled by its own press, or removed by it.
+  for removed in [false, true] {
+    let f = fx(w=800.0)
+    let open = f.scope.signal(false)
+    let go : Ref[() -> Unit] = Ref(() => ())
+    let press = () => {
+      open.set(true)
+      (go.val)()
+    }
+    @signal.show_in(f.scope, f.root, () => !removed || !open.get(), scope => {
+      let box = f.ui.new_box(scope, 700UL)
+      f.ui.link(scope, box, 701UL, () => "Edit", press, enabled=() => {
+        !open.get()
+      })
+      |> ignore
+      box
+    })
+    let t = f.threads([at_line(1UL, After, 2)])
+    let places = t.places
+    places.set([])
+    f.frame()
+    go.val = () => {
+      places.set([at_line(2UL, After, 2)])
+      t.view.go_to_comment(2UL, focus=true) |> ignore
+    }
+    let link = f.key_rect(701UL)
+    f.driver.push_pointer(link.x + 3.0, link.y + 3.0, Down)
+    f.frame()
+    f.driver.push_pointer(link.x + 3.0, link.y + 3.0, Up)
+    assert_true(f.shows(t, 2UL))
+    assert_eq(f.focused(), f.scene().find_unique_by_key(502UL))
+  }
+}

@@ -110,6 +110,8 @@ priv struct DiffState {
   collapsed : Map[String, Bool]
   gaps : Map[Int32, (Int32, Int32)]
   revision : @signal.Signal[Int32]
+  // Where the view put the panes. They are elsewhere once the user scrolled.
+  mut y : Double
   changes : Array[Int32]
   headers : Array[Int32]
   mut current : Int32
@@ -168,7 +170,9 @@ pub fn DiffView::expand(
 
 ///|
 fn DiffView::move_to(self : DiffView, y : Double) -> Unit {
+  let from = self.left.y()
   self.left.move_to(y)
+  self.state.y += self.left.y() - from
   if self.right is Some(p) {
     p.move_to(y)
   }
@@ -849,12 +853,12 @@ pub fn Ui::diff_view(
       rows: Map([]),
       current: None,
       goal: None,
-      focus: None,
     },
     context: context_lines.clamp(min=0, max=1000000),
     collapsed: Map([]),
     gaps: Map([]),
     revision: sc.signal(0),
+    y: 0.0,
     changes: [],
     headers: [],
     current: -1,
@@ -968,12 +972,18 @@ pub fn Ui::diff_view(
                 d.revert_hunk(i)
               }
             }
-            InLines(old, new) =>
-              if accept {
+            InLines(old, new) => {
+              let text = if accept {
                 d.accept_lines(old, new)
               } else {
                 d.revert_lines(old, new)
               }
+              // It named these lines. Another click must not take equal ones beside them.
+              if text is Some(_) {
+                state.pick.set(None)
+              }
+              text
+            }
           }
           if text is Some(text) {
             if accept {
@@ -1141,21 +1151,6 @@ pub fn Ui::diff_view(
         break
       }
     }
-    if state.comments.goal is Some(key) {
-      state.comments.goal = None
-      let to = desired.unwrap_or(y)
-      for s in rows.spots {
-        let end = s.row +
-          state.comments.rows.get_or_default(key, unseen_comment_rows)
-        if s.comment.key == key &&
-          (
-            s.line_row.to_double() * pane.row_h_pt < to ||
-            end.to_double() * pane.row_h_pt > to + viewport_h
-          ) {
-          desired = Some(s.line_row.to_double() * pane.row_h_pt)
-        }
-      }
-    }
     state.map = rows.map
     state.comments.spots.set([..rows.spots, ..lost])
     left.set(rows.left)
@@ -1171,7 +1166,7 @@ pub fn Ui::diff_view(
       right.set(CodeRows::new())
     }
   })
-  if comment is Some(build) {
+  if comments is Some(_) {
     self.comment_layer(
       sc,
       root,
@@ -1185,7 +1180,8 @@ pub fn Ui::diff_view(
           (0.0, w)
         }
       },
-      build,
+      translate,
+      comment.unwrap_or((_, _, _) => ()),
     )
   }
   view

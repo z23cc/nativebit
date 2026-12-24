@@ -32,13 +32,13 @@ test "P1-5 wrap fragments borrow the original line including LF" {
       rows: Map([]),
       current: None,
       goal: None,
-      focus: None,
     },
     context: 3,
     files: sc.signal([]),
     collapsed: Map([]),
     gaps: Map([]),
     revision: sc.signal(0),
+    y: 0.0,
     changes: [],
     headers: [],
     current: -1,
@@ -101,4 +101,49 @@ test "diff and log never put selection items inside a grapheme" {
       assert_true(offset <= 7 || offset >= 7 + cluster.length())
     }
   }
+}
+
+///|
+test "the height of a thread is forgotten with the thread" {
+  let driver = @signal.SceneDriver::new(@signal.Graph::new())
+  let root = driver
+    .mount_root(
+      1UL,
+      layout=@engine.LayoutStyle::default().with_w(Pt(800.0)).with_h(Pt(640.0)),
+    )
+    .unwrap()
+  let sc = root.scope()
+  let ui = Ui::new(driver, sc)
+  let list = sc.signal([])
+  let view = ui.diff_view(
+    sc,
+    root,
+    2UL,
+    () => Texts("x\n", "y\n"),
+    name="f",
+    viewport_h=220.0,
+    comments=() => list.get(),
+    comment=(child, card, _) => {
+      ui.surface(
+        child,
+        card,
+        layout=@engine.LayoutStyle::default().with_h(Pt(26.0)),
+      )
+      |> ignore
+    },
+  )
+  for key in 1UL..<6UL {
+    list.set([{ key, path: "f", side: After, line: 1, }])
+    for _ in 0..<2 {
+      driver.frame(@engine.DeterministicMetricsShaper::new()) |> ignore
+    }
+    assert_eq(view.state.comments.rows.keys().collect(), [key])
+  }
+  // A closed file keeps its threads, and so their heights.
+  view.toggle_file(0)
+  driver.frame(@engine.DeterministicMetricsShaper::new()) |> ignore
+  assert_eq(view.state.comments.rows.length(), 1)
+  list.set([])
+  driver.frame(@engine.DeterministicMetricsShaper::new()) |> ignore
+  assert_eq(view.state.comments.rows.length(), 0)
 }

@@ -395,19 +395,15 @@ fn DiffView::move_line(
 }
 
 ///|
-/// The line of the other side in the same row, or else the closest one above or below.
+/// The line of the other side in the same row, or else the closest one of the section, above first.
 fn DiffView::cross_line(self : DiffView, side : DiffSide) -> Unit {
   let map = self.state.map
   guard self.line_cursor() is Some((section, from, number)) &&
     map.rows_of(section, from, number) is Some((row, _)) else {
     return
   }
-  let to = match map.seek(row, false, Some(side)) {
-    None => map.seek(row, true, Some(side))
-    to => to
-  }
-  if to is Some(at) {
-    self.pick_line(at, false)
+  if map.nearest(section, side, row) is Some(n) {
+    self.pick_line((section, side, n), false)
   }
 }
 
@@ -551,11 +547,29 @@ fn Ui::line_strip(
   })
   let mut y : Float = 0.0
   let mut open = false
-  let drag = () => {
-    guard open && view.state.pick.peek() is Some(p) else { return }
+  let mut map = view.state.map
+  let close = () => {
+    open = false
+    view.state.undrag = None
+  }
+  let under = (p : LinePick) => {
     let row = ((pane.y() + y.clamp(min=0.0, max=height - 1.0).to_double()) /
     pane.row_h_pt).to_int()
-    if view.state.map.nearest(p.section, p.side, row) is Some(n) && n != p.head {
+    view.state.map.nearest(p.section, p.side, row)
+  }
+  // Only what the pointer passes over is selected. When the rows were made again and brought
+  // another line under it, the drag is over, and the lines it had stay selected.
+  let settle = () => {
+    if open && !physical_equal(map, view.state.map) {
+      map = view.state.map
+      if !(view.state.pick.peek() is Some(p) && under(p) == Some(p.head)) {
+        close()
+      }
+    }
+  }
+  let drag = () => {
+    guard open && view.state.pick.peek() is Some(p) else { return }
+    if under(p) is Some(n) && n != p.head {
       view.pick_line((p.section, p.side, n), true, reveal=false)
     }
   }
@@ -565,6 +579,7 @@ fn Ui::line_strip(
   let beyond = () => if y < 0.0 { y } else { (y - height).max(0.0) }
   let scroll = () => if open && beyond() != 0.0 { timer.start(16) }
   tick.val = () => {
+    settle()
     let by = beyond()
     guard open && by != 0.0 && self.driver.dragging() else { return }
     let speed = (by.abs() * 0.3).clamp(min=2.0, max=40.0).to_double()
@@ -573,6 +588,7 @@ fn Ui::line_strip(
     scroll()
   }
   self.driver.on_drag(strip, ev => {
+    settle()
     y = ev.y - ev.rect.y
     match ev.phase {
       Down => {
@@ -586,6 +602,7 @@ fn Ui::line_strip(
         guard b.number(side) > 0 else { return }
         let before = v.state.pick.peek()
         v.state.undrag = before
+        map = v.state.map
         open = true
         let grow = (ev.mods & @engine.mod_shift) != 0U &&
           before is Some(p) &&
@@ -600,14 +617,14 @@ fn Ui::line_strip(
       }
       Up => {
         drag()
-        open = false
+        close()
         timer.stop()
       }
       Cancel => {
         if open {
           view.state.pick.set(view.state.undrag)
         }
-        open = false
+        close()
         timer.stop()
       }
     }
@@ -632,8 +649,8 @@ fn DiffView::change_lines(self : DiffView, accept : Bool) -> Unit {
 }
 
 ///|
-/// Accepts the changed ones among the selected lines, and nothing of the other side. It needs
-/// complete texts, like `accept_hunk`, so with a patch it does nothing.
+/// Accepts the changed ones among the selected lines, and nothing of the other side. That ends the
+/// selection. It needs complete texts, like `accept_hunk`, so with a patch it does nothing.
 pub fn DiffView::accept_lines(self : DiffView) -> Unit {
   self.change_lines(true)
 }

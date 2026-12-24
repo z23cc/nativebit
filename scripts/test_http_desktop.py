@@ -129,7 +129,14 @@ def check_link_table():
     with tempfile.TemporaryDirectory() as tmp:
         stripped = Path(tmp) / "without.a"
         stripped.write_bytes(lib.read_bytes())
-        subprocess.run(["ar", "-d", stripped, "nb_http.m.o"], check=True)
+        def members(path):
+            return subprocess.check_output(["/usr/bin/ar", "-t", path], text=True).splitlines()
+
+        expected = members(lib)
+        expected.remove("nb_http.o")
+        subprocess.run(["/usr/bin/ar", "-d", stripped, "nb_http.o"], check=True)
+        assert members(stripped) == expected, "failed to isolate the HTTP archive member"
+
         def links(archive):
             exe = Path(tmp) / "app"
             flags = []
@@ -137,9 +144,9 @@ def check_link_table():
                 flags += ["-framework", name]
             subprocess.run(["clang", "-x", "c", "-", "-x", "none", archive, *flags, "-o", exe],
                            input=b"extern long nb_host_app_create(void); int main(void){return !nb_host_app_create();}", check=True)
-            symbols = subprocess.check_output(["nm", exe])
+            symbols = subprocess.check_output(["/usr/bin/nm", exe])
             assert b"nb_http_" not in symbols and b"NBHTTP" not in symbols
-            return subprocess.check_output(["otool", "-L", exe]), subprocess.check_output(["nm", "-u", exe])
+            return subprocess.check_output(["otool", "-L", exe]), subprocess.check_output(["/usr/bin/nm", "-u", exe])
         assert links(stripped) == links(lib)
         print("HTTP_EMPTY_APP_LINKS_UNCHANGED", flush=True)
 

@@ -404,10 +404,12 @@ test "a press inside a linked formula follows it and its name speaks the TeX" {
 
 ///|
 test "inline math is named once in its text and cell without separate images" {
-  let p = page(Markdown("$x$ and $y$\n\nA|B\n-|-\narea $r^2$|b"))
+  let p = page(
+    Markdown("$x$ and $y$\n\nA|B\n-|-\narea $r^2$|b\n\n- [ ] prove $z$"),
+  )
   let nodes = p.ax()
   assert_false(nodes.any(n => n.1 == 33 || n.2.contains("\u{fffc}")))
-  for name in ["x and y", "area r^2", "A", "B", "b"] {
+  for name in ["x and y", "area r^2", "A", "B", "b", "prove z"] {
     assert_eq(nodes.filter(n => n.2 == name).length(), 1, msg=name)
   }
 }

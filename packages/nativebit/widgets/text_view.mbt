@@ -304,8 +304,10 @@ fn TextViewBuild::row(
         sc.effect(() => {
           let row = cell.get()
           let duplicate = row.body is Words(inlines, ..) &&
-            inlines.all(i => i is Text({ link: None, .. })) &&
-            row.tasks.contains(@markdown.plain_text(inlines))
+            inlines.all(i => {
+              i is (Text({ link: None, .. }) | Math({ link: None, .. }))
+            }) &&
+            row.tasks.contains(text_with(inlines, f => f.tex))
           ui.driver.set_ax_hidden(node, duplicate) |> ignore
         })
       }

@@ -349,17 +349,17 @@ fn TextPlace::row(self : TextPlace, top : Float, body : TextBody) -> TextRow {
 /// What an item says, the lists in it left out: their items speak for themselves.
 fn task_name(blocks : Array[@markdown.Block]) -> String {
   let parts = []
+  let say = inlines => text_with(inlines, formula => formula.tex)
   letrec read = (blocks : Array[@markdown.Block]) => {
     for block in blocks {
       match block {
-        Paragraph(inlines) | Heading(_, inlines) =>
-          parts.push(@markdown.plain_text(inlines))
+        Paragraph(inlines) | Heading(_, inlines) => parts.push(say(inlines))
         Code(code) => parts.push(code.code)
         Quote(blocks) => read(blocks)
         Table(table) =>
           for cells in [table.header, ..table.rows] {
             for cell in cells {
-              parts.push(@markdown.plain_text(cell))
+              parts.push(say(cell))
             }
           }
         List(_) | Rule => ()

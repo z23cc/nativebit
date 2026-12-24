@@ -1,6 +1,6 @@
 ///|
 /// How `Ui::text_view` reads and shows formulas. `@math.markdown()` makes one. A view without it
-/// shows their source, and nothing about formulas is linked.
+/// takes `$` as text, and links neither the parser, the layout nor the font of formulas.
 struct TextMath {
   syntax : @markdown.MathSyntax
   show : (

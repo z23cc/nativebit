@@ -8,6 +8,9 @@ fn video_control(h : Int32, play : Int32, v : Double, r : Double) = "host" "vide
 fn video_seek(h : Int32, n : Int32, t : Double) = "host" "video_seek"
 
 ///|
+fn video_changed(h : Int32, delay : Int32) -> Int32 = "host" "video_changed"
+
+///|
 fn video_read(h : Int32, field : Int32) -> Double = "host" "video_read"
 
 ///|
@@ -28,6 +31,7 @@ pub fn web_video() -> @signal.VideoPort {
           video_control(h, if playing { 1 } else { 0 }, v, r)
         },
         seek: (n, t) => video_seek(h, n, t),
+        changed: delay => video_changed(h, delay) != 0,
         sample: () => {
           let error = match video_read(h, 8).to_int() {
             0 => None
@@ -44,7 +48,11 @@ pub fn web_video() -> @signal.VideoPort {
             time: video_read(h, 2),
             duration: video_read(h, 3),
             completed: video_read(h, 4).to_int(),
-            frame: video_read(h, 5) != 0.0,
+            picture: match video_read(h, 5).to_int() {
+              1 => New
+              2 => Same
+              _ => NoPicture
+            },
             buffering: wait != 0.0,
             network_wait: wait == 2.0,
             ended: video_read(h, 7) != 0.0,

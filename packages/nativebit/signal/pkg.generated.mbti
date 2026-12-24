@@ -803,9 +803,17 @@ pub(all) enum VideoError {
 }
 pub fn VideoError::message(Self) -> String
 
+#derive(Eq, @debug.Debug)
+pub(all) enum VideoPicture {
+  New
+  Same
+  NoPicture
+}
+
 pub(all) struct VideoPlayer {
   control : (Bool, Double, Double) -> Unit
   seek : (Int32, Double) -> Unit
+  changed : (Int32) -> Bool
   sample : () -> VideoSample
   place : (@engine.SurfaceRef) -> Bool
   close : () -> Unit
@@ -815,6 +823,7 @@ pub(all) struct VideoPort {
   open : (Int64, String, Int32) -> VideoPlayer?
 }
 
+#derive(Eq, @debug.Debug)
 pub(all) struct VideoSample {
   generation : Int32
   width : Int32
@@ -822,7 +831,7 @@ pub(all) struct VideoSample {
   time : Double
   duration : Double
   completed : Int32
-  frame : Bool
+  picture : VideoPicture
   network_wait : Bool
   buffering : Bool
   ended : Bool

@@ -14,6 +14,9 @@ extern "C" fn control(
 extern "C" fn seek(handle : Int64, n : Int32, t : Double) = "nb_video_seek"
 
 ///|
+extern "C" fn changed(handle : Int64, delay : Int32) -> Int32 = "nb_video_changed"
+
+///|
 #borrow(out)
 extern "C" fn sample(handle : Int64, out : FixedArray[Double]) -> Int32 = "nb_video_sample"
 
@@ -37,6 +40,7 @@ pub fn native_video() -> @signal.VideoPort {
           control(h, if playing { 1 } else { 0 }, v, r)
         },
         seek: (n, t) => seek(h, n, t),
+        changed: delay => changed(h, delay) != 0,
         sample: () => {
           let error = match sample(h, out) {
             0 => None
@@ -51,7 +55,11 @@ pub fn native_video() -> @signal.VideoPort {
             time: out[2],
             duration: out[3],
             completed: out[4].to_int(),
-            frame: out[5] == 1.0,
+            picture: match out[5].to_int() {
+              1 => New
+              2 => Same
+              _ => NoPicture
+            },
             buffering: out[6] != 0.0,
             network_wait: out[6] == 2.0,
             ended: out[7] != 0.0,

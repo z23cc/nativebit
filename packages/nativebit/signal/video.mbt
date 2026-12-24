@@ -41,7 +41,16 @@ pub fn VideoWish::new(
 }
 
 ///|
+#derive(Eq, Debug)
+pub(all) enum VideoPicture {
+  New
+  Same
+  NoPicture
+}
+
+///|
 /// One read of the player's clock. A frame stays available until placed or superseded.
+#derive(Eq, Debug)
 pub(all) struct VideoSample {
   generation : Int32
   width : Int32
@@ -49,7 +58,7 @@ pub(all) struct VideoSample {
   time : Double
   duration : Double
   completed : Int32
-  frame : Bool
+  picture : VideoPicture
   network_wait : Bool
   buffering : Bool
   ended : Bool
@@ -61,6 +70,8 @@ pub(all) struct VideoSample {
 pub(all) struct VideoPlayer {
   control : (Bool, Double, Double) -> Unit
   seek : (Int32, Double) -> Unit
+  /// Check for a change while awaiting a seek. A negative delay cancels the wake.
+  changed : (Int32) -> Bool
   sample : () -> VideoSample
   place : (@engine.SurfaceRef) -> Bool
   close : () -> Unit
@@ -138,6 +149,8 @@ priv struct VideoView {
   mut active : Bool
   mut last : UInt64?
   mut progress : UInt64
+  mut at_end : Bool
+  mut deadline : UInt64?
   mut waiting : (UInt64, Int32)?
 }
 
@@ -160,6 +173,10 @@ fn VideoView::control(v : VideoView, play : Bool) -> Unit {
 ///|
 fn VideoView::suspend(v : VideoView) -> Unit {
   v.waiting = None
+  if v.deadline is Some(_) && v.player is Some(p) {
+    (p.changed)(-1) |> ignore
+  }
+  v.deadline = None
   v.active = false
   v.control(false)
 }
@@ -221,25 +238,25 @@ fn VideoView::step(v : VideoView, d : SceneDriver) -> Bool {
   if tick.error is Some(e) {
     return v.fail(h, e)
   }
-  let awaiting = v.pending is Some((n, _)) &&
-    (tick.completed != n || !tick.frame)
+  let awaiting = v.pending is Some((n, _)) && tick.completed != n
+  let fresh = tick.picture is New
+  let limit = if tick.network_wait {
+    60_000_000_000UL
+  } else {
+    10_000_000_000UL
+  }
+  v.deadline = None
   // Metadata and seek completion each buy one new interval. A running audio
   // clock alone cannot establish that a first or requested video frame exists.
   if awaiting ||
     (
       playing &&
-      !tick.frame &&
+      !fresh &&
       !tick.ended &&
-      (state.width == 0 || tick.time <= state.time)
+      ((tick.width > 0 && state.width == 0) || tick.time <= state.time)
     ) {
-    let stage = (if tick.duration > 0.0 { 1 } else { 0 }) +
-      (if v.pending is Some((n, _)) && tick.completed == n { 2 } else { 0 })
+    let stage = if tick.duration > 0.0 { 1 } else { 0 }
     if v.waiting is Some((since, old)) && old >= stage && d.frame_ns >= since {
-      let limit = if tick.network_wait {
-        60_000_000_000UL
-      } else {
-        10_000_000_000UL
-      }
       if d.frame_ns - since >= limit {
         return v.fail(
           h,
@@ -257,10 +274,16 @@ fn VideoView::step(v : VideoView, d : SceneDriver) -> Bool {
     v.waiting = None
   }
   if awaiting {
-    return false
+    if !playing && v.waiting is Some((since, _)) {
+      v.deadline = Some(since + limit)
+    }
+    return v.api.report.set_if_changed({ ..state, buffering: true, })
   }
   let size = (tick.width, tick.height)
-  if tick.frame {
+  if tick.picture is NoPicture {
+    v.release(h)
+  }
+  if fresh {
     guard size.0 > 0 && size.1 > 0 && h.fits(size) else {
       return v.fail(h, UnsupportedFormat)
     }
@@ -288,11 +311,13 @@ fn VideoView::step(v : VideoView, d : SceneDriver) -> Bool {
   if update {
     v.progress = d.frame_ns + 250_000_000UL
   }
+  let ends = state.ends + (if at_end && !v.at_end { 1 } else { 0 })
+  v.at_end = at_end
   if at_end && v.wish.repeat && playing {
     v.control(false)
     // Negative tickets keep loop seeks distinct from both user requests
     // and late completions of earlier turns through the same source.
-    v.pending = Some((0 - state.ends - 1, 0.0))
+    v.pending = Some((0 - ends, 0.0))
   } else if at_end || !playing {
     v.suspend()
   } else if sought {
@@ -305,13 +330,17 @@ fn VideoView::step(v : VideoView, d : SceneDriver) -> Bool {
       state.time
     },
     duration: tick.duration,
-    width: if tick.frame {
+    width: if fresh {
       size.0
+    } else if v.surface is None {
+      0
     } else {
       state.width
     },
-    height: if tick.frame {
+    height: if fresh {
       size.1
+    } else if v.surface is None {
+      0
     } else {
       state.height
     },
@@ -321,7 +350,7 @@ fn VideoView::step(v : VideoView, d : SceneDriver) -> Bool {
     } else {
       state.completed
     },
-    ends: state.ends + (if at_end { 1 } else { 0 }),
+    ends,
     ended: at_end && !v.wish.repeat,
     error: None,
   })
@@ -357,12 +386,21 @@ pub fn SceneDriver::bind_video(
     last: None,
     progress: 0UL,
     waiting: None,
+    deadline: None,
+    at_end: false,
   }
   let board = self.picture_board()
   let work : PictureWork = {
     desk: None,
     suspend: () => v.suspend(),
-    ready: _ => v.active,
+    ready: d => {
+      if v.deadline is Some(due) && v.player is Some(p) {
+        d.frame_ns >= due ||
+        (p.changed)(((due - d.frame_ns + 999_999UL) / 1_000_000UL).to_int())
+      } else {
+        v.active
+      }
+    },
     settle: d => v.step(d),
     pending: _ => false,
     close: () => v.close(),
@@ -376,6 +414,7 @@ pub fn SceneDriver::bind_video(
       if board.host is Some(h) {
         v.release(h)
       }
+      v.at_end = false
       v.generation += 1
       v.pending = None
       api.report.set_if_changed(empty_video()) |> ignore
@@ -385,6 +424,7 @@ pub fn SceneDriver::bind_video(
       v.pending = Some(req)
     }
     if v.wish.paused && !w.paused && api.report.peek().error is Some(_) {
+      v.at_end = false
       v.generation += 1
       api.report.set(empty_video())
     }
@@ -403,7 +443,7 @@ pub fn SceneDriver::bind_video(
     wants: (_, _, _) => false,
     paint: (d, h, _, _) => d.show_surface(v.picture, h, v.surface),
     drop: h => v.release(h),
-    due_ns: _ => None,
+    due_ns: _ => v.deadline,
   })
   api
 }

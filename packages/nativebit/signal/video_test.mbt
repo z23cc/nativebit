@@ -37,9 +37,10 @@ fn player_probe(clipped~ : Bool = false) -> PlayerProbe {
     network_wait: false,
     ended: false,
     completed: 0,
-    frame: true,
+    picture: New,
     error: None,
   })
+  let previous = Ref(sample.val)
   let controls = []
   let seeks = []
   let polls = Ref(0)
@@ -51,7 +52,9 @@ fn player_probe(clipped~ : Bool = false) -> PlayerProbe {
       Some({
         control: (p, v, r) => controls.push((p, v, r)),
         seek: (n, t) => seeks.push((n, t)),
+        changed: _ => previous.val != sample.val,
         sample: () => {
+          previous.val = sample.val
           polls.val += 1
           sample.val
         },
@@ -221,7 +224,7 @@ test "failures are stable, distinguishable and have nonempty fallback text" {
 ///|
 test "audio commands need no decoded frame and disposal stops audio immediately" {
   let f = player_probe()
-  f.sample.val = { ..f.sample.val, frame: false, }
+  f.sample.val = { ..f.sample.val, picture: Same, }
   f.wish.set({ ..f.wish.peek(), muted: true, })
   f.tick(300UL)
   assert_eq(f.controls.last(), Some((true, 0.0, 1.0)))
@@ -279,28 +282,31 @@ test "a scrolled out video with a nonempty box never opens a player" {
 }
 
 ///|
-test "a seek with no response or no decoded frame expires and stops polling" {
-  for completed in [0, 1] {
-    let f = player_probe()
-    f.wish.set({ ..f.wish.peek(), paused: true, })
-    f.video.seek(1.0) |> ignore
-    f.sample.val = { ..f.sample.val, frame: false, completed, }
-    f.tick(100UL)
-    f.tick(10099UL)
-    assert_true(f.video.state().error is None)
-    f.tick(10100UL)
-    assert_eq(f.video.state().error, Some(MissingDecoder))
-    assert_eq(f.video.state().completed, 0)
-    assert_eq(f.closes.val, 1)
-    f.idle()
-  }
+test "a seek with no response expires and stops polling" {
+  let f = player_probe()
+  f.wish.set({ ..f.wish.peek(), paused: true, })
+  f.video.seek(1.0) |> ignore
+  f.sample.val = { ..f.sample.val, picture: Same, completed: 0, }
+  f.tick(100UL)
+  f.tick(10099UL)
+  assert_true(f.video.state().error is None)
+  f.tick(10100UL)
+  assert_eq(f.video.state().error, Some(MissingDecoder))
+  assert_eq(f.video.state().completed, 0)
+  assert_eq(f.closes.val, 1)
+  f.idle()
 }
 
 ///|
 test "metadata makes progress but a moving clock alone cannot replace a first frame" {
   let f = player_probe()
   f.wish.set({ ..f.wish.peek(), src: "/two.mp4", })
-  f.sample.val = { ..f.sample.val, generation: 2, frame: false, duration: 0.0, }
+  f.sample.val = {
+    ..f.sample.val,
+    generation: 2,
+    picture: Same,
+    duration: 0.0,
+  }
   f.tick(100UL)
   f.sample.val = { ..f.sample.val, duration: 120.0, }
   f.tick(9100UL)
@@ -316,7 +322,7 @@ test "metadata makes progress but a moving clock alone cannot replace a first fr
 ///|
 test "a new seek and resuming from hidden each start a fresh wait" {
   let f = player_probe()
-  f.sample.val = { ..f.sample.val, frame: false, }
+  f.sample.val = { ..f.sample.val, picture: Same, }
   f.video.seek(2.0) |> ignore
   f.tick(100UL)
   let n = f.video.seek(3.0)
@@ -326,7 +332,7 @@ test "a new seek and resuming from hidden each start a fresh wait" {
   f.d.set_occluded(false)
   f.tick(100000UL)
   assert_true(f.video.state().error is None)
-  f.sample.val = { ..f.sample.val, frame: true, completed: n, }
+  f.sample.val = { ..f.sample.val, picture: New, completed: n, }
   f.tick(109000UL)
   assert_eq(f.video.state().completed, n)
 }
@@ -338,7 +344,7 @@ test "a network wait allows sixty seconds and expires as a network error" {
   f.sample.val = {
     ..f.sample.val,
     generation: 2,
-    frame: false,
+    picture: Same,
     buffering: true,
     network_wait: true,
   }
@@ -349,4 +355,47 @@ test "a network wait allows sixty seconds and expires as a network error" {
   f.tick(60100UL)
   assert_eq(f.video.state().error, Some(Network))
   f.idle()
+}
+
+///|
+test "paused seek reports waiting and settles with a reused picture or sound alone" {
+  for width in [8, 0] {
+    let f = player_probe()
+    let written = f.writes.val
+    f.wish.set({ ..f.wish.peek(), paused: true, })
+    let n = f.video.seek(2.0)
+    f.sample.val = {
+      ..f.sample.val,
+      picture: if width == 0 {
+        NoPicture
+      } else {
+        Same
+      },
+      width,
+    }
+    f.tick(200UL)
+    assert_true(f.video.state().buffering)
+    assert_false(f.d.ext_needs_frame())
+    f.sample.val = { ..f.sample.val, time: 2.0, completed: n, }
+    f.tick(400UL)
+    assert_eq(f.video.state().completed, n)
+    assert_eq(f.video.state().width, width)
+    assert_false(f.video.state().buffering)
+    assert_eq(f.writes.val, written)
+    f.idle()
+  }
+}
+
+///|
+test "paused at a repeat boundary reports only one end" {
+  let f = player_probe()
+  f.wish.set({ ..f.wish.peek(), paused: true, repeat: true, })
+  f.sample.val = { ..f.sample.val, ended: true, time: 10.0, }
+  f.tick(50UL)
+  assert_eq(f.video.state().ends, 1)
+  f.wish.set({ ..f.wish.peek(), paused: false, })
+  f.tick(60UL)
+  assert_eq(f.video.state().ends, 1)
+  f.tick(70UL)
+  assert_eq(f.seeks, [(-1, 0.0)])
 }

@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <string>
 
 namespace {
@@ -35,6 +36,9 @@ struct Platform {
 class Notifications final : public IMFMediaEngineNotify {
   std::atomic<ULONG> refs{1};
  public:
+  std::mutex lock;
+  NbWinAppContext *waiting = nullptr;
+  std::atomic<bool> changed{false};
   std::atomic<int32_t> error{0};
   std::atomic<bool> seeked{false};
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **out) override {
@@ -57,6 +61,10 @@ class Notifications final : public IMFMediaEngineNotify {
 #endif
     if (event == MF_MEDIA_ENGINE_EVENT_ERROR) error = data == MF_MEDIA_ENGINE_ERR_NETWORK ? 2 : 1;
     if (event == MF_MEDIA_ENGINE_EVENT_SEEKED) seeked = true;
+    if (!changed.exchange(true)) {
+      std::lock_guard<std::mutex> guard(lock);
+      if (waiting) nb_win_window_notify_surface_changed(waiting);
+    }
     return S_OK;
   }
 };
@@ -73,6 +81,10 @@ struct Player {
   bool frame = false;
   bool remote = false;
   ~Player() {
+    if (events) {
+      std::lock_guard<std::mutex> guard(events->lock);
+      events->waiting = nullptr;
+    }
     if (engine) {
       engine->Shutdown();
       engine.Reset();
@@ -160,9 +172,21 @@ extern "C" void nb_video_seek(int64_t h, int32_t number, double seconds) {
   v->frame = false;
 }
 
+extern "C" int32_t nb_video_changed(int64_t h, int32_t delay) {
+  auto *v = video(h);
+  std::lock_guard<std::mutex> guard(v->events->lock);
+  v->events->waiting = delay < 0 ? nullptr : reinterpret_cast<NbWinAppContext *>(v->app);
+  return v->events->changed.load();
+}
+
 extern "C" int32_t nb_video_sample(int64_t h, double *out) {
   auto *v = video(h);
   auto *e = v->engine.Get();
+  {
+    std::lock_guard<std::mutex> guard(v->events->lock);
+    v->events->waiting = nullptr;
+    v->events->changed = false;
+  }
   if (v->events->error) return v->events->error.load();
   const USHORT ready = e->GetReadyState();
   const double duration = e->GetDuration();

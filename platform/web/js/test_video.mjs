@@ -65,3 +65,15 @@ test("only a settled seek can publish, and blocked play is observable", async ()
   assert.equal(api.video_read(id, 8), 3);
   dispose();
 });
+
+test("audio-only seek wakes the paused owner without a picture", () => {
+  const { api, open, dispose } = fixture();
+  const [id, el] = open();
+  el.videoWidth = el.videoHeight = 0;
+  api.video_seek(id, 1, 1);
+  el.onseeked();
+  assert.equal(api.video_read(id, 4), 1);
+  assert.equal(api.video_read(id, 5), 0);
+  assert.equal(api.video_changed(id, 500), 1);
+  dispose();
+});

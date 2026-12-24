@@ -8,6 +8,7 @@ void nb_video_control(int64_t, int32_t, double, double);
 void nb_video_seek(int64_t, int32_t, double);
 int32_t nb_video_sample(int64_t, double *);
 int32_t nb_video_place(int64_t, uint32_t, uint32_t);
+int32_t nb_video_changed(int64_t, int32_t);
 void nb_video_close(int64_t);
 
 int main(void) {
@@ -43,14 +44,15 @@ int main(void) {
     h = nb_video_open(app, raw, (int32_t)path.length);
     assert(h);
     nb_video_control(h, 0, 0.0, 1.0);
-    for (int n = 1; n <= 2; n++) {
-      nb_video_seek(h, n, n == 1 ? 1.0 : 4.0);
+    for (int n = 1; n <= 3; n++) {
+      nb_video_seek(h, n, n < 3 ? 1.0 : 4.0);
       for (int i = 0; i < 400; i++) {
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        if (!nb_video_changed(h, 10000)) continue;
         assert(!nb_video_sample(h,out));
-        if (out[4] == n && out[5]) break;
+        if (out[4] == n) break;
       }
-      assert(out[4] == n && out[5] && out[7] == (n == 2));
+      assert(out[4] == n && out[5] == 1 && out[7] == (n == 3));
       assert(nb_video_place(h,s[0],s[1]));
       if (n == 1) assert(video_pixels(app, s));
     }

@@ -5,6 +5,12 @@ export function connectVideo(context) {
   const players = new Map();
   let serial = 0;
 
+  function notify(p) {
+    if (!players.has(p.id) || p.changed) return;
+    p.changed = true;
+    if (p.timer) context.wake();
+  }
+
   function requestFrame(p) {
     if (!p.playing || doc.hidden || p.callback || !p.el.requestVideoFrameCallback) return;
     p.callback = p.el.requestVideoFrameCallback(() => {
@@ -48,6 +54,7 @@ export function connectVideo(context) {
     const p = players.get(id);
     if (!p) return;
     players.delete(id);
+    clearTimeout(p.timer);
     p.playing = false;
     control(p);
     const el = p.el;
@@ -71,14 +78,15 @@ export function connectVideo(context) {
         players.set(id, p);
         el.crossOrigin = "anonymous";
         el.playsInline = true;
-        el.onloadedmetadata = () => seek(p);
-        el.onloadeddata = el.onended = () => { p.frame = true; };
+        el.onloadedmetadata = () => { seek(p); notify(p); };
+        el.onloadeddata = el.onended = () => { p.frame = true; notify(p); };
         el.onseeked = () => {
           if (el.seeking) return;
           p.completed = p.request;
+          notify(p);
           p.frame = true;
         };
-        el.onerror = () => { p.error = el.error?.code === 2 ? 2 : 1; };
+        el.onerror = () => { p.error = el.error?.code === 2 ? 2 : 1; notify(p); };
         el.src = url.href;
         return id;
       },
@@ -103,6 +111,20 @@ export function connectVideo(context) {
         p.target = target;
         seek(p);
       },
+      video_changed(id, delay) {
+        const p = players.get(id);
+        if (!p) return 0;
+        if (delay < 0) {
+          clearTimeout(p.timer);
+          p.timer = 0;
+        } else if (!p.timer && !p.changed) {
+          p.timer = setTimeout(() => {
+            p.timer = 0;
+            if (players.has(id)) context.wake();
+          }, delay);
+        }
+        return +!!p.changed;
+      },
       video_read(id, field) {
         const p = players.get(id);
         if (!p) return field === 8 ? 4 : 0;
@@ -113,13 +135,20 @@ export function connectVideo(context) {
           case 2: return el.currentTime;
           case 3: return Number.isFinite(el.duration) ? el.duration : 0;
           case 4: return p.completed;
-          case 5: return +(el.readyState >= 2 && !el.seeking && !doc.hidden &&
-            (p.frame || (!el.requestVideoFrameCallback && p.shown !== el.currentTime)));
+          case 5:
+            if (!el.videoWidth || !el.videoHeight) return 0;
+            if (el.readyState >= 2 && !el.seeking && !doc.hidden &&
+                (p.frame || (!el.requestVideoFrameCallback && p.shown !== el.currentTime))) return 1;
+            return p.shown == null ? 0 : 2;
           case 6:
             if (el.readyState >= 3) return 0;
             return el.networkState === 2 && !el.src.startsWith("blob:") ? 2 : 1;
           case 7: return +el.ended;
-          default: return p.error;
+          default:
+            clearTimeout(p.timer);
+            p.timer = 0;
+            p.changed = false;
+            return p.error;
         }
       },
       video_place(id, sid, gen) {

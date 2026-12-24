@@ -96,6 +96,7 @@ pub fn[A] SignalWebEntry::push_ime_marked(Self[A], String, Int32, Int32, Int32, 
 pub fn[A] SignalWebEntry::push_ime_unmark(Self[A]) -> Unit
 pub fn[A] SignalWebEntry::push_key(Self[A], Int32, Int32, Int32, Int32, String, String, Int32, Int32) -> Int32
 pub fn[A] SignalWebEntry::push_paste(Self[A], String, html? : String, bare? : Bool) -> Unit
+pub fn[A] SignalWebEntry::push_png(Self[A], String, Int32) -> Unit
 pub fn[A] SignalWebEntry::push_pointer(Self[A], Float, Float, Int32, Int32, Int32, Int32) -> Unit
 pub fn[A] SignalWebEntry::push_scroll(Self[A], Float, Float, Float, Float, Int32, Int32, Int32, Int32) -> Unit
 pub fn[A] SignalWebEntry::push_window_focus(Self[A], Bool) -> Unit
@@ -103,6 +104,7 @@ pub fn[A] SignalWebEntry::stat(Self[A], Int32) -> Int32
 pub fn[A] SignalWebEntry::step(Self[A], Double, Float, Float, Float) -> Int32
 pub fn[A] SignalWebEntry::sync_input(Self[A], Double) -> Int32
 pub fn[A] SignalWebEntry::takes_html(Self[A]) -> Bool
+pub fn[A] SignalWebEntry::takes_png(Self[A]) -> Bool
 pub fn[A] SignalWebEntry::with_surfaces((A) -> @runtime_abi.RuntimeHost, images? : &@engine.ImagePort, effects? : &@engine.EffectPort, outlines? : (String, String, FixedArray[Double], Bool) -> FixedArray[Double], fonts? : (@web_core.WebTextShaper) -> WebFonts) -> Self[A]
 
 type SignalWebExtEntry[A]

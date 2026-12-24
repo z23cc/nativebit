@@ -641,6 +641,32 @@ function testExtensions() {
   u32(16, 17);
   u32(20, 3);
   u32(24, bytes.length);
+  const visual = packet(80 + 3 * 32, "NBEX");
+  visual.u16(6, 3);
+  visual.u32(12, 8192 | 4);
+  visual.u32(20, 1);
+  visual.u32(24, visual.bytes.length);
+  visual.u32(36, 3);
+  visual.u32(40, 23);
+  visual.u32(44, 51);
+  visual.u32(48, 65535);
+  const decode = records => {
+    const command = { tag: 2, words: [2,0,1] };
+    records.forEach(([op,kind,s],i) => {
+      visual.u32(84+i*32,op);
+      visual.u32(88+i*32,kind);
+      visual.f32(100+i*32,s);
+    });
+    decodeExt(visual.bytes, null, {commands:[command]});
+    return command;
+  };
+  const smooth=[2,0,.5], tone=[9,1,-2], invert=[3,7,.25];
+  const command = decode([smooth,tone,invert]);
+  assert.deepEqual(command.tone, [-2,1]);
+  assert.deepEqual(command.ops, [[7,.25,0,0,0]]);
+  for (const bad of [[smooth,invert,tone],[smooth,tone,tone],[tone,smooth,invert]]) {
+    assert.throws(() => decode(bad), RangeError);
+  }
   const clip = 32;
   u32(clip + 4, 1);
   [1, 2, 64, 24, 2.5, 3.5, 4.5, 5.5].forEach((value, i) => f32(clip + 8 + i * 4, value));

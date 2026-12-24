@@ -37,19 +37,29 @@ pub fn Scene::set_corner_smoothing(
 }
 
 ///|
-fn SidecarEncoder::bend(self : SidecarEncoder, i : Int32, s : Float) -> Unit {
-  if self.visual.length() < 32768 {
-    self.req_caps = self.req_caps | host_cap_visual
-    self.visual.append([
-      i.reinterpret_as_uint(),
-      2U,
-      0U,
-      0U,
-      0U,
-      s.reinterpret_as_uint(),
-      0U,
-      0U,
-    ])
+fn SidecarEncoder::visual_param(
+  self : SidecarEncoder,
+  i : Int32,
+  s : Float,
+  kind? : UInt32,
+) -> Unit {
+  let a = self.visual
+  let n = a.length()
+  guard n < 32768 else { return }
+  self.req_caps = self.req_caps | host_cap_visual
+  // Smoothing is emitted after a node's quads, so it can precede their tone record.
+  let before = kind is None &&
+    n >= 8 &&
+    a[n - 7] == 9U &&
+    a[n - 8] >= i.reinterpret_as_uint()
+  let op = if kind is None { 2U } else { 9U }
+  let cmd = i.reinterpret_as_uint()
+  let tag = kind.unwrap_or(0U)
+  a.append([cmd, op, tag, 0U, 0U, s.reinterpret_as_uint(), 0U, 0U])
+  if before {
+    for j in n..<(n + 8) {
+      a.swap(j, j - 8)
+    }
   }
 }
 
@@ -72,8 +82,43 @@ fn PacketEncoder::end_curve(
     self.flush_quad_range()
     for j in i..<self.cmds.length() {
       if self.cmds[j] is DrawQuadRange(_, _) {
-        side.bend(j, s)
+        side.visual_param(j, s)
       }
     }
   }
+}
+
+///|
+#derive(Eq)
+pub(all) enum Tone {
+  Raw
+  Reinhard
+  Aces
+}
+
+///|
+pub fn Scene::set_tone(
+  self : Scene,
+  id : StableId,
+  ev : Float,
+  curve : Tone,
+) -> Bool {
+  guard self.is_valid(id) && ev.is_finite() && ev.abs() <= 24 else {
+    return false
+  }
+  guard !(self.kinds[id.idx] is Text) else { return false }
+  let k = match curve {
+    Raw => 0U
+    Reinhard => 1U
+    Aces => 2U
+  }
+  let ink : InkStyle? = if ev == 0 && k == 0U {
+    None
+  } else {
+    Some({
+      clip: (c, _) => c,
+      emit: (_, side, _, ord, _) => side.visual_param(ord, ev, kind=k),
+    })
+  }
+  self.change_visual(id, v => { ..v, ink, })
 }

@@ -117,6 +117,7 @@ flat in float lineWidth;
 uniform bool inset, borderFill;
 uniform vec2 textOrigin;
 uniform highp sampler2D image;
+uniform vec2 tone;
 uniform vec4 adjustment, blurSource, tint;
 uniform int fillCount, fillKind;
 uniform vec4 stops[8], fill;
@@ -124,7 +125,7 @@ uniform float offsets[8], fill4;
 out vec4 pixel;
 
 float sat(float f) { return clamp(f, 0.0, 1.0); }
-)glsl" NB_CURVE_SHADER R"glsl(
+)glsl" NB_CURVE_SHADER NB_TONE(vec3) R"glsl(
 uniform vec4 fx[29];
 uniform highp sampler2D other, pathMask;
 #define float2 vec2
@@ -254,6 +255,7 @@ vec4 picture(vec2 p, vec4 bg) {
     uv = p / size;
   } else if ((mode & 2) != 0) uv = fract(p / size);
   vec4 c = sampleImage(uv, size);
+  if (c.a > 0.0) c.rgb = nbTone(c.rgb/c.a,tone.x,tone.y)*c.a;
   if (adjustment.w > 0.0 && c.a > 0.0) {
     vec3 l = clamp(c.rgb / c.a, 0.0, 1.0);
     vec3 rgb = mix(1.055 * pow(l, vec3(1.0/2.4)) - 0.055, 12.92*l, lessThanEqual(l, vec3(0.0031308)));

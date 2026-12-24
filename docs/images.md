@@ -464,6 +464,20 @@ Y 复制给 RGB，缺少的 A 为 1。`chromaticities` 按文件顺序提供红�
 接受 RGB 或 Y，可带 A。支持 NONE、RLE、ZIPS、ZIP、PIZ。其他压缩方式以 `Unsupported` 给出名称。
 上限为 1 MiB 文件头、256 项属性、16 Mi 像素、256 MiB 原始通道数据、262144 个全分辨率块。每块最多展开到 64 MiB 和压缩大小的 1024 倍。
 
+### 在查看器中比较曝光
+
+调用 `@wide.load_exr(driver, scope, bytes, done, now_us~)`。驱动在输入处理后的绘制准备阶段分批解码、转换，
+下一轮调用一次 `done(Ok(frame))` 或 `done(Err(error))`。释放作用域会取消任务且不再回调。
+可选的 `now_us` 返回单调递增的微秒数，提供后每轮还会在工作单元间检查 1.5 ms 预算。
+分配整张图的缓冲区、首次上传和 GPU 提交都不能中途让出。
+
+用 `@widgets.MediaItem::exr(frame, alt="雾", tone=() => (ev.get(), Aces))` 构造查看项。
+曝光是有限的 −24 至 24 EV，曲线可选 `Raw`、`Reinhard`、`Aces`，默认原样。只改曝光不重新上传。
+指针移入图像后，图注按缩放、平移和数据窗口原点显示文件坐标与原始线性 RGBA。移出后恢复说明。
+显示副本按预乘数据解释，用文件的色度坐标转成线性 sRGB，缺省采用 Rec.709 原色，清理非有限值。
+采样后先去预乘、乘以 2 的 EV 次方，按分量映射，再预乘。Reinhard 和 ACES 近似会先去掉负值。
+Web 须接入下节的 wide 模块才能调色，优先使用 WebGL 2，缺少时在 CPU 上计算。目录的 Media 页有三条曲线对照。
+
 ## 广色域窗口
 
 在每个窗口的根作用域调用一次 `let display = @wide.request(driver, scope, () => Hdr)`。

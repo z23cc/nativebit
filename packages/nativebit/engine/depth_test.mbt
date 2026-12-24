@@ -158,24 +158,36 @@ test "retiring another history group keeps this group's last accepted picture" {
 }
 
 ///|
-test "filter, path, picture and projection have one order" {
+test "filter, path, picture and projection enclose a tone-mapped surface in order" {
   let (s, p, id) = direct_ext_scene()
   let mask = @engine.PathClip::new([[(0, 0), (1, 0), (0, 1)]])
   assert_true(s.set_group(id, @engine.Group::new(mask~, filters=[Invert(0.2)])))
   assert_true(s.set_perspective(p, 500))
   assert_true(s.set_pose(id, Some(card_pose(30))))
   assert_true(s.set_picture_program(id, 1, 1, 0, 1, [80, 40, 0, 1]))
+  assert_true(
+    s.set_node_surface(
+      id,
+      Some({
+        surface: { id: 1U, gen: 1U, },
+        fit: Stretch,
+        straight_alpha: false,
+      }),
+    ),
+  )
+  assert_true(s.set_tone(id, -2, Reinhard))
   let (base, side, caps) = fill_frame(s)
   ignore(@engine.decode_sidecar_ext(base, side, caps))
-  let off = side.length() - 256
-  assert_eq(Array::makei(8, i => side[off + 32 * i + 4].to_int()), [
-    3, 4, 4, 4, 7, 8, 5, 6,
+  let off = side.length() - 288
+  assert_eq(Array::makei(9, i => side[off + 32 * i + 4].to_int()), [
+    3, 4, 4, 4, 7, 8, 5, 6, 9,
   ])
   for
     order in [
       [1, 2, 3, 0, 4, 5, 6, 7],
       [0, 4, 5, 1, 2, 3, 6, 7],
       [0, 1, 2, 3, 6, 7, 4, 5],
+      [8, 0, 1, 2, 3, 4, 5, 6, 7],
     ] {
     let bad = side.copy()
     for i, j in order {

@@ -1965,6 +1965,22 @@ int main() {
     uint16_t got[4]{};
     CHECK(nb_test_float_pixel(fpTarget, 13, 23, got));
     CHECK(std::memcmp(got, rgba, 8) == 0);
+    const uint16_t wanted[][4] = {{0x3c00,0xac00,0x3000,0x3c00},
+                                 {0x3800,0,0x2f1c,0x3c00}, {0x3a6e,0,0x3176,0x3c00}};
+    test.caps |= NB_CAP_VISUAL;
+    test.visual_count = 2;
+    test.visual[0].op = 2;
+    test.visual[0].sigma = .5f;
+    test.visual[1].op = 9;
+    test.visual[1].sigma = -2;
+    for (unsigned kind = 0; kind < 3; ++kind) {
+      test.visual[1].start = kind;
+      CHECK(nb_bt_submit(&test, fpTarget) == NB_SUBMIT_ACCEPTED);
+      CHECK(nb_test_float_pixel(fpTarget, 13, 23, got));
+      for (int k = 0; k < 4; k++) CHECK(abs((int)got[k] - wanted[kind][k]) <= 1);
+    }
+    test.visual[1].sigma = 25;
+    CHECK(nb_bt_submit(&test, fpTarget) != NB_SUBMIT_ACCEPTED);
     Microsoft::WRL::ComPtr<ID3D11InfoQueue> messages;
     nb_win_surface_device(app).As(&messages);
     if (messages) messages->ClearStoredMessages();

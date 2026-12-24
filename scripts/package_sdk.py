@@ -411,6 +411,7 @@ REQUIRED = {
     "platform/web/effects.mjs",
     "platform/web/box_effects.mjs",
     "platform/web/wide.mjs",
+    "packages/nativebit/wide/exr.mbt",
     *(f"packages/nativebit/{folder}/{name}" for folder in ("platform/wide", "wide") for name in ("moon.pkg", "wide.mbt")),
     "platform/web/text_outlines.mjs",
     "packages/nativebit/platform/web_signal/surface_entry.mbt",

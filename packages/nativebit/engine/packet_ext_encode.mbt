@@ -630,6 +630,7 @@ fn[H : HostPass] Scene::encode_node_ext(
       self.draw_surface(
         pk,
         surface_opt,
+        ink,
         watch,
         quad,
         eff_opacity,
@@ -899,7 +900,7 @@ fn[H : HostPass] Scene::encode_node_ext(
         active_rclips.push(Float::from_double(ir_bl / scale_d))
         active_rclips.push(curve)
         if curve > 0 {
-          sidecar.bend(clip_ord.reinterpret_as_int(), curve)
+          sidecar.visual_param(clip_ord.reinterpret_as_int(), curve)
         }
         pushed_rclip = true
       }
@@ -976,7 +977,7 @@ fn[H : HostPass] Scene::encode_node_ext(
             (effect.emit)(
               enc,
               sidecar,
-              sp,
+              Some(sp),
               first_cmd,
               Float::from_double(text_px_per_pt(m, scale_d)),
             )
@@ -1092,6 +1093,7 @@ fn Scene::draw_surface(
   self : Scene,
   pk : UInt64,
   surface_opt : SurfaceSpec?,
+  ink : InkStyle?,
   watch : DrawnWatch?,
   quad : NbQuad,
   eff_opacity : Float,
@@ -1140,6 +1142,9 @@ fn Scene::draw_surface(
             spec.wire_flags() | surface_nearest
           } else {
             spec.wire_flags()
+          }
+          if ink is Some(effect) {
+            (effect.emit)(enc, sidecar, None, ord, 1)
           }
           sidecar.req_caps = sidecar.req_caps | need
           if (effective_caps & host_cap_picture_matrix) != 0U &&

@@ -1,7 +1,7 @@
 ///|
 priv struct InkStyle {
   clip : (PixelClip, Float) -> PixelClip
-  emit : (PacketEncoder, SidecarEncoder, ShapedParagraph, Int32, Float) -> Unit
+  emit : (PacketEncoder, SidecarEncoder, ShapedParagraph?, Int32, Float) -> Unit
 }
 
 ///|
@@ -54,6 +54,7 @@ pub fn Scene::set_text_shadows(
         { x0: c.x0 - d, x1: c.x1 + d, y0: c.y0 - d, y1: c.y1 + d, }
       },
       emit: (enc, side, sp, first, k) => {
+        guard sp is Some(sp) else { return }
         for ci in first..<enc.cmds.length() {
           guard enc.cmds[ci] is DrawShape(_, li, _, _, _, _, _, _) else {
             continue

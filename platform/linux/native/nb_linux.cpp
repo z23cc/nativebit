@@ -147,7 +147,7 @@ struct Device : Textures {
   GLuint shader = 0, instances = 0, clips = 0;
   struct {
     GLint viewport, inset, shadowOnly, spread, stroke, steps, blurSource, tint;
-    GLint mode, opacity, matrix, textOrigin, borderFill;
+    GLint mode, opacity, tone, matrix, textOrigin, borderFill;
     GLint fill, fill4, fillKind, offsets, stops, fillCount;
   } u{};
   unsigned generation = 0;
@@ -239,6 +239,7 @@ struct Device : Textures {
     u.borderFill = glGetUniformLocation(shader, "borderFill");
     u.mode = glGetUniformLocation(shader, "mode");
     u.opacity = glGetUniformLocation(shader, "opacity");
+    u.tone = glGetUniformLocation(shader,"tone");
     u.matrix = glGetUniformLocation(shader, "adjustment");
     u.viewport = glGetUniformLocation(shader, "viewport");
     u.inset = glGetUniformLocation(shader, "inset");
@@ -695,6 +696,8 @@ int Target::submit(const Packet &p, bool spill) {
           glUniform1f(gpu.u.opacity, e.p[2] / 65535.f);
           float m[3];
           std::memcpy(m, e.p + 5, sizeof(m));
+          auto tone = nb_tone(nb_effects(p.extra,p.sidecar),i);
+          glUniform2f(gpu.u.tone,tone.sigma,float(tone.start));
           glUniform4f(gpu.u.matrix, m[0], m[1], m[2], float(e.p[4]));
         }
       }

@@ -14,7 +14,7 @@ function replaceGlobal(t, name, value) {
   });
 }
 
-function surfaces(t, { made = [], without = () => false } = {}) {
+function surfaces(t, { made = [], wide, without = () => false } = {}) {
   const uploads = [];
   class Canvas extends EventTarget {
     constructor(width, height) {
@@ -34,7 +34,7 @@ function surfaces(t, { made = [], without = () => false } = {}) {
   replaceGlobal(t, "OffscreenCanvas", Canvas);
   const canvas = new Canvas(40, 30);
   const wake = t.mock.fn();
-  const renderer = createRenderer(canvas, {}, wake);
+  const renderer = createRenderer(canvas, {}, wake, undefined, wide);
   t.after(() => renderer.dispose());
   return { canvas, renderer, port: renderer.imports, uploads, wake };
 }
@@ -58,6 +58,27 @@ test("surface uploads convert premultiplied BGRA to straight RGBA at the request
   port.surface_release(id, gen);
   assert.equal(port.surface_is_alive(id, gen), 0);
   assert.equal(port.surface_resize(id, gen, 1, 1), 0);
+});
+
+test("a linear texture is released once on matching release, context loss or disposal", t => {
+  const release = t.mock.fn();
+  const { port, canvas, renderer } = surfaces(t, {wide: {
+    context: c => c.getContext("2d"),
+    imports: (_, __, make, install) => ({ upload: () => install({canvas:make(1,1),release}) }),
+  }});
+  const id = Number(port.upload() & 0xffffffffn), gen = port.surface_device();
+  port.surface_release(id, gen + 1);
+  assert.equal(release.mock.callCount(), 0);
+  port.surface_release(id, gen);
+  port.surface_release(id, gen);
+  assert.equal(release.mock.callCount(), 1);
+  port.upload();
+  canvas.dispatchEvent(new Event("contextrestored"));
+  assert.equal(release.mock.callCount(), 2);
+  port.upload();
+  renderer.dispose();
+  renderer.dispose();
+  assert.equal(release.mock.callCount(), 3);
 });
 
 test("page surfaces survive app writes, releases and context restoration", t => {

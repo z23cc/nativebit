@@ -1,4 +1,5 @@
 import {
+  "z23cc/nativebit/exr",
   "z23cc/nativebit/signal",
   "z23cc/nativebit/engine",
   "moonbitlang/core/debug",
@@ -7,4 +8,5 @@ import {
 
 import {
   "z23cc/nativebit" @nb,
+  "moonbitlang/core/encoding/base64",
 } for "wbtest"

@@ -170,6 +170,56 @@ fn media_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
   media_viewer_section(d, sc, page)
   zoom_section(d, sc, page)
   pdf_example(d, sc, page)
+  d.section(
+    sc,
+    page,
+    "OpenEXR",
+    "Compare raw, Reinhard and ACES. Point at a sample to read its linear value.",
+    body => {
+      let items = sc.signal(([] : Array[@widgets.MediaItem]))
+      let open = sc.signal(d.open == "exr")
+      let index = sc.signal(0)
+      @wide.load_exr(
+        d.ui.driver,
+        sc,
+        @base64.decode_lossy(
+          "di8xAQIAAABjaGFubmVscwBjaGxpc3QANwAAAEIAAQAAAAAAAAABAAAAAQAAAEcAAQAAAAAAAAABAAAAAQAAAFIAAQAAAAAAAAABAAAAAQAAAABjb21wcmVzc2lvbgBjb21wcmVzc2lvbgABAAAAA2RhdGFXaW5kb3cAYm94MmkAEAAAAAAAAAAAAAAAfwAAAC8AAABkaXNwbGF5V2luZG93AGJveDJpABAAAAAAAAAAAAAAAH8AAAAvAAAAbGluZU9yZGVyAGxpbmVPcmRlcgABAAAAAHBpeGVsQXNwZWN0UmF0aW8AZmxvYXQABAAAAAAAgD9zY3JlZW5XaW5kb3dDZW50ZXIAdjJmAAgAAAAAAAAAAAAAAHNjcmVlbldpbmRvd1dpZHRoAGZsb2F0AAQAAAAAAIA/AFEBAAAAAAAA5gEAAAAAAAB7AgAAAAAAAAAAAACNAAAAeF7t0rENAkEUQ0GKpARKoAACyqBYYm/ixCLgZrInOdmvvb0AAAAAAIB/8zn6/eN+HN32634e3fbrvh/d9ut2/9T263b/1Pbrdv/U9ut2/9T263b/1Pbrdv/U9ut2/9T263b/1Pbrdv/U9ut2/9T263b/1Pbrvvr7/b/U9ut2/9T263b/1Pbr/gJhhgEhEAAAAI0AAAB4Xu3SsQ0CMBRDQYZkBEZgAArGYFhqp3FjgQR33ZPc5CuXBwAAAAAA8GteRz8/3Pej237d16Pbft23o9t+3e6f2n7d7p/aft3un9p+3e6f2n7d7p/aft3un9p+3f9+/39/v/+X2n7d7p/aft3un9p+3e6f2n7d7p/aft3un9p+3e6f2n7d377/G2GGASEgAAAAjAAAAHhe7dCxCUJBFERRi7QES7AAA8uxSOPZZJLBD3JOdmHgsXt7AQAAAAAA/+Zz9PvHfT+67df9OLrt1/08uu3X7f9T26/b/6e2X7f/T22/7qvf735q+3W7n9p+3e6ntl+3+6nt1+1+avt1u5/aft3up7Zft/up7dftfmr7dbuf2n7d7qe2X/fV978hlQEx",
+        ),
+        result => {
+          if result is Ok(f) {
+            items.set(
+              [
+                ("Raw", @engine.Raw),
+                ("Reinhard", @engine.Reinhard),
+                ("ACES", @engine.Aces),
+              ].map(pair => {
+                @widgets.MediaItem::exr(f, alt=pair.0, tone=() => (0, pair.1))
+              }),
+            )
+          }
+        },
+      )
+      d.ui.button(
+        sc,
+        body,
+        304780UL,
+        () => "Compare curves",
+        () => open.set(true),
+        enabled=() => !items.get().is_empty(),
+      )
+      |> ignore
+      d.ui.media_viewer(
+        sc,
+        304781UL,
+        () => open.get(),
+        () => items.get(),
+        () => index.get(),
+        i => index.set(i),
+        _ => open.set(false),
+      )
+      |> ignore
+    },
+  )
 }
 
 ///|

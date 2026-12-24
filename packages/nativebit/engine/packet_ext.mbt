@@ -703,7 +703,12 @@ pub fn decode_sidecar_ext(
       guard ord >= 0 && ord >= prev && ord < base.cmds.length() else {
         raise InvalidEntryPayload(i)
       }
-      if word(1) == 3U || word(1) == 4U || word(1) == 5U || word(1) == 7U {
+      // Surface: smoothing (2), tone (9), filters (3). Group: 2, 3, path (4), picture (7/8), projection (5/6).
+      if word(1) == 3U ||
+        word(1) == 4U ||
+        word(1) == 5U ||
+        word(1) == 7U ||
+        word(1) == 9U {
         if ord != prev {
           vertices = 0
         }
@@ -716,6 +721,21 @@ pub fn decode_sidecar_ext(
         }
         while owner < entry_count_i && field(0) < word(0) {
           owner += 1
+        }
+        if word(1) == 9U {
+          guard owner < entry_count_i &&
+            field(0) == word(0) &&
+            field(4) == ext_kind_surface_quad &&
+            (ord != prev || pkt_read_u32_le(sidecar_bytes, off - 28) == 2U) &&
+            base.cmds[ord] is DrawQuadRange(_, 1U) &&
+            word(2) <= 2U &&
+            f(5).abs() <= 24 &&
+            (word(3) | word(4) | word(6) | word(7)) == 0U else {
+            raise InvalidEntryPayload(i)
+          }
+          count = 0
+          prev = ord
+          continue
         }
         if word(1) == 7U {
           skip = valid_picture(word, (slen - off) / 32)

@@ -191,7 +191,7 @@ Varying vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
   return output;
 }
 
-)hlsl" NB_CURVE_SHADER R"hlsl(
+)hlsl" NB_CURVE_SHADER NB_TONE(float3) R"hlsl(
 float sdf(float2 p, float2 half_size, float4 radii, float bend) {
   float2 pair = p.x > 0.0 ? radii.yz : radii.xw;
   float radius = clamp(p.y > 0.0 ? pair.y : pair.x, 0.0, min(half_size.x, half_size.y));
@@ -648,6 +648,8 @@ float4 ps_surface(Varying input) : SV_Target {
     result = premul(fill, coverage);
   } else {
     float4 c = sample_surface(uv, q);
+    if (c.a > 0 && (q.shadow_dx != 0 || q.shadow_dy != 0))
+      c.rgb = nbTone(c.rgb/c.a,q.shadow_dx,q.shadow_dy)*c.a;
     if ((q.uv.w==1 || q.uv.w==3) && c.a>0) {
       float3 lin = saturate(c.rgb / c.a);
       float3 rgb = lin > 0.0031308 ? 1.055 * pow(lin, 1.0 / 2.4) - 0.055 : 12.92 * lin;
@@ -1422,6 +1424,9 @@ bool prepare_draws(NbWinAppContext *app, const Packet &p, FrameDraws &frame,
         draw.quad = record<NbQuad>(p.quads, cmd.w1);
         draw.texture_size[0] = static_cast<float>(slot.target.width);
         draw.texture_size[1] = static_cast<float>(slot.target.height);
+        const auto tone = nb_tone(nb_effects(p.extra,p.sidecar),i);
+        draw.quad.shadow_offset_x = tone.sigma;
+        draw.quad.shadow_offset_y = float(tone.start);
         draw.opacity = opacity(e.p[2]);
         draw.mode = e.p[3] | ((e.p[3] & NB_SURFACE_NEAREST) ? 4U : 0U);
         if (e.p[4]) {

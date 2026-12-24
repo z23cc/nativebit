@@ -4,6 +4,7 @@
 /// `thumb` is a small copy for the strip, which draws the picture's number without one: the full
 /// pictures are not loaded for it.
 struct MediaItem {
+  linear : (@wide.Frame, () -> (Float, @engine.Tone))?
   source : @signal.ImageSource
   alt : String
   caption : String
@@ -17,7 +18,16 @@ pub fn MediaItem::new(
   caption~ : String = "",
   thumb? : @signal.ImageSource,
 ) -> MediaItem {
-  { source, alt, caption, thumb, }
+  { source, alt, caption, thumb, linear: None, }
+}
+
+///|
+pub fn MediaItem::exr(
+  frame : @wide.Frame,
+  alt~ : String,
+  tone~ : () -> (Float, @engine.Tone) = () => (0, Raw),
+) -> MediaItem {
+  { ..MediaItem::new(Key(""), alt~, caption=alt), linear: Some((frame, tone)), }
 }
 
 ///|
@@ -198,9 +208,11 @@ pub fn Ui::media_viewer(
         pad_l: 4.0,
         pad_r: 4.0,
       })
+      let sample = s.signal("")
       @signal.show_in(s, frame, () => count.get() > 0, t => {
         self.media_stage(
           t, frame, key, view, item, current, name, loaded, cache, max_side, pixelated,
+          sample,
         )
       })
       @signal.show_in(s, frame, () => count.get() == 0, t => {
@@ -208,7 +220,12 @@ pub fn Ui::media_viewer(
       })
       self.media_caption(s, panel, key, () => {
         match item(current.get()) {
-          Some(i) => i.caption
+          Some(i) =>
+            if i.linear is Some(_) && sample.get() != "" {
+              sample.get()
+            } else {
+              i.caption
+            }
           None => ""
         }
       })
@@ -256,6 +273,7 @@ fn Ui::media_stage(
   cache : @signal.ImageCache?,
   max_side : Int32?,
   pixelated : Bool,
+  sample : @signal.Signal[String],
 ) -> @signal.NodeHandle {
   let driver = self.driver
   let natural : @signal.Signal[(Float, Float)?] = sc.signal(None)
@@ -273,6 +291,37 @@ fn Ui::media_stage(
         justify_content: Center,
         flex_shrink: 0.0,
       })
+      let linear = () => item(current.get()).bind(i => i.linear)
+      @signal.show_in(s, picture, () => linear() is Some(_), t => {
+        let node = self.new_box(
+          t,
+          0UL,
+          layout=@engine.LayoutStyle::default()
+            .with_w(Pct(100))
+            .with_h(Pct(100)),
+        )
+        @wide.bind(driver, node, () => linear().map(p => p.0.pixels))
+        let pointer = driver.watch_pointer(node)
+        t.effect(() => {
+          guard linear() is Some((_, tone)) else { return }
+          let (ev, curve) = tone()
+          driver.scene().set_tone(node.id(), ev, curve) |> ignore
+        })
+        t.effect(() => {
+          let value = if linear() is Some((f, _)) && pointer() is Some((u, v)) {
+            let x = f.image.x + u.to_int()
+            let y = f.image.y + v.to_int()
+            match f.image.pixel(x, y) {
+              Some((r, g, b, a)) => "(\{x}, \{y})  RGBA  \{r}  \{g}  \{b}  \{a}"
+              None => ""
+            }
+          } else {
+            ""
+          }
+          sample.set_if_changed(value) |> ignore
+        })
+        node
+      })
       let status = driver.bind_image(
         picture,
         () => {
@@ -286,19 +335,20 @@ fn Ui::media_stage(
         max_side?,
       )
       s.effect(() => {
-        let size = match status() {
-          Shown(info) =>
-            Some(
-              (Float::from_int(info.width_px), Float::from_int(info.height_px)),
-            )
+        let size = (match (linear(), status()) {
+          (Some((f, _)), _) => Some((f.image.width, f.image.height))
+          (_, Shown(info)) => Some((info.width_px, info.height_px))
           _ => None
-        }
+        }).map(s => (Float::from_int(s.0), Float::from_int(s.1)))
         natural.set_if_changed(size) |> ignore
         loaded.set_if_changed(size is Some(_)) |> ignore
       })
       driver.set_ax_role(picture, Some(Image)) |> ignore
       self.bind_ax_label(s, picture, () => name.get())
       let words = s.memo(() => {
+        if linear() is Some(_) {
+          return ""
+        }
         match status() {
           Shown(_) => ""
           Loading(_) => self.word(LoadingPicture, "Loading…")

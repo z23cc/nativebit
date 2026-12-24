@@ -1010,6 +1010,23 @@ int main(void) {
       uint16_t got[4] = {0};
       [t.colorTexture getBytes:got bytesPerRow:8 fromRegion:MTLRegionMake2D(13,23,1,1) mipmapLevel:0];
       CHECK(memcmp(got, rgba, 8) == 0);
+      const uint16_t wanted[][4] = {{0x3c00,0xac00,0x3000,0x3c00},
+                                   {0x3800,0,0x2f1c,0x3c00}, {0x3a6e,0,0x3176,0x3c00}};
+      test.caps |= NB_CAP_VISUAL;
+      test.visual_count = 2;
+      test.visual[0].op = 2;
+      test.visual[0].sigma = .5f;
+      test.visual[1].op = 9;
+      test.visual[1].sigma = -2;
+      for (unsigned kind = 0; kind < 3; ++kind) {
+        test.visual[1].start = kind;
+        CHECK(nb_bt_submit(&test, off) == NB_SUBMIT_ACCEPTED);
+        [t.lastCB waitUntilCompleted];
+        [t.colorTexture getBytes:got bytesPerRow:8 fromRegion:MTLRegionMake2D(13,23,1,1) mipmapLevel:0];
+        for (int k = 0; k < 4; k++) CHECK(abs((int)got[k] - wanted[kind][k]) <= 1);
+      }
+      test.visual[1].sigma = 25;
+      CHECK(nb_bt_submit(&test, off) != NB_SUBMIT_ACCEPTED);
       CHECK(check_wide_scene(appH, off, key, read_float_scene));
       nb_host_surface_destroy(appH,e->p[0],e->p[1]);
       nb_host_offscreen_destroy(off);

@@ -1012,6 +1012,7 @@ test "only application text remains in Latin script across the catalog" {
       #|AVIF …
       #|WebP …
       #|Glacier
+      #|OpenEXR
       #|JPEG XL …
       #|Pixel art
       #|Pressed 0
@@ -1026,6 +1027,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Media viewer
       #|Zoom and pan
       #|Barbara Liskov
+      #|Compare curves
       #|Harbour at dawn
       #|Smoothed lighthouse
       #|Edit me at any scale
@@ -1039,6 +1041,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Initials show while it loads and when it cannot be shown.
       #|Drag or scroll to move. Ctrl or Command with the wheel zooms.
       #|The same animated PNG, enlarged with smoothing and with sharp pixels.
+      #|Compare raw, Reinhard and ACES. Point at a sample to read its linear value.
       #|== svg ==
       #|Zoom
       #|80 pt

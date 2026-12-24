@@ -180,3 +180,42 @@ test "the strip comes with a wide window, loads nothing and picks a picture" {
   m.frames()
   assert_eq(thumbs().length(), 0)
 }
+
+///|
+test "an EXR caption reads original linear data only over the fitted image" {
+  let m = media_fx(0)
+  let bytes = @base64.decode_lossy(
+    "di8xAQIAAABjaGFubmVscwBjaGxpc3QANwAAAEIAAQAAAAAAAAABAAAAAQAAAEcAAQAAAAAAAAABAAAAAQAAAFIAAQAAAAAAAAABAAAAAQAAAABjb21wcmVzc2lvbgBjb21wcmVzc2lvbgABAAAAA2RhdGFXaW5kb3cAYm94MmkAEAAAAAAAAAAAAAAAfwAAAC8AAABkaXNwbGF5V2luZG93AGJveDJpABAAAAAAAAAAAAAAAH8AAAAvAAAAbGluZU9yZGVyAGxpbmVPcmRlcgABAAAAAHBpeGVsQXNwZWN0UmF0aW8AZmxvYXQABAAAAAAAgD9zY3JlZW5XaW5kb3dDZW50ZXIAdjJmAAgAAAAAAAAAAAAAAHNjcmVlbldpbmRvd1dpZHRoAGZsb2F0AAQAAAAAAIA/AFEBAAAAAAAA5gEAAAAAAAB7AgAAAAAAAAAAAACNAAAAeF7t0rENAkEUQ0GKpARKoAACyqBYYm/ixCLgZrInOdmvvb0AAAAAAIB/8zn6/eN+HN32634e3fbrvh/d9ut2/9T263b/1Pbrdv/U9ut2/9T263b/1Pbrdv/U9ut2/9T263b/1Pbrdv/U9ut2/9T263b/1Pbrvvr7/b/U9ut2/9T263b/1Pbr/gJhhgEhEAAAAI0AAAB4Xu3SsQ0CMBRDQYZkBEZgAArGYFhqp3FjgQR33ZPc5CuXBwAAAAAA8GteRz8/3Pej237d16Pbft23o9t+3e6f2n7d7p/aft3un9p+3e6f2n7d7p/aft3un9p+3f9+/39/v/+X2n7d7p/aft3un9p+3e6f2n7d7p/aft3un9p+3e6f2n7d377/G2GGASEgAAAAjAAAAHhe7dCxCUJBFERRi7QES7AAA8uxSOPZZJLBD3JOdmHgsXt7AQAAAAAA/+Zz9PvHfT+67df9OLrt1/08uu3X7f9T26/b/6e2X7f/T22/7qvf735q+3W7n9p+3e6ntl+3+6nt1+1+avt1u5/aft3up7Zft/up7dftfmr7dbuf2n7d7qe2X/fV978hlQEx",
+  )
+  let ev = m.f.scope.signal(0.0F)
+  @wide.load_exr(m.f.driver, m.f.scope, bytes, result => {
+    if result is Ok(frame) {
+      m.items.set([
+        @widgets.MediaItem::exr(frame, alt="Swatch", tone=() => (ev.get(), Aces)),
+      ])
+    }
+  })
+  m.frames()
+  assert_eq(m.items.peek().length(), 1)
+  m.show(0)
+  let scene = m.f.scene()
+  fn caption() -> String {
+    let id = scene.find_unique_by_key(part_key_of(70UL, 0x4D564350UL))
+    scene.text_of(scene.children_ids(id)[0]).unwrap().0
+  }
+  let key = part_key_of(70UL, 0x4D565043UL)
+  let r = scene
+    .accepted_node(scene.find_unique_by_key(key))
+    .unwrap()
+    .window_rect()
+  m.f.driver.push_pointer(r.x + 121, r.y + 4, Move)
+  m.frames()
+  let first = caption()
+  assert_true(first.has_prefix("(121, 4)  RGBA  8"))
+  ev.set(-4)
+  m.frames()
+  assert_eq(caption(), first)
+  m.f.driver.push_pointer(r.x - 1, r.y + 4, Move)
+  m.frames()
+  assert_eq(caption(), "Swatch")
+}

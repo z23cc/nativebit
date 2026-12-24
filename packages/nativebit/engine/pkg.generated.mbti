@@ -1805,6 +1805,7 @@ pub fn Scene::set_text_runs(Self, StableId, Array[TextRun]?) -> Bool
 pub fn Scene::set_text_shadows(Self, StableId, Array[Shadow], runs? : Array[(TextRun, Array[Shadow])]) -> Bool
 pub fn Scene::set_text_style(Self, StableId, TextStyle) -> Bool
 pub fn Scene::set_text_target(Self, StableId, StableId) -> Bool
+pub fn Scene::set_tone(Self, StableId, Float, Tone) -> Bool
 pub fn Scene::set_turn_host(Self, UInt32, Float) -> Unit
 pub fn Scene::set_var_vl_indexed_heights(Self, StableId, Array[Float]) -> Unit
 pub fn Scene::set_var_vl_metrics(Self, StableId, Int32, Int32, Double, Double) -> Unit
@@ -2335,6 +2336,13 @@ pub fn TextStyle::with_family(Self, FontFamily) -> Self
 pub fn TextStyle::with_format(Self, weight? : FontWeight, italic? : Bool, family? : FontFamily, align? : TextAlign, line_height? : Float, letter_spacing? : Float, max_lines? : Int32, ellipsis? : Bool) -> Self
 pub fn TextStyle::with_runs(Self, Array[TextRun]) -> Self
 pub fn TextStyle::with_virtual_text(Self, Array[VirtualText]) -> Self
+
+#derive(Eq)
+pub(all) enum Tone {
+  Raw
+  Reinhard
+  Aces
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) struct TransformDelta {

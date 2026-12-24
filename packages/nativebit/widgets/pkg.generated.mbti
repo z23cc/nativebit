@@ -14,6 +14,7 @@ import {
   "z23cc/nativebit/richdoc",
   "z23cc/nativebit/signal",
   "z23cc/nativebit/terminal",
+  "z23cc/nativebit/wide",
 }
 
 // Values
@@ -799,6 +800,7 @@ pub fn LogView::follows_end(Self) -> Bool
 pub fn LogView::jump_to_latest(Self) -> Unit
 
 type MediaItem
+pub fn MediaItem::exr(@wide.Frame, alt~ : String, tone? : () -> (Float, @engine.Tone)) -> Self
 pub fn MediaItem::new(@signal.ImageSource, alt~ : String, caption? : String, thumb? : @signal.ImageSource) -> Self
 
 pub struct MenuBar {

@@ -130,10 +130,16 @@ export function decodeExt(bytes, effects, frame) {
         at+=32; prev=i; continue;
       }
       check(c && i>=prev && Math.abs(dx)<=16384 && Math.abs(dy)<=16384, "invalid visual record");
-      if (op===3 || op===4) {
+      if (op===3 || op===4 || op===9) {
         while (entry<table && u(entry)<i) entry+=48;
         const k=start, kind=u(entry+4);
         check(entry<table && u(entry)===i,"invalid visual record");
+        if (op===9) {
+          check(kind===3 && c.tag===2 && c.words[2]===1 && (i>prev || u(at-28)===2) &&
+            k<=2 && !end && !color && Math.abs(s)<=24 && dx===0 && dy===0, "invalid exposure");
+          c.tone=[s,k]; prev=i;
+          continue;
+        }
         if (op===4) {
           check(kind===10 && k<=1 && end<=1 && !(color||u(at+20)) && Math.abs(dx)<=16 && Math.abs(dy)<=16 &&
             f(entry+16)<=8192 && f(entry+20)<=8192 && (c.mask?c.mask.length<512 && end===c.odd:k),

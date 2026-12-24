@@ -3,6 +3,7 @@ package "z23cc/nativebit/wide"
 
 import {
   "moonbitlang/core/debug",
+  "z23cc/nativebit/exr",
   "z23cc/nativebit/signal",
 }
 
@@ -10,6 +11,8 @@ import {
 pub fn bind(@signal.SceneDriver, @signal.NodeHandle, () -> Pixels?) -> Unit
 
 pub fn fill(@signal.SceneDriver, @signal.NodeHandle, () -> LinearColor) -> Unit
+
+pub fn load_exr(@signal.SceneDriver, @signal.Scope, Bytes, (Result[Frame, @exr.Failure]) -> Unit, now_us? : () -> Double) -> Unit
 
 pub fn request(@signal.SceneDriver, @signal.Scope, () -> Mode) -> () -> Display
 
@@ -25,6 +28,11 @@ pub(all) struct Display {
   potential : Float?
   white_nits : Float?
   hdr : Bool?
+}
+
+pub struct Frame {
+  image : @exr.Image
+  pixels : Pixels
 }
 
 #derive(Eq, @debug.Debug)

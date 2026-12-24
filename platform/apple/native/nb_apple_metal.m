@@ -123,7 +123,7 @@ inline float4 unpack_rgba8(uint packed) {
   );
 }
 
-)" NB_CURVE_SHADER R"(
+)" NB_CURVE_SHADER NB_TONE(float3) R"(
 inline float sd_rounded_box(float2 p, float2 b, float4 r_tl_tr_br_bl, float curve) {
   float2 rx = (p.x > 0.0f) ? float2(r_tl_tr_br_bl.y, r_tl_tr_br_bl.z)
                            : float2(r_tl_tr_br_bl.x, r_tl_tr_br_bl.w);
@@ -669,6 +669,7 @@ struct NbSurfaceUniform {
   float headroom;
   uint pad1;
   float4 adjust;
+  float4 tone;
 };
 
 struct SurfaceVarying {
@@ -803,6 +804,8 @@ fragment float4 nb_surface_fragment(
       sample_surface_premul_linear(surfaceTex, surfaceSampler, uv, su.tex_size, su.straight_alpha);
   float3 surf_lin_premul = surf_premul.rgb;
   float surf_a = surf_premul.a;
+  if (su.tone.z > 0 && surf_a > 0)
+    surf_lin_premul = nbTone(surf_lin_premul/surf_a,su.tone.x,su.tone.y)*surf_a;
   if (su.headroom > 0 && surf_a > 0) {
     float y = dot(surf_lin_premul, float3(0.2126f,0.7152f,0.0722f));
     if (y > surf_a * su.headroom) surf_lin_premul *= surf_a * su.headroom / y;
@@ -912,9 +915,10 @@ typedef struct {
   float headroom;
   uint32_t pad1;
   float adjust[4];
+  float tone[4];
 } NbSurfaceUniform;
 
-_Static_assert(sizeof(NbSurfaceUniform) == 80, "NbSurfaceUniform must be 80 bytes");
+_Static_assert(sizeof(NbSurfaceUniform) == 96, "NbSurfaceUniform must be 96 bytes");
 
 @implementation NbSurfaceBacking
 @end
@@ -3117,6 +3121,10 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
             su.fill_rgba = sq.fill_rgba;
             su.opacity = ps.opacity;
             su.fit = ps.fit;
+            NbVisual tone = nb_tone(nb_effects(sidecar_bytes,sc_hdr),ci);
+            su.tone[0] = tone.sigma;
+            su.tone[1] = (float)tone.start;
+            su.tone[2] = (float)tone.op;
             if (ps.texture.pixelFormat == MTLPixelFormatRGBA16Float)
               su.headroom = wide ? present_tracker.headroom : 1.0f;
             su.straight_alpha = ps.straightAlpha;

@@ -40,6 +40,24 @@ static inline float nb_curve_at(NbEffects t, uint32_t cmd) {
   return t.n && nb_effect(t,0).op==2 ? nb_effect(t,0).sigma : 0;
 }
 
+static inline NbVisual nb_tone(NbEffects t, uint32_t cmd) {
+  t = nb_effects_at(t,cmd);
+  for (uint32_t i=0; i<t.n; i++) if (nb_effect(t,i).op == 9) return nb_effect(t,i);
+  NbVisual none;
+  memset(&none,0,sizeof(none));
+  return none;
+}
+
+// Apply to a straight linear sample before picture adjustments.
+#define NB_TONE(V) NB_SHADER_TEXT( \
+V nbTone(V x, float ev, float curve) { \
+  x *= exp2(ev); \
+  if (curve < 0.5) return x; \
+  x = max(x, V(0.0,0.0,0.0)); \
+  if (curve < 1.5) return x/(1.0+x); \
+  return min(V(1.0,1.0,1.0),(x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14)); \
+})
+
 // Interpolate the circular and quartic implicit curves. Solve each ray for
 // its boundary, correcting radial distance by the cosine to the normal.
 // The corner region grows to hold the diagonal point still until it hits h.
@@ -120,13 +138,20 @@ static inline int nb_validate_effects(NbEffects t, const uint8_t *cmd, uint32_t 
     NbCmdWire c;
     memcpy(&c, cmd + e.cmd * sizeof(c), sizeof(c));
     if (e.cmd!=prev) vertices=0;
-    if (e.op==3 || e.op==4 || e.op==5 || e.op==7) {
+    // Surface: smoothing (2), tone (9), filters (3). Group: 2, 3, path (4), picture (7/8), projection (5/6).
+    if (e.op==3 || e.op==4 || e.op==5 || e.op==7 || e.op==9) {
       NbSidecarEntry entry;
       do {
         if (pos>=n) return 0;
         memcpy(&entry,entries+pos*sizeof(entry),sizeof(entry));
         if (entry.cmd_ordinal<e.cmd) ++pos;
       } while (entry.cmd_ordinal<e.cmd);
+      if (e.op==9) {
+        if (entry.cmd_ordinal!=e.cmd || entry.kind!=NB_EXT_SURFACE_QUAD ||
+            (i && e.cmd==prev && nb_effect(t,i-1).op!=2) || c.tag!=NB_CMD_DRAW_QUAD_RANGE ||
+            c.w2!=1 || e.start>2 || e.end || e.color || !(fabsf(e.sigma)<=24) || e.x || e.y) return 0;
+        program=0; prev=e.cmd; continue;
+      }
       if (e.op==7) {
         int rows=nb_picture(t,i,NULL);
         if (!rows || entry.cmd_ordinal!=e.cmd || entry.kind!=NB_EXT_GROUP) return 0;

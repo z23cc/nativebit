@@ -333,7 +333,7 @@ function paintList(frame, entries, shaper, surfaceFor) {
         // A page may draw on its own surfaces at any time; every write to one of the app's counts.
         const surface = surfaceFor(paint[0], paint[1]);
         if (surface && !surface.owned) return null;
-        paint = [...paint, surface?.rev,...(command.ops?.flat()??[])];
+        paint = [...paint, surface?.rev, surface?.linear?.wide, ...(command.tone??[]), ...(command.ops?.flat()??[])];
       } else if (entry?.kind === blurredQuad) {
         // Not its key: `planDamage` looks at that.
         paint = paint.slice(0, 7);
@@ -467,6 +467,7 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects, wide
     rev >>>= 0;
     const previous = surfaces.get(id);
     if (previous && (gen < previous.gen || (gen === previous.gen && rev < previous.rev))) return;
+    previous?.linear?.release?.();
     surfaces.set(id, { gen, canvas: source, rev, prepare });
   }
 
@@ -521,14 +522,21 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects, wide
   }
 
   function surface_release(id, gen) {
-    if (surfaceFor(id, gen)?.owned) surfaces.delete(id >>> 0);
+    const surface = surfaceFor(id, gen);
+    if (!surface?.owned) return;
+    surface.linear?.release?.();
+    surfaces.delete(id >>> 0);
   }
 
   // The canvases behind the app's surfaces lose their pixels with the context.
+  function releaseOwned() {
+    for (const [id, { gen }] of surfaces) surface_release(id, gen);
+  }
+
   function restoreCanvas() {
     invalidateCanvas();
     surfaceDevice++;
-    for (const [id, { owned }] of surfaces) if (owned) surfaces.delete(id);
+    releaseOwned();
     wake();
   }
 
@@ -714,10 +722,10 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects, wide
   }
 
   // Whether it showed a surface of the page's own.
-  function paintSurface(q, entry, ops) {
+  function paintSurface(q, entry, ops, tone) {
     const [id, gen, alpha, fit] = entry.p;
     const surface = surfaceFor(id, gen);
-    let source = surface?.canvas;
+    let source = surface?.linear?.draw(tone) ?? surface?.canvas;
     if (!source?.width || !source.height) {
       drawQuad(ctx, q);
       return false;
@@ -728,7 +736,7 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects, wide
       surface.prepare();
       surface.prepare = null;
     }
-    if ((entry.p[4] || ops) && effects) source = effects.picture(surface, entry, ops);
+    if ((entry.p[4] || ops) && effects) source = effects.picture(surface.linear ? {canvas: source} : surface, entry, ops);
     const { x, y, w, h, fill } = q;
     const topLeft = (fit & 255) === 1, tile = (fit & 255) === 2;
     const width = topLeft ? Math.min(w, source.width) : w;
@@ -930,7 +938,7 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects, wide
           const [id, color, alpha] = entry.p;
           if (visible()) paintIcon(id, color, alpha / 65535, q);
         } else if (entry?.kind === surfaceQuad) {
-          if (visible() && paintSurface(q, entry, command.ops) && surfaceRect === null) {
+          if (visible() && paintSurface(q, entry, command.ops, command.tone) && surfaceRect === null) {
             surfaceRect = Object.freeze({ x: q.x / scale, y: q.y / scale, w: q.w / scale, h: q.h / scale });
           }
         } else if (entry?.strokes) {
@@ -1058,6 +1066,7 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects, wide
   return {
     dispose() {
       effects?.dispose?.();
+      releaseOwned();
       canvas.removeEventListener?.("contextlost", invalidateCanvas);
       canvas.removeEventListener?.("contextrestored", restoreCanvas);
       invalidateCanvas();

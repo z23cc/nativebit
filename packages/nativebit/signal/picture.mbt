@@ -680,3 +680,43 @@ pub fn SceneDriver::bind_upload(
     self.owe_paint()
   })
 }
+
+///|
+/// Slices run in the picture budget. Publish once outside encoding.
+pub fn[T] SceneDriver::picture_job(
+  self : SceneDriver,
+  scope : Scope,
+  step : (Int32) -> T?,
+  done : (T) -> Unit,
+  cancel : () -> Unit,
+) -> Unit {
+  guard !scope.is_disposed() else { return }
+  let b = self.picture_board()
+  let mut result : T? = None
+  let mut live = true
+  let ready = (_ : SceneDriver) => live
+  fn stop() {
+    if live {
+      live = false
+      b.works.retain(w => !physical_equal(w.ready, ready))
+      cancel()
+    }
+  }
+  b.works.push({
+    desk: None,
+    ready,
+    pending: ready,
+    suspend: () => (),
+    close: stop,
+    work: n => if live && result is None { result = step(n) },
+    settle: _ => {
+      guard live && result is Some(v) else { return false }
+      stop()
+      done(v)
+      true
+    },
+  })
+  scope.on_cleanup(stop)
+  self.surface_ext() |> ignore
+  self.owe_paint()
+}

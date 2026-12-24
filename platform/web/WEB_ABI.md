@@ -806,6 +806,10 @@ Only drop shadow uses color and offsets in [-16384,16384] px. Other
 filters require these three words to be zero. A surface accepts only
 ids 0–8 and normal blending. The host validates even without boxEffects.
 
+For a surface the order is optional smoothing (2), optional tone (9), then
+up to eight filters (3). Inside a group these records belong to the surface
+command, never to the opening group command.
+
 For one group the order is an optional curve (2), filters (3), path (4), picture (7 and its 8 rows), then projection (5 and 6). The path cuts the resolved picture in local coordinates and follows the projection.
 
 Opcode 4 follows the filters on a group. Each vertex is
@@ -819,3 +823,10 @@ Perspective groups end the opening command's visual records with ops 5 and 6.
 The twelve floats are a row-major homography from normalized local UV to
 physical window pixels followed by three zeroes. All four corner denominators
 must be positive. Capture in the flat box and apply ancestor clips on resolve.
+
+Operation 9 sets exposure on a single-quad surface draw. It may follow
+operation 2 for that command. Word 2 is the curve (0 raw, 1 Reinhard, 2
+ACES approximation), word 5 the finite f32 exposure in [-24,24] stops.
+Other payload words are zero. The optional wide renderer samples linear
+premultiplied RGBA16F, applies gain and the curve on straight channels
+before picture adjustments, and leaves the source texture unchanged.

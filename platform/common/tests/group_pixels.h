@@ -342,7 +342,7 @@ static int check_wide_scene(int64_t app, int64_t fp, uint64_t key,
   const NbVisual program[]={
     {2,3,2,0,0,1,0,0},{2,3,9,0,0,2,0,0},{2,3,10,0,0x804080c0u,2,2,2},
     {2,4,1,0,0,0,0,0},{2,4,0,0,0,0,1,0},{2,4,0,0,0,0,0,1},
-    {5,2,0,0,0,.75f,0,0},{5,3,7,0,0,.5f,0,0}};
+    {5,2,0,0,0,.75f,0,0},{5,9,1,0,0,-2,0,0},{5,3,7,0,0,.25f,0,0}};
   t.visual_count=(uint16_t)(sizeof(program)/sizeof(program[0]));
   memcpy(t.visual,program,sizeof(program));
   nb_bt_blur(&t,140,20,90,70,3,1,0,11);
@@ -360,10 +360,42 @@ static int check_wide_scene(int64_t app, int64_t fp, uint64_t key,
   for (uint32_t mode=0;ok && mode<16;++mode) {
     blend->end=mode;
     ok=nb_compare_targets(&t,sdr,&shot,fp,read_fp);
+    const unsigned char *center=shot.px+4*(150*nb_bt_w+40);
+    if (abs(center[0]-158)>2 || abs(center[1]-64)>2 || abs(center[2]-111)>2) {
+      fprintf(stderr,"tone before invert: %d %d %d\n",center[0],center[1],center[2]);
+      ok=0;
+    }
     // Flat red is the packet's fallback. Check that both blur resolutions actually ran.
     if (shot.px[4*(50*nb_bt_w+180)+1]<110 || shot.px[4*(140*nb_bt_w+180)+1]<110) ok=0;
   }
+  t.visual[7]=program[8]; t.visual[8]=program[7];
+  if (nb_bt_submit(&t,sdr)==NB_SUBMIT_ACCEPTED) ok=0;
   if (ok) ok=check_picture_pixels(app,sdr,&shot,fp,read_fp);
+  // The path is sampled in local coordinates. Its child is tone mapped before projection.
+  memset(&t,0,sizeof(t));
+  t.clear=0xff000000u;
+  memcpy(nb_bt_entry(&t,NB_EXT_GROUP,NB_CAP_GROUP|NB_CAP_VISUAL)->p,box,sizeof(box));
+  nb_bt_clip(&t,20,20,100,100,0);
+  e=nb_bt_entry(&t,NB_EXT_SURFACE_QUAD,NB_CAP_OFFSCREEN_SURFACE);
+  e->p[0]=(uint32_t)key; e->p[1]=(uint32_t)(key>>32); e->p[2]=65535;
+  nb_bt_quad(&t,20,20,100,100,0);
+  nb_bt_cmd(&t,NB_CMD_POP_CLIP);
+  const float h[]={160,0,40,0,100,20,0.5f,0,1};
+  memcpy(t.visual,program+3,3*sizeof(NbVisual));
+  for (int i=0;i<3;++i) t.visual[i].cmd=0;
+  t.visual[3].op=5; t.visual[4].op=6;
+  memcpy(&t.visual[3].start,h,24); memcpy(&t.visual[4].start,h+6,12);
+  t.visual[5]=program[7]; t.visual[5].cmd=1; t.visual_count=6;
+  if (ok) ok=nb_compare_targets(&t,sdr,&shot,fp,read_fp);
+  const unsigned char *inside=shot.px+4*(52*nb_bt_w+94);
+  if (abs(inside[0]-188)>2 || inside[1]>2 || abs(inside[2]-94)>2 ||
+      shot.px[4*(35*nb_bt_w+125)] || shot.px[4*(25*nb_bt_w+25)]) ok=0;
+  static uint16_t raw[NB_BT_MAX_W*NB_BT_MAX_H*4];
+  t.visual_count=5;
+  if (ok) ok=nb_bt_submit(&t,fp)==NB_SUBMIT_ACCEPTED && read_fp(fp,raw);
+  const uint16_t *pixel=raw+4*(52*nb_bt_w+94);
+  if (abs(pixel[0]-0x4400)>1 || abs(pixel[1]-0xb400)>1) ok=0;
+  if (ok) puts("WIDE_POSE_PATH_TONE_PASS");
   nb_host_offscreen_destroy(sdr);
   if (ok) puts("WIDE_VISUAL_PASS");
   return ok;

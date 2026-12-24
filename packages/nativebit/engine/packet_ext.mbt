@@ -785,7 +785,8 @@ pub fn decode_sidecar_ext(
         raise InvalidEntryPayload(ei)
       }
       seen_caps = seen_caps | fit.caps()
-      let matrix = pkt_read_u32_le(sidecar_bytes, off + 24) == 1U
+      let matrix = (required_caps & host_cap_picture_matrix) != 0U &&
+        pkt_read_u32_le(sidecar_bytes, off + 24) == 1U
       for pi = (if matrix { 8 } else { 4 }); pi < 10; pi = pi + 1 {
         if pkt_read_u32_le(sidecar_bytes, off + 8 + pi * 4) != 0U {
           raise InvalidEntryPayload(ei)

@@ -6,6 +6,11 @@ let max_units : Int32 = 2000000
 let max_blocks : Int32 = 20000
 
 ///|
+/// How many pieces of one style each a block of a page may have. A block is laid out as a whole, in
+/// time that grows with its lines times its pieces: 4000 take a tenth of a second, 400000 minutes.
+let max_runs : Int32 = 4000
+
+///|
 /// What came of a text in a format that has no errors.
 pub struct Imported {
   document : Document

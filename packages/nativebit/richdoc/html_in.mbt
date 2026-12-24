@@ -11,7 +11,7 @@ pub(all) enum Claim {
 ///
 /// It is safe for any text. Nothing of a script, a style sheet or a frame comes in, links go to
 /// http, https or mailto and pictures come from http or https. It looks at each character once and
-/// has at most 128 elements open. A mention or a custom block comes in only when `allow` says so,
+/// has at most 128 elements open. A block with more than 4000 changes of style is cut there. A mention or a custom block comes in only when `allow` says so,
 /// for the page that was copied chose what is in it. Else it is its text.
 ///
 /// Grays are left out: a page has them on all its text, and they would not follow the theme.
@@ -69,8 +69,8 @@ priv struct HtmlReader {
   mut fresh : Bool
   /// Whether there was a `br` in the block.
   mut broken : Bool
-  /// In a `pre`, its language and its text.
-  mut code : (String, StringBuilder)?
+  /// In a `pre`, its language, its text and how many elements are around it.
+  mut code : (String, StringBuilder, Int32)?
   /// In a row of a table, how many cells it has.
   mut row : Int32?
 }
@@ -380,13 +380,30 @@ fn HtmlReader::start(self : HtmlReader, tag : HtmlTag) -> Unit {
   if hidden {
     return self.skip_element(name)
   }
-  if self.code is Some((language, code)) {
+  if self.code is Some((language, code, depth)) {
     // The language is on the `code` in the `pre`.
     if language.is_empty() && code.is_empty() {
-      self.code = Some((html_language(attributes), code))
+      self.code = Some((html_language(attributes), code, depth))
+    }
+    if is_html_block(name) {
+      self.end_code_line()
     }
     ignore(self.push(name))
     return
+  }
+  // A browser has this for a plain space next to another element.
+  if name == "span" &&
+    (
+      attributes.is_empty() ||
+      attributes.get("class") is Some("Apple-converted-space")
+    ) {
+    for space in (["\u{a0}</span>", "&nbsp;</span>"] : Array[String]) {
+      if self.text[self.at:].has_prefix(space) {
+        self.put_space()
+        self.at += space.length()
+        return
+      }
+    }
   }
   if attributes.get("data-mention") is Some(kind) {
     let mention : Mention = {
@@ -416,6 +433,14 @@ fn HtmlReader::start(self : HtmlReader, tag : HtmlTag) -> Unit {
   if is_html_block(name) {
     if !self.start_block(name, attributes) {
       return
+    }
+    // What VS Code copies.
+    if name == "div" &&
+      self.row is None &&
+      css.get("white-space") is Some("pre") &&
+      css.get("font-family") is Some(fonts) &&
+      fonts.contains("monospace") {
+      self.start_code("")
     }
   } else {
     if !self.push(name) {
@@ -530,7 +555,7 @@ fn HtmlReader::start_block(
       self.now = { ..self.now, heading: Some(level), }
     }
     "pre" => {
-      self.code = Some((html_language(attributes), StringBuilder()))
+      self.start_code(html_language(attributes))
       // The parser of a browser drops a line break right behind the tag.
       if self.text[self.at:].has_prefix("\r\n") {
         self.at += 2
@@ -579,6 +604,21 @@ fn HtmlReader::start_block(
 }
 
 ///|
+/// All of the element that was opened last is code.
+fn HtmlReader::start_code(self : HtmlReader, language : String) -> Unit {
+  self.code = Some((language, StringBuilder(), self.open.length() - 1))
+}
+
+///|
+/// A block in code is lines of their own.
+fn HtmlReader::end_code_line(self : HtmlReader) -> Unit {
+  if self.code is Some((_, code, _)) && !self.fresh {
+    code.write_char('\n')
+    self.fresh = true
+  }
+}
+
+///|
 /// Makes the item that starts here a task.
 fn HtmlReader::tick(self : HtmlReader, done : Bool) -> Unit {
   guard self.row is None &&
@@ -620,9 +660,14 @@ fn HtmlReader::end(self : HtmlReader, name : String) -> Unit {
 fn HtmlReader::pop(self : HtmlReader) -> Unit {
   guard self.open.pop() is Some(element) else { return }
   let { name, before, levels, lists, blocks, } = element
-  if self.code is Some((language, code)) {
-    if name == "pre" {
+  if self.code is Some((language, code, depth)) {
+    if self.open.length() > depth {
+      if is_html_block(name) {
+        self.end_code_line()
+      }
+    } else {
       self.code = None
+      self.fresh = true
       let code = clean(code.to_string())
       let code = if code.has_suffix("\n") {
         code[:code.length() - 1].to_owned()
@@ -668,6 +713,13 @@ fn HtmlReader::flush(self : HtmlReader) -> Unit {
   if line.is_empty() {
     return
   }
+  let line = match line.runs.get(max_runs) {
+    Some(run) => {
+      self.out.cut = true
+      line.slice(0, run.start)
+    }
+    None => line
+  }
   // A break at the end only ends the line.
   let text = if broken && line.text.has_suffix("\n") {
     line.slice(0, line.length() - 1)
@@ -699,8 +751,11 @@ fn HtmlReader::flush(self : HtmlReader) -> Unit {
 
 ///|
 fn HtmlReader::put_text(self : HtmlReader, text : String) -> Unit {
-  if self.code is Some((_, code)) {
+  if self.code is Some((_, code, _)) {
     code.write_string(text)
+    if !text.is_empty() {
+      self.fresh = text.has_suffix("\n")
+    }
     return
   }
   let style = self.now.style
@@ -749,8 +804,9 @@ fn HtmlReader::settle_space(self : HtmlReader) -> Unit {
 
 ///|
 fn HtmlReader::put_break(self : HtmlReader) -> Unit {
-  if self.code is Some((_, code)) {
+  if self.code is Some((_, code, _)) {
     code.write_char('\n')
+    self.fresh = true
   } else if self.row is Some(_) {
     self.put_space()
   } else {

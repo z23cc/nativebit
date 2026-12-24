@@ -327,6 +327,19 @@ test "HTML of any size and depth is read once" {
 }
 
 ///|
+test "a block has as many styles as a frame can lay out" {
+  for part in ["<b>a</b>b", "a<img src=https://a.b/c>"] {
+    assert_true(!read_html(part.repeat(max_runs / 2)).cut)
+    let read = read_html("<p>\{part.repeat(max_runs)}<p>c")
+    assert_true(read.cut)
+    let runs = (block : Block) => {
+      block.body.inlines().map_or(0, text => text.runs.length())
+    }
+    assert_eq(read.document.blocks.map(runs), [max_runs])
+  }
+}
+
+///|
 test "a long address stands in a document only as often as there is room" {
   let url = "https://a.b/" + "x".repeat(900000)
   let runs = "a<b>a</b>".repeat(100000)

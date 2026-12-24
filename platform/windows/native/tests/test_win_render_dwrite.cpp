@@ -1229,7 +1229,8 @@ void test_mixed_table(int64_t app, int64_t target) {
 // A box is as wide as its spacing word, whatever stands beside it, and nothing is drawn for it.
 void test_inline_box(int64_t app, int64_t target) {
   const auto gap = bits(60.0f);
-  for (const uint16_t before : {uint16_t{'T'}, uint16_t{'V'}, uint16_t{'f'}, uint16_t{0x4E2D}}) {
+  for (const uint16_t before : {uint16_t{'T'}, uint16_t{'V'}, uint16_t{'f'}, uint16_t{0x4E2D},
+                                uint16_t{0x300D}, uint16_t{0x3002}}) {
     const uint16_t alone[]{before};
     const uint16_t text[]{before, 'I', 'x'};
     uint32_t lines = 0;

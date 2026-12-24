@@ -85,7 +85,7 @@ highlight=(block, palette) => {
 
 `copy_label`、`copied_label` 和 `select_all_label` 用来翻译按钮和菜单。
 
-**公式** 传入 `math=@math.markdown()` 后，`$$…$$` 和 `\[…\]` 显示为数学公式，见[数学公式](math.md)。不传时 `$` 是普通文字，应用也不会链接数学字体。
+**公式** 传入 `math=@math.markdown()` 后，`$…$` 显示为行内公式，`$$…$$` 显示为单独成行的公式，见[数学公式](math.md)。不传时 `$` 是普通文字，应用也不会链接数学字体。
 
 ## 支持的 Markdown
 

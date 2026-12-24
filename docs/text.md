@@ -114,6 +114,27 @@ RichRun::new("已选 \{count.get()} 项", key=1UL, on_press=() => open_selection
 
 设置区间时会复制数组，之后修改原数组不影响段落。
 
+### 行内方框
+
+`TextRun::inline_box(at, width, ascent, descent)` 在一行文字里留出位置，给图片、提及或公式这样的节点用。文字在 `at` 处放一个 `U+FFFC`，`ascent` 和 `descent` 从基线算起，单位是点：
+
+```moonbit
+let text = @signal.NodeHandle::text(sc, scene, 0UL, "见图 \u{FFFC}。")
+paragraph.append(text) |> ignore
+text.bind_text_runs(() => [@engine.TextRun::inline_box(3, 40.0, 24.0, 6.0)])
+let holder = driver.inline_box_place(sc, text, () => 3)
+paragraph.append(holder) |> ignore
+holder.append(picture) |> ignore
+```
+
+`inline_box_place` 返回的节点在每次布局后移到方框上，本身不占位置。它和文字放在同一个父节点里，父节点不能设置 `gap`。自己摆放节点时，用 `Scene::inline_box_rect` 查询位置。
+
+- 方框是一个字符：光标停在两侧，选中时选中整个方框，双击也只选中它。换行规则与一个字母相同，后面的逗号和句号跟着它。
+- 行高不够时，只有这一行变高。上下各自最多 1,023 点，超出按 1,023 计算。比文本框宽的方框单独占一行并超出边界。
+- 方框被 `max_lines` 或 `…` 隐藏时，里面的节点不绘制，不接收输入，不出现在无障碍树中，画布也不占表面。
+- 复制和无障碍树里它是 `U+FFFC`，替代文字由使用方提供。
+- 方框没有背景、下划线和删除线。变高的行里，光标和选区与整行一样高。
+
 ### 从 `TextSpan` 迁移
 
 | 旧接口 | 新接口 |
@@ -219,7 +240,9 @@ NBAX v7 只为文本框传递选区，所以辅助技术能读到完整文字，
 
 段落方向由第一个字母决定。macOS 和 Web 逐段判断。DirectWrite 对整个文本只有一个方向，所以 Windows 取全文的第一个字母，只有被截断的行按自己所在的段落判断。
 
-Web 只在 `\n` 处换行。单独的回车符 `U+000D`，以及 `U+0085`、`U+2028`、`U+2029` 在 macOS 和 Windows 上会结束一行，在 Web 上不会。
+Web 的自动折行只取 Chromium 在网页里允许的位置，中文标点不会落到行首。词典能认出的中文词保持完整，Chromium 会在词中间折行。
+
+Web 只在 `\n` 处强制换行。单独的回车符 `U+000D`，以及 `U+0085`、`U+2028`、`U+2029` 在 macOS 和 Windows 上会结束一行，在 Web 上不会。
 
 Canvas 不提供字形的视觉顺序，所以 Web 宿主自行按方向拆分文本。下面两种情况的光标和矩形是近似值：
 

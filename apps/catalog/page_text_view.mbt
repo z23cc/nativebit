@@ -90,6 +90,54 @@ let formula_text : String =
   #|What it cannot set stays as it was written: $$\unknown{x}$$
 
 ///|
+let diagram_text : String =
+  #|### An order, from the page to the parcel
+  #|
+  #|```mermaid
+  #|flowchart TD
+  #|  cart([Cart]) --> pay{Paid?}
+  #|  pay -- yes --> stock[(Stock)]
+  #|  pay -- no --> remind[Send a reminder]
+  #|  remind -.-> cart
+  #|  stock --> pack[[Pack the order]]
+  #|  pack ==> ship((Ship))
+  #|  stock --o report[/Weekly report/]
+  #|```
+  #|
+  #|中文标签和子图同样可用，连线可以指向整个子图：
+  #|
+  #|```mermaid
+  #|flowchart LR
+  #|  user([访客]) --> 前端
+  #|  subgraph 前端
+  #|    page[商品页] --> form[下单表单]
+  #|  end
+  #|  subgraph 后端
+  #|    api{{接口}} --> check{库存充足？}
+  #|    check -->|是| db[(订单库)]
+  #|    check -->|否| wait[排队等待]
+  #|  end
+  #|  form -->|提交| api
+  #|  db --> mail>发送通知]
+  #|```
+  #|
+  #|> In a quote or a list, too. One that is wider than the view gets smaller, down to 80 %, and scrolls sideways below that:
+  #|>
+  #|> ```mermaid
+  #|> graph LR
+  #|>   A[Collect] --> B[Clean] --> C[Join] --> D[Group] --> E[Check] --> F[Approve] --> G[Publish] --> H[Archive]
+  #|>   E -- fails --x B
+  #|> ```
+  #|
+  #|What it cannot draw stays as it was written:
+  #|
+  #|```mermaid
+  #|pie title Orders
+  #|  "North" : 1204
+  #|  "South" : 986
+  #|```
+
+///|
 /// Colors the comments, strings and keywords of a small sample. An app would use a real one.
 fn highlight(
   code : String,
@@ -188,6 +236,23 @@ fn text_view_page(
         () => Markdown(formula_text),
         math=@tex.markdown(),
         label="Formulas",
+      )
+      |> ignore
+    },
+  )
+  d.section(
+    sc,
+    page,
+    "Diagrams",
+    "Mermaid flowcharts. A diagram is one character to the selection, and copies as its source.",
+    body => {
+      ui.text_view(
+        sc,
+        body,
+        4016UL,
+        () => Markdown(diagram_text),
+        fence=@diagram.markdown(),
+        label="Diagrams",
       )
       |> ignore
     },

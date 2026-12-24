@@ -87,6 +87,8 @@ highlight=(block, palette) => {
 
 **公式** 传入 `math=@math.markdown()` 后，`$…$` 显示为行内公式，`$$…$$` 显示为单独成行的公式，见[数学公式](math.md)。不传时 `$` 是普通文字，应用也不会链接数学字体。
 
+**图** 传入 `fence=@diagram.markdown()` 后，Mermaid 流程图的代码块显示为图，见[流程图](diagram.md)。`fence` 也可以把其他代码块换成自己的内容。不传时它们都是普通的代码块。
+
 ## 支持的 Markdown
 
 `z23cc/nativebit/markdown` 是独立的包，不依赖控件，支持 native、JS、Wasm 和 Wasm GC。`parse` 解析完整文本，`Stream` 供增长的文本使用。

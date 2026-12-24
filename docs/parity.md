@@ -110,7 +110,7 @@
 | Rolling text | 有 | `Ui::rolling_text`，按字素逐位滚动到新值，AX 只读最终值；动画需要传入 `WorkbenchExt` |
 | Rich editor | P36 | 在文本片段样式和编辑模型之上实现 |
 | Math | 有 | `math` 包显示行内公式和单独成行的公式，自带数学字体，不用的应用不链接，见[数学公式](math.md) |
-| Mermaid | P36 | 计划支持流程图和时序图 |
+| Mermaid | 部分 | `diagram` 包在文本视图里显示流程图，不用的应用不链接，见[流程图](diagram.md)。时序图和状态图显示源码 |
 
 ## 图形与媒体
 

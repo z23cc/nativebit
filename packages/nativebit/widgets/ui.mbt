@@ -347,6 +347,9 @@ pub enum WidgetText {
   PreviousOptions
   NextOptions
   Required
+  PatternMismatch
+  TooShort(Int32)
+  TooLong(Int32)
   InvalidNumber
   InvalidDate
   Decrease(String)

@@ -128,6 +128,47 @@ test "submit preserves IME focus even when an earlier field is invalid" {
 }
 
 ///|
+test "pattern, minimum and maximum length rules validate and stay quiet when empty" {
+  let code = @widgets.pattern("[0-9]{4}", "Enter the 4 digit code")
+  assert_eq(code("1234"), "")
+  assert_eq(code("123"), "Enter the 4 digit code")
+  assert_eq(code("12345"), "Enter the 4 digit code")
+  assert_eq(code("12a4"), "Enter the 4 digit code")
+  assert_eq(code(""), "")
+  // A pattern that does not compile fails instead of passing everything.
+  assert_eq(@widgets.pattern("(", "Bad pattern")("x"), "Bad pattern")
+  let short = @widgets.min_length(3, "Too short")
+  assert_eq(short("ab"), "Too short")
+  assert_eq(short("abc"), "")
+  assert_eq(short(""), "")
+  assert_eq(@widgets.min_length(-2, "Too short")("a"), "")
+  let long = @widgets.max_length(2, "Too long")
+  assert_eq(long("abc"), "Too long")
+  assert_eq(long("ab"), "")
+  assert_eq(@widgets.max_length(-1, "Too long")("a"), "Too long")
+}
+
+///|
+test "form rules report through the field error and the widget language" {
+  let f = fx()
+  let form = @widgets.Form::new(f.scope, f.driver)
+  let buf = @signal.TextBuffer::new(f.scope, initial="12")
+  let field = form.field(buf, f.ui.pattern("[0-9]{4}"))
+  let node = f.ui.text_input(f.scope, f.root, 5UL, buf, error=() => {
+    field.error()
+  })
+  assert_true(field.bind(node))
+  f.frame()
+  assert_eq(field.error(), "")
+  field.touch()
+  assert_eq(field.error(), "Does not match the required pattern")
+  assert_false(form.can_submit())
+  buf.set_text("1234") |> ignore
+  assert_true(form.can_submit())
+  assert_eq(field.error(), "")
+}
+
+///|
 test "disposing the form scope prevents submission of a valid draft" {
   let f = fx()
   let sc = f.scope.child()

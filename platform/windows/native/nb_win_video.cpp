@@ -52,6 +52,9 @@ class Notifications final : public IMFMediaEngineNotify {
     return n;
   }
   HRESULT STDMETHODCALLTYPE EventNotify(DWORD event, DWORD_PTR data, DWORD) override {
+#ifdef NB_VIDEO_TRACE
+    NB_VIDEO_TRACE(event);
+#endif
     if (event == MF_MEDIA_ENGINE_EVENT_ERROR) error = data == MF_MEDIA_ENGINE_ERR_NETWORK ? 2 : 1;
     if (event == MF_MEDIA_ENGINE_EVENT_SEEKED) seeked = true;
     return S_OK;

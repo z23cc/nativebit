@@ -252,6 +252,9 @@ jobs:
           python3 -B scripts/test_web_workbench.py
           python3 scripts/build_web_workbench.py --package
 
+      - name: Decode the catalog video in Chromium and WebKit
+        run: node bench/web/verify_video.mjs
+
       - name: Upload tested Web workbench for Safari acceptance
         uses: actions/upload-artifact@v4
         with:

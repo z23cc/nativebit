@@ -71,3 +71,17 @@ The runner writes one JSON object with a result per browser. It exits nonzero if
 | `lifecycle` | Optional same-document remounts on the original canvas, followed by a final dispose. Each dispose checks listener deregistration, ResizeObserver disconnection, shape and icon release calls, the Scene stat, cleared mirror and IME resources, removal of the debug handle, and stopped frame work. Each remount needs a fresh host and an accepted first frame. |
 
 The lifecycle probe runs in a separate page. It accounts for explicit host registration and release calls and observable session state. JS heap readings cover browser-reported JS memory. GPU and Wasm memory reclamation require separate measurement.
+
+## Video
+
+Run `node bench/web/verify_video.mjs` to build the Wasm-GC fixture and run the
+Signal player, video adapter and Canvas surfaces in Chromium and WebKit. Each
+engine reports a missing H.264 codec explicitly. The suite requires at least
+one real decode. Two loopback ports exercise CORS without external services.
+
+At 1.0 s the browser and desktop probes sample the sky (30, 30), moving sun
+(130, 94) and ridge (60, 175) of the generated 320 × 180 clip. Expected RGB
+values are (246, 188, 137), (255, 246, 201) and (35, 72, 92). The tolerance
+is 12 per channel for YUV conversion and browser color management (WebKit
+varied by up to 10). Alpha must be 255. A limited-range white or a second
+sRGB conversion falls outside these bounds.

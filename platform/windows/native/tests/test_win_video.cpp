@@ -1,0 +1,113 @@
+#include <windows.h>
+#include "../nb_host_win.h"
+#include "../../../common/tests/video_pixels.h"
+#include <cmath>
+#include <cwchar>
+
+#include <mutex>
+#include <vector>
+
+// Capture worker notifications in this executable only.
+static std::mutex trace_lock;
+static std::vector<DWORD> trace;
+static void record_event(DWORD event) {
+  std::lock_guard<std::mutex> lock(trace_lock);
+  if (trace.size() < 256) trace.push_back(event);
+}
+#define NB_VIDEO_TRACE record_event
+#include "../nb_win_video.cpp"
+
+static void diagnose(int64_t player) {
+  auto *p = video(player);
+  auto *e = p->engine.Get();
+  ComPtr<IMFMediaError> error;
+  const HRESULT hr = e->GetError(&error);
+  fprintf(stderr, "ready=%u network=%u GetError=%08lx code=%d hr=%08lx HasVideo=%d seeking=%d "
+          "time=%.3f duration=%.3f request=%d in_flight=%d completed=%d frame=%d events:",
+          unsigned(e->GetReadyState()), unsigned(e->GetNetworkState()), (unsigned long)hr,
+          error ? int(error->GetErrorCode()) : 0, error ? (unsigned long)error->GetExtendedErrorCode() : 0UL,
+          int(e->HasVideo()), int(e->IsSeeking()), e->GetCurrentTime(), e->GetDuration(),
+          p->request, p->in_flight, p->completed, int(p->frame));
+  std::lock_guard<std::mutex> lock(trace_lock);
+  for (DWORD event : trace) fprintf(stderr, " %lu", event);
+  fputc('\n', stderr);
+}
+
+#define CHECK(expr) do { if (!(expr)) { \
+  fprintf(stderr, "WIN_VIDEO_FAIL line=%d %s\n", __LINE__, #expr); exit(1); \
+} } while (0)
+
+static bool system_library(const wchar_t *name) {
+  HMODULE lib = LoadLibraryExW(name, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  if (!lib) return false;
+  FreeLibrary(lib);
+  return true;
+}
+
+static int64_t open_player(int64_t app, const wchar_t *path) {
+  return nb_video_open(app, path, static_cast<int32_t>(std::wcslen(path)));
+}
+
+static void decode(int64_t app) {
+  constexpr auto clip = L"apps/catalog/sunrise.mp4";
+  CHECK(GetFileAttributesW(clip) != INVALID_FILE_ATTRIBUTES);
+  const bool installed = system_library(L"mfplat.dll") && system_library(L"mfmediaengine.dll");
+  const int64_t player = open_player(app, clip);
+  if (!installed) {
+    // native_video maps a null handle to None, reported as MissingDecoder by bind_video.
+    CHECK(player == 0);
+    puts("Media Foundation unavailable: MissingDecoder verified, skipped WARP video decode");
+    return;
+  }
+  CHECK(player);
+  nb_video_control(player, 0, 0.0, 1.0);
+  nb_video_seek(player, 1, 1.0);
+  double out[8] = {};
+  for (int i = 0; i < 1000; ++i) {
+    const int error = nb_video_sample(player, out);
+    if (error) diagnose(player);
+    CHECK(!error);
+    if (out[4] == 1 && out[5]) break;
+    Sleep(10);
+  }
+  const bool ready = out[4] == 1 && out[5] && std::abs(out[2] - 1.0) < 0.1;
+  if (!ready) diagnose(player);
+  CHECK(ready);
+  CHECK(out[0] == 320 && out[1] == 180);
+  uint32_t ref[2] = {};
+  CHECK(nb_host_surface_create(app, 320, 180, NB_SURFACE_STORAGE_SHARED, ref));
+  const int placed = nb_video_place(player, ref[0], ref[1]);
+  if (!placed) diagnose(player);
+  CHECK(placed);
+  CHECK(video_pixels(app, ref));
+  nb_video_close(player);
+  nb_host_surface_destroy(app, ref[0], ref[1]);
+
+  for (int i = 0; i < 20; ++i) {
+    const int64_t next = open_player(app, clip);
+    CHECK(next);
+    nb_video_seek(next, 1, 1.0);
+    nb_video_close(next);
+  }
+  const int64_t missing = open_player(app, L"apps/catalog/nonexistent-video.mp4");
+  CHECK(missing);
+  int error = 0;
+  for (int i = 0; i < 1000 && !error; ++i) {
+    error = nb_video_sample(missing, out);
+    if (!error) Sleep(10);
+  }
+  if (error != 1 && error != 2) diagnose(missing);
+  CHECK(error == 1 || error == 2);
+  nb_video_close(missing);
+  puts("WARP Media Engine: paused seek, surface colors, 20 reopen cycles and missing file passed");
+}
+
+int main() {
+  CHECK(SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)));
+  const int64_t app = nb_host_app_create_warp();
+  CHECK(app && nb_host_app_is_warp(app));
+  decode(app);
+  nb_host_app_destroy(app);
+  CoUninitialize();
+  puts("WIN_VIDEO_TEST_PASS");
+}

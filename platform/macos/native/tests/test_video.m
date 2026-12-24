@@ -1,4 +1,5 @@
 #import "../nb_internal.h"
+#include "../../../common/tests/video_pixels.h"
 #include <assert.h>
 #include <stdio.h>
 
@@ -43,7 +44,7 @@ int main(void) {
     assert(h);
     nb_video_control(h, 0, 0.0, 1.0);
     for (int n = 1; n <= 2; n++) {
-      nb_video_seek(h, n, n == 1 ? 0.25 : 4.0);
+      nb_video_seek(h, n, n == 1 ? 1.0 : 4.0);
       for (int i = 0; i < 400; i++) {
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
         assert(!nb_video_sample(h,out));
@@ -51,6 +52,7 @@ int main(void) {
       }
       assert(out[4] == n && out[5] && out[7] == (n == 2));
       assert(nb_video_place(h,s[0],s[1]));
+      if (n == 1) assert(video_pixels(app, s));
     }
     nb_video_close(h);
     nb_host_surface_destroy(app,s[0],s[1]);

@@ -59,6 +59,8 @@ TEST_TARGETS = (
     ("test_win_damage", (), ("test_win_damage.cpp",), "WIN_DAMAGE_TEST_PASS"),
     ("test_win_render_dwrite", LANE_A_SOURCES,
      ("test_stubs_lane_a.cpp", "test_win_render_dwrite.cpp"), "WIN_RENDER_DWRITE_TEST_PASS"),
+    ("test_win_video", LANE_A_SOURCES,
+     ("test_stubs_lane_a.cpp", "test_win_video.cpp"), "WIN_VIDEO_TEST_PASS"),
     ("test_win_shell_tsf_uia", LANE_B_SOURCES,
      ("test_stubs_lane_b.cpp", "test_win_shell_tsf_uia.cpp"), "WIN_SHELL_TSF_UIA_TEST_PASS"),
 )

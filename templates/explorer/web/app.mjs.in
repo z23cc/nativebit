@@ -1,4 +1,5 @@
 import { startApp, pastePng } from "./js/nb_web_host.mjs";
+import { connectStore } from "./js/store.mjs";
 import { connectFileInputs, createImporter, createPreferences } from "./files.mjs";
 
 const main = document.querySelector("main");
@@ -20,8 +21,12 @@ try {
       pastePng,
       setup(context) {
         wake = context.wake;
-        // The microtask runs right after this step, which may be the last before idling.
-        return { beforeStep: () => queueMicrotask(() => preferences?.sync()) };
+        const state = connectStore(context, "nativebit-dev-state", { devOnly: true });
+        return { ...state, beforeStep() {
+          state.beforeStep();
+          // The microtask runs right after this step, which may be the last before idling.
+          queueMicrotask(() => preferences?.sync());
+        } };
       },
     });
   const wasm = handle.exports;

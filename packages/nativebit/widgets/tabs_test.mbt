@@ -2,6 +2,7 @@
 fn make_tabs(
   f : Fx,
   selected : @signal.Signal[UInt64],
+  vertical~ : Bool = false,
   enabled~ : () -> Bool = () => true,
 ) -> @signal.NodeHandle {
   f.ui.tabs(
@@ -17,6 +18,7 @@ fn make_tabs(
     ],
     () => selected.get(),
     k => selected.set(k),
+    vertical~,
     enabled~,
   )
 }
@@ -97,4 +99,24 @@ test "tabs publish tab list, selected tab and the panel that points at it" {
   let none = f.ax_of(panel)
   assert_eq(none.row_index, -1)
   assert_eq(none.label, "")
+}
+
+///|
+test "vertical tabs skip disabled rows" {
+  let f = fx()
+  let selected = f.scope.signal(102UL)
+  make_tabs(f, selected, vertical=true) |> ignore
+  f.frame()
+  f.press(@engine.vk_tab) |> ignore
+  for
+    (key, value) in [
+      (@engine.vk_down, 104UL),
+      (@engine.vk_up, 102UL),
+      (@engine.vk_home, 101UL),
+      (@engine.vk_end, 104UL),
+    ] {
+    assert_eq(f.press(key), L2_5)
+    assert_eq(selected.get(), value)
+    assert_true(f.on(value))
+  }
 }

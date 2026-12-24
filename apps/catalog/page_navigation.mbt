@@ -4,6 +4,39 @@ fn navigation_page(
   sc : @signal.Scope,
   page : @signal.NodeHandle,
 ) -> Unit {
+  d.section(sc, page, "Vertical tabs", "Use Up and Down to change sections.", body => {
+    let chosen = sc.signal(202901UL)
+    let panel = d.ui.tabs(
+      sc,
+      body,
+      202900UL,
+      "Settings",
+      [
+        @widgets.Choice::new(202901UL, "Profile"),
+        @widgets.Choice::new(202902UL, "PIN"),
+        @widgets.Choice::new(202903UL, "Notifications"),
+      ],
+      () => chosen.get(),
+      k => chosen.set(k),
+      vertical=true,
+    )
+    d.ui.text(
+      sc,
+      panel,
+      () => {
+        if chosen.get() == 202901UL {
+          "Name and photo"
+        } else if chosen.get() == 202903UL {
+          "Email alerts"
+        } else {
+          "Change PIN"
+        }
+      },
+      size=14.0,
+      color=p => p.text_primary,
+    )
+    |> ignore
+  })
   toolbar_section(d, sc, page)
   path_section(d, sc, page)
   strip_section(d, sc, page)

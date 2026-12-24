@@ -59,7 +59,7 @@
 | 组件 | 状态 | 说明 |
 |---|---|---|
 | Accordion、Collapsible | 有 | `Ui::accordion`、`Ui::collapsible` |
-| Tabs、Nav list | 有 | `tabs`、`Ui::nav_list` |
+| Tabs、Nav list | 有 | `tabs` 支持 `vertical=true`，上下键切换、Home/End 跳转。另有 `Ui::nav_list` |
 | Dialog、Alert dialog | 有 | `dialog`、`Ui::alert_dialog` |
 | Popover、Tooltip、Menu、Context menu | 有 | `popover`、`tooltip`、`menu`、`context_menu` |
 | Command | 有 | `command_palette` |

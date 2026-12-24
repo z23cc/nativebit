@@ -5,7 +5,7 @@ let tab_indicator_pt : Float = 2.0
 let tab_gap_pt : Float = 2.0
 
 ///|
-/// Controlled horizontal tabs above a panel. A tab is selected when its key equals `selected()`;
+/// Controlled tabs above a panel or to its left (vertical, Up/Down). A tab is selected when its key equals `selected()`;
 /// when none matches, none is. Returns the panel node: the caller fills it with the selected
 /// page, usually through `show_in`. The tab strip is a roving group: Tab enters on the selected
 /// tab if it is enabled, otherwise on the first enabled one; Left/Right, Home and End move focus
@@ -22,12 +22,17 @@ pub fn Ui::tabs(
   selected : () -> UInt64,
   on_select : (UInt64) -> Unit,
   enabled~ : () -> Bool = always,
+  vertical~ : Bool = false,
   gap~ : Float = 12.0,
   focusable~ : Bool = true,
 ) -> @signal.NodeHandle {
   let outer = self.add_box(sc, parent, key, layout={
     ..@engine.LayoutStyle::default(),
-    direction: Column,
+    direction: if vertical {
+      Row
+    } else {
+      Column
+    },
     gap,
   })
   let head = self.add_box(sc, outer, part_key(key, 0x48454144UL), layout={
@@ -37,12 +42,24 @@ pub fn Ui::tabs(
   })
   let strip = self.add_box(sc, head, part_key(key, 0x5441424CUL))
   strip.bind_layout(() => {
-    ..@engine.LayoutStyle::default().with_h(Pt(self.metrics.get().control_h())),
-    direction: Row,
+    ..(if vertical {
+      @engine.LayoutStyle::default()
+    } else {
+      @engine.LayoutStyle::default().with_h(Pt(self.metrics.get().control_h()))
+    }),
+    direction: if vertical {
+      Column
+    } else {
+      Row
+    },
     gap: tab_gap_pt,
     flex_shrink: 0.0,
   })
-  roving_horizontal(strip) |> ignore
+  if vertical {
+    roving_vertical(strip) |> ignore
+  } else {
+    roving_horizontal(strip) |> ignore
+  }
   strip.bind_control_flags(() => {
     if enabled() {
       0U
@@ -52,7 +69,9 @@ pub fn Ui::tabs(
   })
   self.driver.set_ax_role(strip, Some(TabList)) |> ignore
   self.driver.set_ax_label(strip, label) |> ignore
-  self.hairline(sc, head) |> ignore
+  if !vertical {
+    self.hairline(sc, head) |> ignore
+  }
   let panel = self.add_box(sc, outer, part_key(key, 0x50414E4CUL), layout={
     ..@engine.LayoutStyle::default(),
     direction: Column,
@@ -67,7 +86,11 @@ pub fn Ui::tabs(
       ..@engine.LayoutStyle::default().with_h(
         Pt(self.metrics.get().control_h()),
       ),
-      direction: Column,
+      direction: if vertical {
+        Row
+      } else {
+        Column
+      },
       flex_shrink: 0.0,
     })
     let style = () => {
@@ -83,7 +106,11 @@ pub fn Ui::tabs(
         direction: Row,
         flex_grow: 1.0,
         align_items: Center,
-        justify_content: Center,
+        justify_content: if vertical {
+          Start
+        } else {
+          Center
+        },
         pad_l: m.space(Md),
         pad_r: m.space(Md),
       }
@@ -110,7 +137,11 @@ pub fn Ui::tabs(
       sc,
       tab,
       part_key(item.key, 0x42415220UL),
-      layout=@engine.LayoutStyle::default().with_h(Pt(tab_indicator_pt)),
+      layout=if vertical {
+        @engine.LayoutStyle::default().with_w(Pt(tab_indicator_pt))
+      } else {
+        @engine.LayoutStyle::default().with_h(Pt(tab_indicator_pt))
+      },
     )
     bar.bind_paint(() => {
       let p = self.palette.get()

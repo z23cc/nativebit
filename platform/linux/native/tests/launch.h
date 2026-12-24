@@ -123,6 +123,18 @@ static void controls(int64_t h) {
     if (code>=1025) { assert(code==(i%2 ? 65538 : 1026)); ++i; }
   }
   assert(!nb_machine_bind(h,2,0));
+  assert(!nb_machine_bind(h,5,0xf2));
+  press(XK_Control_L);
+  press(XK_n);
+  press(XK_Control_L);
+  press(XK_Control_L);
+  end=g_get_monotonic_time()+2000000;
+  while (nb_machine_next(h,data,2048)!=1029) {
+    assert(g_get_monotonic_time()<end);
+    g_main_context_iteration(nullptr,false);
+  }
+  assert(!nb_machine_bind(h,5,0));
+  puts("LINUX_DOUBLE_TAP_PASS");
   XGrabKey(x,key,0,root,False,GrabModeAsync,GrabModeAsync);
   XSync(x,False);
   XCloseDisplay(x);

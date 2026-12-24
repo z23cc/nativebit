@@ -45,7 +45,13 @@ static NSString *layout(void) {
   return text;
 }
 
-@interface NbMachine : NSObject
+#include "../../common/nb_double_tap.h"
+@interface NbMachine : NSObject {
+@public
+  NbTap taps;
+  CFMachPortRef tap;
+  CFRunLoopSourceRef tapSource;
+}
 @property(nonatomic,weak) NbAppContext *app;
 @property NSMutableArray<NSNumber *> *queue;
 @property NSArray<NSString *> *edges;
@@ -124,8 +130,63 @@ int32_t nb_machine_next(int64_t h, uint16_t *buf, int32_t cap) {
   [text getCharacters:buf range:NSMakeRange(0, text.length)];
   return -(int32_t)text.length;
 }
+static CGEventRef observeTap(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *ctx) {
+  (void)proxy;
+  NbMachine *s = (__bridge NbMachine *)ctx;
+  if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
+    s->taps.edges = 0;
+    if (type == kCGEventTapDisabledByTimeout) CGEventTapEnable(s->tap, true);
+    return event;
+  }
+  int mod = 0;
+  BOOL down = NO;
+  if (type == kCGEventFlagsChanged) {
+    CGEventFlags flags = CGEventGetFlags(event);
+    CGEventFlags mask = kCGEventFlagMaskShift | kCGEventFlagMaskControl |
+                        kCGEventFlagMaskAlternate | kCGEventFlagMaskCommand;
+    switch (CGEventGetIntegerValueField(event,kCGKeyboardEventKeycode)) {
+      case kVK_Shift: case kVK_RightShift: mod=1; break;
+      case kVK_Control: case kVK_RightControl: mod=2; break;
+      case kVK_Option: case kVK_RightOption: mod=3; break;
+      case kVK_Command: case kVK_RightCommand: mod=4; break;
+    }
+    CGEventFlags bits[] = {0,kCGEventFlagMaskShift,kCGEventFlagMaskControl,
+                           kCGEventFlagMaskAlternate,kCGEventFlagMaskCommand};
+    if ((flags & mask & ~bits[mod]) != 0) mod=0;
+    down = (flags & bits[mod]) != 0;
+  }
+  int ticket = nb_tap_step(&s->taps, mod, down, (uint32_t)(CGEventGetTimestamp(event)/1000000),
+                           (uint32_t)(NSEvent.doubleClickInterval*1000));
+  if (ticket) [s push:1024+ticket];
+  return event;
+}
+static void stopTap(NbMachine *s) {
+  if (!s->tap) return;
+  CFRunLoopSourceInvalidate(s->tapSource);
+  CFRelease(s->tapSource);
+  CFMachPortInvalidate(s->tap);
+  CFRelease(s->tap);
+  s->tap = NULL;
+}
+static int bindTap(NbMachine *s, int mod, int ticket) {
+  if (s->taps.tickets[mod]) return 1;
+  if (!s->tap) {
+    if (!CGPreflightListenEventAccess()) return 2;
+    CGEventMask mask = CGEventMaskBit(kCGEventFlagsChanged) | CGEventMaskBit(kCGEventKeyDown) |
+      CGEventMaskBit(kCGEventKeyUp) | CGEventMaskBit(kCGEventLeftMouseDown) |
+      CGEventMaskBit(kCGEventRightMouseDown) | CGEventMaskBit(kCGEventOtherMouseDown);
+    s->tap = CGEventTapCreate(kCGSessionEventTap, kCGTailAppendEventTap,
+      kCGEventTapOptionListenOnly, mask, observeTap, (__bridge void *)s);
+    if (!s->tap) return 2;
+    s->tapSource = CFMachPortCreateRunLoopSource(NULL, s->tap, 0);
+    CFRunLoopAddSource(CFRunLoopGetMain(), s->tapSource, kCFRunLoopCommonModes);
+  }
+  s->taps.tickets[mod]=ticket;
+  return 0;
+}
 void nb_machine_stop(int64_t h) {
   NbMachine *s = (__bridge_transfer NbMachine *)(void *)h;
+  stopTap(s);
   s.app = nil;
   for (NSValue *v in s.hotkeys.allValues) UnregisterEventHotKey(v.pointerValue);
   if (s.handler) RemoveEventHandler(s.handler);
@@ -155,6 +216,12 @@ static OSStatus pressed(EventHandlerCallRef next, EventRef event, void *ctx) {
 }
 int nb_machine_bind(int64_t h, int ticket, uint32_t chord) {
   NbMachine *s = (__bridge NbMachine *)(void *)h;
+  int mod = nb_tap_modifier(chord);
+  if (mod) return bindTap(s,mod,ticket);
+  if (!chord && nb_tap_remove(&s->taps,ticket)) {
+    if (!nb_tap_any(&s->taps)) stopTap(s);
+    return 0;
+  }
   if (!chord) {
     EventHotKeyRef ref = s.hotkeys[@(ticket)].pointerValue;
     [s.hotkeys removeObjectForKey:@(ticket)];

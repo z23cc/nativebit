@@ -27,6 +27,7 @@
 #import "../../platform/macos/native/nb_login.h"
 #endif
 #include "files.h"
+#include "double_tap.h"
 #include "process.h"
 extern "C" void nb_links_send(int64_t, int32_t, int, const char16_t *, int);
 
@@ -301,6 +302,18 @@ static void machine(int64_t app) {
   assert(nb_machine_bind(h, 1, 0) == 0);
   assert(nb_machine_bind(h, 2, ctrl_alt_shift_f8) == 0);
   assert(nb_machine_bind(h, 2, 0) == 0);
+  modifier_pairs();
+  int pair = nb_machine_bind(h, 3, 0xf2);
+#ifdef _WIN32
+  assert(pair==0);
+#else
+  assert(pair==(CGPreflightListenEventAccess() ? 0 : 2));
+#endif
+  if (!pair) {
+    assert(nb_machine_bind(h, 4, 0xf2)==1);
+    assert(!nb_machine_bind(h, 3, 0));
+  }
+  std::puts("MACHINE_DOUBLE_TAP_PASS");
 #ifdef _WIN32
   assert(nb_machine_login(0) == 0);
   assert(nb_machine_login(2) == 1);

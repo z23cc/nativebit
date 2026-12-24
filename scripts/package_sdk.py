@@ -107,7 +107,7 @@ REQUIRED = {
       for p in ("services", "platform/services") for f in ("moon.pkg", f"{n}.mbt")),
     "packages/nativebit/services/machine/controls.mbt", "platform/macos/native/nb_login.h",
     "platform/common/nb_launch.h", "platform/web/launch.mjs", "platform/web/settings.mjs", "platform/web/zones.mjs",
-    "docs/system.md", "platform/common/nb_services.h", "platform/web/links.mjs",
+    "docs/system.md", "platform/common/nb_services.h", "platform/common/nb_double_tap.h", "platform/web/links.mjs",
     *(f"platform/macos/native/nb_{n}.m" for n in HOST_FILES),
     "platform/macos/native/nb_sample.m", "platform/macos/native/nb_preview.m",
     *(f"platform/windows/native/nb_win_{n}.cpp" for n in HOST_FILES),

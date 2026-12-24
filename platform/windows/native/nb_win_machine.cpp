@@ -1,5 +1,6 @@
 #define _WIN32_WINNT 0x0A00
 #include "nb_win_internal.h"
+#include "../../common/nb_double_tap.h"
 #include <shellapi.h>
 #include <ocidl.h>
 #include <netlistmgr.h>
@@ -21,6 +22,8 @@ struct Changes : RuntimeClass<RuntimeClassFlags<ClassicCom>, INetworkListManager
   HRESULT STDMETHODCALLTYPE DataPlanStatusChanged(NLM_SOCKADDR *) override { return changed(); }
 };
 struct Machine {
+  NbTap taps{};
+  HHOOK keyboard=nullptr, mouse=nullptr;
   NbWinAppContext *app;
   std::deque<int> queue{7, 8, 9, 15};
   HANDLE low = CreateMemoryResourceNotification(LowMemoryResourceNotification), watch = nullptr;
@@ -45,6 +48,46 @@ struct Machine {
     nb_win_ledger_wake_ui(app);
   }
 };
+// Low-level callbacks run on the installing UI thread. Never consume a key.
+thread_local Machine *tapOwner = nullptr;
+LRESULT CALLBACK tapKey(int code, WPARAM message, LPARAM data) {
+  if (code==HC_ACTION && tapOwner) {
+    const auto &e=*reinterpret_cast<const KBDLLHOOKSTRUCT *>(data);
+    int mod=0;
+    switch (e.vkCode) {
+      case VK_LSHIFT: case VK_RSHIFT: mod=1; break;
+      case VK_LCONTROL: case VK_RCONTROL: mod=2; break;
+      case VK_LMENU: case VK_RMENU: mod=3; break;
+      case VK_LWIN: case VK_RWIN: mod=4; break;
+    }
+    int ticket=nb_tap_step(&tapOwner->taps,mod,!(e.flags&LLKHF_UP),e.time,GetDoubleClickTime());
+    if (ticket) tapOwner->push(1024+ticket);
+  }
+  return CallNextHookEx(nullptr,code,message,data);
+}
+LRESULT CALLBACK tapButton(int code, WPARAM message, LPARAM data) {
+  if (code==HC_ACTION && tapOwner && (message==WM_LBUTTONDOWN || message==WM_RBUTTONDOWN ||
+      message==WM_MBUTTONDOWN || message==WM_XBUTTONDOWN)) tapOwner->taps.edges=0;
+  return CallNextHookEx(nullptr,code,message,data);
+}
+void stopTaps(Machine *s) {
+  if (tapOwner==s) tapOwner=nullptr;
+  if (s->keyboard) UnhookWindowsHookEx(s->keyboard);
+  if (s->mouse) UnhookWindowsHookEx(s->mouse);
+  s->keyboard=s->mouse=nullptr;
+}
+int bindTap(Machine *s,int mod,int ticket) {
+  if ((tapOwner && tapOwner!=s) || s->taps.tickets[mod]) return 1;
+  if (!tapOwner) {
+    auto module=GetModuleHandleW(nullptr);
+    s->keyboard=SetWindowsHookExW(WH_KEYBOARD_LL,tapKey,module,0);
+    s->mouse=SetWindowsHookExW(WH_MOUSE_LL,tapButton,module,0);
+    if (!s->keyboard || !s->mouse) { stopTaps(s); return 2; }
+    tapOwner=s;
+  }
+  s->taps.tickets[mod]=ticket;
+  return 0;
+}
 LRESULT CALLBACK receive(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
   auto *s = reinterpret_cast<Machine *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
   if (!s) return DefWindowProcW(hwnd, msg, w, l);
@@ -158,6 +201,7 @@ extern "C" int nb_machine_next(Machine *s, wchar_t *buf, int cap) {
   return -static_cast<int>(text.size());
 }
 extern "C" void nb_machine_stop(Machine *s) {
+  stopTaps(s);
   if (s->changes) s->changes->target = nullptr;
   for (int i=0; i<2; ++i) if (s->cookie[i]) s->subscriptions[i]->Unadvise(s->cookie[i]);
   for (auto p : s->power) if (p) UnregisterPowerSettingNotification(p);
@@ -184,6 +228,11 @@ extern "C" void nb_machine_release(HANDLE h) { CloseHandle(h); }
 
 extern "C" int nb_machine_bind(Machine *s, int ticket, uint32_t chord) {
   HWND hwnd = s->app->machine;
+  if (int mod=nb_tap_modifier(chord)) return bindTap(s,mod,ticket);
+  if (!chord && nb_tap_remove(&s->taps,ticket)) {
+    if (!nb_tap_any(&s->taps)) stopTaps(s);
+    return 0;
+  }
   if (!chord) s->down.erase(ticket);
   if (!chord) return UnregisterHotKey(hwnd, ticket) ? 0 : -static_cast<int>(GetLastError());
   UINT key = chord >> 8, vk = 1;

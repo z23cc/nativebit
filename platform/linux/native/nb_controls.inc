@@ -1,3 +1,16 @@
+#include "../../common/nb_double_tap.h"
+#define Window XWindow
+#include <X11/extensions/XInput2.h>
+#undef Window
+#pragma weak XOpenDisplay
+#pragma weak XCloseDisplay
+#pragma weak XQueryExtension
+#pragma weak XGetEventData
+#pragma weak XFreeEventData
+#pragma weak XNextEvent
+#pragma weak XPending
+#pragma weak XIQueryVersion
+#pragma weak XISelectEvents
 #pragma weak XGrabKey
 #pragma weak XUngrabKey
 namespace {
@@ -7,6 +20,68 @@ struct Shortcuts {
   GdkDisplay *display;
   Display *x;
   gulong listener;
+
+  // A private connection keeps XI2 selections independent of GDK's masks.
+  Display *raw=nullptr;
+  int opcode=0;
+  guint source=0;
+  NbTap taps{};
+  void stopTaps() {
+    if (source) g_source_remove(source);
+    source=0;
+    if (raw) XCloseDisplay(raw);
+    raw=nullptr;
+  }
+  static gboolean input(int,GIOCondition,gpointer data) {
+    auto &s=*static_cast<Shortcuts *>(data);
+    while (XPending(s.raw)) {
+      XEvent e;
+      XNextEvent(s.raw,&e);
+      auto &c=e.xcookie;
+      if (e.type!=GenericEvent || c.extension!=s.opcode || !XGetEventData(s.raw,&c)) continue;
+      auto *r=static_cast<XIRawEvent *>(c.data);
+      int mod=0;
+      guint key=0;
+      if (c.evtype!=XI_RawButtonPress &&
+          gdk_display_translate_key(s.display,r->detail,GdkModifierType(0),machine->group,&key,nullptr,nullptr,nullptr)) {
+        switch (key) {
+          case GDK_KEY_Shift_L: case GDK_KEY_Shift_R: mod=1; break;
+          case GDK_KEY_Control_L: case GDK_KEY_Control_R: mod=2; break;
+          case GDK_KEY_Alt_L: case GDK_KEY_Alt_R: mod=3; break;
+          case GDK_KEY_Super_L: case GDK_KEY_Super_R: mod=4; break;
+        }
+      }
+      int limit=0;
+      g_object_get(machine->settings,"gtk-double-click-time",&limit,nullptr);
+      int ticket=nb_tap_step(&s.taps,mod,c.evtype==XI_RawKeyPress,r->time,limit);
+      XFreeEventData(s.raw,&c);
+      if (ticket) machine->push(1024+ticket);
+    }
+    return G_SOURCE_CONTINUE;
+  }
+  int bindTap(int mod,int ticket) {
+    if (taps.tickets[mod]) return 1;
+    if (!raw) {
+      if (!XIQueryVersion || !XISelectEvents || !XOpenDisplay || !XCloseDisplay || !XQueryExtension ||
+          !XGetEventData || !XFreeEventData || !XNextEvent || !XPending) return 3;
+      raw=XOpenDisplay(DisplayString(x));
+      if (!raw) return 3;
+      int first,error,major=2,minor=1;
+      unsigned char bits[XIMaskLen(XI_RawButtonPress)]={};
+      for (int type : {XI_RawKeyPress,XI_RawKeyRelease,XI_RawButtonPress}) XISetMask(bits,type);
+      XIEventMask mask{XIAllMasterDevices,sizeof bits,bits};
+      if (!XQueryExtension(raw,"XInputExtension",&opcode,&first,&error) ||
+          XIQueryVersion(raw,&major,&minor)!=Success || major<2 ||
+          XISelectEvents(raw,DefaultRootWindow(raw),&mask,1)!=Success) {
+        stopTaps();
+        return 3;
+      }
+      XFlush(raw);
+      source=g_unix_fd_add(ConnectionNumber(raw),G_IO_IN,input,this);
+    }
+    taps.tickets[mod]=ticket;
+    return 0;
+  }
 
   static gboolean event(GdkDisplay *,XEvent *e,Shortcuts *self) {
     if ((e->type!=KeyPress && e->type!=KeyRelease) || e->xkey.window!=DefaultRootWindow(self->x)) return false;
@@ -25,11 +100,16 @@ struct Shortcuts {
     listener=g_signal_connect(d,"xevent",G_CALLBACK(event),this);
   }
   ~Shortcuts() {
+    stopTaps();
     g_signal_handler_disconnect(display,listener);
     while (!grabs.empty()) remove(grabs.begin()->first);
   }
 
   int remove(int ticket) {
+    if (nb_tap_remove(&taps,ticket)) {
+      if (!nb_tap_any(&taps)) stopTaps();
+      return 0;
+    }
     auto it=grabs.find(ticket);
     if (it==grabs.end()) return -EINVAL;
     auto g=it->second;
@@ -70,8 +150,9 @@ extern "C" int nb_machine_bind(int64_t h,int ticket,uint32_t chord) {
   auto &keys=machine->keys;
   if (!chord) return keys ? keys->remove(ticket) : -EINVAL;
   auto display=gdk_display_get_default();
-  if (!GDK_IS_X11_DISPLAY(display) || !XGrabKey || !XUngrabKey) return -ENOTSUP;
+  if (!GDK_IS_X11_DISPLAY(display) || !XGrabKey || !XUngrabKey) return nb_tap_modifier(chord) ? 3 : -ENOTSUP;
   if (!keys) keys=std::make_shared<Shortcuts>(display);
+  if (int mod=nb_tap_modifier(chord)) return keys->bindTap(mod,ticket);
   return keys->add(ticket,chord);
 }
 

@@ -257,6 +257,10 @@ macOS 的 `@device.find_text()`、`@device.set_find_text(text)` 读写独立的�
 
 ## 全局快捷键与登录启动
 
+`source.double_tap(scope, id, Control)` 在系统双击时间内单独按下并松开两次同一种修饰键，第二次松开时发出一次 `Shortcut(id)`。可选 `Shift`、`Control`、`Alt`（⌥）或 `Meta`（⌘、Windows 键）。其他按键、鼠标按下、按住过久都会取消。与普通快捷键共享 id，释放函数或作用域销毁时注销。系统仍会收到原按键。
+
+macOS 用被动事件监听，未获“输入监控”授权返回 `Failure(Blocked)`，不弹授权框。Windows 在注册期间使用低级键盘和鼠标钩子。Linux 需要 X11 和 XInput 2，Wayland 和 Web 返回 `Failure(Absent(Unsupported))`。宿主只识别修饰键，其他按键仅中断匹配，不向应用转发键值。
+
 `source.shortcut_hold(scope, id, chord, edge)` 除原来的 Shortcut 事件外，还用 true 和 false 通知按下和松开。注销、停用会话、睡眠或事件丢失时结束按住状态。Windows 只在注册键按下后每 16 毫秒检查该键，极快的松开再按可能合并。Linux 只支持 X11。
 
 桌面服务接入后，调用 `source.shortcut(scope, id, chord)` 注册菜单和命令使用的组合键。除 F1 至 F12，必须带修饰键。占用返回 `Taken`，缺修饰键返回 `NeedsModifier`。成功返回提前释放函数，作用域销毁或服务关闭也会注销。按键通过 `source.events()` 的新增分支 `Shortcut(id)` 发送。字符按注册时的键盘布局定位，切换布局后可重新注册。

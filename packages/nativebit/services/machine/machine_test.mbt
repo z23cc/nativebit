@@ -241,3 +241,42 @@ test "reason is scoped to an attached machine" {
   source.close()
   assert_true(source.quit_reason() is None)
 }
+
+///|
+test "modifier pairs use scoped shortcut tickets, decline without permission, and ignore stale pairs" {
+  let s = @machine.Source::new()
+  let sc = @signal.Scope::root(@signal.Graph::new())
+  assert_true(
+    s.double_tap(sc, 42, Control) is Err(Failure(Absent(Unsupported))),
+  )
+  let result = Ref(2)
+  let calls = []
+  let ids = []
+  let off = (s.events().listen)(event => {
+    if event is Shortcut(id) {
+      ids.push(id)
+    }
+  })
+  defer off()
+  s.controls(
+    bind=(t, c) => {
+      calls.push((t, c))
+      result.val
+    },
+    login=_ => 3,
+  )
+  assert_true(s.double_tap(sc, 42, Control) is Err(Failure(Blocked)))
+  result.val = 3
+  assert_true(
+    s.double_tap(sc, 42, Control) is Err(Failure(Absent(Unsupported))),
+  )
+  result.val = 0
+  assert_true(s.double_tap(sc, 42, Control) is Ok(_))
+  assert_true(s.double_tap(sc, 43, Control) is Err(Taken))
+  assert_true(s.double_tap(sc, 42, Shift) is Err(Taken))
+  s.accept(1025, "")
+  sc.dispose()
+  s.accept(1025, "")
+  assert_eq(ids, [42UL])
+  assert_eq(calls.last(), Some((1, 0U)))
+}

@@ -57,6 +57,13 @@ pub(all) enum Mode {
   System
 }
 
+pub(all) enum Modifier {
+  Shift
+  Control
+  Alt
+  Meta
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) struct Network {
   online : Bool
@@ -105,6 +112,7 @@ pub fn Source::accept(Self, Int32, String) -> Unit
 pub fn Source::changes(Self) -> @services.Events[SystemChange]
 pub fn Source::close(Self) -> Unit
 pub fn Source::controls(Self, bind~ : (Int32, UInt32) -> Int32, login~ : (Int32) -> Int32, reason? : () -> Int32) -> Unit
+pub fn Source::double_tap(Self, @signal.Scope, UInt64, Modifier) -> Result[() -> Unit, ShortcutError]
 pub fn Source::events(Self) -> @services.Events[Event]
 pub fn Source::keep_awake(Self, @signal.Scope, Mode, String) -> Result[Lease, @services.Failure]
 pub fn Source::login(Self, LoginAction) -> Result[LoginState, @services.Failure]

@@ -81,33 +81,72 @@ pub fn Source::shortcut_hold(
   chord : UInt32,
   edge : (Bool) -> Unit,
 ) -> Result[() -> Unit, ShortcutError] {
+  self.register_shortcut(sc, id, chord, edge, false)
+}
+
+///|
+pub(all) enum Modifier {
+  Shift
+  Control
+  Alt
+  Meta
+}
+
+///|
+/// Deliver one Shortcut(id) on the second release. Never asks for permission.
+pub fn Source::double_tap(
+  self : Source,
+  sc : @signal.Scope,
+  id : UInt64,
+  modifier : Modifier,
+) -> Result[() -> Unit, ShortcutError] {
+  let tag = match modifier {
+    Shift => 0xf1U
+    Control => 0xf2U
+    Alt => 0xf3U
+    Meta => 0xf4U
+  }
+  self.register_shortcut(sc, id, tag, _ => (), true)
+}
+
+///|
+fn Source::register_shortcut(
+  self : Source,
+  sc : @signal.Scope,
+  id : UInt64,
+  chord : UInt32,
+  edge : (Bool) -> Unit,
+  pair : Bool,
+) -> Result[() -> Unit, ShortcutError] {
   guard !self.closed && !sc.is_disposed() else { return Err(Failure(Closed)) }
   guard self.bind is Some(bind) else {
     return Err(Failure(Absent(Unsupported)))
   }
-  let key = chord >> 8
-  let tag = (chord >> 4) & 15U
-  guard (
-      tag == @engine.chord_tag_key &&
-      key < 128U &&
-      @engine.chord_key(chord, key) == chord
-    ) ||
-    (
-      tag == @engine.chord_tag_char &&
-      key >= 33U &&
-      key <= 126U &&
-      !(65U <= key && key <= 90U)
-    ) else {
-    return Err(Failure(Invalid))
-  }
-  if (chord & 15U) == 0U {
-    let keys = [
-      @engine.vk_f1, @engine.vk_f2, @engine.vk_f3, @engine.vk_f4, @engine.vk_f5,
-      @engine.vk_f6, @engine.vk_f7, @engine.vk_f8, @engine.vk_f9, @engine.vk_f10,
-      @engine.vk_f11, @engine.vk_f12,
-    ]
-    guard tag == @engine.chord_tag_key && keys.contains(key) else {
-      return Err(NeedsModifier)
+  if !pair {
+    let key = chord >> 8
+    let tag = (chord >> 4) & 15U
+    guard (
+        tag == @engine.chord_tag_key &&
+        key < 128U &&
+        @engine.chord_key(chord, key) == chord
+      ) ||
+      (
+        tag == @engine.chord_tag_char &&
+        key >= 33U &&
+        key <= 126U &&
+        !(65U <= key && key <= 90U)
+      ) else {
+      return Err(Failure(Invalid))
+    }
+    if (chord & 15U) == 0U {
+      let keys = [
+        @engine.vk_f1, @engine.vk_f2, @engine.vk_f3, @engine.vk_f4, @engine.vk_f5,
+        @engine.vk_f6, @engine.vk_f7, @engine.vk_f8, @engine.vk_f9, @engine.vk_f10,
+        @engine.vk_f11, @engine.vk_f12,
+      ]
+      guard tag == @engine.chord_tag_key && keys.contains(key) else {
+        return Err(NeedsModifier)
+      }
     }
   }
   for _, (other, registered) in self.shortcuts {
@@ -121,6 +160,8 @@ pub fn Source::shortcut_hold(
   match bind(ticket, chord) {
     0 => ()
     1 => return Err(Taken)
+    2 if pair => return Err(Failure(Blocked))
+    3 if pair => return Err(Failure(Absent(Unsupported)))
     e => return Err(Failure(Os(e)))
   }
   self.ticket = ticket

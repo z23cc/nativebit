@@ -573,6 +573,7 @@ pub fn EditorAssist::diagnose(Self, ui? : Ui) -> Bool
 pub fn EditorAssist::diagnostic_at_caret(Self) -> EditorDiagnostic?
 pub fn EditorAssist::diagnostics(Self) -> Array[EditorDiagnostic]
 pub fn EditorAssist::fold_map(Self) -> FoldMap
+pub fn EditorAssist::inline_help(Self, hints? : () -> Array[(Int32, String)], suggest? : (InlineRequest) -> Unit) -> Unit
 pub fn EditorAssist::new(@signal.Scope, CodeEditor, provider? : (CompletionRequest) -> Bool, provider_status? : () -> String, hover? : (Int32, (Int32, Int32, (@signal.Scope, @signal.NodeHandle) -> Unit) -> Unit) -> Unit, definition? : (Int32) -> Unit, actions? : (Int32) -> Array[MenuItem], on_action? : (UInt32) -> Unit) -> Self
 pub fn EditorAssist::next_completion(Self) -> Bool
 pub fn EditorAssist::next_diagnostic(Self) -> Bool
@@ -685,6 +686,13 @@ pub(all) enum ImageFit {
   Cover
   Fill
   Natural
+}
+
+pub struct InlineRequest {
+  source : String
+  caret : Int32
+  revision : Int32
+  reply : (String) -> Bool
 }
 
 #derive(Eq, @debug.Debug)

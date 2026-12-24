@@ -22,6 +22,7 @@ priv enum CompletionState {
 struct EditorAssist {
   scope : @signal.Scope
   editor : CodeEditor
+  mut inline_help : InlineHooks?
   blocks : @signal.Signal[Array[EditorBlock]]
   mut serial : UInt64
   mut source : String
@@ -80,6 +81,7 @@ pub fn EditorAssist::new(
     folds: [],
     revision: observed,
     scroll,
+    inline_help: None,
     blocks: scope.signal([]),
     serial: 0UL,
     provider,

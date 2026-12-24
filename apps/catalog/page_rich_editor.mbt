@@ -54,7 +54,7 @@ fn rich_editor_page(
         let ini = @widgets.CodeEditor::new(
           ui.driver,
           sc,
-          "[server]\nhost = localhost\nport = 8080\n; Restart to apply",
+          "[server]\nhost = localhost\nport = 8080\nroot\t= /var/www/site/public\n; Restart to apply",
         )
         ini.set_syntax(
           (line, _) => {
@@ -84,6 +84,22 @@ fn rich_editor_page(
           definition=_ => ini.reveal_range(0, "[server]") |> ignore,
           actions=_ => [@widgets.menu_action(1UL, "Toggle comment", 1U)],
           on_action=_ => ini.toggle_comment() |> ignore,
+        )
+        let caret = ini.text().find("site").unwrap()
+        ini.set_selections([(caret, caret)]) |> ignore
+        assist.inline_help(
+          hints=() => {
+            ini
+            .buffer()
+            .display()
+            .find("root")
+            .map_or([], i => [(i + 4, ": Path")])
+          },
+          suggest=r => {
+            if r.caret == caret && r.source[caret:].has_prefix("site/") {
+              (r.reply)("releases/current/") |> ignore
+            }
+          },
         )
         assist.set_folds([(0, 2)])
         assist.set_marks([

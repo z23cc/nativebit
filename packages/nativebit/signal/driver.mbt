@@ -136,6 +136,7 @@ struct SceneDriver {
   mut accepted_actions : Map[UInt64, ActionEntry]
   fields : Map[UInt64, FieldRef]
   mut text_fields : Int32
+  mut project_text : ((&@engine.TextLayoutPort) -> &@engine.TextLayoutPort)?
   mut input_shaper : &@engine.TextLayoutPort?
   /// One cursor record per tracked list, by the list node's packed id (rule D).
   cursors : Map[UInt64, CursorRec]
@@ -311,6 +312,7 @@ pub fn SceneDriver::new(
     accepted_actions: Map([]),
     fields: Map([]),
     text_fields: 0,
+    project_text: None,
     input_shaper: None,
     cursors: Map([]),
     pending_input: [],
@@ -763,7 +765,13 @@ fn[X : FramePoints] SceneDriver::stage_frame(
   // to be staged from a tree with no nodes awaiting removal.
   self.graph.drain_deferred() |> ignore
   guard self.has_live_root() else { return NoRoot }
-  let shaper = self.layout_port(shaper)
+  // Direction is outermost: it asks for the edges of source text, which the projection answers.
+  let shaper = self.layout_port(
+    match self.project_text {
+      Some(wrap) => wrap(shaper)
+      None => shaper
+    },
+  )
   self.text_shaper = Some(shaper)
   if self.text_fields > 0 {
     self.input_shaper = Some(shaper)
@@ -1280,4 +1288,12 @@ pub fn SceneDriver::revoke_proposal(self : SceneDriver) -> Bool {
   scope.dispose()
   self.proposal_scope = None
   true
+}
+
+///|
+/// Install once so editors on the same driver share the lifetime of live shapes.
+pub fn SceneDriver::enable_virtual_text(self : SceneDriver) -> Unit {
+  if self.project_text is None {
+    self.project_text = Some(@engine.virtual_text_port())
+  }
 }

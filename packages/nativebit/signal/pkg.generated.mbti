@@ -774,6 +774,7 @@ pub fn SceneDriver::dragging(Self) -> Bool
 pub fn SceneDriver::draws_window_controls(Self) -> Bool
 pub fn SceneDriver::drop_path(Self, Float, Float) -> Array[@engine.StableId]
 pub fn SceneDriver::effect_runs_in_frame(Self) -> Int32
+pub fn SceneDriver::enable_virtual_text(Self) -> Unit
 pub fn SceneDriver::encode_ax_packet_v7(Self, UInt32) -> FixedArray[Byte]?
 pub fn SceneDriver::encode_ax_publish_packet_v7(Self, UInt32, baseline? : Bool) -> @host.AxEncodedPacket?
 pub fn SceneDriver::encode_ax_text_v1(Self, UInt32, Bool, (UInt32, AxText) -> Bool) -> FixedArray[Byte]?

@@ -1198,14 +1198,16 @@ test "only application text remains in Latin script across the catalog" {
       #|Select port
       #|Release plan
       #|Long document
+      #|releases/current/
       #|Use Ctrl or Cmd + / to toggle a comment.
       #|Grows as you type. / lists blocks and @ lists people.
       #|10,000 blocks, of which only those on screen are built.
+      #|Select text to style or link it. Tab changes the level in a list.
       #|[server]
       #|host = localhost
       #|port = 8080
+      #|root	= /var/www/site/public
       #|; Restart to apply
-      #|Select text to style or link it. Tab changes the level in a list.
       #|== diff ==
       #|Send
       #|Reset

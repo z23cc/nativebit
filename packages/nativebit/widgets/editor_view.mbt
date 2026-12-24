@@ -86,6 +86,7 @@ pub fn Ui::code_editor(
       actions: () => (),
       folds: sc.signal(None),
     })
+  let inline_help = tools.bind(t => t.assist.inline_help)
   let root = self.add_box(sc, parent, key)
   let sc = self.driver.physical_scope(sc, root)
   root.bind_layout(() => {
@@ -137,6 +138,9 @@ pub fn Ui::code_editor(
         let keys = editor.shortcuts()
         if tools is Some(t) {
           t.bindings(keys)
+          if inline_help is Some(h) {
+            (h.keys)(keys)
+          }
         }
         keys
       },
@@ -151,17 +155,28 @@ pub fn Ui::code_editor(
     } else {
       base
     }
+    let style = if inline_help is Some(h) {
+      (h.style)(self, style)
+    } else {
+      style
+    }
     if scene.is_valid(field_id) {
       scene.set_text_style(field_id, style) |> ignore
     }
   })
   self.driver.bind_code_commands(
     field,
-    handle=selector => editor.multi_command(selector),
+    handle=selector => {
+      (inline_help is Some(h) && (h.command)(selector)) ||
+      editor.multi_command(selector)
+    },
     copy=() => editor.copy_ranges(),
     same=pair => editor.repeat_selection(pair),
   )
   |> ignore
+  if inline_help is Some(h) {
+    (h.mount)(self, sc, root)
+  }
   self.bind_ax_label(sc, field, () => self.word(CodeEditor, "Code editor"))
   if tools is Some(t) {
     self.editor_marks(sc, key, t, outer, field)

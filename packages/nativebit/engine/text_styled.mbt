@@ -2,7 +2,7 @@
 /// The styled text layout. A `TextFormat` carries it, and the plain text path only sees `None`,
 /// so an app without styled text links nothing of this file.
 priv struct TextOps {
-  gaps : Array[(Int32, Float)]
+  spacing : CodeSpacing?
   equal : (TextFormat, TextFormat) -> Bool
   restyle : (Scene, Int32, TextStyle) -> Unit
   /// The style a slot is shaped from, once its control flags have had their say.
@@ -32,7 +32,7 @@ priv enum ShapeChange {
 
 ///|
 let text_ops : TextOps = {
-  gaps: [],
+  spacing: None,
   equal: same_format,
   restyle: restyle_slot,
   effective: effective_style,
@@ -859,11 +859,23 @@ fn mock_cluster_end(text : String, start : Int32) -> Int32 {
 }
 
 ///|
-// Only a paragraph with inserted blocks owns a private spacing operation.
+priv enum CodeSpacing {
+  Blocks(Array[(Int32, Float)])
+  Inline(Array[VirtualText], TextOps?)
+}
+
+///|
+// An inline style captures any block heights in its space closure. Rebuild the
+// shape when its projection changes, even if the source and all runs match.
 fn same_spacing(a : TextFormat, b : TextFormat) -> Bool {
   match (a.ops, b.ops) {
-    (Some(x), Some(y)) => physical_equal(x, y) || x.gaps == y.gaps
-    (None, Some(x)) | (Some(x), None) => x.gaps.is_empty()
+    (Some(x), Some(y)) if physical_equal(x, y) => true
+    (
+      Some({ spacing: Some(Blocks(x)), .. }),
+      Some({ spacing: Some(Blocks(y)), .. }),
+    ) => x == y
+    (Some({ spacing: Some(_), .. }), _) | (_, Some({ spacing: Some(_), .. })) =>
+      false
     _ => true
   }
 }
@@ -880,7 +892,7 @@ pub fn TextStyle::with_code_gaps(
   ordered.sort_by((a, b) => a.0.compare(b.0))
   let ops = {
     ..text_ops,
-    gaps: ordered,
+    spacing: Some(Blocks(ordered)),
     space: (scene, slot, raw) => {
       let sp = (text_ops.space)(scene, slot, raw)
       let mut y : Float = 0

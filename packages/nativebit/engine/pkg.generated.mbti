@@ -375,6 +375,8 @@ pub fn truncate_utf16_codepoint_safe(String, Int32) -> String
 
 pub let ui_persist_slice_version : Int32
 
+pub fn virtual_text_port() -> (&TextLayoutPort) -> &TextLayoutPort
+
 pub fn visual_line_band(Array[ShapedLine], Int32) -> (Float, Float)
 
 pub let vk_backspace : UInt32
@@ -2159,6 +2161,7 @@ pub fn TextStyle::with_code_gaps(Self, Array[(Int32, Float)]) -> Self
 pub fn TextStyle::with_family(Self, FontFamily) -> Self
 pub fn TextStyle::with_format(Self, weight? : FontWeight, italic? : Bool, family? : FontFamily, align? : TextAlign, line_height? : Float, letter_spacing? : Float, max_lines? : Int32, ellipsis? : Bool) -> Self
 pub fn TextStyle::with_runs(Self, Array[TextRun]) -> Self
+pub fn TextStyle::with_virtual_text(Self, Array[VirtualText]) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) struct TransformDelta {
@@ -2267,6 +2270,13 @@ pub(all) struct VirtualListWindowSpec {
   first_row : Int32
   bucket_h_pt : Double
   rendered_bucket : Int32
+}
+
+pub(all) struct VirtualText {
+  at : Int32
+  text : String
+  color : @nativebit.Color
+  ghost : Bool
 }
 
 #derive(Eq, @debug.Debug)

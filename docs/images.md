@@ -498,3 +498,9 @@ Web 须接入下节的 wide 模块才能调色，优先使用 WebGL 2，缺少�
 - Web 在 `SignalWebEntry::with_surfaces` 传 `wide=@web_signal.wide_port()`，把 `platform/web/wide.mjs` 的 `wide` 传入 `startApp` 选项。
   Canvas 2D 在第一次创建时申请 Display P3 和 float16，按浏览器支持回退到 8 位 P3 或 sRGB。只输出 SDR，即使屏幕支持 HDR。
 - Linux 使用浮点 GL 纹理和 sRGB 输出，屏幕能力未知。
+
+## 导出一个节点
+
+桌面应用在窗口创建时保存 `let reader = app.node_reader(window=win)`。同一窗口完成布局后，在 UI 线程调用 `card.capture(reader~, scale=2)`，成功得到 `Ok(@engine.PixelBuffer)`，像素是预乘透明度的 BGRA8。只在使用应用默认资源的离屏场景中省略 window。读回会等待 GPU，适合按需导出。
+
+从该节点开始重画，透明底，按它的布局宽高裁切。保留自己的变换和子节点，不带父级的填充、裁切、遮挡物或其他窗口。系统原生视图不在绘制包内。每边最多 8192 像素，总计最多 16777216 像素。节点已卸载、大小不合法、编码或读回失败都有对应错误。Web 未提供离屏读回器，`card.capture()` 返回 `Err(Unsupported)`。

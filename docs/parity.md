@@ -52,6 +52,7 @@
 | Number input | 有 | `number_input` 和可留空的 `optional_number_input`，支持步进、范围、精度与按住连发 |
 | 路由页元数据 | 有 | Web 的 [page_head](system.md) 按页面作用域设置标题、规范网址和搜索信息 |
 | 站点更新 | 有 | Web [等待新版](system.md)，由应用决定何时接管和刷新 |
+| 单节点导出 | 部分 | [透明背景导出](images.md#导出一个节点)支持 macOS、Windows 和 Linux，Web 返回 Unsupported |
 | OTP input | 有 | `otp_input`，分格输入、整段粘贴、可遮盖 |
 | Time field | 有 | `time_field`，时、分、秒与上下午分段编辑 |
 | 地区格式 | 有 | [按需导入的地区格式](language.md#按需导入的地区格式)，日历和输入框共用 Locale |

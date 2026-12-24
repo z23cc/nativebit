@@ -75,6 +75,7 @@ pub fn AppContext::is_alive(Self) -> Bool
 pub fn AppContext::is_warp(Self) -> Bool
 pub fn AppContext::new() -> Self raise HostError
 pub fn AppContext::new_warp() -> Self raise HostError
+pub fn AppContext::node_reader(Self, window? : NativeWindow) -> @engine.NodeReader
 pub fn AppContext::outlines(Self) -> (String, String, FixedArray[Double], Bool) -> FixedArray[Double]
 pub fn AppContext::poll_dispatch(Self, wait_ms? : Int32) -> @host.DispatchBatch raise HostError
 pub fn AppContext::poll_events(Self, wait_ms? : Int32) -> Array[@engine.HostEvent] raise HostError

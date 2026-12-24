@@ -730,6 +730,15 @@ pub fn BoxFill::on_text(Self) -> Self
 pub fn BoxFill::stripes(Float, Float, @nativebit.Color) -> Self
 
 #derive(Eq, @debug.Debug)
+pub enum CaptureError {
+  Unsupported
+  Unmounted
+  InvalidSize
+  EncodeFailed
+  ReadFailed
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum CaretAffinity {
   Downstream
   Upstream
@@ -1389,6 +1398,9 @@ pub fn NodeMap::unmap_point(Self, Float, Float) -> (Float, Float)
 pub fn NodeMap::unmap_rect(Self, @nativebit.Rect) -> @nativebit.Rect
 pub fn NodeMap::within(Self, Self) -> Self
 
+type NodeReader
+pub fn NodeReader::new(UInt32, (Int32, Int32, FixedArray[Byte], FixedArray[Byte]) -> FixedArray[Byte]?) -> Self
+
 #derive(Eq, @debug.Debug)
 pub(all) enum OutsideClickResult {
   PassThrough
@@ -1639,6 +1651,7 @@ pub fn Scene::blur_cost(Self) -> BlurCost
 pub fn Scene::cancel_active_pointer_and_hover(Self) -> UInt32
 pub fn Scene::capture_inspector_report(Self, FixedArray[Byte], FixedArray[Byte], UInt32, stale? : Bool) -> (InspectorSnapshot, Array[AuditIssue])
 pub fn Scene::capture_inspector_snapshot(Self, FixedArray[Byte], FixedArray[Byte], UInt32, stale? : Bool) -> InspectorSnapshot
+pub fn Scene::capture_node(Self, StableId, reader? : NodeReader, scale? : Float) -> Result[PixelBuffer, CaptureError]
 pub fn Scene::captured_pointer(Self) -> StableId
 pub fn Scene::captured_rect(Self) -> @nativebit.Rect
 pub fn Scene::check_outside_click_accepted(Self, Float, Float) -> OutsideClickResult

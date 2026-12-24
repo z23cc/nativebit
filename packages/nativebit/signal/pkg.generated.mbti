@@ -785,6 +785,7 @@ pub fn NodeHandle::bind_style_deltas(Self, () -> Array[@engine.StateDelta]) -> U
 pub fn NodeHandle::bind_text(Self, () -> String) -> Unit
 pub fn NodeHandle::bind_text_runs(Self, () -> Array[@engine.TextRun]) -> Unit
 pub fn NodeHandle::box(Scope, @engine.Scene, UInt64, layout? : @engine.LayoutStyle, paint? : @engine.PaintStyle) -> Self
+pub fn NodeHandle::capture(Self, reader? : @engine.NodeReader, scale? : Float) -> Result[@engine.PixelBuffer, @engine.CaptureError]
 pub fn NodeHandle::id(Self) -> @engine.StableId
 pub fn NodeHandle::is_alive(Self) -> Bool
 pub fn NodeHandle::is_text_truncated(Self) -> Bool

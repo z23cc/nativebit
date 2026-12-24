@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <chrono>
 #include "../nb_linux.h"
 #include "../../../common/tests/shadow_pixels.h"
 #include <cassert>
@@ -90,6 +92,51 @@ static void boxes(int64_t app) {
   nb_host_offscreen_destroy(target);
 }
 
+static void batch(int64_t app) {
+  struct {
+    NbFrameHeader h;
+    NbCmdWire c;
+    NbQuad quads[3000];
+  } packet{};
+  auto &h = packet.h;
+  h.magic = NB_FRAME_MAGIC;
+  h.version = NB_FRAME_VERSION;
+  h.flags = 1;
+  h.scale_factor = 1;
+  h.viewport_w_px = 960;
+  h.viewport_h_px = 600;
+  h.cmd_count = 1;
+  h.quad_count = 3000;
+  h.cmd_offset = sizeof(h);
+  h.quad_offset = sizeof(h) + sizeof(packet.c);
+  h.total_bytes = sizeof(packet);
+  packet.c.tag = NB_CMD_DRAW_QUAD_RANGE;
+  packet.c.w2 = 3000;
+  for (int i = 0; i < 3000; ++i) {
+    auto &q = packet.quads[i];
+    q.x = (i % 60) * 16;
+    q.y = (i / 60) * 12;
+    q.w = 14;
+    q.h = 10;
+    q.fill_rgba = 0xff000000 | i;
+  }
+  auto t = nb_host_offscreen_create(app, 960, 600);
+  assert(t);
+  double elapsed[15];
+  for (int i = -3; i < 15; ++i) {
+    ++h.clear_rgba;
+    auto start = std::chrono::steady_clock::now();
+    assert(nb_host_offscreen_submit(t, reinterpret_cast<uint8_t *>(&packet), sizeof(packet)) == NB_SUBMIT_ACCEPTED);
+    glFinish();
+    if (i >= 0) elapsed[i] = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - start).count();
+  }
+  std::sort(elapsed, elapsed + 15);
+  std::printf("3000 quads, 960x600 full submit + glFinish, median of 15: %.2f ms\n", elapsed[7]);
+  assert(nb_host_offscreen_read_pixel(t, 945, 589) == packet.quads[2999].fill_rgba);
+  nb_host_offscreen_destroy(t);
+}
+
 int main() {
   int64_t app = nb_host_app_create();
   assert(app);
@@ -99,6 +146,7 @@ int main() {
   assert(check_shadow_pixels(app));
   if (nb_host_app_caps(app) & NB_CAP_BACKDROP_BLUR) assert(check_backdrop_blur_pixels(app, nullptr));
   basic(app);
+  batch(app);
   nb_host_app_destroy(app);
   puts("LINUX_RENDER_PASS");
 }

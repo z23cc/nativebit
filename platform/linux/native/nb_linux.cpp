@@ -48,7 +48,11 @@ GLuint program(const char *vs, const char *fs) {
 struct Device {
   EGLDisplay display = EGL_NO_DISPLAY;
   EGLContext context = EGL_NO_CONTEXT;
-  GLuint shader = 0;
+  GLuint shader = 0, instances = 0;
+  struct {
+    GLint viewport, inset, shadowOnly, spread, clipCount, clipBox, clipRadii;
+    GLint fill, fill4, fillKind, offsets, stops, fillCount;
+  } u{};
   unsigned generation = 0;
   bool lost = false;
 
@@ -92,11 +96,29 @@ struct Device {
       lost = true;
       return false;
     }
-    if (!shader) shader = program(vertex, fragment);
-    return shader != 0;
+    if (shader) return true;
+    shader = program(vertex, fragment);
+    if (!shader) return false;
+    u.viewport = glGetUniformLocation(shader, "viewport");
+    u.inset = glGetUniformLocation(shader, "inset");
+    u.shadowOnly = glGetUniformLocation(shader, "shadowOnly");
+    u.spread = glGetUniformLocation(shader, "spread");
+    u.clipCount = glGetUniformLocation(shader, "clipCount");
+    u.clipBox = glGetUniformLocation(shader, "clipBox");
+    u.clipRadii = glGetUniformLocation(shader, "clipRadii");
+    u.fill = glGetUniformLocation(shader, "fill");
+    u.fill4 = glGetUniformLocation(shader, "fill4");
+    u.fillKind = glGetUniformLocation(shader, "fillKind");
+    u.offsets = glGetUniformLocation(shader, "offsets");
+    u.stops = glGetUniformLocation(shader, "stops");
+    u.fillCount = glGetUniformLocation(shader, "fillCount");
+    glGenBuffers(1, &instances);
+    for (unsigned i = 0; i < 4; ++i) {
+      glEnableVertexAttribArray(i);
+      glVertexAttribDivisor(i, 1);
+    }
+    return true;
   }
-
-  GLint uniform(const char *name) const { return glGetUniformLocation(shader, name); }
 };
 
 struct App {
@@ -178,10 +200,10 @@ void clear(uint32_t rgba) {
 }
 
 void setClip(Device &gpu, const NbClipUniform &clip) {
-  glUniform1i(gpu.uniform("clipCount"), clip.count);
+  glUniform1i(gpu.u.clipCount, clip.count);
   if (clip.count) {
-    glUniform4fv(gpu.uniform("clipBox"), clip.count, clip.rects[0]);
-    glUniform4fv(gpu.uniform("clipRadii"), clip.count, clip.radii[0]);
+    glUniform4fv(gpu.u.clipBox, clip.count, clip.rects[0]);
+    glUniform4fv(gpu.u.clipRadii, clip.count, clip.radii[0]);
   }
 }
 
@@ -189,26 +211,27 @@ void setFill(Device &gpu, const Packet &packet, const NbSidecarEntry &e, uint32_
   NbBoxFill f{};
   if (e.kind == NB_EXT_FILL_QUAD) {
     nb_read_box_fill(packet.extra, &packet.sidecar, &e, tag, e.p[1], &f);
-    glUniform4fv(gpu.uniform("fill"), 1, f.f);
-    glUniform1f(gpu.uniform("fill4"), f.f[4]);
-    glUniform1i(gpu.uniform("fillKind"), f.shape);
-    glUniform1fv(gpu.uniform("offsets"), f.count, f.offsets);
-    glUniform4fv(gpu.uniform("stops"), f.count, f.colors[0]);
+    glUniform4fv(gpu.u.fill, 1, f.f);
+    glUniform1f(gpu.u.fill4, f.f[4]);
+    glUniform1i(gpu.u.fillKind, f.shape);
+    glUniform1fv(gpu.u.offsets, f.count, f.offsets);
+    glUniform4fv(gpu.u.stops, f.count, f.colors[0]);
   }
-  glUniform1i(gpu.uniform("fillCount"), f.count);
+  glUniform1i(gpu.u.fillCount, f.count);
 }
 
-void draw(Device &gpu, NbQuad q, const NbSidecarEntry &e) {
-  if (q.w <= 0 || q.h <= 0) return;
-  if (e.kind == NB_EXT_SHADOW) nb_shadow_instance(&q, e.p);
-  glUniform1i(gpu.uniform("inset"), q.reserved & 1);
-  glUniform4f(gpu.uniform("rect"), q.x, q.y, q.w, q.h);
-  glUniform4f(gpu.uniform("radii"), q.r_tl, q.r_tr, q.r_br, q.r_bl);
-  glUniform3ui(gpu.uniform("colors"), q.fill_rgba, q.border_rgba, q.shadow_rgba);
-  glUniform1f(gpu.uniform("lineWidth"), std::max(q.border_width, 0.f));
-  glUniform4f(gpu.uniform("shade"), q.shadow_offset_x, q.shadow_offset_y, q.shadow_blur,
-              read_wire<float>(&q.reserved));
-  glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+// GLES 3.0 has no base instance. Point all four attributes into the same packet upload.
+void draw(Device &gpu, uint32_t first, uint32_t count, const NbSidecarEntry &e) {
+  bool shadow = e.kind == NB_EXT_SHADOW;
+  glUniform1i(gpu.u.shadowOnly, shadow);
+  glUniform1i(gpu.u.inset, shadow && e.p[1]);
+  glUniform1f(gpu.u.spread, shadow ? read_wire<float>(e.p) : 0);
+  for (unsigned i = 0; i < 4; ++i) {
+    auto offset = reinterpret_cast<void *>(sizeof(NbQuad) * first + 16 * i);
+    if (i < 2) glVertexAttribPointer(i, 4, GL_FLOAT, GL_FALSE, sizeof(NbQuad), offset);
+    else glVertexAttribIPointer(i, 4, GL_UNSIGNED_INT, sizeof(NbQuad), offset);
+  }
+  glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, count);
 }
 
 int Target::submit(const Packet &p) {
@@ -239,7 +262,9 @@ int Target::submit(const Packet &p) {
   glEnable(GL_BLEND);
   glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
   glUseProgram(gpu.shader);
-  glUniform2f(gpu.uniform("viewport"), float(w), float(h));
+  glBindBuffer(GL_ARRAY_BUFFER, gpu.instances);
+  glBufferData(GL_ARRAY_BUFFER, h0.quad_count * sizeof(NbQuad), p.quads, GL_STREAM_DRAW);
+  glUniform2f(gpu.u.viewport, float(w), float(h));
   Rect stack[kMaxClipDepth + 1]{region};
   NbClipMark marks[kMaxClipDepth]{};
   NbClipUniform clip{};
@@ -265,7 +290,15 @@ int Target::submit(const Packet &p) {
     } else if (stack[depth].area()) {
       setClip(gpu, clip);
       setFill(gpu, p, e, c.tag);
-      for (unsigned j = 0; j < c.w2; ++j) draw(gpu, record<NbQuad>(p.quads, c.w1 + j), e);
+      while (!e.kind && i + 1 < h0.cmd_count) {
+        if (ordinal < p.sidecar.entry_count &&
+            record<NbSidecarEntry>(p.entries, ordinal).cmd_ordinal == i + 1) break;
+        auto after = record<NbCmdWire>(p.commands, i + 1);
+        if (after.tag != NB_CMD_DRAW_QUAD_RANGE) break;
+        c.w2 += after.w2;
+        ++i;
+      }
+      draw(gpu, c.w1, c.w2, e);
     }
   }
   if (glGetError() != GL_NO_ERROR) {

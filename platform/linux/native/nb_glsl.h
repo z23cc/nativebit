@@ -4,9 +4,22 @@
 constexpr const char *vertex = R"glsl(#version 300 es
 precision highp float;
 uniform vec2 viewport;
-uniform vec4 rect;
-uniform vec4 shade;
+layout(location=0) in vec4 box;
+layout(location=1) in vec4 corners;
+layout(location=2) in uvec4 style;
+layout(location=3) in uvec4 shadow;
+flat out vec4 rect, radii, shade;
+flat out uvec3 colors;
+flat out float lineWidth;
+uniform bool shadowOnly;
+uniform float spread;
 void main() {
+  rect = box;
+  radii = corners;
+  shade = vec4(uintBitsToFloat(shadow.zy), uintBitsToFloat(style.w), spread);
+  colors = uvec3(shadowOnly ? uvec2(0) : style.xy, shadow.x);
+  lineWidth = max(uintBitsToFloat(style.z), 0.0);
+  if (min(rect.z, rect.w) <= 0.0) { gl_Position = vec4(0, 0, 0, 1); return; }
   vec2 lo = rect.xy - 1.0, hi = rect.xy + rect.zw + 1.0;
   float pad = ceil(max(shade.z, 0.0) * 3.0) + max(shade.w, 0.0);
   lo += min(shade.xy - pad, vec2(0));
@@ -19,9 +32,9 @@ void main() {
 constexpr const char *fragment = R"glsl(#version 300 es
 precision highp float;
 precision highp int;
-uniform vec4 rect, radii, shade;
-uniform uvec3 colors;
-uniform float lineWidth;
+flat in vec4 rect, radii, shade;
+flat in uvec3 colors;
+flat in float lineWidth;
 uniform bool inset;
 uniform int clipCount, fillCount, fillKind;
 uniform vec4 clipBox[8], clipRadii[8], stops[8], fill;

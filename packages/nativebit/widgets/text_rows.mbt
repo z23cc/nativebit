@@ -297,12 +297,22 @@ fn task_name(blocks : Array[@markdown.Block]) -> String {
 }
 
 ///|
-/// The inlines between two bodies, without the blanks that kept them apart in the source.
-fn trim_run(run : Array[@markdown.Inline]) -> Array[@markdown.Inline] {
+/// The inlines beside a formula, without the blanks that kept them apart from it in the source:
+/// those at the `start`, at the `end`, or both.
+fn trim_run(
+  run : Array[@markdown.Inline],
+  start~ : Bool,
+  end~ : Bool,
+) -> Array[@markdown.Inline] {
   run.mapi((i, inline) => {
-    guard inline is Text(span) else { return inline }
-    let text = if i == 0 { span.text.trim_start() } else { span.text[:] }
-    let text = if i == run.length() - 1 { text.trim_end() } else { text }
+    guard inline is Text(span) && !span.code else { return inline }
+    let mut text = span.text[:]
+    if start && i == 0 {
+      text = text.trim_start(chars=" \n\t")
+    }
+    if end && i == run.length() - 1 {
+      text = text.trim_end(chars=" \n\t")
+    }
     Text({ ..span, text: text.to_owned(), })
   })
 }
@@ -360,21 +370,23 @@ fn add_rows(
       // A picture or a formula stands on its own, between the text before it and after it.
       let mut run : Array[@markdown.Inline] = []
       let bodies : Array[TextBody] = []
-      let flush = () => {
+      let flush = (next : TextBody?) => {
         if !@markdown.plain_text(run).is_blank() {
-          bodies.push(words(trim_run(run)))
+          let start = bodies.last() is Some(Formula(_, ..))
+          let end = next is Some(Formula(_, ..))
+          bodies.push(words(trim_run(run, start~, end~)))
         }
         run = []
       }
       for i, inline in inlines {
         if alone[i] is Some(body) {
-          flush()
+          flush(Some(body))
           bodies.push(body)
         } else {
           run.push(inline)
         }
       }
-      flush()
+      flush(None)
       let rest = place.later()
       for i, body in bodies {
         out.push(
@@ -494,6 +506,8 @@ priv struct TextRows {
   math : TextMath?
   /// What it said for the images of the text, by their address.
   mut asked : Map[String, Array[(@markdown.Image, @signal.ImageSource?)]]
+  /// Whether `math` accepts the formulas of the text, by their TeX.
+  mut accepted : Map[String, Bool]
   mut stream : @markdown.Stream
   /// Whether the rows are those of `stream`.
   mut streamed : Bool
@@ -524,6 +538,7 @@ fn TextRows::new(
     ask,
     math,
     asked: Map([]),
+    accepted: Map([]),
     stream: @markdown.Stream::new(math?=math.map(m => m.syntax)),
     streamed: false,
     rows: [],
@@ -565,10 +580,12 @@ fn TextRows::update(self : TextRows, source : TextSource) -> Unit {
   self.blocks.truncate((kept - 1).max(0))
   let now : Array[TextRow] = []
   let place = { levels: [], tasks: [], soft: false, struck: false, lists: 0, }
-  // The answers for a text that is replaced go with it, but for the images that are in both.
+  // The answers for a text that is replaced go with it, but for what is in both.
   let old = self.asked
+  let old_accepted = self.accepted
   if !grew {
     self.asked = Map([])
+    self.accepted = Map([])
   }
   let picture = (image : @markdown.Image) => {
     let of_url = self.asked.get_or_init(image.url, () => [])
@@ -585,7 +602,14 @@ fn TextRows::update(self : TextRows, source : TextSource) -> Unit {
     of_url.push((image, source))
     source
   }
-  let formula = formula => self.math is Some(m) && (m.accepts)(formula)
+  let formula = (formula : @markdown.Formula) => {
+    guard self.math is Some(math) else { return false }
+    self.accepted.get_or_init(formula.tex, () => {
+      old_accepted
+      .get(formula.tex)
+      .unwrap_or_else(() => (math.accepts)(formula, text_size))
+    })
+  }
   let apart : TextApart = { picture, formula, }
   let mut before = None
   for i, block in blocks {

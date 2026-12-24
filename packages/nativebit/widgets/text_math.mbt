@@ -3,7 +3,7 @@
 /// shows their source, and nothing about formulas is linked.
 struct TextMath {
   syntax : @markdown.MathSyntax
-  accepts : (@markdown.Formula) -> Bool
+  accepts : (@markdown.Formula, Float) -> Bool
   show : (
     Ui,
     @signal.Scope,
@@ -15,15 +15,15 @@ struct TextMath {
 }
 
 ///|
-/// `syntax` finds the formulas and `accepts` says which of them can be shown. The others show their
-/// source.
+/// `syntax` finds the formulas and `accepts` says which of them can be shown in a text of so many
+/// points. The others show their source. It is asked once for each formula of a text.
 ///
-/// `show` adds the nodes of one it accepts to the parent it is given, for a text of so many points in
+/// `show` adds the nodes of one it accepts to the parent it is given, for a text of this size and in
 /// this color, and returns a text node as large as the formula with the character U+FFFC in it. The
 /// selection takes the formula for that one character. The nodes are made again for another formula.
 pub fn TextMath::new(
   syntax : @markdown.MathSyntax,
-  accepts~ : (@markdown.Formula) -> Bool,
+  accepts~ : (@markdown.Formula, Float) -> Bool,
   show~ : (
     Ui,
     @signal.Scope,

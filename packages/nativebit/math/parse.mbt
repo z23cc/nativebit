@@ -39,6 +39,15 @@ priv enum Face {
 }
 
 ///|
+/// Where scripts stand over and under an operator, and not beside it.
+priv enum Limits {
+  Never
+  /// In a formula of its own line.
+  Display
+  Always
+}
+
+///|
 priv enum Node {
   Sym(Int32, Class)
   Row(Array[Node])
@@ -48,11 +57,12 @@ priv enum Node {
   Scripts(Node, sub~ : Node?, sup~ : Node?)
   /// Centred over and under another, in the size of scripts.
   Stack(Node, over~ : Node?, under~ : Node?)
-  /// A large operator. With `limits` its scripts stand over and under it in a formula of its own
-  /// line, and so do those of a name.
-  Big(Int32, limits~ : Bool)
-  Name(Node, limits~ : Bool)
+  /// A large operator, and a name that takes scripts like one.
+  Big(Int32, limits~ : Limits)
+  Name(Node, limits~ : Limits)
   Fence(Int32, Array[Node], Int32)
+  /// A fence as high as the `Fence` that it stands in.
+  Middle(Int32)
   /// A fence at least so many em high.
   Sized(Int32, Double, Class)
   Grid(Grid)
@@ -161,13 +171,13 @@ let symbols : (Map[String, (Int32, Char)], Map[Int32, Char]) = {
 
 ///|
 /// Names set upright as operators. Those after the bar take limits.
-let names : Map[String, Bool] = {
-  let out : Map[String, Bool] = Map([])
+let names : Map[String, Limits] = {
+  let out : Map[String, Limits] = Map([])
   let list = "sin cos tan cot sec csc arcsin arccos arctan sinh cosh tanh coth log ln lg exp arg deg dim ker hom | lim max min sup inf det gcd Pr limsup liminf argmax argmin"
-  let mut limits = false
+  let mut limits : Limits = Never
   for name in list.split(" ") {
     if name == "|" {
-      limits = true
+      limits = Display
     } else {
       out[name.to_owned()] = limits
     }
@@ -375,6 +385,7 @@ fn parse(tex : String) -> Array[Node] raise MathError {
   let row = p.row()
   if p.next_command() is ("\\" | "cr") {
     p.at = 0
+    p.cells = 0
     let grid = Grid::new("", display=true)
     p.rows(grid, () => p.peek() is None)
     return [Grid(grid)]
@@ -568,8 +579,13 @@ fn Parser::scripts(self : Parser) -> Node raise MathError {
         sup = Some(Row(primes))
       }
       '\\' => {
-        let limits = self.take("limits")
-        guard limits || self.take("nolimits") else { break }
+        let limits : Limits = if self.take("limits") {
+          Always
+        } else if self.take("nolimits") {
+          Never
+        } else {
+          break
+        }
         base = match base {
           Big(c, ..) => Big(c, limits~)
           Name(n, ..) => Name(n, limits~)
@@ -621,12 +637,14 @@ fn read_length(text : String) -> Double raise MathError {
   let mut n = 0.0
   let mut scale = 0.0
   let mut sign = 1.0
+  let mut digits = false
   let mut end = 0
   for i, c in text {
     match c {
       '-' if i == 0 => sign = -1
       '+' if i == 0 => ()
       '0'..<='9' => {
+        digits = true
         let digit = (c.to_int() - 48).to_double()
         if scale == 0 {
           n = n * 10 + digit
@@ -640,6 +658,7 @@ fn read_length(text : String) -> Double raise MathError {
     }
     end = i + 1
   }
+  guard digits else { raise Unsupported("the length \{text.to_owned()}") }
   let unit = match text[end:].trim().to_owned() {
     "em" => 1.0
     "ex" => 0.43
@@ -650,7 +669,7 @@ fn read_length(text : String) -> Double raise MathError {
     "in" => 7.227
     _ => raise Unsupported("the length \{text.to_owned()}")
   }
-  sign * n.min(100) * unit
+  sign * n * unit
 }
 
 ///|
@@ -828,6 +847,16 @@ fn upright(name : String) -> Node {
 }
 
 ///|
+/// The symbol of a code point with a class of `symbol_table`.
+fn Parser::symbol(self : Parser, code : Int32, class : Char) -> Node {
+  match class {
+    'B' => Big(code, limits=Display)
+    'I' => Big(code, limits=Never)
+    _ => Sym(greek_in_face(code, self.face), Class::of(class))
+  }
+}
+
+///|
 /// A symbol that is written as it is.
 fn Parser::character(self : Parser, c : Char) -> Node raise MathError {
   self.at += 1
@@ -845,9 +874,8 @@ fn Parser::character(self : Parser, c : Char) -> Node raise MathError {
     '~' => Space(1.0 / 3)
     _ if code < 128 => raise Unsupported("\{c}")
     _ => {
-      let code = greek_in_face(code, self.face)
-      if glyph_of(code) is Some(_) {
-        return Sym(code, Class::of(symbols.1.get(c.to_int()).unwrap_or('o')))
+      if glyph_of(greek_in_face(code, self.face)) is Some(_) {
+        return self.symbol(code, symbols.1.get(code).unwrap_or('o'))
       }
       // What the font lacks, such as Chinese, is text.
       let from = self.at - 1
@@ -878,11 +906,7 @@ fn Parser::atom(self : Parser) -> Node raise MathError {
 /// The node of the command `name`, whose arguments come next.
 fn Parser::apply(self : Parser, name : String) -> Node raise MathError {
   if symbols.0.get(name) is Some((code, class)) {
-    return match class {
-      'B' => Big(code, limits=true)
-      'I' => Big(code, limits=false)
-      _ => Sym(greek_in_face(code, self.face), Class::of(class))
-    }
+    return self.symbol(code, class)
   }
   if names.get(name) is Some(limits) {
     return Name(
@@ -944,7 +968,7 @@ fn Parser::apply(self : Parser, name : String) -> Node raise MathError {
       let left = self.fence()
       let body = self.row()
       while self.take("middle") {
-        body.push(Sized(self.fence(), 0, Rel))
+        body.push(Middle(self.fence()))
         body.append(self.row())
       }
       guard self.take("right") else { raise Unsupported("no \\right") }
@@ -959,13 +983,15 @@ fn Parser::apply(self : Parser, name : String) -> Node raise MathError {
       Grid(grid)
     }
     "operatorname" => {
-      let limits = self.peek() == Some('*')
-      if limits {
+      let limits : Limits = if self.peek() == Some('*') {
         self.at += 1
+        Display
+      } else {
+        Never
       }
       Name(self.arg_in(Upright), limits~)
     }
-    "mathop" => Name(self.arg(), limits=true)
+    "mathop" => Name(self.arg(), limits=Display)
     "mathord" => As(Ord, self.arg())
     "mathbin" => As(Bin, self.arg())
     "mathrel" => As(Rel, self.arg())

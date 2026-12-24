@@ -41,8 +41,12 @@ fn check_size(f : @math.Formula) -> Unit raise {
 }
 
 ///|
-test "formula ink fits the height and the two side margins of the canvas" {
-  for tex in examples {
+test "formula ink fits the height and the two sides that a formula names" {
+  let back = [
+    "\\hspace{-1em}xy+1", "\\!\\!x", "xy\\hspace{-0.7em}", "\\overline{abc}\\hspace{-1.6em}d",
+    "\\hspace{-1em}\\sqrt{abc}", "\\frac{x\\hspace{-3em}yz}{2}",
+  ]
+  for tex in [..examples, ..back] {
     for display in [false, true] {
       let f = laid_out(tex, display~) catch {
         Unsupported(reason) => fail("\{tex}: \{reason}")
@@ -50,8 +54,11 @@ test "formula ink fits the height and the two side margins of the canvas" {
       check_size(f)
       let b = f.path(0, f.ascent, 1).bounds(tolerance=0.0001)
       assert_true(
-        b.x >= -0.200001 &&
-        b.x + b.w <= f.width + 0.200001 &&
+        f.left >= 0 &&
+        f.right >= 0 &&
+        (back.contains(tex) || f.left.max(f.right) <= 0.2) &&
+        b.x >= -f.left - 0.001 &&
+        b.x + b.w <= f.width + f.right + 0.001 &&
         b.y >= -0.000001 &&
         b.y + b.h <= f.ascent + f.descent + 0.000001,
         msg="\{tex} (\{b.x},\{b.y}) \{b.w} x \{b.h} in \{f.width} x \{f.ascent+f.descent}",
@@ -75,8 +82,8 @@ test "unsupported or incomplete TeX refuses the whole formula" {
   for
     tex in [
       "", "  ", "\\mystery", "{x", "x}", "\\mathsf{X}", "\\frac{x}", "x&y", "\\left(x",
-      "\\sqrt[2", "x^", "\\begin{matrix}x\\end{cases}", "\\hspace{1px}", "\\text{a\\sqrt b}",
-      "x\\limits", "\\text{a$b}",
+      "\\sqrt[2", "x^", "\\begin{matrix}x\\end{cases}", "\\hspace{1px}", "x\\hspace{em}",
+      "\\text{a\\sqrt b}", "x\\limits", "\\text{a$b}",
     ] {
     assert_true(refused(tex), msg=tex)
   }
@@ -101,12 +108,63 @@ test "length, depth, cells, both sides and area have independent limits" {
         "{".repeat(40) + "x" + "}".repeat(40),
       ),
       (square + "\\end{matrix}", square + "&\\end{matrix}"),
+      // The first line is read twice, and its cells count once.
+      (
+        square[:square.length() - 25].to_owned() + "x\\end{matrix}\\\\x",
+        square + "\\end{matrix}\\\\x",
+      ),
       ("x\\hspace{100em}\\hspace{49em}", "x\\hspace{100em}\\hspace{50em}"),
       (rows(125), rows(126)),
       (area(28), area(29)),
+      ("x\\hspace{149em}", "x\\hspace{200em}"),
+      ("x\\hspace{140em}y\\hspace{-140em}", "x\\hspace{150em}y\\hspace{-150em}"),
     ] {
     assert_false(refused(pair.0), msg=pair.0)
     assert_true(refused(pair.1), msg=pair.1)
+  }
+}
+
+///|
+test "braces around room that is taken back again are refused before they are built" {
+  let braces = (n : Int32) => {
+    "\\overbrace{".repeat(n) +
+    "x" +
+    "\\hspace{100in}".repeat(n) +
+    "}".repeat(n) +
+    "\\hspace{-100in}".repeat(n)
+  }
+  for n in [1, 2, 8, 30] {
+    assert_true(refused(braces(n)), msg="\{n}")
+  }
+  assert_true(refused("\\overbrace{x\\hspace{99999999999em}}"))
+  // Each stays small, and together they are too many.
+  let one = "\\overbrace{x\\hspace{140em}}\\hspace{-140em}"
+  assert_false(refused(one))
+  assert_true(refused(one.repeat(60)))
+}
+
+///|
+test "a middle fence is as high as the outer ones and limits hold in a line" {
+  let bounds = fn(tex : String, display : Bool) raise {
+    laid_out(tex, display~).path(0, 0, 1).bounds()
+  }
+  let body = "\\frac{\\frac ab}{\\frac cd}"
+  let plain = bounds("\\left|\{body}\\right|", true)
+  let middle = bounds("\\left.\\middle|\{body}\\right.", true)
+  assert_true((plain.h - middle.h).abs() < 0.001)
+  assert_true(middle.h > bounds("|", true).h * 2)
+  let sum = bounds("\\sum_1^2", false)
+  assert_true(bounds("\\sum\\limits_1^2", false).h > sum.h * 1.3)
+  for display in [false, true] {
+    for
+      pair in [
+        ("∑_1^2", "\\sum_1^2"),
+        ("∫_a", "\\int_a"),
+        ("α≤β", "\\alpha\\le\\beta"),
+      ] {
+      let (a, b) = (bounds(pair.0, display), bounds(pair.1, display))
+      assert_eq((a.x, a.y, a.w, a.h), (b.x, b.y, b.w, b.h))
+    }
   }
 }
 

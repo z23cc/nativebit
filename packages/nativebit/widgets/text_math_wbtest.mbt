@@ -2,7 +2,7 @@
 test "formulas split at arbitrary marks grow into the same rows as a single read" {
   let math = TextMath::new(
     @markdown.MathSyntax::tex(),
-    accepts=f => !f.tex.contains("\\no"),
+    accepts=(f, _) => !f.tex.contains("\\no"),
     show=(_, _, parent, _, _, _) => parent,
   )
   let seed = Ref(713U)
@@ -43,6 +43,62 @@ test "formulas split at arbitrary marks grow into the same rows as a single read
         )
       }
     }
+    sc.dispose()
+  }
+}
+
+///|
+test "a text that grows asks once for each of its formulas" {
+  let calls = Ref(0)
+  let math = TextMath::new(
+    @markdown.MathSyntax::tex(),
+    accepts=(_, size) => {
+      calls.val += 1
+      size == text_size
+    },
+    show=(_, _, parent, _, _, _) => parent,
+  )
+  let sc = @signal.Scope::root(@signal.Graph::new())
+  let rows = TextRows::new(sc, _ => None, math=Some(math))
+  let text = StringBuilder()
+  for i in 0..<50 {
+    text.write_string("$$x_{\{i}}$$\n")
+    rows.update(Growing(text.to_string()))
+  }
+  assert_eq(calls.val, 50)
+  rows.update(Markdown(text.to_string() + "."))
+  rows.update(Markdown("$$x_{7}$$"))
+  assert_eq(calls.val, 50)
+  sc.dispose()
+}
+
+///|
+test "blanks go beside a formula, and stay beside a picture and in code" {
+  let math = TextMath::new(
+    @markdown.MathSyntax::tex(),
+    accepts=(_, _) => true,
+    show=(_, _, parent, _, _, _) => parent,
+  )
+  let source = @signal.ImageSource::bytes(b"a")
+  for
+    (text, words) in [
+      ("x $$a$$ y", ["x", "y"]),
+      ("x ![](u) y", ["x ", " y"]),
+      ("x $$a$$ y ![](u) z", ["x", "y ", " z"]),
+      ("`a  ` $$b$$`  c`", ["a  ", "  c"]),
+      ("x\u{a0}$$a$$\u{a0}y", ["x\u{a0}", "\u{a0}y"]),
+    ] {
+    let sc = @signal.Scope::root(@signal.Graph::new())
+    let rows = TextRows::new(sc, _ => Some(source), math=Some(math))
+    rows.update(Markdown(text))
+    let shown = rows.rows.filter_map(row => {
+      if row.body is Words(_, ..) {
+        Some(row.body.item_text(0))
+      } else {
+        None
+      }
+    })
+    assert_eq(shown, words, msg=text)
     sc.dispose()
   }
 }

@@ -247,6 +247,20 @@ fn metrics(glyph : Int32) -> Metrics {
 }
 
 ///|
+/// Where the ink of the glyphs that formulas have used begins and ends, from their origin in em.
+let known_ink : Map[Int32, (Double, Double)] = Map([])
+
+///|
+fn ink(glyph : Int32) -> (Double, Double) {
+  known_ink.get_or_init(glyph, () => {
+    let path = @vector.Path::new()
+    add_outline(path, glyph, 0, 0, 1) |> ignore
+    let { x, w, .. } = path.bounds(tolerance=0.001)
+    (x, x + w)
+  })
+}
+
+///|
 /// Adds the outline of `glyph` to `path`, at `size` px per em with its origin at (`x`, `y`). The y of
 /// `path` points down. Returns where the outline ends in `pack`.
 fn add_outline(

@@ -27,6 +27,8 @@ pub struct Formula {
   width : Double
   ascent : Double
   descent : Double
+  left : Double
+  right : Double
   words : Array[Word]
   // private fields
 }

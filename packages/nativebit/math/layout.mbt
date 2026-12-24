@@ -5,6 +5,10 @@ pub struct Formula {
   width : Double
   ascent : Double
   descent : Double
+  /// How far ink stands out of the box at its left and at its right, 0 or more. Slanted letters do,
+  /// and what `\!` and `\hspace` move back.
+  left : Double
+  right : Double
   /// What the host has to draw with its own fonts.
   words : Array[Word]
   priv items : Array[Item]
@@ -29,7 +33,8 @@ priv enum Item {
   Glyph(Int32, Double, Double, Double)
   /// Its left, its bottom, its width and its height.
   Bar(Double, Double, Double, Double)
-  Host(Word)
+  /// The text and its width.
+  Host(Word, Double)
 }
 
 ///|
@@ -98,14 +103,27 @@ fn blank(w : Double) -> Box {
 }
 
 ///|
+/// The glyphs and bars of one box. A long fence or brace is many, and boxes around it copy them all.
+let max_items : Int32 = 6000
+
+///|
+fn check_items(n : Int32) -> Unit raise MathError {
+  guard n <= max_items else { raise Unsupported("a formula of this size") }
+}
+
+///|
 /// Boxes at their places, in one of width `w`.
-fn join(w : Double, parts : Array[(Box, Double, Double)]) -> Box {
+fn join(
+  w : Double,
+  parts : Array[(Box, Double, Double)],
+) -> Box raise MathError {
   guard parts is [(first, _, y), ..] else { return blank(w) }
   let items = []
   let mut h = first.h + y
   let mut d = first.d - y
   for part in parts {
     let (box, x, y) = part
+    check_items(items.length() + box.items.length())
     h = h.max(box.h + y)
     d = d.max(box.d - y)
     for item in box.items {
@@ -113,7 +131,7 @@ fn join(w : Double, parts : Array[(Box, Double, Double)]) -> Box {
         match item {
           Glyph(g, a, b, s) => Glyph(g, a + x, b + y, s)
           Bar(a, b, w, h) => Bar(a + x, b + y, w, h)
-          Host(word) => Host({ ..word, x: word.x + x, y: word.y + y, })
+          Host(word, w) => Host({ ..word, x: word.x + x, y: word.y + y, }, w)
         },
       )
     }
@@ -205,6 +223,8 @@ fn grown(
   } else {
     0
   }
+  check_items(rounds)
+  check_items(growth.parts.length() + extenders * rounds)
   let spare = fixed + round * rounds.to_double() - want
   let gaps = joints + extenders * rounds
   // What is too long goes into the overlaps, as far as every connector allows.
@@ -245,7 +265,7 @@ fn grown(
 
 ///|
 /// The box moved so that the axis goes through its middle.
-fn centred(box : Box, s : Double) -> Box {
+fn centred(box : Box, s : Double) -> Box raise MathError {
   let y = axis_height * s - (box.h - box.d) / 2
   { ..join(box.w, [(box, 0, y)]), italic: box.italic, }
 }
@@ -263,6 +283,7 @@ fn fence_box(code : Int32, size : Double, s : Double) -> Box raise MathError {
 fn Node::class(self : Node) -> Class {
   match self {
     Sym(_, class) | Sized(_, _, class) | As(class, _) => class
+    Middle(_) => Rel
     Big(_, ..) | Name(_, ..) => Op
     Scripts(base, ..) | Stack(base, ..) => base.class()
     Fence(_, _, _) => Inner
@@ -310,6 +331,16 @@ fn row_box(nodes : Array[Node], st : Setting) -> Box raise MathError {
   if nodes is [node] && !(node is Space(_)) {
     return node.layout(st)
   }
+  set_row(nodes, nodes.map(node => node.layout(st)), st)
+}
+
+///|
+/// Sets the boxes of `nodes` side by side.
+fn set_row(
+  nodes : Array[Node],
+  boxes : Array[Box],
+  st : Setting,
+) -> Box raise MathError {
   // An operator without something on both sides is a sign.
   let classes = nodes.map(node => {
     if node is Space(_) {
@@ -346,8 +377,9 @@ fn row_box(nodes : Array[Node], st : Setting) -> Box raise MathError {
   let mut before : Class? = None
   let mut italic = 0.0
   for i, node in nodes {
-    if node is Space(width) {
-      x += width * st.size()
+    let box = boxes[i]
+    if node is Space(_) {
+      x += box.w
       italic = 0
       continue
     }
@@ -355,7 +387,6 @@ fn row_box(nodes : Array[Node], st : Setting) -> Box raise MathError {
     if before is Some(before) {
       x += gap_between(before, class, st)
     }
-    let box = node.layout(st)
     parts.push((box, x, 0.0))
     x += box.w
     italic = box.italic
@@ -366,7 +397,12 @@ fn row_box(nodes : Array[Node], st : Setting) -> Box raise MathError {
 
 ///|
 /// A box with others centred over and under it.
-fn stack_box(base : Box, over : Box?, under : Box?, s : Double) -> Box {
+fn stack_box(
+  base : Box,
+  over : Box?,
+  under : Box?,
+  s : Double,
+) -> Box raise MathError {
   let mut w = base.w
   for box in [over, under] {
     if box is Some(box) {
@@ -392,7 +428,7 @@ fn scripts_box(
   sup : Box?,
   st : Setting,
   large~ : Bool,
-) -> Box {
+) -> Box raise MathError {
   let s = st.size()
   let small = st.script().size()
   let moves = !base.single || large
@@ -486,7 +522,7 @@ fn text_box(text : String, face : Face, st : Setting) -> Box raise MathError {
       ..blank(width),
       h: host_ascent * s,
       d: host_descent * s,
-      items: [Host(word)],
+      items: [Host(word, width)],
     })
   }
   join(x, parts)
@@ -513,13 +549,29 @@ fn Node::layout(self : Node, st : Setting) -> Box raise MathError {
         s,
       )
     Sized(code, size, _) => fence_box(code, size * s, s)
+    // `Fence` sets its own.
+    Middle(code) => fence_box(code, 0, s)
     Fence(left, body, right) => {
-      let body = row_box(body, st)
       let axis = axis_height * s
-      let reach = (body.h - axis).max(body.d + axis)
+      let mut reach = axis
+      let boxes = body.map(node => {
+        guard !(node is Middle(_)) else { return blank(0) }
+        let box = node.layout(st)
+        reach = reach.max(box.h - axis).max(box.d + axis)
+        box
+      })
       // TeX lets a fence be a tenth or half an em shorter than what it holds.
       let size = (reach * 2 * 0.901).max(reach * 2 - 0.5 * s)
-      fenced(fence_box(left, size, s), body, fence_box(right, size, s))
+      for i, node in body {
+        if node is Middle(code) {
+          boxes[i] = fence_box(code, size, s)
+        }
+      }
+      fenced(
+        fence_box(left, size, s),
+        set_row(body, boxes, st),
+        fence_box(right, size, s),
+      )
     }
     Frac(above, below, line~, left~, right~, style~) => {
       let st = if style < 0 { st } else { st.styled(style) }
@@ -588,7 +640,8 @@ fn Node::layout(self : Node, st : Setting) -> Box raise MathError {
       let sub = sub.map(n => n.layout(st.script(cramped=true)))
       let sup = sup.map(n => n.layout(st.script()))
       let stacked = match node {
-        Big(_, limits~) | Name(_, limits~) => limits && st.display
+        Big(_, limits~) | Name(_, limits~) =>
+          limits is Always || (limits is Display && st.display)
         Brace(_, _, ..) => true
         _ => false
       }
@@ -660,7 +713,7 @@ fn Node::layout(self : Node, st : Setting) -> Box raise MathError {
 }
 
 ///|
-fn fenced(left : Box, body : Box, right : Box) -> Box {
+fn fenced(left : Box, body : Box, right : Box) -> Box raise MathError {
   join(left.w + body.w + right.w, [
     (left, 0, 0),
     (body, left.w, 0),
@@ -771,28 +824,47 @@ fn Grid::layout(self : Grid, st : Setting) -> Box raise MathError {
 /// Lays out the TeX of a formula, `display` for one that has a line of its own.
 ///
 /// It is all or nothing: a formula that comes back has a glyph for every symbol in it. `measure`
-/// gives the width, in em of the formula, of a text that the font lacks, such as Chinese in `\text`, and without it a
-/// formula with one is refused. So are formulas longer than 4,000 characters, nested deeper than
-/// about 40 groups, or larger than about two pages, and TeX that is no formula here.
+/// gives the width, in em of the formula, of a text that the font lacks, such as Chinese in `\text`,
+/// and without it a formula with one is refused. So are formulas longer than 4,000 characters, nested
+/// deeper than about 40 groups, or larger than about two pages, and TeX that is no formula here.
 pub fn typeset(
   tex : String,
   display~ : Bool = false,
   measure~ : (Word) -> Double? = _ => None,
 ) -> Formula raise MathError {
   let box = row_box(parse(tex), { display, level: 0, cramped: false, measure, })
-  // One canvas holds all of it, and a side of a browser's ends at 8,192 pixels. Not a number is
-  // refused as well.
-  let (w, h) = (box.w, box.h + box.d)
-  guard w > 0 && w < 150 && h > 0 && h < 150 && w * h < 3000 else {
+  let words = []
+  let mut left = 0.0
+  let mut right = box.w
+  for item in box.items {
+    let (from, to) = match item {
+      Glyph(g, x, _, s) => {
+        let (from, to) = ink(g)
+        (x + from * s, x + to * s)
+      }
+      Bar(x, _, w, _) => (x, x + w)
+      Host(word, w) => {
+        words.push(word)
+        (word.x, word.x + w)
+      }
+    }
+    left = left.min(from)
+    right = right.max(to)
+  }
+  // Not a number is refused as well.
+  let (w, h) = (right - left, box.h + box.d)
+  guard box.w > 0 && w < 150 && h > 0 && h < 150 && w * h < 3000 else {
     raise Unsupported("a formula of this size")
   }
-  let words = []
-  for item in box.items {
-    if item is Host(word) {
-      words.push(word)
-    }
+  {
+    width: box.w,
+    ascent: box.h,
+    descent: box.d,
+    left: -left,
+    right: right - box.w,
+    words,
+    items: box.items,
   }
-  { width: box.w, ascent: box.h, descent: box.d, words, items: box.items, }
 }
 
 ///|
@@ -806,22 +878,57 @@ pub fn Formula::path(
 ) -> @vector.Path {
   let path = @vector.Path::new()
   for item in self.items {
-    match item {
-      Glyph(g, a, b, s) =>
-        add_outline(path, g, x + a * size, y - b * size, size * s) |> ignore
-      Bar(a, b, w, h) => {
-        // In the direction of the glyphs' outlines: where a bar runs into one, the two would
-        // otherwise cancel each other.
-        let (left, right) = (x + a * size, x + (a + w) * size)
-        let (top, bottom) = (y - (b + h) * size, y - b * size)
-        path.move_to(left, bottom)
-        path.line_to(right, bottom)
-        path.line_to(right, top)
-        path.line_to(left, top)
-        path.close()
-      }
-      Host(_) => ()
-    }
+    item.add_to(path, x, y, size)
   }
   path
+}
+
+///|
+/// How many pieces are filled as one path. A path flattens to 65,536 points and no more.
+const PIECES : Int32 = 128
+
+///|
+/// Fills the outlines.
+fn Formula::fill(
+  self : Formula,
+  canvas : @vector.Canvas,
+  x : Double,
+  y : Double,
+  size : Double,
+  ink : @nb.Color,
+) -> Unit {
+  let path = @vector.Path::new()
+  for i, item in self.items {
+    item.add_to(path, x, y, size)
+    if i % PIECES == PIECES - 1 || i == self.items.length() - 1 {
+      canvas.fill(path, Solid(ink))
+      path.clear()
+    }
+  }
+}
+
+///|
+fn Item::add_to(
+  self : Item,
+  path : @vector.Path,
+  x : Double,
+  y : Double,
+  size : Double,
+) -> Unit {
+  match self {
+    Glyph(g, a, b, s) =>
+      add_outline(path, g, x + a * size, y - b * size, size * s) |> ignore
+    Bar(a, b, w, h) => {
+      // In the direction of the glyphs' outlines: where a bar runs into one, the two would
+      // otherwise cancel each other.
+      let (left, right) = (x + a * size, x + (a + w) * size)
+      let (top, bottom) = (y - (b + h) * size, y - b * size)
+      path.move_to(left, bottom)
+      path.line_to(right, bottom)
+      path.line_to(right, top)
+      path.line_to(left, top)
+      path.close()
+    }
+    Host(_, _) => ()
+  }
 }

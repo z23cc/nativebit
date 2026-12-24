@@ -184,6 +184,53 @@ test "the first upload uses the measured host width instead of the guess" {
 }
 
 ///|
+test "the character that stands for a formula is as large as its canvas" {
+  for tex in ["x", "中文", "\\sum_{i=1}^n i", "\\hspace{-1em}xy+1"] {
+    let p = page(Markdown("$$\{tex}$$"))
+    p.frame()
+    let canvas = p.scene.abs_rect(p.surface().0).unwrap()
+    let one = p.scene.text_range_rects(p.shaper, p.text("\u{fffc}"), 0, 1)[0]
+    assert_true((one.w - canvas.w).abs() < 0.1, msg=tex)
+    assert_true((one.h - canvas.h).abs() < 0.1, msg=tex)
+    assert_false(p.ui.driver.ext_needs_frame())
+  }
+}
+
+///|
+test "a formula that no canvas can hold shows its source at every scale" {
+  let port = @engine.MockPixelPort::new(max_size=8192)
+  for (tex, shown) in [("x".repeat(240), false), ("x".repeat(150), true)] {
+    let p = page(Markdown("$$\{tex}$$"))
+    p.ui.driver.set_surface_host(Some(@signal.SurfaceHost::new(port)))
+    for scale in [1.0F, 4.0F, 5.0F] {
+      port.set_device_scale(scale)
+      p.ui.driver.frame_ext(
+        p.shaper,
+        viewport_w=480.0,
+        viewport_h=640.0,
+        scale~,
+      )
+      |> ignore
+      assert_eq(
+        p.scene.active_surface_refs().length(),
+        if shown {
+          1
+        } else {
+          0
+        },
+      )
+    }
+    if !shown {
+      p.text("$$\{tex}$$") |> ignore
+    }
+  }
+  // Letters that may turn out as wide as the font has them count as such from the start.
+  let word = "中" + "M".repeat(255)
+  let p = page(Markdown("$$\\textbf{\{word}}+1$$"))
+  p.text("$$\\textbf{\{word}}+1$$") |> ignore
+}
+
+///|
 test "changing a formula replaces its nodes and changing its neighbour reuses them" {
   let p = page(Growing("$$中文$$\n\na"))
   let old = p.surface().0

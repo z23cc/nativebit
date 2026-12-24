@@ -34,6 +34,22 @@ test "each glyph record ends at the next offset and the last at the end of the p
 }
 
 ///|
+test "the glyphs filled at once never reach the points that a path flattens to" {
+  // At 5 pixels to a point.
+  let em = 75.0 * font_scale
+  let mut most = 0
+  for g in 0..<glyph_count {
+    let path = @vector.Path::new()
+    add_outline(path, g, 0, 0, em) |> ignore
+    let points = path
+      .flatten(0.15)
+      .fold(init=0, (n, contour) => n + contour.points.length())
+    most = most.max(points)
+  }
+  assert_true(most > 40 && most * PIECES < 65536, msg="\{most}")
+}
+
+///|
 test "the radical and stretched braces stay filled where their pieces overlap" {
   for tex in ["\\sqrt{x}", "\\overbrace{abcdefgh}", "\\underbrace{abcdefgh}"] {
     let f = typeset(tex)

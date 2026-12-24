@@ -3,8 +3,17 @@
 let font_scale : Double = 1.1
 
 ///|
-/// Room for ink that leans out of the formula at its sides, in em.
+/// Room at the sides of a formula in em, more where its ink stands out further.
 let side : Double = 0.2
+
+///|
+/// The longest side of a formula in points. One canvas holds all of it, and at 5 pixels to a point
+/// it stays below the 8,192 that a browser allows.
+let max_side : Float = 1600.0
+
+///|
+/// About 50 MB of pixels at 4 to a point.
+let max_area : Float = 800000.0
 
 ///|
 /// Shows the formulas of a text view: pass it as `math` to `Ui::text_view`.
@@ -14,14 +23,16 @@ let side : Double = 0.2
 pub fn markdown() -> @widgets.TextMath {
   @widgets.TextMath::new(
     @markdown.MathSyntax::tex(),
-    accepts=formula => first_try(formula.tex, formula.display) is Some(_),
+    accepts=(formula, size) => {
+      first_try(formula.tex, formula.display, size) is Some(_)
+    },
     show=(ui, sc, parent, formula, size, color) => {
       let shown = View::new(
         ui,
         sc,
         parent,
         formula.tex,
-        first_try(formula.tex, formula.display).unwrap_or(nothing),
+        first_try(formula.tex, formula.display, size).unwrap_or(nothing),
         formula.display,
         size,
         color,
@@ -43,7 +54,7 @@ pub fn formula(
   size~ : Float = 15.0,
   color~ : (@widgets.Palette) -> @nb.Color = p => p.text_primary,
 ) -> @signal.NodeHandle {
-  match first_try(tex, display) {
+  match first_try(tex, display, size) {
     Some(first) =>
       View::new(ui, sc, parent, tex, first, display, size, color).node
     None =>
@@ -64,23 +75,30 @@ let nothing : Formula = {
   width: 0,
   ascent: 0,
   descent: 0,
+  left: 0,
+  right: 0,
   words: [],
   items: [],
 }
 
 ///|
-/// Lays the formula out before the host has measured its words. That decides whether it can be shown.
-fn first_try(tex : String, display : Bool) -> Formula? {
-  Some(
-    typeset(tex, display~, measure=word => {
-      let mut n = 0.0
-      for c in word.text {
-        n += if c.to_int() >= 0x1100 { 1.0 } else { 0.56 }
-      }
-      Some(n * word.size)
-    }),
-  ) catch {
-    _ => None
+/// The most room that a word gets. The letters of interface fonts are narrower.
+fn widest(word : Word) -> Double {
+  1.4 * word.text.char_length().to_double() * word.size
+}
+
+///|
+/// Lays the formula out before the host has measured its words. That decides whether it can be shown,
+/// so it takes the words as wide as they can be: the measured formula is never too large.
+fn first_try(tex : String, display : Bool, size : Float) -> Formula? {
+  let formula = typeset(tex, display~, measure=word => Some(widest(word))) catch {
+    _ => return None
+  }
+  let (w, h) = box_size(formula, size.to_double() * font_scale)
+  if w <= max_side && h <= max_side && w * h <= max_area {
+    Some(formula)
+  } else {
+    None
   }
 }
 
@@ -96,6 +114,8 @@ priv struct View {
   /// The texts the host draws, and how wide the formula was laid out for.
   words : Array[(@signal.NodeHandle, Word, Ref[Double?])]
   mut text : @signal.NodeHandle?
+  /// The width that the host's font gives U+FFFC in it, in points.
+  mut own : Float
 }
 
 ///|
@@ -121,8 +141,7 @@ fn View::new(
       // On a whole pixel, so that all bars at one height are equally sharp.
       let scale = canvas.bitmap.width_px.to_double() / w
       let base = (baseline(formula, em) * scale).round() / scale
-      let path = formula.path(side * em, base, em)
-      canvas.fill(path, Solid(ink))
+      formula.fill(canvas, formula.left.max(side) * em, base, em, ink)
       weigh(canvas.bitmap, ink)
     },
     alt=tex,
@@ -156,6 +175,7 @@ fn View::new(
     formula,
     words,
     text: None,
+    own: 0.0,
   }
   ui.driver.on_layout(node, _ => view.settle()) |> ignore
   view
@@ -182,8 +202,9 @@ fn baseline(formula : Formula, em : Double) -> Double {
 ///|
 /// The box in whole points, so that its pixels are those of the window.
 fn box_size(formula : Formula, em : Double) -> (Float, Float) {
+  let sides = formula.left.max(side) + formula.right.max(side)
   (
-    Float::from_double(((formula.width + side * 2) * em).ceil()),
+    Float::from_double(((formula.width + sides) * em).ceil()),
     Float::from_double(
       baseline(formula, em) + (formula.descent * em).ceil() + 1,
     ),
@@ -220,7 +241,10 @@ fn View::stand_in_style(self : View) -> @engine.TextStyle {
     font_size_pt: self.size,
     color: @nb.Color::transparent(),
     wrap: false,
-    format: @engine.TextFormat::new(line_height=h / self.size, letter_spacing=w),
+    format: @engine.TextFormat::new(
+      line_height=h / self.size,
+      letter_spacing=w - self.own,
+    ),
   }
 }
 
@@ -235,11 +259,21 @@ fn View::settle(self : View) -> Bool {
   if !graph.is_write_gate_closed() {
     for word in self.words {
       if scene.shaped_of(word.0.id()) is Some(shape) {
-        let width = shape.width_pt.to_double() / em
+        let width = (shape.width_pt.to_double() / em).min(widest(word.1))
         if word.2.val != Some(width) {
           word.2.val = Some(width)
           changed = true
         }
+      }
+    }
+    if self.text is Some(text) &&
+      scene.shaped_of(text.id()) is Some(shape) &&
+      scene.text_of(text.id()) is Some((_, style)) {
+      let own = (shape.width_pt - style.format.letter_spacing).max(0.0)
+      if (own - self.own).abs() > 0.01 {
+        self.own = own
+        scene.set_text_style(text.id(), self.stand_in_style()) |> ignore
+        changed = true
       }
     }
   }
@@ -255,7 +289,6 @@ fn View::settle(self : View) -> Bool {
       })
       .bind(known => known.2.val)
     }) catch {
-      // Too large with the real widths. What stands there is close.
       _ => self.formula.peek()
     }
     self.formula.set(formula)
@@ -273,7 +306,7 @@ fn View::settle(self : View) -> Bool {
       let at = formula.words[i]
       scene.set_layout_rect(word.0.id(), {
         ..rect,
-        x: Float::from_double((at.x + side) * em),
+        x: Float::from_double((at.x + formula.left.max(side)) * em),
         y: base - Float::from_double(at.y * em) - line.baseline_y_pt,
       })
     }

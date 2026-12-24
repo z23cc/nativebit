@@ -1,4 +1,16 @@
 ///|
+test "a sidecar too large for an array has no size" {
+  assert_eq(sidecar_bytes(1, 0), Some(80))
+  assert_eq(sidecar_bytes(2, 10), Some(208))
+  // Boxes with eight stops each, up to where the size no longer fits.
+  let most = 19_173_960
+  assert_eq(sidecar_bytes(most, 8 * most), Some(2_147_483_552))
+  assert_eq(sidecar_bytes(most + 1, 8 * (most + 1)), None)
+  assert_eq(sidecar_bytes(2 * most, 0), Some(1_840_700_192))
+  assert_eq(sidecar_bytes(5 * most, 0), None)
+}
+
+///|
 test "a queued fill keeps the stops it was given" {
   let red = @nb.Color::rgb(255, 0, 0)
   let blue = @nb.Color::rgb(0, 0, 255)

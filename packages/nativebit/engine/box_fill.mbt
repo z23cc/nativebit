@@ -508,6 +508,75 @@ fn BoxFill::place(self : BoxFill) -> UInt32 {
 }
 
 ///|
+/// The fill for the text of a slot, or `none`.
+fn Scene::text_fill(self : Scene, slot : Int32, caps : UInt32) -> BoxFill {
+  match self.paints[slot] {
+    Some({ fill, .. }) if !fill.is_none() &&
+      fill.place() == fill_text &&
+      (caps & fill_caps(fill_text)) == fill_caps(fill_text) => fill
+    _ => BoxFill::none()
+  }
+}
+
+///|
+/// Whether a fill shows in any glyph of a line: not in a space, in a range with a colour of its
+/// own or in an emoji. A character of either look counts as a glyph that takes it.
+fn Scene::line_takes_fill(
+  self : Scene,
+  slot : Int32,
+  line : ShapedLine,
+) -> Bool {
+  // The colour of the `…` is the host's to pick.
+  if line.cut is Dotted {
+    return true
+  }
+  let text = self.texts[slot]
+  let runs = shown_runs(self.text_styles[slot].format.runs)
+  let mut run = 0
+  let mut at = line.utf16_start
+  let end = (at + line.utf16_len).min(text.length())
+  while at < end {
+    while run < runs.length() &&
+          (runs[run].end <= at || (runs[run].attrs & RunColorBit) == 0U) {
+      run += 1
+    }
+    if run < runs.length() && runs[run].start <= at {
+      at = runs[run].end
+      continue
+    }
+    let unit = text.code_unit_at(at).to_int()
+    let mut next = at + 1
+    let mut code = unit
+    if (unit & 0xFC00) == 0xD800 && next < end {
+      code = 0x10000 +
+        ((unit & 0x3FF) << 10) +
+        (text.code_unit_at(next).to_int() & 0x3FF)
+      next += 1
+    }
+    // The variation selector after a character picks its look.
+    let look = if next < end { text.code_unit_at(next).to_int() } else { 0 }
+    let own = look == 0xFE0F ||
+      code <= 0x20 ||
+      code is (0xA0 | 0x3000 | 0xFE0F) ||
+      code is (0x2000..<=0x200F) ||
+      (
+        look != 0xFE0E &&
+        code
+        is (0x1F3FB..<=0x1F43E
+        | 0x1F442..<=0x1F4FC
+        | 0x1F600..<=0x1F64F
+        | 0x1F680..<=0x1F6C5
+        | 0x1F947..<=0x1F9FF)
+      )
+    if !own {
+      return true
+    }
+    at = next
+  }
+  false
+}
+
+///|
 /// Puts the fill of a text node over its lines: one entry for each of the `DrawShape` commands
 /// from `first_cmd` on, all of them lines of `sp`. The commands keep the flat colour, so a packet
 /// read without its sidecar shows flat text.
@@ -518,7 +587,8 @@ fn BoxFill::place(self : BoxFill) -> UInt32 {
 fn Scene::push_text_fill(
   self : Scene,
   slot : Int32,
-  pk : UInt64,
+  fill : BoxFill,
+  motion : FillMotion?,
   sp : ShapedParagraph,
   color : @nb.Color,
   box_px : (Double, Double, Double, Double),
@@ -528,20 +598,11 @@ fn Scene::push_text_fill(
   first_cmd : Int32,
   clip : PixelClip,
   ext : SceneExtState,
-  caps : UInt32,
   enc : PacketEncoder,
   sidecar : SidecarEncoder,
 ) -> Unit {
   let (x, y, w, h) = box_px
-  guard self.paints[slot] is Some({ fill, .. }) &&
-    !fill.is_none() &&
-    fill.place() == fill_text &&
-    (caps & fill_caps(fill_text)) == fill_caps(fill_text) &&
-    w > 0.0 &&
-    h > 0.0 else {
-    return
-  }
-  let motion = ext.fill_motions.get(pk)
+  guard w > 0.0 && h > 0.0 else { return }
   let shape = fill.shape(w, h, unit_px, ext.fill_phase(motion))
   let stops = fill.stops_over(color, 1.0)
   let moves = ext.is_looping(motion) && shape.can_change(stops)
@@ -555,18 +616,21 @@ fn Scene::push_text_fill(
     )
     guard shape.is_valid() else { continue }
     sidecar.push_fill(fill_text, i.reinterpret_as_uint(), shape, stops)
-    if moves && opacity != 0U {
+    if moves && opacity != 0U && !ext.fill_moving {
       let ln = sp.lines[line.reinterpret_as_int()]
       let px = (pt : Float) => pt.to_double() * text_px
       let baseline = (text_at.1 + px(ln.baseline_y_pt)).round()
       // `shaped_line_touches_clip` without its margin. A line of no known ink counts as seen.
-      if !(ln.ink_right_pt > ln.ink_left_pt && ln.ink_bottom_pt > ln.ink_top_pt) ||
-        clip.intersects(
-          text_at.0 + px(ln.ink_left_pt),
-          baseline + px(ln.ink_top_pt),
-          text_at.0 + px(ln.ink_right_pt),
-          baseline + px(ln.ink_bottom_pt),
-        ) {
+      if (
+          !(ln.ink_right_pt > ln.ink_left_pt && ln.ink_bottom_pt > ln.ink_top_pt) ||
+          clip.intersects(
+            text_at.0 + px(ln.ink_left_pt),
+            baseline + px(ln.ink_top_pt),
+            text_at.0 + px(ln.ink_right_pt),
+            baseline + px(ln.ink_bottom_pt),
+          )
+        ) &&
+        self.line_takes_fill(slot, ln) {
         ext.fill_moving = true
       }
     }

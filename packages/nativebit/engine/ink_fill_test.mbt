@@ -256,6 +256,36 @@ test "a moving fill on ink asks for frames only while that ink is in view" {
     assert_eq(scene.has_moving_fill(), moving, msg=what)
   }
   let style = { ..@engine.TextStyle::default(), color: fill_blue, }
+  let own = (start, end) => @engine.TextRun::colored(start, end, fill_blue)
+  let bold = @engine.TextRun::new(0, 3, weight=Bold)
+  for
+    (text, runs, moving) in [
+      ("ink", [bold], true),
+      ("ink", [own(0, 3)], false),
+      ("ink", [own(0, 1), own(1, 3)], false),
+      ("ink", [own(0, 2)], true),
+      ("ink", [own(1, 3)], true),
+      ("a b", [own(0, 1), own(2, 3)], false),
+      (" \u{3000}\u{a0}", [], false),
+      ("😀 👩‍💻👍🏽 ❤\u{fe0f}", [], false),
+      ("😀a", [], true),
+      // Characters that a font may draw as plain ink.
+      ("❤", [], true),
+      ("😀\u{fe0e}", [], true),
+      ("©", [], true),
+      ("𝒳", [], true),
+    ] {
+    let (scene, node) = ink_scene(
+      text,
+      style.with_runs(runs),
+      @engine.LayoutStyle::default().with_w(Pt(200)).with_h(Pt(20)),
+      fill.on_text(),
+    )
+    scene.set_fill_motion(node, Some(motion)) |> ignore
+    scene.set_fill_clock(5UL, still=false)
+    ink_entries(scene) |> ignore
+    assert_eq(scene.has_moving_fill(), moving, msg=text)
+  }
   for
     (what, text, x, caps, still, moving) in [
       ("text", "ink", 0, 31U, false, true),

@@ -248,13 +248,26 @@ pub fn SidecarEncoder::push_surface_quad(
 }
 
 ///|
+/// The size of a sidecar, or `None` when no array can hold it. Every entry has at most eight
+/// stops, so the number of stops fits as long as the size of the entries does.
+fn sidecar_bytes(entries : Int32, stops : Int32) -> Int32? {
+  let bytes = sidecar_header_bytes.to_int64() +
+    entries.to_int64() * sidecar_entry_bytes.to_int64() +
+    stops.to_int64() * sidecar_stop_bytes.to_int64()
+  if bytes > 0x7FFF_FFFFL {
+    None
+  } else {
+    Some(bytes.to_int())
+  }
+}
+
+///|
 /// Serialize the `NBEX` v1 sidecar. Returns an empty 0-byte array when no extension entries exist.
 pub fn SidecarEncoder::finish(self : SidecarEncoder) -> FixedArray[Byte] {
   let count = self.entries.length()
   if count == 0 {
     return FixedArray::make(0, b'\x00')
   }
-  let stops_off = sidecar_header_bytes + count * sidecar_entry_bytes
   // Counted from what is written below: the writes are unchecked.
   let mut stop_count = 0
   for entry in self.entries {
@@ -265,7 +278,10 @@ pub fn SidecarEncoder::finish(self : SidecarEncoder) -> FixedArray[Byte] {
       stop_count += stops.length()
     }
   }
-  let total_bytes = stops_off + stop_count * sidecar_stop_bytes
+  guard sidecar_bytes(count, stop_count) is Some(total_bytes) else {
+    abort("SidecarEncoder: size exceeds Int32 allocation limit")
+  }
+  let stops_off = sidecar_header_bytes + count * sidecar_entry_bytes
   let mut next_stop = 0
   let buf = FixedArray::make(total_bytes, b'\x00')
   let icon_ep = if (self.req_caps & host_cap_r8_icon_atlas) != 0U {

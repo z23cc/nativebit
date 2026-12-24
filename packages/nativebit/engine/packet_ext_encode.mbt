@@ -603,22 +603,25 @@ fn Scene::encode_node_ext(
             slot, sp, color, tx_px_d, ty_px_d, scale_d, m, eff_opacity, child_clip,
             enc,
           )
-          self.push_text_fill(
-            slot,
-            pk,
-            sp,
-            color,
-            (px0.to_double(), py0.to_double(), pw.to_double(), ph.to_double()),
-            min_ms_d * scale_d,
-            (tx_px_d, ty_px_d),
-            text_px_per_pt(m, scale_d),
-            first_cmd,
-            child_clip,
-            ext,
-            effective_caps,
-            enc,
-            sidecar,
-          )
+          let fill = self.text_fill(slot, effective_caps)
+          if !fill.is_none() {
+            self.push_text_fill(
+              slot,
+              fill,
+              ext.fill_motions.get(pk),
+              sp,
+              color,
+              (px0.to_double(), py0.to_double(), pw.to_double(), ph.to_double()),
+              min_ms_d * scale_d,
+              (tx_px_d, ty_px_d),
+              text_px_per_pt(m, scale_d),
+              first_cmd,
+              child_clip,
+              ext,
+              enc,
+              sidecar,
+            )
+          }
         }
       None => ()
     }

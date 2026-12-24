@@ -17,6 +17,35 @@ using Microsoft::WRL::ComPtr;
   } while (0)
 
 namespace {
+int failures;
+#define EXPECT(expr)                                              \
+  do {                                                            \
+    if (!(expr)) {                                                \
+      ++failures;                                                 \
+      std::fprintf(stderr, "VIEWS_RED %d %s\n", __LINE__, #expr); \
+    }                                                             \
+  } while (0)
+void pump(NbWinViews* views, DWORD ms = 60) {
+  auto deadline = GetTickCount64() + ms;
+  do {
+    MSG m{};
+    while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
+      if (views->translate(m)) continue;
+      TranslateMessage(&m);
+      DispatchMessageW(&m);
+    }
+    Sleep(1);
+  } while (GetTickCount64() < deadline);
+}
+COLORREF pixelNow(HWND w, int x, int y) {
+  POINT pt{x, y};
+  ClientToScreen(w, &pt);
+  HDC dc = GetDC(nullptr);
+  auto rgb = GetPixel(dc, pt.x, pt.y);
+  ReleaseDC(nullptr, dc);
+  std::printf("WARP immediate (%d,%d) colorref=%06lx\n", x, y, rgb);
+  return rgb;
+}
 struct Picture {
   NbFrameHeader header{};
   NbCmdWire commands[4]{{NB_CMD_PUSH_CLIP, 128, 24, 272, 160, 0, 0, 0},
@@ -55,6 +84,13 @@ int submit(int64_t handle, float x, bool stage, uint32_t id = 1, bool caret = fa
   h.quad_offset = offsetof(Picture, quads);
   h.total_bytes = sizeof(p);
   p.quads[0] = box(x, 32, 240, 132, 24, 0xff0077ee);
+  if (x == -300) {
+    p.commands[0].w1 = 0;
+    p.quads[0].w = 400;
+    const float a[]{x, 32, 400, 132, 0, 32, 100, 132, 1, 2, 0, 32, 100, 132, 0};
+    nb_views_begin(handle, id, win->metrics_gen.load(), h.scale_factor);
+    CHECK(nb_views_place(handle, 1, 99, 1, 0, a, 15));
+  }
   p.quads[1] = box(200, 84, 136, 66, 10, 0x66000000);
   p.quads[2] = box(218, 102, 99, 8, 4, 0xff653c19);
   p.quads[3] = box(218, 122, 68, 8, 4, 0xff885638);
@@ -136,11 +172,23 @@ void capture(HWND hwnd, int right = 312) {
 }
 HWND editField, button;
 WNDPROC original;
-int downs, doubles, wheels, leaves;
+int downs, doubles, wheels, leaves, panelDown, clicks, menus, ncDown;
+WNDPROC previousParent;
+LRESULT CALLBACK parentProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+  if (msg == WM_ENTERMENULOOP) {
+    ++menus;
+    PostMessageW(w, WM_CANCELMODE, 0, 0);
+  }
+  return CallWindowProcW(previousParent, w, msg, wp, lp);
+}
 LRESULT CALLBACK fieldProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
   if (msg == WM_LBUTTONDOWN) ++downs;
   if (msg == WM_LBUTTONDBLCLK) ++doubles;
   if (msg == WM_MOUSELEAVE) ++leaves;
+  if (msg == WM_MOUSEMOVE) {
+    TRACKMOUSEEVENT t{sizeof(t), TME_LEAVE, w, 0};
+    TrackMouseEvent(&t);
+  }
   if (msg == WM_MOUSEWHEEL) {
     ++wheels;
     return DefWindowProcW(w, msg, wp, lp);
@@ -148,6 +196,17 @@ LRESULT CALLBACK fieldProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
   return CallWindowProcW(original, w, msg, wp, lp);
 }
 LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
+  if (msg == WM_LBUTTONDOWN) ++panelDown;
+  if (msg == WM_COMMAND && HIWORD(wp) == BN_CLICKED) ++clicks;
+  if (msg == WM_NCHITTEST) {
+    POINT pt{short(LOWORD(lp)), short(HIWORD(lp))};
+    ScreenToClient(w, &pt);
+    if (pt.x >= 112) return HTVSCROLL;
+  }
+  if (msg == WM_NCLBUTTONDOWN && wp == HTVSCROLL) {
+    ++ncDown;
+    return 0;
+  }
   if (msg == WM_CREATE) {
     auto style = WS_CHILD | WS_VISIBLE | WS_TABSTOP;
     editField =
@@ -251,6 +310,25 @@ ComPtr<IRawElementProviderFragment> test_ax(int64_t handle) {
     }
   }
   CloseHandle(worker);
+  HWND wpanel = GetParent(editField);
+  HWND extra = CreateWindowExW(0, L"BUTTON", L"Extra", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, 73, 28,
+                               36, 22, wpanel, nullptr, nullptr, nullptr);
+  CHECK(extra);
+  pump(w->views);
+  ComPtr<IRawElementProviderSimple> extraProvider;
+  EXPECT(SUCCEEDED(over->GetOverrideProviderForHwnd(extra, &extraProvider)) && extraProvider);
+  if (extraProvider) {
+    ComPtr<IRawElementProviderFragment> fragment;
+    CHECK(SUCCEEDED(extraProvider.As(&fragment)));
+    CHECK(SetWindowPos(extra, nullptr, 72, 30, 32, 20, SWP_NOZORDER));
+    pump(w->views);
+    EXPECT(SUCCEEDED(fragment->get_BoundingRectangle(&r)) && r.left == pt.x + 272 && r.width == 64);
+    ShowWindow(extra, SW_HIDE);
+    pump(w->views);
+    EXPECT(FAILED(fragment->get_BoundingRectangle(&r)));
+  }
+  DestroyWindow(extra);
+  pump(w->views);
   std::puts("UIA Group > panel > EDIT at 2x, rounded corner and menu excluded");
   return hit;
 }
@@ -330,6 +408,13 @@ void input(int64_t handle) {
   key.hwnd = editField;
   key.wParam = 'C';
   CHECK(!win->views->translate(key) && key.hwnd == editField);
+  nb_views_reserve(handle, reinterpret_cast<const uint8_t*>("."), 1);
+  key.wParam = VK_OEM_PERIOD;
+  EXPECT(!win->views->translate(key) && key.hwnd == parent);
+  key.hwnd = editField;
+  key.wParam = VK_DELETE;
+  EXPECT(!win->views->translate(key) && key.hwnd == editField);
+  key.hwnd = editField;
   state[VK_CONTROL] = 0;
   CHECK(SetKeyboardState(state));
   key.wParam = VK_ESCAPE;
@@ -347,7 +432,73 @@ void input(int64_t handle) {
   tab.hwnd = editField;
   CHECK(!win->views->translate(tab) && tab.hwnd == parent);
   CHECK(SetKeyboardState(saved));
+  HWND panel = GetParent(editField);
+  HWND hidden =
+      CreateWindowExW(0, L"STATIC", L"", WS_CHILD, 0, 0, 30, 30, panel, nullptr, nullptr, nullptr);
+  CHECK(hidden && CreateWindowExW(0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP, 0, 0, 20, 20,
+                                  hidden, nullptr, nullptr, nullptr));
+  nb_views_action(handle, 2, 5);
+  EXPECT(GetFocus() == button);
+  DestroyWindow(hidden);
+  nb_views_action(handle, 2, 4);
+  previousParent = reinterpret_cast<WNDPROC>(
+      SetWindowLongPtrW(parent, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(parentProc)));
+  for (WORD vk : {WORD(VK_MENU), WORD(VK_F10)}) {
+    INPUT keys[2]{};
+    keys[0].type = keys[1].type = INPUT_KEYBOARD;
+    keys[0].ki.wVk = keys[1].ki.wVk = vk;
+    keys[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    CHECK(SendInput(2, keys, sizeof(INPUT)) == 2);
+    pump(win->views);
+  }
+  EXPECT(menus == 0);
+  SetWindowLongPtrW(parent, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(previousParent));
+  auto real = [&](int x, int y, bool click) {
+    POINT pt{x, y};
+    ClientToScreen(parent, &pt);
+    CHECK(SetCursorPos(pt.x, pt.y));
+    pump(win->views);
+    std::printf("real mouse at %d %d hit_parent=%d leaves=%d\n", x, y, WindowFromPoint(pt) == parent,
+                leaves);
+    EXPECT(WindowFromPoint(pt) == parent);
+    if (click) {
+      INPUT buttons[2]{};
+      buttons[0].type = buttons[1].type = INPUT_MOUSE;
+      buttons[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+      buttons[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+      CHECK(SendInput(2, buttons, sizeof(INPUT)) == 2);
+      pump(win->views);
+    }
+  };
+  real(220, 115, true);
+  leaves = 0;
+  real(156, 54, false);
+  EXPECT(leaves == 0);
+  mouse(WM_LBUTTONDOWN, 358, 65);
+  EXPECT(ncDown == 1);
+  for (int i = 0; i < 2; ++i) {
+    mouse(WM_LBUTTONDOWN, 168, 94);
+    mouse(WM_LBUTTONUP, 168, 94);
+  }
+  EXPECT(panelDown == 2);
+  auto groupBox = CreateWindowExW(0, L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_GROUPBOX, 2, 28, 66, 36,
+                                  panel, nullptr, nullptr, nullptr);
+  CHECK(groupBox && SetWindowPos(groupBox, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE));
+  clicks = 0;
+  mouse(WM_LBUTTONDOWN, 160, 120);
+  SendMessageW(GetCapture() ? GetCapture() : groupBox, WM_LBUTTONUP, 0, MAKELPARAM(6, 9));
+  EXPECT(clicks == 1);
+  DestroyWindow(groupBox);
+  EnableWindow(panel, FALSE);
+  mouse(WM_LBUTTONDOWN, 156, 54);
+  mouse(WM_LBUTTONUP, 156, 54);
+  EXPECT(downs == 1);
+  EnableWindow(panel, TRUE);
+  if (GetCapture()) ReleaseCapture();
+  downs = 1;
+  SetFocus(parent);
   stage(1);
+  real(157, 54, true);
   UiaRect stale{};
   CHECK(ax->get_BoundingRectangle(&stale) == static_cast<HRESULT>(0x80040201UL));
   CHECK(GetFocus() == parent);
@@ -443,6 +594,18 @@ int main() {
     check(132);
     capture(win->hwnd, 372);
     SetEnvironmentVariableW(L"NB_WIN_PRESENT_STATS", nullptr);
+    SetWindowTextW(edit, L"");
+    for (int i = 0; i < 100; ++i) SendMessageW(edit, WM_CHAR, 'W', 1);
+    EXPECT(GetWindowTextLengthW(edit) == 100);
+    EXPECT(SendMessageW(edit, WM_GETFONT, 0, 0) != 0);
+    SetWindowTextW(edit, L"");
+    nb_views_action(handle, 1, 2);
+    CHECK(submit(handle, -300, false, 10) == NB_SUBMIT_ACCEPTED);
+    EXPECT(IsWindowVisible(edit));
+    EXPECT(pixelNow(win->hwnd, 50, 72) == 0xffffff);
+    nb_views_action(handle, 1, 3);
+    CHECK(submit(handle, 132, true, 11) == NB_SUBMIT_ACCEPTED);
+    EXPECT(pixelNow(win->hwnd, 350, 72) == 0xffffff);
     input(handle);
   }
   CHECK(SetWindowPos(win->hwnd, nullptr, 0, 0, 560, 350, SWP_NOMOVE | SWP_NOZORDER));
@@ -454,7 +617,18 @@ int main() {
   CHECK(submit(handle, 90, true, 6) == NB_SUBMIT_ACCEPTED);
   check(90);
   if (hosted) measure(handle);
+  win->force_next_submit_retry = true;
+  CHECK(submit(handle, 90, true, 12) == NB_SUBMIT_RETRY);
+  ++win->metrics_gen;
+  EXPECT(submit(handle, 90, false, 12) == NB_SUBMIT_NEED_FULL);
+  CHECK(DestroyWindow(edit));
+  EXPECT(submit(handle, 90, true, 13) == NB_SUBMIT_ACCEPTED);
+  EXPECT(win->views->holes.size() == 1);
+  CHECK(nb_host_app_simulate_device_lost(app));
+  CHECK(nb_host_app_recover_device(app));
+  EXPECT(submit(handle, 90, true, 14) == NB_SUBMIT_ACCEPTED);
   nb_host_window_destroy(handle);
   nb_host_app_destroy(app);
+  CHECK(failures == 0);
   std::puts("WIN_VIEWS_TEST_PASS");
 }

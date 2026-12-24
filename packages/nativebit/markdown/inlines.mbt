@@ -184,6 +184,8 @@ fn Inlines::step(self : Inlines) -> Unit {
       text: s,
       start: p,
       first: p == 0 || at(s, p - 1) == '\n',
+      lines: false,
+      quoted: false,
       growing: self.growing,
       missing: self.missing,
     }

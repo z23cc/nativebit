@@ -511,7 +511,10 @@ fn Blocks::start_table(
   paragraph : Node,
   align : Array[Align],
 ) -> Bool {
-  guard paragraph.lines.last() is Some(header) else { return false }
+  guard paragraph.lines.last() is Some(header) &&
+    header.start >= self.formula_end else {
+    return false
+  }
   guard split_row(self.src, header, max_columns + 1).length() == align.length() else {
     return false
   }
@@ -651,13 +654,11 @@ fn Blocks::expect_table(self : Blocks) -> Unit {
   let tip = self.tip()
   guard tip.kind is Paragraph &&
     tip.lines.last() is Some(row) &&
-    row.start >= self.formula_end &&
     at(self.src, row.start) == '|' else {
     return
   }
   let columns = split_row(self.src, row, max_columns).length()
-  if columns > 0 {
-    self.start_table(tip, Array::make(columns, Natural)) |> ignore
+  if columns > 0 && self.start_table(tip, Array::make(columns, Natural)) {
     self.tip().growing = true
   }
 }
@@ -696,21 +697,35 @@ fn Blocks::in_formula(self : Blocks) -> Bool {
 /// Adds the rest of the line to a paragraph. A formula of several lines that begins here takes them
 /// all, up to its end or, in a text that grows, up to where the text ends for now.
 fn Blocks::add_text(self : Blocks, node : Node, growing : Bool) -> Unit {
-  node.lines.push({ start: self.next, end: self.end, })
-  if self.math is Some(math) && self.line >= self.formula_end {
-    let search : MathSearch = {
-      text: self.src,
-      start: self.next,
-      first: true,
-      growing,
-      missing: self.missing,
-    }
-    match (math.read)(search) {
-      Closed({ display: true, .. }, end) => self.formula_end = end
-      Unclosed => self.formula_end = self.src.length()
-      _ => ()
-    }
+  if self.in_formula() {
+    // With its indent, which a copy of the formula has as well.
+    node.lines.push({ start: self.pos, end: self.end, })
+    return
   }
+  node.lines.push({ start: self.next, end: self.end, })
+  guard self.math is Some(math) else { return }
+  let search : MathSearch = {
+    text: self.src,
+    start: self.next,
+    first: true,
+    lines: true,
+    quoted: self.open.iter().any(node => node.kind is Quote),
+    growing,
+    missing: self.missing,
+  }
+  match (math.read)(search) {
+    Closed(_, end) if end > self.end => self.formula_end = end
+    Unclosed => self.formula_end = self.src.length()
+    _ => ()
+  }
+}
+
+///|
+/// Whether a formula looked for its end up to the end of the text. What stands behind its mark is
+/// then read as something else, which more text can change.
+fn Blocks::awaits_formula(self : Blocks) -> Bool {
+  let end = self.src.length()
+  end > 0 && self.missing.iter().any(offset => offset >= end)
 }
 
 ///|
@@ -915,5 +930,9 @@ fn Blocks::read(self : Blocks, growing~ : Bool) -> Int32 {
     self.expect_table()
   }
   self.close_to(1)
-  settled.min(src.length())
+  if self.awaits_formula() {
+    0
+  } else {
+    settled.min(src.length())
+  }
 }

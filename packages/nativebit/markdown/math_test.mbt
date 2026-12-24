@@ -107,6 +107,40 @@ test "a blank line ends what nothing closed, and its lines are blocks again" {
     read("> $$\n> a\n>\n> b $$") is [Quote([Paragraph(_), Paragraph(_)])],
   )
   assert_true(read("$$ a\r\n- b\r\n\r\nc") is [_, List(_), _])
+  assert_true(read("$$ a\\\r\r- b\r$$") is [Paragraph(_), List(_)])
+}
+
+///|
+test "a formula keeps its lines and no more than them" {
+  // The sign alone in a line is a blank line only where each line is quoted.
+  assert_eq(formulas("$$\nx\n>\ny\n$$"), "<!x\n>\ny>")
+  assert_true(read("> $$\n> x\n>\n> y\n> $$") is [Quote([_, _])])
+  // The line that ends a formula heads no table.
+  assert_true(read("$$\nx\n$$\n|---|\nabc") is [Paragraph([Math(_), ..])])
+  assert_true(read("$$ x $$ | b\n---|---\n1 | 2") is [Table(_)])
+  // What is copied is what was written.
+  for around in [("", ""), ("- ", "  "), ("> ", "> ")] {
+    let text = "$$\n  a\n\t+ b\n$$"
+    let source = around.0 + text.replace_all(old="\n", new="\n" + around.1)
+    let inlines = match read(source) {
+      [Paragraph(inlines)]
+      | [Quote([Paragraph(inlines)])]
+      | [List({ items: [{ blocks: [Paragraph(inlines)], .. }], .. })] => inlines
+      _ => fail(source)
+    }
+    guard inlines is [Math(formula)] else { fail(source) }
+    assert_eq(formula.source, text)
+  }
+}
+
+///|
+test "a finished text that goes on after all is read like one set at once" {
+  let stream = @markdown.Stream::new(math=@markdown.MathSyntax::tex())
+  let start = "a\n\n$$\nx\n- y\n"
+  stream.update(start, growing=false)
+  assert_true(stream.blocks() is [_, Paragraph(_), List(_)])
+  stream.update(start + "$$", growing=false)
+  assert_true(stream.blocks() is [_, Paragraph([Math(_)])])
 }
 
 ///|
@@ -163,7 +197,8 @@ test "what is written of a formula shows as it is until its end arrives" {
 let math_pieces : Array[String] = [
   "$", "$$", "\\(", "\\)", "\\[", "\\]", "x", "1", " ", "\n", "\n\n", "- ", "> ",
   "= ", "|", "|-|", "\\", "`", "*", "_", "a^2", "\\frac{a}{b}", "\n$$\n", "\n\\[\n",
-  "\n\\]\n", "# ", "中文", ",", "\r\n", "    ", "[a](b)", "\n---\n",
+  "\n\\]\n", "# ", "中文", ",", "\r\n", "\r", "\\\r", ">\n", "    ", "[a](b)",
+  "\n---\n",
 ]
 
 ///|
@@ -185,9 +220,11 @@ test "a text that grows by random cuts ends as the same text set at once" {
     while end < text.length() {
       end = (end + 1 + random(3)).min(text.length())
       let part = text[:end].to_owned()
-      stream.update(part)
+      // Now and then the text seems finished, and goes on after all.
+      let growing = random(4) > 0
+      stream.update(part, growing~)
       let fresh = @markdown.Stream::new(math~)
-      fresh.update(part)
+      fresh.update(part, growing~)
       assert_eq(stream.blocks(), fresh.blocks(), msg="\{part.escape()}")
     }
     stream.update(text, growing=false)
@@ -205,6 +242,9 @@ test "marks that nothing closes take linear time" {
   // Each would be a billion steps when every mark searched to the end.
   for piece in ["$a ", "\\(a ", "\\[ a\n", "$$a$ ", "a\n$$ \\(", "$$$ "] {
     let text = piece.repeat(40000)
+    assert_true(!@markdown.parse(text, math~).blocks.is_empty())
+    // One mark at the end closes only the first of those before it.
+    let text = piece + "\n" + "\\(x\n".repeat(40000) + "\\)"
     assert_true(!@markdown.parse(text, math~).blocks.is_empty())
   }
 }

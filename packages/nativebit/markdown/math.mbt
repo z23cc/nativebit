@@ -11,6 +11,11 @@ priv struct MathSearch {
   /// Where the first mark is, and whether its line begins there.
   start : Int32
   first : Bool
+  /// The search is for the lines that belong together, in a text that still has its line starts. Only
+  /// a formula of its own can take lines, so no other is looked for.
+  lines : Bool
+  /// Each line has the marks of a quote in front, a blank one too.
+  quoted : Bool
   growing : Bool
   /// For each closing mark the offset up to which there is none, so that no part of the text is
   /// searched for it twice.
@@ -45,7 +50,7 @@ let closing_marks : FixedArray[String] = ["$", "$$", "\\)", "\\]"]
 
 ///|
 fn read_math(search : MathSearch) -> MathMark {
-  let { text: s, start, first, growing, missing, } = search
+  let { text: s, start, first, lines, quoted, growing, missing, } = search
   let next = at(s, start + 1)
   let kind = if at(s, start) == '$' {
     if next == '$' {
@@ -63,7 +68,8 @@ fn read_math(search : MathSearch) -> MathMark {
   } else {
     return NoMath
   }
-  guard missing[kind] <= start else { return NoMath }
+  let display = kind == 1 || kind == 3
+  guard (display || !lines) && missing[kind] <= start else { return NoMath }
   let mark = closing_marks[kind]
   let from = start + (if kind == 0 { 1 } else { 2 })
   let mut p = from
@@ -81,7 +87,6 @@ fn read_math(search : MathSearch) -> MathMark {
         (kind == 0 && after < 0 && growing) {
         return NoMath
       }
-      let display = kind == 1 || kind == 3
       return Closed(
         { tex, display, source: slice(s, start, end), link: None, },
         end,
@@ -93,13 +98,12 @@ fn read_math(search : MathSearch) -> MathMark {
       }
       line = p + 1
       blank = true
-    } else if !is_space(c) && c != '>' {
-      // A quote has its marks in front of each line, a blank one too.
+    } else if !is_space(c) && !(quoted && c == '>') {
       blank = false
     }
-    p += if c == '\\' && at(s, p + 1) != '\n' { 2 } else { 1 }
+    p += if c == '\\' && !(at(s, p + 1) is ('\n' | '\r')) { 2 } else { 1 }
   }
-  if p >= s.length() && growing && (kind == 1 || kind == 3) {
+  if p >= s.length() && growing && display {
     return Unclosed
   }
   missing[kind] = if p >= s.length() { s.length() } else { line }

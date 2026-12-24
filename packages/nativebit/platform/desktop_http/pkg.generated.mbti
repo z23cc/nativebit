@@ -1,0 +1,18 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/platform/desktop_http"
+
+import {
+  "z23cc/nativebit/http",
+  "z23cc/nativebit/platform/services",
+}
+
+// Values
+pub fn port(@services.Desktop, capacity? : Int32) -> @http.Port
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

@@ -1,0 +1,24 @@
+import {
+  "moonbitlang/core/bench",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/env",
+  "z23cc/nativebit/http",
+  "z23cc/nativebit/platform/desktop_http",
+  "z23cc/nativebit/platform/services" @desktop,
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/signal_work",
+}
+
+supported_targets = "-all+native"
+
+pkgtype(kind: "executable")
+
+options(
+  "native-stub": [ "sleep.c" ],
+  link: {
+    "native": {
+      "cc-link-flags": "_build/macos/libnb_host_macos.a -framework Foundation -framework AppKit -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers",
+    },
+  },
+)

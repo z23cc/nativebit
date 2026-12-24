@@ -199,6 +199,9 @@ jobs:
         timeout-minutes: 3
         run: python3 -B scripts/test_launch_ci.py
 
+      - name: Test desktop HTTP, TLS, backpressure and SSE on loopback
+        run: python3 -B scripts/test_http_desktop.py
+
       - name: Check web popup policy with fakes
         run: node platform/web/js/test_links.mjs && node platform/web/js/test_launch.mjs && node platform/web/js/test_notify.mjs
 

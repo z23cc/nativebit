@@ -1,0 +1,173 @@
+"""Run the actual desktop MoonBit port against disposable loopback servers."""
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import socket
+import ssl
+import subprocess
+import tempfile
+import threading
+import time
+import zlib
+
+ROOT = Path(__file__).resolve().parents[1]
+BIG = bytes(8 << 20)
+cancel_seen = threading.Event()
+paused = threading.Event()
+
+
+def make_burst():
+    # Feed more than the entire decoded window in a single socket write.
+    stream = zlib.compressobj(wbits=31)
+    return b"".join(stream.compress(bytes([i]) * (1 << 20)) for i in range(70)) + stream.flush(zlib.Z_SYNC_FLUSH)
+
+
+BURST = make_burst()
+resume_ids = []
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format, *args):
+        pass
+
+    def send(self, body, status=200, **fields):
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(body)))
+        for key, value in fields.items():
+            self.send_header(key.replace("_", "-"), value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        assert self.path == "/echo"
+        self.send(self.rfile.read(int(self.headers["Content-Length"])), Set_Cookie="test=yes")
+
+    def do_GET(self):
+        if "Cookie" in self.headers:
+            return self.send(b"", 400)
+        if self.path == "/big":
+            return self.send(BIG)
+        if self.path == "/headers":
+            return self.send(b"", Large="a" * 1000)
+        if self.path == "/jump":
+            return self.send(b"", 302, Location="/big")
+        if self.path == "/events":
+            if self.headers.get("Accept") != "text/event-stream":
+                return self.send(b"", 400)
+            cursor = self.headers.get("Last-Event-ID")
+            if cursor is None:
+                wire = "retry:250\nid:值\ndata:👋\n\n".encode()
+                return self.send(wire, Content_Type="text/event-stream")
+            resume_ids.append(cursor.encode("latin1"))
+            print("SSE resume octets", resume_ids[-1].hex(), flush=True)
+            return self.send(b"", 204 if resume_ids[-1] == "值".encode() else 400)
+        self.close_connection = True
+        if self.path == "/slow":
+            time.sleep(0.5)
+            return self.send(b"")
+        if self.path == "/field":
+            return self.wfile.write(b"HTTP/1.1 200 OK\r\nBad Name: no\r\n\r\n")
+        if self.path == "/bad":
+            return self.wfile.write(b"HTTP/1.1 xyz invalid\r\nBroken\r\n\r\n")
+        if self.path == "/overflow":
+            self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n"
+                             b"Content-Type: application/octet-stream\r\nConnection: close\r\n\r\n" + BURST)
+            # No gzip trailer or EOF. The client must close the stream.
+            self.connection.settimeout(5)
+            self.connection.recv(1)
+            return
+        if self.path == "/cut":
+            self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Length: 409600\r\n\r\n")
+            self.wfile.write(bytes(307200))
+            time.sleep(0.06)
+            self.connection.shutdown(socket.SHUT_WR)
+            return
+        self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n")
+        if self.path == "/limit":
+            return self.wfile.write(b"123456789")
+        if self.path == "/stall":
+            self.wfile.write(bytes(65536))
+            time.sleep(1)
+            return
+        if self.path == "/paced":
+            self.connection.settimeout(0.25)
+            written = 0
+            try:
+                while True:
+                    self.wfile.write(bytes(65536))
+                    written += 65536
+                    time.sleep(0.002)
+            except TimeoutError:
+                print("HTTP_SERVER_PAUSED bytes", written, flush=True)
+                paused.set()
+                self.connection.settimeout(3)
+                self.connection.recv(1)
+            return
+        if self.path == "/endless":
+            try:
+                while True:
+                    self.wfile.write(bytes(8192))
+                    time.sleep(0.005)
+            except (ConnectionResetError, BrokenPipeError):
+                cancel_seen.set()
+            return
+        raise AssertionError(self.path)
+
+
+class Server(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        import sys
+        if not isinstance(sys.exc_info()[1], (ConnectionResetError, BrokenPipeError)):
+            super().handle_error(request, client_address)
+
+
+def check_link_table():
+    # Force the same host context into a minimal app, with and without the
+    # HTTP archive member. Compare actual dynamic links and imported symbols.
+    lib = ROOT / "_build/macos/libnb_host_macos.a"
+    with tempfile.TemporaryDirectory() as tmp:
+        stripped = Path(tmp) / "without.a"
+        stripped.write_bytes(lib.read_bytes())
+        subprocess.run(["ar", "-d", stripped, "nb_http.m.o"], check=True)
+        def links(archive):
+            exe = Path(tmp) / "app"
+            flags = []
+            for name in "Foundation AppKit Metal QuartzCore CoreText CoreGraphics ImageIO UniformTypeIdentifiers".split():
+                flags += ["-framework", name]
+            subprocess.run(["clang", "-x", "c", "-", "-x", "none", archive, *flags, "-o", exe],
+                           input=b"extern long nb_host_app_create(void); int main(void){return !nb_host_app_create();}", check=True)
+            symbols = subprocess.check_output(["nm", exe])
+            assert b"nb_http_" not in symbols and b"NBHTTP" not in symbols
+            return subprocess.check_output(["otool", "-L", exe]), subprocess.check_output(["nm", "-u", exe])
+        assert links(stripped) == links(lib)
+        print("HTTP_EMPTY_APP_LINKS_UNCHANGED", flush=True)
+
+
+def main():
+    check_link_table()
+    exe = ROOT / "_build/native/release/build/z23cc/nativebit_tests/http_desktop/http_desktop.exe"
+    # Moon cannot see the static archive named only in cc-link-flags.
+    if exe.exists() and exe.stat().st_mtime < (ROOT / "_build/macos/libnb_host_macos.a").stat().st_mtime:
+        exe.unlink()
+    subprocess.run(["moon", "build", "--release", "--target", "native", "--deny-warn", "tests/http_desktop"],
+                   cwd=ROOT, check=True)
+    with tempfile.TemporaryDirectory() as tmp, Server(("127.0.0.1", 0), Handler) as server, \
+            Server(("127.0.0.1", 0), Handler) as tls:
+        key, cert = Path(tmp) / "key.pem", Path(tmp) / "cert.pem"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                        "-subj", "/CN=127.0.0.1", "-keyout", key, "-out", cert], check=True, stderr=subprocess.PIPE)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert, key)
+        tls.socket = context.wrap_socket(tls.socket, server_side=True)
+        for host in (server, tls):
+            threading.Thread(target=host.serve_forever, daemon=True).start()
+        subprocess.run([exe, str(server.server_port), str(tls.server_port)], check=True, timeout=45)
+        assert paused.is_set(), "server saw no backpressure"
+        assert cancel_seen.wait(2), "server did not observe cancellation"
+        assert resume_ids == ["值".encode()]
+        print("HTTP_CANCEL_TLS_UTF8_PASS")
+
+
+if __name__ == "__main__":
+    main()

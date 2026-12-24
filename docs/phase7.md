@@ -42,16 +42,17 @@ let request = @http.Call::new(
 let cancel = send(scope, request, receive).unwrap()
 ```
 
-`receive` 依次接收 `Data(1UL, Head(status, headers))`、零或多个 `Data(seq, Chunk(bytes))` 和一次 `End(result)`。传输可在头前失败。4xx/5xx 仍有正文。进度 `Progress` 可合并，未知数量为 None。回调返回即确认消费。手写循环用正递增编号 `port.start(id, request)`，每次唤醒在 UI 线程反复 `poll()` 到 None。只在处理完每条 Data 后调用 `ack(id)`，每票预读至多 1 MiB，满后暂停读取。确认后同一帧可继续取至多 256 KiB 一块的已收数据，失败也会先交付已收字节。取消丢弃未交付事件，服务端可能已经处理请求。
+`receive` 依次接收 `Data(1UL, Head(status, headers))`、零或多个 `Data(seq, Chunk(bytes))` 和一次 `End(result)`。传输可在头前失败。4xx/5xx 仍有正文。进度 `Progress` 可合并，未知数量为 None。回调返回即确认消费。手写循环用正递增编号 `port.start(id, request)`，每次唤醒在 UI 线程反复 `poll()` 到 None。只在处理完每条 Data 后调用 `ack(id)`，每票以 1 MiB 为预读目标，达到后请求暂停读取。确认后同一帧可继续取至多 256 KiB 一块的已收数据，失败也会先交付已收字节。取消丢弃未交付事件，服务端可能已经处理请求。
 
 GET 和 DELETE 不能带正文。文本用 `@utf8.encode` 和 [跨块解码](streams.md#resume-and-utf-8)，JSON 校验用 `@http.parse_json_body`。只接受无内嵌凭据的 HTTP(S) URL、合法头名和可打印 ASCII 值。禁止手填 Cookie、Host、Content-Length 等受控字段。默认上传 8 MiB、下载 16 MiB、每侧头 32 KiB，可用 `max_upload`、`max_download`、`max_headers` 按字节调整。默认静默 60 秒，背压期间停计，`total_ms` 默认无限。只记录状态、计数和耗时。
 
 ### macOS
 
-macOS 目前仍用旧的 JSON Request 和字符串 Response，限 256 KiB、15 秒。在入口包导入 `"z23cc/nativebit/platform/macos/http_client"`，将 `-lcurl` 加入可执行文件链接参数。每个窗口用 `@http_client.Client::new()` 创建客户端，退出时 `defer client.dispose()`。在 WindowSource 的 poll 中调用 `client.poll(pending)`，active 回调返回 `client.active()`。
+入口导入 `z23cc/nativebit/platform/desktop_http`，用[桌面服务队列](system.md)创建 `let port = @desktop_http.port(bus)`。启动时在 `run_signal` 传 `services=h => bus.attach(h)`，挂载后才发送。自管循环先处理服务队列，再轮询端口，退出时调用 `port.close()`。每个活动端口只占一个通知名额。每端口默认同时处理 6 个请求，可用 `capacity` 调整，另外按序等待至多 256 个。排队不计时。
 
-- `pending` 为 `Some((id, request))` 时开始或继续请求，`None` 取消当前任务。新编号会替换旧任务。
-- 返回 `None` 表示本轮没有消息，返回 `Some((id, result))` 时将结果转成应用消息。同一编号只交付一次。底层使用系统 libcurl，不跟随重定向。
+每端口共用一个临时 NSURLSession，使用系统代理和信任链，不存储 Cookie、凭据或缓存。上传和下载都报告累计字节。自签名证书验证失败返回 Tls。目前不跟随重定向，遇跳转返回 Redirect，`controlled_redirects` 为 false。取消会中断对应的网络任务，关窗不等后台任务退出。
+
+macOS 的 `suspend` 只请求暂停。未读数据达到 1 MiB 后，系统仍可能交付更多数据。端口保留系统交付的 NSData，消费至低于 1 MiB 时恢复读取。未读字节最多 64 MiB，同时受 `max_download` 的剩余额度约束，SSE 只受未读上限约束。超额先交付已接收的前缀，再返回 Limit。大文件宜分块写入磁盘，内置文件目标将在后续提供。
 
 ### Web
 
@@ -69,11 +70,14 @@ WebKit 会把高于 0x7F 的头字节再次编码，因此所有 Web 宿主都�
 
 ### 独立验证
 
-[RequestLab](https://github.com/z23cc/RequestLab) 是独立于 SDK 模板的 HTTP 客户端示例。它通过公开接口实现请求编辑、发送、取消和历史复用。历史只保留最近五条方法、去掉查询参数与片段的 URL 和 HTTP 状态码，不保存请求头、请求正文或响应内容。Windows 还没有 HTTP 传输适配器。
+[RequestLab](https://github.com/z23cc/RequestLab) 是独立于 SDK 模板的 HTTP 客户端示例。其[锁定版本](../examples/README.md)使用旧版 SDK。迁移到 Signal 时，每窗口绑定一次 Port，每标签用独立作用域发送 Call，替换 macOS 轮询和 Web 请求导出。历史只保留最近五条方法、去掉查询参数与片段的 URL 和 HTTP 状态码，不保存请求头、请求正文或响应内容。Windows 还没有 HTTP 传输适配器。
 
 ```sh
 moon test --target all packages/nativebit/http
 node --test scripts/test_http_group.mjs
+# macOS 无窗口回环测试
+bash scripts/build_macos_host.sh
+python3 -B scripts/test_http_desktop.py
 python3 -B scripts/test_package_app.py
 ```
 
@@ -260,7 +264,7 @@ test "task group" {
 
 ### 并发 HTTP
 
-RequestLab 的[工作区](https://github.com/z23cc/RequestLab/blob/main/app/workspace.mbt)每个标签允许一个在途请求。窗口统一分配编号，每次提供按编号升序排列的完整在途集合，包含等待空位的请求。删掉编号只取消对应任务，切换标签不会取消。请求完成后用原编号查找仍在等待的草稿，关闭或重新发送后不会接收原来的回复。
+旧版 RequestLab 的[工作区](https://github.com/z23cc/RequestLab/blob/main/app/workspace.mbt)每个标签允许一个在途请求。窗口统一分配编号，每次提供按编号升序排列的完整在途集合，包含等待空位的请求。删掉编号只取消对应任务，切换标签不会取消。请求完成后用原编号查找仍在等待的草稿，关闭或重新发送后不会接收原来的回复。
 
 Port 默认同时运行 6 个请求，构造时可传 `capacity`。其余按先后等待，最多 256 个，再提交返回 Busy。排队不计时，取消会移出队列。长连接（含 SSE）一直占用运行名额。可用 `@http.fake` 留下每次启动的票、请求和 offer，启动返回后按测试的顺序发事件，见[四后端测试](../packages/nativebit/http/port_test.mbt)。
 

@@ -76,7 +76,7 @@ fn Call::validate(self : Call) -> Result[Unit, Failure] {
     self.max_upload >= 0 &&
     self.max_download >= 0 &&
     (self.body.is_empty() || self.verb.allows_body()) &&
-    check_url(self.url) is Ok(_) else {
+    check_url(self.url) else {
     return Err(Invalid)
   }
   guard self.body.length() <= self.max_upload else { return Err(Limit) }
@@ -135,8 +135,10 @@ pub(all) struct Capabilities {
 
 ///|
 /// All callbacks run on the owner thread. Start returns before the first offer.
-/// Check limits before copying. Read ahead up to 1 MiB per request, including
-/// the unacknowledged chunk. Stop at capacity and run idle only during reads.
+/// Check limits before copying. Target 1 MiB of read-ahead including the
+/// unacknowledged chunk. Run idle only during reads. macOS suspension is
+/// advisory. Retain OS buffers up to 64 MiB unread per ticket, subject to
+/// the remaining download budget. Deliver the accepted prefix before Limit.
 /// Ack synchronously exposes buffered bytes in batches (up to 256 KiB) so one
 /// turn can drain the window. All ends, including failures, follow buffered
 /// data. Only cancel and close may discard it.

@@ -103,28 +103,6 @@ pub(all) struct Progress {
 }
 
 #derive(Eq, @debug.Debug)
-pub struct Request {
-  verb : Method
-  url : String
-  headers : String
-  body : String
-}
-pub fn Request::new(Method, String, headers? : String, body? : String) -> Result[Self, String]
-pub fn Request::prepare(Method, String, headers? : String, body? : String) -> Result[Self, RequestIssue]
-
-pub(all) enum RequestIssue {
-  InvalidInput(String)
-  InvalidBody(JsonIssue)
-}
-
-#derive(Eq, @debug.Debug)
-type Response
-pub fn Response::body(Self) -> String
-pub fn Response::elapsed_ms(Self) -> Int32
-pub fn Response::new(status~ : Int32, elapsed_ms~ : Int32, body~ : String) -> Self
-pub fn Response::status(Self) -> Int32
-
-#derive(Eq, @debug.Debug)
 pub struct SseEvent {
   id : String
   event : String

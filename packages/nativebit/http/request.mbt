@@ -40,50 +40,6 @@ pub fn Method::allows_body(self : Method) -> Bool {
 }
 
 ///|
-/// An immutable request shared by both transports. Header lines use LF,
-/// with one validated name/value pair per line. GET has no payload.
-#derive(Eq, Debug)
-pub struct Request {
-  verb : Method
-  url : String
-  headers : String
-  body : String
-}
-
-///|
-/// HTTP errors are responses too. Only transport failures use Err.
-#derive(Eq, Debug)
-struct Response {
-  status : Int32
-  elapsed_ms : Int32
-  body : String
-}
-
-///|
-pub fn Response::new(
-  status~ : Int32,
-  elapsed_ms~ : Int32,
-  body~ : String,
-) -> Response {
-  { status, elapsed_ms, body, }
-}
-
-///|
-pub fn Response::status(self : Response) -> Int32 {
-  self.status
-}
-
-///|
-pub fn Response::elapsed_ms(self : Response) -> Int32 {
-  self.elapsed_ms
-}
-
-///|
-pub fn Response::body(self : Response) -> String {
-  self.body
-}
-
-///|
 fn valid_name(name : StringView) -> Bool {
   !name.is_empty() &&
   name
@@ -95,38 +51,6 @@ fn valid_name(name : StringView) -> Bool {
     "!#$%&'*+-.^_|~".contains_char(c) ||
     c.to_int() == 96
   })
-}
-
-///|
-fn normalize_headers(raw : String, verb : Method) -> Result[String, String] {
-  guard raw.length() <= 16384 else { return Err("Headers exceed 16 KiB.") }
-  let keys : Map[String, Bool] = Map([])
-  let lines = []
-  for line in raw.replace_all(old="\r\n", new="\n").split("\n") {
-    if line.is_empty() {
-      continue
-    }
-    guard line.split_once(":") is Some((name, value)) && valid_name(name) else {
-      return Err("Use one Name: value per line.")
-    }
-    let key = name.to_owned().to_lower()
-    if keys.contains(key) {
-      return Err("Duplicate header name.")
-    }
-    if managed(key) {
-      return Err("This header is managed by the transport.")
-    }
-    let text = value.trim(chars=" \t")
-    guard !text.is_empty() && text.iter().all(c => c >= ' ' && c <= '~') else {
-      return Err("Use nonempty ASCII header values.")
-    }
-    keys[key] = true
-    lines.push("\{name}: \{text}")
-  }
-  if verb.allows_body() && !keys.contains("content-type") {
-    lines.push("Content-Type: application/json")
-  }
-  Ok(lines.join("\n"))
 }
 
 ///|
@@ -220,55 +144,8 @@ pub fn format_json_detailed(body : String) -> Result[String, JsonIssue] {
 }
 
 ///|
-pub fn Request::new(
-  verb : Method,
-  address : String,
-  headers~ : String = "",
-  body~ : String = "",
-) -> Result[Request, String] {
-  Request::prepare(verb, address, headers~, body~).map_err(err => {
-    match err {
-      InvalidInput(reason) => reason
-      InvalidBody(issue) => issue.message
-    }
-  })
-}
-
-///|
-pub(all) enum RequestIssue {
-  InvalidInput(String)
-  InvalidBody(JsonIssue)
-}
-
-///|
-/// The editor can locate a rejected body without repeating validation.
-pub fn Request::prepare(
-  verb : Method,
-  address : String,
-  headers~ : String = "",
-  body~ : String = "",
-) -> Result[Request, RequestIssue] {
-  let url = address.trim().to_owned()
-  if check_url(url) is Err(e) {
-    return Err(e)
-  }
-  if !body.is_empty() {
-    guard verb.allows_body() else {
-      return Err(InvalidInput("\{verb.as_str()} cannot have a body."))
-    }
-    if parse_json_body(body) is Err(issue) {
-      return Err(InvalidBody(issue))
-    }
-  }
-  match normalize_headers(headers, verb) {
-    Err(reason) => Err(InvalidInput(reason))
-    Ok(headers) => Ok({ verb, url, headers, body, })
-  }
-}
-
-///|
-fn check_url(url : String) -> Result[Unit, RequestIssue] {
-  guard url.length() <= 8192 else { return Err(InvalidInput("URL too long.")) }
+fn check_url(url : String) -> Bool {
+  guard url.length() <= 8192 else { return false }
   let lower = url.to_lower()
   let offset = if lower.has_prefix("https://") {
     8
@@ -280,20 +157,20 @@ fn check_url(url : String) -> Result[Unit, RequestIssue] {
   guard offset > 0 &&
     offset < url.length() &&
     !url.iter().any(c => c <= ' ' || c == '\\' || c == '\u007f') else {
-    return Err(InvalidInput("Enter a full HTTP or HTTPS URL."))
+    return false
   }
   for i = offset; i < url.length(); i = i + 1 {
     if url[i] == '/' || url[i] == '?' || url[i] == '#' {
       if i == offset {
-        return Err(InvalidInput("The URL needs a host."))
+        return false
       }
       break
     }
     if url[i] == '@' {
-      return Err(InvalidInput("Remove credentials from the URL."))
+      return false
     }
   }
-  Ok(())
+  true
 }
 
 ///|

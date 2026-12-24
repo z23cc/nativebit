@@ -137,7 +137,7 @@ async function run(type) {
     const errors = [];
     page.on("pageerror", error => errors.push(String(error)));
     await page.goto(origin);
-    const { results, inks, late, ends, odd, calls } = await page.evaluate(async ({ cases, texts }) => {
+    const { results, inks, late, ends, odd, fontMs, calls } = await page.evaluate(async ({ cases, texts }) => {
       const { createRenderer } = await import("/js/nb_canvas_renderer.mjs");
       const { connectImages } = await import("/image_decoder.mjs");
       const { connectOutlines } = await import("/text_outlines.mjs");
@@ -183,6 +183,14 @@ async function run(type) {
         app.show(name, svg, side);
         return { ...await settle(), colours: look(points), unsupported: app.unsupported(svg) };
       }
+      // The system opens its emoji font for the first color glyph of a process. A cold machine takes a second for
+      // that in WebKit, for any page, so it happens before the clock.
+      const warm = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+      const start = performance.now();
+      warm.font = "100px Menlo";
+      warm.fillText("\u2588\u2b1b\ud83d\udda4", 0, 100);
+      warm.getImageData(0, 0, 1, 1);
+      const fontMs = performance.now() - start;
       const [first] = Object.values(cases);
       const results = { "before install_svg": await draw("before", first) };
       app.install();
@@ -231,9 +239,10 @@ async function run(type) {
       const odd = outlines.imports.text_outline("", 'No"ne\\', "", 0);
       images.dispose();
       outlines.dispose();
-      return { results, inks, late, ends, odd,
+      return { results, inks, late, ends, odd, fontMs,
         calls: calls.canvases.map(canvas => [canvas.width, canvas.height, canvas.isConnected]) };
     }, { cases, texts });
+    console.log(`${type.name()}: the first color glyph took the system ${fontMs.toFixed(1)} ms`);
     assert.equal(results["before install_svg"].state, notLoaded);
     for (const [name, { state = shown, want = [], unsupported }] of Object.entries(cases)) {
       const got = results[name];

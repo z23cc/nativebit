@@ -310,6 +310,17 @@ test "a blurred panel in a turned group is sent flat, and a packet that blurs on
   guard entries(base, sidecar) is [Turn(at, _), BackdropBlur(_, _)] else {
     fail("the turned panel is not flat")
   }
+  // Half a turn more has the same scissor and other pixels behind the last panel.
+  let key = (angle : Float) => {
+    let (base, sidecar, _) = frame(angle)
+    guard entries(base, sidecar) is [Turn(at, _), BackdropBlur(_, blur)] else {
+      fail("no blur after the group")
+    }
+    (@engine.decode_packet(base).cmds[at.reinterpret_as_int()], blur.key)
+  }
+  let (one, two) = (key(30.0), key(210.0))
+  assert_eq(one.0, two.0)
+  assert_true(one.1 != two.1)
   // The blur moves from the last panel to the one in the group.
   assert_true(
     @engine.decode_packet(base).cmds[at.reinterpret_as_int() + 1]

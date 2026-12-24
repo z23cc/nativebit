@@ -51,6 +51,8 @@ export async function checkTurns({ cases, shown = false }) {
     return [((x - e) * d - (y - f) * c) / area, ((y - f) * a - (x - e) * b) / area];
   }
 
+  // A renderer keeps a blur for its key, so every frame has another.
+  let blurKey = 0;
   // One frame of `steps` in a group turned as `outer` says, or in none, cut by a round clip and a plain one.
   function draw(steps, outer, clear = white, change = () => {}) {
     const commands = [], quads = [], entries = [], records = [];
@@ -93,7 +95,7 @@ export async function checkTurns({ cases, shown = false }) {
       } else if (op === "ICON") { entry(2, 2, [icon, v[4], 65535]); quad(v, 0, 0); }
       else if (op === "PICTURE") { entry(3, 4, [surface, generation, 65535]); quad(v, v[4], 0); }
       else if (op === "TEXT") commands.push([3, paragraph, 0, 2, bits(v[0]), bits(v[1]), white, 65535]);
-      else if (op === "BLUR") { entry(5, 64, [bits(v[5]), ...v.slice(0, 4), 0xffff0001, 0, 77]); quad(v, v[4], 0); }
+      else if (op === "BLUR") { entry(5, 64, [bits(v[5]), ...v.slice(0, 4), 0xffff0001, 0, ++blurKey]); quad(v, v[4], 0); }
     }
     for (let i = outer ? 0 : 1; i < 3; ++i) commands.push([1]);
     change(entries, commands);

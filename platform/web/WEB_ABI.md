@@ -651,9 +651,8 @@ behind it: kind `6` and capability bit `7` (`128`) stay free for that.
 
 A node with `TransformStyle.rotate` or `skew` sends one NBEX v1 entry of kind `8`
 on a `PUSH_CLIP`, whose `POP_CLIP` ends the group. It needs capability bit `512`
-(`host_cap_turn`, `NB_CAP_TURN`), which is not in `host_cap_all`: a host adds it
-once it draws turned groups. For a host without it the node stays upright, in the
-packet and for the pointer and accessibility. A packet without such a node has
+(`host_cap_turn`, `NB_CAP_TURN`). For a host without it the node stays upright, in
+the packet and for the pointer and accessibility. A packet without such a node has
 the bytes it had before kind `8`.
 
 Up to the `POP_CLIP` boxes, glyphs, strokes, clips and rounded clips are in flat
@@ -675,6 +674,9 @@ pixels, as if nothing were turned.
   group, each in the pixels of its own group.
 - Groups are at most `4` deep, and hold no blur of section 16: such a panel is sent
   with its flat `bg`.
+- A frame with a turned group is repainted in full, and so is the one after it.
+- The Canvas host blurs a shadow alike in all directions also where the group is
+  skewed. The shape it is thrown from is skewed.
 - A host checks every rule before it draws and answers `UnsupportedFeature` to an
   entry that breaks one. `check_wire_abi_parity.py` puts the entries of
   `turn_test.mbt` through `nb_wire_turn`.

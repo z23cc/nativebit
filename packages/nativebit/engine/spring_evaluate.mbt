@@ -109,6 +109,8 @@ fn apply_xform_prop_value(
         ..base,
         scale_y: Float::from_double(sanitize_local_scale_d(scalar_val)),
       }
+    Rotate => { ..base, rotate: Float::from_double(scalar_val), }
+    Skew => { ..base, skew: sanitize_skew_f(Float::from_double(scalar_val)), }
     _ => base
   }
 }

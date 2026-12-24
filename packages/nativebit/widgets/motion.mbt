@@ -18,3 +18,36 @@ pub fn Ui::transition(
   guard physical_equal(self.driver, ext.driver()) else { return false }
   ext.set_springs(node, specs)
 }
+
+///|
+/// Turns `node` and everything in it `rotate` degrees clockwise and leans it by `skew` about
+/// `pivot`, a fraction of its box. It is drawn and used where it shows, and keeps its place in the
+/// layout. A change moves on `spring` if there is one, to the number: 350 to 370 goes on, and 350 to
+/// 10 goes back.
+///
+/// This is the node's transform and `spring` its springs. For a scale, an offset or other springs
+/// as well, use `WorkbenchExt::bind_transform` and `transition` instead.
+pub fn Ui::turn(
+  self : Ui,
+  node : @signal.NodeHandle,
+  rotate : () -> Float,
+  skew~ : () -> Float = () => 0.0,
+  pivot~ : (Float, Float) = (0.5, 0.5),
+  spring? : @engine.SpringConfig,
+) -> Unit {
+  let ext = self.driver.surface_ext()
+  if spring is Some(config) {
+    ext.set_springs(node, [
+      @engine.SpringSpec::new(Rotate, config),
+      @engine.SpringSpec::new(Skew, config),
+    ])
+    |> ignore
+  }
+  ext.bind_transform(node, () => {
+    ..@engine.TransformStyle::default(),
+    rotate: rotate(),
+    skew: skew(),
+    pivot_x: pivot.0,
+    pivot_y: pivot.1,
+  })
+}

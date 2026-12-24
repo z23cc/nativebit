@@ -323,6 +323,8 @@ fn extract_scalar_prop(
     TranslateY => xform.translate_y_pt.to_double()
     ScaleX => xform.scale_x.to_double()
     ScaleY => xform.scale_y.to_double()
+    Rotate => xform.rotate.to_double()
+    Skew => xform.skew.to_double()
     _ => 0.0
   }
 }

@@ -1774,6 +1774,8 @@ pub(all) enum SpringProp {
   TranslateY
   ScaleX
   ScaleY
+  Rotate
+  Skew
 }
 
 #derive(Eq, @debug.Debug)
@@ -2057,10 +2059,14 @@ pub(all) struct TransformPatch {
   translate_y_pt : Float
   scale_x : Float
   scale_y : Float
+  rotate : Float
+  skew : Float
 }
 pub fn TransformPatch::new() -> Self
+pub fn TransformPatch::rotate(Self, Float) -> Self
 pub fn TransformPatch::scale(Self, Float, Float) -> Self
 pub fn TransformPatch::scale_uniform(Self, Float) -> Self
+pub fn TransformPatch::skew(Self, Float) -> Self
 pub fn TransformPatch::translate(Self, Float, Float) -> Self
 
 #derive(Eq, @debug.Debug)

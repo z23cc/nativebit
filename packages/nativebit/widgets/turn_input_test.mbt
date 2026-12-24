@@ -40,13 +40,7 @@ fn turned_page(rotate : Float, skew : Float) -> TurnedPage raise {
     margin_l: 90.0,
     margin_t: 190.0,
   })
-  f.driver
-  .surface_ext()
-  .bind_transform(page, () => {
-    ..@engine.TransformStyle::default(),
-    rotate,
-    skew,
-  })
+  f.ui.turn(page, () => rotate, skew=() => skew)
   let view = @widgets.ZoomPan::new(f.scope, fitted=false)
   let field = @signal.TextBuffer::new(
     f.scope,

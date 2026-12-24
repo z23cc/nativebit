@@ -61,6 +61,7 @@ test "all catalog pages render with unique nonzero keys in both layouts and them
           "video" => 30901UL
           "media" => 304010UL
           "svg" => 307001UL
+          "turns" => 31201UL
           "timeline" => 305001UL
           "nodes" => 308001UL
           "text-view" => 4010UL

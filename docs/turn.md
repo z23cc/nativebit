@@ -2,16 +2,27 @@
 
 [文档目录](README.md) · [公开接口](../packages/nativebit/engine/pkg.generated.mbti) · [协议格式](../platform/web/WEB_ABI.md)
 
-`TransformStyle` 的 `rotate` 和 `skew` 把一个节点连同里面的内容转过来。引擎、协议和命中判断已经支持，三个宿主还没有画转过来的内容，所以目前在各平台上节点仍是正的。
+`Ui::turn` 把一个节点连同里面的内容转过来，文字、图片、特效、阴影和圆角都跟着转。macOS、iOS、Windows 和 Web 都支持。示例见组件目录的 [Turns 页](../apps/catalog/page_turns.mbt)。
+
+```moonbit
+ui.turn(card, () => angle.get(), skew=() => 6.0, spring=@engine.SpringConfig::snappy())
+```
+
+传入 `spring` 后，角度变化时节点会从当前位置弹过去。弹簧按数值走：从 350 到 370 继续往前转 20 度，从 350 到 10 则往回转 340 度。
+
+`Ui::turn` 设置的就是节点的变换。还需要缩放、平移，或悬停、按下时才转，改用 `bind_transform`：
 
 ```moonbit
 driver.surface_ext().bind_transform(card, () => {
   ..@engine.TransformStyle::default(),
   rotate: 8.0,
   pivot_y: 1.0,
-})
+}, deltas=[
+  { mask: @engine.StateMask::hover(), patch: @engine.transform_patch().rotate(0.0) },
+])
 ```
 
+- 两者写的是同一个变换，后写的生效。弹簧属性 `Rotate` 和 `Skew` 可以和 `ScaleX` 等一起传给 `Ui::transition`。
 - `rotate` 按顺时针计，单位是度。`skew` 让上边向左倾，最多 80 度，与 CSS 的 `skewX` 相同。围绕 `pivot_x`、`pivot_y` 变换，先缩放，再倾斜、旋转，最后平移。
 - 变换不影响布局，节点仍占原来的位置。
 - 按钮、滑块、输入框、列表、文字选择、拖放和滚动都按转过来的位置响应。`DragEvent` 的 `x`、`y` 仍是节点布局时的坐标。
@@ -21,6 +32,13 @@ driver.surface_ext().bind_transform(card, () => {
 ## 相邻的方块
 
 边缘经过平滑处理，所以两个紧挨着的方块转过来以后，中间可能透出一条很淡的底色。把紧挨着的行、单元格放在一个有背景色的父节点上，透出来的就是这个背景色。转 90 度、180 度和 270 度时，边缘仍对齐像素，没有这个问题。
+
+## 画面和开销
+
+- 任意角度的文字比正的文字略软。Metal 和 D3D11 从正的字形取样，浏览器按角度重新绘制字形。转 90 度、180 度和 270 度时与正的文字一样清晰。
+- 窗口里有转过来的节点时，每一帧都整窗重绘。桌面端默认本来就整窗重绘。Web 端光标闪烁这样的小变化也会重绘整个画布。
+- 倾斜的节点在 Web 上，模糊阴影的形状跟着倾斜，模糊本身在各方向上仍相同。
+- 没有 GPU 加速的 Chromium 不平滑裁剪边缘，转过来的圆角裁剪和图片边缘会有锯齿。
 
 ## 限制
 

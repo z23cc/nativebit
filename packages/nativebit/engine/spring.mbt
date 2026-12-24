@@ -120,6 +120,8 @@ pub(all) enum SpringProp {
   TranslateY
   ScaleX
   ScaleY
+  Rotate
+  Skew
 }
 
 ///|
@@ -140,6 +142,8 @@ fn spring_prop_tag(prop : SpringProp) -> Int32 {
     TranslateY => 12
     ScaleX => 13
     ScaleY => 14
+    Rotate => 15
+    Skew => 16
   }
 }
 
@@ -154,7 +158,7 @@ fn spring_prop_is_color(prop : SpringProp) -> Bool {
 ///|
 fn spring_prop_is_transform(prop : SpringProp) -> Bool {
   match prop {
-    TranslateX | TranslateY | ScaleX | ScaleY => true
+    TranslateX | TranslateY | ScaleX | ScaleY | Rotate | Skew => true
     _ => false
   }
 }
@@ -165,6 +169,8 @@ fn spring_prop_default_eps(prop : SpringProp) -> (Double, Double) {
     Bg | BorderColor | TextColor | OutlineColor | ShadowColor | Opacity =>
       (0.001, 0.01)
     ScaleX | ScaleY => (0.0005, 0.005)
+    // A hundredth of a degree moves the end of a line of 1,000 pt by a sixth of a point.
+    Rotate | Skew => (0.01, 0.1)
     TranslateX
     | TranslateY
     | ShadowBlur
@@ -303,9 +309,14 @@ pub fn TransformStyle::sanitize(self : TransformStyle) -> TransformStyle {
     pivot_x: sanitize_pivot_f(self.pivot_x),
     pivot_y: sanitize_pivot_f(self.pivot_y),
     rotate: canonical_float(self.rotate),
-    skew: canonical_float(self.skew).clamp(min=-80.0, max=80.0),
+    skew: sanitize_skew_f(self.skew),
     zooms_text: self.zooms_text,
   }
+}
+
+///|
+fn sanitize_skew_f(degrees : Float) -> Float {
+  canonical_float(degrees).clamp(min=-80.0, max=80.0)
 }
 
 ///|
@@ -341,6 +352,12 @@ let xform_patch_sx : UInt32 = 4U
 let xform_patch_sy : UInt32 = 8U
 
 ///|
+let xform_patch_rotate : UInt32 = 16U
+
+///|
+let xform_patch_skew : UInt32 = 32U
+
+///|
 /// State-reactive transform patch (excludes `pivot` to prevent mid-scale pivot jumps).
 #derive(Eq, Debug)
 pub(all) struct TransformPatch {
@@ -349,6 +366,8 @@ pub(all) struct TransformPatch {
   translate_y_pt : Float
   scale_x : Float
   scale_y : Float
+  rotate : Float
+  skew : Float
 }
 
 ///|
@@ -359,6 +378,8 @@ pub fn TransformPatch::new() -> TransformPatch {
     translate_y_pt: 0.0,
     scale_x: 1.0,
     scale_y: 1.0,
+    rotate: 0.0,
+    skew: 0.0,
   }
 }
 
@@ -404,6 +425,30 @@ pub fn TransformPatch::scale_uniform(
 }
 
 ///|
+pub fn TransformPatch::rotate(
+  self : TransformPatch,
+  degrees : Float,
+) -> TransformPatch {
+  {
+    ..self,
+    fields: self.fields | xform_patch_rotate,
+    rotate: canonical_float(degrees),
+  }
+}
+
+///|
+pub fn TransformPatch::skew(
+  self : TransformPatch,
+  degrees : Float,
+) -> TransformPatch {
+  {
+    ..self,
+    fields: self.fields | xform_patch_skew,
+    skew: sanitize_skew_f(degrees),
+  }
+}
+
+///|
 #derive(Eq, Debug)
 pub(all) struct TransformDelta {
   mask : StateMask
@@ -421,6 +466,8 @@ fn resolve_transform_style(
   let mut ty = clean_base.translate_y_pt
   let mut sx = clean_base.scale_x
   let mut sy = clean_base.scale_y
+  let mut rotate = clean_base.rotate
+  let mut skew = clean_base.skew
   for d in deltas {
     if (state_mask & d.mask.0) == d.mask.0 {
       let f = d.patch.fields
@@ -436,6 +483,12 @@ fn resolve_transform_style(
       if (f & xform_patch_sy) != 0U {
         sy = sanitize_local_scale_f(d.patch.scale_y)
       }
+      if (f & xform_patch_rotate) != 0U {
+        rotate = canonical_float(d.patch.rotate)
+      }
+      if (f & xform_patch_skew) != 0U {
+        skew = sanitize_skew_f(d.patch.skew)
+      }
     }
   }
   {
@@ -444,6 +497,8 @@ fn resolve_transform_style(
     translate_y_pt: ty,
     scale_x: sx,
     scale_y: sy,
+    rotate,
+    skew,
   }
 }
 

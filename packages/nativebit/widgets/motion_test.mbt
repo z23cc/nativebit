@@ -241,6 +241,79 @@ test "disposing a reduced node drops its transition and rejects new declarations
 }
 
 ///|
+test "a turn moves on its spring to the number and settles there" {
+  let m = motion_fixture()
+  m.ext.set_host_caps(@engine.host_cap_all)
+  let angle = m.node.scope().signal((350.0 : Float))
+  let lean = m.node.scope().signal((0.0 : Float))
+  m.f.ui.turn(
+    m.node,
+    () => angle.get(),
+    skew=() => lean.get(),
+    pivot=(0.0, 0.0),
+    spring=@engine.SpringConfig::critical(400.0),
+  )
+  // Where the right end of the top edge is, and so the angle.
+  let shown = () => {
+    let (x, y) = m.f
+      .scene()
+      .accepted_node(m.node.id())
+      .unwrap()
+      .window_point(80.0, 0.0)
+    @math.atan2(y.to_double(), x.to_double()) * 180.0 / @math.PI
+  }
+  motion_frame(m)
+  assert_true((shown() + 10.0).abs() < 0.01)
+  angle.set(370.0)
+  motion_frame(m)
+  assert_true((shown() + 10.0).abs() < 0.01)
+  let mut last = shown()
+  let mut steps = 0
+  while m.f.driver.ext_needs_frame() {
+    motion_frame(m)
+    let now = shown()
+    assert_true(now >= last - 0.001 && now < 10.01, msg="\{last} then \{now}")
+    last = now
+    steps += 1
+    assert_true(steps < 200)
+  }
+  assert_true(steps > 5 && (last - 10.0).abs() < 0.001)
+  motion_idle(m)
+  // A lean stops at 80 degrees, also when the spring starts from there.
+  let foot = () => {
+    m.f.scene().accepted_node(m.node.id()).unwrap().window_point(0.0, 40.0)
+  }
+  angle.set(0.0)
+  lean.set(500.0)
+  for _ in 0..<200 {
+    if m.f.driver.needs_frame() || m.f.driver.ext_needs_frame() {
+      motion_frame(m)
+    }
+  }
+  let tan = @math.tan(80.0 * @math.PI / 180.0)
+  assert_true((foot().0.to_double() - 40.0 * tan).abs() < 0.01)
+}
+
+///|
+test "a pressed node can turn and lean" {
+  let m = motion_fixture()
+  m.ext.set_host_caps(@engine.host_cap_all)
+  m.ext.bind_transform(m.node, () => @engine.TransformStyle::default(), deltas=[
+    {
+      mask: @engine.StateMask::hover(),
+      patch: @engine.TransformPatch::new().rotate(90.0).skew(0.0),
+    },
+  ])
+  motion_frame(m)
+  let rect = m.ext.presented_rect(m.node).unwrap()
+  assert_eq((rect.w, rect.h), (80.0, 40.0))
+  m.f.driver.push_pointer(40.0, 20.0, Move)
+  motion_frame(m)
+  let rect = m.ext.presented_rect(m.node).unwrap()
+  assert_eq((rect.w, rect.h), (40.0, 80.0))
+}
+
+///|
 test "clearing a running transition succeeds once and snaps on the next frame" {
   let m = motion_start()
   assert_true(m.f.ui.transition(m.node, m.ext, []))

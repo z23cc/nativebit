@@ -2,7 +2,7 @@
 
 `Ui::rich_editor` 显示并编辑一篇富文本文档：标题、段落、列表、任务、引用、代码、图片和分割线。文档、命令和文件格式来自 [`richdoc` 包](rich-document.md)，`RichEditor` 把它们接到界面。
 
-在挂载 `rich_editor` 之前，调用 `ui.spellcheck_rich(sc, editor, port)` 启用[桌面拼写检查](parity.md#拼写检查)。只检查已挂载的可编辑正文和标题，跳过代码块。选择建议后可撤销。
+在挂载 `rich_editor` 之前，调用 `ui.spellcheck_rich(sc, editor, port)` 启用[拼写检查](parity.md#拼写检查)，Web 端可传入 `@spelling.dictionary()` 使用应用提供的词典。只检查已挂载的可编辑正文和标题，跳过代码块。选择建议后可撤销。
 
 ```moonbit
 let editor = @widgets.RichEditor::new(

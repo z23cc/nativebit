@@ -129,14 +129,17 @@ impl @runtime_abi.BundlePort for App with fn mount(self, _, _) {
       |> ignore
     }
     if key == name_key {
-      ui.text_input(
+      let field = ui.text_input(
         sc,
         body,
         50UL,
         @signal.TextBuffer::new(sc, initial="ada"),
         label="Name",
       )
-      |> ignore
+      activate.val = () => {
+        @spelling.enable(ui, field) &&
+        ui.spellcheck(field, @spelling.dictionary())
+      }
     } else {
       ui.button(
         sc,
@@ -184,7 +187,10 @@ impl @runtime_abi.BundlePort for App with fn mount(self, _, _) {
   let editor = (text : String) => {
     @widgets.RichEditor::new(driver, sc, @richdoc.read_markdown(text).document)
   }
-  let edited = editor("")
+  let edited = editor(if rich_spelling.val { "teh cat" } else { "" })
+  if rich_spelling.val {
+    ui.spellcheck_rich(sc, edited, @spelling.dictionary()) |> ignore
+  }
   notes.val = Some(edited)
   ui.rich_editor(sc, root, 24UL, edited, height=() => 60.0, label="Notes")
   |> ignore
@@ -339,7 +345,9 @@ pub fn nb_wb_init(
   dpr : Float,
   primary_mod : Int32,
   shell_caps : Int32,
+  rich : Bool,
 ) -> Int32 {
+  rich_spelling.val = rich
   driver.init(vw, vh, dpr, primary_mod, shell_caps, load_app)
 }
 
@@ -560,3 +568,21 @@ pub fn variant(data : String, index : Int32) -> Unit {
     font_status.val = if r is Ok(f) { f.outline_name() } else { "invalid" }
   })
 }
+
+///|
+let activate : Ref[() -> Bool] = Ref(() => false)
+
+///|
+#export_name("spell")
+pub fn spell() -> Bool {
+  (activate.val)()
+}
+
+///|
+#export_name("nb_wb_wait_ms")
+pub fn nb_wb_wait_ms(now : Double) -> Int32 {
+  driver.wait_ms(now.to_uint64())
+}
+
+///|
+let rich_spelling : Ref[Bool] = Ref(false)

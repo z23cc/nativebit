@@ -37,7 +37,7 @@
 | 组件 | 状态 | 说明 |
 |---|---|---|
 | Checkbox、Switch、Radio、Segmented | 有 | `checkbox`、`toggle_switch`、`radio_group`、`segmented_control`。复选框 `mixed~` 优先于勾选，切换由应用决定。signal 和 host 的 AxRole 新增 MixedCheckBox，穷举匹配需补分支 |
-| 输入框（Input、Textarea） | 有 | `text_input` 默认支持撤销和重做。对返回的节点调用 `placeholder` 设置占位文字和颜色，`field_colors` 设置光标和选区颜色，`grow_lines` 限制多行输入框的最小和最大行数。到达上限后滚动显示光标，拖选越过边缘会继续滚动。桌面可选[拼写检查](#拼写检查) |
+| 输入框（Input、Textarea） | 有 | `text_input` 默认支持撤销和重做。对返回的节点调用 `placeholder` 设置占位文字和颜色，`field_colors` 设置光标和选区颜色，`grow_lines` 限制多行输入框的最小和最大行数。到达上限后滚动显示光标，拖选越过边缘会继续滚动。桌面和 Web 可选[拼写检查](#拼写检查) |
 | Select、Combobox | 有 | `select` 展开后输入连续字符按前缀定位，跳过禁用项，确认才提交。关闭时保留快捷键。与 `combo_box`、`multi_select` 共用 `SelectParts`，支持分组、固定上下栏、前置节点和清空按钮（触发器上按主修饰键 + Backspace）。上下栏可用 Tab 到达，Esc 关闭 |
 | 键位和键义 | 有 | [键位与字符](images.md#键位和键义)，保留左右修饰键、小键盘和长按信息 |
 | 触觉反馈 | 有 | macOS 下 `driver.haptic(Alignment)`、`LevelChange`、`Generic` 请求系统反馈。返回 true 表示已请求，实际反馈取决于设备和设置，其他平台返回 false。`slider` 和 `range_slider` 拖过步进刻度、`split_pane` 拖到边界时可用 `haptics=true` 开启 |
@@ -261,8 +261,26 @@ moon run --target native apps/catalog_mac
 
 ### 拼写检查
 
-在支持弹层的桌面窗口中，从 `z23cc/nativebit/platform/services/spelling` 取得 `let port = @spelling.desktop(ui.driver)`。对 `text_input` 返回的单行或多行节点调用 `ui.spellcheck(field, port)`。富文本见[编辑器](rich-editor.md)。默认不启用，密码框和代码编辑器不接入。Web 的拼写检查由浏览器自己的输入控件负责，画布无法读取建议。SDK 不附带词典。
+在支持弹层的桌面窗口中，从 `z23cc/nativebit/platform/services/spelling` 取得 `let port = @spelling.desktop(ui.driver)`。对 `text_input` 返回的单行或多行节点调用 `ui.spellcheck(field, port)`。富文本见[编辑器](rich-editor.md)。默认不启用，密码框和代码编辑器不接入。SDK 不附带词典。
 
 macOS 交给 NSSpellChecker，Windows 在后台线程调用 ISpellChecker。停笔 260 毫秒后只检查变动的段落，每个编辑器每帧最多提交一段。单段超过 32,768 个 UTF-16 单位时跳过，单个节点最多画 1,024 处。当前输入的词和组字不画红色波浪线。右键点错词先列建议，再列「忽略」和「学习拼写」。忽略只在这个编辑器生效，只有选择学习才会写入系统用户词典。
+
+Web 入口导入 `z23cc/nativebit/platform/web_services/spelling` 为 `@spelling`，把下面的 `setup` 传给 `startApp`。两种检查可单独开启。
+
+- 需要浏览器原生检查时传 `forceTextarea: true`，对普通输入框调用 `@spelling.enable(ui, field)`。这会给对应的真实 `textarea` 设置 `spellcheck`。具体行为取决于浏览器及用户设置。EditContext 没有这个输入框。浏览器不提供错误范围、建议列表或读写系统词典的接口，画布也看不到隐藏输入框上的下划线。
+- 要在画布内标错、建议和替换，调用 `ui.spellcheck(field, @spelling.dictionary())`，富文本用 `ui.spellcheck_rich`。词典由应用提供，EditContext 下同样可用。下面是只认识一个错词的例子。学习只修改本页的集合。查询可以返回 Promise，字段销毁时中止 `signal`。返回范围用 UTF-16 左闭右开区间，每次至多 1024 项。每个词取前 32 条建议，单条至多 256 个 UTF-16 单元。省略或失败的查询返回空列表。
+
+```js
+import { connectSpelling } from "./js/spelling.mjs";
+const learned = new Set();
+const setup = context => connectSpelling(context, {
+  check(text, language, signal) {
+    return learned.has("teh") ? [] :
+      Array.from(text.matchAll(/\bteh\b/g), m => [m.index, m.index + 3]);
+  },
+  suggest(word, language, signal) { return word === "teh" ? ["the"] : []; },
+  learn(word, language) { learned.add(word); },
+});
+```
 
 `words_for_language` 自动提供语言标签。自定义 `with_words` 可为 `SpellingLanguage` 返回如 `en-US` 的标签，返回空串则沿用系统语言。`SpellIgnore` 和 `SpellLearn` 是两个菜单项的译文。

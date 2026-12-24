@@ -91,6 +91,8 @@ REQUIRED = {
         ("services", "port"), ("services/links", "links"), ("platform/services", "desktop"),
         ("platform/services/links", "links"), ("platform/web_services/links", "links"),
     ) for n in ("moon.pkg", f"{src}.mbt")),
+    "platform/web/spelling.mjs",
+    "packages/nativebit/platform/web_services/spelling/moon.pkg", "packages/nativebit/platform/web_services/spelling/spelling.mbt",
     "platform/macos/native/nb_spell.m", "platform/windows/native/nb_win_spell.cpp",
     "packages/nativebit/platform/services/spelling/moon.pkg", "packages/nativebit/platform/services/spelling/spelling.mbt",
     "docs/dock.md",

@@ -20,8 +20,8 @@ const html = `<!doctype html><body style="margin:0">${["a", "b"].map((id, i) => 
   <div id="${id}-mirror" style="${style}left:${i * 500}px;opacity:0;pointer-events:none;overflow:hidden"></div>`).join("")}
   <input id="page" style="position:absolute;top:710px">`;
 const server = createServer(async (req, res) => {
-  if (req.url === "/fonts.mjs") return res.writeHead(200, { "Content-Type": "text/javascript" })
-    .end(await readFile(new URL("platform/web/fonts.mjs", root)));
+  if (req.url === "/fonts.mjs" || req.url === "/spelling.mjs") return res.writeHead(200, { "Content-Type": "text/javascript" })
+    .end(await readFile(new URL("platform/web" + req.url, root)));
   if (req.url === "/typing.wasm") return res.writeHead(200, { "Content-Type": "application/wasm" }).end(wasm);
   if (/^\/nb_[a-z_]+\.mjs$/.test(req.url)) {
     const file = await readFile(new URL("platform/web/js" + req.url, root));
@@ -30,7 +30,7 @@ const server = createServer(async (req, res) => {
   res.writeHead(req.url === "/" ? 200 : 404, { "Content-Type": "text/html" }).end(html);
 });
 
-async function open(browser, mode) {
+async function open(browser, mode, rich) {
   const forceTextarea = mode === "textarea", phone = mode === "phone";
   const page = await browser.newPage({ viewport: { width: 1000, height: 760 }, hasTouch: phone,
     ...(phone ? { userAgent: "Mozilla/5.0 (Linux; Android 15; Pixel) Mobile" } : {}) });
@@ -50,17 +50,33 @@ async function open(browser, mode) {
     });
   }, phone);
   await page.goto("http://127.0.0.1:" + server.address().port);
-  await page.evaluate(async forceTextarea => {
+  await page.evaluate(async ({forceTextarea,rich}) => {
     const { startApp, pastePng } = await import("/nb_web_host.mjs");
     const { connectFonts } = await import("/fonts.mjs");
+    const { connectSpelling } = await import("/spelling.mjs");
     window.apps = {};
+    window.words = [];
     for (const id of ["a", "b"]) {
       let wake, shaper;
       const handle = await startApp(document.getElementById(id), document.getElementById(id + "-mirror"),
-        "/typing.wasm", { pastePng, forceTextarea, setup: context => { ({ wake, shaper } = context); return connectFonts(context); } });
+        "/typing.wasm", { pastePng, forceTextarea, initArgs: [rich && id === "a"], setup: context => {
+          ({ wake, shaper } = context);
+          return connectSpelling(context, {
+            setup: connectFonts,
+            check: async (text, lang, signal) => {
+              words.push([id, text, lang]);
+              if (text === "Ada") return new Promise(resolve => {
+                signal.onabort = () => { window.cancelled = true; resolve([]); };
+              });
+              return [[-1,3], [0,90000], [0,3]];
+            },
+            suggest: word => ["bad\nline", word === "ada" ? "Ada" : word === "teh" ? "the" : "?"],
+            learn: word => { window.learned = word; },
+          });
+        } });
       apps[id] = { app: handle.exports, wake, handle, shaper };
     }
-  }, forceTextarea);
+  }, {forceTextarea,rich});
   const settle = async () => {
     await page.evaluate(() => { window.hold = false; });
     await page.waitForFunction(() => new Promise(done => requestAnimationFrame(() =>
@@ -99,6 +115,45 @@ async function open(browser, mode) {
 }
 
 const cases = {
+  async "spelling in the rich editor"({page,node,settle,press,read},how,{phone}) {
+    if (phone || how !== "pointer") return;
+    await page.waitForFunction(() => words.length);
+    await settle();
+    assert.deepEqual(await page.evaluate(() => words), [["a","teh cat",""]]);
+    assert.equal(await page.locator('[spellcheck="true"]').count(), 0);
+    const box = await node("Notes").boundingBox();
+    await page.mouse.click(box.x + 23, box.y + box.height / 2, {button:"right"});
+    await page.locator('#a-mirror [aria-label="the"]').waitFor({state:"attached"});
+    await press("Enter");
+    assert.match(await read("notes"),/the cat/);
+  },
+  async "spelling on an ordinary field"({page,node,settle,press,text,arrange},how,{area,phone}) {
+    if (phone) return;
+    const enabled = () => node("Name").evaluate(el => el.getAttribute("spellcheck") === "true");
+    assert.equal(await enabled(), false);
+    assert.equal(await page.evaluate(() => { const ok = apps.a.app.spell(); apps.a.wake(); return ok; }), 1);
+    await page.waitForFunction(() => words.length);
+    await settle();
+    assert.equal(await enabled(), area);
+    assert.equal(await page.locator('[spellcheck="true"]').count(), area ? 1 : 0);
+    assert.deepEqual(await page.evaluate(() => words), [["a","ada",""]]);
+    const box = await node("Name").boundingBox();
+    await page.mouse.click(box.x + 14, box.y + box.height / 2, {button:"right"});
+    await page.locator('#a-mirror [aria-label="Ada"]').waitFor({state:"attached"});
+    if (how === "reader") {
+      await press("ArrowDown","ArrowDown","Enter");
+      assert.equal(await page.evaluate(() => window.learned), "ada");
+      assert.equal(await text("Name"), "ada");
+    } else {
+      await press("Enter");
+      assert.equal(await text("Name"), "Ada");
+      await page.waitForFunction(() => words.length === 2);
+      await arrange(4);
+      await page.waitForFunction(() => window.cancelled);
+      await arrange(0);
+      assert.equal(await enabled(), false);
+    }
+  },
   async "file drop on row"({page, node}, how, {phone}) {
     if (how !== "pointer" || phone) return;
     const box = await node("Row 1").boundingBox();
@@ -662,7 +717,7 @@ try {
           if (only && !name.includes(only)) continue;
           for (const how of ["reader", "pointer"]) {
             const where = `${engine.name()} ${mode} ${how}`;
-            const app = await open(browser, mode);
+            const app = await open(browser, mode, name === "spelling in the rich editor");
             app.page.setDefaultTimeout(5000);
             const cdp = engine.name() === "chromium" ? await app.page.context().newCDPSession(app.page) : null;
             try {

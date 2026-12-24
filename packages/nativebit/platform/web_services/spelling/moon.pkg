@@ -1,0 +1,6 @@
+import {
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/widgets",
+}
+
+supported_targets = "wasm-gc"

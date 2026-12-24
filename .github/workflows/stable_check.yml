@@ -670,6 +670,7 @@ jobs:
             packages/nativebit/platform/web_sound
             packages/nativebit/platform/web_services/files
             packages/nativebit/platform/web_services/history
+            packages/nativebit/platform/web_services/spelling
             tests/history_web
             tests/embed_web
             tests/http_web

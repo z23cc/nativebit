@@ -2496,7 +2496,9 @@ BOOL nb_bootstrap_nsapp_if_needed(NbAppContext *app) {
   app.ownsForegroundPump = YES;
 
   NSApplication *nsapp = [NSApplication sharedApplication];
-  [nsapp setActivationPolicy:NSApplicationActivationPolicyRegular];
+  if ([NSBundle.mainBundle.infoDictionary[@"LSUIElement"] boolValue])
+    [nsapp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+  else [nsapp setActivationPolicy:NSApplicationActivationPolicyRegular];
 
   NbAppDelegate *del = [[NbAppDelegate alloc] init];
   del.app = app;
@@ -4669,7 +4671,7 @@ static NSMenu *nb_validate_and_build_menu(
     BOOL is_main_menu,
     const uint8_t *bytes,
     int32_t len,
-    uint64_t *out_revision) {
+    uint64_t *out_revision, id serviceTarget) {
   if (app == nil || bytes == NULL || len < 24) {
     return nil;
   }
@@ -4859,6 +4861,12 @@ static NSMenu *nb_validate_and_build_menu(
         meta.isContextMenu = !is_main_menu;
         mi.representedObject = meta;
       }
+      if (serviceTarget) {
+        mi.tag = item_id;
+        mi.representedObject = (standard || role) ? NSStringFromSelector(mi.action) : nil;
+        mi.action = @selector(onMenuItem:);
+        mi.target = serviceTarget;
+      }
       [parentMenu addItem:mi];
     }
   }
@@ -4869,6 +4877,10 @@ static NSMenu *nb_validate_and_build_menu(
     *out_revision = revision;
   }
   return root;
+}
+
+NSMenu *nb_service_menu(NbAppContext *app, id target, const uint8_t *bytes, int len) {
+  return nb_validate_and_build_menu(app, 0, YES, bytes, len, NULL, target);
 }
 
 static void nb_install_main_menu_for_window(NbWindowContext *ctx) {
@@ -4936,7 +4948,7 @@ int32_t nb_host_menu_set(
     }
     uint64_t revision = 0ULL;
     NSMenu *built = nb_validate_and_build_menu(
-        app, ctx.windowId, YES, menu_bytes, menu_len, &revision);
+        app, ctx.windowId, YES, menu_bytes, menu_len, &revision, nil);
     if (built == nil) {
       // Strict validation failed: retain previous valid menu untouched.
       return 0;
@@ -5006,7 +5018,7 @@ int32_t nb_host_menu_popup(
     }
     uint64_t revision = 0ULL;
     NSMenu *popup = nb_validate_and_build_menu(
-        app, ctx.windowId, NO, menu_bytes, menu_len, &revision);
+        app, ctx.windowId, NO, menu_bytes, menu_len, &revision, nil);
     if (popup == nil) {
       return 0;
     }

@@ -68,6 +68,7 @@ MACOS_SRCS=(
   platform/macos/native/nb_settings.m
   platform/macos/native/nb_secrets.m
   platform/macos/native/nb_machine.m
+  platform/macos/native/nb_tray.m
   platform/macos/native/nb_views_macos.m
 )
 FRAMEWORKS=(

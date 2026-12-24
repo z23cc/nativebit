@@ -2225,6 +2225,15 @@ extern "C" int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, do
       win->pass_through = on;
       nb_emit_viewport(win);
       return 1;
+    case 15: {
+      bool visible = IsWindowVisible(h) != FALSE;
+      LONG_PTR bits = GetWindowLongPtrW(h, GWL_EXSTYLE) & ~(WS_EX_APPWINDOW | WS_EX_TOOLWINDOW);
+      if (visible) ShowWindow(h, SW_HIDE);
+      SetLastError(0);
+      bool ok = SetWindowLongPtrW(h, GWL_EXSTYLE, bits | (on ? WS_EX_APPWINDOW : WS_EX_TOOLWINDOW)) || !GetLastError();
+      if (visible) ShowWindow(h, SW_SHOWNA);
+      return ok;
+    }
     case 14: {
       const int code = static_cast<int>(v[0]);
       if (code == 1) return nb_win_ledger_request_quit(win->app) != 0;

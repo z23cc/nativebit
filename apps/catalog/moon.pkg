@@ -21,6 +21,8 @@ import {
   "z23cc/nativebit/services/links",
   "z23cc/nativebit/services/notify",
   "z23cc/nativebit/services/machine",
+  "z23cc/nativebit/services/tray",
+  "z23cc/nativebit/host/menu_codec",
   "z23cc/nativebit/services/indicators",
   "z23cc/nativebit/services/settings",
   "z23cc/nativebit/vector",
@@ -35,5 +37,4 @@ import {
 
 import {
   "z23cc/nativebit/host",
-  "z23cc/nativebit/host/menu_codec",
 } for "wbtest"

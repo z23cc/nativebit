@@ -5,7 +5,9 @@
 #import "nb_host.h"
 #import "../../apple/native/nb_apple_internal.h"
 
-@class NSView, NSEvent;
+@class NSView, NSEvent, NSMenu;
+BOOL nb_bootstrap_nsapp_if_needed(NbAppContext *app);
+NSMenu *nb_service_menu(NbAppContext *app, id target, const uint8_t *bytes, int len);
 NSString *nb_key_base_chars(NSEvent *event, uint16_t mods, BOOL *translated);
 @protocol NbHostPlane <NSObject>
 - (const NbMetalHoles *)prepare:(const uint8_t *)bytes metrics:(uint32_t)metrics replay:(BOOL)replay;

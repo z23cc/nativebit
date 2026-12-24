@@ -21,6 +21,7 @@ pub(all) enum WindowSetting {
   Topmost(Bool)
   AllDesktops(Bool)
   PassThrough(Bool)
+  Taskbar(Bool)
 }
 
 ///|
@@ -266,6 +267,7 @@ fn SignalWindowManager::apply(
     Topmost(b) => flag(11, b)
     AllDesktops(b) => flag(12, b)
     PassThrough(b) => flag(13, b)
+    Taskbar(b) => flag(15, b)
   }
   let text = match option {
     Title(s) | RepresentedFile(Some(s)) => s

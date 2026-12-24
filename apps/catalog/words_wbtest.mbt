@@ -698,17 +698,20 @@ test "only application text remains in Latin script across the catalog" {
       #|== system ==
       #|Mute
       #|Play
+      #|Show
       #|Allow
       #|Sleep
       #|Trash
       #|de-DE
       #|zh-TW
+      #|Hidden
       #|Notify
       #|Online
       #|Reveal
       #|Seconds
       #|Open URL
       #|Open file
+      #|Tray icon
       #|Update app
       #|Voice memo
       #|Device status
@@ -725,6 +728,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Simulated sleep, network and startup.
       #|Simulation only. Files stay untouched.
       #|Simulated permission and app indicators.
+      #|Simulated tray. Show it, then pause sync.
       #|Switch profiles here without changing the system.
       #|== fonts ==
       #|Lilex

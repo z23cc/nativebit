@@ -177,6 +177,7 @@ pub(all) enum WindowSetting {
   Topmost(Bool)
   AllDesktops(Bool)
   PassThrough(Bool)
+  Taskbar(Bool)
 }
 
 #derive(Eq)

@@ -80,7 +80,7 @@ def strip_and_sign(binary: Path, bundle: Path | None = None) -> None:
     subprocess.run(["codesign", "--verify", "--strict", target], check=True)
 
 
-def stage_macos(output: Path, binary: Path, name: str, app: dict) -> None:
+def stage_macos(output: Path, binary: Path, name: str, app: dict, *, accessory=False) -> None:
     symbols = output / "symbols"
     symbols.mkdir()
     shutil.copy2(binary, symbols / name)
@@ -102,6 +102,7 @@ def stage_macos(output: Path, binary: Path, name: str, app: dict) -> None:
                 "CFBundleName": app["name"],
                 "CFBundlePackageType": "APPL",
                 "NSHighResolutionCapable": True,
+                **({"LSUIElement": True} if accessory else {}),
             },
             plist,
         )
@@ -143,7 +144,7 @@ def package(project: Path, target: str, output: Path, *, locked: bool = False) -
         output.mkdir()
         try:
             if target == "macos":
-                stage_macos(output, binary, name, config["app"])
+                stage_macos(output, binary, name, config["app"], accessory=config["accessory"])
             elif target == "windows":
                 shutil.copy2(binary, output / f"{name}.exe")
                 nativebit.write_info(output, config["app"])

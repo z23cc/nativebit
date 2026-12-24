@@ -173,3 +173,13 @@ Web 入口导入 `z23cc/nativebit/platform/web_services/settings` 为 `@web_sett
 桌面服务接入后，调用 `source.shortcut(scope, id, chord)` 注册菜单和命令使用的组合键。除 F1 至 F12，必须带修饰键。占用返回 `Taken`，缺修饰键返回 `NeedsModifier`。成功返回提前释放函数，作用域销毁或服务关闭也会注销。按键通过 `source.events()` 的新增分支 `Shortcut(id)` 发送。字符按注册时的键盘布局定位，切换布局后可重新注册。
 
 `source.login(Read)` 只读，返回 Off、On、NeedsApproval 或 Unavailable。仅在用户选择后调用 Set(true) 或 Set(false)。OpenSettings 打开系统设置，返回后再读一次。macOS 13 起使用应用包的 SMAppService，裸程序不可用。Windows 读取当前用户 Run 项，值为加引号的程序绝对路径，需稳定安装路径，不覆盖同名的其他程序。状态只表示注册结果，不保证系统允许启动。Web 不支持这两项。
+
+## 托盘与图标窗口
+
+每个应用创建一个 `services/tray` 的 `Source::new()`，在 services 钩子中调用 `platform/services/tray` 的 `attach(source, h)`。无窗口时用 `manager.hold()` 保持运行，退出前调用它返回的函数。接入后 `source.show(scope, icon, on_event)` 返回一个 Item，`(item.update)(icon)` 原位更新，`(item.remove)()`、作用域销毁或服务关闭都会移除。
+
+图标使用不超过 512 像素的正方形 `@engine.PixelBuffer`，提示文字最多 127 个 UTF-16 单元。macOS 支持 template 蒙版和图标旁的 title。Windows 按任务栏 DPI 取小图标尺寸。菜单复用 `MenuRow`，可用 `standard_menu` 配合 `Ui::menu_word` 生成退出、隐藏和全部显示。右键打开，已打开的菜单保持原样，选择时收到 `Pick(id)`。Windows 隐藏和全部显示对应最小化和还原。
+
+`Click(rect)` 和 `Secondary(rect)` 与 `Restore` 同坐标，macOS 用点，Windows 用像素。找到 bounds 与图标相交的显示器，靠上时用图标底边作窗口顶边，靠下时用顶边减窗口高度，再用 Restore 将窗口限制在工作区。Windows 的 WindowSetting 新增 `Taskbar(false)` 隐藏任务栏按钮。带系统标题栏的窗口会改用较小的工具窗口标题栏，建议配合无边框窗口使用。
+
+菜单栏应用把 nativebit.json 的 `app.accessory` 设为 true，macOS 包写入 LSUIElement。开发运行时在 services 中显式调用 `accessory(h)`。这类应用不显示 Dock 图标，也不进入 Cmd+Tab 列表。

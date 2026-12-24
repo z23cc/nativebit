@@ -1,0 +1,45 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/services/tray"
+
+import {
+  "z23cc/nativebit",
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/host/menu_codec",
+  "z23cc/nativebit/services",
+  "z23cc/nativebit/signal",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub(all) enum Event {
+  Click(@nativebit.Rect)
+  Secondary(@nativebit.Rect)
+  Pick(UInt32)
+}
+
+pub(all) struct Icon {
+  image : @engine.PixelBuffer
+  template : Bool
+  tooltip : String
+  title : String
+  menu : Array[@menu_codec.MenuRow]
+}
+
+pub struct Item {
+  update : (Icon) -> Result[Unit, @services.Failure]
+  remove : () -> Unit
+}
+
+type Source
+pub fn Source::close(Self) -> Unit
+pub fn Source::connect(Self, (Icon, FixedArray[Byte]) -> Bool, () -> Unit) -> Unit
+pub fn Source::new() -> Self
+pub fn Source::send(Self, Event) -> Unit
+pub fn Source::show(Self, @signal.Scope, Icon, (Event) -> Unit) -> Result[Item, @services.Failure]
+
+// Type aliases
+
+// Traits

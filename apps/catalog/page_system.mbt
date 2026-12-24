@@ -1,5 +1,6 @@
 ///|
 fn system_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
+  tray_section(d, sc, page)
   machine_section(d, sc, page)
   let last = sc.signal("Choose an action")
   let links = @links.fake((verb, value) => last.set("\{verb} · \{value}"))
@@ -253,6 +254,86 @@ fn machine_section(
       |> ignore
       let offline = () => view.network.get() is Some({ online: false, .. })
       d.note(sc, body, () => if offline() { "Offline" } else { "Online" })
+    },
+  )
+}
+
+///|
+fn tray_section(
+  d : Demo,
+  sc : @signal.Scope,
+  page : @signal.NodeHandle,
+) -> Unit {
+  let tray = @tray.Source::new()
+  let label = sc.signal("Hidden")
+  tray.connect(
+    (icon, _) => {
+      label.set(icon.tooltip)
+      true
+    },
+    () => label.set("Hidden"),
+  )
+  let image = @engine.PixelBuffer::new(16, 16).unwrap()
+  for x in 3..<13 {
+    for y in 3..<13 {
+      image.set(x, y, @nb.Color::rgb(38, 139, 88))
+    }
+  }
+  let icon : @tray.Icon = {
+    image,
+    template: true,
+    tooltip: "Sync ready",
+    title: "",
+    menu: @menu_codec.standard_menu(
+      AppQuit,
+      1U,
+      0U,
+      words=key => d.ui.menu_word(key),
+      app="Sync",
+    ),
+  }
+  let mut current : @tray.Item? = None
+  d.section(
+    sc,
+    page,
+    "Tray icon",
+    "Simulated tray. Show it, then pause sync.",
+    body => {
+      let row = d.line(sc, body)
+      d.ui.button(
+        sc,
+        row,
+        31390UL,
+        () => if label.get() == "Hidden" { "Show" } else { "Hide" },
+        () => {
+          if current is Some(active) {
+            (active.remove)()
+            current = None
+          } else if tray.show(sc, icon, event => {
+              if event is Click(_) && current is Some(active) {
+                let tooltip = if label.get() == "Sync ready" {
+                  "Paused"
+                } else {
+                  "Sync ready"
+                }
+                (active.update)({ ..icon, tooltip, }) |> ignore
+              }
+            })
+            is Ok(item) {
+            current = Some(item)
+          }
+        },
+      )
+      |> ignore
+      d.ui.button(
+        sc,
+        row,
+        31391UL,
+        () => label.get(),
+        () => tray.send(Click(@nb.Rect::new(0, 0, 16, 16))),
+        enabled=() => label.get() != "Hidden",
+      )
+      |> ignore
     },
   )
 }

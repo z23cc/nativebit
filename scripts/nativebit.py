@@ -512,7 +512,7 @@ def launch_config(project: Path) -> dict:
     manifest = (project / "moon.mod").read_text(encoding="utf-8")
     module = field(manifest, "name")
     app = data.get("app", {})
-    if not isinstance(app, dict) or app.keys() - {"name", "build", "identifier"}:
+    if not isinstance(app, dict) or app.keys() - {"name", "build", "identifier", "accessory"}:
         raise ValueError("expected app.name, app.build and app.identifier")
     info = dict(name=app.get("name", module.rsplit("/", 1)[-1]),
                 version=field(manifest, "version", default="0.0.0"),
@@ -522,7 +522,9 @@ def launch_config(project: Path) -> dict:
             or not re.fullmatch(r"[A-Za-z0-9-]+(?:[.][A-Za-z0-9-]+)*", info["identifier"])
             or not re.fullmatch(r"[0-9]+(?:[.][0-9]+){0,2}", info["build"])):
         raise ValueError("invalid app metadata")
-    return dict(config, app=info)
+    if not isinstance(app.get("accessory", False), bool):
+        raise ValueError("expected app.accessory to be a boolean")
+    return dict(config, app=info, accessory=app.get("accessory", False))
 
 
 def write_info(directory: Path, info: dict) -> None:

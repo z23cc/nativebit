@@ -226,6 +226,93 @@ static void machine(int64_t app) {
   std::puts("MACHINE_READ_INJECT_LEASE_PASS");
 }
 
+extern "C" int64_t nb_tray_put(int64_t,int64_t,const uint8_t *,int,int,int,const char16_t *,int,
+    const char16_t *,int,const uint8_t *,int);
+extern "C" int nb_tray_take(int64_t,double *);
+extern "C" void nb_tray_drop(int64_t);
+
+#ifdef _WIN32
+HICON nb_tray_make_icon(const BYTE *, int, int, int);
+static void tray_pixels() {
+  // One half-transparent blue pixel beside a transparent one per row.
+  std::vector<BYTE> pixels(32*32*4, 0);
+  for (int y=0; y<32; ++y) {
+    BYTE *src = pixels.data() + 4*(y*32+1);
+    src[0]=128; src[1]=64; src[2]=32; src[3]=128;
+  }
+  HICON icon = nb_tray_make_icon(pixels.data(), 32, 128, 16);
+  ICONINFO info{};
+  assert(icon && GetIconInfo(icon, &info));
+  BITMAPINFO fmt{};
+  fmt.bmiHeader = {sizeof(BITMAPINFOHEADER), 16, -16, 1, 32, BI_RGB, 0, 0, 0, 0, 0};
+  HDC dc = CreateCompatibleDC(nullptr);
+  BYTE result[16*16*4]{};
+  assert(GetDIBits(dc, info.hbmColor, 0, 16, result, &fmt, DIB_RGB_COLORS) == 16);
+  for (int y=0; y<16; ++y) {
+    BYTE *dst = result + y*16*4;
+    assert(dst[0]==255 && dst[1]==128 && dst[2]==64 && dst[3]==64 && dst[7]==0);
+  }
+  DeleteDC(dc);
+  DeleteObject(info.hbmColor);
+  DeleteObject(info.hbmMask);
+  DestroyIcon(icon);
+  puts("TRAY_PIXELS_PASS");
+}
+#endif
+
+static void tray(int64_t app) {
+#ifdef _WIN32
+  tray_pixels();
+#endif
+  // One checked item with id 42 in an NBMN snapshot.
+  uint8_t rows[] = {78,77,66,78,1,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0,
+                    42,0,0,0,0,0,0,0,0,3,0,0,3,0,0,0,'P','i','n'};
+  std::vector<uint8_t> pixels(32*32*4,255);
+  auto put = [&](int64_t previous) {
+    return nb_tray_put(app,previous,pixels.data(),32,128,previous==0,u"Probe",5,u"NB",2,rows,sizeof(rows));
+  };
+  auto h = put(0);
+#ifdef _WIN32
+  if (!h && !FindWindowW(L"Shell_TrayWnd",nullptr)) {
+    std::puts("TRAY_NO_EXPLORER");
+    return;
+  }
+#endif
+  assert(h && put(h) == h && put(0) == 0);
+  double v[4]{};
+#ifdef _WIN32
+  HWND hwnd = reinterpret_cast<NbWinAppContext *>(app)->tray;
+  assert(hwnd);
+  NOTIFYICONDATAW info{};
+  info.cbSize=sizeof(info);
+  info.hWnd=hwnd;
+  info.uID=1;
+  assert(Shell_NotifyIconW(NIM_DELETE,&info));
+  SendMessageW(hwnd, RegisterWindowMessageW(L"TaskbarCreated"), 0, 0);
+  for (int i=0;i<50 && !v[2];i++) {
+    SendMessageW(hwnd, WM_APP, 0, MAKELPARAM(NIN_SELECT,1));
+    nb_tray_take(h,v);
+    if (!v[2]) Sleep(20);
+  }
+#else
+  id owner = (id)(void *)h;
+  NSStatusItem *item = [owner valueForKey:@"item"];
+  assert([item.button.title isEqual:@"NB"] && !item.button.image.isTemplate);
+  NSMenu *menu = [owner valueForKey:@"menu"];
+  assert([menu itemAtIndex:0].state == NSControlStateValueOn);
+  [menu performActionForItemAtIndex:0];
+  assert(nb_tray_take(h,v)==3 && v[0]==42);
+  [item.button performClick:nil];
+  assert(nb_tray_take(h,v)==1);
+#endif
+  assert(v[2]>0 && v[3]>0);
+  nb_tray_drop(h);
+  h=put(0);
+  assert(h);
+  nb_tray_drop(h);
+  std::puts("TRAY_PASS");
+}
+
 int main(int argc, char **argv) {
   const char *runner = std::getenv("RUNNER_ENVIRONMENT");
   if (!runner || std::string(runner) != "github-hosted") return 77;
@@ -251,6 +338,7 @@ int main(int argc, char **argv) {
 #endif
   settings(app);
   machine(app);
+  tray(app);
   wake(app, q, 1);
   auto win = nb_host_window_create(app, nullptr, 0, 240, 200);
   assert(win);

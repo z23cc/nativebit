@@ -112,6 +112,7 @@ struct NbWinAppContext {
   DWORD ui_thread_id = 0;
   // UI-thread only. The ledger owns the single outstanding quit token.
   std::wstring shutdown_reason;
+  HWND tray = nullptr;
   HWND machine = nullptr; // optional status window, UI thread only
   HWND shutdown_blocker = nullptr;
   bool quitting = false;

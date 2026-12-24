@@ -202,18 +202,19 @@ class PackageAppTests(unittest.TestCase):
         default = nativebit.launch_config(self.project)["app"]
         self.assertEqual(default["name"], "counter")
         self.assertEqual(default["version"], "0.1.0")
-        app = {"name": "笔记 & Notes", "identifier": "org.notes", "build": "42"}
+        app = {"accessory": True, "name": "笔记 & Notes", "identifier": "org.notes", "build": "42"}
         marker = self.project / "nativebit.json"
         marker.write_text(json.dumps({"format": 1, "app": app}), encoding="utf-8")
         self.invoke_mocked(*self.args("macos"), build=self.desktop_build("macos"))
         base = self.output / "counter.app/Contents"
         plist = plistlib.loads((base / "Info.plist").read_bytes())
+        self.assertTrue(plist["LSUIElement"])
         self.assertEqual(plist["CFBundleVersion"], "42")
         self.assertEqual(plist["CFBundleIdentifier"], "org.notes")
         self.assertEqual(plist["CFBundleName"], "笔记 & Notes")
         self.assertEqual((base / "Resources/nativebit.info").read_bytes().decode("utf-16-le").split("\0"),
                          ["笔记 & Notes", "0.1.0", "42", "org.notes"])
-        for key, bad in (("identifier", "bad id"), ("name", "a\0b"), ("build", "1/2")):
+        for key, bad in (("identifier", "bad id"), ("name", "a\0b"), ("build", "1/2"), ("accessory", "yes")):
             marker.write_text(json.dumps({"format": 1, "app": {key: bad}}), encoding="utf-8")
             with self.assertRaises(ValueError):
                 nativebit.launch_config(self.project)
@@ -380,6 +381,7 @@ class PackageAppTests(unittest.TestCase):
             self.assertTrue(os.access(self.output / executable, os.X_OK))
         plist = plistlib.loads((self.output / info).read_bytes())
         self.assertEqual(plist["CFBundleExecutable"], "counter")
+        self.assertNotIn("LSUIElement", plist)
         self.assertEqual(plist["CFBundlePackageType"], "APPL")
 
     @unittest.skipUnless(sys.platform == "darwin", "requires macOS and Xcode tools")

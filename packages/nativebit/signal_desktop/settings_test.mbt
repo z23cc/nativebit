@@ -45,6 +45,7 @@ test "settings before show, display removal, signal title and native readback" {
           }
         7..<=10 => state[op + 2] = v[0]
         14 => return v[0] == 25
+        15 => return v[0] == 0
         _ => return false
       }
       true
@@ -85,6 +86,24 @@ test "settings before show, display removal, signal title and native readback" {
     )
     displays().clear()
     assert_eq(displays().length(), 2)
+    m.configure(id, Taskbar(false))
+    // The second screen is left of the primary. Anchor inside its work area.
+    for icon in [@nb.Rect::new(-30, 0, 20, 20), @nb.Rect::new(-30, 780, 20, 20)] {
+      let screen = m.displays().filter(d => d.bounds.intersect(icon) is Some(_))[0]
+      let y = if icon.y < screen.work.y {
+        icon.y + icon.h
+      } else {
+        icon.y - 250
+      }
+      m.configure(id, Restore(@nb.Rect::new(icon.x - 180, y, 360, 250)))
+      assert_true(
+        state[0] == -360 &&
+        state[1] == y.to_double() &&
+        state[2] == 360 &&
+        state[3] == 250,
+      )
+    }
+    m.configure(id, Restore(window().bounds))
     second.val = false
     m.configure(id, Restore(window().bounds))
     state[12] = 0

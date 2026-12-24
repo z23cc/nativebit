@@ -80,12 +80,12 @@ int main(void) {
         1, 0, 0x111, 0, 2, 1, 0x119, 0, 3, 0, 0x112, 0, 4, 3, 0x11C, 0, 5, 1, 0x110, 0};
     uint64_t revision = 0;
     NbMainMenu *menu = (NbMainMenu *)nb_validate_and_build_menu(
-        app, 1, YES, (const uint8_t *)rows, sizeof(rows), &revision);
+        app, 1, YES, (const uint8_t *)rows, sizeof(rows), &revision, nil);
     assert(revision == 1 && menu.services && menu.windows);
     NSMenuItem *copy = [menu itemAtIndex:0].submenu.itemArray.firstObject;
     assert(copy.action == @selector(copy:) && copy.keyEquivalent.length == 0);
     assert(menu.windows.itemArray.firstObject.action == @selector(performMiniaturize:));
-    assert(!nb_validate_and_build_menu(app, 1, NO, (const uint8_t *)rows, sizeof(rows), &revision));
+    assert(!nb_validate_and_build_menu(app, 1, NO, (const uint8_t *)rows, sizeof(rows), &revision, nil));
     NbWindowContext *probe = [NbWindowContext new];
     probe.nsWindow = [[ProbeWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 180)
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable

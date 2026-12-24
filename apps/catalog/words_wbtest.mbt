@@ -294,6 +294,8 @@ test "only application text remains in Latin script across the catalog" {
       #|Disabled
       #|Due date
       #|Languages
+      #|Not ready
+      #|Form rules
       #|Time field
       #|Four digits
       #|Multi-select
@@ -327,6 +329,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Each step doubles the value. Use Up and Down.
       #|Open the list or focus the tree. Press B twice.
       #|Picked options are tags. Backspace removes the last.
+      #|A four digit code: pattern, length and required rules report on blur.
       #|Right-click an underlined word for suggestions. Tab back to select all.
       #|== pickers ==
       #|L
@@ -342,23 +345,37 @@ test "only application text remains in Latin script across the catalog" {
       #|Wed
       #|Hour
       #|Size
+      #|Braga
       #|Dates
       #|Fixed
       #|Flags
       #|Osaka
+      #|Porto
       #|Amount
       #|Berlin
       #|Cities
+      #|Lisbon
       #|London
       #|Lunch?
       #|Minute
       #|Period
       #|rocket
+      #|Coimbra
       #|Meeting
       #|Objects
       #|Symbols
+      #|Keywords
       #|PIN ○○○○
       #|Add emoji
+      #|Keyword 1
+      #|Keyword 2
+      #|Keyword 3
+      #|Keyword 4
+      #|Keyword 5
+      #|Keyword 6
+      #|Keyword 7
+      #|Keyword 8
+      #|Keyword 9
       #|Swipe row
       #|zany face
       #|Activities
@@ -371,6 +388,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Emoji picker
       #|Food & Drink
       #|Wheel picker
+      #|Wrapped tags
       #|kissing face
       #|melting face
       #|party popper
@@ -409,8 +427,10 @@ test "only application text remains in Latin script across the catalog" {
       #|smiling face with smiling eyes
       #|Design review moved to Thursday
       #|grinning face with smiling eyes
+      #|Lisbon, Porto, Coimbra, Braga, Aveiro
       #|Choose a city. Clear with ⌘ Backspace.
       #|Press a month title to browse months and years.
+      #|Chips wrap by width; past two lines they fold into a count.
       #|In a popover or in the page. Arrows walk the grid; the recent ones are the application's.
       #|The pad types into the application's own text. Hold ⌫ to clear it; the keyboard types too.
       #|Drag a row sideways, all the way to run its first action. The … button has the same actions.
@@ -448,14 +468,18 @@ test "only application text remains in Latin script across the catalog" {
       #|U
       #|PIN
       #|Bold
+      #|Card
+      #|Cart
       #|Crop
       #|Dock
+      #|Done
       #|Draw
       #|Home
       #|Move
       #|Play
       #|Redo
       #|Text
+      #|Tour
       #|Undo
       #|main
       #|work
@@ -474,17 +498,22 @@ test "only application text remains in Latin script across the catalog" {
       #|Places
       #|Review
       #|Select
+      #|2 items
       #|Comment
+      #|Confirm
       #|Folders
       #|Glacier
       #|Harbour
       #|MoonBit
+      #|Payment
       #|Profile
       #|Results
+      #|Stepper
       #|Toolbar
       #|Welcome
       #|Widgets
       #|Carousel
+      #|Checkout
       #|Packages
       #|Projects
       #|Settings
@@ -498,10 +527,12 @@ test "only application text remains in Latin script across the catalog" {
       #|sheet.mbt
       #|Navigation
       #|Open files
+      #|Start tour
       #|Close Notes
       #|Close Tasks
       #|Few results
       #|Insert link
+      #|Second stop
       #|group:Files
       #|toolbar.mbt
       #|Close Review
@@ -542,9 +573,11 @@ test "only application text remains in Latin script across the catalog" {
       #|Review release notes
       #|Drag a tab to a side to split. Shift+F10 opens its menu.
       #|Folders, messages and detail share a stack on small screens.
+      #|A spotlight over real controls, with a card beside the target.
       #|Drag a divider or double-click to reset. Use ↑ and ↓ in Tools.
       #|What does not fit goes into a menu. One Tab stop, arrows inside.
       #|The centre stays in the middle while the sides leave room for it.
+      #|Wizard steps, across and down; narrow room folds to the current step.
       #|A covered page keeps its state. Alt+Left goes back, and focus with it.
       #|Drag a tab, or press Alt+Shift with an arrow, to move it. Delete closes it.
       #|== data ==
@@ -1317,6 +1350,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Scroll up to pause following. Filter by a word such as PASS.
       #|Scroll back through the build. Select any lines to copy them.
       #|
+
     ),
   )
 }

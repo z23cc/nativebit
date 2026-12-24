@@ -195,7 +195,8 @@ pub fn Ui::stepper(
           enabled() &&
           step() is Some({ disabled: false, .. })
         }
-        let host = self.new_box(s, k)
+        let scoped = part_key_at(key, 0x53545053UL, k)
+        let host = self.new_box(s, scoped)
         host.bind_layout(() => {
           let m = self.metrics.get()
           {
@@ -210,7 +211,7 @@ pub fn Ui::stepper(
             gap: m.space(Sm),
           }
         })
-        let body = self.add_box(s, host, part_key(k, 0x53544244UL))
+        let body = self.add_box(s, host, part_key(scoped, 0x53544244UL))
         body.bind_layout(() => {
           let m = self.metrics.get()
           {
@@ -223,7 +224,7 @@ pub fn Ui::stepper(
             pad_r: m.space(Xs),
           }
         })
-        let mark = self.add_box(s, body, part_key(k, 0x53544D4BUL))
+        let mark = self.add_box(s, body, part_key(scoped, 0x53544D4BUL))
         mark.bind_layout(() => {
           ..@engine.LayoutStyle::default().with_w(Pt(26.0)).with_h(Pt(26.0)),
           direction: Row,
@@ -255,7 +256,7 @@ pub fn Ui::stepper(
         let glyph = self.add_text(
           s,
           mark,
-          part_key(k, 0x5354474CUL),
+          part_key(scoped, 0x5354474CUL),
           () => {
             match state() {
               Done => "✓"
@@ -274,7 +275,7 @@ pub fn Ui::stepper(
           },
         )
         self.driver.set_ax_hidden(glyph, true) |> ignore
-        let texts = self.add_box(s, body, part_key(k, 0x53545458UL))
+        let texts = self.add_box(s, body, part_key(scoped, 0x53545458UL))
         texts.bind_layout(() => {
           ..@engine.LayoutStyle::default(),
           direction: Column,
@@ -285,7 +286,7 @@ pub fn Ui::stepper(
         let name = self.add_text(
           s,
           texts,
-          part_key(k, 0x53544E4DUL),
+          part_key(scoped, 0x53544E4DUL),
           () => step().map(s2 => s2.label).unwrap_or(""),
           size=m => m.font_size_pt,
           color=p => {
@@ -306,7 +307,7 @@ pub fn Ui::stepper(
           child => {
             let desc = self.new_text(
               child,
-              part_key(k, 0x53544453UL),
+              part_key(scoped, 0x53544453UL),
               () => step().map(s2 => s2.description).unwrap_or(""),
               size=m => m.label_size_pt,
               color=p => p.text_muted,
@@ -363,7 +364,7 @@ pub fn Ui::stepper(
           host,
           () => index.get() >= 0 && index.get() < source.get().length() - 1,
           child => {
-            let line = self.new_box(child, part_key(k, 0x53544C4EUL))
+            let line = self.new_box(child, part_key(scoped, 0x53544C4EUL))
             line.bind_layout(() => {
               let m = self.metrics.get()
               if vertical {

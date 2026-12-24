@@ -100,6 +100,73 @@ pub fn SceneDriver::text_range_rects(
 }
 
 ///|
+/// A box that lies on the inline box at offset `at` of `text` and follows it. What it holds shows in
+/// the line of text. `parent` is the parent of `text` and has no `gap`: the box takes no room there.
+///
+/// Its content starts at the top left corner of the inline box and has a size of its own. While there
+/// is no inline box at `at`, or the text hides it, the content does not show and gets no input.
+pub fn SceneDriver::inline_box_place(
+  self : SceneDriver,
+  sc : Scope,
+  parent : NodeHandle,
+  text : NodeHandle,
+  at : () -> Int32,
+) -> NodeHandle {
+  let scene = self.scene
+  // Without a size and clipped it shows nothing, wherever its content would be.
+  let closed : @engine.LayoutStyle = {
+    ..@engine.LayoutStyle::default().with_w(Pt(0.0)).with_h(Pt(0.0)),
+    flex_shrink: 0.0,
+    align_self: Start,
+    overflow: Clip,
+  }
+  let node = NodeHandle::box(sc, scene, 0UL, layout=closed)
+  parent.append(node) |> ignore
+  self.set_hidden(node, true) |> ignore
+  let mut shown = false
+  let mut placed = -1
+  self.on_layout(node, laid_out => {
+    let at = self.graph.untrack(at)
+    guard laid_out || at != placed else { return false }
+    let rect = match self.text_shaper {
+      Some(shaper) => scene.inline_box_rect(shaper, text.id(), at)
+      None => None
+    }
+    if shown != (rect is Some(_)) &&
+      self.set_hidden(node, shown) &&
+      scene.set_layout(node.id(), {
+        ..closed,
+        overflow: if shown {
+          Clip
+        } else {
+          Visible
+        },
+      }) {
+      shown = !shown
+      placed = -1
+      return true
+    }
+    placed = at
+    // The text is a sibling, so it tells where their parent starts under any scroll offset.
+    if rect is Some(r) &&
+      scene.abs_rect(text.id()) is Some(from) &&
+      scene.layout_rect(text.id()) is Some(own) {
+      scene.set_layout_rect(node.id(), {
+        x: r.x - from.x + own.x,
+        y: r.y - from.y + own.y,
+        w: r.w,
+        h: r.h,
+        content_w: r.w,
+        content_h: r.h,
+      })
+    }
+    false
+  })
+  |> ignore
+  node
+}
+
+///|
 /// The word at offset `pos` of the text of this node. See `Scene::text_range_at`.
 pub fn NodeHandle::text_word_at(
   self : NodeHandle,

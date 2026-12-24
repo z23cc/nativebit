@@ -234,7 +234,12 @@ extern "C" int32_t nb_video_sample(int64_t h, double *out) {
     v->events->waiting = nullptr;
     v->events->changed = false;
   }
-  if (v->events->error) return v->events->error.load();
+  if (v->events->error) {
+    ComPtr<IMFMediaError> error;
+    if (v->audio && SUCCEEDED(e->GetError(&error)) && error &&
+        error->GetExtendedErrorCode() == MF_E_CANNOT_CREATE_SINK) return 6;
+    return v->events->error.load();
+  }
   const USHORT ready = e->GetReadyState();
   const double duration = e->GetDuration();
   out[3] = std::isfinite(duration) && duration > 0 ? duration : 0;

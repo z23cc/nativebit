@@ -7,7 +7,7 @@ int64_t nb_http_new(void);
 void nb_http_arm(int64_t handle, int64_t queue, int32_t ticket);
 int64_t nb_http_start(int64_t handle, const uint8_t *text, int32_t size,
                       const uint8_t *body, int32_t length, int32_t limit,
-                      int32_t head_limit, int32_t idle, int32_t total, int32_t redirects);
+                      int32_t head_limit, int32_t idle, int32_t total, int32_t redirects, int32_t upload);
 int32_t nb_http_take(int64_t handle, int64_t *info);
 void nb_http_copy(int64_t handle, uint8_t *out);
 void nb_http_ack(int64_t handle);
@@ -17,10 +17,47 @@ void nb_http_close(int64_t handle);
 }
 #endif
 
-#ifdef NB_HTTP_IMPLEMENTATION
 #include <stdbool.h>
-#include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#define NB_ICMP _stricmp
+#else
+#include <strings.h>
+#define NB_ICMP strcasecmp
+#endif
+enum {
+  HTTP_CHUNK = 1, HTTP_DONE = 2, HTTP_PROGRESS = 3,
+  HTTP_IDLE = -1, HTTP_TOTAL = -2, HTTP_LIMIT = -3, HTTP_REDIRECT = -4,
+  HTTP_NETWORK = -5, HTTP_TLS = -6, HTTP_PROTOCOL = -7, HTTP_INVALID = -8,
+  HTTP_WINDOW = 1024 * 1024, HTTP_BLOCK = HTTP_WINDOW / 4,
+  HTTP_MAX = 64 * HTTP_WINDOW
+};
+
+enum { HTTP_GET = 1, HTTP_CROSS = 2, HTTP_FOLLOW = 4 };
+static inline bool nb_is_redirect(int code) {
+  return code == 301 || code == 302 || code == 303 || code == 307 || code == 308;
+}
+
+// The host resolves Location with its URL parser. A changed origin can
+// receive only a bodyless GET and Accept, never caller-defined credentials.
+static inline int nb_redirect(int status, int hops, bool secure, bool next_secure,
+                              bool same, const char *method, int length, int remaining) {
+  if (!hops || (secure && !next_secure) || !nb_is_redirect(status)) return HTTP_REDIRECT;
+  bool get = status == 303 || ((status == 301 || status == 302) && !strcmp(method,"POST"));
+  if (!same && !get && strcmp(method,"GET")) return HTTP_REDIRECT;
+  if (!get && length > remaining) return HTTP_LIMIT;
+  return (get ? HTTP_GET : 0) | (same ? 0 : HTTP_CROSS);
+}
+
+static inline bool nb_keep_header(int action, const char *name) {
+  if (action & HTTP_CROSS) return !NB_ICMP(name,"Accept");
+  return !(action & HTTP_GET) || (NB_ICMP(name,"Content-Type") && NB_ICMP(name,"Content-Encoding") &&
+      NB_ICMP(name,"Content-Language") && NB_ICMP(name,"Content-Location"));
+}
+#undef NB_ICMP
+
+#ifdef NB_HTTP_IMPLEMENTATION
+#include <stdlib.h>
 #include "nb_services.h"
 
 // Included once by the HTTP adapter in the host archive. All worker events
@@ -40,14 +77,6 @@ typedef os_unfair_lock NbHttpLock;
 #define HTTP_UNLOCK(p) os_unfair_lock_unlock(&(p)->lock)
 static int64_t http_now(void) { return clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1000000; }
 #endif
-
-enum {
-  HTTP_CHUNK = 1, HTTP_DONE = 2, HTTP_PROGRESS = 3,
-  HTTP_IDLE = -1, HTTP_TOTAL = -2, HTTP_LIMIT = -3, HTTP_REDIRECT = -4,
-  HTTP_NETWORK = -5, HTTP_TLS = -6, HTTP_PROTOCOL = -7, HTTP_INVALID = -8,
-  HTTP_WINDOW = 1024 * 1024, HTTP_BLOCK = HTTP_WINDOW / 4,
-  HTTP_MAX = 64 * HTTP_WINDOW
-};
 
 typedef struct {
   NbHttpLock lock;
@@ -70,7 +99,7 @@ static void http_copy_block(void *owner, size_t offset, size_t size, uint8_t *ou
 typedef struct {
   NbHttpPort *port;
   void *work;
-  int refs, status, end, head_limit, idle, held, offered;
+  int refs, status, end, head_limit, idle, held, offered, hops, upload_left;
   int64_t due, deadline, limit, uploaded, downloaded, expected;
   bool paused, cancelled, progress, reported, notified;
   uint8_t *headers;

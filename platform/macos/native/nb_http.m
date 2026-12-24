@@ -8,6 +8,7 @@
 @interface NBHTTPWork : NSObject {
 @public
   NbHttpSlot *slot;
+  NSURLRequest *current;
   __weak NSURLSessionDataTask *task;
   dispatch_queue_t queue;
   dispatch_source_t timer;
@@ -78,7 +79,7 @@ static int failure(NSError *e) {
   }
 }
 
-static int head(NbHttpSlot *s, NSHTTPURLResponse *response) {
+static int head(NbHttpSlot *s, NSHTTPURLResponse *response, bool hop) {
   if (![response isKindOfClass:NSHTTPURLResponse.class] ||
       response.statusCode < 200 || response.statusCode > 599) return HTTP_PROTOCOL;
   NSDictionary *headers = response.allHeaderFields;
@@ -104,6 +105,15 @@ static int head(NbHttpSlot *s, NSHTTPURLResponse *response) {
     [bytes appendData:[[NSString stringWithFormat:@"%@:%@\n", name, value]
                        dataUsingEncoding:NSUTF8StringEncoding]];
   }
+  if (hop) {
+    s->head_limit = (int)left;
+    if (s->limit >= 0 && response.expectedContentLength > 0) {
+      if (response.expectedContentLength > s->limit) return HTTP_LIMIT;
+      s->limit -= response.expectedContentLength;
+    }
+    return 0;
+  }
+  if (nb_is_redirect((int)response.statusCode)) return HTTP_REDIRECT;
   // On 304 the advertised length describes the stored representation.
   if (!encoded && response.statusCode != 304) s->expected = response.expectedContentLength;
   if (s->limit >= 0 && s->expected > s->limit) return HTTP_LIMIT;
@@ -123,6 +133,10 @@ static int head(NbHttpSlot *s, NSHTTPURLResponse *response) {
 @property(nonatomic, strong) dispatch_queue_t worker;
 @end
 
+static int port(NSURL *url) {
+  return url.port ? url.port.intValue : [url.scheme.lowercaseString isEqual:@"https"] ? 443 : 80;
+}
+
 @implementation NBHTTPDelegate
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
     didReceiveChallenge:(NSURLAuthenticationChallenge *)challenge
@@ -135,11 +149,38 @@ static int head(NbHttpSlot *s, NSHTTPURLResponse *response) {
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
     willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request
     completionHandler:(void (^)(NSURLRequest *))reply {
-  NbHttpSlot *s = job(task)->slot;
+  NBHTTPWork *w = job(task);
+  NbHttpSlot *s = w->slot;
+  NSURLRequest *old = w->current;
+  NSURL *a = old.URL, *b = request.URL;
+  BOOL tls = [b.scheme.lowercaseString isEqual:@"https"];
+  BOOL same = [a.scheme.lowercaseString isEqual:b.scheme.lowercaseString] &&
+      [a.host.lowercaseString isEqual:b.host.lowercaseString] && port(a) == port(b);
+  NSString *location = [response valueForHTTPHeaderField:@"Location"];
+  BOOL valid = (tls || [b.scheme.lowercaseString isEqual:@"http"]) && b.host.length &&
+      !b.user && !b.password && b.absoluteString.length <= 8192 && location.length &&
+      ![location containsString:@"\\"];
+  int action = valid ? nb_redirect((int)response.statusCode, s->hops,
+      [a.scheme.lowercaseString isEqual:@"https"], tls, same, old.HTTPMethod.UTF8String,
+      (int)old.HTTPBody.length, s->upload_left) : HTTP_REDIRECT;
   HTTP_LOCK(s->port);
-  http_end(s, HTTP_REDIRECT);
+  int error = action < 0 ? action : head(s, response, true);
+  if (!error) error = http_timeout(s, http_now());
+  if (error) http_end(s, error);
+  bool stop = s->cancelled || s->end;
+  if (!stop) { s->due = http_now() + s->idle; schedule(w); }
   HTTP_UNLOCK(s->port);
-  reply(nil);
+  if (stop) { reply(nil); return; }
+  NSMutableURLRequest *next = [NSMutableURLRequest requestWithURL:b];
+  next.HTTPMethod = (action & HTTP_GET) ? @"GET" : old.HTTPMethod;
+  if (!(action & HTTP_GET)) next.HTTPBody = old.HTTPBody;
+  for (NSString *key in old.allHTTPHeaderFields)
+    if (nb_keep_header(action, key.UTF8String))
+      [next setValue:old.allHTTPHeaderFields[key] forHTTPHeaderField:key];
+  s->hops--;
+  s->upload_left -= (int)next.HTTPBody.length;
+  w->current = next;
+  reply(next);
 }
 
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
@@ -162,7 +203,7 @@ static int head(NbHttpSlot *s, NSHTTPURLResponse *response) {
   NbHttpSlot *s = job(task)->slot;
   HTTP_LOCK(s->port);
   if (!s->end && !s->cancelled) {
-    int error = head(s, (NSHTTPURLResponse *)response);
+    int error = head(s, (NSHTTPURLResponse *)response, false);
     if (error) http_end(s, error);
   }
   bool stop = s->end || s->cancelled;
@@ -244,13 +285,14 @@ static NSMutableURLRequest *build(NSString *text, NSData *body) {
 
 int64_t nb_http_start(int64_t handle, const uint8_t *text, int32_t size, const uint8_t *body,
                       int32_t length, int32_t limit, int32_t head_limit, int32_t idle,
-                      int32_t total, int32_t redirects) {
+                      int32_t total, int32_t redirects, int32_t upload) {
   @autoreleasepool {
-    (void)redirects; // All redirects fail closed until the shared policy is installed.
     NbHttpPort *p = (NbHttpPort *)(uintptr_t)handle;
     NSURLSession *session = (__bridge NSURLSession *)p->session;
     NbHttpSlot *s = http_slot(p, limit, head_limit, idle, total);
     if (!s) return 0;
+    s->hops = redirects;
+    s->upload_left = upload - length;
     NSString *fields = [[NSString alloc] initWithBytes:text length:size encoding:NSUTF8StringEncoding];
     NSData *payload = [NSData dataWithBytes:body length:length];
     NBHTTPWork *w = [NBHTTPWork new];
@@ -264,6 +306,7 @@ int64_t nb_http_start(int64_t handle, const uint8_t *text, int32_t size, const u
       HTTP_UNLOCK(p);
       if (stop || !request) return;
       NSURLSessionDataTask *task = [session dataTaskWithRequest:request];
+      w->current = request;
       w->task = task;
       objc_setAssociatedObject(task, &jobKey, w, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
       w->timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, w->queue);

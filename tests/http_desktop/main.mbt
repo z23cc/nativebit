@@ -1,4 +1,7 @@
 ///|
+extern "C" fn redirect_rules() -> Int32 = "loopback_redirect_rules"
+
+///|
 extern "C" fn woke() -> Int32 = "loopback_woke"
 
 ///|
@@ -71,12 +74,15 @@ fn Suite::run(
   limit~ : Int32 = 16777216,
   head~ : Int32 = 32768,
   hold~ : Int32 = 0,
+  hops~ : Int32 = 5,
+  upload~ : Int32 = 8388608,
 ) -> Unit {
   let { bus, port, drain, base, tls, binary, .. } = self
   println("loopback " + path)
   let echo = path == "/echo"
+  let post = path is ("/post303" | "/post307" | "/cross307")
   let request = @http.Call::new(
-    if echo {
+    if echo || post {
       @http.Method::post()
     } else {
       @http.Method::get()
@@ -86,12 +92,24 @@ fn Suite::run(
     } else {
       base + path
     },
-    body=if echo { binary } else { b"" },
+    body=if echo { binary } else if post { b"abc" } else { b"" },
+    headers=if post || path == "/cross" {
+      [
+        ("Authorization", "Bearer test"),
+        ("X-Token", "test"),
+        ("Last-Event-ID", "cursor"),
+        ("Content-Type", "text/plain"),
+        ("Accept", "image/png"),
+      ]
+    } else {
+      []
+    },
+    max_upload=upload,
     idle_ms=idle,
     total_ms=total,
     max_download=limit,
     max_headers=head,
-    redirects=0,
+    redirects=hops,
   )
   self.id += 1
   let id = self.id
@@ -225,6 +243,7 @@ fn Suite::run(
 
 ///|
 pub fn run(windows~ : Bool) -> Unit {
+  require(redirect_rules() == 1, "redirect policy")
   if @env.args() is [_, "--cache", phase] {
     return check_disk(phase)
   }
@@ -267,7 +286,18 @@ pub fn run(windows~ : Bool) -> Unit {
   suite.run("/headers", Err(Limit), 0, head=100)
   suite.run("/field", Err(Protocol), 0)
   suite.run("/bad", Err(Protocol), 0)
-  suite.run("/jump", Err(Redirect), 0)
+  suite.run("/jump", Err(Redirect), 0, hops=0)
+  suite.run("/chain/1", Ok(()), 33, hops=2)
+  suite.run("/chain/1", Err(Redirect), 0, hops=1)
+  suite.run("/loop", Err(Redirect), 0)
+  suite.run("/cross", Ok(()), 2)
+  suite.run("/cross307", Err(Redirect), 0)
+  suite.run("/post303", Ok(()), 2)
+  suite.run("/post307", Ok(()), 3)
+  suite.run("/post307", Err(Limit), 0, upload=5)
+  suite.run("/cost", Err(Limit), 0, limit=40)
+  suite.run("/chain/2", Err(Limit), 0, head=240)
+  suite.run("/slow-hop", Err(Timeout(Total)), 0, total=320)
   suite.run("/tls", Err(Tls), 0)
   suite.run("/endless", Ok(()), 0)
   check_sse(bus, drain, base + "/events")

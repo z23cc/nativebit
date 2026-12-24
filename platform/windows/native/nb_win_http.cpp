@@ -3,6 +3,7 @@
 #define NB_HTTP_IMPLEMENTATION
 #include "../../common/nb_http.h"
 #include <winhttp.h>
+#include <shlwapi.h>
 #include <algorithm>
 #include <new>
 #include <string>
@@ -10,6 +11,7 @@
 #include <vector>
 #ifdef _MSC_VER
 #pragma comment(lib, "winhttp.lib")
+#pragma comment(lib, "shlwapi.lib")
 #endif
 
 namespace {
@@ -189,14 +191,58 @@ int open_request(Work *w) {
   return 0;
 }
 
+int follow(Work *w, int code, const std::wstring &location) {
+  auto *s = w->slot;
+  if (!s->hops || location.empty() || location.find_first_of(L"\\\r\n") != std::wstring::npos)
+    return HTTP_REDIRECT;
+  std::string_view text(w->fields);
+  auto first = text.find('\n'), last = text.find('\n', first + 1);
+  auto method = w->fields.substr(0, first);
+  auto base = wide(text.substr(first + 1, last - first - 1));
+  wchar_t url[8193];
+  DWORD count = 8193;
+  if (UrlCombineW(base.c_str(), location.c_str(), url, &count, 0) != S_OK) return HTTP_REDIRECT;
+  URL_COMPONENTS a{}, b{};
+  a.dwStructSize = b.dwStructSize = sizeof(a);
+  a.dwHostNameLength = b.dwHostNameLength = b.dwUserNameLength = b.dwPasswordLength = DWORD(-1);
+  if (!WinHttpCrackUrl(base.c_str(), 0, 0, &a) || !WinHttpCrackUrl(url, 0, 0, &b) ||
+      !b.dwHostNameLength || b.dwUserNameLength || b.dwPasswordLength ||
+      (b.nScheme != INTERNET_SCHEME_HTTP && b.nScheme != INTERNET_SCHEME_HTTPS))
+    return HTTP_REDIRECT;
+  bool same = a.nScheme == b.nScheme && a.nPort == b.nPort &&
+      a.dwHostNameLength == b.dwHostNameLength &&
+      CompareStringOrdinal(a.lpszHostName, a.dwHostNameLength, b.lpszHostName, b.dwHostNameLength, TRUE) == CSTR_EQUAL;
+  int action = nb_redirect(code, s->hops, a.nScheme == INTERNET_SCHEME_HTTPS,
+      b.nScheme == INTERNET_SCHEME_HTTPS, same, method.c_str(), (int)w->body.size(), s->upload_left);
+  if (action < 0) return action;
+  if (action & HTTP_GET) { method = "GET"; w->body.clear(); }
+  char address[8193];
+  if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, url, -1, address, 8193, nullptr, nullptr))
+    return HTTP_REDIRECT;
+  std::string next = method + "\n" + address + "\n";
+  for (size_t i = last + 1; i < text.size();) {
+    auto end = text.find('\n', i);
+    if (end == text.npos) end = text.size();
+    auto key = w->fields.substr(i, text.find(':', i) - i);
+    if (nb_keep_header(action, key.c_str())) {
+      if (next.back() != '\n') next += '\n';
+      next.append(text.substr(i, end - i));
+    }
+    i = end + 1;
+  }
+  w->fields.swap(next);
+  s->hops--;
+  s->upload_left -= (int)w->body.size();
+  return HTTP_FOLLOW;
+}
+
 int receive_head(Work *w) {
   NbHttpSlot *s = w->slot;
   DWORD code = 0, size = sizeof(code);
   if (!WinHttpQueryHeaders(w->request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                            nullptr, &code, &size, nullptr)) return failure(GetLastError());
   if (code < 200 || code > 599) return HTTP_PROTOCOL;
-  if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308)
-    return HTTP_REDIRECT;
+  std::wstring location;
   size = 0;
   WinHttpQueryHeaders(w->request, WINHTTP_QUERY_RAW_HEADERS_CRLF, nullptr, nullptr, &size, nullptr);
   if (!size) return HTTP_PROTOCOL;
@@ -220,6 +266,7 @@ int receive_head(Work *w) {
     if (!_wcsicmp(name.c_str(), L"Set-Cookie")) continue;
     auto start = line.find_first_not_of(L" \t", colon + 1);
     auto value = start == std::wstring::npos ? L"" : line.substr(start);
+    if (!_wcsicmp(name.c_str(), L"Location")) location = value;
     if (!_wcsicmp(name.c_str(), L"Content-Encoding")) encoded = true;
     if (code != 304 && !_wcsicmp(name.c_str(), L"Content-Length")) {
       wchar_t *end = nullptr;
@@ -235,6 +282,14 @@ int receive_head(Work *w) {
     fields.resize(offset + n);
     WideCharToMultiByte(CP_UTF8, 0, line.c_str(), -1, fields.data() + offset, n, nullptr, nullptr);
     fields.pop_back();
+  }
+  if (nb_is_redirect(code)) {
+    s->head_limit = static_cast<int>(left);
+    if (s->limit >= 0 && expected > 0) {
+      if (expected > s->limit) return HTTP_LIMIT;
+      s->limit -= expected;
+    }
+    return follow(w, code, location);
   }
   if (encoded) expected = -1;
   if (s->limit >= 0 && expected > s->limit) return HTTP_LIMIT;
@@ -291,7 +346,18 @@ DWORD WINAPI run(void *ptr) {
   auto *s = w->slot;
   int code;
   try {
-    code = transfer(w);
+    for (;;) {
+      code = transfer(w);
+      if (code != HTTP_FOLLOW) break;
+      WinHttpCloseHandle(w->request);
+      WaitForSingleObject(w->closed, INFINITE);
+      WinHttpCloseHandle(w->connection);
+      w->request = w->connection = nullptr;
+      w->registered = false;
+      ResetEvent(w->closed);
+      code = wait_for(w, 0);
+      if (code) break;
+    }
   } catch (const std::bad_alloc &) {
     code = HTTP_LIMIT;
   }
@@ -347,7 +413,7 @@ int64_t nb_http_new() {
 
 int64_t nb_http_start(int64_t handle, const uint8_t *text, int32_t size, const uint8_t *body,
                       int32_t length, int32_t limit, int32_t head_limit, int32_t idle,
-                      int32_t total, int32_t) {
+                      int32_t total, int32_t hops, int32_t upload) {
   auto *p = reinterpret_cast<NbHttpPort *>(handle);
   auto *w = new (std::nothrow) Work;
   if (!w || !w->wake || !w->closed) { delete w; return 0; }
@@ -360,6 +426,8 @@ int64_t nb_http_start(int64_t handle, const uint8_t *text, int32_t size, const u
   }
   auto *s = http_slot(p, limit, head_limit, idle, total);
   if (!s) { delete w; return 0; }
+  s->hops = hops;
+  s->upload_left = upload - length;
   s->work = w;
   w->slot = s;
   InterlockedIncrement(&static_cast<Session *>(p->session)->refs);

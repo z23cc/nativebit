@@ -46,17 +46,19 @@ let cancel = send(scope, request, receive).unwrap()
 
 GET 和 DELETE 不能带正文。文本用 `@utf8.encode` 和 [跨块解码](streams.md#resume-and-utf-8)，JSON 校验用 `@http.parse_json_body`。只接受无内嵌凭据的 HTTP(S) URL、合法头名和可打印 ASCII 值。禁止手填 Cookie、Host、Content-Length 等受控字段。默认上传 8 MiB、下载 16 MiB、每侧头 32 KiB，可用 `max_upload`、`max_download`、`max_headers` 按字节调整。默认静默 60 秒，背压期间停计，`total_ms` 默认无限。只记录状态、计数和耗时。
 
+桌面端的 `controlled_redirects` 为 true，默认最多跟随 5 次跳转。`redirects=0`、超过次数或从 HTTPS 降为 HTTP 时返回 Redirect。303 和 POST 的 301、302 改用 GET 并去除正文及其相关头。其余 301、302 和 307、308 原样重发方法和字节。换源时只放行无正文的 GET，调用方的头只保留 Accept。每次重发计入上传限额，响应头和总时限跨跳累计，跳转响应声明的正文长度也占用下载限额。只交付最终响应，Head 不含最终地址。
+
 ### macOS
 
 入口导入 `z23cc/nativebit/platform/desktop_http`，用[桌面服务队列](system.md)创建 `let port = @desktop_http.port(bus)`。启动时在 `run_signal` 传 `services=h => bus.attach(h)`，挂载后才发送。自管循环先处理服务队列，再轮询端口，退出时调用 `port.close()`。每个活动端口只占一个通知名额。每端口默认同时处理 6 个请求，可用 `capacity` 调整，另外按序等待至多 256 个。排队不计时。
 
-每端口共用一个临时 NSURLSession，使用系统代理和信任链，不存储 Cookie、凭据或缓存。上传和下载都报告累计字节。自签名证书验证失败返回 Tls。目前不跟随重定向，遇跳转返回 Redirect，`controlled_redirects` 为 false。取消会中断对应的网络任务，关窗不等后台任务退出。
+每端口共用一个临时 NSURLSession，使用系统代理和信任链，不存储 Cookie、凭据或缓存。上传和下载都报告累计字节。自签名证书验证失败返回 Tls。取消会中断对应的网络任务，关窗不等后台任务退出。
 
 macOS 的 `suspend` 只请求暂停。未读数据达到 1 MiB 后，系统仍可能交付更多数据。端口保留系统交付的 NSData，消费至低于 1 MiB 时恢复读取。未读字节最多 64 MiB，同时受 `max_download` 的剩余额度约束，SSE 只受未读上限约束。超额先交付已接收的前缀，再返回 Limit。大文件宜分块写入磁盘，内置文件目标将在后续提供。
 
 ### Windows
 
-与 [macOS](#macos) 共用 `@desktop_http.port(bus)` 和服务队列。每端口共用一个异步 WinHTTP 会话，采用系统代理和证书校验，禁用 Cookie 和自动认证。上传和下载都有进度。连接超时为 15 秒，归为 Network。证书校验失败返回 Tls，跳转返回 Redirect。
+与 [macOS](#macos) 共用 `@desktop_http.port(bus)` 和服务队列。每端口共用一个异步 WinHTTP 会话，采用系统代理和证书校验，禁用 Cookie 和自动认证。上传和下载都有进度。连接超时为 15 秒，归为 Network。证书校验失败返回 Tls。
 
 每票只发起一个读取操作，长度不超过预读窗口剩余空间。未确认字节达到 1 MiB 就停止读取，消费确认腾出空间后恢复。等候确认期间暂停静默计时，总时限仍然有效。调用取消函数会关闭请求，工作引用保留到 WinHTTP 确认关闭。
 
@@ -64,7 +66,7 @@ macOS 的 `suspend` 只请求暂停。未读数据达到 1 MiB 后，系统仍�
 
 入口导入 `z23cc/nativebit/platform/web_http` 并创建 `@web_http.port()`。在 `web/app.mjs` 用 `import { connectHttp } from "./js/http_client.mjs"`，给 startApp 传 `setup: connectHttp`，按需打包。移除原先按名导出的请求快照和 receive，见 [Web ABI](../platform/web/WEB_ABI.md#6-optional-http-transport)。
 
-Fetch 不存取 Cookie 或缓存，只暴露浏览器可见头。不提供上传进度，带正文时收到响应头前不计静默，可设总时限。默认 `redirects=5`，Web 正数均由浏览器跟随，无法逐跳限制数量、转发头或降级。敏感自定义头建议设 `redirects=0`，遇跳转返回 Redirect。不同源仍受 CORS 限制。
+Fetch 不带 Cookie，默认不使用浏览器缓存，图片请求用 `browser_cache=true` 启用缓存。Fetch 只暴露浏览器可见头。不提供上传进度，带正文时收到响应头前不计静默，可设总时限。默认 `redirects=5`，Web 正数均由浏览器跟随，无法逐跳限制数量、转发头或降级。敏感自定义头建议设 `redirects=0`，遇跳转返回 Redirect。不同源仍受 CORS 限制。
 
 ### 服务器发送事件（SSE）
 

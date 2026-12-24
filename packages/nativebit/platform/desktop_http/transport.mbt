@@ -17,6 +17,7 @@ extern "C" fn start(
   idle : Int32,
   total : Int32,
   redirects : Int32,
+  upload : Int32,
 ) -> Int64 = "nb_http_start"
 
 ///|
@@ -52,7 +53,11 @@ fn Transfer::drain(self : Transfer, info : FixedArray[Int64]) -> Unit {
     3 =>
       Progress({
         uploaded: Some(info[0]),
-        upload_total: Some(self.size),
+        upload_total: if info[0] > self.size {
+          None
+        } else {
+          Some(self.size)
+        },
         downloaded: info[1],
         download_total: if info[2] >= 0L {
           Some(info[2])
@@ -105,7 +110,7 @@ pub fn port(bus : @desktop.Desktop, capacity~ : Int32 = 6) -> @http.Port {
   }
   @http.Port::new(
     {
-      capabilities: { upload_progress: true, controlled_redirects: false, },
+      capabilities: { upload_progress: true, controlled_redirects: true, },
       start: (id, call, offer) => {
         guard bus.handle != 0L else { return Err(Closed) }
         if handle == 0L {
@@ -145,6 +150,7 @@ pub fn port(bus : @desktop.Desktop, capacity~ : Int32 = 6) -> @http.Port {
           call.idle_ms,
           call.total_ms.unwrap_or(0),
           call.redirects,
+          call.max_upload,
         )
         guard slot != 0L else {
           release()

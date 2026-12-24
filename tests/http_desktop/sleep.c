@@ -20,3 +20,11 @@ void loopback_sleep(int32_t us) { usleep(us); }
 
 #define NB_SERVICES_IMPLEMENTATION
 #include "../../platform/common/nb_services.h"
+
+#include "../../platform/common/nb_http.h"
+int32_t loopback_redirect_rules(void) {
+    return nb_redirect(302, 5, true, false, false, "GET", 0, 0) == HTTP_REDIRECT &&
+        nb_redirect(301, 1, true, true, true, "POST", 10, 0) == HTTP_GET &&
+        nb_redirect(302, 1, true, true, true, "PUT", 10, 10) == 0 &&
+        nb_redirect(308, 1, true, true, true, "POST", 10, 9) == HTTP_LIMIT;
+}

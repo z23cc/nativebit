@@ -30,6 +30,7 @@ resume_ids = []
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    other = ""
 
     def log_message(self, format, *args):
         pass
@@ -43,12 +44,43 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
+        if self.path in ("/post303", "/post307", "/cross307"):
+            assert self.rfile.read(int(self.headers["Content-Length"])) == b"abc"
+            if self.path == "/cross307":
+                return self.send(b"", 307, Location=self.other + "/foreign")
+            return self.send(b"", int(self.path[-3:]), Location="target")
+        if self.path == "/target":
+            assert self.headers.get("Content-Type") == "text/plain"
+            return self.send(self.rfile.read(int(self.headers["Content-Length"])))
         assert self.path == "/echo"
         self.send(self.rfile.read(int(self.headers["Content-Length"])), Set_Cookie="test=yes")
 
     def do_GET(self):
         if "Cookie" in self.headers:
             return self.send(b"", 400)
+        if self.path.startswith("/chain/"):
+            count = int(self.path.split("/")[-1])
+            return self.send(b"", 302, Location=str(count-1) if count else "/image")
+        if self.path == "/image":
+            return self.send(bytes.fromhex("89504e470d0a1a0a0000000d494844520000000800000004080600000000000000"),
+                             Content_Type="image/png")
+        if self.path == "/loop":
+            return self.send(b"", 302, Location="/loop")
+        if self.path == "/target":
+            assert self.headers.get("Authorization") == "Bearer test"
+            assert "Content-Type" not in self.headers
+            return self.send(b"ok")
+        if self.path == "/cross":
+            return self.send(b"", 302, Location=self.other + "/foreign")
+        if self.path == "/foreign":
+            assert not any(k in self.headers for k in ("Authorization", "X-Token", "Last-Event-ID", "Cookie"))
+            assert self.headers["Accept"] == "image/png"
+            return self.send(b"ok")
+        if self.path in ("/slow-hop", "/slower-hop"):
+            time.sleep(0.2)
+            return self.send(b"", 302, Location="/slower-hop" if self.path == "/slow-hop" else "/image")
+        if self.path == "/cost":
+            return self.send(b"12345678", 302, Location="/image")
         if self.path == "/unchanged":
             self.send_response(304)
             self.send_header("Content-Length", "5")
@@ -185,14 +217,15 @@ def main():
         subprocess.run([exe, "--cache", "damage"], check=True, env=env, timeout=10)
         assert not list(folder.iterdir())
     with tempfile.TemporaryDirectory() as tmp, Server(("127.0.0.1", 0), Handler) as server, \
-            Server(("127.0.0.1", 0), Handler) as tls:
+            Server(("127.0.0.1", 0), Handler) as tls, Server(("127.0.0.1", 0), Handler) as other:
+        Handler.other = f"http://127.0.0.1:{other.server_port}"
         key, cert = Path(tmp) / "key.pem", Path(tmp) / "cert.pem"
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
                         "-subj", "/CN=127.0.0.1", "-keyout", key, "-out", cert], check=True, stderr=subprocess.PIPE)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(cert, key)
         tls.socket = context.wrap_socket(tls.socket, server_side=True)
-        for host in (server, tls):
+        for host in (server, tls, other):
             threading.Thread(target=host.serve_forever, daemon=True).start()
         try:
             subprocess.run([exe, str(server.server_port), str(tls.server_port)], check=True, timeout=45)
@@ -203,6 +236,7 @@ def main():
         finally:
             server.shutdown()
             tls.shutdown()
+            other.shutdown()
 
 
 if __name__ == "__main__":

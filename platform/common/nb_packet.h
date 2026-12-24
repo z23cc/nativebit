@@ -119,7 +119,7 @@ inline int32_t validate(const uint8_t *base, int32_t base_len, const uint8_t *ex
       return NB_SUBMIT_UNSUPPORTED_FEATURE;
     }
     const uint64_t bytes = nb_sidecar_expected_bytes(&sh);
-    if (sh.flags != 0 || !nb_sidecar_table_allowed(&sh) ||
+    if ((sh.flags != 0) != ((sh.required_caps & NB_CAP_VISUAL) != 0) || !nb_sidecar_table_allowed(&sh) ||
         sh.frame_id != h.frame_id ||
         sh.entry_count > h.cmd_count || sh.total_bytes != bytes ||
         bytes != static_cast<uint64_t>(extra_len)) {
@@ -142,7 +142,8 @@ inline int32_t validate(const uint8_t *base, int32_t base_len, const uint8_t *ex
     }
   }
   uint32_t entry_index = 0;
-  uint32_t caps = 0;
+  if (!nb_validate_effects(nb_effects(extra,packet.sidecar), packet.commands,h.cmd_count)) return NB_SUBMIT_RETRY;
+  uint32_t caps = packet.sidecar.flags ? NB_CAP_VISUAL : 0;
   uint32_t rounded = 0;
   uint32_t turned = 0;
   uint32_t next_stop = 0;

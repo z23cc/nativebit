@@ -141,4 +141,34 @@ fn fonts_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
       |> ignore
     },
   )
+  d.section(
+    sc,
+    page,
+    "Text shadows",
+    "A sharp offset and a soft glow on the last word.",
+    body => {
+      let title = ui.text(sc, body, () => "Light and shade", size=31, color=p => {
+        p.text_primary
+      })
+      let low = () => {
+        @engine.Shadow::new(ui.palette.get().border, offset_y_pt=2)
+      }
+      ui.driver.bind_text_shadows(title, () => [low()], runs=() => {
+        [
+          (
+            @engine.TextRun::new(10, 15),
+            [
+              low(),
+              @engine.Shadow::new(
+                ui.palette.get().accent,
+                blur_pt=4,
+                offset_y_pt=3,
+              ),
+            ],
+          ),
+        ]
+      })
+      |> ignore
+    },
+  )
 }

@@ -353,6 +353,8 @@ int Target::submit(const Packet &p, bool spill) {
   if (h0.viewport_w_px != unsigned(w) || h0.viewport_h_px != unsigned(h)) return NB_SUBMIT_NEED_FULL;
   if (p.sidecar.required_caps & ~caps) return NB_SUBMIT_UNSUPPORTED_FEATURE;
   if (!ready()) return NB_SUBMIT_RETRY;
+  size_t used = 0;
+  uint32_t room = 4U << 20;
   std::vector<NbQuad> prepared;
   std::unordered_map<unsigned, unsigned> additional;
   if (p.sidecar.required_caps & (NB_CAP_STROKES | NB_CAP_GROUP | NB_CAP_R8_ICON_ATLAS)) {
@@ -398,6 +400,7 @@ int Target::submit(const Packet &p, bool spill) {
   nb_damage::Frame next;
   next.header = h0;
   bool partial = nb_damage::bounded(h0) && !p.sidecar.entry_count;
+  if (partial) next.capture_effects(nb_effects(p.extra,p.sidecar));
   for (unsigned i = 0; i < h0.cmd_count; ++i) {
     auto cmd = record<NbCmdWire>(p.commands, i);
     if (cmd.tag == NB_CMD_DRAW_SHAPE) {
@@ -410,13 +413,18 @@ int Target::submit(const Packet &p, bool spill) {
         std::memcpy(prepared.data(), p.quads, h0.quad_count * sizeof(NbQuad));
       }
       if (!gpu.glyphs.append(it->second, cmd, h0.scale_factor, prepared, text[i],
-                             partial ? &next.ink[i] : nullptr, next, spill)) {
+                             partial ? &next.ink[i] : nullptr, next, spill, nb_effects_at(nb_effects(p.extra,p.sidecar),i), room,used)) {
         gpu.glyphs.reset(true);
         ++gpu.glyphs.evictions;
         return spill ? NB_SUBMIT_RETRY : submit(p, true);
       }
     }
     if (partial) next.commands.push_back(cmd);
+  }
+  auto &tiles = gpu.glyphs.tiles;
+  while (tiles.size() > used) {
+    glDeleteTextures(1,&tiles.back().texture);
+    tiles.pop_back();
   }
   Rect region = next.viewport();
   if (partial) {

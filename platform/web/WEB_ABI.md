@@ -455,7 +455,7 @@ points at a `DRAW_SHAPE`. It never draws the fill over the wrong thing.
 | Entries | 48 each | As before, in command order. |
 | Stops | 8 each | `f32` offset, `u32` colour as RGBA8 with red in the low byte. |
 
-`total_bytes` is `32 + 48 * entry_count + 8 * stop_count`. The entry points at a
+`total_bytes` is `32 + 48 * entry_count + 8 * stop_count + 32 * visual_count`. The entry points at a
 `DRAW_QUAD_RANGE` of one quad with a width and a height above zero, or at a
 `DRAW_SHAPE`. `required_caps` has bit `16` exactly when an entry lies on a border
 or on text.
@@ -750,3 +750,16 @@ Its compressed matrix has f32 brightness b and contrast c (p5, p6 in 0..8)
 and grayscale g (p7 in 0..1). p8 and p9 are zero. For straight sRGB x, apply
 `clamp((b * mix(x, dot(x, [0.2126, 0.7152, 0.0722]), g) - 0.5) * c + 0.5, 0, 1)`
 and keep alpha. Ordinary surfaces still have p4..9 zero.
+
+### Visual records
+
+Bit 8192 (`NB_CAP_VISUAL`) is set exactly when the u16 at byte 6 of NBEX
+is nonzero. It counts up to 4096 records of 32 bytes after the stop table,
+ordered by command ordinal. Absent records leave the packet unchanged.
+The first two u32 words are command ordinal and operation.
+
+Operation 1 requires DRAW_SHAPE. The other words are u32 UTF-16 start and
+exclusive end, packed RGBA8, then f32 sigma, x offset and y offset in pixels.
+Ranges are nonempty, ordered and disjoint except for up to four consecutive
+copies of one range in front-to-back order. Sigma is in [0,100] and offsets
+in [-16384,16384]. Check every field even when the optional Web hook is absent.

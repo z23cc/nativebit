@@ -1,4 +1,4 @@
-import { drawBlur, fillWithBlur, readBlurs, reuseBlurs } from "./nb_backdrop_blur.mjs";
+import { kernel, blurRows, drawBlur, fillWithBlur, readBlurs, reuseBlurs } from "./nb_backdrop_blur.mjs";
 import { fillPath } from "./nb_box_fill.mjs";
 import { drawStrokes, sameStrokes } from "./nb_strokes.mjs";
 import { surface_nearest, decodeExt, decodeFrame, unpackU16Bytes } from "./nb_wire.mjs";
@@ -323,7 +323,9 @@ function paintList(frame, entries, shaper, surfaceFor) {
     } else if (tag === drawShape) {
       const box = shapeBounds(command, shaper.get(words[1]));
       if (!box) return null;
-      items.push({ box, clip, values: entry ? [...words, ...flat(entry.fill)] : words.slice() });
+      const values = entry ? [...words, ...flat(entry.fill)] : words.slice();
+      command.damage?.(box,values);
+      items.push({ box, clip, values });
     } else {
       let paint = entry?.fill ? flat(entry.fill) : !entry || entry.strokes ? [] : entry.p;
       if (entry?.kind === surfaceQuad) {
@@ -420,7 +422,7 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects) {
   // What `drawBlur` made of the blurs in the accepted frame.
   let keptBlurs = noBlurs;
   const staging = makeCanvas(1, 1);
-  const main = staging.getContext("2d"), effects = boxEffects?.(makeCanvas);
+  const main = staging.getContext("2d"), effects = boxEffects?.(makeCanvas, shaper, shapeBounds, kernel, blurRows);
   let ctx = main;
   let maskAtlas, colorAtlas, tintScratch, tintCtx, surfaceScratch, surfaceCtx;
   makeScratch();
@@ -899,7 +901,13 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects) {
           groupDepth = -1;
         }
       } else if (tag === drawShape) {
-        if (visible()) paintShape(command, entry?.fill);
+        if (visible()) {
+          if (command.ink) {
+            const dest = ctx;
+            effects.text(dest, command, target => { ctx = target; paintShape(command, entry?.fill); });
+            ctx = dest;
+          } else paintShape(command, entry?.fill);
+        }
       } else if (tag === drawQuadRange) {
         const q = quads[words[1]];
         const hole = holes?.get(i);
@@ -946,7 +954,7 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects) {
     let ext;
     try {
       frame = decodeFrame(unpackU16Bytes(basePacked, baseLength));
-      ext = extLength === 0 ? null : decodeExt(unpackU16Bytes(extPacked, extLength));
+      ext = extLength === 0 ? null : decodeExt(unpackU16Bytes(extPacked, extLength),effects,frame);
     } catch (error) {
       if (!(error instanceof RangeError)) throw error;
       return error.submitResult ?? retry;

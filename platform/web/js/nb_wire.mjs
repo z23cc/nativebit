@@ -96,17 +96,32 @@ export function decodeFrame(bytes) {
 // The capability an entry of each kind needs. Bits 16 and 32 have no kind of their own; 128 and
 // kind 6 are not read.
 const kindCaps = { 1: 1, 2: 2, 3: 4, 4: 8, 5: 64, 7: 256, 8: 512, 9: 1024, 10: 2048 };
-const knownCaps = 8063;
+const knownCaps = 16255;
 // How large the numbers of a turn may be, WEB_ABI.md, "Turned nodes".
 const turnLimits = [64, 64, 64, 64, 1e9, 1e9, 2 ** 24, 2 ** 24, 2 ** 25, 2 ** 25];
 
-export function decodeExt(bytes) {
+export function decodeExt(bytes, effects, frame) {
   const { u, f, short } = reader(bytes, 0x5845424e, 32);
   const caps = u(12), count = u(20), stopCount = u(28), entries = [], table = 32 + count * 48;
   check((caps & ~knownCaps) === 0, "unsupported render caps", 4);
-  check(!short(6) && (!stopCount || caps & 264) && u(24) === bytes.length && bytes.length === table + stopCount * 8,
+  const n = short(6);
+  check(n <= 4096 && !!n === !!(caps & 8192) && (!stopCount || caps & 264) && u(24) === bytes.length && bytes.length === table + stopCount * 8 + n*32,
     "invalid NBEX length or reserved bits");
-  let previous = -1, observed = 0, nextStop = 0, strokeRoom = maxFrameStrokes;
+  if (n) {
+    effects?.reset?.();
+    let prev = -1, a = 0, b = 0, layers = 0;
+    for (let at = bytes.length - n*32; at < bytes.length; at += 32) {
+      const i = u(at), c = frame?.commands[i], start = u(at+8), end = u(at+12);
+      const s = f(at+20), dx = f(at+24), dy = f(at+28);
+      if (i !== prev || start >= b) layers = 0;
+      check(c?.tag === 3 && i >= prev && u(at+4) === 1 && start < end && s >= 0 && s <= 100 &&
+        Math.abs(dx) <= 16384 && Math.abs(dy) <= 16384 && (!layers || (start === a && end === b)) &&
+        ++layers <= 4, "invalid visual record");
+      effects?.ink?.(c,start,end,u(at+16),s,dx,dy);
+      prev = i; a = start; b = end;
+    }
+  }
+  let previous = -1, observed = caps & 8192, nextStop = 0, strokeRoom = maxFrameStrokes;
   // The numbers and stops of a box fill, WEB_ABI.md, "Box fills". A broken one is refused for good.
   function readFill(p, floats) {
     const shape = p[0] & 255, length = p[0] >>> 8, numbers = floats.slice(2, 7), [, a, b, c, d] = numbers;

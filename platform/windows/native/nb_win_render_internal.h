@@ -7,6 +7,8 @@
 #include <dwrite_3.h>
 #include <wrl/client.h>
 #include <vector>
+#include <memory>
+#include "../../common/nb_visual.h"
 
 struct NbWinPick {
   const wchar_t *name = nullptr;
@@ -25,6 +27,11 @@ extern "C" int32_t nb_win_app_outline(int64_t, const uint16_t *, int32_t, const 
 extern "C" int32_t nb_win_font_state(int64_t, uint32_t);
 extern "C" void nb_win_publish_fonts(int64_t);
 
+struct NbWinInk {
+  Microsoft::WRL::ComPtr<ID3D11Texture2D> tex;
+  Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;
+  int w = 0, h = 0;
+};
 struct NbWinAtlasQuad {
   Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> view;
   float rect[4]{};
@@ -32,6 +39,8 @@ struct NbWinAtlasQuad {
   float texel = 0.0f; // the size of one in `uv`; around the quad they are clear
   bool color = false;
   uint32_t tint = 0;
+  std::shared_ptr<std::vector<uint8_t>> coverage;
+  bool shadow = false;
   bool own_tint = false; // from a range with a color of its own, not from the command
 };
 
@@ -41,7 +50,8 @@ int32_t nb_win_dwrite_check_shape(const NbWinAppContext *app, const NbCmdWire &c
 int32_t nb_win_dwrite_check_icon(const NbWinAppContext *app, uint32_t id, uint32_t epoch);
 bool nb_win_dwrite_shape_quads(NbWinAppContext *app, ID3D11Device *device,
                                ID3D11DeviceContext *context, const NbCmdWire &cmd, float scale,
-                               std::vector<NbWinAtlasQuad> &out);
+                               std::vector<NbWinAtlasQuad> &out, NbEffects effects, uint32_t &room,
+                               std::vector<NbWinInk> &tiles, size_t &used);
 bool nb_win_dwrite_icon_quad(NbWinAppContext *app, ID3D11Device *device,
                              ID3D11DeviceContext *context, uint32_t id, NbWinAtlasQuad &out);
 

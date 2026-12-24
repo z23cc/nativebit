@@ -270,6 +270,7 @@ void main() {
   if (mode == 2) {
     vec2 uv = radii.xy + clamp((p - rect.xy)/rect.zw, 0.0, 1.0)*radii.zw;
     vec4 sampleColor = textureLod(image, uv / vec2(textureSize(image, 0)), 0.0);
+    if (colors.y == 4u) { pixel = premul(rgba(colors.x),sampleColor.r * lineWidth * mask); return; }
     float a = sampleColor.a;
     vec4 fg = colors.y == 0u && fillCount > 0 ? gradient(p - textOrigin) : rgba(colors.x);
     if (colors.y >= 2u) {

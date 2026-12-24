@@ -140,6 +140,7 @@ typedef struct {
 } NbPendingBlit;
 
 @interface NbUploadSlot : NSObject
+@property(nonatomic, strong) NSMutableArray<id<MTLTexture>> *inkTiles;
 @property(nonatomic, strong) id<MTLBuffer> quadBuffer;
 @property(nonatomic, strong) id<MTLBuffer> strokeBuffer;
 @property(nonatomic, strong) id<MTLBuffer> glyphBuffer;
@@ -465,7 +466,7 @@ BOOL nb_atlas_lookup_or_rasterize(
     NSMutableArray<NbAtlasPage *> *transientMonoPages,
     NSMutableArray<NbAtlasPage *> *transientColorPages,
     NSMutableDictionary<NSString *, NSValue *> *transientGlyphCache,
-    NbCachedGlyph *outGlyph);
+    NSData **coverage, NbCachedGlyph *outGlyph);
 
 BOOL nb_atlas_lookup_or_rasterize_icon(
     NbResourceDomain *domain,

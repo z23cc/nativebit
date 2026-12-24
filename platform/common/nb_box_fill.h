@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "nb_wire.h"
+#include "nb_visual.h"
 
 // The shaders take this as their constant buffer as it is, so it has the layout of
 // { float4 f; float f4; uint shape; uint count; uint on_border; float4 offsets[2];
@@ -27,7 +28,7 @@ NB_STATIC_ASSERT(sizeof(NbBoxFill) == 192, "NbBoxFill must be 192 bytes");
 
 // Where the stop table must end for this header, in 64 bits so that no count overflows.
 static inline uint64_t nb_sidecar_expected_bytes(const NbSidecarHeader *header) {
-  return (uint64_t)sizeof(NbSidecarHeader) +
+  return (uint64_t)sizeof(NbSidecarHeader) + header->flags * sizeof(NbVisual) +
          (uint64_t)header->entry_count * (uint64_t)sizeof(NbSidecarEntry) +
          (uint64_t)header->stop_count * (uint64_t)sizeof(NbSidecarStop);
 }

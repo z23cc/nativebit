@@ -227,6 +227,34 @@ export async function checkRender(scale) {
   check(inspection.damage.full === 2 && inspection.damage.last.kind === "full",
     "shadow and surface replay must repaint the full frame");
 
+  {
+    const { boxEffects } = await import("/platform/web/box_effects.mjs");
+    const target = document.createElement("canvas"), fonts = createShaper();
+    const draw = createRenderer(target,fonts,undefined,boxEffects);
+    const mm = fonts.imports.shape_paragraph("MM",30,-1,1);
+    const f = encodeFrame([[0,0,0,160*scale,120*scale],[3,mm,0,1,0,0,0xffffffff,65535],[1]],[]);
+    const e = new Uint32Array([0x5845424e,0x30001,1,8192,0,0,128,0,
+      1,1,0,1,red,0,0,bits(50),1,1,0,1,0xff00ff00,0,0,bits(105),1,1,1,2,blue,bits(2),0,bits(50)]);
+    const plain = createRenderer(document.createElement("canvas"),fonts);
+    check(!submit(plain,f,e),"text without optional Web effects");
+    for (const dx of [0,0,NaN,75]) {
+      e[14] = bits(dx);
+      const status = submit(draw,f,e);
+      if (!Number.isFinite(dx)) { check(status===2,"invalid shadow"); continue; }
+      check(!status,"text shadow refused");
+      const ink = read(target);
+      const counts = [0,0,0];
+      for (let y=50*scale; y<160*scale; ++y) for (let x=0; x<target.width; ++x) {
+        const p = (y*target.width+x)*4;
+        if (!ink[p+3]) continue;
+        check(y<120*scale,"shadow escaped clip");
+        if (ink[p]>20) check((x>=70*scale)===!!dx,"stale shadow");
+        for (let j=0; j<3; j++) if (ink[p+j]>20) counts[j]++;
+      }
+      check(counts.every(n=>n>5),"missing shadow "+counts);
+    }
+  }
+
   // Same horizontal cut as platform/common/tests/shadow_pixels.h.
   {
     const target = document.createElement("canvas"), draw = createRenderer(target, createShaper());

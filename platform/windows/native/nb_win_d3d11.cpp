@@ -540,6 +540,10 @@ float4 ps_glyph(Varying input) : SV_Target {
   float2 p = to_flat(input.pos.xy, turn_count);
   float4 texel = image.Sample(linear_clamp, atlas_uv(p, q));
   float opacity = q.opacity * clip_mask(input.pos.xy);
+  if (q.mode == 2u) {
+    float4 fg = unpack_rgba(q.fill);
+    return float4(linear_rgb(fg.rgb),1) * (fg.a * texel.r * opacity);
+  }
   if (q.mode != 0u) {
     return texel * opacity;
   }
@@ -892,6 +896,7 @@ struct Shaders {
 } // namespace
 
 struct NbWinD3D11State {
+  std::vector<NbWinInk> tiles;
   ComPtr<ID3D11Device> device;
   ComPtr<ID3D11DeviceContext> context;
   Shaders shaders[2]; // the second for what is in a turned group, made for the first one
@@ -1091,6 +1096,7 @@ bool mark_device_result(NbWinAppContext *app, HRESULT hr) {
       ++app->device_gen;
       d.context->ClearState();
       d.surfaces.clear();
+      d.tiles.clear();
       nb_win_dwrite_on_device_reset(app);
     }
     return false;
@@ -1170,7 +1176,7 @@ void append_atlas(std::vector<DrawInstance> &draws, const NbWinAtlasQuad &atlas,
   }
   draw.quad.fill_rgba = color;
   draw.opacity = alpha;
-  draw.mode = atlas.color ? 1U : 0U;
+  draw.mode = atlas.shadow ? 2U : atlas.color ? 1U : 0U;
   std::copy_n(atlas.uv, 4, draw.uv);
   if (turned && draw.uv[2] > draw.uv[0] && draw.uv[3] > draw.uv[1]) {
     // Half a texel into the clear ones around it, where ink up to the edge fades out.
@@ -1252,6 +1258,8 @@ bool prepare_draws(NbWinAppContext *app, const Packet &p, FrameDraws &frame,
   auto &d = *app->d3d;
   D3D11_RECT scissors[kMaxClipDepth + 1]{
       {0, 0, static_cast<LONG>(p.header.viewport_w_px), static_cast<LONG>(p.header.viewport_h_px)}};
+  size_t used = 0;
+  uint32_t room = 4U << 20;
   size_t group_depth = 0;
   NbClipUniform group_parent{};
   DrawInstance group{};
@@ -1321,7 +1329,7 @@ bool prepare_draws(NbWinAppContext *app, const Packet &p, FrameDraws &frame,
     if (cmd.tag == NB_CMD_DRAW_SHAPE) {
       glyphs.clear();
       if (!nb_win_dwrite_shape_quads(app, d.device.Get(), d.context.Get(), cmd,
-                                     p.header.scale_factor, glyphs)) {
+                                     p.header.scale_factor, glyphs, nb_effects_at(nb_effects(p.extra, p.sidecar), i), room, d.tiles, used)) {
         return false;
       }
       const auto fill_index = static_cast<uint32_t>(frame.fills.size());
@@ -1426,6 +1434,7 @@ bool prepare_draws(NbWinAppContext *app, const Packet &p, FrameDraws &frame,
     }
     batch_draw(frame, first, Quad, {}, scissor, clip);
   }
+  d.tiles.resize(used);
   return true;
 }
 
@@ -1571,6 +1580,7 @@ bool capture(NbWinAppContext *app, const Packet &p, nb_damage::Frame &next) {
   next.header = p.header;
   next.epochs.device = app->device_gen.load();
   next.epochs.color = kColor;
+  next.capture_effects(nb_effects(p.extra, p.sidecar));
   if (p.sidecar.required_caps & NB_CAP_OFFSCREEN_SURFACE) next.revision.resize(p.header.cmd_count);
   next.commands.resize(p.header.cmd_count);
   next.ink.resize(p.header.cmd_count);

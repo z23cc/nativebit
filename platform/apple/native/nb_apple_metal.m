@@ -591,6 +591,10 @@ fragment float4 nb_glyph_fragment(
   if (clip_mask <= 0.0f) {
     discard_fragment();
   }
+  if (in.is_color == 3u) {
+    float a = atlasTex.sample(atlasSampler, in.uv).r * in.color_srgb.a * in.opacity * clip_mask;
+    return float4(srgb_to_linear(in.color_srgb.rgb) * a, a);
+  }
   if (in.is_color == 0u) {
     float4 color = float4(srgb_to_linear(in.color_srgb.rgb), in.color_srgb.a);
     return shade_glyph(atlasTex.sample(atlasSampler, in.uv).r, color, in.opacity * clip_mask);
@@ -1125,7 +1129,7 @@ BOOL nb_metal_init_pipelines(NbAppContext *app) {
     sfdesc.colorAttachments[0].alphaBlendOperation = MTLBlendOperationAdd;
     app.surfacePSO = nb_metal_pipeline(app, lib, sfdesc, @"nb_surface_vertex", @"nb_surface_fragment");
     if (app.surfacePSO != nil) {
-      caps |= NB_CAP_OFFSCREEN_SURFACE | NB_CAP_SURFACE_TILE | NB_CAP_GROUP | NB_CAP_PICTURE_MATRIX;
+      caps |= NB_CAP_OFFSCREEN_SURFACE | NB_CAP_SURFACE_TILE | NB_CAP_GROUP | NB_CAP_PICTURE_MATRIX | NB_CAP_VISUAL;
     }
     // Its pipelines wait for the first blur. Should they fail then, the panels stay flat.
     caps |= NB_CAP_BACKDROP_BLUR;
@@ -1411,7 +1415,7 @@ static NbDamageFrame *nb_prepare_damage(
   NbDamageFrame *next = [NbDamageFrame new];
   next.packet = [NSData dataWithBytes:base length:hdr.total_bytes];
   next.ink = [NSMutableData dataWithLength:sizeof(NbDamageRect) * hdr.cmd_count];
-  if (sc.entry_count)
+  if (sc.entry_count || sc.flags)
     next.extensions = [NSData dataWithBytes:sidecar + sizeof(sc) length:sc.total_bytes - sizeof(sc)];
   if (sc.required_caps & NB_CAP_OFFSCREEN_SURFACE)
     next.revisions = [NSMutableData dataWithLength:sizeof(uint64_t) * hdr.cmd_count];
@@ -1424,7 +1428,7 @@ static NbDamageFrame *nb_prepare_damage(
             domain.iconEpoch, domain.atlasEvictions},
       (const NbCmdWire *)(bytes + hdr.cmd_offset), (const NbQuad *)(bytes + hdr.quad_offset),
       entries, sc.entry_count, entries ? (const NbSidecarStop *)(entries + sc.entry_count) : NULL,
-      ink, revisions};
+      ink, revisions, {(sc.flags ? (const uint8_t *)next.extensions.bytes + next.extensions.length - sc.flags * sizeof(NbVisual) : NULL), sc.flags}};
   if (!nb_damage_eligible(f)) return nil;
   next.view = f;
   for (NSNumber *key in surfaces) revisions[key.unsignedIntValue] = surfaces[key].revision;
@@ -1584,7 +1588,7 @@ static int32_t nb_validate_ext_packet(
   if (sh.version != NB_SIDECAR_VERSION) {
     return NB_SUBMIT_UNSUPPORTED_FEATURE;
   }
-  if (sh.flags != 0U ||
+  if ((sh.flags != 0) != ((sh.required_caps & NB_CAP_VISUAL) != 0) ||
       !nb_sidecar_table_allowed(&sh)) {
     return NB_SUBMIT_RETRY;
   }
@@ -1644,7 +1648,8 @@ static int32_t nb_validate_ext_packet(
   int32_t clip_depth = 0;
   int32_t rounded_depth = 0;
   int32_t turn_depth = 0, grouped = 0, groups = 0;
-  uint32_t seen_caps = 0U;
+  if (!nb_validate_effects(nb_effects(sidecar_bytes, sh), cmd_base, out_base_hdr->cmd_count)) return NB_SUBMIT_RETRY;
+  uint32_t seen_caps = sh.flags ? NB_CAP_VISUAL : 0U;
   uint32_t prev_ordinal = 0U;
   uint32_t next_stop = 0U;
   uint32_t frame_strokes = 0U;
@@ -2174,6 +2179,8 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
   NbAtlasPageState *savedMonoStates = NULL;
   NbAtlasPageState *savedColorStates = NULL;
 
+  uint32_t room = 4U << 20;
+  NSUInteger tiles = 0;
   NbGlyphInstance *glyphs = NULL;
   int32_t glyphCount = 0;
   int32_t glyphCap = 0;
@@ -2264,6 +2271,8 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
         break;
       }
 
+      NbEffects fx = nb_effects_at(nb_effects(sidecar_bytes, sc_hdr), ci);
+      NSMutableData *ink = fx.n ? [NSMutableData data] : nil;
       int32_t span_start = glyphCount;
       uint32_t end_line = line_start + line_count;
       for (uint32_t li = line_start; li < end_line; li++) {
@@ -2288,7 +2297,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
           }
           CGGlyph *rg = (CGGlyph *)malloc((size_t)rc * sizeof(CGGlyph));
           CGPoint *rp = (CGPoint *)malloc((size_t)rc * sizeof(CGPoint));
-          BOOL colored = para.colorCount > 0;
+          BOOL colored = para.colorCount > 0 || fx.n;
           CFIndex *rs = colored ? (CFIndex *)malloc((size_t)rc * sizeof(CFIndex)) : NULL;
           if (rg == NULL || rp == NULL || (colored && rs == NULL)) {
             free(rg);
@@ -2310,6 +2319,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
           if (instance) font_prefix = [font_prefix stringByAppendingFormat:@"#%@", instance];
           for (CFIndex gi = 0; gi < rc; gi++) {
             NbCachedGlyph cg;
+            NSData *mask = nil;
             if (!nb_atlas_lookup_or_rasterize(
                     domain,
                     run_font,
@@ -2326,7 +2336,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
                     transientMonoPages,
                     transientColorPages,
                     transientGlyphCache,
-                    &cg)) {
+                    fx.n ? &mask : NULL, &cg)) {
               abort_result = NB_SUBMIT_RETRY;
               break;
             }
@@ -2360,6 +2370,10 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
               // The `…` of a cut line sits past the shown text and takes its last color.
               int32_t shown = ln->utf16_start + MAX(ln->utf16_len, 1) - 1;
               int32_t at = (int32_t)MIN(rs[gi], (CFIndex)shown);
+              if (mask) {
+                NbInkGlyph g = {mask.bytes, cg.tex_w, cg.tex_h, (uint32_t)at, gx, gy};
+                [ink appendBytes:&g length:sizeof(g)];
+              }
               if (at < tint.start || at >= tint.end) {
                 tint = nb_color_range_at(para, at, color_rgba, &own_tint);
               }
@@ -2384,6 +2398,31 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
       if (abort_result != NB_SUBMIT_ACCEPTED) {
         break;
       }
+      if (ink.length) {
+        if (!slot.inkTiles) slot.inkTiles = [NSMutableArray array];
+        if (glyphCap - glyphCount < (int32_t)fx.n) {
+          glyphCap = glyphCount + (int32_t)fx.n;
+          void *grown = realloc(glyphs,(size_t)glyphCap*sizeof(*glyphs));
+          if (!grown) { abort_result = NB_SUBMIT_RETRY; break; }
+          glyphs = grown;
+        }
+        for (uint32_t j = 0; j < fx.n; ++j) {
+          NbVisual e = nb_effect(fx, j);
+          NbInkTile t = nb_ink_tile(e, ink.bytes, ink.length/sizeof(NbInkGlyph), &room);
+          if (!t.pixels) continue;
+          id<MTLTexture> tex = tiles < slot.inkTiles.count ? slot.inkTiles[tiles] : nil;
+          if (tex.width != (NSUInteger)t.w || tex.height != (NSUInteger)t.h) {
+            tex = [app.device newTextureWithDescriptor:[MTLTextureDescriptor
+                texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:t.w height:t.h mipmapped:NO]];
+            if (tex) slot.inkTiles[tiles] = tex;
+          }
+          [tex replaceRegion:MTLRegionMake2D(0,0,t.w,t.h) mipmapLevel:0 withBytes:t.pixels bytesPerRow:t.w];
+          free(t.pixels);
+          if (!tex) continue;
+          memmove(glyphs + span_start + 1, glyphs + span_start, (size_t)(glyphCount++ - span_start)*sizeof(*glyphs));
+          glyphs[span_start] = (NbGlyphInstance){t.x,t.y,t.width,t.height,0,0,1,1,e.color,node_opacity,3,(uint32_t)tiles++};
+        }
+      }
       cmdSpans[ci].glyph_start = span_start;
       cmdSpans[ci].glyph_count = glyphCount - span_start;
     }
@@ -2392,6 +2431,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
       break;
     }
 
+    while (slot.inkTiles.count > tiles) [slot.inkTiles removeLastObject];
     // Phase A1b: expand NB_EXT_ICON_QUAD entries into R8 icon instances
     if (has_sidecar && (sc_hdr.required_caps & NB_CAP_R8_ICON_ATLAS) != 0U) {
       for (uint32_t ei = 0; ei < sc_hdr.entry_count; ei++) {
@@ -3016,7 +3056,8 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
                    glyphs[run_end].page_index == cur_page) {
               run_end++;
             }
-            id<MTLTexture> atlasTex = nb_resolve_atlas_texture(
+            if (tiles) [enc setFragmentSamplerState:(cur_color == 3 || clipUniform.turns) ? app.iconSampler : app.glyphSampler atIndex:0];
+            id<MTLTexture> atlasTex = cur_color == 3 ? slot.inkTiles[cur_page] : nb_resolve_atlas_texture(
                 domain,
                 transientMonoPages,
                 transientColorPages,

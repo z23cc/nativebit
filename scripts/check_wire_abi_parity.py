@@ -721,6 +721,7 @@ def main() -> int:
         ("NB_CAP_BACKDROP_BLUR", "host_cap_backdrop_blur"),
         ("NB_CAP_STROKES", "host_cap_strokes"),
         ("NB_CAP_PICTURE_MATRIX", "host_cap_picture_matrix"),
+        ("NB_CAP_VISUAL", "host_cap_visual"),
         ("NB_CAP_GROUP", "host_cap_group"),
         ("NB_EXT_GROUP", "ext_kind_group"),
         ("NB_CAP_SHADOW", "host_cap_shadow"),

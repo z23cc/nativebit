@@ -822,6 +822,7 @@ pub fn SceneDriver::bind_record_key(Self, NodeHandle, () -> UInt64?) -> Bool
 pub fn SceneDriver::bind_squiggles(Self, NodeHandle, () -> Array[@engine.CodeDecoration]) -> Unit
 pub fn SceneDriver::bind_strokes(Self, NodeHandle, () -> Array[@engine.Stroke]) -> Bool
 pub fn SceneDriver::bind_text_marks(Self, Scope, () -> Array[(@engine.StableId, Int32, Int32, @nativebit.Color)]) -> Unit
+pub fn SceneDriver::bind_text_shadows(Self, NodeHandle, () -> Array[@engine.Shadow], runs? : () -> Array[(@engine.TextRun, Array[@engine.Shadow])]) -> Bool
 pub fn SceneDriver::bind_video(Self, NodeHandle, NodeHandle, MediaPort, () -> MediaWish) -> Media
 pub fn SceneDriver::bind_window(Self, UInt32, dialogs? : &@host.DialogPort) -> Bool
 pub fn SceneDriver::blur_cost(Self) -> @engine.BlurCost

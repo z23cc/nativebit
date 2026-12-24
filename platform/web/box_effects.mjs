@@ -1,9 +1,71 @@
 // Optional startApp hook. One transparent layer per renderer, reused across sibling groups.
-export function boxEffects(makeCanvas) {
-  let layer, transform, target;
+export function boxEffects(makeCanvas, shaper, bounds, kernel, blurRows) {
+  let layer, transform, target, room, used;
+  // WebKit can defer sampling a canvas until the other shadows have been painted.
+  const slots = [];
+  function scratch(w,h) {
+    const old = slots[used];
+    return slots[used++] = old?.canvas.width === w && old.canvas.height === h ? old : makeCanvas(w,h).getContext("2d");
+  }
   return {
+    reset() { slots.length = used ?? 0; used = 0; room = 4194304; },
+    ink(c,start,end,color,s,dx,dy) {
+      (c.ink ??= []).push([start,end,color,s,dx,dy]);
+      c.damage ??= (box,values) => {
+        let d = 0;
+        for (const row of c.ink) {
+          d = Math.max(d, 4*row[3] + Math.max(Math.abs(row[4]),Math.abs(row[5])) + 2);
+          values.push(...row);
+        }
+        d = Math.ceil(d);
+        box.x -= d; box.y -= d; box.w += d*2; box.h += d*2;
+      };
+    },
+    text(dest, c, draw) {
+      const {words, floats, scale} = c, shape = shaper.get(words[1]), box = bounds(c,shape);
+      if (!box?.w || box.w*box.h > room || Math.max(box.w,box.h)>8192) return draw(dest);
+      const {x,y,w,h} = box;
+      room -= w*h;
+      const source = scratch(w,h);
+      source.setTransform(1,0,0,1,-x,-y);
+      source.clearRect(x,y,w,h);
+      draw(source);
+      const alpha = source.getImageData(0,0,w,h).data;
+      dest.save();
+      dest.globalAlpha = 1;
+      for (const [start,end,color,s,dx,dy] of c.ink.toReversed()) {
+        let step = 1;
+        while (step<16 && s>step*4) step*=2;
+        const pad = Math.ceil(3*s)+step, cols = Math.ceil((w+2*pad)/step), rows = Math.ceil((h+2*pad)/step);
+        if (cols*rows > room || Math.max(cols,rows)>8192) continue;
+        room -= cols*rows;
+        const plane = new Float32Array(cols*rows), line = shape.lines[words[2]];
+        const cells = shaper.cellsOf(line);
+        for (const cell of cells) {
+          if (cell.start<start || cell.start>=end) continue;
+          const at = v => Math.round(floats[4] + scale*v) - x;
+          const l = Math.min(cell.from,cell.to), r = Math.max(cell.from,cell.to);
+          const left = l<=0 ? 0 : Math.max(0,at(l)), right = r>=line.width ? w : Math.min(w,at(r));
+          for (let j=0; j<h; j++) for (let k=left; k<right; k++)
+            plane[Math.floor((j+pad)/step)*cols+Math.floor((k+pad)/step)] += alpha[4*(j*w+k)+3]/(step*step);
+        }
+        const weights = s && kernel(s,step);
+        const mask = s ? blurRows(blurRows(plane,cols,rows,weights),rows,cols,weights) : plane;
+        const tile = scratch(cols,rows);
+        const pixels = tile.createImageData(cols,rows);
+        for (let i=0; i<mask.length; ++i) {
+          for (let j=0; j<3; ++j) pixels.data[4*i+j] = color >>> (8*j) & 255;
+          pixels.data[4*i+3] = mask[i]*(color>>>24)/255;
+        }
+        tile.putImageData(pixels,0,0);
+        dest.drawImage(tile.canvas,x+dx-pad,y+dy-pad,cols*step,rows*step);
+      }
+      dest.drawImage(source.canvas,x,y);
+      dest.restore();
+    },
     dispose() {
       target?.getContext("webgl2")?.getExtension("WEBGL_lose_context")?.loseContext();
+      slots.length = 0;
       target = layer = transform = null;
     },
     picture(surface, { f, p }) {

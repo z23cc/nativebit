@@ -33,7 +33,10 @@ pub let ext_kind_group : UInt32 = 10U
 pub let host_cap_picture_matrix : UInt32 = 4096U
 
 ///|
-pub let host_cap_all : UInt32 = 8063U
+pub let host_cap_visual : UInt32 = 8192U
+
+///|
+pub let host_cap_all : UInt32 = 16255U
 
 ///|
 /// Little-endian `"NBEX"` magic (`0x5845424EU`).
@@ -216,6 +219,7 @@ struct SidecarEncoder {
   frame_id : UInt32
   icon_epoch : UInt32
   mut group_area : Int64
+  visual : Array[UInt32]
   mut groups : Int32
   mut req_caps : UInt32
   entries : Array[SidecarEntry]
@@ -230,6 +234,7 @@ pub fn SidecarEncoder::new(
     frame_id,
     icon_epoch,
     groups: 0,
+    visual: [],
     group_area: 0L,
     req_caps: 0U,
     entries: [],
@@ -243,7 +248,7 @@ pub fn SidecarEncoder::required_caps(self : SidecarEncoder) -> UInt32 {
 
 ///|
 pub fn SidecarEncoder::is_empty(self : SidecarEncoder) -> Bool {
-  self.entries.is_empty()
+  self.entries.is_empty() && self.visual.is_empty()
 }
 
 ///|
@@ -316,7 +321,7 @@ fn sidecar_bytes(entries : Int32, stops : Int32) -> Int32? {
 /// Serialize the `NBEX` v1 sidecar. Returns an empty 0-byte array when no extension entries exist.
 pub fn SidecarEncoder::finish(self : SidecarEncoder) -> FixedArray[Byte] {
   let count = self.entries.length()
-  if count == 0 {
+  if self.is_empty() {
     return FixedArray::make(0, b'\x00')
   }
   // Counted from what is written below: the writes are unchecked.
@@ -334,6 +339,10 @@ pub fn SidecarEncoder::finish(self : SidecarEncoder) -> FixedArray[Byte] {
   }
   let stops_off = sidecar_header_bytes + count * sidecar_entry_bytes
   let mut next_stop = 0
+  guard total_bytes <= 2147483647 - self.visual.length() * 4 else {
+    abort("NBEX visual table too large")
+  }
+  let total_bytes = total_bytes + self.visual.length() * 4
   let buf = FixedArray::make(total_bytes, b'\x00')
   let icon_ep = if (self.req_caps & host_cap_r8_icon_atlas) != 0U {
     self.icon_epoch
@@ -342,7 +351,11 @@ pub fn SidecarEncoder::finish(self : SidecarEncoder) -> FixedArray[Byte] {
   }
   buf.unsafe_write_uint32_le(0, sidecar_magic)
   write_u16_le(buf, 4, sidecar_version)
-  write_u16_le(buf, 6, 0U)
+  let tail = total_bytes - self.visual.length() * 4
+  for i, word in self.visual {
+    buf.unsafe_write_uint32_le(tail + i * 4, word)
+  }
+  write_u16_le(buf, 6, (self.visual.length() / 8).reinterpret_as_uint())
   buf.unsafe_write_uint32_le(8, self.frame_id)
   buf.unsafe_write_uint32_le(12, self.req_caps)
   buf.unsafe_write_uint32_le(16, icon_ep)
@@ -625,7 +638,7 @@ pub fn decode_sidecar_ext(
   let entry_count = pkt_read_u32_le(sidecar_bytes, 20)
   let total_bytes = pkt_read_u32_le(sidecar_bytes, 24)
   let stop_count = pkt_read_u32_le(sidecar_bytes, 28)
-  if flags != 0U ||
+  if (flags != 0U) != ((required_caps & host_cap_visual) != 0U) ||
     (
       stop_count != 0U &&
       (required_caps & (host_cap_box_fill | host_cap_strokes)) == 0U
@@ -634,7 +647,8 @@ pub fn decode_sidecar_ext(
   }
   let expected_total = sidecar_header_bytes.to_uint64() +
     entry_count.to_uint64() * sidecar_entry_bytes.to_uint64() +
-    stop_count.to_uint64() * sidecar_stop_bytes.to_uint64()
+    stop_count.to_uint64() * sidecar_stop_bytes.to_uint64() +
+    flags.to_uint64() * 32UL
   if entry_count > cmd_count_u32 ||
     total_bytes.to_uint64() != expected_total ||
     slen.to_uint64() != expected_total {
@@ -658,6 +672,40 @@ pub fn decode_sidecar_ext(
   let entries : Array[SidecarEntry] = Array(capacity=entry_count_i)
   let clips : OpenClips = { kinds: [], rounded: 0, turned: 0, }
   let mut seen_caps = 0U
+  if flags != 0U {
+    seen_caps = host_cap_visual
+    guard flags <= 4096U else { raise InvalidFlagsOrReserved }
+    let mut prev = -1
+    let mut start = 0U
+    let mut end = 0U
+    let mut count = 0
+    for i in 0..<flags.reinterpret_as_int() {
+      let off = slen - (flags.reinterpret_as_int() - i) * 32
+      let word = j => pkt_read_u32_le(sidecar_bytes, off + j * 4)
+      let ord = word(0).reinterpret_as_int()
+      if ord != prev || word(2) >= end {
+        count = 0
+      }
+      guard count < 4 &&
+        (count == 0 || (word(2) == start && word(3) == end)) &&
+        ord >= 0 &&
+        ord >= prev &&
+        ord < base.cmds.length() &&
+        base.cmds[ord] is DrawShape(_, _, _, _, _, _, _, _) &&
+        word(1) == 1U &&
+        word(2) < word(3) &&
+        Float::reinterpret_from_uint(word(5)) >= 0 &&
+        Float::reinterpret_from_uint(word(5)) <= 100 &&
+        Float::reinterpret_from_uint(word(6)).abs() <= 16384 &&
+        Float::reinterpret_from_uint(word(7)).abs() <= 16384 else {
+        raise InvalidEntryPayload(i)
+      }
+      start = word(2)
+      end = word(3)
+      count += 1
+      prev = ord
+    }
+  }
   let mut prev_ordinal = 0U
   let mut next_stop = 0U
   let mut stroke_room = max_frame_strokes

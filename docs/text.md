@@ -338,3 +338,18 @@ Canvas 不提供字形的视觉顺序，所以 Web 宿主自行按方向拆分�
 没有用到这些选项的应用不会链接带样式的排版代码。只有 `TextFormat::new`、`TextStyle::with_format`、`TextStyle::with_runs` 和 `Scene::set_text_runs` 会引入它。自己编写测试或预览程序时，如果界面全是普通文本，可以用 `DeterministicMetricsShaper::plain()` 代替 `new()`。
 
 自定义宿主只需实现 `TextLayoutPort` 的 `shape_styled` 和 `line_spans`。两者都有默认实现：前者退回普通段落，后者用光标位置得出一个矩形。
+
+## 文字阴影
+
+`driver.bind_text_shadows(title, () => [shade], runs=() => [(run, [glow])])`
+给文字节点绑定整段和局部阴影。Signal 会为窗口启用扩展渲染。直接使用引擎时调用
+`scene.set_text_shadows(id, [shade], runs=[(run, [glow])])` 并用 `encode_ext` 编码。
+
+`TextRun` 只取 UTF-16 半开区间，按起点排序，不能重叠。按字形簇起点选择阴影。
+局部列表替换整段列表，传空列表可去掉这一段的阴影。每处取前四层，第一层在最上。
+`Shadow` 的偏移和模糊标准差以点为单位，缩放后每轴偏移最多 16,384 像素，标准差最多
+100 像素。忽略扩张和内阴影。阴影受祖先裁剪，不改变布局、读屏文本和点击范围。
+
+每帧最多 4,096 条效果记录，文字蒙版降采样后合计最多 4,194,304 像素，每边最多 8,192
+像素。超出预算的阴影略过，正文保留。网页入口给 `startApp` 传入从
+`./js/box_effects.mjs` 导入的 `boxEffects`，不传时只显示正文。示例见目录的 Fonts 页。

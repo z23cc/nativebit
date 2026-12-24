@@ -1,4 +1,5 @@
 #import "nb_apple_internal.h"
+#import <objc/runtime.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -252,8 +253,9 @@ BOOL nb_atlas_lookup_or_rasterize(
     NSMutableArray<NbAtlasPage *> *transientMonoPages,
     NSMutableArray<NbAtlasPage *> *transientColorPages,
     NSMutableDictionary<NSString *, NSValue *> *transientGlyphCache,
-    NbCachedGlyph *outGlyph) {
-  NSString *key = [NSString stringWithFormat:@"FONT|%@|%u", font_prefix, (unsigned)glyph];
+    NSData **coverage, NbCachedGlyph *outGlyph) {
+  static char alphaKey;
+  NSString *key = [NSString stringWithFormat:@"%@|%@|%u", coverage ? @"INK" : @"FONT", font_prefix, (unsigned)glyph];
   NSValue *cachedVal = domain.glyphCache[key];
   if (cachedVal != nil) {
     domain.glyphCacheHits += 1ULL;
@@ -270,6 +272,7 @@ BOOL nb_atlas_lookup_or_rasterize(
         }
       }
     }
+    if (coverage) *coverage = objc_getAssociatedObject(cachedVal, &alphaKey);
     *outGlyph = g;
     return YES;
   }
@@ -279,6 +282,7 @@ BOOL nb_atlas_lookup_or_rasterize(
       domain.glyphCacheHits += 1ULL;
       NbCachedGlyph g;
       [tVal getValue:&g];
+      if (coverage) *coverage = objc_getAssociatedObject(tVal, &alphaKey);
       *outGlyph = g;
       return YES;
     }
@@ -457,6 +461,13 @@ BOOL nb_atlas_lookup_or_rasterize(
   g.alloc_token = ++domain.nextAllocToken;
 
   NSValue *boxed = [NSValue valueWithBytes:&g objCType:@encode(NbCachedGlyph)];
+  if (coverage) {
+    NSMutableData *mask = [NSMutableData dataWithLength:(NSUInteger)gw * gh];
+    for (int y = 0; y < gh; ++y) for (int x = 0; x < gw; ++x)
+      ((uint8_t *)mask.mutableBytes)[y*gw+x] = pixels[y*row_bytes + (x+1)*bpp-1];
+    objc_setAssociatedObject(boxed, &alphaKey, mask, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    *coverage = mask;
+  }
   if (page.pageIndex < domain.atlasMaxPages) {
     domain.glyphCache[key] = boxed;
     if (stagedTokens != nil) {

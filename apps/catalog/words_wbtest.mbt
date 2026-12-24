@@ -861,14 +861,17 @@ test "only application text remains in Latin script across the catalog" {
       #|Failed → Ui
       #|Roboto Flex
       #|Hello, 世界 🌏
+      #|Text shadows
       #|Mixed scripts
       #|Regular · 400
+      #|Light and shade
       #|Aa Bb 0123 {} =>
       #|Unavailable → Ui
       #|Width, grade and ligatures
       #|wdth 151 · GRAD 150 · liga off
       #|Compare with the interface font
       #|A monospaced family bundled with the catalog.
+      #|A sharp offset and a soft glow on the last word.
       #|A damaged file leaves the interface font in place.
       #|Latin on demand · system fallback for Han and emoji
       #|== charts ==

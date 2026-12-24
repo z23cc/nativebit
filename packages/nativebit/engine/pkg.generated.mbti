@@ -183,6 +183,8 @@ pub let host_cap_surface_tile : UInt32
 
 pub let host_cap_turn : UInt32
 
+pub let host_cap_visual : UInt32
+
 pub fn host_transform(Double, Double, Double, Double) -> HostTransform
 
 pub fn icon_source_key(IconSource) -> String
@@ -1733,6 +1735,7 @@ pub fn Scene::set_strokes(Self, StableId, ArrayView[Stroke]) -> Bool
 pub fn Scene::set_style_deltas(Self, StableId, Array[StateDelta]) -> Bool
 pub fn Scene::set_text(Self, StableId, String) -> Bool
 pub fn Scene::set_text_runs(Self, StableId, Array[TextRun]?) -> Bool
+pub fn Scene::set_text_shadows(Self, StableId, Array[Shadow], runs? : Array[(TextRun, Array[Shadow])]) -> Bool
 pub fn Scene::set_text_style(Self, StableId, TextStyle) -> Bool
 pub fn Scene::set_text_target(Self, StableId, StableId) -> Bool
 pub fn Scene::set_turn_host(Self, UInt32, Float) -> Unit

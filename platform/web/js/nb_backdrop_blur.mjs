@@ -44,7 +44,7 @@ export function reuseBlurs(blurs, kept) {
   });
 }
 
-function kernel(sigma, step) {
+export function kernel(sigma, step) {
   // The averages and the stretch blur too: a box as wide as a texel, and a triangle twice as wide.
   const variance = (sigma / step) ** 2 - (step > 1 ? (1 - 1 / step ** 2) / 12 + 1 / 6 : 0);
   const half = [];
@@ -55,7 +55,7 @@ function kernel(sigma, step) {
 
 // Blurs the rows of one channel and turns them into columns. Channels apart and nothing but
 // Float32Array make this up to four times as fast in WebKit.
-function blurRows(from, w, h, half) {
+export function blurRows(from, w, h, half) {
   const reach = half.length - 1, to = new Float32Array(w * h), line = new Float32Array(w + 2 * reach);
   for (let y = 0; y < h; ++y) {
     const row = from.subarray(y * w, (y + 1) * w);

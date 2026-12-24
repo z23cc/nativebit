@@ -99,9 +99,10 @@ struct GlyphKey {
   IDWriteFontFace *face;
   float em;
   uint16_t index;
+  bool ink;
 
   bool operator==(const GlyphKey &other) const {
-    return face == other.face && em == other.em && index == other.index;
+    return face == other.face && em == other.em && index == other.index && ink == other.ink;
   }
 };
 
@@ -1317,8 +1318,8 @@ bool upload_raster(NbWinDWriteState &d, ID3D11Device *device, ID3D11DeviceContex
 }
 
 bool atlas_glyph(NbWinDWriteState &d, ID3D11Device *device, ID3D11DeviceContext *context,
-                 const PositionedGlyph &glyph, float scale, NbWinAtlasQuad &out) {
-  const GlyphKey key{glyph.font.Get(), std::clamp(glyph.em * scale, 0.01f, 4096.0f), glyph.index};
+                 const PositionedGlyph &glyph, float scale, NbWinAtlasQuad &out, bool ink) {
+  const GlyphKey key{glyph.font.Get(), std::clamp(glyph.em * scale, 0.01f, 4096.0f), glyph.index, ink};
   for (auto *pages : {&d.mono, &d.color}) {
     for (auto &page : *pages) {
       const auto it = page.glyphs.find(key);
@@ -1335,6 +1336,11 @@ bool atlas_glyph(NbWinDWriteState &d, ID3D11Device *device, ID3D11DeviceContext 
   if (!raster_glyph(d, device, key, raster) ||
       !upload_raster(d, device, context, raster, out, page)) {
     return false;
+  }
+  if (ink && out.view) {
+    out.coverage = std::make_shared<std::vector<uint8_t>>();
+    const size_t stride = raster.color ? 4 : 1;
+    for (size_t i = stride - 1; i < raster.pixels.size(); i += stride) out.coverage->push_back(raster.pixels[i]);
   }
   if (page) {
     page->glyphs.emplace(key, CachedGlyph{glyph.font, out});
@@ -1894,7 +1900,9 @@ int32_t nb_win_dwrite_check_icon(const NbWinAppContext *app, uint32_t id, uint32
 
 bool nb_win_dwrite_shape_quads(NbWinAppContext *app, ID3D11Device *device,
                                ID3D11DeviceContext *context, const NbCmdWire &cmd, float scale,
-                               std::vector<NbWinAtlasQuad> &out) {
+                               std::vector<NbWinAtlasQuad> &out, NbEffects effects, uint32_t &room,
+                               std::vector<NbWinInk> &tiles, size_t &used) {
+  std::vector<NbInkGlyph> ink;
   auto &d = *app->dwrite;
   const auto &shape = d.shapes.at(cmd.w1);
   float x = 0.0f;
@@ -1911,13 +1919,15 @@ bool nb_win_dwrite_shape_quads(NbWinAppContext *app, ID3D11Device *device,
     const int32_t last = line.start + std::max(line.length - 1, 0);
     for (const auto &glyph : line.glyphs) {
       NbWinAtlasQuad quad;
-      if (!atlas_glyph(d, device, context, glyph, scale, quad)) {
+      if (!atlas_glyph(d, device, context, glyph, scale, quad, effects.n != 0)) {
         return false;
       }
       if (quad.view) {
         const float factor = std::max(1.0f, glyph.em * scale / 4096.0f);
         quad.rect[0] = std::round(x + glyph.origin.x * scale) + quad.rect[0] * factor;
         quad.rect[1] = baseline + std::round(glyph.origin.y * scale) + quad.rect[1] * factor;
+        if (quad.coverage) ink.push_back({quad.coverage->data(), static_cast<int>(quad.rect[2]),
+            static_cast<int>(quad.rect[3]), static_cast<uint32_t>(std::min(glyph.position,last)), quad.rect[0], quad.rect[1]});
         quad.rect[2] *= factor;
         quad.rect[3] *= factor;
         const auto *own = color_at(shape, std::min(glyph.position, last));
@@ -1926,6 +1936,34 @@ bool nb_win_dwrite_shape_quads(NbWinAppContext *app, ID3D11Device *device,
         out.push_back(std::move(quad));
       }
     }
+  }
+  for (uint32_t j=0; j<effects.n; ++j) {
+    NbVisual e = nb_effect(effects,j);
+    auto t = nb_ink_tile(e,ink.data(),ink.size(),&room);
+    if (!t.pixels) continue;
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = static_cast<UINT>(t.w); desc.Height = static_cast<UINT>(t.h);
+    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    desc.Format = DXGI_FORMAT_R8_UNORM;
+    if (used == tiles.size()) tiles.emplace_back();
+    auto &slot = tiles[used++];
+    if (slot.w != t.w || slot.h != t.h) {
+      slot = {};
+      if (FAILED(device->CreateTexture2D(&desc,nullptr,slot.tex.GetAddressOf())) ||
+          FAILED(device->CreateShaderResourceView(slot.tex.Get(),nullptr,slot.view.GetAddressOf()))) {
+        free(t.pixels);
+        continue;
+      }
+      slot.w=t.w; slot.h=t.h;
+    }
+    context->UpdateSubresource(slot.tex.Get(),0,nullptr,t.pixels,desc.Width,0);
+    free(t.pixels);
+    NbWinAtlasQuad q;
+    q.view=slot.view;
+    q.rect[0]=t.x; q.rect[1]=t.y; q.rect[2]=t.width; q.rect[3]=t.height;
+    q.uv[2]=q.uv[3]=1; q.tint=e.color; q.own_tint=q.shadow=true;
+    out.insert(out.begin(),std::move(q));
   }
   return true;
 }

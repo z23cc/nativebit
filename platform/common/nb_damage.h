@@ -2,6 +2,7 @@
 #define NATIVEBIT_DAMAGE_H
 
 #include "nb_strokes.h"
+#include "nb_visual.h"
 #include <math.h>
 #include <string.h>
 #ifdef __cplusplus
@@ -63,6 +64,7 @@ typedef struct {
   const NbSidecarStop *table;
   const NbDamageRect *ink;
   const uint64_t *revision;
+  NbEffects effects;
 } NbDamageView;
 
 static inline int nb_damage_bounded(NbFrameHeader h) {
@@ -136,6 +138,12 @@ static inline int nb_draw_equal(NbDrawCursor a, NbDrawCursor b) {
     if (memcmp(nb_draw_quad(a), nb_draw_quad(b), sizeof(NbQuad))) return 0;
   } else if (memcmp(a.frame->cmd + a.i, b.frame->cmd + b.i, sizeof(NbCmdWire)))
     return 0;
+  if (a.frame->effects.n || b.frame->effects.n) {
+    const NbEffects u = nb_effects_at(a.frame->effects, a.i), v = nb_effects_at(b.frame->effects, b.i);
+    if (u.n && tag == NB_CMD_DRAW_SHAPE &&
+        memcmp(a.frame->ink + a.i,b.frame->ink + b.i,sizeof(NbDamageRect))) return 0;
+    if (u.n != v.n || (u.n && memcmp(u.data, v.data, u.n * sizeof(NbVisual)))) return 0;
+  }
   const NbSidecarEntry *x = nb_draw_entry(a), *y = nb_draw_entry(b);
   if (!x || !y) return x == y;
   if (x->kind != y->kind || x->p[0] != y->p[0]) return 0;
@@ -221,6 +229,10 @@ struct Frame {
   std::vector<NbSidecarStop> stops;
   std::vector<Rect> ink;
   std::vector<uint64_t> revision;
+  std::vector<uint8_t> effects;
+  void capture_effects(NbEffects t) {
+    if (t.n) effects.assign(t.data, t.data + t.n * sizeof(NbVisual));
+  }
 
   Rect viewport() const {
     return {0, 0, static_cast<int>(header.viewport_w_px), static_cast<int>(header.viewport_h_px)};
@@ -229,7 +241,8 @@ struct Frame {
   NbDamageView view() const {
     return {header,       epochs,         commands.data(),
             quads.data(), entries.data(), static_cast<uint32_t>(entries.size()),
-            stops.data(), ink.data(),     revision.data()};
+            stops.data(), ink.data(),     revision.data(),
+            {effects.data(), static_cast<uint32_t>(effects.size() / sizeof(NbVisual))}};
   }
 };
 inline bool bounded(const NbFrameHeader &h) { return nb_damage_bounded(h); }

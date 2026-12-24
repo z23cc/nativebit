@@ -373,15 +373,22 @@ fn[H : HostPass] Scene::encode_node_ext(
   // ADR-3 on the transformed box: `Affine2D` carries only translation and scale, so
   // `map_rect_d` is the exact axis-aligned box and the reach scales with the larger axis.
   // In a turned group box and clip are both flat.
-  let own_visible = node_touches_clip(
-    clip,
-    px0_pt,
-    py0_pt,
-    pw_pt,
-    ph_pt,
-    self.reach_px(m, scale_d),
-    scale_d,
-  )
+  let ink = if (effective_caps & host_cap_visual) != 0U &&
+    ext.ink is Some(items) {
+    items.get(self.slot_pack(slot))
+  } else {
+    None
+  }
+  let own_visible = ink is Some(_) ||
+    node_touches_clip(
+      clip,
+      px0_pt,
+      py0_pt,
+      pw_pt,
+      ph_pt,
+      self.reach_px(m, scale_d),
+      scale_d,
+    )
 
   let pk = pack_stable_id({ idx: slot, gen: self.slot_gen[slot], })
   if (effective_caps & host_cap_group) != 0U &&
@@ -913,10 +920,27 @@ fn[H : HostPass] Scene::encode_node_ext(
             self.text_styles[slot].color
           }
           let first_cmd = enc.current_cmd_count()
+          let child_clip = match ink {
+            None => child_clip
+            Some(effect) =>
+              (effect.clip)(
+                child_clip,
+                Float::from_double(text_px_per_pt(m, scale_d)),
+              )
+          }
           self.encode_text_layers(
             slot, sp, color, tx_px_d, ty_px_d, scale_d, m, eff_opacity, child_clip,
             enc,
           )
+          if ink is Some(effect) {
+            (effect.emit)(
+              enc,
+              sidecar,
+              sp,
+              first_cmd,
+              Float::from_double(text_px_per_pt(m, scale_d)),
+            )
+          }
           let fill = self.text_fill(slot, effective_caps)
           if !fill.is_none() {
             self.push_text_fill(
@@ -949,6 +973,7 @@ fn[H : HostPass] Scene::encode_node_ext(
     self.cull_layout_ordered &&
     self.children_y_sorted[slot] &&
     self.cull_xforms_idle(st_opt) &&
+    ext.ink is None &&
     !ext.strokes_rise
   let stop_below = child_clip.y1.to_double() + self.reach_px(m, scale_d) + 3.0
   let order = self.measure_cache[slot].order

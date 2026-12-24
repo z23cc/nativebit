@@ -807,7 +807,7 @@ export function createShaper() {
     setFontFamily,
     set appFamily(resolve) { app.resolve = resolve; },
     get appFamily() { return app.resolve; },
-    get,
+    get, cellsOf,
     accept,
     get epoch() { return latestEpoch; },
   };

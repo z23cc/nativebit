@@ -474,6 +474,9 @@ jobs:
           node platform/web/js/test_explorer_files.mjs
           python3 -B scripts/test_explorer.py ExplorerTests.test_web_explorer -v
 
+      - name: Check streamed OPFS files in WebKit
+        run: node bench/web/test_files.mjs
+
       - name: Test the Signal counter, gallery and log viewer in WebKit
         env:
           NATIVEBIT_TEST_WEB: "1"

@@ -168,8 +168,8 @@ fn push_text_quads(
 /// `cull_reach_pt` covers glyph ink and the overlay rects, so no separate paragraph-level
 /// cull is needed and the per-line test below stays the only one.
 ///
-/// `zoom` is one hosts can draw at (`shape_zoom`). It scales everything here, the quads as well as
-/// the glyphs.
+/// `m` is what the node is drawn under. The anchor is mapped already; from there everything here,
+/// the quads as well as the glyphs, is as large as `m` makes text.
 fn Scene::encode_text_layers(
   self : Scene,
   slot : Int32,
@@ -178,12 +178,13 @@ fn Scene::encode_text_layers(
   tx_px_d : Double,
   ty_px_d : Double,
   scale_d : Double,
-  zoom : Double,
+  m : Affine2D,
   opacity : Float,
   clip : PixelClip,
   enc : PacketEncoder,
 ) -> Unit {
-  let scale_d = scale_d * zoom
+  let zoom = shape_zoom(m.text)
+  let scale_d = text_px_per_pt(m, scale_d)
   // Validate TextOverlay strictly against current (shape_id, font_epoch) so stale overlays
   // are never painted across NeedReshape or Retry.
   let valid_ov : TextOverlay? = match self.text_overlays.get(slot) {
@@ -316,7 +317,6 @@ fn Scene::encode_text_line_numbers(
   origin_x : Double,
   origin_y : Double,
   transform : Affine2D,
-  zoom : Double,
   opacity : Float,
   scale : Float,
   clip : PixelClip,
@@ -349,7 +349,8 @@ fn Scene::encode_text_line_numbers(
   )
   let right = snap_edge_px_i64_d(right_pt, scale_d).to_double()
   let top = snap_edge_px_i64_d(top_pt, scale_d).to_double()
-  let scale_d = scale_d * zoom
+  let zoom = shape_zoom(transform.text)
+  let scale_d = text_px_per_pt(transform, scale_d)
   let source_lines = editable_visual_lines(
     text,
     source,
@@ -399,8 +400,7 @@ fn Scene::clip_bottom(
   y : Double,
   bottom : Double,
   bw : Double,
-  sy : Double,
-  ty : Double,
+  m : Affine2D,
   scale : Double,
   edge : Int64,
 ) -> Int64 {
@@ -409,14 +409,14 @@ fn Scene::clip_bottom(
   }
   let st = self.layouts[slot]
   let top = max_f(0.0, @nb.sanitize_float(st.pad_t)).to_double() + bw
-  let origin = ty + sy * (y + top)
-  let height = sp.height_pt.to_double()
-  guard height > 0.0 && height <= bottom - origin + 0.015625 else {
+  let origin = m.ty + m.sy * (y + top)
+  let height = sp.height_pt.to_double() * text_px_per_pt(m, scale)
+  guard height > 0.0 && height <= (bottom - origin + 0.015625) * scale else {
     return edge
   }
   let (_, scroll) = self.effective_scroll(slot)
-  let anchor = snap_edge_px_i64_d(ty + sy * (y + top - scroll), scale)
-  let needed = anchor + (height * scale).ceil().to_int64()
+  let anchor = snap_edge_px_i64_d(m.ty + m.sy * (y + top - scroll), scale)
+  let needed = anchor + height.ceil().to_int64()
   if needed > edge {
     needed
   } else {
@@ -443,14 +443,7 @@ fn Scene::encode_node(
   }
   if (self.control_flags[slot] & ctrl_text_line_numbers) != 0U {
     self.encode_text_line_numbers(
-      slot,
-      parent_origin_x,
-      parent_origin_y,
-      Affine2D::identity(),
-      1.0,
-      node_opacity,
-      scale,
-      clip,
+      slot, parent_origin_x, parent_origin_y, laid_out, node_opacity, scale, clip,
       enc,
     )
     return
@@ -578,8 +571,7 @@ fn Scene::encode_node(
       abs_y,
       abs_y + h_d - bw_d,
       bw_d,
-      1.0,
-      0.0,
+      laid_out,
       scale_d,
       snap_edge_px_i64_d(abs_y + h_d - bw_d, scale_d),
     )
@@ -607,7 +599,7 @@ fn Scene::encode_node(
             self.text_styles[slot].color
           }
           self.encode_text_layers(
-            slot, sp, color, tx_px_d, ty_px_d, scale_d, 1.0, node_opacity, child_clip,
+            slot, sp, color, tx_px_d, ty_px_d, scale_d, laid_out, node_opacity, child_clip,
             enc,
           )
         }

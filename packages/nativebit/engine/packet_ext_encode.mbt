@@ -60,16 +60,22 @@ pub fn Scene::encode_ext(
 }
 
 ///|
-/// ADR-3: how much `cull_reach_pt` grows when a node is drawn under `m`.
+/// Pixels per point of laid out text drawn under `m`. Whatever bounds drawn text is measured with
+/// this, never with `sx` or `sy`: a box and the glyphs in it can be drawn at different sizes.
+fn text_px_per_pt(m : Affine2D, scale : Double) -> Double {
+  shape_zoom(m.text) * scale
+}
+
+///|
+/// ADR-3: how far outside its box, in pixels, a node drawn under `m` can paint.
 ///
 /// `cull_reach_pt` is a mixed-space scalar. Its shadow and outline part is drawn through `m`
-/// and so scales with it, but its glyph ink and text overlay part is glyph-local and stays at
-/// 1.0x (the NBFP v1 contract `encode_text_layers` is called under). Clamping at 1.0 keeps the
-/// bound above both: it tracks `m` when `m` magnifies and holds the unscaled reach when `m`
-/// shrinks. `compose_node_affine` guarantees `sx > 0.0 && sy > 0.0`, so there is no mirrored
-/// axis to take an absolute value of.
-fn xform_reach_scale(m : Affine2D) -> Double {
-  max_d(1.0, max_d(m.sx, m.sy))
+/// and so scales with it, but its glyph ink and text overlay part is as large as the text. The
+/// larger of both bounds either. `compose_node_affine` guarantees `sx > 0.0 && sy > 0.0`, so there
+/// is no mirrored axis to take an absolute value of.
+fn Scene::reach_px(self : Scene, m : Affine2D, scale : Double) -> Double {
+  self.cull_reach_pt.to_double() *
+  max_d(max_d(m.sx, m.sy) * scale, text_px_per_pt(m, scale))
 }
 
 ///|
@@ -125,15 +131,7 @@ fn Scene::encode_node_ext(
 
   if (self.control_flags[slot] & ctrl_text_line_numbers) != 0U {
     self.encode_text_line_numbers(
-      slot,
-      parent_layout_x,
-      parent_layout_y,
-      m,
-      shape_zoom(m.text),
-      eff_opacity,
-      scale,
-      clip,
-      enc,
+      slot, parent_layout_x, parent_layout_y, m, eff_opacity, scale, clip, enc,
     )
     return
   }
@@ -163,7 +161,7 @@ fn Scene::encode_node_ext(
     py0_pt,
     pw_pt,
     ph_pt,
-    self.cull_reach_pt.to_double() * xform_reach_scale(m) * scale_d,
+    self.reach_px(m, scale_d),
     scale_d,
   )
 
@@ -472,8 +470,7 @@ fn Scene::encode_node_ext(
         abs_y,
         (iy + ih) / scale_d,
         bw_d,
-        m.sy,
-        m.ty,
+        m,
         scale_d,
         (iy + ih).ceil().to_int64(),
       )
@@ -556,8 +553,7 @@ fn Scene::encode_node_ext(
         abs_y,
         icy_pt + ich_pt,
         bw_d,
-        m.sy,
-        m.ty,
+        m,
         scale_d,
         snap_edge_px_i64_d(icy_pt + ich_pt, scale_d),
       )
@@ -590,15 +586,7 @@ fn Scene::encode_node_ext(
             self.text_styles[slot].color
           }
           self.encode_text_layers(
-            slot,
-            sp,
-            color,
-            tx_px_d,
-            ty_px_d,
-            scale_d,
-            shape_zoom(m.text),
-            eff_opacity,
-            child_clip,
+            slot, sp, color, tx_px_d, ty_px_d, scale_d, m, eff_opacity, child_clip,
             enc,
           )
         }
@@ -613,9 +601,7 @@ fn Scene::encode_node_ext(
   let can_stop = self.cull_layout_ordered &&
     self.children_y_sorted[slot] &&
     self.cull_xforms_idle(st_opt)
-  let stop_below = child_clip.y1.to_double() +
-    self.cull_reach_pt.to_double() * xform_reach_scale(m) * scale_d +
-    3.0
+  let stop_below = child_clip.y1.to_double() + self.reach_px(m, scale_d) + 3.0
   let mut c = self.first_child[slot]
   while c >= 0 {
     if can_stop &&

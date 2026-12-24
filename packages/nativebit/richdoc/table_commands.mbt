@@ -220,33 +220,18 @@ fn Editor::paste_cells(self : Editor, come : Table) -> Unit raise Stop {
       columns.push({ ..come.columns[k - left], id: 0UL, width: None, })
     }
     let rows = Array::makei(high.max(bottom), r => {
-      let old = table.rows.get(r)
-      let texts = Array::makei(columns.length(), k => {
-        match old.bind(old => old.texts.get(k)) {
-          Some(text) => text
-          None => come.text(r - top, k - left).unwrap_or(no_inlines)
-        }
-      })
-      {
-        id: old.map_or(0UL, old => old.id),
-        texts: ReadOnlyArray::from_array(texts),
-      }
+      table.rows.get(r).unwrap_or({ id: 0UL, texts: [], })
     })
     self.set_table(i, Table::of(columns, rows, table.header))
   }
   guard self.blocks.list[i].body is Table(now) else { raise Refused }
-  // In the cells that were there it is text in place of text: see `edit_cells`.
-  let old = {
-    top,
-    left,
-    bottom: bottom.min(high) - 1,
-    right: right.min(wide) - 1,
-  }
-  self.edit_cells(now, old, _ => no_inlines)
-  for r in old.top..<=old.bottom {
-    for k in old.left..<=old.right {
-      let at = At({ text: now.cell(r, k), offset: 0, })
-      self.edit(at, at, Slice::text(come.rows[r - top].texts[k - left]))
+  // New cells get their texts as the others do: see `edit_cells`.
+  let area = { top, left, bottom: bottom - 1, right: right - 1, }
+  self.edit_cells(now, area, _ => no_inlines)
+  for r, row in come.rows {
+    for k, text in row.texts {
+      let at = At({ text: now.cell(top + r, left + k), offset: 0, })
+      self.edit(at, at, Slice::text(text))
     }
   }
   let last = come.rows[bottom - top - 1].texts[right - left - 1]

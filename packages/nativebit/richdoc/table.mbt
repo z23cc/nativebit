@@ -577,6 +577,7 @@ fn text_step(text : UInt64, was : Inlines, now : Inlines) -> Step {
     inserted: Slice::text(now),
     near: start,
     start: Other,
+    cell: None,
   }
   Step(edit, delta=edit.delta())
 }

@@ -320,7 +320,7 @@ fn markdown_inlines(
   let pieces = markdown_pieces(text, one_line)
   let out = marked(pieces, cell)
   // Within a word Markdown reads some marks as text. A word has one style then.
-  if changes_in_word(pieces) && !reads_as(out, pieces) {
+  if changes_in_word(pieces) && !reads_as(out, pieces, cell) {
     marked(markdown_pieces(text, one_line, by_word=true), cell)
   } else {
     out
@@ -340,10 +340,13 @@ fn changes_in_word(pieces : Array[Chunk]) -> Bool {
 }
 
 ///|
-/// Whether the parser finds the text of the pieces in it.
-fn reads_as(markdown : String, pieces : Array[Chunk]) -> Bool {
-  guard @markdown.parse(markdown).blocks is [Paragraph(inlines)] else {
-    return false
+/// Whether the parser finds the text of the pieces in it, as a paragraph or as a cell.
+fn reads_as(markdown : String, pieces : Array[Chunk], cell : Bool) -> Bool {
+  let source = if cell { "| \{markdown} |\n| --- |" } else { markdown }
+  let inlines = match @markdown.parse(source).blocks {
+    [Paragraph(inlines)] if !cell => inlines
+    [Table({ header: [inlines], .. })] => inlines
+    _ => return false
   }
   let found = inlines
     .iter()

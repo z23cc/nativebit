@@ -739,4 +739,7 @@ test "a Markdown table comes back as it was" {
     assert_eq(again, "| h | j |\n| --- | --- |\n| \{cell} | 2 |\n")
     assert_eq(seen(read_markdown(again).document), seen(document))
   }
+  // Nor does one in code change how the rest of the cell is read.
+  let header = "| `a\\|b` **A**B |\n| --- |\n"
+  assert_eq(markdown_of(read_markdown(header).document), header)
 }

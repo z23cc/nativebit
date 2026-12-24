@@ -72,6 +72,18 @@ test "tables of other apps" {
         "<table><tr><td rowspan=0>a<td>b<tr><td>c<tr><td>d</table>", ",(a:b/:c/:d)",
       ),
       ("<table><tr><td rowspan=2>a<tr></tr><tr></tr></table>", "(a/)"),
+      // But no further than its group of rows.
+      (
+        "<table><thead><tr><th rowspan=0>A<th>B</tr></thead><tbody><tr><td>C<td>D</tr></tbody></table>",
+        "^,(A:B/C:D)",
+      ),
+      (
+        "<table><tbody><tr><td rowspan=5>a<td>b<tr><td>c</tbody><tr><td>d</table>",
+        ",(a:b/:c/d:)",
+      ),
+      (
+        "<table><tr><td rowspan=3>a<td>b</tr><tfoot><tr><td>c<td>d</table>", ",(a:b/c:d)",
+      ),
       ("<table><tr></tr><tr><td>a</tr><tr></tr></table>", "(a)"),
       ("<table><td>a<td>b</table>", ",(a:b)"),
       // Lines in a cell.
@@ -184,6 +196,13 @@ test "tables in Markdown" {
         "- \{html}\n- \{html}\n\n> 1. \{html}",
         "- \{table}\n- \{table}\n> 1. \{table}",
       ),
+      (
+        "- <table>\n  <tr><td>1</td></tr>\n  </table>\n- <table>\n  <tr><td>2</td></tr>\n  </table>",
+        "- (1)\n- (2)",
+      ),
+      ("\{html}\n<table>\n<tr><td>3\n</table>", "\{table}\n(3)"),
+      ("<table><tr><td>\n<table><tr><td>1</table>\n<td>2\n</table>", "(1:2)"),
+      ("<TABLE><TR><TD>1</TD><TD>*2*</TD></TR></TABLE>", table),
       ("- [x]\n\n  \{html}", "[x] \{table}"),
       ("- <table></table>\n- a", "- \n- a"),
       // In code, or where it is no block of its own, it is text.

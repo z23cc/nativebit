@@ -145,6 +145,7 @@ fn Step::on_table(self : Step, other : Edit) -> Step? {
         } else {
           Other
         },
+        cell: None,
       }
       let cell = { ..self, last: None, }
       return Some(Step(edit, cells=Map([(table.cell(row, column), cell)])))
@@ -1216,6 +1217,7 @@ fn Line::edit(self : Line, start : Int32, end : Int32, near : Pos) -> Edit {
     inserted: slice_of(ops.iter().filter_map(op => op.after())),
     near,
     start: starts,
+    cell: None,
   }
 }
 

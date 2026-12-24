@@ -23,10 +23,13 @@ let html_mark : Char = '\u{E000}'
 /// The text with a word in place of each line of a table in HTML, for the parser knows none. What is
 /// before a line stays, so in code, where the word becomes the line again, it is as it was.
 fn Collector::take_html(self : Collector, text : String) -> String {
-  guard text.contains("<table") && !text.contains_char(html_mark) else {
+  // It only changes letters of ASCII.
+  let lower = text.to_lower()
+  guard lower.contains("<table") && !text.contains_char(html_mark) else {
     return text
   }
   let lines = text.split("\n").collect()
+  let tags = lower.split("\n").collect()
   let is_empty = (i : Int32) => {
     match lines.get(i) {
       Some(line) => line.trim(chars=" \t\r>").is_empty()
@@ -35,27 +38,32 @@ fn Collector::take_html(self : Collector, text : String) -> String {
   }
   let out = []
   let mut i = 0
+  // Behind the last table.
+  let mut last = -1
   while i < lines.length() {
     let line = lines[i]
     let mut from = i
     let mut end = i + 1
-    // An item starts right behind a text, too.
-    if line.find("<table") is Some(at) &&
+    // An item starts right behind a text, too, and a table behind another one.
+    if tags[i].find("<table") is Some(at) &&
       line[:at].trim(chars=" \t>-*+.)0123456789").is_empty() &&
-      (is_empty(i - 1) || !line[:at].trim(chars=" \t>").is_empty()) {
+      (i == last || is_empty(i - 1) || !line[:at].trim(chars=" \t>").is_empty()) {
       let before = if line[:at].contains(">") { " \t>" } else { " \t" }
-      let ends = (i : Int32) => lines[i].trim_end().has_suffix("</table>")
-      if ends(i) {
+      // How many are open behind a line. It is a table when the last one ends with the line.
+      let count = (i : Int32) => {
+        tags[i].split("<table").count() - tags[i].split("</table").count()
+      }
+      let mut open = count(i)
+      while open > 0 &&
+            !is_empty(end) &&
+            !(lines[end].trim_start(chars=before)
+            is ([.. "```", ..] | [.. "~~~", ..])) {
+        open += count(end)
+        end += 1
+      }
+      if open <= 0 && tags[end - 1].trim_end().has_suffix("</table>") {
         from = end
-      } else {
-        while !is_empty(end) &&
-              !(lines[end].trim_start(chars=before)
-              is ([.. "```", ..] | [.. "~~~", ..])) {
-          end += 1
-          if ends(end - 1) {
-            from = end
-          }
-        }
+        last = end
       }
       for k in i..<from {
         let line = lines[k].trim_end(chars="\r")

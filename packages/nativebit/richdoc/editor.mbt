@@ -164,6 +164,7 @@ fn Work::close_rows(self : Work) -> Unit {
         } else {
           Other
         },
+        cell: None,
       }
     }
   }
@@ -423,10 +424,10 @@ fn Editor::make(self : Editor, step : Step) -> Unit {
   }
   if step.edit.from is At(pos) && blocks.inside(pos.text) is Some(cell) {
     let cell = if self.whole is Some(_) { self.blocks } else { cell }
-    ignore(cell.apply(step.edit))
     self.work.close_rows()
+    self.work.report.edits.push({ ..step.edit, cell: cell.text(pos.text), })
+    ignore(cell.apply(step.edit))
     self.work.report.changed[blocks.write(cell)] = ()
-    self.work.report.edits.push(step.edit)
     self.work.inverses.push(step.inverse())
     follow(step.edit)
     return
@@ -1040,10 +1041,10 @@ pub fn Editor::composition(self : Editor) -> (Pos, Pos)? {
 /// insertion comes too late cannot be seen: to bring the edits of all peers into one order is up to
 /// the app.
 ///
-/// An edit of a table that others have changed since is not refused. It does to the table of now what
-/// it did to its own, without what a peer took away and without taking away what a peer wrote, and
-/// that is one table for all who get these edits in this order. With nothing left to do it is
-/// refused.
+/// An edit of a table, or in a cell, that others have changed since is not refused. It does to the
+/// table of now what it did to its own, without what a peer took away and without taking away what a
+/// peer wrote, and that is one table for all who get these edits in this order. When none of the
+/// edits has something left to do they are refused.
 ///
 /// A composition goes on when its text is still as it was. Else it ends with the text that is there
 /// now, and `Update::composition_ended` says so.
@@ -1053,7 +1054,7 @@ pub fn Editor::apply_remote(self : Editor, edits : Array[Edit]) -> Update? {
     self.touch(selects=true)
     let mut done = edits.is_empty()
     for late in edits {
-      let edit = self.blocks.caught_up(late)
+      guard self.blocks.caught_up(late) is Some(edit) else { continue }
       guard self.blocks.fit(edit.from, edit.to, edit.inserted) is Some(fit) &&
         edit.is_like(fit) else {
         raise Refused
@@ -1107,8 +1108,28 @@ pub fn Editor::apply_remote(self : Editor, edits : Array[Edit]) -> Update? {
 
 ///|
 /// The edit with each table that it keeps as that is now, and with what its own change and those since
-/// then lead to. The block behind such a table may be another one now.
-fn Blocks::caught_up(self : Blocks, late : Edit) -> Edit {
+/// then lead to. The block behind such a table may be another one now. One in a cell is brought to
+/// the text of now in the same way, and is `None` when that leaves nothing of it.
+fn Blocks::caught_up(self : Blocks, late : Edit) -> Edit? raise Stop {
+  if late is { cell: Some(was), from: At(from), to: At(to), .. } {
+    guard from.text == to.text &&
+      from.offset <= to.offset &&
+      late.inserted.blocks.is_empty() &&
+      Step(late).in_text(was) is Some(mine) else {
+      raise Refused
+    }
+    guard self.cells.contains(from.text) &&
+      self.text(from.text) is Some(now) &&
+      now != mine else {
+      return None
+    }
+    if now == was {
+      return Some(late)
+    }
+    return transform(Step(late), text_step(from.text, was, now)).0.map(step => {
+      step.edit
+    })
+  }
   let mut edit = late
   let blocks = late.removed.blocks
   for n, block in blocks {
@@ -1139,7 +1160,7 @@ fn Blocks::caught_up(self : Blocks, late : Edit) -> Edit {
       inserted: with_block(edit.inserted, both),
     }
   }
-  edit
+  Some(edit)
 }
 
 ///|

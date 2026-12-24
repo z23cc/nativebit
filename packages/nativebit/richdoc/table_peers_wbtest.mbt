@@ -173,6 +173,225 @@ test "the order of rows is of the one who changed it" {
 }
 
 ///|
+test "a late edit of cells does what is left of it" {
+  // `act` in the document of before, after what the peer did.
+  let late = (
+    act : (Editor) -> Update?,
+    peer : (Pair) -> Unit raise,
+    expected : String,
+  ) => {
+    let pair = table_pair("abc:d/e:f")
+    guard act(Editor::new(pair.a.document(), site=9U)) is Some(update) else {
+      fail("not made")
+    }
+    peer(pair)
+    let edits = read_edits(write_edits(update.edits))
+    let got = pair.a.apply_remote(edits) is Some(_)
+    assert_eq(pair.b.apply_remote(edits) is Some(_), got)
+    pair.check(expected)
+    got
+  }
+  let clears = (editor : Editor) => {
+    editor.pick_cells((0, 0), (0, 1))
+    editor.run(Delete, at_ms=0UL)
+  }
+  let types = (at : Int32, text : String) => {
+    (pair : Pair) => {
+      let pos : Pos = { text: pair.b.table().cell(0, 0), offset: at, }
+      pair.b.select(pos, pos)
+      pair.typed(false, text)
+    }
+  }
+  let without = (k : Int32) => {
+    (pair : Pair) => pair.alter(false, table => table.without_column(k))
+  }
+  assert_true(late(clears, without(0), "/f"))
+  assert_true(late(clears, types(0, "Y"), "Y:/e:f"))
+  assert_true(late(clears, types(3, "Y"), "Y:/e:f"))
+  // Typing, a style and a paste meet the same.
+  let typed = (editor : Editor) => {
+    let pos : Pos = { text: editor.table().cell(0, 0), offset: 2, }
+    editor.select(pos, pos)
+    editor.insert("X", at_ms=0UL)
+  }
+  assert_true(late(typed, types(0, "Y"), "YabXc:d/e:f"))
+  assert_true(!late(typed, without(0), "d/f"))
+  let bold = (editor : Editor) => {
+    editor.pick_cells((0, 0), (0, 1))
+    editor.run(Toggle(Bold), at_ms=0UL)
+  }
+  assert_true(late(bold, types(0, "Y"), "Yabc:d/e:f"))
+  // Both keep their part, the style too.
+  let pair = table_pair("abc:d/e:f")
+  guard bold(Editor::new(pair.a.document(), site=9U)) is Some({ edits, .. }) else {
+    fail("not made")
+  }
+  types(0, "Y")(pair)
+  assert_true(pair.a.apply_remote(edits) is Some(_))
+  let texts = pair.a.table().rows[0].texts
+  assert_eq(
+    [texts[0].style_at(0), texts[0].style_at(1), texts[1].style_at(0)].map(style => {
+      style.map(style => style.bold)
+    }),
+    [Some(false), Some(true), Some(true)],
+  )
+  let pastes = (editor : Editor) => {
+    editor.go_to(1, 1)
+    let table = { ..table_of("1:2/3:4"), header: false, }
+    let blocks : ReadOnlyArray[Block] = [Block::new(Table(table))]
+    editor.run(Paste({ ..no_slice, blocks, }), at_ms=0UL)
+  }
+  assert_true(
+    late(
+      pastes,
+      pair => pair.alter(false, table => table.without_row(1)),
+      "abc:d:/:3:4",
+    ),
+  )
+  assert_true(late(pastes, without(0), "d:/1:2/3:4"))
+  // An edit that does not fit the cell that it names is refused.
+  let editor = table_pair("abc:d/e:f").a
+  guard clears(editor) is Some({ edits: [edit, ..], .. }) else {
+    fail("not made")
+  }
+  let other = table_pair("abc:d/e:f").b
+  let to = { text: other.table().cell(0, 0), offset: 9, }
+  for
+    edit in [
+      { ..edit, cell: Some(Inlines::new("abd")), },
+      { ..edit, to: At(to), },
+      { ..edit, from: At(to), },
+      { ..edit, to: End, },
+      { ..edit, from: At({ text: 1UL, offset: 0, }), },
+    ] {
+    assert_true(other.apply_remote([edit]) is None)
+  }
+}
+
+///|
+/// Late edits of rectangles against tables that two others changed. How many were made, and how many
+/// cells of theirs stood where nobody else had been.
+fn late_cells(seed : UInt64) -> (Int32, Int32) raise {
+  let dice = Dice(seed)
+  let table = Block::new(Table(dice.table()), id=2UL)
+  let document = Document::new([paragraph(1UL, "p"), table, paragraph(3UL, "q")])
+  let pair : Pair = {
+    a: Editor::new(document, site=1U),
+    b: Editor::new(document, site=2U),
+  }
+  let text = () => Inlines::new(dice.word())
+  let mut made = 0
+  let mut alone = 0
+  for round in 0..<6 {
+    let late = Editor::new(
+      pair.a.document(),
+      site=9U + round.reinterpret_as_uint(),
+    )
+    guard late.blocks.second() is Some(was) else { break }
+    let cell = () => {
+      (dice.below(was.rows.length()), dice.below(was.columns.length()))
+    }
+    late.pick_cells(cell(), cell())
+    let update = match dice.below(4) {
+      0 => late.run(Delete, at_ms=0UL)
+      1 => late.insert(dice.word(), at_ms=0UL)
+      2 => late.run(Toggle(Bold), at_ms=0UL)
+      _ => {
+        let blocks : ReadOnlyArray[Block] = [Block::new(Table(dice.table()))]
+        late.run(Paste({ ..no_slice, blocks, }), at_ms=0UL)
+      }
+    }
+    for _ in 0..<(1 + dice.below(3)) {
+      clock.val += 1000UL
+      let at_ms = clock.val
+      ignore(
+        pair.go(dice.below(2) == 0, editor => {
+          let now = editor.table()
+          match dice.below(6) {
+            0 | 1 => {
+              editor.go_to(
+                dice.below(now.rows.length()),
+                dice.below(now.columns.length()),
+              )
+              editor.insert(dice.word(), at_ms~)
+            }
+            2 => editor.undo()
+            _ =>
+              editor.run(SetBody(2UL, Table(dice.changed(now, text))), at_ms~)
+          }
+        }),
+      )
+    }
+    guard update is Some({ edits, .. }) && late.blocks.second() is Some(mine) else {
+      continue
+    }
+    guard pair.a.blocks.second() is Some(now) else { break }
+    let edits = read_edits(write_edits(edits))
+    let got = pair.a.apply_remote(edits) is Some(_)
+    assert_eq(pair.b.apply_remote(edits) is Some(_), got)
+    assert_eq(pair.a.document(), pair.b.document())
+    for one in [pair.a, pair.b] {
+      check_blocks(one.blocks)
+      check_selection(one)
+      check_history(one)
+    }
+    guard pair.a.blocks.second() is Some(after) else { fail("no table") }
+    made += if got { 1 } else { 0 }
+    // The rows and the columns are those of one edit of the whole table.
+    let whole = Table::merged(was, mine, now)
+    assert_eq(after.names(), whole.names())
+    let (was, mine, now) = (Lines(was), Lines(mine), Lines(now))
+    for row in after.rows {
+      for k, column in after.columns {
+        let of = (lines : Lines) => {
+          lines.text(row.id, column.id).unwrap_or(no_inlines)
+        }
+        if of(now) == of(was) {
+          if row.texts[k] != of(mine) {
+            fail("seed \{seed}: \{write_edits(edits)}")
+          }
+          alone += if of(mine) == of(was) { 0 } else { 1 }
+        } else if !edits
+          .iter()
+          .any(edit => {
+            edit.from is At(pos) && pos.text == cell_name(row.id, column.id)
+          }) {
+          assert_eq(row.texts[k], of(now))
+        }
+      }
+    }
+  }
+  (made, alone)
+}
+
+///|
+test "late edits of cells leave what they do not touch and lose nothing else" {
+  let mut all = (0, 0)
+  for seed in 0..<150 {
+    let one = late_cells(seed.to_uint64() + 50000UL)
+    all = (all.0 + one.0, all.1 + one.1)
+  }
+  assert_true(all.0 > 300 && all.1 > 400)
+}
+
+///|
+test "the texts of a paste are of who pasted them, also in new cells" {
+  let pair = table_pair("a")
+  pair.a.pick_cells((0, 0), (0, 0))
+  let table = { ..table_of("A:B/C:D"), header: false, }
+  let blocks : ReadOnlyArray[Block] = [Block::new(Table(table))]
+  pair.run(true, Paste({ ..no_slice, blocks, }))
+  pair.check("A:B/C:D")
+  let at : Pos = { text: pair.b.table().cell(1, 1), offset: 1, }
+  pair.b.select(at, at)
+  pair.typed(false, "X")
+  pair.undo()
+  pair.check("a:/:X")
+  ignore(pair.go(false, editor => editor.undo()))
+  pair.check("a:/:")
+}
+
+///|
 test "a command with a range in a cell takes out that text only" {
   for from in [1, 2] {
     let editor = table_pair("keep/q").a

@@ -629,6 +629,8 @@ fn HtmlReader::start_block(
     }
     "table" if self.table is None =>
       self.table = Some(HtmlTable(self.open.length() - 1))
+    "thead" | "tbody" | "tfoot" if self.table is Some(table) =>
+      table.end_group()
     "tr" if self.table is Some(table) => table.rows.push([])
     "td" | "th" if self.table is Some(table) => {
       if name == "td" && self.find_open(["thead"], ["table"]) is None {
@@ -752,6 +754,12 @@ fn HtmlTable::start_cell(
     let k = row.length()
     self.columns[k] = { ..self.columns[k], align, }
   }
+}
+
+///|
+/// Ends the cells that go on in the rows that follow, as they do with their group of rows.
+fn HtmlTable::end_group(self : HtmlTable) -> Unit {
+  self.until.clear()
 }
 
 ///|
@@ -891,7 +899,10 @@ fn HtmlReader::close(self : HtmlReader, element : HtmlOpen) -> Unit {
     }
     self.levels.truncate(levels)
     self.lists.truncate(lists)
-    if self.table is Some({ rows, columns, header, until, depth, .. }) {
+    if self.table is Some({ rows, columns, header, until, depth, .. } as table) {
+      if name is ("thead" | "tbody" | "tfoot") {
+        table.end_group()
+      }
       // A row without cells is none, unless cells from above it go through it.
       let last = rows.length() - 1
       if name == "tr" &&

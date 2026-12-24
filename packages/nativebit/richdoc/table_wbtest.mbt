@@ -851,7 +851,7 @@ test "a batch with an edit that is refused leaves a table as it was" {
   keep(pair.b.insert("y", at_ms=5000UL))
   assert_eq(edits.length(), 3)
   let gone : Pos = { text: 99UL, offset: 0, }
-  edits.push({ ..edits[0], from: At(gone), to: At(gone), })
+  edits.push({ ..edits[0], from: At(gone), to: At(gone), cell: None, })
   assert_true(pair.a.apply_remote(edits) is None)
   assert_eq((state_of(pair.a), pair.a.draw()), was)
   check_blocks(pair.a.blocks)

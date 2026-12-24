@@ -72,6 +72,9 @@ pub struct Edit {
   /// Where a place goes when its block went and nothing came for it.
   priv near : Pos
   priv start : Start
+  /// All of the text that the cell had, for one in a cell that an editor made: see
+  /// `Blocks::caught_up`.
+  priv cell : Inlines?
 }
 
 ///|
@@ -697,6 +700,7 @@ fn Blocks::fit(self : Blocks, from : Gap, to : Gap, inserted : Slice) -> Edit? {
     } else {
       Other
     },
+    cell: None,
   })
 }
 

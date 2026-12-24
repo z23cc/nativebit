@@ -44,14 +44,16 @@ pub fn read_json(
 /// Edits as JSON, to send `Update::edits` to a peer.
 pub fn write_edits(edits : Array[Edit]) -> String {
   let edits = edits.map(edit => {
-    Json::object(
-      Map([
-        ("from", edit.from.json()),
-        ("to", edit.to.json()),
-        ("removed", edit.removed.json(edit.inserted)),
-        ("inserted", edit.inserted.json(edit.removed)),
-      ]),
-    )
+    let out : Map[String, Json] = Map([
+      ("from", edit.from.json()),
+      ("to", edit.to.json()),
+      ("removed", edit.removed.json(edit.inserted)),
+      ("inserted", edit.inserted.json(edit.removed)),
+    ])
+    if edit.cell is Some(text) {
+      out["cell"] = text.json()
+    }
+    Json::object(out)
   })
   let out : Map[String, Json] = Map([
     ("version", int_json(json_version)),
@@ -87,6 +89,10 @@ pub fn read_edits(
       ),
       near: { text: 0UL, offset: 0, },
       start: Other,
+      cell: match edit.get("cell") {
+        None => None
+        text => Some(read_inlines(text))
+      },
     }
   })
 }

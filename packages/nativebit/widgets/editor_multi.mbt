@@ -198,6 +198,8 @@ fn CodeEditor::apply_ranges(
   targets : Array[(Int32, Int32)],
   insert : String,
   preserve~ : Bool = false,
+  hits? : Array[FindHit],
+  select~ : Bool = false,
 ) -> Bool {
   let source = self.known
   let sorted = targets.copy()
@@ -206,7 +208,14 @@ fn CodeEditor::apply_ranges(
   let after : Array[(Int32, Int32)] = []
   let mut offset = 0
   let mut delta = 0
-  for range in sorted {
+  let inserts = sorted.mapi((i, _) => {
+    match hits {
+      Some(h) => h[i].expand(insert)
+      None => insert
+    }
+  })
+  for i, range in sorted {
+    let insert = inserts[i]
     let (a, b) = range
     out.write_view(source[offset:a])
     out.write_string(insert)
@@ -221,7 +230,11 @@ fn CodeEditor::apply_ranges(
   }
   out.write_view(source[offset:])
   let text = out.to_string()
-  let carets = if preserve {
+  let carets = if hits is Some(_) {
+    [after[0]]
+  } else if select {
+    [(targets[0].0, after[0].1)]
+  } else if preserve {
     // Map original endpoints through the ordered indentation edits.
     let ordered = before.copy()
     ordered.sort()
@@ -253,7 +266,8 @@ fn CodeEditor::apply_ranges(
     editor_ranges(text, after)
   }
   let changes : Array[@engine.EditOp] = []
-  for (a, b) in sorted {
+  for i, (a, b) in sorted {
+    let insert = inserts[i]
     if source[a:b] != insert[:] {
       changes.push({
         kind: Replace,
@@ -265,7 +279,7 @@ fn CodeEditor::apply_ranges(
       })
     }
   }
-  if changes.is_empty() && carets == before {
+  if changes.is_empty() && (hits is Some(_) || carets == before) {
     return false
   }
   let next = @engine.TextEditState::new(text~)
@@ -338,6 +352,9 @@ fn CodeEditor::push_edit(
   after~ : Array[(Int32, Int32)] = [],
   group? : Array[@engine.EditOp],
 ) -> Unit {
+  if self.moved is Some(f) {
+    f(group.unwrap_or([op]), false)
+  }
   let history = if group is Some(edits) {
     self.history.push_group(edits)
   } else {

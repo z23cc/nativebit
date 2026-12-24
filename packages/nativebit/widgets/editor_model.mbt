@@ -26,6 +26,7 @@ struct CodeEditor {
   query : @signal.TextBuffer
   replacement : @signal.TextBuffer
   language : CodeLanguage
+  mut moved : ((Array[@engine.EditOp], Bool) -> Unit)?
   mut history : @engine.EditHistory
   multi : @signal.Signal[Array[(Int32, Int32)]]
   mut steps : Array[MultiStep]
@@ -80,6 +81,7 @@ pub fn CodeEditor::new(
     query,
     replacement,
     language,
+    moved: None,
     history: @engine.EditHistory::empty(),
     known: text,
     multi: scope.signal([]),
@@ -255,6 +257,9 @@ pub fn CodeEditor::undo(self : CodeEditor) -> Bool {
   }
   let (edit, history, applied) = self.history.undo(self.doc.state())
   guard applied && self.show(edit) else { return false }
+  if self.moved is Some(f) {
+    f(self.history.changes(true), true)
+  }
   self.restore_ranges(self.history.undo_len(), true)
   self.set_history(history)
   true
@@ -268,6 +273,9 @@ pub fn CodeEditor::redo(self : CodeEditor) -> Bool {
   }
   let (edit, history, applied) = self.history.redo(self.doc.state())
   guard applied && self.show(edit) else { return false }
+  if self.moved is Some(f) {
+    f(self.history.changes(false), false)
+  }
   self.restore_ranges(history.undo_len(), false)
   self.set_history(history)
   true
@@ -420,17 +428,9 @@ fn FindHit::expand(self : FindHit, value : String) -> String {
 ///|
 /// The index of the first match at or after `offset`.
 fn match_index(matches : Array[FindHit], offset : Int32) -> Int32 {
-  let mut low = 0
-  let mut high = matches.length()
-  while low < high {
-    let mid = low + (high - low) / 2
-    if matches[mid].start < offset {
-      low = mid + 1
-    } else {
-      high = mid
-    }
+  match matches.binary_search_by(h => h.start.compare(offset)) {
+    Ok(i) | Err(i) => i
   }
-  low
 }
 
 ///|
@@ -487,29 +487,6 @@ pub fn CodeEditor::find_previous(self : CodeEditor) -> Bool {
 }
 
 ///|
-/// Installs `next` as one undoable `Replace` of the document: the document first, then the
-/// history, so a refused write leaves both as they were.
-fn CodeEditor::replace_with(
-  self : CodeEditor,
-  next : @engine.TextEditState,
-) -> Bool {
-  self.resync() |> ignore
-  let prev = self.doc.state()
-  let op = @engine.EditOp::from_diff(
-    Replace,
-    prev.text,
-    (prev.anchor, prev.focus),
-    next.text,
-    (next.anchor, next.focus),
-  )
-  guard self.show(next) else { return false }
-  if op is Some(op) {
-    self.push_single(op)
-  }
-  true
-}
-
-///|
 /// Replaces the selected match, or the next one, and selects the match after it.
 pub fn CodeEditor::replace_current(self : CodeEditor) -> Bool {
   let matches = self.results().peek().0
@@ -523,18 +500,10 @@ pub fn CodeEditor::replace_current(self : CodeEditor) -> Bool {
   } else {
     next_match(matches, finish)
   }
-  let next = self.doc
-    .state()
-    .apply_insert_text(
-      at.start,
-      at.end - at.start,
-      at.expand(self.replacement.text()),
-      multiline=true,
-    )
-  guard self.replace_with(next) else { return false }
+  guard self.replace_hits([at]) else { return false }
   let after = self.results().peek().0
   if !after.is_empty() {
-    let start = next_match(after, next.focus)
+    let start = next_match(after, self.doc.state().focus)
     self.select_range(start.start, start.end) |> ignore
   }
   true
@@ -545,20 +514,19 @@ pub fn CodeEditor::replace_current(self : CodeEditor) -> Bool {
 pub fn CodeEditor::replace_all(self : CodeEditor) -> Bool {
   let matches = self.results().peek().0
   guard !self.is_composing() && !matches.is_empty() else { return false }
+  self.replace_hits(matches)
+}
+
+///|
+fn CodeEditor::replace_hits(self : CodeEditor, hits : Array[FindHit]) -> Bool {
+  self.resync() |> ignore
   let replacement = self.replacement.text()
-  let source = self.doc.text()
-  let result = StringBuilder()
-  let mut cursor = 0
-  for at in matches {
-    result.write_view(source[cursor:at.start])
-    result.write_string(at.expand(replacement))
-    cursor = at.end
-  }
-  result.write_view(source[cursor:])
-  let caret = matches[0].start + matches[0].expand(replacement).length()
-  let edit = @engine.TextEditState::new(text=result.to_string())
-  guard edit.text != source else { return false }
-  self.replace_with({ ..edit, anchor: caret, focus: caret, })
+  self.apply_ranges(
+    [self.selection_range()],
+    hits.map(h => (h.start, h.end)),
+    replacement,
+    hits~,
+  )
 }
 
 ///|
@@ -653,6 +621,9 @@ fn CodeEditor::push_single(self : CodeEditor, op : @engine.EditOp) -> Unit {
     (hooks.push)(self, op)
   } else {
     self.known = self.doc.text()
+    if self.moved is Some(f) {
+      f([op], false)
+    }
     self.set_history(self.history.push(op))
   }
 }

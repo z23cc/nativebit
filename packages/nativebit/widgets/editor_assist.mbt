@@ -22,6 +22,10 @@ priv enum CompletionState {
 struct EditorAssist {
   scope : @signal.Scope
   editor : CodeEditor
+  blocks : @signal.Signal[Array[EditorBlock]]
+  mut serial : UInt64
+  mut source : String
+  mut marks : Array[EditorDiagnostic]
   revision : @signal.Memo[Int32]
   completion : @signal.Signal[CompletionState]
   provider : ((CompletionRequest) -> Bool)?
@@ -64,10 +68,14 @@ pub fn EditorAssist::new(
     revision += 1
     revision
   })
-  {
+  let assist = {
     scope,
     editor,
+    source: editor.text(),
+    marks: [],
     revision: observed,
+    blocks: scope.signal([]),
+    serial: 0UL,
     provider,
     provider_status,
     hover,
@@ -77,6 +85,9 @@ pub fn EditorAssist::new(
     completion: scope.signal(Closed),
     diagnostics: scope.signal(NoDiagnostics),
   }
+  editor.moved = Some((edits, undo) => assist.sync(edits~, undo~))
+  scope.on_cleanup(() => editor.moved = None)
+  assist
 }
 
 ///|
@@ -206,15 +217,9 @@ pub fn EditorAssist::accept_completion(self : EditorAssist) -> Bool {
   guard self.current_completion() is Open(req, items, index) else {
     return false
   }
-  let next = self.editor.doc
-    .state()
-    .apply_insert_text(
-      req.start,
-      req.end - req.start,
-      items[index],
-      multiline=true,
-    )
-  guard self.editor.replace_with(next) else { return false }
+  guard self.editor.replace_range(req.start, req.end, items[index]) else {
+    return false
+  }
   self.completion.set(Closed)
   true
 }

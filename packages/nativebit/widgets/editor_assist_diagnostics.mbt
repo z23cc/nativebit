@@ -27,7 +27,7 @@ priv enum DiagnosticState {
   NoDiagnostics
   Checking(DiagnosticRequest)
   Checked(String, Array[EditorDiagnostic])
-  Tracked(() -> Array[EditorDiagnostic])
+  Tracked
 }
 
 ///|
@@ -83,7 +83,10 @@ fn EditorAssist::issues(self : EditorAssist) -> Array[EditorDiagnostic] {
   self.revision.get() |> ignore
   guard !self.editor.is_composing() else { return [] }
   match self.diagnostics.get() {
-    Tracked(get) => get()
+    Tracked => {
+      self.sync()
+      self.marks
+    }
     Checked(source, issues) if source == self.editor.text() => issues
     _ => []
   }

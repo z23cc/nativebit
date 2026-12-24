@@ -228,6 +228,8 @@ fn Ui::editor_tools(
       } else {
         ""
       }
+    } else if count == 1 {
+      self.word(IssueCount(count), "1 issue")
     } else {
       self.word(IssueCount(count), "\{count} issues")
     }

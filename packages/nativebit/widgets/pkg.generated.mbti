@@ -528,6 +528,7 @@ pub fn[T] DragGroup::new() -> Self[T]
 
 type EditorAssist
 pub fn EditorAssist::accept_completion(Self) -> Bool
+pub fn EditorAssist::block(Self, Int32, Float, (@signal.Scope, @signal.NodeHandle) -> Unit) -> () -> Unit
 pub fn EditorAssist::cancel_completion(Self) -> Bool
 pub fn EditorAssist::complete(Self) -> Bool
 pub fn EditorAssist::complete_local(Self, CompletionRequest) -> Bool

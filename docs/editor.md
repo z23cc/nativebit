@@ -67,3 +67,7 @@ Call `editor.reveal_range(hit.start, query)` after checking document identity. C
 ## 标记和语言服务
 
 `assist.set_marks` 设置随编辑移动的诊断；删除整个范围也会删除标记。一次性 `publish_diagnostics` 仍在文本变化后失效。波浪线和行号旁的色点提示问题，F8 跳转。悬停 400 毫秒或按 F1 时，`hover` 收到 UTF-16 偏移和回复函数；在 UI 线程回复半开区间和视图构建器，或不回复。诊断在卡片上方，过期回复丢弃。F12 或 Ctrl/Cmd 单击调用 `definition`，Ctrl/Cmd 加句点打开 `actions` 返回的菜单，`on_action` 接收操作编号。
+
+## 行间视图
+
+`let remove = assist.block(line, height, build)` 在从 0 开始的源码行下方放入固定高度的交互视图，随文本滚动。调用 `remove()` 移除，变更高度时移除再添加。删除整行会移除视图；撤销只恢复文本，应用可再次调用 `block`。编辑器命令、批量替换和撤销沿用原操作范围。应用直接设置文本时，标记和视图共用一次差异计算，相邻重复行优先按最左侧可对齐的整行处理。

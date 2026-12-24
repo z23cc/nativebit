@@ -293,6 +293,15 @@ pub fn EditHistory::total_cu(self : EditHistory) -> Int32 {
 }
 
 ///|
+/// Original-source changes in the next undo or redo step, in ascending order.
+pub fn EditHistory::changes(self : EditHistory, undo : Bool) -> Array[EditOp] {
+  guard (if undo { self.undo_stack } else { self.redo_stack }).last() is Some(e) else {
+    return []
+  }
+  e.batch.unwrap_or([e.op]).copy()
+}
+
+///|
 pub fn EditHistory::clear(_self : EditHistory) -> EditHistory {
   EditHistory::empty()
 }

@@ -803,6 +803,7 @@ pub(all) enum Ease {
 type EditHistory
 pub fn EditHistory::can_redo(Self) -> Bool
 pub fn EditHistory::can_undo(Self) -> Bool
+pub fn EditHistory::changes(Self, Bool) -> Array[EditOp]
 pub fn EditHistory::checkpoint(Self) -> Self
 pub fn EditHistory::clear(Self) -> Self
 pub fn EditHistory::empty() -> Self
@@ -2108,6 +2109,7 @@ pub(all) struct TextStyle {
   format : TextFormat
 }
 pub fn TextStyle::default() -> Self
+pub fn TextStyle::with_code_gaps(Self, Array[(Int32, Float)]) -> Self
 pub fn TextStyle::with_family(Self, FontFamily) -> Self
 pub fn TextStyle::with_format(Self, weight? : FontWeight, italic? : Bool, family? : FontFamily, align? : TextAlign, line_height? : Float, letter_spacing? : Float, max_lines? : Int32, ellipsis? : Bool) -> Self
 pub fn TextStyle::with_runs(Self, Array[TextRun]) -> Self

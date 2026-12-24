@@ -91,6 +91,7 @@ fn TextFormat::ops_with(self : TextFormat, other : TextFormat) -> TextOps? {
 ///|
 fn same_format(a : TextFormat, b : TextFormat) -> Bool {
   a.bits == b.bits &&
+  same_spacing(a, b) &&
   a.line_height == b.line_height &&
   a.letter_spacing == b.letter_spacing &&
   (match (a.runs, b.runs) {

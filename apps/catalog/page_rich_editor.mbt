@@ -77,10 +77,7 @@ fn rich_editor_page(
           hover=(at, show) => {
             if at >= 26 && at < 30 {
               show(26, 30, (sub, panel) => {
-                ui.text(sub, panel, () => "Listening port", size=14, color=p => {
-                  p.text_primary
-                })
-                |> ignore
+                d.note(sub, panel, () => "Listening port")
               })
             }
           },
@@ -97,6 +94,13 @@ fn rich_editor_page(
           },
         ])
         |> ignore
+        assist.block(2, 36, (child, row) => {
+          ui.button(child, d.line(child, row), 4056UL, () => "Select port", () => {
+            ini.reveal_range(33, "8080") |> ignore
+          })
+          |> ignore
+        })
+        |> ignore
         let slot = ui.column(sc, body)
         let box = ui.driver.watch_layout(slot)
         ui.code_editor(
@@ -106,9 +110,9 @@ fn rich_editor_page(
           ini,
           assist~,
           width=300,
-          height=300,
+          height=360,
           find_open=() => box().w >= 440,
-          size=() => (box().w, 300),
+          size=() => (box().w, if box().w < 440 { 184 } else { 336 }),
         )
         |> ignore
       },

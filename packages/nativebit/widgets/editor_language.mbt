@@ -98,8 +98,19 @@ pub fn CodeEditor::toggle_comment(self : CodeEditor) -> Bool {
       }
     })
     .join("\n")
-  let next = st.apply_insert_text(lo, hi - lo, text, multiline=true)
-  self.replace_with({ ..next, anchor: lo, })
+  self.replace_range(lo, hi, text, select=true)
+}
+
+///|
+fn CodeEditor::replace_range(
+  self : CodeEditor,
+  lo : Int32,
+  hi : Int32,
+  text : String,
+  select~ : Bool = false,
+) -> Bool {
+  self.resync() |> ignore
+  self.apply_ranges([self.selection_range()], [(lo, hi)], text, select~)
 }
 
 ///|

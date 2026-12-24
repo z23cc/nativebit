@@ -289,6 +289,7 @@ fn shape_change(held : TextStyle, next : TextStyle) -> ShapeChange {
   let next_runs = shown_runs(b.runs)
   if ((a.bits ^ b.bits) & AlignBits.lnot()) != 0U ||
     a.line_height != b.line_height ||
+    !same_spacing(a, b) ||
     a.letter_spacing != b.letter_spacing ||
     // A plain style never comes to `place`, which would move the lines back.
     (b.ops is None && (a.bits & AlignBits) != 0U) ||
@@ -804,4 +805,46 @@ fn mock_cluster_end(text : String, start : Int32) -> Int32 {
     flag = false
   }
   i
+}
+
+///|
+// Only a paragraph with inserted blocks owns a private spacing operation.
+fn same_spacing(a : TextFormat, b : TextFormat) -> Bool {
+  match (a.ops, b.ops) {
+    (Some(x), Some(y)) => physical_equal(x, y)
+    _ => true
+  }
+}
+
+///|
+/// Additional height after a code line, keyed by the UTF-16 offset of its LF.
+/// Applied to the same visual lines used by paint, caret, gutter and hit tests.
+pub fn TextStyle::with_code_gaps(
+  self : TextStyle,
+  gaps : Array[(Int32, Float)],
+) -> TextStyle {
+  guard !gaps.is_empty() else { return self }
+  let ordered = gaps.filter(p => p.0 >= 0 && p.1 > 0 && p.1 <= 100000)
+  ordered.sort_by((a, b) => a.0.compare(b.0))
+  let ops = {
+    ..text_ops,
+    space: (scene, slot, raw) => {
+      let sp = (text_ops.space)(scene, slot, raw)
+      let mut y : Float = 0
+      let mut i = 0
+      let lines = sp.lines.map(ln => {
+        while i < ordered.length() && ordered[i].0 < ln.utf16_start {
+          y += ordered[i].1
+          i += 1
+        }
+        { ..ln, baseline_y_pt: ln.baseline_y_pt + y, y_pt: ln.y_pt + y, }
+      })
+      {
+        ..sp,
+        lines,
+        height_pt: sp.height_pt + ordered.fold(init=0.0, fn(h, p) { h + p.1 }),
+      }
+    },
+  }
+  { ..self, format: { ..self.format, ops: Some(ops), }, }
 }

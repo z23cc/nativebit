@@ -1,15 +1,70 @@
 ///|
-fn track_position(op : @engine.EditOp, at : Int32, right : Bool) -> Int32 {
-  let lo = op.start_u16
-  let end = lo + op.removed.length()
-  if at < lo || (at == lo && !right) {
-    at
-  } else if at >= end {
-    at + op.inserted.length() - op.removed.length()
-  } else if right {
-    lo + op.inserted.length()
-  } else {
-    lo
+// Editor batches use original coordinates, so walk backwards, or forwards
+// for undo. Only app writes need a diff. Prefer the leftmost whole line.
+fn EditorAssist::sync(
+  self : EditorAssist,
+  edits~ : Array[@engine.EditOp] = [],
+  undo~ : Bool = false,
+) -> Unit {
+  let old = self.source
+  let next = self.editor.source.get()
+  guard old != next else { return }
+  self.source = next
+  if edits.is_empty() &&
+    @engine.EditOp::from_diff(Replace, old, (0, 0), next, (0, 0)) is Some(op) {
+    let mut start = op.start_u16
+    for i = start
+        i > 0 &&
+       old[i + op.removed.length() - 1] == next[i + op.inserted.length() - 1]
+        i = i - 1 {
+      if i == 1 || old[i - 2] == 10 {
+        start = i - 1
+      }
+    }
+    edits.push({ ..op, start_u16: start, })
+  }
+  for i in 0..<edits.length() {
+    let op = edits[if undo { i } else { edits.length() - 1 - i }]
+    let lo = op.start_u16
+    let hi = lo + (if undo { op.inserted } else { op.removed }).length()
+    let end = lo + (if undo { op.removed } else { op.inserted }).length()
+    let left = (x : Int32) => if x < lo { x } else { end + (x - hi).max(0) }
+    let right = (x : Int32) => {
+      if x <= lo {
+        x
+      } else if x < hi {
+        lo
+      } else {
+        x + end - hi
+      }
+    }
+    self.marks = self.marks.filter_map(d => {
+      let start = left(d.start)
+      let end = right(d.end)
+      if start < end {
+        Some({ ..d, start, end, })
+      } else {
+        None
+      }
+    })
+    for b in self.blocks.peek() {
+      if b.start >= 0 {
+        let last = hi == old.length() && lo < b.start
+        b.start = if lo <= b.start && (hi > b.at || last) {
+          -1
+        } else {
+          left(b.start)
+        }
+        b.at = right(b.at)
+      }
+    }
+  }
+  for b in self.blocks.peek() {
+    if b.start >= 0 {
+      let (start, end) = @engine.paragraph_range_at(next, b.start)
+      b.start = start
+      b.at = if end > start && next[end - 1] == 10 { end - 1 } else { end }
+    }
   }
 }
 
@@ -24,28 +79,9 @@ pub fn EditorAssist::set_marks(
     self.publish_diagnostics(req, items) else {
     return false
   }
-  let mut marks = self.diagnostics()
-  let mut source = req.source
-  self.diagnostics.set(
-    Tracked(() => {
-      let next = self.editor.source.get()
-      if source != next &&
-        @engine.EditOp::from_diff(Replace, source, (0, 0), next, (0, 0))
-        is Some(op) {
-        marks = marks.filter_map(d => {
-          let start = track_position(op, d.start, true)
-          let end = track_position(op, d.end, false)
-          if start < end {
-            Some({ ..d, start, end, })
-          } else {
-            None
-          }
-        })
-        source = next
-      }
-      marks
-    }),
-  )
+  self.sync()
+  self.marks = self.diagnostics()
+  self.diagnostics.set(Tracked)
   true
 }
 

@@ -211,7 +211,9 @@ fn small_png(w : Int32, h : Int32) -> Bytes {
   let head = b"\x89PNG\x0d\x0a\x1a\x0a\x00\x00\x00\x0dIHDR"
   Bytes::makei(33, i => {
     match i {
+      18 => (w >> 8).to_byte()
       19 => w.to_byte()
+      22 => (h >> 8).to_byte()
       23 => h.to_byte()
       _ => if i < head.length() { head[i] } else { b'\x00' }
     }
@@ -297,4 +299,40 @@ test "text comes from the fonts of the host" {
   assert_eq(@graphics.read_svg(w.ui.driver, svg).unsupported, [])
   let bare = @signal.SceneDriver::new(@signal.Graph::new())
   assert_eq(@graphics.read_svg(bare, svg).unsupported, ["text"])
+}
+
+///|
+test "pictures inside of an SVG are decoded one at a time, each once, within a budget of pixels" {
+  let image = (w : Int32, h : Int32) => {
+    let png = @base64.encode(small_png(w, h))
+    "<image width='9' height='9' href='data:image/png;base64,\{png}'/>"
+  }
+  let end = (body : String) => {
+    let w = svg_window()
+    let (_, status) = w.show(
+      2,
+      () => data("a", "<svg viewBox='0 0 9 9'>\{body}</svg>"),
+      () => (40, 20),
+    )
+    w.images.hold()
+    let mut most = 0
+    for i = 0; i < 2000 && (i == 0 || status() is Loading(_)); i = i + 1 {
+      draw_frame(w.ui)
+      most = most.max(w.images.open_count())
+      w.images.finish()
+      w.images.hold()
+    }
+    assert_eq(w.images.open_count(), 0)
+    (status(), most, w.images.decode_count())
+  }
+  // One file many times, and another.
+  let (status, most, decodes) = end(image(200, 100).repeat(2000) + image(8, 4))
+  assert_true(status is Shown(_))
+  assert_eq((most, decodes), (1, 2))
+  let many = image(4000, 2001) + image(4000, 2000)
+  let (status, most, decodes) = end(many)
+  assert_true(status is Failed(TooComplex(_)))
+  assert_eq((most, decodes), (0, 0))
+  assert_true(end(image(4000, 2000) + image(2000, 4000)).0 is Shown(_))
+  assert_true(end(image(60000, 60000)).0 is Failed(TooComplex(_)))
 }

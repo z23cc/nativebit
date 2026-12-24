@@ -4,96 +4,200 @@
 // `image_state` answers, as in platform/common/nb_image.h.
 const pending = 0, ready = 1, corrupt = 2, unsupported = 3, tooComplex = 4;
 
-const svgSpace = "http://www.w3.org/2000/svg";
-// What one SVG may ask of the browser: elements, each counted as often as it is drawn. A step of a
-// filter works on all the pixels.
-const maxElements = 200_000, filterStep = 200;
-// And elements to compare with the rules of the style sheets.
-const maxMatches = 20_000_000;
+const svgSpace = "http://www.w3.org/2000/svg", linkSpace = "http://www.w3.org/1999/xlink";
+// What one SVG may ask of the browser: elements, each counted as often as it is drawn, where a step
+// of a filter works on all the pixels. Elements to compare with style sheets. Pixels of its pictures.
+const maxElements = 200_000, filterStep = 200, maxMatches = 20_000_000, maxPixels = 16_000_000;
 const pixels = { "": 1, px: 1, pt: 4 / 3, pc: 16, mm: 96 / 25.4, cm: 96 / 2.54, in: 96, em: 16, ex: 8 };
+// The browser gets references in these two forms only, so that it follows what is counted here.
+const plainLink = /^#[\w.:-]+$/, plainUrl = /url\(#([\w.:-]+)\)/g;
+const plainCall = /^(|rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|matrix|(translate|scale)[XY]?|rotate|skew[XY]|calc|min|max|clamp)$/;
 
-// The browser runs no script in a picture and loads nothing for it. This takes out what else could
-// hide work from `countDrawn`: HTML, animations and imported style sheets. SVG files inside of the
-// file are read the same way.
-function readSvg(bytes, depth = 0) {
-  const doc = new DOMParser().parseFromString(new TextDecoder().decode(bytes), "image/svg+xml");
-  const root = doc.documentElement;
+function isPlain(value) {
+  const rest = value.replace(plainUrl, " ");
+  return !/\\|\/\*/.test(rest) && [...rest.matchAll(/([\w-]*)\s*\(/g)].every(match => plainCall.test(match[1]));
+}
+
+// The declarations of a rule or an element as text. The browser writes quotes around every link.
+function plainStyle(style, left) {
+  const plain = text => text.replace(/url\("(#[\w.:-]+)"\)/g, "url($1)");
+  for (const name of [...style]) {
+    if (!name.startsWith("--") && isPlain(plain(style.getPropertyValue(name)))) continue;
+    left.add(name);
+    style.removeProperty(name);
+  }
+  return plain(style.cssText);
+}
+
+function plainSheet(text, left, rules) {
+  if (/\\|@import/i.test(text)) {
+    left.add("style: escapes or @import");
+    return "";
+  }
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(text);
+  const walk = list => [...list].map(rule => {
+    if (rule.media && rule.cssRules) return `@media ${rule.media.mediaText}{${walk(rule.cssRules)}}`;
+    // States and nested rules may match otherwise in the picture.
+    const states = rule.selectorText?.replace(/:(root|empty|not|is|where|(first|last|only|nth|nth-last)-(child|of-type))\b/g, "");
+    if (!states || states.includes(":") || rule.cssRules?.length) {
+      left.add("style: " + (rule.selectorText ?? "at-rule"));
+      return "";
+    }
+    rules.push(rule);
+    return `${rule.selectorText}{${plainStyle(rule.style, left)}}`;
+  }).join("\n");
+  return walk(sheet.cssRules);
+}
+
+// Takes out of `root` what is not in a plain form, and what the browser would load or run.
+function clean(root, files) {
+  const left = new Set(), rules = [], inner = new Map();
+  for (const node of [root, ...root.querySelectorAll("*")]) {
+    const link = node.getAttribute("href") ?? node.getAttributeNS(linkSpace, "href");
+    const file = /^(image|feImage)$/.test(node.localName) && /^data:/i.test(link) ? readFile(link, files) : null;
+    if (node.namespaceURI !== svgSpace || node.localName === "image" && !file ||
+      /^(script|foreignObject|set|discard|animate.*)$/.test(node.localName)) {
+      if (node.namespaceURI === svgSpace) left.add(node.localName);
+      node.remove();
+      continue;
+    }
+    if (node.localName === "style") node.textContent = plainSheet(node.textContent, left, rules);
+    for (const { name, value, namespaceURI } of [...node.attributes]) {
+      if (/^(id|class|href)$/.test(name) || namespaceURI) continue;
+      if (name === "style" && !value.includes("\\")) node.setAttribute(name, plainStyle(node.style, left));
+      else if (!isPlain(value)) {
+        left.add(name);
+        node.removeAttribute(name);
+      }
+    }
+    if (link === null) continue;
+    node.removeAttribute("href");
+    node.removeAttributeNS(linkSpace, "href");
+    if (file) inner.set(node, file.count);
+    if (file || plainLink.test(link)) node.setAttribute("href", file?.href ?? link);
+    else left.add("href");
+  }
+  return { left, rules, inner };
+}
+
+// The type and the size in the header of a picture. The first frame of a GIF may be larger than its
+// header says, so it has none.
+function pictureSize(b) {
+  const at = new DataView(b.buffer), tag = (from, text) => [...text].every((c, i) => b[from + i] === c.charCodeAt(0));
+  if (tag(1, "PNG\r\n")) return ["image/png", at.getUint32(16), at.getUint32(20)];
+  if (tag(0, "RIFF") && tag(8, "WEBPVP8")) {
+    const side = from => 1 + (at.getUint32(from, true) & 0xffffff), bits = at.getUint32(21, true);
+    if (tag(15, "X")) return ["image/webp", side(24), side(27)];
+    if (tag(15, "L")) return ["image/webp", 1 + (bits & 16383), 1 + (bits >>> 14 & 16383)];
+    return ["image/webp", at.getUint16(26, true) & 16383, at.getUint16(28, true) & 16383];
+  }
+  if (b[0] !== 255 || b[1] !== 216) return null;
+  for (let i = 2; b[i] === 255; i += 2 + at.getUint16(i + 2)) {
+    if (b[i + 1] >= 192 && b[i + 1] < 208 && ![196, 200, 204].includes(b[i + 1])) {
+      return ["image/jpeg", at.getUint16(i + 7), at.getUint16(i + 5)];
+    }
+  }
+  return null;
+}
+
+// A picture inside of the file, written again from the bytes that were measured. Each one is read,
+// and decoded by the browser, once.
+function readFile(link, files) {
+  if (files.has(link)) return files.get(link);
+  let file = null;
+  try {
+    const comma = link.indexOf(","), body = decodeURIComponent(link.slice(comma + 1));
+    const bytes = /;\s*base64\s*$/i.test(link.slice(0, comma))
+      ? Uint8Array.from(atob(body), c => c.charCodeAt(0)) : new TextEncoder().encode(body);
+    const size = pictureSize(bytes);
+    if (size) {
+      files.pixels += size[1] * size[2];
+      let text = "";
+      for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      file = { href: `data:${size[0]};base64,${btoa(text)}`, count: 0 };
+    } else if (files.depth < 8) {
+      files.depth++;
+      const svg = readSvg(new TextDecoder().decode(bytes), files);
+      files.depth--;
+      if (svg) file = { href: "data:image/svg+xml," + encodeURIComponent(svg.text), count: svg.count };
+    }
+  } catch { /* Not a file. */ }
+  files.set(link, file);
+  if (file) files.set(file.href, file);
+  return file;
+}
+
+function parse(text) {
+  const doc = new DOMParser().parseFromString(text, "image/svg+xml"), root = doc.documentElement;
   if (root.localName !== "svg" || root.namespaceURI !== svgSpace || doc.querySelector("parsererror")) return null;
   for (const node of [...doc.childNodes]) if (node !== root) node.remove();
-  const nested = text => /data:[^,]*svg/i.test(text);
-  const rules = [], inner = new Map();
-  const collect = list => [...list].map(rule => {
-    if (rule.cssRules?.length && !rule.selectorText) collect(rule.cssRules);
-    else rules.push(rule);
-    return nested(rule.cssText) ? "" : rule.cssText;
-  }).join("\n");
-  for (const node of [...root.querySelectorAll("*")]) {
-    // Chromium draws a sign for a picture that it cannot load.
-    const link = node.getAttribute("href") ?? node.getAttributeNS("http://www.w3.org/1999/xlink", "href") ?? "";
-    if (node.namespaceURI !== svgSpace || node.localName === "image" && !/^\s*data:/i.test(link) ||
-      /^(script|foreignObject|set|discard|animate.*)$/.test(node.localName)) {
-      node.remove();
-    } else if (node.localName === "image" && nested(link)) {
-      const file = depth < 8 ? readSvg(dataBytes(link), depth + 1) : null;
-      if (file) {
-        inner.set(node, countDrawn(file));
-        node.setAttribute("href", "data:image/svg+xml," +
-          encodeURIComponent(new XMLSerializer().serializeToString(file.root)));
-      } else {
-        node.remove();
-      }
-    } else if (node.localName === "style") {
-      const sheet = new CSSStyleSheet();
-      sheet.replaceSync(node.textContent);
-      node.textContent = collect(sheet.cssRules);
-    }
-  }
-  for (const node of [root, ...root.querySelectorAll("*")]) {
-    for (const { name, value } of [...node.attributes]) {
-      if (!(inner.has(node) && name === "href") && nested(name === "style" ? node.style.cssText : value)) node.removeAttribute(name);
-    }
-  }
-  return { root, rules, inner };
+  return root;
 }
 
-function dataBytes(link) {
-  const comma = link.indexOf(",");
-  const body = decodeURIComponent(link.slice(comma + 1));
-  return /;\s*base64\s*$/i.test(link.slice(0, comma))
-    ? Uint8Array.from(atob(body), c => c.charCodeAt(0)) : new TextEncoder().encode(body);
+// The text for the browser and what it draws, counted from that text.
+function readSvg(source, files, resize = () => {}) {
+  const root = parse(source);
+  if (!root) return null;
+  const { left } = clean(root, files);
+  resize(root);
+  const text = new XMLSerializer().serializeToString(root), given = parse(text);
+  const again = clean(given, files);
+  return { text, left, count: again.left.size ? Infinity : countDrawn(given, again) };
 }
 
-// How many elements are drawn when every reference is followed, up to `maxElements` and one more.
-function countDrawn({ root, rules, inner }) {
-  const names = text => [...text.matchAll(/#([^\s"')]+)/g)].map(match => match[1]);
-  const ids = new Map(), styled = new Map(), counts = new Map();
-  for (const node of root.querySelectorAll("[id]")) if (!ids.has(node.id)) ids.set(node.id, node);
-  const all = root.querySelectorAll("*").length;
+// How many elements are drawn when every reference is followed. Infinite with a loop.
+function countDrawn(root, { rules, inner }) {
+  const ids = new Map(), links = new Map(), counts = new Map(), all = root.querySelectorAll("*").length;
+  for (const node of [root, ...root.querySelectorAll("[id]")]) if (!ids.has(node.id)) ids.set(node.id, node);
+  const add = (node, name, value) => {
+    if (!links.has(node)) links.set(node, []);
+    for (const [, id] of value.matchAll(plainUrl)) if (ids.has(id)) links.get(node).push([name, ids.get(id)]);
+  };
+  const addStyle = (nodes, style) => {
+    for (const name of style) {
+      const value = style.getPropertyValue(name).replaceAll('"', "");
+      if (value.includes("url(")) for (const node of nodes) add(node, name, value);
+    }
+  };
   let matches = 0;
   for (const rule of rules) {
-    const linked = rule.selectorText ? names(rule.cssText.slice(rule.selectorText.length)) : [];
-    if (!linked.length) continue;
-    matches += all * linked.length;
-    if (matches > maxMatches) return maxElements + 1;
-    // Rules inside of a rule count for everything.
-    for (const node of root.ownerDocument.querySelectorAll(rule.cssRules?.length ? "*" : rule.selectorText)) {
-      if (!styled.has(node)) styled.set(node, []);
-      styled.get(node).push(...linked);
+    if (!rule.style.cssText.includes("url(")) continue;
+    matches += all * rule.style.length;
+    if (matches > maxMatches) return Infinity;
+    addStyle(root.ownerDocument.querySelectorAll(rule.selectorText), rule.style);
+  }
+  for (const node of [root, ...root.querySelectorAll("*")]) {
+    for (const { name, value } of node.attributes) {
+      if (name === "style") addStyle([node], node.style);
+      else if (name === "href") add(node, name, plainLink.test(value) ? `url(${value})` : "");
+      else add(node, name, value);
     }
   }
   const count = node => {
     if (counts.has(node)) return counts.get(node);
-    // A reference to itself draws nothing.
-    counts.set(node, 0);
-    let sum = node.localName.startsWith("fe") ? filterStep : 1 + (inner.get(node) ?? 0);
-    for (const child of node.children) sum += count(child);
-    for (const name of [...node.attributes].flatMap(a => names(a.value)).concat(styled.get(node) ?? [])) {
-      if (ids.has(name)) sum += count(ids.get(name));
+    counts.set(node, { drawn: Infinity, points: 0 });
+    let drawn = node.localName.startsWith("fe") ? filterStep : 1 + (inner.get(node) ?? 0);
+    let points = 1 + (node.getAttribute("d") ?? node.getAttribute("points") ?? "").length / 4;
+    // Everything inside inherits a paint and markers, and a marker is drawn at every point.
+    let paints = 1, markers = 0;
+    for (const child of node.children) {
+      const part = count(child);
+      drawn += part.drawn;
+      points += part.points;
     }
-    counts.set(node, Math.min(sum, maxElements + 1));
-    return counts.get(node);
+    for (const [name, target] of links.get(node) ?? []) {
+      const part = count(target);
+      if (name.startsWith("marker")) markers += part.drawn;
+      else if (/^(fill|stroke)$/.test(name)) paints += part.drawn;
+      else drawn += part.drawn;
+      if (name === "href") points += part.points;
+    }
+    const sum = { drawn: drawn * paints + (markers && markers * points), points };
+    counts.set(node, sum);
+    return sum;
   };
-  return count(root);
+  return count(root).drawn;
 }
 
 // The size as `@vector.parse_svg` reads it.
@@ -113,26 +217,26 @@ function svgSize(root) {
 }
 
 async function decodeSvg(job, maxSide) {
-  const svg = job.svg ??= readSvg(job.bytes);
+  const files = Object.assign(new Map(), { pixels: 0, depth: 0 });
+  const svg = readSvg(new TextDecoder().decode(job.bytes), files, root => {
+    const { size: [w, h], boxed } = svgSize(root);
+    job.full = [w, h].map(side => Math.min(1e9, Math.max(1, Math.round(side))));
+    if (!boxed) {
+      root.setAttribute("viewBox", `0 0 ${w} ${h}`);
+      root.setAttribute("preserveAspectRatio", "none");
+    }
+    // An `img` is drawn sharp at the size its file names, in every browser.
+    const longest = Math.max(w, h) || 1;
+    root.setAttribute("width", Math.max(1, Math.round(w * maxSide / longest)));
+    root.setAttribute("height", Math.max(1, Math.round(h * maxSide / longest)));
+  });
   if (!svg) return corrupt;
-  job.drawn ??= countDrawn(svg);
-  if (job.drawn > maxElements) return tooComplex;
-  const { root } = svg;
-  job.size ??= svgSize(root);
-  const { size: [w, h], boxed } = job.size;
-  job.full = [w, h].map(side => Math.min(1e9, Math.max(1, Math.round(side))));
-  if (!maxSide) return null;
-  // An `img` is drawn sharp at the size its file names, in every browser.
-  const longest = Math.max(w, h) || 1;
-  const sides = [w, h].map(side => Math.max(1, Math.round(side * maxSide / longest)));
-  if (!boxed) {
-    root.setAttribute("viewBox", `0 0 ${w} ${h}`);
-    root.setAttribute("preserveAspectRatio", "none");
+  if (!(svg.count <= maxElements) || files.pixels > maxPixels) return tooComplex;
+  if (!maxSide) {
+    if (svg.left.size) console.warn("SVG drawn without: " + [...svg.left].slice(0, 20).join(", "));
+    return null;
   }
-  root.setAttribute("width", sides[0]);
-  root.setAttribute("height", sides[1]);
-  const text = new XMLSerializer().serializeToString(root);
-  const url = URL.createObjectURL(new Blob([text], { type: job.mime }));
+  const url = URL.createObjectURL(new Blob([svg.text], { type: job.mime }));
   try {
     const image = new Image();
     image.src = url;

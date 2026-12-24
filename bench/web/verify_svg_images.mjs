@@ -18,6 +18,15 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 const ns = `xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"`;
 const laughs = link => `<g id="a0"><rect width="9" height="9"/></g>` +
   Array.from({ length: 12 }, (_, i) => `<g id="a${i + 1}">${link(`a${i}`).repeat(10)}</g>`).join("");
+const masks = link => laughs(id => `<rect width="9" height="9" ${link(id.slice(1))}/>`)
+  .replaceAll("<g ", "<mask ").replaceAll("</g>", "</mask>");
+const red = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC", "base64");
+const dot = (w, h) => {
+  const file = Buffer.from(red);
+  file.writeUInt32BE(w, 16);
+  file.writeUInt32BE(h, 20);
+  return "data:image/png;base64," + file.toString("base64");
+};
 const inside = svg => `<image width="4" height="4" xlink:href="data:image/svg+xml;base64,${btoa(svg)}"/>`;
 
 // Each answers [state, width, height, full width, full height, colours at the points asked for].
@@ -72,6 +81,36 @@ const cases = {
       laughs(id => `<rect width="9" height="9" class="m${id.slice(1)}"/>`).replaceAll("<g ", "<mask ").replaceAll("</g>", "</mask>")}</svg>`,
     side: 9, state: 4,
   },
+  // What is not in a plain form is taken out, and the rest is drawn.
+  ...Object.fromEntries(["href", "xlink:href"].flatMap(name => ["#%61ID", "#&#92;61ID", " #aID", "", "x.svg#aID"].map(form =>
+    [`${name}="${form}"`, { drawn: laughs(id => `<use ${name}="${form.replace("ID", id.slice(1))}"/>`) }]))),
+  ...Object.fromEntries(["url(\\23 aID)", "u\\72l(#aID)", "url('#aID')", "url(/**/#aID)", "url/**/(#aID)", "URL(#aID)", "url( #aID )",
+    "var(--m)", "url(#%61ID)", "image-set('#aID' 1x)", "src('#aID')"].flatMap(form => [
+      [`mask="${form}"`, { drawn: masks(id => `mask="${form.replace("ID", id)}"`) }],
+      // The browser itself writes some of these in the plain form. Then they are counted.
+      [`style="mask:${form}"`, { states: [1, 4], svg: `<svg ${ns}>${masks(id => `style="--m:url(#a${id});mask:${form.replace("ID", id)}"`)}</svg>`, side: 9 }],
+      [`<style> mask:${form}`, { states: [1, 4], svg: `<svg ${ns}><style>${Array.from({ length: 13 }, (_, i) =>
+        `.m${i}{--m:url(#a${i});mask:${form.replace("ID", i)}}`).join("")}</style>${masks(id => `class="m${id}"`)}</svg>`, side: 9 }],
+    ])),
+  "a billion patterns by inheritance": {
+    svg: `<svg ${ns}>${Array.from({ length: 12 }, (_, i) => `<pattern id="p${i + 1}" width="9" height="9"><g fill="url(#p${i})">${
+      `<rect width="9" height="9"/>`.repeat(10)}</g></pattern>`).join("")}<rect width="9" height="9" fill="url(#p12)"/></svg>`, side: 9, state: 4,
+  },
+  "a loop": { svg: `<svg ${ns}><g id="a"><use href="#b"/></g><g id="b"><use href="#a"/></g></svg>`, side: 9, state: 4 },
+  "a sheet that fits only the size it is drawn at": {
+    svg: `<svg ${ns} viewBox="0 0 9 9"><style>${Array.from({ length: 13 }, (_, i) => `svg[width="9"] .m${i}{mask:url(#a${i})}`).join("")}</style>${
+      masks(id => `class="m${id}"`)}</svg>`, side: 9, state: 4,
+  },
+  "pictures in the picture": {
+    svg: `<svg ${ns} viewBox="0 0 4 4">${`<image width="4" height="4" href="${dot(1, 1)}"/>`.repeat(50)}</svg>`,
+    side: 40, points: [[20, 20]], want: [1, 40, 40, 4, 4, ["255,0,0,255"]],
+  },
+  "a picture of 16 million pixels many times": {
+    svg: `<svg ${ns} viewBox="0 0 4 4">${`<image width="4" height="4" href="${dot(4000, 4000)}"/>`.repeat(500)}</svg>`, side: 40, state: 1,
+  },
+  "more pixels than that in two pictures": {
+    svg: `<svg ${ns}>${inside(`<svg ${ns}><image href="${dot(4000, 4000)}"/></svg>`)}<image href="${dot(1, 1)}"/></svg>`, side: 40, state: 4,
+  },
   "a billion entities": {
     svg: `<!DOCTYPE svg [<!ENTITY a0 "xxxxxxxxxx">${Array.from({ length: 12 }, (_, i) =>
       `<!ENTITY a${i + 1} "${`&a${i};`.repeat(10)}">`).join("")}]><svg ${ns}><text>&a12;</text></svg>`,
@@ -87,6 +126,10 @@ const cases = {
   },
   "not an SVG": { svg: `<svg ${ns}><g></svg>`, side: 9, state: 2 },
 };
+
+for (const item of Object.values(cases)) {
+  if (item.drawn) Object.assign(item, { svg: `<svg ${ns} viewBox="0 0 9 9">${item.drawn}</svg>`, side: 9, state: 1 });
+}
 
 async function run({ svg, side, points }) {
   const { connectImages } = await import("/image_decoder.mjs");
@@ -126,11 +169,13 @@ for (const name of (process.env.SVG_BROWSERS ?? "chromium,webkit").split(",")) {
     await page.goto(origin);
     requests.length = 0;
     for (const [title, item] of Object.entries(cases)) {
-      const { result, ms } = await page.evaluate(run, item);
       try {
-        if (item.state) assert.equal(result[0], item.state);
+        const { result, ms } = await Promise.race([page.evaluate(run, item),
+          new Promise((_, stop) => setTimeout(stop, 5000, new Error("still drawing after 5 s")))]);
+        if (item.states) assert(item.states.includes(result[0]), `state ${result[0]}`);
+        else if (item.state) assert.equal(result[0], item.state);
         else assert.deepEqual(result.map((part, i) => i === 5 && !item.want[5] ? null : part), item.want);
-        assert(ms < 5000, `${ms} ms`);
+        assert(ms < 3000, `${ms} ms`);
       } catch (error) {
         failed++;
         console.error(`FAIL ${name}: ${title}\n${error.message}`);

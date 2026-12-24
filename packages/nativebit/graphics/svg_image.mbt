@@ -65,9 +65,14 @@ priv struct SvgTicket {
 ///|
 priv struct SvgDoc {
   svg : @vector.Svg
-  /// Pictures inside of it that the host decodes.
-  waiting : Array[(@vector.SvgPicture, Int32)]
+  /// Files inside of it that the host decodes, one after the other, and the ticket of the last one.
+  waiting : Array[(@engine.ImageFormat, Array[@vector.SvgPicture])]
+  mut ticket : Int32
 }
+
+///|
+/// Pixels of all pictures inside of one SVG.
+const PicturePixels = 16_000_000L
 
 ///|
 /// Tickets of the host are far below these.
@@ -174,9 +179,7 @@ impl @engine.ImagePort for SvgImagePort with fn close(self, ticket) {
     !self.tickets
     .values()
     .any(k => k.doc is Some(other) && physical_equal(other, doc)) {
-    for item in doc.waiting {
-      inner.close(item.1)
-    }
+    inner.close(doc.ticket)
     doc.waiting.clear()
   }
 }
@@ -220,10 +223,10 @@ fn stop_after(ms : Int32) -> () -> Bool {
 }
 
 ///|
-fn failure(e : @vector.SvgError) -> @engine.ImagePoll {
+fn failure(e : @vector.SvgError) -> @engine.ImageError {
   match e {
-    Limit(_, reason) => Failed(TooComplex(reason))
-    Invalid(_) => Failed(Corrupt)
+    Limit(_, reason) => TooComplex(reason)
+    Invalid(_) => Corrupt
   }
 }
 
@@ -239,7 +242,7 @@ fn SvgImagePort::advance(
     None =>
       self.document(t.bytes) catch {
         e => {
-          t.state = failure(e)
+          t.state = Failed(e)
           return true
         }
       }
@@ -287,7 +290,7 @@ fn SvgImagePort::advance(
     e => {
       t.bitmap = None
       t.job = None
-      t.state = failure(e)
+      t.state = Failed(failure(e))
       return true
     }
   }
@@ -303,7 +306,7 @@ fn SvgImagePort::advance(
 fn SvgImagePort::document(
   self : SvgImagePort,
   bytes : Bytes,
-) -> SvgDoc raise @vector.SvgError {
+) -> SvgDoc raise @engine.ImageError {
   for _, t in self.tickets {
     if t.doc is Some(doc) && physical_equal(t.bytes, bytes) {
       return doc
@@ -312,48 +315,58 @@ fn SvgImagePort::document(
   let svg = @vector.parse_svg(
     @utf8.decode_lossy(bytes, ignore_bom=true),
     glyphs?=self.outlines.map(glyphs_of),
-  )
-  let doc : SvgDoc = { svg, waiting: [], }
-  if self.inner is Some(inner) {
-    for picture in svg.pictures {
-      let format = try @engine.read_image_header(picture.bytes) catch {
-        _ => continue
-      } noraise {
-        header => header.format
-      }
-      if format is Svg {
-        continue
-      }
-      let ticket = inner.open(picture.bytes, format)
-      if ticket > 0 {
-        inner.decode(ticket, frame=0, max_side=@signal.image_default_side)
-        doc.waiting.push((picture, ticket))
-      }
-    }
+  ) catch {
+    e => raise failure(e)
   }
-  doc
+  let files : Map[Bytes, (@engine.ImageFormat, Array[@vector.SvgPicture])] = Map([],
+  )
+  let mut pixels = 0L
+  for picture in svg.pictures {
+    if files.get(picture.bytes) is Some((_, same)) {
+      same.push(picture)
+      continue
+    }
+    let (format, size) = try @engine.read_image_header(picture.bytes) catch {
+      TooLarge(_) => (@engine.ImageFormat::Png, PicturePixels + 1)
+      _ => continue
+    } noraise {
+      { format: Svg, .. } => continue
+      h => (h.format, h.width_px.to_int64() * h.height_px.to_int64())
+    }
+    pixels += size
+    if pixels > PicturePixels {
+      raise TooComplex("more than 16 million pixels in its pictures")
+    }
+    files[picture.bytes] = (format, [picture])
+  }
+  { svg, waiting: files.values().collect(), ticket: 0, }
 }
 
 ///|
 /// Give the document the pictures that are decoded. True when none is missing any more.
 fn SvgImagePort::decoded(self : SvgImagePort, doc : SvgDoc) -> Bool {
   guard self.inner is Some(inner) else { return true }
-  while doc.waiting.last() is Some((picture, ticket)) {
-    match inner.poll(ticket) {
+  while doc.waiting.last() is Some((format, pictures)) {
+    if doc.ticket <= 0 {
+      doc.ticket = inner.open(pictures[0].bytes, format)
+      inner.decode(doc.ticket, frame=0, max_side=@signal.image_default_side)
+    }
+    match inner.poll(doc.ticket) {
       Pending => return false
       Ready(_, _, ..) =>
-        if inner.pixels(ticket) is Some(p) && p.stride == p.width_px * 4 {
+        if inner.pixels(doc.ticket) is Some(p) && p.stride == p.width_px * 4 {
           try
             @vector.Bitmap::from_bytes(p.width_px, p.height_px, p.pixels)
           catch {
             _ => ()
           } noraise {
-            bitmap => picture.set(bitmap)
+            bitmap => pictures.each(picture => picture.set(bitmap))
           }
         }
       Failed(_) => ()
     }
-    inner.close(ticket)
+    inner.close(doc.ticket)
+    doc.ticket = 0
     ignore(doc.waiting.pop())
   }
   true

@@ -150,6 +150,21 @@ test "the last permitted sequence diagram is shown and a larger one refused" {
 }
 
 ///|
+test "many bars below many notes are refused before anything is laid out" {
+  // 2 lifelines and so many bars, and 2 heads and 98 notes.
+  let make = bars => {
+    "A->>B: x\n" + "activate A\n".repeat(bars) + "Note over A,B: x\n".repeat(98)
+  }
+  assert_false(untold(make(149)))
+  assert_true(untold(make(150)))
+  let people = Array::makei(50, i => "participant p\{i}\n").join("")
+  let wide = people +
+    "p0->>p1: x\n".repeat(13) +
+    "Note over p0,p49: x\n".repeat(437)
+  assert_false(untold(wide))
+}
+
+///|
 /// Everything has its own room. A text, a note, a title or a head meets no other of them, no line
 /// and no border: it is within a frame or beside it. Nothing lies outside.
 fn check_rows(s : Sequence, source : String) -> Bool raise {

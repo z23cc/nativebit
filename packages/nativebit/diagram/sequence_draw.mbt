@@ -11,6 +11,10 @@ let bar : Double = 5
 let bar_step : Double = 4
 
 ///|
+/// Into how many pieces the boxes may cut the lifelines and the bars. 50 lifelines alone stay below it.
+let max_pieces : Int32 = 30000
+
+///|
 /// Room around lifelines: how far it reaches past the first of them and the last, and how wide it is
 /// at least.
 priv struct Span {
@@ -421,6 +425,9 @@ fn Sequence::rows(
     all.bars.push((i, -1, top, all.y))
   }
   all.bars.sort()
+  // A bar is drawn as two lines, and a lifeline as one.
+  let lines = 2 * all.bars.length() - people.length()
+  guard lines * all.boxes.length() <= max_pieces else { raise Refused }
   all.y += room
   for frame in frames {
     frame.h = all.y - frame.y

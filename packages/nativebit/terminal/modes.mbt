@@ -116,6 +116,8 @@ fn Terminal::switch_screen(self : Terminal, on : Bool) -> Unit {
     self.margin = t.margin
     self.bottom = t.bottom
     self.style = t.style
+    self.graphics = t.graphics
+    self.autowrap = t.autowrap
     self.place_cursor(t.row, t.col)
     self.wrap = t.wrap
     self.main = None

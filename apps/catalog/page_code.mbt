@@ -452,14 +452,36 @@ fn log_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
         b"\x1b[36m$\x1b[0m moon test\r\n  \x1b[2mRunning tests...\x1b[0m\r\x1b[2K\x1b[32mPASS\x1b[0m  parser\r\n\x1b[32mPASS\x1b[0m  layout\r\n\x1b[32mPASS\x1b[0m  widgets\r\n\x1b[1;32m3 passed\x1b[0m  0 failed",
       )
       term.feed(b"\r\n\x1b[36m$\x1b[0m ")
-      ui.terminal_input(
+      let editor = sc.signal(false)
+      let toggle = () => {
+        editor.set(!editor.peek())
+        if editor.peek() {
+          term.feed(
+            @utf8.encode(
+              "\u001b[?1049h\u001b[H\u001b[1;36m  NOTES.md\u001b[0m\r\n\r\n  周四计划\r\n  - 检查日志\r\n  - 运行测试\r\n\r\n\u001b[7m NORMAL  3:3  \u001b[0m\u001b[3;3H",
+            ),
+          )
+        } else {
+          term.feed(b"\x1b[?1049l")
+        }
+      }
+      if d.open == "terminal-editor" {
+        toggle()
+      }
+      let view = ui.terminal_input(
         sc,
         body,
         4034UL,
         term,
         viewport_h=154.0,
         on_input=bytes => {
-          if bytes == b"\r" {
+          if editor.peek() {
+            if bytes == b"\x1b" {
+              toggle()
+            } else if bytes == b"\x1b[A" || bytes == b"\x1b[B" {
+              term.feed(bytes)
+            }
+          } else if bytes == b"\r" {
             term.feed(b"\r\n$ ")
           } else if bytes == b"\x7f" {
             term.feed(b"\x08 \x08")
@@ -473,6 +495,18 @@ fn log_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
           @nb.Color::rgb(185, 38, 64),
           @nb.Color::rgb(20, 142, 89),
         ]),
+      )
+      if d.open == "terminal-selection" {
+        let key = term.first_key() + (term.length() - 3).to_uint64()
+        view.pane.region.select({ key, offset: 0, }, { key, offset: 13, })
+        |> ignore
+      }
+      ui.button(
+        sc,
+        body,
+        4035UL,
+        () => if editor.get() { "Back to shell" } else { "Open editor" },
+        toggle,
       )
       |> ignore
     },

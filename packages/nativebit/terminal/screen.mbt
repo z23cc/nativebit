@@ -110,6 +110,7 @@ struct Terminal {
   mut col : Int32
   mut saved_row : Int32
   mut saved_col : Int32
+  mut saved_mode : (Bool, Bool)
   mut saved_wrap : Bool
   mut saved_style : Style
   mut wrap : Bool
@@ -156,6 +157,7 @@ pub fn Terminal::new(
     col: 0,
     saved_row: 0,
     saved_col: 0,
+    saved_mode: (false, true),
     saved_wrap: false,
     saved_style: default_style,
     wrap: false,
@@ -293,6 +295,12 @@ pub fn Terminal::transcript(self : Terminal) -> Array[String] {
 ///|
 pub fn Terminal::cursor(self : Terminal) -> (Int32, Int32) {
   (self.row, self.col)
+}
+
+///|
+/// Number of columns to paint under the cursor, without copying the grid.
+pub fn Terminal::cursor_width(self : Terminal) -> Int32 {
+  self.line(self.row)[self.col].width.max(1)
 }
 
 ///|

@@ -288,6 +288,7 @@ fn Terminal::escape(self : Terminal, byte : Int32) -> Unit {
 fn Terminal::save_cursor(self : Terminal) -> Unit {
   self.saved_row = self.row
   self.saved_col = self.col
+  self.saved_mode = (self.graphics, self.autowrap)
   self.saved_wrap = self.wrap
   self.saved_style = self.style
 }
@@ -295,6 +296,8 @@ fn Terminal::save_cursor(self : Terminal) -> Unit {
 ///|
 fn Terminal::restore_cursor(self : Terminal) -> Unit {
   self.place_cursor(self.saved_row, self.saved_col)
+  self.graphics = self.saved_mode.0
+  self.autowrap = self.saved_mode.1
   self.wrap = self.saved_wrap
   self.style = self.saved_style
 }
@@ -420,7 +423,7 @@ fn Terminal::dispatch_csi(self : Terminal, csi : Csi, command : Char) -> Unit {
       let line = self.line(self.row)
       let i = if self.wrap { self.col } else { self.col - 1 }
       let cell = if line[i].width == 0 { line[i - 1] } else { line[i] }
-      for _ in 0..<n {
+      for _ in 0..<n.min(self.columns) {
         self.write_cell(cell)
       }
     }

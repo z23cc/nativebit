@@ -346,7 +346,15 @@ fn Ui::terminal_overlay(
     let shape = t.modes().shape
     let tall : Float = if shape is Underline { 2.0 } else { h }
     pos(h - tall)
-    .with_w(Pt(if shape is Bar { 2.0 } else { advance() }))
+    .with_w(
+      Pt(
+        if shape is Bar {
+          2.0
+        } else {
+          advance() * Float::from_int(t.cursor_width())
+        },
+      ),
+    )
     .with_h(Pt(tall))
   })
   bar.bind_paint(() => {

@@ -108,6 +108,7 @@ type Terminal
 pub fn Terminal::alternate(Self) -> Bool
 pub fn Terminal::cursor(Self) -> (Int32, Int32)
 pub fn Terminal::cursor_visible(Self) -> Bool
+pub fn Terminal::cursor_width(Self) -> Int32
 pub fn Terminal::feed(Self, Bytes) -> Unit
 pub fn Terminal::finish(Self) -> Unit
 pub fn Terminal::first_key(Self) -> UInt64

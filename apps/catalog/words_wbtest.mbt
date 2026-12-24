@@ -1281,6 +1281,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Clear
       #|Filter
       #|$ moon test
+      #|Open editor
       #|$ moon check
       #|Build stream
       #|PASS  layout

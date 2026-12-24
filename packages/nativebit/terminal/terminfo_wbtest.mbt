@@ -158,3 +158,16 @@ test "ACS, REP, custom tabs, wrap, soft reset and legacy screens" {
     assert_false(t.alternate())
   }
 }
+
+///|
+test "REP is limited to a row and saved cursors restore charset and autowrap" {
+  let t = Terminal::new(3, 4)
+  t.feed(b"A\x1b[9999b")
+  assert_eq(t.transcript(), ["AAAA", "A", ""])
+  t.feed(b"\x1b[H\x1b[?7l\x1b(0\x1b7\x1b(B\x1b[?7h\x1b8lqqqk")
+  assert_eq(t.transcript(), ["┌──┐", "A", ""])
+  t.feed(b"\x1b[?1049h\x1b(B\x1b[?7h\x1b[?1049l")
+  assert_true(t.graphics && !t.autowrap)
+  t.feed(b"\r\xe7\x95\x8c\r")
+  assert_eq(t.cursor_width(), 2)
+}

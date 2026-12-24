@@ -1,6 +1,18 @@
 #ifndef NATIVEBIT_WIN_VIEWS_H
 #define NATIVEBIT_WIN_VIEWS_H
 #include "nb_win_render_internal.h"
+#include <functional>
+#include <memory>
+
+// Built on the UI thread. UIA workers never walk the live window hierarchy.
+struct NbWinAxChild {
+  uint64_t packed, instance;
+  HWND hwnd, parent;
+  RECT rect;
+  int type;
+  bool focused;
+  std::shared_ptr<const std::function<bool(float, float)>> contains;
+};
 
 struct NbWinHole {
   uint32_t command, alpha;
@@ -14,6 +26,7 @@ struct NbWinViews {
   Microsoft::WRL::ComPtr<ID3D11BlendState> erase;
   virtual HRESULT prepare(ID3D11Device*, const NbFrameHeader&, const uint8_t*, const uint8_t*) = 0;
   virtual HRESULT present(ID3D11Texture2D*) = 0;
+  virtual std::vector<NbWinAxChild> ax_children() = 0;
   virtual bool translate(MSG&) = 0;
   virtual bool pointer(UINT, WPARAM, LPARAM, LRESULT&) = 0;
   virtual ~NbWinViews() = default;

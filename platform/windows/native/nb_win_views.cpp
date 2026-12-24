@@ -5,6 +5,8 @@
 #include <versionhelpers.h>
 #include <windowsx.h>
 #include <imm.h>
+#include <ole2.h>
+#include <uiautomation.h>
 #include <deque>
 #include <cmath>
 #include <algorithm>
@@ -309,6 +311,40 @@ struct Plane final : NbWinViews {
     }
     m.hwnd = win->hwnd;
     return false;
+  }
+
+  std::vector<NbWinAxChild> ax_children() override {
+    std::vector<NbWinAxChild> out;
+    for (auto& p : accepted.rows) {
+      Slot* s = live(p.id);
+      if (p.inert || !s) continue;
+      RECT bounds{};
+      GetClientRect(s->hwnd, &bounds);
+      if (bounds.right <= 0 || bounds.bottom <= 0) continue;
+      float sx = p.w / float(bounds.right), sy = p.h / float(bounds.bottom);
+      RECT visible{LONG(std::floor(p.left)), LONG(std::floor(p.top)), LONG(std::ceil(p.left + p.width)),
+                   LONG(std::ceil(p.top + p.height))};
+      auto admits = std::make_shared<const std::function<bool(float, float)>>(
+          [p](float x, float y) { return contains(p, x, y); });
+      auto visit = [&](auto& self, HWND child, HWND parent, RECT clip) -> void {
+        RECT r{};
+        if (!GetWindowRect(child, &r) || !(GetWindowLongPtrW(child, GWL_STYLE) & WS_VISIBLE)) return;
+        MapWindowPoints(nullptr, s->hwnd, reinterpret_cast<POINT*>(&r), 2);
+        RECT scaled{std::lround(p.x + float(r.left) * sx), std::lround(p.y + float(r.top) * sy),
+                    std::lround(p.x + float(r.right) * sx), std::lround(p.y + float(r.bottom) * sy)};
+        if (!IntersectRect(&r, &scaled, &clip)) return;
+        wchar_t cls[24]{};
+        GetClassNameW(child, cls, 24);
+        int type = isEdit(child)                    ? UIA_EditControlTypeId
+                   : lstrcmpiW(cls, L"BUTTON") == 0 ? UIA_ButtonControlTypeId
+                                                    : 0;
+        out.push_back({s->packed, p.id, child, parent, r, type, GetFocus() == child, admits});
+        for (HWND next = GetWindow(child, GW_CHILD); next; next = GetWindow(next, GW_HWNDNEXT))
+          self(self, next, child, r);
+      };
+      visit(visit, s->hwnd, nullptr, visible);
+    }
+    return out;
   }
 
   explicit Plane(NbWinWindowContext* w) : win(w) {}

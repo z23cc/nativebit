@@ -1,5 +1,9 @@
 #include "../nb_win_views.h"
 #include <dwmapi.h>
+#include <ole2.h>
+#include <uiautomation.h>
+IRawElementProviderFragmentRoot* nb_win_uia_test_root(NbWinWindowContext* win);
+using Microsoft::WRL::ComPtr;
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -154,6 +158,103 @@ LRESULT CALLBACK panelProc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
   }
   return DefWindowProcW(w, msg, wp, lp);
 }
+// An external UIA client asks the window under the point, not the cloaked HWND.
+DWORD WINAPI query_edit(void* data) {
+  CHECK(SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)));
+  {
+    const CLSID automation{0xff48dba4, 0x60ef, 0x4201, {0xaa, 0x87, 0x54, 0x10, 0x3e, 0xef, 0x59, 0x4e}};
+    ComPtr<IUIAutomation> client;
+    CHECK(SUCCEEDED(CoCreateInstance(automation, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&client))));
+    ComPtr<IUIAutomationElement> target;
+    HRESULT hr = client->ElementFromPoint(*static_cast<POINT*>(data), &target);
+    CONTROLTYPEID type = 0;
+    RECT box{};
+    if (target) {
+      target->get_CurrentControlType(&type);
+      target->get_CurrentBoundingRectangle(&box);
+    }
+    std::printf("UIA at_point=%08lx type=%d expected=%d bounds=(%ld,%ld,%ld,%ld)\n", hr, type,
+                UIA_EditControlTypeId, box.left, box.top, box.right, box.bottom);
+    CHECK(SUCCEEDED(hr) && type == UIA_EditControlTypeId);
+  }
+  CoUninitialize();
+  return 0;
+}
+
+ComPtr<IRawElementProviderFragment> test_ax(int64_t handle) {
+  auto* w = reinterpret_cast<NbWinWindowContext*>(handle);
+  struct Ax {
+    NbAxHeader h;
+    NbAxNodeRecord group;
+    wchar_t name[4];
+  } ax{};
+  ax.h.magic = NB_AX_MAGIC;
+  ax.h.version = NB_AX_VERSION_V7;
+  ax.h.hdr_bytes = NB_AX_HEADER_BYTES;
+  ax.h.node_count = 1;
+  ax.h.focused_idx = -1;
+  ax.h.str_pool_off = offsetof(Ax, name);
+  ax.h.total_bytes = sizeof(ax);
+  ax.h.rev_flags = 1;
+  ax.group.packed_id = 98;
+  ax.group.parent_idx = -1;
+  ax.group.role = 1;
+  ax.group.flags = NB_AX_NODE_FLAG_ENABLED;
+  ax.group.x = 128;
+  ax.group.y = 32;
+  ax.group.w = 240;
+  ax.group.h = 132;
+  ax.group.label_cu = 4;
+  std::memcpy(ax.name, L"City", 8);
+  CHECK(nb_host_window_publish_ax_snapshot(handle, reinterpret_cast<const uint8_t*>(&ax), sizeof(ax)));
+  ComPtr<IRawElementProviderFragmentRoot> root;
+  root.Attach(nb_win_uia_test_root(w));
+  ComPtr<IRawElementProviderHwndOverride> over;
+  CHECK(SUCCEEDED(root.As(&over)));
+  ComPtr<IRawElementProviderSimple> host;
+  CHECK(SUCCEEDED(over->GetOverrideProviderForHwnd(GetParent(editField), &host)) && host);
+  ComPtr<IRawElementProviderFragment> top, group, panel;
+  CHECK(SUCCEEDED(root.As(&top)));
+  CHECK(SUCCEEDED(top->Navigate(NavigateDirection_FirstChild, &group)) && group);
+  CHECK(SUCCEEDED(group->Navigate(NavigateDirection_FirstChild, &panel)) && panel);
+  POINT pt{};
+  CHECK(ClientToScreen(w->hwnd, &pt));
+  auto at = [&](int x, int y, int want) {
+    ComPtr<IRawElementProviderFragment> hit;
+    CHECK(SUCCEEDED(root->ElementProviderFromPoint(pt.x + x, pt.y + y, &hit)) && hit);
+    ComPtr<IRawElementProviderSimple> simple;
+    CHECK(SUCCEEDED(hit.As(&simple)));
+    VARIANT type;
+    CHECK(SUCCEEDED(simple->GetPropertyValue(UIA_ControlTypePropertyId, &type)) && type.vt == VT_I4 &&
+          type.lVal == want);
+    return hit;
+  };
+  at(220, 115, UIA_GroupControlTypeId);
+  at(129, 33, UIA_GroupControlTypeId);
+  at(160, 120, UIA_ButtonControlTypeId);
+  auto hit = at(156, 54, UIA_EditControlTypeId);
+  UiaRect r{};
+  CHECK(SUCCEEDED(hit->get_BoundingRectangle(&r)));
+  CHECK(r.left == pt.x + 152 && r.top == pt.y + 44 && r.width == 180 && r.height == 44);
+  ComPtr<IRawElementProviderSimple> simple, native;
+  CHECK(SUCCEEDED(hit.As(&simple)) && SUCCEEDED(simple->get_HostRawElementProvider(&native)) && native);
+  POINT query{pt.x + 156, pt.y + 54};
+  HANDLE worker = CreateThread(nullptr, 0, query_edit, &query, 0, nullptr);
+  CHECK(worker);
+  auto deadline = GetTickCount64() + 30000;
+  while (WaitForSingleObject(worker, 1) == WAIT_TIMEOUT) {
+    CHECK(GetTickCount64() < deadline);
+    MSG msg{};
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+      TranslateMessage(&msg);
+      DispatchMessageW(&msg);
+    }
+  }
+  CloseHandle(worker);
+  std::puts("UIA Group > panel > EDIT at 2x, rounded corner and menu excluded");
+  return hit;
+}
+
 void input(int64_t handle) {
   auto* win = reinterpret_cast<NbWinWindowContext*>(handle);
   HWND parent = win->hwnd;
@@ -172,6 +273,7 @@ void input(int64_t handle) {
     CHECK(submit(handle, 128, false, 8) == NB_SUBMIT_ACCEPTED);
   };
   stage(0);
+  auto ax = test_ax(handle);
   auto mouse = [&](UINT msg, int x, int y) {
     SendMessageW(parent, msg, msg == WM_LBUTTONDOWN ? MK_LBUTTON : 0, MAKELPARAM(x, y));
   };
@@ -242,6 +344,8 @@ void input(int64_t handle) {
   CHECK(!win->views->translate(tab) && tab.hwnd == parent);
   CHECK(SetKeyboardState(saved));
   stage(1);
+  UiaRect stale{};
+  CHECK(ax->get_BoundingRectangle(&stale) == static_cast<HRESULT>(0x80040201UL));
   CHECK(GetFocus() == parent);
   mouse(WM_LBUTTONDOWN, 156, 54);
   mouse(WM_LBUTTONUP, 156, 54);

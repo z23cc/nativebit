@@ -13,7 +13,7 @@
 #define _WIN32_WINNT 0x0A00
 #endif
 
-#include "nb_win_internal.h"
+#include "nb_win_views.h"
 #include "../../common/nb_ax_wire.h"
 
 #include <ole2.h>
@@ -100,6 +100,12 @@ struct NbAxShared {
   HWND hwnd = nullptr;
   uint32_t epoch = 1U;
   NbSnapPtr committed;
+  bool view_host = false;
+  std::vector<NbWinAxChild> children;
+  const NbWinAxChild *child(HWND child_hwnd, uint64_t id) const {
+    for (const auto &c : children) if (c.hwnd == child_hwnd && c.instance == id) return &c;
+    return nullptr;
+  }
   NbSnapPtr candidate;
   bool last_submit_accepted = false;
   bool accepted_valid = false;
@@ -451,6 +457,7 @@ class NbRangeValuePattern : public IRangeValueProvider {
 class NbUiaProvider final : public IRawElementProviderSimple,
                             public IRawElementProviderFragment,
                             public IRawElementProviderFragmentRoot,
+                            public IRawElementProviderHwndOverride,
                             public IInvokeProvider,
                             public NbValuePattern,
                             public IToggleProvider,
@@ -463,8 +470,10 @@ class NbUiaProvider final : public IRawElementProviderSimple,
                             public ITableItemProvider,
                             public NbRangeValuePattern {
  public:
-  NbUiaProvider(std::shared_ptr<NbAxShared> sh, uint32_t epoch, uint64_t packed_id)
-      : sh_(std::move(sh)), window_gen_(sh_->window_gen), epoch_(epoch), packed_id_(packed_id) {}
+  NbUiaProvider(std::shared_ptr<NbAxShared> sh, uint32_t epoch, uint64_t packed_id,
+                HWND child = nullptr, uint64_t instance = 0)
+      : sh_(std::move(sh)), window_gen_(sh_->window_gen), epoch_(epoch), packed_id_(packed_id),
+        child_(child), instance_(instance) {}
 
   bool is_root() const { return packed_id_ == 0ULL; }
 
@@ -478,6 +487,12 @@ class NbUiaProvider final : public IRawElementProviderSimple,
       *ppv = static_cast<IRawElementProviderFragment *>(this);
     } else if (is_root() && IsEqualIID(riid, __uuidof(IRawElementProviderFragmentRoot))) {
       *ppv = static_cast<IRawElementProviderFragmentRoot *>(this);
+    } else if (is_root() && IsEqualIID(riid, __uuidof(IRawElementProviderHwndOverride))) {
+      NbWinSrwReadGuard g(&sh_->lock);
+      if (!sh_->view_host) return E_NOINTERFACE;
+      *ppv = static_cast<IRawElementProviderHwndOverride *>(this);
+    } else if (child_) {
+      return E_NOINTERFACE;
     } else if (!is_root() && IsEqualIID(riid, __uuidof(IGridProvider))) {
       *ppv = static_cast<IGridProvider *>(this);
     } else if (!is_root() && IsEqualIID(riid, __uuidof(IGridItemProvider))) {
@@ -513,10 +528,29 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     return static_cast<ULONG>(r);
   }
 
+  STDMETHODIMP GetOverrideProviderForHwnd(HWND hwnd, IRawElementProviderSimple **out) override {
+    if (!out) return E_INVALIDARG;
+    *out = nullptr;
+    NbSnapPtr snap;
+    NbAxNode n;
+    uint32_t epoch;
+    HRESULT hr = Resolve(&snap, &n, 0, &epoch);
+    if (FAILED(hr) || !snap) return hr;
+    NbWinSrwReadGuard g(&sh_->lock);
+    for (const auto &c : sh_->children) {
+      if (hwnd == c.hwnd && snap->index.count(c.packed)) {
+        *out = new NbUiaProvider(sh_, epoch, c.packed, hwnd, c.instance);
+        break;
+      }
+    }
+    return S_OK;
+  }
+
   // IRawElementProviderSimple
   STDMETHODIMP get_ProviderOptions(ProviderOptions *pRetVal) override {
     if (pRetVal == nullptr) return E_INVALIDARG;
-    *pRetVal = static_cast<ProviderOptions>(ProviderOptions_ServerSideProvider | ProviderOptions_UseComThreading);
+    *pRetVal = static_cast<ProviderOptions>(ProviderOptions_ServerSideProvider |
+        ProviderOptions_UseComThreading | (child_ ? ProviderOptions_OverrideProvider : 0));
     return S_OK;
   }
   STDMETHODIMP GetPatternProvider(PATTERNID patternId, IUnknown **pRetVal) override {
@@ -526,7 +560,7 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     NbSnapPtr snap;
     const HRESULT hr = Resolve(&snap, &n);
     if (FAILED(hr)) return hr;
-    if (is_root() || !nb_has_pattern(n, patternId)) return S_OK;
+    if (child_ || is_root() || !nb_has_pattern(n, patternId)) return S_OK;
     switch (patternId) {
       case UIA_GridPatternId: *pRetVal = static_cast<IGridProvider *>(this); break;
       case UIA_GridItemPatternId: *pRetVal = static_cast<IGridItemProvider *>(this); break;
@@ -551,6 +585,16 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     NbSnapPtr snap;
     const HRESULT hr = Resolve(&snap, &n);
     if (FAILED(hr)) return hr;
+    if (child_) {
+      NbWinSrwReadGuard g(&sh_->lock);
+      auto c = sh_->child(child_, instance_);
+      if (!c) return kElementNotAvailable;
+      if (propertyId == UIA_ControlTypePropertyId && c->type) {
+        pRetVal->vt = VT_I4;
+        pRetVal->lVal = c->type;
+      }
+      return S_OK; // Other properties and patterns belong to the system control.
+    }
     if (is_root()) {
       if (propertyId == UIA_FrameworkIdPropertyId) SetBstr(pRetVal, L"NativeBit", 9U);
       return S_OK;
@@ -668,6 +712,13 @@ class NbUiaProvider final : public IRawElementProviderSimple,
   STDMETHODIMP get_HostRawElementProvider(IRawElementProviderSimple **pRetVal) override {
     if (pRetVal == nullptr) return E_INVALIDARG;
     *pRetVal = nullptr;
+    if (child_) {
+      NbSnapPtr snap;
+      NbAxNode n;
+      HRESULT hr = Resolve(&snap, &n);
+      if (FAILED(hr)) return hr;
+      return UiaHostProviderFromHwnd(child_, pRetVal);
+    }
     if (!is_root()) return S_OK;
     HWND hwnd = nullptr;
     {
@@ -689,6 +740,34 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     const HRESULT hr = Resolve(&snap, &n, 0, &epoch);
     if (FAILED(hr)) return hr;
     if (!snap) return S_OK;
+    if (!is_root() && (child_ || direction == NavigateDirection_FirstChild ||
+                       direction == NavigateDirection_LastChild)) {
+      NbWinSrwReadGuard g(&sh_->lock);
+      auto node = sh_->child(child_, instance_);
+      if (child_ && !node) return kElementNotAvailable;
+      if (node && direction == NavigateDirection_Parent) {
+        *pRetVal = new NbUiaProvider(sh_, epoch, packed_id_, node->parent,
+                                     node->parent ? instance_ : 0);
+        return S_OK;
+      }
+      const bool sibling = direction == NavigateDirection_NextSibling ||
+                           direction == NavigateDirection_PreviousSibling;
+      const NbWinAxChild *next = nullptr;
+      bool seen = false;
+      for (const auto &c : sh_->children) {
+        if (c.packed != packed_id_ || c.parent != (sibling ? node->parent : child_)) continue;
+        if (&c == node) {
+          if (direction == NavigateDirection_PreviousSibling) break;
+          seen = true;
+          continue;
+        }
+        if (direction == NavigateDirection_NextSibling && !seen) continue;
+        next = &c;
+        if (direction != NavigateDirection_LastChild && direction != NavigateDirection_PreviousSibling) break;
+      }
+      if (next) *pRetVal = new NbUiaProvider(sh_, epoch, packed_id_, next->hwnd, next->instance);
+      if (next || child_) return S_OK;
+    }
     int32_t target = -2;  // -2 none, -1 root
     if (is_root()) {
       if (direction == NavigateDirection_FirstChild && !snap->roots.empty()) target = snap->roots.front();
@@ -728,7 +807,7 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     NbSnapPtr snap;
     const HRESULT hr = Resolve(&snap, &n);
     if (FAILED(hr)) return hr;
-    if (is_root()) return S_OK;
+    if (is_root() || child_) return S_OK;
     const int ids[4] = {UiaAppendRuntimeId, static_cast<int>(window_gen_),
                         static_cast<int>(packed_id_ & 0xFFFFFFFFULL), static_cast<int>(packed_id_ >> 32)};
     SAFEARRAY *sa = SafeArrayCreateVector(VT_I4, 0, 4U);
@@ -750,6 +829,14 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     int32_t r[4];
     {
       NbWinSrwReadGuard g(&sh_->lock);
+      if (child_) {
+        auto c = sh_->child(child_, instance_);
+        if (!c) return kElementNotAvailable;
+        const RECT &b = c->rect;
+        *pRetVal = UiaRect{double(sh_->accepted_origin_x + b.left), double(sh_->accepted_origin_y + b.top),
+                           double(b.right - b.left), double(b.bottom - b.top)};
+        return S_OK;
+      }
       nb_rect_px(sh_.get(), n, r);
     }
     *pRetVal = UiaRect{static_cast<double>(r[0]), static_cast<double>(r[1]),
@@ -785,6 +872,16 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     uint64_t hit = 0ULL;
     {
       NbWinSrwReadGuard g(&sh_->lock);
+      POINT pt{LONG(std::floor(x)) - sh_->accepted_origin_x, LONG(std::floor(y)) - sh_->accepted_origin_y};
+      const NbWinAxChild *native = nullptr;
+      for (const auto &c : sh_->children) {
+        if ((!native || native->hwnd == c.parent) && snap->index.count(c.packed) &&
+            PtInRect(&c.rect, pt) && (*c.contains)(float(pt.x), float(pt.y))) native = &c;
+      }
+      if (native) {
+        *pRetVal = new NbUiaProvider(sh_, epoch, native->packed, native->hwnd, native->instance);
+        return S_OK;
+      }
       // Later records paint above earlier ones: the last containing node wins.
       for (const NbAxNode &c : snap->nodes) {
         int32_t r[4];
@@ -807,6 +904,13 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     if (FAILED(hr)) return hr;
     if (snap && snap->effective_focus_idx >= 0) {
       const uint64_t pk = snap->nodes[static_cast<size_t>(snap->effective_focus_idx)].packed_id;
+      NbWinSrwReadGuard g(&sh_->lock);
+      for (const auto &c : sh_->children) {
+        if (c.packed == pk && c.focused) {
+          *pRetVal = new NbUiaProvider(sh_, epoch, pk, c.hwnd, c.instance);
+          return S_OK;
+        }
+      }
       *pRetVal = static_cast<IRawElementProviderFragment *>(new NbUiaProvider(sh_, epoch, pk));
     }
     return S_OK;
@@ -1140,6 +1244,7 @@ class NbUiaProvider final : public IRawElementProviderSimple,
       NbWinSrwReadGuard g(&sh_->lock);
       // The per-window root survives AX invalidation; node wrappers die with their epoch.
       stale = !sh_->alive || sh_->window_gen != window_gen_ || (!is_root() && sh_->epoch != epoch_);
+      if (child_ && !sh_->child(child_, instance_)) stale = true;
       if (epoch != nullptr) *epoch = sh_->epoch;
       if (!stale) {
         *snap = sh_->committed;
@@ -1188,6 +1293,8 @@ class NbUiaProvider final : public IRawElementProviderSimple,
   uint32_t window_gen_;
   uint32_t epoch_;
   uint64_t packed_id_;
+  HWND child_;
+  uint64_t instance_;
 };
 
 NbWinUiaState *nb_uia_of(int64_t window_handle) {
@@ -1779,10 +1886,13 @@ void nb_win_uia_shutdown_window(NbWinWindowContext *win) {
 
 void nb_win_uia_on_frame_accepted(NbWinWindowContext *win) {
   if (win == nullptr || win->uia == nullptr) return;
+  auto children = win->views ? win->views->ax_children() : std::vector<NbWinAxChild>{};
   NbNotify n;
   {
     NbAxShared *sh = win->uia->shared.get();
     NbWinSrwWriteGuard g(&sh->lock);
+    sh->view_host = win->views != nullptr;
+    sh->children = std::move(children);
     sh->last_submit_accepted = true;
     sh->accepted_valid = true;
     sh->accepted_origin_x = win->client_origin_x_px;

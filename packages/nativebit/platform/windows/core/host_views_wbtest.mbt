@@ -1,4 +1,5 @@
 ///|
+#cfg(platform="windows")
 test "the real window stages a Win32 field and its covering frame through Signal" {
   let ctx = AppContext::new_warp()
   defer ctx.destroy()

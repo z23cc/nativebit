@@ -123,11 +123,11 @@ let text = @signal.NodeHandle::text(sc, scene, 0UL, "见图 \u{FFFC}。")
 paragraph.append(text) |> ignore
 text.bind_text_runs(() => [@engine.TextRun::inline_box(3, 40.0, 24.0, 6.0)])
 let holder = driver.inline_box_place(sc, text, () => 3)
-paragraph.append(holder) |> ignore
+text.append(holder) |> ignore
 holder.append(picture) |> ignore
 ```
 
-`inline_box_place` 返回的节点在每次布局后移到方框上，本身不占位置。它和文字放在同一个父节点里，父节点不能设置 `gap`。自己摆放节点时，用 `Scene::inline_box_rect` 查询位置。
+`inline_box_place` 返回的节点放进文字节点，不占位置。它随方框移动，与文字一起滚动和裁剪，位置改变时自动刷新。自己摆放节点时，用 `Scene::inline_box_rect` 查询位置。文字或区间改变后，到下一次布局之前没有位置。
 
 - 方框是一个字符：光标停在两侧，选中时选中整个方框，双击也只选中它。换行规则与一个字母相同，后面的逗号和句号跟着它。
 - 行高不够时，只有这一行变高。上下各自最多 1,023 点，超出按 1,023 计算。比文本框宽的方框单独占一行并超出边界。

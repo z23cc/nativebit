@@ -101,11 +101,11 @@ pub fn SceneDriver::text_range_rects(
 
 ///|
 /// A box that lies on the inline box at offset `at` of `text` and follows it. What it holds shows in
-/// the line of text. Append it to the parent of `text`. It takes no room there, as long as that
-/// parent has no `gap`.
+/// the line of text. Append it to `text`: it takes no room there, and scrolls and is cut with it.
 ///
 /// Its content starts at the top left corner of the inline box and has a size of its own. While there
-/// is no inline box at `at`, or the text hides it, the content does not show and gets no input.
+/// is no inline box at `at`, a tracked read, or the text hides it, the content does not show and gets
+/// no input.
 pub fn SceneDriver::inline_box_place(
   self : SceneDriver,
   sc : Scope,
@@ -116,40 +116,36 @@ pub fn SceneDriver::inline_box_place(
   // Without a size and clipped it shows nothing, wherever its content would be.
   let closed : @engine.LayoutStyle = {
     ..@engine.LayoutStyle::default().with_w(Pt(0.0)).with_h(Pt(0.0)),
-    flex_shrink: 0.0,
-    align_self: Start,
     overflow: Clip,
   }
   let node = NodeHandle::box(sc, scene, 0UL, layout=closed)
   self.set_hidden(node, true) |> ignore
   let mut shown = false
   let mut placed = -1
+  let mut now = -1
+  sc.effect(() => {
+    now = at()
+    scene.mark_dirty(@engine.dirty_paint)
+  })
   self.on_layout(node, laid_out => {
-    let at = self.graph.untrack(at)
-    guard laid_out || at != placed else { return false }
+    guard laid_out || now != placed else { return false }
     let rect = match self.text_shaper {
-      Some(shaper) => scene.inline_box_rect(shaper, text.id(), at)
+      Some(shaper) => scene.inline_box_rect(shaper, text.id(), now)
       None => None
     }
+    let overflow : @engine.Overflow = if shown { Clip } else { Visible }
     if shown != (rect is Some(_)) &&
       self.set_hidden(node, shown) &&
-      scene.set_layout(node.id(), {
-        ..closed,
-        overflow: if shown {
-          Clip
-        } else {
-          Visible
-        },
-      }) {
+      scene.set_layout(node.id(), { ..closed, overflow, }) {
       shown = !shown
       placed = -1
       return true
     }
-    placed = at
-    // The text is a sibling, so it tells where their parent starts under any scroll offset.
+    placed = now
+    // Where it was tells where the text starts under any scroll offset.
     if rect is Some(r) &&
-      scene.abs_rect(text.id()) is Some(from) &&
-      scene.layout_rect(text.id()) is Some(own) {
+      scene.abs_rect(node.id()) is Some(from) &&
+      scene.layout_rect(node.id()) is Some(own) {
       scene.set_layout_rect(node.id(), {
         x: r.x - from.x + own.x,
         y: r.y - from.y + own.y,

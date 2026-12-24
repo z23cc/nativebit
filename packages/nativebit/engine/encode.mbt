@@ -605,10 +605,6 @@ fn Scene::encode_node(
         }
       None => ()
     }
-    if clipped {
-      enc.pop_clip()
-    }
-    return
   }
 
   let first = self.first_child[slot]

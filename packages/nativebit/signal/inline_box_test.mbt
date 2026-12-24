@@ -11,8 +11,15 @@ test "a holder tracks the selected box without taking room or catching clicks wh
   let root = d.root().unwrap()
   let sc = root.scope()
   let at = sc.signal(1)
+  s.set_layout(root.id(), {
+    ..canvas_box(100, 100),
+    direction: Column,
+    overflow: Clip,
+    gap: 3,
+  })
+  |> ignore
   let holder = d.inline_box_place(sc, label, () => at.get())
-  assert_true(root.append(holder))
+  assert_true(label.append(holder))
   let add = fn(parent : @signal.NodeHandle, key, h) raise {
     let node = @signal.NodeHandle::box(sc, s, key, layout={
       ..canvas_box(16, h),
@@ -29,7 +36,7 @@ test "a holder tracks the selected box without taking room or catching clicks wh
   let frame = fn() raise {
     assert_true(d.frame(shaper) is (Staged(_) | Unchanged))
     let text = s.abs_rect(label.id()).unwrap()
-    assert_eq(s.abs_rect(tail.id()).unwrap().y, text.y + text.h)
+    assert_eq(s.abs_rect(tail.id()).unwrap().y, text.y + text.h + 3)
     let rect = s.inline_box_rect(shaper, label.id(), at.peek())
     assert_eq(d.is_hidden(content.id()), rect is None)
     assert_eq(s.in_view(content.id(), 100, 100), rect is Some(_))
@@ -39,7 +46,10 @@ test "a holder tracks the selected box without taking room or catching clicks wh
     rect
   }
   let first = frame().unwrap()
+  frame() |> ignore
+  assert_false(d.needs_frame())
   at.set(3)
+  assert_true(d.needs_frame())
   let second = frame().unwrap()
   assert_true(second.x > first.x)
   let width = w => s.set_layout(label.id(), canvas_box(w, 16)) |> ignore
@@ -71,24 +81,30 @@ test "a holder tracks the selected box without taking room or catching clicks wh
 }
 
 ///|
-test "a keyed holder goes away with its key" {
+test "a keyed holder scrolls with its text and goes away with its key" {
   let (d, label) = query_label(
-    "(\u{FFFC}),",
+    "(\u{FFFC}),\nb\nc",
     100,
     @engine.TextFormat::plain(),
     runs=[@engine.TextRun::inline_box(1, 20, 10, 4)],
   )
   let root = d.root().unwrap()
   let keys = root.scope().signal([1UL])
-  @signal.for_each_in(root.scope(), root, () => keys.get(), (sc, _) => {
+  @signal.for_each_in(root.scope(), label, () => keys.get(), (sc, _) => {
     d.inline_box_place(sc, label, () => 1)
   })
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(d.frame(shaper) is Staged(_))
   let s = d.scene()
+  s.set_layout(label.id(), { ..canvas_box(100, 20), overflow: Clip, }) |> ignore
+  assert_true(d.frame(shaper) is Staged(_))
   assert_eq(label.text_word_at(1), Some((1, 2)))
-  let holder = s.children_ids(root.id())[1]
-  assert_eq(s.abs_rect(holder), s.inline_box_rect(shaper, label.id(), 1))
+  let holder = s.children_ids(label.id())[0]
+  for y in [(0 : Float), 5, 12] {
+    s.set_scroll_offset(label.id(), 0, y)
+    d.frame(shaper) |> ignore
+    let here = s.inline_box_rect(shaper, label.id(), 1).unwrap()
+    assert_eq((here.y, s.abs_rect(holder)), (-y, Some(here)))
+  }
   keys.set([])
   d.frame(shaper) |> ignore
   assert_false(s.is_valid(holder))

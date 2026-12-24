@@ -875,6 +875,14 @@ fn[T : TextLayoutPort] Scene::layout_box(
     if self.text_styles[slot].format.ops is Some(ops) {
       (ops.place)(self, slot, inner_w - caret_reserve, q => shaper.line_spans(q))
     }
+    // What lies on a text takes no room, and stays where `set_layout_rect` has put it.
+    let mut c = first
+    while c >= 0 {
+      let { x, y, .. } = self.rects[c]
+      let (cw, ch) = self.measure_node(c, -1.0, -1.0, -1.0, -1.0, shaper)
+      self.layout_box(c, x, y, cw, ch, -1.0, -1.0, shaper)
+      c = self.next_sibling[c]
+    }
     let content_w = max_f(w, sp.width_pt + caret_reserve + pad_h)
     let content_h = max_f(h, sp.height_pt + extra_h + pad_v)
     (content_w, content_h)

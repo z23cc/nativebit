@@ -275,9 +275,7 @@ fn Reader::element(
   if r.depth + r.open.length() >= MaxDepth {
     raise Limit(pos, "elements nested deeper than \{MaxDepth}")
   }
-  if !r.work.spend(64) {
-    raise Limit(pos, WorkLimit)
-  }
+  r.work.charge(pos, 64)
   let declared : Array[String] = []
   let raw : Array[(String, String)] = []
   let mut prefixed = name.contains(":")

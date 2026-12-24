@@ -1,16 +1,11 @@
 ///|
 /// Every letter is a square of half its size that stands on the base line.
-priv struct Squares {}
-
-///|
-impl @engine.OutlinePort for Squares with fn outline(
-  _,
-  text,
-  families~,
-  spans~,
-  rtl~,
-) {
-  ignore((families, rtl))
+fn squares(
+  text : String,
+  _ : String,
+  spans : FixedArray[Double],
+  _ : Bool,
+) -> FixedArray[Double] {
   let n = text.length()
   let size = spans[2]
   let h = size / 2
@@ -40,7 +35,7 @@ fn svg_window(install~ : Bool = true) -> SvgWindow {
     ignore(@graphics.install_svg(driver))
   }
   driver.set_surface_host(
-    Some(@signal.SurfaceHost::new(pixels, images~, outlines=Squares::{ })),
+    Some(@signal.SurfaceHost::new(pixels, images~, outlines=squares)),
   )
   let ui = @widgets.Ui::new(
     driver,

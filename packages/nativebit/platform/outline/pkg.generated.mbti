@@ -1,0 +1,13 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/platform/outline"
+
+// Values
+pub fn system_outlines(String, String, FixedArray[Double], Bool) -> FixedArray[Double]
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

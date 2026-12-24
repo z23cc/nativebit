@@ -18,7 +18,7 @@ struct SurfaceHost {
   pixels : &@engine.PixelPort
   icons : &@engine.IconPort?
   images : &@engine.ImagePort?
-  outlines : &@engine.OutlinePort?
+  outlines : Outlines?
   reduced_motion : () -> Bool
   reduced_transparency : () -> Bool
   frame_cost_ms : () -> Double
@@ -43,7 +43,7 @@ pub fn SurfaceHost::new(
   caps_now? : () -> UInt32,
   icons? : &@engine.IconPort,
   images? : &@engine.ImagePort,
-  outlines? : &@engine.OutlinePort,
+  outlines? : Outlines,
   reduced_motion? : () -> Bool,
   reduced_transparency? : () -> Bool,
   frame_cost_ms? : () -> Double,
@@ -75,7 +75,14 @@ pub fn SurfaceHost::images(self : SurfaceHost) -> &@engine.ImagePort? {
 }
 
 ///|
-pub fn SurfaceHost::outlines(self : SurfaceHost) -> &@engine.OutlinePort? {
+/// The outlines of one line of text: from the text, the families, the spans and whether it reads
+/// from the right to the numbers that `platform/common/nb_outline.h` describes.
+pub type Outlines = (String, String, FixedArray[Double], Bool) -> FixedArray[
+  Double,
+]
+
+///|
+pub fn SurfaceHost::outlines(self : SurfaceHost) -> Outlines? {
   self.outlines
 }
 

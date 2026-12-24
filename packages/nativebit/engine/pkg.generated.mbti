@@ -269,8 +269,6 @@ pub let quad_stride_bytes : Int32
 
 pub fn read_image_header(Bytes, max_pixels? : Int64) -> ImageHeader raise ImageError
 
-pub fn read_outline((FixedArray[Double]) -> Int32) -> FixedArray[Double]
-
 pub fn resolve_caret_visual_line(Array[ShapedLine], Int32, CaretAffinity) -> (Int32, CaretAffinity)
 
 pub fn resolve_paint_props(PaintStyle?, Array[StateDelta], UInt32) -> PaintProps
@@ -2132,10 +2130,6 @@ pub(open) trait ImagePort {
   fn kept_bytes(Self, Int32) -> Int64 = _
   fn close(Self, Int32) -> Unit
   fn wake_after(Self, Int32) -> Unit = _
-}
-
-pub(open) trait OutlinePort {
-  fn outline(Self, String, families~ : String, spans~ : FixedArray[Double], rtl~ : Bool) -> FixedArray[Double]
 }
 
 pub(open) trait PixelPort : SurfacePort {

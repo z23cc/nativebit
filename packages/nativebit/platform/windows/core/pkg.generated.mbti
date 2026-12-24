@@ -156,10 +156,6 @@ pub fn WinImagePort::new(AppContext) -> Self
 pub fn WinImagePort::open_count(Self) -> Int32
 pub impl @engine.ImagePort for WinImagePort
 
-pub(all) struct WinOutlinePort {
-}
-pub impl @engine.OutlinePort for WinOutlinePort
-
 #derive(Eq, @debug.Debug, @json.ToJson)
 pub(all) struct WinResourceCounts {
   atlas_mono_pages : UInt32

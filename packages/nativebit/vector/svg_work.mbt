@@ -20,6 +20,14 @@ fn Work::spend(w : Work, n : Int32) -> Bool {
 }
 
 ///|
+/// Charge work that is about to be done for what is at `pos`.
+fn Work::charge(w : Work, pos : Int32, n : Int32) -> Unit raise SvgError {
+  if !w.spend(n) {
+    raise Limit(pos, WorkLimit)
+  }
+}
+
+///|
 /// Count memory that a document keeps. One that keeps too much has no work left.
 fn Work::keep(w : Work, bytes : Int32) -> Unit {
   w.bytes += bytes.to_int64()
@@ -93,9 +101,7 @@ fn SvgJob::run(j : SvgJob, steps : Array[Step]) -> Unit {
 ///|
 /// Charge work that is about to be done.
 fn SvgJob::spend(j : SvgJob, n : Int32) -> Unit raise SvgError {
-  if !j.work.spend(n) {
-    raise Limit(j.pos, WorkLimit)
-  }
+  j.work.charge(j.pos, n)
 }
 
 ///|
@@ -112,11 +118,8 @@ pub fn SvgJob::step(j : SvgJob, stop : () -> Bool) -> Bool raise SvgError {
   while j.tasks.pop() is Some(task) {
     let error = try {
       task(j)
-      if j.work.left < 0 {
-        Some(SvgError::Limit(j.pos, WorkLimit))
-      } else {
-        None
-      }
+      j.spend(0)
+      None
     } catch {
       e => Some(e)
     }

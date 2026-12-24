@@ -7,18 +7,17 @@ fn outline_of(
   flags~ : Int32 = 0,
   rtl~ : Bool = false,
 ) -> (Int32, Double, FixedArray[Double]) {
-  let n = @engine.OutlinePort::outline(
-    @macos_host.MacosOutlinePort::{ },
+  let n = @outline.system_outlines(
     text,
-    families~,
-    spans=[
+    families,
+    [
       text.length().to_double(),
       families.length().to_double(),
       100,
       weight.to_double(),
       flags.to_double(),
     ],
-    rtl~,
+    rtl,
   )
   (n[9].to_int(), n[0], n)
 }
@@ -26,14 +25,7 @@ fn outline_of(
 ///|
 test "CoreText answers the outline of a letter" {
   let installed = name => {
-    @engine.OutlinePort::outline(
-      @macos_host.MacosOutlinePort::{ },
-      "",
-      families=name,
-      spans=[0, name.length().to_double(), 16, 400, 0],
-      rtl=false,
-    )
-    is [_, ..]
+    @outline.system_outlines("", name, [], false) is [_, ..]
   }
   assert_true(installed("Helvetica") && installed("system-ui"))
   assert_false(installed("Missing Family"))
@@ -72,13 +64,7 @@ test "weight, ligatures and direction change what CoreText answers" {
 ///|
 test "CoreText lays out one line in several fonts" {
   let ask = spans => {
-    @engine.OutlinePort::outline(
-      @macos_host.MacosOutlinePort::{ },
-      "\u{5d0}\u{5d1}",
-      families="ArialArial",
-      spans~,
-      rtl=true,
-    )
+    @outline.system_outlines("\u{5d0}\u{5d1}", "ArialArial", spans, true)
   }
   let n = ask([1, 5, 100, 400, 0, 2, 10, 50, 400, 0])
   // The metrics of both fonts, two glyphs, and the second letter on the left.

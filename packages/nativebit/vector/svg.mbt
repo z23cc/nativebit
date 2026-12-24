@@ -514,9 +514,7 @@ fn parse_within(
   if s.length() > SourceLimit {
     raise Limit(0, "more than \{SourceLimit} characters")
   }
-  if !work.spend(s.length()) {
-    raise Limit(0, WorkLimit)
-  }
+  work.charge(0, s.length())
   let (root, sheets) = read_xml(s, work, depth)
   let unsupported : Array[String] = []
   let rules = style_rules(sheets, unsupported, work)
@@ -553,9 +551,7 @@ fn parse_within(
   }
   let view_box = basis.unwrap_or({ x: 0, y: 0, w: width, h: height, })
   b.build(root, Space::new(view_box), Root)
-  if !work.spend(0) {
-    raise Limit(0, WorkLimit)
-  }
+  work.charge(0, 0)
   if width <= 0 || height <= 0 || (vb is Some(_) && !full) {
     root.shown = false
   }
@@ -597,9 +593,7 @@ fn Builder::style(b : Builder, n : Node) -> Unit raise SvgError {
     size += key.length() + v.length()
   }
   n.cost = size / 8
-  if !b.work.spend(64 + b.path.length() + size / 2) {
-    raise Limit(n.pos, WorkLimit)
-  }
+  b.work.charge(n.pos, 64 + b.path.length() + size / 2)
   let parent = b.path.last()
   b.path.push(n)
   cascade(b.rules, b.path, b.work, b.unsupported)
@@ -788,9 +782,7 @@ fn Builder::build(
     n.parts = n.children
     n.children = []
     if b.fonts is Some(fonts) {
-      if !b.work.spend(b.path.length() * 64) {
-        raise Limit(n.pos, WorkLimit)
-      }
+      b.work.charge(n.pos, b.path.length() * 64)
       b.path.each(k => b.check_text(k))
       let t = { fonts, work: b.work, unsupported: b.unsupported, }
       t.place(n, space)

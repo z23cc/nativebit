@@ -465,17 +465,6 @@ priv struct Typesetter {
 }
 
 ///|
-fn Typesetter::spend(
-  t : Typesetter,
-  pos : Int32,
-  n : Int32,
-) -> Unit raise SvgError {
-  if !t.work.spend(n) {
-    raise Limit(pos, WorkLimit)
-  }
-}
-
-///|
 /// Make the letters of `n`, a `text`, into ordinary paths for the place where it is shown, unless
 /// that was done for the same surroundings.
 fn Typesetter::place(
@@ -491,7 +480,7 @@ fn Typesetter::place(
     return
   }
   n.placed = Some(space)
-  t.spend(n.pos, 64 + n.cost)
+  t.work.charge(n.pos, 64 + n.cost)
   let base = { ..space.text, size: space.font, }
   let letters : Array[Letter] = []
   t.letters(n, n.parts, space, base, letters)
@@ -602,7 +591,7 @@ fn Typesetter::letters(
     match k.tag {
       "#text" => {
         let text = attr(k.attrs, "")
-        t.spend(k.pos, text.length() * 256)
+        t.work.charge(k.pos, text.length() * 256)
         for code in text {
           let code = if code is ('\n' | '\t' | '\r') { ' ' } else { code }
           if code == ' ' && !style.keep_space {
@@ -625,7 +614,7 @@ fn Typesetter::letters(
       }
       "tspan" | "a" =>
         if k.shown {
-          t.spend(k.pos, 64 + k.cost)
+          t.work.charge(k.pos, 64 + k.cost)
           if !k.given.same(space) {
             k.resolve(space)
           }
@@ -708,7 +697,7 @@ fn Typesetter::line(
     }
     if style.size > 0 {
       // Every span costs the host a lookup of its font.
-      t.spend(pos, 5000)
+      t.work.charge(pos, 5000)
       heads.push(start)
       spans.push({
         length: owners.length() - before,
@@ -732,7 +721,7 @@ fn Typesetter::line(
     report(t.unsupported, "text")
     return None
   }
-  t.spend(pos, data.data.length() * 4)
+  t.work.charge(pos, data.data.length() * 4)
   let width = data.next()
   for k, head in heads {
     let metrics = data.metrics()

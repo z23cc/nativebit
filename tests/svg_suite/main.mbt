@@ -32,7 +32,10 @@ extern "C" fn suite_outline(
 ///|
 fn outline(q : @vector.FontQuery) -> FixedArray[Double] {
   let (families, spans) = q.packed()
-  @engine.read_outline(out => suite_outline(q.text, families, spans, q.rtl, out))
+  let ask = out => suite_outline(q.text, families, spans, q.rtl, out)
+  let out = FixedArray::make(ask([]), 0.0)
+  ask(out) |> ignore
+  out
 }
 
 ///|

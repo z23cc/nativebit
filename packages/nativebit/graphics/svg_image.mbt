@@ -25,11 +25,11 @@ pub fn read_svg(
 
 ///|
 fn glyphs_of(
-  port : &@engine.OutlinePort,
+  outlines : @signal.Outlines,
 ) -> (@vector.FontQuery) -> FixedArray[Double] {
   q => {
     let (families, spans) = q.packed()
-    port.outline(q.text, families~, spans~, rtl=q.rtl)
+    outlines(q.text, families, spans, q.rtl)
   }
 }
 
@@ -38,7 +38,7 @@ fn glyphs_of(
 /// pieces between the frames of the window.
 priv struct SvgImagePort {
   inner : &@engine.ImagePort?
-  outlines : &@engine.OutlinePort?
+  outlines : @signal.Outlines?
   tickets : Map[Int32, SvgTicket]
   mut next : Int32
 }

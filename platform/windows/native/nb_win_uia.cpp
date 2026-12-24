@@ -1467,7 +1467,13 @@ void nb_commit_locked(NbAxShared *sh, NbNotify *out) {
       }
     }
   }
-  const bool focus = (prev_focus != next_focus);
+  bool focus = (prev_focus != next_focus);
+  if (!focus && next_focus != 0ULL) {
+    // The rows of a list are slots, so the active option goes by its entry too.
+    const NbAxNode &a = prev->nodes[static_cast<size_t>(prev->effective_focus_idx)];
+    const NbAxNode &b = next->nodes[static_cast<size_t>(next->effective_focus_idx)];
+    focus = b.role == NB_AX_ROLE_LIST_OPTION && (a.state.position != b.state.position || a.label != b.label);
+  }
   if (sh->in_live_sizing) {
     sh->pending_focus = sh->pending_focus || focus;
     sh->pending_structure = sh->pending_structure || structure;

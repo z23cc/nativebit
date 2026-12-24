@@ -2439,6 +2439,18 @@ async function testTextFieldWithAList() {
     assert.equal(field.getAttribute("aria-activedescendant"), box.firstElementChild.id);
     assert.equal(box.getAttribute("aria-label"), "Insert");
     assert.equal(box.getAttribute("aria-labelledby"), null);
+    // The rows are slots. The next entry in the same one is another element for a reader.
+    const shown = (revision, rowIndex, label) => {
+      const [popup, options, option] = list;
+      publishAx(host, axSnapshot({ revision, nodes: [area, popup, options, { ...option, rowIndex, rowCount: 9, label }] }));
+      const [row, ...others] = box.children;
+      assert.deepEqual([row.getAttribute("aria-label"), others], [label, []]);
+      assert.equal(field.getAttribute("aria-activedescendant"), row.id);
+      return [row, row.id];
+    };
+    const rows = [shown(3, 8, "Quote"), shown(4, 9, "Code block"), shown(5, 9, "Code"), shown(6, 9, "Code")];
+    for (const [i, same] of [[1, false], [2, false], [3, true]])
+      for (const part of [0, 1]) assert.equal(rows[i][part] === rows[i - 1][part], same);
     for (const key of keys) {
       assert(press(key), key);
       assert.deepEqual(calls.splice(0), [["key", keyCode(key), 0, 0, 0, "", "", 1, 0]], key);
@@ -2448,7 +2460,7 @@ async function testTextFieldWithAList() {
     assert.equal(press("Enter", { shiftKey: true }), false);
     assert.equal(press("a"), false);
     assert.deepEqual(calls, []);
-    publishAx(host, axSnapshot({ revision: 3, nodes: [area] }));
+    publishAx(host, axSnapshot({ revision: 7, nodes: [area] }));
     assert.equal(field.getAttribute("aria-activedescendant"), null);
     assert.equal(press("Enter"), false);
   }, { initialAx: axSnapshot({ nodes: [area] }) });

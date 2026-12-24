@@ -1705,6 +1705,31 @@ int main(void) {
       assert([[completions accessibilitySelectedChildren] isEqualToArray:@[ctx.axElementsById[@1101ULL]]]);
       nb_test_expect_ax_notifications(
           ctx, posted, @[@[completions, NSAccessibilitySelectedChildrenChangedNotification]]);
+      // The rows are slots. Another entry in the active one is told as another row is, whether the
+      // list scrolled or has other entries. One in another row is not.
+      NSMutableData *entryPool = [errorPool mutableCopy];
+      const struct {
+        int slot, position;
+        __unsafe_unretained NSString *label;
+        BOOL told;
+      } entries[] = {{SECOND, 2, @"Quote", YES}, {SECOND, 3, @"Code block", YES}, {SECOND, 3, @"Code", YES},
+                     {SECOND, 3, @"Code", NO},   {FIRST, 1, @"Text", NO}};
+      for (size_t i = 0U; i < sizeof(entries) / sizeof(entries[0]); ++i) {
+        NbAxNodeRecord *rec = &completed[entries[i].slot];
+        rec->row_index = entries[i].position;
+        rec->row_count = 9;
+        rec->label_off = nb_test_pool_append_str(entryPool, entries[i].label, &rec->label_cu);
+        ctx.inLiveResize = YES;
+        nb_test_publish_and_expect_notifications(
+            winH, NB_AX_VERSION_V7, axSerial++, completed, COMPLETED_COUNT, entryPool, 0);
+        NbAxElement *row = ctx.axElementsById[@(rec->packed_id)];
+        assert([[row accessibilityLabel] isEqualToString:entries[i].label]);
+        // The row itself says that its label changed.
+        NSArray *told = @[completions, NSAccessibilitySelectedChildrenChangedNotification];
+        assert([ctx.axPendingNotifications containsObject:told] == entries[i].told);
+        ctx.inLiveResize = NO;
+        nb_ax_flush_deferred_notifications(ctx);
+      }
       assert(nb_test_publish_nbax_v3(winH, axSerial++, cleared, ERROR_RECORD_COUNT, errorPool) == 1);
       assert(![field isAccessibilitySelectorAllowed:linkedSelector]);
 

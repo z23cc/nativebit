@@ -722,10 +722,14 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
   return @[];
 }
 
-- (NSArray<NSNumber *> *)nbReportedItemIds {
-  NSMutableArray<NSNumber *> *ids = [NSMutableArray array];
+// What tells the reported items apart. The rows of a list are slots, so they go by their entry too.
+- (NSArray *)nbReportedItemIds {
+  NSMutableArray *ids = [NSMutableArray array];
   for (NbAxElement *item in [self nbReportedItems]) {
     [ids addObject:@(item.packedId)];
+    if (self.axRole == NB_AX_ROLE_LIST_BOX) {
+      [ids addObjectsFromArray:@[@(item.state.position), item.axLabel ?: @""]];
+    }
   }
   return ids;
 }
@@ -1630,7 +1634,7 @@ int32_t nb_host_window_publish_ax_snapshot(
       }
     }
     uint64_t prevFocusedPk = 0ULL;
-    NSMutableDictionary<NSNumber *, NSArray<NSNumber *> *> *oldReportedIds =
+    NSMutableDictionary<NSNumber *, NSArray *> *oldReportedIds =
         [NSMutableDictionary dictionary];
     for (NSNumber *k in oldEls) {
       NbAxElement *el = (NbAxElement *)oldEls[k];
@@ -1844,7 +1848,7 @@ int32_t nb_host_window_publish_ax_snapshot(
       if (!nb_ax_role_reports_items(el.axRole)) {
         continue;
       }
-      NSArray<NSNumber *> *before = oldReportedIds[@(el.packedId)];
+      NSArray *before = oldReportedIds[@(el.packedId)];
       if (before == nil) {
         if (el.axRole != NB_AX_ROLE_LIST_BOX) {
           continue;

@@ -1004,6 +1004,34 @@ void test_uia_v3(int64_t app) {
     CHECK(providers[i]->GetPatternProvider(UIA_InvokePatternId, &invoke) == S_OK && invoke == nullptr);
   }
 
+  // The rows of a list are slots: another entry in the active one takes the focus as another row does.
+  const auto raised = [&] { return nb_win_uia_test_notification_count(ctx(w)); };
+  const AxNodeSpec blue = nodes[option];
+  nodes[option].label = u"Green";
+  nodes[option].row_index = 2;
+  int32_t before = raised();
+  publish_nodes(combo);
+  CHECK(raised() == before + 1);
+  VARIANT row_name{};
+  CHECK(providers[option]->GetPropertyValue(UIA_NamePropertyId, &row_name) == S_OK);
+  CHECK(row_name.vt == VT_BSTR && std::wstring(row_name.bstrVal, SysStringLen(row_name.bstrVal)) == L"Green");
+  CHECK(VariantClear(&row_name) == S_OK);
+  publish_nodes(combo);
+  CHECK(raised() == before + 1);
+  // The first match of another query is at the same place.
+  nodes[option].label = u"Grey";
+  publish_nodes(combo);
+  CHECK(raised() == before + 2);
+  // A row that is not the active one says nothing.
+  before = raised();
+  nodes[other_option].label = u"Rose";
+  nodes[option] = blue;
+  publish_nodes(combo);
+  CHECK(raised() == before + 1);
+  nodes[other_option].label = u"Red";
+  publish_nodes(combo);
+  CHECK(raised() == before + 1);
+
   const auto check_selection = [&](NodeIndex container, NodeIndex item, BOOL required) {
     auto *selection = uia_pattern<ISelectionProvider>(providers[container], UIA_SelectionPatternId);
     BOOL multiple = TRUE;

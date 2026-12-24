@@ -278,7 +278,13 @@ export function createMirror(container, push, keyDown) {
       return value;
     });
     for (const [index, n] of snapshot.nodes.entries()) {
-      const key = identity(n.lo, n.hi), old = records.get(key), value = values[index];
+      const key = identity(n.lo, n.hi), value = values[index];
+      let old = records.get(key);
+      // The rows of a list are slots. Another entry in the active one is another element to a reader.
+      if (old && n.role === 20 && n.flags & 0x400 && (old.pos !== n.pos || old.label !== n.label)) {
+        old.el.remove();
+        old = undefined;
+      }
       const el = old?.el ?? document.createElement("div");
       const text = old?.text ?? el.appendChild(document.createTextNode(""));
       const parent = parents[n.parent];
@@ -289,7 +295,7 @@ export function createMirror(container, push, keyDown) {
       previousSibling.set(root, el);
       if (!old) {
         el.dataset.nbId = key;
-        el.id = idPrefix + key.replace(":", "-");
+        el.id = idPrefix + key.replace(":", "-") + (records.has(key) ? "-" + snapshot.rev : "");
         el.tabIndex = -1;
       }
       if (!old || roleName(old) !== roleName(n)) {

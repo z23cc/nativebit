@@ -2,6 +2,7 @@
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import socket
+import sys
 import ssl
 import subprocess
 import tempfile
@@ -9,6 +10,7 @@ import threading
 import time
 import zlib
 
+WINDOWS = sys.platform == "win32"
 ROOT = Path(__file__).resolve().parents[1]
 BIG = bytes(8 << 20)
 cancel_seen = threading.Event()
@@ -18,7 +20,7 @@ paused = threading.Event()
 def make_burst():
     # Feed more than the entire decoded window in a single socket write.
     stream = zlib.compressobj(wbits=31)
-    return b"".join(stream.compress(bytes([i]) * (1 << 20)) for i in range(70)) + stream.flush(zlib.Z_SYNC_FLUSH)
+    return b"".join(stream.compress(bytes([i]) * (1 << 20)) for i in range(70)) + stream.flush(zlib.Z_FINISH if WINDOWS else zlib.Z_SYNC_FLUSH)
 
 
 BURST = make_burst()
@@ -77,7 +79,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/overflow":
             self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n"
                              b"Content-Type: application/octet-stream\r\nConnection: close\r\n\r\n" + BURST)
-            # No gzip trailer or EOF. The client must close the stream.
+            # WinHTTP stops reading at 1 MiB, then drains the entire burst.
+            if WINDOWS:
+                return
+            # No gzip trailer or EOF on macOS. The client must close the stream.
             self.connection.settimeout(5)
             self.connection.recv(1)
             return
@@ -121,7 +126,6 @@ class Handler(BaseHTTPRequestHandler):
 
 class Server(ThreadingHTTPServer):
     def handle_error(self, request, client_address):
-        import sys
         if not isinstance(sys.exc_info()[1], (ConnectionResetError, BrokenPipeError)):
             super().handle_error(request, client_address)
 
@@ -156,12 +160,15 @@ def check_link_table():
 
 
 def main():
-    check_link_table()
-    exe = ROOT / "_build/native/release/build/z23cc/nativebit_tests/http_desktop/http_desktop.exe"
+    if not WINDOWS:
+        check_link_table()
+    name = "win" if WINDOWS else "mac"
+    lib = "_build/windows/libnb_host_win.lib" if WINDOWS else "_build/macos/libnb_host_macos.a"
+    exe = ROOT / f"_build/native/release/build/z23cc/nativebit_tests/http_desktop/{name}/{name}.exe"
     # Moon cannot see the static archive named only in cc-link-flags.
-    if exe.exists() and exe.stat().st_mtime < (ROOT / "_build/macos/libnb_host_macos.a").stat().st_mtime:
+    if exe.exists() and exe.stat().st_mtime < (ROOT / lib).stat().st_mtime:
         exe.unlink()
-    subprocess.run(["moon", "build", "--release", "--target", "native", "--deny-warn", "tests/http_desktop"],
+    subprocess.run(["moon", "build", "--release", "--target", "native", "--deny-warn", f"tests/http_desktop/{name}"],
                    cwd=ROOT, check=True)
     with tempfile.TemporaryDirectory() as tmp, Server(("127.0.0.1", 0), Handler) as server, \
             Server(("127.0.0.1", 0), Handler) as tls:

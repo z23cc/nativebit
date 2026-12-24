@@ -2,6 +2,7 @@
 package "z23cc/nativebit_tests/http_desktop"
 
 // Values
+pub fn run(windows~ : Bool) -> Unit
 
 // Errors
 

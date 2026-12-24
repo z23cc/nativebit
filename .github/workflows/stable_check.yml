@@ -438,6 +438,11 @@ jobs:
         timeout-minutes: 3
         run: python -B scripts/test_launch_ci.py
 
+      - name: Test WinHTTP, TLS, backpressure and SSE on loopback
+        run: |
+          $env:MOON_CC = "cl"
+          python -B scripts/test_http_desktop.py
+
       - name: Upload the WARP host view picture
         uses: actions/upload-artifact@v4
         with:

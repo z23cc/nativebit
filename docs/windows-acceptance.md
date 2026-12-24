@@ -2,7 +2,7 @@
 
 6.6 基线的 [Windows CI](https://github.com/z23cc/nativebit/actions/runs/49122090445/job/151110115993) 已用 MSVC 链接四个外部模板，运行 Explorer 桌面测试、`FileInbox` 测试、C++ 套件、工作台回放和解压后的 WARP 冒烟。双屏、输入法、读屏、DXGI 与同机计时仍需实体机验收。
 
-下方验收包提供工作台 `NativeBit.exe`。测试文件选择和拖放时，请从与工作台同一提交的源码 SDK 单独生成 [Explorer](#explorer-桌面交互)。两项检查均须记录实际提交号。RequestLab 尚无 Windows 入口和 HTTP 适配器，不在四个模板的验证范围内。
+下方验收包提供工作台 `NativeBit.exe`。测试文件选择和拖放时，请从与工作台同一提交的源码 SDK 单独生成 [Explorer](#explorer-桌面交互)。两项检查均须记录实际提交号。RequestLab 尚无 Windows 入口，不在四个模板的验证范围内。
 
 ## 获取并运行工作台
 

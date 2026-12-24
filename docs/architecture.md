@@ -83,7 +83,8 @@ flowchart TD
 [`http`](../packages/nativebit/http/) 负责跨平台的请求校验、JSON 诊断和响应类型。独立项目 RequestLab 为每份草稿保存各自的在途请求编号，收到结果时再次核对该编号，避免取消或替换前发出的请求覆盖当前结果。
 
 - **macOS** 通过[桌面 HTTP 端口](../packages/nativebit/platform/desktop_http/)连接 NSURLSession，每端口在[服务队列](system.md)保留一个唤醒名额。
-- **Web** 通过 [Fetch 适配器](../platform/web/http_client.mjs) 接入共享 [HTTP 端口](phase7.md#71-http)。每票一次读取一块，消费确认后继续，取消时用 AbortController 中止。Windows 尚无对应的 HTTP 适配器。
+- **Web** 通过 [Fetch 适配器](../platform/web/http_client.mjs) 接入共享 [HTTP 端口](phase7.md#71-http)。每票一次读取一块，消费确认后继续，取消时用 AbortController 中止。
+- **Windows** 通过同一个[桌面 HTTP 端口](phase7.md#windows)连接异步 WinHTTP，预读窗口满时停止读取。
 
 [外观和密度](phase7.md#72-主题与控件)由应用状态选择，`CodeDocument` 保存文本和词元，显示时才按主题生成 UTF-16 样式区间。[代码排版](phase7.md#73-代码排版与-json)沿用形状 ID 和 NBFP v1，与其他[文本样式](text.md)走同一条路径，三个宿主都支持。
 

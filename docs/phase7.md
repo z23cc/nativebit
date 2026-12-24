@@ -54,6 +54,12 @@ GET 和 DELETE 不能带正文。文本用 `@utf8.encode` 和 [跨块解码](str
 
 macOS 的 `suspend` 只请求暂停。未读数据达到 1 MiB 后，系统仍可能交付更多数据。端口保留系统交付的 NSData，消费至低于 1 MiB 时恢复读取。未读字节最多 64 MiB，同时受 `max_download` 的剩余额度约束，SSE 只受未读上限约束。超额先交付已接收的前缀，再返回 Limit。大文件宜分块写入磁盘，内置文件目标将在后续提供。
 
+### Windows
+
+与 [macOS](#macos) 共用 `@desktop_http.port(bus)` 和服务队列。每端口共用一个异步 WinHTTP 会话，采用系统代理和证书校验，禁用 Cookie 和自动认证。上传和下载都有进度。连接超时为 15 秒，归为 Network。证书校验失败返回 Tls，跳转返回 Redirect。
+
+每票只发起一个读取操作，长度不超过预读窗口剩余空间。未确认字节达到 1 MiB 就停止读取，消费确认腾出空间后恢复。等候确认期间暂停静默计时，总时限仍然有效。调用取消函数会关闭请求，工作引用保留到 WinHTTP 确认关闭。
+
 ### Web
 
 入口导入 `z23cc/nativebit/platform/web_http` 并创建 `@web_http.port()`。在 `web/app.mjs` 用 `import { connectHttp } from "./js/http_client.mjs"`，给 startApp 传 `setup: connectHttp`，按需打包。移除原先按名导出的请求快照和 receive，见 [Web ABI](../platform/web/WEB_ABI.md#6-optional-http-transport)。
@@ -70,7 +76,7 @@ WebKit 会把高于 0x7F 的头字节再次编码，因此所有 Web 宿主都�
 
 ### 独立验证
 
-[RequestLab](https://github.com/z23cc/RequestLab) 是独立于 SDK 模板的 HTTP 客户端示例。其[锁定版本](../examples/README.md)使用旧版 SDK。迁移到 Signal 时，每窗口绑定一次 Port，每标签用独立作用域发送 Call，替换 macOS 轮询和 Web 请求导出。历史只保留最近五条方法、去掉查询参数与片段的 URL 和 HTTP 状态码，不保存请求头、请求正文或响应内容。Windows 还没有 HTTP 传输适配器。
+[RequestLab](https://github.com/z23cc/RequestLab) 是独立于 SDK 模板的 HTTP 客户端示例。其[锁定版本](../examples/README.md)使用旧版 SDK。迁移到 Signal 时，每窗口绑定一次 Port，每标签用独立作用域发送 Call，替换 macOS 轮询和 Web 请求导出。历史只保留最近五条方法、去掉查询参数与片段的 URL 和 HTTP 状态码，不保存请求头、请求正文或响应内容。该示例未提供 Windows 入口。
 
 ```sh
 moon test --target all packages/nativebit/http

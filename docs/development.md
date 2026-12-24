@@ -141,7 +141,7 @@ The [MoonBit workspace](../moon.work) has seven modules. The root [moon.mod](../
 | [terminal](../packages/nativebit/terminal/) | Terminal screen, scrollback, escape sequences and key encoding |
 | [macOS files](../packages/nativebit/platform/macos/files/), [workspace store](../packages/nativebit/platform/macos/workspace_store/) and [PTY](../packages/nativebit/platform/macos/pty/) | Directory watches, project scans, file saves, recovery, layout persistence and local shell sessions |
 | [apps/studio](../apps/studio/) | macOS integration of project search, open buffers, close confirmation and recovery |
-| [macOS HTTP](../packages/nativebit/platform/desktop_http/) and [Web HTTP](../platform/web/http_client.mjs) | Per-port NSURLSession and opt-in Fetch adapter. Run the windowless macOS suite with `python3 -B scripts/test_http_desktop.py` after building the host |
+| [Desktop HTTP](../packages/nativebit/platform/desktop_http/) and [Web HTTP](../platform/web/http_client.mjs) | Per-port NSURLSession or WinHTTP and opt-in Fetch. After building the host, run `python -B scripts/test_http_desktop.py` on macOS or in the x64 MSVC shell with `MOON_CC=cl` |
 | [apps/catalog](../apps/catalog/) | Every widget on one page per group, used to look at them in each host. The [parity table](parity.md) lists what is still missing |
 | [apps/gallery_app](../apps/gallery_app/) | Editable gallery application shared by the desktop and Web templates |
 | [apps/logviewer_app](../apps/logviewer_app/) | Virtual log list with search, batch append and acknowledged copy commands |

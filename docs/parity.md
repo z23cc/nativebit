@@ -192,7 +192,7 @@ moon run --target native apps/catalog_mac
 | 键盘布局 | 未排期 | 读不到当前键盘布局，也收不到布局变化 |
 | 应用级快捷键表 | 有 | [CommandRegistry](actions.md#应用级快捷键表) 按作用域列出命令，支持搜索、录制、冲突查询、用户改绑与导入导出、两键序列及后续键提示。浏览器保留的组合键除外 |
 | 后代取值 | 有 | [ContextKey 和 Scope::provide](actions.md#派生值与异步加载) 取最近的值，弹层继承声明处的值 |
-| 网络进度与取消 | 部分 | [macOS](phase7.md#macos) 和 [Web](phase7.md#web) 共用字节流、下载进度、限时、取消和 [SSE](phase7.md#服务器发送事件sse)。macOS 还报告上传进度。Windows 适配器待接入 |
+| 网络进度与取消 | 有 | [macOS](phase7.md#macos)、[Windows](phase7.md#windows) 和 [Web](phase7.md#web) 共用字节流、下载进度、限时、取消和 [SSE](phase7.md#服务器发送事件sse)。两个桌面端还报告上传进度 |
 | 容器宽度响应 | 有 | `driver.watch_layout(panel)` 读取自身宽度并调整内部布局，见[分栏布局](headless.md#分栏布局) |
 | 独立动画值 | 有 | [MotionValue](animation.md) 可绑定多个数值和颜色属性，支持弹簧、定时缓动、延迟、有界滑行和结束回调 |
 | 离屏导出 PNG | 有 | [`Bitmap::png()`](vector.md#从路径画到位图) 返回非预乘 RGBA 的 PNG 字节，使用未压缩的 DEFLATE 块 |

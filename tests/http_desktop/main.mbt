@@ -56,6 +56,7 @@ priv struct Suite {
   base : String
   tls : String
   binary : Bytes
+  windows : Bool
   mut id : Int32
 }
 
@@ -174,6 +175,9 @@ fn Suite::run(
         }
         Data(_, Head(_, _)) => abort("duplicate head")
         Progress(progress) => {
+          if self.windows && path == "/overflow" && downloaded == 0L {
+            require(progress.downloaded == 1048576L, "WinHTTP read-ahead")
+          }
           require(progress.downloaded >= downloaded, "progress regressed")
           downloaded = progress.downloaded
           uploaded = progress.uploaded.unwrap_or(0L)
@@ -220,7 +224,7 @@ fn Suite::run(
 }
 
 ///|
-fn main {
+pub fn run(windows~ : Bool) -> Unit {
   guard @env.args() is [_, addr, tls] &&
     [addr, tls]
     .iter()
@@ -234,15 +238,19 @@ fn main {
   let port = @desktop_http.port(bus)
   let binary = Bytes::makei(256 * 1024, i => i.to_byte())
   let big = 8 * 1024 * 1024
-  let suite = { bus, port, drain, base, tls, binary, id: 0, }
+  let suite = { windows, bus, port, drain, base, tls, binary, id: 0, }
   suite.run("/unchanged", Ok(()), 0)
   suite.run("/echo", Ok(()), binary.length())
   suite.run("/big", Ok(()), big)
   suite.run("/big", Ok(()), big, idle=150, hold=500)
   suite.run(
     "/overflow",
-    Err(Limit),
-    64 * 1048576,
+    if windows {
+      Ok(())
+    } else {
+      Err(Limit)
+    },
+    (if windows { 70 } else { 64 }) * 1048576,
     limit=256 * 1048576,
     hold=700,
   )

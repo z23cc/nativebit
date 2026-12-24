@@ -913,7 +913,12 @@ fn Blocks::read(self : Blocks, growing~ : Bool) -> Int32 {
         break
       }
     }
+    let tip = self.tip()
     self.read_line(growing)
+    if self.partial && tip.kind is (Fenced(_, _, _, _) | Indented) {
+      // What this line may become still decides whether it ends the code.
+      tip.growing = true
+    }
     let whole = end < src.length()
     self.line = end +
       (if at(src, end) == '\r' && at(src, end + 1) == '\n' { 2 } else { 1 })
@@ -925,7 +930,7 @@ fn Blocks::read(self : Blocks, growing~ : Bool) -> Int32 {
       }
     }
   }
-  if growing && self.tip().kind is (Paragraph | Fenced(_, _, _, _)) {
+  if growing && self.tip().kind is (Paragraph | Fenced(_, _, _, _) | Indented) {
     self.tip().growing = true
     self.expect_table()
   }

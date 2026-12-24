@@ -98,3 +98,47 @@ test "unfinished markers are hidden until their content arrives" {
     check_update(stream, source, false)
   }
 }
+
+///|
+fn closed_code(blocks : Array[@markdown.Block]) -> Array[String] {
+  let out = []
+  for block in blocks {
+    match block {
+      Code(code) => if !code.open { out.push(code.code) }
+      Quote(blocks) => out.append(closed_code(blocks))
+      List(list) =>
+        for item in list.items {
+          out.append(closed_code(item.blocks))
+        }
+      _ => ()
+    }
+  }
+  out
+}
+
+///|
+test "a code block is closed only when nothing that follows can change it" {
+  for
+    (text, all) in [
+      ("```a\nx\n```\nend\n", ["x"]),
+      ("```a\r\nx\r\n```\r\nend\r\n", ["x"]),
+      ("> ~~~a\n> x\n> y\n> ~~~\nend\n", ["x\ny"]),
+      (" > > ~~~a\n > > x\n > > y\nend\n", ["x\ny"]),
+      ("- > ```a\n  > x\n  > y\n\n  tail\n", ["x\ny"]),
+      ("- ```a\n  x\n\n  y\nout\n", ["x\n\ny"]),
+      ("    ab\n    cd\n\n\n    ef\n\nend\n", ["ab\ncd\n\n\nef"]),
+      ("1.     a\n\n       b\n2. x\n", ["a\n\nb"]),
+      ("\ta\n\tb\nend\n", ["a\nb"]),
+    ] {
+    let stream = @markdown.Stream::new()
+    let mut before = []
+    for i in 1..<=text.length() {
+      stream.update(text[:i].to_owned())
+      let now = closed_code(stream.blocks())
+      assert_true(now.length() >= before.length(), msg=text[:i].to_owned())
+      assert_eq(now[:before.length()].to_owned(), before)
+      before = now
+    }
+    assert_eq(before, all)
+  }
+}

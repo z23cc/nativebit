@@ -138,8 +138,10 @@ fn Blocks::build(self : Blocks, node : Node) -> Block {
         open: node.growing,
       })
     }
-    Indented =>
-      Code({ language: "", code: node_code(node, true), open: false, })
+    Indented => {
+      let code = node_code(node, true)
+      Code({ language: "", code, open: node.growing, })
+    }
     Table(align, header) => {
       let columns = align.length()
       let last = node.lines.length() - 1

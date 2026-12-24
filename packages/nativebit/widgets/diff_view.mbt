@@ -35,6 +35,7 @@ pub struct DiffView {
 }
 
 ///|
+#derive(Eq, Debug)
 pub(all) enum DiffSide {
   Before
   After
@@ -71,6 +72,8 @@ priv struct DiffFile {
 ///|
 priv struct DiffState {
   files : @signal.Signal[Array[DiffFile]]
+  pick : @signal.Signal[LinePick?]
+  mut map : LineMap
   collapsed : Map[String, Bool]
   gaps : Map[Int32, (Int32, Int32)]
   revision : @signal.Signal[Int32]
@@ -288,6 +291,7 @@ fn diff_files(
 priv struct DiffRows {
   ui : Ui
   state : DiffState
+  map : LineMap
   left : CodeRows
   right : CodeRows?
   columns : Int32
@@ -445,6 +449,7 @@ fn DiffRows::chunk(
     }
   }
   fn emit(start : Int32, count : Int32) -> Unit {
+    let row = left.height
     match right {
       Some(r) => {
         add(left, true, start, count)
@@ -462,6 +467,22 @@ fn DiffRows::chunk(
         }
       }
     }
+    self.map.add({
+      section: s,
+      row,
+      rows: left.height - row,
+      lines: count,
+      before: if a < 0 {
+        0
+      } else {
+        s.old_at + a + start + 1
+      },
+      after: if b < 0 {
+        0
+      } else {
+        s.new_at + b + start + 1
+      },
+    })
   }
   if self.columns == 0 {
     emit(0, n)
@@ -551,6 +572,13 @@ fn DiffRows::gap(
   }
   self.chunk(s, a, b, first, false)
   let tr = self.tr
+  self.map.folds.push({
+    section: s,
+    row: self.left.height,
+    before: s.old_at + a + first + 1,
+    after: s.new_at + b + first + 1,
+    count: hidden,
+  })
   self.control(
     {
       key: "gap:\{i}",
@@ -729,6 +757,7 @@ pub fn Ui::diff_view(
   highlight? : (DiffLine) -> Array[@engine.TextRun],
   on_change? : (String, String) -> Unit,
   actions? : (@signal.Scope, @signal.NodeHandle, HunkActions) -> Unit,
+  open_lines? : (DiffRange) -> Unit,
 ) -> DiffView {
   let root = self.surface(sc, parent, key~, layout={
     ..@engine.LayoutStyle::default().with_h(Pt(Float::from_double(viewport_h))),
@@ -741,6 +770,8 @@ pub fn Ui::diff_view(
   let split = () => layout() == Split
   let state : DiffState = {
     files: sc.signal([]),
+    pick: sc.signal(None),
+    map: LineMap::new(),
     collapsed: Map([]),
     gaps: Map([]),
     revision: sc.signal(0),
@@ -750,6 +781,11 @@ pub fn Ui::diff_view(
     change: None,
   }
   sc.on_cleanup(() => state.change = None)
+  let mark : Ref[(Int32, DiffSide?) -> LineMark] = Ref((_, _) => {
+    selected: false,
+    cursor: false,
+  })
+  sc.on_cleanup(() => mark.val = (_, _) => { selected: false, cursor: false, })
   let left = sc.signal(CodeRows::new())
   let right = sc.signal(CodeRows::new())
   let pane = self.code_pane(
@@ -762,6 +798,7 @@ pub fn Ui::diff_view(
     54.0,
     () => translate(if split() { "Before" } else { "Changes" }),
     translate,
+    mark=row => (mark.val)(row, if split() { Some(Before) } else { None }),
   )
   let r = self.code_pane(
     sc,
@@ -774,8 +811,23 @@ pub fn Ui::diff_view(
     () => translate("After"),
     translate,
     visible=split,
+    mark=row => (mark.val)(row, Some(After)),
   )
   let view : DiffView = { left: pane, right: None, state, }
+  let keys = self.line_keys(
+    sc, root, viewport_h, view, split, translate, open_lines,
+  )
+  let focused = self.driver.watch_focus(keys)
+  mark.val = (row, pane) => view.line_mark(row, pane, focused)
+  let h = Float::from_double(viewport_h)
+  self.line_strip(sc, pane, view, h, keys, () => {
+    if split() {
+      Some(Before)
+    } else {
+      None
+    }
+  })
+  self.line_strip(sc, r, view, h, keys, () => Some(After))
   mirror(sc, pane, r, horizontal=false, active=split)
   mirror(sc, pane, r, horizontal=true, active=split)
   let mut restore : (Int32, Int32)? = None
@@ -841,6 +893,9 @@ pub fn Ui::diff_view(
     }
     state.gaps.clear()
     cache.lines.clear()
+    if state.pick.peek() is Some(p) {
+      state.pick.set(p.follow(files))
+    }
     state.files.set(files)
   })
   sc.effect(() => {
@@ -860,6 +915,7 @@ pub fn Ui::diff_view(
     let rows : DiffRows = {
       ui: self,
       state,
+      map: LineMap::new(),
       left: CodeRows::new(),
       right: if layout == Split {
         Some(CodeRows::new())
@@ -957,6 +1013,7 @@ pub fn Ui::diff_view(
         break
       }
     }
+    state.map = rows.map
     left.set(rows.left)
     if rows.right is Some(after) {
       after.width = rows.left.width

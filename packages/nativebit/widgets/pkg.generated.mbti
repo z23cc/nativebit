@@ -448,6 +448,15 @@ pub struct DiffLine {
   text : String
 }
 
+#derive(Eq, @debug.Debug)
+pub(all) struct DiffRange {
+  path : String
+  side : DiffSide
+  first : Int32
+  last : Int32
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum DiffSide {
   Before
   After
@@ -466,6 +475,9 @@ pub fn DiffView::previous_change(Self) -> Unit
 pub fn DiffView::revert_all(Self) -> Unit
 pub fn DiffView::revert_hunk(Self, Int32) -> Unit
 pub fn DiffView::scroll_to_file(Self, Int32) -> Unit
+pub fn DiffView::select_lines(Self, DiffRange?) -> Bool
+pub fn DiffView::selected_lines(Self) -> DiffRange?
+pub fn DiffView::selected_text(Self) -> String?
 pub fn DiffView::stats(Self) -> (Int32, Int32)
 pub fn DiffView::toggle_file(Self, Int32) -> Unit
 
@@ -1187,7 +1199,7 @@ pub fn Ui::data_grid_text(Self, @signal.Scope, @signal.NodeHandle, () -> String,
 pub fn Ui::date_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> CalendarDate, (CalendarDate) -> Unit, min? : CalendarDate, max? : CalendarDate, selectable? : (CalendarDate) -> Bool, week_start? : WeekStart, today? : () -> CalendarDate?, enabled? : () -> Bool, width? : Float) -> @signal.NodeHandle
 pub fn Ui::description_list(Self, @signal.Scope, @signal.NodeHandle, Array[(String, () -> String)], label_w_pt? : Float, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::dialog(Self, @signal.Scope, UInt64, () -> Bool, String, (@signal.Scope, @signal.NodeHandle) -> Unit, (@signal.DismissReason) -> Unit, width? : () -> Float, dismiss_on_outside? : Bool) -> Bool
-pub fn Ui::diff_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> DiffInput, viewport_h~ : Double, row_h_pt? : Double, layout? : () -> DiffLayout, name? : String, translate? : (String) -> String, context_lines? : Int32, ignore_whitespace? : Bool, soft_wrap? : () -> Bool, highlight? : (DiffLine) -> Array[@engine.TextRun], on_change? : (String, String) -> Unit, actions? : (@signal.Scope, @signal.NodeHandle, HunkActions) -> Unit) -> DiffView
+pub fn Ui::diff_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> DiffInput, viewport_h~ : Double, row_h_pt? : Double, layout? : () -> DiffLayout, name? : String, translate? : (String) -> String, context_lines? : Int32, ignore_whitespace? : Bool, soft_wrap? : () -> Bool, highlight? : (DiffLine) -> Array[@engine.TextRun], on_change? : (String, String) -> Unit, actions? : (@signal.Scope, @signal.NodeHandle, HunkActions) -> Unit, open_lines? : (DiffRange) -> Unit) -> DiffView
 pub fn Ui::divider(Self, @signal.Scope, @signal.NodeHandle, vertical? : Bool) -> @signal.NodeHandle
 pub fn[T] Ui::draggable(Self, @signal.NodeHandle, DragGroup[T], () -> T, enabled? : () -> Bool) -> Bool
 pub fn[T] Ui::drop_target(Self, @signal.NodeHandle, DragGroup[T], (T) -> Bool, (T) -> Unit) -> () -> Bool

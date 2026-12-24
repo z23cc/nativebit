@@ -42,6 +42,7 @@ pub struct CodePane {
   scroll : @signal.Scroll
   horizontal : @signal.Scroll
   region : @signal.TextRegion
+  priv content : @signal.NodeHandle
   priv row_h_pt : Double
 }
 
@@ -352,6 +353,7 @@ fn Ui::code_row(
   b : CodeBlock,
   item : Int32,
   gutter : Float,
+  mark : (() -> LineMark)?,
 ) -> @engine.StableId {
   let line = (b.read)(item - b.item)
   let text = fragment(line.text, b)
@@ -362,12 +364,48 @@ fn Ui::code_row(
     })
   })
   if gutter > 0 {
+    let cell = self.new_box(sc, 0UL, layout={
+      ..@engine.LayoutStyle::default().with_w(Pt(gutter)).with_h(Pct(100.0)),
+      direction: Row,
+      align_items: Center,
+      flex_shrink: 0.0,
+      margin_r: 10.0,
+      border_width: if mark is None {
+        0.0
+      } else {
+        2.0
+      },
+    })
+    row.append(cell) |> ignore
+    let mark = mark.map(f => sc.memo(f))
+    let marked = () => mark is Some(m) && m.get().selected
+    if mark is Some(m) {
+      cell.bind_paint(() => {
+        let p = self.palette.get()
+        Some({
+          ..@engine.PaintStyle::default(),
+          bg: if m.get().selected {
+            p.accent
+          } else {
+            @nb.Color::transparent()
+          },
+          border_color: match m.get() {
+            { cursor: false, .. } => @nb.Color::transparent()
+            { selected: true, .. } => readable(p.bg_surface, p.accent)
+            _ => p.focus_ring
+          },
+        })
+      })
+    }
     let number = self.text(
       sc,
-      row,
+      cell,
       () => if b.from == 0 { line.gutter } else { "" },
       size=11.0,
       color=p => {
+        if marked() {
+          return readable(p.bg_surface, p.accent)
+        }
         let raw = if line.tint < 0 {
           p.text_error
         } else if line.tint > 0 {
@@ -378,11 +416,7 @@ fn Ui::code_row(
         readable(raw, code_bg(p, line.tint, false))
       },
       format=@engine.TextFormat::new(family=Mono, align=End),
-      layout={
-        ..@engine.LayoutStyle::default().with_w(Pt(gutter)),
-        flex_shrink: 0.0,
-        margin_r: 10.0,
-      },
+      layout={ ..@engine.LayoutStyle::default(), flex_grow: 1.0, },
     )
     self.driver.set_ax_hidden(number, true) |> ignore
   }
@@ -430,6 +464,7 @@ fn Ui::code_pane(
   label : () -> String,
   tr : (String) -> String,
   visible~ : () -> Bool = () => true,
+  mark? : (Int32) -> LineMark,
 ) -> CodePane {
   let row_h_pt = if row_h_pt.is_finite() && row_h_pt > 0.0 {
     row_h_pt
@@ -510,7 +545,14 @@ fn Ui::code_pane(
           if rows.controls.get(r) is Some(c) {
             (c.build)(child, box, () => data.get().controls.get(r).unwrap_or(c))
           } else if rows.item(r) is Some(i) {
-            let id = self.code_row(child, box, rows.at(i), i, gutter)
+            let id = self.code_row(
+              child,
+              box,
+              rows.at(i),
+              i,
+              gutter,
+              mark.map(f => () => f(r)),
+            )
             nodes[r] = id
             child.on_cleanup(() => {
               if nodes.get(r) == Some(id) {
@@ -580,7 +622,7 @@ fn Ui::code_pane(
     ]
   })
   self.selection_menu(sc, region, tr("Copy"), tr("Select all"))
-  { list, scroll, horizontal, region, row_h_pt, }
+  { list, scroll, horizontal, region, content, row_h_pt, }
 }
 
 ///|

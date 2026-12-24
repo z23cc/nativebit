@@ -475,7 +475,7 @@ fn Ui::text_level(
     })
   }
   match level.marker {
-    None => ()
+    None | Some(Turn(_)) => ()
     Some(Sign(sign)) => {
       slot.bind_layout(() => {
         ..column_layout().with_w(Pt(level.width)),

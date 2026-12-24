@@ -313,7 +313,7 @@ fn random_command(
     14 => SetLink(dice.pick([None, Link::new("https://a.b/c", title="t")]))
     15 => SetKind(dice.pick([Paragraph, Heading(H1), Heading(H3), Code("x")]))
     16 | 17 => ToggleList(dice.pick([Bullet, Ordered, Task]))
-    18 => ToggleQuote
+    18 => if dice.below(2) == 0 { ToggleQuote } else { ToggleDetails }
     19 => {
       let { id, levels, .. } = dice.pick(editor.blocks.list)
       let item = dice.pick([0UL, ..levels.iter().map(level => level.id())])

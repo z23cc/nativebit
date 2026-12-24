@@ -55,6 +55,9 @@ pub(all) enum Marker {
 pub(all) enum Level {
   Quote(UInt64)
   Item(UInt64, Marker)
+  /// Details that a view opens and closes. The first block in it, whatever it is, is the summary,
+  /// which always shows.
+  Fold(UInt64)
 }
 
 ///|
@@ -225,7 +228,7 @@ fn Block::part(self : Block, from : Int32, to : Int32) -> Block {
 /// Whether this names the same container as `other`, whatever the marker.
 fn Level::is_same(self : Level, other : Level) -> Bool {
   match (self, other) {
-    (Quote(a), Quote(b)) => a == b
+    (Quote(a), Quote(b)) | (Fold(a), Fold(b)) => a == b
     (Item(a, _), Item(b, _)) => a == b
     _ => false
   }
@@ -234,7 +237,7 @@ fn Level::is_same(self : Level, other : Level) -> Bool {
 ///|
 fn Level::id(self : Level) -> UInt64 {
   match self {
-    Quote(id) | Item(id, _) => id
+    Quote(id) | Item(id, _) | Fold(id) => id
   }
 }
 

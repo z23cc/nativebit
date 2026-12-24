@@ -82,6 +82,7 @@ fn Editor::draw(self : Editor) -> String {
       line.write_string(
         match level.level {
           Quote(_) => "> "
+          Fold(_) => if level.first { "▾ " } else { "  " }
           Item(_, _) if !level.first => "  "
           Item(_, Bullet) => "- "
           Item(_, Ordered(_)) => "\{level.number}. "

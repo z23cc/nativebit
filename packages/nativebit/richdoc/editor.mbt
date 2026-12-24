@@ -283,6 +283,34 @@ pub fn Editor::outline(
 }
 
 ///|
+/// The blocks that do not show while the details `is_closed` names are closed: each run as its first
+/// block and the one behind it. The block before a run is a summary. It goes through all blocks.
+pub fn Editor::hidden(
+  self : Editor,
+  is_closed : (UInt64) -> Bool,
+) -> Array[(Int32, Int32)] {
+  let { list, .. } = self.blocks
+  let out = []
+  let mut i = 0
+  while i < list.length() {
+    let kept = if i > 0 { shared(list[i - 1], list[i]) } else { 0 }
+    let levels = list[i].levels
+    i += 1
+    for depth in kept..<levels.length() {
+      if levels[depth] is Fold(id) && is_closed(id) {
+        let end = self.blocks.end_of(i - 1, depth)
+        if end > i {
+          out.push((i, end))
+        }
+        i = end
+        break
+      }
+    }
+  }
+  out
+}
+
+///|
 pub fn Editor::selection(self : Editor) -> Selection {
   self.state.selection
 }

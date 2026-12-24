@@ -41,6 +41,9 @@ pub(all) enum Command {
   /// Makes each block an item, or takes them out when all are items of this kind.
   ToggleList(ListKind)
   ToggleQuote
+  /// Makes the blocks details, with the first as the summary, or takes those that all of them are in
+  /// apart.
+  ToggleDetails
   /// Ticks a task, whatever is selected: a block of it, and the id of its item in the `levels` of
   /// that. A block can be in several tasks.
   SetChecked(UInt64, UInt64, Bool)
@@ -121,6 +124,7 @@ fn Command::is_for_blocks(self : Command) -> Bool {
   is (SelectAll
   | ToggleList(_)
   | ToggleQuote
+  | ToggleDetails
   | SetChecked(_)
   | Indent
   | Outdent
@@ -205,6 +209,7 @@ fn Editor::perform(self : Editor, command : Command) -> Unit raise Stop {
     SetKind(kind) => self.set_kind(kind)
     ToggleList(kind) => self.toggle_list(kind)
     ToggleQuote => self.toggle_quote()
+    ToggleDetails => self.toggle_details()
     SetChecked(id, item, done) => self.set_checked(id, item, done)
     Indent => self.indent()
     Outdent => self.outdent()
@@ -354,10 +359,10 @@ fn Editor::backspace(self : Editor, i : Int32, at : Int32) -> Unit raise Stop {
   }
   let depth = block.levels.length() - 1
   if depth >= 0 && blocks.head_of(i, depth) == i {
-    if block.levels[depth] is Item(_, _) {
-      self.lift(i, depth)
-    } else {
-      self.set_levels(i, without(block.levels, depth))
+    match block.levels[depth] {
+      Item(_, _) => self.lift(i, depth)
+      Quote(_) => self.set_levels(i, without(block.levels, depth))
+      Fold(_) => self.drop_level(i, depth)
     }
     return
   }
@@ -452,9 +457,14 @@ fn Editor::enter(self : Editor) -> Unit raise Stop {
     }
     return
   }
-  if length == 0 && depth >= 0 {
+  // An empty line leaves details only at their end: before that they would part, and the summary goes
+  // on into them.
+  let stays = depth >= 0 &&
+    levels[depth] is Fold(_) &&
+    (blocks.head_of(i, depth) == i || blocks.end_of(i, depth) > i + 1)
+  if length == 0 && depth >= 0 && !stays {
     match levels[depth] {
-      Quote(_) => self.set_levels(i, without(levels, depth))
+      Quote(_) | Fold(_) => self.set_levels(i, without(levels, depth))
       Item(_, _) =>
         if blocks.head_of(i, depth) == i {
           self.lift(i, depth)
@@ -905,6 +915,14 @@ pub fn Editor::copy(self : Editor) -> Slice {
         self.blocks.end_of(span.last, common - 1) == span.last + 1 {
     common -= 1
   }
+  // Without their summary these are none.
+  let torn = []
+  for d in common..<first.levels.length() {
+    if first.levels[d] is Fold(id) &&
+      (span.from > 0 || self.blocks.head_of(span.first, d) < span.first) {
+      torn.push(id)
+    }
+  }
   let blocks = []
   let mut head = no_inlines
   for i in span.first..<=span.last {
@@ -930,8 +948,11 @@ pub fn Editor::copy(self : Editor) -> Slice {
     } else {
       block
     }
-    let levels = ReadOnlyArray::from_array(block.levels[common:])
-    blocks.push({ ..part, levels, })
+    let levels = block.levels[common:]
+      .iter()
+      .filter(level => !(level is Fold(id) && torn.contains(id)))
+      .collect()
+    blocks.push({ ..part, levels: ReadOnlyArray::from_array(levels), })
   }
   if span.first == span.last &&
     blocks is [{ body: Paragraph(text), levels, .. }] &&
@@ -1004,7 +1025,12 @@ fn Editor::paste(self : Editor, slice : Slice) -> Unit raise Stop {
         left
         .iter()
         .zip(back.iter())
-        .all(pair => pair is ((Quote(_), Quote(_)) | (Item(_, _), Item(_, _)))) {
+        .all(pair => {
+          pair
+          is ((Quote(_), Quote(_))
+          | (Item(_, _), Item(_, _))
+          | (Fold(_), Fold(_)))
+        }) {
         around = d
       }
     }
@@ -1136,6 +1162,7 @@ fn Editor::renewed(
           match level {
             Quote(_) => Quote(id)
             Item(_, marker) => Item(id, marker)
+            Fold(_) => Fold(id)
           },
         )
       }

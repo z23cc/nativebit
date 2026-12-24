@@ -107,6 +107,7 @@ pub(all) enum Command {
   SetKind(TextKind)
   ToggleList(ListKind)
   ToggleQuote
+  ToggleDetails
   SetChecked(UInt64, UInt64, Bool)
   Indent
   Outdent
@@ -160,6 +161,7 @@ pub fn Editor::composition(Self) -> (Pos, Pos)?
 pub fn Editor::copy(Self) -> Slice
 pub fn Editor::count(Self) -> Int32
 pub fn Editor::document(Self) -> Document
+pub fn Editor::hidden(Self, (UInt64) -> Bool) -> Array[(Int32, Int32)]
 pub fn Editor::index_of(Self, UInt64) -> Int32?
 pub fn Editor::insert(Self, String, range? : (Pos, Pos), at_ms~ : UInt64) -> Update?
 pub fn Editor::is_composing(Self) -> Bool
@@ -229,6 +231,7 @@ pub fn Kept::find(Self, UInt64, Int32, Int32) -> Array[(Int32, Int32, Pos)]
 pub(all) enum Level {
   Quote(UInt64)
   Item(UInt64, Marker)
+  Fold(UInt64)
 }
 
 #derive(@debug.Debug)

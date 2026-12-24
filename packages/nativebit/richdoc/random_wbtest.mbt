@@ -206,10 +206,10 @@ fn Dice::blocks(self : Dice, count : Int32) -> Array[Block] {
     levels = levels[:self.below(levels.length() + 1)].iter().collect()
     while levels.length() < 5 && self.below(2) == 0 {
       levels.push(
-        if self.below(3) == 0 {
-          Quote(self.id())
-        } else {
-          Item(self.id(), self.marker())
+        match self.below(5) {
+          0 => Quote(self.id())
+          1 => Fold(self.id())
+          _ => Item(self.id(), self.marker())
         },
       )
     }

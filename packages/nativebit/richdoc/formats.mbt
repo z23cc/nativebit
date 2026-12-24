@@ -199,6 +199,7 @@ pub fn write_text(slice : Slice) -> String {
       out.write_string(
         match one.level {
           Quote(_) => "> "
+          Fold(_) => ""
           Item(_, _) if !one.first => "  "
           Item(_, Bullet) => "- "
           Item(_, Ordered(_)) => "\{one.number}. "

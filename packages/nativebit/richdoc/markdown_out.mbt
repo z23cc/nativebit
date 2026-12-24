@@ -5,9 +5,10 @@
 /// a space. A style that ends at a space takes it out, and where Markdown has no way to change the
 /// style within a word, the text around has only the styles that go through whole words. A table loses
 /// the widths of its columns. One without a header, or with a line break or `\|` in code in a cell, is
-/// HTML.
+/// HTML, and so are details with all that is in them.
 pub fn write_markdown(slice : Slice) -> String {
   let blocks = slice.to_blocks()
+  let details = blocks.take_details()
   blocks.drop_empty()
   let outline = blocks.outline(0, blocks.list.length())
   let out = StringBuilder()
@@ -41,7 +42,7 @@ pub fn write_markdown(slice : Slice) -> String {
         None
       }
       let (mark, rest, is_paren) = match levels[d].level {
-        Quote(_) => ("> ", "> ", false)
+        Quote(_) | Fold(_) => ("> ", "> ", false)
         Item(_, Bullet) => ("- ", "  ", false)
         Item(_, Task(done)) =>
           (if done { "- [x] " } else { "- [ ] " }, "  ", false)
@@ -76,11 +77,47 @@ pub fn write_markdown(slice : Slice) -> String {
     open = before
     paren = parens
     let rest = open.join("")
-    for k, line in markdown_lines(block) {
+    let lines = match details.get(block.id) {
+      Some(html) => [html]
+      None => markdown_lines(block)
+    }
+    for k, line in lines {
       put(if k == 0 { first } else { rest }, line)
     }
   }
   out.to_string()
+}
+
+///|
+/// Puts one block in place of all of each details, which Markdown has only as HTML. That HTML, on one
+/// line, by the id of the block.
+fn Blocks::take_details(self : Blocks) -> Map[UInt64, String] {
+  let html : Map[UInt64, String] = Map([])
+  let kept = []
+  let mut i = 0
+  while i < self.list.length() {
+    let block = self.list[i]
+    guard block.levels.search_by(level => level is Fold(_)) is Some(depth) else {
+      kept.push(block)
+      i += 1
+      continue
+    }
+    let end = self.end_of(i, depth)
+    let blocks = self.list[i:end].map(block => {
+      ..block,
+      levels: ReadOnlyArray::from_array(block.levels[depth:]),
+    })
+    html[block.id] = write_html({
+      ..no_slice,
+      blocks: ReadOnlyArray::from_array(blocks),
+    }).replace_all(old="\n", new="&#10;")
+    let levels = ReadOnlyArray::from_array(block.levels[:depth])
+    kept.push({ ..block, levels, body: Divider, })
+    i = end
+  }
+  self.list.clear()
+  self.list.append(kept)
+  html
 }
 
 ///|
@@ -131,7 +168,7 @@ fn is_tight(
   // It starts a list in the text of the item before, where only some may.
   let sibling = before.levels.length() > kept
   match levels[kept].level {
-    Quote(_) => false
+    Quote(_) | Fold(_) => false
     Item(_, Ordered(_)) => sibling || (kept > 0 && levels[kept].number == 1)
     Item(_, _) => sibling || kept > 0
   }

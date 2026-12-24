@@ -1,8 +1,9 @@
 ///|
 /// The document that Markdown says, as `@markdown.parse` reads it. A paragraph that is only a picture
 /// is a picture block. A link or picture with an address that `Link::new` or `Picture::new` refuses
-/// is only its text. HTML in it is text, but for a table with an empty line before and behind it and
-/// none within: `read_html` reads that. All tables together have at most `max_blocks` cells.
+/// is only its text. HTML in it is text, but for a table or details with an empty line before and
+/// behind them and none within: `read_html` reads that. All tables together have at most `max_blocks`
+/// cells.
 pub fn read_markdown(
   text : String,
   max_units~ : Int32 = max_units,
@@ -20,12 +21,14 @@ pub fn read_markdown(
 let html_mark : Char = '\u{E000}'
 
 ///|
-/// The text with a word in place of each line of a table in HTML, for the parser knows none. What is
-/// before a line stays, so in code, where the word becomes the line again, it is as it was.
+/// The text with a word in place of each line of a table or details in HTML, for the parser knows
+/// none. What is before a line stays, so in code, where the word becomes the line again, it is as it
+/// was.
 fn Collector::take_html(self : Collector, text : String) -> String {
   // It only changes letters of ASCII.
   let lower = text.to_lower()
-  guard lower.contains("<table") && !text.contains_char(html_mark) else {
+  guard (lower.contains("<table") || lower.contains("<details")) &&
+    !text.contains_char(html_mark) else {
     return text
   }
   let lines = text.split("\n").collect()
@@ -36,22 +39,31 @@ fn Collector::take_html(self : Collector, text : String) -> String {
       None => true
     }
   }
+  // The element that a line starts with, and where.
+  let start_of = (i : Int32) => {
+    for name in ["table", "details"] {
+      if tags[i].find("<\{name}") is Some(at) &&
+        lines[i][:at].trim(chars=" \t>-*+.)0123456789").is_empty() {
+        return Some((name, at))
+      }
+    }
+    None
+  }
   let out = []
   let mut i = 0
-  // Behind the last table.
+  // Behind the last of them.
   let mut last = -1
   while i < lines.length() {
     let line = lines[i]
     let mut from = i
     let mut end = i + 1
     // An item starts right behind a text, too, and a table behind another one.
-    if tags[i].find("<table") is Some(at) &&
-      line[:at].trim(chars=" \t>-*+.)0123456789").is_empty() &&
+    if start_of(i) is Some((name, at)) &&
       (i == last || is_empty(i - 1) || !line[:at].trim(chars=" \t>").is_empty()) {
       let before = if line[:at].contains(">") { " \t>" } else { " \t" }
-      // How many are open behind a line. It is a table when the last one ends with the line.
+      // How many are open behind a line. It is all of it when the last one ends with the line.
       let count = (i : Int32) => {
-        tags[i].split("<table").count() - tags[i].split("</table").count()
+        tags[i].split("<\{name}").count() - tags[i].split("</\{name}").count()
       }
       let mut open = count(i)
       while open > 0 &&
@@ -61,7 +73,7 @@ fn Collector::take_html(self : Collector, text : String) -> String {
         open += count(end)
         end += 1
       }
-      if open <= 0 && tags[end - 1].trim_end().has_suffix("</table>") {
+      if open <= 0 && tags[end - 1].trim_end().has_suffix("</\{name}>") {
         from = end
         last = end
       }

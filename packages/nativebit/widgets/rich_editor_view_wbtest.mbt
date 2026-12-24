@@ -22,6 +22,7 @@ fn RichPage::RichPage(
   on_link? : (@richdoc.Link) -> Unit,
   layers~ : Bool = true,
   spell? : SpellPort,
+  read_only~ : Bool = false,
 ) -> RichPage raise {
   let driver = @signal.SceneDriver::new(@signal.Graph::new())
   let layout = @engine.LayoutStyle::default()
@@ -60,7 +61,7 @@ fn RichPage::RichPage(
   if spell is Some(port) {
     assert_true(ui.spellcheck_rich(scope, editor, port))
   }
-  let locked = scope.signal(false)
+  let locked = scope.signal(read_only)
   let field = ui.rich_editor(
     scope,
     around,

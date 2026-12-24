@@ -1055,6 +1055,7 @@ pub(all) enum RichAction {
   Undo
   Redo
   OpenLink
+  TurnDetails
 }
 
 type RichEditor
@@ -1989,6 +1990,7 @@ pub enum WidgetText {
   BoardBack
   BoardRemoved
   BoardColumn(String, Int32, Int32)
+  Details
 }
 
 type ZoomPan

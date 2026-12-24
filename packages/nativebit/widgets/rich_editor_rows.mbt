@@ -81,17 +81,34 @@ fn RichShape::of(body : RichBody) -> RichShape {
 /// items before them.
 fn RichRows::read(self : RichRows, from : Int32, to : Int32) -> Array[RichRow] {
   let { doc, layer, .. } = self.editor
-  let start = (layer.row(from).0 - 1).max(0)
-  let outline = doc.outline(start, layer.row(to - 1).0 + 1)
+  let count = layer.row_at(doc.count())
+  // The blocks from the row before them on, without those between that do not show.
+  let outline : Map[Int32, Array[@richdoc.OutlineLevel]] = Map([])
+  let mut a = (from - 1).max(0)
+  while a < to.min(count) {
+    let start = layer.row(a).0
+    let mut end = start + 1
+    a += 1
+    while a < to.min(count) && layer.row(a).0 <= end {
+      end = layer.row(a).0 + 1
+      a += 1
+    }
+    for k, levels in doc.outline(start, end) {
+      outline[start + k] = levels
+    }
+  }
   let rows = []
-  for r in from..<to {
+  for r in from..<to.min(count) {
     let (i, part) = layer.row(r)
-    guard doc.block(i) is Some(block) else { break }
+    guard doc.block(i) is Some(block) && outline.get(i) is Some(around) else {
+      break
+    }
     let is_first = part is (None | Some((_, 0)))
-    let is_last = part.map_or(true, part => part.1 == part.0.height() - 1)
-    let around = outline[i - start]
-    let before = if i > 0 && doc.block(i - 1) is Some(before) {
-      Some((before.body, outline[i - 1 - start]))
+    let before = if r > 0 &&
+      layer.row(r - 1).0 is j &&
+      doc.block(j) is Some(before) &&
+      outline.get(j) is Some(levels) {
+      Some((before.body, levels))
     } else {
       None
     }
@@ -124,12 +141,22 @@ fn RichRows::read(self : RichRows, from : Int32, to : Int32) -> Array[RichRow] {
           done = marker is Task(true)
           { width, bar: NoBar, marker: if first { Some(sign) } else { None }, }
         }
+        Fold(id) =>
+          {
+            width: bullet_width,
+            bar: NoBar,
+            marker: if first {
+              Some(Turn(id))
+            } else {
+              None
+            },
+          }
       }
     })
     rows.push({
       id: block.id,
       body: match part {
-        Some((span, k)) => Row(RichTableRow(span.table, k))
+        Some((table, k)) => Row(RichTableRow(table, k))
         None => Whole(block.body)
       },
       within: block.levels,
@@ -141,7 +168,7 @@ fn RichRows::read(self : RichRows, from : Int32, to : Int32) -> Array[RichRow] {
         Some((body, levels)) => rich_gap(body, levels, block.body, around)
         None => self.padding
       },
-      bottom: if is_last && i + 1 == doc.count() {
+      bottom: if r + 1 == count {
         self.padding
       } else {
         0.0
@@ -286,19 +313,24 @@ fn RichRows::row(
     () => (cell.get().levels, (self.read_only)()),
     (sc, box, value) => {
       let (levels, is_read_only) = value
+      let label = () => {
+        if cell.get().body is Whole(body) && body.inlines() is Some(text) {
+          text.plain_text()
+        } else {
+          ""
+        }
+      }
       for k, level in levels {
+        if level.marker is Some(Turn(details)) {
+          self.arrow(sc, box, details, cell, label)
+          continue
+        }
         ui.text_level(
           sc,
           box,
           level,
           top,
-          () => {
-            if cell.get().body is Whole(body) && body.inlines() is Some(text) {
-              text.plain_text()
-            } else {
-              ""
-            }
-          },
+          label,
           on_task?=if level.marker is Some(Task(_)) && !is_read_only {
             Some(() => {
               // Other levels with the same look do not build the box anew.
@@ -341,6 +373,64 @@ fn RichRows::row(
       }
     },
   )
+}
+
+///|
+/// The arrow before a summary, on its first line. It opens and closes the details also where the
+/// document can only be read, and the caret stays where it is.
+fn RichRows::arrow(
+  self : RichRows,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  id : UInt64,
+  cell : @signal.Signal[RichRow],
+  label : () -> String,
+) -> Unit {
+  let { ui, editor, .. } = self
+  let is_open = sc.memo(() => {
+    editor.rev.get() |> ignore
+    !editor.layer.is_closed(id)
+  })
+  let button = ui.add_box(sc, parent, 0UL)
+  button.bind_layout(() => {
+    let { top, body, .. } = cell.get()
+    let line = if body is Whole(Heading(level, _)) {
+      let (size, line_height, _) = heading_metrics(level.to_int())
+      size * line_height
+    } else {
+      text_size * 1.7
+    }
+    {
+      ..column_layout().with_w(Pt(bullet_width)).with_h(Pt(line)),
+      margin_t: top,
+      align_items: Center,
+      justify_content: Center,
+    }
+  })
+  let sign = () => {
+    if is_open.get() {
+      "▾"
+    } else if ui.driver.direction(sc) is Rtl {
+      "◂"
+    } else {
+      "▸"
+    }
+  }
+  let size = text_size + 2.0
+  let mark = ui.text(sc, button, sign, size~, color=p => p.text_muted)
+  ui.driver.set_ax_hidden(mark, true) |> ignore
+  sc.effect(() => {
+    ui.driver.set_ax_role(button, Some(Disclosure(is_open.get()))) |> ignore
+  })
+  ui.bind_ax_label(sc, button, () => {
+    let label = label()
+    if label == "" {
+      (ui.words)(Details, "Details")
+    } else {
+      label
+    }
+  })
+  ui.driver.on_action(button, () => editor.turn(id)) |> ignore
 }
 
 ///|

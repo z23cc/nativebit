@@ -63,11 +63,36 @@ fn RichEditor::in_table(
 }
 
 ///|
+/// Whether a block is in closed details and not their summary: the one before it is in them too.
+fn is_hidden(
+  doc : @richdoc.Editor,
+  i : Int32,
+  is_closed : (UInt64) -> Bool,
+) -> Bool {
+  guard doc.block(i - 1) is Some(before) && doc.block(i) is Some(block) else {
+    return false
+  }
+  block.levels
+  .iter()
+  .any(level => {
+    level is Fold(id) &&
+    is_closed(id) &&
+    before.levels.iter().any(level => level is Fold(other) && other == id)
+  })
+}
+
+///|
 /// The names of the rows, as a view that knows nothing but the document has them.
-fn keys_of(doc : @richdoc.Editor) -> Array[UInt64] {
+fn keys_of(
+  doc : @richdoc.Editor,
+  is_closed : (UInt64) -> Bool,
+) -> Array[UInt64] {
   let out = []
   for i in 0..<doc.count() {
     let block = doc.block(i).unwrap()
+    if is_hidden(doc, i, is_closed) {
+      continue
+    }
     if block.body is Table(table) {
       for row in table.rows {
         out.push(part_key(block.id, row.id))
@@ -98,7 +123,7 @@ fn any_change(doc : @richdoc.Editor, rand : @random.Rand) -> @richdoc.Update? {
     )
   }
   let after = rand.boolean()
-  let command : @richdoc.Command = match rand.int(limit=18) {
+  let command : @richdoc.Command = match rand.int(limit=20) {
     0 => Enter
     1 => Backspace
     2 => Delete
@@ -122,6 +147,7 @@ fn any_change(doc : @richdoc.Editor, rand : @random.Rand) -> @richdoc.Update? {
     14 => return doc.undo()
     15 => return doc.redo()
     16 => SetKind(Heading(H1))
+    17 | 18 => ToggleDetails
     _ => return doc.insert("t", at_ms=0UL)
   }
   doc.run(command, at_ms=0UL)
@@ -129,14 +155,25 @@ fn any_change(doc : @richdoc.Editor, rand : @random.Rand) -> @richdoc.Update? {
 
 ///|
 test "the rows of the list follow every change of the document" {
+  let mut hidden = 0
   for seed in 0UL..<150UL {
     let rand = @random.Rand::pcg(seed, 7UL)
     let start = @richdoc.read_markdown("a\n\n\{grid_text(3, 2)}\n\nb").document
     let doc = @richdoc.Editor::new(start, site=1U)
     let peer = @richdoc.Editor::new(start, site=2U)
     let layer = RichLayer(doc)
-    let mut rows = keys_of(doc)
+    let is_closed = id => layer.is_closed(id)
+    let mut rows = keys_of(doc, is_closed)
     for turn in 0..<30 {
+      // In half of them nothing is ever closed, which goes another way.
+      if seed % 2UL == 1UL && rand.int(limit=3) == 0 {
+        let block = doc.block(rand.int(limit=doc.count())).unwrap()
+        for level in block.levels {
+          if level is Fold(id) {
+            layer.turn(id)
+          }
+        }
+      }
       let update = if rand.int(limit=4) == 0 {
         any_change(peer, rand).bind(update => doc.apply_remote(update.edits))
       } else {
@@ -146,14 +183,13 @@ test "the rows of the list follow every change of the document" {
         }
         update
       }
-      guard update is Some(update) else { continue }
       let was = rows.length()
       let mut now : Array[UInt64?] = rows.map(key => Some(key))
       for splice in layer.follow(update) {
         let (at, gone, come) = splice
         now = [..now[:at], ..Array::make(come, None), ..now[at + gone:]]
       }
-      rows = keys_of(doc)
+      rows = keys_of(doc, is_closed)
       if now.length() != rows.length() {
         fail("seed \{seed} turn \{turn}: \{was} rows gave \{now.length()}")
       }
@@ -167,7 +203,7 @@ test "the rows of the list follow every change of the document" {
       for i, key in rows {
         assert_eq(layer.key(i), key)
       }
-      let texts = texts_of(doc)
+      let texts = texts_of(doc, is_closed~)
       assert_eq(layer.text_at(doc.count()), texts.length())
       for i, id in texts {
         assert_eq(layer.id(i), id)
@@ -176,8 +212,10 @@ test "the rows of the list follow every change of the document" {
         assert_true(from <= i && i < to)
         assert_eq(layer.row_of_text(from), layer.row_of_text(i))
       }
+      hidden += texts_of(doc).length() - texts.length()
     }
   }
+  assert_true(hidden > 500)
 }
 
 ///|
@@ -193,11 +231,11 @@ test "typing in a cell keeps every row, and a new row keeps the others" {
     ({ text: table.cell(row, column), offset: 0, } : @richdoc.Pos)
   }
   doc.select(at(2, 1), at(2, 1))
-  assert_eq(layer.follow(doc.insert("x", at_ms=0UL).unwrap()), [])
-  let update = doc.run(Table(AddRow(after=true)), at_ms=0UL).unwrap()
+  assert_eq(layer.follow(doc.insert("x", at_ms=0UL)), [])
+  let update = doc.run(Table(AddRow(after=true)), at_ms=0UL)
   assert_eq(layer.follow(update), [(3, 0, 1)])
-  assert_eq(layer.follow(doc.undo().unwrap()), [(3, 1, 0)])
-  let update = doc.run(Table(AddColumn(after=false)), at_ms=0UL).unwrap()
+  assert_eq(layer.follow(doc.undo()), [(3, 1, 0)])
+  let update = doc.run(Table(AddColumn(after=false)), at_ms=0UL)
   assert_eq(layer.follow(update), [])
 }
 
@@ -340,7 +378,7 @@ test "the list for blocks puts a table in, and in a cell it has what is possible
   // Only what can be done with the whole table.
   assert_eq(
     page.listed(),
-    "Insert: Bulleted list* Numbered list To-do list Quote",
+    "Insert: Bulleted list* Numbered list To-do list Quote Details",
   )
   page.keys([@engine.sel_delete_backward])
   page.type_each("@bo")

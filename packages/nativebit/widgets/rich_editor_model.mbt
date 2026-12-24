@@ -231,7 +231,8 @@ fn RichEditor::show(
   own~ : Bool = true,
 ) -> Unit {
   let edits = update.map_or([], update => update.edits)
-  let splices = update.map_or([], update => self.layer.follow(update))
+  self.open_ends()
+  let splices = self.layer.follow(update)
   // As the ends of a selection.
   self.held = edits.fold(init=self.held, (held, edit) => {
     let (from, to) = held
@@ -261,6 +262,71 @@ fn RichEditor::show(
     })
   }
   self.wake()
+}
+
+///|
+/// The blocks that the selection starts and ends in.
+fn RichEditor::end_blocks(self : RichEditor) -> Array[Int32] {
+  let ends = match self.doc.selection() {
+    Range(a, b) => [a.text, b.text]
+    Atom(id) => [id]
+  }
+  ends.filter_map(id => self.doc.index_of(id))
+}
+
+///|
+/// Opens the details that the selection starts or ends in, so that both ends always show.
+fn RichEditor::open_ends(self : RichEditor) -> Unit {
+  let { doc, layer, .. } = self
+  guard layer.may_hide() else { return }
+  for i in self.end_blocks() {
+    for one in doc.outline(i, i + 1)[0] {
+      if one.level is Fold(id) && !one.first && layer.is_closed(id) {
+        layer.turn(id)
+      }
+    }
+  }
+}
+
+///|
+/// Opens or closes details. A selection in those that close goes to their summary.
+fn RichEditor::turn(self : RichEditor, id : UInt64) -> Unit {
+  guard !self.is_held() else { return }
+  let { doc, layer, .. } = self
+  let ends = self.end_blocks()
+  layer.turn(id)
+  if layer.is_closed(id) {
+    for run in doc.hidden(one => one == id) {
+      if ends.any(i => i >= run.0 && i < run.1) &&
+        doc.block(run.0 - 1) is Some(summary) {
+        let text = if summary.body is Table(table) {
+          table.cell(0, 0)
+        } else {
+          summary.id
+        }
+        let offset = doc.text(text).map_or(0, text => text.length())
+        doc.select({ text, offset, }, { text, offset, })
+      }
+    }
+  }
+  self.show(None, self.host.follow([]))
+}
+
+///|
+/// The innermost details around the caret.
+fn RichEditor::details_here(self : RichEditor) -> UInt64? {
+  guard self.end_blocks() is [.., i] && self.doc.block(i) is Some(block) else {
+    return None
+  }
+  block.levels
+  .iter()
+  .fold(init=None, (found, level) => {
+    if level is Fold(id) {
+      Some(id)
+    } else {
+      found
+    }
+  })
 }
 
 ///|

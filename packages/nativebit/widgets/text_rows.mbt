@@ -42,6 +42,8 @@ priv enum TextBar {
 priv enum TextMarker {
   Sign(String)
   Task(Bool)
+  /// The arrow of details in the rich editor, which draws it itself.
+  Turn(UInt64)
 }
 
 ///|

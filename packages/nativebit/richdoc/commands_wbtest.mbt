@@ -241,6 +241,71 @@ test "quotes" {
 }
 
 ///|
+test "details keep their summary and their blocks together" {
+  let editor = played("a⏎b⏎c")
+  editor.pick((0, 0), (1, 1))
+  assert_true(editor.now(ToggleDetails))
+  assert_eq(editor.draw(), "▾ ‹a\n  b›\nc")
+  // Those beside them are others.
+  editor.pick((2, 0), (2, 0))
+  assert_true(editor.now(ToggleDetails))
+  assert_eq(editor.draw(), "▾ a\n  b\n▾ |c")
+  // From a block in them all of them come apart, and only the innermost.
+  editor.pick((0, 0), (2, 0))
+  assert_true(editor.now(ToggleDetails))
+  assert_eq(editor.draw(), "▾ ▾ ‹a\n    b\n  ▾ ›c")
+  editor.pick((1, 0), (1, 0))
+  assert_true(editor.now(ToggleDetails))
+  assert_eq(editor.draw(), "▾ a\n  |b\n  ▾ c")
+  // Enter in the summary goes on in them, with text in it or not.
+  let editor = played("a⏎b⏎c")
+  editor.pick((0, 0), (2, 1))
+  assert_true(editor.now(ToggleDetails))
+  editor.pick((0, 1), (0, 1))
+  editor.play("⏎")
+  assert_eq(editor.draw(), "▾ a\n  |\n  b\n  c")
+  // An empty line leaves them only at the end.
+  editor.play("⏎")
+  assert_eq(editor.draw(), "▾ a\n  \n  |\n  b\n  c")
+  editor.pick((4, 1), (4, 1))
+  editor.play("⏎⏎")
+  assert_eq(editor.draw(), "▾ a\n  \n  \n  b\n  c\n|")
+  // At the start of the summary Backspace takes them apart.
+  editor.pick((0, 0), (0, 0))
+  assert_true(editor.now(Backspace))
+  assert_eq(editor.draw(), "|a\n\n\nb\nc\n")
+  let editor = played("a")
+  editor.pick((0, 0), (0, 1))
+  assert_true(editor.now(ToggleDetails))
+  assert_true(editor.now(Backspace))
+  editor.play("⏎x")
+  assert_eq(editor.draw(), "▾ \n  x|")
+  editor.pick((0, 0), (0, 0))
+  assert_true(editor.now(Backspace))
+  assert_eq(editor.draw(), "|\nx")
+}
+
+///|
+test "details move by their summary, and nothing comes before it" {
+  let editor = played("a⏎b⏎c⏎d")
+  editor.pick((1, 0), (2, 1))
+  assert_true(editor.now(ToggleDetails))
+  editor.pick((2, 0), (2, 0))
+  assert_true(!editor.can(MoveUp))
+  editor.pick((1, 0), (1, 0))
+  assert_true(editor.now(MoveUp))
+  assert_eq(editor.draw(), "▾ |b\n  c\na\nd")
+  // A part without the summary is only its blocks.
+  editor.play("⏎e")
+  editor.pick((1, 0), (3, 1))
+  let blocks = editor.copy().blocks
+  assert_true(blocks.iter().all(block => block.levels.is_empty()))
+  editor.pick((0, 0), (3, 1))
+  let blocks = editor.copy().blocks
+  assert_true(blocks[0].levels is [Fold(_)] && blocks[2].levels.length() == 1)
+}
+
+///|
 test "a tick writes one marker into all blocks of the item" {
   // As two peers leave it: one ticked it, the other parted its paragraph.
   let editor = Editor::new(

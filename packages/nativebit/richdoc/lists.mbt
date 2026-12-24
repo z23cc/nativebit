@@ -29,7 +29,7 @@ fn with_new_level(
 ///|
 fn Level::list_kind(self : Level) -> ListKind? {
   match self {
-    Quote(_) => None
+    Quote(_) | Fold(_) => None
     Item(_, Bullet) => Some(Bullet)
     Item(_, Ordered(_)) => Some(Ordered)
     Item(_, Task(_)) => Some(Task)
@@ -42,7 +42,7 @@ fn Editor::next_item(self : Editor, level : Level) -> Level raise Stop {
   let marker = match level {
     Item(_, Task(_)) => Marker::Task(false)
     Item(_, marker) => marker
-    Quote(_) => Bullet
+    Quote(_) | Fold(_) => Bullet
   }
   Item(self.fresh_id(), marker)
 }
@@ -402,11 +402,6 @@ fn Editor::toggle_quote(self : Editor) -> Unit raise Stop {
     return
   }
   let (depth, from, to) = blocks.unit(span)
-  for i in from..<to {
-    if blocks.list[i].levels.length() >= max_levels {
-      raise Refused
-    }
-  }
   let quote = if from > 0 &&
     shared(blocks.list[from - 1], blocks.list[from]) >= depth &&
     blocks.list[from - 1].levels.get(depth) is Some(Quote(_) as quote) {
@@ -414,9 +409,40 @@ fn Editor::toggle_quote(self : Editor) -> Unit raise Stop {
   } else {
     Quote(self.fresh_id())
   }
+  self.wrap(depth, from, to, quote)
+}
+
+///|
+/// Puts blocks that `Blocks::unit` gave into one more container.
+fn Editor::wrap(
+  self : Editor,
+  depth : Int32,
+  from : Int32,
+  to : Int32,
+  level : Level,
+) -> Unit raise Stop {
+  let { list, .. } = self.blocks
   for i in from..<to {
-    self.set_levels(i, with_new_level(blocks.list[i].levels, depth, quote))
+    if list[i].levels.length() >= max_levels {
+      raise Refused
+    }
   }
+  for i in from..<to {
+    self.set_levels(i, with_new_level(list[i].levels, depth, level))
+  }
+}
+
+///|
+/// Takes the innermost details with all of the selection apart, or makes it one.
+fn Editor::toggle_details(self : Editor) -> Unit raise Stop {
+  let span = self.blocks.span(self.state.selection)
+  let (depth, from, to) = self.blocks.unit(span)
+  for d = depth - 1; d >= 0; d = d - 1 {
+    if self.blocks.list[from].levels[d] is Fold(_) {
+      return self.drop_level(from, d)
+    }
+  }
+  self.wrap(depth, from, to, Fold(self.fresh_id()))
 }
 
 ///|
@@ -437,12 +463,12 @@ fn Editor::set_checked(
 }
 
 ///|
-/// What moves when the blocks of a span do, as `unit` gives it: the first block of an item takes it
-/// along, the outermost one that it starts, with the quotes in that.
+/// What moves when the blocks of a span do, as `unit` gives it: the first block of an item or of
+/// details takes them along, the outermost ones that it starts, with the quotes in that.
 fn Blocks::moving(self : Blocks, span : Span) -> (Int32, Int32, Int32) {
   let (depth, from, to) = self.unit(span)
   for d in 0..<depth {
-    if self.list[from].levels[d] is Item(_, _) && self.head_of(from, d) == from {
+    if !(self.list[from].levels[d] is Quote(_)) && self.head_of(from, d) == from {
       return (d, from, to.max(self.end_of(from, d)))
     }
   }
@@ -505,6 +531,12 @@ fn Editor::move_blocks(self : Editor, up : Bool) -> Unit raise Stop {
       raise Refused
     } else {
       from - 1
+    }
+    if depth > 0 &&
+      list[from].levels[depth - 1] is Fold(_) &&
+      blocks.head_of(start, depth - 1) == start {
+      // The summary stays the first.
+      raise Refused
     }
     (start, from, to)
   } else {

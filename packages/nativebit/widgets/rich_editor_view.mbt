@@ -7,6 +7,8 @@ pub(all) enum RichAction {
   Redo
   /// Opens the link at the caret, as a click does (`on_link` of `Ui::rich_editor`).
   OpenLink
+  /// Opens or closes the details that the caret is in.
+  TurnDetails
 }
 
 ///|
@@ -66,6 +68,7 @@ pub fn rich_keys(primary : UInt32) -> Array[(UInt32, RichAction)] {
   out.push((@engine.chord_key(alt_shift, @engine.vk_up), Run(MoveUp)))
   out.push((@engine.chord_key(alt_shift, @engine.vk_down), Run(MoveDown)))
   out.push((@engine.chord_key(@engine.mod_alt, @engine.vk_return), OpenLink))
+  out.push((@engine.chord_key(primary, @engine.vk_return), TurnDetails))
   out
 }
 
@@ -165,8 +168,13 @@ pub fn Ui::rich_editor(
   let { layer, .. } = editor
   let has_tables = sc.memo(() => {
     editor.rev.get() |> ignore
-    !layer.spans.is_empty()
+    layer.spans.any(span => span.table is Some(_))
   })
+  if sc.graph().untrack(read_only) && !layer.may_hide() {
+    layer.are_closed = true
+    editor.open_ends()
+    layer.follow_all() |> ignore
+  }
   let rows : RichRows = {
     ui: self,
     scope: sc,
@@ -344,11 +352,12 @@ fn RichEditor::in_cell(self : RichEditor, pos : @richdoc.Pos) -> @richdoc.Pos {
 /// of them.
 fn RichRows::share(self : RichRows, i : Int32) -> @signal.TextShare {
   let { doc, layer, .. } = self.editor
-  guard layer.text(i) is (at, Some((span, k))) &&
+  guard layer.text(i) is (at, Some((table, k))) &&
     !(doc.selection() is Range(a, b) && a.text == b.text) else {
     return Glyphs
   }
-  let (row, column) = (k / span.width(), k % span.width())
+  let width = table.columns.length()
+  let (row, column) = (k / width, k % width)
   if doc.cells(at) is Some(area) &&
     row >= area.top &&
     row <= area.bottom &&
@@ -554,6 +563,10 @@ fn RichView::chord(self : RichView, ev : @signal.KeyInput) -> (() -> Unit)? {
     (Some(Run(command)), _) => () => editor.run(command) |> ignore
     (Some(Undo), _) => () => editor.undo() |> ignore
     (Some(Redo), _) => () => editor.redo() |> ignore
+    (Some(TurnDetails), _) => {
+      guard editor.details_here() is Some(id) else { return None }
+      () => editor.turn(id)
+    }
     (Some(OpenLink), _) => {
       guard self.on_link is Some(open) && editor.doc.style().link is Some(link) else {
         return None

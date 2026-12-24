@@ -1,40 +1,116 @@
 ///|
 /// Where the rows of the list and the texts of an editor are. A block is one of each, but a table is
-/// a row for each of its own and a text for each cell. Only the tables are kept here.
+/// a row for each of its own and a text for each cell, and what is in closed details is nothing. Only
+/// these are kept here.
 priv struct RichLayer {
   doc : @richdoc.Editor
   /// In the order of the document.
-  mut spans : Array[RichTable]
+  mut spans : Array[RichSpan]
+  /// Whether details are closed, but for those that were turned.
+  mut are_closed : Bool
+  turned : Map[UInt64, Unit]
+  /// The names of the rows that the list has, as long as details may be closed.
+  mut names : Array[UInt64]
+  /// Whether some were turned since.
+  mut is_stale : Bool
 }
 
 ///|
-/// A table: its block, and the row of the list and the text that it starts with.
-priv struct RichTable {
+/// A table, or a run of blocks that do not show: where it starts among the blocks, the rows of the
+/// list and the texts.
+priv struct RichSpan {
   at : Int32
+  blocks : Int32
   row : Int32
   text : Int32
-  table : @richdoc.Table
+  table : @richdoc.Table?
 }
 
 ///|
 fn RichLayer::RichLayer(doc : @richdoc.Editor) -> RichLayer {
-  let layer = { doc, spans: [], }
-  let marks = []
-  for i in 0..<doc.count() {
-    if doc.block(i) is Some({ body: Table(_), .. }) {
-      marks.push((i, None))
-    }
+  let layer = {
+    doc,
+    spans: [],
+    are_closed: false,
+    turned: Map([]),
+    names: [],
+    is_stale: false,
   }
-  layer.settle(marks) |> ignore
+  layer.scan()
   layer
 }
 
 ///|
-/// The last table that `is_before` holds for. It holds for all before one that it holds for.
+/// Finds all spans.
+fn RichLayer::scan(self : RichLayer) -> Unit {
+  let { doc, .. } = self
+  let hidden = if self.may_hide() {
+    doc.hidden(id => self.is_closed(id))
+  } else {
+    []
+  }
+  self.spans = []
+  let mut row = 0
+  let mut text = 0
+  let mut next = 0
+  let mut at = 0
+  while at < doc.count() {
+    let mut blocks = 1
+    let table = if hidden.get(next) is Some((from, to)) && from == at {
+      next += 1
+      blocks = to - from
+      None
+    } else if doc.block(at) is Some({ body: Table(table), .. }) {
+      Some(table)
+    } else {
+      at += 1
+      row += 1
+      text += 1
+      continue
+    }
+    let span = { at, blocks, row, text, table, }
+    self.spans.push(span)
+    at += blocks
+    row += span.height()
+    text += span.height() * span.width()
+  }
+}
+
+///|
+fn RichLayer::may_hide(self : RichLayer) -> Bool {
+  self.are_closed || !self.turned.is_empty()
+}
+
+///|
+fn RichLayer::is_closed(self : RichLayer, id : UInt64) -> Bool {
+  self.turned.contains(id) != self.are_closed
+}
+
+///|
+/// Opens or closes details. The rows are as before until `follow`.
+fn RichLayer::turn(self : RichLayer, id : UInt64) -> Unit {
+  if !self.may_hide() {
+    self.names = self.all_names()
+  }
+  if self.turned.contains(id) {
+    self.turned.remove(id)
+  } else {
+    self.turned[id] = ()
+  }
+  self.is_stale = true
+}
+
+///|
+fn RichLayer::all_names(self : RichLayer) -> Array[UInt64] {
+  Array::makei(self.row_at(self.doc.count()), r => self.key(r))
+}
+
+///|
+/// The last span that `is_before` holds for. It holds for all before one that it holds for.
 fn RichLayer::last(
   self : RichLayer,
-  is_before : (RichTable) -> Bool,
-) -> RichTable? {
+  is_before : (RichSpan) -> Bool,
+) -> RichSpan? {
   let mut a = 0
   let mut b = self.spans.length()
   while a < b {
@@ -49,20 +125,27 @@ fn RichLayer::last(
 }
 
 ///|
-fn RichTable::height(self : RichTable) -> Int32 {
-  self.table.rows.length()
+fn RichSpan::height(self : RichSpan) -> Int32 {
+  self.table.map_or(0, table => table.rows.length())
 }
 
 ///|
-fn RichTable::width(self : RichTable) -> Int32 {
-  self.table.columns.length()
+fn RichSpan::width(self : RichSpan) -> Int32 {
+  self.table.map_or(0, table => table.columns.length())
 }
 
 ///|
-/// The first row of block `i`, and how many rows there are when that is behind the last block.
+/// How many blocks are between the span and block `i`.
+fn RichSpan::until(self : RichSpan, i : Int32) -> Int32 {
+  (i - self.at - self.blocks).max(0)
+}
+
+///|
+/// The first row of block `i`, and how many rows there are when that is behind the last block. For a
+/// block that does not show, that of the next one that does.
 fn RichLayer::row_at(self : RichLayer, i : Int32) -> Int32 {
   match self.last(span => span.at < i) {
-    Some(span) => span.row + span.height() + i - span.at - 1
+    Some(span) => span.row + span.height() + span.until(i)
     None => i
   }
 }
@@ -71,35 +154,41 @@ fn RichLayer::row_at(self : RichLayer, i : Int32) -> Int32 {
 /// The first text of block `i`, as `row_at`.
 fn RichLayer::text_at(self : RichLayer, i : Int32) -> Int32 {
   match self.last(span => span.at < i) {
-    Some(span) => span.text + span.height() * span.width() + i - span.at - 1
+    Some(span) => span.text + span.height() * span.width() + span.until(i)
     None => i
   }
 }
 
 ///|
 /// The block of a row, and the row of its table that it is.
-fn RichLayer::row(self : RichLayer, r : Int32) -> (Int32, (RichTable, Int32)?) {
+fn RichLayer::row(
+  self : RichLayer,
+  r : Int32,
+) -> (Int32, (@richdoc.Table, Int32)?) {
   guard self.last(span => span.row <= r) is Some(span) else { return (r, None) }
   let k = r - span.row
-  if k < span.height() {
-    (span.at, Some((span, k)))
+  if span.table is Some(table) && k < span.height() {
+    (span.at, Some((table, k)))
   } else {
-    (span.at + 1 + k - span.height(), None)
+    (span.at + span.blocks + k - span.height(), None)
   }
 }
 
 ///|
 /// The block of a text, and the cell of its table that it is, counted row by row.
-fn RichLayer::text(self : RichLayer, i : Int32) -> (Int32, (RichTable, Int32)?) {
+fn RichLayer::text(
+  self : RichLayer,
+  i : Int32,
+) -> (Int32, (@richdoc.Table, Int32)?) {
   guard self.last(span => span.text <= i) is Some(span) else {
     return (i, None)
   }
   let k = i - span.text
   let count = span.height() * span.width()
-  if k < count {
-    (span.at, Some((span, k)))
+  if span.table is Some(table) && k < count {
+    (span.at, Some((table, k)))
   } else {
-    (span.at + 1 + k - count, None)
+    (span.at + span.blocks + k - count, None)
   }
 }
 
@@ -109,7 +198,12 @@ fn RichLayer::index_of(self : RichLayer, id : UInt64) -> Int32? {
   match self.doc.cell(id) {
     Some((i, row, column)) => {
       guard self.last(span => span.at <= i) is Some(span) else { return None }
-      Some(span.text + row * span.width() + column)
+      let within = if span.table is Some(_) {
+        row * span.width() + column
+      } else {
+        0
+      }
+      Some(span.text + within)
     }
     None => self.doc.index_of(id).map(i => self.text_at(i))
   }
@@ -119,7 +213,10 @@ fn RichLayer::index_of(self : RichLayer, id : UInt64) -> Int32? {
 /// The block or the cell that has a text.
 fn RichLayer::id(self : RichLayer, i : Int32) -> UInt64 {
   match self.text(i) {
-    (_, Some((span, k))) => span.table.cell(k / span.width(), k % span.width())
+    (_, Some((table, k))) => {
+      let width = table.columns.length()
+      table.cell(k / width, k % width)
+    }
     (i, None) => self.doc.block(i).map_or(0UL, block => block.id)
   }
 }
@@ -127,19 +224,18 @@ fn RichLayer::id(self : RichLayer, i : Int32) -> UInt64 {
 ///|
 /// The row that a text is drawn in.
 fn RichLayer::row_of_text(self : RichLayer, i : Int32) -> Int32 {
-  match self.text(i) {
-    (_, Some((span, k))) => span.row + k / span.width()
-    (i, None) => self.row_at(i)
-  }
+  let (i, part) = self.text(i)
+  self.row_at(i) + part.map_or(0, part => part.1 / part.0.columns.length())
 }
 
 ///|
 /// The texts that are beside a text, from the first to before the last: the cells of its row.
 fn RichLayer::beside(self : RichLayer, i : Int32) -> (Int32, Int32) {
   match self.text(i) {
-    (_, Some((span, k))) => {
-      let first = i - k % span.width()
-      (first, first + span.width())
+    (_, Some((table, k))) => {
+      let width = table.columns.length()
+      let first = i - k % width
+      (first, first + width)
     }
     _ => (i, i + 1)
   }
@@ -151,7 +247,7 @@ fn RichLayer::key(self : RichLayer, r : Int32) -> UInt64 {
   let (i, part) = self.row(r)
   let id = self.doc.block(i).map_or(0UL, block => block.id)
   match part {
-    Some((span, k)) => part_key(id, span.table.rows[k].id)
+    Some((table, k)) => part_key(id, table.rows[k].id)
     None => id
   }
 }
@@ -169,8 +265,10 @@ fn RichRow::key(self : RichRow) -> UInt64 {
 fn RichLayer::row_of(self : RichLayer, row : RichRow) -> Int32? {
   guard self.doc.index_of(row.id) is Some(i) else { return None }
   let first = self.row_at(i)
-  match (row.body, self.row(first).1) {
-    (Row({ at, row, .. }), Some(({ table, .. }, _))) => {
+  let (at, part) = self.row(first)
+  guard at == i else { return None }
+  match (row.body, part) {
+    (Row({ at, row, .. }), Some((table, _))) => {
       // Most often it is where it was.
       if table.rows.get(at) is Some(now) && now.id == row.id {
         return Some(first + at)
@@ -188,16 +286,33 @@ fn RichLayer::row_of(self : RichLayer, row : RichRow) -> Int32? {
 }
 
 ///|
-/// Goes by what an update did to the document. The splices for the list, each after the ones before
-/// it.
+/// Goes by what an update did to the document, and by the details that were turned. The splices for
+/// the list, each after the ones before it.
 fn RichLayer::follow(
   self : RichLayer,
-  update : @richdoc.Update,
+  update : @richdoc.Update?,
 ) -> Array[(Int32, Int32, Int32)] {
   let { doc, .. } = self
+  if self.is_stale {
+    return self.follow_all()
+  }
+  guard update is Some(update) else { return [] }
+  if self.may_hide() {
+    // Text in a block that stays what it is moves nothing.
+    let is_quiet = update.splices.is_empty() &&
+      update.context is None &&
+      update.changed
+      .iter()
+      .all(id => {
+        doc.index_of(id) is Some(i) &&
+        !(doc.block(i) is Some({ body: Table(_), .. })) &&
+        !(self.last(span => span.at <= i) is Some(span) && span.at == i)
+      })
+    return if is_quiet { [] } else { self.follow_all() }
+  }
   // The blocks that are tables or came: as many rows as they have here.
   let mut marks : Array[(Int32, @richdoc.Table?)] = self.spans.map(span => {
-    (span.at, Some(span.table))
+    (span.at, span.table)
   })
   let out = []
   for splice in update.splices {
@@ -246,6 +361,43 @@ fn RichLayer::follow(
 }
 
 ///|
+/// Finds all spans again. One splice, from the first row that is another one to the last.
+fn RichLayer::follow_all(self : RichLayer) -> Array[(Int32, Int32, Int32)] {
+  let was = self.names
+  self.scan()
+  let now = self.all_names()
+  self.names = if self.may_hide() { now } else { [] }
+  self.is_stale = false
+  let (head, went, came) = differ(was.length(), now.length(), (i, k) => {
+    was[i] == now[k]
+  })
+  if went > 0 || came > 0 {
+    [(head, went, came)]
+  } else {
+    []
+  }
+}
+
+///|
+/// Where two lists start to differ, and how many of each are up to where they no longer do.
+fn differ(
+  had : Int32,
+  has : Int32,
+  is_same : (Int32, Int32) -> Bool,
+) -> (Int32, Int32, Int32) {
+  let most = had.min(has)
+  let mut head = 0
+  while head < most && is_same(head, head) {
+    head += 1
+  }
+  let mut tail = 0
+  while tail < most - head && is_same(had - 1 - tail, has - 1 - tail) {
+    tail += 1
+  }
+  (head, had - head - tail, has - head - tail)
+}
+
+///|
 /// Takes the tables that blocks have now. The splices for what is another one since.
 fn RichLayer::settle(
   self : RichLayer,
@@ -259,26 +411,24 @@ fn RichLayer::settle(
     let (at, was) = mark
     let start = at + row
     if self.doc.block(at) is Some({ body: Table(table), .. }) {
-      self.spans.push({ at, row: start, text: at + text, table, })
+      self.spans.push({
+        at,
+        blocks: 1,
+        row: start,
+        text: at + text,
+        table: Some(table),
+      })
       let now = table.rows.length()
       row += now - 1
       text += now * table.columns.length() - 1
       match was {
         Some(was) if physical_equal(was, table) => ()
         Some(was) => {
-          let had = was.rows.length()
-          let most = had.min(now)
-          let mut head = 0
-          while head < most && was.rows[head].id == table.rows[head].id {
-            head += 1
-          }
-          let mut tail = 0
-          while tail < most - head &&
-                was.rows[had - 1 - tail].id == table.rows[now - 1 - tail].id {
-            tail += 1
-          }
-          if head + tail < had.max(now) {
-            out.push((start + head, had - head - tail, now - head - tail))
+          let (head, went, came) = differ(was.rows.length(), now, (i, k) => {
+            was.rows[i].id == table.rows[k].id
+          })
+          if went > 0 || came > 0 {
+            out.push((start + head, went, came))
           }
         }
         None => out.push((start, 1, now))

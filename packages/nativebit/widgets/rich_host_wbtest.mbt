@@ -249,10 +249,16 @@ fn tracked(chars : Array[Char]) -> String {
 
 ///|
 /// The names of the texts: a block, or each cell of one that is a table.
-fn texts_of(doc : @richdoc.Editor) -> Array[UInt64] {
+fn texts_of(
+  doc : @richdoc.Editor,
+  is_closed? : (UInt64) -> Bool,
+) -> Array[UInt64] {
   let out = []
   for i in 0..<doc.count() {
     let block = doc.block(i).unwrap()
+    if is_closed is Some(is_closed) && is_hidden(doc, i, is_closed) {
+      continue
+    }
     if block.body is Table(table) {
       for r in 0..<table.rows.length() {
         for c in 0..<table.columns.length() {
@@ -716,7 +722,7 @@ fn FakeWindow::meanwhile(self : FakeWindow) -> Unit raise {
         4 => InsertBlock(Picture(@richdoc.Picture::new("https://a.b/c.png")))
         5 => moves()
         6 => sets()
-        _ => Toggle(Italic)
+        _ => if self.below(2) == 0 { ToggleDetails } else { Toggle(Italic) }
       }
       ignore(editor.run(command))
     }
@@ -725,7 +731,16 @@ fn FakeWindow::meanwhile(self : FakeWindow) -> Unit raise {
       ignore(editor.select(at, at))
     }
     12 | 13 => self.ask()
-    _ => ignore(editor.select(pos(doc), pos(doc)))
+    _ => {
+      ignore(editor.select(pos(doc), pos(doc)))
+      let block = doc.block(self.below(doc.count())).unwrap()
+      for level in block.levels {
+        if level is Fold(id) {
+          editor.turn(id)
+          self.count("turned")
+        }
+      }
+    }
   }
 }
 
@@ -1284,6 +1299,7 @@ test "a window whose edits come late, twice or from an old session" {
     ] {
     assert_true(counts.get(what).unwrap_or(0) > least, msg="too few \{what}")
   }
+  assert_true(counts["turned"] > least / 10)
   assert_true(counts["loose"] < counts["ranged"])
   let unsure = counts.get("unsure").unwrap_or(0)
   assert_true(unsure * 100 < counts["ranged"])

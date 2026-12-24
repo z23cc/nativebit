@@ -12,15 +12,15 @@ pub fn write_html(slice : Slice) -> String {
   }
   let blocks = slice.to_blocks()
   let outline = blocks.outline(0, blocks.list.length())
-  // For each open level the element of its list, or "blockquote".
+  // For each open level its element, for an item that of the list.
   let open : Array[String] = []
   let close = () => {
     if open.pop() is Some(name) {
       out.write_string(
-        if name == "blockquote" {
-          "</blockquote>"
-        } else {
+        if name is ("ol" | "ul") {
           "</li></\{name}>"
+        } else {
+          "</\{name}>"
         },
       )
     }
@@ -56,6 +56,10 @@ pub fn write_html(slice : Slice) -> String {
             open.push("blockquote")
             out.write_string("<blockquote>")
           }
+          Fold(_) => {
+            open.push("details")
+            out.write_string("<details>")
+          }
           Item(_, Ordered(n)) => {
             open.push("ol")
             out.write_string(
@@ -85,8 +89,15 @@ pub fn write_html(slice : Slice) -> String {
     while open.length() > levels.length() {
       close()
     }
-    let first = kept < levels.length() &&
-      levels[levels.length() - 1].level is Item(_, _)
+    let last = if kept < levels.length() {
+      Some(levels[levels.length() - 1].level)
+    } else {
+      None
+    }
+    // Any other block is the first of the details, too, but no `summary` can have it.
+    let is_summary = last is Some(Fold(_)) &&
+      block.body is (Paragraph(_) | Heading(_, _))
+    let first = is_summary || last is Some(Item(_, _))
     let starts = i == 0 &&
       slice.head.is_empty() &&
       !slice.blocks.is_empty() &&
@@ -101,7 +112,19 @@ pub fn write_html(slice : Slice) -> String {
     } else {
       ""
     }
+    if is_summary {
+      out.write_string(
+        if ends {
+          "<summary data-nativebit=\"whole\">"
+        } else {
+          "<summary>"
+        },
+      )
+    }
     write_html_block(out, block, bare=first, mark)
+    if is_summary {
+      out.write_string("</summary>")
+    }
   }
   while !open.is_empty() {
     close()
@@ -110,8 +133,9 @@ pub fn write_html(slice : Slice) -> String {
 }
 
 ///|
-/// `bare` is for the first block of an item, whose text needs no paragraph. `mark` says of a block at
-/// the start or the end whether it joins the text it is pasted in, see `Imported::to_slice`.
+/// `bare` is for the first block of an item and for a summary, whose text needs no paragraph. `mark`
+/// says of a block at the start or the end whether it joins the text it is pasted in, see
+/// `Imported::to_slice`.
 fn write_html_block(
   out : StringBuilder,
   block : Block,

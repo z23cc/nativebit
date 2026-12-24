@@ -36,6 +36,7 @@ pub fn rich_entries(ui? : Ui) -> Array[RichEntry] {
     (tr(CodeBlock, "Code block"), SetKind(Code(""))),
     (tr(Divider, "Divider"), InsertBlock(Divider)),
     (tr(Table, "Table"), InsertBlock(Table(table))),
+    (tr(Details, "Details"), ToggleDetails),
   ]
   commands.mapi((i, one) => {
     key: i.to_uint64() + 1UL,

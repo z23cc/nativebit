@@ -566,6 +566,7 @@ pub enum WidgetText {
   BoardBack
   BoardRemoved
   BoardColumn(String, Int32, Int32)
+  Details
 }
 
 ///|

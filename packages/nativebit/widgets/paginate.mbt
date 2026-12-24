@@ -187,7 +187,7 @@ pub fn[T : @engine.TextLayoutPort] paginate(
         match level.marker {
           Some(Sign(s)) => prefix += s + " "
           Some(Task(done)) => prefix += if done { "[x] " } else { "[ ] " }
-          None => indent += level.width
+          None | Some(Turn(_)) => indent += level.width
         }
       }
       guard room > indent else { raise Limit }

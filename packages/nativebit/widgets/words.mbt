@@ -776,6 +776,7 @@ fn caption(key : WidgetText) -> Int32 {
     LookUp => 199
     BoardBack => 200
     BoardRemoved => 201
+    Details => 202
     _ => abort("not a caption")
   }
 }
@@ -814,7 +815,7 @@ let captions_zh_hans : Array[String] = [
     "深色\u001f多余的右括号\u001f括号未闭合\u001f服务\u001f编辑\u001f窗口",
     "隐藏其他\u001f全部显示\u001f剪切\u001f粘贴\u001f全部置于顶层\u001f键盘快捷键",
     "录制\u001f重置\u001f系统保留的快捷键\u001f页面\u001f目录\u001f准备打印本页",
-    "打印本页\u001f查询\u001f已放回原位。\u001f卡片已移除。",
+    "打印本页\u001f查询\u001f已放回原位。\u001f卡片已移除。\u001f折叠块",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -855,7 +856,7 @@ let captions_zh_hant : Array[String] = [
     "深色\u001f多餘的右括號\u001f括號未閉合\u001f服務\u001f編輯\u001f視窗",
     "隱藏其他\u001f顯示全部\u001f剪下\u001f貼上\u001f將此程式所有視窗移至最前\u001f鍵盤快速鍵",
     "錄製\u001f重設\u001f系統保留的快速鍵\u001f頁面\u001f目錄\u001f準備列印本頁",
-    "列印本頁\u001f查詢\u001f已放回原位。\u001f卡片已移除。",
+    "列印本頁\u001f查詢\u001f已放回原位。\u001f卡片已移除。\u001f摺疊區塊",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -895,7 +896,7 @@ let captions_ja : Array[String] = [
     "濃い肌色\u001f予期しない閉じ括弧\u001f閉じ括弧がありません\u001fサービス\u001f編集\u001fウインドウ",
     "ほかを非表示\u001fすべてを表示\u001fカット\u001fペースト\u001fすべてを手前に移動\u001fキーボードショートカット",
     "記録\u001fリセット\u001f予約済みのキー\u001fページ\u001f目次\u001fページの印刷を準備",
-    "ページを印刷\u001f調べる\u001f元に戻しました。\u001fカードが削除されました。",
+    "ページを印刷\u001f調べる\u001f元に戻しました。\u001fカードが削除されました。\u001f折りたたみ",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -935,7 +936,7 @@ let captions_de : Array[String] = [
     "dunkel\u001fUnerwartete schließende Klammer\u001fNicht geschlossene Klammer\u001fDienste\u001fBearbeiten\u001fFenster",
     "Andere ausblenden\u001fAlle einblenden\u001fAusschneiden\u001fEinsetzen\u001fAlle nach vorne bringen\u001fTastenkürzel",
     "Aufnehmen\u001fZurücksetzen\u001fReserviertes Kürzel\u001fSeiten\u001fInhalt\u001fDruck vorbereiten",
-    "Seite drucken\u001fNachschlagen\u001fZurückgelegt.\u001fDie Karte wurde entfernt.",
+    "Seite drucken\u001fNachschlagen\u001fZurückgelegt.\u001fDie Karte wurde entfernt.\u001fDetails",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -977,7 +978,7 @@ let captions_ar : Array[String] = [
     "داكن\u001fعلامة إغلاق غير متوقعة\u001fعلامة فتح غير مغلقة\u001fالخدمات\u001fتحرير\u001fنافذة",
     "إخفاء البقية\u001fإظهار الكل\u001fقص\u001fلصق\u001fإحضار الكل إلى المقدمة\u001fاختصارات لوحة المفاتيح",
     "تسجيل\u001fإعادة تعيين\u001fاختصار محجوز\u001fالصفحات\u001fالفهرس\u001fتجهيز الصفحة للطباعة",
-    "طباعة الصفحة\u001fبحث في القاموس\u001fأُعيدت البطاقة.\u001fأُزيلت البطاقة.",
+    "طباعة الصفحة\u001fبحث في القاموس\u001fأُعيدت البطاقة.\u001fأُزيلت البطاقة.\u001fتفاصيل",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -1018,7 +1019,7 @@ let captions_he : Array[String] = [
     "כהה\u001fתו סגירה בלתי צפוי\u001fתו פתיחה ללא סגירה\u001fשירותים\u001fעריכה\u001fחלון",
     "הסתרת האחרים\u001fהצגת הכול\u001fגזירה\u001fהדבקה\u001fהעברת הכול לחזית\u001fקיצורי מקשים",
     "הקלטה\u001fאיפוס\u001fקיצור שמור\u001fעמודים\u001fתוכן עניינים\u001fהכנה להדפסת העמוד",
-    "הדפסת העמוד\u001fחיפוש במילון\u001fהכרטיס הוחזר.\u001fהכרטיס הוסר.",
+    "הדפסת העמוד\u001fחיפוש במילון\u001fהכרטיס הוחזר.\u001fהכרטיס הוסר.\u001fפרטים",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -1057,7 +1058,7 @@ let caption_keys : FixedArray[String] = [
   "ToneDark", "UnexpectedClosingDelimiter", "UnclosedDelimiter", "MenuServices",
   "MenuEdit", "MenuWindow", "HideOthers", "ShowAll", "Cut", "Paste", "BringAllToFront",
   "Shortcuts", "RecordKey", "ResetKey", "ReservedKey", "PdfPages", "PdfOutline",
-  "PdfPrepare", "PdfPrint", "LookUp", "BoardBack", "BoardRemoved",
+  "PdfPrepare", "PdfPrint", "LookUp", "BoardBack", "BoardRemoved", "Details",
 ]
 
 ///|

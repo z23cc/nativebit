@@ -600,6 +600,7 @@ fn HtmlReader::start_block(
       }
     }
     "blockquote" => self.levels.push(Quote(self.out.id()))
+    "details" => self.levels.push(Fold(self.out.id()))
     "ul" | "ol" | "menu" => {
       // Some apps put a list right into a list, and not into its item.
       if self.lists.last() is Some({ last: Some(item), .. }) &&
@@ -894,7 +895,8 @@ fn HtmlReader::close(self : HtmlReader, element : HtmlOpen) -> Unit {
     }
   } else if is_html_block(name) {
     self.flush()
-    if name is ("li" | "blockquote") && self.out.blocks.length() == blocks {
+    if name is ("li" | "blockquote" | "details" | "summary") &&
+      self.out.blocks.length() == blocks {
       self.out.add(self.levels[:], Paragraph(no_inlines))
     }
     self.levels.truncate(levels)

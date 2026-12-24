@@ -248,6 +248,7 @@ fn Align::name(self : Align) -> String {
 fn Level::json(self : Level) -> Json {
   match self {
     Quote(id) => { "quote": id_json(id) }
+    Fold(id) => { "details": id_json(id) }
     Item(id, Bullet) => { "bullet": id_json(id) }
     Item(id, Ordered(n)) => { "ordered": id_json(id), "start": int_json(n) }
     Item(id, Task(done)) => { "task": id_json(id), "done": Json::boolean(done) }
@@ -659,12 +660,13 @@ fn read_level(json : Json) -> Level raise FormatError {
   }
   match read_object(Some(json), "level") {
     { "quote": id, .. } => Quote(read(id, "quote"))
+    { "details": id, .. } => Fold(read(id, "details"))
     { "bullet": id, .. } => Item(read(id, "bullet"), Bullet)
     { "ordered": id, "start"? : start, .. } =>
       Item(read(id, "ordered"), Ordered(read_int(start, "start", 0, max_start)))
     { "task": id, "done"? : done, .. } =>
       Item(read(id, "task"), Task(read_flag(done, "done")))
-    _ => raise Invalid("levels: no quote and no item")
+    _ => raise Invalid("levels: no quote, no item and no details")
   }
 }
 

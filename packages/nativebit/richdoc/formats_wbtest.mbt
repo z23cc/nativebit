@@ -7,6 +7,7 @@ fn seen(document : Document) -> Array[(Array[(String, Bool)], Body)] {
     let levels = outline[i].map(one => {
       let name = match one.level {
         Quote(_) => "quote"
+        Fold(_) => "details"
         Item(_, Bullet) => "bullet"
         Item(_, Ordered(_)) => "\{one.number}"
         Item(_, Task(done)) => "task \{done}"
@@ -138,8 +139,9 @@ fn Dice::odd_block(self : Dice) -> Block {
     _ => Paragraph(text())
   }
   let levels = Array::makei(self.below(40), _ => {
-    match self.below(4) {
+    match self.below(5) {
       0 => Level::Quote(id())
+      4 => Fold(id())
       1 => Item(id(), Bullet)
       2 => Item(id(), Ordered(self.odd_number()))
       _ => Item(id(), Task(self.below(2) == 0))
@@ -414,11 +416,13 @@ fn as_markdown(document : Document) -> Document {
   let blocks = document.blocks
     .iter()
     .map(block => {
+      let in_details = block.levels.iter().any(level => level is Fold(_))
       let body : Body = match block.body {
         Paragraph(text) | Heading(_, text) as body =>
-          body.with_inlines(text_of(text, false))
+          body.with_inlines(text_of(text, in_details))
+        Picture(_) as body if in_details => body
         Table(table) => {
-          let is_html = markdown_lines(block).length() == 1
+          let is_html = in_details || markdown_lines(block).length() == 1
           let table = each_text(table, text => text_of(text, is_html))
           let columns = table.columns
             .iter()
@@ -526,9 +530,10 @@ test "any text comes back from Markdown" {
       0 => Heading(H2, Inlines::new(text.to_owned()))
       _ => Paragraph(Inlines::new(text.to_owned()))
     }
-    let levels : Array[Level] = match dice.below(5) {
+    let levels : Array[Level] = match dice.below(6) {
       0 => [Item(50UL, Bullet)]
       1 => [Quote(50UL)]
+      2 => [Fold(50UL)]
       _ => []
     }
     // An item with nothing but a box is a task.
@@ -742,4 +747,43 @@ test "a Markdown table comes back as it was" {
   // Nor does one in code change how the rest of the cell is read.
   let header = "| `a\\|b` **A**B |\n| --- |\n"
   assert_eq(markdown_of(read_markdown(header).document), header)
+}
+
+///|
+test "details from elsewhere" {
+  let drawn = (document : Document) => Editor::new(document).draw()
+  let html = "<details open><summary>S <b>t</b></summary>a<ul><li>b</ul><details><summary></summary><p>c</details></details>d"
+  assert_eq(
+    drawn(read_html(html).document),
+    "▾ |S {b:t}\n  a\n  - b\n  ▾ \n    c\nd",
+  )
+  // The first block is the summary of those that have none.
+  assert_eq(
+    drawn(
+      read_html("<details><h2>a</h2>b</details><details></details>").document,
+    ),
+    "▾ ## |a\n  b\n▾ ",
+  )
+  // Markdown has them where nothing in them is an empty line.
+  let markdown = "x\n\n- <details>\n  <summary>S</summary>\n  a *b*\n  </details>\n- c\n"
+  assert_eq(
+    drawn(read_markdown(markdown).document),
+    "|x\n- ▾ S\n    a *b*\n- c",
+  )
+  // A form with empty lines and Markdown in it stays text.
+  let apart = "<details>\n<summary>S</summary>\n\na\n\n</details>\n"
+  assert_true(
+    read_markdown(apart).document.blocks.iter().all(b => b.levels.is_empty()),
+  )
+  // Empty lines in code do not end them.
+  let code = Block::new(Code("", "a\n\n```\nb"), levels=[Fold(7UL)])
+  let document = Document::new([
+    Block::new(Paragraph(Inlines::new("s")), levels=[Fold(7UL)]),
+    code,
+    Block::new(Paragraph(Inlines::new("t"))),
+  ])
+  let again = markdown_of(document)
+  assert_eq(again.split("\n").count(), 4)
+  assert_eq(seen(read_markdown(again).document), seen(document))
+  assert_eq(write_text(document.to_slice()), "s\na\n\n```\nb\nt")
 }

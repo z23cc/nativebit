@@ -228,5 +228,10 @@
   "ToneMediumDark": "mitteldunkel",
   "ToneDark": "dunkel",
   "UnexpectedClosingDelimiter": "Unerwartete schließende Klammer",
-  "UnclosedDelimiter": "Nicht geschlossene Klammer"
+  "UnclosedDelimiter": "Nicht geschlossene Klammer",
+  "IgnoreCase": "Groß-/Kleinschreibung ignorieren",
+  "WholeWord": "Ganzes Wort",
+  "Regex": "Regulärer Ausdruck",
+  "InvalidRegex": "Ungültiger regulärer Ausdruck",
+  "SearchLimit": "Suchlimit erreicht"
 }

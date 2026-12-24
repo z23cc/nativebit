@@ -16,6 +16,11 @@ pub fn for_language(
       tag.has_prefix("zh-my-") ||
       tag == "zh" {
       return match key {
+        SearchLimit => "达到搜索上限"
+        InvalidRegex => "正则表达式无效"
+        Regex => "正则表达式"
+        WholeWord => "全词匹配"
+        IgnoreCase => "忽略大小写"
         CommandTitle => "命令面板"
         SearchPrompt => "输入命令"
         NoCommands => "没有匹配的命令"
@@ -237,6 +242,11 @@ pub fn for_language(
       tag == "zh-mo" ||
       tag.has_prefix("zh-mo-") {
       return match key {
+        SearchLimit => "已達搜尋上限"
+        InvalidRegex => "規則運算式無效"
+        Regex => "規則運算式"
+        WholeWord => "全字相符"
+        IgnoreCase => "忽略大小寫"
         CommandTitle => "命令面板"
         SearchPrompt => "輸入命令"
         NoCommands => "沒有相符的命令"
@@ -451,6 +461,11 @@ pub fn for_language(
     }
     if tag == "ja" || tag.has_prefix("ja-") {
       return match key {
+        SearchLimit => "検索上限に到達"
+        InvalidRegex => "無効な正規表現"
+        Regex => "正規表現"
+        WholeWord => "単語単位"
+        IgnoreCase => "大文字と小文字を区別しない"
         CommandTitle => "コマンドパレット"
         SearchPrompt => "コマンドを入力"
         NoCommands => "一致するコマンドがありません"
@@ -667,6 +682,11 @@ pub fn for_language(
     }
     if tag == "de" || tag.has_prefix("de-") {
       return match key {
+        SearchLimit => "Suchlimit erreicht"
+        InvalidRegex => "Ungültiger regulärer Ausdruck"
+        Regex => "Regulärer Ausdruck"
+        WholeWord => "Ganzes Wort"
+        IgnoreCase => "Groß-/Kleinschreibung ignorieren"
         CommandTitle => "Befehlspalette"
         SearchPrompt => "Befehl eingeben"
         NoCommands => "Keine passenden Befehle"

@@ -10,7 +10,7 @@ pub(all) enum CodeLanguage {
 /// A code editor's document and its find and replace fields, on the Signal frontend. The
 /// document is a multiline `TextBuffer` whose user edits reach the history one `EditOp` at a
 /// time, a whole composition as one (rule L); find, replace, undo and redo are edits of the
-/// program, which select their result and scroll it into view once. Matches are literal,
+/// program, which select their result and scroll it into view once. By default matches are literal,
 /// case-sensitive and non-overlapping, counted in UTF-16 code units, and nothing here searches,
 /// undoes or redoes while the document composes, nor replaces while any of its fields does.
 ///
@@ -40,7 +40,8 @@ struct CodeEditor {
   mut rules : SyntaxRules?
   mut syntax : @signal.Memo[HighlightResult]?
   mut multi_hooks : MultiHooks?
-  matches : @signal.Memo[Array[Int32]]
+  options : @signal.Signal[Int32]
+  mut found : @signal.Memo[(Array[FindHit], String)]?
 }
 
 ///|
@@ -73,7 +74,6 @@ pub fn CodeEditor::new(
     query.display() |> ignore
     query.text()
   })
-  let matches = scope.memo(() => find_all(source.get(), needle.get()))
   let editor : CodeEditor = {
     driver,
     doc,
@@ -91,7 +91,8 @@ pub fn CodeEditor::new(
     rules: None,
     syntax: None,
     multi_hooks: None,
-    matches,
+    options: scope.signal(0),
+    found: None,
   }
   editor
 }
@@ -134,7 +135,7 @@ pub fn CodeEditor::selection_range(self : CodeEditor) -> (Int32, Int32) {
 ///|
 /// Matches of the committed query in the committed document. Reactive.
 pub fn CodeEditor::match_count(self : CodeEditor) -> Int32 {
-  self.matches.get().length()
+  self.results().get().0.length()
 }
 
 ///|
@@ -285,31 +286,145 @@ pub fn CodeEditor::set_replacement(self : CodeEditor, text : String) -> Bool {
 }
 
 ///|
-fn find_all(text : String, query : String) -> Array[Int32] {
-  let positions = []
-  guard !query.is_empty() else { return positions }
-  let needle = query[:]
-  for offset = 0 {
-    match text[offset:].find(needle) {
-      Some(relative) => {
-        let start = offset + relative
-        positions.push(start)
-        continue start + query.length()
-      }
-      None => break
+#derive(Eq)
+priv struct FindHit {
+  start : Int32
+  end : Int32
+  groups : Array[StringView]
+}
+
+///|
+pub fn CodeEditor::find_options(
+  self : CodeEditor,
+  ignore_case~ : Bool = false,
+  whole_word~ : Bool = false,
+  regex~ : Bool = false,
+) -> Unit {
+  self.options.set(
+    (if ignore_case { 1 } else { 0 }) +
+    (if whole_word { 2 } else { 0 }) +
+    (if regex { 4 } else { 0 }),
+  )
+}
+
+///|
+fn CodeEditor::results(
+  self : CodeEditor,
+) -> @signal.Memo[(Array[FindHit], String)] {
+  if self.found is Some(m) {
+    return m
+  }
+  let m = self.scope.memo(() => {
+    find_all(self.source.get(), self.needle.get(), self.options.get())
+  })
+  self.found = Some(m)
+  m
+}
+
+///|
+pub fn CodeEditor::find_error(self : CodeEditor) -> String {
+  self.results().get().1
+}
+
+///|
+fn find_all(
+  text : String,
+  query : String,
+  flags : Int32,
+) -> (Array[FindHit], String) {
+  let hits = []
+  guard !query.is_empty() else { return (hits, "") }
+  let regex = (flags & 4) != 0
+  let word = (i : Int32) => {
+    i >= 0 &&
+    i < text.length() &&
+    (identifier_unit(text[i]) || ascii_digit(text[i]))
+  }
+  fn add(start : Int32, end : Int32, groups : Array[StringView]) -> Unit {
+    if start < end && ((flags & 2) == 0 || (!word(start - 1) && !word(end))) {
+      hits.push({ start, end, groups, })
     }
   }
-  positions
+  if (flags & 5) == 0 {
+    for offset = 0; offset < text.length(); {
+      guard text[offset:].find(query[:]) is Some(n) else { break }
+      let at = offset + n
+      add(at, at + query.length(), [])
+      continue at + query.length()
+    }
+    return (hits, "")
+  }
+  // The DFA has no cancellation hook. Charge each search its entire remaining
+  // input before entering core. Disallow nested counted expansion.
+  let limit = "Search limit"
+  guard query.length() <= 128 && text.length() <= 65536 else {
+    return ([], limit)
+  }
+  let mut pattern = query
+  if !regex {
+    let b = StringBuilder()
+    for c in query {
+      if "\\.^$|?*+()[]{}".contains(c.to_string()) {
+        b.write_char('\\')
+      }
+      b.write_char(c)
+    }
+    pattern = b.to_string()
+  } else if query.split("{").count() > 2 {
+    return ([], limit)
+  }
+  if (flags & 1) != 0 {
+    pattern = "(?i:\{pattern})"
+  }
+  let re = @string.Regex(pattern[:]) catch { _ => return ([], "Invalid regex") }
+  let mut budget = 2000000
+  for i = 0; i < text.length(); {
+    budget -= text.length() - i
+    guard budget >= 0 else { return ([], limit) }
+    guard re.execute(text[:], last_index=i) is Some(m) else { break }
+    let at = m.before().length()
+    let end = at + m.content().length()
+    add(
+      at,
+      end,
+      if regex {
+        Array::makei(10, j => m.group(j).unwrap_or(""))
+      } else {
+        []
+      },
+    )
+    if end == text.length() {
+      break
+    }
+    continue if end == at { @engine.next_code_point(text, end) } else { end }
+  }
+  (hits, "")
+}
+
+///|
+fn FindHit::expand(self : FindHit, value : String) -> String {
+  guard !self.groups.is_empty() else { return value }
+  let out = StringBuilder()
+  let mut start = 0
+  for i in 1..<value.length() {
+    if value[i - 1] == 36 && ascii_digit(value[i]) {
+      out.write_view(value[start:i - 1])
+      out.write_view(self.groups[value[i].to_int() - 48])
+      start = i + 1
+    }
+  }
+  out.write_view(value[start:])
+  out.to_string()
 }
 
 ///|
 /// The index of the first match at or after `offset`.
-fn match_index(matches : Array[Int32], offset : Int32) -> Int32 {
+fn match_index(matches : Array[FindHit], offset : Int32) -> Int32 {
   let mut low = 0
   let mut high = matches.length()
   while low < high {
     let mid = low + (high - low) / 2
-    if matches[mid] < offset {
+    if matches[mid].start < offset {
       low = mid + 1
     } else {
       high = mid
@@ -320,7 +435,7 @@ fn match_index(matches : Array[Int32], offset : Int32) -> Int32 {
 
 ///|
 /// The first match at or after `offset`, wrapping to the first.
-fn next_match(matches : Array[Int32], offset : Int32) -> Int32 {
+fn next_match(matches : Array[FindHit], offset : Int32) -> FindHit {
   let index = match_index(matches, offset)
   if index == matches.length() {
     matches[0]
@@ -347,7 +462,7 @@ fn CodeEditor::select_range(
 
 ///|
 fn CodeEditor::find(self : CodeEditor, forward : Bool) -> Bool {
-  let matches = self.matches.peek()
+  let matches = self.results().peek().0
   guard !self.doc.is_composing() && !matches.is_empty() else { return false }
   let (start, finish) = self.doc.selection()
   let hit = if forward {
@@ -356,7 +471,7 @@ fn CodeEditor::find(self : CodeEditor, forward : Bool) -> Bool {
     let index = match_index(matches, start)
     matches[if index == 0 { matches.length() - 1 } else { index - 1 }]
   }
-  self.select_range(hit, hit + self.needle.peek().length())
+  self.select_range(hit.start, hit.end)
 }
 
 ///|
@@ -397,26 +512,30 @@ fn CodeEditor::replace_with(
 ///|
 /// Replaces the selected match, or the next one, and selects the match after it.
 pub fn CodeEditor::replace_current(self : CodeEditor) -> Bool {
-  let matches = self.matches.peek()
+  let matches = self.results().peek().0
   guard !self.is_composing() && !matches.is_empty() else { return false }
   let (start, finish) = self.doc.selection()
-  let length = self.needle.peek().length()
   let index = match_index(matches, start)
   let at = if index < matches.length() &&
-    matches[index] == start &&
-    finish - start == length {
-    start
+    matches[index].start == start &&
+    matches[index].end == finish {
+    matches[index]
   } else {
     next_match(matches, finish)
   }
   let next = self.doc
     .state()
-    .apply_insert_text(at, length, self.replacement.text(), multiline=true)
+    .apply_insert_text(
+      at.start,
+      at.end - at.start,
+      at.expand(self.replacement.text()),
+      multiline=true,
+    )
   guard self.replace_with(next) else { return false }
-  let after = self.matches.peek()
+  let after = self.results().peek().0
   if !after.is_empty() {
     let start = next_match(after, next.focus)
-    self.select_range(start, start + length) |> ignore
+    self.select_range(start.start, start.end) |> ignore
   }
   true
 }
@@ -424,22 +543,21 @@ pub fn CodeEditor::replace_current(self : CodeEditor) -> Bool {
 ///|
 /// Replaces every match in one undoable edit and puts the caret after the first replacement.
 pub fn CodeEditor::replace_all(self : CodeEditor) -> Bool {
-  let matches = self.matches.peek()
+  let matches = self.results().peek().0
   guard !self.is_composing() && !matches.is_empty() else { return false }
-  let query = self.needle.peek()
   let replacement = self.replacement.text()
-  guard query != replacement else { return false }
   let source = self.doc.text()
   let result = StringBuilder()
   let mut cursor = 0
   for at in matches {
-    result.write_view(source[cursor:at])
-    result.write_string(replacement)
-    cursor = at + query.length()
+    result.write_view(source[cursor:at.start])
+    result.write_string(at.expand(replacement))
+    cursor = at.end
   }
   result.write_view(source[cursor:])
-  let caret = matches[0] + replacement.length()
+  let caret = matches[0].start + matches[0].expand(replacement).length()
   let edit = @engine.TextEditState::new(text=result.to_string())
+  guard edit.text != source else { return false }
   self.replace_with({ ..edit, anchor: caret, focus: caret, })
 }
 
@@ -475,12 +593,12 @@ pub fn CodeEditor::display_spans(self : CodeEditor) -> Array[@engine.TextRun] {
     return []
   }
   let syntax = self.highlight().spans
-  let matches = self.matches.get()
+  let matches = self.results().get().0
   let highlights : Array[@engine.TextRun] = []
-  let query_len = self.needle.get().length()
   let (start, finish) = self.doc.selection()
-  for at in matches {
-    let end = at + query_len
+  for hit in matches {
+    let at = hit.start
+    let end = hit.end
     let color = if at == start && end == finish {
       @nb.Color::rgb(255, 220, 123)
     } else {

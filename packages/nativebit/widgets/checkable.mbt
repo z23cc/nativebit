@@ -63,7 +63,7 @@ fn Ui::check_label(
   sc : @signal.Scope,
   parent : @signal.NodeHandle,
   key : UInt64,
-  label : String,
+  label : () -> String,
   enabled : () -> Bool,
   grow~ : Bool = false,
   solid~ : () -> Bool = () => false,
@@ -72,7 +72,7 @@ fn Ui::check_label(
     sc,
     parent,
     key,
-    () => label,
+    label,
     size=m => m.font_size_pt,
     color=p => {
       if solid() {
@@ -190,6 +190,30 @@ pub fn Ui::checkbox(
   mixed~ : () -> Bool = () => false,
   enabled~ : () -> Bool = always,
 ) -> @signal.NodeHandle {
+  self.live_checkbox(
+    sc,
+    parent,
+    key,
+    () => label,
+    checked,
+    on_toggle,
+    mixed~,
+    enabled~,
+  )
+}
+
+///|
+fn Ui::live_checkbox(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+  label : () -> String,
+  checked : () -> Bool,
+  on_toggle : () -> Unit,
+  mixed~ : () -> Bool = () => false,
+  enabled~ : () -> Bool = always,
+) -> @signal.NodeHandle {
   let row = self.check_row(sc, parent, key, enabled)
   self.indicator(
     sc,
@@ -204,7 +228,7 @@ pub fn Ui::checkbox(
   |> ignore
   row.bind_control_flags(() => control_flags(enabled(), 0U))
   self.driver.on_action(row, on_toggle) |> ignore
-  self.driver.set_ax_label(row, label) |> ignore
+  self.bind_ax_label(sc, row, label)
   sc.effect(() => {
     self.driver.set_ax_role(
       row,
@@ -232,7 +256,7 @@ pub fn Ui::toggle_switch(
     sc,
     row,
     part_key(key, 0x4C41424CUL),
-    label,
+    () => label,
     enabled,
     grow=true,
   )
@@ -342,7 +366,7 @@ pub fn Ui::radio_group(
         sc,
         row,
         part_key(choice.key, 0x4C41424CUL),
-        choice.label,
+        () => choice.label,
         item_on,
       )
       |> ignore
@@ -423,7 +447,7 @@ pub fn Ui::segmented_control(
         sc,
         row,
         part_key(choice.key, 0x4C41424CUL),
-        choice.label,
+        () => choice.label,
         item_on,
         solid=is_selected,
       )

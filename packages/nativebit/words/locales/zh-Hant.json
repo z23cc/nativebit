@@ -221,5 +221,10 @@
   "ToneMediumDark": "中等偏深",
   "ToneDark": "深色",
   "UnexpectedClosingDelimiter": "多餘的右括號",
-  "UnclosedDelimiter": "括號未閉合"
+  "UnclosedDelimiter": "括號未閉合",
+  "IgnoreCase": "忽略大小寫",
+  "WholeWord": "全字相符",
+  "Regex": "規則運算式",
+  "InvalidRegex": "規則運算式無效",
+  "SearchLimit": "已達搜尋上限"
 }

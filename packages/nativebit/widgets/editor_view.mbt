@@ -27,7 +27,17 @@ fn CodeEditor::shortcuts(self : CodeEditor) -> Array[(UInt32, () -> Unit)] {
 ///|
 /// The Find bar's count: the matches of a non-empty query, else `idle`.
 fn CodeEditor::count_label(self : CodeEditor, ui : Ui, idle : String) -> String {
-  if self.query().is_empty() {
+  let error = self.find_error()
+  if !error.is_empty() {
+    ui.word(
+      if error == "Search limit" {
+        SearchLimit
+      } else {
+        InvalidRegex
+      },
+      error,
+    )
+  } else if self.query().is_empty() {
     idle
   } else {
     let n = self.match_count()
@@ -329,6 +339,24 @@ fn Ui::code_editor_controls(
     enabled=can_replace,
   )
   |> ignore
+  let flags = bar(0x464c4147UL)
+  for
+    i, (token, en) in [
+      (WidgetText::IgnoreCase, "Ignore case"),
+      (WholeWord, "Whole word"),
+      (Regex, "Regex"),
+    ] {
+    let mask = 1 << i
+    self.live_checkbox(
+      sc,
+      flags,
+      part_key(key, 0x464c4100UL + i.to_uint64()),
+      () => self.word(token, en),
+      () => (editor.options.get() & mask) != 0,
+      () => editor.options.update(f => f ^ mask),
+    )
+    |> ignore
+  }
   if !inline {
     focus_scope(controls, autofocus=true)
   }

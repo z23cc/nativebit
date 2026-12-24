@@ -199,7 +199,9 @@ pub fn CodeEditor::can_undo(Self) -> Bool
 pub fn CodeEditor::checkpoint(Self) -> Unit
 pub fn CodeEditor::clear_secondary_selections(Self) -> Bool
 pub fn CodeEditor::display_spans(Self) -> Array[@engine.TextRun]
+pub fn CodeEditor::find_error(Self) -> String
 pub fn CodeEditor::find_next(Self) -> Bool
+pub fn CodeEditor::find_options(Self, ignore_case? : Bool, whole_word? : Bool, regex? : Bool) -> Unit
 pub fn CodeEditor::find_previous(Self) -> Bool
 pub fn CodeEditor::is_composing(Self) -> Bool
 pub fn CodeEditor::language(Self) -> CodeLanguage
@@ -1395,6 +1397,11 @@ pub struct WheelColumn {
 pub fn WheelColumn::new(String, () -> Int32, (Int32) -> String, () -> Int32, (Int32) -> Unit, disabled? : (Int32) -> Bool, wrap? : Bool, width? : Float) -> Self
 
 pub enum WidgetText {
+  SearchLimit
+  InvalidRegex
+  Regex
+  WholeWord
+  IgnoreCase
   CommandTitle
   SearchPrompt
   NoCommands

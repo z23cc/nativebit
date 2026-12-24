@@ -19,7 +19,7 @@ Save `editor.text()` after composition ends. Call `editor.checkpoint()` only aft
 
 ## Edit and search
 
-Use the Find and Replace fields or call `editor.set_query` and `editor.set_replacement`. Search uses case-sensitive, literal, non-overlapping matches. Changing the query refreshes highlights. Previous and Next select a match, scroll it into view, and wrap at the document ends. Replace replaces the selection when it is a match, or the next match from the caret, then selects the following match. Replace all handles all current matches as one undo entry within the runtime's history budget.
+Use the Find and Replace fields or call `editor.set_query` and `editor.set_replacement`. By default search uses case-sensitive, literal, non-overlapping matches. Changing the query refreshes highlights. Previous and Next select a match, scroll it into view, and wrap at the document ends. Replace replaces the selection when it is a match, or the next match from the caret, then selects the following match. Replace all handles all current matches as one undo entry within the runtime's history budget.
 
 Within the document, Tab indents and Ctrl+Tab moves focus out. On macOS, use Cmd+Z and Cmd+Shift+Z for undo and redo and Cmd+G and Cmd+Shift+G for next and previous match. Ctrl is supported for the same editor commands on other hosts. Supply a `find_open` callback to control visibility of the search controls. Keep the document key stable and avoid hiding a field while `editor.is_composing()` is true. History uses the runtime's edit coalescing and retains up to 200 entries and one million UTF-16 code units of changed text.
 
@@ -59,3 +59,7 @@ Call `editor.reveal_range(hit.start, query)` after checking document identity. C
 ## 自定义语言
 
 挂载前调用 `editor.set_syntax(lex, comment=";", pairs="[]", indent=...)`，见目录 Rich editor 页的 INI 示例。起始状态为 0，回调返回行内 UTF-16 有序色段及下一行状态。行文本和输入状态都相同时复用结果。超过 8192 单元的行不着色，状态透传。回调同步运行，应用需自行限制耗时。Ctrl 或 Cmd 加 / 切换行注释，加 Shift 和反斜线跳到配对括号。键入左括号自动补右括号，换行时插入 indent 返回的空白。
+
+## 查找选项
+
+查找栏或 `editor.find_options(ignore_case=true, whole_word=true, regex=true)` 设置选项。全词按标识符及数字判断。正则使用 MoonBit 核心库语法，数字用 `[0-9]`，替换支持 `$0` 到 `$9`。忽略零宽匹配。正则与忽略大小写模式限制为 128 单元模式、65536 单元文档，正则至多一个左花括号。核心库不支持中断，按每次匹配前剩余输入长度预扣 200 万单元预算，超限整批取消，查找栏及 `find_error()` 提示 Search limit。

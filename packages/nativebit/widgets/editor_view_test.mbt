@@ -705,3 +705,36 @@ test "Find and Replace keep tabs and long replacements but reject line breaks" {
     assert_eq(field.text(), before + " ")
   }
 }
+
+///|
+test "Find follows language changes for visible and spoken labels without losing the draft" {
+  let f = fx(w=800, h=420)
+  let localized = f.scope.signal(false)
+  let ui = f.ui.with_words((_, en) => {
+    if localized.get() {
+      "«" + en + "»"
+    } else {
+      en
+    }
+  })
+  let editor = @widgets.CodeEditor::new(f.driver, f.scope, "cat CAT")
+  ui.code_editor(f.scope, f.root, 81UL, editor, width=800, height=420) |> ignore
+  editor.find_options(ignore_case=true, regex=true)
+  editor.set_query("[") |> ignore
+  f.frame()
+  let option = part_key_of(81UL, 0x464c4100UL)
+  let id = f.scene().find_unique_by_key(option)
+  assert_eq(f.ax_by_key(option).label, "Ignore case")
+  localized.set(true)
+  f.frame()
+  assert_eq(f.ax_by_key(option).label, "«Ignore case»")
+  assert_eq(id, f.scene().find_unique_by_key(option))
+  let label = f.scene().find_unique_by_key(part_key_of(option, 0x4C41424CUL))
+  assert_true(f.scene().text_of(label) is Some(("«Ignore case»", _)))
+  let count = f.scene().find_unique_by_key(part_key_of(81UL, 0x434E5420UL))
+  assert_true(f.scene().text_of(count) is Some(("«Invalid regex»", _)))
+  assert_eq(editor.query(), "[")
+  editor.set_query("cat") |> ignore
+  f.frame()
+  assert_true(f.scene().text_of(count) is Some(("«2 matches»", _)))
+}

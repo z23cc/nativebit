@@ -93,3 +93,40 @@ test "code editor view: typing records history and undo restores" {
   )
   assert_eq(ed.text(), "let x = 1")
 }
+
+///|
+test "word and case filters and variable-length capture replacements share ranges" {
+  let (_, e) = editor_fx("cat Cat scatter Cat42 Cat123")
+  e.set_query("cat") |> ignore
+  e.find_options(ignore_case=true, whole_word=true)
+  assert_eq(e.match_count(), 2)
+  e.find_options(regex=true)
+  e.set_query("(Cat)([0-9]+)") |> ignore
+  assert_eq(e.match_count(), 2)
+  assert_true(e.find_next())
+  assert_eq(e.selection_range(), (16, 21))
+  e.set_replacement("$2-$1") |> ignore
+  assert_true(e.replace_current())
+  assert_eq(e.text(), "cat Cat scatter 42-Cat Cat123")
+  assert_true(e.undo())
+  assert_true(e.replace_all())
+  assert_eq(e.text(), "cat Cat scatter 42-Cat 123-Cat")
+  assert_true(e.undo())
+  e.set_query("(") |> ignore
+  assert_eq(e.find_error(), "Invalid regex")
+  e.set_query("a*") |> ignore
+  assert_eq(e.match_count(), 5)
+}
+
+///|
+test "regex budget refuses hostile input without partial replacement" {
+  let (_, e) = editor_fx("a\n".repeat(100000))
+  e.find_options(regex=true)
+  e.set_query("(a+)+b") |> ignore
+  assert_eq(e.find_error(), "Search limit")
+  assert_false(e.replace_all())
+  e.buffer().set_text("a".repeat(4000)) |> ignore
+  e.set_query("a") |> ignore
+  assert_eq(e.find_error(), "Search limit")
+  assert_eq(e.match_count(), 0)
+}

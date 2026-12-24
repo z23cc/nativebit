@@ -221,5 +221,10 @@
   "ToneMediumDark": "やや濃い肌色",
   "ToneDark": "濃い肌色",
   "UnexpectedClosingDelimiter": "予期しない閉じ括弧",
-  "UnclosedDelimiter": "閉じ括弧がありません"
+  "UnclosedDelimiter": "閉じ括弧がありません",
+  "IgnoreCase": "大文字と小文字を区別しない",
+  "WholeWord": "単語単位",
+  "Regex": "正規表現",
+  "InvalidRegex": "無効な正規表現",
+  "SearchLimit": "検索上限に到達"
 }

@@ -751,12 +751,10 @@ LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_QUERYENDSESSION: {
       NbWinAppContext *app = win->app;
-      if (app->quitting || (lp & ENDSESSION_CRITICAL)) return TRUE;
+      if (app->quitting || app->shutdown_reason.empty() || (lp & ENDSESSION_CRITICAL)) return TRUE;
       if (!nb_win_ledger_request_quit(app)) return TRUE;
-      if (!app->shutdown_blocker) {
-        const wchar_t *reason = app->shutdown_reason.empty()
-            ? L"Waiting for the application to finish closing." : app->shutdown_reason.c_str();
-        if (ShutdownBlockReasonCreate(hwnd, reason)) app->shutdown_blocker = hwnd;
+      if (!app->shutdown_blocker && ShutdownBlockReasonCreate(hwnd, app->shutdown_reason.c_str())) {
+        app->shutdown_blocker = hwnd;
       }
       // No deferred reply in Win32. Never pump application callbacks in the query.
       return FALSE;
@@ -1405,6 +1403,12 @@ void nb_host_app_set_shutdown_reason(int64_t app_handle, const uint16_t *reason,
   if (!app) return;
   if (reason && length > 0) app->shutdown_reason.assign(reason, reason + length);
   else app->shutdown_reason.clear();
+  if (HWND owner = app->shutdown_blocker) {
+    app->clear_shutdown_reason();
+    if (!app->shutdown_reason.empty() && ShutdownBlockReasonCreate(owner, app->shutdown_reason.c_str())) {
+      app->shutdown_blocker = owner;
+    }
+  }
 }
 
 int64_t nb_win_window_create_standard(

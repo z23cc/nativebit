@@ -856,8 +856,10 @@ static int32_t nb_finish_quit(int64_t app_handle, uint64_t quit_token, bool acce
     if (st->pending_quit_token != quit_token) return 0;
     st->pending_quit_token = 0ULL;
   }
-  if (accepted) app->quitting = true;
-  app->clear_shutdown_reason();
+  if (accepted) {
+    app->quitting = true;
+    app->clear_shutdown_reason();
+  }
   return 1;
 }
 

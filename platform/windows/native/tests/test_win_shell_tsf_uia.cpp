@@ -2367,6 +2367,10 @@ void test_caption_controls(int64_t app, int64_t window) {
 }
 
 void test_session_quit(int64_t app, HWND first, HWND second) {
+  CHECK(SendMessageW(first, WM_QUERYENDSESSION, 0, ENDSESSION_LOGOFF) == TRUE);
+  CHECK(poll_all(app).empty());
+  const uint16_t text[] = {'S', 'a', 'v', 'i', 'n', 'g'};
+  nb_host_app_set_shutdown_reason(app, text, 6);
   CHECK(SendMessageW(first, WM_QUERYENDSESSION, 0, ENDSESSION_CRITICAL) == TRUE);
   CHECK(poll_all(app).empty());
   const auto query = [&]() {
@@ -2393,8 +2397,13 @@ void test_session_quit(int64_t app, HWND first, HWND second) {
   const auto refused = query();
   CHECK(!reason(first).empty() && reason(second).empty());
   CHECK(SendMessageW(first, WM_ENDSESSION, FALSE, ENDSESSION_LOGOFF) == 0);
-  CHECK(nb_host_app_cancel_quit(app, refused) == 1 && reason(first).empty());
-  const uint16_t text[] = {'S', 'a', 'v', 'i', 'n', 'g'};
+  CHECK(nb_host_app_cancel_quit(app, refused) == 1 && reason(first) == L"Saving");
+  nb_host_app_set_shutdown_reason(app, text, 4);
+  CHECK(reason(first) == L"Savi");
+  nb_host_app_set_shutdown_reason(app, nullptr, 0);
+  CHECK(reason(first).empty());
+  CHECK(SendMessageW(second, WM_QUERYENDSESSION, 0, 0) == TRUE);
+  CHECK(poll_all(app).empty());
   nb_host_app_set_shutdown_reason(app, text, 6);
   const auto accepted = query();
   CHECK(accepted != refused && !nb_host_app_cancel_quit(app, refused));

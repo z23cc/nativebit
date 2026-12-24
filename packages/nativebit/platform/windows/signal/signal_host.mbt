@@ -278,11 +278,26 @@ fn read_metrics(win : @win.NativeWindow) -> (Int32, Int32, Float)? {
 }
 
 ///|
+/// Sample before entering Win32 so WM_QUERYENDSESSION never re-enters the app.
+fn shutdown_sync(ctx : @win.AppContext, read : (() -> String)?) -> () -> Unit {
+  guard read is Some(reason) else { return () => () }
+  let mut previous = ""
+  fn() {
+    let current = reason()
+    if current != previous {
+      ctx.set_shutdown_reason(current)
+      previous = current
+    }
+  }
+}
+
+///|
 /// Opens one standard window and runs `host` in it until the window closes (close button,
 /// Alt+F4) or the app is asked to quit, then closes the host and releases the window. The
 /// bundle must already be loaded; it is mounted on the first step. Raises
 /// `@host.HostProtocolError` for a mismatched host library or one without NBAX v7, and host
-/// errors unchanged.
+/// errors unchanged. Return a nonempty `shutdown_reason` while ending the session would
+/// lose work. An empty reason lets Windows end the session without asking `on_close`.
 pub fn run_signal(
   host : @runtime_abi.RuntimeHost,
   title~ : String = "NativeBit",
@@ -290,16 +305,14 @@ pub fn run_signal(
   width~ : Int32 = 900,
   height~ : Int32 = 600,
   on_close? : () -> Bool,
-  shutdown_reason? : String,
+  shutdown_reason? : () -> String,
   on_menu_command? : (UInt32, UInt64, UInt32) -> Unit,
 ) -> Unit raise {
   @signal_host.validate_window_size(width, height)
   @host.check_host_protocol(@win.host_protocol_versions())
   let ctx = @win.AppContext::new()
   defer ctx.destroy()
-  if shutdown_reason is Some(reason) {
-    ctx.set_shutdown_reason(reason)
-  }
+  let sync_reason = shutdown_sync(ctx, shutdown_reason)
   // `SignalHost` publishes NBAX v7 packets and takes AX actions by their `packed_id` from the
   // dispatch ledger.
   @host.check_nbax_v7(ctx.shell_caps())
@@ -373,6 +386,7 @@ pub fn run_signal(
     // Commands and AX actions arrive through the same ordered ledger as events. Always
     // acknowledge, even for the closing batch: the pump stops taking OS input while a focus
     // barrier is outstanding.
+    sync_reason()
     let batch = ctx.poll_dispatch(wait_ms=sig.wait_ms())
     ctx.ack_barrier(sig.process(batch))
     if sig.exit_requested() {

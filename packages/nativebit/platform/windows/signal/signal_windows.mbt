@@ -10,14 +10,15 @@
 /// alone; a stalled primary or last window ends the run with its error.
 ///
 /// `on_window` sees each native window once it is created and before it is shown. A raise
-/// closes the window and fails its `open`.
+/// closes the window and fails its `open`. Return a nonempty `shutdown_reason` while any
+/// window risks losing work. An empty reason allows session end without a close vote.
 pub fn run_signal_windows(
   start : (@signal_desktop.SignalWindowManager) -> Unit raise,
   on_turn? : (@signal_desktop.SignalWindowManager) -> Unit raise,
   on_app_menu? : (UInt64, UInt32) -> Unit,
   on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit,
   warp~ : Bool = false,
-  shutdown_reason? : String,
+  shutdown_reason? : () -> String,
   on_window? : (
     @win.AppContext,
     @win.NativeWindow,
@@ -31,16 +32,17 @@ pub fn run_signal_windows(
     @win.AppContext::new()
   }
   defer ctx.destroy()
-  if shutdown_reason is Some(reason) {
-    ctx.set_shutdown_reason(reason)
-  }
+  let sync_reason = shutdown_sync(ctx, shutdown_reason)
   // Signal windows publish NBAX v7 packets and take AX actions by their `packed_id`.
   @host.check_nbax_v7(ctx.shell_caps())
   @signal_desktop.drive(
     start,
     on_turn?,
     create=req => signal_window_ops(ctx, req, on_window),
-    poll=(ms, _) => ctx.poll_dispatch(wait_ms=ms),
+    poll=(ms, _) => {
+      sync_reason()
+      ctx.poll_dispatch(wait_ms=ms)
+    },
     ack=serial => ctx.ack_barrier(serial),
     cancel_quit=token => ctx.cancel_quit(token) |> ignore,
     // The run honours the quit, so the token is confirmed before the context goes.

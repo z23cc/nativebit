@@ -68,7 +68,7 @@ fn Slice::to_blocks(self : Slice) -> Blocks {
   if !self.head.is_empty() || list.is_empty() {
     list.insert(0, { id: 0UL, levels: no_levels, body: Paragraph(self.head), })
   }
-  { list, index: Map([]), numbered: 0, }
+  { list, index: Map([]), numbered: 0, cells: Map([]), }
 }
 
 ///|
@@ -205,6 +205,7 @@ fn Body::shown_text(self : Body) -> String {
     Code(_, code) => code
     Picture(picture) => picture.alt
     Custom(custom) => custom.text
+    Table(table) => table.plain_text()
     Divider => "---"
   }
 }

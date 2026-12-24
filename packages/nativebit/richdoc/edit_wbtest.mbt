@@ -73,7 +73,14 @@ fn pos_at(blocks : ArrayView[Block], pos : Pos) -> Int32 raise {
 fn random_gap(dice : Dice, blocks : Blocks) -> Gap {
   match dice.below(5) {
     0 => blocks.boundary(dice.below(blocks.list.length() + 1))
-    _ => blocks.gap(dice.pos(blocks)).unwrap_or(End)
+    _ => {
+      let pos = dice.pos(blocks)
+      if blocks.cells.contains(pos.text) {
+        At(pos)
+      } else {
+        blocks.gap(pos).unwrap_or(End)
+      }
+    }
   }
 }
 
@@ -98,11 +105,18 @@ fn random_slice(dice : Dice, blocks : Blocks, from : Gap) -> Slice {
 test "an edit does to the line what it says, and its inverse takes it back" {
   let dice = Dice(1UL)
   let mut made = 0
+  let mut in_cell = 0
   for _ in 0..<6000 {
     let document = dice.document(1 + dice.below(6))
     let blocks = Blocks(document)
     let from = random_gap(dice, blocks)
-    let to = if dice.below(4) == 0 { from } else { random_gap(dice, blocks) }
+    let to = if from is At({ text, offset, }) && blocks.cells.contains(text) {
+      At({ text, offset: offset + dice.below(3), })
+    } else if dice.below(4) == 0 {
+      from
+    } else {
+      random_gap(dice, blocks)
+    }
     let inserted = random_slice(dice, blocks, from)
     let old = blocks.list.copy()
     guard blocks.fit(from, to, inserted) is Some(edit) else {
@@ -110,6 +124,11 @@ test "an edit does to the line what it says, and its inverse takes it back" {
       continue
     }
     made += 1
+    if edit.from is At(pos) && blocks.cells.contains(pos.text) {
+      in_cell += 1
+      check_in_cell(blocks, edit, pos)
+      continue
+    }
     let start = gap_at(old, edit.from)
     let end = gap_at(old, edit.to)
     let line = cells(old)
@@ -141,6 +160,38 @@ test "an edit does to the line what it says, and its inverse takes it back" {
   }
   // Else the test would look at nothing.
   assert_true(made > 2000)
+  assert_true(in_cell > 100)
+}
+
+///|
+/// Makes an edit in a cell and takes it back. It changes the units of that text and nothing else.
+fn check_in_cell(blocks : Blocks, edit : Edit, pos : Pos) -> Unit raise {
+  let old = blocks.list.copy()
+  guard blocks.text(pos.text) is Some(text) && edit.to is At(to) else {
+    fail("no text")
+  }
+  assert_eq(to.text, pos.text)
+  let expected = units(text)[:pos.offset].iter().collect()
+  expected.append(units(edit.inserted.head))
+  expected.append(units(text)[to.offset:].iter().collect())
+  blocks.make(edit)
+  check_blocks(blocks)
+  assert_eq(units(blocks.text(pos.text).unwrap()), expected)
+  for i, block in old {
+    guard blocks.list[i].body is Table(now) && block.body is Table(was) else {
+      assert_eq(blocks.list[i], block)
+      continue
+    }
+    for k, name in was.names() {
+      assert_eq(now.names()[k], name)
+      if name != pos.text {
+        let (row, column) = was.find(name).unwrap()
+        assert_eq(now.text(row, column), was.text(row, column))
+      }
+    }
+  }
+  blocks.make(edit.inverse())
+  assert_eq(blocks.list, old)
 }
 
 ///|

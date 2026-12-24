@@ -28,8 +28,10 @@ fn Editor::block_rule(
   text : Inlines,
   at : Int32,
 ) -> Bool raise Stop {
-  // Long enough for a number or the name of a language.
-  if at > 24 || text.style_at(at - 1) is Some({ code: true, .. }) {
+  // Long enough for a number or the name of a language. A cell has no blocks.
+  if self.whole is Some(_) ||
+    at > 24 ||
+    text.style_at(at - 1) is Some({ code: true, .. }) {
     return false
   }
   let block = self.blocks.list[i]

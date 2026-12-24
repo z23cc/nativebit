@@ -57,8 +57,8 @@ fn Entry::after(self : Entry, last : Entry) -> Entry {
 /// The steps `newer` and then `older`, in one edit where text beside text allows it. So a step of
 /// typing does not grow by an edit for each key.
 fn absorb(newer : Array[Step], older : Array[Step]) -> Array[Step] {
-  if newer is [{ edit: a, delta: None, }] &&
-    older is [{ edit: b, delta: None, }, .. rest] &&
+  if newer is [{ edit: a, delta: None, .. }] &&
+    older is [{ edit: b, delta: None, .. }, .. rest] &&
     a.over(b) is Some(one) {
     [Step(one), ..rest]
   } else {

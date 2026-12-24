@@ -189,6 +189,8 @@ fn markdown_lines(block : Block) -> Array[String] {
       } else {
         split(markdown_inlines(Inlines::new(custom.text), one_line=false))
       }
+    Table(table) =>
+      split(markdown_inlines(Inlines::new(table.plain_text()), one_line=false))
   }
 }
 

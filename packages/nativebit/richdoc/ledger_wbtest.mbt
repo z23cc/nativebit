@@ -74,6 +74,17 @@ fn Ledger::renewed(self : Ledger, dice : Dice, body : Body) -> Body {
         language,
         self.text(dice.below(4)) + dice.pick(["", "\n"]) + self.text(1),
       )
+    Table(table) => {
+      let rows = table.rows
+        .iter()
+        .map(row => {
+          let texts = row.texts.iter().map(inlines)
+          { ..row, texts: ReadOnlyArray::from_iter(texts), }
+        })
+      Table(
+        Table::of(table.columns.iter().collect(), rows.collect(), table.header),
+      )
+    }
     _ => body
   }
 }
@@ -90,11 +101,9 @@ fn Ledger::blocks(self : Ledger, dice : Dice, count : Int32) -> Array[Block] {
 fn tracked(editor : Editor) -> Map[Char, Unit] {
   let out : Map[Char, Unit] = Map([])
   for block in editor.blocks.list {
-    if block.body.inlines() is Some(text) {
-      for c in text.plain_text() {
-        if c >= '\u{4E00}' {
-          out[c] = ()
-        }
+    for c in block.body.shown_text() {
+      if c >= '\u{4E00}' {
+        out[c] = ()
       }
     }
   }
@@ -171,10 +180,19 @@ fn Ledger::action(
     8 | 9 | 10 | 11 | 12 => ("undo", true, editor => editor.undo())
     13 | 14 => ("redo", true, editor => editor.redo())
     _ => {
-      let command = match random_command(dice, editor) {
+      let text = () => {
+        if dice.below(3) == 0 {
+          no_inlines
+        } else {
+          Inlines::new(self.text(1 + dice.below(3)))
+        }
+      }
+      let command = match random_command(dice, editor, text~) {
         InsertAtom(_) =>
           InsertAtom(Mention({ kind: "u", id: "1", label: self.label(2), }))
         InsertBlock(body) => InsertBlock(self.renewed(dice, body))
+        SetBody(id, Table(_)) as command if editor.blocks.find(id) is Some(i) &&
+          editor.blocks.list[i].body is Table(_) => command
         SetBody(id, body) => SetBody(id, self.renewed(dice, body))
         Paste(_) => {
           let head = if dice.below(2) == 0 {

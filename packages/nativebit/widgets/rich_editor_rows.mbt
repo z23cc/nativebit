@@ -54,6 +54,9 @@ fn RichShape::of(body : @richdoc.Body) -> RichShape {
     Divider => Divider
     Picture(picture) => Picture(picture)
     Custom(custom) => Custom(custom)
+    // Its text, until the view has tables.
+    Table(table) =>
+      Custom({ kind: "table", data: "", text: table.plain_text(), })
   }
 }
 

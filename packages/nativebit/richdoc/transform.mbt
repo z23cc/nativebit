@@ -4,11 +4,29 @@
 priv struct Step {
   edit : Edit
   delta : Delta?
+  /// The same for the cells of a table that both have changed: what the edit does in each.
+  cells : Map[UInt64, Step]
+  /// What `in_table` answered last.
+  mut last : InTable?
 }
 
 ///|
-fn Step::Step(edit : Edit) -> Step {
-  { edit, delta: None, }
+/// A table with what an edit does in the cell at this row and column.
+priv struct InTable {
+  edit : Edit
+  was : Table
+  now : Table
+  row : Int32
+  column : Int32
+}
+
+///|
+fn Step::Step(
+  edit : Edit,
+  delta? : Delta,
+  cells~ : Map[UInt64, Step] = Map([]),
+) -> Step {
+  { edit, delta, cells, last: None, }
 }
 
 ///|
@@ -29,7 +47,141 @@ fn Step::parts(self : Step) -> Delta {
 /// - Text of the peer in a block that `mine` takes away goes on in the text after it, or before it
 ///   at the end. Without such a text the block stays.
 /// - A block that both bring back is where the peer put it, and `mine` does nothing.
+/// - Two edits of one table become `Table::merged`. One that `mine` takes away stays when the peer
+///   put a text in it.
 fn transform(mine : Step, theirs : Step) -> (Step?, Array[Step]) {
+  if mine.around(theirs) is Some(mine) {
+    return (Some(mine), [theirs])
+  }
+  if theirs.around(mine) is Some(theirs) {
+    // The history keeps no table for it.
+    return (Some({ ..mine, last: None, }), [theirs])
+  }
+  match (mine.on_table(theirs.edit), theirs.on_table(mine.edit)) {
+    (None, None) => transform_blocks(mine, theirs)
+    (a, b) => {
+      let (mine, theirs) = transform_blocks(
+        a.unwrap_or(mine),
+        b.unwrap_or(theirs),
+      )
+      (mine.map(step => step.on_cell()), theirs.map(step => step.on_cell()))
+    }
+  }
+}
+
+///|
+/// An edit of one table with the text that the other edit puts in a cell of it, when the first one
+/// leaves the text of that cell alone. It is what `transform_blocks` comes to, but a key of a peer
+/// meets each edit in the history, and to merge a long table for each takes too long.
+fn Step::around(self : Step, cell : Step) -> Step? {
+  let { removed, inserted, .. } = self.edit
+  guard removed is { head: before, blocks: [block], .. } &&
+    inserted is { head, blocks: [after], .. } &&
+    before.is_empty() &&
+    head.is_empty() &&
+    block.id == after.id &&
+    block.body is Table(was) &&
+    after.body is Table(now) &&
+    // `now` comes last, as the next step in the history starts with that.
+    cell.in_table(was) is Some(a) &&
+    cell.in_table(now) is Some(b) &&
+    was.rows[a.row].texts[a.column] == now.rows[b.row].texts[b.column] else {
+    return None
+  }
+  let edit = {
+    ..self.edit,
+    removed: { ..removed, blocks: [{ ..block, body: Table(a.now), }], },
+    inserted: { ..inserted, blocks: [{ ..after, body: Table(b.now), }], },
+  }
+  Some(Step(edit, cells=self.cells))
+}
+
+///|
+/// The table with what an edit in a cell of it does. It keeps the last answer, as a step in the
+/// history has the same table as the one before it, and then they share this one too.
+fn Step::in_table(self : Step, table : Table) -> InTable? {
+  let last = if self.last is Some(last) && physical_equal(last.edit, self.edit) {
+    Some(last)
+  } else {
+    None
+  }
+  if last is Some(last) && physical_equal(last.was, table) {
+    return Some(last)
+  }
+  guard self.edit is { from: At(from), to: At(to), inserted, .. } &&
+    inserted.blocks.is_empty() &&
+    table.find(from.text) is Some((row, column)) else {
+    return None
+  }
+  let now = if last is Some(last) &&
+    last.column == column &&
+    physical_equal(last.was.rows[last.row], table.rows[row]) {
+    table.with_row_at(row, last.now.rows[last.row])
+  } else {
+    let text = table.rows[row].texts[column]
+    let text = joined(text, from.offset, inserted.head, text, to.offset)
+    table.with_text(row, column, text)
+  }
+  self.last = Some({ edit: self.edit, was: table, now, row, column, })
+  self.last
+}
+
+///|
+/// An edit in a cell as one of the whole table, when that is in what the other edit takes away.
+fn Step::on_table(self : Step, other : Edit) -> Step? {
+  let blocks = other.removed.blocks
+  for n, block in blocks {
+    if block.body is Table(table) &&
+      self.in_table(table) is Some({ now, row, column, .. }) {
+      let body = Body::Table(now)
+      let edit : Edit = {
+        from: Before(block.id),
+        to: blocks.get(n + 1).map_or(other.to, next => Before(next.id)),
+        removed: { ..no_slice, blocks: [block], },
+        inserted: { ..no_slice, blocks: [{ ..block, body, }], },
+        near: { text: block.id, offset: 0, },
+        start: if n == 0 && other.start is Top {
+          Top
+        } else {
+          Other
+        },
+      }
+      let cell = { ..self, last: None, }
+      return Some(Step(edit, cells=Map([(table.cell(row, column), cell)])))
+    }
+  }
+  None
+}
+
+///|
+/// An edit that does no more than to change the text of one cell as one in that cell.
+fn Step::on_cell(self : Step) -> Step {
+  guard self.edit.removed is { head: before, blocks: [block], .. } &&
+    self.edit.inserted is { head, blocks: [after], .. } &&
+    before.is_empty() &&
+    head.is_empty() &&
+    block.body is Table(was) &&
+    after.body is Table(now) else {
+    return self
+  }
+  for i, row in was.rows {
+    for k, text in row.texts {
+      if now.text(i, k) is Some(other) && text != other {
+        let body = Body::Table(was.with_text(i, k, other))
+        return if { ..block, body, } == after {
+          cell_step(self.cells, was.cell(i, k), text, other)
+        } else {
+          self
+        }
+      }
+    }
+  }
+  self
+}
+
+///|
+/// `transform` where each edit that is in a table which the other one changes is of all of it.
+fn transform_blocks(mine : Step, theirs : Step) -> (Step?, Array[Step]) {
   let a = mine.edit
   let b = theirs.edit
   // Where `theirs` starts, in units from the start of `mine`.
@@ -61,7 +213,10 @@ fn transform(mine : Step, theirs : Step) -> (Step?, Array[Step]) {
     // Moved blocks that would be in two places or hold other text: the step gives way.
     None => (None, met.replaced(joints))
   }
-  (mine, theirs.iter().collect())
+  (
+    mine.map(step => { ..step, cells: met.cells.mine, }),
+    theirs.iter().map(step => { ..step, cells: met.cells.theirs, }).collect(),
+  )
 }
 
 ///|
@@ -94,7 +249,8 @@ fn Step::inverse(self : Step) -> Step {
     // Groups that change places are found by their ids.
     _ => None
   }
-  { edit: self.edit.inverse(), delta, }
+  let cells = self.cells.map((_, step) => step.inverse())
+  Step(self.edit.inverse(), delta?, cells~)
 }
 
 ///|
@@ -109,7 +265,7 @@ fn Step::widened(self : Step, blocks : Blocks) -> Step {
       _ => delta
     }
   })
-  { edit, delta, }
+  { ..self, edit, delta, }
 }
 
 ///|
@@ -188,6 +344,8 @@ priv struct Meeting {
   to : Gap
   mine : Delta
   theirs : Delta
+  /// What is left of both in the cells, once `joints` has run.
+  cells : Cells
   near : (Pos, Pos)
   start : Start
   /// The groups that change places in `mine` or, with the flag, in `theirs`.
@@ -238,6 +396,7 @@ fn Meeting::Meeting(mine : Step, theirs : Step, ahead : Int32) -> Meeting {
     to,
     mine: padded(a, a_from, a_to, b, b_from),
     theirs: padded(b, b_from, b_to, a, a_from),
+    cells: { mine: mine.cells.copy(), theirs: theirs.cells.copy(), },
     near: (mine.edit.near, theirs.edit.near),
     start,
     turn,
@@ -416,6 +575,9 @@ fn Meeting::joints(self : Meeting) -> Array[Joint] {
     let theirs_now = now(theirs, j_done)
     let joint = match (mine, theirs) {
       (Del(_), Del(_)) => (None, None, None)
+      (Del(Mark(was)), Change(_, Mark(now) as mark)) if now.body.has_news(
+          was.body,
+        ) => (None, Some(mark), Some(mark))
       (Del(_), _) => (None, Some(theirs_now.unwrap_or(old)), None)
       (_, Del(_)) => (Some(mine_now.unwrap_or(old)), None, None)
       _ =>
@@ -423,7 +585,8 @@ fn Meeting::joints(self : Meeting) -> Array[Joint] {
           (None, None) => (Some(old), Some(old), Some(old))
           (None, Some(now)) => (Some(old), Some(now), Some(now))
           (Some(now), None) => (Some(now), Some(old), Some(now))
-          (Some(x), Some(y)) => (Some(x), Some(y), Some(old.merged(x, y)))
+          (Some(x), Some(y)) =>
+            (Some(x), Some(y), Some(old.merged(x, y, cells=self.cells)))
         }
     }
     if !(joint is (None, None, None)) {
@@ -448,20 +611,21 @@ fn Meeting::joints(self : Meeting) -> Array[Joint] {
 
 ///|
 /// The same units changed by both: what the peer changed is as the peer has it.
-fn Piece::merged(self : Piece, mine : Piece, theirs : Piece) -> Piece {
+fn Piece::merged(
+  self : Piece,
+  mine : Piece,
+  theirs : Piece,
+  cells? : Cells,
+) -> Piece {
   match (self, mine, theirs) {
     (Mark(old), Mark(a), Mark(b)) =>
       Mark({
         ..b,
-        levels: if b.levels == old.levels {
-          a.levels
-        } else {
-          b.levels
-        },
-        body: if b.body == old.body {
-          a.body
-        } else {
-          b.body
+        levels: newer(old.levels, a.levels, b.levels),
+        body: match (old.body, a.body, b.body) {
+          (Table(old), Table(mine), Table(theirs)) =>
+            Table(Table::merged(old, mine, theirs, cells?))
+          (old, mine, theirs) => newer(old, mine, theirs)
         },
       })
     (Text(old), Text(a), Text(b)) => {
@@ -901,10 +1065,9 @@ fn Meeting::step(self : Meeting, delta : Delta, near : Pos) -> Step? {
     let slice = slice_of(
       { ops, turn: delta.turn, }.flat().ops.iter().filter_map(op => op.after()),
     )
-    return Some({
-      edit: { ..edit, inserted: slice, },
-      delta: Some({ ops, turn: delta.turn, }),
-    })
+    return Some(
+      Step({ ..edit, inserted: slice, }, delta={ ops, turn: delta.turn, }),
+    )
   }
   let mut start = 0
   while !line.taken[start] {
@@ -923,7 +1086,7 @@ fn Meeting::step(self : Meeting, delta : Delta, near : Pos) -> Step? {
     end += 1
     edit = line.edit(start, end, near)
   }
-  Some({ edit, delta: Some({ ops: ops[start:end].to_owned(), turn: None, }), })
+  Some(Step(edit, delta={ ops: ops[start:end].to_owned(), turn: None, }))
 }
 
 ///|
@@ -1089,10 +1252,13 @@ fn Step::split(self : Step) -> Array[Step] {
         return [self]
       }
     }
-    out.push({
-      edit: line.edit(start, end, self.edit.near),
-      delta: Some({ ops: ops[start:end].to_owned(), turn: None, }),
-    })
+    out.push(
+      Step(
+        line.edit(start, end, self.edit.near),
+        delta={ ops: ops[start:end].to_owned(), turn: None, },
+        cells=self.cells,
+      ),
+    )
     end = start
   }
   out

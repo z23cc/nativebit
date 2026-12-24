@@ -589,7 +589,7 @@ test "styles that overlap within a word leave the text as it is" {
 
 ///|
 test "blocks come back from Markdown" {
-  let dice = Dice(79UL)
+  let dice = Dice(79UL, tables=false)
   for _ in 0..<3000 {
     let document = dice.document(1 + dice.below(8))
     let blocks = document.blocks

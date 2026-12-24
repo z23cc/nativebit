@@ -77,6 +77,7 @@ pub(all) enum Body {
   Divider
   Picture(Picture)
   Custom(Custom)
+  Table(Table)
 }
 
 ///|
@@ -142,7 +143,7 @@ let no_levels : ReadOnlyArray[Level] = []
 ///|
 fn Body::cleaned(self : Body) -> Body {
   match self {
-    Paragraph(_) | Heading(_, _) | Divider => self
+    Paragraph(_) | Heading(_, _) | Divider | Table(_) => self
     Code(language, code) => Code(clean_line(language), clean(code))
     Picture(picture) => Picture(picture.cleaned())
     Custom(custom) =>
@@ -156,12 +157,12 @@ fn Body::cleaned(self : Body) -> Body {
 
 ///|
 /// The text of a paragraph, a heading or code. The other blocks have none and are atoms: they are
-/// selected and deleted as a whole.
+/// selected and deleted as a whole. The cells of a table have texts of their own.
 pub fn Body::inlines(self : Body) -> Inlines? {
   match self {
     Paragraph(text) | Heading(_, text) => Some(text)
     Code(_, code) => Some(from_clean(code, plain_style))
-    Divider | Picture(_) | Custom(_) => None
+    Divider | Picture(_) | Custom(_) | Table(_) => None
   }
 }
 
@@ -171,7 +172,7 @@ fn Body::raw_text(self : Body) -> String {
   match self {
     Paragraph(text) | Heading(_, text) => text.text
     Code(_, code) => code
-    Divider | Picture(_) | Custom(_) => ""
+    Divider | Picture(_) | Custom(_) | Table(_) => ""
   }
 }
 
@@ -193,7 +194,7 @@ fn Body::with_inlines(self : Body, text : Inlines) -> Body {
     Paragraph(_) => Paragraph(text)
     Heading(level, _) => Heading(level, text)
     Code(language, _) => Code(language, text.plain_text())
-    Divider | Picture(_) | Custom(_) => self
+    Divider | Picture(_) | Custom(_) | Table(_) => self
   }
 }
 
@@ -258,26 +259,36 @@ pub struct Document {
 
 ///|
 /// A document of `blocks`. One that has no id, or the id of an earlier block, gets a new one.
-/// Without a block it is one empty paragraph.
+/// Without a block it is one empty paragraph. Rows and columns of a table get ids in the same way.
 pub fn Document::new(blocks : Array[Block]) -> Document {
   let seen : Map[UInt64, Unit] = Map([])
   let mut site = 0U
   let mut ids = Ids(site).after(blocks[:])
+  let fresh = () => {
+    while true {
+      if ids.next() is Some((id, rest)) {
+        ids = rest
+        return id
+      }
+      // A document that somebody else made can hold the last id of a site.
+      site += 1U
+      ids = Ids(site).after(blocks[:])
+    }
+    0UL
+  }
   let out = blocks.map(block => {
     let mut block = block
-    if block.id == 0UL || seen.contains(block.id) {
-      while true {
-        if ids.next() is Some((id, rest)) {
-          ids = rest
-          block = { ..block, id, }
-          break
-        }
-        // A document that somebody else made can hold the last id of a site.
-        site += 1U
-        ids = Ids(site).after(blocks[:])
-      }
+    while block.id == 0UL || seen.contains(block.id) {
+      block = { ..block, id: fresh(), }
     }
     seen[block.id] = ()
+    if block.body is Table(table) {
+      let table = table.named(fresh, _ => true, name => !seen.contains(name))
+      for name in table.names() {
+        seen[name] = ()
+      }
+      block = { ..block, body: Table(table), }
+    }
     block
   })
   if out.is_empty() {
@@ -322,12 +333,16 @@ fn Ids::after(self : Ids, blocks : ArrayView[Block]) -> Ids {
 }
 
 ///|
-/// Calls `f` with the ids of the blocks and of what they are in.
+/// Calls `f` with the ids of the blocks, of what they are in, and of rows and columns.
 fn each_id(blocks : ArrayView[Block], f : (UInt64) -> Unit) -> Unit {
   for block in blocks {
     f(block.id)
     for level in block.levels {
       f(level.id())
+    }
+    if block.body is Table(table) {
+      table.columns.each(column => f(column.id))
+      table.rows.each(row => f(row.id))
     }
   }
 }

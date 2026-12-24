@@ -4,7 +4,11 @@
 /// Everything that changes the document answers with an `Update`, or `None` when it does not apply
 /// here. The editor is then exactly as it was. It reads no clock: `at_ms` is a time that only grows.
 struct Editor {
-  blocks : Blocks
+  /// What commands work on: the document or, while they run with the selection in one cell of a
+  /// table, that cell as a document of its own.
+  mut blocks : Blocks
+  /// The document in that time.
+  mut whole : Blocks?
   input_rules : Bool
   mut locked : Bool
   undos : Array[Entry]
@@ -92,7 +96,8 @@ fn Work::note(
   splice : Splice,
 ) -> Unit {
   let { at, gone, come, } = splice
-  if !splice.keeps_text() {
+  // The way back of a step that a peer wrote in has to know that text too.
+  if !splice.keeps_text() || !step.cells.is_empty() {
     self.close_rows()
     self.report.edits.push(step.edit)
     self.inverses.push(step.inverse().widened(blocks))
@@ -191,6 +196,7 @@ pub fn Editor::new(
   let ids = Ids(site)
   {
     blocks,
+    whole: None,
     input_rules,
     locked: false,
     undos: [],
@@ -233,9 +239,9 @@ pub fn Editor::block(self : Editor, i : Int32) -> Block? {
 }
 
 ///|
-/// Where the block with this id is.
+/// Where the block with this id is, or the table with this cell.
 pub fn Editor::index_of(self : Editor, id : UInt64) -> Int32? {
-  self.blocks.find(id)
+  self.blocks.holder(id)
 }
 
 ///|
@@ -269,8 +275,14 @@ pub fn Editor::select(self : Editor, anchor : Pos, focus : Pos) -> Unit {
 }
 
 ///|
-/// The part of a block that is selected, by its places: for an atom from 0 to 1.
+/// The part of a block that is selected, by its places: for an atom from 0 to 1. With the selection
+/// in one cell it is the part of that, and nothing of the table.
 pub fn Editor::selected_in(self : Editor, id : UInt64) -> (Int32, Int32)? {
+  if self.state.selection is Range(a, b) &&
+    self.blocks.has_cells(self.state.selection) {
+    guard a.text == id && b.text == id else { return None }
+    return Some((a.offset.min(b.offset), a.offset.max(b.offset)))
+  }
   guard self.blocks.find(id) is Some(i) else { return None }
   let span = self.blocks.span(self.state.selection)
   if i < span.first || i > span.last {
@@ -294,9 +306,60 @@ pub fn Editor::can_redo(self : Editor) -> Bool {
 ///|
 /// An id for a new block or container. A step that needs one is refused when the site has none left.
 fn Editor::fresh_id(self : Editor) -> UInt64 raise Stop {
-  guard self.state.ids.next() is Some((id, ids)) else { raise Refused }
-  self.state = { ..self.state, ids, }
-  id
+  while true {
+    guard self.state.ids.next() is Some((id, ids)) else { raise Refused }
+    self.state = { ..self.state, ids, }
+    if !self.document_blocks().cells.contains(id) {
+      return id
+    }
+  }
+  raise Refused
+}
+
+///|
+fn Editor::document_blocks(self : Editor) -> Blocks {
+  self.whole.unwrap_or(self.blocks)
+}
+
+///|
+/// Lets what works on text run in the cell that a selection is in, up to `leave_cell`. Whether it is
+/// in one.
+fn Editor::enter_cell(self : Editor, selection : Selection) -> Bool {
+  guard selection is Range(from, to) &&
+    from.text == to.text &&
+    self.blocks.inside(from.text) is Some(cell) else {
+    return false
+  }
+  self.whole = Some(self.blocks)
+  self.blocks = cell
+  true
+}
+
+///|
+fn Editor::leave_cell(self : Editor) -> Unit {
+  self.blocks = self.document_blocks()
+  self.whole = None
+}
+
+///|
+/// A body with ids for its rows and columns. In place of the table with the id `old` it keeps those
+/// that this has.
+fn Editor::named(self : Editor, body : Body, old? : Block) -> Body raise Stop {
+  guard body is Table(table) else { return body }
+  let blocks = self.blocks
+  let known : Map[UInt64, Unit] = Map([])
+  if old is Some(old) {
+    each_id([old], id => known[id] = ())
+  }
+  let is_old = (table : UInt64) => old is Some(old) && old.id == table
+  Table(
+    table.named(() => self.fresh_id(), id => known.contains(id), name => {
+      match blocks.cells.get(name) {
+        Some((table, _, _)) => is_old(table)
+        None => blocks.find(name) is None
+      }
+    }),
+  )
 }
 
 ///|
@@ -337,6 +400,11 @@ fn Editor::edit(
   inserted : Slice,
 ) -> Unit raise Stop {
   guard self.blocks.fit(from, to, inserted) is Some(edit) else { raise Refused }
+  // In a cell is text and nothing else.
+  if self.whole is Some(_) &&
+    !(edit.from is At(_) && edit.to is At(_) && edit.inserted.blocks.is_empty()) {
+    raise Refused
+  }
   if edit.removed == edit.inserted {
     return
   }
@@ -347,18 +415,31 @@ fn Editor::edit(
 ///|
 /// Makes a step whose edit fits.
 fn Editor::make(self : Editor, step : Step) -> Unit {
-  let blocks = self.blocks
+  let blocks = self.document_blocks()
+  let was = self.state.selection
+  let forward = blocks.is_forward(was)
+  let follow = (edit : Edit) => {
+    self.set_selection(blocks.settled(was.follow(edit, forward)))
+  }
+  if step.edit.from is At(pos) && blocks.inside(pos.text) is Some(cell) {
+    let cell = if self.whole is Some(_) { self.blocks } else { cell }
+    ignore(cell.apply(step.edit))
+    self.work.close_rows()
+    self.work.report.changed[blocks.write(cell)] = ()
+    self.work.report.edits.push(step.edit)
+    self.work.inverses.push(step.inverse())
+    follow(step.edit)
+    return
+  }
   guard! blocks.place(step.edit.from) is Some(from) &&
     blocks.place(step.edit.to) is Some(to)
   // An edit of the history or of a peer was made beside other blocks.
   let edit = { ..step.edit, near: blocks.near(from, to), }
   let step = { ..step, edit, }
-  let was = self.state.selection
-  let forward = self.blocks.is_forward(was)
-  let splice = self.blocks.apply(edit)
+  let splice = blocks.apply(edit)
   self.work.report.add(splice)
-  self.work.note(self.blocks, step, splice)
-  self.set_selection(self.blocks.settled(was.follow(edit, forward)))
+  self.work.note(blocks, step, splice)
+  follow(edit)
 }
 
 ///|
@@ -402,7 +483,7 @@ fn Editor::entry(
   {
     steps: self.work.inverses.rev(),
     before,
-    after: self.blocks.spot(self.state.selection),
+    after: self.document_blocks().spot(self.state.selection),
     kind,
     at_ms,
   }
@@ -435,7 +516,7 @@ fn Editor::step(
   f : () -> Unit raise Stop,
 ) -> Bool {
   let was = self.state
-  let before = self.blocks.spot(was.selection)
+  let before = self.document_blocks().spot(was.selection)
   guard self.attempt(() => {
     self.state = { ..self.state, compose: None, open: false, rule: false, }
     f()
@@ -469,9 +550,16 @@ fn Editor::step(
 }
 
 ///|
-/// Starts what is one `Update` for the view.
-fn Editor::begin(self : Editor) -> Unit {
-  self.work = Work()
+/// Starts what is one `Update` for the view, in a cell when `text` is in one.
+fn Editor::begin(
+  self : Editor,
+  text? : Selection,
+  probe~ : Bool = false,
+) -> Unit {
+  self.work = Work(probe~)
+  if text is Some(selection) {
+    ignore(self.enter_cell(selection))
+  }
 }
 
 ///|
@@ -479,6 +567,7 @@ fn Editor::begin(self : Editor) -> Unit {
 fn Editor::finish(self : Editor, done : Bool) -> Update? {
   let work = self.work
   self.work = Work()
+  self.leave_cell()
   if done {
     Some(
       work.report.done(
@@ -582,11 +671,14 @@ pub fn Editor::insert(
     return self.commit(Some(text), at_ms~)
   }
   let text = clean(text)
-  self.begin()
+  self.begin(
+    text=range.map_or(self.state.selection, range => Range(range.0, range.1)),
+  )
   let done = match range {
     Some((from, to)) =>
       self.step(Other, at_ms, () => {
-        guard self.blocks.settle(from, to, Exact) is Some(Range(_) as range) else {
+        guard self.blocks.settle(from, to, Exact) is Some(Range(_) as range) &&
+          !self.blocks.has_cells(range) else {
           raise Refused
         }
         let span = self.blocks.span(range)
@@ -614,6 +706,9 @@ pub fn Editor::insert(
 /// Puts text in for the selection, in one edit, and the caret behind it. Where the text starts.
 fn Editor::put(self : Editor, text : Inlines) -> Pos raise Stop {
   self.touch()
+  if self.blocks.has_cells(self.state.selection) {
+    return self.fill(text)
+  }
   self.put_for(self.blocks.span(self.state.selection), text)
 }
 
@@ -640,6 +735,45 @@ fn Editor::put_for(
 }
 
 ///|
+/// `put` for a rectangle of cells: it clears them and puts the text in the first one.
+fn Editor::fill(self : Editor, text : Inlines) -> Pos raise Stop {
+  guard self.state.selection is Range(a, b) &&
+    self.blocks.cell(a.text) is Some((i, table, a_row, a_column)) &&
+    self.blocks.cell(b.text) is Some((_, _, b_row, b_column)) else {
+    raise Refused
+  }
+  let top = a_row.min(b_row)
+  let left = a_column.min(b_column)
+  let start : Pos = { text: table.cell(top, left), offset: 0, }
+  let rows = table.rows
+    .iter()
+    .mapi((r, row) => {
+      guard r >= top && r <= a_row.max(b_row) else { return row }
+      let texts = row.texts
+        .iter()
+        .mapi((c, old) => {
+          if c < left || c > a_column.max(b_column) {
+            old
+          } else if r == top && c == left {
+            text
+          } else {
+            no_inlines
+          }
+        })
+      { ..row, texts: ReadOnlyArray::from_iter(texts), }
+    })
+  let block = self.blocks.list[i]
+  let body = Body::Table({ ..table, rows: ReadOnlyArray::from_iter(rows), })
+  self.edit(Before(block.id), self.blocks.boundary(i + 1), {
+    ..no_slice,
+    blocks: [{ ..block, body, }],
+  })
+  self.set_caret(start.text, text.length())
+  self.place(start)
+  start
+}
+
+///|
 fn Editor::place(self : Editor, start : Pos) -> Unit {
   self.work.close_rows()
   self.work.placed = Some((start, self.work.report.edits.length()))
@@ -659,7 +793,11 @@ pub fn Editor::replace(
   at_ms~ : UInt64,
 ) -> Update? {
   let text = clean(text)
-  self.begin()
+  self.begin(
+    text=places
+      .get(0)
+      .map_or(self.state.selection, place => Range(place.0, place.1)),
+  )
   let done = match compose {
     Some(caret) => self.compose_text(text, caret, Some(places), at_ms)
     None =>
@@ -684,7 +822,9 @@ fn Editor::put_in(
   let spans : Array[Span] = []
   for place in places {
     let (from, to) = place
-    guard self.blocks.settle(from, to, Exact) is Some(selection) else {
+    // Places in two cells, or in one and outside, are no text to edit as one.
+    guard self.blocks.settle(from, to, Exact) is Some(selection) &&
+      !self.blocks.has_cells(selection) else {
       raise Refused
     }
     spans.push(
@@ -733,7 +873,9 @@ fn Editor::put_in(
 ///|
 /// Takes out what is selected and says where something can go in for it.
 fn Editor::start_for_text(self : Editor) -> Pos raise Stop {
-  if self.caret() is Some((i, offset)) {
+  if self.blocks.has_cells(self.state.selection) {
+    raise Refused
+  } else if self.caret() is Some((i, offset)) {
     { text: self.blocks.list[i].id, offset, }
   } else {
     self.put(no_inlines)
@@ -750,7 +892,7 @@ pub fn Editor::compose(
   caret~ : (Int32, Int32),
   at_ms~ : UInt64,
 ) -> Update? {
-  self.begin()
+  self.begin(text=self.state.selection)
   let done = self.compose_text(clean(text), caret, None, at_ms)
   if done && text.is_empty() {
     self.end_compose()
@@ -768,7 +910,7 @@ fn Editor::compose_text(
   at_ms : UInt64,
 ) -> Bool {
   let was = self.state
-  let before = self.blocks.spot(was.selection)
+  let before = self.document_blocks().spot(was.selection)
   let going = if places is None { was.compose } else { None }
   let caret = (align_down(text, caret.0), align_down(text, caret.1))
   let mut placed : (Pos, Style)? = None
@@ -849,7 +991,7 @@ pub fn Editor::commit(
   guard self.state.compose is Some(composing) else {
     return text.bind(text => self.insert(text, at_ms~))
   }
-  self.begin()
+  self.begin(text=self.state.selection)
   let done = match text {
     Some(text) if !self.locked => {
       let text = clean(text)
@@ -903,24 +1045,37 @@ pub fn Editor::composition(self : Editor) -> (Pos, Pos)? {
 /// insertion comes too late cannot be seen: to bring the edits of all peers into one order is up to
 /// the app.
 ///
+/// An edit of a table that others have changed since is not refused. It does to the table of now what
+/// it did to its own, without what a peer took away and without taking away what a peer wrote, and
+/// that is one table for all who get these edits in this order. With nothing left to do it is
+/// refused.
+///
 /// A composition goes on when its text is still as it was. Else it ends with the text that is there
 /// now, and `Update::composition_ended` says so.
 pub fn Editor::apply_remote(self : Editor, edits : Array[Edit]) -> Update? {
   self.begin()
   guard self.attempt(() => {
     self.touch(selects=true)
-    for edit in edits {
+    let mut done = edits.is_empty()
+    for late in edits {
+      let edit = self.blocks.caught_up(late)
       guard self.blocks.fit(edit.from, edit.to, edit.inserted) is Some(fit) &&
         edit.is_like(fit) else {
         raise Refused
       }
       if fit.removed != fit.inserted {
         self.make(Step(fit))
+        done = true
+      } else {
+        done = done || late.removed == late.inserted
       }
       self.state = {
         ..self.state,
         ids: self.state.ids.after(fit.inserted.blocks[:]),
       }
+    }
+    if !done {
+      raise Refused
     }
   }) else {
     return self.finish(false)
@@ -956,14 +1111,57 @@ pub fn Editor::apply_remote(self : Editor, edits : Array[Edit]) -> Update? {
 }
 
 ///|
-/// Whether this text is between two places of one block.
-fn Blocks::has_text(self : Blocks, from : Pos, to : Pos, text : String) -> Bool {
-  guard from.text == to.text &&
-    from.offset + text.length() == to.offset &&
-    self.find(from.text) is Some(i) else {
-    return false
+/// The edit with each table that it keeps as that is now and, when that is another one than it was
+/// made for, with what both changes of it lead to. The block behind such a table may be another one
+/// now.
+fn Blocks::caught_up(self : Blocks, late : Edit) -> Edit {
+  let mut edit = late
+  let blocks = late.removed.blocks
+  for n, block in blocks {
+    guard block.body is Table(_) &&
+      self.find(block.id) is Some(i) &&
+      self.list[i].body is Table(_) &&
+      late.inserted.blocks
+      .iter()
+      .find_first(one => one.id == block.id && one.body is Table(_))
+      is Some(mine) else {
+      continue
+    }
+    let both = if self.list[i] == block {
+      mine
+    } else if Piece::Mark(block).merged(Mark(mine), Mark(self.list[i]))
+      is Mark(both) {
+      both
+    } else {
+      continue
+    }
+    let with_block = (slice : Slice, block : Block) => {
+      let blocks = slice.blocks
+        .iter()
+        .map(one => if one.id == block.id { block } else { one })
+      { ..slice, blocks: ReadOnlyArray::from_iter(blocks), }
+    }
+    edit = {
+      ..edit,
+      to: if n == blocks.length() - 1 {
+        self.boundary(i + 1)
+      } else {
+        edit.to
+      },
+      removed: with_block(edit.removed, self.list[i]),
+      inserted: with_block(edit.inserted, both),
+    }
   }
-  self.list[i].body.raw_text()[from.offset:to.offset] == text
+  edit
+}
+
+///|
+/// Whether this text is between two places of one block or cell.
+fn Blocks::has_text(self : Blocks, from : Pos, to : Pos, text : String) -> Bool {
+  from.text == to.text &&
+  from.offset + text.length() == to.offset &&
+  self.text(from.text) is Some(all) &&
+  all.text[from.offset:to.offset] == text
 }
 
 ///|

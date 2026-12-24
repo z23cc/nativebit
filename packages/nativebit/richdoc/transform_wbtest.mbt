@@ -2,7 +2,21 @@
 /// An edit of any kind that a step or a peer can make.
 fn random_edit(dice : Dice, blocks : Blocks) -> Edit? {
   let list = blocks.list
-  match dice.below(6) {
+  match dice.below(7) {
+    // Text in a cell.
+    6 => {
+      let names = blocks.cells.keys().collect()
+      guard !names.is_empty() else { return None }
+      let text = dice.pick(names)
+      let length = blocks.text(text).unwrap().length()
+      let a = dice.below(length + 1)
+      let b = dice.below(length + 1)
+      blocks.fit(
+        At({ text, offset: a.min(b), }),
+        At({ text, offset: a.max(b), }),
+        Slice::text(dice.inlines()),
+      )
+    }
     0 => {
       // Two groups of blocks change places.
       let from = dice.below(list.length())
@@ -35,6 +49,8 @@ fn random_edit(dice : Dice, blocks : Blocks) -> Edit? {
                 }),
               )
             }
+            (Table(table), _) =>
+              Table(dice.changed(table, () => dice.inlines()))
             (body, _) => body
           }
           let levels : ReadOnlyArray[Level] = if dice.below(3) == 0 {
@@ -83,6 +99,12 @@ fn short(edit : Edit) -> String {
             Paragraph(_) => "P"
             Heading(_, _) => "H"
             Code(_, _) => "C"
+            Table(table) => {
+              let ids = (ids : Iter[UInt64]) => {
+                ids.map(id => "\{id % 1000UL}").join(",")
+              }
+              "T(\{ids(table.rows.iter().map(row => row.id))};\{ids(table.columns.iter().map(column => column.id))};\{table.plain_text().escape()})"
+            }
             _ => "-"
           }
           "\{kind}\{block.id % 1000UL}/\{block.levels.length()}"
@@ -98,7 +120,7 @@ fn short(edit : Edit) -> String {
 ///|
 /// The step in one line, with what is kept ("="), changed ("~"), taken away and put in.
 fn shown(step : Step?) -> String {
-  guard step is Some({ edit, delta, }) else { return "nothing" }
+  guard step is Some({ edit, delta, .. }) else { return "nothing" }
   guard delta is Some({ ops, turn, }) else { return short(edit) }
   let piece = (piece : Piece) => {
     match piece {
@@ -133,7 +155,7 @@ fn follow_step(blocks : Blocks, step : Step) -> Unit raise {
   if !step.edit.is_like(fit) {
     fail("for another document\n\{short(step.edit)}\n\{short(fit)}")
   }
-  ignore(blocks.apply(fit))
+  blocks.make(fit)
   check_blocks(blocks)
   // In parts it is the same.
   for part in step.split() {
@@ -142,9 +164,20 @@ fn follow_step(blocks : Blocks, step : Step) -> Unit raise {
     guard edit.is_like(fit) else {
       fail("in parts not like it\n\{short(edit)}\n\{short(fit)}")
     }
-    ignore(one.apply(fit))
+    one.make(fit)
   }
   assert_eq(one.list, blocks.list)
+}
+
+///|
+/// `apply`, or the same in a cell.
+fn Blocks::make(self : Blocks, edit : Edit) -> Unit {
+  if edit.from is At(pos) && self.inside(pos.text) is Some(cell) {
+    ignore(cell.apply(edit))
+    ignore(self.write(cell))
+  } else {
+    ignore(self.apply(edit))
+  }
 }
 
 ///|
@@ -169,7 +202,7 @@ fn both_ways(seed : UInt64) -> Int32 raise {
     if random_edit(dice, blocks) is Some(edit) {
       let edit = if dice.below(2) == 0 { blocks.widened(edit) } else { edit }
       let next = blocks.copy()
-      ignore(next.apply(edit))
+      next.make(edit)
       steps.push(Some(Step(edit)))
       documents.push(next)
     }

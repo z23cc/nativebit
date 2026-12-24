@@ -23,20 +23,29 @@ fn Mirror::follow(
   update : Update,
 ) -> Unit raise {
   // The edits carry each place to one that is in the document.
-  for row in self.rows {
-    for offset in 0..<=row.0.extent() {
+  let check = (text : UInt64, extent : Int32) => {
+    for offset in 0..<=extent {
       for after in [false, true] {
-        let pos = update.edits.fold(init={ text: row.0.id, offset, }, (
-          pos,
-          edit,
-        ) => edit.map(pos, after~))
-        let there = editor.index_of(pos.text).map(i => editor.blocks.list[i])
+        let pos = update.edits.fold(init={ text, offset, }, (pos, edit) => {
+          edit.map(pos, after~)
+        })
+        let extent = match editor.blocks.text(pos.text) {
+          Some(text) => Some(text.length())
+          None => editor.blocks.find(pos.text).map(_ => 1)
+        }
         assert_true(
-          there is Some(block) &&
-          pos.offset >= 0 &&
-          pos.offset <= block.extent(),
-          msg="\{row.0.id}:\{offset} is at \{pos.text}:\{pos.offset}",
+          extent is Some(extent) && pos.offset >= 0 && pos.offset <= extent,
+          msg="\{text}:\{offset} is at \{pos.text}:\{pos.offset}",
         )
+      }
+    }
+  }
+  for row in self.rows {
+    check(row.0.id, row.0.extent())
+    if row.0.body is Table(table) {
+      for name in table.names() {
+        let (row, column) = table.find(name).unwrap()
+        check(name, table.text(row, column).unwrap().length())
       }
     }
   }
@@ -88,12 +97,17 @@ fn Mirror::follow(
 fn check_selection(editor : Editor) -> Unit raise {
   let blocks = editor.blocks
   let check = (pos : Pos) => {
-    guard blocks.find(pos.text) is Some(i) else { fail("no block") }
-    let block = blocks.list[i]
-    assert_true(pos.offset >= 0 && pos.offset <= block.extent())
-    assert_true(!splits_pair(block.body.raw_text(), pos.offset))
+    guard blocks.holder(pos.text) is Some(i) else { fail("no block") }
+    match blocks.text(pos.text) {
+      Some(text) => {
+        assert_true(pos.offset >= 0 && pos.offset <= text.length())
+        assert_true(!splits_pair(text.text, pos.offset))
+      }
+      None => assert_true(pos.offset is (0 | 1))
+    }
     i
   }
+  assert_true(editor.whole is None)
   match editor.state.selection {
     Atom(id) =>
       assert_true(blocks.find(id) is Some(i) && !blocks.list[i].body.is_text())
@@ -101,8 +115,12 @@ fn check_selection(editor : Editor) -> Unit raise {
       let i = check(a)
       ignore(check(b))
       if a == b {
-        assert_true(blocks.list[i].body.is_text())
+        assert_true(blocks.text(a.text) is Some(_))
       }
+      // Both ends are in one table or none is in one.
+      let cell = (pos : Pos) => blocks.cells.get(pos.text).map(cell => cell.0)
+      assert_eq(cell(a), cell(b))
+      ignore(i)
     }
   }
   assert_eq(blocks.settled(editor.state.selection), editor.state.selection)
@@ -252,7 +270,18 @@ test "what a host puts in takes exactly the places it is for" {
 }
 
 ///|
-fn random_command(dice : Dice, editor : Editor) -> Command {
+fn random_command(
+  dice : Dice,
+  editor : Editor,
+  text~ : () -> Inlines = () => dice.inlines(),
+) -> Command {
+  if dice.below(6) == 0 {
+    // What changes a table.
+    let tables = editor.blocks.list.filter(block => block.body is Table(_))
+    if !tables.is_empty() && dice.pick(tables) is { id, body: Table(table), .. } {
+      return SetBody(id, Table(dice.changed(table, text)))
+    }
+  }
   let ink = () => {
     dice.pick([None, Some(Ink::Tone(Blue)), Some(Rgb({ r: 1, g: 2, b: 3, }))])
   }

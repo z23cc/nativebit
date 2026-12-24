@@ -166,6 +166,7 @@ fn write_html_block(
         " data-custom=\"\{html_text(custom.kind)}\" data-custom-data=\"\{html_text(custom.data)}\" data-custom-text=\"\{html_text(custom.text)}\"",
         Inlines::new(custom.text),
       )
+    Table(table) => element("p", "", Inlines::new(table.plain_text()))
   }
 }
 

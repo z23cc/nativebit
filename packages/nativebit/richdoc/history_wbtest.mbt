@@ -331,7 +331,7 @@ test "random edits of a peer between random commands" {
       if editor.composition() is Some((from, to)) {
         assert_eq(from.text, to.text)
         assert_true(from.offset <= to.offset)
-        assert_true(editor.blocks.find(from.text) is Some(_))
+        assert_true(editor.blocks.text(from.text) is Some(_))
       }
       if editor.count() > 60 {
         break

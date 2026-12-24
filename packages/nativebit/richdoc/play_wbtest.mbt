@@ -139,10 +139,13 @@ fn Editor::draw(self : Editor) -> String {
         }
         mark(text.length())
       }
+      None if block.body is Table(table) && self.selected_in(block.id) is None =>
+        line.write_string(self.draw_table(table))
       None => {
         mark(0)
         line.write_string(
           match block.body {
+            Table(table) => self.draw_table(table)
             Divider => "---"
             Picture(picture) => "(\{picture.url})"
             Custom(custom) => "(\{custom.kind})"
@@ -155,6 +158,34 @@ fn Editor::draw(self : Editor) -> String {
     lines.push(line.to_string())
   }
   lines.join("\n")
+}
+
+///|
+/// `(a:b/c:d)` for two rows of two cells, with the caret or the ends of what is selected in them.
+fn Editor::draw_table(self : Editor, table : Table) -> String {
+  let cell = (row : Int32, column : Int32) => {
+    let text = table.rows[row].texts[column].text
+    let name = table.cell(row, column)
+    guard self.state.selection is Range(a, b) else { return text }
+    let marks = if a == b {
+      [(a, "|")]
+    } else if self.blocks.is_forward(self.state.selection) || a.text != b.text {
+      [(b, "›"), (a, "‹")]
+    } else {
+      [(a, "›"), (b, "‹")]
+    }
+    marks.fold(init=text, (text, mark) => {
+      if mark.0.text == name {
+        "\{text[:mark.0.offset]}\{mark.1}\{text[mark.0.offset:]}"
+      } else {
+        text
+      }
+    })
+  }
+  let rows = Array::makei(table.rows.length(), i => {
+    Array::makei(table.columns.length(), k => cell(i, k)).join(":")
+  })
+  "(\{rows.join("/")})"
 }
 
 ///|

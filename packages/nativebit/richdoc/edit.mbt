@@ -1,6 +1,6 @@
 ///|
-/// A place in a document: a text by its id, today that of its block, and a UTF-16 offset in it. A
-/// block that is an atom has the places 0, before it, and 1, after it. An edit of another block
+/// A place in a document: a text by the id of its block or by `Table::cell`, and a UTF-16 offset in
+/// it. A block that is an atom has the places 0, before it, and 1, after it. An edit of another block
 /// leaves a `Pos` as it is.
 #derive(Eq, Debug)
 pub(all) struct Pos {
@@ -15,7 +15,8 @@ pub(all) struct Pos {
 pub(all) enum Gap {
   /// Right before the opening mark of the block.
   Before(UInt64)
-  /// In the text of a block that is no atom.
+  /// In the text of a block that is no atom, or in that of a cell. An edit that has one end in a cell
+  /// has the other one there too, and no blocks.
   At(Pos)
   /// After the last block.
   End
@@ -41,6 +42,16 @@ pub fn Slice::text(head : Inlines) -> Slice {
 ///|
 pub fn Slice::is_empty(self : Slice) -> Bool {
   self.head.is_empty() && self.blocks.is_empty()
+}
+
+///|
+/// The table with this id.
+fn Slice::table(self : Slice, id : UInt64) -> Table? {
+  guard self.blocks.iter().find_first(block => block.id == id)
+    is Some({ body: Table(table), .. }) else {
+    return None
+  }
+  Some(table)
 }
 
 ///|
@@ -109,6 +120,7 @@ fn Slice::start(self : Slice, from : Gap, near : Pos) -> Pos {
 ///   Two places of a text never change their order.
 /// - The start of what was removed goes to the start and its end to the end. When nothing was
 ///   removed the two are one place, and `after` decides.
+/// - In a cell that went it goes to the start of the next row and column that is still there.
 pub fn Edit::map(self : Edit, pos : Pos, after~ : Bool) -> Pos {
   if self.to is At(to) && to.text == pos.text && pos.offset >= to.offset {
     if !after && pos == to && self.from == self.to {
@@ -132,7 +144,7 @@ pub fn Edit::map(self : Edit, pos : Pos, after~ : Bool) -> Pos {
   }
   guard self.removed.blocks.iter().find_first(b => b.id == pos.text)
     is Some(old) else {
-    return pos
+    return self.map_in_table(pos, after)
   }
   match self.inserted.blocks.iter().find_first(b => b.id == pos.text) {
     Some(new) if new.body.is_text() == old.body.is_text() =>
@@ -148,12 +160,58 @@ pub fn Edit::map(self : Edit, pos : Pos, after~ : Bool) -> Pos {
 }
 
 ///|
+/// See `map`: for a place in a cell of a table that the edit takes away.
+fn Edit::map_in_table(self : Edit, pos : Pos, after : Bool) -> Pos {
+  for block in self.removed.blocks {
+    guard block.body is Table(was) && was.find(pos.text) is Some((i, k)) else {
+      continue
+    }
+    guard self.inserted.table(block.id) is Some(now) else {
+      return self.beside(
+        { text: block.id, offset: if after { 1 } else { 0 }, },
+        after,
+      )
+    }
+    if now.find(pos.text) is Some((row, column)) {
+      let was = was.rows[i].texts[k]
+      let now = now.rows[row].texts[column]
+      return { ..pos, offset: moved_in_text(was, now, pos.offset, after), }
+    }
+    let was = Lines(was)
+    let there = Lines(now)
+    let row = nearest(was.rows, there.rows, i)
+    let column = nearest(was.columns, there.columns, k)
+    return { text: now.cell(row, column), offset: 0, }
+  }
+  pos
+}
+
+///|
+/// Where the row or column `i` is now, or else the next one that is there, or the last one before.
+fn nearest(
+  was : Map[UInt64, Int32],
+  now : Map[UInt64, Int32],
+  i : Int32,
+) -> Int32 {
+  let mut found = 0
+  for id, at in was {
+    if now.get(id) is Some(place) {
+      found = place
+      if at >= i {
+        break
+      }
+    }
+  }
+  found
+}
+
+///|
 /// Where a place in what was removed is: behind the text before it that is still there or, with
 /// `after`, before the text after it.
 fn Edit::beside(self : Edit, pos : Pos, after : Bool) -> Pos {
   let mut before : Pos? = None
   let mut reached = false
-  for text, parts in self.kept().texts {
+  for text, parts in self.kept_blocks().texts {
     let is_text = text == pos.text
     reached = reached || is_text
     for part in parts {
@@ -217,12 +275,38 @@ fn moved_in_text(
 ///|
 /// Which text is the same text after an edit, and where it is then.
 struct Kept {
-  /// For each block that the edit has text of: from where to where, in order, and the place now.
+  /// For each block or cell that the edit has text of: from where to where, in order, and the place
+  /// now.
   texts : Map[UInt64, Array[(Int32, Int32, Pos)]]
 }
 
 ///|
 pub fn Edit::kept(self : Edit) -> Kept {
+  let kept = self.kept_blocks()
+  for block in self.removed.blocks {
+    guard block.body is Table(was) else { continue }
+    let now = self.inserted.table(block.id).map(table => Lines(table))
+    for row in was.rows {
+      for k, text in row.texts {
+        let column = was.columns[k].id
+        let name = cell_name(row.id, column)
+        match now.bind(now => now.text(row.id, column)) {
+          Some(now) if now == text => ()
+          Some(now) =>
+            for id, parts in text_step(name, text, now).edit.kept_blocks().texts {
+              kept.texts[id] = parts
+            }
+          None => kept.texts[name] = []
+        }
+      }
+    }
+  }
+  kept
+}
+
+///|
+/// `kept` without the cells of tables.
+fn Edit::kept_blocks(self : Edit) -> Kept {
   let texts : Map[UInt64, Array[(Int32, Int32, Pos)]] = Map([])
   let of_block = (id : UInt64) => texts.get_or_init(id, () => [])
   let start = if self.from is At(pos) {
@@ -325,16 +409,86 @@ priv struct Blocks {
   /// some edits for the others.
   index : Map[UInt64, Int32]
   mut numbered : Int32
+  /// The table of each cell, with its row and its column there.
+  cells : Map[UInt64, (UInt64, Int32, Int32)]
 }
 
 ///|
 fn Blocks::Blocks(document : Document) -> Blocks {
   let list = document.blocks.iter().collect()
   let index = Map([], capacity=list.length())
+  let blocks = { list, index, numbered: list.length(), cells: Map([]), }
   for i, block in list {
     index[block.id] = i
+    blocks.add_cells(block)
   }
-  { list, index, numbered: list.length(), }
+  blocks
+}
+
+///|
+fn Blocks::add_cells(self : Blocks, block : Block) -> Unit {
+  if block.body is Table(table) {
+    let wide = table.columns.length()
+    for i, name in table.names() {
+      self.cells[name] = (block.id, i / wide, i % wide)
+    }
+  }
+}
+
+///|
+/// Where a cell is: its block, the table in that, the row and the column.
+fn Blocks::cell(self : Blocks, name : UInt64) -> (Int32, Table, Int32, Int32)? {
+  guard self.cells.get(name) is Some((id, row, column)) &&
+    self.find(id) is Some(i) &&
+    self.list[i].body is Table(table) else {
+    return None
+  }
+  Some((i, table, row, column))
+}
+
+///|
+/// Whether a selection of the document is in cells of a table.
+fn Blocks::has_cells(self : Blocks, selection : Selection) -> Bool {
+  selection is Range(from, _) && self.cells.contains(from.text)
+}
+
+///|
+/// The block with this text or cell.
+fn Blocks::holder(self : Blocks, text : UInt64) -> Int32? {
+  match self.cells.get(text) {
+    Some((table, _, _)) => self.find(table)
+    None => self.find(text)
+  }
+}
+
+///|
+/// A cell as a document of one paragraph, which has the name of the cell. All that works on text
+/// works on that.
+fn Blocks::inside(self : Blocks, name : UInt64) -> Blocks? {
+  guard self.cell(name) is Some((_, table, row, column)) else { return None }
+  let body = Body::Paragraph(table.rows[row].texts[column])
+  Some(Blocks({ blocks: [{ id: name, levels: no_levels, body, }], }))
+}
+
+///|
+/// Gives a cell the text that it has in what `inside` made of it. The id of its table.
+fn Blocks::write(self : Blocks, inside : Blocks) -> UInt64 {
+  let { id, body, .. } = inside.list[0]
+  guard! self.cell(id) is Some((i, table, row, column)) &&
+    body.inlines() is Some(text)
+  let block = self.list[i]
+  let body = Body::Table(table.with_text(row, column, text))
+  self.list[i] = { ..block, body, }
+  block.id
+}
+
+///|
+/// The text of a block or of a cell.
+fn Blocks::text(self : Blocks, id : UInt64) -> Inlines? {
+  match self.cell(id) {
+    Some((_, table, row, column)) => table.text(row, column)
+    None => self.find(id).bind(i => self.list[i].body.inlines())
+  }
 }
 
 ///|
@@ -403,13 +557,17 @@ fn Blocks::place(self : Blocks, gap : Gap) -> Place? {
 
 ///|
 /// The edit between two gaps, made to fit. `None` when a gap is not there, when `to` is before
-/// `from`, when an inserted block has no id or that of a block that stays, or when text would come
+/// `from`, when an inserted block or cell has no id or one of what stays, or when text would come
 /// where no block can hold it.
 ///
 /// What is made to fit: an end inside a surrogate pair moves out of it. Text that comes into code,
 /// or is joined to it, becomes plain. Text after `to` that would come into an atom keeps its own
 /// block. A document that would lose its last block keeps an empty paragraph.
 fn Blocks::fit(self : Blocks, from : Gap, to : Gap, inserted : Slice) -> Edit? {
+  if from is At(pos) && self.inside(pos.text) is Some(cell) {
+    guard to is At(_) && inserted.blocks.is_empty() else { return None }
+    return cell.fit(from, to, inserted)
+  }
   guard self.place(from) is Some(a) && self.place(to) is Some(b) else {
     return None
   }
@@ -501,7 +659,7 @@ fn Blocks::fit(self : Blocks, from : Gap, to : Gap, inserted : Slice) -> Edit? {
   let removed = self.between(a, b)
   // The first and the last block stay when the edit starts and ends in their text.
   let stays = (id : UInt64) => {
-    match self.find(id) {
+    match self.holder(id) {
       None => false
       Some(i) =>
         i < a.block ||
@@ -511,11 +669,20 @@ fn Blocks::fit(self : Blocks, from : Gap, to : Gap, inserted : Slice) -> Edit? {
     }
   }
   let ids : Map[UInt64, Unit] = Map([])
+  let is_free = (id : UInt64) => {
+    let free = id != 0UL && !stays(id) && !ids.contains(id)
+    ids[id] = ()
+    free
+  }
   for block in blocks {
-    if block.id == 0UL || stays(block.id) || ids.contains(block.id) {
-      return None
+    guard is_free(block.id) else { return None }
+    if block.body is Table(table) {
+      guard table.columns.iter().all(column => column.id != 0UL) &&
+        table.rows.iter().all(row => row.id != 0UL) &&
+        table.names().iter().all(is_free) else {
+        return None
+      }
     }
-    ids[block.id] = ()
   }
   Some({
     from: a.gap,
@@ -750,6 +917,11 @@ fn Blocks::splice(
   let grow = come.length() - gone.length()
   for block in gone {
     self.index.remove(block.id)
+    if block.body is Table(table) {
+      for name in table.names() {
+        self.cells.remove(name)
+      }
+    }
   }
   if grow != 0 {
     let old = at + gone.length()
@@ -767,5 +939,6 @@ fn Blocks::splice(
   for i, block in come {
     list[at + i] = block
     self.index[block.id] = at + i
+    self.add_cells(block)
   }
 }

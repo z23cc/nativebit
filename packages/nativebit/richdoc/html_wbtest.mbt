@@ -64,7 +64,7 @@ test "HTML out" {
 
 ///|
 test "a document comes back from its HTML" {
-  let dice = Dice(91UL)
+  let dice = Dice(91UL, tables=false)
   for _ in 0..<6000 {
     check_html(dice.document(1 + dice.below(8)))
   }
@@ -104,7 +104,7 @@ test "a document comes back from its HTML" {
 
 ///|
 test "what is copied is the same through HTML" {
-  let dice = Dice(93UL)
+  let dice = Dice(93UL, tables=false)
   for _ in 0..<6000 {
     let from = Editor::new(dice.document(1 + dice.below(5)))
     random_select(dice, from)
@@ -136,7 +136,7 @@ test "what is copied is the same through HTML" {
 
 ///|
 test "a document that is cut and pasted, here or elsewhere, is the same" {
-  let dice = Dice(97UL)
+  let dice = Dice(97UL, tables=false)
   let check = (document : Document) => {
     let from = Editor::new(document)
     ignore(from.now(SelectAll))

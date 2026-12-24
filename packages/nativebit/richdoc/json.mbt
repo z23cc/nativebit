@@ -14,8 +14,8 @@ pub fn write_json(document : Document) -> String {
 
 ///|
 /// The document that `write_json` wrote, of any size. Set the limits for text from strangers, over
-/// which it raises `TooLarge`. A link with a target that `Link::new` refuses is left out, and so is
-/// the address of a picture that `Picture::new` refuses.
+/// which it raises `TooLarge`. Each cell counts as a block. A link with a target that `Link::new`
+/// refuses is left out, and so is the address of a picture that `Picture::new` refuses.
 pub fn read_json(
   text : String,
   max_units? : Int32,
@@ -23,16 +23,19 @@ pub fn read_json(
 ) -> Document raise FormatError {
   let root = read_root(text, max_units)
   let budget = Ref(max_blocks.unwrap_or(0x7FFFFFFF))
-  let blocks = read_blocks(root.get("blocks"), budget)
+  let blocks = read_blocks(root.get("blocks"), budget, no_slice)
   if blocks.is_empty() {
     raise Invalid("blocks: there is none")
   }
   let ids : Map[UInt64, Unit] = Map([])
   for block in blocks {
-    if ids.contains(block.id) {
-      raise Invalid("blocks: two have the id \{block.id}")
+    let names = if block.body is Table(table) { table.names() } else { [] }
+    for id in [block.id, ..names] {
+      if ids.contains(id) {
+        raise Invalid("blocks: two blocks or cells have the id \{id}")
+      }
+      ids[id] = ()
     }
-    ids[block.id] = ()
   }
   { blocks: ReadOnlyArray::from_array(blocks), }
 }
@@ -45,8 +48,8 @@ pub fn write_edits(edits : Array[Edit]) -> String {
       Map([
         ("from", edit.from.json()),
         ("to", edit.to.json()),
-        ("removed", edit.removed.json()),
-        ("inserted", edit.inserted.json()),
+        ("removed", edit.removed.json(no_slice)),
+        ("inserted", edit.inserted.json(edit.removed)),
       ]),
     )
   })
@@ -69,11 +72,12 @@ pub fn read_edits(
   let budget = Ref(max_blocks.unwrap_or(0x7FFFFFFF))
   read_array(root.get("edits"), "edits").map(edit => {
     let edit = read_object(Some(edit), "edits")
+    let removed = read_slice(edit.get("removed"), "removed", budget, no_slice)
     {
       from: read_gap(edit.get("from")),
       to: read_gap(edit.get("to")),
-      removed: read_slice(edit.get("removed"), "removed", budget),
-      inserted: read_slice(edit.get("inserted"), "inserted", budget),
+      removed,
+      inserted: read_slice(edit.get("inserted"), "inserted", budget, removed),
       near: { text: 0UL, offset: 0, },
       start: Other,
     }
@@ -81,13 +85,14 @@ pub fn read_edits(
 }
 
 ///|
-fn Slice::json(self : Slice) -> Json {
+/// Rows of a table that are in `was` too have only their id here.
+fn Slice::json(self : Slice, was : Slice) -> Json {
   let out : Map[String, Json] = Map([])
   if !self.head.is_empty() {
     out["text"] = self.head.json()
   }
   if !self.blocks.is_empty() {
-    out["blocks"] = blocks_json(self.blocks)
+    out["blocks"] = blocks_json(self.blocks, was~)
   }
   Json::object(out)
 }
@@ -97,6 +102,7 @@ fn read_slice(
   json : Json?,
   name : String,
   budget : Ref[Int32],
+  was : Slice,
 ) -> Slice raise FormatError {
   let slice = read_object(json, name)
   {
@@ -107,7 +113,7 @@ fn read_slice(
     },
     blocks: match slice.get("blocks") {
       None => []
-      blocks => ReadOnlyArray::from_array(read_blocks(blocks, budget))
+      blocks => ReadOnlyArray::from_array(read_blocks(blocks, budget, was))
     },
   }
 }
@@ -133,12 +139,12 @@ fn Gap::json(self : Gap) -> Json {
 }
 
 ///|
-fn blocks_json(blocks : ReadOnlyArray[Block]) -> Json {
-  Json::array(blocks.iter().map(block => block.json()).collect())
+fn blocks_json(blocks : ReadOnlyArray[Block], was~ : Slice = no_slice) -> Json {
+  Json::array(blocks.iter().map(block => block.json(was)).collect())
 }
 
 ///|
-fn Block::json(self : Block) -> Json {
+fn Block::json(self : Block, was : Slice) -> Json {
   let out : Map[String, Json] = Map([("id", id_json(self.id))])
   if !self.levels.is_empty() {
     out["levels"] = Json::array(
@@ -172,8 +178,57 @@ fn Block::json(self : Block) -> Json {
       out["data"] = Json::string(custom.data)
       out["text"] = Json::string(custom.text)
     }
+    Table(table) => {
+      put("table")
+      table.put_json(out, was.table(self.id))
+    }
   }
   Json::object(out)
+}
+
+///|
+fn Table::put_json(self : Table, out : Map[String, Json], was : Table?) -> Unit {
+  let known : Map[UInt64, Row] = Map([])
+  if was is Some(was) && was.column_ids() == self.column_ids() {
+    for row in was.rows {
+      known[row.id] = row
+    }
+  }
+  if self.header {
+    out["header"] = Json::boolean(true)
+  }
+  let columns = self.columns
+    .iter()
+    .map(column => {
+      let out : Map[String, Json] = Map([("id", id_json(column.id))])
+      if column.align is Some(align) {
+        out["align"] = Json::string(align.name())
+      }
+      if column.width is Some(width) {
+        out["width"] = int_json(width)
+      }
+      Json::object(out)
+    })
+  out["columns"] = Json::array(columns.collect())
+  let rows = self.rows
+    .iter()
+    .map(row => {
+      if known.get(row.id) == Some(row) {
+        return id_json(row.id)
+      }
+      let cells = row.texts.iter().map(text => text.json()).collect()
+      { "id": id_json(row.id), "cells": Json::array(cells) }
+    })
+  out["rows"] = Json::array(rows.collect())
+}
+
+///|
+fn Align::name(self : Align) -> String {
+  match self {
+    Left => "left"
+    Center => "center"
+    Right => "right"
+  }
 }
 
 ///|
@@ -450,21 +505,82 @@ fn read_gap(json : Json?) -> Gap raise FormatError {
 }
 
 ///|
-/// `budget` is how many blocks may still come.
+/// `budget` is how many blocks may still come, and `was` has the rows that come as their id.
 fn read_blocks(
   json : Json?,
   budget : Ref[Int32],
+  was : Slice,
 ) -> Array[Block] raise FormatError {
   let array = read_array(json, "blocks")
   budget.val -= array.length()
   if budget.val < 0 {
     raise TooLarge
   }
-  array.map(json => read_block(json))
+  array.map(json => read_block(json, budget, was))
 }
 
 ///|
-fn read_block(json : Json) -> Block raise FormatError {
+fn read_table(
+  table : Map[String, Json],
+  budget : Ref[Int32],
+  was : Table?,
+) -> Table raise FormatError {
+  let columns = read_array(table.get("columns"), "columns").map(column => {
+    let column = read_object(Some(column), "columns")
+    let align : Align? = match read_option(column.get("align"), "align") {
+      "" => None
+      "left" => Some(Left)
+      "center" => Some(Center)
+      "right" => Some(Right)
+      _ => raise Invalid("align: neither left nor center nor right")
+    }
+    let width = match column.get("width") {
+      None => None
+      width => Some(read_int(width, "width", 1, max_picture_size))
+    }
+    { id: read_id(column.get("id"), "id"), align, width, }
+  })
+  let rows = read_array(table.get("rows"), "rows")
+  let wide = columns.length()
+  if wide == 0 || rows.is_empty() {
+    raise Invalid("table: no row or no column")
+  }
+  if wide > max_columns || rows.length() > max_cells.min(budget.val) / wide {
+    raise TooLarge
+  }
+  budget.val -= rows.length() * wide
+  let known = was.map(was => Lines(was))
+  let rows = rows.map(row => {
+    let row : Row = if row is String(_) {
+      let id = read_id(Some(row), "rows")
+      guard known is Some(known) && known.rows.get(id) is Some(i) else {
+        raise Invalid("rows: \{id} was not in the table")
+      }
+      known.table.rows[i]
+    } else {
+      let row = read_object(Some(row), "rows")
+      let texts = read_array(row.get("cells"), "cells").map(text => {
+        read_inlines(Some(text))
+      })
+      {
+        id: read_id(row.get("id"), "id"),
+        texts: ReadOnlyArray::from_array(texts),
+      }
+    }
+    if row.texts.length() != wide {
+      raise Invalid("rows: \{row.id} has not a cell for each column")
+    }
+    row
+  })
+  Table::of(columns, rows, read_flag(table.get("header"), "header"))
+}
+
+///|
+fn read_block(
+  json : Json,
+  budget : Ref[Int32],
+  was : Slice,
+) -> Block raise FormatError {
   let block = read_object(Some(json), "block")
   let id = read_id(block.get("id"), "id")
   let levels = match block.get("levels") {
@@ -494,6 +610,7 @@ fn read_block(json : Json) -> Block raise FormatError {
         data: read_option(block.get("data"), "data"),
         text: read_option(block.get("text"), "text"),
       })
+    "table" => Table(read_table(block, budget, was.table(id)))
     kind => raise Invalid("kind: \"\{kind[:40]}\" is none")
   }
   Block::new(body, levels~, id~)

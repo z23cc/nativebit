@@ -41,6 +41,13 @@ pub(all) suberror FormatError {
 
 // Types and methods
 #derive(Eq, @debug.Debug)
+pub(all) enum Align {
+  Left
+  Center
+  Right
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum Atom {
   Picture(Picture)
   Mention(Mention)
@@ -64,12 +71,20 @@ pub(all) enum Body {
   Divider
   Picture(Picture)
   Custom(Custom)
+  Table(Table)
 }
 pub fn Body::inlines(Self) -> Inlines?
 
 pub(all) enum Claim {
   Mention(Mention)
   Custom(Custom)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Column {
+  id : UInt64
+  align : Align?
+  width : Int32?
 }
 
 #derive(Eq, @debug.Debug)
@@ -276,6 +291,13 @@ pub(all) struct Rgb {
   b : Byte
 }
 
+#derive(@debug.Debug)
+pub struct Row {
+  id : UInt64
+  texts : ReadOnlyArray[Inlines]
+}
+pub impl Eq for Row
+
 #derive(Eq, @debug.Debug)
 pub struct Run {
   start : Int32
@@ -329,6 +351,17 @@ pub(all) struct Style {
 pub fn Style::has(Self, Mark) -> Bool
 pub fn Style::plain() -> Self
 pub fn Style::with_mark(Self, Mark, Bool) -> Self
+
+#derive(Eq, @debug.Debug)
+pub struct Table {
+  columns : ReadOnlyArray[Column]
+  rows : ReadOnlyArray[Row]
+  header : Bool
+}
+pub fn Table::cell(Self, Int32, Int32) -> UInt64
+pub fn Table::new(Array[Array[Inlines]], columns? : Array[Column], header? : Bool) -> Self
+pub fn Table::plain_text(Self) -> String
+pub fn Table::text(Self, Int32, Int32) -> Inlines?
 
 #derive(Eq, @debug.Debug)
 pub(all) enum TextKind {

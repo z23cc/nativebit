@@ -19,13 +19,10 @@ pub struct ShownRun {
 }
 
 ///|
-/// The text of a block to draw. `None` for a block that is an atom. A picture in the text shows
-/// what stands for it, or U+FFFC when nothing does.
+/// The text of a block or of a cell to draw. `None` for a block that is an atom. A picture in the
+/// text shows what stands for it, or U+FFFC when nothing does.
 pub fn Editor::shown(self : Editor, id : UInt64) -> Shown? {
-  guard self.blocks.find(id) is Some(i) &&
-    self.blocks.list[i].body.inlines() is Some(text) else {
-    return None
-  }
+  guard self.blocks.text(id) is Some(text) else { return None }
   let out = StringBuilder()
   let runs = []
   let mut at = 0

@@ -4,7 +4,8 @@
 #derive(Eq, Debug)
 pub(all) enum Selection {
   /// From the anchor, where it began, to the focus, the end that moves. The two are one place for a
-  /// caret, which is always in a text.
+  /// caret, which is always in a text. Between two cells of a table it is the rectangle with these
+  /// corners. When only one end is in a table, all of that is selected.
   Range(Pos, Pos)
   /// A block that is an atom, as a whole.
   Atom(UInt64)
@@ -45,8 +46,33 @@ fn Blocks::settle(
   focus : Pos,
   edge : Edge,
 ) -> Selection? {
-  guard self.find(anchor.text) is Some(a) && self.find(focus.text) is Some(f) else {
+  guard self.holder(anchor.text) is Some(a) &&
+    self.holder(focus.text) is Some(f) else {
     return None
+  }
+  let (from, to) = (self.inside(anchor.text), self.inside(focus.text))
+  if from is Some(cell) && anchor.text == focus.text {
+    return cell.settle(anchor, focus, edge)
+  }
+  if from is Some(from) && to is Some(to) && a == f {
+    return Some(
+      Range(from.settle_pos(0, anchor, edge), to.settle_pos(0, focus, edge)),
+    )
+  }
+  if from is Some(_) || to is Some(_) {
+    let forward = a < f
+    let whole = (i : Int32, pos : Pos, cell : Blocks?, is_end : Bool) => {
+      if cell is Some(_) {
+        { text: self.list[i].id, offset: if is_end { 1 } else { 0 }, }
+      } else {
+        pos
+      }
+    }
+    return self.settle(
+      whole(a, anchor, from, !forward),
+      whole(f, focus, to, forward),
+      edge,
+    )
   }
   let order = if a == f { anchor.offset.compare(focus.offset) } else { a - f }
   let (anchor_edge, focus_edge) : (Edge, Edge) = if edge is Exact || order == 0 {
@@ -114,8 +140,11 @@ fn Blocks::is_forward(self : Blocks, selection : Selection) -> Bool {
 }
 
 ///|
+/// In cells it is all of their table.
 fn Blocks::span(self : Blocks, selection : Selection) -> Span {
   match selection {
+    Range({ text: id, .. }, _) if self.cells.get(id) is Some((table, _, _)) =>
+      self.span(Atom(table))
     Atom(id) => {
       let i = self.find(id).unwrap_or(0)
       { first: i, from: 0, last: i, to: 1, }

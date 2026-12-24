@@ -471,7 +471,7 @@ fn contents(document : Document) -> Array[(Body?, Atom?, String, Link?)] {
 
 ///|
 test "a paste at a caret loses nothing of the document" {
-  let dice = Dice(101UL)
+  let dice = Dice(101UL, tables=false)
   let check = (slice : Slice, to : Editor) => {
     guard to.selection() is Range(at, _) else { return }
     let was = contents(to.document())

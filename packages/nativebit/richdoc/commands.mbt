@@ -71,7 +71,7 @@ pub fn Editor::run(
   at_ms~ : UInt64,
 ) -> Update? {
   if range is Some((from, to)) {
-    self.begin()
+    self.begin_for(command, Range(from, to))
     let done = self.step(Other, at_ms, () => {
       guard self.blocks.settle(from, to, Exact) is Some(Range(_) as range) else {
         raise Refused
@@ -87,6 +87,7 @@ pub fn Editor::run(
   if command is Backspace && self.state.rule {
     return self.undo()
   }
+  self.begin_for(command, self.state.selection)
   let kind : StepKind = match command {
     Backspace | Delete if self.caret() is Some(_) => Deleting
     Enter if self.fence() is Some(_) => Rule
@@ -98,7 +99,6 @@ pub fn Editor::run(
       self.caret().map(caret => (self.blocks.list[caret.0].id, caret.1))
     _ => None
   }
-  self.begin()
   let done = self.step(kind, at_ms, () => self.perform(command))
   if done &&
     line is Some((id, at)) &&
@@ -110,23 +110,48 @@ pub fn Editor::run(
 }
 
 ///|
+/// Begins a command at a selection. One for blocks is for the table when that is in a cell.
+fn Editor::begin_for(
+  self : Editor,
+  command : Command,
+  selection : Selection,
+  probe~ : Bool = false,
+) -> Unit {
+  match command {
+    SelectAll
+    | ToggleList(_)
+    | ToggleQuote
+    | SetChecked(_)
+    | Indent
+    | Outdent
+    | MoveUp
+    | MoveDown
+    | MoveTo(_)
+    | SetBody(_) => self.begin(probe~)
+    _ => self.begin(text=selection, probe~)
+  }
+}
+
+///|
 /// Whether `run` would do something. It changes nothing and stops at the first thing that `run`
 /// would do.
 pub fn Editor::can(self : Editor, command : Command) -> Bool {
   if command is Backspace && self.state.rule {
     return !self.locked
   }
-  self.work = Work(probe=true)
+  self.begin_for(command, self.state.selection, probe=true)
   let done = self.step(Other, 0UL, () => self.perform(command))
-  self.begin()
+  ignore(self.finish(false))
   done
 }
 
 ///|
 fn Editor::perform(self : Editor, command : Command) -> Unit raise Stop {
   match command {
-    Enter => self.enter()
-    HardBreak => {
+    Enter if self.whole is None && !self.blocks.has_cells(self.state.selection) =>
+      self.enter()
+    // A cell is one text.
+    Enter | HardBreak => {
       ignore(self.put(from_clean("\n", self.typing_style())))
       self.state = { ..self.state, pending: None, }
     }
@@ -180,10 +205,11 @@ fn Editor::perform(self : Editor, command : Command) -> Unit raise Stop {
       ignore(self.put(Inlines::atom(atom, style=self.typing_style())))
       self.state = { ..self.state, pending: None, }
     }
-    InsertBlock(body) => self.insert_block(Block::new(body).body)
+    InsertBlock(body) => self.insert_block(self.named(Block::new(body).body))
     SetBody(id, body) => {
       guard self.blocks.find(id) is Some(i) else { raise Refused }
-      let block = { ..self.blocks.list[i], body: Block::new(body).body, }
+      let old = self.blocks.list[i]
+      let block = { ..old, body: self.named(Block::new(body).body, old~), }
       self.edit(Before(id), self.blocks.boundary(i + 1), {
         ..no_slice,
         blocks: [block],
@@ -245,6 +271,11 @@ fn Editor::cut(
 
 ///|
 fn Editor::delete_selection(self : Editor) -> Unit raise Stop {
+  if self.blocks.has_cells(self.state.selection) {
+    self.touch()
+    ignore(self.fill(no_inlines))
+    return
+  }
   let span = self.blocks.span(self.state.selection)
   if span.is_caret() {
     raise Refused
@@ -530,6 +561,11 @@ fn Editor::typing_style(self : Editor) -> Style {
 /// What a toolbar shows: the style of the next text at a caret, with the link that the caret is at,
 /// or what all of the selected text has.
 pub fn Editor::style(self : Editor) -> Style {
+  if self.enter_cell(self.state.selection) {
+    let style = self.style()
+    self.leave_cell()
+    return style
+  }
   let span = self.blocks.span(self.state.selection)
   if span.is_caret() {
     let style = self.style_for(span, self.state.pending)
@@ -770,6 +806,11 @@ fn Editor::insert_block(self : Editor, body : Body) -> Unit raise Stop {
 /// all of it stay behind, unless all of them is selected. It is closed behind whole blocks and behind
 /// the end of code.
 pub fn Editor::copy(self : Editor) -> Slice {
+  if self.enter_cell(self.state.selection) {
+    let slice = self.copy()
+    self.leave_cell()
+    return slice
+  }
   let list = self.blocks.list
   let span = self.blocks.span(self.state.selection)
   let first = list[span.first]
@@ -1017,9 +1058,9 @@ fn Editor::renewed(
       }
     }
     out.push({
-      ..block,
       id: self.fresh_id(),
       levels: ReadOnlyArray::from_array(levels),
+      body: self.named(block.body),
     })
   }
   out
@@ -1034,12 +1075,8 @@ fn Slice::raw_text(self : Slice) -> String {
     if i > 0 || !self.head.is_empty() {
       out.write_char('\n')
     }
-    match block.body {
-      Paragraph(text) | Heading(_, text) => out.write_string(text.plain_text())
-      Code(_, code) => out.write_string(code)
-      Picture(picture) => out.write_string(picture.alt)
-      Custom(custom) => out.write_string(custom.text)
-      Divider => ()
+    if !(block.body is Divider) {
+      out.write_string(block.body.shown_text())
     }
   }
   out.to_string()

@@ -385,11 +385,12 @@ static void test_drag_data(void) {
   assert([[item stringForType:NSPasteboardTypeURL] isEqual:url]);
   assert([[item stringForType:NSPasteboardTypeString] isEqual:url]);
   assert(![view draggingSession:(id)view sourceOperationMaskForDraggingContext:NSDraggingContextWithinApplication]);
+  assert([view draggingSession:(id)view sourceOperationMaskForDraggingContext:NSDraggingContextOutsideApplication] == NSDragOperationCopy);
   assert(nb_host_transfer(h,-1,NULL,0,NULL,0,NULL,0) == 0);
   for (NSNumber *op in @[@(NSDragOperationCopy), @(NSDragOperationMove), @(NSDragOperationNone)]) {
     [view draggingSession:(id)view endedAtPoint:NSZeroPoint operation:op.unsignedIntegerValue];
     assert(nb_host_transfer(h,-1,NULL,0,NULL,0,NULL,0) ==
-        (op.intValue == NSDragOperationCopy ? 1 : op.intValue == NSDragOperationMove ? 2 : -1));
+        (op.intValue == NSDragOperationCopy ? 1 : -1));
   }
 }
 

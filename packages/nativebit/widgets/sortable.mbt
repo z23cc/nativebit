@@ -77,6 +77,7 @@ fn drag_started(e : @signal.DragEvent) -> Bool {
 ///|
 /// On leaving the window, offer the payload to other apps once per press.
 /// An unsupported handoff still lets the pointer return to a local target.
+/// External drags offer copy only. To give away a file, delete it after Copied.
 pub fn[T] Ui::draggable(
   self : Ui,
   node : @signal.NodeHandle,

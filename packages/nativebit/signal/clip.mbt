@@ -107,7 +107,6 @@ pub(all) enum DragPayload {
 #derive(Eq, Debug)
 pub(all) enum DragResult {
   Copied
-  Moved
   Cancelled
   Unsupported
 }
@@ -159,11 +158,7 @@ pub fn SceneDriver::poll_drag(self : SceneDriver) -> Unit {
   }
   if status != 0 {
     self.drag_done = None
-    let result : DragResult = match status {
-      1 => Copied
-      2 => Moved
-      _ => Cancelled
-    }
+    let result : DragResult = if status == 1 { Copied } else { Cancelled }
     self.invoke_app(() => done(result))
   }
 }

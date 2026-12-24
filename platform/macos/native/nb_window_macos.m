@@ -1222,11 +1222,11 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
 }
 
 - (NSDragOperation)draggingSession:(NSDraggingSession *)session sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
-  return context == NSDraggingContextOutsideApplication ? NSDragOperationCopy | NSDragOperationMove : NSDragOperationNone;
+  return context == NSDraggingContextOutsideApplication ? NSDragOperationCopy : NSDragOperationNone;
 }
 
 - (void)draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)point operation:(NSDragOperation)op {
-  self.dragResult = op == NSDragOperationMove ? 2 : op == NSDragOperationCopy ? 1 : -1;
+  self.dragResult = op == NSDragOperationCopy ? 1 : -1;
 }
 
 - (NSDragOperation)nbFileDropOperation:(id<NSDraggingInfo>)sender {

@@ -2459,13 +2459,13 @@ void test_silent_pump(int64_t app) {
     CHECK(nb_win_test_drag([](IDataObject *data, IDropSource *source, DWORD allowed, DWORD *effect) -> HRESULT {
       FORMATETC url{static_cast<CLIPFORMAT>(RegisterClipboardFormatW(L"UniformResourceLocatorW")),
                     nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
-      if (FAILED(data->QueryGetData(&url)) || !(allowed & DROPEFFECT_MOVE) ||
+      if (FAILED(data->QueryGetData(&url)) || allowed != DROPEFFECT_COPY ||
           source->QueryContinueDrag(FALSE, MK_LBUTTON) != S_OK ||
           source->QueryContinueDrag(TRUE, MK_LBUTTON) != DRAGDROP_S_CANCEL ||
           source->QueryContinueDrag(FALSE, 0) != DRAGDROP_S_DROP) return E_FAIL;
-      *effect = DROPEFFECT_MOVE;
+      *effect = DROPEFFECT_COPY;
       return DRAGDROP_S_DROP;
-    }) == 2);
+    }) == 1);
     CHECK(nb_host_transfer(0, 1, nullptr, 0, nullptr, 0, clip, 3) == -1);
     CHECK(nb_host_transfer(0, 0, out, n, nullptr, 0, clip, 3) == 1);
     CHECK(IsClipboardFormatAvailable(RegisterClipboardFormatW(L"PNG")) && IsClipboardFormatAvailable(CF_DIBV5));

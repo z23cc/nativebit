@@ -101,8 +101,21 @@ struct NbShellApp {
   uint64_t seen_surface_serial = 0ULL;
 };
 
+struct NbDrag {
+  const DWORD ui = GetCurrentThreadId();
+  std::atomic<DWORD> worker{0};
+  std::atomic<bool> cancelled{false};
+  std::atomic<int> result{0};
+
+  void cancel() {
+    cancelled = true;
+    // A stationary drag can be asleep in OLE, with keyboard focus on the source.
+    if (DWORD id = worker.load()) PostThreadMessageW(id, WM_KEYDOWN, VK_ESCAPE, 1);
+  }
+};
+
 struct NbWindowExtra {
-  std::shared_ptr<std::atomic<int>> drag;
+  std::shared_ptr<NbDrag> drag;
   uint32_t active_seq[3] = {0U, 0U, 0U};
   int32_t cursor_kind = 0;
   bool tracking_leave = false;
@@ -886,6 +899,13 @@ LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       break;
     case WM_KEYDOWN:
     case WM_KEYUP:
+      if (wp == VK_ESCAPE) {
+        auto drag = nb_extra(win).drag;
+        if (drag && !drag->result.load()) {
+          if (msg == WM_KEYDOWN) drag->cancel();
+          return 0;
+        }
+      }
       if (wp == VK_PROCESSKEY) return 0;  // TSF / IME owns this keystroke.
       nb_key_message(win, msg, wp, lp);
       return 0;
@@ -1258,19 +1278,19 @@ static bool nb_transfer_data(IDataObject *object, const uint8_t *png, int32_t n,
 
 struct NbDropSource final : Microsoft::WRL::RuntimeClass<
     Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IDropSource> {
-  std::shared_ptr<std::atomic<int>> state;
+  std::shared_ptr<NbDrag> state;
   HRESULT STDMETHODCALLTYPE QueryContinueDrag(BOOL escape, DWORD keys) override {
-    if (escape || state.use_count() == 1) return DRAGDROP_S_CANCEL;
+    if (escape || state->cancelled.load()) return DRAGDROP_S_CANCEL;
     return (keys & MK_LBUTTON) ? S_OK : DRAGDROP_S_DROP;
   }
   HRESULT STDMETHODCALLTYPE GiveFeedback(DWORD) override { return DRAGDROP_S_USEDEFAULTCURSORS; }
 };
 
 // DoDragDrop runs its own modal loop. The worker STA owns all COM objects and
-// copies of the payload. Only the result crosses back to the drawing thread.
-static void nb_drag_worker(std::shared_ptr<std::atomic<int>> state, bool url, std::vector<uint8_t> png,
+// copies of the payload. The UI can cancel without waiting for that loop.
+static void nb_drag_worker(std::shared_ptr<NbDrag> state, bool url, std::vector<uint8_t> png,
                            std::u16string paths, std::u16string text, decltype(&DoDragDrop) run) {
-  if (FAILED(OleInitialize(nullptr))) { *state = -1; return; }
+  if (FAILED(OleInitialize(nullptr))) { state->result = -1; return; }
   struct End { ~End() { OleUninitialize(); } } end;
   auto source = Microsoft::WRL::Make<NbDropSource>();
   Microsoft::WRL::ComPtr<IDataObject> object;
@@ -1280,15 +1300,25 @@ static void nb_drag_worker(std::shared_ptr<std::atomic<int>> state, bool url, st
           reinterpret_cast<const uint16_t *>(text.data()), static_cast<int>(text.size())) ||
       (url && !nb_set_format(object.Get(), RegisterClipboardFormatW(L"UniformResourceLocatorW"),
                              text.c_str(), (text.size()+1)*2)) ||
-      (run == DoDragDrop && !(GetAsyncKeyState(VK_LBUTTON) & 0x8000))) {
-    *state = -1;
+      (run == DoDragDrop && !(GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) & 0x8000))) {
+    state->result = -1;
     return;
   }
-  source->state = std::move(state);
+  // OLE's hidden window must capture the press from the foreground UI queue.
+  // Create the worker's queue before attaching, and detach before publishing.
+  const DWORD id = GetCurrentThreadId();
+  if (run == DoDragDrop) {
+    MSG msg{};
+    PeekMessageW(&msg, nullptr, 0, 0, PM_NOREMOVE);
+    if (!AttachThreadInput(id, state->ui, TRUE)) { state->result = -1; return; }
+    state->worker = id;
+  }
+  source->state = state;
   DWORD effect = 0;
-  HRESULT hr = run(object.Get(), source.Get(), DROPEFFECT_COPY | DROPEFFECT_MOVE, &effect);
-  *source->state = hr != DRAGDROP_S_DROP ? -1 :
-      effect == DROPEFFECT_MOVE ? 2 : effect == DROPEFFECT_COPY ? 1 : -1;
+  HRESULT hr = state->cancelled.load() ? DRAGDROP_S_CANCEL :
+      run(object.Get(), source.Get(), DROPEFFECT_COPY, &effect);
+  if (state->worker.exchange(0)) AttachThreadInput(id, state->ui, FALSE);
+  state->result = hr == DRAGDROP_S_DROP && effect == DROPEFFECT_COPY ? 1 : -1;
 }
 
 // WIC's BMP decoder expects the file header that a packed CF_DIBV5 omits.
@@ -1346,6 +1376,7 @@ bool nb_open_clipboard() {
 
 void nb_destroy_window_internal(NbWinWindowContext *win, bool unregister) {
   if (win == nullptr) return;
+  if (auto drag = nb_extra(win).drag) drag->cancel();
   NbWinAppContext *app = win->app;
   {
     NbWinSrwWriteGuard g(&app->windows_lock);
@@ -1381,10 +1412,14 @@ void nb_destroy_window_internal(NbWinWindowContext *win, bool unregister) {
 
 }  // namespace
 
+std::weak_ptr<void> nb_win_test_drag_state(int64_t h) {
+  return nb_extra(nb_win_from_handle(h)).drag;
+}
+
 int nb_win_test_drag(decltype(&DoDragDrop) run) {
-  auto state = std::make_shared<std::atomic<int>>(0);
+  auto state = std::make_shared<NbDrag>();
   std::thread(nb_drag_worker, state, true, std::vector<uint8_t>{}, u"", u"https://example.org", run).join();
-  return state->load();
+  return state->result.load();
 }
 
 // ---------------------------------------------------------------------------
@@ -2066,10 +2101,10 @@ int32_t nb_host_transfer(int64_t window, int32_t kind, const uint8_t *png, int32
     auto win = nb_win_from_handle(window);
     if (!win || !win->alive) return -1;
     auto &ex = nb_extra(win);
-    if (kind < 0) return ex.drag ? ex.drag->load() : -1;
+    if (kind < 0) return ex.drag ? ex.drag->result.load() : -1;
     if (!win->hwnd || !ex.active_seq[0] || GetCapture() != win->hwnd) return -1;
     try {
-      ex.drag = std::make_shared<std::atomic<int>>(0);
+      ex.drag = std::make_shared<NbDrag>();
       ReleaseCapture();
       std::thread(nb_drag_worker, ex.drag, kind == 2, std::vector<uint8_t>(png, png+n),
           std::u16string(reinterpret_cast<const char16_t *>(paths), units),

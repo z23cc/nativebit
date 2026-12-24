@@ -2,6 +2,8 @@
 #include <dwmapi.h>
 #include <ole2.h>
 #include <uiautomation.h>
+#include <wrl/implements.h>
+std::weak_ptr<void> nb_win_test_drag_state(int64_t);
 int32_t nb_win_uia_test_notification_count(NbWinWindowContext*);
 IRawElementProviderFragmentRoot* nb_win_uia_test_root(NbWinWindowContext* win);
 using Microsoft::WRL::ComPtr;
@@ -55,7 +57,7 @@ void pump(NbWinViews* views, DWORD ms = 60) {
   do {
     MSG m{};
     while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
-      if (views->translate(m)) continue;
+      if (views && views->translate(m)) continue;
       TranslateMessage(&m);
       DispatchMessageW(&m);
     }
@@ -687,6 +689,104 @@ void measure(int64_t handle) {
                 (cpu_ms() - cpu) / samples);
   }
 }
+struct DropProbe final : Microsoft::WRL::RuntimeClass<
+    Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IDropTarget> {
+  int enters = 0, overs = 0, drops = 0, leaves = 0;
+  DWORD offered = 0;
+  bool text(IDataObject* data) {
+    FORMATETC fmt{CF_UNICODETEXT, nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+    STGMEDIUM medium{};
+    if (FAILED(data->GetData(&fmt, &medium))) return false;
+    auto* p = static_cast<const wchar_t*>(GlobalLock(medium.hGlobal));
+    bool ok = p && !wcscmp(p, L"NativeBit");
+    if (p) GlobalUnlock(medium.hGlobal);
+    ReleaseStgMedium(&medium);
+    return ok;
+  }
+  HRESULT STDMETHODCALLTYPE DragEnter(IDataObject* data, DWORD, POINTL, DWORD* effect) override {
+    offered = *effect;
+    if (text(data)) ++enters;
+    *effect &= DROPEFFECT_COPY;
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE DragOver(DWORD, POINTL, DWORD* effect) override {
+    ++overs;
+    *effect &= DROPEFFECT_COPY;
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE DragLeave() override { ++leaves; return S_OK; }
+  HRESULT STDMETHODCALLTYPE Drop(IDataObject* data, DWORD, POINTL, DWORD* effect) override {
+    if (text(data)) ++drops;
+    *effect &= DROPEFFECT_COPY;
+    return S_OK;
+  }
+};
+
+void realDrag(int64_t app, int mode) {
+  CHECK(SUCCEEDED(OleInitialize(nullptr)));
+  auto h = nb_host_window_create(app, nullptr, 0, 320, 200);
+  auto* win = reinterpret_cast<NbWinWindowContext*>(h);
+  CHECK(win && submit(h, 20, false) == NB_SUBMIT_ACCEPTED);
+  CHECK(SetWindowPos(win->hwnd, HWND_TOPMOST, 15, 30, 320, 230, 0));
+  nb_host_window_show(h);
+  HWND target = CreateWindowExW(WS_EX_TOPMOST, L"BUTTON", L"Drop", WS_POPUP | WS_VISIBLE,
+                                410, 30, 220, 220, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+  auto probe = Microsoft::WRL::Make<DropProbe>();
+  CHECK(target && probe && SUCCEEDED(RegisterDragDrop(target, probe.Get())));
+  SetForegroundWindow(win->hwnd);
+  auto sendButton = [](DWORD flags) {
+    INPUT input{};
+    input.type = INPUT_MOUSE;
+    input.mi.dwFlags = flags;
+    CHECK(SendInput(1, &input, sizeof(INPUT)) == 1);
+  };
+  CHECK(SetCursorPos(130, 140));
+  pump(nullptr);
+  CHECK(WindowFromPoint(POINT{130, 140}) == win->hwnd);
+  sendButton(MOUSEEVENTF_LEFTDOWN);
+  pump(nullptr);
+  CHECK(GetCapture() == win->hwnd);
+  CHECK(SetCursorPos(370, 140));
+  pump(nullptr);
+  CHECK(WindowFromPoint(POINT{460, 140}) == target);
+  const uint16_t empty = 0;
+  const uint8_t byte = 0;
+  CHECK(nb_host_transfer(h, 1, &byte, 0, &empty, 0, reinterpret_cast<const uint16_t*>(L"NativeBit"), 9) == 1);
+  auto state = nb_win_test_drag_state(h);
+  auto poll = [&] { return nb_host_transfer(h, -1, nullptr, 0, nullptr, 0, nullptr, 0); };
+  bool frame = false;
+  int x = 460;
+  for (auto until = GetTickCount64() + 3000; GetTickCount64() < until && !poll(); ) {
+    CHECK(SetCursorPos(x, 140));
+    x = 940 - x;
+    pump(nullptr, 25);
+    if (probe->enters && !frame) frame = submit(h, 70, false, 2) == NB_SUBMIT_ACCEPTED && !poll();
+    if (frame && probe->overs) break;
+  }
+  if (mode == 0) sendButton(MOUSEEVENTF_LEFTUP);
+  if (mode == 1) {
+    INPUT esc[2]{};
+    esc[0].type = esc[1].type = INPUT_KEYBOARD;
+    esc[0].ki.wVk = esc[1].ki.wVk = VK_ESCAPE;
+    esc[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    CHECK(SendInput(2, esc, sizeof(INPUT)) == 2);
+  }
+  if (mode == 2) nb_host_window_destroy(h);
+  auto result = [&] { return mode == 2 ? (state.expired() ? -1 : 0) : poll(); };
+  for (auto until = GetTickCount64() + 3000; !result() && GetTickCount64() < until; ) pump(nullptr, 10);
+  std::printf("OLE_DRAG mode=%d enter=%d over=%d drop=%d leave=%d offered=%lu frame=%d result=%d\n",
+              mode, probe->enters, probe->overs, probe->drops, probe->leaves, probe->offered, int(frame), result());
+  EXPECT(probe->enters && probe->overs && frame);
+  EXPECT(probe->offered == DROPEFFECT_COPY);
+  EXPECT(result() == (mode == 0 ? 1 : -1));
+  EXPECT(probe->drops == (mode == 0 ? 1 : 0));
+  if (mode != 0) sendButton(MOUSEEVENTF_LEFTUP);
+  pump(nullptr);
+  CHECK(SUCCEEDED(RevokeDragDrop(target)));
+  DestroyWindow(target);
+  if (mode != 2) nb_host_window_destroy(h);
+  OleUninitialize();
+}
 }  // namespace
 
 #include "../../../common/nb_services.h"
@@ -811,6 +911,7 @@ int main() {
   CHECK(nb_host_app_recover_device(app));
   EXPECT(submit(handle, 90, true, 14) == NB_SUBMIT_ACCEPTED);
   nb_host_window_destroy(handle);
+  if (hosted) for (int mode = 0; mode < 3; ++mode) realDrag(app, mode);
   nb_host_app_destroy(app);
   CHECK(failures == 0);
   std::puts("WIN_VIEWS_TEST_PASS");

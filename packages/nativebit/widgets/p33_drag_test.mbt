@@ -29,10 +29,8 @@ test "draggable keeps local types and hands off only once outside the window" {
     Some((kind, _, _, s) => {
       if kind > 0 {
         starts.push(s)
-        1
-      } else {
-        2
       }
+      1
     }),
   )
   p33_drag_to(f, 10UL, 20UL)
@@ -43,7 +41,7 @@ test "draggable keeps local types and hands off only once outside the window" {
   assert_eq(drops, [7, 7])
   f.driver.poll_drag()
   f.driver.poll_drag()
-  assert_eq(ends, [Unsupported, Moved])
+  assert_eq(ends, [Unsupported, Copied])
 }
 
 ///|

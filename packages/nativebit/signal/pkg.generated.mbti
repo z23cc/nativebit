@@ -267,7 +267,6 @@ pub(all) struct DragPress {
 #derive(Eq, @debug.Debug)
 pub(all) enum DragResult {
   Copied
-  Moved
   Cancelled
   Unsupported
 }

@@ -15,45 +15,28 @@ fn PrintText::line(
   y : Float,
   ink : @nb.Color,
 ) -> Unit raise @pdf.PdfError {
-  let end = l.utf16_start + l.utf16_len
-  let mut left = (x + l.x_pt).to_double()
-  let mut i = l.utf16_start
-  while i < end {
-    let run = t.runs.iter().find_first(r => r.end > i && r.start < end)
-    let (stop, format, color, size) = match run {
-      Some(r) if r.start <= i =>
-        (
-          end.min(r.end),
-          r.face(t.style.format),
-          r.color().unwrap_or(ink),
-          t.style.font_size_pt * r.scale,
-        )
-      _ =>
-        (
-          run.map_or(end, r => r.start),
-          t.style.format,
-          ink,
-          t.style.font_size_pt,
-        )
-    }
-    let s = t.text[i:stop].trim_end(chars="\r\n").to_owned()
-    let width = p.text(s, left, y.to_double(), size.to_double(), color, format~)
-    for link in t.links {
-      if link.0 <= i && i < link.1 {
-        p.link(
-          {
-            x: Float::from_double(left),
-            y: y - l.ascent_pt,
-            w: Float::from_double(width),
-            h: l.ascent_pt + l.descent_pt,
-          },
-          link.2,
-        )
-      }
-    }
-    i = stop
-    left += width
-  }
+  let start = l.utf16_start
+  let end = start + l.utf16_len
+  let text = t.text[start:end].trim_end(chars="\r\n").to_owned() +
+    (if l.cut is Dotted { "…" } else { "" })
+  let rtl = t.text
+    .iter()
+    .filter_map(c => @engine.strong_rtl(c.to_int()))
+    .next()
+    .unwrap_or(false)
+  p.text(
+    text,
+    (x + l.x_pt).to_double(),
+    y.to_double(),
+    t.style.font_size_pt.to_double(),
+    ink,
+    format=t.style.format,
+    rtl~,
+    runs=t.runs,
+    links=t.links,
+    start~,
+  )
+  |> ignore
 }
 
 ///|
@@ -75,20 +58,21 @@ pub fn[T : @engine.TextLayoutPort] pdf_page(
   let scene = driver.scene()
   defer scene.release_all_shapes(shaper)
   defer sc.dispose()
-  let pixels = @engine.MockPixelPort::new()
+  let caps = 5U | @engine.host_cap_strokes
+  let pixels = @engine.MockPixelPort::new(scale=4)
   driver.set_surface_host(
     Some(
       @signal.SurfaceHost::new(
         pixels,
         snapshot=true,
-        caps=5U,
+        caps~,
         outlines=doc.outlines,
       ),
     ),
   )
   guard driver.mount_root(1UL) is Some(root) else { raise InvalidPage }
   build(Ui::new(driver, sc, palette~), sc, root)
-  guard driver.begin_frame_ext(w, h, 1, @nb.Color::rgb(255, 255, 255), shaper)
+  guard driver.begin_frame_ext(w, h, 4, @nb.Color::rgb(255, 255, 255), shaper)
     is Staged(_) else {
     raise InvalidPage
   }
@@ -98,11 +82,11 @@ pub fn[T : @engine.TextLayoutPort] pdf_page(
     h,
     1,
     @nb.Color::rgb(255, 255, 255),
-    5U,
+    caps,
   ) catch {
     _ => raise InvalidPage
   }
-  let (pkt, extra) = @engine.decode_sidecar_ext(bytes, side, 5U) catch {
+  let (pkt, extra) = @engine.decode_sidecar_ext(bytes, side, caps) catch {
     _ => raise InvalidPage
   }
   let texts = Map([])
@@ -122,6 +106,7 @@ pub fn[T : @engine.TextLayoutPort] pdf_page(
     }
   }
   walk(root.id())
+  let strokes = Map([])
   let surfaces = Map([])
   let clips : Map[UInt32, (@nb.Rect, (Float, Float, Float, Float))] = Map([])
   if extra is Some(e) {
@@ -131,12 +116,17 @@ pub fn[T : @engine.TextLayoutPort] pdf_page(
           surfaces[i.reinterpret_as_int()] = pixels.buffer({ id, gen, })
         RoundedClip(i, x, y, w, h, a, b, c, d) =>
           clips[i] = ({ x, y, w, h, }, (a, b, c, d))
-        _ => raise MissingResource
+        Strokes(i, place, run) => strokes[i.reinterpret_as_int()] = (place, run)
+        _ => ()
       }
     }
   }
   let page = doc.page(w, h)
   for i, cmd in pkt.cmds {
+    if strokes.get(i) is Some((place, run)) {
+      page.strokes(place, run)
+      continue
+    }
     match cmd {
       PushClip(x, y, w, h, _) =>
         if clips.get(i.reinterpret_as_uint()) is Some((r, radii)) {

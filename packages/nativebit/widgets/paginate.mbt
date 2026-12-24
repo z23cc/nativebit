@@ -132,6 +132,7 @@ pub fn[T : @engine.TextLayoutPort] paginate(
       let mut hh = 0.0F
       for r in 0..<=table.rows.length() {
         let lines = []
+        let cells = []
         let mut rh = 0.0F
         for c in 0..<cols {
           let (h, cell) = print_cell(
@@ -144,6 +145,7 @@ pub fn[T : @engine.TextLayoutPort] paginate(
           )
           rh = rh.max(h + 5)
           lines.append(cell)
+          cells.push(cell)
         }
         if r == 0 {
           hh = rh
@@ -151,6 +153,24 @@ pub fn[T : @engine.TextLayoutPort] paginate(
           if table.rows.is_empty() {
             reserve(hh)
             place(head, hh)
+          }
+        } else if hh + rh > bottom - margin {
+          if !pages[pages.length() - 1].is_empty() {
+            y = bottom
+          }
+          for n = 0; ; n = n + 1 {
+            let band = cells.iter().filter_map(cell => cell.get(n)).collect()
+            if band.is_empty() {
+              break
+            }
+            let h = band.fold(init=0.0F, (h, l) => {
+              h.max(l.line.ascent_pt + l.line.descent_pt + l.line.leading_pt)
+            })
+            if n == 0 || y + h > bottom {
+              reserve(hh + h)
+              place(head, hh)
+            }
+            place(band.map(l => { ..l, y: l.line.ascent_pt, }), h)
           }
         } else {
           if r == 1 || y + rh > bottom {

@@ -6,7 +6,7 @@ import {
 }
 
 // Values
-pub fn outline_paths(FixedArray[Double]) -> Array[(Int32, Double, Path)] raise TextError
+pub fn outline_paths(FixedArray[Double], spans? : Int32) -> Array[(Int32, Double, Path)] raise TextError
 
 pub fn parse_svg(String, glyphs? : (FontQuery) -> FixedArray[Double]) -> Svg raise SvgError
 

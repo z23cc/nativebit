@@ -375,6 +375,8 @@ pub let state_hover : UInt32
 
 pub let state_none : UInt32
 
+pub fn strong_rtl(Int32) -> Bool?
+
 pub fn transform_patch() -> TransformPatch
 
 pub fn truncate_utf16_codepoint_safe(String, Int32) -> String

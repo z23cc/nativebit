@@ -27,7 +27,8 @@ pub fn Page::image(Self, @nativebit.Rect, @engine.PixelBuffer) -> Unit
 pub fn Page::link(Self, @nativebit.Rect, String) -> Unit raise PdfError
 pub fn Page::path(Self, @vector.Path, @nativebit.Color) -> Unit
 pub fn Page::restore(Self) -> Unit
-pub fn Page::text(Self, String, Double, Double, Double, @nativebit.Color, format? : @engine.TextFormat, rtl? : Bool) -> Double raise PdfError
+pub fn Page::strokes(Self, @engine.StrokePlace, @engine.StrokeRun) -> Unit
+pub fn Page::text(Self, String, Double, Double, Double, @nativebit.Color, format? : @engine.TextFormat, rtl? : Bool, runs? : Array[@engine.TextRun], links? : Array[(Int32, Int32, String)], start? : Int32) -> Double raise PdfError
 
 pub struct PdfDocument {
   outlines : (String, String, FixedArray[Double], Bool) -> FixedArray[Double]

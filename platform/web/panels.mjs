@@ -1,21 +1,23 @@
 export function connectPanels({canvas, wake}, resolveFile) {
   const view = canvas.ownerDocument.defaultView, nav = view.navigator;
   let closed = false;
-  let printing;
+  let printing, busy = false;
   function print(t,s,n,done) {
     const answer = code => { if (!closed) { done(t,code); wake(); } };
-    if (!nav.userActivation?.isActive || printing) {
-      const code = printing ? -3 : -4;
+    if (!nav.userActivation?.isActive || busy) {
+      const code = busy ? -3 : -4;
       return queueMicrotask(()=>answer(code));
     }
-    let frame, url, timer, submitted = false;
+    printing?.();
+    busy = true;
+    let frame, url, timer;
     function remove() {
       if (printing !== remove) return;
       printing = undefined;
       clearTimeout(timer);
       frame?.remove();
       if (url) URL.revokeObjectURL(url);
-      if (!submitted) answer(-4);
+      if (busy) { busy=false; answer(-4); }
     }
     printing = remove;
     try {
@@ -23,15 +25,15 @@ export function connectPanels({canvas, wake}, resolveFile) {
       for (let i=0; i<n; i++) data[i] = s.charCodeAt(i>>1) >> ((i&1)*8);
       url = URL.createObjectURL(new Blob([data],{type:"application/pdf"}));
       frame = canvas.ownerDocument.createElement("iframe");
-      frame.hidden = true;
+      frame.style.cssText="position:fixed;left:-10px;width:1px;height:1px;border:0";
+      frame.tabIndex = -1;
       frame.src = url;
       frame.onerror = remove;
       frame.onload = () => {
-        if (printing !== remove || submitted) return;
+        if (printing !== remove || !busy) return;
         try {
-          frame.contentWindow.onafterprint = () => queueMicrotask(remove);
           frame.contentWindow.print();
-          submitted = true;
+          busy = false;
           answer(0);
         } catch { remove(); }
       };

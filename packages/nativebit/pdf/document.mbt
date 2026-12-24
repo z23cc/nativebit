@@ -39,6 +39,7 @@ pub fn PdfDocument::new(
 ///|
 priv enum Mark {
   Shape(String, @nb.Color, Bool)
+  Pen(String, @nb.Color, @engine.Stroke, Double)
   Line(Array[Int32], Double, Double, Double, @nb.Color)
   Image(@nb.Rect, @engine.PixelBuffer)
   Clip(String)
@@ -155,38 +156,58 @@ pub fn Page::text(
   color : @nb.Color,
   format~ : @engine.TextFormat = @engine.TextFormat::plain(),
   rtl~ : Bool = false,
+  runs~ : Array[@engine.TextRun] = [],
+  links~ : Array[(Int32, Int32, String)] = [],
+  start~ : Int32 = 0,
 ) -> Double raise PdfError {
   if text.is_empty() || !(x + baseline + size).is_finite() {
     return 0
   }
-  let weight = match format.weight() {
-    Regular => 400
-    Medium => 500
-    Semibold => 600
-    Bold => 700
-  }
-  let flags = if format.italic() { 5.0 } else { 4.0 }
-  let name = format.family().outline_name()
   guard size > 0 && size <= 14400 && text.length() <= 65536 else { raise Limit }
-  let key = "\{name}/\{weight}/\{flags}/\{size}/\{rtl}/\{text}"
-  if p.fonts.runs.get(key) is Some((width, line)) {
+  let weight = (face : @engine.TextFormat) => {
+    match face.weight() {
+      Regular => 400
+      Medium => 500
+      Semibold => 600
+      Bold => 700
+    }
+  }
+  let key = "\{format.family().outline_name()}/\{weight(format)}/\{format.italic()}/\{size}/\{rtl}/\{text}"
+  let plain = runs.is_empty() && links.is_empty()
+  if plain && p.fonts.runs.get(key) is Some((width, line)) {
     p.marks.push(Line(line, x, baseline, size, color))
     return width
   }
   let line = []
-  let data = (p.outlines)(
-    text,
-    name,
-    [
-      text.length().to_double(),
-      name.length().to_double(),
-      size,
-      weight.to_double(),
-      flags,
-    ],
-    rtl,
-  )
-  let glyphs = @vector.outline_paths(data) catch { _ => raise MissingResource }
+  let spans = []
+  let mut i = start
+  let end = start + text.length()
+  while i < end {
+    let next = runs.iter().find_first(r => r.end > i && r.start < end)
+    let (stop, face, scale) = match next {
+      Some(r) if r.start <= i =>
+        (end.min(r.end), r.face(format), r.scale.to_double())
+      _ => (next.map_or(end, r => r.start), format, 1.0)
+    }
+    let weight = weight(face)
+    spans.push(@vector.FontSpan::{
+      length: stop - i,
+      family: face.family().outline_name(),
+      size: size * scale,
+      weight,
+      italic: face.italic(),
+      ligatures: true,
+    })
+    i = stop
+  }
+  let (names, spec) = @vector.FontQuery::{ text, spans, rtl, }.packed()
+  for i in 0..<spans.length() {
+    spec[5 * i + 4] += 4
+  }
+  let data = (p.outlines)(text, names, spec, rtl)
+  let glyphs = @vector.outline_paths(data, spans=spans.length()) catch {
+    _ => raise MissingResource
+  }
   guard !glyphs.is_empty() && glyphs.all(g => g.0 >= 0 && g.0 < text.length()) else {
     raise MissingResource
   }
@@ -211,12 +232,37 @@ pub fn Page::text(
       guard ids.length() < 8160 else { raise Limit }
       ids[glyph] = ids.length()
     }
-    line.push(ids[glyph])
+    if plain {
+      line.push(ids[glyph])
+      continue
+    }
+    let j = start + at
+    let run = runs.iter().find_first(r => r.start <= j && j < r.end)
+    let ink = run.bind(r => r.color()).unwrap_or(color)
+    let rect : @nb.Rect = {
+      x: Float::from_double(x + dx),
+      y: Float::from_double(baseline - size),
+      w: Float::from_double(adv),
+      h: Float::from_double(size * 1.2),
+    }
+    let link = links.iter().find_first(l => l.0 <= j && j < l.1)
+    if link is Some(l) {
+      p.link(rect, l.2)
+    }
+    if link is Some(_) || (run is Some(r) && r.underline()) {
+      p.box(
+        { ..rect, y: Float::from_double(baseline + size / 9), h: rect.h / 20, },
+        ink,
+      )
+    }
+    p.marks.push(Line([ids[glyph]], x + dx, baseline, size, ink))
   }
-  if p.fonts.runs.length() < 1024 {
-    p.fonts.runs[key] = (data[0], line)
+  if plain {
+    if p.fonts.runs.length() < 1024 {
+      p.fonts.runs[key] = (data[0], line)
+    }
+    p.marks.push(Line(line, x, baseline, size, color))
   }
-  p.marks.push(Line(line, x, baseline, size, color))
   data[0]
 }
 
@@ -266,5 +312,51 @@ pub fn Page::box(
   }
   if color.a() > 0 && fill != "" {
     p.marks.push(Shape(fill, color, false))
+  }
+}
+
+///|
+pub fn Page::strokes(
+  p : Page,
+  place : @engine.StrokePlace,
+  run : @engine.StrokeRun,
+) -> Unit {
+  let sx = place.sx.to_double()
+  let sy = place.sy.to_double()
+  let pt = (x : Double, y : Double) => {
+    num(place.x.to_double() + x * sx) +
+    " " +
+    num(place.y.to_double() + y * sy) +
+    " "
+  }
+  for s in run.strokes() {
+    let c = s.color.with_opacity(
+      Float::from_int(place.opacity_u16.reinterpret_as_int()) / 65535,
+    )
+    if s.width == s.end_width {
+      let curve = pt(s.x0, s.y0) +
+        "m " +
+        pt(s.x1, s.y1) +
+        pt(s.x2, s.y2) +
+        pt(s.x3, s.y3) +
+        "c "
+      p.marks.push(Pen(curve, c, s, sx.abs().min(sy.abs())))
+    } else {
+      let path = StringBuilder()
+      for i in 0..<=65 {
+        let t = (if i <= 32 { i } else { 65 - i }).to_double() / 32
+        let (x, y) = s.point_at(t)
+        let (a, b) = s.point_at((t - 0.001).max(0))
+        let (u, v) = s.point_at((t + 0.001).min(1))
+        let half = (s.width + (s.end_width - s.width) * t) / 2
+        let k = (if i <= 32 { half } else { -half }) /
+          @math.hypot(u - a, v - b).max(0.000001)
+        path.write_string(
+          pt(x + (v - b) * k, y - (u - a) * k) +
+          (if i == 0 { "m " } else { "l " }),
+        )
+      }
+      p.marks.push(Shape(path.to_string() + "h ", c, false))
+    }
   }
 }

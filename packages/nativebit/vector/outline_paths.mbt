@@ -1,10 +1,11 @@
 ///|
-/// Read the clusters of a single styled span in visual order.
+/// Read the clusters of one styled line in visual order.
 pub fn outline_paths(
   data : FixedArray[Double],
+  spans~ : Int32 = 1,
 ) -> Array[(Int32, Double, Path)] raise TextError {
-  guard data.length() >= 10 else { raise NoOutlines }
-  let run : GlyphRun = { data, i: 9, }
+  guard spans > 0 && spans <= (data.length() - 2) / 8 else { raise NoOutlines }
+  let run : GlyphRun = { data, i: 1 + 8 * spans, }
   let out = []
   if run.paths((at, x, y) => {
       if out.last() is Some((start, left, path)) && start == at {

@@ -34,3 +34,8 @@ for n in range(1, len(report)):
     assert text.count("Product") == 1 and f"{n}/{len(report)-1}" in text, text
     lines.extend(text.split())
 assert [word for word in lines if word.startswith("Item")] == [f"Item{i}" for i in range(18)], lines
+mixed = pdf.PdfDocument("_build/mixed.pdf")
+assert mixed[0].get_textpage().get_text_bounded() == "שלום עולם קישור 123!"
+image_bytes = Path("_build/art.pdf").read_bytes()
+for dimensions in [b"/Width 960 /Height 448", b"/Width 192 /Height 192"]:
+    assert dimensions in image_bytes

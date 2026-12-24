@@ -72,6 +72,46 @@ async fn main {
   let report = pages.finish()
   assert_true(report.count() > 3)
   @fs.write_binary("_build/report.pdf", report.bytes)
+  let art = @pdf.PdfDocument::new(@outline.system_outlines)
+  let svg =
+    #|<svg viewBox="0 0 24 24"><path fill="none" stroke="#125699" stroke-width="1.1" d="M12 2 L22 8 V16 L12 22 L2 16 V8 Z M2 8 L12 14 L22 8 M12 14 V22"/></svg>
+  let icon = @vector.parse_svg(svg)
+  @widgets.pdf_page(art, 240, 188, shape, (ui, sc, root) => {
+    let col = ui.column(sc, root, gap=4)
+    let fixed = @engine.LayoutStyle::default().with_w(Pt(240))
+    @charts.chart(
+      ui,
+      sc,
+      col,
+      () => @charts.line_chart(6, i => Some([1.0, 3, 2, 6, 4, 7][i])),
+      height=112,
+      alt="Trend",
+      layout=fixed.with_h(Pt(112)),
+    )
+    |> ignore
+    let row = ui.row(sc, col, gap=20)
+    @graphics.svg(
+      ui,
+      sc,
+      row,
+      () => icon,
+      alt="Cube",
+      layout=fixed.with_w(Pt(48)).with_h(Pt(48)),
+    )
+    |> ignore
+    @math.formula(ui, sc, row, "\\frac{1}{2}\\sqrt{x^2+y^2}", size=22) |> ignore
+  })
+  @fs.write_binary("_build/art.pdf", art.finish().bytes)
+  let mixed = @pdf.PdfDocument::new(@outline.system_outlines)
+  @widgets.paginate(
+    mixed,
+    Markdown("שלום **עולם** [קישור](https://example.org/) 123!"),
+    shape,
+    width=360,
+    height=100,
+    margin=20,
+  )
+  @fs.write_binary("_build/mixed.pdf", mixed.finish().bytes)
   let start = @env.now()
   let book = @pdf.PdfDocument::new(@outline.system_outlines)
   for _ in 0..<100 {

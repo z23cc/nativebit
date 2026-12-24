@@ -232,7 +232,7 @@ pub fn[T : TextLayoutPort] Scene::inline_box_rect(
 
 ///|
 /// Ignore digits, punctuation and combining marks when choosing a base.
-fn strong_rtl(c : Int32) -> Bool? {
+pub fn strong_rtl(c : Int32) -> Bool? {
   guard !extends_cluster(c) else { return None }
   let rtl = c
     is (0x5BE..<=0x5FF

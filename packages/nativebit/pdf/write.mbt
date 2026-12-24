@@ -140,6 +140,18 @@ pub fn PdfDocument::finish(doc : PdfDocument) -> PreparedPdf raise PdfError {
           content.write_utf8(
             paint(c) + path + (if even { "f*\n" } else { "f\n" }),
           )
+        Pen(path, c, s, k) => {
+          let cap = if s.round { 1 } else { 0 }
+          let dash = if s.dash > 0 {
+            "[\{num(s.dash*k)} \{num(s.gap*k)}] \{num(s.phase*k)} d "
+          } else {
+            ""
+          }
+          let ink = paint(c).replace(old=" rg ", new=" RG ")
+          content.write_utf8(
+            "q \{ink}\{num(s.width*k)} w \{cap} J \{dash}\{path}S Q\n",
+          )
+        }
         Clip(path) => {
           depth += 1
           content.write_utf8("q\n")
@@ -214,7 +226,7 @@ pub fn PdfDocument::finish(doc : PdfDocument) -> PreparedPdf raise PdfError {
   }
   let states = StringBuilder()
   for a, v in alphas {
-    states.write_string("/A\{a} <</ca \{v}>>")
+    states.write_string("/A\{a} <</ca \{v} /CA \{v}>>")
   }
   w.offsets[3] = w.buf.length()
   w.buf.write_utf8("3 0 obj\n[\{kids.to_string()}]\nendobj\n")

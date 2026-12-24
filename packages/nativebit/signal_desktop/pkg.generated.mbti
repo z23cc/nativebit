@@ -118,9 +118,11 @@ pub fn SignalWindowManager::domain(Self, UInt32) -> WindowDomain?
 pub fn SignalWindowManager::hold(Self) -> () -> Unit
 pub fn SignalWindowManager::host(Self, UInt32) -> @signal_host.SignalHost?
 pub fn SignalWindowManager::ids(Self) -> Array[UInt32]
+pub fn SignalWindowManager::on_exit(Self, (Bool) -> Unit) -> Unit
 pub fn SignalWindowManager::open(Self, () -> @runtime_abi.RuntimeHost raise, title? : String, settings? : Array[WindowSetting], width? : Int32, height? : Int32, unified_titlebar? : Bool, role? : WindowRole, domain? : WindowDomain, primary? : Bool, toolbar? : ToolbarSpec, on_close? : () -> Bool, on_menu_command? : (UInt64, UInt32) -> Unit, after_step? : (@signal_host.SignalHost) -> Unit, on_closing? : () -> Unit, on_close_done? : () -> Unit, extended_packets? : Bool) -> UInt32 raise
 pub fn SignalWindowManager::perform_menu_role(Self, UInt32, @menu_codec.MenuRole) -> Unit raise WindowError
 pub fn SignalWindowManager::quit_state(Self) -> QuitState
+pub fn SignalWindowManager::request_guarded_quit(Self, () -> Bool) -> Bool
 pub fn SignalWindowManager::request_quit(Self) -> Bool
 pub fn SignalWindowManager::role(Self, UInt32) -> WindowRole?
 pub fn SignalWindowManager::set_menu(Self, UInt32, @menu_codec.MenuSnapshot) -> Unit raise WindowError

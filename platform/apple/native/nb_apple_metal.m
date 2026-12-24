@@ -11,6 +11,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if TARGET_OS_OSX
+// The optional update stub supplies the strong definition.
+__attribute__((weak,noinline)) void nb_update_presented(void) {}
+#endif
+
 static NSString *const kNbMetalShaders = @R"(
 #include <metal_stdlib>
 using namespace metal;
@@ -3192,6 +3197,9 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
           [trackerRef recordPresentedTime:pt];
         }
         if (pt > 0.0 && isfinite(pt)) {
+#if TARGET_OS_OSX
+          nb_update_presented();
+#endif
           uint64_t pns = (uint64_t)(pt * 1.0e9);
           os_unfair_lock_lock(&domain->_lock);
           if (domain.firstPresentNs == 0ULL) {

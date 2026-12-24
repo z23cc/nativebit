@@ -33,17 +33,44 @@ struct Client {
   source : Source?
   value : @signal.Signal[State]
   mut active : @signal.Scope?
+  prepare : ((Offer, Bool) -> (Bool) -> Unit)?
+  mut disarm : (() -> Unit)?
 }
 
 ///|
 /// Simulate an available release without I/O.
 pub fn fake(owner : @signal.Scope) -> Client {
-  { owner, source: None, value: owner.signal(Nothing), active: None, }
+  {
+    owner,
+    source: None,
+    value: owner.signal(Nothing),
+    active: None,
+    prepare: None,
+    disarm: None,
+  }
 }
 
 ///|
-pub fn connect(owner : @signal.Scope, source : Source) -> Client {
-  { ..fake(owner), source: Some(source), }
+/// Use the higher of floor and source.rollback. The optional installer reserves
+/// the current stage for (offer, restart) and returns a single-use callback.
+/// True commits after normal teardown, false releases the reservation.
+pub fn connect(
+  owner : @signal.Scope,
+  source : Source,
+  floor? : String,
+  prepare? : (Offer, Bool) -> (Bool) -> Unit,
+) -> Client {
+  let rollback = match (floor, source.rollback) {
+    (Some(a), Some(b)) =>
+      if version(a) > version(b) {
+        Some(a)
+      } else {
+        Some(b)
+      }
+    (Some(a), None) => Some(a)
+    _ => source.rollback
+  }
+  { ..fake(owner), source: Some({ ..source, rollback, }), prepare, }
 }
 
 ///|
@@ -53,6 +80,9 @@ pub fn Client::state(self : Client) -> State {
 
 ///|
 fn Client::reset(self : Client, state : State) -> Unit {
+  if self.disarm is Some(stop) {
+    stop()
+  }
   if self.active is Some(life) {
     self.active = None
     life.dispose()
@@ -208,4 +238,65 @@ pub fn Client::download(self : Client) -> Unit {
       })
     },
   )
+}
+
+///|
+/// Schedule a verified release for normal app exit. The reservation outlives
+/// window teardown. Cancel or a new check withdraws it. False if unavailable.
+pub fn Client::install_on_quit(
+  self : Client,
+  manager : @signal_desktop.SignalWindowManager,
+) -> Bool {
+  self.schedule(manager, false)
+}
+
+///|
+/// Request a guarded quit in a manager turn. A veto leaves the release ready.
+/// True means voting started, not that every window agreed.
+pub fn Client::install_and_restart(
+  self : Client,
+  manager : @signal_desktop.SignalWindowManager,
+) -> Bool {
+  guard self.prepare is Some(_) &&
+    self.disarm is None &&
+    self.active is Some(life) &&
+    !life.is_disposed() &&
+    self.state() is Ready(_) else {
+    return false
+  }
+  manager.request_guarded_quit(() => {
+    !life.is_disposed() && self.schedule(manager, true)
+  })
+}
+
+///|
+fn Client::schedule(
+  self : Client,
+  manager : @signal_desktop.SignalWindowManager,
+  restart : Bool,
+) -> Bool {
+  guard self.prepare is Some(prepare) &&
+    self.disarm is None &&
+    !self.owner.is_disposed() &&
+    self.state() is Ready(offer) else {
+    return false
+  }
+  let now = self.source.unwrap().now
+  let expired = () => offer.expires is Some(end) && now() >= end
+  if expired() {
+    self.reset(Failed(Expired))
+    return false
+  }
+  let perform = prepare(offer, restart)
+  let mut armed = true
+  let settle = (normal : Bool) => {
+    if armed {
+      armed = false
+      self.disarm = None
+      perform(normal && !expired())
+    }
+  }
+  self.disarm = Some(() => settle(false))
+  manager.on_exit(settle)
+  armed
 }

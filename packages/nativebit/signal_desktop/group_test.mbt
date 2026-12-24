@@ -187,3 +187,69 @@ test "one refusal hands the token back and replays the queued tail" {
   assert_eq(cancelled, [3UL, 2UL])
   group.finish()
 }
+
+///|
+test "local app quit waits for the frame and asks each guard, including a veto" {
+  let backend = @signal_desktop.HeadlessWindows::new()
+  let group = headless_group(backend)
+  let mut allow = false
+  let events = []
+  group.turn(m => {
+    m.open(one_text, on_close=() => {
+      events.push("first")
+      allow
+    })
+    |> ignore
+    m.open(one_text, on_close=() => {
+      events.push("second")
+      true
+    })
+    |> ignore
+  })
+  hold_frame(group, backend, 1U)
+  let decide = () => {
+    events.push("approve")
+    true
+  }
+  group.turn(m => {
+    assert_true(m.request_guarded_quit(decide))
+    assert_false(m.request_guarded_quit(decide))
+  })
+  assert_eq(events, [])
+  backend.window(1U).unwrap().set_answer(Accepted)
+  group.step_all()
+  group.advance()
+  assert_eq(events, ["first", "second"])
+  assert_eq(group.quit_state(), Idle)
+  assert_eq(group.live_count(), 2)
+  allow = true
+  group.turn(m => assert_true(m.request_guarded_quit(() => false)))
+  assert_eq(group.live_count(), 2)
+  group.turn(m => assert_true(m.request_guarded_quit(decide)))
+  assert_eq(events, [
+    "first", "second", "first", "second", "first", "second", "approve",
+  ])
+  assert_eq(group.live_count(), 0)
+  group.finish()
+}
+
+///|
+test "guarded quit releases hold after veto and calls exit only after teardown" {
+  let backend = @signal_desktop.HeadlessWindows::new()
+  let events = []
+  @signal_desktop.drive(
+    m => {
+      let id = m.open(one_text, on_close=() => false, on_close_done=() => {
+        events.push("destroyed")
+      })
+      m.on_exit(normal => events.push(if normal { "done" } else { "aborted" }))
+      assert_true(m.request_guarded_quit(() => abort("veto")))
+      assert_true(m.close(id))
+    },
+    create=req => backend.create(req),
+    poll=(_, _) => abort("hold leaked after veto"),
+    cancel_quit=_ => abort("unexpected platform token"),
+    ack=_ => (),
+  )
+  assert_eq(events, ["destroyed", "done"])
+}

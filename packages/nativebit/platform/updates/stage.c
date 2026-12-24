@@ -51,6 +51,10 @@ typedef struct { char *name; const uint8_t *data; unsigned length; } Entry;
 typedef struct {
     Ch path[CAP]; int root, count;
     FILE *file;
+#ifndef _WIN32
+    char version[32], live[CAP];
+    int installed;
+#endif
     Atomic refs, result;
     uint8_t digest[32], meta[16384];
     Entry entries[MAX_FILES];
@@ -63,6 +67,10 @@ static void path(Stage *s, const char *name) {
     s->path[i] = 0;
 }
 
+#ifndef _WIN32
+#include "install_macos.h"
+#endif
+
 static int create(Stage *s) {
 #ifdef _WIN32
     DWORD n = GetModuleFileNameW(NULL,s->path,CAP);
@@ -74,13 +82,10 @@ static int create(Stage *s) {
     s->root = (int)wcslen(s->path);
     return !mkdir1(s->path);
 #else
-    CFBundleRef app = CFBundleGetMainBundle();
-    CFURLRef url = app ? CFBundleCopyBundleURL(app) : NULL;
-    if (!url) return 0;
-    int ok = CFURLGetFileSystemRepresentation(url,true,(UInt8 *)s->path,CAP-48);
-    CFRelease(url);
-    char *base = ok ? strrchr(s->path,'/') : NULL;
-    if (!base) return 0;
+    if (!live_path(s->live)) return 0;
+    if (strstr(s->live,"/AppTranslocation/")) return -1;
+    strcpy(s->path,s->live);
+    char *base=strrchr(s->path,'/');
     strcpy(base,"/.nb-update-XXXXXX");
     s->root = (int)strlen(s->path);
     return mkdtemp(s->path) != NULL;
@@ -91,6 +96,11 @@ void nb_stage_drop(int64_t handle) {
     Stage *s = (Stage *)(intptr_t)handle;
     if (add(s->refs,-1) != 1) return;
     if (s->file) fclose(s->file);
+#ifndef _WIN32
+    for (int i=0; i<s->count; ++i) free(s->entries[i].name);
+    s->path[s->root]=0;
+    if (!s->installed) removefile(s->path,NULL,REMOVEFILE_RECURSIVE);
+#else
     path(s,"payload.zip"); remove_file(s->path);
     for (int i=0; i<s->count; ++i) {
         char *name = s->entries[i].name;
@@ -100,12 +110,20 @@ void nb_stage_drop(int64_t handle) {
         free(name);
     }
     s->path[s->root]=0; remove_dir(s->path);
+#endif
     free(s);
 }
 
-int64_t nb_stage_new(uint8_t *digest) {
+int64_t nb_stage_new(uint8_t *digest, uint8_t *version, int32_t len) {
     Stage *s = calloc(1,sizeof *s);
-    if (!s || !create(s)) { free(s); return 0; }
+    if (!s) return 0;
+    int ready=create(s);
+    if (ready<=0) { free(s); return ready; }
+#ifndef _WIN32
+    if (len>0 && len<32) memcpy(s->version,version,len);
+#else
+    (void)version; (void)len;
+#endif
     publish(s->refs,1);
     memcpy(s->digest,digest,32);
     path(s,"payload.zip");
@@ -256,6 +274,10 @@ static worker verify_stage(void *ctx) {
             CC_SHA256(data,(CC_LONG)n,hash);
             result=memcmp(hash,s->digest,32)?-1:extract(s,data,(unsigned)n);
             munmap(data,n);
+            if (result>0) {
+                int error=check_app(s);
+                if (error) result=error;
+            }
         }
 #endif
     }
@@ -285,9 +307,35 @@ int32_t nb_stage_poll(int64_t h,uint8_t *out) {
     return n;
 }
 #else
-int64_t nb_stage_new(uint8_t *hash) { return 0; }
+int64_t nb_stage_new(uint8_t *hash,uint8_t *v,int32_t n) { return 0; }
 int32_t nb_stage_write(int64_t h,uint8_t *p,int32_t n) { return 0; }
 int32_t nb_stage_finish(int64_t h) { return 0; }
 int32_t nb_stage_poll(int64_t h,uint8_t *out) { return -3; }
 void nb_stage_drop(int64_t h) {}
+#endif
+
+#if defined(__APPLE__) && TARGET_OS_OSX
+void nb_update_retain(int64_t h) {
+    Stage *s=(Stage *)(intptr_t)h;
+    add(s->refs,1);
+}
+
+void nb_update_install(int64_t h,int32_t restart,int64_t expires) {
+    Stage *s=(Stage *)(intptr_t)h;
+    if (s->installed || add(s->result,0)<=0) return;
+    Swap t={0};
+    strcpy(t.live,s->live);
+    memcpy(t.dir,s->path,s->root);
+    strcpy(t.version,s->version);
+    path(s,"payload.zip");
+    unlink(s->path);
+    s->installed=install(&t,restart,expires,60);
+    if (!s->installed) fprintf(stderr,"NativeBit: did not install update\n");
+}
+#else
+int32_t nb_update_previous(uint8_t *out) { (void)out; return 0; }
+void nb_update_retain(int64_t h) { (void)h; }
+void nb_update_install(int64_t h,int32_t restart,int64_t expires) {
+    (void)h; (void)restart; (void)expires;
+}
 #endif

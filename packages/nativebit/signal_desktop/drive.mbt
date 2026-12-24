@@ -114,6 +114,7 @@ pub fn drive(
     }
     group.flush()
   }
+  group.completed = true
 }
 
 ///|
@@ -135,5 +136,39 @@ pub fn SignalWindowManager::hold(self : SignalWindowManager) -> () -> Unit {
       active.val = false
       g.holds -= 1
     }
+  }
+}
+
+///|
+/// Ask every close guard. Only after unanimous consent, call approve before
+/// closing. A false answer keeps the windows open. Call inside a manager turn.
+/// Returns whether the request started, even if a guard refuses it.
+pub fn SignalWindowManager::request_guarded_quit(
+  self : SignalWindowManager,
+  approve : () -> Bool,
+) -> Bool {
+  let g = self.group
+  guard g.in_turn() && !g.stopped && g.quit is Idle else { return false }
+  g.scope = 0U
+  g.quit = Pending(0UL)
+  let release = self.hold()
+  g.approval = Some(allowed => {
+    release()
+    allowed && approve()
+  })
+  g.advance()
+  true
+}
+
+///|
+/// After teardown, true only for a normal return from drive.
+pub fn SignalWindowManager::on_exit(
+  self : SignalWindowManager,
+  done : (Bool) -> Unit,
+) -> Unit {
+  if self.group.stopped {
+    done(false)
+  } else {
+    self.group.exits.push(done)
   }
 }

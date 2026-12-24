@@ -92,8 +92,8 @@ READER = r"""
 int main(void) {
     unsigned char buf[16384];
     if (fread(buf,1,32,stdin)!=32) return 1;
-    int64_t h=nb_stage_new(buf);
-    if (!h) return 2;
+    int64_t h=nb_stage_new(buf,(uint8_t *)"1.0.0",5);
+    if (h==0 || h==-1) return 2;
     size_t n;
     while ((n=fread(buf,1,sizeof buf,stdin))) if (!nb_stage_write(h,buf,(int)n)) return 3;
     if (!nb_stage_finish(h)) return 4;
@@ -105,7 +105,16 @@ int main(void) {
         usleep(1000);
 #endif
     }
+#ifndef _WIN32
+    // The unpacked fixture is ad hoc. Validation must refuse it after extraction.
+    if (result==-4) {
+        uint8_t *meta=((Stage *)(intptr_t)h)->meta;
+        fwrite(meta,1,strnlen((char *)meta,16384),stdout);
+        result=0;
+    } else if (result>0) return 9;
+#else
     if (result>0) fwrite(buf,1,result,stdout);
+#endif
     nb_stage_drop(h);
     return result<0?-result+4:0;
 }

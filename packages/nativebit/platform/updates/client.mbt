@@ -2,8 +2,8 @@
 extern "C" fn now() -> Int64 = "nb_update_now"
 
 ///|
-#borrow(hash)
-extern "C" fn begin(hash : Bytes) -> Int64 = "nb_stage_new"
+#borrow(hash, version)
+extern "C" fn begin(hash : Bytes, version : Bytes, length : Int32) -> Int64 = "nb_stage_new"
 
 ///|
 #borrow(data)
@@ -20,7 +20,17 @@ extern "C" fn poll(h : Int64, buf : Bytes) -> Int32 = "nb_stage_poll"
 extern "C" fn discard(h : Int64) = "nb_stage_drop"
 
 ///|
-/// No requests until check(). Scope disposal also discards any pending release.
+#borrow(out)
+extern "C" fn previous(out : Bytes) -> Int32 = "nb_update_previous"
+
+///|
+extern "C" fn retain(h : Int64) = "nb_update_retain"
+
+///|
+extern "C" fn install(h : Int64, restart : Bool, expires : Int64) = "nb_update_install"
+
+///|
+/// No requests until check(). Only explicitly scheduled installs survive window teardown.
 pub fn desktop(
   driver : @signal.SceneDriver,
   owner : @signal.Scope,
@@ -31,12 +41,27 @@ pub fn desktop(
     Ok(p) => p
     Err(e) => return Err(e)
   }
+  let saved = Bytes::make(32, 0)
+  let n = previous(saved)
+  guard n >= 0 else { return Err(Storage) }
+  let floor = if n > 0 {
+    Some(@utf8.decode(saved[:n]) catch { _ => return Err(Storage) })
+  } else {
+    None
+  }
+  let mut handle = 0L
   let stage = fn(
     life : @signal.Scope,
     offer : @policy.Offer,
   ) -> Result[@policy.Stage, @policy.Failure] {
-    let h = begin(offer.sha256)
-    guard h != 0L else { return Err(Storage) }
+    let h = begin(
+      offer.sha256,
+      @utf8.encode(offer.version),
+      offer.version.length(),
+    )
+    guard h != -1L else { return Err(Translocated) }
+    guard h != 0L else { return Err(NotWritable) }
+    handle = h
     Ok({
       write: b => append(h, b, b.length()),
       discard: () => discard(h),
@@ -49,6 +74,8 @@ pub fn desktop(
             0 => timer.unwrap().start(30)
             -1 => done(Err(Integrity))
             -2 => done(Err(BadArchive))
+            -4 => done(Err(CodeSignature))
+            -5 => done(Err(WrongApp))
             n if n > 0 => done(@policy.Package::read(out[:n].to_owned()))
             _ => done(Err(Storage))
           }
@@ -58,5 +85,20 @@ pub fn desktop(
       },
     })
   }
-  Ok(@policy.connect(owner, { pkg, send, verify, now, stage, rollback, }))
+  let source : @policy.Source = { pkg, send, verify, now, stage, rollback, }
+  if pkg.target != "macos-arm64" && pkg.target != "macos-x64" {
+    return Ok(@policy.connect(owner, source))
+  }
+  Ok(
+    @policy.connect(owner, source, floor?, prepare=(offer, restart) => {
+      let h = handle
+      retain(h)
+      normal => {
+        if normal {
+          install(h, restart, offer.expires.unwrap_or(0L))
+        }
+        discard(h)
+      }
+    }),
+  )
 }

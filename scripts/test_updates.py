@@ -140,5 +140,86 @@ int main(void) {
                 updates.config(dict(feed=feed, publicKey="04" + "aa"*64), "1.2.3")
 
 
+
+@unittest.skipUnless(sys.platform == "darwin", "macOS app exchange")
+class MacUpdates(unittest.TestCase):
+    def setUp(self):
+        import plistlib
+        import uuid
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name).resolve()
+        self.live = self.root / "Live.app"
+        self.stage = self.root / ".nb-update-abc123"
+        self.stage.mkdir(mode=0o700)
+        candidate = self.stage / "candidate.app"
+        self.events = self.root / "events"
+        app_id = "dev.nativebit.test." + uuid.uuid4().hex
+        binary = self.root / "program"
+        stub = self.root / "close.c"
+        stub.write_text('#include <stdio.h>\nvoid nb_launch_close(void) { FILE *f=fopen("events","a"); fputs("closed\\n",f); fclose(f); }')
+        subprocess.run(["clang", "-Wall", "-Werror", "-O2",
+                        CLI.with_name("test_update_mac.c"), stub, "-o", binary], check=True)
+        for bundle, name in [(self.live, "Old"), (candidate, "New")]:
+            contents = bundle / "Contents"
+            (contents / "MacOS").mkdir(parents=True)
+            program = contents / "MacOS" / name
+            program.write_bytes(binary.read_bytes())
+            program.chmod(0o755)
+            (contents / "Info.plist").write_bytes(plistlib.dumps(dict(
+                CFBundleExecutable=name, CFBundleIdentifier=app_id, CFBundlePackageType="APPL",
+                CFBundleShortVersionString="2.10.0" if name == "New" else "1.0.0")))
+        self.addCleanup(self.start, "clean")
+
+    def start(self, *args, status=0):
+        binary, = (self.live / "Contents/MacOS").iterdir()
+        run = subprocess.run([binary, *args], cwd=self.root, timeout=8, capture_output=True)
+        self.assertEqual(run.returncode, status, run.stderr)
+        return binary.name
+
+    def test_system_signature_and_expiry(self):
+        self.start("validate")
+        self.start("expired", self.stage)
+        self.assertTrue((self.live / "Contents/MacOS/Old").exists())
+        self.assertFalse(self.events.exists())
+
+    def test_restart_confirmation(self):
+        (self.root / "confirm").touch()
+        self.start("restart", self.stage)
+        self.assertEqual(self.events.read_text(), "closed\nnew\n")
+        self.assertFalse(self.stage.exists())
+        self.assertTrue((self.live / "Contents/MacOS/New").exists())
+
+    def test_early_exit_restores_and_preserves_higher_floor(self):
+        self.start("floor")
+        self.start("restart", self.stage)
+        self.assertEqual(self.events.read_text(), "closed\nnew\n2.10.3\n")
+        self.assertFalse(self.stage.exists())
+
+    def test_timeout_reaps_child_before_restoring(self):
+        (self.root / "hang").touch()
+        self.start("restart", self.stage)
+        self.assertEqual(self.events.read_text(), "closed\nnew\n2.10.0\n")
+        self.assertFalse(self.stage.exists())
+
+    def test_unattended_third_start_restores_before_main(self):
+        self.start("quit", self.stage)
+        self.assertFalse(self.events.exists())
+        self.start(status=17)
+        self.start(status=17)
+        self.start()
+        self.assertEqual(self.events.read_text(), "new\nnew\n2.10.0\n")
+        self.assertFalse(self.stage.exists())
+
+    def test_unattended_confirmation(self):
+        self.start("quit", self.stage)
+        self.assertTrue(self.stage.exists())
+        self.assertFalse(self.events.exists())
+        (self.root / "confirm").touch()
+        self.start()
+        self.assertFalse(self.stage.exists())
+        self.assertTrue((self.live / "Contents/MacOS/New").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

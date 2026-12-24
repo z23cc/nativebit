@@ -35,6 +35,9 @@ struct SignalWindowGroup {
   window_port : WindowPort?
   watchers : Array[() -> Bool]
   mut holds : Int32
+  mut approval : ((Bool) -> Bool)?
+  exits : Array[(Bool) -> Unit]
+  mut completed : Bool
   create : (WindowRequest) -> NativeWindowOps raise
   cancel_quit : (UInt64) -> Unit
   confirm_quit : (UInt64) -> Unit
@@ -44,7 +47,7 @@ struct SignalWindowGroup {
   mut highest : UInt32
   /// Open file dialogs: request id to `(window id, the window's file session serial)`.
   dialogs : Map[UInt64, (UInt32, UInt64)]
-  /// The vote in progress. `Pending(0)` is a window close (`scope`), without a platform token.
+  /// Token zero denotes a window close or a local app quit (scope zero).
   mut quit : QuitState
   /// What a pending vote closes: `0` for the whole group (an app quit), else the window whose
   /// close takes its guarded panels, or every window for the primary one.
@@ -88,6 +91,9 @@ pub fn SignalWindowGroup::new(
     window_port,
     watchers: [],
     holds: 0,
+    approval: None,
+    exits: [],
+    completed: false,
     create,
     cancel_quit,
     confirm_quit,
@@ -117,7 +123,7 @@ pub fn SignalWindowGroup::manager(
 
 ///|
 /// The vote in progress: `Pending(t)` for an app quit with token `t`, `Pending(0)` for a window
-/// close that takes other guarded windows with it.
+/// close or a local guarded quit.
 pub fn SignalWindowGroup::quit_state(self : SignalWindowGroup) -> QuitState {
   self.quit
 }
@@ -662,6 +668,15 @@ fn SignalWindowGroup::advance_quit(self : SignalWindowGroup) -> Unit {
       self.sweep_all()
     }
   }
+  if self.approval is Some(approve) {
+    self.approval = None
+    if approve(allowed) {
+      self.accept_quit(0UL)
+    } else {
+      self.end_vote()
+    }
+    return
+  }
   match (allowed, token) {
     (true, 0UL) => {
       if self.live(self.scope) is Some(e) {
@@ -908,7 +923,9 @@ pub fn SignalWindowGroup::flush(self : SignalWindowGroup) -> Unit {
     }
   }
   if !self.stopped && self.entries.is_empty() && self.quit is Pending(t) {
-    if t == 0UL {
+    if self.approval is Some(_) {
+      self.advance_quit()
+    } else if t == 0UL {
       self.scope = 0U
       self.queue.clear()
       let queued = self.queued_quit
@@ -956,6 +973,14 @@ pub fn SignalWindowGroup::finish(self : SignalWindowGroup) -> Unit {
     (self.cancel_quit)(t)
   }
   self.orphans.clear()
+  if self.approval is Some(decide) {
+    decide(false) |> ignore
+  }
+  self.approval = None
+  for f in self.exits {
+    f(self.completed)
+  }
+  self.exits.clear()
   self.quit = Idle
   self.scope = 0U
 }
@@ -1176,6 +1201,10 @@ pub fn SignalWindowManager::close(
 pub fn SignalWindowManager::request_quit(self : SignalWindowManager) -> Bool {
   let g = self.group
   guard g.in_turn() else { return false }
+  if g.approval is Some(decide) {
+    decide(false) |> ignore
+  }
+  g.approval = None
   match g.quit {
     Pending(t) if t != 0UL => g.accept_quit(t)
     Pending(_) =>

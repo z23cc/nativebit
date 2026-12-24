@@ -12,6 +12,9 @@ pub(all) enum Failure {
   Storage
   Integrity
   BadArchive
+  CodeSignature
+  Translocated
+  NotWritable
 }
 
 ///|

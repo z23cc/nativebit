@@ -11,7 +11,12 @@ priv struct Scenario {
 }
 
 ///|
-fn scenario() -> Scenario {
+fn scenario(
+  prepare? : (@updates.Offer, Bool) -> (Bool) -> Unit,
+  floor? : String,
+  now~ : () -> Int64 = () => 100L,
+  manifest~ : String = valid_manifest,
+) -> Scenario {
   let driver = @signal.SceneDriver::new(@signal.Graph::new())
   driver.mount_root(1UL).unwrap() |> ignore
   let scope = driver.root_scope()
@@ -21,44 +26,52 @@ fn scenario() -> Scenario {
   let stopped = []
   let removed = []
   let done = []
-  let client = @updates.connect(scope, {
-    pkg: packaged(),
-    now: () => 100L,
-    rollback: None,
-    verify: (_, data, _) => {
-      if data == @utf8.encode(valid_manifest) {
-        Ok(())
-      } else {
-        Err(BadSignature)
-      }
+  let client = @updates.connect(
+    scope,
+    {
+      pkg: packaged(),
+      now,
+      rollback: None,
+      verify: (_, data, _) => {
+        if data == @utf8.encode(manifest) {
+          Ok(())
+        } else {
+          Err(BadSignature)
+        }
+      },
+      send: (_, req, cb) => {
+        let n = calls.length()
+        calls.push(req)
+        events.push(cb)
+        Ok(() => stopped.push(n))
+      },
+      stage: (_, _) => {
+        Ok({
+          write: data => {
+            bytes.push(data)
+            true
+          },
+          finish: f => done.push(f),
+          discard: () => removed.push(1),
+        })
+      },
     },
-    send: (_, req, cb) => {
-      let n = calls.length()
-      calls.push(req)
-      events.push(cb)
-      Ok(() => stopped.push(n))
-    },
-    stage: (_, _) => {
-      Ok({
-        write: data => {
-          bytes.push(data)
-          true
-        },
-        finish: f => done.push(f),
-        discard: () => removed.push(1),
-      })
-    },
-  })
+    prepare?,
+    floor?,
+  )
   { client, calls, events, bytes, stopped, removed, done, scope, }
 }
 
 ///|
-fn Scenario::offer(self : Scenario) -> Unit {
+fn Scenario::offer(
+  self : Scenario,
+  manifest~ : String = valid_manifest,
+) -> Unit {
   self.client.check()
   let push = self.events.last().unwrap()
   push(Data(1UL, Head(200, [])))
   push(Data(2UL, Chunk(Bytes::make(128, 48))))
-  push(Data(3UL, Chunk(b"\n" + @utf8.encode(valid_manifest))))
+  push(Data(3UL, Chunk(b"\n" + @utf8.encode(manifest))))
   push(End(Ok(())))
 }
 
@@ -85,10 +98,7 @@ test "one feed, bounded chunks, staged identity and scope cleanup" {
   receive(End(Ok(())))
   assert_eq(f.bytes, [b"1234", b"567890"])
   assert_true(f.client.state() is Downloading(10, 10))
-  let next = @updates.Package::read(
-    b"{\"identifier\":\"dev.app\",\"version\":\"2.10.0\",\"feed\":\"https://app.test/v2\",\"target\":\"macos-arm64\",\"publicKey\":\"0400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
-  ).unwrap()
-  f.done[0](Ok(next))
+  f.done[0](Ok(next_package()))
   assert_true(f.client.state() is Ready(_))
   assert_true(f.removed.is_empty())
   f.scope.dispose()
@@ -139,4 +149,70 @@ test "short, overlong and foreign package fail closed" {
     }
     assert_eq(f.removed, [1])
   }
+}
+
+///|
+test "scheduled installs honor expiry, disposal at teardown, cancellation and abnormal exit" {
+  for mode in ["quit", "restart", "cancel", "abort", "expired"] {
+    let actions = []
+    let mut now = 100L
+    let manifest = valid_manifest.replace(old="}", new=",\"expires\":101}")
+    let f = scenario(
+      prepare=(_, restart) => accepted => actions.push((restart, accepted)),
+      now=() => now,
+      manifest~,
+    )
+    f.offer(manifest~)
+    f.client.download()
+    let push = f.events[1]
+    push(Data(1UL, Head(200, [])))
+    push(Data(2UL, Chunk(b"1234567890")))
+    push(End(Ok(())))
+    f.done[0](Ok(next_package()))
+    assert_true(f.client.state() is Ready(_))
+    @signal_desktop.drive(
+      m => {
+        if mode == "restart" {
+          assert_true(f.client.install_and_restart(m))
+        } else {
+          assert_true(f.client.install_on_quit(m))
+        }
+        assert_false(f.client.install_on_quit(m))
+        if mode == "cancel" {
+          f.client.cancel()
+        }
+        if mode == "expired" {
+          now = 101L
+        }
+        f.scope.dispose()
+        if mode == "abort" {
+          fail("forced abort")
+        }
+      },
+      create=_ => abort("unexpected window"),
+      poll=(_, _) => abort("unexpected poll"),
+      ack=_ => (),
+      cancel_quit=_ => abort("unexpected token"),
+    ) catch {
+      e => if mode != "abort" { raise e }
+    }
+    assert_eq(actions, [
+      (mode == "restart", mode == "quit" || mode == "restart"),
+    ])
+  }
+}
+
+///|
+test "persisted rollback suppresses an otherwise valid offer" {
+  let f = scenario(floor="2.11.0")
+  defer f.scope.dispose()
+  f.offer()
+  assert_true(f.client.state() is Nothing)
+}
+
+///|
+fn next_package() -> @updates.Package {
+  @updates.Package::read(
+    b"{\"identifier\":\"dev.app\",\"version\":\"2.10.0\",\"feed\":\"https://app.test/v2\",\"target\":\"macos-arm64\",\"publicKey\":\"0400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\"}",
+  ).unwrap()
 }

@@ -1,27 +1,41 @@
 #import "nb_internal.h"
 #import <AVFoundation/AVFoundation.h>
+#import <CoreImage/CoreImage.h>
 #include <dlfcn.h>
 
 // Resolve even the CoreVideo keys lazily. Linking the host archive without the
 // player must require neither the decoder nor its dependent frameworks.
 static Class playerClass, itemClass, outputClass;
-static CFStringRef formatKey, metalKey, ioKey;
+static NSDictionary *settings;
 static IOSurfaceRef (*surfaceOf)(CVPixelBufferRef);
 static size_t (*widthOf)(CVPixelBufferRef), (*heightOf)(CVPixelBufferRef);
+
+static NSString *videoKey(void *library, const char *symbol) {
+  CFStringRef *key = dlsym(library, symbol);
+  return key ? (__bridge NSString *)*key : nil;
+}
 
 static BOOL loadVideo(void) {
   static dispatch_once_t once;
   dispatch_once(&once, ^{
-    if (!dlopen("/System/Library/Frameworks/AVFoundation.framework/AVFoundation", RTLD_NOW)) return;
+    void *av = dlopen("/System/Library/Frameworks/AVFoundation.framework/AVFoundation", RTLD_NOW);
+    if (!av) return;
     void *cv = dlopen("/System/Library/Frameworks/CoreVideo.framework/CoreVideo", RTLD_NOW);
     if (!cv) return;
     CFStringRef *format = dlsym(cv, "kCVPixelBufferPixelFormatTypeKey");
     CFStringRef *metal = dlsym(cv, "kCVPixelBufferMetalCompatibilityKey");
     CFStringRef *io = dlsym(cv, "kCVPixelBufferIOSurfacePropertiesKey");
     if (!format || !metal || !io) return;
-    formatKey = *format;
-    metalKey = *metal;
-    ioKey = *io;
+    NSString *color = videoKey(av, "AVVideoColorPropertiesKey");
+    NSString *primaries = videoKey(av, "AVVideoColorPrimariesKey");
+    NSString *transfer = videoKey(av, "AVVideoTransferFunctionKey");
+    NSString *matrix = videoKey(av, "AVVideoYCbCrMatrixKey");
+    if (!color || !primaries || !transfer || !matrix) return;
+    settings = @{
+      (__bridge NSString *)*format: @(kCVPixelFormatType_32BGRA),
+      (__bridge NSString *)*metal: @YES, (__bridge NSString *)*io: @{},
+      color: @{primaries: @"ITU_R_709_2", transfer: @"ITU_R_709_2", matrix: @"ITU_R_709_2"}
+    };
     surfaceOf = dlsym(cv, "CVPixelBufferGetIOSurface");
     widthOf = dlsym(cv, "CVPixelBufferGetWidth");
     heightOf = dlsym(cv, "CVPixelBufferGetHeight");
@@ -49,6 +63,9 @@ static BOOL loadVideo(void) {
 @property(nonatomic) BOOL sought;
 @property(nonatomic) BOOL deferred;
 @property(nonatomic) double target;
+@property(nonatomic) CGAffineTransform transform;
+@property(nonatomic, strong) CIContext *context;
+@property(nonatomic, strong) id<MTLTexture> oriented;
 @end
 @implementation NbVideo
 - (void)observeValueForKeyPath:(NSString *)key ofObject:(id)item
@@ -101,10 +118,7 @@ int64_t nb_video_open(int64_t app, const unichar *src, int32_t length) {
     v.app = (__bridge NbAppContext *)(void *)(uintptr_t)app;
     v.remote = !url.fileURL;
     AVPlayerItem *item = [itemClass playerItemWithURL:url];
-    v.output = [[outputClass alloc] initWithPixelBufferAttributes:@{
-      (__bridge NSString *)formatKey: @(kCVPixelFormatType_32BGRA),
-      (__bridge NSString *)metalKey: @YES, (__bridge NSString *)ioKey: @{}
-    }];
+    v.output = [[outputClass alloc] initWithOutputSettings:settings];
     if (!item || !v.output) return 0;
     [item addOutput:v.output];
     v.player = [playerClass playerWithPlayerItem:item];
@@ -183,8 +197,16 @@ int32_t nb_video_sample(int64_t h, double *out) {
     }
     if (v.buffer) {
       CVPixelBufferRef px = (__bridge CVPixelBufferRef)v.buffer;
-      out[0] = widthOf(px);
-      out[1] = heightOf(px);
+      CGSize size = item.presentationSize;
+      out[0] = size.width > 0 ? round(size.width) : widthOf(px);
+      out[1] = size.height > 0 ? round(size.height) : heightOf(px);
+      v.transform = CGAffineTransformIdentity;
+      for (AVPlayerItemTrack *track in item.tracks) {
+        if (track.enabled && [track.assetTrack.mediaType isEqual:@"vide"]) {
+          v.transform = track.assetTrack.preferredTransform;
+          break;
+        }
+      }
       out[5] = 1;
     } else if (item.presentationSize.width > 0) {
       out[0] = item.presentationSize.width;
@@ -194,6 +216,43 @@ int32_t nb_video_sample(int64_t h, double *out) {
     }
     return 0;
   }
+}
+
+// Render only non-square pixels and transformed tracks through Core Image.
+// Shared surface slots are blit destinations, not render targets.
+static id<MTLTexture> displayTexture(NbVideo *v, id<MTLTexture> src, id<MTLTexture> dst,
+                                     id<MTLCommandBuffer> cb) {
+  CGAffineTransform t = v.transform;
+  if (src.width == dst.width && src.height == dst.height && CGAffineTransformIsIdentity(t)) return src;
+  if (!v.context) {
+    void *ci = dlopen("/System/Library/Frameworks/CoreImage.framework/CoreImage", RTLD_NOW);
+    NSString *working = ci ? videoKey(ci, "kCIContextWorkingColorSpace") : nil;
+    if (!working) return nil;
+    // AVFoundation has already converted into display RGB. Transform only the geometry.
+    v.context = [NSClassFromString(@"CIContext") contextWithMTLDevice:dst.device
+                                                            options:@{working: NSNull.null}];
+  }
+  if (!v.oriented || v.oriented.width != dst.width || v.oriented.height != dst.height) {
+    MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+        width:dst.width height:dst.height mipmapped:NO];
+    desc.storageMode = MTLStorageModePrivate;
+    desc.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget;
+    v.oriented = [dst.device newTextureWithDescriptor:desc];
+  }
+  id<MTLTexture> raw = [src newTextureViewWithPixelFormat:MTLPixelFormatBGRA8Unorm];
+  if (!raw) return nil;
+  CIImage *image = [NSClassFromString(@"CIImage") imageWithMTLTexture:raw options:nil];
+  if (!image || !v.context || !v.oriented) return nil;
+  image = [image imageByApplyingTransform:t];
+  CGRect rect = image.extent;
+  if (CGRectIsEmpty(rect)) return nil;
+  image = [image imageByApplyingTransform:CGAffineTransformMakeTranslation(-rect.origin.x, -rect.origin.y)];
+  image = [image imageByApplyingTransform:CGAffineTransformMakeScale(dst.width / rect.size.width,
+                                                                     dst.height / rect.size.height)];
+  CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  [v.context render:image toMTLTexture:v.oriented commandBuffer:cb bounds:image.extent colorSpace:rgb];
+  CGColorSpaceRelease(rgb);
+  return [v.oriented newTextureViewWithPixelFormat:dst.pixelFormat];
 }
 
 int32_t nb_video_place(int64_t h, uint32_t sid, uint32_t gen) {
@@ -215,10 +274,11 @@ int32_t nb_video_place(int64_t h, uint32_t sid, uint32_t gen) {
     }
     int32_t ok = nb_apple_write_gpu((int64_t)(uintptr_t)(__bridge void *)app,
         sid, gen, NB_SURFACE_STORAGE_SHARED, ^BOOL(id<MTLCommandBuffer> cb, id<MTLTexture> dst) {
-          if (src.width != dst.width || src.height != dst.height) return NO;
+          id<MTLTexture> display = displayTexture(v, src, dst, cb);
+          if (!display) { v.failed = YES; return NO; }
           id<MTLBlitCommandEncoder> enc = [cb blitCommandEncoder];
           if (!enc) return NO;
-          [enc copyFromTexture:src toTexture:dst];
+          [enc copyFromTexture:display toTexture:dst];
           [enc endEncoding];
           [cb addCompletedHandler:^(__unused id<MTLCommandBuffer> done) { (void)held; }];
           return YES;

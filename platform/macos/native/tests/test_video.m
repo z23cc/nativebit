@@ -11,6 +11,32 @@ int32_t nb_video_place(int64_t, uint32_t, uint32_t);
 int32_t nb_video_changed(int64_t, int32_t);
 void nb_video_close(int64_t);
 
+static void fixture(int64_t app, NSString *path, double t, int w, int height, const int samples[][5]) {
+  unichar raw[1024];
+  assert(path.length <= 1024);
+  [path getCharacters:raw range:NSMakeRange(0, path.length)];
+  int64_t h = nb_video_open(app, raw, (int32_t)path.length);
+  assert(h);
+  nb_video_control(h, 0, 0, 1);
+  nb_video_seek(h, 1, t);
+  double out[8] = {};
+  for (int i = 0; i < 400 && !out[4]; ++i) {
+    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    if (nb_video_changed(h, 10000)) assert(!nb_video_sample(h, out));
+  }
+  fprintf(stderr, "%s: %.0fx%.0f picture=%.0f\n", path.lastPathComponent.UTF8String, out[0], out[1], out[5]);
+  assert(out[4] == 1);
+  if (w) {
+    assert(out[5] == 1 && out[0] == w && out[1] == height);
+    uint32_t s[2];
+    assert(nb_host_surface_create(app, w, height, NB_SURFACE_STORAGE_SHARED, s));
+    assert(nb_video_place(h, s[0], s[1]));
+    assert(check_video_pixels(app, s, samples, 2));
+    nb_host_surface_destroy(app, s[0], s[1]);
+  } else assert(!out[5]);
+  nb_video_close(h);
+}
+
 int main(void) {
   @autoreleasepool {
     int64_t app = nb_host_app_create();
@@ -58,6 +84,18 @@ int main(void) {
     }
     nb_video_close(h);
     nb_host_surface_destroy(app,s[0],s[1]);
+    NSString *dir = NSProcessInfo.processInfo.environment[@"NB_VIDEO_FIXTURES"];
+    if (dir) {
+      const int portrait[][5] = {{30,30,249,2,251}, {290,150,252,1,0}};
+      const int wide[][5] = {{30,150,254,0,0}, {290,30,0,255,255}};
+      const int hdr[][5] = {{30,30,189,47,36}, {290,150,189,47,36}};
+      fixture(app, [dir stringByAppendingPathComponent:@"audioonly.m4a"], 1, 0, 0, NULL);
+      fixture(app, [dir stringByAppendingPathComponent:@"latevideo.mp4"], 0.5, 0, 0, NULL);
+      fixture(app, [dir stringByAppendingPathComponent:@"shortvideo.mp4"], 4, 0, 0, NULL);
+      fixture(app, [dir stringByAppendingPathComponent:@"rotated.mp4"], 0.5, 180, 320, portrait);
+      fixture(app, [dir stringByAppendingPathComponent:@"anamorphic.mp4"], 0.5, 640, 180, wide);
+      fixture(app, [dir stringByAppendingPathComponent:@"hlgc.mp4"], 0.5, 320, 180, hdr);
+    }
     nb_host_app_destroy(app);
     puts("AVPlayer offscreen frame and latest paused seek passed");
   }

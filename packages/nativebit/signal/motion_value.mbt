@@ -33,6 +33,9 @@ struct MotionValue {
   bindings : Array[MotionBinding]
   mut x : Double
   mut start : UInt64
+  mut due : UInt64
+  mut interval : UInt64
+  mut speed : Double
   mut track : @engine.MotionTrack?
   mut done : ((MotionEnd) -> Unit)?
   mut terminal : Bool
@@ -74,23 +77,26 @@ fn WorkbenchExt::motion_book(self : WorkbenchExt) -> MotionBook {
       let still = self.motion_still()
       for v in values {
         if v.track is Some(t) {
-          if !still && now < v.start {
-            let wait = v.start - now
-            if delay == 0UL || wait < delay {
-              delay = wait
+          if still || now >= v.due {
+            let elapsed = if still {
+              0xffff_ffff_ffff_ffffUL
+            } else {
+              now - v.start
             }
-          } else {
-            let (x, _, finished) = t.sample(
-              if still {
-                0xffff_ffff_ffff_ffffUL
-              } else {
-                now - v.start
-              },
-            )
+            let (x, speed, finished) = t.sample(elapsed)
             v.x = x
+            v.speed = speed
             v.terminal = finished
-            if !finished {
+            if !finished && v.interval > 0UL {
+              let wait = t.next_delay_ns(elapsed, v.interval)
+              v.due = now + wait.min(0xffff_ffff_ffff_ffffUL - now)
+            }
+          }
+          if !v.terminal {
+            if v.due <= now {
               m.wake = true
+            } else if delay == 0UL || v.due - now < delay {
+              delay = v.due - now
             }
           }
         }
@@ -111,7 +117,10 @@ fn WorkbenchExt::motion_book(self : WorkbenchExt) -> MotionBook {
       }
       // Already inside the frame, so arm against this clock without waiting another frame.
       if delay > 0UL {
-        timer.state = Due(d.frame_ms() + (delay + 999_999UL) / 1_000_000UL)
+        timer.state = Due(
+          d.frame_ms() +
+          (d.frame_ns % 1_000_000UL + delay + 999_999UL) / 1_000_000UL,
+        )
       }
     },
   }
@@ -190,6 +199,9 @@ pub fn WorkbenchExt::motion_value(
     owner,
     x,
     start: 0UL,
+    due: 0UL,
+    interval: 0UL,
+    speed: 0,
     track: None,
     done: None,
     bindings: [],
@@ -225,17 +237,27 @@ fn MotionValue::start_track(
   track : @engine.MotionTrack?,
   delay : Int32,
   done : ((MotionEnd) -> Unit)?,
-) -> Unit {
+  max_fps : Int32?,
+) -> Bool {
+  let interval = match max_fps {
+    Some(hz) if hz > 0 => 999_999_999UL / hz.to_uint64() + 1UL
+    Some(_) => return false
+    None => 0UL
+  }
   self.end(Interrupted)
   self.x = x
   let now = (self.ext.clock)()
   let wait = delay.to_uint64() * 1_000_000UL
   self.start = now + wait.min(0xffff_ffff_ffff_ffffUL - now)
+  self.due = self.start
+  self.interval = interval
+  self.speed = 0
   self.track = track
   self.done = done
   if self.ext.motion is Some(m) {
     m.wake = true
   }
+  true
 }
 
 ///|
@@ -246,6 +268,9 @@ pub fn MotionValue::read(self : MotionValue) -> (Double, Double) {
   let still = self.ext.motion_still()
   if !still && now < self.start {
     return (self.x, 0)
+  }
+  if !still && now < self.due {
+    return (self.x, self.speed)
   }
   let (x, v, _) = t.sample(
     if still {
@@ -265,6 +290,7 @@ pub fn MotionValue::to(
   target : Double,
   curve : @engine.Curve,
   delay_ms~ : Int32 = 0,
+  max_fps? : Int32,
   done? : (MotionEnd) -> Unit,
 ) -> Bool {
   guard self.live && delay_ms >= 0 else { return false }
@@ -282,8 +308,7 @@ pub fn MotionValue::to(
     is Some(t) else {
     return false
   }
-  self.start_track(x, Some(t), delay_ms, done)
-  true
+  self.start_track(x, Some(t), delay_ms, done, max_fps)
 }
 
 ///|
@@ -293,6 +318,7 @@ pub fn MotionValue::coast(
   min~ : Double,
   max~ : Double,
   speed? : Double,
+  max_fps? : Int32,
   done? : (MotionEnd) -> Unit,
 ) -> Bool {
   guard self.live else { return false }
@@ -300,8 +326,7 @@ pub fn MotionValue::coast(
   guard @engine.MotionTrack::coast(x, speed.unwrap_or(v), min, max) is Some(t) else {
     return false
   }
-  self.start_track(x, Some(t), 0, done)
-  true
+  self.start_track(x, Some(t), 0, done, max_fps)
 }
 
 ///|
@@ -312,8 +337,7 @@ pub fn MotionValue::stop(self : MotionValue) -> Unit {
 ///|
 pub fn MotionValue::jump(self : MotionValue, x : Double) -> Bool {
   guard self.live && x.is_finite() else { return false }
-  self.start_track(x, None, 0, None)
-  true
+  self.start_track(x, None, 0, None, None)
 }
 
 ///|

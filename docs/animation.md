@@ -18,6 +18,12 @@ if ext.motion_value(sc, 0) is Some(v) {
 
 `to` 和 `coast` 可传 `done`。窗口接受终帧后报告 `Finished`，中途被替换、停止或跳转则报告 `Interrupted`。回调在下一次可见帧布局前执行一次。作用域销毁会取消回调和绑定。窗口隐藏时不请求动画帧，恢复后按经过的时间取样。开启减少动态效果后，下一帧直接到终点。
 
+## 阶梯与帧率
+
+`Timed(2000, Steps(6, JumpEnd))` 把两秒分成六段，每段末尾跳一次，段内速度为零。`JumpStart` 在每段开头跳，`JumpBoth` 在两端和分界点都跳，`JumpNone` 只在分界点跳。段数须为正，`JumpNone` 至少两段。关键帧和颜色插值也可用。穷举匹配 `Ease` 的代码须补上 `Steps`。
+
+`to`、`frames` 和 `coast` 接受正整数 `max_fps`。例如 `v.to(360, Timed(2000, Linear), max_fps=12)`。两次取样间保持位置和速度，其他动画可以继续。窗口按最近的取样时间唤醒，定时和关键帧动画按原定时间收尾。省略时逐帧取样。见 [Turns 页的两根指针](../apps/catalog/page_turns.mbt)。
+
 ## 关键帧与颜色
 
 ```moonbit

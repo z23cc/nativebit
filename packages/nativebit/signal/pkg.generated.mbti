@@ -657,12 +657,12 @@ pub(all) enum MotionEnd {
 type MotionValue
 pub fn MotionValue::bind(Self, NodeHandle, @engine.SpringProp, gain? : Double, bias? : Double) -> Bool
 pub fn MotionValue::bind_color(Self, NodeHandle, @engine.SpringProp, Array[(Double, @nativebit.Color, @engine.Ease)]) -> Bool
-pub fn MotionValue::coast(Self, min~ : Double, max~ : Double, speed? : Double, done? : (MotionEnd) -> Unit) -> Bool
-pub fn MotionValue::frames(Self, Array[(Int32, Double, @engine.Ease)], delay_ms? : Int32, plays? : Int32, alternate? : Bool, done? : (MotionEnd) -> Unit) -> Bool
+pub fn MotionValue::coast(Self, min~ : Double, max~ : Double, speed? : Double, max_fps? : Int32, done? : (MotionEnd) -> Unit) -> Bool
+pub fn MotionValue::frames(Self, Array[(Int32, Double, @engine.Ease)], delay_ms? : Int32, plays? : Int32, alternate? : Bool, max_fps? : Int32, done? : (MotionEnd) -> Unit) -> Bool
 pub fn MotionValue::jump(Self, Double) -> Bool
 pub fn MotionValue::read(Self) -> (Double, Double)
 pub fn MotionValue::stop(Self) -> Unit
-pub fn MotionValue::to(Self, Double, @engine.Curve, delay_ms? : Int32, done? : (MotionEnd) -> Unit) -> Bool
+pub fn MotionValue::to(Self, Double, @engine.Curve, delay_ms? : Int32, max_fps? : Int32, done? : (MotionEnd) -> Unit) -> Bool
 
 type NodeHandle
 pub fn NodeHandle::append(Self, Self) -> Bool

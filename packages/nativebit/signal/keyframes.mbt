@@ -8,6 +8,7 @@ pub fn MotionValue::frames(
   delay_ms~ : Int32 = 0,
   plays~ : Int32 = 1,
   alternate~ : Bool = false,
+  max_fps? : Int32,
   done? : (MotionEnd) -> Unit,
 ) -> Bool {
   guard self.live && delay_ms >= 0 else { return false }
@@ -15,8 +16,7 @@ pub fn MotionValue::frames(
   guard @engine.MotionTrack::frames(x, stops, plays~, alternate~) is Some(track) else {
     return false
   }
-  self.start_track(x, Some(track), delay_ms, done)
-  true
+  self.start_track(x, Some(track), delay_ms, done, max_fps)
 }
 
 ///|

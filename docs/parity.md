@@ -189,6 +189,7 @@ moon run --target native apps/catalog_mac
 |---|---|---|
 | 异步派生值与失败占位 | 有 | [async_value 和 async_view](actions.md#派生值与异步加载) 支持进度、取消、重试，刷新保留已有视图 |
 | 可写派生值 | 有 | [writable_memo](actions.md#派生值与异步加载) 允许手动赋值，来源变化后重新计算 |
+| 阶梯与帧率 | 有 | [Steps](animation.md#阶梯与帧率) 支持四种跳变位置。单次动画可用 `max_fps` 限帧，共用最近的唤醒时间。 |
 | 关键帧与布局动画 | 有 | [关键帧](animation.md#关键帧与颜色)支持分段缓动、重复、往返和颜色插值。[布局动画](animation.md#布局动画)支持位置与尺寸过渡、新增淡入。[普通节点退出](animation.md#退出)支持淡出与同键返回。 |
 | 共享元素动画 | 有 | [共享元素](animation.md#共享元素)使用同一图层内唯一的非零 `shared` 键，在导航页之间或同一弹窗内接续 |
 | 应用字体 | 有 | macOS、Windows、Web 支持[注册 TTF、OTF、WOFF、WOFF2 和已安装字体](text.md#应用字体)，含多个字重和可变字重。`FontSlices` 可按字符范围加载。枚举 `FontFamily` 新增 `App(_)`。用 `FontFace::with_settings` 为段落或片段选择 OpenType 特性和可变轴。Web 取决于浏览器对字体描述符的支持 |

@@ -896,10 +896,13 @@ test "only application text remains in Latin script across the catalog" {
       #|== turns ==
       #|Lean
       #|Turn
+      #|12 fps
       #|Volume
+      #|6 steps
       #|Lean 0°
       #|RECEIVED
       #|Turn -8°
+      #|Spin both
       #|Straighten
       #|On a spring
       #|Station Café
@@ -911,12 +914,14 @@ test "only application text remains in Latin script across the catalog" {
       #|Straighten a scan
       #|Requests per second
       #|Pictures and effects
+      #|Two seconds, one turn
       #|A card that says Scalable
       #|2 flat whites  ·  1 croissant
       #|What is on the card works where it shows.
       #|A new angle turns the arrow from where it is.
       #|Compare the original receipt with the corrected copy.
       #|They turn with the card, and a card can turn in another.
+      #|Compare six equal jumps with a sweep capped at 12 frames per second.
       #|== timeline ==
       #|Snap
       #|Undo

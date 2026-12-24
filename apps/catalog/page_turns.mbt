@@ -273,4 +273,62 @@ fn turns_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
       ui.turn(axis, () => -90.0)
     },
   )
+  d.section(
+    sc,
+    page,
+    "Two seconds, one turn",
+    "Compare six equal jumps with a sweep capped at 12 frames per second.",
+    body => {
+      let row = room(body, 8)
+      let hands = []
+      for i in 0..<2 {
+        let column = ui.surface(sc, row, layout={
+          ..@engine.LayoutStyle::default(),
+          direction: Column,
+          align_items: Center,
+          gap: 10,
+        })
+        let dial = sheet(column, 90, 90, 0, p => {
+          ..raised(p),
+          radius: @nb.Corners::all(45),
+        })
+        ui.strokes(
+          sc,
+          dial,
+          () => {
+            let ink = ui.palette.get().accent
+            [
+              @engine.Stroke::line(27, 29, 27, 4, width=4, color=ink).round_ends(),
+              @engine.Stroke::line(26, 29, 28, 29, width=9, color=ink).round_ends(),
+            ]
+          },
+          layout=sized(54, 58),
+        )
+        |> ignore
+        d.note(sc, column, () => if i == 0 { "6 steps" } else { "12 fps" })
+        if ui.driver.surface_ext().motion_value(sc, 0) is Some(v) {
+          v.bind(dial, Rotate) |> ignore
+          hands.push(v)
+        }
+      }
+      ui.button(
+        sc,
+        d.line(sc, body),
+        31241UL,
+        () => "Spin both",
+        () => {
+          for i, v in hands {
+            v.jump(0) |> ignore
+            if i == 0 {
+              v.to(360, Timed(2000, Steps(6, JumpEnd)), max_fps=3) |> ignore
+            } else {
+              v.to(360, Timed(2000, Linear), max_fps=12) |> ignore
+            }
+          }
+        },
+        primary=true,
+      )
+      |> ignore
+    },
+  )
 }

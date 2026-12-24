@@ -1,6 +1,8 @@
 ///|
 fn Ease::valid(self : Ease) -> Bool {
   match self {
+    Steps(n, JumpNone) => n >= 2
+    Steps(n, _) => n >= 1
     Bezier(a, b, c, d) =>
       a >= 0 && a <= 1 && c >= 0 && c <= 1 && b.is_finite() && d.is_finite()
     _ => true

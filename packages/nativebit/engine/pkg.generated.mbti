@@ -814,6 +814,7 @@ pub(all) enum Ease {
   Out
   InOut
   Bezier(Double, Double, Double, Double)
+  Steps(Int32, StepPosition)
 }
 
 #derive(Eq, @debug.Debug)
@@ -1295,6 +1296,7 @@ pub fn MotionRamp::new(Array[(Double, @nativebit.Color, Ease)]) -> Self?
 type MotionTrack
 pub fn MotionTrack::coast(Double, Double, Double, Double) -> Self?
 pub fn MotionTrack::frames(Double, Array[(Int32, Double, Ease)], plays? : Int32, alternate? : Bool) -> Self?
+pub fn MotionTrack::next_delay_ns(Self, UInt64, UInt64) -> UInt64
 pub fn MotionTrack::sample(Self, UInt64) -> (Double, Double, Bool)
 pub fn MotionTrack::to(Double, Double, Double, Curve) -> Self?
 
@@ -1978,6 +1980,13 @@ pub fn StateMask::focus_visible() -> Self
 pub fn StateMask::hover() -> Self
 pub fn StateMask::none() -> Self
 pub fn StateMask::or(Self, Self) -> Self
+
+pub(all) enum StepPosition {
+  JumpStart
+  JumpEnd
+  JumpBoth
+  JumpNone
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum StreamAdmit {

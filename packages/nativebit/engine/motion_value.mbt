@@ -1,10 +1,19 @@
 ///|
+pub(all) enum StepPosition {
+  JumpStart
+  JumpEnd
+  JumpBoth
+  JumpNone
+}
+
+///|
 pub(all) enum Ease {
   Linear
   In
   Out
   InOut
   Bezier(Double, Double, Double, Double)
+  Steps(Int32, StepPosition)
 }
 
 ///|
@@ -78,6 +87,19 @@ fn cubic(t : Double, a : Double, b : Double) -> (Double, Double) {
 ///|
 fn Ease::at(self : Ease, t : Double) -> (Double, Double) {
   match self {
+    Steps(count, position) => {
+      let n = count.to_double()
+      let step = (t * n).floor()
+      // Division can put an exact boundary just below its integer (29/100).
+      let i = if (step + 1) / n <= t { step + 1 } else { step }
+      let u = match position {
+        JumpStart => (i + 1) / n
+        JumpEnd => i / n
+        JumpBoth => (i + 1) / (n + 1)
+        JumpNone => i / (n - 1)
+      }
+      (u.min(1), 0)
+    }
     Linear => (t, 1)
     In => (t * t, 2 * t)
     Out => (t * (2 - t), 2 - 2 * t)
@@ -244,4 +266,25 @@ fn Scene::apply_motion_paint(
     self.grow_cull_reach(paint_reach_pt(next))
     st.candidate_paints[pack_stable_id(id)] = next
   }
+}
+
+///|
+/// Do not postpone the last frame of a fixed-duration track to the next tick.
+pub fn MotionTrack::next_delay_ns(
+  self : MotionTrack,
+  elapsed : UInt64,
+  interval : UInt64,
+) -> UInt64 {
+  let end = match self.travel {
+    Toward(Timed(ms, _)) => ms.to_uint64() * 1_000_000UL
+    Frames(stops, plays, _) if plays > 0UL => {
+      let pass = stops[stops.length() - 1].0.to_uint64() * 1_000_000UL
+      if plays > 0xffff_ffff_ffff_ffffUL / pass {
+        return interval
+      }
+      pass * plays
+    }
+    _ => return interval
+  }
+  (end - elapsed.min(end)).min(interval)
 }

@@ -78,7 +78,7 @@ Entries made with `SignalWebEntry::with_surfaces` or `SignalWebExtEntry::with_su
 - `host.surface_upload(surface_id: UInt32, surface_gen: UInt32, x: Int32, y: Int32, w: Int32, h: Int32, packed_bgra_u16: String) -> Int32`
   Replaces a rectangle with `w * h` premultiplied BGRA8 pixels, packed without row padding. JS converts them to straight RGBA for `putImageData`. The caller has checked the rectangle.
 - `host.surface_release(surface_id: UInt32, surface_gen: UInt32) -> Unit`
-- `host.device_scale() -> Double` reads `devicePixelRatio`, and `host.reduced_motion() -> Int32` whether `prefers-reduced-motion` asks for less. The host asks for a frame when that preference changes.
+- `host.device_scale() -> Double` reads `devicePixelRatio`, and `host.reduced_motion() -> Int32` whether `prefers-reduced-motion` asks for less. `host.reduced_transparency() -> Int32` says the same of `prefers-reduced-transparency`, and `0` where the browser does not know that query. The host asks for a frame when either preference changes.
 - `host.wake_after(ms: Int32) -> Unit` asks for a frame after `ms` milliseconds. Of several requests the earliest one counts, and disposing the host cancels it.
 - `host.frame_cost() -> Double` is how many milliseconds the page lately took to draw a frame, averaged over about five. A canvas that moves by itself redraws less often when that is long.
 
@@ -571,3 +571,42 @@ Use [connectHostViews](host_views.mjs) in `startApp` setup with a map of synchro
 Export `nb_wb_view_input(instance: i64, kind: i32, x: f32, y: f32)` and forward it to the current session’s `HostViews::native_input`. Kind 0 observes a primary press in canvas-relative CSS pixels. Kind 1 notifies focus without replaying it.
 
 The renderer checks the frame id, scale and isolated quad before painting. It applies the accepted coverage with destination-out in command order. Only a successful canvas commit publishes placement and hit regions. The real element stays in the mirror and the named Group owns it via `aria-owns`. Without this adapter the existing damage planner remains active.
+
+## 16. Backdrop blur
+
+A box with `PaintStyle.backdrop_blur_pt` sends one NBEX v1 entry of kind `5`. It
+needs capability bit `64` (`host_cap_backdrop_blur`, `NB_CAP_BACKDROP_BLUR`). A
+host without it is sent the flat `bg` alone, and so is one while the system asks
+for less transparency.
+
+The entry points at a `DRAW_QUAD_RANGE` of one quad with a width and a height
+above zero. The fill of that quad is `bg`, which a blur replaces.
+
+| Word | Content |
+|---|---|
+| `p0` | `f32` standard deviation in physical pixels, above `0` and at most `128`. |
+| `p1`..`p4` | Source: `x`, `y`, `w`, `h` in whole physical pixels, inside the viewport. |
+| `p5` | Step in the low half: `1`, `2`, `4`, `8` or `16`. Opacity above it, `0` to `65535`. |
+| `p6` | Tint, straight RGBA8 with red in the low byte. |
+| `p7`, `p8` | Key, low word first. |
+| `p9` | `0`. |
+
+- The inside of the quad shows what the packet drew up to this command, blurred
+  with a Gaussian, the tint over it, and both at the opacity. Corners, border,
+  shadow and clips stay as they are.
+- A host reads nothing outside the source, and past its edges the edge pixels
+  repeat. It averages the source by halves until a texel is `step` pixels wide,
+  blurs that and stretches it back. `x` and `y` are multiples of `step`, and the
+  deviation is at most `8 * step`. A host may choose a step of its own.
+- The averages are taken over sRGB values, as CSS does.
+- Two entries with the same key, deviation, source and step show the same
+  pixels, in one packet or in two that follow each other. The host then keeps
+  the last result, also when the tint, the opacity or the quad changed.
+- A packet has at most four entries and two viewport areas of source. A host
+  checks every rule before it draws and answers `UnsupportedFeature` to an entry
+  that breaks one, as for a fill.
+- Canvas repaints the whole source when anything in it changed. When the canvas
+  cannot be read, because the page drew an image of another origin on it, the
+  quad shows its fill.
+- No entry is sent for a panel whose source touches a view of section 15: the
+  packet holds a hole there and not what the view shows.

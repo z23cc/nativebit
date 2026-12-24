@@ -67,7 +67,7 @@ for picture in svg.pictures {
 }
 ```
 
-没有交回像素的图片留空。
+没有交回像素的图片留空。解码时缩小过的图片要用 `picture.set(bitmap, size=(宽, 高))` 传入文件里的原尺寸，布局以它为准。
 
 ### 分段绘制与上限
 

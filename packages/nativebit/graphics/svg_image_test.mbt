@@ -288,6 +288,101 @@ test "a picture inside of an SVG is decoded by the host" {
 }
 
 ///|
+fn with_png(w : Int32, h : Int32, box : String, place : String) -> String {
+  let png = @base64.encode(small_png(w, h))
+  "<svg viewBox='0 0 \{box}'><image \{place} href='data:image/png;base64,\{png}'/></svg>"
+}
+
+///|
+test "other bytes for a key end all that was begun for the old ones, whenever they come" {
+  let png = small_png(8, 4)
+  let plain = @utf8.encode(RedAndBlue)
+  let nested = @utf8.encode(with_png(6, 3, "20 10", "width='20' height='10'"))
+  let big = @utf8.encode(
+    "<svg viewBox='0 0 30 10'><rect width='30' height='10'/></svg>",
+  )
+  for
+    pair in [
+      (plain, png, 8),
+      (nested, png, 8),
+      (png, plain, 20),
+      (png, nested, 20),
+      (plain, big, 30),
+      (nested, big, 30),
+    ] {
+    let (old, new, width) = pair
+    for frames in 0..<=8 {
+      for held in [false, true] {
+        let w = svg_window()
+        let cache = w.ui.driver.image_cache()
+        cache.put("k", old)
+        if held {
+          w.images.hold()
+        }
+        let (node, status) = w.show(2, () => Key("k"), () => (40, 40))
+        for _ in 0..<frames {
+          draw_frame(w.ui)
+        }
+        cache.put("k", new)
+        assert_eq(w.images.open_count(), 0)
+        w.images.finish()
+        for _ in 0..<40 {
+          draw_frame(w.ui)
+          // The size of the old file is gone with it.
+          assert_true(
+            status()
+            is (Loading(None)
+            | Loading(Some({ width_px: 8, .. }))
+            | Loading(Some({ width_px: 20, .. }))
+            | Loading(Some({ width_px: 30, .. }))
+            | Shown(_)),
+          )
+          if status() is (Loading(Some(info)) | Shown(info)) {
+            assert_eq(info.width_px, width)
+          }
+        }
+        assert_true(status() is Shown(_))
+        assert_true(w.surface(node) is Some(_))
+        assert_false(w.ui.driver.pictures_pending())
+        assert_false(w.ui.driver.ext_needs_frame())
+        assert_eq(
+          (w.pixels.live_count(), cache.length(), w.images.open_count()),
+          (1, 1, 0),
+        )
+      }
+    }
+  }
+}
+
+///|
+test "a picture inside of an SVG is decoded once for all sizes, and has its own size" {
+  let w = svg_window()
+  let size = w.root.scope().signal(40.0F)
+  let svg = with_png(3000, 300, "3000 300", "")
+  let (node, status) = w.show(2, () => data("a", svg), () => (size.get(), 20))
+  for side in [40, 60, 80, 100] {
+    size.set(Float::from_int(side))
+    ignore(w.settle())
+    assert_true(status() is Shown({ width_px: 3000, height_px: 300, .. }))
+    let s = w.surface(node).unwrap()
+    // The bitmap is smaller than the picture, and still covers all of its place.
+    assert_eq(w.pixels.pixel(s, side - 1, 1).unwrap().3, b'\xff')
+    w.images.fail_with(Some(OutOfMemory))
+  }
+  assert_eq(w.images.decode_count(), 1)
+  // What is kept for the next size counts, and goes with the last node.
+  let cache = w.ui.driver.image_cache()
+  assert_true(cache.used_bytes() > 2048L * 205L * 4L)
+  // One that never had its picture says so, and does not try again in every frame.
+  let (_, status) = w.show(3, () => data("b", svg + " "), () => (40, 20))
+  ignore(w.settle())
+  assert_eq(status(), Failed(OutOfMemory))
+  node.scope().dispose()
+  ignore(w.settle())
+  assert_true(cache.used_bytes() < 100_000L)
+}
+
+///|
 test "text comes from the fonts of the host" {
   let w = svg_window()
   let svg = "<svg viewBox='0 0 20 10'><text y='10' font-size='20'>a</text></svg>"

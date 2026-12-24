@@ -7,11 +7,18 @@ pub struct SvgPicture {
   mime : String
   bytes : Bytes
   priv mut bitmap : Bitmap?
+  priv mut size : (Int32, Int32)
 }
 
 ///|
-pub fn SvgPicture::set(p : SvgPicture, bitmap : Bitmap) -> Unit {
+/// `size` is the size of the picture in its file, for a bitmap that was scaled down.
+pub fn SvgPicture::set(
+  p : SvgPicture,
+  bitmap : Bitmap,
+  size~ : (Int32, Int32) = (bitmap.width_px, bitmap.height_px),
+) -> Unit {
   p.bitmap = Some(bitmap)
+  p.size = size
 }
 
 ///|
@@ -91,7 +98,7 @@ fn Builder::picture(b : Builder, n : Node) -> Picture? raise SvgError {
   if mime
     is ("image/png" | "image/jpeg" | "image/jpg" | "image/gif" | "image/webp") ||
     !is_markup(bytes) {
-    let picture : SvgPicture = { mime, bytes, bitmap: None, }
+    let picture : SvgPicture = { mime, bytes, bitmap: None, size: (0, 0), }
     b.pictures.push(picture)
     return Some(Pixels(picture))
   }
@@ -129,8 +136,8 @@ fn is_markup(bytes : Bytes) -> Bool {
 /// The size of the image, the area for it and the space of its pixels or units in that area.
 fn Node::image_place(n : Node) -> (VectorRect, VectorRect, Affine)? {
   let (w, h) = match n.picture {
-    Some(Pixels({ bitmap: Some(b), .. })) =>
-      (b.width_px.to_double(), b.height_px.to_double())
+    Some(Pixels({ bitmap: Some(_), size, .. })) =>
+      (size.0.to_double(), size.1.to_double())
     Some(Drawing(svg)) => (svg.width, svg.height)
     _ => return None
   }
@@ -216,6 +223,12 @@ fn SvgJob::bitmap(
   for contour in c.flat(p) {
     ignore(c.add_edges(contour.points))
   }
-  let s = c.shape(NonZero, bitmap_shader(b, size, size, filter, inv))
+  let all : VectorRect = {
+    x: 0,
+    y: 0,
+    w: b.width_px.to_double(),
+    h: b.height_px.to_double(),
+  }
+  let s = c.shape(NonZero, bitmap_shader(b, all, size, filter, inv))
   j.shape_rows(c, s, s.top)
 }

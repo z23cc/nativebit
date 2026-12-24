@@ -77,6 +77,8 @@ priv struct ImageFile {
   mut header : @engine.ImageHeader?
   /// It could not be loaded, or is no picture.
   mut error : @engine.ImageError?
+  /// Counts the bytes given for it. An entry belongs to the edition it was made for.
+  mut edition : Int32
   entries : Array[ImageEntry]
 }
 
@@ -111,6 +113,7 @@ priv struct Playback {
 
 ///|
 priv struct ImageEntry {
+  edition : Int32
   max_side : Int32
   /// An SVG drawn for one size. The entry a node starts with only finds out the size of the file.
   drawn : Bool
@@ -285,7 +288,7 @@ fn ImageFile::cost(self : ImageFile) -> Int64 {
 ///|
 fn ImageEntry::cost(self : ImageEntry) -> Int64 {
   match self.surface {
-    Some(s) => s.cost
+    Some(s) => s.cost + self.ticket.map_or(0L, t => t.images.kept_bytes(t.id))
     None => 0L
   }
 }
@@ -307,6 +310,7 @@ fn ImageCache::file(self : ImageCache, key : String) -> ImageFile {
     bytes: None,
     header: None,
     error: None,
+    edition: 0,
     entries: [],
   }
   self.files[file.serial] = file
@@ -353,7 +357,7 @@ fn ImageFile::info(self : ImageFile) -> ImageInfo? {
   if self.is_svg() {
     return self.entries
       .iter()
-      .find_first(e => e.info is Some(_))
+      .find_first(e => e.edition == self.edition && e.info is Some(_))
       .bind(e => e.info)
   }
   guard self.header is Some(header) &&
@@ -369,16 +373,16 @@ fn ImageFile::is_svg(self : ImageFile) -> Bool {
 }
 
 ///|
-/// Every entry back to before its first decode.
+/// Ends everything that was started for the bytes so far. The nodes of the old entries take a new
+/// one with their next layout.
 fn ImageCache::restart(self : ImageCache, file : ImageFile) -> Unit {
   file.asking = false
-  if file.is_svg() {
-    for entry in file.entries {
-      entry.info = None
-    }
-  }
-  for entry in file.entries {
+  file.edition = file.edition + 1
+  file.entries.retain(entry => {
     self.give_back(entry)
+    !entry.uses.is_empty()
+  })
+  for entry in file.entries {
     entry.shown = false
     entry.error = None
     entry.info = file.info()
@@ -393,12 +397,15 @@ fn ImageCache::entry(
   drawn~ : Bool = false,
 ) -> ImageEntry {
   for entry in file.entries {
-    if entry.max_side == max_side && entry.drawn == drawn {
+    if entry.edition == file.edition &&
+      entry.max_side == max_side &&
+      entry.drawn == drawn {
       return entry
     }
   }
   self.clock = self.clock + 1UL
   let entry : ImageEntry = {
+    edition: file.edition,
     max_side,
     drawn,
     info: file.info(),
@@ -456,6 +463,7 @@ fn ImageFile::status(self : ImageFile, entry : ImageEntry) -> ImageStatus {
 /// may be shown next, `-1` for nothing. Lower goes first.
 fn ImageFile::wants(self : ImageFile, entry : ImageEntry) -> Int32 {
   guard self.bytes is Some(_) &&
+    entry.edition == self.edition &&
     self.error is None &&
     entry.error is None &&
     !(entry.ticket is Some({ taken: false, .. })) else {
@@ -726,6 +734,10 @@ fn ImageCache::finish(
 ) -> Unit {
   let (w, h, full) = match ticket.images.poll(ticket.id) {
     Pending => return
+    Failed(OutOfMemory) => {
+      self.refuse(entry, host)
+      return
+    }
     Failed(error) => {
       entry.close_ticket()
       entry.error = Some(error)
@@ -765,7 +777,8 @@ fn ImageCache::finish(
   entry.shown = true
   entry.play = Playback::start()
   ticket.taken = true
-  if frames == 1 {
+  // What it keeps is wanted again for the same SVG in another size.
+  if frames == 1 && ticket.images.kept_bytes(ticket.id) == 0L {
     entry.close_ticket()
   }
 }
@@ -1368,16 +1381,17 @@ fn ImageView::has_side(self : ImageView, side : Int32) -> Bool {
 /// Asks for an SVG in the size it is shown at, and changes to that once it is there.
 fn ImageView::resize(self : ImageView, d : SceneDriver) -> Unit {
   guard self.shows is Some((file, entry)) else { return }
-  if !file.is_svg() {
+  if entry.edition != file.edition {
+    let base = self.cache.entry(file, self.max_side)
+    self.use_.ahead = self.ahead
+    base.uses.push(self.use_)
+    self.drop_next()
     self.side = 0
-    // Another file came for the key.
-    if entry.drawn {
-      let base = self.cache.entry(file, self.max_side)
-      base.uses.push(self.use_)
-      self.drop_next()
-      self.shows = Some((file, base))
-      self.cache.unwatch(file, entry, self.use_)
-    }
+    self.shows = Some((file, base))
+    self.cache.unwatch(file, entry, self.use_)
+    return
+  }
+  if !file.is_svg() {
     return
   }
   let side = self.wanted_side(d)
@@ -1470,6 +1484,7 @@ fn ImageView::stale(
   host : SurfaceHost?,
 ) -> Bool {
   let use_ = self.use_
+  (self.shows is Some((file, entry)) && entry.edition != file.edition) ||
   self.sight(d, host) != (use_.visible, use_.sizes, use_.moving) ||
   self.wanted_side(d) != self.side ||
   !self.has_side(self.side) ||

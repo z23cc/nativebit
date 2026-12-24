@@ -127,10 +127,19 @@ fn is_svg(b : Bytes) -> Bool {
     at = at + 1
   }
   guard at < b.length() && b[at] == b'<' else { return false }
+  // Where a name began that may be the prefix of an `svg`.
+  let mut name = false
   for i in at..<b.length().min(at + 4096) {
-    if b[i] == b'<' &&
-      (has_tag(b, i, b"<svg") || has_tag(b, i, b"<!DOCTYPE svg")) {
+    if (b[i] == b'<' || (name && b[i] == b':')) && has_tag(b, i + 1, b"svg") {
       return true
+    }
+    if b[i] == b'<' {
+      if has_tag(b, i, b"<!DOCTYPE svg") {
+        return true
+      }
+      name = true
+    } else if b[i] <= b' ' || b[i] is (b'>' | b'/' | b'!' | b'?' | b':') {
+      name = false
     }
   }
   false
@@ -360,7 +369,7 @@ pub(open) trait ImagePort {
   /// orientation says, scaled down so that neither side is over `max_side`.
   fn decode(Self, Int32, frame~ : Int32, max_side~ : Int32) -> Unit
   fn poll(Self, Int32) -> ImagePoll
-  /// A copy of the finished picture; `None` when there is none.
+  /// A copy of the finished picture, or the only one: ask once. `None` when there is none.
   fn pixels(Self, Int32) -> PixelBuffer?
   /// Writes the finished picture into `surface`, which has its size, without a
   /// copy in between. `false` when the host cannot; `pixels` is used then.
@@ -372,6 +381,8 @@ pub(open) trait ImagePort {
   /// Works on the SVG files that are pending for about so many milliseconds, on a host that draws
   /// them on the UI thread.
   fn work(Self, Int32) -> Unit = _
+  /// The bytes of the pictures inside of an SVG that its open ticket keeps, for the next size.
+  fn kept_bytes(Self, Int32) -> Int64 = _
   /// Ends the ticket, cancelling what it decodes.
   fn close(Self, Int32) -> Unit
   /// Wakes the window in `ms`, on a host whose loop does not wait for the
@@ -397,6 +408,11 @@ impl ImagePort with fn draws_svg(_) {
 ///|
 impl ImagePort with fn work(_, _) {
   ()
+}
+
+///|
+impl ImagePort with fn kept_bytes(_, _) {
+  0L
 }
 
 ///|

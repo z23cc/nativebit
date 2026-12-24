@@ -6,7 +6,8 @@
 /// pictures inside of the SVG come from the decoder of the host. Nothing is loaded from outside of
 /// the file, and one that asks for too much ends as `ImageError::TooComplex`.
 ///
-/// A browser draws SVG files itself and needs no call.
+/// A browser draws SVG files itself and needs no call. An image that failed before the call stays
+/// so until `ImageCache::reload`.
 pub fn install_svg(driver : @signal.SceneDriver) -> Bool {
   driver.wrap_images(host => SvgImagePort::new(host))
 }
@@ -65,6 +66,8 @@ priv struct SvgDoc {
   /// Files inside of it that the host decodes, one after the other, and the ticket of the last one.
   waiting : Array[(@engine.ImageFormat, Array[@vector.SvgPicture])]
   mut ticket : Int32
+  /// The bytes of the decoded ones.
+  mut kept : Int64
 }
 
 ///|
@@ -143,6 +146,8 @@ impl @engine.ImagePort for SvgImagePort with fn pixels(self, ticket) {
   match (self.tickets.get(ticket), self.inner) {
     (Some(t), _) => {
       guard t.bitmap is Some(b) else { return None }
+      // The ticket may stay open for what else it keeps.
+      t.bitmap = None
       @engine.PixelBuffer::from_pixels(
         b.width_px,
         b.height_px,
@@ -193,10 +198,26 @@ impl @engine.ImagePort for SvgImagePort with fn work(self, budget_ms) {
   let stop = stop_after(budget_ms.max(1))
   for _, t in self.tickets {
     if t.state is Pending {
-      if !self.advance(t, stop) || stop() {
+      let done = self.advance(t, stop) catch {
+        e => {
+          t.bitmap = None
+          t.job = None
+          t.state = Failed(e)
+          true
+        }
+      }
+      if !done || stop() {
         return
       }
     }
+  }
+}
+
+///|
+impl @engine.ImagePort for SvgImagePort with fn kept_bytes(self, ticket) {
+  match self.tickets.get(ticket) {
+    Some({ doc: Some(doc), .. }) => doc.kept
+    _ => 0L
   }
 }
 
@@ -228,21 +249,15 @@ fn failure(e : @vector.SvgError) -> @engine.ImageError {
 }
 
 ///|
-/// Work on `t` until `stop` says so. True when it is finished, one way or the other.
+/// Work on `t` until `stop` says so. True when it is finished.
 fn SvgImagePort::advance(
   self : SvgImagePort,
   t : SvgTicket,
   stop : () -> Bool,
-) -> Bool {
+) -> Bool raise @engine.ImageError {
   let doc = match t.doc {
     Some(doc) => doc
-    None =>
-      self.document(t.bytes) catch {
-        e => {
-          t.state = Failed(e)
-          return true
-        }
-      }
+    None => self.document(t.bytes)
   }
   t.doc = Some(doc)
   let { width, height, .. } = doc.svg
@@ -263,10 +278,7 @@ fn SvgImagePort::advance(
         (v * k).round().to_int().clamp(min=1, max=t.side)
       }
       let bitmap = @vector.Bitmap::new(side(width), side(height)) catch {
-        _ => {
-          t.state = Failed(OutOfMemory)
-          return true
-        }
+        _ => raise OutOfMemory
       }
       t.bitmap = Some(bitmap)
       let job = doc.svg.start(
@@ -283,14 +295,7 @@ fn SvgImagePort::advance(
       job
     }
   }
-  let done = job.step(stop) catch {
-    e => {
-      t.bitmap = None
-      t.job = None
-      t.state = Failed(failure(e))
-      return true
-    }
-  }
+  let done = job.step(stop) catch { e => raise failure(e) }
   if done && t.bitmap is Some(b) {
     t.job = None
     t.state = Ready(b.width_px, b.height_px, full~)
@@ -336,12 +341,16 @@ fn SvgImagePort::document(
     }
     files[picture.bytes] = (format, [picture])
   }
-  { svg, waiting: files.values().collect(), ticket: 0, }
+  { svg, waiting: files.values().collect(), ticket: 0, kept: 0L, }
 }
 
 ///|
-/// Give the document the pictures that are decoded. True when none is missing any more.
-fn SvgImagePort::decoded(self : SvgImagePort, doc : SvgDoc) -> Bool {
+/// Give the document the pictures that are decoded. True when none is missing any more. A broken
+/// one is left out for good.
+fn SvgImagePort::decoded(
+  self : SvgImagePort,
+  doc : SvgDoc,
+) -> Bool raise @engine.ImageError {
   guard self.inner is Some(inner) else { return true }
   while doc.waiting.last() is Some((format, pictures)) {
     if doc.ticket <= 0 {
@@ -350,16 +359,24 @@ fn SvgImagePort::decoded(self : SvgImagePort, doc : SvgDoc) -> Bool {
     }
     match inner.poll(doc.ticket) {
       Pending => return false
-      Ready(_, _, ..) =>
+      Ready(_, _, full~) =>
         if inner.pixels(doc.ticket) is Some(p) && p.stride == p.width_px * 4 {
           try
             @vector.Bitmap::from_bytes(p.width_px, p.height_px, p.pixels)
           catch {
             _ => ()
           } noraise {
-            bitmap => pictures.each(picture => picture.set(bitmap))
+            bitmap => {
+              doc.kept += bitmap.bytes.length().to_int64()
+              pictures.each(picture => picture.set(bitmap, size=full))
+            }
           }
         }
+      Failed(OutOfMemory) => {
+        inner.close(doc.ticket)
+        doc.ticket = 0
+        raise OutOfMemory
+      }
       Failed(_) => ()
     }
     inner.close(doc.ticket)

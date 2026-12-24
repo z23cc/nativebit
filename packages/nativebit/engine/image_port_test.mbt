@@ -117,3 +117,18 @@ test "fit rounds to the nearest pixel, never upscales and preserves thin sides" 
   assert_eq(@engine.fit_image_size(4, 10, 6), (2, 6))
   assert_eq(@engine.fit_image_size(1, 65535, 4), (1, 4))
 }
+
+///|
+test "an SVG is known by its root, also with a prefix" {
+  for
+    good in [
+      "<svg/>", " \n<?xml version='1.0'?><!-- a:b --><svg>", "<s:svg xmlns:s='http://www.w3.org/2000/svg'/>",
+      "<!DOCTYPE svg PUBLIC 'a'><x:svg>",
+    ] {
+    let header = @engine.read_image_header(@utf8.encode(good))
+    assert_eq(header.format, Svg, msg=good)
+  }
+  for bad in ["<html><body>:svg", "<a b='x:svg'/>", "svg", "<s :svg/>"] {
+    assert_eq(header_error(@utf8.encode(bad)), Some(UnknownFormat), msg=bad)
+  }
+}

@@ -1,3 +1,5 @@
+#include <fstream>
+#include <vector>
 #include "../../../common/tests/line_end_blanks.h"
 #include <algorithm>
 #include <chrono>
@@ -208,15 +210,134 @@ static void layout(int64_t app) {
   assert(!nb_host_app_shape_count(app));
 }
 
+static void paragraph(int64_t app, int n) {
+  std::vector<uint16_t> text(n);
+  std::vector<uint32_t> words{0,0};
+  for (int i = 0; i < n; ++i) {
+    text[i] = "NativeBit desktop line wraps. "[i%30];
+    if (i % 50 == 0) words.insert(words.end(), {unsigned(i), unsigned(i+50), unsigned(i/50%4), nb_bt_bits(1), 0});
+  }
+  double samples[7];
+  for (int i = -1; i < 7; ++i) {
+    uint32_t meta[4]{};
+    float bounds[2];
+    auto start = std::chrono::steady_clock::now();
+    auto id = nb_host_shape_styled(app, text.data(), n, 16, 600, words.data(), words.size(), 0, meta, bounds);
+    if (i >= 0) samples[i] = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - start).count();
+    assert(id && meta[2] > 1);
+    nb_host_release_shape(app, id);
+  }
+  std::sort(samples, samples+7);
+  std::printf("Pango %d chars %d runs @600pt: %.2f ms\n", n, n/50, samples[3]);
+}
+
+static void drawText(int64_t app) {
+  auto target = nb_host_offscreen_create(app, nb_bt_w, nb_bt_h);
+  uint16_t text[] = {'M','O','M',' ',0xd83d,0xde00};
+  uint32_t words[] = {0,0,1,2,16,nb_bt_bits(1),0xff00ff00};
+  uint32_t meta[4];
+  float bounds[2];
+  auto id = nb_host_shape_styled(app, text, 6, 32, -1, words, 7, 0, meta, bounds);
+  assert(id);
+  NbBlurTest t{};
+  auto *e = nb_bt_entry(&t, NB_EXT_FILL_QUAD, NB_CAP_BOX_FILL | NB_CAP_INK_FILL);
+  e->p[0] = 2 << 8;
+  e->p[3] = nb_bt_bits(1.f/80);
+  t.stops[0] = {0, 0xff0000ff};
+  t.stops[1] = {1, 0xffff0000};
+  t.stop_count = 2;
+  auto c = nb_bt_cmd(&t, NB_CMD_DRAW_SHAPE);
+  *c = {NB_CMD_DRAW_SHAPE,id,0,1,nb_bt_bits(8),nb_bt_bits(8),0xffffffff,65535};
+  NbBlurShot pixels;
+  assert(nb_bt_draw(&t, target, &pixels));
+  int red = 0, green = 0, blue = 0, emoji = 0;
+  for (int i = 0; i < nb_bt_w*nb_bt_h; ++i) {
+    auto p = pixels.px + 4*i;
+    if (p[3] < 128) continue;
+    if (p[0] > 120 && p[1] > 60 && p[2] < 90) ++emoji;
+    if (p[0] > 120 && p[1] == 0) ++red;
+    if (p[1] > 120 && p[0] == 0) ++green;
+    if (p[2] > 120 && p[1] == 0) ++blue;
+  }
+  std::fprintf(stderr, "text pixels red %d green %d blue %d emoji %d\n", red, green, blue, emoji);
+  assert(red && green && blue && emoji);
+  nb_host_release_shape(app,id);
+  assert(nb_bt_submit(&t,target) == NB_SUBMIT_NEED_RESHAPE);
+  nb_host_offscreen_destroy(target);
+}
+
+static void fonts(int64_t app) {
+  auto stage = [&](int slot, const char *file, int lo, int hi, std::vector<uint32_t> opts = {}) {
+    std::ifstream in(std::string("apps/catalog/fonts/") + file, std::ios::binary);
+    assert(in);
+    std::vector<uint8_t> bytes(std::istreambuf_iterator<char>(in), {});
+    if (bytes[0] == 'w') {
+      auto saved = bytes[16];
+      bytes[16] = 3;
+      assert(!nb_linux_stage_font(app,99,bytes.data(),bytes.size(),lo,hi,0,nullptr,0,nullptr,0));
+      bytes[16] = saved;
+    }
+    return nb_linux_stage_font(app,slot,bytes.data(),bytes.size(),lo,hi,0,nullptr,0,opts.data(),opts.size());
+  };
+  uint32_t epoch = nb_host_app_font_epoch(app);
+  assert(stage(3,"Regular.woff",400,400));
+  assert(!stage(3,"Bold.ttf",600,800));
+  assert(stage(1,"Regular.woff",400,400));
+  assert(stage(1,"Bold.ttf",700,700));
+  assert(stage(2,"Variable.ttf",400,700));
+  assert(stage(5,"Flex.woff2",400,400));
+  assert(stage(6,"Flex.woff2",400,400,{0xf7647468,nb_bt_bits(25)}));
+  assert(stage(7,"Flex.woff2",400,400,{0xf7647468,nb_bt_bits(151),0x6c696761,0}));
+  assert(stage(8,"Flex.woff2",400,400,{0xf7647468,nb_bt_bits(-500)}));
+  assert(stage(9,"Flex.woff2",400,400,{0x706e756d,1}));
+  assert(nb_host_app_font_epoch(app) == epoch);
+  nb_linux_publish_fonts(app);
+  assert(nb_host_app_font_epoch(app) == epoch+1);
+  auto width = [&](uint32_t slot) {
+    uint16_t text[] = {'F','l','e','x',' ','f','i',' ','1','2'};
+    uint32_t words[] = {slot<<16,0}, meta[4];
+    float bounds[2];
+    auto id = nb_host_shape_styled(app,text,10,24,-1,words,2,0,meta,bounds);
+    assert(id);
+    nb_host_release_shape(app,id);
+    return bounds[0];
+  };
+  float plain = width(5), narrow = width(6), wide = width(7), limit = width(8), split = width(9);
+  std::fprintf(stderr,"private font widths %g %g %g %g %g\n",plain,narrow,wide,limit,split);
+  assert(narrow < plain && plain < wide && narrow == limit && plain != split);
+  uint16_t name[] = {'n','b','-','a','p','p','-','2'}, h[] = {'H'};
+  auto outline = [&](int weight) {
+    double span[] = {1,8,72,double(weight),0};
+    int count = nb_linux_app_outline(app,h,1,name,8,span,5,0,nullptr,0);
+    assert(count > 16);
+    std::vector<double> path(count);
+    assert(nb_linux_app_outline(app,h,1,name,8,span,5,0,path.data(),count) == count);
+    assert(path[9] == 1 && path[10] == 0 && path[14] >= 5);
+    return path;
+  };
+  assert(outline(400) != outline(700));
+  uint16_t sans[] = {'s','a','n','s'}, fi[] = {'f','i'};
+  double spans[] = {2,4,36,400,0}, out[4096];
+  assert(nb_host_text_outline(fi,2,sans,4,spans,5,0,out,4096) > 20 && out[9] == 1);
+  spans[4] = NB_OUTLINE_NO_LIGATURES;
+  assert(nb_host_text_outline(fi,2,sans,4,spans,5,0,out,4096) > 20 && out[9] == 2);
+  assert(!nb_host_text_outline(nullptr,0,name,8,nullptr,0,0,nullptr,0));
+}
+
 int main() {
   int64_t app = nb_host_app_create();
   assert(app);
   assert(check_line_end_blanks(app));
   layout(app);
+  drawText(app);
+  fonts(app);
+  paragraph(app, 200);
+  paragraph(app, 10000);
   std::printf("%s · %s\n", glGetString(GL_RENDERER), glGetString(GL_VERSION));
   assert(nb_host_app_caps(app) == (NB_CAP_ROUNDED_CLIP | NB_CAP_SHADOW | NB_CAP_BOX_FILL |
                                    NB_CAP_OFFSCREEN_SURFACE | NB_CAP_SURFACE_TILE |
-                                   NB_CAP_R8_ICON_ATLAS | NB_CAP_PICTURE_MATRIX));
+                                   NB_CAP_R8_ICON_ATLAS | NB_CAP_PICTURE_MATRIX | NB_CAP_INK_FILL));
   assert(check_matrix_pixels(app));
   textures(app);
   boxes(app);

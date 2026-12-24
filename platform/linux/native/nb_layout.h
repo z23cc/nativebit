@@ -38,10 +38,9 @@ struct Shape {
   }
 };
 
-struct Book {
+struct Book : Fonts {
   uint32_t epoch = 1, next = 1;
   std::unordered_map<uint32_t, Shape> shapes;
-  PangoFontMap *map = pango_cairo_font_map_get_default();
 };
 
 struct Paragraph {
@@ -81,9 +80,10 @@ struct Paragraph {
         return;
       }
       PangoFontDescription *font = pango_font_description_new();
-      pango_font_description_set_family(font, face & 8 ? "monospace" : "sans");
-      pango_font_description_set_weight(font, PangoWeight(400 + (face & 3) * 100));
-      pango_font_description_set_style(font, face & 4 ? PANGO_STYLE_ITALIC : PANGO_STYLE_NORMAL);
+      unsigned slot = (face >> 16) & 255;
+      std::string family = slot ? "nb-app-" + std::to_string(slot) : face & 8 ? "monospace" : "sans";
+      auto features = book.describe(font, family, 400 + (face & 3)*100, face & 4);
+      if (!features.empty()) put(pango_attr_font_features_new(features.c_str()));
       pango_font_description_set_absolute_size(font, std::clamp(units(size * scale), 1, 4096 * PANGO_SCALE));
       if (base) pango_layout_set_font_description(p, font);
       else put(pango_attr_font_desc_new(font));
@@ -96,7 +96,14 @@ struct Paragraph {
     };
     run(from, to, words[0], 1, spaced ? read_wire<float>(words+2) : 0, 0, true);
     int stride = spaced ? 6 : 5;
-    for (int i = spaced ? 3 : 2; i <= count - stride; i += stride) {
+    int first = spaced ? 3 : 2;
+    int low = 0, high = (count - first) / stride;
+    while (low < high) {
+      int mid = (low + high) / 2;
+      if (words[first + stride*mid + 1] <= unsigned(from)) low = mid + 1;
+      else high = mid;
+    }
+    for (int i = first + low*stride; i <= count - stride && words[i] < unsigned(to); i += stride) {
       auto r = words + i;
       int a = std::max(int(r[0]), from), b = std::min(int(r[1]), to);
       if (a < b) run(a, b, r[2], read_wire<float>(r+3), spaced ? read_wire<float>(r+5) : 0, r[4], false);
@@ -149,14 +156,26 @@ struct Paragraph {
         int candidate = shape.index(next->start_index + next->length);
         int tail = candidate;
         while (tail > start && nb_blank_hangs(text[tail-1])) --tail;
-        if (tail > trim && width(layout(start, tail, false)) + gap > limit) break;
+        if (tail > trim) {
+          if (tail == candidate || (candidate - tail == 1 && !gap)) break;
+          if (width(layout(start, tail, false)) + gap > limit) break;
+        }
         end = std::max(end, candidate);
         trim = std::max(trim, tail);
         consumed = end;
         at = at->next;
       }
       Line line{layout(start, end, false), start, end, NB_LINE_WHOLE};
-      float visible = trim > start ? width(trim == end ? line.layout : layout(start,trim,false)) + gap : 0;
+      float visible = width(line.layout) + gap;
+      if (trim == start) visible = 0;
+      else if (trim < end) {
+        auto *r = pango_layout_get_line_readonly(line.layout.get(), 0);
+        int pos = 0;
+        pango_layout_line_index_to_x(r, bytes[trim] - bytes[start], false, &pos);
+        int distance = r->resolved_dir == PANGO_DIRECTION_RTL ? line.width() - pos : pos;
+        float spacing = r->resolved_dir == PANGO_DIRECTION_RTL ? std::floor(gap / 2) : std::ceil(gap / 2);
+        visible = distance / pt + (distance == line.width() ? gap : spacing);
+      }
       bool last = shape.lines.size() + 1 == words[1];
       bool hidden = last && at->next && end < n;
       if (hidden) line.cut = NB_LINE_HIDDEN;

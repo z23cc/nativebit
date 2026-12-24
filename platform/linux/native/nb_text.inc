@@ -127,3 +127,33 @@ int nb_host_shape_line_spans(int64_t app, uint32_t id, int index, int a, int b, 
   g_free(pairs);
   return count;
 }
+
+int nb_linux_stage_font(int64_t app, uint32_t slot, const uint8_t *data, int n, int lo, int hi,
+                        int italic, const uint16_t *name, int len, const uint32_t *settings, int words) {
+  auto b = bookFor(app);
+  if (!b || !slot || slot > 255 || lo < 1 || hi < lo || hi > 1000 || words < 0 || words > 128 ||
+      (words && !settings) || words % 2) return 0;
+  try {
+    auto key = "nb-app-" + std::to_string(slot);
+    Face f{lo, hi, italic != 0, utf8(name,len), {}, {}, {}};
+    for (int i = 0; i < words; i += 2) {
+      auto tag = GUINT32_TO_BE(settings[i] & 0x7fffffff);
+      bool axis = settings[i] >> 31;
+      auto &s = axis ? f.axes : f.features;
+      if (!s.empty()) s += ",";
+      s.append(reinterpret_cast<char *>(&tag),4);
+      s += "=" + (axis ? std::to_string(read_wire<float>(settings+i+1)) : std::to_string(settings[i+1]));
+    }
+    if (!b->stage(f, data, n)) { b->pending.erase(key); return 0; }
+    b->pending[key].push_back(std::move(f));
+    return 1;
+  } catch (const std::bad_alloc &) { return 0; }
+}
+
+void nb_linux_publish_fonts(int64_t app) {
+  auto b = bookFor(app);
+  if (!b || b->pending.empty()) return;
+  b->active.merge(b->pending);
+  pango_fc_font_map_config_changed(PANGO_FC_FONT_MAP(b->map));
+  nb_host_app_bump_font_epoch(app);
+}

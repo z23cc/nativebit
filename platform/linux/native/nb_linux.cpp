@@ -1,5 +1,12 @@
+#include <hb-ot.h>
 #include <pango/pangocairo.h>
+#include <pango/pangofc-fontmap.h>
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#include FT_TRUETYPE_TABLES_H
+#include FT_MULTIPLE_MASTERS_H
 #include <string>
+#include <map>
 #include "nb_linux.h"
 #include "../../common/nb_pixels.h"
 #include <unordered_map>
@@ -19,7 +26,7 @@ using nb_damage::Rect;
 
 constexpr uint32_t caps = NB_CAP_ROUNDED_CLIP | NB_CAP_SHADOW | NB_CAP_BOX_FILL |
                           NB_CAP_R8_ICON_ATLAS | NB_CAP_OFFSCREEN_SURFACE | NB_CAP_SURFACE_TILE |
-                          NB_CAP_PICTURE_MATRIX;
+                          NB_CAP_PICTURE_MATRIX | NB_CAP_INK_FILL;
 
 GLuint program(const char *vs, const char *fs) {
   GLuint id = glCreateProgram();
@@ -52,14 +59,18 @@ GLuint program(const char *vs, const char *fs) {
 }
 
 #include "nb_textures.h"
+#include "nb_fonts.h"
+#include "nb_layout.h"
+#include "nb_glyphs.h"
 
 struct Device : Textures {
+  GlyphCache glyphs;
   EGLDisplay display = EGL_NO_DISPLAY;
   EGLContext context = EGL_NO_CONTEXT;
   GLuint shader = 0, instances = 0;
   struct {
     GLint viewport, inset, shadowOnly, spread, clipCount, clipBox, clipRadii;
-    GLint mode, opacity, matrix;
+    GLint mode, opacity, matrix, textOrigin, borderFill;
     GLint fill, fill4, fillKind, offsets, stops, fillCount;
   } u{};
   unsigned generation = 0;
@@ -74,6 +85,7 @@ struct Device : Textures {
     shader = 0;
     atlas = 0;
     surfaces.clear();
+    glyphs.reset(false);
   }
 
   ~Device() {
@@ -110,6 +122,8 @@ struct Device : Textures {
     if (shader) return true;
     shader = program(vertex, fragment);
     if (!shader) return false;
+    u.textOrigin = glGetUniformLocation(shader, "textOrigin");
+    u.borderFill = glGetUniformLocation(shader, "borderFill");
     u.mode = glGetUniformLocation(shader, "mode");
     u.opacity = glGetUniformLocation(shader, "opacity");
     u.matrix = glGetUniformLocation(shader, "adjustment");
@@ -134,8 +148,6 @@ struct Device : Textures {
     return true;
   }
 };
-
-#include "nb_layout.h"
 
 struct App {
   Device device;
@@ -168,6 +180,7 @@ struct Buffer {
 
 struct Target {
   Device &gpu;
+  Book &book;
   int w, h;
   unsigned generation = 0;
   Buffer image{};
@@ -235,6 +248,7 @@ void setFill(Device &gpu, const Packet &packet, const NbSidecarEntry &e, uint32_
     glUniform4fv(gpu.u.stops, f.count, f.colors[0]);
   }
   glUniform1i(gpu.u.fillCount, f.count);
+  glUniform1i(gpu.u.borderFill, f.on_border);
 }
 
 // GLES 3.0 has no base instance. Point all four attributes into the same packet upload.
@@ -278,12 +292,28 @@ int Target::submit(const Packet &p) {
       q.border_width = e.p[2] / 65535.f;
     }
   }
+  std::unordered_map<unsigned, std::vector<GlyphRun>> text;
   nb_damage::Frame next;
   next.header = h0;
   bool partial = nb_damage::bounded(h0) && !p.sidecar.entry_count;
   for (unsigned i = 0; i < h0.cmd_count; ++i) {
     auto cmd = record<NbCmdWire>(p.commands, i);
-    if (cmd.tag == NB_CMD_DRAW_SHAPE) return NB_SUBMIT_NEED_RESHAPE;
+    if (cmd.tag == NB_CMD_DRAW_SHAPE) {
+      auto it = book.shapes.find(cmd.w1);
+      if (it == book.shapes.end()) return NB_SUBMIT_NEED_RESHAPE;
+      if (uint64_t(cmd.w2) + cmd.w3 > it->second.lines.size()) return NB_SUBMIT_RETRY;
+      if (partial && next.ink.empty()) next.ink.resize(h0.cmd_count);
+      if (prepared.empty() && h0.quad_count) {
+        prepared.resize(h0.quad_count);
+        std::memcpy(prepared.data(), p.quads, h0.quad_count * sizeof(NbQuad));
+      }
+      if (!gpu.glyphs.append(it->second, cmd, h0.scale_factor, prepared, text[i],
+                             partial ? &next.ink[i] : nullptr, next)) {
+        gpu.glyphs.reset(true);
+        ++gpu.glyphs.evictions;
+        return NB_SUBMIT_RETRY;
+      }
+    }
     if (partial) next.commands.push_back(cmd);
   }
   Rect region = next.viewport();
@@ -302,7 +332,7 @@ int Target::submit(const Packet &p) {
   glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
   glUseProgram(gpu.shader);
   glBindBuffer(GL_ARRAY_BUFFER, gpu.instances);
-  glBufferData(GL_ARRAY_BUFFER, h0.quad_count * sizeof(NbQuad),
+  glBufferData(GL_ARRAY_BUFFER, (prepared.empty() ? h0.quad_count : prepared.size()) * sizeof(NbQuad),
                prepared.empty() ? p.quads : static_cast<const void *>(prepared.data()), GL_STREAM_DRAW);
   glUniform2f(gpu.u.viewport, float(w), float(h));
   Rect stack[kMaxClipDepth + 1]{region};
@@ -330,6 +360,15 @@ int Target::submit(const Packet &p) {
     } else if (stack[depth].area()) {
       setClip(gpu, clip);
       setFill(gpu, p, e, c.tag);
+      if (c.tag == NB_CMD_DRAW_SHAPE) {
+        glUniform1i(gpu.u.mode, 2);
+        glUniform2f(gpu.u.textOrigin, read_wire<float>(&c.w4), read_wire<float>(&c.w5));
+        for (auto run : text.at(i)) {
+          glBindTexture(GL_TEXTURE_2D, run.texture);
+          draw(gpu, run.first, run.count, e);
+        }
+        continue;
+      }
       int mode = 0;
       if (e.kind == NB_EXT_ICON_QUAD) {
         glBindTexture(GL_TEXTURE_2D, gpu.atlas);
@@ -395,7 +434,7 @@ uint32_t nb_host_primary_mod(int64_t) { return NB_MOD_CTRL; }
 int64_t nb_host_offscreen_create(int64_t handle, int32_t w, int32_t h) {
   if (!handle || !good_dimensions(w, h)) return 0;
   auto &gpu = reinterpret_cast<App *>(handle)->device;
-  std::unique_ptr<Target> t(new (std::nothrow) Target{gpu, w, h});
+  std::unique_ptr<Target> t(new (std::nothrow) Target{gpu, reinterpret_cast<App *>(handle)->book, w, h});
   return t && t->ready() ? reinterpret_cast<int64_t>(t.release()) : 0;
 }
 
@@ -435,6 +474,7 @@ uint32_t nb_host_offscreen_read_pixel(int64_t handle, int32_t x, int32_t y) {
 
 #include "nb_surfaces.inc"
 #include "nb_text.inc"
+#include "nb_outline.inc"
 
 #ifdef NB_LINUX_TEST
 void nb_test_lose_device(int64_t app) { reinterpret_cast<App *>(app)->device.lost = true; }

@@ -35,7 +35,8 @@ precision highp int;
 flat in vec4 rect, radii, shade;
 flat in uvec3 colors;
 flat in float lineWidth;
-uniform bool inset;
+uniform bool inset, borderFill;
+uniform vec2 textOrigin;
 uniform highp sampler2D image;
 uniform int mode;
 uniform float opacity;
@@ -132,6 +133,20 @@ float erfApprox(float x) {
 }
 void main() {
   vec2 p = gl_FragCoord.xy;
+  if (mode == 2) {
+    vec2 uv = radii.xy + clamp(p - rect.xy, vec2(0), rect.zw);
+    vec4 sampleColor = textureLod(image, uv / vec2(textureSize(image, 0)), 0.0);
+    float a = sampleColor.a;
+    vec4 fg = colors.y == 0u && fillCount > 0 ? gradient(p - textOrigin) : rgba(colors.x);
+    if (colors.y >= 2u) {
+      fg = vec4(clamp(sampleColor.bgr / max(a, 1e-6), 0.0, 1.0), 1.0);
+    } else {
+      float l = dot(premul(vec4(fg.rgb, 1), 1.0).rgb, vec3(0.2126, 0.7152, 0.0722));
+      a = pow(a, mix(0.46, 1.0, smoothstep(0.0, 0.5, l)));
+    }
+    pixel = premul(fg, a * lineWidth * clipMask(p));
+    return;
+  }
   float d = distanceTo(p, rect, mode == 1 ? vec4(0) : radii);
   if (mode != 0) {
     pixel = picture(p - rect.xy, rgba(colors.x)) * sat(0.5 - d) * clipMask(p);
@@ -139,7 +154,8 @@ void main() {
   }
   float body = sat(0.5 - d), inner = sat(0.5 - d - lineWidth);
   vec4 bg = fillCount > 0 ? gradient(p - rect.xy - rect.zw * 0.5) : rgba(colors.x);
-  pixel = premul(bg, inner) + premul(rgba(colors.y), body - inner);
+  pixel = premul(borderFill ? rgba(colors.x) : bg, inner)
+        + premul(borderFill ? bg : rgba(colors.y), body - inner);
   if ((colors.z >> 24) != 0u) {
     float delta = inset ? -shade.w - lineWidth : shade.w;
     vec4 box = vec4(rect.xy - delta, max(rect.zw + 2.0 * delta, vec2(0)));

@@ -19,3 +19,10 @@ int32_t nb_host_surface_upload_pixels(int64_t, uint32_t, uint32_t, const uint8_t
                                       int32_t, int32_t, int32_t, int32_t, int32_t, int32_t);
 int32_t nb_host_surface_gpu_fill_rgba(int64_t, uint32_t, uint32_t, uint32_t);
 }
+
+extern "C" int nb_linux_stage_font(int64_t, uint32_t, const uint8_t *, int, int, int, int,
+                                    const uint16_t *, int, const uint32_t *, int);
+extern "C" void nb_linux_publish_fonts(int64_t);
+#include "../../common/nb_outline.h"
+extern "C" int nb_linux_app_outline(int64_t, const uint16_t *, int, const uint16_t *, int,
+                                     const double *, int, int, double *, int);

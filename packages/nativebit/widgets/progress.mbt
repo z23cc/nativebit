@@ -53,6 +53,7 @@ fn Ui::progress_state(
 
 ///|
 /// A passive progress bar. Values clamp to [0,1], with NaN at zero.
+/// In an auto-sized column, use layout=s => s.with_w(Auto) to stretch.
 /// While indeterminate, the bar ignores value and reports no percent.
 pub fn Ui::progress(
   self : Ui,
@@ -62,20 +63,25 @@ pub fn Ui::progress(
   label : String,
   value : () -> Float,
   indeterminate~ : () -> Bool = () => false,
+  layout~ : (@engine.LayoutStyle) -> @engine.LayoutStyle = identity_layout,
   motion? : @signal.WorkbenchExt,
 ) -> @signal.NodeHandle {
-  let bar = self.add_box(sc, parent, key, layout={
-    ..@engine.LayoutStyle::default().with_h(Pt(8.0)),
-    flex_shrink: 0,
-    direction: Row,
-    overflow: Clip,
-  })
+  let bar = self.add_box(
+    sc,
+    parent,
+    key,
+    layout=layout({
+      ..@engine.LayoutStyle::default().with_w(Pct(100.0)).with_h(Pt(8.0)),
+      direction: Row,
+      overflow: Clip,
+    }),
+  )
   let ratio = self.progress_state(sc, bar, label, value, indeterminate, motion)
   bar.bind_paint(() => {
     let p = self.palette.get()
     Some({
       ..@engine.PaintStyle::default(),
-      bg: p.bg_hover,
+      bg: p.bg_input,
       fill: if ratio() is None {
         self.gradient(
           Linear(90, [

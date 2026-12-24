@@ -144,3 +144,68 @@ test "busy action stays focused at the same width and rejects all presses" {
   f.click(b)
   assert_eq(n, 1)
 }
+
+///|
+test "a progress bar spans a fixed-width row" {
+  let f = fx()
+  let row = f.ui.surface(f.scope, f.root, layout={
+    ..@engine.LayoutStyle::default().with_w(Pt(180)),
+    direction: Row,
+  })
+  let bar = f.ui.progress(f.scope, row, 2UL, "Upload", () => 0.5)
+  f.frame()
+  assert_eq(f.scene().abs_rect(bar.id()).unwrap().w, 180)
+}
+
+///|
+test "progress stretches to an auto-sized card's inner width" {
+  let f = fx()
+  let card = f.ui.card(f.scope, f.root, body => {
+    f.ui.progress(f.scope, body, 2UL, "Upload", () => 0.5, layout=s => {
+      s.with_w(Auto)
+    })
+    |> ignore
+  })
+  f.frame()
+  let width = f.scene().abs_rect(card.id()).unwrap().w
+  let inner = width - 2 * (1 + f.ui.metrics.get().space(Lg))
+  let bar = f.scene().find_unique_by_key(2UL)
+  assert_true(inner > 0)
+  assert_eq(f.scene().abs_rect(bar).unwrap().w, inner)
+}
+
+///|
+test "busy spinner uses the solid button label color, including danger and disabled" {
+  for palette in [@widgets.Palette::light(), @widgets.Palette::dark()] {
+    for tone in [@widgets.Tone::Accent, Danger] {
+      let f = fx()
+      assert_true(@signal.WorkbenchExt::new(f.driver, host_caps=24U).install())
+      f.ui.set_palette(palette)
+      let enabled = f.scope.signal(true)
+      let b = f.ui.busy_button(
+        f.scope,
+        f.root,
+        2UL,
+        () => "Save",
+        () => true,
+        () => (),
+        enabled=() => enabled.get(),
+        variant=Solid,
+        tone~,
+        focusable=false,
+        layout=s => s.with_w(Pt(160)),
+      )
+      for disabled in [false, true] {
+        enabled.set(!disabled)
+        guard skeleton_frame(f, caps=24U) is [FillBorder(_, _, stops)] else {
+          fail("expected a spinner border")
+        }
+        let style = palette.control_style(Solid, disabled~, tone~)
+        assert_eq(stops[2].1, style.foreground)
+        assert_true(stops[0].1 != style.foreground)
+        assert_true(Some(stops[0].1) != style.background)
+        assert_eq(f.scene().abs_rect(b.id()).unwrap().w, 160)
+      }
+    }
+  }
+}

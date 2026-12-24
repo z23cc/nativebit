@@ -9,7 +9,7 @@ fn feedback_page(
     sc,
     page,
     "Progress",
-    "Toggle the estimate or start another upload.",
+    "Show an estimate to try the actions below.",
     body => {
       let motion = ui.driver.surface_ext()
       let busy = sc.signal(true)
@@ -22,6 +22,7 @@ fn feedback_page(
         "Upload",
         value,
         indeterminate=unknown,
+        layout=s => s.with_w(Auto),
         motion~,
       )
       |> ignore
@@ -41,19 +42,43 @@ fn feedback_page(
       |> ignore
       ui.spinner(sc, row, label="Refreshing", size_pt=28, motion~) |> ignore
       let actions = d.line(sc, body)
+      let submit = () => busy.set(true)
       ui.busy_button(
         sc,
         actions,
         1353UL,
-        () => "Upload",
+        () => "Save",
         unknown,
-        () => busy.set(true),
+        submit,
+        primary=true,
+        motion~,
+      )
+      |> ignore
+      ui.busy_button(
+        sc,
+        actions,
+        1355UL,
+        () => "Sync",
+        unknown,
+        submit,
+        motion~,
+      )
+      |> ignore
+      ui.busy_button(
+        sc,
+        actions,
+        1356UL,
+        () => "Delete",
+        unknown,
+        submit,
+        variant=Solid,
+        tone=Danger,
         motion~,
       )
       |> ignore
       ui.button(
         sc,
-        actions,
+        d.line(sc, body),
         1354UL,
         () => if busy.get() { "Show estimate" } else { "Hide estimate" },
         () => busy.set(!busy.get()),

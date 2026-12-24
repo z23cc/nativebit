@@ -2,6 +2,7 @@
 #include <d3d10.h>
 #include <initguid.h>
 #include <mfapi.h>
+#include <mferror.h>
 #include <mfidl.h>
 #include <mfmediaengine.h>
 #include <cmath>
@@ -69,11 +70,14 @@ class Notifications final : public IMFMediaEngineNotify {
     if (!n) delete this;
     return n;
   }
-  HRESULT STDMETHODCALLTYPE EventNotify(DWORD event, DWORD_PTR data, DWORD) override {
+  HRESULT STDMETHODCALLTYPE EventNotify(DWORD event, DWORD_PTR data, DWORD detail) override {
 #ifdef NB_VIDEO_TRACE
     NB_VIDEO_TRACE(event);
 #endif
-    if (event == MF_MEDIA_ENGINE_EVENT_ERROR) error = data == MF_MEDIA_ENGINE_ERR_NETWORK ? 2 : 1;
+    // Without a sound output the engine calls every audio file an unsupported source.
+    if (event == MF_MEDIA_ENGINE_EVENT_ERROR)
+      error = static_cast<HRESULT>(detail) == MF_E_NO_AUDIO_PLAYBACK_DEVICE ? 6
+            : data == MF_MEDIA_ENGINE_ERR_NETWORK ? 2 : 1;
     if (event == MF_MEDIA_ENGINE_EVENT_SEEKED) seeked = true;
     if (!changed.exchange(true)) {
       std::lock_guard<std::mutex> guard(lock);

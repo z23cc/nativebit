@@ -1,4 +1,6 @@
 #include <windows.h>
+#include <mmsystem.h>
+#pragma comment(lib, "winmm.lib")
 #include "../nb_host_win.h"
 #include "../../../common/tests/video_pixels.h"
 #include <cmath>
@@ -160,16 +162,23 @@ static void audio_seek(int64_t app) {
   ticks = 0;
   nb_video_seek(player, 1, 0.25);
   double sample[8]{};
-  for (int i = 0; i < 500 && sample[4] != 1; ++i) {
-    if (!i || nb_video_changed(player, 16)) CHECK(nb_video_sample(player, sample) == 0);
+  int error = 0;
+  for (int i = 0; i < 500 && sample[4] != 1 && !error; ++i) {
+    if (!i || nb_video_changed(player, 16)) error = nb_video_sample(player, sample);
     Sleep(10);
   }
-  CHECK(ticks == 0 && sample[4] == 1 && sample[5] == 0 && std::abs(sample[2] - 0.25) < 0.05);
+  // Hosted runners have no sound output, so there this checks the error an app gets instead.
+  const bool silent_machine = waveOutGetNumDevs() == 0;
+  const bool expected = silent_machine ? error == 6
+      : !error && ticks == 0 && sample[4] == 1 && sample[5] == 0 && std::abs(sample[2] - 0.25) < 0.05;
+  if (!expected) diagnose(player);
+  CHECK(expected);
   nb_video_changed(player, 16);
   nb_video_close(player);
   Sleep(40);
   DeleteFileW(path.c_str());
-  puts("Media Engine audio: paused seek without frame server passed");
+  puts(silent_machine ? "Media Engine audio: no sound output reported as such"
+                      : "Media Engine audio: paused seek without frame server passed");
 }
 
 int main() {

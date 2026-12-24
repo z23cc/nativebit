@@ -45,7 +45,7 @@ ui.button(sc, parent, 1UL, () => {
 | `width`、`height` | 按显示方向和像素宽高比修正后的画面尺寸，首帧前为 0 |
 | `buffering` | 等待播放数据或定位结果，暂停定位时也会置为真 |
 | `ends`、`ended` | 到达片尾的次数和是否已停在片尾。循环时自动回到开头 |
-| `error` | `LoadFailed` 无法加载、`UnsupportedFormat` 格式不支持、`Network` 网络失败、`AutoplayBlocked` 浏览器阻止播放、`MissingDecoder` 播放器或解码器不可用 |
+| `error` | `LoadFailed` 无法加载、`UnsupportedFormat` 格式不支持、`Network` 网络失败、`AutoplayBlocked` 浏览器阻止播放、`MissingDecoder` 播放器或解码器不可用、`NoAudioDevice` 音频文件在没有声音输出设备的 Windows 上无法播放 |
 
 播放器等待首帧或定位时，连续 10 秒没有进展会报告 `MissingDecoder`。宿主正在等待网络数据时，时限延长到 60 秒，超时报告 `Network`。收到时长、完成定位或恢复显示后重新计时，暂停定位时由播放器在数据变化时唤醒窗口，并保留超时期限。Windows 已有数据时须继续读取视频流，直到定位完成。暂停稳定后或隐藏时不请求帧。
 

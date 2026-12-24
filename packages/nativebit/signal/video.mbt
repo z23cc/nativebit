@@ -6,6 +6,8 @@ pub(all) enum MediaError {
   Network
   AutoplayBlocked
   MissingDecoder
+  /// The machine has no sound output. The file itself can be fine.
+  NoAudioDevice
 }
 
 ///|
@@ -16,6 +18,7 @@ pub fn MediaError::message(self : MediaError) -> String {
     Network => "Media unavailable"
     AutoplayBlocked => "Playback blocked"
     MissingDecoder => "Media decoder unavailable"
+    NoAudioDevice => "No sound output"
   }
 }
 

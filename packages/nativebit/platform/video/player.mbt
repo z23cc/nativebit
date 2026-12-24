@@ -62,6 +62,7 @@ fn media_port(open : (Int64, String, Int32) -> Int64) -> @signal.MediaPort {
             1 => Some(@signal.MediaError::UnsupportedFormat)
             2 => Some(Network)
             5 => Some(LoadFailed)
+            6 => Some(NoAudioDevice)
             _ => Some(MissingDecoder)
           }
           @signal.MediaSample::{

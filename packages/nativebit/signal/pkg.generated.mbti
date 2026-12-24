@@ -540,6 +540,7 @@ pub(all) enum MediaError {
   Network
   AutoplayBlocked
   MissingDecoder
+  NoAudioDevice
 }
 pub fn MediaError::message(Self) -> String
 

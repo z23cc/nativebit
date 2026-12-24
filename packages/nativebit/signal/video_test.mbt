@@ -228,6 +228,7 @@ test "failures are stable, distinguishable and have nonempty fallback text" {
       Network,
       AutoplayBlocked,
       MissingDecoder,
+      NoAudioDevice,
     ] {
     let f = player_probe()
     f.sample.val = { ..f.sample.val, error: Some(e), }

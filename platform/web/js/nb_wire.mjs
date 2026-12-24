@@ -91,9 +91,10 @@ export function decodeFrame(bytes) {
   return { id:u(8), flags:short(6), clear:u(12), width,height,scale,commands,quads };
 }
 
-// The capability an entry of each kind needs. Bits 16 to 128 and kinds 5 and 6 are other paint.
-const kindCaps = { 1: 1, 2: 2, 3: 4, 4: 8, 7: 256 };
-const knownCaps = 319;
+// The capability an entry of each kind needs. Bits 16 and 32 have no kind of their own; 128 and
+// kind 6 are not read.
+const kindCaps = { 1: 1, 2: 2, 3: 4, 4: 8, 5: 64, 7: 256 };
+const knownCaps = 383;
 
 export function decodeExt(bytes) {
   const { u, f, short } = reader(bytes, 0x5845424e, 32);
@@ -143,7 +144,8 @@ export function decodeExt(bytes) {
     }
     // Fit 2 repeats the surface.
     else if (kind === 3 && (p[3] & 255) === 2) observed |= 32;
-    if (kind !== 1) check(p[0] && (kind !== 3 || (p[1] && (p[3] & ~0x100) >>> 0 <= 2)) && p[2] <= 65535 && p.slice(kind === 2 ? 3 : 4).every(v => !v), "invalid extension payload");
+    // `readBlurs` checks a blur, which needs the viewport.
+    if (kind === 2 || kind === 3) check(p[0] && (kind !== 3 || (p[1] && (p[3] & ~0x100) >>> 0 <= 2)) && p[2] <= 65535 && p.slice(kind === 2 ? 3 : 4).every(v => !v), "invalid extension payload");
     entries.push({ ordinal, kind, p, f:floats });
   }
   check(nextStop === stopCount, "unused colour stops", 4);

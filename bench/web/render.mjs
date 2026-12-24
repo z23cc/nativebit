@@ -705,6 +705,173 @@ export async function checkRender(scale) {
   }
   checkStrokes();
   checkMixedTable();
+  checkBlurs();
+
+  // Every pixel of a panel by a Gaussian summed here over what lies behind it. The native renderers
+  // have the same in `backdrop_blur_pixels.h`.
+  function checkBlurs() {
+    const width = 160, height = 120, w = width * scale, h = height * scale;
+    const canvas = document.createElement("canvas"), frames = inspectFrames(canvas);
+    const painter = createRenderer(canvas, createShaper());
+    const keys = new Map(), keyOf = what => keys.get(what) ?? keys.set(what, keys.size + 1).size;
+    // Tiles in colours that have nothing to do with each other, or in their opposites.
+    const page = opposite => {
+      let seed = 7;
+      return Array.from({ length: 80 }, (_, i) => {
+        seed = Math.imul(seed, 1664525) + 1013904223 >>> 0;
+        const color = ((opposite ? ~seed : seed) >>> 8 | 0xff000000) >>> 0;
+        return { box: quad(i % 10 * 16, Math.floor(i / 10) * 16, 16, 16, color) };
+      });
+    };
+    const at = (x, y, w, h, color, radius) => ({ box: quad(x, y, w, h, color, radius) });
+    // The entry `BackdropBlur::behind` makes for a box; `sigma` is in physical px.
+    const panel = (x, y, bw, bh, sigma, { tint = 0, opacity = 1, key, radius, fill = red } = {}) => {
+      const reach = Math.ceil(3 * sigma);
+      let step = 1;
+      while (step < 16 && sigma > 4 * step) step *= 2;
+      const span = (from, length, size) => {
+        const low = Math.floor(Math.max(0, from * scale - reach) / step) * step;
+        const high = Math.ceil(((from + length) * scale + reach) / step) * step;
+        return [low, Math.min(size, high) - low];
+      };
+      const [sx, sw] = span(x, bw, w), [sy, sh] = span(y, bh, h);
+      return { ...at(x, y, bw, bh, fill, radius), sigma, step, key, x: sx, y: sy, w: sw, h: sh, tint, opacity };
+    };
+    const pack = parts => {
+      const entries = [], before = [];
+      parts.forEach((part, i) => {
+        if ("sigma" in part) {
+          const key = part.key ?? keyOf(before.join());
+          entries.push([i, 5, float(part.sigma), part.x, part.y, part.w, part.h,
+            (part.step | Math.round(part.opacity * 65535) << 16) >>> 0, part.tint, key, 0, 0]);
+        }
+        before.push(part.box, entries.at(-1));
+      });
+      return [encodeFrame(parts.map((_, i) => [2, i, 1]), parts.map(part => part.box), { width, height, clear: 0xffffffff }),
+        entries.length ? encodeExtensions(entries, 1, 64) : null];
+    };
+    const show = (parts, target = painter) => submit(target, ...pack(parts));
+    const draw = parts => {
+      check(show(parts) === 0, "blur submit");
+      return read(canvas);
+    };
+    const sumAlong = (from, { sigma, x, y, w: sw, h: sh }, dx, dy) => {
+      const to = new Float64Array(from.length), reach = Math.ceil(4 * sigma);
+      const weights = Array.from({ length: 2 * reach + 1 }, (_, i) => Math.exp(-((i - reach) ** 2) / (2 * sigma ** 2)));
+      const total = weights.reduce((a, b) => a + b);
+      for (let py = y; py < y + sh; ++py) for (let px = x; px < x + sw; ++px) for (let c = 0; c < 3; ++c) {
+        let sum = 0;
+        for (let i = -reach; i <= reach; ++i) {
+          const qx = Math.min(x + sw - 1, Math.max(x, px + dx * i)), qy = Math.min(y + sh - 1, Math.max(y, py + dy * i));
+          sum += from[4 * (qy * w + qx) + c] * weights[i + reach];
+        }
+        to[4 * (py * w + px) + c] = sum / total;
+      }
+      return to;
+    };
+    // How far `shown` is from the sum over `behind` inside the panel, in the middle and within a
+    // texel of the edge of the source, where a texel repeats and not a pixel. Outside the panel
+    // nothing may change.
+    const off = (shown, behind, blur) => {
+      const sum = sumAlong(sumAlong(behind, blur, 1, 0), blur, 0, 1);
+      const [x, y, bw, bh] = new Float32Array(Uint32Array.from(blur.box.slice(0, 4)).buffer);
+      const { tint, opacity, step } = blur, over = (tint >>> 24) / 255, most = [0, 0];
+      for (let i = 0; i < w * h; ++i) {
+        const px = i % w, py = Math.floor(i / w), inside = px >= x && px < x + bw && py >= y && py < y + bh;
+        const edge = Number(px < blur.x + step || py < blur.y + step || px >= blur.x + blur.w - step || py >= blur.y + blur.h - step);
+        for (let c = 0; c < 3; ++c) {
+          const under = behind[4 * i + c], color = sum[4 * i + c] * (1 - over) + (tint >>> 8 * c & 255) * over;
+          const want = inside ? color * opacity + under * (1 - opacity) : under;
+          if (!inside) check(shown[4 * i + c] === want, `a panel drew outside its box at (${px},${py})`);
+          most[edge] = Math.max(most[edge], Math.abs(shown[4 * i + c] - want));
+        }
+      }
+      return most;
+    };
+    const close = (name, shown, behind, blur) => {
+      const [middle, edge] = off(shown, behind, blur);
+      check(middle <= 4 && edge <= 12, `blur ${name} is off by ${middle.toFixed(2)}, ${edge.toFixed(2)} at the edge`);
+    };
+
+    const plain = draw(page(false)), opposite = draw(page(true));
+    for (const sigma of [0.4, 1.5, 4, 7, 12, 20, 30, 48]) {
+      for (const box of [[44, 32, 56, 44], [0, 0, 38, 30], [113, 75, 47, 45]]) {
+        const blur = panel(...box, sigma);
+        close(`sigma ${sigma} over ${box}`, draw([...page(false), blur]), plain, blur);
+      }
+    }
+    const tinted = panel(44, 32, 56, 44, 9, { tint: 0x80f0e0d0, opacity: 0.5 });
+    close("tint and opacity", draw([...page(false), tinted]), plain, tinted);
+
+    // The same key shows the same blur, though the page is another one by now: it was not blurred
+    // again. A new key takes up the page, and a frame without the blur keeps nothing of it.
+    const keyed = key => panel(44, 32, 56, 44, 9, { key });
+    draw([...page(false), keyed(9001)]);
+    const kept = draw([...page(true), keyed(9001)]), sample = 4 * (54 * scale * w + 72 * scale);
+    const wanted = [plain, opposite].map(behind => sumAlong(sumAlong(behind, keyed(1), 1, 0), keyed(1), 0, 1));
+    const apart = (shown, want) => Math.max(...[0, 1, 2].map(c => Math.abs(shown[sample + c] - want[sample + c])));
+    check(apart(kept, wanted[0]) <= 4 && apart(kept, wanted[1]) > 12, "a blur with the key it had was drawn again");
+    draw([...page(false), keyed(9001)]);
+    close("with a new key", draw([...page(true), keyed(9002)]), opposite, keyed(9002));
+    draw(page(false));
+    close("after a frame without", draw([...page(false), keyed(9002)]), plain, keyed(9002));
+
+    const lower = panel(20, 20, 60, 40, 6, { tint: 0x40000000 }), upper = panel(60, 40, 60, 50, 6);
+    const under = draw([...page(false), lower]);
+    close("over a blur", draw([...page(false), lower, upper]), under, upper);
+
+    // What a frame repaints is what a fresh renderer draws, wherever the change lies: behind one
+    // panel, behind two that overlap, in front of them, away from them, or in a panel itself.
+    const small = scale * 1.5, spot = (x, y, color = green) => at(x, y, 6, 6, color, 2);
+    const a = panel(20, 20, 40, 30, small, { radius: 8 }), b = panel(50, 40, 40, 30, small, { tint: 0x60ffffff });
+    const frame = (behind, front, panels = [a, b]) => [...page(false), ...behind, ...panels, ...front];
+    let last = null;
+    for (const [name, parts, kind, most] of [
+      ["first", frame([spot(24, 24)], [spot(30, 30, blue)])],
+      ["the same", frame([spot(24, 24)], [spot(30, 30, blue)]), "unchanged"],
+      ["behind one", frame([spot(26, 24)], [spot(30, 30, blue)]), "partial"],
+      ["behind both", frame([spot(52, 44)], [spot(30, 30, blue)]), "partial"],
+      ["in front", frame([spot(52, 44)], [spot(33, 30, blue)]), "partial", 14 * 11],
+      ["away", frame([spot(140, 100)], [spot(33, 30, blue)])],
+      ["further away", frame([spot(143, 100)], [spot(33, 30, blue)]), "partial", 14 * 11],
+      ["a tint", frame([spot(143, 100)], [], [a, { ...b, tint: 0x60000000 }]), "partial"],
+      ["a new one", frame([spot(143, 100)], [], [a, b, panel(100, 80, 30, 20, small)]), "partial"],
+      ["one moves", frame([spot(143, 100)], [], [panel(23, 20, 40, 30, small), b, panel(100, 80, 30, 20, small)]), "partial"],
+      ["one goes", frame([spot(143, 100)], [], [b]), "partial"],
+      ["the order", frame([spot(143, 100)], [], [b, a]), "partial"],
+    ]) {
+      const shown = draw(parts), { damage } = frames;
+      check(!kind || damage.last.kind === kind, `blur, ${name}: ${JSON.stringify(damage.last)}`);
+      check(!most || damage.last.rect.w * damage.last.rect.h <= most * scale * scale,
+        `blur, ${name}: repainted ${JSON.stringify(damage.last.rect)}`);
+      const reference = document.createElement("canvas"), other = createRenderer(reference, createShaper());
+      check(show(parts, other) === 0, "blur submit");
+      const apart = levelsApart(shown, read(reference));
+      check(apart === 0, `blur, ${name}: ${apart} levels from a fresh render`);
+      check(kind === "unchanged" || !last || !samePixels(shown, last), `blur, ${name}: nothing changed`);
+      other.dispose();
+      last = shown;
+    }
+
+    // Four in a packet, two windows of source, and only whole steps.
+    const row = Array.from({ length: 5 }, (_, i) => panel(4 + 30 * i, 8, 20, 20, 2));
+    const whole = panel(0, 0, width, height, 60);
+    check(show(row.slice(0, 4)) === 0 && show(row) === 4, "five blurs in a packet");
+    check(show([whole, whole]) === 0 && show([whole, whole, row[0]]) === 4, "too much source");
+    for (const wrong of [{ step: 3 }, { x: 1, step: 2 }, { sigma: 9, step: 1 }, { w: w + 1 }, { sigma: NaN }]) {
+      check(show([{ ...row[1], ...wrong }]) === 4, `a blur with ${JSON.stringify(wrong)}`);
+    }
+
+    // A canvas that holds an image of another origin cannot be read back, and the panel is flat.
+    const types = [globalThis.OffscreenCanvasRenderingContext2D, CanvasRenderingContext2D].filter(Boolean);
+    const readers = types.map(type => type.prototype.getImageData);
+    draw(page(false));
+    for (const { prototype } of types) prototype.getImageData = () => { throw new DOMException("", "SecurityError"); };
+    const status = show([...page(true), panel(44, 32, 56, 44, 4, { fill: blue })]);
+    types.forEach(({ prototype }, i) => { prototype.getImageData = readers[i]; });
+    check(status === 0 && new Uint32Array(read(canvas).buffer)[sample / 4] === blue, "a panel over an unreadable page");
+    painter.dispose();
+  }
 
   // Strokes, a filled border, strokes again and a filled text take their records from one table.
   function checkMixedTable() {

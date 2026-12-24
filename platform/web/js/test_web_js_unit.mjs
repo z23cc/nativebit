@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { setImmediate as nextTick } from "node:timers/promises";
 import { createMirror, readMirrorTree } from "./nb_aria_mirror.mjs";
+import { growDamage, readBlurs, reuseBlurs } from "./nb_backdrop_blur.mjs";
 import { boxFill } from "./nb_box_fill.mjs";
 import { drawStrokes, sameStrokes } from "./nb_strokes.mjs";
 import { createRenderer } from "./nb_canvas_renderer.mjs";
@@ -682,7 +683,7 @@ function testBoxFill() {
   assert.equal(decodeExt(ink).entries[0].fill.onBorder, false);
   badWord(ink, 68, 2);
   badWord(ink, 12, 16, 2);
-  badWord(ink, 12, 88);
+  badWord(ink, 12, 152);
   new DataView(ink.buffer).setUint32(68, 1, true);
   assert.equal(decodeExt(ink).entries[0].fill.onBorder, true);
 
@@ -697,6 +698,43 @@ function testBoxFill() {
     const fade = boxFill(ctx, box, { ...fills[0], stops: [[0, 255], [1, blue]] });
     assert(fade.style.stops.some(({ color }) => color === "rgba(0, 0, 255, 0)"));
   });
+}
+
+function testBackdropBlur() {
+  const bits = v => new Uint32Array(new Float32Array([v]).buffer)[0];
+  // The box of `backdrop_blur_test.mbt`, 640 by 480.
+  const words = (changes = {}) => Object.assign([bits(12), 64, 60, 208, 176, 0x80000004, 0x40ffffff, 7, 9, 0], changes);
+  const packet = (...entries) => {
+    const u32 = new Uint32Array(8 + 12 * entries.length);
+    u32.set([0x5845424e, 1, 1, 64, 0, entries.length, u32.byteLength]);
+    entries.forEach((p, i) => u32.set([i, 5, ...p], 8 + 12 * i));
+    return decodeExt(new Uint8Array(u32.buffer)).entries;
+  };
+  const read = (...entries) => readBlurs(packet(...entries), 640, 480);
+  assert.deepEqual(read(words()), [{ sigma: 12, step: 4, x: 64, y: 60, w: 208, h: 176,
+    tint: 0x40ffffff, opacity: 0x8000 / 65535, key: "9:7" }]);
+  for (const change of [{ 0: 0 }, { 0: bits(-1) }, { 0: bits(NaN) }, { 0: bits(33) }, { 0: bits(129), 5: 16 },
+    { 1: 65 }, { 2: 62 }, { 3: 0 }, { 4: 0 }, { 3: 577 }, { 4: 421 }, { 1: 0xfffffffc }, { 5: 0 }, { 5: 3 },
+    { 5: 32 }, { 9: 1 }]) assert.equal(read(words(change)), null, JSON.stringify(change));
+  assert.equal(read(...Array(4).fill(words())).length, 4);
+  assert.equal(read(...Array(5).fill(words())), null);
+  const whole = { 0: bits(40), 1: 0, 2: 0, 3: 640, 4: 480, 5: 16 };
+  assert.equal(read(words(whole), words(whole)).length, 2);
+  assert.equal(read(words(whole), words(whole), words()), null);
+  // So large a source that it is read in larger texels, up to the edge of the window.
+  const large = readBlurs(packet(words({ 0: bits(9), 1: 4, 2: 4, 3: 3837, 4: 2157, 5: 4 })), 3841, 2161)[0];
+  assert.deepEqual([large.step, large.x, large.y, large.w, large.h], [8, 0, 0, 3841, 2161]);
+
+  // A change behind a panel repaints all it is blurred from, and what that touches in turn.
+  const at = (x, key, w = 100) => ({ sigma: 4, x, y: 0, w, h: 100, key });
+  const kept = [at(0, "a"), at(90, "b"), at(300, "c")].map(blur => ({ blur }));
+  const spot = { x: 10, y: 10, w: 5, h: 5 };
+  assert.deepEqual(growDamage(spot, [at(0, "a"), at(90, "b")], kept), spot);
+  assert.deepEqual(growDamage(spot, [at(0, "d"), at(90, "e"), at(300, "f")], kept), { x: 0, y: 0, w: 190, h: 100 });
+  assert.deepEqual(growDamage(spot, [at(400, "d")], kept), { x: 10, y: 0, w: 490, h: 100 });
+  const known = (rect, blurs) => reuseBlurs(rect, blurs, kept).map(old => old?.blur.key ?? null);
+  assert.deepEqual(known(spot, [at(0, "d"), at(90, "e"), at(300, "c"), at(400, "a")]), [null, "e", "c", null]);
+  assert.deepEqual(known(null, [at(0, "a"), at(90, "e")]), ["a", null]);
 }
 
 function testStrokes() {
@@ -2984,6 +3022,7 @@ testClusterSplits();
 testShapeCost();
 testExtensions();
 testBoxFill();
+testBackdropBlur();
 testStrokes();
 testAccessibility();
 testAccessibilityVersions();

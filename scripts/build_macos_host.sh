@@ -101,6 +101,7 @@ rm -f "${OUT}/libnb_apple_shared_macos.a" "${OUT}/libnb_host_macos.a"
 /usr/bin/libtool -static -D -o "${OUT}/libnb_host_macos.a" "${SHARED_OBJS[@]}" "${MACOS_OBJS[@]}"
 
 if [[ "${BUILD_TESTS}" -eq 1 ]]; then
+  /usr/bin/clang -Wall -Wextra -Werror platform/common/tests/test_text_ranges.c -o "${OUT}/test_text_ranges"
   /usr/bin/clang "${FLAGS[@]}" -I. \
     platform/apple/native/tests/test_apple_shared_smoke.m \
     platform/apple/native/tests/nb_apple_test_stubs.m \
@@ -122,6 +123,7 @@ if [[ "${BUILD_TESTS}" -eq 1 ]]; then
 fi
 
 if [[ "${RUN_TESTS}" -eq 1 ]]; then
+  "${OUT}/test_text_ranges"
   "${OUT}/test_apple_shared_smoke"
   "${OUT}/test_f3_key_norm"
   "${OUT}/test_quit"

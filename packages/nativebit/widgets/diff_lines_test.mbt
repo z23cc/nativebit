@@ -82,10 +82,8 @@ test "a press on a number selects the line, a drag and Shift a range that shrink
   // Rows: the file, line 1 of both sides, lines 2 and 3, the fold bar, 80, 81, 82.
   f.pick_rows(v.left, 1.0, 1.0)
   assert_eq(shown_lines(v), "f old 1-1")
-  assert_eq(v.selected_text(), Some("a\n"))
   f.pick_rows(v.right.unwrap(), 2.0, 1.0)
   assert_eq(shown_lines(v), "f new 1-2")
-  assert_eq(v.selected_text(), Some("A\nline 0\n"))
   f.pick_rows(v.right.unwrap(), 2.0, 3.0)
   f.on_number(v.right.unwrap(), 5.0, Down, mods=@engine.mod_shift)
   f.on_number(v.right.unwrap(), 5.0, Up)
@@ -196,7 +194,6 @@ test "new texts move the selected lines, or end the selection when these are not
   texts.set((old, "top\nmore\n" + new))
   f.frame()
   assert_eq(shown_lines(v), "f new 5-7")
-  assert_eq(v.selected_text(), Some("line 1\nline 2\nline 3\n"))
   texts.set((new, "top\nmore\n" + new))
   f.frame()
   assert_eq(shown_lines(v), "f new 5-7")
@@ -303,11 +300,48 @@ test "in a patch a range ends with its hunk, and follows it to a new patch" {
   // Rows: the file, the hunk, lines 10 to 12, the hunk, lines 40 and 41.
   f.pick_rows(v.right.unwrap(), 3.0, 7.0)
   assert_eq(shown_lines(v), "f new 11-12")
-  assert_eq(v.selected_text(), Some("B\nc\n"))
   source.set(patch("@@ -1 +1 @@\n-one\n+ONE\n"))
   f.frame()
   assert_eq(shown_lines(v), "f new 11-12")
   source.set(@diff.parse_patch("--- f\n+++ f\n@@ -10,2 +10,2 @@\n a\n-b\n+C\n"))
   f.frame()
   assert_eq(shown_lines(v), "none")
+}
+
+///|
+test "only the selected lines are accepted or reverted" {
+  let f = fx(w=800.0)
+  let texts = f.scope.signal(("a\nb\nend\n", "A\nB\nC\nend\n"))
+  let v = f.ui.diff_view(
+    f.scope,
+    f.root,
+    2UL,
+    () => Texts(texts.get().0, texts.get().1),
+    viewport_h=220.0,
+    name="f",
+    on_change=(a, b) => texts.set((a, b)),
+  )
+  f.frame()
+  v.accept_lines()
+  assert_eq(texts.peek().0, "a\nb\nend\n")
+  let pick = (side : @widgets.DiffSide, first : Int32, last : Int32) => {
+    assert_true(v.select_lines(Some({ path: "f", side, first, last, })))
+  }
+  pick(After, 2, 2)
+  v.accept_lines()
+  f.frame()
+  assert_eq(texts.peek(), ("a\nb\nB\nend\n", "A\nB\nC\nend\n"))
+  // The new text did not change, so the selection stays; the line has nothing left to accept.
+  assert_eq(shown_lines(v), "f new 2-2")
+  v.accept_lines()
+  assert_eq(texts.peek().0, "a\nb\nB\nend\n")
+  pick(Before, 1, 2)
+  v.accept_lines()
+  f.frame()
+  assert_eq(texts.peek().0, "B\nend\n")
+  assert_eq(shown_lines(v), "none")
+  pick(After, 3, 4)
+  v.revert_lines()
+  f.frame()
+  assert_eq(texts.peek(), ("B\nend\n", "A\nB\nend\n"))
 }

@@ -32,9 +32,11 @@ pub struct Diff {
   stats : Stats
 }
 pub fn Diff::accept_hunk(Self, Int32) -> String?
+pub fn Diff::accept_lines(Self, (Int32, Int32), (Int32, Int32)) -> String?
 pub fn Diff::follow(Self, Int32, Int32) -> (Int32, Int32)?
 pub fn Diff::pairs(Self, Int32) -> Array[Pair]
 pub fn Diff::revert_hunk(Self, Int32) -> String?
+pub fn Diff::revert_lines(Self, (Int32, Int32), (Int32, Int32)) -> String?
 
 pub struct FilePatch {
   line : Int32

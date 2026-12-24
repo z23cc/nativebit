@@ -73,16 +73,6 @@ priv struct LineBlock {
 }
 
 ///|
-/// `count` lines behind the fold bar in `row`.
-priv struct LineFold {
-  section : Section
-  row : Int32
-  before : Int32
-  after : Int32
-  count : Int32
-}
-
-///|
 /// The one account of which line is in which row. Both panes share it, and everything that names
 /// a line asks it.
 priv struct LineMap {
@@ -90,19 +80,11 @@ priv struct LineMap {
   // Indices into `blocks` of those with a line of the side; its numbers go up with the rows.
   before : Array[Int32]
   after : Array[Int32]
-  folds : Array[LineFold]
-}
-
-///|
-priv enum LinePlace {
-  Shown(LineBlock)
-  Folded(LineFold)
-  Absent
 }
 
 ///|
 fn LineMap::new() -> LineMap {
-  { blocks: [], before: [], after: [], folds: [], }
+  { blocks: [], before: [], after: [], }
 }
 
 ///|
@@ -117,20 +99,6 @@ fn LineBlock::number(self : LineBlock, side : DiffSide) -> Int32 {
 ///|
 fn LineBlock::line(self : LineBlock, row : Int32, side : DiffSide) -> Int32 {
   self.number(side) + (row - self.row).clamp(min=0, max=self.lines - 1)
-}
-
-///|
-/// The rows of a line of this block: the first one and how many.
-fn LineBlock::span(
-  self : LineBlock,
-  side : DiffSide,
-  number : Int32,
-) -> (Int32, Int32) {
-  if self.lines == self.rows {
-    (self.row + number - self.number(side), 1)
-  } else {
-    (self.row, self.rows)
-  }
 }
 
 ///|
@@ -167,33 +135,44 @@ fn LineMap::at(self : LineMap, row : Int32) -> LineBlock? {
 }
 
 ///|
-fn LineMap::find(
+/// The last block of a section with a line of `side` that `fits`, or else its first one. `None` in
+/// a closed file.
+fn LineMap::last(
+  self : LineMap,
+  section : Section,
+  side : DiffSide,
+  fits : (LineBlock) -> Bool,
+) -> LineBlock? {
+  let list = self.on(side)
+  let last = (fits : (LineBlock) -> Bool) => {
+    last_before(list.length(), i => fits(self.blocks[list[i]]))
+  }
+  let min = last(b => b.section.base < section.base) + 1
+  let max = last(b => b.section.base <= section.base)
+  guard min <= max else { return None }
+  Some(self.blocks[list[last(fits).clamp(min~, max~)]])
+}
+
+///|
+/// The first row of a line and how many it has. A line in a fold counts as the one shown above it.
+fn LineMap::rows_of(
   self : LineMap,
   section : Section,
   side : DiffSide,
   number : Int32,
-) -> LinePlace {
-  let list = self.on(side)
-  let i = last_before(list.length(), i => {
-    let b = self.blocks[list[i]]
+) -> (Int32, Int32)? {
+  self
+  .last(section, side, b => {
     b.section.base < section.base ||
     (b.section.base == section.base && b.number(side) <= number)
   })
-  if i >= 0 {
-    let b = self.blocks[list[i]]
-    if b.section.base == section.base && number < b.number(side) + b.lines {
-      return Shown(b)
+  .map(b => {
+    if b.lines == b.rows {
+      (b.row + (number - b.number(side)).clamp(min=0, max=b.lines - 1), 1)
+    } else {
+      (b.row, b.rows)
     }
-  }
-  for f in self.folds {
-    let first = if side is Before { f.before } else { f.after }
-    if f.section.base == section.base &&
-      number >= first &&
-      number < first + f.count {
-      return Folded(f)
-    }
-  }
-  Absent
+  })
 }
 
 ///|
@@ -205,18 +184,7 @@ fn LineMap::nearest(
   side : DiffSide,
   row : Int32,
 ) -> Int32? {
-  let list = self.on(side)
-  let first = last_before(list.length(), i => {
-      self.blocks[list[i]].section.base < section.base
-    }) +
-    1
-  let last = last_before(list.length(), i => {
-    self.blocks[list[i]].section.base <= section.base
-  })
-  guard first <= last else { return None }
-  let i = last_before(list.length(), i => self.blocks[list[i]].row <= row)
-  let b = self.blocks[list[i.clamp(min=first, max=last)]]
-  Some(b.line(row, side))
+  self.last(section, side, b => b.row <= row).map(b => b.line(row, side))
 }
 
 ///|
@@ -281,18 +249,6 @@ pub fn DiffView::select_lines(self : DiffView, range : DiffRange?) -> Bool {
     Some({ section, side: r.side, anchor: r.first, head: r.last, }),
   )
   true
-}
-
-///|
-/// The selected lines as they are in the text, line ends included.
-pub fn DiffView::selected_text(self : DiffView) -> String? {
-  self.state.pick
-  .get()
-  .map(p => {
-    let r = p.range()
-    let at = p.section.at(r.side)
-    p.section.text(r.side)[r.first - 1 - at:r.last - at].to_owned().join("")
-  })
 }
 
 ///|
@@ -388,86 +344,54 @@ fn DiffView::line_mark(
 }
 
 ///|
-fn DiffView::reveal_line(
-  self : DiffView,
-  section : Section,
-  side : DiffSide,
-  number : Int32,
-) -> Unit {
-  let span = match self.state.map.find(section, side, number) {
-    Shown(b) => b.span(side, number)
-    Folded(f) => (f.row, 1)
-    Absent => return
-  }
-  self.left.list.reveal_row(span.0 + span.1 - 1) |> ignore
-  self.left.list.reveal_row(span.0) |> ignore
-}
-
-///|
-/// Puts the moving end of the selection on a line. With `grow` the other end stays, so the line
-/// has to be of the same side and section.
+/// Puts the moving end of the selection on a line and shows it. With `grow` the other end stays.
 fn DiffView::pick_line(
   self : DiffView,
   to : (Section, DiffSide, Int32),
   grow : Bool,
+  reveal~ : Bool = true,
 ) -> Unit {
   let (section, side, head) = to
   let anchor = match self.state.pick.peek() {
-    Some(p) if grow => {
-      guard p.section.base == section.base && p.side == side else { return }
-      p.anchor
-    }
+    Some(p) if grow => p.anchor
     _ => head
   }
   self.state.pick.set(Some({ section, side, anchor, head, }))
+  if reveal && self.state.map.rows_of(section, side, head) is Some((row, n)) {
+    self.left.list.reveal_row(row + n - 1) |> ignore
+    self.left.list.reveal_row(row) |> ignore
+  }
 }
 
 ///|
-/// Moves by `rows`, and past the first or last line to it.
+/// Moves by `rows`, and past the first or last line to it. A range ends where its section does.
 fn DiffView::move_line(
   self : DiffView,
   rows : Int32,
   grow : Bool,
   split : Bool,
 ) -> Unit {
-  let state = self.state
-  let map = state.map
-  let picked = state.pick.peek()
+  let map = self.state.map
   guard self.line_cursor() is Some((section, side, number)) else { return }
-  let to = if picked is None {
-    Some((section, side, number))
-  } else {
-    let (row, count) = match map.find(section, side, number) {
-      Shown(b) => b.span(side, number)
-      Folded(f) => (f.row, 1)
-      Absent => return
-    }
-    let down = rows > 0
-    let from = if down { row + rows.max(count) } else { row + rows }
-    let keep = if split || grow { Some(side) } else { None }
-    match map.seek(from, down, keep) {
-      None => map.seek(from, !down, keep)
-      to => to
-    }
+  guard self.state.pick.peek() is Some(_) else {
+    return self.pick_line((section, side, number), false)
+  }
+  guard map.rows_of(section, side, number) is Some((row, n)) else { return }
+  let down = rows > 0
+  let from = row + (if down { rows.max(n) } else { rows })
+  let keep = if split || grow { Some(side) } else { None }
+  let to = match map.seek(from, down, keep) {
+    None => map.seek(from, !down, keep)
+    to => to
   }
   guard to is Some(at) else { return }
-  // A range ends where its section does.
-  let at = if grow && picked is Some(p) && at.0.base != p.section.base {
-    let end = map.nearest(
-      p.section,
-      p.side,
-      if rows > 0 {
-        1073741824
-      } else {
-        0
-      },
-    )
-    (p.section, p.side, end.unwrap_or(p.head))
+  let at = if grow && at.0.base != section.base {
+    let end = if down { 1 << 30 } else { 0 }
+    (section, side, map.nearest(section, side, end).unwrap_or(number))
   } else {
     at
   }
   self.pick_line(at, grow)
-  self.reveal_line(at.0, at.1, at.2)
 }
 
 ///|
@@ -475,17 +399,15 @@ fn DiffView::move_line(
 fn DiffView::cross_line(self : DiffView, side : DiffSide) -> Unit {
   let map = self.state.map
   guard self.line_cursor() is Some((section, from, number)) &&
-    map.find(section, from, number) is Shown(b) else {
+    map.rows_of(section, from, number) is Some((row, _)) else {
     return
   }
-  let row = b.span(from, number).0
   let to = match map.seek(row, false, Some(side)) {
     None => map.seek(row, true, Some(side))
     to => to
   }
   if to is Some(at) {
     self.pick_line(at, false)
-    self.reveal_line(at.0, at.1, at.2)
   }
 }
 
@@ -555,7 +477,7 @@ fn Ui::line_keys(
       let v = view
       let split = sc.graph().untrack(split)
       let page = ((height / v.left.row_h_pt).to_int() - 1).max(1)
-      let all = 1073741824
+      let all = 1 << 30
       let bound : Array[(UInt32, () -> Unit)] = [
         (@engine.chord_key(0U, @engine.vk_left), () => v.cross_line(Before)),
         (@engine.chord_key(0U, @engine.vk_right), () => v.cross_line(After)),
@@ -636,7 +558,7 @@ fn Ui::line_strip(
     let row = ((pane.y() + y.clamp(min=0.0, max=height - 1.0).to_double()) /
     pane.row_h_pt).to_int()
     if view.state.map.nearest(p.section, p.side, row) is Some(n) && n != p.head {
-      view.pick_line((p.section, p.side, n), true)
+      view.pick_line((p.section, p.side, n), true, reveal=false)
     }
   }
   let tick : Ref[() -> Unit] = Ref(() => ())
@@ -670,7 +592,7 @@ fn Ui::line_strip(
           before is Some(p) &&
           p.section.base == b.section.base &&
           p.side == side
-        v.pick_line((b.section, side, b.line(row, side)), grow)
+        v.pick_line((b.section, side, b.line(row, side)), grow, reveal=false)
         self.driver.focus_id(keys.id()) |> ignore
       }
       Move => {
@@ -692,4 +614,32 @@ fn Ui::line_strip(
     }
   })
   |> ignore
+}
+
+///|
+fn DiffView::change_lines(self : DiffView, accept : Bool) -> Unit {
+  if self.state.change is Some(f) && self.state.pick.peek() is Some(p) {
+    let { side, first, last, .. } = p.range()
+    let lines = (first - 1, last)
+    f(
+      if side is Before {
+        InLines(lines, (0, 0))
+      } else {
+        InLines((0, 0), lines)
+      },
+      accept,
+    )
+  }
+}
+
+///|
+/// Accepts the changed ones among the selected lines, and nothing of the other side. It needs
+/// complete texts, like `accept_hunk`, so with a patch it does nothing.
+pub fn DiffView::accept_lines(self : DiffView) -> Unit {
+  self.change_lines(true)
+}
+
+///|
+pub fn DiffView::revert_lines(self : DiffView) -> Unit {
+  self.change_lines(false)
 }

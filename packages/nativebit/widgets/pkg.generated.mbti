@@ -469,15 +469,16 @@ pub struct DiffView {
 }
 pub fn DiffView::accept_all(Self) -> Unit
 pub fn DiffView::accept_hunk(Self, Int32) -> Unit
+pub fn DiffView::accept_lines(Self) -> Unit
 pub fn DiffView::expand(Self, Int32, Expand) -> Unit
 pub fn DiffView::next_change(Self) -> Unit
 pub fn DiffView::previous_change(Self) -> Unit
 pub fn DiffView::revert_all(Self) -> Unit
 pub fn DiffView::revert_hunk(Self, Int32) -> Unit
+pub fn DiffView::revert_lines(Self) -> Unit
 pub fn DiffView::scroll_to_file(Self, Int32) -> Unit
 pub fn DiffView::select_lines(Self, DiffRange?) -> Bool
 pub fn DiffView::selected_lines(Self) -> DiffRange?
-pub fn DiffView::selected_text(Self) -> String?
 pub fn DiffView::stats(Self) -> (Int32, Int32)
 pub fn DiffView::toggle_file(Self, Int32) -> Unit
 

@@ -70,6 +70,14 @@ priv struct DiffFile {
 }
 
 ///|
+/// What to accept or revert. The lines are ranges in the old and in the new text.
+priv enum Change {
+  Everything
+  AtHunk(Int32)
+  InLines((Int32, Int32), (Int32, Int32))
+}
+
+///|
 priv struct DiffState {
   files : @signal.Signal[Array[DiffFile]]
   pick : @signal.Signal[LinePick?]
@@ -80,7 +88,7 @@ priv struct DiffState {
   changes : Array[Int32]
   headers : Array[Int32]
   mut current : Int32
-  mut change : ((Int32, Bool) -> Unit)?
+  mut change : ((Change, Bool) -> Unit)?
 }
 
 ///|
@@ -176,29 +184,29 @@ pub fn DiffView::previous_change(self : DiffView) -> Unit {
 
 ///|
 pub fn DiffView::accept_hunk(self : DiffView, index : Int32) -> Unit {
-  if index >= 0 && self.state.change is Some(f) {
-    f(index, true)
+  if self.state.change is Some(f) {
+    f(AtHunk(index), true)
   }
 }
 
 ///|
 pub fn DiffView::revert_hunk(self : DiffView, index : Int32) -> Unit {
-  if index >= 0 && self.state.change is Some(f) {
-    f(index, false)
+  if self.state.change is Some(f) {
+    f(AtHunk(index), false)
   }
 }
 
 ///|
 pub fn DiffView::accept_all(self : DiffView) -> Unit {
   if self.state.change is Some(f) {
-    f(-1, true)
+    f(Everything, true)
   }
 }
 
 ///|
 pub fn DiffView::revert_all(self : DiffView) -> Unit {
   if self.state.change is Some(f) {
-    f(-1, false)
+    f(Everything, false)
   }
 }
 
@@ -572,13 +580,6 @@ fn DiffRows::gap(
   }
   self.chunk(s, a, b, first, false)
   let tr = self.tr
-  self.map.folds.push({
-    section: s,
-    row: self.left.height,
-    before: s.old_at + a + first + 1,
-    after: s.new_at + b + first + 1,
-    count: hidden,
-  })
   self.control(
     {
       key: "gap:\{i}",
@@ -649,7 +650,7 @@ fn DiffRows::section(self : DiffRows, s : Section, context : Int32) -> Unit {
         key: "action:\{index}",
         title: "",
         open: false,
-        press: accept => change(index, accept),
+        press: accept => change(AtHunk(index), accept),
         build: (sc, row, get) => {
           render(sc, row, {
             index,
@@ -863,30 +864,44 @@ pub fn Ui::diff_view(
     )
     state.change = match (input, on_change) {
       (Texts(a, b), Some(f)) =>
-        Some((index, accept) => {
+        Some((what, accept) => {
           guard physical_equal(state.files.peek(), files) &&
             sc.graph().untrack(source) is Texts(now_a, now_b) &&
             now_a == a &&
             now_b == b else {
             return
           }
-          if index == -1 {
-            let result = if accept { b } else { a }
-            state.current = -1
-            f(result, result)
-            return
-          }
-          if index >= files[0].sections[0].model.hunks.length() {
-            return
-          }
-          state.current = index - 1
           let d = files[0].sections[0].model
-          if accept {
-            if d.accept_hunk(index) is Some(text) {
-              f(text, b)
+          let text = match what {
+            Everything => {
+              state.current = -1
+              let result = if accept { b } else { a }
+              f(result, result)
+              return
             }
-          } else if d.revert_hunk(index) is Some(text) {
-            f(a, text)
+            AtHunk(i) => {
+              if d.hunks.get(i) is Some(_) {
+                state.current = i - 1
+              }
+              if accept {
+                d.accept_hunk(i)
+              } else {
+                d.revert_hunk(i)
+              }
+            }
+            InLines(old, new) =>
+              if accept {
+                d.accept_lines(old, new)
+              } else {
+                d.revert_lines(old, new)
+              }
+          }
+          if text is Some(text) {
+            if accept {
+              f(text, b)
+            } else {
+              f(a, text)
+            }
           }
         })
       _ => None

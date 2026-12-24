@@ -365,11 +365,14 @@ fn Ui::code_row(
   })
   if gutter > 0 {
     let cell = self.new_box(sc, 0UL, layout={
-      ..@engine.LayoutStyle::default().with_w(Pt(gutter)).with_h(Pct(100.0)),
+      ..@engine.LayoutStyle::default()
+      .with_w(Pt(gutter + 4.0))
+      .with_h(Pct(100.0)),
       direction: Row,
       align_items: Center,
       flex_shrink: 0.0,
-      margin_r: 10.0,
+      margin_r: 6.0,
+      pad_r: 4.0,
       border_width: if mark is None {
         0.0
       } else {
@@ -390,9 +393,11 @@ fn Ui::code_row(
             @nb.Color::transparent()
           },
           border_color: match m.get() {
-            { cursor: false, .. } => @nb.Color::transparent()
-            { selected: true, .. } => readable(p.bg_surface, p.accent)
-            _ => p.focus_ring
+            { selected: true, cursor: true, } =>
+              readable(p.bg_surface, p.accent)
+            { selected: true, .. } => p.accent
+            { cursor: true, .. } => p.focus_ring
+            _ => @nb.Color::transparent()
           },
         })
       })

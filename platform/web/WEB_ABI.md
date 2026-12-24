@@ -227,9 +227,9 @@ the same modifiers and is claimed from the browser by the same rules:
 
 There is one way to type. The mirrored node of the field with the runtime's focus has the DOM focus and takes the text, whether the focus came from the canvas or from an assistive technology. `nb_input_ime.mjs` holds this node and alone writes its text and selection. The mirror writes all other texts.
 
-- With `EditContext` the node is a `div` that has the context. Elsewhere, and on phones, a mirrored text is a `textarea`, also where it has one line. Its text takes no space, and its padding puts the browser's caret on the caret of the canvas, for the candidate window and the keyboard of a phone.
+- With `EditContext` the node is a `div` that has the context. Elsewhere, and on phones, a mirrored text is a `textarea`, also where it has one line, and a secret a password input without a `role`. Its text takes no space, and its padding puts the browser's caret on the caret of the canvas, for the candidate window and the keyboard of a phone.
 - Every key goes to the runtime once, Tab included, and names no node. Text arrives as `push_ime_commit`, a composition as `push_ime_marked`. After each frame the node shows what the runtime made of it.
-- A secret field's node holds its mask. The browser edits no text there, and the runtime takes the characters from the keys.
+- The flag `0x40000` (`SECURE`) marks a TextField whose value is a mask, and no other role has it. The page never holds the secret: the node shows the mask, the browser's edits are cancelled, and what they would insert goes to the runtime as a key with text. A text that contains the mask character is never sent as `SetValue`.
 - `SetValue` carries only a text that nobody typed, as a password manager or an assistive technology sets it.
 - When the field loses the runtime's focus, the DOM focus goes back to the canvas, or for a user who came through the mirror to the node that has the focus next.
 - Before the first frame, and for a field that the last snapshot does not have, the canvas takes the text, or one hidden `textarea[data-nb-ime]` where there is no `EditContext`.

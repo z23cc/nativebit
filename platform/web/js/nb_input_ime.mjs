@@ -155,8 +155,7 @@ export function createInput(canvas, send, {
       if (editContext) hostContext();
       if (field) listenText(field, fieldListeners);
     }
-    // Without `readOnly` an input method would compose its text into the node of a secret field.
-    if (field && textarea) field.readOnly = !active;
+    if (field && textarea) field.readOnly = !active && !secret();
     if (field) left = null;
     else if (reading && old && focused === old) left = old;
     if (left) return;
@@ -164,6 +163,13 @@ export function createInput(canvas, send, {
         (moved && field && mirrored.owns(focused))) {
       if (focused !== (field ?? (active && textarea ? textarea : canvas))) focus();
     }
+  }
+
+  // A secret is a password input. The browser takes the keys of a phone for it, and never edits it.
+  const secret = () => session !== 0 && !active && field?.type === "password";
+  function typeSecret(text) {
+    if (text) push(KEY, UNKNOWN_KEY, 0, 0, 0, "", text);
+    mirrorModel();
   }
 
   function sendMarked(text, first, selectionStart, selectionEnd) {
@@ -452,7 +458,7 @@ export function createInput(canvas, send, {
     if (tier === UNHANDLED_TIER && (!editing || /^F\d+$/.test(code))) return;
     const shortcut = (mods & 10) && !event.getModifierState?.("AltGraph");
     if (shortcut && /^[ackxyz]$/i.test(unmodified)) event.preventDefault();
-    if (code === "Space" ? !editing : vk >= 0) event.preventDefault();
+    if (code === "Space" ? !editing : vk >= 0 || (secret() && unmodified)) event.preventDefault();
   }
 
   // A key can take the focus from its field, and then comes past the mirror as a key of any node.
@@ -518,6 +524,7 @@ export function createInput(canvas, send, {
     if (resetting || composition || event.isComposing || !event.cancelable) return;
     if (!active || (stray && !event.inputType?.startsWith("history"))) {
       event.preventDefault();
+      if (!stray && secret() && !inputCommand(event) && event.inputType === "insertText") typeSecret(event.data);
       return;
     }
     if (duplicateTextareaCommit(event) || event.inputType === "insertFromPaste" || inputCommand(event)) {
@@ -547,9 +554,10 @@ export function createInput(canvas, send, {
   const fieldCss = !forceTextarea && !mobile && typeof EditContext === "function" ? "white-space:pre-wrap" :
     "box-sizing:border-box;margin:0;border:0;padding:0;outline:0;resize:none;overflow:hidden;" +
     (mobile ? "font-size:16px;line-height:0;white-space:pre-wrap;word-break:break-all" : "font-size:0;white-space:pre");
-  function createField() {
-    const el = document.createElement(editContext ? "div" : "textarea");
+  function createField(password = false) {
+    const el = document.createElement(editContext ? "div" : password ? "input" : "textarea");
     if (!editContext) Object.assign(el, { autocomplete: "off", spellcheck: false });
+    if (!editContext && password) el.type = "password";
     return el;
   }
 
@@ -579,10 +587,17 @@ export function createInput(canvas, send, {
       sendMarked(text, 0, text.length, text.length);
     });
     listen("compositionend", event => {
+      if (secret()) return typeSecret(event.data);
       finishTextareaComposition(event.data ?? composition?.mark?.[0] ?? "");
     });
     listen("input", event => {
       edited = true;
+      if (secret() && !event.isComposing && event.inputType !== "insertFromComposition") {
+        // The browser filled it, or did not ask.
+        const text = inserted(baseline, field.value);
+        if (text === null && !inputCommand(event)) mirrored.setValue(model.lo, model.hi, field.value);
+        typeSecret(text);
+      }
       if (!active || resetting) return;
       const before = baseline;
       readBaseline();

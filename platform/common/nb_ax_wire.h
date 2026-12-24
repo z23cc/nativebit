@@ -64,6 +64,7 @@ static inline int nb_ax_valid_role_flags(uint16_t version, uint32_t role, uint32
       ((flags & NB_AX_NODE_MIXED) && (flags & NB_AX_NODE_FLAG_CHECKED))) return 0;
   if (role == 2 || role == 5 || role == 16 || role == 20) flags &= ~NB_AX_NODE_CURRENT;
   if (role == NB_AX_ROLE_CHECK_BOX) flags &= ~NB_AX_NODE_MIXED;
+  if (role == NB_AX_ROLE_TEXT_FIELD) flags &= ~NB_AX_NODE_SECURE;
   {
     if (role > NB_AX_ROLE_MAX_V5) {
       if (role > NB_AX_ROLE_MAX_V7 || (flags & ~nb_ax_role_mask(role)) != 0) return 0;

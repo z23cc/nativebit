@@ -59,6 +59,10 @@ pub const AX_NODE_CURRENT : UInt32 = 0x1C000U
 pub const AX_NODE_MIXED : UInt32 = 0x20000U
 
 ///|
+/// A text field whose value is a mask.
+pub const AX_NODE_SECURE : UInt32 = 0x40000U
+
+///|
 pub let ax_role_max_v7 : UInt32 = 45U
 
 ///|
@@ -819,6 +823,8 @@ fn nbax_valid_role_flags(
     flags & AX_NODE_CURRENT.lnot()
   } else if role == ax_role_check_box {
     flags & AX_NODE_MIXED.lnot()
+  } else if role == ax_role_text_field {
+    flags & AX_NODE_SECURE.lnot()
   } else {
     flags
   }

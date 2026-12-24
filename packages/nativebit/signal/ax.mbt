@@ -870,6 +870,9 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
           flags = flags | FLAG_STEPPABLE
         }
       }
+      if field is Some(Secret(_, _)) && role is TextField {
+        flags = flags | @host.AX_NODE_SECURE
+      }
       flags = flags | role.state_flags(enabled)
       if role.publishes_focusable() && enabled && focusable {
         flags = flags | FLAG_FOCUSABLE

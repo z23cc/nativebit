@@ -1,6 +1,6 @@
 import {
   AX_ROLE_GRID, AX_ROLE_TABLE, AX_ROLE_TABLE_ROW, AX_ROLE_CELL,
-  AX_ROLE_MENU_CHECK, AX_ROLE_MENU_RADIO, AX_ROLE_SPIN_BUTTON, AX_NODE_MIXED,
+  AX_ROLE_MENU_CHECK, AX_ROLE_MENU_RADIO, AX_ROLE_SPIN_BUTTON, AX_NODE_MIXED, AX_NODE_SECURE,
   AX_VERSION, decodeAx, modifiers, unpackU16Bytes } from "./nb_wire.mjs";
 
 const roles = [null, "group", "button", "textbox", "textbox", null,
@@ -158,7 +158,11 @@ export function createMirror(container, input) {
   const staged = new Map(), idPrefix = "nb-ax" + ++mirrorCount + "-";
   const readTree = () => treeFromRecords(rev, records);
   readers.set(container, readTree);
-  const setValue = ({ lo, hi }, text) => push("nb_wb_push_ax_action", 3, rev, lo, hi, text);
+  const setValue = ({ lo, hi }, text) => {
+    // An edited mask is no secret: to store it would lose the one there is.
+    if (records.get(identity(lo, hi))?.text === "secret" && text.includes("\u2022")) return;
+    push("nb_wb_push_ax_action", 3, rev, lo, hi, text);
+  };
   input.bindMirror({
     find(lo, hi) {
       const record = records.get(identity(lo, hi));
@@ -247,7 +251,7 @@ export function createMirror(container, input) {
     ["beforeinput", strayText], ["input", strayText], ["keydown", mirrorKey]];
   for (const [type, listener] of listeners) container.addEventListener(type, listener);
 
-  const isArea = el => el.nodeName === "TEXTAREA";
+  const isArea = el => /^(TEXTAREA|INPUT)$/.test(el.nodeName);
   const textOf = el => isArea(el) ? el.value : el.textContent;
   function writeText(el, text) {
     if (isArea(el)) {
@@ -273,7 +277,7 @@ export function createMirror(container, input) {
     const kept = new Set(snapshot.nodes.map(n => identity(n.lo, n.hi)));
     for (const [key, record] of records) if (!kept.has(key)) record.el.remove();
     for (const [index, n] of snapshot.nodes.entries()) {
-      const key = identity(n.lo, n.hi), value = values[index], text = isText(n);
+      const key = identity(n.lo, n.hi), value = values[index], text = isText(n) && (n.flags & AX_NODE_SECURE ? "secret" : "text");
       let old = records.get(key);
       // The rows of a list are slots. Another entry in the active one is another element to a reader.
       if (old && (old.text !== text ||
@@ -281,7 +285,7 @@ export function createMirror(container, input) {
         old.el.remove();
         old = undefined;
       }
-      const el = old?.el ?? (text ? input.createField() : document.createElement("div"));
+      const el = old?.el ?? (text ? input.createField(text === "secret") : document.createElement("div"));
       if (!old && !isArea(el)) el.appendChild(document.createTextNode(""));
       const parent = parents[n.parent];
       const root = parent?.el ?? container;
@@ -300,7 +304,8 @@ export function createMirror(container, input) {
         el.id = idPrefix + key.replace(":", "-") + (records.has(key) ? "-" + snapshot.rev : "");
         el.tabIndex = -1;
       }
-      if (!old || roleName(old) !== roleName(n)) {
+      // With a role a password input is no secure field to a reader.
+      if (el.type !== "password" && (!old || roleName(old) !== roleName(n))) {
         if (roleName(n)) el.setAttribute("role", roleName(n));
         else el.removeAttribute("role");
       }

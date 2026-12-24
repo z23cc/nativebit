@@ -961,6 +961,7 @@ function testAccessibilityV3RoleFlags() {
     [0x100, [18]],
     [0x200, [11, 12, 13, 14, 16, 18]],
     [0x400, [20]],
+    [0x40000, [3]],
   ];
   for (let role = 1; role <= 20; role++) {
     assert.equal(decodeNode(role, 0x3f).role, role);

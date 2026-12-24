@@ -153,7 +153,8 @@ test "NBAX v5 describes only an accepted tree, and never a secret's plaintext" {
   assert_eq(nodes[s].role, 3U)
   assert_eq(nodes[s].value, "•••••••")
   assert_eq(focused, s)
-  assert_true((nodes[s].flags & 2U) != 0U)
+  assert_eq(nodes[s].flags, 0x40000U | 1U | 2U | 8U | (1U << 4))
+  assert_true(@host.decode_nbax_v7(bytes) is Ok(_))
   assert_false(ax_bytes_contain(bytes, "hunter2"))
   assert_eq(secret.with_plaintext(p => p), "hunter2")
   // A scene changed since accept, or a frame in flight, has no tree to tell.

@@ -63,7 +63,7 @@ async function open(browser, mode) {
     await page.waitForFunction(() => new Promise(done => requestAnimationFrame(() =>
       requestAnimationFrame(() => done(!apps.a.handle.pendingFrame && !apps.b.handle.pendingFrame)))));
   };
-  const node = (label, app = "a") => page.locator(`#${app}-mirror [role][aria-label="${label}"]`).first();
+  const node = (label, app = "a") => page.locator(`#${app}-mirror [data-nb-id][aria-label="${label}"]:is([role], input)`).first();
   const text = async label => node(label).evaluate(el => el.value ?? el.textContent);
   const press = async (...keys) => {
     for (const key of keys) {
@@ -74,7 +74,7 @@ async function open(browser, mode) {
   // What has the DOM focus, and what an assistive technology knows of it.
   const focused = () => page.evaluate(() => {
     const el = document.activeElement;
-    return el.dataset.nbId ? `${el.getAttribute("role")} ${el.getAttribute("aria-label")}` : el.id || el.nodeName;
+    return el.dataset.nbId ? `${el.getAttribute("role") ?? el.type} ${el.getAttribute("aria-label")}` : el.id || el.nodeName;
   });
   const point = (x, y) => phone ? page.touchscreen.tap(x, y) : page.mouse.click(x, y);
   const enter = async (label, how, app = "a") => {
@@ -97,9 +97,9 @@ async function open(browser, mode) {
 
 const cases = {
   // A mirrored secret has only its mask. An edit of that text is no edit of the secret.
-  async "a secret takes the keys and shows its mask"({ enter, press, read, text, focused, page, hold, settle }, how, { cdp }) {
+  async "a secret takes the keys and shows its mask"({ enter, press, read, text, focused, page, hold, settle }, how, { cdp, area }) {
     await enter("PIN", how);
-    assert.equal(await focused(), "textbox PIN");
+    assert.equal(await focused(), area ? "password PIN" : "textbox PIN");
     await press("End", "7");
     assert.equal(await read("pin"), "427");
     const shown = () => page.evaluate(() => [...document.querySelectorAll("*")].map(el =>
@@ -120,6 +120,8 @@ const cases = {
       const { nodes } = await cdp.send("Accessibility.getFullAXTree");
       const tree = JSON.stringify(nodes.filter(node => !node.ignored));
       assert(tree.includes("••••") && !tree.includes("4278"), "a secret in the accessibility tree");
+      const { properties } = nodes.find(node => node.name?.value === "PIN" && !node.ignored);
+      assert.equal(properties.find(p => p.name === "readonly").value.value, false, "a secret can be edited");
     }
     // A secret has no selection on any host. So `select all` and a digit adds one and loses none.
     await press("ControlOrMeta+a", "Backspace", "ControlOrMeta+a", "9");
@@ -130,6 +132,52 @@ const cases = {
     await press("Backspace");
     assert.equal(await read("pin"), "");
     assert.equal(await text("PIN"), "");
+  },
+  // A secret has an element of the platform, whose text comes without keys on a phone.
+  async "a secret takes what comes without a key"({ enter, press, read, text, page, settle, node }, how, { cdp, area }) {
+    if (!area) return;
+    await enter("PIN", how);
+    assert.deepEqual(await node("PIN").evaluate(el =>
+      [el.type, el.readOnly, el.autocomplete, el.name, el.form, document.activeElement === el]),
+      ["password", false, "off", "", null, true]);
+    const is = async want => {
+      await settle();
+      assert.equal(await read("pin"), want);
+      assert.equal(await text("PIN"), "•".repeat(want.length));
+    };
+    await press("End");
+    await page.keyboard.insertText("7");
+    await is("427");
+    // The delete key of a phone.
+    await page.evaluate(() => document.execCommand("delete"));
+    await is("42");
+    if (cdp) {
+      await cdp.send("Input.imeSetComposition", { text: "8", selectionStart: 1, selectionEnd: 1 });
+      await cdp.send("Input.insertText", { text: "8" });
+      await is("428");
+      await press("Backspace");
+    }
+    await press("Backspace", "Backspace");
+    await page.evaluate(() => {
+      const data = new DataTransfer();
+      data.setData("text/plain", "95");
+      document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    });
+    await is("95");
+    // A password manager, asked by its user, fills all of it.
+    const fill = value => node("PIN").evaluate((el, value) => {
+      el.value = value;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      return el.value;
+    }, value);
+    assert.equal(await fill("1234"), "••", "gone in the same task");
+    await is("1234");
+    // An edit of the mask is none of the secret, whether the field has the focus or not.
+    await fill("•");
+    await is("1234");
+    await enter("Name", how);
+    await fill("••7");
+    await is("1234");
   },
   async "keys in a row stay in their order"({ enter, press, text, focused }, how) {
     await enter("Code", how);

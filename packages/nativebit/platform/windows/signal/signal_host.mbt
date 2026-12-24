@@ -3,6 +3,7 @@
 struct SignalWinWindow {
   win : @win.NativeWindow
   app : @win.AppContext?
+  system_caption : (() -> @signal_core.TitlebarInsets)?
 }
 
 ///|
@@ -11,8 +12,9 @@ struct SignalWinWindow {
 pub fn SignalWinWindow::new(
   win : @win.NativeWindow,
   app? : @win.AppContext,
+  system_caption? : () -> @signal_core.TitlebarInsets,
 ) -> SignalWinWindow {
-  { win, app, }
+  { win, app, system_caption, }
 }
 
 ///|
@@ -259,6 +261,9 @@ pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn set_cursor(
 pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn titlebar_insets(
   self,
 ) {
+  if self.system_caption is Some(f) {
+    return f()
+  }
   let (height, safe_left) = self.win.titlebar_insets()
   { height, safe_left, safe_right: 0.0, }
 }
@@ -468,9 +473,9 @@ pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn set_unified_t
 
 ///|
 pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn draws_window_controls(
-  _,
+  self,
 ) {
-  true
+  self.system_caption is None
 }
 
 ///|

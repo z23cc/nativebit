@@ -143,7 +143,9 @@ struct Window : Presenter {
   void syncPeers();
   void queueAction(GtkWidget *,uint32_t,const std::string &value={});
   Ime ime{};
-  std::vector<float> drag;
+  std::vector<float> drag,controls;
+  GtkWidget *caption[2]{};
+  unsigned announced=0;
   uint32_t id, generation = 1;
   GtkWindow *shell = nullptr;
   GtkGLArea *area = nullptr;

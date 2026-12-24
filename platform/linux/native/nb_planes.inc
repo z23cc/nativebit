@@ -54,10 +54,21 @@ struct Plane : Presenter {
 };
 }
 
+static void contentOrigin(Window *w,int &left,int &top) {
+  origin(w,left,top);
+  graphene_point_t start{},offset{};
+  if (gtk_widget_compute_point(GTK_WIDGET(w->area),GTK_WIDGET(w->shell),&start,&offset)) {
+    double dx,dy;
+    gtk_native_get_surface_transform(GTK_NATIVE(w->shell),&dx,&dy);
+    left+=std::lround((offset.x-dx)*w->scale);
+    top+=std::lround((offset.y-dy)*w->scale);
+  }
+}
+
 extern "C" void nb_popup_screen(int64_t handle,float x,float y,float *out) {
   auto w=window(handle);
   int left,top;
-  origin(w,left,top);
+  contentOrigin(w,left,top);
   out[5]=left; out[6]=top; out[7]=w->scale;
   out[0]=out[1]=0; out[2]=w->w; out[3]=w->h; out[4]=w->scale;
   auto list=gdk_display_get_monitors(gtk_widget_get_display(GTK_WIDGET(w->area)));
@@ -104,7 +115,7 @@ extern "C" int nb_popup_stage_plane(int64_t handle,int i,float x,float y,float o
     t.reset(new Target{w->app->device,w->app->book,int(h.viewport_w_px),int(h.viewport_h_px)});
     if (t->submit(packet)!=NB_SUBMIT_ACCEPTED) return 0;
     int left,top;
-    origin(w,left,top);
+    contentOrigin(w,left,top);
     p.x=x; p.y=y;
     p.passive=passive;
     p.anchor={int(std::lround((ox+x*h.scale_factor-left)/w->scale)),

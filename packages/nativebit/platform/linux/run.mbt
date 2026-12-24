@@ -33,6 +33,10 @@ impl @host.DialogPort for Dialogs with fn cancel_file_dialog(self, id) {
 }
 
 ///|
+#borrow(out)
+extern "C" fn caption(app : Int64, id : UInt32, out : FixedArray[Float]) = "nb_linux_caption"
+
+///|
 extern "C" fn monitor(app : Int64) = "nb_linux_session"
 
 ///|
@@ -146,7 +150,11 @@ fn open(
   let id = win.window_id()
   {
     window_id: id,
-    port: @binding.SignalWinWindow::new(win),
+    port: @binding.SignalWinWindow::new(win, app~, system_caption=() => {
+      let sizes = FixedArray::make(3, 0.0F)
+      caption(app.surface_context(), id, sizes)
+      { height: sizes[0], safe_left: sizes[1], safe_right: sizes[2], }
+    }),
     dialogs: Dialogs::{ app, win, },
     show: () => {
       win.install_popups(req.host)

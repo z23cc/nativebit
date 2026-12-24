@@ -70,6 +70,10 @@ void nb_alert(const NbPanel *c,const uint16_t *s) {
   gtk_alert_dialog_set_detail(dialog,fields[4].c_str());
   const char *labels[4]{};
   for (int i=0;i<buttons;++i) labels[i]=fields[i+5].c_str();
+  if (fields[0]=="1" || fields[0]=="2") {
+    // GtkAlertDialog has no icon property. Keep severity in the accessible message.
+    gtk_alert_dialog_set_message(dialog,((fields[0]=="1" ? "⚠ " : "⛔ ")+fields[3]).c_str());
+  }
   gtk_alert_dialog_set_buttons(dialog,labels);
   gtk_alert_dialog_set_cancel_button(dialog,cancel);
   gtk_alert_dialog_set_default_button(dialog,primary);

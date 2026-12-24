@@ -53,7 +53,14 @@ static void launch(const char *exe,int64_t app) {
   assert(content.find("\"/opt/My App/services\" --nb-task 42")!=content.npos);
   menu[5]=0;
   assert(nb_tasks(app,reinterpret_cast<uint8_t *>(menu),24));
-  assert(nb_recent(u"/a b",4) && nb_recent(u"",0));
+  assert(nb_recent(u"/a b",4));
+  g_autoptr(GBookmarkFile) book=g_bookmark_file_new();
+  auto recent=std::string(g_get_user_data_dir())+"/recently-used.xbel";
+  assert(g_bookmark_file_load_from_file(book,recent.c_str(),nullptr));
+  g_autofree char *line=nullptr;
+  assert(g_bookmark_file_get_application_info(book,"file:///a%20b","org.notes",&line,nullptr,nullptr,nullptr));
+  assert(line && g_spawn_command_line_sync(line,nullptr,nullptr,&status,nullptr) && status==0);
+  assert(ends(arrival(),u"\0--nb-file\0/a b"s) && nb_recent(u"",0));
   g_autoptr(GDBusConnection) bus=g_bus_get_sync(G_BUS_TYPE_SESSION,nullptr,nullptr);
   int updates=0;
   auto watch=g_dbus_connection_signal_subscribe(bus,nullptr,"com.canonical.Unity.LauncherEntry","Update",

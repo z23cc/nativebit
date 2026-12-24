@@ -119,7 +119,7 @@ static void translate(GtkEventController *c,double &x,double &y) {
 void Window::listenPointer(GtkWidget *widget) {
   auto click = gtk_gesture_click_new();
   gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click),0);
-  auto button = +[](GtkGestureClick *g,int,double x,double y,Window *w) {
+  auto button = +[](GtkGestureClick *g,int presses,double x,double y,Window *w) {
     unsigned b = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(g));
     if (b>3) return;
     auto signal = g_signal_get_invocation_hint(g)->signal_id;
@@ -127,12 +127,30 @@ void Window::listenPointer(GtkWidget *widget) {
     auto event = gtk_event_controller_get_current_event(GTK_EVENT_CONTROLLER(g));
     auto c=GTK_EVENT_CONTROLLER(g);
     translate(c,x,y);
-    if (down && (b==1 || b==3) && event && gtk_event_controller_get_widget(c)==GTK_WIDGET(w->area)) {
+    if (down && event && gtk_event_controller_get_widget(c)==GTK_WIDGET(w->area)) {
+      for (size_t i=0;i<w->controls.size();i+=5) {
+        auto r=w->controls.data()+i;
+        if (x>=r[0] && y>=r[1] && x<r[0]+r[2] && y<r[1]+r[3])
+          return w->pointer(c,0,b==3 ? 1 : b==2 ? 2 : 0,x,y);
+      }
       for (size_t i=0;i<w->drag.size();i+=4) {
         auto r = w->drag.data()+i;
         if (x<r[0] || y<r[1] || x>=r[0]+r[2] || y>=r[1]+r[3]) continue;
         auto top = GDK_TOPLEVEL(gtk_native_get_surface(GTK_NATIVE(w->shell)));
-        if (b==3) { if (gdk_toplevel_show_window_menu(top,event)) return; break; }
+        if (b!=1 || presses==2) {
+          auto gesture=b==1 ? GDK_TITLEBAR_GESTURE_DOUBLE_CLICK : b==2 ?
+            GDK_TITLEBAR_GESTURE_MIDDLE_CLICK : GDK_TITLEBAR_GESTURE_RIGHT_CLICK;
+          if (gdk_toplevel_titlebar_gesture(top,gesture)) return;
+          g_autofree char *action=nullptr;
+          g_object_get(gtk_widget_get_settings(GTK_WIDGET(w->shell)),b==1 ? "gtk-titlebar-double-click" :
+            b==2 ? "gtk-titlebar-middle-click" : "gtk-titlebar-right-click",&action,nullptr);
+          if (!g_strcmp0(action,"menu")) gdk_toplevel_show_window_menu(top,event);
+          else if (!g_strcmp0(action,"lower")) gdk_toplevel_lower(top);
+          else if (!g_strcmp0(action,"minimize")) gtk_window_minimize(w->shell);
+          else if (!g_strcmp0(action,"toggle-maximize") && gtk_window_get_resizable(w->shell))
+            (gtk_window_is_maximized(w->shell) ? gtk_window_unmaximize : gtk_window_maximize)(w->shell);
+          return;
+        }
         gdk_toplevel_begin_move(top,gdk_event_get_device(event),b,x,y,gdk_event_get_time(event));
         return;
       }

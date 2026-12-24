@@ -7,6 +7,7 @@ int nb_test_text_extent(int64_t,uint64_t);
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 
 extern "C" int nb_host_window_ax_text_v1(int64_t,uint32_t,uint64_t,const uint16_t *,int,int,int,
   const uint8_t *,const int *,int,const int *,int,int);
@@ -77,18 +78,38 @@ static void client() {
     assert(probe && g_subprocess_wait_check(probe,nullptr,nullptr));
     g_object_unref(probe);
   }
+  auto check=[&](const char *label,const char *expected) {
+    auto node=find(parent,label);
+    assert(node);
+    g_autofree char *description=atspi_accessible_get_description(node,nullptr);
+    assert(description && strstr(description,expected));
+  };
+  check("Data","5 rows, 4 columns");
+  check("Header","row 1, column 2, spans 2 by 2, ascending");
+  check("Here","current page");
+  int count=0;
+  auto listener=atspi_event_listener_new([](AtspiEvent *e,void *p) {
+    if (G_VALUE_HOLDS_STRING(&e->any_data) && !g_strcmp0(g_value_get_string(&e->any_data),"Saved"))
+      ++*static_cast<int *>(p);
+  },&count,nullptr);
+  assert(atspi_event_listener_register(listener,"object:announcement",nullptr));
   auto action=atspi_accessible_get_action_iface(button);
   assert(action && atspi_action_get_n_actions(action,nullptr)>0);
   assert(atspi_action_do_action(action,0,nullptr));
+  auto until=g_get_monotonic_time()+750000;
+  while (g_get_monotonic_time()<until) { g_main_context_iteration(nullptr,false); g_usleep(1000); }
+  fprintf(stderr,"AT-SPI announcements %d\n",count);
+  assert(count==2);
   puts("LINUX_ATSPI_CLIENT_PASS");
 }
 
 struct Packet {
   NbAxHeader h{};
-  NbAxNodeRecord nodes[5]{};
-  char16_t text[27]=u"EditorSaveNameSecretVolume";
+  NbAxNodeRecord nodes[11]{};
+  int ext[3]{2,2,1};
+  char16_t text[46]=u"EditorSaveNameSecretVolumeDataHeaderSavedHere";
   Packet() {
-    h={NB_AX_MAGIC,NB_AX_VERSION_V7,32,1,1,5,32+72*5,32+72*5+52,1};
+    h={NB_AX_MAGIC,NB_AX_VERSION_V7,32,1,1,11,32+72*11+12,32+72*11+12+90,1};
     auto &root=nodes[0];
     root.packed_id=97;
     root.parent_idx=-1;
@@ -132,6 +153,22 @@ struct Packet {
     slider.y=64;
     slider.w=160;
     slider.h=32;
+    auto row=[&](int i,int role,int parent,int off,int len,int index=0,int count=0) {
+      auto &r=nodes[i];
+      r.packed_id=97+i;
+      r.role=role; r.parent_idx=parent;
+      r.flags=NB_AX_NODE_FLAG_ENABLED;
+      r.label_off=off*2; r.label_cu=len;
+      r.row_index=index; r.row_count=count;
+      r.w=60; r.h=16;
+    };
+    row(5,NB_AX_ROLE_TABLE,0,26,4,5,4);
+    row(6,NB_AX_ROLE_TABLE_ROW,5,0,6,1);
+    row(7,NB_AX_ROLE_COLUMN_HEADER,6,30,6,1,2);
+    row(8,NB_AX_ROLE_STATUS,0,36,5);
+    row(9,1,0,0,0);
+    row(10,NB_AX_ROLE_LINK,0,41,4,-1);
+    nodes[10].flags|=1<<14;
   }
 };
 
@@ -222,6 +259,14 @@ int main(int argc,char **) {
   auto end=g_get_monotonic_time()+10000000;
   while (!take(2,100)) assert(g_get_monotonic_time()<end);
   assert(set && selectionCount==(GTK_CHECK_VERSION(4,22,0) ? 3 : 1));
+  for (int serial:{1,1,2,2,3}) {
+    ++packet.h.rev_flags;
+    packet.nodes[8].row_count=serial;
+    packet.nodes[9].role=packet.h.rev_flags==5 ? NB_AX_ROLE_MODAL_DIALOG : 1;
+    publish(packet);
+  }
+  auto until=g_get_monotonic_time()+500000;
+  while (g_get_monotonic_time()<until) { g_main_context_iteration(nullptr,false); g_usleep(1000); }
   puts("LINUX_TEXT_GEOMETRY_PASS");
   assert(g_subprocess_wait_check(child,nullptr,nullptr));
   g_object_unref(child);

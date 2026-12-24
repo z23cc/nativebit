@@ -23,6 +23,13 @@ static void spelling() {
   puts("LINUX_SPELLING_PASS");
 }
 
+static bool hasLabel(GtkWidget *w,const char *s) {
+  if (GTK_IS_LABEL(w) && !strcmp(s,gtk_label_get_text(GTK_LABEL(w)))) return true;
+  for (auto c=gtk_widget_get_first_child(w);c;c=gtk_widget_get_next_sibling(c))
+    if (hasLabel(c,s)) return true;
+  return false;
+}
+
 static void panels(int64_t app,int64_t win) {
   auto q=nb_services_new(app);
   auto wait=[&](int ticket) {
@@ -42,6 +49,7 @@ static void panels(int64_t app,int64_t win) {
     for (unsigned i=0;i<g_list_model_get_n_items(list);++i) {
       g_autoptr(GtkWindow) w=GTK_WINDOW(g_list_model_get_item(list,i));
       if (gtk_window_get_transient_for(w) && gtk_widget_get_mapped(GTK_WIDGET(w))) {
+        assert(hasLabel(GTK_WIDGET(w),"⚠ Close?"));
         gtk_window_close(w);
         return G_SOURCE_REMOVE;
       }

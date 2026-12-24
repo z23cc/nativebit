@@ -10,6 +10,8 @@
 extern "C" int64_t nb_machine_start(int64_t);
 extern "C" void nb_machine_stop(int64_t);
 extern "C" int nb_machine_bind(int64_t,int,uint32_t);
+extern "C" void nb_host_window_set_unified_titlebar(int64_t,int);
+extern "C" void nb_linux_caption(int64_t,uint32_t,float *);
 extern "C" void nb_popup_screen(int64_t,float,float,float *);
 extern "C" int nb_popup_stage_plane(int64_t,int,float,float,float,float,int,const uint8_t *,int,const uint8_t *,int);
 extern "C" void nb_popup_finish(int64_t,int);
@@ -246,7 +248,52 @@ static void input(int64_t app, int64_t win, GtkWindow *top) {
   nb_host_window_destroy(other);
 }
 
+extern "C" void nb_host_window_set_drag_rects(int64_t,uint32_t,const float *,int);
+extern "C" void nb_win_set_controls(int64_t,uint32_t,const float *,int);
+
+static void captionClicks() {
+  auto app=nb_host_app_create();
+  auto window=nb_host_window_create(app,nullptr,0,400,250);
+  auto top=GTK_WINDOW(g_list_model_get_item(gtk_window_get_toplevels(),0));
+  auto d=gdk_x11_display_get_xdisplay(gdk_display_get_default());
+  nb_host_window_set_unified_titlebar(window,1);
+  nb_host_window_show(window);
+  until([&]{ return gtk_window_is_active(top) && gtk_widget_get_width(GTK_WIDGET(top))>0; });
+  auto settings=gtk_settings_get_default();
+  g_object_set(settings,"gtk-titlebar-double-click","toggle-maximize",
+    "gtk-titlebar-middle-click","toggle-maximize","gtk-titlebar-right-click","toggle-maximize",nullptr);
+  auto click=[&](int button,bool control,bool maximize) {
+    int x,y;
+    Window other;
+    XTranslateCoordinates(d,gdk_x11_surface_get_xid(gtk_native_get_surface(GTK_NATIVE(top))),
+                           DefaultRootWindow(d),0,0,&x,&y,&other);
+    float bar[]={120,0,110,40,1};
+    auto gen=nb_host_window_metrics_gen(window);
+    nb_host_window_set_drag_rects(window,gen,bar,1);
+    nb_win_set_controls(window,gen,bar,control);
+    XTestFakeMotionEvent(d,-1,x+320,y+36,0);
+    for (int i=0;i<(button==1 ? 2 : 1);++i) {
+      XTestFakeButtonEvent(d,button,True,25);
+      XTestFakeButtonEvent(d,button,False,25);
+    }
+    XFlush(d);
+    auto end=g_get_monotonic_time()+400000;
+    until([&]{return g_get_monotonic_time()>end;});
+    fprintf(stderr,"click %d control %d maximized %d\n",button,control,gtk_window_is_maximized(top));
+    assert(gtk_window_is_maximized(top)==maximize);
+  };
+  click(2,true,false);
+  click(1,false,true);
+  click(2,false,false);
+  click(3,false,true);
+  nb_host_window_destroy(window);
+  g_object_unref(top);
+  nb_host_app_destroy(app);
+  puts("LINUX_TITLEBAR_GESTURES_PASS");
+}
+
 int main(int argc,char **argv) {
+  if (argc==2 && !strcmp(argv[1],"--caption")) { captionClicks(); return 0; }
   if (argc==2 && !strcmp(argv[1],"--views")) {
     auto app=nb_host_app_create();
     views(app);
@@ -399,6 +446,18 @@ int main(int argc,char **argv) {
   float screen[8]{};
   nb_popup_screen(window,0,0,screen);
   assert(screen[2]>0 && screen[3]>0 && screen[7]==scale);
+  if (x11) {
+    auto d=gdk_x11_display_get_xdisplay(gdk_display_get_default());
+    auto surface=gtk_native_get_surface(GTK_NATIVE(top));
+    int x,y;
+    Window other;
+    XTranslateCoordinates(d,gdk_x11_surface_get_xid(surface),DefaultRootWindow(d),0,0,&x,&y,&other);
+    graphene_rect_t rect;
+    double dx,dy;
+    gtk_native_get_surface_transform(GTK_NATIVE(top),&dx,&dy);
+    assert(gtk_widget_compute_bounds(gtk_window_get_child(top),GTK_WIDGET(top),&rect));
+    assert(screen[5]==x+lround((rect.origin.x-dx)*scale) && screen[6]==y+lround((rect.origin.y-dy)*scale));
+  }
   auto panel=frame;
   panel.h.viewport_w_px=120*scale;
   panel.h.viewport_h_px=60*scale;
@@ -446,6 +505,18 @@ int main(int argc,char **argv) {
   puts("LINUX_PLANES_PASS");
   input(app,window,top);
   dragFiles(app,window,top);
+  auto settings=gtk_settings_get_default();
+  g_object_set(settings,"gtk-decoration-layout","close:",nullptr);
+  nb_host_window_set_unified_titlebar(window,1);
+  float insets[3]{};
+  until([&] { nb_linux_caption(app,id,insets); return insets[0]>0 && insets[1]>0 && !insets[2]; });
+  float button=insets[1];
+  g_object_set(settings,"gtk-decoration-layout",":minimize,maximize,close",nullptr);
+  until([&] { nb_linux_caption(app,id,insets); return !insets[1] && insets[2]>button; });
+  nb_host_window_set_unified_titlebar(window,0);
+  nb_linux_caption(app,id,insets);
+  assert(!insets[0] && !insets[1] && !insets[2]);
+  puts("LINUX_CAPTION_PASS");
   g_object_unref(top);
   nb_host_window_destroy(window);
   nb_host_app_destroy(app);

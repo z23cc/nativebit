@@ -73,8 +73,36 @@ void updatePeer(GtkWidget *widget,const AxNode &node) {
               (r.flags&(NB_AX_NODE_FLAG_PRESS|NB_AX_NODE_FLAG_SETTABLE));
   gtk_widget_set_focusable(widget,r.role<=NB_AX_ROLE_MAX_V1 ? legacy : bool(f&NB_AX_NODE_FLAG_FOCUSABLE));
   gtk_widget_set_size_request(widget,int(std::clamp(r.w,1.f,65535.f)),int(std::clamp(r.h,1.f,65535.f)));
+  // GTK 4.14 does not export all ARIA relations over AT-SPI. Keep the
+  // same context available to clients that can only read Description.
+  std::string description=node.hint;
+  auto note=[&](std::string s) { if (!description.empty()) description+=", "; description+=s; };
+  if (auto current=(f&NB_AX_NODE_CURRENT)>>14) {
+    static const char *kinds[]={"","current page","current step","current date","current"};
+    note(kinds[current]);
+  }
+  if (r.role==NB_AX_ROLE_GRID || r.role==NB_AX_ROLE_TABLE) {
+    gtk_accessible_update_relation(a,GTK_ACCESSIBLE_RELATION_ROW_COUNT,r.row_index,
+      GTK_ACCESSIBLE_RELATION_COL_COUNT,r.row_count,-1);
+    note(std::to_string(r.row_index)+" rows, "+std::to_string(r.row_count)+" columns");
+  }
+  if (r.role==NB_AX_ROLE_TABLE_ROW || node.state.rows) {
+    gtk_accessible_update_relation(a,GTK_ACCESSIBLE_RELATION_ROW_INDEX,r.row_index,-1);
+    note("row "+std::to_string(r.row_index));
+  }
+  if (node.state.rows) {
+    gtk_accessible_update_relation(a,GTK_ACCESSIBLE_RELATION_COL_INDEX,r.row_count,
+      GTK_ACCESSIBLE_RELATION_ROW_SPAN,node.state.rows,GTK_ACCESSIBLE_RELATION_COL_SPAN,node.state.columns,-1);
+    note("column "+std::to_string(r.row_count));
+    if (node.state.rows>1 || node.state.columns>1)
+      note("spans "+std::to_string(node.state.rows)+" by "+std::to_string(node.state.columns));
+    if (r.role==NB_AX_ROLE_COLUMN_HEADER) {
+      gtk_accessible_update_property(a,GTK_ACCESSIBLE_PROPERTY_SORT,node.state.sort,-1);
+      if (node.state.sort) note(node.state.sort==1 ? "ascending" : "descending");
+    }
+  }
   gtk_accessible_update_property(a,GTK_ACCESSIBLE_PROPERTY_LABEL,node.label.c_str(),
-                                 GTK_ACCESSIBLE_PROPERTY_DESCRIPTION,node.hint.c_str(),-1);
+    GTK_ACCESSIBLE_PROPERTY_DESCRIPTION,description.c_str(),-1);
   if (peer(widget)->text) peer(widget)->text->update(widget,node);
   if (GTK_IS_ACCESSIBLE_RANGE(widget)) readRange(a,node);
   if (node.state.position>0 && node.state.size>0)
@@ -96,6 +124,9 @@ void updatePeer(GtkWidget *widget,const AxNode &node) {
 }
 
 void Window::syncPeers() {
+  int modal=-1;
+  for (size_t i=0;i<ax.nodes.size();++i)
+    if (ax.nodes[i].record.role==NB_AX_ROLE_MODAL_DIALOG) modal=int(i);
   syncing=true;
   struct Guard { bool &value; ~Guard() { value=false; } } guard{syncing};
   std::vector<GtkWidget *> next;
@@ -126,6 +157,16 @@ void Window::syncPeers() {
       gtk_fixed_put(GTK_FIXED(parent),widget,x,y);
     } else gtk_fixed_move(GTK_FIXED(parent),widget,x,y);
     updatePeer(widget,node);
+    if (r.role==NB_AX_ROLE_STATUS && r.row_count>0 && !node.label.empty()) {
+      unsigned delta=(unsigned(r.row_count)-announced)&0x7fffffff;
+      if (!announced || (delta && delta<0x40000000)) {
+        announced=r.row_count;
+        auto parentIndex=r.parent_idx;
+        while (parentIndex>=0 && parentIndex!=modal) parentIndex=ax.nodes[parentIndex].record.parent_idx;
+        if (!peers.empty() && parentIndex==modal)
+          gtk_accessible_announce(GTK_ACCESSIBLE(shell),node.label.c_str(),GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
+      }
+    }
     if (r.flags&NB_AX_NODE_FLAG_FOCUSED) focus=widget;
     next.push_back(widget);
   }
@@ -154,6 +195,7 @@ static void updateStatus(GDBusProxy *proxy,GVariant *,const char **,Window *w) {
   w->app->ledger.frame=true;
   if (!active) {
     w->axExpired=true;
+    w->announced=0;
     w->ax={};
     w->syncPeers();
   }

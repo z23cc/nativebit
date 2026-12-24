@@ -98,9 +98,14 @@ extern "C" int nb_recent(const uint16_t *path,int n) {
     if (!uri) return 0;
     g_autofree char *type=g_content_type_guess(name.c_str(),nullptr,0,nullptr);
     g_bookmark_file_set_mime_type(book,uri,type);
-    auto exe=command();
-    if (exe.empty()) return 0;
-    g_bookmark_file_add_application(book,uri,id.c_str(),(exe+" --nb-file %f").c_str());
+    g_autofree char *exe=g_file_read_link("/proc/self/exe",nullptr);
+    if (!exe) return 0;
+    g_autofree char *quoted=g_shell_quote(exe);
+    // %f expands without shell quoting, so quote this entry's document too.
+    g_autofree char *doc=g_shell_quote(name.c_str());
+    std::string line=std::string(quoted)+" --nb-file "+doc;
+    for (size_t i=0;(i=line.find('%',i))!=line.npos;i+=2) line.insert(i,"%");
+    g_bookmark_file_add_application(book,uri,id.c_str(),line.c_str());
   } else {
     g_auto(GStrv) uris=g_bookmark_file_get_uris(book,nullptr);
     for (int i=0;uris[i];++i) if (g_bookmark_file_remove_application(book,uris[i],id.c_str(),nullptr)) {

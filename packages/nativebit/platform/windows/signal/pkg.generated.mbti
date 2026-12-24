@@ -22,7 +22,7 @@ pub fn run_signal_windows((@signal_desktop.SignalWindowManager) -> Unit raise, o
 
 // Types and methods
 type SignalWinWindow
-pub fn SignalWinWindow::new(@core.NativeWindow, app? : @core.AppContext) -> Self
+pub fn SignalWinWindow::new(@core.NativeWindow, app? : @core.AppContext, system_caption? : () -> @z23cc/nativebit/signal.TitlebarInsets) -> Self
 pub fn SignalWinWindow::window(Self) -> @core.NativeWindow
 pub impl @signal_host.SignalWindowPort for SignalWinWindow
 

@@ -11,6 +11,13 @@ pid=$!
 trap 'kill "$pid" 2>/dev/null || :; wait "$pid" || :; rm -rf "$XDG_RUNTIME_DIR"' EXIT
 GDK_BACKEND=x11 GDK_SCALE=2 dbus-run-session -- xvfb-run -a timeout 15 "$out/window" --views
 GDK_BACKEND=wayland WAYLAND_DISPLAY=wayland-nb dbus-run-session -- timeout 15 "$out/window" --views
+GDK_BACKEND=x11 GDK_SCALE=2 dbus-run-session -- xvfb-run -a timeout 20 sh -ec '
+  openbox &
+  wm=$!
+  trap "kill $wm || :" EXIT
+  until xdotool get_desktop >/dev/null 2>&1; do kill -0 "$wm"; sleep .05; done
+  "$1" --caption
+' sh "$out/window"
 for app in "$out/window" "$out/signal/_build/native/debug/build/linux/counter/main/main.exe"; do
   NB_CLIP_OWNER="$out/window" GDK_BACKEND=x11 GDK_SCALE=2 dbus-run-session -- xvfb-run -a timeout 30 "$app"
   GDK_BACKEND=wayland WAYLAND_DISPLAY=wayland-nb dbus-run-session -- timeout 30 "$app"

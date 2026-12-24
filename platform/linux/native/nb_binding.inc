@@ -38,13 +38,54 @@ int nb_win_window_action(int64_t handle,int action) {
   return 1;
 }
 void nb_host_window_set_unified_titlebar(int64_t handle,int enabled) {
-  gtk_window_set_decorated(window(handle)->shell,!enabled);
+  auto w=window(handle);
+  gtk_window_set_decorated(w->shell,!enabled);
+  if (enabled && !w->caption[0]) {
+    auto child=gtk_window_get_child(w->shell);
+    if (!GTK_IS_OVERLAY(child)) {
+      g_object_ref(child);
+      gtk_window_set_child(w->shell,nullptr);
+      auto overlay=gtk_overlay_new();
+      gtk_overlay_set_child(GTK_OVERLAY(overlay),child);
+      g_object_unref(child);
+      gtk_window_set_child(w->shell,overlay);
+    }
+    for (int i:{0,1}) {
+      auto c=w->caption[i]=gtk_window_controls_new(i ? GTK_PACK_END : GTK_PACK_START);
+      gtk_widget_set_halign(c,i ? GTK_ALIGN_END : GTK_ALIGN_START);
+      gtk_widget_set_valign(c,GTK_ALIGN_START);
+      gtk_overlay_add_overlay(GTK_OVERLAY(gtk_window_get_child(w->shell)),c);
+    }
+  }
+  for (auto c:w->caption) if (c) gtk_widget_set_visible(c,enabled);
 }
-int nb_host_window_get_titlebar_insets(int64_t,float *out) {
-  out[0]=out[1]=0;
+static void captionInsets(Window *w,float *out) {
+  out[0]=out[1]=out[2]=0;
+  for (auto c:w->caption) if (c && gtk_widget_get_visible(c) &&
+      !gtk_window_controls_get_empty(GTK_WINDOW_CONTROLS(c))) {
+    int width,height;
+    gtk_widget_measure(c,GTK_ORIENTATION_HORIZONTAL,-1,nullptr,&width,nullptr,nullptr);
+    gtk_widget_measure(c,GTK_ORIENTATION_VERTICAL,width,nullptr,&height,nullptr,nullptr);
+    out[0]=std::max(out[0],float(height));
+    bool left=(gtk_widget_get_halign(c)==GTK_ALIGN_START)!=(gtk_widget_get_direction(c)==GTK_TEXT_DIR_RTL);
+    out[left ? 1 : 2]=width;
+  }
+}
+void nb_linux_caption(int64_t app,uint32_t id,float *out) {
+  auto &windows=application(app)->windows;
+  if (windows.count(id)) captionInsets(windows.at(id),out);
+}
+int nb_host_window_get_titlebar_insets(int64_t handle,float *out) {
+  float sizes[3];
+  captionInsets(window(handle),sizes);
+  out[0]=sizes[0]; out[1]=sizes[1];
   return 1;
 }
-void nb_win_set_controls(int64_t,uint32_t,const float *,int) {}
+void nb_win_set_controls(int64_t h,uint32_t gen,const float *rs,int n) {
+  auto w=window(h);
+  w->controls.clear();
+  if (w->generation==gen && rs && n>0) w->controls.assign(rs,rs+5*n);
+}
 void nb_host_window_set_drag_rects(int64_t handle,uint32_t gen,const float *rs,int n) {
   auto w=window(handle);
   w->drag.clear();

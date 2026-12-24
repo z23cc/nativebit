@@ -40,6 +40,57 @@ test "Ui fills draw in an app that installs no extension of its own" {
 }
 
 ///|
+test "a Ui fill goes over a border and over the lines of a Ui text" {
+  let f = fx()
+  f.driver.set_surface_host(
+    Some(@signal.SurfaceHost::new(@engine.MockPixelPort::new())),
+  )
+  let ends = (from : @nb.Color, to : @nb.Color) => {
+    @nb.Gradient::Linear(90, [
+      { offset: 0, color: from, },
+      { offset: 1, color: to, },
+    ])
+  }
+  f.ui.surface(
+    f.scope,
+    f.root,
+    key=2UL,
+    layout={
+      ..@engine.LayoutStyle::default().with_w(Pt(80)).with_h(Pt(40)),
+      border_width: 2,
+    },
+    paint=p => {
+      ..@engine.PaintStyle::default(),
+      fill: f.ui.gradient(ends(p.accent, p.success)).on_border(),
+    },
+  )
+  |> ignore
+  let words = f.ui.text(
+    f.scope,
+    f.root,
+    () => "one\ntwo",
+    size=16,
+    color=p => p.text_primary,
+    key=3UL,
+  )
+  words.bind_paint(() => {
+    let p = f.ui.palette.get()
+    Some({
+      ..@engine.PaintStyle::default(),
+      fill: f.ui.gradient(ends(p.accent, p.success)).on_text(),
+    })
+  })
+  assert_true(
+    skeleton_frame(f, caps=24U)
+    is [
+      FillBorder(_, Linear(_, _, _), _),
+      FillText(_, Linear(_, _, _), _),
+      FillText(_, Linear(_, _, _), _),
+    ],
+  )
+}
+
+///|
 test "a Ui fill mounted before the window has a host draws once it has one" {
   let f = fx()
   f.ui.surface(

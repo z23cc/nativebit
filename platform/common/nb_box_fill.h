@@ -12,12 +12,13 @@
 #include "nb_wire.h"
 
 // The shaders take this as their constant buffer as it is, so it has the layout of
-// { float4 f; float f4; uint shape; uint count; uint pad; float4 offsets[2]; float4 colors[8]; }.
+// { float4 f; float f4; uint shape; uint count; uint on_border; float4 offsets[2];
+//   float4 colors[8]; }.
 typedef struct {
   float f[5];
   uint32_t shape;
   uint32_t count;
-  uint32_t pad;
+  uint32_t on_border;
   float offsets[NB_FILL_MAX_STOPS];
   float colors[NB_FILL_MAX_STOPS][4]; // premultiplied sRGB
 } NbBoxFill;
@@ -35,11 +36,13 @@ static inline uint64_t nb_sidecar_expected_bytes(const NbSidecarHeader *header) 
 // NB_SUBMIT_UNSUPPORTED_FEATURE, never NB_SUBMIT_RETRY: the window would send the same bytes again
 // for ever, and so it sends the flat box instead. `sidecar` is as long as
 // `nb_sidecar_expected_bytes` says, and `first_stop` is what the entries before this one used.
+// `cmd_tag` is the tag of the entry's command.
 static inline int nb_read_box_fill(const uint8_t *sidecar, const NbSidecarHeader *header,
-                                   const NbSidecarEntry *entry, uint32_t first_stop,
-                                   NbBoxFill *out) {
+                                   const NbSidecarEntry *entry, uint32_t cmd_tag,
+                                   uint32_t first_stop, NbBoxFill *out) {
   const uint32_t shape = entry->p[0] & 0xFFU;
   const uint32_t count = entry->p[0] >> 8;
+  const int on_text = cmd_tag == NB_CMD_DRAW_SHAPE;
   const uint8_t *stops = sidecar + sizeof(NbSidecarHeader) +
                          (size_t)header->entry_count * sizeof(NbSidecarEntry) +
                          (size_t)first_stop * sizeof(NbSidecarStop);
@@ -47,13 +50,17 @@ static inline int nb_read_box_fill(const uint8_t *sidecar, const NbSidecarHeader
   if (shape > NB_FILL_STRIPES || count < 2U || count > NB_FILL_MAX_STOPS ||
       (shape == NB_FILL_STRIPES && count != 2U) || first_stop > header->stop_count ||
       entry->p[1] != first_stop || count > header->stop_count - first_stop ||
-      (entry->p[7] | entry->p[8] | entry->p[9]) != 0U ||
+      (!on_text && cmd_tag != NB_CMD_DRAW_QUAD_RANGE) ||
+      entry->p[7] > (on_text ? 0U : NB_FILL_ON_BORDER) ||
+      ((on_text || entry->p[7] != 0U) && (header->required_caps & NB_CAP_INK_FILL) == 0U) ||
+      (entry->p[8] | entry->p[9]) != 0U ||
       (shape != NB_FILL_RADIAL && (entry->p[5] | entry->p[6]) != 0U)) {
     return 0;
   }
   memset(out, 0, sizeof(*out));
   out->shape = shape;
   out->count = count;
+  out->on_border = entry->p[7];
   memcpy(out->f, &entry->p[2], sizeof(out->f));
   for (i = 0; i < 5U; i++) {
     if (!isfinite(out->f[i])) {

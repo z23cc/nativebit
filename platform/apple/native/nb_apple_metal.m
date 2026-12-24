@@ -42,7 +42,7 @@ struct NbGlyphInstance {
   float v1;
   uint color_rgba;
   float opacity;
-  uint is_color;
+  uint is_color; // 0 tinted, 1 in its own colours, 2 tinted by the fill of its command
   uint page_index;
 };
 
@@ -147,9 +147,8 @@ vertex QuadVarying nb_quad_vertex(
   return out;
 }
 
-// The box at `px_pos`, body, border and shadow, with `fill_lin` and `fill_alpha` for its body.
-inline float4 shade_quad(NbQuad q, float2 px_pos, float3 fill_lin, float fill_alpha,
-                         float clip_mask) {
+// The box at `px_pos`, body, border and shadow. `fill` and `border` are linear, alpha apart.
+inline float4 shade_quad(NbQuad q, float2 px_pos, float4 fill, float4 border, float clip_mask) {
   float2 half_size = float2(q.w, q.h) * 0.5f;
   float2 center = float2(q.x, q.y) + half_size;
   float4 radii = float4(q.r_tl, q.r_tr, q.r_br, q.r_bl);
@@ -161,11 +160,10 @@ inline float4 shade_quad(NbQuad q, float2 px_pos, float3 fill_lin, float fill_al
   float inner_cov = (bw > 0.0f) ? clamp(0.5f - (sd_body + bw), 0.0f, 1.0f) : body_cov;
   float border_cov = max(0.0f, body_cov - inner_cov);
 
-  float4 border = unpack_rgba8(q.border_rgba);
-  float fill_a = fill_alpha * inner_cov;
+  float fill_a = fill.a * inner_cov;
   float border_a = border.a * border_cov;
 
-  float3 out_rgb = fill_lin * fill_a + srgb_to_linear(border.rgb) * border_a;
+  float3 out_rgb = fill.rgb * fill_a + border.rgb * border_a;
   float out_a = fill_a + border_a;
 
   float4 shadow = unpack_rgba8(q.shadow_rgba);
@@ -187,6 +185,11 @@ inline float4 shade_quad(NbQuad q, float2 px_pos, float3 fill_lin, float fill_al
   return float4(out_rgb * clip_mask, out_a * clip_mask);
 }
 
+inline float4 unpack_linear(uint packed) {
+  float4 c = unpack_rgba8(packed);
+  return float4(srgb_to_linear(c.rgb), c.a);
+}
+
 fragment float4 nb_quad_fragment(
     QuadVarying in [[stage_in]],
     device const NbQuad *quads [[buffer(0)]],
@@ -199,8 +202,8 @@ fragment float4 nb_quad_fragment(
   if (!(q.w > 0.0f && q.h > 0.0f)) {
     discard_fragment();
   }
-  float4 fill = unpack_rgba8(q.fill_rgba);
-  return shade_quad(q, in.px_pos, srgb_to_linear(fill.rgb), fill.a, clip_mask);
+  return shade_quad(q, in.px_pos, unpack_linear(q.fill_rgba), unpack_linear(q.border_rgba),
+                    clip_mask);
 }
 
 // NbBoxFill of nb_box_fill.h.
@@ -209,7 +212,7 @@ struct NbFillUniform {
   float f4;
   uint shape;
   uint count;
-  uint pad;
+  uint on_border;
   float4 offsets[2];
   float4 colors[8];
 };
@@ -238,8 +241,9 @@ inline float fill_position(constant NbFillUniform &u, float2 p) {
   return fill_line_length(a + 1.0f, u.f.y, u.f.z) - fill_line_length(a, u.f.y, u.f.z);
 }
 
-// The premultiplied sRGB colour of a box fill at `t`.
-inline float4 fill_color(constant NbFillUniform &u, float t) {
+// The colour of a box fill at `p`, linear, alpha apart. The stops are premultiplied sRGB.
+inline float4 fill_color(constant NbFillUniform &u, float2 p) {
+  float t = fill_position(u, p);
   float4 color = u.colors[0];
   uint n = min(u.count, 8u);
   for (uint i = 1u; i < n; i++) {
@@ -251,7 +255,8 @@ inline float4 fill_color(constant NbFillUniform &u, float t) {
       color = mix(u.colors[i - 1u], u.colors[i], (t - from) / (to - from));
     }
   }
-  return color;
+  float3 rgb = (color.a > 0.0f) ? clamp(color.rgb / color.a, 0.0f, 1.0f) : float3(0.0f);
+  return float4(srgb_to_linear(rgb), color.a);
 }
 
 fragment float4 nb_fill_fragment(
@@ -264,9 +269,10 @@ fragment float4 nb_fill_fragment(
     discard_fragment();
   }
   NbQuad q = quads[in.instance_id];
-  float4 fill = fill_color(u, fill_position(u, in.px_pos - float2(q.x + q.w * 0.5f, q.y + q.h * 0.5f)));
-  float3 rgb = (fill.a > 0.0f) ? clamp(fill.rgb / fill.a, 0.0f, 1.0f) : float3(0.0f);
-  return shade_quad(q, in.px_pos, srgb_to_linear(rgb), fill.a, clip_mask);
+  float4 color = fill_color(u, in.px_pos - float2(q.x + q.w * 0.5f, q.y + q.h * 0.5f));
+  bool on_border = u.on_border != 0u;
+  return shade_quad(q, in.px_pos, on_border ? unpack_linear(q.fill_rgba) : color,
+                    on_border ? color : unpack_linear(q.border_rgba), clip_mask);
 }
 
 struct GlyphVarying {
@@ -300,6 +306,15 @@ vertex GlyphVarying nb_glyph_vertex(
   return out;
 }
 
+// A glyph pixel covered by `cov` in `color`, linear, alpha apart.
+inline float4 shade_glyph(float cov, float4 color, float opacity) {
+  float fg_luma = dot(color.rgb, float3(0.2126f, 0.7152f, 0.0722f));
+  float text_gamma = mix(0.46f, 1.0f, smoothstep(0.0f, 0.5f, fg_luma));
+  float adj_cov = (cov > 0.0f && cov < 1.0f) ? pow(cov, text_gamma) : cov;
+  float out_a = adj_cov * color.a * opacity;
+  return float4(color.rgb * out_a, out_a);
+}
+
 fragment float4 nb_glyph_fragment(
     GlyphVarying in [[stage_in]],
     texture2d<float> atlasTex [[texture(0)]],
@@ -310,14 +325,8 @@ fragment float4 nb_glyph_fragment(
     discard_fragment();
   }
   if (in.is_color == 0u) {
-    float cov = atlasTex.sample(atlasSampler, in.uv).r;
-    float3 lin_rgb = srgb_to_linear(in.color_srgb.rgb);
-    float fg_luma = dot(lin_rgb, float3(0.2126f, 0.7152f, 0.0722f));
-    float text_gamma = mix(0.46f, 1.0f, smoothstep(0.0f, 0.5f, fg_luma));
-    float adj_cov = (cov > 0.0f && cov < 1.0f) ? pow(cov, text_gamma) : cov;
-    float out_a = adj_cov * in.color_srgb.a * in.opacity * clip_mask;
-    float3 out_rgb = lin_rgb * out_a;
-    return float4(out_rgb, out_a);
+    float4 color = float4(srgb_to_linear(in.color_srgb.rgb), in.color_srgb.a);
+    return shade_glyph(atlasTex.sample(atlasSampler, in.uv).r, color, in.opacity * clip_mask);
   } else {
     float4 tex = atlasTex.sample(atlasSampler, in.uv);
     float a = tex.a;
@@ -326,6 +335,22 @@ fragment float4 nb_glyph_fragment(
     float out_a = a * in.opacity * clip_mask;
     return float4(lin * out_a, out_a);
   }
+}
+
+// Text under a fill. `origin` is where the places of the fill are counted from.
+fragment float4 nb_glyph_fill_fragment(
+    GlyphVarying in [[stage_in]],
+    texture2d<float> atlasTex [[texture(0)]],
+    sampler atlasSampler [[sampler(0)]],
+    constant NbFillUniform &u [[buffer(1)]],
+    constant NbClipUniform &clipUniform [[buffer(2)]],
+    constant float2 &origin [[buffer(3)]]) {
+  float clip_mask = eval_rounded_clip_mask(in.px_pos, clipUniform);
+  if (clip_mask <= 0.0f) {
+    discard_fragment();
+  }
+  return shade_glyph(atlasTex.sample(atlasSampler, in.uv).r, fill_color(u, in.px_pos - origin),
+                     in.opacity * clip_mask);
 }
 
 // Linear R8 icon coverage shader (bypasses text pow(cov, 0.46) stem darkening).
@@ -607,6 +632,11 @@ BOOL nb_metal_init_pipelines(NbAppContext *app) {
   app.fillPSO = [app.device newRenderPipelineStateWithDescriptor:qdesc error:&err];
   if (app.fillPSO != nil) {
     caps |= NB_CAP_BOX_FILL;
+  }
+  gdesc.fragmentFunction = [lib newFunctionWithName:@"nb_glyph_fill_fragment"];
+  app.glyphFillPSO = [app.device newRenderPipelineStateWithDescriptor:gdesc error:&err];
+  if (app.fillPSO != nil && app.glyphFillPSO != nil) {
+    caps |= NB_CAP_INK_FILL;
   }
 
   MTLSamplerDescriptor *isdesc = [[MTLSamplerDescriptor alloc] init];
@@ -1105,15 +1135,21 @@ static int32_t nb_validate_ext_packet(
       ci = ent.cmd_ordinal + 1U;
     } else if (ent.kind == NB_EXT_FILL_QUAD) {
       seen_caps |= NB_CAP_BOX_FILL;
-      if (target.tag != NB_CMD_DRAW_QUAD_RANGE || target.w2 != 1U) {
+      NbBoxFill fill;
+      if (!nb_read_box_fill(sidecar_bytes, &sh, &ent, target.tag, next_stop, &fill)) {
         return NB_SUBMIT_UNSUPPORTED_FEATURE;
       }
-      NbQuad fq;
-      memcpy(&fq, quad_base + (size_t)target.w1 * sizeof(NbQuad), sizeof(NbQuad));
-      NbBoxFill fill;
-      if (!(fq.w > 0.0f && fq.h > 0.0f) ||
-          !nb_read_box_fill(sidecar_bytes, &sh, &ent, next_stop, &fill)) {
-        return NB_SUBMIT_UNSUPPORTED_FEATURE;
+      if (target.tag == NB_CMD_DRAW_QUAD_RANGE) {
+        NbQuad fq = {0};
+        if (target.w2 == 1U) {
+          memcpy(&fq, quad_base + (size_t)target.w1 * sizeof(NbQuad), sizeof(NbQuad));
+        }
+        if (!(fq.w > 0.0f && fq.h > 0.0f)) {
+          return NB_SUBMIT_UNSUPPORTED_FEATURE;
+        }
+      }
+      if (target.tag == NB_CMD_DRAW_SHAPE || fill.on_border != 0U) {
+        seen_caps |= NB_CAP_INK_FILL;
       }
       next_stop += fill.count;
       ci = ent.cmd_ordinal + 1U;
@@ -1317,9 +1353,10 @@ int32_t nb_metal_precheck_window_packet_ext(
   return NB_SUBMIT_ACCEPTED;
 }
 
-// The color at UTF-16 offset `at`, with the range around it that shares it.
+// The color at UTF-16 offset `at`, with the range around it that shares it. `own` tells a range
+// with a color of its own from the gap between two.
 static NbHostColorRange nb_color_range_at(
-    NbHostShapedParagraph *para, int32_t at, uint32_t fallback) {
+    NbHostShapedParagraph *para, int32_t at, uint32_t fallback, BOOL *own) {
   int32_t lo = 0;
   int32_t hi = para.colorCount;
   while (lo < hi) {
@@ -1330,7 +1367,8 @@ static NbHostColorRange nb_color_range_at(
       hi = mid;
     }
   }
-  if (lo < para.colorCount && para.colors[lo].start <= at) {
+  *own = lo < para.colorCount && para.colors[lo].start <= at;
+  if (*own) {
     return para.colors[lo];
   }
   return (NbHostColorRange){
@@ -1526,12 +1564,24 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
     float inv = 1.0f / (float)domain.atlasDim;
 
     // Phase A1a: expand DrawShape lines into glyphs, rasterize & pin atlas pages
+    uint32_t text_entries =
+        has_sidecar && (sc_hdr.required_caps & NB_CAP_INK_FILL) != 0U ? sc_hdr.entry_count : 0U;
+    uint32_t text_entry = 0U;
     for (uint32_t ci = 0; ci < hdr.cmd_count; ci++) {
       NbCmdWire cmd;
       memcpy(&cmd, cmd_base + (size_t)ci * sizeof(NbCmdWire), sizeof(NbCmdWire));
       if (cmd.tag != NB_CMD_DRAW_SHAPE) {
         continue;
       }
+      NbSidecarEntry fill_ent = {.cmd_ordinal = UINT32_MAX};
+      for (; text_entry < text_entries; text_entry++) {
+        memcpy(&fill_ent, entry_base + (size_t)text_entry * sizeof(fill_ent), sizeof(fill_ent));
+        if (fill_ent.cmd_ordinal >= ci) {
+          break;
+        }
+      }
+      // Only a fill can name a DrawShape.
+      BOOL filled = text_entry < text_entries && fill_ent.cmd_ordinal == ci;
       uint32_t shape_id = cmd.w1;
       uint32_t line_start = cmd.w2;
       uint32_t line_count = cmd.w3;
@@ -1590,6 +1640,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
             CTRunGetStringIndices(run, CFRangeMake(0, rc), rs);
           }
           NbHostColorRange tint = {0, 0, color_rgba};
+          BOOL own_tint = NO;
 
           NSString *font_prefix = nb_font_cache_prefix(run_font, text_scale);
           for (CFIndex gi = 0; gi < rc; gi++) {
@@ -1644,12 +1695,12 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
               int32_t shown = ln->utf16_start + MAX(ln->utf16_len, 1) - 1;
               int32_t at = (int32_t)MIN(rs[gi], (CFIndex)shown);
               if (at < tint.start || at >= tint.end) {
-                tint = nb_color_range_at(para, at, color_rgba);
+                tint = nb_color_range_at(para, at, color_rgba, &own_tint);
               }
             }
             inst.color_rgba = tint.rgba;
             inst.opacity = node_opacity;
-            inst.is_color = cg.is_color ? 1U : 0U;
+            inst.is_color = cg.is_color ? 1U : (filled && !own_tint) ? 2U : 0U;
             inst.page_index = (uint32_t)cg.page_index;
             glyphs[glyphCount++] = inst;
           }
@@ -1999,7 +2050,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
           if (ent.cmd_ordinal == ci &&
               (ent.kind == NB_EXT_ICON_QUAD || ent.kind == NB_EXT_SURFACE_QUAD ||
                (ent.kind == NB_EXT_FILL_QUAD &&
-                nb_read_box_fill(sidecar_bytes, &sc_hdr, &ent, ent.p[1], &fill)))) {
+                nb_read_box_fill(sidecar_bytes, &sc_hdr, &ent, cmd.tag, ent.p[1], &fill)))) {
             sidecarIdx++;
             matched_kind = ent.kind;
           }
@@ -2078,8 +2129,22 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
           }
         }
       } else if (cmd.tag == NB_CMD_DRAW_SHAPE) {
+        NbBoxFill fill;
+        BOOL filled = NO;
+        if (has_sidecar && sidecarIdx < sc_hdr.entry_count) {
+          NbSidecarEntry ent;
+          memcpy(&ent, entry_base + (size_t)sidecarIdx * sizeof(NbSidecarEntry), sizeof(NbSidecarEntry));
+          if (ent.cmd_ordinal == ci) {
+            sidecarIdx++;
+            filled = nb_read_box_fill(sidecar_bytes, &sc_hdr, &ent, cmd.tag, ent.p[1], &fill) != 0;
+          }
+        }
         if (emptyClipDepth == 0 && cmdSpans != NULL && cmdSpans[ci].glyph_count > 0) {
-          [enc setRenderPipelineState:app.glyphPSO];
+          if (filled) {
+            const uint32_t origin[2] = {cmd.w4, cmd.w5}; // the bits of two floats
+            [enc setFragmentBytes:&fill length:sizeof(fill) atIndex:1];
+            [enc setFragmentBytes:origin length:sizeof(origin) atIndex:3];
+          }
           [enc setVertexBytes:viewport length:sizeof(viewport) atIndex:1];
           [enc setFragmentSamplerState:app.glyphSampler atIndex:0];
           int32_t g_idx = cmdSpans[ci].glyph_start;
@@ -2097,9 +2162,10 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
                 domain,
                 transientMonoPages,
                 transientColorPages,
-                cur_color != 0U,
+                cur_color == 1U,
                 (int32_t)cur_page);
             if (atlasTex != nil) {
+              [enc setRenderPipelineState:cur_color == 2U ? app.glyphFillPSO : app.glyphPSO];
               [enc setVertexBuffer:slot.glyphBuffer
                             offset:((NSUInteger)g_idx * sizeof(NbGlyphInstance))
                            atIndex:0];

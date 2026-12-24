@@ -252,6 +252,7 @@ typedef struct {
 @property(nonatomic, strong) id<MTLRenderPipelineState> quadPSO;
 @property(nonatomic, strong) id<MTLRenderPipelineState> fillPSO;
 @property(nonatomic, strong) id<MTLRenderPipelineState> glyphPSO;
+@property(nonatomic, strong) id<MTLRenderPipelineState> glyphFillPSO;
 @property(nonatomic, strong) id<MTLRenderPipelineState> iconPSO;
 @property(nonatomic, strong) id<MTLRenderPipelineState> surfacePSO;
 @property(nonatomic, strong) id<MTLSamplerState> glyphSampler;

@@ -505,29 +505,46 @@ static void test_box_fill(int64_t target, NbMetalDamage *damage) {
   const float line[] = {0.5f, 1.0f / 32.0f, 0.0f};
   memcpy(side.entry.p + 2, line, sizeof(line));
   const uint8_t *bytes = (const uint8_t *)&side;
+  const uint32_t quad = NB_CMD_DRAW_QUAD_RANGE;
   NbBoxFill fill;
   CHECK(nb_sidecar_expected_bytes(&side.header) == sizeof(side));
-  CHECK(nb_read_box_fill(bytes, &side.header, &side.entry, 0U, &fill));
+  CHECK(nb_read_box_fill(bytes, &side.header, &side.entry, quad, 0U, &fill));
   CHECK(fill.shape == NB_FILL_LINEAR && fill.count == 2U && fill.f[1] == line[1]);
   CHECK(fill.colors[0][0] == 128.0f / 255.0f && fill.colors[0][3] == fill.colors[0][0]);
   CHECK(fill.offsets[1] == 1.0f && fill.colors[1][2] == 1.0f);
-  CHECK(!nb_read_box_fill(bytes, &side.header, &side.entry, 1U, &fill));
+  CHECK(!nb_read_box_fill(bytes, &side.header, &side.entry, quad, 1U, &fill));
   side.stops[1].offset = NAN;
-  CHECK(!nb_read_box_fill(bytes, &side.header, &side.entry, 0U, &fill));
+  CHECK(!nb_read_box_fill(bytes, &side.header, &side.entry, quad, 0U, &fill));
   side.stops[1].offset = 1.0f;
+
+  // A border and text need the ink bit, text has no border, and nothing else takes a fill.
+  for (uint32_t ink = 0U; ink < 2U; ++ink) {
+    side.header.required_caps = NB_CAP_BOX_FILL | (ink ? NB_CAP_INK_FILL : 0U);
+    for (uint32_t place = 0U; place < 4U; ++place) {
+      side.entry.p[7] = place;
+      BOOL on_quad = place == 0U || (ink && place == NB_FILL_ON_BORDER);
+      CHECK(!!nb_read_box_fill(bytes, &side.header, &side.entry, quad, 0U, &fill) == on_quad);
+      CHECK(!on_quad || fill.on_border == place);
+      CHECK(!!nb_read_box_fill(bytes, &side.header, &side.entry, NB_CMD_DRAW_SHAPE, 0U, &fill) ==
+            (ink && place == 0U));
+      CHECK(!nb_read_box_fill(bytes, &side.header, &side.entry, NB_CMD_PUSH_CLIP, 0U, &fill));
+    }
+  }
+  side.header.required_caps = NB_CAP_BOX_FILL;
+  side.entry.p[7] = 0U;
 
   // Stripes have their stops at 0 and 1 and nowhere else.
   NbSidecarEntry stripes = side.entry;
   const float lines[] = {0.0f, 3.0f, 8.0f};
   stripes.p[0] = NB_FILL_STRIPES | (2U << 8);
   memcpy(stripes.p + 2, lines, sizeof(lines));
-  CHECK(nb_read_box_fill(bytes, &side.header, &stripes, 0U, &fill));
+  CHECK(nb_read_box_fill(bytes, &side.header, &stripes, quad, 0U, &fill));
   const float places[][2] = {{0.0f, 0.5f}, {0.0f, 2.0f}, {-1.0f, 1.0f}, {0.5f, 1.0f}};
   for (size_t i = 0; i < sizeof(places) / sizeof(places[0]); ++i) {
     side.stops[0].offset = places[i][0];
     side.stops[1].offset = places[i][1];
-    CHECK(!nb_read_box_fill(bytes, &side.header, &stripes, 0U, &fill));
-    CHECK(nb_read_box_fill(bytes, &side.header, &side.entry, 0U, &fill));
+    CHECK(!nb_read_box_fill(bytes, &side.header, &stripes, quad, 0U, &fill));
+    CHECK(nb_read_box_fill(bytes, &side.header, &side.entry, quad, 0U, &fill));
   }
   side.stops[0].offset = 0.0f;
   side.stops[1].offset = 1.0f;
@@ -546,6 +563,9 @@ static void test_box_fill(int64_t target, NbMetalDamage *damage) {
     CHECK(damage.full == full + (i == 2 ? 2U : 1U));
     CHECK(damage.unchanged == unchanged + (i != 0));
   }
+  side.entry.p[7] = NB_FILL_ON_BORDER;
+  CHECK(submit(target, base, [NSData dataWithBytes:bytes length:sizeof(side)]) ==
+        NB_SUBMIT_UNSUPPORTED_FEATURE);
 }
 
 static void test_metal_damage(int64_t appH) {

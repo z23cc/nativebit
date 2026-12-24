@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -120,6 +121,8 @@ def main() -> int:
         parser.error("commit the changes first, a result belongs to one commit")
     logs = ROOT / "_build/local_ci"
     logs.mkdir(parents=True, exist_ok=True)
+    # A hosted Mac starts without the host library, and an old one here would hide a job that does not build it.
+    shutil.rmtree(ROOT / "_build/macos", ignore_errors=True)
     failed = []
     for job in args.jobs or JOBS:
         parts = releases(WORKFLOW.read_text(encoding="utf-8")) if job == "core-release" else [{}]

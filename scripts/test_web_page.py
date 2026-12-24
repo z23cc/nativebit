@@ -174,6 +174,7 @@ def main():
             threading.Thread(target=server.serve_forever, daemon=True).start()
         base = f"https://127.0.0.1:{remote.server_port}"
         if args.mac or args.state_only:
+            subprocess.run(["bash", "scripts/build_macos_host.sh"], check=True)
             subprocess.run(
                 ["moon", "test", "--target", "native", "-v",
                  "packages/nativebit/platform/macos/metal_tests/page_state_wbtest.mbt"],

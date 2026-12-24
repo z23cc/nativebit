@@ -55,3 +55,7 @@ Use `@widgets.search_text(text, query, limit)` to obtain non-overlapping matches
 Each `SearchHit` carries a zero-based UTF-16 `start`, one-based `line` and `column`, and a preview of up to 80 UTF-16 units. The zero-based `preview_offset` identifies this occurrence when the preview has several matches. Clip the highlight end to the preview length.
 
 Call `editor.reveal_range(hit.start, query)` after checking document identity. Check the Boolean result before treating the range as selected.
+
+## 自定义语言
+
+挂载前调用 `editor.set_syntax(lex, comment=";", pairs="[]", indent=...)`，见目录 Rich editor 页的 INI 示例。起始状态为 0，回调返回行内 UTF-16 有序色段及下一行状态。行文本和输入状态都相同时复用结果。超过 8192 单元的行不着色，状态透传。回调同步运行，应用需自行限制耗时。Ctrl 或 Cmd 加 / 切换行注释，加 Shift 和反斜线跳到配对括号。键入左括号自动补右括号，换行时插入 indent 返回的空白。

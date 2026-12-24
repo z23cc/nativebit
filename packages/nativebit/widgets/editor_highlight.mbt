@@ -11,6 +11,8 @@ fn identifier_unit(c : UInt16) -> Bool {
 ///|
 priv struct HighlightLine {
   text : StringView
+  before : Int32
+  after : Int32
   spans : Array[@engine.TextRun]
 }
 
@@ -34,7 +36,7 @@ fn CodeEditor::highlight(self : CodeEditor) -> HighlightResult {
   if self.syntax is Some(memo) {
     return memo.get()
   }
-  let memo = syntax_memo(self.scope, self.source, self.language)
+  let memo = syntax_memo(self.scope, self.source, self.language, self.rules)
   self.syntax = Some(memo)
   memo.get()
 }
@@ -44,13 +46,14 @@ fn syntax_memo(
   scope : @signal.Scope,
   source : @signal.Memo[String],
   language : CodeLanguage,
+  rules : SyntaxRules?,
 ) -> @signal.Memo[HighlightResult] {
   let mut previous : Array[HighlightLine] = []
   scope.memo(() => {
-    guard language is MoonBit else { return { spans: [], relexed_lines: 0, } }
+    guard language is MoonBit || rules is Some(_) else {
+      return { spans: [], relexed_lines: 0, }
+    }
     let lines = source.get().split("\n").to_array()
-    // All tokens, including unterminated quotes and #|/$| literals, stop
-    // at LF. Every line therefore starts in the same lexical state.
     let delta = lines.length() - previous.length()
     let mut suffix = lines.length()
     if delta != 0 {
@@ -64,19 +67,35 @@ fn syntax_memo(
     let spans : Array[@engine.TextRun] = []
     let mut offset = 0
     let mut relexed_lines = 0
+    let mut state = 0
     for i, text in lines {
-      let tokens = if i >= suffix {
-        previous[i - delta].spans
-      } else if i < previous.length() && text == previous[i].text {
-        previous[i].spans
+      let old = if i >= suffix { i - delta } else { i }
+      let (tokens, after) = if old < previous.length() &&
+        previous[old].before == state &&
+        text == previous[old].text {
+        (previous[old].spans, previous[old].after)
+      } else if text.length() > 8192 {
+        ([], state)
       } else {
         relexed_lines += 1
-        highlight_line(text)
+        match rules {
+          Some(r) => (r.lex)(text, state)
+          None => (highlight_line(text), 0)
+        }
       }
       // Keep only views into the new document, even for reused lines.
-      next.push({ text, spans: tokens, })
+      next.push({ text, spans: tokens, before: state, after, })
+      state = after
       for span in tokens {
-        spans.push(span.with_range(offset + span.start, offset + span.end))
+        if span.start >= 0 &&
+          span.start < span.end &&
+          span.end <= text.length() &&
+          (
+            spans.is_empty() ||
+            spans[spans.length() - 1].end <= offset + span.start
+          ) {
+          spans.push(span.with_range(offset + span.start, offset + span.end))
+        }
       }
       offset += text.length() + 1
     }

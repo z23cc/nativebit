@@ -44,6 +44,52 @@ fn rich_editor_page(
   page : @signal.NodeHandle,
 ) -> Unit {
   let ui = d.ui
+  let code = () => {
+    d.section(
+      sc,
+      page,
+      "INI editor",
+      "Use Ctrl or Cmd + / to toggle a comment.",
+      body => {
+        let ini = @widgets.CodeEditor::new(
+          ui.driver,
+          sc,
+          "[server]\nhost = localhost\nport = 8080\n; Restart to apply",
+        )
+        ini.set_syntax(
+          (line, _) => {
+            let end = line.find("=").unwrap_or(line.length())
+            let color = if line.has_prefix("[") {
+              @nb.Color::rgb(170, 95, 215)
+            } else if line.has_prefix(";") {
+              @nb.Color::rgb(77, 151, 105)
+            } else {
+              @nb.Color::rgb(60, 130, 225)
+            }
+            ([@engine.TextRun::colored(0, end, color)], 0)
+          },
+          comment=";",
+          pairs="[]",
+        )
+        let slot = ui.column(sc, body)
+        let box = ui.driver.watch_layout(slot)
+        ui.code_editor(
+          sc,
+          slot,
+          4055UL,
+          ini,
+          width=300,
+          height=300,
+          find_open=() => box().w >= 440,
+          size=() => (box().w, 300),
+        )
+        |> ignore
+      },
+    )
+  }
+  if d.open == "code" {
+    code()
+  }
   let image = (picture : @richdoc.Picture) => {
     if picture.url == "chart" {
       Some(@signal.ImageSource::Data("catalog-chart", chart_png))
@@ -153,4 +199,7 @@ fn rich_editor_page(
       |> ignore
     },
   )
+  if d.open != "code" {
+    code()
+  }
 }

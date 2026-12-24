@@ -37,6 +37,7 @@ struct CodeEditor {
   needle : @signal.Memo[String]
   scope : @signal.Scope
   source : @signal.Memo[String]
+  mut rules : SyntaxRules?
   mut syntax : @signal.Memo[HighlightResult]?
   mut multi_hooks : MultiHooks?
   matches : @signal.Memo[Array[Int32]]
@@ -87,6 +88,7 @@ pub fn CodeEditor::new(
     needle,
     scope,
     source,
+    rules: None,
     syntax: None,
     multi_hooks: None,
     matches,

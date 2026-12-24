@@ -5,6 +5,15 @@ fn CodeEditor::shortcuts(self : CodeEditor) -> Array[(UInt32, () -> Unit)] {
   let out : Array[(UInt32, () -> Unit)] = []
   let shift = @engine.mod_shift
   for m in [@engine.mod_meta, @engine.mod_ctrl] {
+    out.push(
+      (@engine.chord_char(m, '/'), () => self.toggle_comment() |> ignore),
+    )
+    out.push(
+      (
+        @engine.chord_char(m | shift, '\\'),
+        () => self.match_bracket() |> ignore,
+      ),
+    )
     out.push((@engine.chord_char(m, 'z'), () => self.undo() |> ignore))
     out.push((@engine.chord_char(m | shift, 'z'), () => self.redo() |> ignore))
     out.push((@engine.chord_char(m, 'g'), () => self.find_next() |> ignore))
@@ -96,7 +105,7 @@ pub fn Ui::code_editor(
       code=() => editor.display_spans(),
       line_numbers=() => self.palette.get().text_muted,
       tab_inserts=true,
-      on_edit_op=op => editor.record(op),
+      on_edit_op=op => editor.type_code(op),
       keys=() => {
         let keys = editor.shortcuts()
         if tools is Some(t) {

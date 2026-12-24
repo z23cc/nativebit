@@ -45,6 +45,7 @@ pub impl @engine.ImagePort for WebImagePort with fn open(self, bytes, format) {
     Jpeg => "image/jpeg"
     Webp => "image/webp"
     Gif => "image/gif"
+    Svg => "image/svg+xml"
   }
   let ticket = host_image_open(
     pack_bytes_view_u16(bytes[:]),
@@ -53,6 +54,12 @@ pub impl @engine.ImagePort for WebImagePort with fn open(self, bytes, format) {
   )
   self.formats[ticket] = format
   ticket
+}
+
+///|
+/// The browser draws them.
+pub impl @engine.ImagePort for WebImagePort with fn draws_svg(_) {
+  true
 }
 
 ///|
@@ -75,6 +82,7 @@ pub impl @engine.ImagePort for WebImagePort with fn poll(self, ticket) {
         host_image_h(ticket),
         full=(host_image_full_w(ticket), host_image_full_h(ticket)),
       )
+    4 => Failed(TooComplex("more elements than a browser should draw"))
     3 => Failed(Unsupported(self.formats.get_or_default(ticket, Gif)))
     _ => Failed(Corrupt)
   }

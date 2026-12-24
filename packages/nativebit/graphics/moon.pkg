@@ -1,7 +1,17 @@
 import {
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/env",
   "z23cc/nativebit" @nb,
   "z23cc/nativebit/engine",
   "z23cc/nativebit/widgets",
   "z23cc/nativebit/signal",
   "z23cc/nativebit/vector",
 }
+
+import {
+  "moonbitlang/core/encoding/base64",
+} for "test"
+
+// The clock is not used on wasm: a page has none for the module.
+
+warnings = "-unused_package"

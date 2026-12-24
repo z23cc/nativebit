@@ -15,7 +15,7 @@
 pub(all) enum ImageSource {
   /// A picture given with `ImageCache::put`, or already shown under this key.
   Key(String)
-  /// The bytes of a PNG, JPEG, WebP or GIF file.
+  /// The bytes of a PNG, JPEG, WebP, GIF or SVG file.
   Data(String, Bytes)
   /// Asked for the bytes when the cache has none and a node needs them. The
   /// callback takes the answer on the UI thread, at once or later; an `Err`
@@ -112,6 +112,8 @@ priv struct Playback {
 ///|
 priv struct ImageEntry {
   max_side : Int32
+  /// An SVG drawn for one size. The entry a node starts with only finds out the size of the file.
+  drawn : Bool
   mut info : ImageInfo?
   /// It was decoded since the file last changed.
   mut shown : Bool
@@ -348,6 +350,12 @@ fn ImageCache::give(self : ImageCache, file : ImageFile, bytes : Bytes) -> Unit 
 
 ///|
 fn ImageFile::info(self : ImageFile) -> ImageInfo? {
+  if self.is_svg() {
+    return self.entries
+      .iter()
+      .find_first(e => e.info is Some(_))
+      .bind(e => e.info)
+  }
   guard self.header is Some(header) &&
     header.upright_size() is Some((width_px, height_px)) else {
     return None
@@ -356,9 +364,19 @@ fn ImageFile::info(self : ImageFile) -> ImageInfo? {
 }
 
 ///|
+fn ImageFile::is_svg(self : ImageFile) -> Bool {
+  self.header is Some({ format: Svg, .. })
+}
+
+///|
 /// Every entry back to before its first decode.
 fn ImageCache::restart(self : ImageCache, file : ImageFile) -> Unit {
   file.asking = false
+  if file.is_svg() {
+    for entry in file.entries {
+      entry.info = None
+    }
+  }
   for entry in file.entries {
     self.give_back(entry)
     entry.shown = false
@@ -372,15 +390,17 @@ fn ImageCache::entry(
   self : ImageCache,
   file : ImageFile,
   max_side : Int32,
+  drawn~ : Bool = false,
 ) -> ImageEntry {
   for entry in file.entries {
-    if entry.max_side == max_side {
+    if entry.max_side == max_side && entry.drawn == drawn {
       return entry
     }
   }
   self.clock = self.clock + 1UL
   let entry : ImageEntry = {
     max_side,
+    drawn,
     info: file.info(),
     shown: false,
     error: None,
@@ -441,6 +461,9 @@ fn ImageFile::wants(self : ImageFile, entry : ImageEntry) -> Int32 {
     !(entry.ticket is Some({ taken: false, .. })) else {
     return -1
   }
+  if self.is_svg() && !entry.drawn && entry.info is Some(_) {
+    return -1
+  }
   if entry.surface is None {
     if entry.seen() {
       0
@@ -496,6 +519,26 @@ fn ImageEntry::changed(self : ImageEntry, host : SurfaceHost) -> Bool {
 }
 
 ///|
+fn ImageEntry::decoding(self : ImageEntry) -> Bool {
+  self.ticket is Some(t) && t.pending()
+}
+
+///|
+/// Lets the port draw on, for one that draws SVG files itself. Ports without that do nothing.
+fn ImageCache::work(self : ImageCache, budget_ms : Int32) -> Unit {
+  for _, file in self.files {
+    if file.is_svg() {
+      for entry in file.entries {
+        if entry.ticket is Some(t) && t.pending() {
+          t.images.work(budget_ms)
+          return
+        }
+      }
+    }
+  }
+}
+
+///|
 /// Decodes on their way. Every one of them holds a lane, a first frame and the
 /// next frame of an animation alike.
 fn ImageCache::busy_lanes(self : ImageCache) -> Int32 {
@@ -523,7 +566,7 @@ fn ImageCache::ready(self : ImageCache) -> Bool {
       return true
     }
     for entry in file.entries {
-      if entry.changed(host) {
+      if entry.changed(host) || (file.is_svg() && entry.decoding()) {
         return true
       }
       waiting = waiting || file.wants(entry) >= 0
@@ -629,6 +672,14 @@ fn ImageCache::start(
     file.header is Some(header) else {
     return
   }
+  if header.format is Svg && !images.draws_svg() {
+    entry.error = Some(
+      NotLoaded(
+        "an SVG needs @graphics.install_svg(ui.driver) in the app, see docs/images.md",
+      ),
+    )
+    return
+  }
   let ticket = match entry.ticket {
     Some(t) => t
     None => {
@@ -655,7 +706,11 @@ fn ImageCache::start(
   ticket.images.decode(
     ticket.id,
     frame=ticket.frame,
-    max_side=entry.max_side.min(host.pixels.max_size()),
+    max_side=if header.format is Svg && !entry.drawn {
+      0
+    } else {
+      entry.max_side.min(host.pixels.max_size())
+    },
   )
 }
 
@@ -683,6 +738,11 @@ fn ImageCache::finish(
     None => 1
   }
   entry.info = Some({ width_px: full.0, height_px: full.1, frames, })
+  if w == 0 {
+    // Only the size. The ticket stays, for the picture that is drawn from it.
+    ticket.taken = true
+    return
+  }
   for u in entry.uses {
     u.ahead = false
   }
@@ -995,6 +1055,14 @@ priv struct ImageView {
   status : Signal[ImageStatus]
   use_ : ImageUse
   mut shows : (ImageFile, ImageEntry)?
+  /// The size of the picture in points, where that is not the size of the node.
+  mut size : (() -> (Float, Float))?
+  max_side : Int32
+  /// The longest side wanted for an SVG at the last look, in pixels. One that is new twice is
+  /// drawn, so that nothing is drawn while the size changes.
+  mut side : Int32
+  /// The same SVG on its way in another size. The one in `shows` stays until this has a surface.
+  mut next : ImageEntry?
 }
 
 ///|
@@ -1036,6 +1104,7 @@ fn SceneDriver::image_desk(self : SceneDriver, cache : ImageCache) -> ImageDesk 
     ready: d => desk.ready(d),
     settle: d => desk.settle(d),
     pending: d => desk.pending(d),
+    work: budget => desk.cache.work(budget),
     close: () => desk.close(),
   })
   desk
@@ -1098,6 +1167,7 @@ fn ImageDesk::settle(self : ImageDesk, d : SceneDriver) -> Bool {
   }
   for v in self.views {
     v.look(d, host)
+    v.resize(d)
   }
   if host is Some(_) {
     self.cache.step()
@@ -1120,6 +1190,7 @@ fn ImageDesk::pending(self : ImageDesk, d : SceneDriver) -> Bool {
   .iter()
   .any(v => {
     v.stale(d, host) ||
+    (v.next is Some({ error: None, .. }) && v.use_.visible) ||
     (
       !v.ahead &&
       host is Some(_) &&
@@ -1150,6 +1221,10 @@ fn ImageDesk::pending(self : ImageDesk, d : SceneDriver) -> Bool {
 /// that the layout follows the picture: then a file whose size is not known is
 /// fetched out of sight too. An empty node counts as one.
 ///
+/// An SVG is drawn for the size of the node, or for `size` in points while the node waits for the
+/// picture, and again when that changes. Until then the last picture is stretched. It needs a
+/// window that draws SVG files (`docs/images.md`).
+///
 /// `ahead` loads and decodes the picture for the one likely to be shown next, after those a window
 /// shows. It never counts as seen: the budget may take it back, and no snapshot waits for it.
 ///
@@ -1165,6 +1240,7 @@ pub fn SceneDriver::bind_image(
   frame~ : NodeHandle = node,
   auto_size~ : Bool = false,
   ahead~ : Bool = false,
+  size? : () -> (Float, Float),
 ) -> () -> ImageStatus {
   let scope = node.scope()
   let cache = match cache {
@@ -1180,6 +1256,10 @@ pub fn SceneDriver::bind_image(
     status: scope.signal(Loading(None)),
     use_: { fresh: true, visible: false, sizes: false, moving: false, ahead, },
     shows: None,
+    size,
+    max_side: max_side.max(1),
+    side: 0,
+    next: None,
   }
   let status = () => view.status.get()
   guard !scope.is_disposed() && node.is_alive() else { return status }
@@ -1196,6 +1276,8 @@ pub fn SceneDriver::bind_image(
     if desk.views.search_by(v => physical_equal(v, view)) is Some(i) {
       desk.views.remove(i) |> ignore
     }
+    // It reads the status, which holds the view.
+    view.size = None
     // A packet in flight may still name the surface.
     self.graph.run_or_defer(() => view.leave())
     // Without a host no frame comes to let go of the cache.
@@ -1236,7 +1318,108 @@ fn ImageView::show(
 }
 
 ///|
+/// The longest side an SVG should have now, in pixels. 0 when it cannot be seen or has no size.
+fn ImageView::wanted_side(self : ImageView, d : SceneDriver) -> Int32 {
+  guard self.use_.visible &&
+    self.shows is Some((file, entry)) &&
+    file.is_svg() &&
+    entry.info is Some(info) &&
+    entry.error is None else {
+    return 0
+  }
+  let (w, h) = match self.size {
+    Some(size) => size()
+    None =>
+      match d.scene.abs_rect(self.node.id()) {
+        Some(r) => (r.w, r.h)
+        None => (0.0, 0.0)
+      }
+  }
+  let scale = if d.last_scale > 0.0 { d.last_scale } else { 1.0 }
+  let zoom = match d.scene.settled_node(self.node.id(), d.vw, d.vh) {
+    Some(n) => n.map.sx.abs().max(n.map.sy.abs())
+    None => 1.0
+  }
+  let long = (w.max(h) * scale).to_double() * zoom
+  guard long > 0 && long < 1.0e9 else { return 0 }
+  let (iw, ih) = (info.width_px.to_double(), info.height_px.to_double())
+  // The pixels of the window are enough for one picture, within reason.
+  let window = (d.vw * scale).to_double() * (d.vh * scale).to_double()
+  let most = window.clamp(min=4.0e6, max=16.0e6)
+  long
+  .min((most * iw.max(ih) / iw.min(ih).max(1.0e-9)).sqrt())
+  .ceil()
+  .to_int()
+  .max(1)
+}
+
+///|
+/// Whether `side` is the size of what is shown or on its way.
+fn ImageView::has_side(self : ImageView, side : Int32) -> Bool {
+  side == 0 ||
+  (match self.next {
+    Some(entry) => entry.max_side == side
+    None =>
+      self.shows is Some((_, entry)) && entry.drawn && entry.max_side == side
+  })
+}
+
+///|
+/// Asks for an SVG in the size it is shown at, and changes to that once it is there.
+fn ImageView::resize(self : ImageView, d : SceneDriver) -> Unit {
+  guard self.shows is Some((file, entry)) else { return }
+  if !file.is_svg() {
+    self.side = 0
+    // Another file came for the key.
+    if entry.drawn {
+      let base = self.cache.entry(file, self.max_side)
+      base.uses.push(self.use_)
+      self.drop_next()
+      self.shows = Some((file, base))
+      self.cache.unwatch(file, entry, self.use_)
+    }
+    return
+  }
+  let side = self.wanted_side(d)
+  if side == self.side && !self.has_side(side) {
+    self.drop_next()
+    let next = self.cache.entry(file, side, drawn=true)
+    next.uses.push(self.use_)
+    self.next = Some(next)
+  }
+  self.side = side
+  if self.next is Some(next) && self.next_done() {
+    self.next = None
+    self.shows = Some((file, next))
+    self.cache.unwatch(file, entry, self.use_)
+    // Every size on the way would stay in memory.
+    if entry.uses.is_empty() && file.entries.any(e => physical_equal(e, entry)) {
+      self.cache.drop_entry(file, entry)
+    }
+  }
+}
+
+///|
+/// Whether to change to the next size. When that cannot be drawn, the old picture stays.
+fn ImageView::next_done(self : ImageView) -> Bool {
+  match (self.next, self.shows) {
+    (Some({ surface: Some(_), .. }), _) => true
+    (Some({ error: Some(_), .. }), Some((_, entry))) => entry.surface is None
+    _ => false
+  }
+}
+
+///|
+fn ImageView::drop_next(self : ImageView) -> Unit {
+  if self.next is Some(next) && self.shows is Some((file, _)) {
+    self.next = None
+    self.cache.unwatch(file, next, self.use_)
+  }
+}
+
+///|
 fn ImageView::leave(self : ImageView) -> Unit {
+  self.drop_next()
   if self.shows is Some((file, entry)) {
     self.shows = None
     self.cache.unwatch(file, entry, self.use_)
@@ -1288,6 +1471,9 @@ fn ImageView::stale(
 ) -> Bool {
   let use_ = self.use_
   self.sight(d, host) != (use_.visible, use_.sizes, use_.moving) ||
+  self.wanted_side(d) != self.side ||
+  !self.has_side(self.side) ||
+  self.next_done() ||
   self.status.peek() != self.answer(d, host)
 }
 

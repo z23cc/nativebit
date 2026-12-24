@@ -513,7 +513,7 @@ pub fn SceneDriver::bind_canvas(Self, NodeHandle, (CanvasSize) -> @engine.PixelB
 pub fn SceneDriver::bind_code_commands(Self, NodeHandle, handle~ : (UInt32) -> Bool, copy~ : () -> String?, same~ : ((Int32, Int32)) -> Unit) -> Bool
 pub fn SceneDriver::bind_code_decorations(Self, NodeHandle, () -> Array[@engine.CodeDecoration], on_hover? : (Int32?) -> Unit) -> Bool
 pub fn SceneDriver::bind_cursor(Self, NodeHandle, (CursorPoint) -> @host.CursorKind?) -> Bool
-pub fn SceneDriver::bind_image(Self, NodeHandle, () -> ImageSource, cache? : ImageCache, max_side? : Int32, frame? : NodeHandle, auto_size? : Bool, ahead? : Bool) -> () -> ImageStatus
+pub fn SceneDriver::bind_image(Self, NodeHandle, () -> ImageSource, cache? : ImageCache, max_side? : Int32, frame? : NodeHandle, auto_size? : Bool, ahead? : Bool, size? : () -> (Float, Float)) -> () -> ImageStatus
 pub fn SceneDriver::bind_record_key(Self, NodeHandle, () -> UInt64?) -> Bool
 pub fn SceneDriver::bind_strokes(Self, NodeHandle, () -> Array[@engine.Stroke]) -> Bool
 pub fn SceneDriver::bind_video(Self, NodeHandle, NodeHandle, VideoPort, () -> VideoWish) -> Video
@@ -701,6 +701,7 @@ pub fn SceneDriver::window_id(Self) -> UInt32
 pub fn SceneDriver::window_maximized(Self) -> Bool
 pub fn SceneDriver::window_serial(Self) -> UInt64
 pub fn SceneDriver::work_wait_ms(Self, UInt64, Int32) -> Int32
+pub fn SceneDriver::wrap_images(Self, (SurfaceHost) -> &@engine.ImagePort) -> Bool
 
 type Scope
 pub fn Scope::child(Self) -> Self

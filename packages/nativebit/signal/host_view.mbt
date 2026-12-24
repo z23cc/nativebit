@@ -160,6 +160,7 @@ pub fn WorkbenchExt::install_host_views(
     ready: _ => false,
     settle: _ => false,
     pending: _ => false,
+    work: _ => (),
     close: () => views.shutdown(),
   }
   let base = self.hook()

@@ -400,8 +400,8 @@ does not instantiate, because its imports are missing.
 | Import | Contract |
 |---|---|
 | `image_open(file_u16: String, len: Int32, mime: String) -> Int32` | Keep a copy of the file and return a ticket above zero. |
-| `image_decode(ticket: Int32, frame: Int32, max_side: Int32) -> Unit` | Decode one frame off the main thread, upright, with neither side over `max_side`. A decode still running for the ticket is given up. |
-| `image_state(ticket: Int32) -> Int32` | `0` pending, `1` ready, `2` corrupt, `3` unsupported. |
+| `image_decode(ticket: Int32, frame: Int32, max_side: Int32) -> Unit` | Decode one frame off the main thread, upright, with neither side over `max_side`. An SVG gets the longest side `max_side` instead, and with 0 only its full size is read, answered as ready with the size 0. A decode still running for the ticket is given up. |
+| `image_state(ticket: Int32) -> Int32` | `0` pending, `1` ready, `2` corrupt, `3` unsupported, `4` an SVG that asks for too much. |
 | `image_w(ticket: Int32) -> Int32`, `image_h(ticket: Int32) -> Int32` | The size of the finished picture. |
 | `image_full_w(ticket: Int32) -> Int32`, `image_full_h(ticket: Int32) -> Int32` | Its upright size before it was scaled down to `max_side`. |
 | `image_place(ticket: Int32, surface_id: UInt32, surface_gen: UInt32) -> Int32` | Draw the finished picture on a surface the app created. Return `0` when it is gone. |

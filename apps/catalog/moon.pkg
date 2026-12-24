@@ -1,11 +1,13 @@
 // Every `widgets` component on its own page, for trying it by hand and for screenshots.
 // Pure on all targets; `apps/catalog_mac` opens it in a macOS window.
 import {
+  "moonbitlang/core/encoding/utf8",
   "z23cc/nativebit" @nb,
   "z23cc/nativebit/diagram",
   "z23cc/nativebit/diff",
   "z23cc/nativebit/emoji",
   "z23cc/nativebit/engine",
+  "z23cc/nativebit/graphics",
   "z23cc/nativebit/markdown",
   // `math` is the standard library here.
   "z23cc/nativebit/math" @tex,

@@ -633,6 +633,11 @@ fn WorkbenchExt::prepare_paint(
     scene.materialize_presented_caret(text, Some(caret), w, h) is Some(shown) {
     self.driver.staged_caret = Some((session, shown))
   }
+  if self.driver.pictures is Some(b) {
+    // Also in a frame with nothing to encode. More when only the pictures asked for it.
+    let budget = if scene.dirty_flags() == 0U { 8 } else { 4 }
+    b.works.each(w => (w.work)(budget))
+  }
   self.sync_icons()
   scene.set_fill_clock(now, still=self.fills_rest())
 }

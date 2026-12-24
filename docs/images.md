@@ -64,21 +64,40 @@ ui.image(
 
 | 错误 | 含义 |
 |---|---|
-| `UnknownFormat` | 开头不是 PNG、JPEG、WebP 或 GIF |
+| `UnknownFormat` | 开头不是 PNG、JPEG、WebP、GIF 或 SVG |
 | `Unsupported(format)` | 系统没有这种格式的解码器 |
 | `TooLarge(width, height)` | 超过像素上限，没有开始解码 |
+| `TooComplex(message)` | SVG 要求的计算或内存超过单个文件的上限，`message` 说明是哪一项 |
 | `Corrupt` | 文件损坏 |
 | `OutOfMemory` | 内存或显存不足 |
-| `NotLoaded(message)` | 加载函数返回了错误，或这个键没有字节 |
+| `NotLoaded(message)` | 加载函数返回了错误，或这个键没有字节。窗口没有启用 SVG 时也是它，`message` 写明要调用什么 |
 | `Unavailable` | 窗口没有解码器，或不接受表面。此时不加载、不解码，也不占内存 |
 
 解码前先读文件头。超过 `max_pixels` 的文件会在解码器分配内存之前被拒绝，默认上限为 67,108,864 像素。解码在 UI 线程之外进行。结果按 EXIF 方向转正。长边超过 `max_side` 时按比例缩小，默认 2048 像素，需要更清晰的大图时调高它。
 
-| 平台 | 解码器 | WebP |
-|---|---|---|
-| macOS | ImageIO | 支持 |
-| Windows | WIC | 需要系统安装 WebP 扩展，否则返回 `Unsupported(Webp)` |
-| Web | `createImageBitmap`，动图用 `ImageDecoder` | 支持 |
+| 平台 | 解码器 | WebP | SVG |
+|---|---|---|---|
+| macOS | ImageIO | 支持 | 先调用 `@graphics.install_svg(ui.driver)` |
+| Windows | WIC | 需要系统安装 WebP 扩展，否则返回 `Unsupported(Webp)` | 先调用 `@graphics.install_svg(ui.driver)` |
+| Web | `createImageBitmap`，动图用 `ImageDecoder` | 支持 | 由浏览器绘制，不必调用 |
+
+## SVG
+
+桌面端的 SVG 由 `vector` 包绘制，要在每个窗口里启用一次。不调用就不会链接这部分代码，只显示 PNG 的应用体积不变。
+
+```moonbit
+@graphics.install_svg(ui.driver) |> ignore
+ui.image(sc, parent, () => Data("logo", logo_svg), alt="标志")
+```
+
+- 图片按节点的显示大小、窗口缩放和 `Ui::zoom_pan` 的倍数绘制，因此始终清晰，不受 `max_side` 限制。像素数最多等于窗口的像素数，但不少于 400 万，也不超过 1600 万。
+- 大小变化后重新绘制。变化停下来才开始画，新图画完之前一直显示旧图。`Shown` 状态不变。
+- 桌面端在 UI 线程上分段绘制，每帧用 4 毫秒，没有其他更新时用 8 毫秒。读取文件不分段，最坏的文件可能占用约一秒。
+- 自身尺寸来自 `width`、`height` 或 `viewBox`，都没有时为 300 × 150。文件头不含尺寸，所以先是 `Loading(None)`。
+- `currentColor` 为黑色。需要跟随主题颜色的图标用 `graphics.svg`。
+- 桌面端的文字使用系统字体的轮廓，彩色表情不画。支持的内容见[矢量绘制](vector.md#支持的内容)。不支持的内容会略过，不算失败，可以用 `@graphics.read_svg(ui.driver, source).unsupported` 查看。
+
+**来自网络的 SVG 按不可信文件处理。它不执行脚本，也不加载文件以外的任何内容**，包括图片、字体和样式表。单个文件的计算量和内存有上限，超过后得到 `TooComplex`，应用可以照常显示占位。浏览器绘制时，本包先移除脚本、动画、HTML 和外部图片，再检查引用展开后的元素数。内嵌位图的大小、异常大的滤镜范围由浏览器自己限制。
 
 ## 缓存
 

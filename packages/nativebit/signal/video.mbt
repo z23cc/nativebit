@@ -521,6 +521,7 @@ pub fn SceneDriver::bind_video(
     ready: d => v.ready(d),
     settle: d => v.step(d),
     pending: _ => false,
+    work: _ => (),
     close: () => v.close(),
   }
   board.works.push(work)

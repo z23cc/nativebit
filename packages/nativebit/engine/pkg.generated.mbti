@@ -447,6 +447,7 @@ pub(all) suberror ImageError {
   UnknownFormat
   Unsupported(ImageFormat)
   TooLarge(Int32, Int32)
+  TooComplex(String)
   Corrupt
   OutOfMemory
   Unavailable
@@ -958,6 +959,7 @@ pub(all) enum ImageFormat {
   Jpeg
   Webp
   Gif
+  Svg
 }
 
 #derive(Eq, @debug.Debug)
@@ -2125,6 +2127,8 @@ pub(open) trait ImagePort {
   fn poll(Self, Int32) -> ImagePoll
   fn pixels(Self, Int32) -> PixelBuffer?
   fn place(Self, Int32, SurfaceRef) -> Bool = _
+  fn draws_svg(Self) -> Bool = _
+  fn work(Self, Int32) -> Unit = _
   fn close(Self, Int32) -> Unit
   fn wake_after(Self, Int32) -> Unit = _
 }

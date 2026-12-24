@@ -43,6 +43,9 @@ fn ImageFit::size(
 /// there, before the picture is decoded. `radius` rounds the box and what is in
 /// it.
 ///
+/// An SVG file is drawn as sharp as the box needs it, once the window can draw them
+/// (`docs/images.md`).
+///
 /// `alt` says what the picture shows, for assistive technology; `""` marks one
 /// that only decorates. While it loads, and when it cannot be shown, the box is
 /// filled in the input colour, with the `alt` text after a failure;
@@ -65,6 +68,8 @@ pub fn Ui::image(
   let driver = self.driver
   let frame = self.add_box(sc, parent, key, layout~)
   let picture = self.add_box(sc, frame, 0UL)
+  let box = driver.watch_node_size(frame)
+  let mut fitted = () => (0.0F, 0.0F)
   let status = driver.bind_image(
     picture,
     source,
@@ -72,8 +77,8 @@ pub fn Ui::image(
     max_side?,
     frame~,
     auto_size=layout.w() is Auto || layout.h() is Auto,
+    size=() => fitted(),
   )
-  let box = driver.watch_node_size(frame)
   let natural = sc.memo(() => {
     match status() {
       Shown(info) | Loading(Some(info)) =>
@@ -81,6 +86,7 @@ pub fn Ui::image(
       _ => (0.0, 0.0)
     }
   })
+  fitted = () => fit.size(box(), natural.get())
   let waiting = sc.memo(() => !(status() is Shown(_)))
   frame.bind_layout(() => {
     let base = {
@@ -114,7 +120,7 @@ pub fn Ui::image(
   })
   picture.bind_layout(() => {
     let (bw, bh) = box()
-    let (w, h) = fit.size((bw, bh), natural.get())
+    let (w, h) = fitted()
     // Out of the placeholder's way until there is something to show.
     guard !waiting.get() && w > 0.0 && h > 0.0 else {
       return @engine.LayoutStyle::default().with_w(Pt(0.0)).with_h(Pt(0.0))

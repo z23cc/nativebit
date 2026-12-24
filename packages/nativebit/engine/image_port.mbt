@@ -9,6 +9,7 @@ pub(all) enum ImageFormat {
   Jpeg
   Webp
   Gif
+  Svg
 }
 
 ///|
@@ -21,12 +22,14 @@ pub(all) suberror ImageError {
   Unsupported(ImageFormat)
   /// `(width, height)` of the file is over the pixel limit. Nothing was decoded.
   TooLarge(Int32, Int32)
+  /// An SVG that asks for more work or memory than one file may. The text says of what.
+  TooComplex(String)
   Corrupt
   OutOfMemory
   /// The window has no decoder, or no surfaces to show the picture on.
   Unavailable
   /// The loader answered with this message instead of bytes, or no bytes were
-  /// ever given for the key.
+  /// ever given for the key. Also an SVG in a window that draws none, with what to do about it.
   NotLoaded(String)
 }
 
@@ -51,7 +54,8 @@ pub(all) struct ImageHeader {
 ///|
 /// The size the picture is shown at, or `None` when only the decoder can tell.
 pub fn ImageHeader::upright_size(self : ImageHeader) -> (Int32, Int32)? {
-  if self.orientation == 0 && self.width_px != self.height_px {
+  if self.format is Svg ||
+    (self.orientation == 0 && self.width_px != self.height_px) {
     None
   } else if self.orientation >= 5 {
     Some((self.height_px, self.width_px))
@@ -89,7 +93,8 @@ fn has_tag(b : Bytes, at : Int32, tag : Bytes) -> Bool {
 /// Reads the size of a PNG, JPEG, WebP or GIF file, and the frames of a GIF,
 /// without decoding a pixel. Raises `UnknownFormat`, `Corrupt`, or `TooLarge`
 /// for a file of more than `max_pixels`, so that a small file that unpacks
-/// into gigabytes is refused before any decoder allocates for it.
+/// into gigabytes is refused before any decoder allocates for it. An SVG gets the size 0: only
+/// the one who draws it reads that.
 pub fn read_image_header(
   bytes : Bytes,
   max_pixels~ : Int64 = image_max_pixels,
@@ -102,6 +107,8 @@ pub fn read_image_header(
     gif_header(bytes)
   } else if has_tag(bytes, 0, b"RIFF") && has_tag(bytes, 8, b"WEBP") {
     webp_header(bytes)
+  } else if is_svg(bytes) {
+    return still(Svg, 0, 0, 0)
   } else {
     raise UnknownFormat
   }
@@ -110,6 +117,23 @@ pub fn read_image_header(
     raise TooLarge(header.width_px, header.height_px)
   }
   header
+}
+
+///|
+/// Whether an `svg` element is near the start of a text that begins like XML.
+fn is_svg(b : Bytes) -> Bool {
+  let mut at = if has_tag(b, 0, b"\xef\xbb\xbf") { 3 } else { 0 }
+  while at < b.length() && b[at] is (b' ' | b'\t' | b'\r' | b'\n') {
+    at = at + 1
+  }
+  guard at < b.length() && b[at] == b'<' else { return false }
+  for i in at..<b.length().min(at + 4096) {
+    if b[i] == b'<' &&
+      (has_tag(b, i, b"<svg") || has_tag(b, i, b"<!DOCTYPE svg")) {
+      return true
+    }
+  }
+  false
 }
 
 ///|
@@ -341,6 +365,13 @@ pub(open) trait ImagePort {
   /// Writes the finished picture into `surface`, which has its size, without a
   /// copy in between. `false` when the host cannot; `pixels` is used then.
   fn place(Self, Int32, SurfaceRef) -> Bool = _
+  /// Whether the port draws SVG files. It does so at any size: `max_side` is then the longest side
+  /// of the picture, and 0 asks for the size of the whole picture only, answered as
+  /// `Ready(0, 0, full~)`.
+  fn draws_svg(Self) -> Bool = _
+  /// Works on the SVG files that are pending for about so many milliseconds, on a host that draws
+  /// them on the UI thread.
+  fn work(Self, Int32) -> Unit = _
   /// Ends the ticket, cancelling what it decodes.
   fn close(Self, Int32) -> Unit
   /// Wakes the window in `ms`, on a host whose loop does not wait for the
@@ -355,6 +386,16 @@ impl ImagePort with fn place(_, _, _) {
 
 ///|
 impl ImagePort with fn wake_after(_, _) {
+  ()
+}
+
+///|
+impl ImagePort with fn draws_svg(_) {
+  false
+}
+
+///|
+impl ImagePort with fn work(_, _) {
   ()
 }
 

@@ -72,6 +72,7 @@ fn pages() -> Array[Page] {
     { id: 302UL, slug: "charts", title: "Charts", build: charts_page, },
     { id: 309UL, slug: "video", title: "Video", build: video_page, },
     { id: 304UL, slug: "media", title: "Media", build: media_page, },
+    { id: 307UL, slug: "svg", title: "SVG", build: svg_page, },
     { id: 305UL, slug: "timeline", title: "Timeline", build: timeline_page, },
     { id: 308UL, slug: "nodes", title: "Node graph", build: nodes_page, },
     { id: 401UL, slug: "text-view", title: "Text view", build: text_view_page, },

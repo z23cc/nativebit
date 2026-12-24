@@ -119,6 +119,8 @@ priv struct PictureWork {
   settle : (SceneDriver) -> Bool
   /// Whether anything the window shows is still on its way.
   pending : (SceneDriver) -> Bool
+  /// Draws on for so many milliseconds.
+  work : (Int32) -> Unit
   /// The window takes its host away.
   close : () -> Unit
 }
@@ -135,6 +137,8 @@ priv struct SizeWatch {
 /// only through these closures, so one that shows none links none of this.
 priv struct PictureBoard {
   mut host : SurfaceHost?
+  /// What the app puts around the image port of a host.
+  mut wrap : ((SurfaceHost) -> &@engine.ImagePort)?
   pictures : Array[Picture]
   works : Array[PictureWork]
   sizes : Array[SizeWatch]
@@ -158,6 +162,7 @@ fn SceneDriver::picture_board(self : SceneDriver) -> PictureBoard {
   }
   let board : PictureBoard = {
     host: None,
+    wrap: None,
     pictures: [],
     works: [],
     sizes: [],
@@ -359,13 +364,37 @@ pub fn SceneDriver::set_surface_host(
       (w.close)()
     }
   }
-  board.host = host
+  board.host = match (host, board.wrap) {
+    (Some(h), Some(wrap)) => Some({ ..h, images: Some(wrap(h)), })
+    _ => host
+  }
   if host is Some(_) {
     self.adopt_pictures()
   } else if self.ext is None {
     // Never installed, so no teardown lets go of it.
     self.workbench = None
   }
+}
+
+///|
+/// Puts something around the image port of the window, now and when it gets its host. `false` when
+/// there is something already. `@graphics.install_svg` uses this.
+pub fn SceneDriver::wrap_images(
+  self : SceneDriver,
+  wrap : (SurfaceHost) -> &@engine.ImagePort,
+) -> Bool {
+  let board = self.picture_board()
+  guard board.wrap is None else { return false }
+  let host = board.host
+  // The old port keeps what it started.
+  if host is Some(_) {
+    self.set_surface_host(None)
+  }
+  board.wrap = Some(wrap)
+  if host is Some(_) {
+    self.set_surface_host(host)
+  }
+  true
 }
 
 ///|

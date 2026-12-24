@@ -46,9 +46,16 @@ svg.render(canvas, { x: 0, y: 0, w: 24, h: 24 }, ink)
 - 样式：`<style>` 样式表、`style` 属性和展示属性。选择器支持类型、类、id、属性、后代、子元素和 `:first-child`，按优先级和 `!important` 层叠。CSS 里的 `width`、`height` 等几何属性同样生效，无效的声明不会覆盖有效的值。`media` 只区分屏幕与其他介质，不计算宽度等条件。长度可用 px、pt、pc、mm、cm、in、em、ex 和百分比。
 - 填充与描边：线性和径向渐变、`pattern`、`marker`、`paint-order`、虚线、`vector-effect: non-scaling-stroke`、`context-fill` 和 `context-stroke`。
 - 合成：`clip-path`、`mask`（亮度或 alpha）、`opacity`、`mix-blend-mode`、`isolation`。
+- 文字：`text` 和 `tspan`，含逐字坐标、旋转、锚点、基线、字距、装饰线和从右到左，见[文字](#文字)。`textPath` 和竖排还不支持。
 - 滤镜：`feGaussianBlur`、`feOffset`、`feFlood`、`feColorMatrix`、`feComponentTransfer`、`feBlend`、`feComposite`、`feMerge`、`feDropShadow`、`feMorphology`。默认在线性光中计算。
 
-文件用到但没有画出的元素和属性列在 `svg.unsupported`，例如 `text`、`feTurbulence` 或 `filter: blur(2px)`。滤镜含有不支持的步骤或输入时整个滤镜不生效，元素照常画出。下列内容也会列出：外部的填充引用（改用后备颜色）、`BackgroundImage` 和 `FillPaint` 一类的滤镜输入、`edgeMode` 的非默认值、带条件的 `media`、`var()` 和不支持的选择器。
+文件用到但没有画出的元素和属性列在 `svg.unsupported`，例如 `foreignObject`、`feTurbulence` 或 `filter: blur(2px)`。滤镜含有不支持的步骤或输入时整个滤镜不生效，元素照常画出。下列内容也会列出：外部的填充引用（改用后备颜色）、`BackgroundImage` 和 `FillPaint` 一类的滤镜输入、`edgeMode` 的非默认值、带条件的 `media`、`var()` 和不支持的选择器。
+
+### 文字
+
+文字用字体的轮廓画出，要由宿主提供轮廓。macOS 用 CoreText，Windows 用 DirectWrite。在窗口里用 `@graphics.read_svg(ui.driver, source)` 解析即可。直接调用时给 `parse_svg` 传 `glyphs`，它收到一段文字、字体列表、字号、字重和方向，返回[约定的轮廓数据](../platform/common/nb_outline.h)。没有提供时文字不画，`text` 列在 `unsupported`。
+
+不附带任何字体，找不到指定字体时用系统的替代字体，因此不同机器上的文字宽度可能不同。彩色表情没有轮廓，不画。
 
 ### 图片与安全
 

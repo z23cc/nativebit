@@ -1,0 +1,146 @@
+// SVG files in the image decoder of the page, in the browsers that are installed.
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import * as browsers from "playwright";
+
+const decoder = await readFile(new URL("../../platform/web/image_decoder.mjs", import.meta.url));
+const requests = [];
+const server = createServer((request, response) => {
+  requests.push(request.url);
+  const script = request.url === "/image_decoder.mjs";
+  response.setHeader("content-type", script ? "text/javascript" : "text/html");
+  response.end(script ? decoder : request.url === "/" ? "<!doctype html>" : "");
+});
+await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+const origin = `http://127.0.0.1:${server.address().port}`;
+
+const ns = `xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"`;
+const laughs = link => `<g id="a0"><rect width="9" height="9"/></g>` +
+  Array.from({ length: 12 }, (_, i) => `<g id="a${i + 1}">${link(`a${i}`).repeat(10)}</g>`).join("");
+const inside = svg => `<image width="4" height="4" xlink:href="data:image/svg+xml;base64,${btoa(svg)}"/>`;
+
+// Each answers [state, width, height, full width, full height, colours at the points asked for].
+const cases = {
+  "natural size from the view box alone": {
+    svg: `<svg ${ns} viewBox="0 0 30 20"><rect width="30" height="20" fill="#f00"/></svg>`,
+    side: 90, points: [[1, 1], [88, 58]], want: [1, 90, 60, 30, 20, ["255,0,0,255", "255,0,0,255"]],
+  },
+  "only the size": {
+    svg: `<svg ${ns} width="1in" height="50%" viewBox="0 0 30 20"/>`, side: 0, want: [1, 0, 0, 96, 10, []],
+  },
+  "no size at all, stretched": {
+    svg: `<svg ${ns}><rect width="150" height="150" fill="#00f"/></svg>`,
+    side: 600, points: [[290, 10], [310, 10]], want: [1, 600, 300, 300, 150, ["0,0,255,255", "0,0,0,0"]],
+  },
+  "sharp at every size": {
+    svg: `<svg ${ns} width="8" height="8"><rect width="4" height="8"/></svg>`,
+    side: 1600, points: [[798, 800], [801, 800]], want: [1, 1600, 1600, 8, 8, ["0,0,0,255", "0,0,0,0"]],
+  },
+  "currentColor is black": {
+    svg: `<svg ${ns} viewBox="0 0 4 4"><rect width="4" height="4" fill="currentColor"/></svg>`,
+    side: 4, points: [[2, 2]], want: [1, 4, 4, 4, 4, ["0,0,0,255"]],
+  },
+  "text": {
+    svg: `<svg ${ns} viewBox="0 0 40 40"><text x="0" y="36" font-family="sans-serif" font-weight="bold" font-size="48">I</text></svg>`,
+    side: 400, points: "ink", want: [1, 400, 400, 40, 40, [true]],
+  },
+  "a style sheet": {
+    svg: `<svg ${ns} viewBox="0 0 4 4"><style>.a{fill:url(#g)}@media all{#b{fill:#0f0}}</style><linearGradient id="g"><stop stop-color="#f00"/></linearGradient><rect class="a" width="2" height="4"/><rect id="b" x="2" width="2" height="4"/></svg>`,
+    side: 40, points: [[5, 5], [35, 5]], want: [1, 40, 40, 4, 4, ["255,0,0,255", "0,255,0,255"]],
+  },
+  "no script, nothing from outside": {
+    svg: `<?xml-stylesheet href="${origin}/sheet"?><svg ${ns} viewBox="0 0 4 4" onload="fetch('${origin}/onload')">
+      <style>@import url(${origin}/import); @font-face { font-family: f; src: url(${origin}/font) }</style>
+      <script>fetch("${origin}/script"); document.documentElement.innerHTML = ""</script>
+      <script href="${origin}/script-file"/>
+      <rect width="4" height="4" fill="#0f0"/><text font-family="f">x</text>
+      <image width="4" height="4" href="${origin}/picture"/><use href="${origin}/use#a"/>
+      <foreignObject width="4" height="4"><iframe xmlns="http://www.w3.org/1999/xhtml" src="${origin}/frame"/></foreignObject></svg>`,
+    side: 40, points: [[20, 35]], want: [1, 40, 40, 4, 4, ["0,255,0,255"]],
+  },
+  "an SVG in an SVG": {
+    svg: `<svg ${ns} viewBox="0 0 4 4">${inside(`<svg ${ns} viewBox="0 0 4 4">${inside(`<svg ${ns} viewBox="0 0 1 1"><rect width="1" height="1" fill="#00f"/></svg>`)}</svg>`)}</svg>`,
+    side: 40, points: [[20, 20]], want: [1, 40, 40, 4, 4, ["0,0,255,255"]],
+  },
+  "a billion SVGs": {
+    svg: `<svg ${ns}>${inside(`<svg ${ns}>${laughs(id => `<use xlink:href="#${id}"/>`)}</svg>`)}</svg>`, side: 9, state: 4,
+  },
+  "a billion uses": { svg: `<svg ${ns}>${laughs(id => `<use xlink:href="#${id}"/>`)}</svg>`, side: 9, state: 4 },
+  "a billion masks by style sheet": {
+    svg: `<svg ${ns}><style>${Array.from({ length: 13 }, (_, i) => `.m${i}{mask:url(#a${i})}`).join("")}</style>${
+      laughs(id => `<rect width="9" height="9" class="m${id.slice(1)}"/>`).replaceAll("<g ", "<mask ").replaceAll("</g>", "</mask>")}</svg>`,
+    side: 9, state: 4,
+  },
+  "a billion entities": {
+    svg: `<!DOCTYPE svg [<!ENTITY a0 "xxxxxxxxxx">${Array.from({ length: 12 }, (_, i) =>
+      `<!ENTITY a${i + 1} "${`&a${i};`.repeat(10)}">`).join("")}]><svg ${ns}><text>&a12;</text></svg>`,
+    side: 9, state: 2,
+  },
+  "a huge view box": {
+    svg: `<svg ${ns} viewBox="0 0 1e30 1e30"><rect width="1e30" height="1e30"/></svg>`,
+    side: 10, points: [[5, 5]], want: [1, 10, 10, 1e9, 1e9, null],
+  },
+  "a filter region of 1e9": {
+    svg: `<svg ${ns} viewBox="0 0 10 10"><filter id="f" filterUnits="userSpaceOnUse" width="1e9" height="1e9"><feGaussianBlur stdDeviation="1e6"/></filter><rect width="9" height="9" filter="url(#f)"/></svg>`,
+    side: 10, points: [[5, 5]], want: [1, 10, 10, 10, 10, null],
+  },
+  "not an SVG": { svg: `<svg ${ns}><g></svg>`, side: 9, state: 2 },
+};
+
+async function run({ svg, side, points }) {
+  const { connectImages } = await import("/image_decoder.mjs");
+  const drawn = [];
+  const hooks = connectImages({
+    wake() {},
+    renderer: { writeSurface(_, __, write) {
+      const canvas = Object.assign(document.createElement("canvas"), { width: port.image_w(ticket), height: port.image_h(ticket) });
+      const target = canvas.getContext("2d");
+      write(target);
+      const pixels = target.getImageData(0, 0, canvas.width, canvas.height).data;
+      if (points === "ink") drawn.push(pixels.some(byte => byte > 0));
+      else for (const [x, y] of points ?? []) drawn.push([...pixels.subarray((y * canvas.width + x) * 4, (y * canvas.width + x) * 4 + 4)].join());
+      return 1;
+    } },
+  });
+  const port = hooks.imports;
+  const bytes = new TextEncoder().encode(svg);
+  let packed = "";
+  for (let i = 0; i < bytes.length; i += 2) packed += String.fromCharCode(bytes[i] | (bytes[i + 1] ?? 0) << 8);
+  const started = performance.now();
+  const ticket = port.image_open(packed, bytes.length, "image/svg+xml");
+  port.image_decode(ticket, 0, side);
+  while (port.image_state(ticket) === 0) await new Promise(resolve => setTimeout(resolve, 5));
+  if (port.image_w(ticket)) port.image_place(ticket, 1, 1);
+  const result = [port.image_state(ticket), port.image_w(ticket), port.image_h(ticket),
+    port.image_full_w(ticket), port.image_full_h(ticket), drawn];
+  hooks.dispose();
+  return { result, ms: performance.now() - started };
+}
+
+let failed = 0;
+for (const name of (process.env.SVG_BROWSERS ?? "chromium,webkit").split(",")) {
+  const browser = await browsers[name].launch();
+  try {
+    const page = await browser.newPage();
+    await page.goto(origin);
+    requests.length = 0;
+    for (const [title, item] of Object.entries(cases)) {
+      const { result, ms } = await page.evaluate(run, item);
+      try {
+        if (item.state) assert.equal(result[0], item.state);
+        else assert.deepEqual(result.map((part, i) => i === 5 && !item.want[5] ? null : part), item.want);
+        assert(ms < 5000, `${ms} ms`);
+      } catch (error) {
+        failed++;
+        console.error(`FAIL ${name}: ${title}\n${error.message}`);
+      }
+    }
+    assert.deepEqual(requests.filter(url => url !== "/image_decoder.mjs" && url !== "/favicon.ico"), []);
+    console.log(`${name} ${browser.version()}: ${Object.keys(cases).length} SVG files`);
+  } finally {
+    await browser.close();
+  }
+}
+server.close();
+process.exitCode = failed ? 1 : 0;

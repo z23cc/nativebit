@@ -1,0 +1,300 @@
+///|
+/// Every letter is a square of half its size that stands on the base line.
+priv struct Squares {}
+
+///|
+impl @engine.OutlinePort for Squares with fn outline(
+  _,
+  text,
+  families~,
+  size~,
+  weight~,
+  flags~,
+) {
+  ignore((families, weight, flags))
+  let n = text.length()
+  let h = size / 2
+  let out = [n.to_double() * size, size, 0, 0, 0, 0, 0, 0, 0, n.to_double()]
+  for i in 0..<n {
+    out.append([i.to_double(), i.to_double() * size, 0, 0])
+    out.append([5, 0, 0, 0, 1, h, 0, 1, h, -h, 1, 0, -h, 4])
+  }
+  FixedArray::from_array(out)
+}
+
+///|
+priv struct SvgWindow {
+  ui : @widgets.Ui
+  root : @signal.NodeHandle
+  pixels : @engine.MockPixelPort
+  images : @engine.MockImagePort
+}
+
+///|
+fn svg_window(install~ : Bool = true) -> SvgWindow {
+  let driver = @signal.SceneDriver::new(@signal.Graph::new())
+  let root = driver.mount_root(1UL).unwrap()
+  let pixels = @engine.MockPixelPort::new()
+  let images = @engine.MockImagePort::new()
+  if install {
+    ignore(@graphics.install_svg(driver))
+  }
+  driver.set_surface_host(
+    Some(@signal.SurfaceHost::new(pixels, images~, outlines=Squares::{ })),
+  )
+  let ui = @widgets.Ui::new(
+    driver,
+    root.scope(),
+    palette=@widgets.Palette::light(),
+  )
+  { ui, root, pixels, images, }
+}
+
+///|
+/// Frames until nothing is on its way. How many there were.
+fn SvgWindow::settle(self : SvgWindow, scale~ : Float = 1) -> Int32 raise {
+  for i in 0..<5000 {
+    draw_frame(self.ui, scale~)
+    if !self.ui.driver.pictures_pending() && !self.ui.driver.ext_needs_frame() {
+      return i + 1
+    }
+  }
+  fail("still drawing")
+}
+
+///|
+fn SvgWindow::show(
+  self : SvgWindow,
+  key : UInt64,
+  source : () -> @signal.ImageSource,
+  size : () -> (Float, Float),
+) -> (@signal.NodeHandle, () -> @signal.ImageStatus) {
+  let node = @signal.NodeHandle::box(
+    self.root.scope().child(),
+    self.ui.driver.scene(),
+    key,
+  )
+  ignore(self.root.append(node))
+  node.bind_layout(() => {
+    let (w, h) = size()
+    @engine.LayoutStyle::default().with_w(Pt(w)).with_h(Pt(h))
+  })
+  (node, self.ui.driver.bind_image(node, source))
+}
+
+///|
+fn SvgWindow::surface(
+  self : SvgWindow,
+  node : @signal.NodeHandle,
+) -> @engine.SurfaceRef? {
+  self.ui.driver.scene().node_surface(node.id()).map(s => s.surface)
+}
+
+///|
+fn data(key : String, svg : String) -> @signal.ImageSource {
+  Data(key, @utf8.encode(svg))
+}
+
+///|
+const RedAndBlue = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 10'><path fill='red' d='M0 0h10v10H0z'/><path fill='blue' d='M10 0h10v10H10z'/></svg>"
+
+///|
+test "without install_svg an SVG says what to do" {
+  let w = svg_window(install=false)
+  let (_, status) = w.show(2, () => data("a", RedAndBlue), () => (40, 20))
+  ignore(w.settle())
+  guard status() is Failed(NotLoaded(message)) else { fail("no message") }
+  assert_true(message.contains("@graphics.install_svg(ui.driver)"))
+  // The port of the host never saw it, and the call helps an image that is there already.
+  assert_eq(w.images.open_count(), 0)
+  assert_true(@graphics.install_svg(w.ui.driver))
+  assert_false(@graphics.install_svg(w.ui.driver))
+  w.ui.driver.image_cache().reload("a")
+  ignore(w.settle())
+  assert_true(status() is Shown(_))
+}
+
+///|
+test "an SVG is as sharp as its node, and the old picture stays until the new one is there" {
+  let w = svg_window()
+  let size = w.root.scope().signal((40.0F, 20.0F))
+  let (node, status) = w.show(2, () => data("a", RedAndBlue), () => size.get())
+  let (twin, _) = w.show(3, () => data("a", RedAndBlue), () => (40, 20))
+  ignore(w.settle())
+  assert_eq(status(), Shown({ width_px: 20, height_px: 10, frames: 1, }))
+  let old = w.surface(node).unwrap()
+  assert_eq(w.surface(twin), Some(old))
+  let port = w.pixels as &@engine.SurfacePort
+  assert_eq(port.size_px(old), Some((40, 20)))
+  assert_eq(
+    w.pixels.pixel(old, 19, 10),
+    Some((b'\x00', b'\x00', b'\xff', b'\xff')),
+  )
+  assert_eq(
+    w.pixels.pixel(old, 20, 10),
+    Some((b'\xff', b'\x00', b'\x00', b'\xff')),
+  )
+  size.set((80, 40))
+  for _ in 0..<50 {
+    draw_frame(w.ui)
+    let now = w.surface(node).unwrap()
+    assert_true(status() is Shown(_))
+    assert_true(port.is_alive(now))
+    if now != old {
+      break
+    }
+  }
+  ignore(w.settle())
+  assert_eq(port.size_px(w.surface(node).unwrap()), Some((80, 40)))
+  assert_eq(w.surface(twin), Some(old))
+  // While the size changes in every frame nothing new is drawn.
+  let made = w.pixels.create_count()
+  for i in 0..<20 {
+    size.set((81 + Float::from_int(i), 40))
+    draw_frame(w.ui)
+  }
+  assert_eq(w.pixels.create_count(), made)
+  size.set((40, 20))
+  ignore(w.settle())
+  assert_eq(w.surface(node), Some(old))
+  assert_eq(w.pixels.live_count(), 1)
+  // Zoomed in.
+  let zoom = (k : Float) => {
+    let style = { ..@engine.TransformStyle::default(), scale_x: k, scale_y: k, }
+    ignore(w.ui.driver.scene().set_node_transform(w.root.id(), style, []))
+    ignore(w.settle())
+  }
+  zoom(2)
+  assert_eq(port.size_px(w.surface(node).unwrap()), Some((80, 40)))
+  zoom(1)
+  // More pixels to a point.
+  ignore(w.settle(scale=2))
+  assert_eq(port.size_px(w.surface(node).unwrap()), Some((80, 40)))
+}
+
+///|
+test "a file given up while it is drawn leaves nothing, and another takes its place" {
+  let w = svg_window()
+  let slow = "<svg viewBox='0 0 100 100'><filter id='f'><feGaussianBlur stdDeviation='9 7'/></filter>" +
+    "<rect width='90' height='90' filter='url(#f)'/>".repeat(60) +
+    "</svg>"
+  let shown = w.root.scope().signal(data("slow", slow))
+  let (node, status) = w.show(2, () => shown.get(), () => (160, 100))
+  for _ in 0..<3 {
+    draw_frame(w.ui)
+  }
+  shown.set(data("a", RedAndBlue))
+  ignore(w.settle())
+  assert_eq(status(), Shown({ width_px: 20, height_px: 10, frames: 1, }))
+  shown.set(data("slow", slow.replace(old="9 7", new="8")))
+  for _ in 0..<3 {
+    draw_frame(w.ui)
+  }
+  node.scope().dispose()
+  ignore(w.settle())
+  // Another file for the key of an SVG.
+  let (_, status) = w.show(3, () => Key("k"), () => (40, 20))
+  let cache = w.ui.driver.image_cache()
+  cache.put("k", @utf8.encode(RedAndBlue))
+  ignore(w.settle())
+  assert_true(status() is Shown({ width_px: 20, .. }))
+  cache.put("k", small_png(8, 4))
+  ignore(w.settle())
+  assert_eq(status(), Shown({ width_px: 8, height_px: 4, frames: 1, }))
+  cache.put("k", @utf8.encode(RedAndBlue))
+  ignore(w.settle())
+  assert_true(status() is Shown({ width_px: 20, .. }))
+}
+
+///|
+fn small_png(w : Int32, h : Int32) -> Bytes {
+  let head = b"\x89PNG\x0d\x0a\x1a\x0a\x00\x00\x00\x0dIHDR"
+  Bytes::makei(33, i => {
+    match i {
+      19 => w.to_byte()
+      23 => h.to_byte()
+      _ => if i < head.length() { head[i] } else { b'\x00' }
+    }
+  })
+}
+
+///|
+test "hostile SVG files end, with an error or a picture" {
+  let laughs = "<svg xmlns:xlink='http://www.w3.org/1999/xlink'><path id='a0' d='M0 0h9v9z'/>" +
+    Array::makei(12, i => {
+      "<g id='a\{i + 1}'>" + "<use xlink:href='#a\{i}'/>".repeat(10) + "</g>"
+    }).join("") +
+    "</svg>"
+  let filter = "<svg viewBox='0 0 10 10'><filter id='f' filterUnits='userSpaceOnUse' x='-1e9' y='-1e9' width='2e9' height='2e9'><feGaussianBlur stdDeviation='3'/></filter><rect width='9' height='9' filter='url(#f)'/></svg>"
+  let nested = "<svg viewBox='0 0 20 10'><image width='20' height='10' href='data:image/svg+xml,%3Csvg/%3E'/><path fill='red' d='M0 0h10v10z'/></svg>"
+  let script = "<svg viewBox='0 0 20 10' onload='x()'><script>x()</script><image href='http://127.0.0.1/a.png' width='9' height='9'/></svg>"
+  let end = (svg : String) => {
+    let w = svg_window()
+    let (_, status) = w.show(2, () => data("a", svg), () => (160, 100))
+    let frames = w.settle()
+    assert_eq(w.images.open_count(), 0)
+    (status(), frames)
+  }
+  let (status, frames) = end(laughs)
+  assert_true(status is Failed(TooComplex(_)))
+  // In pieces, and none of them again and again.
+  assert_true(frames > 3)
+  assert_true(
+    end("<svg viewBox='0 0 1e30 1e30'><rect width='1e30' height='1'/></svg>").0
+    is (Shown(_) | Failed(_)),
+  )
+  assert_true(
+    end("<svg width='1e30' height='1e-30'/>").0 is (Shown(_) | Failed(_)),
+  )
+  assert_true(end(filter).0 is (Shown(_) | Failed(TooComplex(_))))
+  assert_true(end(nested).0 is Shown(_))
+  assert_true(end(script).0 is Shown(_))
+  assert_eq(end("<svg><g></svg>").0, Failed(Corrupt))
+}
+
+///|
+test "a picture inside of an SVG is decoded by the host" {
+  let w = svg_window()
+  let png = @base64.encode(small_png(8, 4))
+  let svg = "<svg viewBox='0 0 20 10'><image width='20' height='10' href='data:image/png;base64,\{png}'/></svg>"
+  w.images.hold()
+  let (node, status) = w.show(2, () => data("a", svg), () => (40, 20))
+  for _ in 0..<6 {
+    draw_frame(w.ui)
+  }
+  assert_true(status() is Loading(Some({ width_px: 20, .. })))
+  assert_eq(w.images.open_count(), 1)
+  w.images.finish()
+  ignore(w.settle())
+  assert_true(status() is Shown(_))
+  assert_eq(w.images.open_count(), 0)
+  assert_eq(
+    w.pixels.pixel(w.surface(node).unwrap(), 20, 10).unwrap().3,
+    b'\xff',
+  )
+  // One that goes away before that gives its decode back.
+  w.images.hold()
+  let (node, _) = w.show(3, () => data("b", svg + " "), () => (40, 20))
+  for _ in 0..<6 {
+    draw_frame(w.ui)
+  }
+  assert_eq(w.images.open_count(), 1)
+  node.scope().dispose()
+  w.ui.driver.image_cache().remove("b")
+  ignore(w.settle())
+  assert_eq(w.images.open_count(), 0)
+}
+
+///|
+test "text comes from the fonts of the host" {
+  let w = svg_window()
+  let svg = "<svg viewBox='0 0 20 10'><text y='10' font-size='20'>a</text></svg>"
+  let (node, _) = w.show(2, () => data("a", svg), () => (40, 20))
+  ignore(w.settle())
+  let surface = w.surface(node).unwrap()
+  assert_eq(w.pixels.pixel(surface, 10, 10).unwrap().3, b'\xff')
+  assert_eq(w.pixels.pixel(surface, 30, 10).unwrap().3, b'\x00')
+  assert_eq(@graphics.read_svg(w.ui.driver, svg).unsupported, [])
+  let bare = @signal.SceneDriver::new(@signal.Graph::new())
+  assert_eq(@graphics.read_svg(bare, svg).unsupported, ["text"])
+}

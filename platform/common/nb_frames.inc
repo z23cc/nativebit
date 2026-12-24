@@ -24,6 +24,9 @@ typedef struct {
   int64_t app;
   uint64_t seq;
   NbLease pending;
+#ifdef _WIN32
+  ID3D11Device *gpu;
+#endif
 } NbFrames;
 
 static int import_frame(NbFrames *, int, void *, void **);
@@ -37,7 +40,11 @@ int64_t nb_frames_new(int64_t app, int32_t w, int32_t h) {
   if (!app || w <= 0 || h <= 0 || (int64_t)w * h > INT32_MAX / 4) return 0;
   NbFrames *f = (NbFrames *)calloc(1, sizeof(NbFrames));
   if (!f) return 0;
-#ifndef _WIN32
+#ifdef _WIN32
+  // An old producer must never start issuing commands on a replacement device.
+  f->gpu = media_device(app).Detach();
+  if (!f->gpu) { free(f); return 0; }
+#else
   pthread_mutex_init(&f->lock, NULL);
 #endif
   f->refs = 1;
@@ -127,6 +134,10 @@ void nb_frames_close(int64_t writer) {
   NbFrames *f = (NbFrames *)(uintptr_t)writer;
   take_frames(f);
   f->app = 0;
+#ifdef _WIN32
+  f->gpu->Release();
+  f->gpu = NULL;
+#endif
   NbLease old = f->pending;
   f->pending.object = NULL;
   leave_frames(f);

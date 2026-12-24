@@ -132,6 +132,15 @@ bool transfer(void *owner, ID3D11Texture2D *texture, ID3D11RenderTargetView *) {
 }
 } // namespace
 
+static ComPtr<ID3D11Device> media_device(int64_t app) {
+  auto device = nb_win_surface_device(app);
+  ComPtr<ID3D10Multithread> guard;
+  if (!device || FAILED(device.As(&guard))) return {};
+  guard->SetMultithreadProtected(TRUE);
+  if (!guard->GetMultithreadProtected()) return {};
+  return device;
+}
+
 static int64_t open_media(int64_t app, const wchar_t *src, int32_t length, bool audio) {
   static Platform api;
   if (!app || !src || length <= 0 || !api.start || !api.stop || !api.attributes) return 0;
@@ -152,10 +161,8 @@ static int64_t open_media(int64_t app, const wchar_t *src, int32_t length, bool 
   if (FAILED(api.attributes(&attrs, 3)) ||
       FAILED(attrs->SetUnknown(MF_MEDIA_ENGINE_CALLBACK, v->events.Get()))) return 0;
   if (!audio) {
-    auto device = nb_win_surface_device(app);
-    ComPtr<ID3D10Multithread> guard;
-    if (!api.manager || !device || FAILED(device.As(&guard))) return 0;
-    guard->SetMultithreadProtected(TRUE);
+    auto device = media_device(app);
+    if (!api.manager || !device) return 0;
     UINT token = 0;
     ComPtr<IMFDXGIDeviceManager> manager;
     if (FAILED(api.manager(&token, &manager)) ||
@@ -313,11 +320,11 @@ static void wake_frames(NbFrames *f) {
 
 static int import_frame(NbFrames *f, int kind, void *object, void **out) {
   if (kind != NB_FRAME_D3D) return NB_FRAME_FORMAT;
-  auto gpu = nb_win_surface_device(f->app);
+  auto *gpu = f->gpu;
   ComPtr<ID3D11Device1> device;
   ComPtr<ID3D11Texture2D> src;
   ComPtr<IDXGIKeyedMutex> mutex;
-  if (!gpu || FAILED(gpu.As(&device))) return NB_FRAME_LOST;
+  if (FAILED(gpu->QueryInterface(IID_PPV_ARGS(&device)))) return NB_FRAME_LOST;
   if (FAILED(device->OpenSharedResource1(object, IID_PPV_ARGS(&src))) ||
       FAILED(src.As(&mutex))) return NB_FRAME_FORMAT;
   D3D11_TEXTURE2D_DESC d{};

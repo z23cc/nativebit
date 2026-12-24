@@ -9,6 +9,7 @@
 #include <mutex>
 #include <vector>
 #include <algorithm>
+#include <thread>
 
 // Capture worker notifications in this executable only.
 static std::mutex trace_lock;
@@ -202,6 +203,8 @@ static void external_frames(int64_t app) {
   int status = -1;
   auto done = [](void *ctx, int32_t result) { *static_cast<int *>(ctx) = result; };
   auto writer = nb_frames_new(app, 320, 180);
+  ComPtr<ID3D10Multithread> protection;
+  CHECK(writer && SUCCEEDED(gpu.As(&protection)) && protection->GetMultithreadProtected());
   CHECK(mutex->AcquireSync(0, 0) == S_OK);
   CHECK(nb_frames_offer(writer, 1, NB_FRAME_D3D, handle, done, &status) == NB_FRAME_BUSY);
   nb_frames_close(writer);
@@ -223,9 +226,30 @@ static void external_frames(int64_t app) {
   CHECK(nb_frames_place(writer, s[0], s[1]) && status == NB_FRAME_OK);
   const int samples[][5] = {{10,10,255,0,0},{300,150,0,0,255}};
   CHECK(check_video_pixels(app, s, samples, 2));
+  // While WARP submits the previous picture, a worker opens a shared handle.
+  std::atomic<int> returned{0};
+  std::thread producer([&] {
+    auto signal = [](void *ctx, int32_t result) {
+      CHECK(result == NB_FRAME_OK);
+      ++*static_cast<std::atomic<int> *>(ctx);
+    };
+    for (int i=0; i<200; ++i) {
+      while (returned.load() != i) Sleep(1);
+      CHECK(mutex->AcquireSync(0, 5000) == S_OK);
+      CHECK(mutex->ReleaseSync(1) == S_OK);
+      CHECK(nb_frames_offer(writer, uint64_t(i)+2, NB_FRAME_D3D, handle, signal, &returned) == NB_FRAME_OK);
+    }
+  });
+  ULONGLONG until = GetTickCount64()+30000;
+  while (returned.load() < 200) {
+    CHECK(GetTickCount64() < until);
+    CHECK(check_video_pixels(app, s, samples, 2));
+    if (nb_frames_poll(writer)) nb_frames_place(writer,s[0],s[1]);
+  }
+  producer.join();
   CHECK(mutex->AcquireSync(0, 1000) == S_OK);
   CHECK(mutex->ReleaseSync(1) == S_OK);
-  CHECK(nb_frames_offer(writer, 2, NB_FRAME_D3D, handle, done, &status) == NB_FRAME_OK);
+  CHECK(nb_frames_offer(writer, 202, NB_FRAME_D3D, handle, done, &status) == NB_FRAME_OK);
   CloseHandle(handle);
   nb_frames_close(writer);
   CHECK(status == NB_FRAME_DROPPED && mutex->AcquireSync(0, 1000) == S_OK);

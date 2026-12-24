@@ -110,8 +110,7 @@ fn log_rows(
   width : Int32,
   cache : CutCache,
 ) -> CodeRows {
-  let data = CodeRows::new()
-  data.shift = if columns > 0 { 20 } else { 0 }
+  let data = CodeRows::new(line_bits=44)
   let first = buffer.first_key()
   let read = (key : UInt64) => {
     let line = buffer.line((key - buffer.first_key()).to_int())
@@ -152,7 +151,7 @@ fn log_rows(
       data.add(key, 1, _ => read(key))
     } else {
       let parts = cache.cuts(key, line.text, columns)
-      data.add(key << 20, parts.length() - 1, _ => read(key), cuts=parts)
+      data.add(key, parts.length() - 1, _ => read(key), cuts=parts)
     }
   }
   data
@@ -283,7 +282,7 @@ pub fn Ui::log_view(
         .locate(line, offset)
         .unwrap_or_else(() => {
           let after = last_before(next.by_key.length(), i => {
-              next.by_key[i].key >> next.shift < line
+              next.by_key[i].key < line
             }) +
             1
           if next.by_key.get(after) is Some(b) {

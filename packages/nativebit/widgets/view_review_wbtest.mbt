@@ -75,3 +75,15 @@ test "ANSI text passes 4.5 against its painted background" {
     }
   }
 }
+
+///|
+test "diff and log never put selection items inside a grapheme" {
+  let cuts = CutCache::new()
+  for cluster in ["e\u0301", "👩‍💻", "🇨🇳"] {
+    let s = "abcdefg" + cluster + "more"
+    let parts = cuts.cuts(1UL, s, 8)
+    for offset in parts {
+      assert_true(offset <= 7 || offset >= 7 + cluster.length())
+    }
+  }
+}

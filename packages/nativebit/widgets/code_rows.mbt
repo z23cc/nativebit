@@ -27,7 +27,8 @@ priv struct CodeRows {
   blocks : Array[CodeBlock]
   by_key : Array[CodeBlock]
   controls : Map[Int32, CodeControl]
-  mut shift : Int32
+  // The low bits identify a source line. A continuation adds its UTF-16 start above them.
+  line_bits : Int32
   mut height : Int32
   mut count : Int32
   mut width : Int32
@@ -45,12 +46,12 @@ pub struct CodePane {
 }
 
 ///|
-fn CodeRows::new() -> CodeRows {
+fn CodeRows::new(line_bits~ : Int32 = 33) -> CodeRows {
   {
     blocks: [],
     by_key: [],
     controls: Map([]),
-    shift: 0,
+    line_bits,
     height: 0,
     count: 0,
     width: 0,
@@ -126,35 +127,38 @@ fn CodeRows::at(self : CodeRows, item : Int32) -> CodeBlock {
     })]
   guard b.cuts is Some(parts) else { return b }
   let j = item - b.item
-  {
-    ..b,
-    row: b.row + j,
-    item,
-    key: b.key + parts[j].to_uint64(),
-    from: parts[j],
-    to: parts[j + 1],
+  { ..b, row: b.row + j, item, from: parts[j], to: parts[j + 1], }
+}
+
+///|
+/// Selection requires an exact fragment. Reflow anchors to the fragment containing the offset.
+fn CodeRows::lookup(
+  self : CodeRows,
+  line : UInt64,
+  offset : Int32,
+  exact~ : Bool,
+) -> (CodeBlock, Int32)? {
+  let i = last_before(self.by_key.length(), i => self.by_key[i].key <= line)
+  guard i >= 0 else { return None }
+  let b = self.by_key[i]
+  let delta = line - b.key
+  if b.cuts is Some(parts) {
+    guard delta == 0UL else { return None }
+    let j = last_before(b.count, k => parts[k] <= offset)
+    guard j >= 0 && (!exact || parts[j] == offset) else { return None }
+    Some((b, j))
+  } else if (!exact || offset == 0) && delta < b.count.to_uint64() {
+    Some((b, delta.to_int()))
+  } else {
+    None
   }
 }
 
 ///|
 fn CodeRows::index(self : CodeRows, key : UInt64) -> Int32? {
-  let i = last_before(self.by_key.length(), i => self.by_key[i].key <= key)
-  guard i >= 0 else { return None }
-  let b = self.by_key[i]
-  let delta = key - b.key
-  if b.cuts is Some(parts) {
-    let j = last_before(b.count, k => parts[k].to_uint64() <= delta)
-    return if j >= 0 && parts[j].to_uint64() == delta {
-      Some(b.item + j)
-    } else {
-      None
-    }
-  }
-  if delta < b.count.to_uint64() {
-    Some(b.item + delta.to_int())
-  } else {
-    None
-  }
+  let line = key & ((1UL << self.line_bits) - 1UL)
+  let offset = (key >> self.line_bits).to_int()
+  self.lookup(line, offset, exact=true).map(pair => pair.0.item + pair.1)
 }
 
 ///|
@@ -175,6 +179,10 @@ fn fragment(text : String, b : CodeBlock) -> String {
     text.length() - 1
   } else {
     text.length()
+  }
+  // A log append may have erased or evicted the line before the next flush.
+  if b.from > end {
+    return ""
   }
   if b.from == 0 && b.to >= text.length() && end == text.length() {
     text
@@ -234,15 +242,24 @@ fn CutCache::cuts(
   let out = [0]
   let mut col = 0
   let mut offset = 0
+  let mut boundary = 0
   for c in text {
     if c == '\n' {
       break
     }
+    let start = offset
+    offset += if c.to_int() > 65535 { 2 } else { 1 }
+    if start < boundary {
+      continue
+    }
+    // A text item must not end inside a grapheme, even at a wrap.
+    if offset < text.length() && (c.to_int() >= 128 || text[offset] >= 128) {
+      boundary = @graphemes.next_boundary(text, start)
+    }
     if col > 0 && col + code_width(c, col) > columns {
-      out.push(offset)
+      out.push(start)
       col = 0
     }
-    offset += if c.to_int() > 65535 { 2 } else { 1 }
     col += code_width(c, col)
   }
   out.push(offset)
@@ -255,22 +272,12 @@ fn CutCache::cuts(
 fn CodeRows::anchor(self : CodeRows, row : Int32) -> (UInt64, Int32)? {
   guard self.item(row) is Some(i) else { return None }
   let block = self.at(i)
-  Some(((block.key + (i - block.item).to_uint64()) >> self.shift, block.from))
+  Some((block.key + (i - block.item).to_uint64(), block.from))
 }
 
 ///|
 fn CodeRows::locate(self : CodeRows, line : UInt64, offset : Int32) -> Int32? {
-  if self.shift == 0 {
-    guard self.index(line) is Some(i) else { return None }
-    let b = self.at(i)
-    return Some(b.row + i - b.item)
-  }
-  let target = (line << self.shift) + offset.to_uint64()
-  let i = last_before(self.by_key.length(), i => self.by_key[i].key <= target)
-  guard i >= 0 && self.by_key[i].key >> self.shift == line else { return None }
-  let block = self.by_key[i]
-  guard block.cuts is Some(parts) else { return None }
-  Some(block.row + last_before(block.count, j => parts[j] <= offset))
+  self.lookup(line, offset, exact=false).map(pair => pair.0.row + pair.1)
 }
 
 ///|
@@ -523,12 +530,13 @@ fn Ui::code_pane(
     content,
     color=() => self.palette.get().selection(),
     items=() => {
-      let rows = data.peek()
+      let rows = data.get()
       {
         count: () => rows.count,
         key: i => {
           let b = rows.at(i)
-          b.key + (i - b.item).to_uint64()
+          (b.from.to_uint64() << rows.line_bits) |
+          (b.key + (i - b.item).to_uint64())
         },
         index: k => rows.index(k),
         text: i => {

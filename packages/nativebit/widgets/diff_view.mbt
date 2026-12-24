@@ -385,7 +385,8 @@ fn DiffRows::chunk(
       return
     }
     let tint = if !changed { 0 } else if minus { -1 } else { 1 }
-    let prefix = if minus { s.base } else { s.base + old.length().to_uint64() }
+    // A change in the old side must not renumber the new side.
+    let prefix = if minus { s.base } else { s.base + (1UL << 32) }
     // Context stays on the same source key when the two panes merge.
     let key = if !changed && right is None {
       s.base + (a + start).to_uint64()
@@ -440,8 +441,7 @@ fn DiffRows::chunk(
       data.add(key, count, read)
     } else {
       let parts = self.cache.cuts(key, source[offset + start], self.columns)
-      data.shift = 24
-      data.add(key << 24, parts.length() - 1, read, cuts=parts)
+      data.add(key, parts.length() - 1, read, cuts=parts)
     }
   }
   fn emit(start : Int32, count : Int32) -> Unit {

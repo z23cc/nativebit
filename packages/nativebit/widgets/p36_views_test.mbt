@@ -322,3 +322,102 @@ test "file, gap and action controls keep focus rings and hits inside their row" 
   f.frame()
   assert_eq(v.left.list.total_rows(), 43)
 }
+
+///|
+test "a selection cannot come back after its end was filtered out between frames" {
+  let f = fx()
+  let log = @terminal.LogBuffer::new()
+  log.append_text("one\ntwo\n")
+  let query = f.scope.signal("")
+  let pane = f.ui.log_view(f.scope, f.root, 2UL, log, viewport_h=110.0, filter=() => {
+      query.get()
+    }).pane
+  f.frame()
+  pane.region.select_all()
+  f.scope.graph().flush() |> ignore
+  assert_eq(pane.region.selected_text(), "one\ntwo")
+  query.set("one")
+  f.scope.graph().flush() |> ignore
+  query.set("")
+  f.scope.graph().flush() |> ignore
+  assert_true(pane.region.selection() is None)
+}
+
+///|
+test "right-hand selection survives growth of the independent left source" {
+  let f = fx()
+  let before = f.scope.signal("old")
+  let v = f.ui.diff_view(
+    f.scope,
+    f.root,
+    2UL,
+    () => Texts(before.get(), "new"),
+    viewport_h=110.0,
+  )
+  f.frame()
+  let region = v.right.unwrap().region
+  region.select_all()
+  f.frame()
+  before.set("old\nsecond")
+  f.frame()
+  assert_eq(region.selected_text(), "new")
+}
+
+///|
+test "log item identity survives toggling wrapping of short lines" {
+  let f = fx()
+  let log = @terminal.LogBuffer::new()
+  log.append_text("one\ntwo\n")
+  let wrap = f.scope.signal(false)
+  let pane = f.ui.log_view(f.scope, f.root, 2UL, log, viewport_h=110.0, soft_wrap=() => {
+      wrap.get()
+    }).pane
+  f.frame()
+  pane.region.select_all()
+  f.frame()
+  wrap.set(true)
+  f.frame()
+  assert_eq(pane.region.selected_text(), "one\ntwo")
+}
+
+///|
+test "wrapped selection handles an eviction before the next frame" {
+  let f = fx()
+  let log = @terminal.LogBuffer::new(line_limit=1)
+  log.append_text("abc".repeat(90) + "\n")
+  let pane = f.ui.log_view(f.scope, f.root, 2UL, log, viewport_h=110.0, soft_wrap=() => {
+      true
+    }).pane
+  f.frame()
+  pane.region.select_all()
+  f.frame()
+  log.append_text("two\n")
+  assert_eq(pane.region.selected_text(), "")
+}
+
+///|
+test "expanding a gap keeps a selection on its line until the file closes" {
+  let f = fx()
+  let gap = "same\n".repeat(48)
+  let view = f.ui.diff_view(
+    f.scope,
+    f.root,
+    2UL,
+    () => Texts(gap + "old", gap + "new"),
+    context_lines=0,
+    viewport_h=180.0,
+  )
+  f.frame()
+  let region = view.left.region
+  region.select_all()
+  f.frame()
+  assert_eq(region.selected_text(), "old")
+  view.expand(0, All)
+  f.frame()
+  assert_eq(region.selected_text(), "old")
+  view.toggle_file(0)
+  f.scope.graph().flush() |> ignore
+  view.toggle_file(0)
+  f.frame()
+  assert_true(region.selection() is None)
+}

@@ -74,6 +74,13 @@ jobs:
       - name: moon test (pure MoonBit packages, all targets)
         run: moon test --target all ${{ steps.pure.outputs.tests }}
 
+      - name: moon test --release (pure MoonBit packages, wasm and js on macOS)
+        if: matrix.os == 'macos-latest'
+        run: |
+          for target in wasm wasm-gc js; do
+            moon test --release --target "$target" ${{ steps.pure.outputs.tests }}
+          done
+
       - name: Test Signal single-update allocation budget
         if: matrix.os == 'ubuntu-24.04'
         run: sh tests/alloc_regression/run.sh
@@ -130,7 +137,7 @@ jobs:
         shell: bash
 
   # The release half of core-check. Nearly all of its time goes into compiling the native tests with -O2,
-  # so those have jobs of their own. macOS has one, because its machines are the scarcest.
+  # so those have jobs of their own. Five Macs can run at once, so core-check has their wasm and js.
   core-release:
     name: core-release (${{ matrix.os }}, ${{ matrix.part }})
     strategy:
@@ -143,7 +150,6 @@ jobs:
           - { os: windows-latest, part: wasm and js, targets: wasm wasm-gc js, tests: tests }
           - { os: windows-latest, part: native 1, targets: native, tests: half1 }
           - { os: windows-latest, part: native 2, targets: native, tests: half2 }
-          - { os: macos-latest, part: wasm and js, targets: wasm wasm-gc js, tests: tests }
           - { os: macos-latest, part: native, targets: native, tests: tests }
     runs-on: ${{ matrix.os }}
     continue-on-error: false
@@ -169,14 +175,12 @@ jobs:
             moon test --release --target "$target" ${{ steps.pure.outputs[matrix.tests] }}
           done
 
-  # macOS native host static library (-fobjc-arc) and demo gates.
+  # macOS runs in three jobs side by side, because everything waits for the slowest job.
+  # This one has the native host library (-fobjc-arc), its windows and the native apps.
   macos-host:
     name: macos-host (macos-latest)
     runs-on: macos-latest
     continue-on-error: false
-    env:
-      # web-chromium has the other half. Macs are the scarcest machines here.
-      NATIVEBIT_BROWSER: webkit
     steps:
       - uses: actions/checkout@v4
 
@@ -202,14 +206,6 @@ jobs:
       - name: Test desktop HTTP, TLS, backpressure and SSE on loopback
         run: python3 -B scripts/test_http_desktop.py
 
-      - name: Check the Web adapters with fakes
-        run: |
-          # Every adapter in platform/web with a test of its own name, so that a new one needs no line here.
-          for file in platform/web/*.mjs; do
-            test="platform/web/js/test_$(basename "$file")"
-            if [ -f "$test" ]; then echo "$test"; node "$test"; fi
-          done
-
       - name: Test FileInbox routing and one-shot wakeup
         run: moon test --target native --deny-warn packages/nativebit/platform/macos
 
@@ -234,35 +230,6 @@ jobs:
           moon info
           git diff --exit-code -- '*.mbti'
 
-      - name: Verify the source SDK and rebuild from a read-only copy
-        run: |
-          python3 -B scripts/test_package_sdk.py -v
-          python3 -B scripts/test_sdk_cli.py -v
-          cd _build/dist
-          shasum -a 256 nativebit-sdk-*.zip install-sdk.pyz | tee SHA256SUMS
-
-      - name: Upload the tested source SDK and offline installer
-        uses: actions/upload-artifact@v4
-        with:
-          name: NativeBit-source-sdk
-          path: |
-            _build/dist/nativebit-sdk-*.zip
-            _build/dist/install-sdk.pyz
-            _build/dist/SHA256SUMS
-          if-no-files-found: error
-
-      - name: Test preview tooling and device evidence validation
-        run: |
-          python3 -B scripts/test_collect_preview.py -v
-          python3 -B scripts/test_dev_nativebit.py -v
-          python3 -B scripts/test_package_app.py -v
-          python3 -B scripts/test_updates.py -v
-          python3 -B scripts/test_bundle.py -v
-          moon test --target native --deny-warn packages/nativebit/platform/updates
-          python3 -B scripts/test_android_lifecycle.py -v
-          python3 -B scripts/test_check_ios_admission.py -v
-          python3 -B scripts/test_device_evidence.py -v
-
       - name: Native Workspace snapshots checks
         run: moon test --target native --deny-warn packages/nativebit/platform/macos/workspace_store
 
@@ -276,9 +243,6 @@ jobs:
         run: |
           moon test --target native --deny-warn packages/nativebit/platform/macos/workspace_store packages/nativebit/platform/macos/lsp apps/studio
           python3 -B scripts/test_studio.py -v
-
-      - name: Test Windows library build isolation
-        run: python3 -B scripts/test_build_windows_host.py -v
 
       - name: moon test (macOS Metal & Phase 1 gates)
         run: MTL_DEBUG_LAYER=1 moon test --target native packages/nativebit/platform/macos/metal_tests apps/peers
@@ -311,14 +275,118 @@ jobs:
       - name: Run Phase 3 PR CI deterministic benchmark & all 13 --script gates
         run: python3 bench/run_bench.py --mode ci --skip-wasm
 
+      - name: Verify the native Explorer
+        run: python3 -B scripts/test_explorer.py -v
+
+  # The SDK archive, the command line and the packaging tools.
+  macos-tools:
+    name: macos-tools (macos-latest)
+    runs-on: macos-latest
+    continue-on-error: false
+    env:
+      NATIVEBIT_BROWSER: webkit
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MoonBit toolchain
+        uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+
+      - name: moon version
+        run: moon version --all
+
+      - name: moon update
+        run: moon update
+
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
 
-      - name: Verify the WebKit textarea fallback with pinned Playwright
+      - name: Install the pinned browsers
         run: |
           npm ci --prefix bench/web --ignore-scripts --no-audit --no-fund
           PLAYWRIGHT_SKIP_BROWSER_GC=1 bench/web/node_modules/.bin/playwright install chromium webkit
+
+      - name: Verify the source SDK and rebuild from a read-only copy
+        run: |
+          python3 -B scripts/test_package_sdk.py -v
+          python3 -B scripts/test_sdk_cli.py -v
+          cd _build/dist
+          shasum -a 256 nativebit-sdk-*.zip install-sdk.pyz | tee SHA256SUMS
+
+      - name: Upload the tested source SDK and offline installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: NativeBit-source-sdk
+          path: |
+            _build/dist/nativebit-sdk-*.zip
+            _build/dist/install-sdk.pyz
+            _build/dist/SHA256SUMS
+          if-no-files-found: error
+
+      - name: Test preview tooling and device evidence validation
+        run: |
+          python3 -B scripts/test_collect_preview.py -v
+          python3 -B scripts/test_dev_nativebit.py -v
+          python3 -B scripts/test_package_app.py -v
+          python3 -B scripts/test_updates.py -v
+          python3 -B scripts/test_bundle.py -v
+          moon test --target native --deny-warn packages/nativebit/platform/updates
+          python3 -B scripts/test_android_lifecycle.py -v
+          python3 -B scripts/test_check_ios_admission.py -v
+          python3 -B scripts/test_device_evidence.py -v
+
+      - name: Test Windows library build isolation
+        run: python3 -B scripts/test_build_windows_host.py -v
+
+      - name: Verify UI replay, visual diffs and CLI output protection
+        run: |
+          node --test scripts/test_ui_actions.mjs scripts/test_ui_visual.mjs
+          node --test scripts/test_http_group.mjs
+          python3 -B scripts/test_ui_cli.py -v
+          out="$(mktemp -d)"
+          python3 -B scripts/nativebit.py new "$out/Counter"
+          python3 -B scripts/nativebit.py snapshot "$out/Counter" --target macos --size 640x480 --out "$out/native.png"
+          test -s "$out/native.png"
+
+  # The browser checks of web-chromium in WebKit.
+  macos-webkit:
+    name: macos-webkit (macos-latest)
+    runs-on: macos-latest
+    continue-on-error: false
+    env:
+      # web-chromium has the other half.
+      NATIVEBIT_BROWSER: webkit
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MoonBit toolchain
+        uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+
+      - name: moon version
+        run: moon version --all
+
+      - name: moon update
+        run: moon update
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install the pinned browsers
+        run: |
+          npm ci --prefix bench/web --ignore-scripts --no-audit --no-fund
+          PLAYWRIGHT_SKIP_BROWSER_GC=1 bench/web/node_modules/.bin/playwright install chromium webkit
+
+      - name: Check the Web adapters with fakes
+        run: |
+          # Every adapter in platform/web with a test of its own name, so that a new one needs no line here.
+          for file in platform/web/*.mjs; do
+            test="platform/web/js/test_$(basename "$file")"
+            if [ -f "$test" ]; then echo "$test"; node "$test"; fi
+          done
+
+      - name: Verify the WebKit textarea fallback with pinned Playwright
+        run: |
           python3 -B scripts/test_web_workbench.py
           python3 scripts/build_web_workbench.py --package
 
@@ -347,22 +415,12 @@ jobs:
           path: _build/dist/NativeBit-web-acceptance.zip
           if-no-files-found: error
 
-      - name: Verify UI replay, visual diffs and CLI output protection
-        run: |
-          node --test scripts/test_ui_actions.mjs scripts/test_ui_visual.mjs
-          node --test scripts/test_http_group.mjs
-          python3 -B scripts/test_ui_cli.py -v
-          out="$(mktemp -d)"
-          python3 -B scripts/nativebit.py new "$out/Counter"
-          python3 -B scripts/nativebit.py snapshot "$out/Counter" --target macos --size 640x480 --out "$out/native.png"
-          test -s "$out/native.png"
-
-      - name: Verify Explorer reads, sorting, drag, resize and clipboard
+      - name: Verify Explorer reads, sorting, drag, resize and clipboard in WebKit
         env:
           NATIVEBIT_TEST_WEB: "1"
         run: |
           node platform/web/js/test_explorer_files.mjs
-          python3 -B scripts/test_explorer.py -v
+          python3 -B scripts/test_explorer.py ExplorerTests.test_web_explorer -v
 
       - name: Test the Signal counter, gallery and log viewer in WebKit
         env:
@@ -538,7 +596,7 @@ jobs:
       - name: Check text input across a change of focus
         run: node bench/web/verify_focus.mjs
 
-  # The browser checks of macos-host in Chromium.
+  # The browser checks of macos-webkit in Chromium.
   web-chromium:
     name: web-chromium (ubuntu-latest, Playwright)
     runs-on: ubuntu-latest

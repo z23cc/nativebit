@@ -37,6 +37,8 @@ pub struct Language {
   priv declares : Map[String, Kind]
   priv modules : Array[StringView]
   priv extras : (Cursor, Language) -> Bool
+  priv prepare : (Cursor, Language) -> Language
+  priv fold : Bool
   priv embedded : Array[Language]
   priv resolve : ((String) -> Language)?
 }
@@ -56,6 +58,8 @@ fn language(
   prefixes~ : String = "",
   modules~ : String = "",
   extras~ : (Cursor, Language) -> Bool = (_, _) => false,
+  prepare~ : (Cursor, Language) -> Language = (_, l) => l,
+  fold~ : Bool = false,
   embedded~ : Array[Language] = [],
   block~ : (String, String)? = if spec.contains("|//") {
     Some(("/*", "*/"))
@@ -101,6 +105,8 @@ fn language(
     declares,
     modules: modules.split(" ").to_array(),
     extras,
+    prepare,
+    fold,
     embedded,
     resolve: None,
   }
@@ -112,6 +118,7 @@ pub let plain : Language = language("||", strings=[], constants="")
 ///|
 #derive(Eq, Hash)
 priv enum Mode {
+  Region(String, String)
   Block(String)
   Quote(String, Bool, Bool, String)
   Here(String, String)
@@ -274,7 +281,8 @@ fn Cursor::identifier(x : Cursor, l : Language) -> Unit {
     }
     j += 1
   }
-  let key = s[a:j].to_owned()
+  let name = s[a:j].to_owned()
+  let key = if l.fold { name.to_lower() } else { name }
   let prev = at(s, a - 1)
   let next = at(s, space(s, j))
   let decl = x.expect
@@ -447,16 +455,16 @@ fn Cursor::step(x : Cursor, l : Language) -> Unit {
     return
   }
   guard !(l.extras)(x, l) else { return }
+  if l.block is Some((open, end)) && x.has(open[:]) {
+    stack.push(Block(end))
+    x.take(i + open.length(), Some(Comment)) |> ignore
+    return
+  }
   for mark in l.lines {
     if x.has(mark[:]) {
       x.take(n, Some(Comment)) |> ignore
       return
     }
-  }
-  if l.block is Some((open, end)) && x.has(open[:]) {
-    stack.push(Block(end))
-    x.take(i + open.length(), Some(Comment)) |> ignore
-    return
   }
   for q in l.strings {
     if q is Quote(open, multi, _, _) && x.has(open[:]) {
@@ -513,13 +521,18 @@ pub fn Scanner::line(
     path: false,
     pending: None,
   }
-  while x.i < s.length() {
-    let l = match stack.get(0) {
-      Some(Script(k)) => self.lang.embedded[k]
-      _ => self.lang
+  let lang = (self.lang.prepare)(x, self.lang)
+  let base = if stack.get(0) is Some(Region(_, _)) { 1 } else { 0 }
+  while x.i >= 0 && x.i < s.length() {
+    let l = match stack.get(base) {
+      Some(Script(k)) => lang.embedded[k]
+      _ => lang
     }
     x.step(l)
     guard x.i >= 0 && stack.length() <= 16 else { return (tokens, -1) }
+  }
+  if x.i < 0 {
+    return (tokens, -1)
   }
   if x.pending is Some(m) {
     if stack.length() >= 16 {

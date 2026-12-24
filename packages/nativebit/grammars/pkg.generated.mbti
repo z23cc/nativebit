@@ -8,7 +8,13 @@ import {
 // Values
 pub let auto : Language
 
+pub let bash : Language
+
 pub let c : Language
+
+pub let clojure : Language
+
+pub let cmake : Language
 
 pub let cpp : Language
 
@@ -18,11 +24,31 @@ pub let css : Language
 
 pub let dart : Language
 
+pub let diff : Language
+
+pub let dockerfile : Language
+
+pub let elixir : Language
+
+pub let erlang : Language
+
 pub fn find(String) -> Language
+
+pub let fsharp : Language
+
+pub let glsl : Language
 
 pub let go : Language
 
+pub let graphql : Language
+
+pub let haskell : Language
+
+pub let hlsl : Language
+
 pub let html : Language
+
+pub let ini : Language
 
 pub let java : Language
 
@@ -34,17 +60,39 @@ pub let jsonc : Language
 
 pub let jsx : Language
 
+pub let julia : Language
+
 pub let kotlin : Language
+
+pub let latex : Language
+
+pub let lua : Language
+
+pub let makefile : Language
+
+pub let markdown : Language
 
 pub let moonbit : Language
 
+pub let nix : Language
+
 pub let objective_c : Language
+
+pub let ocaml : Language
+
+pub let perl : Language
 
 pub let php : Language
 
 pub let plain : Language
 
+pub let powershell : Language
+
+pub let protobuf : Language
+
 pub let python : Language
+
+pub let r : Language
 
 pub let ruby : Language
 
@@ -54,13 +102,25 @@ pub let scala : Language
 
 pub let scss : Language
 
+pub let sql : Language
+
 pub let swift : Language
+
+pub let terraform : Language
+
+pub let toml : Language
 
 pub let tsx : Language
 
 pub let typescript : Language
 
+pub let wgsl : Language
+
 pub let xml : Language
+
+pub let yaml : Language
+
+pub let zig : Language
 
 // Errors
 

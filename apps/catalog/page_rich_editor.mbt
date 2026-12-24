@@ -52,43 +52,85 @@ fn rich_editor_page(
       "Choose a sample, then edit it. Each language keeps your changes.",
       body => {
         let samples = [
+          ("Bash", "# Total in dollars\ncount=3\necho \"$((count * 12))\""),
+          ("C", "int total(int n) {\n  return n * 12;\n}"),
+          ("C#", "int Price(int n) => n * 12;"),
+          ("C++", "constexpr int price = 12;"),
+          ("Clojure", "(defn total [count]\n  (* count 12))"),
           (
-            "Rust", "fn price(count: u32) -> u32 {\n  // Two for the price of one\n  let pairs = count / 2;\n  (pairs + count % 2) * 12\n}",
+            "CMake", "project(Orders)\nset(PRICE 12)\nmessage(\"Price: ${PRICE}\")",
+          ),
+          ("CSS", ".price {\n  font-size: 16px;\n}"),
+          ("Dart", "int total(int n) => n * 12;"),
+          ("Diff", "@@ -1 +1 @@\n-price = 10\n+price = 12"),
+          (
+            "Dockerfile", "FROM alpine:3.20\nENV PRICE=12\nCMD [\"printenv\", \"PRICE\"]",
+          ),
+          ("Elixir", "defmodule Order do\n  def total(n), do: n * 12\nend"),
+          (
+            "Erlang", "-module(order).\n-export([total/1]).\ntotal(N) -> N * 12.",
+          ),
+          ("F#", "let total n = n * 12\nprintfn \"%d\" (total 3)"),
+          (
+            "GLSL", "uniform float price;\nfloat total(float n) {\n  return price * n;\n}",
+          ),
+          ("Go", "func total(n int) int {\n  return n * 12\n}"),
+          ("GraphQL", "query Order {\n  order(id: \"A12\") { total }\n}"),
+          ("Haskell", "total :: Int -> Int\ntotal n = n * 12"),
+          ("HLSL", "float total(float n) {\n  return n * 12.0;\n}"),
+          (
+            "HTML", "<style>p { color: navy; }</style>\n<p>Receipt</p>\n<script>const price = 12;</script>",
+          ),
+          ("INI", "[order]\nprice = 12\nunit = \"USD\""),
+          ("Java", "public int total(int n) {\n  return n * 12;\n}"),
+          ("JavaScript", "const price = 12;\nconst label = `Total: ${price}`;"),
+          ("JSON", "{\n  \"price\": 12,\n  \"unit\": \"USD\"\n}"),
+          ("JSONC", "{\n  // Includes tax\n  \"price\": 12\n}"),
+          ("JSX", "const Label = ({sum}) =>\n  <strong>{sum}</strong>;"),
+          ("Julia", "total(n) = n * 12\nprintln(total(3))"),
+          ("Kotlin", "fun total(n: Int) = n * 12"),
+          ("LaTeX", "\\section{Total}\nThe price is $12n$ dollars."),
+          ("Lua", "local function total(n)\n  return n * 12\nend"),
+          ("Makefile", "PRICE := 12\nshow:\n\t@echo $(PRICE)"),
+          ("Markdown", "# Order summary\n\nUnit price is `12 USD`."),
+          ("MoonBit", "fn total(n : Int) -> Int {\n  n * 12\n}"),
+          ("Nix", "{ count ? 3 }:\nlet price = 12;\nin count * price"),
+          (
+            "Objective-C", "@interface Order : NSObject\n@property int total;\n@end",
+          ),
+          ("OCaml", "let total n = n * 12\nlet cost = total 3"),
+          ("Perl", "my $price = 12;\nprint $price * 3;"),
+          ("PHP", "<?php\nfunction total($n) {\n  return $n * 12;\n}"),
+          ("PowerShell", "$price = 12\nWrite-Output ($price * 3)"),
+          (
+            "Protobuf", "syntax = \"proto3\";\nmessage Order {\n  int32 price = 1;\n}",
           ),
           (
             "Python", "def total(items):\n    # Prices include tax\n    return sum(items)",
           ),
+          ("R", "total <- function(n) {\n  n * 12\n}"),
+          ("Ruby", "def total(n)\n  n * 12\nend"),
+          (
+            "Rust", "fn price(count: u32) -> u32 {\n  // Two for the price of one\n  let pairs = count / 2;\n  (pairs + count % 2) * 12\n}",
+          ),
+          ("Scala", "def total(n: Int): Int = n * 12"),
+          ("SCSS", "$size: 16px;\n.price { font-size: $size; }"),
+          ("SQL", "SELECT item, SUM(price)\nFROM orders\nGROUP BY item;"),
+          ("Swift", "func total(_ n: Int) -> Int {\n  return n * 12\n}"),
+          (
+            "Terraform", "variable \"price\" {\n  type = number\n  default = 12\n}",
+          ),
+          ("TOML", "[order]\nprice = 12\nunit = \"USD\""),
+          ("TSX", "const Price = (sum: number) =>\n  <strong>{sum}</strong>;"),
           (
             "TypeScript", "function total(items: number[]) {\n  return items.reduce(\n    (a, b) => a + b, 0);\n}",
           ),
-          ("JavaScript", "const price = 12;\nconst label = `Total: ${price}`;"),
-          ("JSX", "const Label = ({sum}) =>\n  <strong>{sum}</strong>;"),
-          ("TSX", "const Price = (sum: number) =>\n  <strong>{sum}</strong>;"),
-          ("JSON", "{\n  \"price\": 12,\n  \"unit\": \"USD\"\n}"),
-          ("JSONC", "{\n  // Includes tax\n  \"price\": 12\n}"),
-          ("Go", "func total(n int) int {\n  return n * 12\n}"),
-          ("C", "int total(int n) {\n  return n * 12;\n}"),
-          ("C++", "constexpr int price = 12;"),
-          ("C#", "int Price(int n) => n * 12;"),
-          ("Java", "public int total(int n) {\n  return n * 12;\n}"),
-          ("Kotlin", "fun total(n: Int) = n * 12"),
-          ("Swift", "func total(_ n: Int) -> Int {\n  return n * 12\n}"),
-          (
-            "Objective-C", "@interface Order : NSObject\n@property int total;\n@end",
-          ),
-          ("Ruby", "def total(n)\n  n * 12\nend"),
-          ("PHP", "<?php\nfunction total($n) {\n  return $n * 12;\n}"),
-          ("Dart", "int total(int n) => n * 12;"),
-          ("Scala", "def total(n: Int): Int = n * 12"),
-          (
-            "HTML", "<style>p { color: navy; }</style>\n<p>Receipt</p>\n<script>const price = 12;</script>",
-          ),
-          ("CSS", ".price {\n  font-size: 16px;\n}"),
-          ("SCSS", "$size: 16px;\n.price { font-size: $size; }"),
+          ("WGSL", "fn total(n: u32) -> u32 {\n  return 12u * n;\n}"),
           ("XML", "<order>\n  <price unit=\"USD\">12</price>\n</order>"),
-          ("MoonBit", "fn total(n : Int) -> Int {\n  n * 12\n}"),
+          ("YAML", "order:\n  price: 12\n  unit: \"USD\""),
+          ("Zig", "fn total(n: u32) u32 {\n    return n * 12;\n}"),
         ]
-        let selected = sc.signal(1UL)
+        let selected = sc.signal(43UL) // Rust
         let options = samples.mapi((i, item) => {
           @widgets.SelectOption::new(i.to_uint64() + 1UL, item.0)
         })

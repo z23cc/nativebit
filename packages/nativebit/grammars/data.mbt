@@ -284,7 +284,48 @@ pub fn find(s : String) -> Language {
       start = i + 1
     }
   }
+  if lower == "cmakelists.txt" ||
+    lower.has_suffix("/cmakelists.txt") ||
+    lower.has_suffix("\\cmakelists.txt") {
+    return cmake
+  }
   match lower[start:] {
+    "markdown" | "md" | "mdx" => markdown
+    "yaml" | "yml" => yaml
+    "toml" => toml
+    "ini" | "cfg" | "conf" | "properties" => ini
+    "sql" | "ddl" | "dml" => sql
+    "bash"
+    | "sh"
+    | "shell"
+    | "shellscript"
+    | "zsh"
+    | "bashrc"
+    | "bash_profile" => bash
+    "powershell" | "ps1" | "psm1" | "pwsh" | "psd1" => powershell
+    "dockerfile" | "containerfile" | "docker" => dockerfile
+    "makefile" | "make" | "mk" | "gnumakefile" => makefile
+    "cmake" => cmake
+    "diff" | "patch" => diff
+    "graphql" | "gql" => graphql
+    "protobuf" | "proto" => protobuf
+    "lua" => lua
+    "perl" | "pl" | "pm" => perl
+    "r" | "rscript" => r
+    "julia" | "jl" => julia
+    "haskell" | "hs" => haskell
+    "ocaml" | "ml" | "mli" => ocaml
+    "fsharp" | "fs" | "fsx" | "f#" | "fsi" => fsharp
+    "elixir" | "ex" | "exs" => elixir
+    "erlang" | "erl" | "hrl" | "escript" => erlang
+    "clojure" | "clj" | "cljs" | "cljc" | "edn" => clojure
+    "zig" => zig
+    "nix" => nix
+    "terraform" | "tf" | "tfvars" | "hcl" => terraform
+    "glsl" | "vert" | "frag" => glsl
+    "wgsl" => wgsl
+    "hlsl" | "fx" | "hlsli" => hlsl
+    "latex" | "tex" | "sty" => latex
     "javascript" | "js" | "cjs" | "mjs" | "es6" => javascript
     "typescript" | "ts" | "cts" | "mts" => typescript
     "jsx" => jsx
@@ -316,4 +357,10 @@ pub fn find(s : String) -> Language {
 
 ///|
 /// Use the fence label or diff path to choose the grammar.
-pub let auto : Language = { ..plain, resolve: Some(find), }
+pub let auto : Language = {
+  ..plain,
+  resolve: Some(path => {
+    let l = find(path)
+    { ..l, resolve: Some(find), }
+  }),
+}

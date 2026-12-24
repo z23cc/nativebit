@@ -62,7 +62,9 @@ Call `editor.reveal_range(hit.start, query)` after checking document identity. C
 
 导入 `z23cc/nativebit/grammars`，用 `let h = ui.syntax(@grammars.rust)` 选语言。挂载前调用 `h.install(editor)`，文本视图传 `highlight=h.markdown()`，差异视图传 `highlight=h.diff(sc, source)`。两处差异输入使用同一个响应式 `source`。折叠行保留上下文，补丁跳过的行会截断上下文。远跳先显示原文，按帧补色。
 
-直接引用只链接所选语言及其依赖。用 `@grammars.find("src/main.rs")` 按名称、扩展名或路径查询，或用 `@grammars.auto` 按围栏和差异路径选择，都会链接整组。未知名称显示原文。目录 Rich editor 页可切换 25 种语言。
+直接引用只链接所选语言及其依赖。用 `@grammars.find("src/main.rs")` 按名称、扩展名或路径查询，或用 `@grammars.auto` 按围栏和差异路径选择，都会链接整组。未知名称显示原文。目录 Rich editor 页可按字母顺序切换 55 种语言。
+
+编辑 Markdown 源码时，单独引用 `@grammars.markdown` 只标出标题、行内代码、注释和围栏，围栏内保留原文。要按围栏标签着色，用 `@grammars.auto.scanner(path="README.md")`。未识别的标签保留原文。
 
 这是词法着色。正则字面量、复杂插值和上下文关键字可能误判。超过 8192 个 UTF-16 单元的行不着色。嵌套超过 16 层或终止串超过 64 单元时，余文保持原色，编辑修正后恢复。直接用 `scanner.line` 时从状态 0 开始，换扫描器必须一起丢弃行状态。
 

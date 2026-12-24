@@ -12,7 +12,8 @@ test "every grammar preserves ordered UTF-16 ranges and cached suffixes across e
   let pieces = [
     "x", "😀", "/*", "*/", "'", "\"", "\"\"\"", "`", "${", "}", "{", "\\", "//",
     "12", "#", "<<EOF", "EOF", "<p>", "</p>", "if ", "_", " ", "r#\"", "\"#", "<script>",
-    "</script>", "\t", "<!--", "-->",
+    "</script>", "\t", "<!--", "-->", "```", "[=[", "]=]", "(*", "*)", "#=", "=#",
+    "\\",
   ]
   let mut seed = 1234567U
   fn pick(n : Int32) -> Int32 {
@@ -23,7 +24,10 @@ test "every grammar preserves ordered UTF-16 ranges and cached suffixes across e
     name in [
       "js", "ts", "jsx", "tsx", "json", "jsonc", "py", "rs", "go", "c", "cpp", "cs",
       "java", "kt", "swift", "m", "rb", "php", "dart", "scala", "html", "css", "scss",
-      "svg", "mbt",
+      "svg", "mbt", "markdown", "yaml", "toml", "ini", "sql", "bash", "powershell",
+      "dockerfile", "makefile", "cmake", "diff", "graphql", "protobuf", "lua", "perl",
+      "r", "julia", "haskell", "ocaml", "fsharp", "elixir", "erlang", "clojure",
+      "zig", "nix", "terraform", "glsl", "wgsl", "hlsl", "latex",
     ] {
     let g = @grammars.find(name)
     assert_true(g.name != "")
@@ -94,6 +98,10 @@ test "overflow cannot turn a closing delimiter into a new multiline string" {
   for
     (g, head) in [
       (@grammars.rust, "r" + "#".repeat(64) + "\""),
+      (@grammars.lua, "[" + "=".repeat(63) + "["),
+      (@grammars.markdown, "`".repeat(65)),
+      (@grammars.bash, "<<" + "A".repeat(65)),
+      (@grammars.julia, "#=".repeat(17)),
       (@grammars.php, "<<<" + "X".repeat(65)),
       (@grammars.javascript, "`${".repeat(8) + "`"),
     ] {

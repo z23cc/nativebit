@@ -1,4 +1,33 @@
+#include <atomic>
+#include <poll.h>
+static std::atomic<int> turns{0}, waitMs{0};
+static int countPoll(pollfd *fds, nfds_t n, int ms){
+  waitMs=ms; ++turns;
+  return poll(fds,n,ms);
+}
+@import Foundation;
+@import IOKit.hid;
+#include <cassert>
+static std::atomic<int> reportsDone{0};
+static int fakeWrite(const uint8_t *data, CFIndex size){
+  assert(!NSThread.isMainThread && size==3 && data[0]==3 && data[1]==5 && data[2]==6);
+  ++reportsDone; return 0;
+}
+static int fakeRead(uint8_t *data, CFIndex *size){
+  assert(!NSThread.isMainThread && *size==3);
+  data[1]=1; data[2]=2; ++reportsDone;return 0;
+}
+#define IOHIDDeviceSetReport(d,t,id,b,n) fakeWrite(b,n)
+#define IOHIDDeviceGetReport(d,t,id,b,n) fakeRead(b,n)
+#define IOHIDDeviceUnscheduleFromRunLoop(d,r,m) ((void)0)
+#define IOHIDDeviceClose(d,f) do {assert(reportsDone==2); ++reportsDone;} while(0)
+#define poll countPoll
 #include "../nb_hardware.m"
+#undef poll
+#undef IOHIDDeviceSetReport
+#undef IOHIDDeviceGetReport
+#undef IOHIDDeviceUnscheduleFromRunLoop
+#undef IOHIDDeviceClose
 #include "../../../common/tests/hardware.h"
 #include "pty.h"
 int main(){
@@ -17,6 +46,22 @@ int main(){
     assert(!hid.valid(12,{3,5}) && !hid.valid(13,{5,1,2}));
     assert(hid.valid(12,{3,5,6}) && hid.valid(14,{3}));
     assert(!hid.valid(12,{}) && !hid.valid(14,{3,4}));
+    auto worker=std::make_shared<Hid>();
+    worker->dev=reinterpret_cast<IOHIDDeviceRef>(worker.get());
+    worker->manager=(IOHIDManagerRef)CFDataCreate(nullptr,nullptr,0);
+    worker->bits=hid.bits;
+    auto queue=worker->reports;
+    dispatch_suspend(queue);
+    Data payload={3,5,6};
+    assert(worker->send(12,payload,0));
+    payload.clear();
+    assert(worker->send(14,{3},0));
+    worker->close(0);
+    assert(!reportsDone);
+    dispatch_resume(queue);
+    dispatch_sync(queue, ^{});
+    assert(reportsDone==3 && worker->q.size()==2);
+    assert(worker->q[0].code==8 && worker->q[1].code==7 && worker->q[1].b==Data({3,1,2}));
     ptyTest(getenv("NB_LONG_PTY")?1000:10);
     if(getenv("GITHUB_ACTIONS")){
       MIDIClientRef client;

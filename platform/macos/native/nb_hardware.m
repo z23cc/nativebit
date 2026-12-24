@@ -5,7 +5,8 @@
 @import IOKit.hid;
 #include "../../common/nb_serial.h"
 namespace {
-struct Hid : Device {
+struct Hid : Device, std::enable_shared_from_this<Hid> {
+  dispatch_queue_t reports=dispatch_queue_create("nativebit.hid", DISPATCH_QUEUE_SERIAL);
   IOHIDManagerRef manager=nullptr;
   NSArray *devices;
   IOHIDDeviceRef dev=nullptr;
@@ -80,18 +81,24 @@ struct Hid : Device {
       return false;
     }
     if(!dev||b.empty()) return false;
-    int id=b[0], skip=id?0:1;
     CFIndex n=valid(op,b); if(!n)return false;
+    auto self=shared_from_this(); Data copy=b;
+    dispatch_async(reports, ^{self->transfer(op,copy,n);});
+    return true;
+  }
+  void transfer(int op,const Data &b,CFIndex n){
+    int id=b[0], skip=id?0:1;
     if(op==14){
       Data value(size_t(n+1));value[0]=uint8_t(id);n+=1-skip;
       if(IOHIDDeviceGetReport(dev,kIOHIDReportTypeFeature,id,value.data()+skip,&n)) push(-1);
       else {value.resize(size_t(n+skip));push(7,std::move(value));}
     } else push(IOHIDDeviceSetReport(dev,op==12?kIOHIDReportTypeOutput:kIOHIDReportTypeFeature,id,b.data()+skip,n+1-skip)?-1:8);
-    return true;
   }
   void close(int) override {
-    if(dev){IOHIDDeviceUnscheduleFromRunLoop(dev,CFRunLoopGetMain(),kCFRunLoopCommonModes);IOHIDDeviceClose(dev,0);}
-    if(manager) CFRelease(manager);
+    if(!dev){if(manager) CFRelease(manager);return;}
+    IOHIDDeviceUnscheduleFromRunLoop(dev,CFRunLoopGetMain(),kCFRunLoopCommonModes);
+    auto self=shared_from_this();
+    dispatch_async(reports, ^{IOHIDDeviceClose(self->dev,0);CFRelease(self->manager);});
   }
 };
 }

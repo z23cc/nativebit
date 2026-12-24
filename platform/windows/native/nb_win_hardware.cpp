@@ -73,6 +73,7 @@ struct Peripheral : Device {
     }
     CloseHandle(ov.hEvent);return ok?int(n):-1;
   }
+  static constexpr COMMTIMEOUTS serialWait{MAXDWORD,MAXDWORD,MAXDWORD-1,0,0};
   bool connect(int f,const Data &id,double baud){
     if(file!=INVALID_HANDLE_VALUE || !cancel) return false;
     auto key=std::string(id.begin(),id.end());
@@ -94,7 +95,7 @@ struct Peripheral : Device {
       d.fOutxCtsFlow=(f&16)!=0;
       if(f&96) d.fDtrControl=f&64?DTR_CONTROL_ENABLE:DTR_CONTROL_DISABLE;
       d.fRtsControl=f&16?RTS_CONTROL_HANDSHAKE:f&256?RTS_CONTROL_ENABLE:RTS_CONTROL_DISABLE;
-      COMMTIMEOUTS timeouts{MAXDWORD,MAXDWORD,50,1,500};
+      auto timeouts=serialWait;
       if(!SetCommState(file,&d)||!SetCommTimeouts(file,&timeouts))return false;
     }
     push(2);

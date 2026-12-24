@@ -2,6 +2,10 @@
 #include "../../../common/tests/hardware.h"
 int main(){
   queueTest();
+  constexpr auto wait=Peripheral::serialWait;
+  static_assert(wait.ReadIntervalTimeout==MAXDWORD && wait.ReadTotalTimeoutMultiplier==MAXDWORD &&
+                wait.ReadTotalTimeoutConstant==MAXDWORD-1);
+  static_assert(wait.WriteTotalTimeoutMultiplier==0 && wait.WriteTotalTimeoutConstant==0);
   Peripheral hid(true);
   hid.caps.OutputReportByteLength=3; hid.caps.FeatureReportByteLength=8;
   assert(!hid.valid(12,2) && hid.valid(12,3));

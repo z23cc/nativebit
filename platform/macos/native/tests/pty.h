@@ -16,10 +16,21 @@ static void ptyTest(int batches){
   int extra=open(path,O_RDWR|O_NOCTTY|O_NONBLOCK);
   if(extra>=0) assert(flock(extra,LOCK_EX|LOCK_NB)<0 && errno==EWOULDBLOCK);
   if(extra>=0) ::close(extra);
+  for(int i=0;!turns && i<1000;i++) usleep(1000);
+  int baseline=turns;
+  assert(baseline);
+  usleep(1000000);
+  if(turns!=baseline || waitMs!=-1){
+    fprintf(stderr,"Unexpected idle worker turns=%d timeout=%d\n",turns-baseline,waitMs.load());
+    exit(1);
+  }
+  auto writeStart=Clock::now();
   assert(d->send(11,{42},0));
   uint8_t out;
   pollfd pending{master,POLLIN,0};
-  assert(poll(&pending,1,1500)>0 && read(master,&out,1)==1 && out==42);
+  assert(poll(&pending,1,500)>0 && read(master,&out,1)==1 && out==42);
+  auto writeUs=std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-writeStart).count();
+  assert(writeUs<500000);
   auto start=Clock::now();
   std::thread producer([=]{
     for(int i=0;i<batches;i++){
@@ -40,7 +51,11 @@ static void ptyTest(int batches){
     assert(Clock::now()<start+std::chrono::milliseconds(batches*10+2000));
   }
   producer.join();
+  auto closeStart=Clock::now();
   d->close(0);
+  auto closeUs=std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-closeStart).count();
+  assert(closeUs<500000);
+  printf("PTY_IDLE turns=0 write_us=%lld close_us=%lld\n",(long long)writeUs,(long long)closeUs);
   // PENDIN is a transient kernel flag set when canonical mode returns.
   assert(ack && tcgetattr(slave,&after)==0 && before.c_cflag==after.c_cflag && (before.c_lflag&~PENDIN)==(after.c_lflag&~PENDIN) && before.c_ospeed==after.c_ospeed);
   assert(!d->send(11,{1},0));

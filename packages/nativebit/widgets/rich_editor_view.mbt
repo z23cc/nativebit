@@ -179,6 +179,7 @@ pub fn Ui::rich_editor(
     read_only,
     cells: Map([]),
     leaves: Map([]),
+    boxes: Map([]),
     grids: Map([]),
     has_tables: () => has_tables.get(),
     sources: Map([]),
@@ -238,6 +239,12 @@ pub fn Ui::rich_editor(
       editor.held = (editor.source_pos(from), editor.source_pos(to))
     },
     held=() => {
+      // As long as the selection starts from the place that was pressed, its anchor says where that
+      // is: it keeps to the text selected. Over a table it is not in a cell.
+      let anchor = editor.ends().0
+      if editor.held.0 == editor.held.1 && anchor.text == editor.held.0.text {
+        editor.held = (anchor, anchor)
+      }
       let (from, to) = editor.held
       (editor.shown_point(from), editor.shown_point(to))
     },
@@ -250,7 +257,7 @@ pub fn Ui::rich_editor(
       Some(() => open(link))
     },
     beside=i => layer.beside(i),
-    draws=i => editor.draws_in(layer.id(i)),
+    share=i => rows.share(i),
   )
   sc.effect(() => {
     let height = inside()
@@ -333,11 +340,25 @@ fn RichEditor::in_cell(self : RichEditor, pos : @richdoc.Pos) -> @richdoc.Pos {
 }
 
 ///|
-/// Whether the selection is drawn in a text. Cells are selected as a whole, unless all of it is in
-/// one of them.
-fn RichEditor::draws_in(self : RichEditor, id : UInt64) -> Bool {
-  self.doc.cell(id) is None ||
-  (self.doc.selection() is Range(a, b) && a.text == b.text)
+/// What of a text is selected. Cells are selected as a whole, unless all of the selection is in one
+/// of them.
+fn RichRows::share(self : RichRows, i : Int32) -> @signal.TextShare {
+  let { doc, layer, .. } = self.editor
+  guard layer.text(i) is (at, Some((span, k))) &&
+    !(doc.selection() is Range(a, b) && a.text == b.text) else {
+    return Glyphs
+  }
+  let (row, column) = (k / span.width(), k % span.width())
+  if doc.cells(at) is Some(area) &&
+    row >= area.top &&
+    row <= area.bottom &&
+    column >= area.left &&
+    column <= area.right &&
+    self.boxes.get(layer.id(i)) is Some(box) {
+    Whole(box)
+  } else {
+    Apart
+  }
 }
 
 ///|
@@ -382,7 +403,8 @@ fn RichEditor::reveal(self : RichEditor) -> Unit {
 /// Where the caret is drawn.
 fn RichView::caret(self : RichView) -> @signal.TextCaret? {
   let editor = self.editor
-  guard editor.draws_in(editor.shown_point(editor.ends().1).key) else {
+  let focus = editor.shown_point(editor.ends().1).key
+  guard editor.layer.index_of(focus) is Some(i) && self.rows.share(i) is Glyphs else {
     return None
   }
   let marked = editor.doc

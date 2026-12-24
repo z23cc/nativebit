@@ -191,6 +191,7 @@ fn RichRows::table_row(
       let name = now.names[first]
       let k = sc.memo(() => row().names.search(name).unwrap_or(first))
       let box = ui.new_box(sc, 0UL)
+      add_node(sc, self.boxes, name, box)
       box.bind_layout(() => {
         let column = columns.get().get(k.get())
         {
@@ -302,20 +303,20 @@ fn RichRows::column_border(
       start.val = driver.scene().abs_rect(box.id()).map(rect => rect.w)
     }
     guard start.val is Some(width) else { return }
+    // How wide the pointer makes it, unless it is back where it began.
     let by = self.ui.inline_delta(sc, event.x - event.start_x)
+    let wanted = if by == 0.0 {
+      None
+    } else {
+      Some((width + by).max(least_column).round().to_int())
+    }
     if event.phase is Move {
-      grid.resized.set(
-        if by == 0.0 {
-          None
-        } else {
-          Some((column, (width + by).max(least_column).round().to_int()))
-        },
-      )
+      grid.resized.set(wanted.map(width => (column, width)))
     }
     if event.phase is (Up | Cancel) {
       start.val = None
-      if event.phase is Up && grid.resized.peek() is Some((_, width)) {
-        self.editor.run(Table(SetWidth(id, column, Some(width)))) |> ignore
+      if event.phase is Up && wanted is Some(_) {
+        self.editor.run(Table(SetWidth(id, column, wanted))) |> ignore
       }
       grid.resized.set(None)
     }
@@ -336,7 +337,7 @@ fn width_of(column : @richdoc.Column) -> Float {
 ///|
 /// What assistive technology is told of a table: a box over the rows that have nodes, with one for
 /// each of these. The cells name theirs as their row. It stands in the first of the rows, so the
-/// table is read where it is.
+/// table is read where it is, and under that row, which is what the pointer is for.
 fn RichRows::table_outline(
   self : RichRows,
   sc : @signal.Scope,
@@ -350,10 +351,11 @@ fn RichRows::table_outline(
   })
   table.bind_layout(() => {
     let height = rows.get().fold(init=(0.0 : Float), (sum, row) => sum + row.1)
-    column_layout()
-    .with_w(Pct(100.0))
-    .with_h(Pt(height))
-    .with_absolute(top=Pt(0.0), left=Pt(0.0))
+    // An absolute place would put it over the row.
+    {
+      ..column_layout().with_w(Pct(100.0)).with_h(Pt(height)),
+      margin_b: -height,
+    }
   })
   let shape = sc.memo(() => (row().count, row().columns.length()))
   sc.effect(() => {

@@ -80,7 +80,7 @@ priv struct DragReach {
   mut x : Float
   mut y : Float
   /// The nearest boxes around the press that scroll sideways and up and down.
-  across : @engine.StableId
+  mut across : @engine.StableId
   down : @engine.StableId
 }
 

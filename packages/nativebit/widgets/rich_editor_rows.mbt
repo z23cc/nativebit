@@ -14,6 +14,8 @@ priv struct RichRows {
   cells : Map[UInt64, @signal.Signal[RichRow]]
   /// The node with the text of each, or all of an atom.
   leaves : Map[UInt64, @engine.StableId]
+  /// The boxes of the cells.
+  boxes : Map[UInt64, @engine.StableId]
   /// The tables that had nodes.
   grids : Map[UInt64, RichGrid]
   has_tables : () -> Bool
@@ -328,7 +330,7 @@ fn RichRows::row(
         Words(level) => self.words(sc, box, id, cell, level)
         Code => self.code(sc, box, id, cell)
         Divider | Picture(_) | Custom(_) => {
-          self.add_leaf(sc, id, box)
+          add_node(sc, self.leaves, id, box)
           let atom = match shape {
             Picture(picture) => self.picture(sc, box, picture)
             Custom(custom) => self.stand_in(sc, box, custom.kind, custom.text)
@@ -342,16 +344,15 @@ fn RichRows::row(
 }
 
 ///|
-/// Says which node has the text of a block, or is an atom.
-fn RichRows::add_leaf(
-  self : RichRows,
+/// Says which node is that of a block or a cell in `leaves` or `boxes`, as long as `sc` lives.
+fn add_node(
   sc : @signal.Scope,
+  nodes : Map[UInt64, @engine.StableId],
   id : UInt64,
   node : @signal.NodeHandle,
 ) -> Unit {
-  let leaves = self.leaves
-  leaves[id] = node.id()
-  sc.on_cleanup(() => if leaves.get(id) == Some(node.id()) { leaves.remove(id) })
+  nodes[id] = node.id()
+  sc.on_cleanup(() => if nodes.get(id) == Some(node.id()) { nodes.remove(id) })
 }
 
 ///|
@@ -542,7 +543,7 @@ fn RichRows::add_text(
     }
   })
   |> ignore
-  self.add_leaf(sc, id, node)
+  add_node(sc, self.leaves, id, node)
 }
 
 ///|

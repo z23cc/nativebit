@@ -430,11 +430,29 @@ fn HostView::look(editor : @richdoc.Editor, generation : UInt64) -> HostView {
       let marked = editor.composition().map(range => (at(range.0), at(range.1)))
       done((id, id), false, (a.min(b), a.max(b)), b < a, marked)
     }
-    // Cells of one table are one thing, as an atom.
-    Range({ text: id, .. }, { text: to, .. }) if editor.cell(id) is Some(_) &&
-      editor.cell(to) is Some(_) => {
+    // Cells of one table are one thing, as an atom, with the places of all of them.
+    Range({ text: id, .. }, { text: to, .. }) if editor.cell(id)
+      is Some((i, _, _)) &&
+      editor.cell(to) is Some(_) &&
+      editor.cells(i) is Some(area) &&
+      editor.block(i) is Some({ body: Table(table), .. }) => {
       out.write_string("\u{FFFC}")
-      runs.push({ length: 1, text: id, from: 0, to: 0, over: false, })
+      for row in area.top..<=area.bottom {
+        for column in area.left..<=area.right {
+          let text = table.cell(row, column)
+          runs.push({
+            length: if runs.is_empty() {
+              1
+            } else {
+              0
+            },
+            text,
+            from: 0,
+            to: editor.text(text).map_or(0, text => text.length()),
+            over: true,
+          })
+        }
+      }
       done((id, to), true, (0, 1), false, None)
     }
     Range(anchor, focus) => {
@@ -558,11 +576,10 @@ fn HostView::read(
 ) -> (@signal.HostChange, (Int32, Int32)?, (Int32, Int32)?) {
   let range = self.clamp(range)
   let is_target = range == self.target()
-  if self.is_there(range, change) &&
-    !(self.atom || (is_target && self.marked is Some(_))) {
+  if self.is_there(range, change) && !(is_target && self.marked is Some(_)) {
     return (change, Some(range), Some(range))
   }
-  if self.atom || is_target {
+  if is_target {
     return (change, None, Some(range))
   }
   match change {
@@ -594,7 +611,8 @@ fn HostView::clamp(self : HostView, range : (Int32, Int32)) -> (Int32, Int32) {
 }
 
 ///|
-/// What text typed for the target gives the same as `text` for `range`.
+/// What text typed for the target gives the same as `text` for `range`. `None` when that would have
+/// to type an atom or blocks: those are still there, so the edit is not for the target.
 fn HostView::typed(
   self : HostView,
   range : (Int32, Int32),
@@ -608,7 +626,7 @@ fn HostView::typed(
     return None
   }
   let typed = now[from:end]
-  if typed.contains(selected_blocks) {
+  if typed.contains(selected_blocks) || typed.contains("\u{FFFC}") {
     None
   } else {
     Some(typed.to_owned())

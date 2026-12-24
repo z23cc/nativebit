@@ -18,7 +18,7 @@ struct DocView {
   held : () -> (TextPoint, TextPoint)
   click_on : (TextPoint, UInt32) -> (() -> Unit)?
   beside : (Int32) -> (Int32, Int32)
-  draws : (Int32) -> Bool
+  share : (Int32) -> TextShare
   timer : Timer
   mut press : DocPress?
   pressed : Signal[Bool]
@@ -35,6 +35,17 @@ struct DocView {
   mut lit : Bool
   /// Whether `take_focus` has to wait.
   mut awaited : Bool
+}
+
+///|
+/// What of an item between the ends of the selection is selected.
+pub(all) enum TextShare {
+  /// Its text there, which the view draws.
+  Glyphs
+  /// All of it, which the owner draws on a node around it.
+  Whole(@engine.StableId)
+  /// Nothing, as of a cell beside the selected ones.
+  Apart
 }
 
 ///|
@@ -65,8 +76,7 @@ type Place = (Int32, Int32)
 /// the release does there.
 ///
 /// `beside` says which items are in one row with an item, from the first to before the last. Up and
-/// Down go from one row to the nearest item of the next. `draws` says whether the selection is drawn
-/// in an item. The owner shows it in the others.
+/// Down go from one row to the nearest item of the next. `share` says what of an item is selected.
 pub fn SceneDriver::doc_view(
   self : SceneDriver,
   group : NodeHandle,
@@ -79,7 +89,7 @@ pub fn SceneDriver::doc_view(
   held~ : () -> (TextPoint, TextPoint),
   click_on~ : (TextPoint, UInt32) -> (() -> Unit)?,
   beside~ : (Int32) -> (Int32, Int32) = i => (i, i + 1),
-  draws~ : (Int32) -> Bool = _ => true,
+  share~ : (Int32) -> TextShare = _ => Glyphs,
 ) -> DocView {
   let live = self.owns_node(group) &&
     self.owns_node(field) &&
@@ -100,7 +110,7 @@ pub fn SceneDriver::doc_view(
     held,
     click_on,
     beside,
-    draws,
+    share,
     timer: self.timer(sc, () => (tick.val)()),
     press: None,
     pressed: sc.signal(false),
@@ -249,9 +259,9 @@ pub fn DocView::hovered(self : DocView) -> TextPoint? {
 }
 
 ///|
-/// Where the text between two places is drawn, whichever is the first, from the top left of `group`.
-/// A reactive read that follows the text and its scrolling. `None` while nothing of it is in sight.
-/// It lasts as long as `node`.
+/// Where what is selected between two places is drawn, whichever is the first, from the top left of
+/// `group`. A reactive read that follows the text and its scrolling. `None` while nothing of it is in
+/// sight. It lasts as long as `node`.
 pub fn DocView::watch_range(
   self : DocView,
   node : NodeHandle,
@@ -302,10 +312,14 @@ fn DocView::range_rect(
   let mut out : @nb.Rect? = None
   for item in (items.shown)() {
     let (k, id) = item
-    guard k >= i && k <= j && self.driver.settled_node(id) is Some(shown) else {
-      continue
+    guard k >= i && k <= j else { continue }
+    let (id, is_whole) = match (self.share)(k) {
+      Glyphs => (id, scene.text_of(id) is None)
+      Whole(box) => (box, true)
+      Apart => continue
     }
-    let rects = if scene.text_of(id) is None {
+    guard self.driver.settled_node(id) is Some(shown) else { continue }
+    let rects = if is_whole {
       [shown.rect_in(level)]
     } else {
       let from = if k == i { first } else { 0 }
@@ -434,18 +448,6 @@ fn DocView::stretch(
   side : @engine.CaretAffinity,
 ) -> Unit {
   let (from, to) = (self.held)()
-  // From a place the drag is as the selection is, whose anchor keeps to the text selected.
-  let (from, to) = if from == to {
-    let (anchor, _) = (self.selection)()
-    // The owner may take the end of another text for one that it cannot select from.
-    if anchor.key == from.key {
-      (anchor, anchor)
-    } else {
-      (from, from)
-    }
-  } else {
-    (from, to)
-  }
   guard (items.index)(from.key) is Some(i) && (items.index)(to.key) is Some(j) else {
     self.end_press()
     return
@@ -460,13 +462,24 @@ fn DocView::stretch(
 
 ///|
 fn DocView::drag_to(self : DocView, p : DocPress) -> Unit {
-  let (x, y, beyond) = self.driver.clamp_to_scrollers(p.reach)
-  if beyond != (0.0, 0.0) && !self.timer.is_pending() {
-    self.timer.start(16)
-  }
+  let { driver, .. } = self
+  let (x, y, _) = driver.clamp_to_scrollers(p.reach)
   let items = self.texts()
   if self.under(items, x, y, p.unit) is Some((a, b, side)) {
     self.stretch(items, a, b, side)
+    // Each row of cells has a side of its own, and the one that counts is where the pointer is.
+    if p.reach.across.is_present() &&
+      (
+        (self.share)(a.0) is Whole(_) ||
+        items.point(a).key == (self.held)().0.key
+      ) &&
+      items.node(a.0) is Some(id) {
+      p.reach.across = driver.scroller_around(id, across=true)
+    }
+  }
+  if driver.clamp_to_scrollers(p.reach).2 != (0.0, 0.0) &&
+    !self.timer.is_pending() {
+    self.timer.start(16)
   }
 }
 
@@ -728,6 +741,10 @@ fn DocView::show_caret(
     (items.reveal)(i)
     return true
   }
+  // A row that came just now has no size, so nothing in it is known to scroll sideways.
+  if self.driver.scene.needs_layout() {
+    return true
+  }
   guard self.driver.settled_node(id) is Some(shown) else { return false }
   let scrolled = self.focus_rect(shaper, id, offset, shown) is Some(at) &&
     self.driver.scroll_to_rect(id, at, None)
@@ -841,7 +858,7 @@ fn DocView::paint(self : DocView, shaper : &@engine.TextLayoutPort) -> Unit {
     guard i >= from.0 &&
       i <= to.0 &&
       !(focused && i == focus.0) &&
-      (self.draws)(i) else {
+      (self.share)(i) is Glyphs else {
       continue
     }
     driver.scene.paint_text_selection(

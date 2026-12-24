@@ -628,6 +628,7 @@ def main() -> int:
         ("NB_CAP_R8_ICON_ATLAS", "host_cap_r8_icon_atlas"),
         ("NB_CAP_OFFSCREEN_SURFACE", "host_cap_offscreen_surface"),
         ("NB_CAP_BOX_FILL", "host_cap_box_fill"),
+        ("NB_CAP_INK_FILL", "host_cap_ink_fill"),
         # NBEX entry kinds and box fills
         ("NB_EXT_ROUNDED_CLIP", "ext_kind_rounded_clip"),
         ("NB_EXT_ICON_QUAD", "ext_kind_icon_quad"),
@@ -638,6 +639,7 @@ def main() -> int:
         ("NB_FILL_CONIC", "fill_conic"),
         ("NB_FILL_STRIPES", "fill_stripes"),
         ("NB_FILL_MAX_STOPS", "max_fill_stops"),
+        ("NB_FILL_ON_BORDER", "fill_place_border"),
         # Group 2 Shell caps
         ("NB_SHELLCAP_NONE", "shell_cap_none"),
         ("NB_SHELLCAP_MULTI_WINDOW", "shell_cap_multi_window"),

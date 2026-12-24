@@ -92,7 +92,7 @@ export function decodeFrame(bytes) {
 export function decodeExt(bytes) {
   const { u, f, short } = reader(bytes, 0x5845424e, 32);
   const caps = u(12), count = u(20), stopCount = u(28), entries = [], table = 32 + count * 48;
-  check((caps & ~15) === 0, "unsupported render caps", 4);
+  check((caps & ~31) === 0, "unsupported render caps", 4);
   check(!short(6) && (!stopCount || caps & 8) && u(24) === bytes.length && bytes.length === table + stopCount * 8,
     "invalid NBEX length or reserved bits");
   let previous = -1, observed = 0, nextStop = 0;
@@ -100,7 +100,7 @@ export function decodeExt(bytes) {
   function readFill(p, floats) {
     const shape = p[0] & 255, length = p[0] >>> 8, numbers = floats.slice(2, 7), [, a, b, c, d] = numbers;
     check(shape <= 3 && length >= 2 && length <= (shape === 3 ? 2 : 8) && p[1] === nextStop &&
-      nextStop + length <= stopCount && !p[7] && !p[8] && !p[9] && (shape === 1 || (!p[5] && !p[6])) &&
+      nextStop + length <= stopCount && p[7] <= (caps & 16 ? 1 : 0) && !p[8] && !p[9] && (shape === 1 || (!p[5] && !p[6])) &&
       numbers.every(Number.isFinite) && [a || b, c > 0 && d > 0, true, a > 0 && a <= b][shape], "invalid box fill", 4);
     const stops = [];
     for (let i = 0; i < length; ++i) {
@@ -109,7 +109,7 @@ export function decodeExt(bytes) {
         "invalid colour stop", 4);
       stops.push([offset, u(at + 4)]);
     }
-    return { shape, numbers, stops };
+    return { shape, numbers, stops, onBorder: p[7] === 1 };
   }
   for (let at = 32; at < table; at += 48) {
     const ordinal = u(at), kind = u(at+4), p = words(u, at+8, 10), floats = words(f, at+8, 10);
@@ -130,7 +130,8 @@ export function decodeExt(bytes) {
     entries.push({ ordinal, kind, p, f:floats });
   }
   check(nextStop === stopCount, "unused colour stops", 4);
-  check(observed === caps, "required caps disagree with NBEX entries");
+  // Whether a fill lies on text, and so whether 16 is needed, only the commands tell.
+  check((observed | caps & 16) === caps, "required caps disagree with NBEX entries");
   check(Boolean(caps & 2) === Boolean(u(16)), "invalid icon epoch");
   return { id:u(8), caps, epoch:u(16), entries };
 }

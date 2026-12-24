@@ -1,4 +1,4 @@
-import { boxFill } from "./nb_box_fill.mjs";
+import { fillPath } from "./nb_box_fill.mjs";
 import { decodeExt, decodeFrame, unpackU16Bytes } from "./nb_wire.mjs";
 import { configureText, makeCanvas } from "./nb_text_shaper.mjs";
 
@@ -129,12 +129,12 @@ function pathFor(x, y, w, h, radii) {
   return path;
 }
 
-// `background` is the box fill of an NBEX entry, which takes the place of the quad's colour.
-function drawQuad(ctx, q, patch, background) {
+// `paint` is the fill of an NBEX entry, which takes the place of the quad's colour or its border's.
+function drawQuad(ctx, q, patch, paint) {
   const { x, y, w, h, radii, fill, border, shadow, dx, dy, blur } = q;
   if (w <= 0 || h <= 0) return;
   const inset = Math.max(0, q.borderWidth);
-  if (!background && !(shadow >>> 24) && inset === 0) {
+  if (!paint && !(shadow >>> 24) && inset === 0) {
     if (!(fill >>> 24)) return;
     // Keep subpixel edges on the original antialiased path.
     if (Number.isInteger(x) && Number.isInteger(y) && Number.isInteger(w) && Number.isInteger(h) &&
@@ -170,32 +170,22 @@ function drawQuad(ctx, q, patch, background) {
   }
   const inner = inset === 0 ? body : pathFor(x + inset, y + inset, w - 2 * inset, h - 2 * inset,
     radii.map(radius => Math.max(0, radius - inset)));
-  if (inset > 0 && border >>> 24) {
+  if (inset > 0 && (paint?.onBorder || border >>> 24)) {
     const ring = new Path2D(body);
     ring.addPath(inner);
-    ctx.fillStyle = cssColor(border);
-    ctx.fill(ring, "evenodd");
+    if (paint?.onBorder) {
+      fillPath(ctx, ring, q, paint, { rule: "evenodd" });
+    } else {
+      ctx.fillStyle = cssColor(border);
+      ctx.fill(ring, "evenodd");
+    }
   }
-  if (background) {
-    fillPath(ctx, inner, boxFill(ctx, q, background));
+  if (paint && !paint.onBorder) {
+    fillPath(ctx, inner, q, paint);
   } else if (fill >>> 24) {
     ctx.fillStyle = cssColor(fill);
     ctx.fill(inner);
   }
-}
-
-function fillPath(ctx, path, paint) {
-  if (!paint) return;
-  const { style, matrix } = paint;
-  ctx.save();
-  ctx.fillStyle = style;
-  if (matrix) {
-    const local = new Path2D();
-    local.addPath(path, matrix.inverse());
-    ctx.setTransform(matrix);
-    ctx.fill(local);
-  } else ctx.fill(path);
-  ctx.restore();
 }
 
 // Use the same pixel footprint for damage and atlas blits. Oversize runs
@@ -231,6 +221,9 @@ function shapeBounds(command, shape) {
 // neighbours. Keep only scalar paint inputs, never live shaper resources.
 function paintList(frame, entries, shaper) {
   if (frame.commands.length + frame.quads.length > 16384) return null;
+  // A fill counts by its numbers and stops: where its stops lie in the packet depends on the
+  // fills before it.
+  const flat = ({ shape, numbers, stops, onBorder }) => [shape, onBorder, ...numbers, ...stops.flat()];
   const items = [], clips = [];
   let clip = "", index = 0;
   for (let i = 0; i < frame.commands.length; ++i) {
@@ -245,17 +238,14 @@ function paintList(frame, entries, shaper) {
     } else if (tag === drawShape) {
       const box = shapeBounds(command, shaper.get(words[1]));
       if (!box) return null;
-      items.push({ box, clip, values: words.slice() });
+      items.push({ box, clip, values: entry ? [...words, ...flat(entry.fill)] : words.slice() });
     } else {
       if (entry?.kind === surfaceQuad) return null;
       for (let j = words[1]; j < words[1] + words[2]; ++j) {
         const q = frame.quads[j];
         if (q.shadow >>> 24) return null;
         const values = [tag, q.x, q.y, q.w, q.h, ...q.radii, q.fill, q.border, q.borderWidth];
-        // A fill counts by its numbers and stops: where its stops lie in the packet depends on
-        // the boxes before it.
-        if (entry?.fill) values.push(entry.fill.shape, ...entry.fill.numbers, ...entry.fill.stops.flat());
-        else if (entry) values.push(...entry.p);
+        if (entry) values.push(...(entry.fill ? flat(entry.fill) : entry.p));
         items.push({ box: { x: q.x, y: q.y, w: q.w, h: q.h }, clip, values });
       }
     }
@@ -448,9 +438,7 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
   }
 
   function tintMask(w, h, color, drawMask) {
-    if (tintScratch.width !== w) tintScratch.width = w;
-    if (tintScratch.height !== h) tintScratch.height = h;
-    tintCtx.clearRect(0, 0, w, h);
+    sizeScratch(w, h);
     drawMask(tintCtx);
     tintCtx.globalCompositeOperation = "source-in";
     tintCtx.fillStyle = cssColor(color, 1);
@@ -483,13 +471,76 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
     ctx.globalAlpha = 1;
   }
 
-  function paintShape(command) {
+  function sizeScratch(w, h) {
+    if (tintScratch.width !== w) tintScratch.width = w;
+    if (tintScratch.height !== h) tintScratch.height = h;
+    tintCtx.clearRect(0, 0, w, h);
+  }
+
+  // One piece of a line under a fill, whose places are counted from the origin of the command.
+  // The scratch canvas gets the colour of every pixel first, the ranges with their own colour laid
+  // over the fill, and then takes the shape of the glyphs. A moving fill keeps their mask.
+  function paintFilledPiece({ floats, scale }, { piece, x, y, left, top, w, h }, fill, run, ranges, drawText) {
+    sizeScratch(w, h);
+    const box = { x: 0, y: 0, w, h };
+    fillPath(tintCtx, pathFor(0, 0, w, h, []), box, fill,
+      { cx: floats[4] - x - left, cy: floats[5] - y - top });
+    for (const [from, to, color] of ranges ?? []) {
+      // A range at an end of the piece takes in the ink that leans out of it.
+      const start = from > 0 ? Math.round(from * piece.width * scale - left) : 0;
+      const end = to < 1 ? Math.round(to * piece.width * scale - left) : w;
+      tintCtx.clearRect(start, 0, end - start, h);
+      tintCtx.fillStyle = cssColor(color);
+      tintCtx.fillRect(start, 0, end - start, h);
+    }
+    const { mask, own } = inkMasks(run, w, h, mayHaveColorEmoji.test(piece.text),
+      (target, px, py, color) => drawText(target, px - left, py - top, color));
+    tintCtx.globalCompositeOperation = "destination-in";
+    blit(tintCtx, mask, 0, 0);
+    tintCtx.globalCompositeOperation = "source-over";
+    if (own) blit(tintCtx, own, 0, 0);
+    ctx.drawImage(tintScratch, x + left, y + top);
+  }
+
+  // The glyphs of a run that take a colour, and those with colours of their own. WebKit fills an
+  // emoji with a gradient too, so the two are told apart by what a change of colour leaves alone.
+  function inkMasks(run, w, h, hasEmoji, draw) {
+    const ownKey = `own:${run}`;
+    let mask = maskAtlas.get(run), own = hasEmoji ? colorAtlas.get(ownKey) : null;
+    if (mask && own !== undefined) return { mask, own };
+    const paint = color => {
+      const canvas = makeCanvas(w, h), target = canvas.getContext("2d");
+      draw(target, 0, 0, color);
+      return { canvas, target };
+    };
+    // A run too big for the atlas is painted from its own canvas.
+    const keep = (atlas, key, canvas) =>
+      atlas.insert(key, w, h, (target, x, y) => target.drawImage(canvas, x, y)) ??
+        { page: { canvas }, x: 0, y: 0, w, h };
+    const black = paint("#000");
+    if (hasEmoji) {
+      const white = paint("#fff");
+      const [text, other] = [white, black].map(({ target }) => target.getImageData(0, 0, w, h));
+      for (let i = 0; i < text.data.length; i += 4) {
+        const alpha = other.data[i + 3], share = (text.data[i] - other.data[i]) / 255;
+        text.data[i + 3] = alpha * share;
+        other.data[i + 3] = alpha * (1 - share);
+      }
+      white.target.putImageData(text, 0, 0);
+      black.target.putImageData(other, 0, 0);
+      return { mask: keep(maskAtlas, run, white.canvas), own: keep(colorAtlas, ownKey, black.canvas) };
+    }
+    return { mask: keep(maskAtlas, run, black.canvas), own };
+  }
+
+  function paintShape(command, fill) {
     const { words, scale } = command;
     const opacity = (words[7] & 0xffff) / 65535;
     if (opacity === 0) return;
     const shape = shaper.get(words[1]);
     const tint = words[6];
-    for (const { piece, x, y, left, top, w, h } of inkPieces(command, shape)) {
+    for (const ink of inkPieces(command, shape)) {
+      const { piece, x, y, left, top, w, h } = ink;
       const { text, style, family, direction, shift = 0 } = piece;
       const size = piece.size * scale;
       const ranges = shape.ranges.get(piece);
@@ -500,6 +551,11 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
         target.fillText(text, px + shift * scale, py);
       };
 
+      if (fill) {
+        ctx.globalAlpha = opacity;
+        paintFilledPiece(command, ink, fill, run, ranges, drawText);
+        continue;
+      }
       if (ranges) {
         const key = `code:${run}:${JSON.stringify(ranges)}:${tint}`;
         const drawCode = (target, px, py) =>
@@ -592,6 +648,7 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
     const clips = [];
     let roundedDepth = 0;
     let entryIndex = 0;
+    let inkFills = 0;
     for (let i = 0; i < frame.commands.length; ++i) {
       const { tag, words } = frame.commands[i];
       const entry = ext.entries[entryIndex]?.ordinal === i ? ext.entries[entryIndex++] : null;
@@ -605,13 +662,17 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
       if (!entry) continue;
       if (entry.kind === roundedClip) {
         if (tag !== pushClip) return retry;
+      } else if (entry.fill && tag === drawShape) {
+        if (!(ext.caps & 16) || entry.fill.onBorder) return unsupportedFeature;
+        inkFills++;
       } else {
+        inkFills += entry.fill?.onBorder ? 1 : 0;
         const q = frame.quads[words[1]];
         if (tag !== drawQuadRange || words[2] !== 1 || q.w <= 0 || q.h <= 0)
           return entry.fill ? unsupportedFeature : retry;
       }
     }
-    return entryIndex === ext.entries.length ? accepted : retry;
+    return entryIndex === ext.entries.length && Boolean(ext.caps & 16) === inkFills > 0 ? accepted : retry;
   }
 
   function preflight(frame, ext, shapeIds, iconIds) {
@@ -662,7 +723,7 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
       } else if (tag === popClip) {
         ctx.restore();
       } else if (tag === drawShape) {
-        if (visible()) paintShape(command);
+        if (visible()) paintShape(command, entry?.fill);
       } else if (tag === drawQuadRange) {
         const q = quads[words[1]];
         if (entry?.kind === iconQuad) {

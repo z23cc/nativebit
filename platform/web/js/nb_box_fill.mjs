@@ -128,9 +128,24 @@ function stripes(ctx, cx, cy, { x, y, w, h }, [f0, width, period], [[, back], [,
 const shapes = [linear, radial, conic];
 
 // What to fill the box `q` with, in canvas coordinates: a style, and for an ellipse the matrix it
-// is laid out under. `null` when nothing of it can show.
-export function boxFill(ctx, q, { shape, numbers, stops }) {
+// is laid out under. `null` when nothing of it can show. Its places are counted from `cx`, `cy`.
+export function boxFill(ctx, q, { shape, numbers, stops }, cx = q.x + q.w / 2, cy = q.y + q.h / 2) {
   if (stops.every(([, rgba]) => !(rgba >>> 24))) return null;
-  const cx = q.x + q.w / 2, cy = q.y + q.h / 2;
   return shape === 3 ? stripes(ctx, cx, cy, q, numbers, stops) : shapes[shape](ctx, cx, cy, numbers, stops);
+}
+
+// Fills `path`, which lies in the box `q`.
+export function fillPath(ctx, path, q, fill, { rule = "nonzero", cx, cy } = {}) {
+  const paint = boxFill(ctx, q, fill, cx, cy);
+  if (!paint) return;
+  const { style, matrix } = paint;
+  ctx.save();
+  ctx.fillStyle = style;
+  if (matrix) {
+    const local = new Path2D();
+    local.addPath(path, matrix.inverse());
+    ctx.setTransform(matrix);
+    ctx.fill(local, rule);
+  } else ctx.fill(path, rule);
+  ctx.restore();
 }

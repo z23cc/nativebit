@@ -592,7 +592,7 @@ function testBoxFill() {
     const { entries, caps } = decodeExt(side(shape, numbers));
     assert.equal(caps, 8);
     assert.deepEqual(entries[0].fill, { shape, numbers: [...numbers, 0, 0].slice(0, 5),
-      stops: [[0, red], [1, blue]] });
+      stops: [[0, red], [1, blue]], onBorder: false });
     return entries[0].fill;
   });
   // A broken fill is refused for good: the window sends the flat box instead of the same bytes.
@@ -627,6 +627,17 @@ function testBoxFill() {
   empty.u32(24, 32);
   empty.u32(12, 8);
   reject(empty.bytes, 2);
+
+  // A fill on a border needs 16. Without it, as for a decoder that knows only boxes, it is broken.
+  badWord(linear, 68, 1);
+  const ink = side(0, cases[0]);
+  new DataView(ink.buffer).setUint32(12, 24, true);
+  assert.equal(decodeExt(ink).entries[0].fill.onBorder, false);
+  badWord(ink, 68, 2);
+  badWord(ink, 12, 16, 2);
+  badWord(ink, 12, 56);
+  new DataView(ink.buffer).setUint32(68, 1, true);
+  assert.equal(decodeExt(ink).entries[0].fill.onBorder, true);
 
   withTextCanvas(() => {
     const ctx = new OffscreenCanvas(64, 64).getContext("2d");

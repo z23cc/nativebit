@@ -1,0 +1,70 @@
+# 虚拟列表
+
+`Ui::list` 适合固定行高，`mount_var_list` 适合需要编辑记录和锚点恢复的变高列表。需要吸顶、共用滚动条或横排时用 `Ui::lazy_list`。在组件目录的 Data 页可以试用。
+
+- 竖排时 `item_pt` 是行高。设置 `measured=true` 后它是估计值，行高由内容决定。`headers` 返回从零开始、升序且不重复的标题行号。标题仍是原来的行，下一个标题会把它推出视口。
+- 同一页可在 `scroll_area` 的 `viewport` 内依次放页头、几个列表和页脚。每个列表传 `page=area.scroll`，只由页面滚动，列表上方变高时会保留眼前的位置。无需独立视口时不用传 `viewport_h`。
+- 横排用 `vertical=false`，`item_pt` 是固定宽度，`viewport_h` 是视口高度。用左右键、滚轮或横向触控板手势浏览。两个方向都支持 Home、End、回车和空格。PageUp 和 PageDown 按完整可见的行数翻页，扣除吸顶标题遮挡的部分，至少移动一行。
+- 对独立视口调用一次 `list.scroll.snap(item_pt=40)`，松手且惯性结束后对齐到最近的固定间距。省略间距则按页对齐，横排加 `vertical=false`。开启减少动态效果时直接对齐，不播放动画。
+
+## 从指定行开始，加载两端和预取
+
+创建列表后调用 `list.into_view(60)`，在第一次布局时显示第 61 行。`active` 设置光标，`-1` 表示没有光标。独立视口会在挂载时显示初始光标。共用页面滚动时，初始光标不会滚动页面，之后改变光标才会滚动。列表和行节点的 `into_view` 都为吸顶标题留出空间。
+
+`window()` 响应式返回视口相交的原始行范围，左闭右开，包含部分可见和被标题遮住的行。下面按进入范围标记已读。若要严格判断已读，应用还需检查标题遮挡和停留时间。`load(true)` 加载上一页，`load(false)` 加载下一页，`warm` 预取接下来的 12 行。应用按页去重，插入前一页后按记录键重新定位。行内容应通过绑定读取当前记录，使用 `row_key` 和 `index_of` 让点击跟随记录。
+
+```moonbit
+fn observe_builds(
+  sc : @signal.Scope,
+  list : @signal.LazyListHandle,
+  count : () -> Int32,
+  load : (Bool) -> Unit,
+  warm : (Int32, Int32) -> Unit,
+  read : (Int32) -> Unit,
+) -> Unit {
+  sc.effect(() => {
+    let (a, b) = list.window()
+    guard b > a else { return }
+    let n = count()
+    if a == 0 {
+      load(true)
+    }
+    if b == n {
+      load(false)
+    }
+    if b < n {
+      warm(b, (b + 12).min(n))
+    }
+    for i in a..<b {
+      read(i)
+    }
+  })
+}
+```
+
+## 在顶部继续向上滚动时刷新
+
+在已到顶部时开始新的手势，用 `on_wheel` 接收向上的增量。它只接收手势开始时的滚动请求，接管后也会收到后续事件。刷新回调要合并重复请求，并为键盘和屏幕阅读器提供同一操作的按钮。此例没有回弹动画，也不会抢走已经交给页面的惯性滚动。
+
+```moonbit
+fn pull_refresh(
+  driver : @signal.SceneDriver,
+  scroll : @signal.Scroll,
+  refresh : () -> Unit,
+) -> Unit {
+  driver.on_wheel(scroll.node, e => {
+    guard e.mods == 0U &&
+      e.momentum is None &&
+      e.dy < 0 &&
+      e.dy.abs() > e.dx.abs() &&
+      scroll.at_edge().2 else {
+      return false
+    }
+    refresh()
+    true
+  })
+  |> ignore
+}
+```
+
+[可运行示例与测试](../packages/nativebit/widgets/lazy_list_test.mbt)

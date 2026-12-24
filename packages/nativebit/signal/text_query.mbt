@@ -5,6 +5,8 @@
 /// Handlers that follow the layout, reachable only through `SceneDriver::on_layout`: other apps only
 /// see a `None` hook.
 priv struct LayoutHook {
+  mut remeasure : Bool
+  insets : Map[UInt64, Double]
   handlers : Map[UInt64, (Bool) -> Bool]
   /// Calls every handler, and says whether one of them asks for another layout.
   run : (Bool) -> Bool
@@ -25,7 +27,7 @@ fn SceneDriver::layout_hook(self : SceneDriver) -> LayoutHook {
         }
         again
       }
-      let h : LayoutHook = { handlers, run, }
+      let h : LayoutHook = { handlers, run, remeasure: false, insets: Map([]), }
       self.layout_hook = Some(h)
       h
     }

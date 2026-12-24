@@ -18,6 +18,8 @@ pub let image_default_side : Int32
 
 pub let max_clip_html : Int32
 
+pub fn mount_lazy_list(Scope, NodeHandle, UInt64, Scroll, () -> Int32, item_pt~ : Double, vertical? : Bool, measured? : Bool, headers? : () -> Array[Int32], (Scope, NodeHandle, Int32) -> Unit) -> LazyListHandle
+
 pub fn mount_var_list(WorkbenchExt, Scope, NodeHandle, UInt64, viewport_h~ : Double, () -> Int32, (Scope, NodeHandle, Int32) -> Unit, edit_log? : () -> @engine.VarListEditLog, initial_est_pt? : Double, overscan_pt? : Double, anchor_mode? : @engine.VarListAnchorMode, row_key? : (Int32) -> UInt64) -> VarListHandle
 
 pub fn mount_virtual_list(Scope, NodeHandle, UInt64, row_h~ : Double, viewport_h~ : Double, () -> Int32, (Scope, NodeHandle, Int32) -> Unit, stride? : Int32, overscan? : Int32) -> VirtualListHandle
@@ -463,6 +465,17 @@ pub(all) struct LayerSpec {
 }
 pub fn LayerSpec::new(UInt64, modal? : Bool, topmost? : Bool, dismiss_on_outside? : Bool, autofocus? : Bool, restore_focus? : Bool, logical_parent? : UInt64, anchor_key? : UInt64, placement? : @engine.Placement, gap_pt? : Float, margin_pt? : Float, exit_phase? : Bool, passive? : Bool) -> Self
 
+pub struct LazyListHandle {
+  node : NodeHandle
+  scroll : Scroll
+  // private fields
+}
+pub fn LazyListHandle::into_view(Self, Int32) -> Unit
+pub fn LazyListHandle::mounted_rows(Self) -> Int32
+pub fn LazyListHandle::page_rows(Self) -> Int32
+pub fn LazyListHandle::row(Self, Int32) -> NodeHandle?
+pub fn LazyListHandle::window(Self) -> (Int32, Int32)
+
 type Memo[T]
 pub fn[T] Memo::computations(Self[T]) -> Int32
 pub fn[T] Memo::get(Self[T]) -> T
@@ -752,6 +765,7 @@ pub fn Scroll::into_view(Self, NodeHandle, align? : ScrollAlign, smooth? : Bool)
 pub fn Scroll::offset(Self) -> (Double, Double)
 pub fn Scroll::scroll_by(Self, Double, Double, smooth? : Bool) -> Unit
 pub fn Scroll::set_offset(Self, Double, Double, smooth? : Bool) -> Unit
+pub fn Scroll::snap(Self, item_pt? : Double, vertical? : Bool) -> Unit
 pub fn Scroll::user_scrolls(Self) -> Int32
 pub fn Scroll::variable_row(Self, VarListHandle, Int32, align? : ScrollAlign, smooth? : Bool) -> Unit
 pub fn Scroll::viewport(Self) -> (Double, Double)

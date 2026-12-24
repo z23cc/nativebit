@@ -1,6 +1,126 @@
 ///|
 fn data_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
   let ui = d.ui
+  d.section(
+    sc,
+    page,
+    "Release history",
+    "Scroll through 5,000 builds by month, or use the arrow keys.",
+    body => {
+      let area = ui.scroll_area(
+        sc,
+        body,
+        1450UL,
+        height=192,
+        label="History",
+        auto_hide=false,
+      )
+      let months = [
+        "December", "November", "October", "September", "August", "July", "June",
+        "May", "April", "March", "February", "January",
+      ]
+      let headers = Array::makei(1000, i => i * 6)
+      ui.lazy_list(
+        sc,
+        area.viewport,
+        1451UL,
+        () => 6000,
+        item_pt=32,
+        page=area.scroll,
+        headers=() => headers,
+        active=sc.signal(-1),
+        selected=sc.signal(2),
+        label="Builds",
+        (s, row, i, state) => {
+          let group = i / 6
+          let title = i % 6 == 0
+          let line = ui.surface(
+            s,
+            row,
+            layout={
+              ..@engine.LayoutStyle::default().with_h(Pt(32)),
+              direction: Row,
+              align_items: Center,
+              pad_l: 10,
+              pad_r: 22,
+              justify_content: SpaceBetween,
+            },
+            paint=p => {
+              ..@engine.PaintStyle::default(),
+              bg: if title {
+                p.bg_active
+              } else if (state.active)() || (state.selected)() {
+                p.tone_soft(Accent)
+              } else {
+                p.bg_surface
+              },
+            },
+          )
+          let name = if title {
+            months[group % 12] + " " + (2026 - group / 12).to_string()
+          } else {
+            "Build #" + (5001 - group * 5 - i % 6).to_string()
+          }
+          ui.text(s, line, () => name, size=14, color=p => p.text_primary)
+          |> ignore
+          if !title {
+            ui.text(
+              s,
+              line,
+              () => if i % 3 == 0 { "Skipped" } else { "Passed" },
+              size=13,
+              color=p => if i % 3 == 0 { p.text_muted } else { p.success },
+            )
+            |> ignore
+          }
+        },
+      )
+      |> ignore
+      if d.open == "push" {
+        ui.driver.scene().set_scroll_offset_d(area.viewport.id(), 0, 176)
+      }
+    },
+  )
+  d.section(sc, page, "Build timeline", "Scroll sideways to snap to a build.", body => {
+    let l = ui.lazy_list(
+      sc,
+      body,
+      1452UL,
+      () => 5000,
+      item_pt=116,
+      viewport_h=48,
+      vertical=false,
+      active=sc.signal(-1),
+      selected=sc.signal(0),
+      label="Timeline",
+      (s, row, i, state) => {
+        let cell = ui.surface(
+          s,
+          row,
+          layout={
+            ..@engine.LayoutStyle::default().with_h(Pt(48)),
+            align_items: Center,
+            justify_content: Center,
+            margin_r: 6,
+          },
+          paint=p => {
+            ..@engine.PaintStyle::default(),
+            bg: if (state.active)() || (state.selected)() {
+              p.tone_soft(Accent)
+            } else {
+              p.bg_input
+            },
+            radius: @nb.Corners::all(6),
+          },
+        )
+        ui.text(s, cell, () => "Build #" + (5000 - i).to_string(), size=14, color=p => {
+          p.text_primary
+        })
+        |> ignore
+      },
+    )
+    l.scroll.snap(item_pt=116, vertical=false)
+  })
   let items = sc.signal([
     "Review changes", "Run tests", "Build release", "Publish notes", "Archive build",
     "Notify team",

@@ -353,16 +353,27 @@ fn Scroll::reveal(
 ) -> Unit {
   let scene = self.driver.scene
   let parent = self.node.id()
+  let mut inset = 0.0
   guard id != parent &&
     scene.is_valid(id) &&
-    scene.ax_live_is_hidden(id, p => engine_unpack(p) == parent) &&
+    scene.ax_live_is_hidden(id, p => {
+      if self.driver.layout_hook is Some(h) && h.insets.get(p) is Some(gap) {
+        inset = gap
+      }
+      engine_unpack(p) == parent
+    }) &&
     scene.abs_rect(parent) is Some(r) &&
     scene.rect_within(id, parent) is Some(c) else {
     return
   }
   self.scroll_by(
     scroll_delta(c.x.to_double(), c.w.to_double(), r.w.to_double(), align),
-    scroll_delta(c.y.to_double(), c.h.to_double(), r.h.to_double(), align),
+    scroll_delta(
+      c.y.to_double() - inset,
+      c.h.to_double(),
+      r.h.to_double() - inset,
+      align,
+    ),
     smooth~,
   )
 }

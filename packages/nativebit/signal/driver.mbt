@@ -643,8 +643,8 @@ fn SceneDriver::run_layout(
   self : SceneDriver,
   shaper : &@engine.TextLayoutPort,
 ) -> Unit {
-  // A layout hook that adds nodes gets one more pass to place them.
-  for _ in 0..<2 {
+  // A measured list may need to fill the window again after measuring new rows.
+  for pass in 0..<8 {
     let due = self.scene.needs_layout()
     if due {
       match self.layers {
@@ -654,7 +654,9 @@ fn SceneDriver::run_layout(
       self.scene.clear_dirty(@engine.dirty_layout)
       self.layout_runs = self.layout_runs + 1
     }
-    guard self.layout_hook is Some(h) && (h.run)(due) else { break }
+    guard self.layout_hook is Some(h) else { break }
+    h.remeasure = false
+    guard (h.run)(due) && (pass == 0 || h.remeasure) else { break }
   }
 }
 

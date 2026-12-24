@@ -66,30 +66,7 @@ pub fn Ui::list(
     viewport_h~,
     total,
     (row_scope, row, index) => {
-      row.bind_control_flags(() => {
-        if enabled() {
-          0U
-        } else {
-          @engine.ctrl_disabled
-        }
-      })
-      if row_key is Some(f) {
-        self.driver.bind_record_key(row, () => {
-          if index < total() {
-            Some(f(index))
-          } else {
-            None
-          }
-        })
-        |> ignore
-      }
-      self.driver.on_action(row, () => {
-        match (index_of, self.driver.input_record()) {
-          (Some(find), Some(k)) => if find(k) is Some(i) { pick(i) }
-          _ => pick(index)
-        }
-      })
-      |> ignore
+      self.bind_list_row(row, index, total, enabled, row_key, index_of, pick)
       render_row(row_scope, row, index, {
         active: () => current() == index,
         selected: () => selected.get() == index,
@@ -126,4 +103,41 @@ pub fn Ui::list(
     self.driver.set_ax_label(list.node(), label) |> ignore
   }
   list
+}
+
+///|
+fn Ui::bind_list_row(
+  self : Ui,
+  row : @signal.NodeHandle,
+  index : Int32,
+  total : () -> Int32,
+  enabled : () -> Bool,
+  row_key : ((Int32) -> UInt64)?,
+  index_of : ((UInt64) -> Int32?)?,
+  pick : (Int32) -> Unit,
+) -> Unit {
+  row.bind_control_flags(() => {
+    if enabled() {
+      0U
+    } else {
+      @engine.ctrl_disabled
+    }
+  })
+  if row_key is Some(f) {
+    self.driver.bind_record_key(row, () => {
+      if index < total() {
+        Some(f(index))
+      } else {
+        None
+      }
+    })
+    |> ignore
+  }
+  self.driver.on_action(row, () => {
+    match (index_of, self.driver.input_record()) {
+      (Some(find), Some(k)) => if find(k) is Some(i) { pick(i) }
+      _ => pick(index)
+    }
+  })
+  |> ignore
 }

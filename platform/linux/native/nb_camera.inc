@@ -125,7 +125,7 @@ struct Session:std::enable_shared_from_this<Session>{
 #ifdef NB_LINUX_TEST
     if(fake)src="videotestsrc is-live=true";
 #endif
-    std::string desc=src+" name=source ! videoconvert ! videoscale ! videorate ! video/x-raw,format=BGRA,width="+
+    std::string desc=src+" name=source ! videoconvert ! videoscale ! videorate ! video/x-raw,format=BGRA,pixel-aspect-ratio=1/1,width="+
       std::to_string(w)+",height="+std::to_string(h)+",framerate="+std::to_string(fps)+
       "/1 ! appsink name=preview max-buffers=1 drop=true sync=false enable-last-sample=false";
     GError *error=nullptr;

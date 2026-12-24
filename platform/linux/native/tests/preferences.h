@@ -37,11 +37,14 @@ static void preferences(int64_t app) {
   puts("LINUX_SETTINGS_SECRET_PASS");
 }
 
+#ifdef NB_DBUSMENU_CLIENT
+#include <libdbusmenu-glib/client.h>
+#endif
 static void tray(int64_t app) {
-  uint32_t menu[]={0x4E424D4E,1,0,1,0,1,42,0,0x300,4,0x6e65704f};
+  std::vector<uint32_t> menu={0x4E424D4E,1,0,1,0,1,42,0,0x300,4,0x6e65704f};
   uint8_t bgra[]={0x33,0x22,0x11,0xff};
   auto put=[&](int64_t h) {
-    return nb_tray_put(app,h,bgra,1,4,0,nullptr,0,nullptr,0,reinterpret_cast<uint8_t *>(menu),sizeof(menu));
+    return nb_tray_put(app,h,bgra,1,4,0,nullptr,0,nullptr,0,reinterpret_cast<uint8_t *>(menu.data()),menu.size()*4);
   };
   assert(!put(0));
   auto c=g_bus_get_sync(G_BUS_TYPE_SESSION,nullptr,nullptr);
@@ -88,12 +91,64 @@ static void tray(int64_t app) {
   assert(std::strstr(layout,"Open") && std::strstr(layout,"checkmark"));
   g_free(layout);
   g_variant_unref(reply);
+  int ids[]={42,77};
+  const char *labels[]={"label",nullptr};
+  auto group=[&](const char **names) {
+    auto items=g_variant_new_fixed_array(G_VARIANT_TYPE_INT32,ids,2,4);
+    return call("/Menu",iface,"GetGroupProperties",g_variant_new("(@ai^as)",items,names));
+  };
+  const char *all[]={nullptr};
+  for (auto names:{all,labels}) {
+    reply=group(names);
+    auto values=g_variant_print(reply,FALSE);
+    assert(std::strstr(values,"Open") && bool(std::strstr(values,"checkmark"))==(names==all));
+    g_free(values);
+    g_variant_unref(reply);
+  }
+  reply=call("/Menu",iface,"GetProperty",g_variant_new("(is)",42,"label"));
+  auto label=g_variant_print(reply,FALSE);
+  assert(std::strstr(label,"Open"));
+  g_free(label);
+  g_variant_unref(reply);
+  g_variant_unref(call("/Menu",iface,"AboutToShowGroup",g_variant_new("(ai)",nullptr)));
+#ifdef NB_DBUSMENU_CLIENT
+  auto client=dbusmenu_client_new(sender.c_str(),"/Menu");
+  const char *text=nullptr;
+  while (!text) {
+    g_main_context_iteration(nullptr,TRUE);
+    auto root=dbusmenu_client_get_root(client);
+    auto child=root ? dbusmenu_menuitem_find_id(root,42) : nullptr;
+    if (child) text=dbusmenu_menuitem_property_get(child,"label");
+  }
+  assert(!std::strcmp(text,"Open"));
+  puts("LIBDBUSMENU_CLIENT_PASS");
+  g_object_unref(client);
+#endif
   g_variant_unref(call("/StatusNotifierItem",item,"Activate",g_variant_new("(ii)",13,21)));
   g_variant_unref(call("/Menu",iface,"Event",g_variant_new("(isvu)",42,"clicked",g_variant_new_int32(0),0u)));
   double out[4];
   assert(nb_tray_take(h,out)==1 && out[0]==13 && out[1]==21);
   assert(nb_tray_take(h,out)==3 && out[0]==42);
   assert(!nb_tray_take(h,out));
+  GVariantBuilder events;
+  g_variant_builder_init(&events,G_VARIANT_TYPE("a(isvu)"));
+  for (auto id:ids) g_variant_builder_add(&events,"(isvu)",id,"clicked",g_variant_new_int32(0),0u);
+  reply=call("/Menu",iface,"EventGroup",g_variant_new("(a(isvu))",&events));
+  auto errors=g_variant_print(reply,FALSE);
+  assert(!std::strcmp(errors,"([77],)") && nb_tray_take(h,out)==3 && out[0]==42);
+  g_free(errors);
+  g_variant_unref(reply);
+  menu.resize(6);
+  menu[5]=20;
+  for (unsigned i=1;i<=20;++i) menu.insert(menu.end(),{i,i-1,0x101,4,0x6e65704f});
+  assert(put(h)==h);
+  reply=call("/Menu",iface,"GetLayout",g_variant_new("(ii^as)",0,-1,labels));
+  layout=g_variant_print(reply,FALSE);
+  assert(std::strstr(layout,"Open") && !std::strstr(layout,"enabled") && !std::strstr(layout,"(17,"));
+  g_free(layout);
+  g_variant_unref(reply);
+  g_variant_unref(call("/StatusNotifierItem",item,"Activate",g_variant_new("(ii)",13,21)));
+  assert(nb_tray_take(h,out)==1);
   nb_tray_drop(h);
   g_dbus_connection_unregister_object(c,reg);
   g_dbus_node_info_unref(info);

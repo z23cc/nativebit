@@ -4,8 +4,12 @@ out=$(cd "$1" && pwd)
 export XDG_RUNTIME_DIR=$(mktemp -d)
 export HOME="$XDG_RUNTIME_DIR"
 trap 'rm -rf "$XDG_RUNTIME_DIR"' EXIT
+client=
+if pkg-config --exists dbusmenu-glib-0.4; then
+  client="-DNB_DBUSMENU_CLIENT $(pkg-config --cflags --libs dbusmenu-glib-0.4)"
+fi
 "${CXX:-g++}" -std=c++17 -O2 -Wall -Wextra -Werror platform/linux/native/tests/services.cpp \
-  "$out/host.o" $(pkg-config --cflags --libs gtk4 pangofc libsecret-1) -lEGL -lGLESv2 -o "$out/services"
+  "$out/host.o" $(pkg-config --cflags --libs gtk4 pangofc libsecret-1) -lEGL -lGLESv2 $client -o "$out/services"
 export XDG_DATA_HOME="$HOME/local" XDG_CONFIG_HOME="$HOME/config"
 mkdir -p "$XDG_DATA_HOME/applications" "$XDG_CONFIG_HOME"
 cat >"$XDG_DATA_HOME/applications/nbtest.desktop" <<'ENTRY'

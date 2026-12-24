@@ -19,6 +19,13 @@ constexpr char trayXml[]=R"xml(<node>
 </interface>
 <interface name="com.canonical.dbusmenu">
   <property name="Version" type="u" access="read"/>
+  <property name="Status" type="s" access="read"/>
+  <property name="TextDirection" type="s" access="read"/>
+  <property name="IconThemePath" type="as" access="read"/>
+  <method name="GetGroupProperties"><arg type="ai"/><arg type="as"/><arg type="a(ia{sv})" direction="out"/></method>
+  <method name="GetProperty"><arg type="i"/><arg type="s"/><arg type="v" direction="out"/></method>
+  <method name="EventGroup"><arg type="a(isvu)"/><arg type="ai" direction="out"/></method>
+  <method name="AboutToShowGroup"><arg type="ai"/><arg type="ai" direction="out"/><arg type="ai" direction="out"/></method>
   <method name="GetLayout">
     <arg type="i"/><arg type="i"/><arg type="as"/>
     <arg type="u" direction="out"/><arg type="(ia{sv}av)" direction="out"/>
@@ -53,11 +60,15 @@ struct Tray {
     g_object_unref(bus);
   }
 
-  static GVariant *property(GDBusConnection *,const char *,const char *,const char *,const char *name,
+  static GVariant *property(GDBusConnection *,const char *,const char *,const char *iface,const char *name,
                             GError **,void *data) {
     auto t=static_cast<Tray *>(data);
     std::string key=name;
-    if (key=="Version") return g_variant_new_uint32(3);
+    if (!std::strcmp(iface,menuInterface)) {
+      if (key=="Version") return g_variant_new_uint32(3);
+      if (key=="IconThemePath") return g_variant_new_strv(nullptr,0);
+      return g_variant_new_string(key=="Status" ? "normal" : gtk_widget_get_default_direction()==GTK_TEXT_DIR_RTL ? "rtl" : "ltr");
+    }
     if (key=="ItemIsMenu") return g_variant_new_boolean(FALSE);
     if (key=="Menu") return g_variant_new_object_path("/Menu");
     if (key=="IconPixmap") {
@@ -70,30 +81,53 @@ struct Tray {
                                 key=="Id" ? "nativebit" : t->title.c_str());
   }
 
-  GVariant *layout(const TrayRow &row,int depth) {
-    GVariantBuilder props,children;
+  static GVariant *properties(const TrayRow &r,const char **names=nullptr) {
+    GVariantBuilder props;
     g_variant_builder_init(&props,G_VARIANT_TYPE_VARDICT);
-    g_variant_builder_init(&children,G_VARIANT_TYPE("av"));
-    if (row.kind==2) g_variant_builder_add(&props,"{sv}","type",g_variant_new_string("separator"));
+    auto add=[&](const char *key,GVariant *value) {
+      if (!names || !*names || g_strv_contains(names,key)) g_variant_builder_add(&props,"{sv}",key,value);
+      else g_variant_unref(value);
+    };
+    if (r.kind==2) add("type",g_variant_new_string("separator"));
     else {
-      g_variant_builder_add(&props,"{sv}","label",g_variant_new_string(row.title.c_str()));
-      g_variant_builder_add(&props,"{sv}","enabled",g_variant_new_boolean(row.flags&1));
-      if (row.flags&2) {
-        g_variant_builder_add(&props,"{sv}","toggle-type",g_variant_new_string("checkmark"));
-        g_variant_builder_add(&props,"{sv}","toggle-state",g_variant_new_int32(1));
+      add("label",g_variant_new_string(r.title.c_str()));
+      add("enabled",g_variant_new_boolean(r.flags&1));
+      if (r.flags&2) {
+        add("toggle-type",g_variant_new_string("checkmark"));
+        add("toggle-state",g_variant_new_int32(1));
       }
-      if (row.sub()) {
-        g_variant_builder_add(&props,"{sv}","children-display",g_variant_new_string("submenu"));
-        if (depth>0) for (auto &child:rows)
-          if (&child!=&row && child.parent==row.id) g_variant_builder_add(&children,"v",layout(child,depth-1));
-      }
+      if (r.sub()) add("children-display",g_variant_new_string("submenu"));
     }
-    return g_variant_new("(ia{sv}av)",int(row.id),&props,&children);
+    return g_variant_builder_end(&props);
+  }
+
+  GVariant *layout(const TrayRow &row,int depth,const char **names) {
+    GVariantBuilder children;
+    g_variant_builder_init(&children,G_VARIANT_TYPE("av"));
+    if (row.sub() && depth>0) for (auto &child:rows)
+      if (&child!=&row && child.parent==row.id) g_variant_builder_add(&children,"v",layout(child,depth-1,names));
+    return g_variant_new("(i@a{sv}av)",int(row.id),properties(row,names),&children);
   }
 
   void push(int kind,double x,double y) {
     if (events.size()<256) events.push_back({kind,x,y});
     app->ledger.frame=true;
+  }
+
+  void click(const TrayRow &row) {
+    if (row.sub() || row.kind==2 || !(row.flags&1)) return;
+    push(3,row.id,0);
+    auto role=row.kind ? row.kind : row.flags>>4;
+    if (role==1) {
+      auto &l=app->ledger;
+      auto token=l.next++;
+      Payload p{{0,NB_DISPATCH_CHAN_HOST_CMD,0,token},{NB_HOST_CMD_APP_QUIT_REQUESTED,0,0,0}};
+      p.number=token;
+      l.entries.emplace(token,std::move(p));
+    } else if (role==2 || role==21) {
+      for (auto &[_,w]:app->windows)
+        (role==2 ? gtk_window_minimize : gtk_window_unminimize)(w->shell);
+    }
   }
 
   static void method(GDBusConnection *,const char *,const char *,const char *interface,const char *name,
@@ -105,37 +139,46 @@ struct Tray {
       int x,y;
       g_variant_get(args,"(ii)",&x,&y);
       t->push(op=="Activate" ? 1 : 2,x,y);
-    } else {
-      int id;
-      g_variant_get_child(args,0,"i",&id);
-      auto &rows=t->rows;
-      auto row=std::find_if(rows.begin(),rows.end(),[&](auto &r){return r.id==unsigned(id);});
-      if (op=="GetLayout" && row!=rows.end()) {
-        int depth;
-        g_variant_get_child(args,1,"i",&depth);
-        answer=g_variant_new("(u@(ia{sv}av))",t->revision,t->layout(*row,depth<0 ? 64 : std::min(depth,64)));
-      } else if (op=="AboutToShow") answer=g_variant_new("(b)",FALSE);
-      else if (op=="Event" && row!=rows.end() && !row->sub() && row->kind!=2 && (row->flags&1)) {
-        const char *event;
-        g_variant_get_child(args,1,"&s",&event);
-        if (!std::strcmp(event,"clicked")) {
-          t->push(3,row->id,0);
-          auto role=row->kind ? row->kind : row->flags>>4;
-          if (role==1) {
-            auto &l=t->app->ledger;
-            auto token=l.next++;
-            Payload p{{0,NB_DISPATCH_CHAN_HOST_CMD,0,token},{NB_HOST_CMD_APP_QUIT_REQUESTED,0,0,0}};
-            p.number=token;
-            l.entries.emplace(token,std::move(p));
-          } else if (role==2 || role==21) {
-            for (auto &[_,w]:t->app->windows)
-              (role==2 ? gtk_window_minimize : gtk_window_unminimize)(w->shell);
-          }
-        }
-      } else if (op=="GetLayout") {
-        g_dbus_method_invocation_return_dbus_error(inv,"com.canonical.dbusmenu.Error","Unknown menu");
-        return;
+    } else if (op=="AboutToShow") answer=g_variant_new("(b)",FALSE);
+    else if (op=="AboutToShowGroup") answer=g_variant_new("(aiai)",nullptr,nullptr);
+    else {
+      bool props=op=="GetGroupProperties",group=props || op=="EventGroup";
+      const char **names=nullptr;
+      if (props || op=="GetLayout") g_variant_get_child(args,props ? 1 : 2,"^a&s",&names);
+      GVariantBuilder results;
+      GVariantIter *items=nullptr;
+      if (group) {
+        g_variant_get_child(args,0,props ? "ai" : "a(isvu)",&items);
+        g_variant_builder_init(&results,G_VARIANT_TYPE(props ? "a(ia{sv})" : "ai"));
       }
+      int id=0,depth;
+      const char *key=nullptr;
+      if (!group) g_variant_get_child(args,0,"i",&id);
+      while (!group || (props ? g_variant_iter_next(items,"i",&id) : g_variant_iter_next(items,"(i&svu)",&id,&key,nullptr,nullptr))) {
+        auto &rows=t->rows;
+        auto row=std::find_if(rows.begin(),rows.end(),[&](auto &r){return r.id==unsigned(id);});
+        if (row==rows.end()) {
+          if (group && !props) g_variant_builder_add(&results,"i",id);
+        } else if (props) g_variant_builder_add(&results,"(i@a{sv})",id,properties(*row,names));
+        else if (op=="GetLayout") {
+          g_variant_get_child(args,1,"i",&depth);
+          answer=g_variant_new("(u@(ia{sv}av))",t->revision,t->layout(*row,depth<0 ? 16 : std::min(depth,16),names));
+        } else {
+          if (!group) g_variant_get_child(args,1,"&s",&key);
+          if (op=="GetProperty") {
+            auto dict=properties(*row),value=g_variant_lookup_value(dict,key,nullptr);
+            if (value) { answer=g_variant_new("(v)",value); g_variant_unref(value); }
+            g_variant_unref(dict);
+          } else if (!std::strcmp(key,"clicked")) t->click(*row);
+        }
+        if (!group) break;
+      }
+      g_free(names);
+      if (group) {
+        g_variant_iter_free(items);
+        answer=g_variant_new(props ? "(a(ia{sv}))" : "(ai)",&results);
+      } else if (!answer && op!="Event")
+        return g_dbus_method_invocation_return_dbus_error(inv,"com.canonical.dbusmenu.Error","Unknown menu or property");
     }
     g_dbus_method_invocation_return_value(inv,answer);
   }

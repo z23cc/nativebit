@@ -301,15 +301,9 @@ fn HostViews::encode(
     }
   }
   let (base, extra, caps, boxes) = ext.driver.encode_pictures(scale, () => {
-    scene.encode_host_views(
-      w,
-      h,
-      scale,
-      clear,
-      ext.effective_caps,
-      nodes,
-      id => ext.driver.takes_pointer(id, observers=true),
-    )
+    scene.encode_host_views(w, h, scale, clear, ext.effective_caps, nodes, id => {
+      ext.driver.takes_pointer(id, observers=true)
+    })
   })
   let metrics = (ext.metrics_gen)()
   let rows : Array[HostPlacement] = []

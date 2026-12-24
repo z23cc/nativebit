@@ -97,6 +97,39 @@ test "host retries freeze the packet and table, refusal keeps the old scene" {
 }
 
 ///|
+test "a picture in a window with a host view is painted in the frame that places the view" {
+  let f = fake_views()
+  let port = @engine.MockPixelPort::new()
+  f.d.set_surface_host(Some(@signal.SurfaceHost::new(port)))
+  f.add(f.root.scope(), f.root, 2UL) |> ignore
+  let level = f.root.scope().signal(7)
+  let node = @signal.NodeHandle::box(
+    f.root.scope(),
+    f.d.scene(),
+    3UL,
+    layout=canvas_box(8, 8),
+  )
+  assert_true(f.root.append(node))
+  f.d.bind_canvas(node, size => {
+    level.get() |> ignore
+    size.buffer()
+  })
+  assert_true(canvas_frame(f.d, answer=Retry) is Staged(_))
+  assert_eq(port.upload_count(), 1)
+  assert_true(f.d.scene().node_surface(node.id()) is Some(_))
+  let table = f.views.staged().unwrap()
+  let packet = @engine.decode_packet(f.d.staged_ext_packet().unwrap().base)
+  assert_eq(table.frame_id, packet.header.frame_id)
+  assert_true(
+    packet.cmds[table.placements[0].box.command] is DrawQuadRange(_, 1U),
+  )
+  f.d.on_submit_result_ext(Accepted)
+  level.set(8)
+  canvas_frame(f.d) |> ignore
+  assert_eq(port.upload_count(), 2)
+}
+
+///|
 test "scroll and rounded ancestor clips use the same device pixels as drawing" {
   let f = fake_views()
   let clip = picture_scroller(f.d, f.root)

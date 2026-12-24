@@ -221,13 +221,13 @@ struct SignalHost {
   on_menu_command : ((UInt32, UInt64, UInt32) -> Unit)?
   /// Last menu snapshot revision accepted by `window.set_menu`.
   mut last_menu_revision : UInt64
-  /// Last logical cursor shape pushed to `window.set_cursor`.
-  mut last_cursor : @host.CursorKind?
+  /// The app's own cursor (`SignalHost::set_cursor`), for where nothing under the pointer has one.
+  mut app_cursor : @host.CursorKind?
+  /// The one last pushed to `window.set_cursor`.
+  mut shown_cursor : @host.CursorKind?
   unified_titlebar : Bool
   mut published_controls : (UInt32, Array[(@signal.WindowControl, @nb.Rect)])?
   mut published_drag : (UInt32, Array[@nb.Rect])?
-  /// The window shows a pointing hand for an inline link instead of `last_cursor`.
-  mut link_cursor : Bool
   /// Window `metrics_gen` observed on the last same-generation `Accepted` frame.
   mut accepted_metrics_gen : UInt32
   /// Window `metrics_gen` frozen when the current in-flight frame was first staged.
@@ -359,11 +359,11 @@ pub fn SignalHost::new(
     on_toolbar_action,
     on_menu_command,
     last_menu_revision: 0UL,
-    last_cursor: None,
+    app_cursor: None,
+    shown_cursor: None,
     unified_titlebar,
     published_controls: None,
     published_drag: None,
-    link_cursor: false,
     accepted_metrics_gen: 0U,
     staged_metrics_gen: None,
     pending: [],
@@ -501,33 +501,33 @@ fn SignalHost::submit(
 }
 
 ///|
-/// Sets the window's logical mouse cursor shape, deduplicating redundant updates.
+/// Sets the cursor the window has where nothing under the pointer asks for one of its own
+/// (`SceneDriver::bind_cursor`, a text field, an inline link).
 pub fn SignalHost::set_cursor(
   self : SignalHost,
   cursor : @host.CursorKind,
 ) -> Unit {
-  if self.last_cursor == Some(cursor) {
-    return
-  }
-  self.last_cursor = Some(cursor)
-  self.link_cursor = false
-  self.window.set_cursor(cursor)
+  self.app_cursor = Some(cursor)
+  self.sync_cursor()
 }
 
 ///|
-/// Shows a pointing hand while the pointer is over an inline link, and the app's cursor again once
-/// it leaves.
-fn SignalHost::sync_link_cursor(self : SignalHost) -> Unit {
-  let over = self.host.driver().is_over_link()
-  if over != self.link_cursor {
-    self.link_cursor = over
-    self.window.set_cursor(
-      if over {
-        PointingHand
-      } else {
-        self.last_cursor.unwrap_or(Arrow)
-      },
-    )
+/// Shows the cursor of what is under the pointer, or the app's own.
+fn SignalHost::sync_cursor(self : SignalHost) -> Unit {
+  let cursor = match self.host.driver().cursor() {
+    Some(c) => c
+    None =>
+      match self.app_cursor {
+        Some(c) => c
+        None => {
+          guard self.shown_cursor is Some(_) else { return }
+          Arrow
+        }
+      }
+  }
+  if self.shown_cursor != Some(cursor) {
+    self.shown_cursor = Some(cursor)
+    self.window.set_cursor(cursor)
   }
 }
 
@@ -1181,7 +1181,7 @@ fn SignalHost::feed_events(
     }
   }
   self.write_clipboard()
-  self.sync_link_cursor()
+  self.sync_cursor()
   None
 }
 
@@ -1389,7 +1389,7 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(
   self.drain_pending()
   self.sync_ime_model()
   self.sync_file_drop()
-  self.sync_link_cursor()
+  self.sync_cursor()
   self.in_step = false
   self.drain_context_menu()
   let submitted = match outcome {

@@ -16,6 +16,10 @@ export function startClipboardWrite(navigator, text, finish) {
   return -1;
 }
 
+// By `CursorKind::code`.
+const CURSORS = ["default", "text", "pointer", "crosshair", "grab", "grabbing", "ew-resize",
+  "ns-resize", "nwse-resize", "nesw-resize", "col-resize", "row-resize", "not-allowed", "copy",
+  "alias", "context-menu"];
 const POINTER = "nb_wb_push_pointer";
 const SCROLL = "nb_wb_push_scroll";
 const KEY = "nb_wb_push_key";
@@ -277,7 +281,7 @@ export function createInput(canvas, send, {
       positionIme();
     },
     set_cursor(kind) {
-      canvas.style.cursor = ["default", "text", "pointer"][kind] ?? "default";
+      canvas.style.cursor = CURSORS[kind] ?? "default";
     },
     clipboard_write(text) {
       nav?.clipboard?.writeText?.(text)?.catch(() => {});

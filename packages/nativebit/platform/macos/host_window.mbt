@@ -290,12 +290,7 @@ pub fn NativeWindow::set_cursor(
   if self.handle == 0L {
     return
   }
-  let raw = match kind {
-    Arrow => 0
-    IBeam => 1
-    PointingHand => 2
-  }
-  nb_host_window_set_cursor(self.handle, raw)
+  nb_host_window_set_cursor(self.handle, kind.code())
 }
 
 ///|

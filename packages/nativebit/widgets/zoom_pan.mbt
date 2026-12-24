@@ -159,6 +159,14 @@ fn ZoomPan::room(self : ZoomPan) -> (Double, Bool, Bool) {
 }
 
 ///|
+/// Whether some of the content is out of sight, so that it can be moved.
+fn ZoomPan::overflows(self : ZoomPan) -> Bool {
+  let (_, view, content) = self.read(false)
+  let (k, _, _) = self.shown(false)
+  content.0 * k > view.0 + 0.5 || content.1 * k > view.1 + 0.5
+}
+
+///|
 fn ZoomPan::lowest(self : ZoomPan, tracked : Bool) -> Double {
   let (_, view, content) = self.read(tracked)
   self.min.min(self.fit_scale(view, content))
@@ -578,6 +586,14 @@ fn Ui::zoom_drag(
     size = view.read(false)
     last = (e.x, e.y)
   }
+  driver.bind_cursor(root, at => {
+    if enabled() && view().overflows() {
+      grab_cursor(at)
+    } else {
+      None
+    }
+  })
+  |> ignore
   driver.on_drag(root, e => {
     match e.phase {
       Down => from = None

@@ -1,10 +1,51 @@
 ///|
-/// Platform-independent logical cursor shape requested by `Runtime` via `HostOutboundPort`.
+/// A cursor by what it means. A host without one of them shows its closest: Windows has no hands
+/// that grab and shows the four arrows of a move, and macOS before 15 has no diagonal resize and
+/// shows the arrow.
 #derive(Eq, Debug)
 pub(all) enum CursorKind {
   Arrow
   IBeam
   PointingHand
+  Crosshair
+  /// Something here can be grabbed, and is being held.
+  OpenHand
+  ClosedHand
+  /// An edge or a corner of a box can be moved.
+  ResizeLeftRight
+  ResizeUpDown
+  ResizeTopLeftBottomRight
+  ResizeTopRightBottomLeft
+  /// A divider between columns, or between rows, can be moved.
+  ResizeColumn
+  ResizeRow
+  NotAllowed
+  DragCopy
+  DragLink
+  ContextMenu
+}
+
+///|
+/// The number of the kind in every host's `set_cursor` (`nb_host_core.h`, `WEB_ABI.md`).
+pub fn CursorKind::code(self : CursorKind) -> Int32 {
+  match self {
+    Arrow => 0
+    IBeam => 1
+    PointingHand => 2
+    Crosshair => 3
+    OpenHand => 4
+    ClosedHand => 5
+    ResizeLeftRight => 6
+    ResizeUpDown => 7
+    ResizeTopLeftBottomRight => 8
+    ResizeTopRightBottomLeft => 9
+    ResizeColumn => 10
+    ResizeRow => 11
+    NotAllowed => 12
+    DragCopy => 13
+    DragLink => 14
+    ContextMenu => 15
+  }
 }
 
 ///|

@@ -139,7 +139,7 @@ test "the links of a disabled paragraph or box take no input until it is enabled
     f.frame_with(shaper)
     for spot in spots {
       f.driver.push_pointer(spot.0, spot.1, Move)
-      assert_false(f.driver.is_over_link())
+      assert_false(f.driver.cursor() is Some(PointingHand))
       f.click_at(spot.0, spot.1)
     }
     ignore(f.press(@engine.vk_tab))

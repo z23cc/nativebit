@@ -240,6 +240,10 @@ pub fn split_view(
     ]
   })
   |> ignore
+  ui.driver.bind_cursor(grip, _ => {
+    Some(if horizontal { ResizeColumn } else { ResizeRow })
+  })
+  |> ignore
   // Freeze the container together with the accepted grip at Down.
   let mut origin = (0.5, 0.0)
   ui.driver.on_drag(grip, ev => {

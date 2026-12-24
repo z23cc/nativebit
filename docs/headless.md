@@ -74,6 +74,28 @@ name.bind(input) |> ignore
 
 [Ui::date_picker](../packages/nativebit/widgets/date_picker.mbt) 需要支持浮层的根节点。用 `CalendarDate::new(2026, 12, 22)` 创建公历日期，非法日期返回 `None`。日期不带时区，`iso()` 返回 `YYYY-MM-DD`。应用传入当前值的读取函数和确认回调，`min` 和 `max` 都包含端点。左右移动一天，上下移动一周，Page Up 和 Page Down 切换月份。Enter 或空格确认，Escape 或点击外部取消。
 
+## 鼠标光标
+
+[SceneDriver::bind_cursor](../packages/nativebit/signal/cursor.mbt) 给一个节点及其内容指定光标。读取函数收到指针在该节点布局坐标里的位置、节点的矩形，以及拖动是否从这个节点开始，返回 `CursorKind`，返回 `None` 则交给外层节点决定。
+
+```moonbit
+driver.bind_cursor(edge, at => {
+  let x = at.x - at.rect.x
+  if x < 6.0 || x > at.rect.w - 6.0 {
+    Some(ResizeLeftRight)
+  } else if at.dragging {
+    Some(ClosedHand)
+  } else {
+    Some(OpenHand)
+  }
+})
+|> ignore
+```
+
+离指针最近的一个说了算：绑定了光标的节点、文本框的 I 形光标，或可点击的控件。可点击的控件用平台自己的样式，网页上是手形，桌面上是箭头。拖动期间光标不变，直到松开。禁用的节点里没有自己的光标。都没有指定时，桌面窗口显示应用用 `SignalHost::set_cursor` 设的光标。
+
+`split_pane`、表格列宽手柄、停靠面板的分隔条、排序手柄、底部面板的把手和 `zoom_pan` 已经绑定。Windows 没有抓取手形，改用四向箭头。macOS 15 之前没有斜向缩放光标，改用箭头。
+
 ## 虚拟表格
 
 [Ui::data_grid](../packages/nativebit/widgets/data_grid.mbt) 把表头和可见行放在同一个横向滚动区内。列 ID 和顺序在创建时确定。用 `width` 和 `height` 读取当前视口尺寸，`column_width` 按列 ID 返回覆盖宽度。返回 `None` 恢复该列的初始宽度，非正值表示与其他弹性列均分剩余宽度。Home 和 End 移到首尾，Page Up 和 Page Down 按当前可见高度翻页。

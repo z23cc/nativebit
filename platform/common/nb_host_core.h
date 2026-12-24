@@ -187,6 +187,10 @@ int32_t nb_host_window_submit_ext(
     int32_t base_len,
     const uint8_t *sidecar_bytes,
     int32_t sidecar_len);
+// cursor_kind is CursorKind::code (packages/nativebit/host): 0 arrow, 1 I-beam, 2 pointing hand,
+// 3 crosshair, 4 open hand, 5 closed hand, 6 resize left-right, 7 resize up-down, 8 resize top
+// left to bottom right, 9 resize top right to bottom left, 10 column divider, 11 row divider,
+// 12 not allowed, 13 drag copies, 14 drag links, 15 context menu. Any other number is the arrow.
 void nb_host_window_set_cursor(int64_t window_handle, int32_t cursor_kind);
 void nb_host_window_set_frame_demand(int64_t window_handle, int32_t active);
 

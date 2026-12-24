@@ -62,6 +62,12 @@ fn[T] DragGroup::target(
 }
 
 ///|
+/// The hand of a grip: open over it, closed while it is held.
+fn grab_cursor(at : @signal.CursorPoint) -> @signal.CursorKind? {
+  Some(if at.dragging { ClosedHand } else { OpenHand })
+}
+
+///|
 fn drag_started(e : @signal.DragEvent) -> Bool {
   let dx = e.x - e.start_x
   let dy = e.y - e.start_y
@@ -363,6 +369,7 @@ pub fn Ui::sortable(
     )
     |> ignore
   }
+  self.driver.bind_cursor(grip, grab_cursor) |> ignore
   self.driver.on_drag(grip, e => {
     if e.phase is Down {
       if group.from.peek() is Some(_) {

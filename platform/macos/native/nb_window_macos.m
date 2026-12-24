@@ -1069,12 +1069,64 @@ static NSData *nb_extract_marked_clauses_all(id string, NSUInteger max_u16_len) 
   return out;
 }
 
+// The resize cursors macOS 15 draws, by API name so that older SDKs and systems keep building and
+// running: nil without them.
+static NSCursor *nb_nscursor_divider(BOOL column) {
+#if defined(__MAC_15_0) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_15_0
+  if (@available(macOS 15.0, *)) {
+    return column ? [NSCursor columnResizeCursor] : [NSCursor rowResizeCursor];
+  }
+#endif
+  (void)column;
+  return nil;
+}
+
+static NSCursor *nb_nscursor_corner(BOOL top_left) {
+#if defined(__MAC_15_0) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_15_0
+  if (@available(macOS 15.0, *)) {
+    return [NSCursor
+        frameResizeCursorFromPosition:top_left ? NSCursorFrameResizePositionTopLeft
+                                               : NSCursorFrameResizePositionTopRight
+                         inDirections:NSCursorFrameResizeDirectionsAll];
+  }
+#endif
+  (void)top_left;
+  return nil;
+}
+
+// By CursorKind::code (nb_host_core.h).
 static NSCursor *nb_nscursor_for_kind(int32_t cursor_kind) {
   switch (cursor_kind) {
     case 1:
       return [NSCursor IBeamCursor];
     case 2:
       return [NSCursor pointingHandCursor];
+    case 3:
+      return [NSCursor crosshairCursor];
+    case 4:
+      return [NSCursor openHandCursor];
+    case 5:
+      return [NSCursor closedHandCursor];
+    case 6:
+      return [NSCursor resizeLeftRightCursor];
+    case 7:
+      return [NSCursor resizeUpDownCursor];
+    case 8:
+      return nb_nscursor_corner(YES) ?: [NSCursor arrowCursor];
+    case 9:
+      return nb_nscursor_corner(NO) ?: [NSCursor arrowCursor];
+    case 10:
+      return nb_nscursor_divider(YES) ?: [NSCursor resizeLeftRightCursor];
+    case 11:
+      return nb_nscursor_divider(NO) ?: [NSCursor resizeUpDownCursor];
+    case 12:
+      return [NSCursor operationNotAllowedCursor];
+    case 13:
+      return [NSCursor dragCopyCursor];
+    case 14:
+      return [NSCursor dragLinkCursor];
+    case 15:
+      return [NSCursor contextualMenuCursor];
     default:
       return [NSCursor arrowCursor];
   }
@@ -3901,11 +3953,10 @@ void nb_host_window_set_cursor(int64_t window_handle, int32_t cursor_kind) {
   if (window_handle == 0) return;
   @autoreleasepool {
     NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
-    int32_t clamped = (cursor_kind >= 0 && cursor_kind <= 2) ? cursor_kind : 0;
-    ctx.desiredCursorKind = clamped;
+    ctx.desiredCursorKind = cursor_kind;
     // Only call [cursor set] immediately when this window is key and pointer is inside it.
     if (ctx.nsWindow != nil && ctx.nsWindow.isKeyWindow && ctx.pointerInside) {
-      [nb_nscursor_for_kind(clamped) set];
+      [nb_nscursor_for_kind(cursor_kind) set];
     }
   }
 }

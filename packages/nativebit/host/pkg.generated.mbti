@@ -337,7 +337,21 @@ pub(all) enum CursorKind {
   Arrow
   IBeam
   PointingHand
+  Crosshair
+  OpenHand
+  ClosedHand
+  ResizeLeftRight
+  ResizeUpDown
+  ResizeTopLeftBottomRight
+  ResizeTopRightBottomLeft
+  ResizeColumn
+  ResizeRow
+  NotAllowed
+  DragCopy
+  DragLink
+  ContextMenu
 }
+pub fn CursorKind::code(Self) -> Int32
 
 #derive(Eq, @debug.Debug)
 pub(all) struct DecodedNbax {

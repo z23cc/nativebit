@@ -220,6 +220,7 @@ pub fn Ui::sheet(
           })
         })
         driver.set_ax_hidden(grip, true) |> ignore
+        driver.bind_cursor(grip, grab_cursor) |> ignore
         driver.on_drag(grip, event => {
           let moved = if horizontal {
             event.x - event.start_x

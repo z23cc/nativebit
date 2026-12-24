@@ -111,6 +111,14 @@ pub(all) struct ContextMenuRequest {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) struct CursorPoint {
+  x : Float
+  y : Float
+  rect : @nativebit.Rect
+  dragging : Bool
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) enum DismissReason {
   Cancel
   OutsideClick
@@ -373,6 +381,7 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame_ext(Self, Float, Flo
 pub fn SceneDriver::bind_canvas(Self, NodeHandle, (CanvasSize) -> @engine.PixelBuffer) -> Unit
 pub fn SceneDriver::bind_code_commands(Self, NodeHandle, handle~ : (UInt32) -> Bool, copy~ : () -> String?, same~ : ((Int32, Int32)) -> Unit) -> Bool
 pub fn SceneDriver::bind_code_decorations(Self, NodeHandle, () -> Array[@engine.CodeDecoration], on_hover? : (Int32?) -> Unit) -> Bool
+pub fn SceneDriver::bind_cursor(Self, NodeHandle, (CursorPoint) -> @host.CursorKind?) -> Bool
 pub fn SceneDriver::bind_image(Self, NodeHandle, () -> ImageSource, cache? : ImageCache, max_side? : Int32, frame? : NodeHandle, auto_size? : Bool, ahead? : Bool) -> () -> ImageStatus
 pub fn SceneDriver::bind_record_key(Self, NodeHandle, () -> UInt64?) -> Bool
 pub fn SceneDriver::bind_window(Self, UInt32, dialogs? : &@host.DialogPort) -> Bool
@@ -384,6 +393,7 @@ pub fn SceneDriver::claim_drag(Self) -> Bool
 pub fn SceneDriver::close_window(Self) -> Bool
 pub fn SceneDriver::committed_source(Self, TextBuffer) -> String
 pub fn SceneDriver::confirmed_edit(Self) -> (UInt32, UInt64)
+pub fn SceneDriver::cursor(Self) -> @host.CursorKind?
 pub fn SceneDriver::dark_appearance(Self) -> Bool
 pub fn SceneDriver::detach_window(Self, UInt64) -> Bool
 pub fn SceneDriver::dialog(Self, Scope, () -> Bool, UInt64, String, (Scope, NodeHandle) -> Unit, (Scope, NodeHandle) -> Unit, (DismissReason) -> Unit, dismiss_on_outside? : Bool, panel_layout? : @engine.LayoutStyle, panel_paint? : @engine.PaintStyle) -> Bool
@@ -419,7 +429,6 @@ pub fn SceneDriver::invoke_app(Self, () -> Unit) -> Unit
 pub fn SceneDriver::is_disabled_within(Self, NodeHandle) -> Bool
 pub fn SceneDriver::is_hidden(Self, @engine.StableId) -> Bool
 pub fn SceneDriver::is_occluded(Self) -> Bool
-pub fn SceneDriver::is_over_link(Self) -> Bool
 pub fn SceneDriver::last_context_menu_seq(Self) -> UInt32
 pub fn SceneDriver::layer_scope(Self, Scope) -> Scope?
 pub fn SceneDriver::layout_runs(Self) -> Int32
@@ -791,6 +800,7 @@ pub fn WorkbenchExt::set_reduced_motion(Self, Bool) -> Unit
 pub fn WorkbenchExt::set_springs(Self, NodeHandle, Array[@engine.SpringSpec]) -> Bool
 
 // Type aliases
+pub using @host {type CursorKind}
 
 // Traits
 pub(open) trait FrameWorkPort {

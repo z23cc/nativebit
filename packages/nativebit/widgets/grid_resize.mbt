@@ -108,6 +108,7 @@ fn Ui::grid_resize_handle(
     repeat=_ => true,
   )
   |> ignore
+  self.driver.bind_cursor(handle, _ => Some(ResizeColumn)) |> ignore
   self.driver.on_drag(handle, event => {
     match event.phase {
       Down => if enabled() { origin.val = Some(width()) }

@@ -66,7 +66,7 @@ test "a link answers the pointer on every line it covers, and nothing else does"
   assert_eq(pressed.length(), 2)
   let (x, y) = center(f.driver.text_range_rects(node, 17, 21)[0])
   f.driver.push_pointer(x, y, Move)
-  assert_true(f.driver.is_over_link())
+  assert_true(f.driver.cursor() is Some(PointingHand))
   f.click_at(x, y)
   assert_eq(pressed, ["docs", "docs", "help"])
 }
@@ -371,7 +371,7 @@ test "a disabled link takes no input, looks disabled, and says so to assistive t
   f.frame_with(shaper)
   let (x, y) = center(f.driver.text_range_rects(node, 0, 4)[0])
   f.driver.push_pointer(x, y, Move)
-  assert_false(f.driver.is_over_link())
+  assert_false(f.driver.cursor() is Some(PointingHand))
   f.click_at(x, y)
   ignore(f.press(@engine.vk_tab))
   ignore(f.press(@engine.vk_return))

@@ -1528,9 +1528,27 @@ test "Phase 2 P2.1 exit gates: NSTextInputClient mirror & KeyInterp wire round-t
   assert_true(mgen >= 1U)
   win.set_drag_rects(mgen, [@nb.Rect::new(safe_left, 0.0, 200.0, tb_h)])
   win.set_drag_rects(mgen + 99U, []) // stale/mismatched gen ignored safely
-  win.set_cursor(IBeam)
-  win.set_cursor(PointingHand)
-  win.set_cursor(Arrow)
+  let kinds : Array[@host.CursorKind] = [
+    IBeam,
+    PointingHand,
+    Crosshair,
+    OpenHand,
+    ClosedHand,
+    ResizeLeftRight,
+    ResizeUpDown,
+    ResizeTopLeftBottomRight,
+    ResizeTopRightBottomLeft,
+    ResizeColumn,
+    ResizeRow,
+    NotAllowed,
+    DragCopy,
+    DragLink,
+    ContextMenu,
+    Arrow,
+  ]
+  for kind in kinds {
+    win.set_cursor(kind)
+  }
 
   // 3. CoreText caret_x_for_utf16 & utf16_for_x (multi-line, empty line, surrogate pair, stale shape)
   let para = @engine.TextLayoutPort::shape_paragraph(

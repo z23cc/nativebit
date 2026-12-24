@@ -2486,6 +2486,14 @@ async function testWebHostDisposeAndRestart() {
     assert.equal(old.pendingFrame, true);
     assert(canvas.editContext instanceof TestEditContext);
     assert.deepEqual([canvas.tabIndex, canvas.style.touchAction, canvas.style.cursor], [0, "none", "text"]);
+    // By `CursorKind::code`, and the arrow for a number this host does not know.
+    const cursors = ["default", "text", "pointer", "crosshair", "grab", "grabbing", "ew-resize",
+      "ns-resize", "nwse-resize", "nesw-resize", "col-resize", "row-resize", "not-allowed", "copy",
+      "alias", "context-menu", "default"];
+    assert.deepEqual(cursors.map((_, code) => {
+      sessions[0].host.set_cursor(code);
+      return canvas.style.cursor;
+    }), cursors);
     const oldButton = mirror.firstElementChild;
     assert(oldButton);
     assert.equal(observers.length, 1);

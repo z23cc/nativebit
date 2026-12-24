@@ -536,24 +536,22 @@ fn SignalWebDriver::invalidate_ime(self : SignalWebDriver) -> Unit {
 }
 
 ///|
-/// Publishes the hovered node's cursor when it changed: a hand over a
-/// clickable node, an I-beam over a text field, an arrow elsewhere.
+/// Publishes the cursor under the pointer when it changed: what the driver says, else the hand a
+/// page has over anything that can be clicked.
 fn SignalWebDriver::sync_cursor(self : SignalWebDriver) -> Unit {
-  let scene = self.driver().scene()
-  let hov = scene.hovered_id()
-  let desired : @host.CursorKind = if scene.is_valid(hov) {
-    let flags = scene.control_flags_of(hov)
-    if (flags & @engine.ctrl_disabled) != 0U {
-      Arrow
-    } else if (flags & @engine.ctrl_text_input) != 0U {
-      IBeam
-    } else if scene.action_ref(hov) is Some(_) {
-      PointingHand
-    } else {
-      Arrow
+  let desired : @host.CursorKind = match self.driver().cursor() {
+    Some(c) => c
+    None => {
+      let scene = self.driver().scene()
+      let hov = scene.hovered_id()
+      if scene.is_valid(hov) &&
+        (scene.control_flags_of(hov) & @engine.ctrl_disabled) == 0U &&
+        scene.action_ref(hov) is Some(_) {
+        PointingHand
+      } else {
+        Arrow
+      }
     }
-  } else {
-    Arrow
   }
   if desired != self.last_cursor {
     self.last_cursor = desired

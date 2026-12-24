@@ -152,6 +152,7 @@ struct SceneDriver {
   mut opener : @engine.StableId
   mut focus_hook : FocusHook?
   mut layout_hook : LayoutHook?
+  mut cursor_hook : CursorHook?
   /// The shaper of the last frame, for text queries between frames (`text_query.mbt`).
   mut text_shaper : &@engine.TextLayoutPort?
   mut native : NativeHook?
@@ -301,6 +302,7 @@ pub fn SceneDriver::new(
     opener: @engine.StableId::invalid(),
     focus_hook: None,
     layout_hook: None,
+    cursor_hook: None,
     text_shaper: None,
     native: None,
     log: DispatchLog::new(),

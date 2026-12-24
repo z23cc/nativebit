@@ -115,13 +115,7 @@ pub impl @host.HostOutboundPort for WebHostOutbound with fn discard_ime(
 
 ///|
 pub impl @host.HostOutboundPort for WebHostOutbound with fn set_cursor(_, kind) {
-  host_set_cursor(
-    match kind {
-      Arrow => 0
-      IBeam => 1
-      PointingHand => 2
-    },
-  )
+  host_set_cursor(kind.code())
 }
 
 ///|

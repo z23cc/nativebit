@@ -186,8 +186,20 @@ uint16_t nb_current_mods() {
 }
 
 HCURSOR nb_cursor_for_kind(int32_t k) {
-  // IDC_IBEAM / IDC_HAND / IDC_ARROW as explicit wide resources (independent of UNICODE).
-  const WORD id = (k == 1) ? 32513U : ((k == 2) ? 32649U : 32512U);
+  // By CursorKind::code (nb_host_core.h), as explicit wide resources (independent of UNICODE).
+  WORD id = 32512U;  // IDC_ARROW, also for a drag that copies or links and for a menu
+  switch (k) {
+    case 1: id = 32513U; break;           // IDC_IBEAM
+    case 2: id = 32649U; break;           // IDC_HAND
+    case 3: id = 32515U; break;           // IDC_CROSS
+    case 4: case 5: id = 32646U; break;   // IDC_SIZEALL: the system has no hands that grab
+    case 6: case 10: id = 32644U; break;  // IDC_SIZEWE
+    case 7: case 11: id = 32645U; break;  // IDC_SIZENS
+    case 8: id = 32642U; break;           // IDC_SIZENWSE
+    case 9: id = 32643U; break;           // IDC_SIZENESW
+    case 12: id = 32648U; break;          // IDC_NO
+    default: break;
+  }
   return LoadCursorW(nullptr, MAKEINTRESOURCEW(id));
 }
 
@@ -1437,11 +1449,10 @@ int32_t nb_host_window_submit(int64_t window_handle, const uint8_t *packet_bytes
 void nb_host_window_set_cursor(int64_t window_handle, int32_t cursor_kind) {
   NbWinWindowContext *win = nb_win_from_handle(window_handle);
   if (win == nullptr) return;
-  const int32_t k = (cursor_kind >= 0 && cursor_kind <= 2) ? cursor_kind : 0;
   NbWindowExtra &ex = nb_extra(win);
-  ex.cursor_kind = k;
+  ex.cursor_kind = cursor_kind;
   if (win->hwnd != nullptr && ex.pointer_inside && win->is_key) {
-    SetCursor(nb_cursor_for_kind(k));
+    SetCursor(nb_cursor_for_kind(cursor_kind));
   }
 }
 

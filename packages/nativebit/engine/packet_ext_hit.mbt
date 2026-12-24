@@ -260,16 +260,12 @@ fn Scene::hit_test_entry_accepted_ext(
   x_pt : Float,
   y_pt : Float,
   require_action : Bool,
-  require_scrollable : Bool,
 ) -> AcceptedHitEntry? {
   let x = @nb.sanitize_float(x_pt)
   let y = @nb.sanitize_float(y_pt)
   for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
     let e = self.accepted_hits[i]
     if require_action && !e.has_action {
-      continue
-    }
-    if require_scrollable && !e.scrollable {
       continue
     }
     if self.hit_admits_ext(e, x, y) {
@@ -287,7 +283,7 @@ pub fn Scene::hit_test_accepted_ext(
   y_pt : Float,
   require_action~ : Bool = false,
 ) -> StableId {
-  match self.hit_test_entry_accepted_ext(x_pt, y_pt, require_action, false) {
+  match self.hit_test_entry_accepted_ext(x_pt, y_pt, require_action) {
     Some(e) => e.id
     None => StableId::invalid()
   }

@@ -592,47 +592,11 @@ pub fn Scene::accepted_text_origin(
 }
 
 ///|
-/// Scrolls the innermost scroller under the pointer, or the closest around it with room along the
-/// wheel when it has none: code that scrolls sideways lets the page around it scroll down. What is
-/// only behind it, as the page is behind a dialog, does not move.
-fn Scene::scroll_hit_by(
-  self : Scene,
-  hit : AcceptedHitEntry?,
-  dx_pt : Float,
-  dy_pt : Float,
-) -> Bool {
-  guard hit is Some(inner) && self.is_valid(inner.id) else { return false }
-  let across = dx_pt.abs() > dy_pt.abs()
-  let mut slot = inner.id.idx
-  let mut at = slot
-  while at >= 0 {
-    let (x, y) = self.max_scroll_d(at)
-    if (if across { x } else { y }) > 0.0 {
-      slot = at
-      break
-    }
-    at = self.parents[at]
-  }
-  let moved = self.scroll_slot_by(slot, dx_pt, dy_pt)
-  if moved {
-    // Freeze the Accepted-snapshot action ref (also refreshed on any later Accepted snapshot)
-    for e in self.accepted_hits {
-      if e.id.idx == slot {
-        self.scroll_pending_scope[slot] = e.action_scope
-        self.scroll_pending_slot[slot] = e.action_slot
-      }
-    }
-  }
-  moved
-}
-
-///|
 fn Scene::hit_test_entry_accepted(
   self : Scene,
   x_pt : Float,
   y_pt : Float,
   require_action : Bool,
-  require_scrollable : Bool,
 ) -> AcceptedHitEntry? {
   let x = @nb.sanitize_float(x_pt)
   let y = @nb.sanitize_float(y_pt)
@@ -640,9 +604,6 @@ fn Scene::hit_test_entry_accepted(
   for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
     let e = self.accepted_hits[i]
     if require_action && !e.has_action {
-      continue
-    }
-    if require_scrollable && !e.scrollable {
       continue
     }
     if point_in_rect(x, y, e.clip) && point_in_rect(x, y, e.rect) {
@@ -660,7 +621,7 @@ pub fn Scene::hit_test_accepted(
   y_pt : Float,
   require_action~ : Bool = false,
 ) -> StableId {
-  match self.hit_test_entry_accepted(x_pt, y_pt, require_action, false) {
+  match self.hit_test_entry_accepted(x_pt, y_pt, require_action) {
     Some(e) => e.id
     None => StableId::invalid()
   }
@@ -1034,8 +995,10 @@ pub fn Scene::apply_scroll(
     return false
   }
 
-  let hit_entry = self.hit_test_entry_accepted(x_pt, y_pt, false, true)
-  let moved = self.scroll_hit_by(hit_entry, dx_pt, dy_pt)
+  let slot = self.wheel_target(x_pt, y_pt, dx_pt, dy_pt, (e, x, y) => {
+    point_in_rect(x, y, e.clip) && point_in_rect(x, y, e.rect)
+  })
+  let moved = self.scroll_by_wheel(slot, dx_pt, dy_pt)
 
   // Determine the single active owner (if any) responsible for settling after this event.
   // Every other slot with `scroll_pending_settle == true` is flushed immediately at exit.

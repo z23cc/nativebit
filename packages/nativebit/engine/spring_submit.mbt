@@ -296,6 +296,7 @@ pub fn Scene::on_submit_result_presented(
   if scold.has_layer_stack && self.is_valid(self.root) {
     scold.accepted_layers.clear()
     scold.accepted_inert_floor = scold.inert_floor
+    scold.wheel_root = Some((scene, x, y) => scene.layer_root_at(x, y))
     for li = 0; li < scold.layers.length(); li = li + 1 {
       let layer = scold.layers[li]
       if !self.is_valid(layer.id) {

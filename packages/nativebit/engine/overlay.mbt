@@ -814,6 +814,7 @@ pub fn Scene::republish_layer_hits(
   self.accepted_hits.clear()
   scold.accepted_layers.clear()
   scold.accepted_inert_floor = scold.inert_floor
+  scold.wheel_root = Some((scene, x, y) => scene.layer_root_at(x, y))
   let vw = max_f(0.0, @nb.sanitize_float(viewport_w_pt))
   let vh = max_f(0.0, @nb.sanitize_float(viewport_h_pt))
   let vp = @nb.Rect::new(0.0, 0.0, vw, vh)

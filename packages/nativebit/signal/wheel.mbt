@@ -51,9 +51,10 @@ priv struct WheelHook {
 
 ///|
 /// Gives `handler` the wheel over `node` before anything scrolls; it answers whether it used the
-/// event. The closest handler around the pointer is asked, then the next one out. A plain wheel
-/// over something that scrolls by itself inside the node goes there; with Ctrl or the primary
-/// modifier held only handlers count, and nothing scrolls. The handler goes with the node's `Scope`.
+/// event. The closest handler around the pointer is asked, then the next one out, within the
+/// topmost layer there. A plain wheel over something that scrolls by itself inside the node goes
+/// there; with Ctrl or the primary modifier held only handlers count, and nothing scrolls. The
+/// handler goes with the node's `Scope`.
 ///
 /// Whoever takes the first movement of a trackpad gesture, handler or scroller, keeps the gesture
 /// to its end, momentum included. Browsers do not say where a gesture begins: there, precise
@@ -129,24 +130,22 @@ fn SceneDriver::make_wheel_hook(self : SceneDriver) -> WheelHook {
     // A finger that only touches has not chosen yet.
     guard ev.dx != 0.0 || ev.dy != 0.0 else { return WheelRoute::Plain }
     let zooms = (ev.mods & (@engine.mod_ctrl | self.primary_mod)) != 0U
-    for id in self.drop_path(ev.x, ev.y) {
+    let route = Ref(if zooms { WheelRoute::Stays } else { Plain })
+    scene.offer_wheel_ext(ev.x, ev.y, id => {
       if ask(id, ev) {
         owner.val = Handler(id)
-        return Used
+        route.val = Used
+        return true
       }
       let (mx, my) = scene.scroll_limits(id)
       // What only scrolls the other way does not want it.
       let far = if ev.dx.abs() > ev.dy.abs() { mx } else { my }
-      if !zooms && far > 0.0 {
-        owner.val = Scroller(id)
-        return Scrolls(id)
-      }
-    }
-    if zooms {
-      Stays
-    } else {
-      Plain
-    }
+      guard !zooms && far > 0.0 else { return false }
+      owner.val = Scroller(id)
+      route.val = Scrolls(id)
+      true
+    })
+    route.val
   }
   {
     nodes,

@@ -209,7 +209,8 @@ pub fn Scene::apply_pointer_ext(
 /// Runtime-only scroll dispatcher honoring rounded clip admission (`docs/phase2-p211-inspector-spec.md` §3.3).
 /// Unreachable from `examples/web_preview.wasm`.
 ///
-/// `target` scrolls in place of what is under the pointer: a gesture stays with what it began on.
+/// `target` scrolls, or nothing does, in place of what is under the pointer: a gesture stays with
+/// what it began on.
 /// The distances are the window's; what scrolls moves by as many of its own points as follow the
 /// finger, so a list drawn at half its size by any transform scrolls twice as many.
 pub fn Scene::apply_scroll_ext(
@@ -236,18 +237,24 @@ pub fn Scene::apply_scroll_ext(
     return false
   }
 
-  let hit_entry = match target {
-    Some(id) => self.accepted_hits.iter().find_first(e => e.id == id)
-    None => self.hit_test_entry_accepted_ext(x_pt, y_pt, false, true)
+  let slot = match target {
+    Some(id) => if self.is_valid(id) { id.idx } else { -1 }
+    None =>
+      self.wheel_target(x_pt, y_pt, dx_pt, dy_pt, (e, x, y) => {
+        self.hit_admits_ext(e, x, y)
+      })
   }
-  let (dx_pt, dy_pt) = match hit_entry {
-    Some(e) => {
-      let { sx, sy, .. } = e.map
+  let shown = if slot >= 0 {
+    self.accepted_node({ idx: slot, gen: self.slot_gen[slot], })
+  } else {
+    None
+  }
+  let (dx_pt, dy_pt) = match shown {
+    Some({ map: { sx, sy, .. }, .. }) =>
       (dx_pt / Float::from_double(sx), dy_pt / Float::from_double(sy))
-    }
     None => (dx_pt, dy_pt)
   }
-  let moved = self.scroll_hit_by(hit_entry, dx_pt, dy_pt)
+  let moved = self.scroll_by_wheel(slot, dx_pt, dy_pt)
 
   let last_slot = self.last_scrolled_slot
   let mut owner_slot = -1

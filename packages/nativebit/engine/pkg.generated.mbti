@@ -1381,6 +1381,7 @@ pub fn Scene::next_frame_id(Self) -> UInt32
 pub fn Scene::node_dirty_bits(Self, StableId) -> Byte
 pub fn Scene::node_state_mask(Self, StableId) -> StateMask
 pub fn Scene::node_surface(Self, StableId) -> SurfaceSpec?
+pub fn Scene::offer_wheel_ext(Self, Float, Float, (StableId) -> Bool) -> Unit
 pub fn Scene::on_submit_result(Self, SubmitResult, Float, Float, pt_size_changed? : Bool) -> Unit
 pub fn Scene::on_submit_result_presented(Self, SubmitResult, Float, Float, pt_size_changed? : Bool) -> Unit
 pub fn Scene::overflow_of(Self, StableId) -> Overflow?

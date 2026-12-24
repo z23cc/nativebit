@@ -136,6 +136,7 @@ void Window::syncPeers() {
     gtk_fixed_remove(GTK_FIXED(gtk_widget_get_parent(widget)),widget);
   }
   peers.swap(next);
+  if (nativeFocus()) return;
   if (focus) gtk_widget_grab_focus(focus);
   else if (gtk_window_get_focus(shell)!=GTK_WIDGET(area)) gtk_widget_grab_focus(GTK_WIDGET(area));
 }

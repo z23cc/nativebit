@@ -130,7 +130,7 @@ static void linearColor(float *out,uint32_t color,float alpha) {
 
 static bool material(Window *w,double *v) {
   if (!v[0] && !w->blur) return true;
-  if (v[0] && w->holes) return false;
+  if (v[0] && (w->holes || w->views)) return false;
   auto d=xdisplay(w);
   if (!d) return false;
   auto key=XInternAtom(d,"_KDE_NET_WM_BLUR_BEHIND_REGION",True);

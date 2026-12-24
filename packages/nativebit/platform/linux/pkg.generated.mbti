@@ -2,15 +2,16 @@
 package "z23cc/nativebit/platform/linux"
 
 import {
+  "z23cc/nativebit/platform/windows/core",
   "z23cc/nativebit/runtime_abi",
   "z23cc/nativebit/signal_desktop",
   "z23cc/nativebit/signal_host",
 }
 
 // Values
-pub fn run_signal(@runtime_abi.RuntimeHost, title? : String, width? : Int32, height? : Int32, on_close? : () -> Bool, services? : (Int64) -> (() -> Unit, () -> Unit)) -> Unit raise
+pub fn run_signal(@runtime_abi.RuntimeHost, title? : String, width? : Int32, height? : Int32, on_close? : () -> Bool, on_window? : (@core.AppContext, @core.NativeWindow) -> Unit raise, services? : (Int64) -> (() -> Unit, () -> Unit)) -> Unit raise
 
-pub fn run_signal_windows((@signal_desktop.SignalWindowManager) -> Unit raise, on_turn? : (@signal_desktop.SignalWindowManager) -> Unit raise, on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit, services? : (Int64) -> (() -> Unit, () -> Unit)) -> Unit raise
+pub fn run_signal_windows((@signal_desktop.SignalWindowManager) -> Unit raise, on_turn? : (@signal_desktop.SignalWindowManager) -> Unit raise, on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit, on_window? : (@core.AppContext, @core.NativeWindow, @signal_desktop.WindowRequest) -> Unit raise, services? : (Int64) -> (() -> Unit, () -> Unit)) -> Unit raise
 
 // Errors
 

@@ -1,4 +1,5 @@
 #include "nb_linux.h"
+#include "../../common/nb_view_frame.h"
 #include <gtk/gtk.h>
 #define Window XWindow
 #include <gdk/x11/gdkx.h>
@@ -293,6 +294,7 @@ struct Target {
   bool accepted = false;
   nb_damage::Frame previous{};
   uint64_t painted = 0;
+  const std::vector<nb_view::Placement> *views=nullptr;
 
   ~Target() {
     if (gpu.current() && generation == gpu.generation) {
@@ -428,7 +430,20 @@ int Target::submit(const Packet &p, bool spill) {
   std::unordered_map<unsigned, std::vector<GlyphRun>> text;
   nb_damage::Frame next;
   next.header = h0;
-  bool partial = nb_damage::bounded(h0) && !p.sidecar.entry_count;
+  size_t hole=0;
+  if (views && !views->empty()) {
+    if (prepared.empty()) {
+      prepared.resize(h0.quad_count);
+      std::memcpy(prepared.data(),p.quads,h0.quad_count*sizeof(NbQuad));
+    }
+    for (auto &row:*views) {
+      auto &q=prepared[record<NbCmdWire>(p.commands,row.command).w1];
+      q.fill_rgba=uint32_t(std::lround(row.opacity*255))<<24;
+      q.shadow_rgba=0;
+      q.border_width=0;
+    }
+  }
+  bool partial = !views && nb_damage::bounded(h0) && !p.sidecar.entry_count;
   if (partial) next.capture_effects(nb_effects(p.extra,p.sidecar));
   for (unsigned i = 0; i < h0.cmd_count; ++i) {
     auto cmd = record<NbCmdWire>(p.commands, i);
@@ -579,6 +594,16 @@ int Target::submit(const Packet &p, bool spill) {
     } else if (stack[depth].area()) {
       if (changed) setClip(gpu,clip);
       changed = false;
+      // Erase the placeholder at its own draw ordinal. Later draws occlude the native GTK child.
+      if (views && hole<views->size() && (*views)[hole].command==i) {
+        ++hole;
+        setFill(gpu,p,{},c.tag);
+        glUniform1i(gpu.u.mode,0);
+        glBlendFunc(GL_ZERO,GL_ONE_MINUS_SRC_ALPHA);
+        draw(gpu,c.w1,1,{});
+        glBlendFunc(GL_ONE,GL_ONE_MINUS_SRC_ALPHA);
+        continue;
+      }
       setFill(gpu, p, e, c.tag);
       if (c.tag == NB_CMD_DRAW_SHAPE) {
         glUniform1i(gpu.u.mode, 2);
@@ -642,6 +667,7 @@ int Target::submit(const Packet &p, bool spill) {
       }
       glUniform1i(gpu.u.mode, mode);
       while (!e.kind && i + 1 < h0.cmd_count) {
+        if (views && hole<views->size() && (*views)[hole].command==i+1) break;
         if (ordinal < p.sidecar.entry_count &&
             record<NbSidecarEntry>(p.entries, ordinal).cmd_ordinal == i + 1) break;
         auto after = record<NbCmdWire>(p.commands, i + 1);

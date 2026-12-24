@@ -9,6 +9,8 @@ export XDG_RUNTIME_DIR=$(mktemp -d)
 weston -B headless-backend.so --socket=wayland-nb --idle-time=0 > "$out/weston.log" 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || :; wait "$pid" || :; rm -rf "$XDG_RUNTIME_DIR"' EXIT
+GDK_BACKEND=x11 GDK_SCALE=2 dbus-run-session -- xvfb-run -a timeout 15 "$out/window" --views
+GDK_BACKEND=wayland WAYLAND_DISPLAY=wayland-nb dbus-run-session -- timeout 15 "$out/window" --views
 for app in "$out/window" "$out/signal/_build/native/debug/build/linux/counter/main/main.exe"; do
   NB_CLIP_OWNER="$out/window" GDK_BACKEND=x11 GDK_SCALE=2 dbus-run-session -- xvfb-run -a timeout 30 "$app"
   GDK_BACKEND=wayland WAYLAND_DISPLAY=wayland-nb dbus-run-session -- timeout 30 "$app"

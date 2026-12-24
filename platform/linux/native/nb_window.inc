@@ -12,6 +12,10 @@ precision highp float;
 in vec2 uv;
 uniform highp sampler2D frame;
 uniform vec4 backdrop[3];
+uniform bool nativeViews;
+float encode(float x) {
+  return x<=.0031308 ? 12.92*x : 1.055*pow(x,1.0/2.4)-.055;
+}
 out vec4 pixel;
 void main() {
   vec4 c = texture(frame,uv);
@@ -20,7 +24,11 @@ void main() {
   c += (inside ? backdrop[1] : backdrop[2])*(1.0-c.a);
   vec3 rgb = clamp(c.rgb/max(c.a,1e-6),0.0,1.0);
   rgb = mix(1.055*pow(rgb,vec3(1.0/2.4))-0.055,12.92*rgb,lessThanEqual(rgb,vec3(0.0031308)));
-  pixel = vec4(rgb*c.a,c.a);
+  // GTK blends encoded channels. Match DComp's correction over native child controls.
+  float a=c.a;
+  if (nativeViews && a>0.0 && a<1.0)
+    a=mix(1.0-encode(1.0-a),encode(a),dot(rgb,vec3(.2126,.7152,.0722)));
+  pixel = vec4(rgb*a,a);
 }
 )glsl";
 
@@ -33,7 +41,8 @@ struct Presenter {
   Presenter(App *a,int x,int y):app(a),w(x),h(y) {}
   std::unique_ptr<Target> target;
   GLuint present = 0;
-  GLint location=-1;
+  GLint location=-1,composite=-1;
+  bool nativeViews=false;
   float backdrop[12]{};
   GLsync fence = nullptr;
 #ifdef NB_LINUX_TEST
@@ -60,7 +69,10 @@ struct Presenter {
         !gpu.desktop || !gdk_gl_context_is_shared(context,gpu.desktop)) return FALSE;
     if (!win->present) {
       win->present=program(presentVertex,presentFragment);
-      if (win->present) win->location=glGetUniformLocation(win->present,"backdrop");
+      if (win->present) {
+        win->location=glGetUniformLocation(win->present,"backdrop");
+        win->composite=glGetUniformLocation(win->present,"nativeViews");
+      }
     }
     if (!win->present) return FALSE;
     win->wait();
@@ -68,6 +80,7 @@ struct Presenter {
     glDisable(GL_SCISSOR_TEST);
     glUseProgram(win->present);
     glUniform4fv(win->location,3,win->backdrop);
+    glUniform1i(win->composite,win->nativeViews);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D,t->image.texture);
     glDrawArrays(GL_TRIANGLES,0,3);
@@ -95,7 +108,17 @@ struct Presenter {
 };
 
 struct Plane;
+struct Views;
+struct NbSceneArea { GtkGLArea parent; };
+struct NbSceneAreaClass { GtkGLAreaClass parent; };
+G_DEFINE_TYPE(NbSceneArea,nb_scene_area,GTK_TYPE_GL_AREA)
+static void nb_scene_area_init(NbSceneArea *) {}
+
 struct Window : Presenter {
+  std::shared_ptr<Views> views;
+  GtkEventController *keyboard=nullptr;
+  bool nativeFocus();
+  bool nativeKey(guint,GdkModifierType);
   std::vector<std::shared_ptr<Plane>> planes;
   int staged=0,closing=0;
   void listenPointer(GtkWidget *widget);
@@ -141,6 +164,7 @@ struct Window : Presenter {
 
   ~Window() {
     if (!shell) return;
+    views.reset();
     planes.clear();
     releasePointer();
     app->cancelDialogs(id);
@@ -204,7 +228,7 @@ struct Window : Presenter {
       g_object_set_data_full(G_OBJECT(d),"nb-style",css,g_object_unref);
     }
 
-    area = GTK_GL_AREA(gtk_gl_area_new());
+    area = GTK_GL_AREA(g_object_new(nb_scene_area_get_type(),nullptr));
     gtk_gl_area_set_allowed_apis(area,GDK_GL_API_GLES);
     gtk_gl_area_set_required_version(area,3,0);
     gtk_gl_area_set_auto_render(area,FALSE);
@@ -250,6 +274,7 @@ Window *window(int64_t handle) { return reinterpret_cast<Window *>(handle); }
 
 #include "nb_pointer.inc"
 #include "nb_shell.inc"
+#include "nb_views.inc"
 void Window::releasePointer() { if (capture.area==GTK_WIDGET(area)) capture.release(); }
 
 int64_t nb_host_window_create_ex(int64_t handle, uint32_t role, uint32_t policy, uint32_t owner,
@@ -305,14 +330,18 @@ int32_t nb_host_window_submit_ext(int64_t handle, const uint8_t *base, int n, co
   if (!t || t->w != win->w || t->h != win->h)
     t.reset(new (std::nothrow) Target{win->app->device,win->app->book,win->w,win->h});
   int status;
-  if ((win->holes || win->blur) && t) {
+  if ((win->holes || win->blur || win->views) && t) {
     Packet packet;
     status=validate(base,n,side,len,packet);
     if (status==NB_SUBMIT_ACCEPTED) {
       if (win->blur) linearColor(win->backdrop+8,packet.header.clear_rgba,1);
-      packet.header.clear_rgba=0;
-      try { status=t->submit(packet); }
-      catch (const std::bad_alloc &) { return NB_SUBMIT_RETRY; }
+      if (!win->views) packet.header.clear_rgba=0;
+      try {
+        if (win->views && !win->views->prepare(packet,*t)) return NB_SUBMIT_NEED_FULL;
+        status=t->submit(packet);
+        t->views=nullptr;
+        if (win->views && status==NB_SUBMIT_ACCEPTED) win->views->accept();
+      } catch (const std::bad_alloc &) { t->views=nullptr; return NB_SUBMIT_RETRY; }
     }
   } else status=nb_host_offscreen_submit_ext(reinterpret_cast<int64_t>(t.get()),base,n,side,len);
   if (status == NB_SUBMIT_ACCEPTED && t->painted) {
@@ -408,7 +437,7 @@ int32_t nb_host_window_op(int64_t handle, uint32_t id, int op, double *v, const 
     case 11: return stateHint(win,"_NET_WM_STATE_ABOVE",v[0]!=0);
     case 12: return stateHint(win,"_NET_WM_STATE_STICKY",v[0]!=0);
     case 13:
-      if (win->blur && v[0]) return 0;
+      if ((win->blur || win->views) && v[0]) return 0;
       if (win->holes==(v[0]!=0)) return 1;
       win->holes=v[0]!=0;
       if (!win->holes) gdk_surface_set_input_region(native(win),nullptr);

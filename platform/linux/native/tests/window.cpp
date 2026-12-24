@@ -96,6 +96,7 @@ static void ime(int64_t app,int64_t handle,GObject *keys) {
 #include "transfer.h"
 #include <X11/Xatom.h>
 #include "capture.h"
+#include "views.h"
 static void input(int64_t app, int64_t win, GtkWindow *top) {
   NbDispatchEntry events[64]{};
   uint32_t words[64];
@@ -246,6 +247,12 @@ static void input(int64_t app, int64_t win, GtkWindow *top) {
 }
 
 int main(int argc,char **argv) {
+  if (argc==2 && !strcmp(argv[1],"--views")) {
+    auto app=nb_host_app_create();
+    views(app);
+    nb_host_app_destroy(app);
+    return 0;
+  }
   if (argc>=2) {
     gtk_init();
     if (argc==3) gdk_clipboard_set_text(gdk_display_get_clipboard(gdk_display_get_default()),argv[2]);
@@ -420,22 +427,7 @@ int main(int argc,char **argv) {
   g_object_unref(controllers);
   assert(nb_test_position(window,39,57));
   if (x11 && g_getenv("NB_POPUP_PNG")) {
-    auto d=gdk_x11_display_get_xdisplay(gdk_display_get_default());
-    auto xid=gdk_x11_surface_get_xid(gtk_native_get_surface(GTK_NATIVE(pop)));
-    auto end=g_get_monotonic_time()+200000;
-    while (g_get_monotonic_time()<end) { g_main_context_iteration(nullptr,FALSE); g_usleep(1000); }
-    XWindowAttributes a;
-    assert(XGetWindowAttributes(d,xid,&a));
-    auto image=XGetImage(d,xid,0,0,a.width,a.height,AllPlanes,ZPixmap);
-    auto pix=gdk_pixbuf_new(GDK_COLORSPACE_RGB,FALSE,8,a.width,a.height);
-    for (int y=0;y<a.height;++y) for (int x=0;x<a.width;++x) {
-      auto rgb=XGetPixel(image,x,y);
-      auto dest=gdk_pixbuf_get_pixels(pix)+gdk_pixbuf_get_rowstride(pix)*y+x*3;
-      dest[0]=rgb>>16; dest[1]=rgb>>8; dest[2]=rgb;
-    }
-    assert(gdk_pixbuf_save(pix,g_getenv("NB_POPUP_PNG"),"png",nullptr,nullptr));
-    g_object_unref(pix);
-    XDestroyImage(image);
+    snapshot(GTK_NATIVE(pop),g_getenv("NB_POPUP_PNG"));
   }
   assert(stage(0,1));
   nb_popup_finish(window,1);

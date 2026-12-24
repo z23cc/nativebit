@@ -2,7 +2,7 @@
 
 [文档目录](README.md) · [组件对照表](parity.md)
 
-Signal 布局可容纳 macOS 的 AppKit 视图、Windows 的 Win32 控件和 Web 的 DOM 元素。它适合需要系统输入法或原生无障碍子树的控件。只有显式安装的窗口使用透明绘制层和完整重绘。
+Signal 布局可容纳 macOS 的 AppKit 视图、Windows 的 Win32 控件、Linux 的 GTK 控件和 Web 的 DOM 元素。它适合需要系统输入法或原生无障碍子树的控件。只有显式安装的窗口使用透明绘制层和完整重绘。
 
 ## 在 macOS 接入一个文本框
 
@@ -72,6 +72,16 @@ let (node, id) = views.host_view(
 这次运行的桌面合成周期为 15.625 ms。启用视图后，光标闪烁和滚动平均每帧分别多用 0.56 ms 和 3.46 ms。两项平均耗时都超过一个刷新周期，可能错过刷新。尚未测量硬件 GPU 上的开销。
 
 另用两种模拟情况检查窗口线程的等待时间。模拟 `DwmFlush` 立即失败时，窗口线程等待了 17.07 ms。模拟它阻塞 500 ms 时，窗口线程在 51.41 ms 后返回。实测时间包含线程调度开销。尚未在熄屏、锁屏和远程桌面下实测。
+
+## 在 Linux 接入一个文本框
+
+在 `@linux.run_signal_windows` 的 `on_window=(ctx, win, request) => { ... }` 中调用 `win.install_host_views(ctx, request.host.driver(), session=1UL, commands=["p"])`。单窗口使用 `on_window=(ctx, win) => { ... }` 和已创建的驱动。安装要早于窗口显示，不能同时启用透明穿透或系统模糊。节点用法同上，工厂为 `win.view_factory(sc, "GtkEntry")` 或 `win.view_factory(sc, "GtkTextView")`。
+
+安装后也可以通过应用自己的 C++ 绑定调用 [nb_linux_register_view](../platform/linux/native/nb_linux.h)。传入 `ctx.surface_context()`、`win.window_id()`、工厂名和函数指针。工厂在 GTK 线程接收窗口编号、无障碍编号、实例编号和应用的 style 值，返回新建且没有父节点的 GtkWidget。GTK 取得浮动引用。内置工厂忽略 style。自行移除控件会使该实例进入失败状态。
+
+- GTK 控件在 GL 画面下面，只有此类窗口每帧完整重画。按绘制顺序开孔，保留圆角、裁剪、缩放和后绘制的遮挡。拒帧不移动控件。半透明遮罩使用与 Windows 相同的亮度近似。
+- 控件处理编辑与输入法。Tab、Esc 和预留的 Ctrl 组合键交给场景。按压从 GTK 回报给场景，后绘制的交互区域和模态层阻止命中。当前 Tab 按整个宿主节点进出，复合控件内部的多级焦点和组字时的快捷键尚未验证。
+- 无障碍树保留场景中的 Group。GTK 暴露独立的原生子树，未把它重挂到该 Group 下面。无障碍客户端读取原生控件的顺序可能与场景顺序不同。
 
 ## 在 Web 接入一个文本框
 

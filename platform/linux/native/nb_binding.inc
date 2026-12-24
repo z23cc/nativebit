@@ -92,7 +92,8 @@ int nb_test_turn() { return slept; }
 static gboolean pressCounter(void *close) {
   slept = g_get_monotonic_time()-lastTurn>=2000000;
   auto top = GTK_WINDOW(g_list_model_get_item(gtk_window_get_toplevels(),0));
-  auto controls = gtk_widget_observe_controllers(gtk_window_get_child(top));
+  auto win=static_cast<Window *>(g_object_get_data(G_OBJECT(top),"nb-window"));
+  auto controls = gtk_widget_observe_controllers(GTK_WIDGET(win->area));
   for (unsigned i=0;i<g_list_model_get_n_items(controls);++i) {
     auto c = g_list_model_get_item(controls,i);
     if (GTK_IS_GESTURE_CLICK(c)) {

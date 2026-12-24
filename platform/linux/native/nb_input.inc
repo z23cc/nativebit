@@ -93,15 +93,17 @@ void Window::listen() {
   g_signal_connect(area,"unmap",G_CALLBACK(+[](GtkWidget *,Window *w) {
     w->app->ledger.signal(w->id,2);
   }),this);
-  auto keys = gtk_event_controller_key_new();
+  auto keys = keyboard = gtk_event_controller_key_new();
   gtk_event_controller_set_propagation_phase(keys,GTK_PHASE_CAPTURE);
   g_signal_connect(keys,"key-pressed",G_CALLBACK(+[](GtkEventControllerKey *c,guint sym,guint code,
-                                                    GdkModifierType state,Window *w) {
+                                                    GdkModifierType state,Window *w)->gboolean {
+    if (w->nativeKey(sym,state)) return FALSE;
     w->key(c,sym,code,state,true);
     return TRUE;
   }),this);
   g_signal_connect(keys,"key-released",G_CALLBACK(+[](GtkEventControllerKey *c,guint sym,guint code,
                                                      GdkModifierType state,Window *w) {
+    if (!w->pressed.count(code) && w->nativeKey(sym,state)) return;
     w->key(c,sym,code,state,false);
   }),this);
   gtk_widget_add_controller(access ? GTK_WIDGET(shell) : widget,keys);

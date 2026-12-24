@@ -38,6 +38,11 @@ pub fn run_signal_windows(
   start : (@signal_desktop.SignalWindowManager) -> Unit raise,
   on_turn? : (@signal_desktop.SignalWindowManager) -> Unit raise,
   on_window_error? : (UInt32, @signal_host.SignalRunError) -> Unit,
+  on_window? : (
+    @native.AppContext,
+    @native.NativeWindow,
+    @signal_desktop.WindowRequest,
+  ) -> Unit raise,
   services? : (Int64) -> (() -> Unit, () -> Unit),
 ) -> Unit raise {
   @host.check_host_protocol(@native.host_protocol_versions())
@@ -56,7 +61,7 @@ pub fn run_signal_windows(
         f(m)
       }
     },
-    create=req => open(app, req, live),
+    create=req => open(app, req, live, on_window),
     poll=(ms, _) => {
       let idle = on_turn is None &&
         ms == @signal_desktop.IDLE_WAIT_MS &&
@@ -77,6 +82,11 @@ fn open(
   app : @native.AppContext,
   req : @signal_desktop.WindowRequest,
   live : Map[UInt32, @signal_host.SignalHost],
+  on_window : ((
+    @native.AppContext,
+    @native.NativeWindow,
+    @signal_desktop.WindowRequest,
+  ) -> Unit raise)?,
 ) -> @signal_desktop.NativeWindowOps raise {
   let win = @native.NativeWindow::open(app, {
     title_utf8: @utf8.encode(req.title),
@@ -89,6 +99,7 @@ fn open(
       AuxPanel(owner) => owner
     },
   })
+  errdefer win.destroy()
   let shaper = @native.WinTextShaper::for_window(app, win)
   let driver = req.host.driver()
   driver.set_primary_mod(app.primary_mod())
@@ -100,6 +111,9 @@ fn open(
   let metrics = () => {
     let (w, h, s) = win.metrics()
     (Float::from_int(w) / s, Float::from_int(h) / s, s)
+  }
+  if on_window is Some(f) {
+    f(app, win, req)
   }
   driver.set_surface_host(
     Some(
@@ -154,6 +168,7 @@ pub fn run_signal(
   width~ : Int32 = 900,
   height~ : Int32 = 600,
   on_close? : () -> Bool,
+  on_window? : (@native.AppContext, @native.NativeWindow) -> Unit raise,
   services? : (Int64) -> (() -> Unit, () -> Unit),
 ) -> Unit raise {
   run_signal_windows(
@@ -169,6 +184,7 @@ pub fn run_signal(
       )
       |> ignore
     },
+    on_window=(ctx, win, _) => if on_window is Some(f) { f(ctx, win) },
     services?,
   )
 }

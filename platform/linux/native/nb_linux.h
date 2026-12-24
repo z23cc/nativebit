@@ -35,3 +35,9 @@ extern "C" void nb_linux_publish_fonts(int64_t);
 extern "C" int nb_linux_app_outline(int64_t, const uint16_t *, int, const uint16_t *, int,
                                      const double *, int, int, double *, int);
 extern "C" uint32_t nb_linux_icon(int64_t,const char *,float,uint32_t *);
+
+// Register after install_host_views, before the first placement. The factory
+// returns a fresh unparented GTK widget. GTK takes its floating reference.
+struct _GtkWidget;
+using NbLinuxViewFactory=_GtkWidget *(*)(uint32_t window,uint64_t packed,uint64_t instance,uint32_t style);
+extern "C" int nb_linux_register_view(int64_t app,uint32_t window,const char *,NbLinuxViewFactory);

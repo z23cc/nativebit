@@ -40,6 +40,11 @@ fn main {
     m => {
       m.open(() => counter.host(),width=480,height=320,primary=true,extended_packets=true) |> ignore
     },
+    on_window=(app, win, req) => {
+      guard win.install_host_views(app, req.host.driver(), session=1UL) is Some(_) else {
+        fail("Cannot install GTK host views")
+      }
+    },
     on_turn=m => {
       let slept = turn()
       if !sent {

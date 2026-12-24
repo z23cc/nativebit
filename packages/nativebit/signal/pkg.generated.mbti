@@ -653,6 +653,7 @@ pub fn SceneDriver::needs_frame(Self) -> Bool
 pub fn SceneDriver::new(Graph, viewport_w? : Float, viewport_h? : Float) -> Self
 pub fn SceneDriver::on_action(Self, NodeHandle, () -> Unit, keys? : () -> Array[(UInt32, () -> Unit)], repeat? : (UInt32) -> Bool) -> Bool
 pub fn SceneDriver::on_alt_release(Self, Scope, () -> Unit) -> Bool
+pub fn SceneDriver::on_aux_press(Self, NodeHandle, () -> Unit) -> Bool
 pub fn SceneDriver::on_ax_expand(Self, NodeHandle, (Bool) -> Unit) -> Bool
 pub fn SceneDriver::on_ax_set_range(Self, NodeHandle, (Float) -> Unit) -> Bool
 pub fn SceneDriver::on_ax_step(Self, NodeHandle, (Int32) -> Unit, small? : Float, large? : Float) -> Bool

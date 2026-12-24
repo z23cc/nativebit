@@ -1460,6 +1460,7 @@ pub fn Scene::completed_exit_layers(Self, exit_target? : (StableId) -> StableId?
 pub fn Scene::control_flags_of(Self, StableId) -> UInt32
 pub fn Scene::create_box(Self, UInt64, LayoutStyle, paint? : PaintStyle) -> StableId
 pub fn Scene::create_text(Self, UInt64, LayoutStyle, String, TextStyle, paint? : PaintStyle) -> StableId
+pub fn Scene::detach_only_child(Self, StableId, StableId) -> Bool
 pub fn Scene::dirty_flags(Self) -> UInt32
 pub fn[T : TextLayoutPort] Scene::discard_if_font_epoch_moved(Self, T, UInt32, Float, Float) -> Bool
 pub fn Scene::discard_presented_on_refusal(Self, SubmitResult) -> Unit

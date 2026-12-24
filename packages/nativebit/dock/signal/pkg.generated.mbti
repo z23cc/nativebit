@@ -8,7 +8,7 @@ import {
 }
 
 // Values
-pub fn dock_view(@widgets.Ui, @z23cc/nativebit/signal.Scope, @z23cc/nativebit/signal.NodeHandle, UInt64, @z23cc/nativebit/signal.Signal[DockState], () -> @nativebit.Rect, (String) -> String, (@z23cc/nativebit/signal.Scope, @z23cc/nativebit/signal.NodeHandle, String) -> Unit, group_label? : (String) -> String, pill_tabs? : Bool) -> @z23cc/nativebit/signal.NodeHandle
+pub fn dock_view(@widgets.Ui, @z23cc/nativebit/signal.Scope, @z23cc/nativebit/signal.NodeHandle, UInt64, @z23cc/nativebit/signal.Signal[DockState], () -> @nativebit.Rect, (String) -> String, (@z23cc/nativebit/signal.Scope, @z23cc/nativebit/signal.NodeHandle, String) -> Unit, group_label? : (String) -> String, pill_tabs? : Bool, locked? : () -> Bool, policy? : (String) -> PanelPolicy, on_close? : (String) -> Bool, actions? : (@z23cc/nativebit/signal.Scope, @z23cc/nativebit/signal.NodeHandle, String) -> Unit, narrow_at? : Float, sheet? : @z23cc/nativebit/signal.Signal[@layout.Edge?], screen_origin? : () -> (Float, Float)?, on_tear_out? : (String, Float, Float) -> Unit) -> @z23cc/nativebit/signal.NodeHandle
 
 pub let max_ratio : Double
 
@@ -30,7 +30,9 @@ type DockState
 pub fn DockState::content_bounds(Self, String, @nativebit.Rect) -> @nativebit.Rect?
 pub fn DockState::layout(Self) -> @layout.DockLayout
 pub fn DockState::new(@layout.DockLayout) -> Self
+pub fn DockState::preview_drop(Self, String, @layout.Placement?) -> Self
 pub fn DockState::update(Self, DockEvent) -> Self
+pub fn DockState::zoom(Self, String?) -> Self
 
 pub(all) struct DropTarget {
   group : String
@@ -39,6 +41,12 @@ pub(all) struct DropTarget {
 
 type Panel
 pub fn Panel::new(String, String, (@z23cc/nativebit/signal.Scope, @z23cc/nativebit/signal.NodeHandle) -> Unit) -> Self
+
+pub(all) struct PanelPolicy {
+  close : Bool
+  zoom : Bool
+  hidden : Bool
+}
 
 type PanelRegistry
 pub fn PanelRegistry::can_register(Self, @z23cc/nativebit/signal.Scope, Array[Panel]) -> Bool
@@ -61,6 +69,12 @@ pub using @layout {type DockError}
 pub using @layout {type DockLayout}
 
 pub using @layout {type DockNode}
+
+pub using @layout {type Edge}
+
+pub using @layout {type EdgeDock}
+
+pub using @layout {type Placement}
 
 pub using @layout {type SplitAxis}
 

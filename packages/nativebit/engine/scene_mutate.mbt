@@ -1024,3 +1024,23 @@ pub fn Scene::resolved_icon_id(self : Scene, id : StableId) -> UInt32? {
     _ => None
   }
 }
+
+///|
+/// Unlink the only child without freeing it. The owner must reattach or release it.
+pub fn Scene::detach_only_child(
+  self : Scene,
+  parent : StableId,
+  child : StableId,
+) -> Bool {
+  guard self.is_valid(parent) &&
+    self.is_valid(child) &&
+    self.first_child[parent.idx] == child.idx &&
+    self.next_sibling[child.idx] < 0 &&
+    self.text_slot[parent.idx] != child.idx else {
+    return false
+  }
+  self.first_child[parent.idx] = -1
+  self.parents[child.idx] = -1
+  self.mark_structural_change(parent.idx)
+  true
+}

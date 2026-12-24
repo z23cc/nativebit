@@ -29,7 +29,7 @@ test "a tab dropped on the body of a zoomed group goes last" {
   let (x, y) = center(h.ax("two", Tab(true)).rect)
   let r = h.ax("three", Tab(true)).rect
   h.driver.push_pointer(x, y, Down)
-  h.driver.push_pointer(r.x + 5.0, r.y + 25.0, Move)
-  h.driver.push_pointer(r.x + 5.0, r.y + 25.0, Up)
+  h.driver.push_pointer(r.x + r.w / 2, r.y + 50.0, Move)
+  h.driver.push_pointer(r.x + r.w / 2, r.y + 50.0, Up)
   assert_true(h.tree() is Split(_, _, _, _, Tabs(_, ["three", "two"], _)))
 }

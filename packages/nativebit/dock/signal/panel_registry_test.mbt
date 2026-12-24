@@ -247,7 +247,10 @@ fn DockHarness::check_panel(
     })
     is Some(_),
   )
-  assert_eq(scene.children_ids(parent.id), [body.id()])
+  assert_eq(
+    find_descendant(scene, parent.id, id => id == body.id()),
+    Some(body.id()),
+  )
   assert_eq(self.ax("body \{title}", Group).id, body.id())
   let bounds = self.state.peek().content_bounds(id, self.bounds).unwrap()
   assert_eq(scene.abs_rect(body.id()), Some(bounds))
@@ -277,7 +280,12 @@ test "dock replaces only the affected panel across frames and within one turn" {
   assert_panel_released(dock.left[0])
   h.ax("edit", Tab(true)) |> ignore
   let empty = h.ax("edit", TabPanel)
-  assert_true(h.driver.scene().children_ids(empty.id).is_empty())
+  assert_true(
+    h.driver
+    .scene()
+    .children_ids(h.driver.scene().children_ids(empty.id)[0])
+    .is_empty(),
+  )
   let second = sc.child()
   assert_true(
     registry.register(second, [dock.body("edit", "Second", dock.left)]),
@@ -307,17 +315,19 @@ test "dock replaces only the affected panel across frames and within one turn" {
 }
 
 ///|
-test "tab selection and registry owner disposal release mounted panel scopes and nodes" {
+test "selection retains hidden panel scopes until the registry owner goes away" {
   let dock = PanelDock::new()
   let h = dock.h
   h.state.set(h.state.peek().update(Select("preview")))
   h.frame()
   assert_eq(dock.left.length(), 2)
-  assert_panel_released(dock.left[0])
+  assert_true(dock.left[0].is_alive())
+  assert_false(h.driver.focus_id(dock.left[0].id()))
   h.check_panel("preview", "Preview", dock.left[1])
   assert_eq(dock.registry.title("edit"), "Editor")
   dock.owner.dispose()
   h.frame()
+  assert_panel_released(dock.left[0])
   assert_panel_released(dock.left[1])
   assert_panel_released(dock.right[0])
   assert_false(dock.first.is_disposed())

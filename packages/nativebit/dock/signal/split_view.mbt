@@ -97,20 +97,28 @@ fn button(
   sc : @sg.Scope,
   parent : @sg.NodeHandle,
   layout : () -> @engine.LayoutStyle,
-  glyph : String,
+  glyph : () -> String,
   label : () -> String,
   enabled : () -> Bool,
   action : () -> Unit,
+  expanded? : () -> Bool,
 ) -> Unit {
   let node = box(ui, sc, parent, layout)
   interactive(ui, node, enabled)
-  ui.driver.set_ax_role(node, Some(Button)) |> ignore
-  sc.effect(() => ui.driver.set_ax_label(node, label()) |> ignore)
+  sc.effect(() => {
+    let role : @sg.AxRole = if expanded is Some(read) {
+      Disclosure(read())
+    } else {
+      Button
+    }
+    ui.driver.set_ax_role(node, Some(role)) |> ignore
+    ui.driver.set_ax_label(node, label()) |> ignore
+  })
   ui.driver.on_action(node, action, keys=() => {
     [(@engine.chord_key(0U, @engine.vk_return), action)]
   })
   |> ignore
-  let text = ui.text(sc, node, () => glyph, size=12.0, wrap=false, color=p => {
+  let text = ui.text(sc, node, glyph, size=12.0, wrap=false, color=p => {
     if enabled() {
       p.text_primary
     } else {
@@ -141,10 +149,28 @@ pub fn split_view(
   on_resize : (Double) -> Unit,
   label~ : String = "Pane divider",
 ) -> SplitPane {
+  split(ui, sc, parent, key, axis, ratio, bounds, on_resize, label, false)
+}
+
+///|
+fn split(
+  ui : @widgets.Ui,
+  sc : @sg.Scope,
+  parent : @sg.NodeHandle,
+  key : UInt64,
+  axis : SplitAxis,
+  ratio : () -> Double,
+  bounds : () -> @nb.Rect,
+  on_resize : (Double) -> Unit,
+  label : String,
+  edge : Bool,
+) -> SplitPane {
   let horizontal = axis == Horizontal
   let clamp = (v : Double) => {
     if v.is_nan() {
       0.5
+    } else if edge {
+      v.clamp(min=0.0, max=1.0)
     } else {
       v.clamp(min=min_ratio, max=max_ratio)
     }
@@ -188,7 +214,7 @@ pub fn split_view(
       sc,
       handle,
       () => part(false),
-      glyph,
+      () => glyph,
       () => "\{direction} first pane, \{label}",
       () => next() != value(),
       () => on_resize(next()),

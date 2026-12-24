@@ -16,6 +16,21 @@ fn DockHarness::new(
     Tabs("right", ["three"], Some("three")),
   ),
   pill_tabs~ : Bool = false,
+  locked~ : () -> Bool = () => false,
+  policy~ : (String) -> @signal.PanelPolicy = _ => {
+    close: false,
+    zoom: true,
+    hidden: false,
+  },
+  on_close~ : (String) -> Bool = _ => true,
+  narrow_at~ : Float = 0,
+  setup? : (@sg.Scope) -> Unit,
+  content? : (@widgets.Ui, @sg.Scope, @sg.NodeHandle, String) -> Unit,
+  actions? : (@sg.Scope, @sg.NodeHandle, String) -> Unit,
+  area? : () -> @nb.Rect,
+  layered~ : Bool = false,
+  screen_origin~ : () -> (Float, Float)? = () => None,
+  on_tear_out? : (String, Float, Float) -> Unit,
 ) -> DockHarness raise {
   let bounds = @nb.Rect::new(0.0, 0.0, 480.0, 240.0)
   let driver = @sg.SceneDriver::new(
@@ -23,15 +38,18 @@ fn DockHarness::new(
     viewport_w=bounds.w,
     viewport_h=bounds.h,
   )
-  let root = driver
-    .mount_root(
-      1UL,
-      layout=@engine.LayoutStyle::default()
-        .with_w(Pt(bounds.w))
-        .with_h(Pt(bounds.h)),
-    )
-    .unwrap()
+  let layout = @engine.LayoutStyle::default()
+    .with_w(Pt(bounds.w))
+    .with_h(Pt(bounds.h))
+  let root = (if layered {
+    driver.mount_layered_root(1UL, layout~)
+  } else {
+    driver.mount_root(1UL, layout~)
+  }).unwrap()
   let sc = driver.root_scope()
+  if setup is Some(f) {
+    f(sc)
+  }
   let palette = @widgets.Palette::dark()
   let ui = @widgets.Ui::new(driver, sc, palette~)
   let state = sc.signal(@signal.DockState::new(@layout.DockLayout::new(tree)))
@@ -41,9 +59,13 @@ fn DockHarness::new(
     root,
     2UL,
     state,
-    () => bounds,
+    area.unwrap_or(() => bounds),
     tab => tab,
     (child, parent, tab) => {
+      if content is Some(f) {
+        f(ui, child, parent, tab)
+        return
+      }
       let body = ui.surface(child, parent, layout={
         ..@engine.LayoutStyle::default(),
         flex_grow: 1.0,
@@ -53,6 +75,13 @@ fn DockHarness::new(
       driver.set_ax_label(body, "body \{tab}") |> ignore
     },
     pill_tabs~,
+    locked~,
+    policy~,
+    on_close~,
+    narrow_at~,
+    screen_origin~,
+    on_tear_out?,
+    actions?,
   )
   |> ignore
   let h = { driver, state, bounds, palette, }
@@ -111,6 +140,7 @@ fn DockHarness::ax(
     let rec = 32 + 72 * i
     let flags = word(rec + 56)
     let actual : @sg.AxRole = match word(rec + 12) {
+      27U => Disclosure((flags & 256U) != 0U)
       28U =>
         Slider(Float::from_int(word(rec + 60).reinterpret_as_int()) / 10000.0)
       1U => Group
@@ -393,7 +423,7 @@ test "same-group drops count the insertion slot after removing the source" {
 }
 
 ///|
-test "the empty group placeholder accepts a tab and moves to the vacated group" {
+test "the empty group placeholder accepts a tab and prunes the vacated group" {
   let h = DockHarness::new(
     tree=Split(
       "main",
@@ -414,19 +444,9 @@ test "the empty group placeholder accepts a tab and moves to the vacated group" 
   h.pointer(Down, x, y)
   h.pointer(Move, tx, ty)
   h.pointer(Up, tx, ty)
-  assert_eq(
-    h.tree(),
-    Split(
-      "main",
-      Horizontal,
-      0.5,
-      Tabs("left", [], None),
-      Tabs("right", ["one"], Some("one")),
-    ),
-  )
-  assert_true(placeholder("left") is Some(_))
+  assert_eq(h.tree(), Tabs("right", ["one"], Some("one")))
+  assert_eq(placeholder("left"), None)
   assert_eq(placeholder("right"), None)
-  assert_true(h.ax("one", Tab(true)).rect.x > x)
 }
 
 ///|

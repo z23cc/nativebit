@@ -3,9 +3,7 @@
 /// which node, against which accepted frame.
 ///
 /// It never records text, key codes, coordinates or payloads. An event in a subtree with the control
-/// flag `ctrl_secret_input` is recorded without `target` and `key`. The input paths see a `None` hook
-/// until `InputTrace::attach` builds one, so an application that never attaches links none of the
-/// code below and records nothing.
+/// flag `ctrl_secret_input` is recorded without `target` and `key`. Input recording only runs while attached.
 ///
 /// Recording and reading leave the scene and the graph alone: nothing here is a `Signal` or asks
 /// for a frame. A reader compares `InputTrace::revision`.
@@ -65,10 +63,96 @@ pub struct TraceEvent {
 }
 
 ///|
-/// What the input paths call while a trace is attached.
+/// Optional input observers share one dispatch hook.
 priv struct TraceHook {
+  listeners : InputListeners
   pointer : (@engine.PointerPhase, @engine.PointerButton, Float, Float) -> Unit
   node : (TraceKind, @engine.StableId) -> Unit
+}
+
+///|
+priv struct InputListeners {
+  mut recording : InputTrace?
+  aux : Map[UInt64, () -> Unit]
+}
+
+///|
+fn SceneDriver::listeners(self : SceneDriver) -> InputListeners {
+  if self.trace is Some(h) {
+    return h.listeners
+  }
+  let listeners : InputListeners = { recording: None, aux: Map([]), }
+  self.trace = Some({
+    listeners,
+    node: (kind, id) => if listeners.recording is Some(r) { r.record(kind, id) },
+    pointer: (phase, button, x, y) => {
+      if listeners.recording is Some(r) {
+        match phase {
+          Down => r.record(PointerDown, self.hit_accepted(x, y, false))
+          Up => r.record(PointerUp, self.hit_accepted(x, y, false))
+          Move | Cancel =>
+            // Without a press a Move is a hover and a Cancel ends nothing.
+            if button is Primary && self.pointer is Some(s) {
+              let id = match s {
+                { text: Some(t), .. } => t.id
+                { drag: Some(g), .. } => g.id
+                _ => s.click
+              }
+              r.record(
+                if phase is Move {
+                  PointerMove
+                } else {
+                  PointerCancel
+                },
+                id,
+              )
+            }
+        }
+      }
+      if button is Aux && phase is Down {
+        let id = self.hit_accepted(x, y, true)
+        if listeners.aux.get(pack_id(id)) is Some(f) &&
+          !self.is_hidden(id) &&
+          !(self.layers is Some(l) && !l.eligible(id)) {
+          f()
+        }
+      }
+    },
+  })
+  listeners
+}
+
+///|
+fn SceneDriver::prune_listeners(self : SceneDriver) -> Unit {
+  if self.trace is Some({ listeners, .. }) &&
+    listeners.recording is None &&
+    listeners.aux.is_empty() {
+    self.trace = None
+  }
+}
+
+///|
+/// Middle button press on the accepted action target.
+pub fn SceneDriver::on_aux_press(
+  self : SceneDriver,
+  node : NodeHandle,
+  f : () -> Unit,
+) -> Bool {
+  guard physical_equal(node.scene(), self.scene) && node.is_alive() else {
+    return false
+  }
+  let hooks = self.listeners()
+  let id = pack_id(node.id())
+  if !hooks.aux.contains(id) {
+    node
+    .scope()
+    .on_cleanup(() => {
+      hooks.aux.remove(id)
+      self.prune_listeners()
+    })
+  }
+  hooks.aux[id] = f
+  true
 }
 
 ///|
@@ -109,36 +193,13 @@ pub fn InputTrace::new(
 pub fn InputTrace::attach(self : InputTrace) -> Bool {
   guard self.scope is None else { return true }
   let d = self.driver
-  guard d.trace is None && !d.root_scope.is_disposed() else { return false }
+  guard !d.root_scope.is_disposed() && d.listeners().recording is None else {
+    return false
+  }
   let scope = d.root_scope.child()
   self.scope = Some(scope)
   scope.on_cleanup(() => self.detach())
-  d.trace = Some({
-    pointer: (phase, button, x, y) => {
-      match phase {
-        Down => self.record(PointerDown, d.hit_accepted(x, y, false))
-        Up => self.record(PointerUp, d.hit_accepted(x, y, false))
-        Move | Cancel =>
-          // Without a press a Move is a hover and a Cancel ends nothing.
-          if button is Primary && d.pointer is Some(s) {
-            let id = match s {
-              { text: Some(t), .. } => t.id
-              { drag: Some(g), .. } => g.id
-              _ => s.click
-            }
-            self.record(
-              if phase is Move {
-                PointerMove
-              } else {
-                PointerCancel
-              },
-              id,
-            )
-          }
-      }
-    },
-    node: (kind, id) => self.record(kind, id),
-  })
+  d.listeners().recording = Some(self)
   true
 }
 
@@ -147,7 +208,8 @@ pub fn InputTrace::attach(self : InputTrace) -> Bool {
 pub fn InputTrace::detach(self : InputTrace) -> Unit {
   guard self.scope is Some(scope) else { return }
   self.scope = None
-  self.driver.trace = None
+  self.driver.listeners().recording = None
+  self.driver.prune_listeners()
   self.clear()
   scope.dispose()
 }

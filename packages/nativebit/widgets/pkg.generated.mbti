@@ -1341,6 +1341,13 @@ pub struct ToolbarItem {
 }
 pub fn ToolbarItem::new(UInt64, String, () -> Unit, glyph? : String, enabled? : () -> Bool, separator_before? : Bool, checked? : () -> Bool) -> Self
 
+pub struct TourStep {
+  target : @signal.NodeHandle
+  title : String
+  text : String
+}
+pub fn TourStep::new(@signal.NodeHandle, String, String) -> Self
+
 #derive(Eq, @debug.Debug)
 pub(all) enum TreeBranch {
   Leaf
@@ -1539,6 +1546,7 @@ pub fn Ui::toggle_group(Self, @signal.Scope, @signal.NodeHandle, UInt64, String,
 pub fn Ui::toggle_switch(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Bool, () -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::toolbar(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Array[ToolbarItem]], enabled? : () -> Bool, vertical? : Bool, more_label? : String) -> @signal.NodeHandle
 pub fn Ui::tooltip(Self, @signal.Scope, UInt64, @signal.NodeHandle, () -> String, when? : () -> Bool, width? : Float) -> Unit
+pub fn Ui::tour(Self, @signal.Scope, UInt64, () -> Array[TourStep], @signal.Signal[Int32?], on_missing? : (Int32) -> Unit, locked? : Bool) -> Bool
 pub fn Ui::transition(Self, @signal.NodeHandle, @signal.WorkbenchExt, Array[@engine.SpringSpec]) -> Bool
 pub fn Ui::tree(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[TreeItem], () -> UInt64, on_select? : (UInt64) -> Unit, on_expand? : (UInt64) -> Unit, on_collapse? : (UInt64) -> Unit, enabled? : () -> Bool, width_pt? : Float, indent_pt? : Float, initial_active? : UInt64) -> @signal.NodeHandle
 pub fn Ui::tree_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[TreeItem], () -> UInt64, viewport_h~ : Double, on_select? : (UInt64) -> Unit, on_expand? : (UInt64) -> Unit, on_collapse? : (UInt64) -> Unit, enabled? : () -> Bool, indent_pt? : Float, initial_active? : UInt64, overscan? : Int32, stride? : Int32) -> @signal.VirtualListHandle
@@ -1661,6 +1669,7 @@ pub enum WidgetText {
   CurrentPageNumber(Int32)
   PagePosition(Int32, Int32)
   StepPosition(Int32, Int32)
+  SkipTour
   CurrentStep(String)
   DoneStep(String)
   ErrorStep(String)

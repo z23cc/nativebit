@@ -276,5 +276,6 @@
   "StepPosition": "שלב {index} מתוך {count}",
   "CurrentStep": "{name}، השלב הנוכחי",
   "DoneStep": "{name}، הושלם",
-  "ErrorStep": "{name}، שגיאה"
+  "ErrorStep": "{name}، שגיאה",
+  "SkipTour": "דילוג"
 }

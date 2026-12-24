@@ -300,5 +300,6 @@
   "StepPosition": "الخطوة {index} من {count}",
   "CurrentStep": "{name}، الخطوة الحالية",
   "DoneStep": "{name}، مكتملة",
-  "ErrorStep": "{name}، خطأ"
+  "ErrorStep": "{name}، خطأ",
+  "SkipTour": "تخطي"
 }

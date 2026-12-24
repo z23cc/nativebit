@@ -260,5 +260,6 @@
   "StepPosition": "第 {index} 步，共 {count} 步",
   "CurrentStep": "{name}，当前步骤",
   "DoneStep": "{name}，已完成",
-  "ErrorStep": "{name}，有错误"
+  "ErrorStep": "{name}，有错误",
+  "SkipTour": "跳过"
 }

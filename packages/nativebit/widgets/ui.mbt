@@ -395,6 +395,7 @@ pub enum WidgetText {
   CurrentPageNumber(Int32)
   PagePosition(Int32, Int32)
   StepPosition(Int32, Int32)
+  SkipTour
   CurrentStep(String)
   DoneStep(String)
   ErrorStep(String)

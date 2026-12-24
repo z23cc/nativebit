@@ -4,7 +4,9 @@
 #include "nb_pdf.h"
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <memory>
@@ -58,6 +60,41 @@ struct Queue {
   std::deque<Job> pending;
   bool closed = false;
 };
+// The parser's globals go away when the process exits. A worker has to be out of
+// the parser by then, or it reads them after their destructors.
+struct Exit {
+  std::mutex lock;
+  std::condition_variable change;
+  int busy = 0;
+  bool closing = false;
+  // Does not return once the process exits.
+  void enter() {
+    std::unique_lock<std::mutex> held(lock);
+    change.wait(held, [&] { return !closing; });
+    ++busy;
+  }
+  void leave() {
+    std::lock_guard<std::mutex> held(lock);
+    --busy;
+    change.notify_all();
+  }
+};
+// Never destroyed, since stopped workers wait on it.
+Exit &exiting() {
+  static auto state = new Exit;
+  return *state;
+}
+void finish_workers() {
+  auto &e = exiting();
+  std::unique_lock<std::mutex> held(e.lock);
+  e.closing = true;
+  // A page takes milliseconds. A stuck file must not keep the app from quitting.
+  e.change.wait_for(held, std::chrono::seconds(2), [&] { return !e.busy; });
+}
+struct Busy {
+  Busy() { exiting().enter(); }
+  ~Busy() { exiting().leave(); }
+};
 struct Ticket {
   std::shared_ptr<Answer> answer = std::make_shared<Answer>();
   std::shared_ptr<Queue> owner;
@@ -66,18 +103,25 @@ template <class Reader>
 void work(std::shared_ptr<Queue> queue, std::shared_ptr<Answer> first, std::vector<uint8_t> bytes,
           std::string password) {
   try {
+    Busy busy;
     Reader doc;
     doc.open(*first, bytes, password);
     std::fill(password.begin(), password.end(), '\0');
     password.clear();
     first->status = static_cast<int>(first->data.size());
     for (;;) {
-      std::unique_lock<std::mutex> held(queue->lock);
-      queue->wake.wait(held, [&] { return queue->closed || !queue->pending.empty(); });
-      if (queue->closed) return;
-      auto job = queue->pending.front();
-      queue->pending.pop_front();
-      held.unlock();
+      Job job{};
+      exiting().leave();
+      {
+        std::unique_lock<std::mutex> held(queue->lock);
+        queue->wake.wait(held, [&] { return queue->closed || !queue->pending.empty(); });
+        if (!queue->closed) {
+          job = queue->pending.front();
+          queue->pending.pop_front();
+        }
+      }
+      exiting().enter();
+      if (!job.answer) return;
       auto &a = *job.answer;
       if (a.cancelled) continue;
       try {
@@ -104,6 +148,8 @@ void work(std::shared_ptr<Queue> queue, std::shared_ptr<Answer> first, std::vect
 template <class Reader>
 static int64_t start_pdf(const uint8_t *data, int32_t n, const uint8_t *secret, int32_t length) {
   if (n < 1 || n > 67108864 || length < 0 || length > 4096) return 0;
+  static const bool registered = !std::atexit(finish_workers);
+  if (!registered) return 0;
   try {
     auto t = std::make_unique<Ticket>();
     t->owner = std::make_shared<Queue>();

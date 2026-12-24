@@ -222,5 +222,9 @@ int main() {
   auto pending = nb_pdf_request(doc, 1, 2048, 1024);
   nb_pdf_drop(pending);
   nb_pdf_drop(doc);
+  // The process exits while a worker draws.
+  auto busy = load(example());
+  assert(wait_pdf(busy) > 0);
+  for (int i = 0; i < 8; i++) assert(nb_pdf_request(busy, 1, 2048, 2048 / 2));
   puts("PDF_READER_PASS");
 }

@@ -151,7 +151,7 @@ fn code_box(code : Int32, s : Double) -> Box raise MathError {
 
 ///|
 /// The glyph for `code` at least `size` em long, upright or `wide`: the first that is long enough,
-/// else one put together, else the longest.
+/// else one put together, else the longest. A mark that has no parts is at most that long.
 fn grown(
   code : Int32,
   size : Double,
@@ -171,13 +171,18 @@ fn grown(
       box
     }
   }
+  if wide && growth.parts.is_empty() {
+    // A hat or a tilde stays within what is under it.
+    let fits = growth.sizes.filter(one => one.1 * s <= size)
+    return fits.last().map_or(glyph_box(g, s), whole)
+  }
   for one in growth.sizes {
     if one.1 * s >= size {
       return whole(one)
     }
   }
   if growth.parts.is_empty() {
-    return growth.sizes.last().map_or(glyph_box(g, s), whole)
+    return glyph_box(growth.sizes.last().map_or(g, one => one.0), s)
   }
   let want = size / s
   // The length with as few overlaps as may be, and how much each round of extenders adds.

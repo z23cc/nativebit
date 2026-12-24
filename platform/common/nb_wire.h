@@ -39,9 +39,10 @@
 #define NB_CAP_STROKES (1U << 8)
 #define NB_CAP_TURN (1U << 9)
 #define NB_CAP_SHADOW (1U << 10)
+#define NB_CAP_GROUP (1U << 11)
 #define NB_CAP_ALL                                                                        \
   (NB_CAP_ROUNDED_CLIP | NB_CAP_R8_ICON_ATLAS | NB_CAP_OFFSCREEN_SURFACE | NB_CAP_BOX_FILL | \
-   NB_CAP_INK_FILL | NB_CAP_SURFACE_TILE | NB_CAP_BACKDROP_BLUR | NB_CAP_STROKES | NB_CAP_TURN | NB_CAP_SHADOW)
+   NB_CAP_INK_FILL | NB_CAP_SURFACE_TILE | NB_CAP_BACKDROP_BLUR | NB_CAP_STROKES | NB_CAP_TURN | NB_CAP_SHADOW | NB_CAP_GROUP)
 #define NB_EXT_ROUNDED_CLIP 1U
 #define NB_EXT_ICON_QUAD 2U
 #define NB_EXT_SURFACE_QUAD 3U
@@ -50,6 +51,7 @@
 #define NB_EXT_STROKES 7U
 #define NB_EXT_TURN 8U
 #define NB_EXT_SHADOW 9U
+#define NB_EXT_GROUP 10U
 #define NB_MAX_TURN_DEPTH 4
 #define NB_FILL_LINEAR 0U
 #define NB_FILL_RADIAL 1U
@@ -287,6 +289,17 @@ static inline void nb_shadow_instance(NbQuad *q, const uint32_t p[10]) {
   q->reserved = (p[0] & ~1U) | p[1]; // Low mantissa bit carries inset.
   q->fill_rgba = 0;
   q->border_rgba = 0;
+}
+
+// PUSH_CLIP with its original box, left/top/right/bottom fades and group opacity.
+static inline int nb_wire_group(const uint32_t p[10]) {
+  float v[9];
+  memcpy(v, p, sizeof(v));
+  for (int i = 0; i < 4; ++i) {
+    if (!(v[i] >= -16777216 && v[i] <= 16777216 &&
+          v[i + 4] >= 0 && v[i + 4] <= v[2 + i % 2] * 0.5f)) return 0;
+  }
+  return v[2] > 0 && v[3] > 0 && v[8] >= 0 && v[8] <= 1 && !p[9];
 }
 
 // `p` of an NB_EXT_TURN on a PUSH_CLIP: what is drawn up to its POP_CLIP is in flat pixels, and

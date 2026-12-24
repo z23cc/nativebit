@@ -113,6 +113,8 @@ pub let ext_kind_backdrop_blur : UInt32
 
 pub let ext_kind_fill_quad : UInt32
 
+pub let ext_kind_group : UInt32
+
 pub let ext_kind_icon_quad : UInt32
 
 pub let ext_kind_rounded_clip : UInt32
@@ -158,6 +160,8 @@ pub let host_cap_all : UInt32
 pub let host_cap_backdrop_blur : UInt32
 
 pub let host_cap_box_fill : UInt32
+
+pub let host_cap_group : UInt32
 
 pub let host_cap_ink_fill : UInt32
 
@@ -979,6 +983,16 @@ pub(all) enum GridTrack {
   MinMax(Float, Float)
 }
 
+#derive(Eq, @debug.Debug)
+pub struct Group {
+  opacity : Float
+  left : Float
+  top : Float
+  right : Float
+  bottom : Float
+}
+pub fn Group::new(opacity? : Float, left_pt? : Float, top_pt? : Float, right_pt? : Float, bottom_pt? : Float) -> Self
+
 pub struct HostBox {
   node : StableId
   command : Int32
@@ -1666,6 +1680,7 @@ pub fn Scene::set_fill_motion(Self, StableId, FillMotion?) -> Bool
 pub fn Scene::set_focus_group(Self, StableId, UInt32) -> Bool
 pub fn Scene::set_focus_hidden(Self, StableId, Bool) -> Unit
 pub fn Scene::set_focus_scope(Self, StableId, UInt32) -> Bool
+pub fn Scene::set_group(Self, StableId, Group) -> Bool
 pub fn Scene::set_keymap(Self, StableId, Array[UInt32], Array[UInt32]) -> Bool
 pub fn Scene::set_layout(Self, StableId, LayoutStyle) -> Bool
 pub fn Scene::set_layout_rect(Self, StableId, LayoutRect) -> Unit
@@ -1857,6 +1872,7 @@ pub(all) enum SidecarEntry {
   Strokes(UInt32, StrokePlace, StrokeRun)
   BackdropBlur(UInt32, BackdropBlur)
   ShadowLayer(UInt32, Float, Bool)
+  Group(UInt32, FixedArray[Float])
   Turn(UInt32, PacketTurn)
 }
 

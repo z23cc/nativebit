@@ -86,7 +86,7 @@ static inline int nb_clip_push(NbClipUniform *c, const NbCmdWire *cmd, const NbS
     t->clip[3] = w.clip_y + w.clip_h;
     c->turns++;
   } else {
-    if (entry != NULL) {
+    if (entry != NULL && entry->kind == NB_EXT_ROUNDED_CLIP) {
       const uint32_t at = 4U * c->count;
       c->owners = (c->owners & ~(15U << at)) | (c->turns << at);
       memcpy(c->rects[c->count], entry->p, sizeof(c->rects[0]));

@@ -255,7 +255,7 @@ function readActions(readJson) {
  * `debugGlobal` names a window property that exposes the handle until disposal.
  */
 export async function startApp(canvas, mirror, wasmURL, {
-  forceTextarea = false, initArgs = [], setup, debugGlobal, pastePng,
+  forceTextarea = false, initArgs = [], setup, debugGlobal, pastePng, boxEffects,
 } = {}) {
   const view = canvas.ownerDocument.defaultView;
   const actionInspection = actionInspections.get(canvas);
@@ -305,7 +305,7 @@ export async function startApp(canvas, mirror, wasmURL, {
   }
   const fonts = canvas.ownerDocument.fonts;
   const shaper = createShaper();
-  const renderer = createRenderer(canvas, shaper, () => wasm && wake());
+  const renderer = createRenderer(canvas, shaper, () => wasm && wake(), boxEffects);
   let input, clipboard;
 
   function size() {

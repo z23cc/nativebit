@@ -31,7 +31,7 @@ constexpr DXGI_FORMAT kColor = DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
 
 // Those after PipelineCount draw the box of Quad. The shader of Backdrop is not in `pixels`.
 enum Pipeline : unsigned {
-  Quad, Glyph, Icon, Surface, Fill, GlyphFill, Stroke, PipelineCount, Hole, Backdrop
+  Quad, Glyph, Icon, Surface, Fill, GlyphFill, Stroke, PipelineCount, Hole, Backdrop, BeginGroup, EndGroup
 };
 
 struct DrawInstance {
@@ -589,6 +589,11 @@ float4 sample_surface(float2 uv, Instance q) {
 }
 float4 ps_surface(Varying input) : SV_Target {
   Instance q = instances[input.index];
+  if (q.mode == 3u) {
+    float2 d = input.pos.xy - q.rect.xy;
+    float4 mask = saturate(float4(d, q.rect.zw - d) / max(q.radii, 0.00001));
+    return image.Load(int3(input.pos.xy, 0)) * clip_mask(input.pos.xy) * (q.opacity * min(mask.x, mask.z) * min(mask.y, mask.w));
+  }
   float2 p = to_flat(input.pos.xy, turn_count);
   float edge = distance_to_rect(p, q.rect, q.radii) * edge_scale(p, q.rect, q.radii, turn_count);
   float coverage = box_part(saturate(0.5 - edge), q.rect.zw, turn_count) * clip_mask(input.pos.xy);
@@ -898,6 +903,7 @@ int32_t validate(const uint8_t *base, int32_t base_len, const uint8_t *extra, in
   uint32_t next_stop = 0;
   uint32_t frame_strokes = 0;
   NbBlurBudget blur_budget{};
+  uint32_t grouped = 0, groups = 0;
   uint32_t clip_kinds[kMaxClipDepth]{}; // of the entry on each, 0 without one
   uint64_t next_quad = 0;
   const auto count = packet.sidecar.entry_count;
@@ -916,6 +922,7 @@ int32_t validate(const uint8_t *base, int32_t base_len, const uint8_t *extra, in
     } else if (cmd.tag == NB_CMD_POP_CLIP) {
       --depth;
       rounded -= clip_kinds[depth] == NB_EXT_ROUNDED_CLIP ? 1U : 0U;
+      grouped -= clip_kinds[depth] == NB_EXT_GROUP ? 1U : 0U;
       turned -= clip_kinds[depth] == NB_EXT_TURN ? 1U : 0U;
     }
     if (!has_entry) {
@@ -992,7 +999,7 @@ int32_t validate(const uint8_t *base, int32_t base_len, const uint8_t *extra, in
       caps |= NB_CAP_BACKDROP_BLUR;
       const bool one = cmd.tag == NB_CMD_DRAW_QUAD_RANGE && cmd.w2 == 1;
       const auto q = one ? record<NbQuad>(packet.quads, cmd.w1) : NbQuad{};
-      if (q.w <= 0.0f || q.h <= 0.0f || turned != 0 ||
+      if (q.w <= 0.0f || q.h <= 0.0f || grouped || turned != 0 ||
           nb_check_backdrop_blur(&entry, &h, &blur_budget) == 0) {
         return NB_SUBMIT_UNSUPPORTED_FEATURE;
       }
@@ -1005,6 +1012,12 @@ int32_t validate(const uint8_t *base, int32_t base_len, const uint8_t *extra, in
       if (!nb_wire_shadow(entry.p, &q)) return NB_SUBMIT_UNSUPPORTED_FEATURE;
       break;
     }
+    case NB_EXT_GROUP:
+      caps |= NB_CAP_GROUP;
+      if (cmd.tag != NB_CMD_PUSH_CLIP || grouped || turned || ++groups > 4 ||
+          !nb_wire_group(entry.p)) return NB_SUBMIT_UNSUPPORTED_FEATURE;
+      ++grouped;
+      break;
     case NB_EXT_TURN: {
       caps |= NB_CAP_TURN;
       NbTurnWire turn;
@@ -1498,6 +1511,9 @@ bool prepare_draws(NbWinAppContext *app, const Packet &p, FrameDraws &frame,
   auto &d = *app->d3d;
   D3D11_RECT scissors[kMaxClipDepth + 1]{
       {0, 0, static_cast<LONG>(p.header.viewport_w_px), static_cast<LONG>(p.header.viewport_h_px)}};
+  size_t group_depth = 0;
+  NbClipUniform group_parent{};
+  DrawInstance group{};
   NbClipMark marks[kMaxClipDepth]{};
   size_t depth = 0;
   NbClipUniform clip{};
@@ -1518,13 +1534,30 @@ bool prepare_draws(NbWinAppContext *app, const Packet &p, FrameDraws &frame,
       scissors[depth + 1] = clip.turns != 0 && e.kind != NB_EXT_TURN
                                 ? scissors[depth]
                                 : intersect_scissor(scissors[depth], cmd);
+      const auto &box = scissors[depth + 1];
+      if (e.kind == NB_EXT_GROUP && box.right > box.left && box.bottom > box.top) {
+        group_depth = depth + 1;
+        group_parent = clip;
+        std::memcpy(&group.quad.x, e.p, sizeof(float) * 4);
+        std::memcpy(&group.quad.r_tl, e.p + 4, sizeof(float) * 4);
+        group.opacity = read_wire<float>(e.p + 8);
+        group.mode = 3;
+        frame.batches.push_back({{}, box, clip, 0, 0, BeginGroup, 0});
+      }
       marks[depth++] = nb_clip_mark(&clip);
+      if (depth == group_depth) clip = {};
       if (nb_clip_push(&clip, &cmd, e.kind != 0 ? &e : nullptr) == 0) {
         scissors[depth].right = scissors[depth].left;
       }
       continue;
     }
     if (cmd.tag == NB_CMD_POP_CLIP) {
+      if (depth == group_depth) {
+        group_depth = 0;
+        clip = group_parent;
+        frame.instances.push_back(group);
+        batch_draw(frame, frame.instances.size() - 1, EndGroup, {}, scissors[depth], clip);
+      }
       nb_clip_pop(&clip, &marks[--depth]);
       continue;
     }
@@ -1787,7 +1820,7 @@ bool capture(NbWinAppContext *app, const Packet &p, nb_damage::Frame &next) {
   // A blur reads the pixels around its panel, which a partial repaint does not have. What changed in a
   // turned group is not where its boxes say.
   if (!nb_damage::bounded(p.header) ||
-      (p.sidecar.required_caps & (NB_CAP_OFFSCREEN_SURFACE | NB_CAP_BACKDROP_BLUR | NB_CAP_TURN)))
+      (p.sidecar.required_caps & (NB_CAP_OFFSCREEN_SURFACE | NB_CAP_BACKDROP_BLUR | NB_CAP_TURN | NB_CAP_GROUP)))
     return false;
   next.header = p.header;
   next.font_epoch = nb_win_dwrite_font_epoch_locked(app);
@@ -1889,6 +1922,18 @@ int32_t render(NbWinAppContext *app, Target &target, const Packet &p,
     auto *instance_view = d.instances.view.Get();
     ID3D11ShaderResourceView *const tables[]{instance_view, nullptr, d.strokes.view.Get()};
     ctx->VSSetShaderResources(0, 3, tables);
+    Target scratch{};
+    ComPtr<ID3D11ShaderResourceView> group_image;
+    if ((p.sidecar.required_caps & NB_CAP_GROUP) != 0U) {
+      D3D11_SHADER_RESOURCE_VIEW_DESC srv{};
+      srv.Format = kColor;
+      srv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+      srv.Texture2D.MipLevels = 1;
+      if (SUCCEEDED(make_target(d.device.Get(), target.width, target.height,
+                                D3D11_BIND_SHADER_RESOURCE, scratch))) {
+        d.device->CreateShaderResourceView(scratch.texture.Get(), &srv, group_image.GetAddressOf());
+      }
+    }
     for (const auto &batch : frame.batches) {
       auto scissor = batch.scissor;
       if (partial) {
@@ -1899,7 +1944,24 @@ int32_t render(NbWinAppContext *app, Target &target, const Packet &p,
         if (scissor.left >= scissor.right || scissor.top >= scissor.bottom) continue;
       }
       auto *image = batch.view.Get();
-      const Pipeline shape = batch.pipeline < PipelineCount ? batch.pipeline : Quad;
+      if (batch.pipeline == BeginGroup) {
+        if (group_image) {
+          ID3D11ShaderResourceView *none = nullptr;
+          ctx->PSSetShaderResources(1, 1, &none);
+          auto *view = scratch.rtv.Get();
+          const float clear[4]{};
+          ctx->ClearRenderTargetView(view, clear);
+          ctx->OMSetRenderTargets(1, &view, nullptr);
+        }
+        continue;
+      }
+      if (batch.pipeline == EndGroup) {
+        if (!group_image) continue;
+        aim();
+        image = group_image.Get();
+      }
+      const Pipeline shape = batch.pipeline == EndGroup ? Surface :
+                             batch.pipeline < PipelineCount ? batch.pipeline : Quad;
       const auto &shaders = d.shaders[batch.clip.turns != 0U ? 1 : 0];
       auto *pixels = shaders.pixels[shape].Get();
       if (batch.pipeline == Backdrop && !frame.blurs[batch.fill].steps.empty()) {

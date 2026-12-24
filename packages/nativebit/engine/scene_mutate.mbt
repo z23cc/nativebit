@@ -910,6 +910,9 @@ fn Scene::settle_ext_nodes(self : Scene) -> Unit {
     }
     return
   }
+  if ext.groups is Some(g) && (g.prune)(self) {
+    ext.groups = None
+  }
   ext.fill_motions.retain((pk, _) => self.is_valid(unpack_stable_id(pk)))
   for pk, _ in ext.icon_sources {
     let id = unpack_stable_id(pk)

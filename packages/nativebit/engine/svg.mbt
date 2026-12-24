@@ -536,6 +536,7 @@ pub fn nbfp_to_svg_ext(
       FillQuad(ord, _, _)
       | FillBorder(ord, _, _)
       | FillText(ord, _, _)
+      | Group(ord, _)
       | ShadowLayer(ord, _, _)
       | BackdropBlur(ord, _) => entry_by_ord[ord.reinterpret_as_int()] = e
     }

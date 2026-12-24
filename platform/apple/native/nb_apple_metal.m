@@ -725,6 +725,11 @@ fragment float4 nb_surface_fragment(
     sampler surfaceSampler [[sampler(0)]],
     constant NbOpenTurn *turns [[buffer(4), function_constant(nb_turned)]],
     constant NbClipUniform &clipUniform [[buffer(2)]]) {
+  if (su.fit == 3u) {
+    float2 d = in.position.xy - su.rect.xy;
+    float4 mask = saturate(float4(d, su.rect.zw - d) / max(su.radii, 0.00001f));
+    return surfaceTex.read(uint2(in.position.xy)) * eval_clip_mask(in.position.xy, in.px_pos, clipUniform, turns) * (su.opacity * min(mask.x, mask.z) * min(mask.y, mask.w));
+  }
   float clip_mask = eval_clip_mask(in.position.xy, in.px_pos, clipUniform, turns);
   if (clip_mask <= 0.0f) {
     discard_fragment();
@@ -1100,7 +1105,7 @@ BOOL nb_metal_init_pipelines(NbAppContext *app) {
     sfdesc.colorAttachments[0].alphaBlendOperation = MTLBlendOperationAdd;
     app.surfacePSO = nb_metal_pipeline(app, lib, sfdesc, @"nb_surface_vertex", @"nb_surface_fragment");
     if (app.surfacePSO != nil) {
-      caps |= NB_CAP_OFFSCREEN_SURFACE | NB_CAP_SURFACE_TILE;
+      caps |= NB_CAP_OFFSCREEN_SURFACE | NB_CAP_SURFACE_TILE | NB_CAP_GROUP;
     }
     // Its pipelines wait for the first blur. Should they fail then, the panels stay flat.
     caps |= NB_CAP_BACKDROP_BLUR;
@@ -1631,7 +1636,7 @@ static int32_t nb_validate_ext_packet(
   uint8_t clip_kinds[NB_MAX_CLIP_DEPTH]; // of the entry on each, 0 without one
   int32_t clip_depth = 0;
   int32_t rounded_depth = 0;
-  int32_t turn_depth = 0;
+  int32_t turn_depth = 0, grouped = 0, groups = 0;
   uint32_t seen_caps = 0U;
   uint32_t prev_ordinal = 0U;
   uint32_t next_stop = 0U;
@@ -1654,6 +1659,7 @@ static int32_t nb_validate_ext_packet(
       } else if (cmd.tag == NB_CMD_POP_CLIP) {
         --clip_depth;
         rounded_depth -= clip_kinds[clip_depth] == NB_EXT_ROUNDED_CLIP;
+        grouped -= clip_kinds[clip_depth] == NB_EXT_GROUP;
         turn_depth -= clip_kinds[clip_depth] == NB_EXT_TURN;
       }
       ci++;
@@ -1771,7 +1777,7 @@ static int32_t nb_validate_ext_packet(
       if (target.tag == NB_CMD_DRAW_QUAD_RANGE && target.w2 == 1U) {
         memcpy(&bq, quad_base + (size_t)target.w1 * sizeof(NbQuad), sizeof(NbQuad));
       }
-      if (!(bq.w > 0.0f && bq.h > 0.0f) || turn_depth != 0 ||
+      if (!(bq.w > 0.0f && bq.h > 0.0f) || grouped || turn_depth != 0 ||
           !nb_check_backdrop_blur(&ent, out_base_hdr, &blur_budget)) {
         return NB_SUBMIT_UNSUPPORTED_FEATURE;
       }
@@ -1782,6 +1788,13 @@ static int32_t nb_validate_ext_packet(
       if (target.tag == NB_CMD_DRAW_QUAD_RANGE && target.w2 == 1U)
         memcpy(&q, quad_base + (size_t)target.w1 * sizeof(q), sizeof(q));
       if (!nb_wire_shadow(ent.p, &q)) return NB_SUBMIT_UNSUPPORTED_FEATURE;
+      ci = ent.cmd_ordinal + 1U;
+    } else if (ent.kind == NB_EXT_GROUP) {
+      seen_caps |= NB_CAP_GROUP;
+      if (target.tag != NB_CMD_PUSH_CLIP || grouped || turn_depth || ++groups > 4 ||
+          !nb_wire_group(ent.p)) return NB_SUBMIT_UNSUPPORTED_FEATURE;
+      clip_kinds[clip_depth++] = NB_EXT_GROUP;
+      grouped++;
       ci = ent.cmd_ordinal + 1U;
     } else if (ent.kind == NB_EXT_TURN) {
       seen_caps |= NB_CAP_TURN;
@@ -2575,7 +2588,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
     // in a turned group is not where its boxes say.
     if (damage &&
         !(has_sidecar &&
-          (sc_hdr.required_caps & (NB_CAP_OFFSCREEN_SURFACE | NB_CAP_BACKDROP_BLUR | NB_CAP_TURN)))) {
+          (sc_hdr.required_caps & (NB_CAP_OFFSCREEN_SURFACE | NB_CAP_BACKDROP_BLUR | NB_CAP_TURN | NB_CAP_GROUP)))) {
       candidate = nb_prepare_damage(damage, colorTexture, domain.fontEpoch, hdr, base_bytes,
                                     sidecar_bytes, has_sidecar ? sidecar_len : 0,
                                     cmdSpans, glyphs, &region);
@@ -2599,6 +2612,24 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
       break;
     }
 
+    MTLRenderPassDescriptor *groupPass = nil;
+    NbSurfaceUniform group = {0};
+    int groupDepth = -1;
+    NbClipUniform groupParent = {0};
+    if (has_sidecar && (sc_hdr.required_caps & NB_CAP_GROUP)) {
+      MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:colorTexture.pixelFormat
+                                          width:width_px height:height_px mipmapped:NO];
+      desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+      desc.storageMode = MTLStorageModePrivate;
+      id<MTLTexture> scratch = [app.device newTextureWithDescriptor:desc];
+      if (scratch) {
+        groupPass = [MTLRenderPassDescriptor renderPassDescriptor];
+        groupPass.colorAttachments[0].texture = scratch;
+        groupPass.colorAttachments[0].loadAction = MTLLoadActionClear;
+        groupPass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
+        groupPass.colorAttachments[0].storeAction = MTLStoreActionStore;
+      }
+    }
     float viewport[2] = {(float)width_px, (float)height_px};
     NbClipUniform clipUniform;
     memset(&clipUniform, 0, sizeof(clipUniform));
@@ -2681,6 +2712,19 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
         if (nb_clip_push(&clipUniform, &cmd, clipEntry) == 0) {
           next.w = 0;
         }
+        if (groupPass && clipEntry && clipEntry->kind == NB_EXT_GROUP &&
+            next.w > 0 && next.h > 0 && !emptyClipDepth) {
+          groupDepth = clipDepth;
+          groupParent = clipUniform;
+          memset(&clipUniform, 0, sizeof(clipUniform));
+          memcpy(group.rect, ent.p, sizeof(group.rect));
+          memcpy(group.radii, ent.p + 4, sizeof(group.radii));
+          memcpy(&group.opacity, ent.p + 8, sizeof(group.opacity));
+          group.fit = 3;
+          [enc endEncoding];
+          enc = [cb renderCommandEncoderWithDescriptor:groupPass];
+          if (!enc) { abort_result = NB_SUBMIT_RETRY; break; }
+        }
         if (clipEntry != NULL || clipUniform.turns > 0U) {
           nb_metal_bind_clips(enc, &clipUniform);
         }
@@ -2696,9 +2740,25 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
       } else if (cmd.tag == NB_CMD_POP_CLIP) {
         clipDepth--;
         NbClipRect popped = clipStack[clipDepth];
+        if (groupDepth == clipDepth) clipUniform = groupParent;
         if (clipUniform.turns > 0U || clipUniform.count != clipMarks[clipDepth].count) {
           nb_clip_pop(&clipUniform, &clipMarks[clipDepth]);
           nb_metal_bind_clips(enc, &clipUniform);
+        }
+        if (groupDepth == clipDepth) {
+          groupDepth = -1;
+          [enc endEncoding];
+          rp.colorAttachments[0].loadAction = MTLLoadActionLoad;
+          enc = [cb renderCommandEncoderWithDescriptor:rp];
+          if (!enc) { abort_result = NB_SUBMIT_RETRY; break; }
+          nb_metal_bind_clips(enc, &clipUniform);
+          nb_metal_use(enc, app, &clipUniform, app.surfacePSO);
+          [enc setVertexBytes:&group length:sizeof(group) atIndex:0];
+          [enc setVertexBytes:viewport length:sizeof(viewport) atIndex:1];
+          [enc setFragmentBytes:&group length:sizeof(group) atIndex:0];
+          [enc setFragmentTexture:groupPass.colorAttachments[0].texture atIndex:0];
+          [enc setFragmentSamplerState:app.iconSampler atIndex:0];
+          [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
         }
         if (popped.w <= 0 || popped.h <= 0) {
           emptyClipDepth--;

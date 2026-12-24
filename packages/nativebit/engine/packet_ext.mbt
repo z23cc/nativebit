@@ -24,7 +24,13 @@ pub let host_cap_shadow : UInt32 = 1024U
 pub let ext_kind_shadow : UInt32 = 9U
 
 ///|
-pub let host_cap_all : UInt32 = 1919U
+pub let host_cap_group : UInt32 = 2048U
+
+///|
+pub let ext_kind_group : UInt32 = 10U
+
+///|
+pub let host_cap_all : UInt32 = 3967U
 
 ///|
 /// Little-endian `"NBEX"` magic (`0x5845424EU`).
@@ -95,6 +101,7 @@ pub(all) enum SidecarEntry {
   /// The body of a quad shows what lies behind it, see `backdrop_blur.mbt`.
   BackdropBlur(UInt32, BackdropBlur)
   ShadowLayer(UInt32, Float, Bool)
+  Group(UInt32, FixedArray[Float])
   Turn(UInt32, PacketTurn) // cmd_ordinal -> NB_CMD_PUSH_CLIP
 }
 
@@ -204,6 +211,8 @@ pub fn SidecarDecodeError::describe(self : SidecarDecodeError) -> String {
 struct SidecarEncoder {
   frame_id : UInt32
   icon_epoch : UInt32
+  mut group_area : Int64
+  mut groups : Int32
   mut req_caps : UInt32
   entries : Array[SidecarEntry]
 }
@@ -213,7 +222,14 @@ pub fn SidecarEncoder::new(
   frame_id : UInt32,
   icon_epoch : UInt32,
 ) -> SidecarEncoder {
-  { frame_id, icon_epoch, req_caps: 0U, entries: [], }
+  {
+    frame_id,
+    icon_epoch,
+    groups: 0,
+    group_area: 0L,
+    req_caps: 0U,
+    entries: [],
+  }
 }
 
 ///|
@@ -385,6 +401,16 @@ pub fn SidecarEncoder::finish(self : SidecarEncoder) -> FixedArray[Byte] {
         buf.unsafe_write_uint32_le(off + 0, ord)
         buf.unsafe_write_uint32_le(off + 4, ext_kind_backdrop_blur)
         write_blur_entry(buf, off, blur)
+      }
+      Group(ord, p) => {
+        buf.unsafe_write_uint32_le(off, ord)
+        buf.unsafe_write_uint32_le(off + 4, ext_kind_group)
+        for i in 0..<10 {
+          buf.unsafe_write_uint32_le(
+            off + 8 + i * 4,
+            p[i].reinterpret_as_uint(),
+          )
+        }
       }
       ShadowLayer(ord, spread, inset) => {
         buf.unsafe_write_uint32_le(off, ord)
@@ -619,6 +645,7 @@ pub fn decode_sidecar_ext(
   let mut prev_ordinal = 0U
   let mut next_stop = 0U
   let mut stroke_room = max_frame_strokes
+  let mut groups = 0
   let mut blurs = 0
   let mut blur_px = 0L
   let mut ci = 0
@@ -812,6 +839,7 @@ pub fn decode_sidecar_ext(
       blurs = blurs + 1
       guard blurs <= max_backdrop_blurs &&
         clips.turned == 0 &&
+        !clips.kinds.contains(ext_kind_group) &&
         base.header.clear_color.a() == 255 &&
         base.cmds[ord_i] is DrawQuadRange(first, 1U) &&
         base.quads[first.reinterpret_as_int()] is q &&
@@ -847,6 +875,24 @@ pub fn decode_sidecar_ext(
       seen_caps = seen_caps | host_cap_shadow
       ci = ord_i + 1
       entries.push(ShadowLayer(ord, spread, inset == 1U))
+    } else if kind == ext_kind_group {
+      groups += 1
+      let p = FixedArray::makei(10, i => {
+        Float::reinterpret_from_uint(
+          pkt_read_u32_le(sidecar_bytes, off + 8 + 4 * i),
+        )
+      })
+      guard groups <= 4 &&
+        base.cmds[ord_i] is PushClip(_, _, _, _, _) &&
+        clips.turned == 0 &&
+        !clips.kinds.contains(kind) &&
+        valid_group(p) else {
+        raise InvalidEntryPayload(ei)
+      }
+      seen_caps = seen_caps | host_cap_group
+      clips.push(kind)
+      ci = ord_i + 1
+      entries.push(Group(ord, p))
     } else if kind == ext_kind_turn {
       seen_caps = seen_caps | host_cap_turn
       guard base.cmds[ord_i] is PushClip(_, _, _, _, _) &&

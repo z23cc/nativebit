@@ -313,7 +313,7 @@ function paintList(frame, entries, shaper, surfaceFor) {
     const { tag, words } = command;
     const entry = entries[index]?.ordinal === i ? entries[index++] : null;
     // What changed in a turned group is not where its boxes say.
-    if (entry?.kind === turnedGroup) return null;
+    if (entry?.kind === turnedGroup || entry?.kind === 10) return null;
     if (tag === pushClip) {
       clips.push(clip);
       clip += "/" + words.join(",") + ":" + (entry?.p.join(",") ?? "");
@@ -412,14 +412,15 @@ export function inspectFrames(canvas) {
 }
 
 // `wake` asks for a frame after a canvas came back from a lost context.
-export function createRenderer(canvas, shaper, wake = () => {}) {
+export function createRenderer(canvas, shaper, wake = () => {}, boxEffects) {
   const output = canvas.getContext("2d");
   const owner = {};
   let previousPaint = null, views;
   // What `drawBlur` made of the blurs in the accepted frame.
   let keptBlurs = noBlurs;
   const staging = makeCanvas(1, 1);
-  const ctx = staging.getContext("2d");
+  const main = staging.getContext("2d"), effects = boxEffects?.(makeCanvas);
+  let ctx = main;
   let maskAtlas, colorAtlas, tintScratch, tintCtx, surfaceScratch, surfaceCtx;
   makeScratch();
   // Where the command being drawn can show: its clips and what is repainted, in whole pixels of its
@@ -777,7 +778,7 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
     if (ext.id !== frame.id) return retry;
     // The kinds of the entries on the open clips.
     const clips = [];
-    let rounded = 0, turned = 0;
+    let rounded = 0, turned = 0, groups = 0;
     const count = (kind, by) => {
       if (kind === roundedClip) rounded += by;
       else if (kind === turnedGroup) turned += by;
@@ -788,14 +789,15 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
       const { tag, words } = frame.commands[i];
       const entry = ext.entries[entryIndex]?.ordinal === i ? ext.entries[entryIndex++] : null;
       if (tag === pushClip) {
+        if (entry?.kind === 10 && (turned || clips.includes(10) || ++groups > 4)) return unsupportedFeature;
         clips.push(entry?.kind);
         count(entry?.kind, 1);
         if (rounded > 8 || turned > 4) return unsupportedFeature;
       } else if (tag === popClip) count(clips.pop(), -1);
       if (!entry) continue;
-      if (entry.kind === roundedClip || entry.kind === turnedGroup) {
+      if (entry.kind === roundedClip || entry.kind === turnedGroup || entry.kind === 10) {
         if (tag !== pushClip) return entry.kind === roundedClip ? retry : unsupportedFeature;
-      } else if (entry.kind === blurredQuad && turned) {
+      } else if (entry.kind === blurredQuad && (turned || clips.includes(10))) {
         return unsupportedFeature;
       } else if (entry.fill && tag === drawShape) {
         if (!(ext.caps & 16) || entry.fill.onBorder) return unsupportedFeature;
@@ -847,12 +849,20 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
     const paths = holes?.size ? [] : null;
     shown = rect;
     let entryIndex = 0;
+    let groupDepth = -1, group;
     let blurIndex = 0;
     for (let i = 0; i < commands.length; ++i) {
       const command = commands[i];
       const { tag, words } = command;
       const entry = entries[entryIndex]?.ordinal === i ? entries[entryIndex++] : null;
       if (tag === pushClip) {
+        if (entry?.kind === 10 && effects) {
+          ctx = effects.begin(width, height) ?? main;
+          if (ctx !== main) {
+            group = entry.f;
+            groupDepth = clips.length;
+          }
+        }
         ctx.save();
         let round;
         if (entry?.kind === roundedClip) {
@@ -880,11 +890,17 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
         ctx.restore();
         paths?.pop();
         shown = clips.pop();
+        if (clips.length === groupDepth) {
+          effects.end(main, ctx, group);
+          ctx = main;
+          groupDepth = -1;
+        }
       } else if (tag === drawShape) {
         if (visible()) paintShape(command, entry?.fill);
       } else if (tag === drawQuadRange) {
         const q = quads[words[1]];
         const hole = holes?.get(i);
+        if (hole && ctx !== main) throw new DOMException("Host view in a group", "InvalidStateError");
         if (hole) {
           // Chromium can quantize a curved clip to a binary mask. Paint the
           // accepted coverage once, then restore the original stack for siblings.
@@ -980,6 +996,7 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
         if (isLost(output)) return retry;
       }
     } catch (error) {
+      ctx = main;
       if (!(error instanceof DOMException)) throw error;
       return retry;
     }

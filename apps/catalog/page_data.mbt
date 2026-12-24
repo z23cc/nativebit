@@ -127,6 +127,16 @@ fn data_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
         label="History",
         auto_hide=false,
       )
+      ui.driver
+      .surface_ext()
+      .bind_group(area.viewport, () => {
+        let (_, first, _, last) = area.scroll.at_edge()
+        @engine.Group::new(
+          top_pt=if first { 0 } else { 12 },
+          bottom_pt=if last { 0 } else { 16 },
+        )
+      })
+      |> ignore
       let months = [
         "December", "November", "October", "September", "August", "July", "June",
         "May", "April", "March", "February", "January",

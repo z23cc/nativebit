@@ -720,6 +720,8 @@ def main() -> int:
         ("NB_CAP_SURFACE_TILE", "host_cap_surface_tile"),
         ("NB_CAP_BACKDROP_BLUR", "host_cap_backdrop_blur"),
         ("NB_CAP_STROKES", "host_cap_strokes"),
+        ("NB_CAP_GROUP", "host_cap_group"),
+        ("NB_EXT_GROUP", "ext_kind_group"),
         ("NB_CAP_SHADOW", "host_cap_shadow"),
         ("NB_EXT_SHADOW", "ext_kind_shadow"),
         ("NB_CAP_TURN", "host_cap_turn"),

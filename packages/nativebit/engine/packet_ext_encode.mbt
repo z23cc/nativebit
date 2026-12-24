@@ -179,6 +179,7 @@ fn[H : HostPass] Scene::encode_node_ext(
 
   let rp = self.candidate_paint_for(st_opt, slot)
   let own_op = @nb.sanitize_float(rp.opacity).clamp(min=0.0, max=1.0)
+  let inherited = parent_opacity
   let parent_opacity = match glide {
     None => parent_opacity
     Some(g) => parent_opacity * g.alpha
@@ -262,6 +263,39 @@ fn[H : HostPass] Scene::encode_node_ext(
   )
 
   let pk = pack_stable_id({ idx: slot, gen: self.slot_gen[slot], })
+  if (effective_caps & host_cap_group) != 0U &&
+    turn is None &&
+    ext.groups is Some(g) &&
+    (g.open)(
+      self,
+      pk,
+      enc,
+      sidecar,
+      pass.capture(),
+      { x0: px0, y0: py0, x1: px1, y1: py1, },
+      scale * msx_f,
+      scale * msy_f,
+    )
+    is Some(inner) {
+    self.encode_node_ext(
+      slot,
+      parent_layout_x,
+      parent_layout_y,
+      parent_m,
+      inherited,
+      st_opt,
+      ext,
+      effective_caps & (host_cap_group | host_cap_backdrop_blur).lnot(),
+      scale,
+      inner,
+      active_rclips,
+      turn,
+      enc,
+      pass,
+    )
+    enc.pop_clip()
+    return
+  }
   let cap_rclip_on = (effective_caps & host_cap_rounded_clip) != 0U
   let is_opt_in_rounded = (flags & ctrl_clip_rounded) != 0U
 

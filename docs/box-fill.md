@@ -192,3 +192,16 @@ let paint = @engine.PaintStyle::{
 取前四层。外阴影只在轮廓外，内阴影在背景或图片上、边框以内，文字和子节点在上。内外各自排，先写的盖住后写的。正扩张让外投影变大、内阴影变厚，负值相反。偏移向右、向下为正。`blur_pt` 是标准差，负值按零算。Web 的模糊由浏览器计算，圆角附近与桌面稍有不同。
 
 旧的颜色、模糊和两项偏移字段改为 `shadows`，一层也写成列表。`PaintPatch::shadows` 整列替换，空列表取消阴影。动画通道调第一层。单层普通外阴影沿用基础帧；多层、扩张和内阴影需要 `WorkbenchExt` 与支持 `host_cap_shadow` 的宿主，Web 用 `SignalWebEntry::with_surfaces`。仅支持基础帧时只取第一层，忽略扩张，第一层是内阴影时不画。
+
+## 边缘渐隐与组透明度
+
+用 `ui.driver.surface_ext().bind_group(node, () => @engine.Group::new(opacity=0.8, bottom_pt=24))`
+将节点及其子树裁到节点的矩形，画完后整体以八成不透明度合成。底部 24 点渐隐到透明。
+四边可分别传 `left_pt`、`top_pt`、`right_pt`、`bottom_pt`，每边最多半个边长，角上相乘。
+绑定到 `Ui::image` 返回的节点，或绑定到 `ScrollArea.viewport` 并用 `scroll.at_edge()` 关闭已到头的一边。
+示例见目录第 304、106 页。透明度不改变命中和读屏。恢复 `Group::new()` 就移除效果。
+
+Web 入口从 `./js/box_effects.mjs` 导入 `boxEffects`，传给 `startApp` 的选项。
+同一帧最多四组，可见面积合计最多两个视口，共用一张视口大小的透明纹理。
+超额、内层组、旋转中的组、含宿主视图的组以及缺少能力的宿主按普通节点绘制。组内背景模糊退回底色。
+读取渲染包时，穷举 `SidecarEntry` 需要处理新增的 `Group`。

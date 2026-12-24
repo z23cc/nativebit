@@ -330,7 +330,7 @@ fn zoom_section(
           |> ignore
           ui.text_input(s, sheet, 304111UL, note, label="Note", width=220.0)
           |> ignore
-          ui.image(
+          let picture = ui.image(
             s,
             sheet,
             () => sceneries[2].source(480, 320),
@@ -340,6 +340,11 @@ fn zoom_section(
               .with_w(Pt(330.0))
               .with_h(Pt(220.0)),
           )
+          ui.driver
+          .surface_ext()
+          .bind_group(picture, () => {
+            @engine.Group::new(bottom_pt=48, opacity=0.9)
+          })
           |> ignore
         },
         size=() => (640.0, 480.0),

@@ -727,3 +727,14 @@ within ±2²⁴. p1 is 0 for an outer layer or 1 for inset. p2..p9 are zero.
 Outer layers exclude the body. Inset layers clip the inverse caster to
 the inside of the border. The engine emits back layers first. The packet
 and the quad's reserved word stay unchanged for a single plain shadow.
+
+### Composited groups
+
+Capability 2048 (NB_CAP_GROUP) enables kind 10 (NB_EXT_GROUP) on PUSH_CLIP.
+Its matching POP_CLIP draws the isolated layer once. p0..3 are the original
+pixel box x,y,w,h (finite f32, magnitude at most 2^24, w,h positive),
+p4..7 are left, top, right and bottom fades (f32 in 0..half that extent),
+p8 is opacity (f32 in 0..1) and p9 is zero. Multiply both linear edge ramps
+and opacity into premultiplied RGBA. A packet has up to four groups.
+No group inside a turn or another group, no backdrop blur within a group.
+The boxEffects option on startApp enables compositing in Canvas.

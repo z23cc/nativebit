@@ -248,6 +248,29 @@ export async function checkRender(scale) {
     check(submit(draw, f, e) === 4, "invalid inset accepted");
   }
 
+  {
+    const { boxEffects } = await import("/platform/web/box_effects.mjs");
+    const target = document.createElement("canvas"), draw = createRenderer(target, createShaper(), undefined, boxEffects);
+    const clip = [0, 20*scale, 20*scale, 100*scale, 100*scale];
+    const fields = [...[20,20,100,100,20,10,30,40].map(bits), bits(0.5/scale)];
+    const f = encodeFrame([clip, [2,0,2], [1], clip, [2,2,1], [1], [2,3,1]],
+      [quad(0,0,140,140,red),quad(0,0,140,140,blue),quad(20,20,5,5,0xff00ff00),quad(140,20,10,10,red)]);
+    const e = encodeExtensions([[0,10,...fields],[3,10,...fields]],1,2048);
+    check(submit(draw,f,e) === 0, "groups");
+    const rgba = read(target);
+    for (let y = 0; y < 140*scale; y++) for (let x = 0; x < 140*scale; x++) {
+      if (x < 25*scale && y < 25*scale) continue;
+      const dx = (x+0.5)/scale-20, dy = (y+0.5)/scale-20;
+      const alpha = 127.5 * Math.max(0, Math.min(1, dx/20, (100-dx)/30)) * Math.max(0, Math.min(1, dy/10, (100-dy)/40));
+      const i = 4*(y*target.width+x);
+      check(!rgba[i] && !rgba[i+1] && Math.abs(rgba[i+3]-alpha) < 2,
+        "group pixel " + [x,y,rgba[i+3],alpha]);
+    }
+    check(rgba[4*scale*(25*target.width+145)] === 255, "group leaked into sibling");
+    e[18] = bits(1.5);
+    check(submit(draw,f,e) === 4, "group opacity > 1");
+  }
+
   const damageCanvas = document.createElement("canvas");
   const damageInspection = inspectFrames(damageCanvas);
   const previous = createRenderer(damageCanvas, createShaper());

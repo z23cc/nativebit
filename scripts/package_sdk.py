@@ -316,6 +316,7 @@ REQUIRED = {
     "packages/nativebit/platform/windows/signal/signal_pictures.mbt",
     *(f"packages/nativebit/platform/web_core/{name}.mbt" for name in ("pixel_port", "image_port", "effect_port", "outline_port")),
     "platform/web/effects.mjs",
+    "platform/web/box_effects.mjs",
     "platform/web/text_outlines.mjs",
     "packages/nativebit/platform/web_signal/surface_entry.mbt",
     "packages/nativebit/platform/macos/signal_windows.mbt",

@@ -1276,6 +1276,7 @@ pub fn WorkbenchExt::accepted_frames(Self) -> Int32
 pub fn WorkbenchExt::accepted_host_caps(Self) -> UInt32
 pub fn WorkbenchExt::attach(Self, ExtPart, owner? : Scope, first? : Bool) -> Unit
 pub fn WorkbenchExt::bind_fill_phase(Self, NodeHandle, () -> Double) -> Bool
+pub fn WorkbenchExt::bind_group(Self, NodeHandle, () -> @engine.Group) -> Bool
 pub fn WorkbenchExt::bind_icon(Self, NodeHandle, () -> (@engine.IconSource, @nativebit.Color)?) -> Unit
 pub fn WorkbenchExt::bind_surface(Self, NodeHandle, () -> @engine.SurfaceSpec?) -> Unit
 pub fn WorkbenchExt::bind_transform(Self, NodeHandle, () -> @engine.TransformStyle, deltas? : Array[@engine.TransformDelta]) -> Unit

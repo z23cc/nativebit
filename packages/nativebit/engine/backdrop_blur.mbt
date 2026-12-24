@@ -365,6 +365,7 @@ fn SceneExtState::seal_blurs(
       }
       RoundedClip(_, _, _, _, _, _, _, _, _)
       | IconQuad(_, _, _, _)
+      | Group(_, _)
       | ShadowLayer(_, _, _)
       | BackdropBlur(_, _)
       | Turn(_, _) => 0

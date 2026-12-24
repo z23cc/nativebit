@@ -585,145 +585,146 @@ fn caption(key : WidgetText) -> Int32 {
     NextPage => 56
     PreviousSlide => 57
     NextSlide => 58
-    Zoom => 59
-    ZoomOut => 60
-    ZoomIn => 61
-    Fit => 62
-    FitToWindow => 63
-    SortedAscending => 64
-    SortedDescending => 65
-    NoPictures => 66
-    Picture => 67
-    PreviousPicture => 68
-    NextPicture => 69
-    LoadingPicture => 70
-    Log => 71
-    TerminalOutput => 72
-    Following => 73
-    Paused => 74
-    JumpToLatest => 75
-    After => 76
-    Modified => 77
-    Binary => 78
-    New => 79
-    Deleted => 80
-    Rename => 81
-    Mode => 82
-    Changes => 83
-    Added => 84
-    Context => 85
-    ExpandUpward => 86
-    ExpandDownward => 87
-    Before => 88
-    Comment => 89
-    LineNumbers => 90
-    CodeEditor => 91
-    Undo => 92
-    Redo => 93
-    FindAndReplace => 94
-    Previous => 95
-    Next => 96
-    ReplaceAll => 97
-    Find => 98
-    ReplaceWith => 99
-    Replace => 100
-    SelectNext => 101
-    SelectNextHint => 102
-    Fold => 103
-    FoldHint => 104
-    Complete => 105
-    CompleteHint => 106
-    Issues => 107
-    IssuesHint => 108
-    Completing => 109
-    FoldKeys => 110
-    Completions => 111
-    FoldedSource => 112
-    Suggestions => 113
-    SourceLines => 114
-    Bold => 115
-    Italic => 116
-    Underline => 117
-    Strikethrough => 118
-    Code => 119
-    Link => 120
-    TextStyle => 121
-    AddressHint => 122
-    Apply => 123
-    RemoveLink => 124
-    Text => 125
-    Heading1 => 126
-    Heading2 => 127
-    Heading3 => 128
-    BulletedList => 129
-    NumberedList => 130
-    ToDoList => 131
-    Quote => 132
-    CodeBlock => 133
-    Divider => 134
-    PreviousYear => 135
-    NextYear => 136
-    PreviousYears => 137
-    NextYears => 138
-    NextMonth => 139
-    PreviousMonth => 140
-    Monday => 141
-    Tuesday => 142
-    Wednesday => 143
-    Thursday => 144
-    Friday => 145
-    Saturday => 146
-    Sunday => 147
-    Hour => 148
-    Minute => 149
-    Second => 150
-    Period => 151
-    Morning => 152
-    Afternoon => 153
-    Time => 154
-    SelectDate => 155
-    Red => 156
-    Green => 157
-    Blue => 158
-    Hue => 159
-    Saturation => 160
-    Brightness => 161
-    Lightness => 162
-    Chroma => 163
-    Alpha => 164
-    Color => 165
-    CssColor => 166
-    Presets => 167
-    PickFromScreen => 168
-    Emoji => 169
-    Recent => 170
-    NoEmoji => 171
-    SkinTone => 172
-    SearchEmoji => 173
-    ToneDefault => 174
-    ToneLight => 175
-    ToneMediumLight => 176
-    ToneMedium => 177
-    ToneMediumDark => 178
-    ToneDark => 179
-    UnexpectedClosingDelimiter => 180
-    UnclosedDelimiter => 181
-    MenuServices => 182
-    MenuEdit => 183
-    MenuWindow => 184
-    HideOthers => 185
-    ShowAll => 186
-    Cut => 187
-    Paste => 188
-    BringAllToFront => 189
-    Shortcuts => 190
-    RecordKey => 191
-    ResetKey => 192
-    ReservedKey => 193
-    PdfPages => 194
-    PdfOutline => 195
-    PdfPrepare => 196
-    PdfPrint => 197
+    SkipTour => 59
+    Zoom => 60
+    ZoomOut => 61
+    ZoomIn => 62
+    Fit => 63
+    FitToWindow => 64
+    SortedAscending => 65
+    SortedDescending => 66
+    NoPictures => 67
+    Picture => 68
+    PreviousPicture => 69
+    NextPicture => 70
+    LoadingPicture => 71
+    Log => 72
+    TerminalOutput => 73
+    Following => 74
+    Paused => 75
+    JumpToLatest => 76
+    After => 77
+    Modified => 78
+    Binary => 79
+    New => 80
+    Deleted => 81
+    Rename => 82
+    Mode => 83
+    Changes => 84
+    Added => 85
+    Context => 86
+    ExpandUpward => 87
+    ExpandDownward => 88
+    Before => 89
+    Comment => 90
+    LineNumbers => 91
+    CodeEditor => 92
+    Undo => 93
+    Redo => 94
+    FindAndReplace => 95
+    Previous => 96
+    Next => 97
+    ReplaceAll => 98
+    Find => 99
+    ReplaceWith => 100
+    Replace => 101
+    SelectNext => 102
+    SelectNextHint => 103
+    Fold => 104
+    FoldHint => 105
+    Complete => 106
+    CompleteHint => 107
+    Issues => 108
+    IssuesHint => 109
+    Completing => 110
+    FoldKeys => 111
+    Completions => 112
+    FoldedSource => 113
+    Suggestions => 114
+    SourceLines => 115
+    Bold => 116
+    Italic => 117
+    Underline => 118
+    Strikethrough => 119
+    Code => 120
+    Link => 121
+    TextStyle => 122
+    AddressHint => 123
+    Apply => 124
+    RemoveLink => 125
+    Text => 126
+    Heading1 => 127
+    Heading2 => 128
+    Heading3 => 129
+    BulletedList => 130
+    NumberedList => 131
+    ToDoList => 132
+    Quote => 133
+    CodeBlock => 134
+    Divider => 135
+    PreviousYear => 136
+    NextYear => 137
+    PreviousYears => 138
+    NextYears => 139
+    NextMonth => 140
+    PreviousMonth => 141
+    Monday => 142
+    Tuesday => 143
+    Wednesday => 144
+    Thursday => 145
+    Friday => 146
+    Saturday => 147
+    Sunday => 148
+    Hour => 149
+    Minute => 150
+    Second => 151
+    Period => 152
+    Morning => 153
+    Afternoon => 154
+    Time => 155
+    SelectDate => 156
+    Red => 157
+    Green => 158
+    Blue => 159
+    Hue => 160
+    Saturation => 161
+    Brightness => 162
+    Lightness => 163
+    Chroma => 164
+    Alpha => 165
+    Color => 166
+    CssColor => 167
+    Presets => 168
+    PickFromScreen => 169
+    Emoji => 170
+    Recent => 171
+    NoEmoji => 172
+    SkinTone => 173
+    SearchEmoji => 174
+    ToneDefault => 175
+    ToneLight => 176
+    ToneMediumLight => 177
+    ToneMedium => 178
+    ToneMediumDark => 179
+    ToneDark => 180
+    UnexpectedClosingDelimiter => 181
+    UnclosedDelimiter => 182
+    MenuServices => 183
+    MenuEdit => 184
+    MenuWindow => 185
+    HideOthers => 186
+    ShowAll => 187
+    Cut => 188
+    Paste => 189
+    BringAllToFront => 190
+    Shortcuts => 191
+    RecordKey => 192
+    ResetKey => 193
+    ReservedKey => 194
+    PdfPages => 195
+    PdfOutline => 196
+    PdfPrepare => 197
+    PdfPrint => 198
     _ => abort("not a caption")
   }
 }
@@ -739,28 +740,30 @@ let captions_zh_hans : Array[String] = [
     "状态栏\u001f标题栏\u001f菜单栏\u001f导航路径\u001f表格\u001f调整大小",
     "滚动区域\u001f最小化\u001f还原\u001f最大化\u001f关闭\u001f更多",
     "已隐藏的路径部分\u001f未显示的标签页\u001f打开\u001f操作\u001f垂直滚动\u001f水平滚动",
-    "返回\u001f上一页\u001f下一页\u001f上一张\u001f下一张\u001f缩放",
-    "缩小\u001f放大\u001f适应\u001f适应窗口\u001f升序排列\u001f降序排列",
-    "暂无图片\u001f图片\u001f上一张图片\u001f下一张图片\u001f正在加载…\u001f日志",
-    "终端输出\u001f跟随最新日志\u001f已暂停\u001f跳到最新日志\u001f更改后\u001f已修改",
-    "二进制文件\u001f新增\u001f已删除\u001f重命名\u001f文件模式\u001f更改",
-    "已添加\u001f上下文\u001f向上展开\u001f向下展开\u001f更改前\u001f评论",
-    "行号\u001f代码编辑器\u001f撤销\u001f重做\u001f查找和替换\u001f上一个",
-    "下一个\u001f全部替换\u001f查找\u001f替换为\u001f替换\u001f选择下一个",
-    "添加下一处匹配 · Cmd/Ctrl+D\u001f折叠\u001f折叠的代码 · Cmd/Ctrl+Shift+O\u001f补全\u001f补全建议 · Ctrl+Space\u001f问题",
-    "下一处问题 · F8   上一处 · Shift+F8\u001f正在补全…\u001f← 折叠    → 展开    回车编辑本行\u001f补全建议\u001f折叠的代码\u001f建议",
-    "源代码行\u001f粗体\u001f斜体\u001f下划线\u001f删除线\u001f代码",
-    "链接\u001f文字样式\u001f输入网址或邮箱地址\u001f应用\u001f移除链接\u001f正文",
-    "标题 1\u001f标题 2\u001f标题 3\u001f项目符号列表\u001f编号列表\u001f待办清单",
-    "引用\u001f代码块\u001f分隔线\u001f上一年\u001f下一年\u001f向前 12 年",
-    "向后 12 年\u001f下个月\u001f上个月\u001f一\u001f二\u001f三", "四\u001f五\u001f六\u001f日\u001f小时\u001f分钟",
-    "秒\u001f上午或下午\u001f上午\u001f下午\u001f时间\u001f选择日期",
-    "红色\u001f绿色\u001f蓝色\u001f色相\u001f饱和度\u001f亮度", "明度\u001f彩度\u001f不透明度\u001f颜色\u001fCSS 颜色\u001f预设",
-    "从屏幕取色\u001f表情符号\u001f最近使用\u001f未找到表情符号\u001f肤色\u001f搜索表情符号",
-    "默认\u001f浅色\u001f中等偏浅\u001f中等\u001f中等偏深\u001f深色",
-    "多余的右括号\u001f括号未闭合\u001f服务\u001f编辑\u001f窗口\u001f隐藏其他",
-    "全部显示\u001f剪切\u001f粘贴\u001f全部置于顶层\u001f键盘快捷键\u001f录制",
-    "重置\u001f系统保留的快捷键\u001f页面\u001f目录\u001f准备打印本页\u001f打印本页",
+    "返回\u001f上一页\u001f下一页\u001f上一张\u001f下一张\u001f跳过",
+    "缩放\u001f缩小\u001f放大\u001f适应\u001f适应窗口\u001f升序排列",
+    "降序排列\u001f暂无图片\u001f图片\u001f上一张图片\u001f下一张图片\u001f正在加载…",
+    "日志\u001f终端输出\u001f跟随最新日志\u001f已暂停\u001f跳到最新日志\u001f更改后",
+    "已修改\u001f二进制文件\u001f新增\u001f已删除\u001f重命名\u001f文件模式",
+    "更改\u001f已添加\u001f上下文\u001f向上展开\u001f向下展开\u001f更改前",
+    "评论\u001f行号\u001f代码编辑器\u001f撤销\u001f重做\u001f查找和替换",
+    "上一个\u001f下一个\u001f全部替换\u001f查找\u001f替换为\u001f替换",
+    "选择下一个\u001f添加下一处匹配 · Cmd/Ctrl+D\u001f折叠\u001f折叠的代码 · Cmd/Ctrl+Shift+O\u001f补全\u001f补全建议 · Ctrl+Space",
+    "问题\u001f下一处问题 · F8   上一处 · Shift+F8\u001f正在补全…\u001f← 折叠    → 展开    回车编辑本行\u001f补全建议\u001f折叠的代码",
+    "建议\u001f源代码行\u001f粗体\u001f斜体\u001f下划线\u001f删除线",
+    "代码\u001f链接\u001f文字样式\u001f输入网址或邮箱地址\u001f应用\u001f移除链接",
+    "正文\u001f标题 1\u001f标题 2\u001f标题 3\u001f项目符号列表\u001f编号列表",
+    "待办清单\u001f引用\u001f代码块\u001f分隔线\u001f上一年\u001f下一年",
+    "向前 12 年\u001f向后 12 年\u001f下个月\u001f上个月\u001f一\u001f二",
+    "三\u001f四\u001f五\u001f六\u001f日\u001f小时", "分钟\u001f秒\u001f上午或下午\u001f上午\u001f下午\u001f时间",
+    "选择日期\u001f红色\u001f绿色\u001f蓝色\u001f色相\u001f饱和度",
+    "亮度\u001f明度\u001f彩度\u001f不透明度\u001f颜色\u001fCSS 颜色",
+    "预设\u001f从屏幕取色\u001f表情符号\u001f最近使用\u001f未找到表情符号\u001f肤色",
+    "搜索表情符号\u001f默认\u001f浅色\u001f中等偏浅\u001f中等\u001f中等偏深",
+    "深色\u001f多余的右括号\u001f括号未闭合\u001f服务\u001f编辑\u001f窗口",
+    "隐藏其他\u001f全部显示\u001f剪切\u001f粘贴\u001f全部置于顶层\u001f键盘快捷键",
+    "录制\u001f重置\u001f系统保留的快捷键\u001f页面\u001f目录\u001f准备打印本页",
+    "打印本页",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -778,28 +781,30 @@ let captions_zh_hant : Array[String] = [
     "狀態列\u001f標題列\u001f選單列\u001f導覽路徑\u001f表格\u001f調整大小",
     "捲動區域\u001f最小化\u001f還原\u001f最大化\u001f關閉\u001f更多",
     "隱藏的路徑部分\u001f未顯示的分頁\u001f開啟\u001f操作\u001f垂直捲動\u001f水平捲動",
-    "返回\u001f上一頁\u001f下一頁\u001f上一張\u001f下一張\u001f縮放",
-    "縮小\u001f放大\u001f符合\u001f符合視窗大小\u001f遞增排序\u001f遞減排序",
-    "沒有圖片\u001f圖片\u001f上一張圖片\u001f下一張圖片\u001f正在載入…\u001f記錄",
-    "終端機輸出\u001f跟隨最新記錄\u001f已暫停\u001f跳至最新記錄\u001f變更後\u001f已修改",
-    "二進位檔案\u001f新增\u001f已刪除\u001f重新命名\u001f檔案模式\u001f變更",
-    "已新增\u001f上下文\u001f向上展開\u001f向下展開\u001f變更前\u001f評論",
-    "行號\u001f程式碼編輯器\u001f復原\u001f重做\u001f尋找與取代\u001f上一個",
-    "下一個\u001f全部取代\u001f尋找\u001f取代為\u001f取代\u001f選取下一個",
-    "加入下一個相符項目 · Cmd/Ctrl+D\u001f摺疊\u001f摺疊的程式碼 · Cmd/Ctrl+Shift+O\u001f補全\u001f補全建議 · Ctrl+Space\u001f問題",
-    "下一個問題 · F8   上一個 · Shift+F8\u001f正在補全…\u001f← 摺疊    → 展開    Enter 編輯此行\u001f補全建議\u001f摺疊的程式碼\u001f建議",
-    "原始碼行\u001f粗體\u001f斜體\u001f底線\u001f刪除線\u001f程式碼",
-    "連結\u001f文字樣式\u001f輸入網址或電子郵件地址\u001f套用\u001f移除連結\u001f內文",
-    "標題 1\u001f標題 2\u001f標題 3\u001f項目符號清單\u001f編號清單\u001f待辦清單",
-    "引用\u001f程式碼區塊\u001f分隔線\u001f上一年\u001f下一年\u001f往前 12 年",
-    "往後 12 年\u001f下個月\u001f上個月\u001f一\u001f二\u001f三", "四\u001f五\u001f六\u001f日\u001f小時\u001f分鐘",
-    "秒\u001f上午或下午\u001f上午\u001f下午\u001f時間\u001f選取日期",
-    "紅色\u001f綠色\u001f藍色\u001f色相\u001f飽和度\u001f亮度", "明度\u001f彩度\u001f不透明度\u001f顏色\u001fCSS 顏色\u001f預設集",
-    "從螢幕取色\u001f表情符號\u001f最近使用\u001f找不到表情符號\u001f膚色\u001f搜尋表情符號",
-    "預設\u001f淺色\u001f中等偏淺\u001f中等\u001f中等偏深\u001f深色",
-    "多餘的右括號\u001f括號未閉合\u001f服務\u001f編輯\u001f視窗\u001f隱藏其他",
-    "顯示全部\u001f剪下\u001f貼上\u001f將此程式所有視窗移至最前\u001f鍵盤快速鍵\u001f錄製",
-    "重設\u001f系統保留的快速鍵\u001f頁面\u001f目錄\u001f準備列印本頁\u001f列印本頁",
+    "返回\u001f上一頁\u001f下一頁\u001f上一張\u001f下一張\u001f跳過",
+    "縮放\u001f縮小\u001f放大\u001f符合\u001f符合視窗大小\u001f遞增排序",
+    "遞減排序\u001f沒有圖片\u001f圖片\u001f上一張圖片\u001f下一張圖片\u001f正在載入…",
+    "記錄\u001f終端機輸出\u001f跟隨最新記錄\u001f已暫停\u001f跳至最新記錄\u001f變更後",
+    "已修改\u001f二進位檔案\u001f新增\u001f已刪除\u001f重新命名\u001f檔案模式",
+    "變更\u001f已新增\u001f上下文\u001f向上展開\u001f向下展開\u001f變更前",
+    "評論\u001f行號\u001f程式碼編輯器\u001f復原\u001f重做\u001f尋找與取代",
+    "上一個\u001f下一個\u001f全部取代\u001f尋找\u001f取代為\u001f取代",
+    "選取下一個\u001f加入下一個相符項目 · Cmd/Ctrl+D\u001f摺疊\u001f摺疊的程式碼 · Cmd/Ctrl+Shift+O\u001f補全\u001f補全建議 · Ctrl+Space",
+    "問題\u001f下一個問題 · F8   上一個 · Shift+F8\u001f正在補全…\u001f← 摺疊    → 展開    Enter 編輯此行\u001f補全建議\u001f摺疊的程式碼",
+    "建議\u001f原始碼行\u001f粗體\u001f斜體\u001f底線\u001f刪除線",
+    "程式碼\u001f連結\u001f文字樣式\u001f輸入網址或電子郵件地址\u001f套用\u001f移除連結",
+    "內文\u001f標題 1\u001f標題 2\u001f標題 3\u001f項目符號清單\u001f編號清單",
+    "待辦清單\u001f引用\u001f程式碼區塊\u001f分隔線\u001f上一年\u001f下一年",
+    "往前 12 年\u001f往後 12 年\u001f下個月\u001f上個月\u001f一\u001f二",
+    "三\u001f四\u001f五\u001f六\u001f日\u001f小時", "分鐘\u001f秒\u001f上午或下午\u001f上午\u001f下午\u001f時間",
+    "選取日期\u001f紅色\u001f綠色\u001f藍色\u001f色相\u001f飽和度",
+    "亮度\u001f明度\u001f彩度\u001f不透明度\u001f顏色\u001fCSS 顏色",
+    "預設集\u001f從螢幕取色\u001f表情符號\u001f最近使用\u001f找不到表情符號\u001f膚色",
+    "搜尋表情符號\u001f預設\u001f淺色\u001f中等偏淺\u001f中等\u001f中等偏深",
+    "深色\u001f多餘的右括號\u001f括號未閉合\u001f服務\u001f編輯\u001f視窗",
+    "隱藏其他\u001f顯示全部\u001f剪下\u001f貼上\u001f將此程式所有視窗移至最前\u001f鍵盤快速鍵",
+    "錄製\u001f重設\u001f系統保留的快速鍵\u001f頁面\u001f目錄\u001f準備列印本頁",
+    "列印本頁",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -817,28 +822,29 @@ let captions_ja : Array[String] = [
     "ステータスバー\u001fタイトルバー\u001fメニューバー\u001fパンくずリスト\u001f表\u001fサイズ変更",
     "スクロール領域\u001f最小化\u001f元のサイズに戻す\u001f最大化\u001f閉じる\u001fその他",
     "非表示のパス\u001f非表示のタブ\u001f開く\u001f操作\u001f縦スクロール\u001f横スクロール",
-    "戻る\u001f前のページ\u001f次のページ\u001f前のスライド\u001f次のスライド\u001fズーム",
-    "縮小\u001f拡大\u001f全体表示\u001fウィンドウに合わせる\u001f昇順\u001f降順",
-    "画像がありません\u001f画像\u001f前の画像\u001f次の画像\u001f読み込み中…\u001fログ",
-    "端末の出力\u001f自動追尾中\u001f一時停止中\u001f最新のログへ\u001f変更後\u001f変更済み",
-    "バイナリ\u001f新規\u001f削除済み\u001f名前変更\u001fファイルモード\u001f変更",
-    "追加済み\u001f前後の行\u001f上に展開\u001f下に展開\u001f変更前\u001fコメント",
-    "行番号\u001fコードエディター\u001f元に戻す\u001fやり直す\u001f検索と置換\u001f前へ",
-    "次へ\u001fすべて置換\u001f検索\u001f置換後の文字列\u001f置換\u001f次を選択",
-    "次の一致を追加 · Cmd/Ctrl+D\u001f折りたたむ\u001f折りたたんだコード · Cmd/Ctrl+Shift+O\u001f補完\u001f補完候補 · Ctrl+Space\u001f問題",
-    "次の問題 · F8   前の問題 · Shift+F8\u001f補完中…\u001f← 折りたたむ    → 展開    Enter で行を編集\u001f補完候補\u001f折りたたんだコード\u001f候補",
-    "ソース行\u001f太字\u001f斜体\u001f下線\u001f取り消し線\u001fコード",
-    "リンク\u001f文字スタイル\u001fウェブまたはメールのアドレスを入力\u001f適用\u001fリンクを解除\u001f本文",
-    "見出し 1\u001f見出し 2\u001f見出し 3\u001f箇条書き\u001f番号付きリスト\u001fタスクリスト",
-    "引用\u001fコードブロック\u001f区切り線\u001f前年\u001f翌年\u001f12 年前",
-    "12 年後\u001f翌月\u001f前月\u001f月\u001f火\u001f水", "木\u001f金\u001f土\u001f日\u001f時\u001f分",
-    "秒\u001f午前・午後\u001f午前\u001f午後\u001f時刻\u001f日付を選択",
-    "赤\u001f緑\u001f青\u001f色相\u001f彩度\u001f明るさ", "明度\u001fクロマ\u001f不透明度\u001f色\u001fCSS カラー\u001fプリセット",
-    "画面から色を取得\u001f絵文字\u001f最近使った項目\u001f絵文字が見つかりません\u001f肌の色\u001f絵文字を検索",
-    "デフォルト\u001f明るい肌色\u001fやや明るい肌色\u001f中間の肌色\u001fやや濃い肌色\u001f濃い肌色",
-    "予期しない閉じ括弧\u001f閉じ括弧がありません\u001fサービス\u001f編集\u001fウインドウ\u001fほかを非表示",
-    "すべてを表示\u001fカット\u001fペースト\u001fすべてを手前に移動\u001fキーボードショートカット\u001f記録",
-    "リセット\u001f予約済みのキー\u001fページ\u001f目次\u001fページの印刷を準備\u001fページを印刷",
+    "戻る\u001f前のページ\u001f次のページ\u001f前のスライド\u001f次のスライド\u001fスキップ",
+    "ズーム\u001f縮小\u001f拡大\u001f全体表示\u001fウィンドウに合わせる\u001f昇順",
+    "降順\u001f画像がありません\u001f画像\u001f前の画像\u001f次の画像\u001f読み込み中…",
+    "ログ\u001f端末の出力\u001f自動追尾中\u001f一時停止中\u001f最新のログへ\u001f変更後",
+    "変更済み\u001fバイナリ\u001f新規\u001f削除済み\u001f名前変更\u001fファイルモード",
+    "変更\u001f追加済み\u001f前後の行\u001f上に展開\u001f下に展開\u001f変更前",
+    "コメント\u001f行番号\u001fコードエディター\u001f元に戻す\u001fやり直す\u001f検索と置換",
+    "前へ\u001f次へ\u001fすべて置換\u001f検索\u001f置換後の文字列\u001f置換",
+    "次を選択\u001f次の一致を追加 · Cmd/Ctrl+D\u001f折りたたむ\u001f折りたたんだコード · Cmd/Ctrl+Shift+O\u001f補完\u001f補完候補 · Ctrl+Space",
+    "問題\u001f次の問題 · F8   前の問題 · Shift+F8\u001f補完中…\u001f← 折りたたむ    → 展開    Enter で行を編集\u001f補完候補\u001f折りたたんだコード",
+    "候補\u001fソース行\u001f太字\u001f斜体\u001f下線\u001f取り消し線",
+    "コード\u001fリンク\u001f文字スタイル\u001fウェブまたはメールのアドレスを入力\u001f適用\u001fリンクを解除",
+    "本文\u001f見出し 1\u001f見出し 2\u001f見出し 3\u001f箇条書き\u001f番号付きリスト",
+    "タスクリスト\u001f引用\u001fコードブロック\u001f区切り線\u001f前年\u001f翌年",
+    "12 年前\u001f12 年後\u001f翌月\u001f前月\u001f月\u001f火", "水\u001f木\u001f金\u001f土\u001f日\u001f時",
+    "分\u001f秒\u001f午前・午後\u001f午前\u001f午後\u001f時刻", "日付を選択\u001f赤\u001f緑\u001f青\u001f色相\u001f彩度",
+    "明るさ\u001f明度\u001fクロマ\u001f不透明度\u001f色\u001fCSS カラー",
+    "プリセット\u001f画面から色を取得\u001f絵文字\u001f最近使った項目\u001f絵文字が見つかりません\u001f肌の色",
+    "絵文字を検索\u001fデフォルト\u001f明るい肌色\u001fやや明るい肌色\u001f中間の肌色\u001fやや濃い肌色",
+    "濃い肌色\u001f予期しない閉じ括弧\u001f閉じ括弧がありません\u001fサービス\u001f編集\u001fウインドウ",
+    "ほかを非表示\u001fすべてを表示\u001fカット\u001fペースト\u001fすべてを手前に移動\u001fキーボードショートカット",
+    "記録\u001fリセット\u001f予約済みのキー\u001fページ\u001f目次\u001fページの印刷を準備",
+    "ページを印刷",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -856,28 +862,29 @@ let captions_de : Array[String] = [
     "Statusleiste\u001fTitelleiste\u001fMenüleiste\u001fPfadnavigation\u001fTabelle\u001fGröße ändern",
     "Scrollbereich\u001fMinimieren\u001fWiederherstellen\u001fMaximieren\u001fSchließen\u001fMehr",
     "Ausgeblendete Pfadteile\u001fNicht sichtbare Tabs\u001fÖffnen\u001fAktionen\u001fVertikal scrollen\u001fHorizontal scrollen",
-    "Zurück\u001fVorherige Seite\u001fNächste Seite\u001fVorherige Folie\u001fNächste Folie\u001fZoom",
-    "Verkleinern\u001fVergrößern\u001fEinpassen\u001fAn Fenster anpassen\u001faufsteigend sortiert\u001fabsteigend sortiert",
-    "Keine Bilder\u001fBild\u001fVorheriges Bild\u001fNächstes Bild\u001fWird geladen…\u001fProtokoll",
-    "Terminalausgabe\u001fAutomatisch scrollen\u001fAngehalten\u001fZum neuesten Eintrag\u001fNachher\u001fGeändert",
-    "Binärdatei\u001fNeu\u001fGelöscht\u001fUmbenennen\u001fDateimodus\u001fÄnderungen",
-    "Hinzugefügt\u001fKontext\u001fNach oben erweitern\u001fNach unten erweitern\u001fVorher\u001fKommentar",
-    "Zeilennummern\u001fCodeeditor\u001fRückgängig\u001fWiederholen\u001fSuchen und Ersetzen\u001fZurück",
-    "Weiter\u001fAlle ersetzen\u001fSuchen\u001fErsetzen durch\u001fErsetzen\u001fNächstes auswählen",
-    "Nächsten Treffer hinzufügen · Cmd/Ctrl+D\u001fEinklappen\u001fEingeklappter Code · Cmd/Ctrl+Shift+O\u001fVervollständigen\u001fVorschläge · Ctrl+Space\u001fProbleme",
-    "Nächstes Problem · F8   Vorheriges · Shift+F8\u001fVorschläge werden geladen…\u001f← Einklappen    → Ausklappen    Eingabe zum Bearbeiten\u001fVorschläge zur Vervollständigung\u001fEingeklappter Code\u001fVorschläge",
-    "Quelltextzeilen\u001fFett\u001fKursiv\u001fUnterstrichen\u001fDurchgestrichen\u001fCode",
-    "Link\u001fTextstil\u001fWeb- oder E-Mail-Adresse eingeben\u001fAnwenden\u001fLink entfernen\u001fText",
-    "Überschrift 1\u001fÜberschrift 2\u001fÜberschrift 3\u001fAufzählung\u001fNummerierte Liste\u001fAufgabenliste",
-    "Zitat\u001fCodeblock\u001fTrennlinie\u001fVorheriges Jahr\u001fNächstes Jahr\u001f12 Jahre zurück",
-    "12 Jahre weiter\u001fNächster Monat\u001fVorheriger Monat\u001fMo\u001fDi\u001fMi",
-    "Do\u001fFr\u001fSa\u001fSo\u001fStunde\u001fMinute", "Sekunde\u001fVormittag oder Nachmittag\u001fAM\u001fPM\u001fUhrzeit\u001fDatum wählen",
-    "Rot\u001fGrün\u001fBlau\u001fFarbton\u001fSättigung\u001fHelligkeit", "Helligkeit\u001fBuntheit\u001fDeckkraft\u001fFarbe\u001fCSS-Farbe\u001fVorgaben",
-    "Farbe vom Bildschirm aufnehmen\u001fEmoji\u001fZuletzt verwendet\u001fKeine Emoji gefunden\u001fHautton\u001fEmoji suchen",
-    "Standard\u001fhell\u001fmittelhell\u001fmittel\u001fmitteldunkel\u001fdunkel",
-    "Unerwartete schließende Klammer\u001fNicht geschlossene Klammer\u001fDienste\u001fBearbeiten\u001fFenster\u001fAndere ausblenden",
-    "Alle einblenden\u001fAusschneiden\u001fEinsetzen\u001fAlle nach vorne bringen\u001fTastenkürzel\u001fAufnehmen",
-    "Zurücksetzen\u001fReserviertes Kürzel\u001fSeiten\u001fInhalt\u001fDruck vorbereiten\u001fSeite drucken",
+    "Zurück\u001fVorherige Seite\u001fNächste Seite\u001fVorherige Folie\u001fNächste Folie\u001fÜberspringen",
+    "Zoom\u001fVerkleinern\u001fVergrößern\u001fEinpassen\u001fAn Fenster anpassen\u001faufsteigend sortiert",
+    "absteigend sortiert\u001fKeine Bilder\u001fBild\u001fVorheriges Bild\u001fNächstes Bild\u001fWird geladen…",
+    "Protokoll\u001fTerminalausgabe\u001fAutomatisch scrollen\u001fAngehalten\u001fZum neuesten Eintrag\u001fNachher",
+    "Geändert\u001fBinärdatei\u001fNeu\u001fGelöscht\u001fUmbenennen\u001fDateimodus",
+    "Änderungen\u001fHinzugefügt\u001fKontext\u001fNach oben erweitern\u001fNach unten erweitern\u001fVorher",
+    "Kommentar\u001fZeilennummern\u001fCodeeditor\u001fRückgängig\u001fWiederholen\u001fSuchen und Ersetzen",
+    "Zurück\u001fWeiter\u001fAlle ersetzen\u001fSuchen\u001fErsetzen durch\u001fErsetzen",
+    "Nächstes auswählen\u001fNächsten Treffer hinzufügen · Cmd/Ctrl+D\u001fEinklappen\u001fEingeklappter Code · Cmd/Ctrl+Shift+O\u001fVervollständigen\u001fVorschläge · Ctrl+Space",
+    "Probleme\u001fNächstes Problem · F8   Vorheriges · Shift+F8\u001fVorschläge werden geladen…\u001f← Einklappen    → Ausklappen    Eingabe zum Bearbeiten\u001fVorschläge zur Vervollständigung\u001fEingeklappter Code",
+    "Vorschläge\u001fQuelltextzeilen\u001fFett\u001fKursiv\u001fUnterstrichen\u001fDurchgestrichen",
+    "Code\u001fLink\u001fTextstil\u001fWeb- oder E-Mail-Adresse eingeben\u001fAnwenden\u001fLink entfernen",
+    "Text\u001fÜberschrift 1\u001fÜberschrift 2\u001fÜberschrift 3\u001fAufzählung\u001fNummerierte Liste",
+    "Aufgabenliste\u001fZitat\u001fCodeblock\u001fTrennlinie\u001fVorheriges Jahr\u001fNächstes Jahr",
+    "12 Jahre zurück\u001f12 Jahre weiter\u001fNächster Monat\u001fVorheriger Monat\u001fMo\u001fDi",
+    "Mi\u001fDo\u001fFr\u001fSa\u001fSo\u001fStunde", "Minute\u001fSekunde\u001fVormittag oder Nachmittag\u001fAM\u001fPM\u001fUhrzeit",
+    "Datum wählen\u001fRot\u001fGrün\u001fBlau\u001fFarbton\u001fSättigung", "Helligkeit\u001fHelligkeit\u001fBuntheit\u001fDeckkraft\u001fFarbe\u001fCSS-Farbe",
+    "Vorgaben\u001fFarbe vom Bildschirm aufnehmen\u001fEmoji\u001fZuletzt verwendet\u001fKeine Emoji gefunden\u001fHautton",
+    "Emoji suchen\u001fStandard\u001fhell\u001fmittelhell\u001fmittel\u001fmitteldunkel",
+    "dunkel\u001fUnerwartete schließende Klammer\u001fNicht geschlossene Klammer\u001fDienste\u001fBearbeiten\u001fFenster",
+    "Andere ausblenden\u001fAlle einblenden\u001fAusschneiden\u001fEinsetzen\u001fAlle nach vorne bringen\u001fTastenkürzel",
+    "Aufnehmen\u001fZurücksetzen\u001fReserviertes Kürzel\u001fSeiten\u001fInhalt\u001fDruck vorbereiten",
+    "Seite drucken",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -895,30 +902,31 @@ let captions_ar : Array[String] = [
     "شريط الحالة\u001fشريط العنوان\u001fشريط القوائم\u001fمسار التنقل\u001fجدول\u001fتغيير الحجم",
     "منطقة التمرير\u001fتصغير\u001fاستعادة\u001fتكبير\u001fإغلاق\u001fالمزيد",
     "أجزاء المسار المخفية\u001fعلامات التبويب المخفية\u001fفتح\u001fإجراءات\u001fتمرير رأسي\u001fتمرير أفقي",
-    "رجوع\u001fالصفحة السابقة\u001fالصفحة التالية\u001fالشريحة السابقة\u001fالشريحة التالية\u001fتكبير وتصغير",
-    "تصغير\u001fتكبير\u001fاحتواء\u001fملاءمة النافذة\u001fترتيب تصاعدي\u001fترتيب تنازلي",
-    "لا توجد صور\u001fصورة\u001fالصورة السابقة\u001fالصورة التالية\u001fجارٍ التحميل…\u001fالسجل",
-    "مخرجات الطرفية\u001fمتابعة تلقائية\u001fمتوقف مؤقتًا\u001fالانتقال إلى الأحدث\u001fبعد\u001fمعدّل",
-    "ثنائي\u001fجديد\u001fمحذوف\u001fإعادة تسمية\u001fوضع الملف\u001fالتغييرات",
-    "مضاف\u001fالسياق\u001fتوسيع لأعلى\u001fتوسيع لأسفل\u001fقبل\u001fتعليق",
-    "أرقام الأسطر\u001fمحرر الشفرة\u001fتراجع\u001fإعادة\u001fبحث واستبدال\u001fالسابق",
-    "التالي\u001fاستبدال الكل\u001fبحث\u001fاستبدال بـ\u001fاستبدال\u001fتحديد التالي",
-    "إضافة التطابق التالي · Cmd/Ctrl+D\u001fطي\u001fالشفرة المطوية · Cmd/Ctrl+Shift+O\u001fإكمال\u001fاقتراحات · Ctrl+Space\u001fالمشكلات",
-    "المشكلة التالية · F8   السابقة · Shift+F8\u001fجارٍ تحميل الاقتراحات…\u001f← طي    → توسيع    إدخال للتحرير\u001fاقتراحات الإكمال\u001fالشفرة المطوية\u001fاقتراحات",
-    "أسطر المصدر\u001fغامق\u001fمائل\u001fتسطير\u001fيتوسطه خط\u001fشفرة",
-    "رابط\u001fنمط النص\u001fأدخل عنوان ويب أو بريد إلكتروني\u001fتطبيق\u001fإزالة الرابط\u001fنص",
-    "عنوان 1\u001fعنوان 2\u001fعنوان 3\u001fقائمة نقطية\u001fقائمة مرقمة\u001fقائمة مهام",
-    "اقتباس\u001fكتلة شفرة\u001fفاصل\u001fالسنة السابقة\u001fالسنة التالية\u001fقبل 12 سنة",
-    "بعد 12 سنة\u001fالشهر التالي\u001fالشهر السابق\u001fالاثنين\u001fالثلاثاء\u001fالأربعاء",
-    "الخميس\u001fالجمعة\u001fالسبت\u001fالأحد\u001fالساعة\u001fالدقيقة",
-    "الثانية\u001fصباحًا أو مساءً\u001fص\u001fم\u001fالوقت\u001fاختيار تاريخ",
-    "أحمر\u001fأخضر\u001fأزرق\u001fدرجة اللون\u001fالتشبع\u001fالسطوع",
-    "الإضاءة\u001fكثافة اللون\u001fالعتامة\u001fاللون\u001fلون CSS\u001fإعدادات مسبقة",
-    "التقاط لون من الشاشة\u001fرموز تعبيرية\u001fالمستخدمة مؤخرًا\u001fلا توجد رموز تعبيرية\u001fلون البشرة\u001fالبحث عن رمز تعبيري",
-    "افتراضي\u001fفاتح\u001fمتوسط فاتح\u001fمتوسط\u001fمتوسط داكن\u001fداكن",
-    "علامة إغلاق غير متوقعة\u001fعلامة فتح غير مغلقة\u001fالخدمات\u001fتحرير\u001fنافذة\u001fإخفاء البقية",
-    "إظهار الكل\u001fقص\u001fلصق\u001fإحضار الكل إلى المقدمة\u001fاختصارات لوحة المفاتيح\u001fتسجيل",
-    "إعادة تعيين\u001fاختصار محجوز\u001fالصفحات\u001fالفهرس\u001fتجهيز الصفحة للطباعة\u001fطباعة الصفحة",
+    "رجوع\u001fالصفحة السابقة\u001fالصفحة التالية\u001fالشريحة السابقة\u001fالشريحة التالية\u001fتخطي",
+    "تكبير وتصغير\u001fتصغير\u001fتكبير\u001fاحتواء\u001fملاءمة النافذة\u001fترتيب تصاعدي",
+    "ترتيب تنازلي\u001fلا توجد صور\u001fصورة\u001fالصورة السابقة\u001fالصورة التالية\u001fجارٍ التحميل…",
+    "السجل\u001fمخرجات الطرفية\u001fمتابعة تلقائية\u001fمتوقف مؤقتًا\u001fالانتقال إلى الأحدث\u001fبعد",
+    "معدّل\u001fثنائي\u001fجديد\u001fمحذوف\u001fإعادة تسمية\u001fوضع الملف",
+    "التغييرات\u001fمضاف\u001fالسياق\u001fتوسيع لأعلى\u001fتوسيع لأسفل\u001fقبل",
+    "تعليق\u001fأرقام الأسطر\u001fمحرر الشفرة\u001fتراجع\u001fإعادة\u001fبحث واستبدال",
+    "السابق\u001fالتالي\u001fاستبدال الكل\u001fبحث\u001fاستبدال بـ\u001fاستبدال",
+    "تحديد التالي\u001fإضافة التطابق التالي · Cmd/Ctrl+D\u001fطي\u001fالشفرة المطوية · Cmd/Ctrl+Shift+O\u001fإكمال\u001fاقتراحات · Ctrl+Space",
+    "المشكلات\u001fالمشكلة التالية · F8   السابقة · Shift+F8\u001fجارٍ تحميل الاقتراحات…\u001f← طي    → توسيع    إدخال للتحرير\u001fاقتراحات الإكمال\u001fالشفرة المطوية",
+    "اقتراحات\u001fأسطر المصدر\u001fغامق\u001fمائل\u001fتسطير\u001fيتوسطه خط",
+    "شفرة\u001fرابط\u001fنمط النص\u001fأدخل عنوان ويب أو بريد إلكتروني\u001fتطبيق\u001fإزالة الرابط",
+    "نص\u001fعنوان 1\u001fعنوان 2\u001fعنوان 3\u001fقائمة نقطية\u001fقائمة مرقمة",
+    "قائمة مهام\u001fاقتباس\u001fكتلة شفرة\u001fفاصل\u001fالسنة السابقة\u001fالسنة التالية",
+    "قبل 12 سنة\u001fبعد 12 سنة\u001fالشهر التالي\u001fالشهر السابق\u001fالاثنين\u001fالثلاثاء",
+    "الأربعاء\u001fالخميس\u001fالجمعة\u001fالسبت\u001fالأحد\u001fالساعة",
+    "الدقيقة\u001fالثانية\u001fصباحًا أو مساءً\u001fص\u001fم\u001fالوقت",
+    "اختيار تاريخ\u001fأحمر\u001fأخضر\u001fأزرق\u001fدرجة اللون\u001fالتشبع",
+    "السطوع\u001fالإضاءة\u001fكثافة اللون\u001fالعتامة\u001fاللون\u001fلون CSS",
+    "إعدادات مسبقة\u001fالتقاط لون من الشاشة\u001fرموز تعبيرية\u001fالمستخدمة مؤخرًا\u001fلا توجد رموز تعبيرية\u001fلون البشرة",
+    "البحث عن رمز تعبيري\u001fافتراضي\u001fفاتح\u001fمتوسط فاتح\u001fمتوسط\u001fمتوسط داكن",
+    "داكن\u001fعلامة إغلاق غير متوقعة\u001fعلامة فتح غير مغلقة\u001fالخدمات\u001fتحرير\u001fنافذة",
+    "إخفاء البقية\u001fإظهار الكل\u001fقص\u001fلصق\u001fإحضار الكل إلى المقدمة\u001fاختصارات لوحة المفاتيح",
+    "تسجيل\u001fإعادة تعيين\u001fاختصار محجوز\u001fالصفحات\u001fالفهرس\u001fتجهيز الصفحة للطباعة",
+    "طباعة الصفحة",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -936,29 +944,30 @@ let captions_he : Array[String] = [
     "שורת המצב\u001fשורת הכותרת\u001fשורת התפריטים\u001fנתיב ניווט\u001fטבלה\u001fשינוי גודל",
     "אזור גלילה\u001fמזעור\u001fשחזור\u001fהגדלה לגודל מרבי\u001fסגירה\u001fעוד",
     "חלקי נתיב מוסתרים\u001fלשוניות מוסתרות\u001fפתיחה\u001fפעולות\u001fגלילה אנכית\u001fגלילה אופקית",
-    "חזרה\u001fהעמוד הקודם\u001fהעמוד הבא\u001fהשקופית הקודמת\u001fהשקופית הבאה\u001fשינוי מרחק תצוגה",
-    "הקטנה\u001fהגדלה\u001fהתאמה\u001fהתאמה לחלון\u001fמיון בסדר עולה\u001fמיון בסדר יורד",
-    "אין תמונות\u001fתמונה\u001fהתמונה הקודמת\u001fהתמונה הבאה\u001fבטעינה…\u001fיומן",
-    "פלט המסוף\u001fגלילה אוטומטית\u001fמושהה\u001fמעבר לרשומה האחרונה\u001fאחרי\u001fשונה",
-    "בינארי\u001fחדש\u001fנמחק\u001fשינוי שם\u001fמצב קובץ\u001fשינויים",
-    "נוסף\u001fהקשר\u001fהרחבה כלפי מעלה\u001fהרחבה כלפי מטה\u001fלפני\u001fתגובה",
-    "מספרי שורות\u001fעורך קוד\u001fביטול\u001fביצוע חוזר\u001fחיפוש והחלפה\u001fהקודם",
-    "הבא\u001fהחלפת הכול\u001fחיפוש\u001fהחלפה ב־\u001fהחלפה\u001fבחירת הבא",
-    "הוספת ההתאמה הבאה · Cmd/Ctrl+D\u001fקיפול\u001fקוד מקופל · Cmd/Ctrl+Shift+O\u001fהשלמה\u001fהצעות · Ctrl+Space\u001fבעיות",
-    "הבעיה הבאה · F8   הקודמת · Shift+F8\u001fההצעות בטעינה…\u001f← קיפול    → הרחבה    Enter לעריכה\u001fהצעות להשלמה\u001fקוד מקופל\u001fהצעות",
-    "שורות קוד המקור\u001fמודגש\u001fנטוי\u001fקו תחתון\u001fקו חוצה\u001fקוד",
-    "קישור\u001fסגנון טקסט\u001fהזנת כתובת אינטרנט או דוא״ל\u001fהחלה\u001fהסרת קישור\u001fטקסט",
-    "כותרת 1\u001fכותרת 2\u001fכותרת 3\u001fרשימת תבליטים\u001fרשימה ממוספרת\u001fרשימת משימות",
-    "ציטוט\u001fבלוק קוד\u001fקו מפריד\u001fהשנה הקודמת\u001fהשנה הבאה\u001f12 שנים אחורה",
-    "12 שנים קדימה\u001fהחודש הבא\u001fהחודש הקודם\u001fב׳\u001fג׳\u001fד׳",
-    "ה׳\u001fו׳\u001fש׳\u001fא׳\u001fשעה\u001fדקה", "שנייה\u001fלפני או אחרי הצהריים\u001fלפנה״צ\u001fאחה״צ\u001fשעה\u001fבחירת תאריך",
-    "אדום\u001fירוק\u001fכחול\u001fגוון\u001fרוויה\u001fבהירות",
-    "מידת הבהירות\u001fעוצמת הצבע\u001fאטימות\u001fצבע\u001fצבע CSS\u001fהגדרות קבועות מראש",
-    "בחירת צבע מהמסך\u001fאמוג׳י\u001fבשימוש לאחרונה\u001fלא נמצאו סמלי אמוג׳י\u001fגוון עור\u001fחיפוש אמוג׳י",
-    "ברירת מחדל\u001fבהיר\u001fבהיר בינוני\u001fבינוני\u001fכהה בינוני\u001fכהה",
-    "תו סגירה בלתי צפוי\u001fתו פתיחה ללא סגירה\u001fשירותים\u001fעריכה\u001fחלון\u001fהסתרת האחרים",
-    "הצגת הכול\u001fגזירה\u001fהדבקה\u001fהעברת הכול לחזית\u001fקיצורי מקשים\u001fהקלטה",
-    "איפוס\u001fקיצור שמור\u001fעמודים\u001fתוכן עניינים\u001fהכנה להדפסת העמוד\u001fהדפסת העמוד",
+    "חזרה\u001fהעמוד הקודם\u001fהעמוד הבא\u001fהשקופית הקודמת\u001fהשקופית הבאה\u001fדילוג",
+    "שינוי מרחק תצוגה\u001fהקטנה\u001fהגדלה\u001fהתאמה\u001fהתאמה לחלון\u001fמיון בסדר עולה",
+    "מיון בסדר יורד\u001fאין תמונות\u001fתמונה\u001fהתמונה הקודמת\u001fהתמונה הבאה\u001fבטעינה…",
+    "יומן\u001fפלט המסוף\u001fגלילה אוטומטית\u001fמושהה\u001fמעבר לרשומה האחרונה\u001fאחרי",
+    "שונה\u001fבינארי\u001fחדש\u001fנמחק\u001fשינוי שם\u001fמצב קובץ",
+    "שינויים\u001fנוסף\u001fהקשר\u001fהרחבה כלפי מעלה\u001fהרחבה כלפי מטה\u001fלפני",
+    "תגובה\u001fמספרי שורות\u001fעורך קוד\u001fביטול\u001fביצוע חוזר\u001fחיפוש והחלפה",
+    "הקודם\u001fהבא\u001fהחלפת הכול\u001fחיפוש\u001fהחלפה ב־\u001fהחלפה",
+    "בחירת הבא\u001fהוספת ההתאמה הבאה · Cmd/Ctrl+D\u001fקיפול\u001fקוד מקופל · Cmd/Ctrl+Shift+O\u001fהשלמה\u001fהצעות · Ctrl+Space",
+    "בעיות\u001fהבעיה הבאה · F8   הקודמת · Shift+F8\u001fההצעות בטעינה…\u001f← קיפול    → הרחבה    Enter לעריכה\u001fהצעות להשלמה\u001fקוד מקופל",
+    "הצעות\u001fשורות קוד המקור\u001fמודגש\u001fנטוי\u001fקו תחתון\u001fקו חוצה",
+    "קוד\u001fקישור\u001fסגנון טקסט\u001fהזנת כתובת אינטרנט או דוא״ל\u001fהחלה\u001fהסרת קישור",
+    "טקסט\u001fכותרת 1\u001fכותרת 2\u001fכותרת 3\u001fרשימת תבליטים\u001fרשימה ממוספרת",
+    "רשימת משימות\u001fציטוט\u001fבלוק קוד\u001fקו מפריד\u001fהשנה הקודמת\u001fהשנה הבאה",
+    "12 שנים אחורה\u001f12 שנים קדימה\u001fהחודש הבא\u001fהחודש הקודם\u001fב׳\u001fג׳",
+    "ד׳\u001fה׳\u001fו׳\u001fש׳\u001fא׳\u001fשעה", "דקה\u001fשנייה\u001fלפני או אחרי הצהריים\u001fלפנה״צ\u001fאחה״צ\u001fשעה",
+    "בחירת תאריך\u001fאדום\u001fירוק\u001fכחול\u001fגוון\u001fרוויה",
+    "בהירות\u001fמידת הבהירות\u001fעוצמת הצבע\u001fאטימות\u001fצבע\u001fצבע CSS",
+    "הגדרות קבועות מראש\u001fבחירת צבע מהמסך\u001fאמוג׳י\u001fבשימוש לאחרונה\u001fלא נמצאו סמלי אמוג׳י\u001fגוון עור",
+    "חיפוש אמוג׳י\u001fברירת מחדל\u001fבהיר\u001fבהיר בינוני\u001fבינוני\u001fכהה בינוני",
+    "כהה\u001fתו סגירה בלתי צפוי\u001fתו פתיחה ללא סגירה\u001fשירותים\u001fעריכה\u001fחלון",
+    "הסתרת האחרים\u001fהצגת הכול\u001fגזירה\u001fהדבקה\u001fהעברת הכול לחזית\u001fקיצורי מקשים",
+    "הקלטה\u001fאיפוס\u001fקיצור שמור\u001fעמודים\u001fתוכן עניינים\u001fהכנה להדפסת העמוד",
+    "הדפסת העמוד",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -976,7 +985,7 @@ let caption_keys : FixedArray[String] = [
   "TitleBar", "MenuBar", "Breadcrumb", "Table", "Resize", "ScrollArea", "Minimize",
   "Restore", "Maximize", "Close", "MoreTools", "HiddenPath", "HiddenTabs", "Open",
   "Actions", "VerticalScroll", "HorizontalScroll", "Back", "PreviousPage", "NextPage",
-  "PreviousSlide", "NextSlide", "Zoom", "ZoomOut", "ZoomIn", "Fit", "FitToWindow",
+  "PreviousSlide", "NextSlide", "SkipTour", "Zoom", "ZoomOut", "ZoomIn", "Fit", "FitToWindow",
   "SortedAscending", "SortedDescending", "NoPictures", "Picture", "PreviousPicture",
   "NextPicture", "LoadingPicture", "Log", "TerminalOutput", "Following", "Paused",
   "JumpToLatest", "After", "Modified", "Binary", "New", "Deleted", "Rename", "Mode",

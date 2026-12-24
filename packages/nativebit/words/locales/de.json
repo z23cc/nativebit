@@ -272,5 +272,6 @@
   "StepPosition": "Schritt {index} von {count}",
   "CurrentStep": "{name}, aktueller Schritt",
   "DoneStep": "{name}, abgeschlossen",
-  "ErrorStep": "{name}, Fehler"
+  "ErrorStep": "{name}, Fehler",
+  "SkipTour": "Überspringen"
 }

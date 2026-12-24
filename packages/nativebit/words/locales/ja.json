@@ -264,5 +264,6 @@
   "StepPosition": "ステップ {index} / {count}",
   "CurrentStep": "{name}、現在のステップ",
   "DoneStep": "{name}、完了",
-  "ErrorStep": "{name}、エラー"
+  "ErrorStep": "{name}、エラー",
+  "SkipTour": "スキップ"
 }

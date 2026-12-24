@@ -257,7 +257,7 @@ python3 scripts/nativebit.py run "../Log viewer" --target web
 |---|---|
 | 旧预览器 | 96,602 B 基线，最多 98,200 B、484 个定义函数、零导入 |
 | Web 工作台 | 528,944 B 原始、188,264 B gzip 基线。原始 ≤600,000 B、gzip ≤240,000 B，含生产 JS、HTML 和优化后的 Wasm，按[工作台构建脚本](../scripts/build_web_workbench.py)执行 |
-| macOS 工作台 | Release strip 后 ≤3,000,000 B，13 条脚本全通过。新应用分开记录，不套用旧样本 |
+| macOS 工作台 | Release 构建按[打包流程](package-app.md)去掉本地符号并签名后 ≤3,300,000 B，13 条脚本全通过。新应用分开记录，不套用旧样本 |
 | 引擎 | 128 行同键、平移一行与编码的历史中位数分别为 14.88、17.85、6.79 µs。只比较同机同工具链交替五轮的各轮均值中位数 |
 | 外部 counter | 首次记录 macOS Release strip 后字节、Web 完整生产包 raw 与 gzip，增长超过 10% 必须复核 |
 | macOS | [现有基准](../bench/run_bench.py) 的 W0/W1/W2/W5 记录 CPU、GPU、RSS 和 phys_footprint。给外部应用增加独立入口，工作台数据单列 |

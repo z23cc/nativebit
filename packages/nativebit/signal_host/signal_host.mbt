@@ -832,6 +832,12 @@ fn SignalHost::apply_item(self : SignalHost, item : @host.DispatchItem) -> Unit 
       self.refused = false
       d.push_dialog_completed(id, result) |> ignore
     }
+    Command(TextDropped(wid, x, y, text)) if wid != 0U &&
+      wid == self.window.window_id() &&
+      self.files_open() => {
+      self.refused = false
+      d.push_file_drag(x, y, "text/plain", paths=[text]) |> ignore
+    }
     Command(FilesDropped(wid, x, y, paths)) if wid != 0U &&
       wid == self.window.window_id() &&
       self.files_open() => {

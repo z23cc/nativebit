@@ -490,7 +490,11 @@ pub fn AppContext::poll_dispatch(
             packed_len,
             status_or_cnt.reinterpret_as_int(),
           )
-          items.push(Command(FilesDropped(cw_id, xy2[0], xy2[1], paths)))
+          if u32_arg == 1U && paths is [text] {
+            items.push(Command(TextDropped(cw_id, xy2[0], xy2[1], text)))
+          } else if u32_arg == 0U {
+            items.push(Command(FilesDropped(cw_id, xy2[0], xy2[1], paths)))
+          }
         }
       }
     } else if channel == 3U {

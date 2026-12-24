@@ -1286,6 +1286,14 @@ static NSPoint nb_event_point(NSView *view, NSEvent *event) {
     }
     self.filePaths = paths;
     self.fileTypes = [[types componentsJoinedByString:@"\0"] dataUsingEncoding:NSUTF8StringEncoding];
+    if (!urls.count && ctx.fileHover) {
+      NSPasteboard *pb = sender.draggingPasteboard;
+      NSString *value = [pb stringForType:NSPasteboardTypeURL] ?: [pb stringForType:NSPasteboardTypeString];
+      if (value.length && value.length <= 32767) {
+        self.filePaths = @[value];
+        self.fileTypes = [@"text/plain" dataUsingEncoding:NSUTF8StringEncoding];
+      }
+    }
   }
   if (!self.filePaths.count) return NSDragOperationNone;
   if (ctx.fileHover) {
@@ -1316,11 +1324,12 @@ static NSPoint nb_event_point(NSView *view, NSEvent *event) {
     return NO;
   }
   NSArray *paths = self.filePaths;
+  BOOL text = [self.fileTypes isEqualToData:[@"text/plain" dataUsingEncoding:NSUTF8StringEncoding]];
   self.filePaths = nil;
   self.fileTypes = nil;
   NSPoint pt = [self convertPoint:sender.draggingLocation fromView:nil];
   return nb_ledger_push_host_command(
-             ctx.app, NB_HOST_CMD_FILES_DROPPED, ctx.windowId, 0ULL, 0U, (float)pt.x,
+             ctx.app, NB_HOST_CMD_FILES_DROPPED, ctx.windowId, 0ULL, text, (float)pt.x,
              (float)pt.y, 0U, paths, YES) != 0ULL;
 }
 
@@ -4303,7 +4312,7 @@ int32_t nb_host_window_set_file_drop(int64_t window_handle, int32_t enabled) {
     ctx.acceptsFileDrops = on;
     if (!on) ctx.fileHover = NULL;
     if (on) {
-      [ctx.metalView registerForDraggedTypes:@[ NSPasteboardTypeFileURL ]];
+      [ctx.metalView registerForDraggedTypes:@[ NSPasteboardTypeFileURL, NSPasteboardTypeURL, NSPasteboardTypeString ]];
     } else {
       [ctx.metalView unregisterDraggedTypes];
     }
@@ -5386,6 +5395,12 @@ static BOOL nb_read_len_prefixed_utf8(
   return YES;
 }
 
+static void nb_open_options(NSOpenPanel *op, BOOL canChooseDirs, uint32_t kind) {
+  op.canChooseFiles = !canChooseDirs;
+  op.canChooseDirectories = canChooseDirs;
+  op.allowsMultipleSelection = (kind == NB_DIALOG_KIND_OPEN_MANY);
+}
+
 uint64_t nb_host_dialog_begin(
     int64_t app_handle,
     int64_t window_handle,
@@ -5485,9 +5500,7 @@ uint64_t nb_host_dialog_begin(
       panel = [NSSavePanel savePanel];
     } else {
       NSOpenPanel *op = [NSOpenPanel openPanel];
-      op.canChooseFiles = YES;
-      op.canChooseDirectories = canChooseDirs;
-      op.allowsMultipleSelection = (kind == NB_DIALOG_KIND_OPEN_MANY);
+      nb_open_options(op, canChooseDirs, kind);
       panel = op;
     }
     if (panel == nil) {

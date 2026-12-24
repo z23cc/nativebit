@@ -171,6 +171,15 @@ impl @runtime_abi.BundlePort for App with fn mount(self, _, _) {
   @signal.for_each_in(sc, list, () => rows.get(), (sc, key) => {
     let body = ui.new_box(sc, 0UL)
     if key == 1UL {
+      driver.on_text_drag(body, ev => {
+        match ev {
+          Enter => picked.val = "text "
+          Over(_, _) => picked.val += "over "
+          Leave => picked.val += "leave "
+          Drop(_, _, text) => picked.val += text
+        }
+      })
+      |> ignore
       driver.on_file_drag(body, accept=["text/*"], ev => {
         match ev {
           Enter => picked.val += "enter "

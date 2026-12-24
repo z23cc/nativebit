@@ -730,12 +730,12 @@ int32_t hoverFile(int64_t w, float x, float y, int64_t ptr, int32_t n) {
   if (!n) return 0;
   CHECK(w && x > 0 && y > 0);
   std::string hints(reinterpret_cast<const char*>(ptr), static_cast<size_t>(n));
-  CHECK(hints.substr(0, 8) == std::string("row.txt\0", 8));
+  CHECK(hints=="text/plain" || hints.substr(0, 8) == std::string("row.txt\0", 8));
   ++fileVisits;
   return 1;
 }
 
-void checkFileDrop(int64_t app, int64_t receiver) {
+void checkFileDrop(int64_t app, int64_t receiver, bool text) {
   for (int i = 0; i < 64; ++i) {
     NbDispatchEntry batch[32]{};
     const int n = nb_host_poll_dispatch(app, 0, batch, 32);
@@ -752,8 +752,9 @@ void checkFileDrop(int64_t app, int64_t receiver) {
       int32_t bytes = 0;
       CHECK(nb_host_take_host_command(app, entry.payload_handle, meta, &req, xy, buf, 256, &bytes) == 1);
       CHECK(meta[0] == NB_HOST_CMD_FILES_DROPPED && meta[3] == 1 && xy[0] > 0 && xy[1] > 0);
+      CHECK(meta[2] == (text ? 1U : 0U));
       CHECK(bytes > 4 && std::string(reinterpret_cast<char*>(buf+4), static_cast<size_t>(bytes-4)) ==
-                          "C:\\NativeBit\\row.txt");
+                          (text ? "NativeBit" : "C:\\NativeBit\\row.txt"));
       std::printf("FILE_DROP_OK visits=%d\n", fileVisits);
       return;
     }
@@ -771,7 +772,8 @@ void realDrag(int64_t app, int mode) {
   int64_t receiver = 0;
   HWND target;
   auto probe = Microsoft::WRL::Make<DropProbe>();
-  if (mode == 3) {
+  if (mode >= 3) {
+    fileVisits = 0;
     receiver = nb_host_window_create(app, nullptr, 0, 220, 220);
     CHECK(receiver);
     target = reinterpret_cast<NbWinWindowContext*>(receiver)->hwnd;
@@ -802,7 +804,7 @@ void realDrag(int64_t app, int mode) {
   CHECK(WindowFromPoint(POINT{460, 140}) == target);
   const uint16_t empty = 0;
   const uint8_t byte = 0;
-  if (receiver) {
+  if (mode == 3) {
     const wchar_t path[] = L"C:\\NativeBit\\row.txt";
     CHECK(nb_host_transfer(h, 1, &byte, 0, reinterpret_cast<const uint16_t*>(path),
                            static_cast<int32_t>(wcslen(path)), &empty, 0) == 1);
@@ -836,7 +838,7 @@ void realDrag(int64_t app, int mode) {
               mode, probe->enters, probe->overs, probe->drops, probe->leaves, probe->offered, int(frame), result());
   if (receiver) {
     CHECK(frame && fileVisits > 1 && result() == 1);
-    checkFileDrop(app, receiver);
+    checkFileDrop(app, receiver, mode == 4);
     nb_host_window_destroy(receiver);
     nb_host_window_destroy(h);
     OleUninitialize();
@@ -1545,7 +1547,7 @@ int main(int argc, char **argv) {
   CHECK(nb_host_app_recover_device(app));
   EXPECT(submit(handle, 90, true, 14) == NB_SUBMIT_ACCEPTED);
   nb_host_window_destroy(handle);
-  if (hosted) for (int mode = 0; mode < 4; ++mode) realDrag(app, mode);
+  if (hosted) for (int mode = 0; mode < 5; ++mode) realDrag(app, mode);
   nb_host_app_destroy(app);
   CHECK(failures == 0);
   XINPUT_STATE state{};

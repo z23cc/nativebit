@@ -3,11 +3,26 @@ struct FileDrop {
   uint32_t count=0;
   std::string paths,types;
 
+  bool text(const char *s) {
+    if (!s || !*s || std::strlen(s)>32767 || !g_utf8_validate(s,-1,nullptr)) return false;
+    uint32_t n=std::strlen(s);
+    paths.assign(reinterpret_cast<const char *>(&n),4);
+    paths+=s;
+    types="text/plain";
+    count=1;
+    return true;
+  }
+
   bool read(const GValue *v) {
+    if (v && G_VALUE_HOLDS_STRING(v)) return text(g_value_get_string(v));
     if (!v || !G_VALUE_HOLDS(v,GDK_TYPE_FILE_LIST)) return false;
     auto list=static_cast<GdkFileList *>(g_value_get_boxed(v));
     for (auto p=gdk_file_list_get_files(list);p;p=p->next) {
       CString path(g_file_get_path(G_FILE(p->data)),g_free);
+      if (!path && !count && !p->next) {
+        CString uri(g_file_get_uri(G_FILE(p->data)),g_free);
+        return text(uri.get());
+      }
       if (!path || ++count>8 || !g_utf8_validate(path.get(),-1,nullptr)) return false;
       uint32_t n=std::strlen(path.get());
       if (!n || n>32767) return false;
@@ -25,7 +40,7 @@ struct FileDrop {
   }
 
   bool accept(Window *w,double x,double y) {
-    if (!w->hover) return true;
+    if (!w->hover) return types!="text/plain";
     w->app->ledger.frame=true;
     return w->hover(reinterpret_cast<int64_t>(w),x,y,reinterpret_cast<int64_t>(types.data()),types.size());
   }
@@ -44,6 +59,8 @@ int nb_host_window_set_file_drop(int64_t handle,int enable) {
   }
   if (w->drop) return 1;
   auto target=w->drop=gtk_drop_target_new(GDK_TYPE_FILE_LIST,GDK_ACTION_COPY);
+  GType offered[]={GDK_TYPE_FILE_LIST,G_TYPE_STRING};
+  gtk_drop_target_set_gtypes(target,offered,2);
   gtk_drop_target_set_preload(target,TRUE);
   auto motion=+[](GtkDropTarget *t,double x,double y,Window *win) {
     FileDrop f;
@@ -61,7 +78,7 @@ int nb_host_window_set_file_drop(int64_t handle,int enable) {
     if (!f.read(v) || !f.accept(win,x,y)) return FALSE;
     auto &l=win->app->ledger;
     auto token=l.next++;
-    Payload p{{0,NB_DISPATCH_CHAN_HOST_CMD,win->id,token},{NB_HOST_CMD_FILES_DROPPED,win->id,0,f.count}};
+    Payload p{{0,NB_DISPATCH_CHAN_HOST_CMD,win->id,token},{NB_HOST_CMD_FILES_DROPPED,win->id,f.types=="text/plain"?1u:0u,f.count}};
     p.bytes=std::move(f.paths);
     p.x=x;
     p.y=y;

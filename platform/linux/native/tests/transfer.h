@@ -191,10 +191,24 @@ static void dragFiles(int64_t app,int64_t win,GtkWindow *top) {
     assert(handled && hovering);
     g_value_unset(&value);
     g_object_unref(file);
+    nb_host_file_hover(win,[](int64_t,float,float,int64_t p,int n) {
+      return int(n && std::string(reinterpret_cast<char *>(p),n)=="text/plain");
+    });
+    g_value_init(&value,G_TYPE_STRING);
+    g_value_set_string(&value,"hello");
+    handled=FALSE;
+    for (unsigned i=0;i<g_list_model_get_n_items(controllers);++i) {
+      auto c=g_list_model_get_item(controllers,i);
+      if (GTK_IS_DROP_TARGET(c)) g_signal_emit_by_name(c,"drop",&value,60.,70.,&handled);
+      g_object_unref(c);
+    }
+    assert(handled);
+    g_value_unset(&value);
     g_object_unref(controllers);
   }
   NbDispatchEntry e[128]{};
   int n=nb_host_peek_dispatch(app,0,e,128);
+  bool fileSeen=false;
   for (int i=0;i<n;++i) if (e[i].channel==NB_DISPATCH_CHAN_HOST_CMD) {
     uint64_t token=e[i].payload_handle,num;
     uint32_t meta[4];
@@ -203,8 +217,14 @@ static void dragFiles(int64_t app,int64_t win,GtkWindow *top) {
     int size;
     assert(nb_host_take_host_command(app,token,meta,&num,xy,bytes,1,&size)==NB_POLL_BUFFER_TOO_SMALL);
     assert(nb_host_take_host_command(app,token,meta,&num,xy,bytes,sizeof(bytes),&size)==1);
-    assert(meta[0]==NB_HOST_CMD_FILES_DROPPED && meta[3]==1 && size==16 && bytes[0]==12);
-    assert(!std::memcmp(bytes+4,path,12) && xy[0]>0 && xy[1]>0);
+    assert(meta[0]==NB_HOST_CMD_FILES_DROPPED && meta[3]==1 && xy[0]>0 && xy[1]>0);
+    if (!fileSeen) {
+      assert(!meta[2] && size==16 && bytes[0]==12 && !std::memcmp(bytes+4,path,12));
+      fileSeen=true;
+      if (!GDK_IS_X11_DISPLAY(gdk_display_get_default())) continue;
+    } else {
+      assert(meta[2]==1 && size==9 && bytes[0]==5 && !std::memcmp(bytes+4,"hello",5));
+    }
     assert(nb_host_window_set_file_drop(win,0));
     puts("LINUX_FILE_DROP_PASS");
     return;

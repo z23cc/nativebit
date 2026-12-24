@@ -664,7 +664,7 @@ constexpr UINT kMaxDroppedPathUnits = 32767U;
 // Pushes FILES_DROPPED with `u32 len + UTF-8` records. A drop that is not `ok`, has more than 8
 // files, or has any path that cannot cross losslessly is pushed with no paths: one failure.
 void nb_push_dropped_paths(
-    NbWinWindowContext *win, bool ok, const std::vector<std::wstring> &paths, POINT pt_px) {
+    NbWinWindowContext *win, bool ok, const std::vector<std::wstring> &paths, POINT pt_px, bool text = false) {
   std::vector<uint8_t> packed;
   ok = ok && !paths.empty() && paths.size() <= kMaxDroppedFiles;
   for (size_t i = 0; ok && i < paths.size(); i++) {
@@ -678,7 +678,7 @@ void nb_push_dropped_paths(
   if (!ok) packed.clear();
   const float s = win->scale_factor > 0.0f ? win->scale_factor : 1.0f;
   nb_win_ledger_push_host_cmd(
-      win->app, NB_HOST_CMD_FILES_DROPPED, win->window_id, 0U,
+      win->app, NB_HOST_CMD_FILES_DROPPED, win->window_id, text ? 1U : 0U,
       ok ? static_cast<uint32_t>(paths.size()) : 0U, 0ULL, static_cast<float>(pt_px.x) / s,
       static_cast<float>(pt_px.y) / s, packed.data(), packed.size());
 }
@@ -729,6 +729,21 @@ struct NbFileTarget final : Microsoft::WRL::RuntimeClass<
         if (!types.empty()) types += '\0';
         types += file + '\0' + mime;
       }
+    } else if (nb_extra(win).hover) {
+      for (UINT id : {RegisterClipboardFormatW(L"UniformResourceLocatorW"), static_cast<UINT>(CF_UNICODETEXT)}) {
+        fmt.cfFormat = static_cast<CLIPFORMAT>(id);
+        if (!id || FAILED(data->GetData(&fmt, &medium))) continue;
+        if (const auto str = static_cast<const wchar_t *>(GlobalLock(medium.hGlobal))) {
+          const size_t n = wcsnlen(str, GlobalSize(medium.hGlobal)/sizeof(wchar_t));
+          if (n && n <= kMaxDroppedPathUnits && n < GlobalSize(medium.hGlobal)/sizeof(wchar_t)) {
+            paths.emplace_back(str,n);
+            types = "text/plain";
+          }
+          GlobalUnlock(medium.hGlobal);
+        }
+        ReleaseStgMedium(&medium);
+        if (!types.empty()) break;
+      }
     }
     return DragOver(0, pt, effect);
   }
@@ -755,7 +770,7 @@ struct NbFileTarget final : Microsoft::WRL::RuntimeClass<
     if (!*effect) return DragLeave();
     POINT p{pt.x,pt.y};
     ScreenToClient(win->hwnd, &p);
-    nb_push_dropped_paths(win, true, paths, p);
+    nb_push_dropped_paths(win, true, paths, p, types == "text/plain");
     paths.clear();
     types.clear();
     return S_OK;

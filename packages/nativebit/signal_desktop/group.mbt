@@ -496,7 +496,9 @@ fn SignalWindowGroup::route(
       if self.live(wid) is Some(e) {
         self.deliver_menu(e, wid, rev, menu_item)
       }
-    Command(ToolbarAction(wid, _)) | Command(FilesDropped(wid, _, _, _)) =>
+    Command(ToolbarAction(wid, _))
+    | Command(FilesDropped(wid, _, _, _))
+    | Command(TextDropped(wid, _, _, _)) =>
       if self.live(wid) is Some(e) {
         self.deliver(e, item)
       }

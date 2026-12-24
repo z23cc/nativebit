@@ -374,19 +374,25 @@ static void test_ranges(int64_t appH, NbAppContext *app) {
 
 @interface NbCountFiles : NSObject
 @property(nonatomic) int reads;
+@property(nonatomic) BOOL canChooseFiles,canChooseDirectories,allowsMultipleSelection;
+@property(nonatomic,copy) NSString *selection;
 @end
 @implementation NbCountFiles
 - (NSArray *)readObjectsForClasses:(NSArray *)classes options:(NSDictionary *)opts {
   assert(classes.count && opts.count);
   self.reads++;
+  if (self.selection) return @[];
   return @[[NSURL fileURLWithPath:@"/tmp/row.txt" isDirectory:NO]];
 }
+- (NSArray *)types { return @[NSPasteboardTypeString]; }
+- (NSString *)stringForType:(NSString *)type { return [type isEqual:NSPasteboardTypeString] ? self.selection : nil; }
 @end
 
 static int leaves;
 static int32_t test_hover(int64_t win,float x,float y,int64_t ptr,int32_t n) {
   assert(win);
   if (!n) { ++leaves; return 0; }
+  if (n == 10 && !memcmp((void *)ptr,"text/plain",10)) return 1;
   const char expected[] = "row.txt\0text/plain";
   assert(n == (int32_t)sizeof(expected)-1 && !memcmp((void *)ptr,expected,n));
   return x > 10 && y > 0;
@@ -497,8 +503,13 @@ static void test_drag_data(void) {
   assert(leaves == 1 && [view draggingEntered:drag] == NSDragOperationCopy);
   assert([view performDragOperation:drag]);
   assert([app.hostCommands[@1].strings isEqual:@[@"/tmp/row.txt"]]);
+  files.selection = @"hello 世界";
+  incoming.draggingSequenceNumber++;
+  assert([view draggingEntered:drag] == NSDragOperationCopy);
+  assert([view performDragOperation:drag]);
+  assert([app.hostCommands[@2].strings isEqual:@[files.selection]] && app.hostCommands[@2].u32Arg0 == 1);
   assert(nb_host_window_set_file_drop(h,0));
-  assert(files.reads == 2);
+  assert(files.reads == 3);
   NSString *url = @"https://example.org";
   uint16_t chars[32] = {};
   [url getCharacters:chars range:NSMakeRange(0,url.length)];
@@ -581,6 +592,12 @@ int main(int argc, char **argv) {
     [NSApplication sharedApplication];
     g_nb_test_force_voiceover_off = YES;
     g_nb_test_suppress_ax_notifications = YES;
+    NbCountFiles *panel = [NbCountFiles new];
+    nb_open_options((id)panel, YES, NB_DIALOG_KIND_OPEN_MANY);
+    assert(!panel.canChooseFiles && panel.canChooseDirectories && panel.allowsMultipleSelection);
+    nb_open_options((id)panel, NO, NB_DIALOG_KIND_OPEN_ONE);
+    assert(panel.canChooseFiles && !panel.canChooseDirectories && !panel.allowsMultipleSelection);
+    if (argc == 2 && !strcmp(argv[1],"--transfer-only")) { test_drag_data(); return 0; }
 
     int64_t appH = nb_host_app_create();
     assert(appH != 0);

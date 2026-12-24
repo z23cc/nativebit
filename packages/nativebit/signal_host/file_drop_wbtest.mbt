@@ -1,4 +1,41 @@
 ///|
+test "text visits survive retry and never appear as paths" {
+  let (host, win, runtime) = ext_list_host()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_eq(host.step(shaper), 0)
+  let d = runtime.driver()
+  let log = []
+  let paths = []
+  assert_true(d.on_files_dropped(d.root_scope(), p => paths.push(p)))
+  assert_false(d.can_drop_files(10, 10, "text/plain"))
+  assert_true(d.on_text_drag(d.root().unwrap(), e => log.push(e)))
+  host.process(ax_batch([])) |> ignore
+  let hover = win.hover.unwrap()
+  win.base.answer = Retry
+  d.scene().mark_dirty(@engine.dirty_paint)
+  assert_eq(host.step(shaper), 1)
+  assert_true(hover(10, 10, "text/plain"))
+  assert_false(hover(0, 0, ""))
+  assert_true(hover(10, 10, "text/plain"))
+  host.process(
+    ax_batch([
+      Command(TextDropped(2U, 10, 10, "other")),
+      Command(TextDropped(1U, 10, 10, "你好")),
+    ]),
+  )
+  |> ignore
+  assert_true(log.is_empty())
+  win.base.answer = Accepted
+  assert_eq(host.step(shaper), 0)
+  assert_true(
+    log
+    is [Enter, Over(10, 10), Leave, Enter, Over(10, 10), Drop(10, 10, "你好")],
+  )
+  assert_true(paths.is_empty())
+  assert_eq(host.shutdown(), 0)
+}
+
+///|
 test "host decides the cursor synchronously but defers callbacks through Retry and keeps MIME for Drop" {
   let (host, win, runtime) = ext_list_host()
   let shaper = @engine.DeterministicMetricsShaper::new()

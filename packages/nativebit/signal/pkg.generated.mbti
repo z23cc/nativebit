@@ -986,6 +986,7 @@ pub fn SceneDriver::on_rotate(Self, NodeHandle, (RotationEvent) -> Bool) -> Bool
 pub fn SceneDriver::on_row(Self, VirtualListHandle, (Int32) -> Unit) -> Bool
 pub fn SceneDriver::on_submit_result(Self, @engine.SubmitResult) -> Unit
 pub fn SceneDriver::on_submit_result_ext(Self, @engine.SubmitResult) -> Unit
+pub fn SceneDriver::on_text_drag(Self, NodeHandle, (TextDrag) -> Unit) -> Bool
 pub fn SceneDriver::on_typed(Self, NodeHandle, (String) -> Bool) -> Bool
 pub fn SceneDriver::on_wheel(Self, NodeHandle, (WheelEvent) -> Bool) -> Bool
 pub fn SceneDriver::on_window_closing(Self, Scope, () -> Unit) -> Bool
@@ -1271,6 +1272,14 @@ pub(all) struct TextCaret {
   edit : @engine.TextEditState
   offset : Int32
   revision : Int32
+}
+
+#derive(Eq, @debug.Debug)
+pub enum TextDrag {
+  Enter
+  Over(Float, Float)
+  Leave
+  Drop(Float, Float, String)
 }
 
 pub(all) struct TextItems {

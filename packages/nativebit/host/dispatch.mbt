@@ -32,6 +32,7 @@ pub(all) enum HostCommand {
   MenuCommand(UInt32, UInt64, UInt32)
   DialogCompleted(UInt64, DialogResult)
   FilesDropped(UInt32, Float, Float, Array[String])
+  TextDropped(UInt32, Float, Float, String)
   /// `(window_id, metrics_gen, top_pt, right_pt, bottom_pt, left_pt)`
   SafeAreaInsetsChanged(UInt32, UInt32, Float, Float, Float, Float)
   /// `(window_id, metrics_gen, x_pt, y_pt, w_pt, h_pt, anim_ms, visible)`

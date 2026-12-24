@@ -54,15 +54,24 @@ export function pastePng(get, push, view, handle, canvas) {
   const events = ["dragenter", "dragover", "dragleave", "drop"];
   const drag = e => {
     const dt = e.dataTransfer;
-    if (!get()?.nb_wb_file_drag || !dt?.types.includes("Files")) return;
+    if (!get()?.nb_wb_file_drag || !dt) return;
+    const r = canvas.getBoundingClientRect();
+    const visit = (types, data) => push("nb_wb_file_drag", e.clientX-r.left, e.clientY-r.top, types, data);
+    if (!dt.types.includes("Files")) {
+      if (!dt.types.includes("text/plain") && !dt.types.includes("text/uri-list")) return;
+      const value = e.type === "drop" ? dt.getData("URL") || dt.getData("text/plain") : "";
+      const ok = visit(e.type === "dragleave" || (e.type === "drop" && !value) ? "" : "text/plain", value);
+      if (ok) e.preventDefault();
+      dt.dropEffect = ok ? "copy" : "none";
+      return;
+    }
     e.preventDefault();
     const drop = e.type === "drop";
     const files = drop ? Array.from(dt.files) : Array.from(dt.items).filter(i => i.kind === "file");
     const exit = e.type === "dragleave" || files.length + held.size > 4096;
     const keys = drop && !exit ? files.map(remember) : [];
     const types = exit ? "" : files.flatMap(f => [drop ? f.name : "", f.type]).join("\0") || (drop ? "" : "\0");
-    const r = canvas.getBoundingClientRect();
-    const ok = push("nb_wb_file_drag", e.clientX-r.left, e.clientY-r.top, types, keys.join("\0"));
+    const ok = visit(types, keys.join("\0"));
     dt.dropEffect = ok ? "copy" : "none";
     if (!ok) keys.forEach(k => held.delete(k));
   };

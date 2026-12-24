@@ -21,7 +21,11 @@ pub fn[A] SignalWebEntry::file_drag(
     x,
     y,
     types,
-    paths=keys.split("\u{0}").map(s => s.to_owned()).to_array(),
+    paths=if types == "text/plain" {
+      [keys]
+    } else {
+      keys.split("\u{0}").map(s => s.to_owned()).to_array()
+    },
   )
 }
 

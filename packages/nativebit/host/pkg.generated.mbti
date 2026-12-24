@@ -501,6 +501,7 @@ pub(all) enum HostCommand {
   MenuCommand(UInt32, UInt64, UInt32)
   DialogCompleted(UInt64, DialogResult)
   FilesDropped(UInt32, Float, Float, Array[String])
+  TextDropped(UInt32, Float, Float, String)
   SafeAreaInsetsChanged(UInt32, UInt32, Float, Float, Float, Float)
   KeyboardFrameChanged(UInt32, UInt32, Float, Float, Float, Float, UInt32, Bool)
   AppLifecycleChanged(AppLifecycleState)

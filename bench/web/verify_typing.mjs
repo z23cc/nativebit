@@ -160,9 +160,11 @@ const cases = {
     const box = await node("Row 1").boundingBox();
     assert.deepEqual(await page.evaluate(async box => {
       const {app,handle} = apps.a;
-      const send = (type, mime = "text/plain") => {
+      const send = (type, mime = "text/plain", text) => {
         const dataTransfer = new DataTransfer();
-        dataTransfer.items.add(new File(["row"], "row.txt", {type: mime}));
+        if (!text) dataTransfer.items.add(new File(["row"], "row.txt", {type: mime}));
+        dataTransfer.setData("text/plain", text ?? "ignored");
+        if (mime === "text/uri-list") dataTransfer.setData(mime, "https://example.org/page");
         const e = new DragEvent(type, {dataTransfer, cancelable:true,
           clientX: box.x + box.width / 2, clientY: box.y + box.height / 2});
         // Synthetic transfers ignore dropEffect outside a system drag. Record the request.
@@ -180,8 +182,13 @@ const cases = {
       const result = app.picked();
       const key = result.split(" ").at(-1);
       const file = handle.takePasteFile(key);
-      return [refused,accepted,result.slice(0,-key.length),file?.name,await file?.text(),!!handle.takePasteFile(key)];
-    },box), ["none","copy","enter over over leave enter over drop ","row.txt","row",false]);
+      send("dragenter","text/plain","一句话");
+      send("drop","text/plain","一句话");
+      const sentence = app.picked();
+      send("dragenter","text/uri-list","caption");
+      send("drop","text/uri-list","caption");
+      return [refused,accepted,result.slice(0,-key.length),file?.name,await file?.text(),!!handle.takePasteFile(key),sentence,app.picked()];
+    },box), ["none","copy","enter over over leave enter over drop ","row.txt","row",false,"text over 一句话","text over https://example.org/page"]);
   },
   async "file picker gesture and one-use files"({ page, enter, press, read }, how, {phone}) {
     if (how !== "pointer" || phone) return;

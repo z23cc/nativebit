@@ -130,6 +130,73 @@ int submit(int64_t handle, float x, bool stage, uint32_t id = 1, bool caret = fa
   return nb_host_window_submit(handle, reinterpret_cast<const uint8_t*>(&p), sizeof(p));
 }
 
+// What the engine sends for two panels that blur, one over the control and one below it. The first
+// is flat, on every host: the window has a hole there. The other reads nothing of the control.
+struct BlurPicture {
+  NbFrameHeader header{};
+  NbCmdWire commands[4]{{NB_CMD_DRAW_QUAD_RANGE, 0, 1, 0, 0, 0, 0, 0},
+                        {NB_CMD_DRAW_QUAD_RANGE, 1, 2, 0, 0, 0, 0, 0},
+                        {NB_CMD_DRAW_QUAD_RANGE, 3, 1, 0, 0, 0, 0, 0},
+                        {NB_CMD_DRAW_QUAD_RANGE, 4, 1, 0, 0, 0, 0, 0}};
+  NbQuad quads[5]{};
+};
+struct BlurEntry {
+  NbSidecarHeader header{};
+  NbSidecarEntry entry{};
+};
+
+void blurredPanels(int64_t handle, uint32_t id) {
+  auto* win = reinterpret_cast<NbWinWindowContext*>(handle);
+  BlurPicture p;
+  auto& h = p.header;
+  h.magic = NB_FRAME_MAGIC;
+  h.version = NB_FRAME_VERSION;
+  h.flags = 1;
+  h.frame_id = id;
+  h.clear_rgba = 0xff483326;
+  h.viewport_w_px = win->width_px;
+  h.viewport_h_px = win->height_px;
+  h.scale_factor = win->scale_factor;
+  h.cmd_count = 4;
+  h.quad_count = 5;
+  h.cmd_offset = offsetof(BlurPicture, commands);
+  h.quad_offset = offsetof(BlurPicture, quads);
+  h.total_bytes = sizeof(p);
+  p.quads[0] = box(132, 32, 240, 132, 0, 0xff0077ee);
+  p.quads[1] = box(0, 164, 100, 76, 0, 0xffffffff);
+  p.quads[2] = box(100, 164, 100, 76, 0, 0xff000000);
+  p.quads[3] = box(40, 184, 120, 44, 0, 0xff0000ff);
+  p.quads[4] = box(300, 100, 110, 40, 0, 0xff60a040);
+  BlurEntry s;
+  s.header.magic = NB_SIDECAR_MAGIC;
+  s.header.version = NB_SIDECAR_VERSION;
+  s.header.frame_id = id;
+  s.header.required_caps = NB_CAP_BACKDROP_BLUR;
+  s.header.entry_count = 1;
+  s.header.total_bytes = sizeof(s);
+  const float sigma = 6;
+  s.entry = {2, NB_EXT_BACKDROP_BLUR, {0, 22, 166, 156, 74, 2 | 0xffff0000u, 0, id, 0, 0}};
+  std::memcpy(&s.entry.p[0], &sigma, sizeof(sigma));
+  const float values[]{132, 32, 240, 132, 132, 32, 240, 132, 1, 1, 132, 32, 240, 132, 0};
+  nb_views_begin(handle, id, win->metrics_gen.load(), h.scale_factor);
+  CHECK(nb_views_place(handle, 1, 99, 0, 0, values, 15));
+  CHECK(nb_host_window_submit_ext(handle, reinterpret_cast<const uint8_t*>(&p), sizeof(p),
+                                  reinterpret_cast<const uint8_t*>(&s),
+                                  sizeof(s)) == NB_SUBMIT_ACCEPTED);
+  auto grey = [&](int x, int want) {
+    const auto c = pixelNow(win->hwnd, x, 206);
+    for (int shift : {0, 8, 16}) EXPECT(std::abs(int((c >> shift) & 255u) - want) <= 5);
+  };
+  // Half a pixel to either side of the edge between white and black, and far from it.
+  grey(50, 255);
+  grey(99, 136);
+  grey(100, 119);
+  grey(150, 0);
+  EXPECT(pixelNow(win->hwnd, 160, 72) == 0xffffff);
+  EXPECT(pixelNow(win->hwnd, 320, 120) == 0x60a040);
+  EXPECT(pixelNow(win->hwnd, 395, 120) == 0x60a040);
+}
+
 void capture(HWND hwnd, int right = 312) {
   POINT origin{};
   CHECK(ClientToScreen(hwnd, &origin));
@@ -683,6 +750,7 @@ int main() {
     nb_views_action(handle, 1, 3);
     CHECK(submit(handle, 132, true, 11) == NB_SUBMIT_ACCEPTED);
     EXPECT(pixelNow(win->hwnd, 350, 72) == 0xffffff);
+    blurredPanels(handle, 12);
     input(handle);
     scrollArrow(handle, edit);
   }

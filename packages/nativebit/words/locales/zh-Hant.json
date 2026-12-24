@@ -1,4 +1,6 @@
 {
+  "OpenLink": "開啟連結",
+  "CopyLink": "複製連結網址",
   "CommandTitle": "命令面板",
   "SearchPrompt": "輸入命令",
   "NoCommands": "沒有相符的命令",

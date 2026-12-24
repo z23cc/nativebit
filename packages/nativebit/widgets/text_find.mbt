@@ -198,12 +198,7 @@ pub fn TextFinder::find(
 
 ///|
 pub fn TextFinder::find_error(self : TextFinder) -> String {
-  let message = self.error.get()
-  if message == "" {
-    ""
-  } else {
-    self.ui.word(Failure(message), message)
-  }
+  self.ui.find_message(self.error.get())
 }
 
 ///|

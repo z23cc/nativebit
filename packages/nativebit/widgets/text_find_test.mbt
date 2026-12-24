@@ -25,9 +25,12 @@ test "reader find spans rich runs, cells and code without changing selection" {
   assert_false(f.step())
   f.find("x".repeat(129), regex=true)
   assert_eq(f.find_error(), "Search limit")
-  let long = reader(Markdown("one\n\n".repeat(50) + "x".repeat(65500)), true)
+  let long = reader(
+    Markdown("one\n\n".repeat(50) + "x".repeat(65500) + "\n\none"),
+    true,
+  )
   long.view.finder.find("ONE", ignore_case=true)
-  assert_eq(long.view.finder.matches().length(), 50)
+  assert_eq(long.view.finder.matches().length(), 51)
   long.view.finder.find("one", regex=true)
   assert_eq(long.view.finder.find_error(), "Search limit")
   assert_eq(long.view.finder.matches(), [])
@@ -251,5 +254,35 @@ test "a pending find cannot pull back a second reveal, a new search or a manual 
       }
       _ => assert_eq(scroll.offset().1, 100.0)
     }
+  }
+}
+
+///|
+test "find failures use dedicated translations in the editor and reader" {
+  let (f, e) = editor_fx("test")
+  let calls = []
+  let ui = f.ui.with_words((key, s) => {
+    match key {
+      InvalidRegex => {
+        calls.push("bad")
+        "bad"
+      }
+      SearchLimit => {
+        calls.push("limit")
+        "limit"
+      }
+      _ => s
+    }
+  })
+  ui.code_editor(f.scope, f.root, 81UL, e, width=480, height=240) |> ignore
+  let reader = ui.text_view(f.scope, f.root, 82UL, () => Markdown("test"))
+  e.find_options(regex=true)
+  for (pattern, label) in [("[", "bad"), ("x".repeat(129), "limit")] {
+    calls.clear()
+    e.set_query(pattern) |> ignore
+    f.frame()
+    assert_true(calls.contains(label))
+    reader.finder.find(pattern, regex=true)
+    assert_eq(reader.finder.find_error(), label)
   }
 }

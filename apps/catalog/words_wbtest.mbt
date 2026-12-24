@@ -938,7 +938,9 @@ test "only application text remains in Latin script across the catalog" {
       #|Cart
       #|Join
       #|Name
+      #|Next
       #|Note
+      #|Prev
       #|Ship
       #|Check
       #|Clean
@@ -953,6 +955,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Orders
       #|Region
       #|Steady
+      #|orders
       #|Approve
       #|Archive
       #|Collect
@@ -984,6 +987,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Cart → Paid?
       #|Clean → Join
       #|Join → Group
+      #|Order report
       #|What changed
       #|promo active
       #|Group → Check
@@ -993,6 +997,7 @@ test "only application text remains in Latin script across the catalog" {
       #|alt: in stock
       #|label printed
       #|Clearer errors
+      #|Find in report
       #|Pack the order
       #|alt [in stock]
       #|else: sold out
@@ -1010,6 +1015,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Approve → Publish
       #|Publish → Archive
       #|Write the summary
+      #|Find in a document
       #|Links report here.
       #|2. Create the order
       #|Cards and transfers
@@ -1056,10 +1062,12 @@ test "only application text remains in Latin script across the catalog" {
       #|pie title Orders
       #|  "North" : 1204
       #|  "South" : 986
+      #|Right-click the dashboard link to copy its address.
       #|choice → 待付款: declined, → Being fulfilled: accepted
       #|10,000 blocks, of which only those on screen are built.
       #|What an order can be, and what makes it something else:
       #|The chance that a visitor buys is a curve between 0 and 1:
+      #|Press Enter for the next match. Select a task to update it.
       #|What it cannot set stays as it was written: $$\unknown{x}$$
       #|In a list, one that is wider than the view scrolls sideways:
       #|The campaign started here on Monday, two days before the others

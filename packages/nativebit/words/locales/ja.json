@@ -1,4 +1,6 @@
 {
+  "OpenLink": "リンクを開く",
+  "CopyLink": "リンクのアドレスをコピー",
   "CommandTitle": "コマンドパレット",
   "SearchPrompt": "コマンドを入力",
   "NoCommands": "一致するコマンドがありません",

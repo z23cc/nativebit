@@ -1,4 +1,6 @@
 {
+  "OpenLink": "Link öffnen",
+  "CopyLink": "Linkadresse kopieren",
   "CommandTitle": "Befehlspalette",
   "SearchPrompt": "Befehl eingeben",
   "NoCommands": "Keine passenden Befehle",

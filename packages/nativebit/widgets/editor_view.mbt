@@ -25,13 +25,19 @@ fn CodeEditor::shortcuts(self : CodeEditor) -> Array[(UInt32, () -> Unit)] {
 }
 
 ///|
+fn Ui::find_message(self : Ui, message : String) -> String {
+  match message {
+    "Invalid regex" => self.word(InvalidRegex, message)
+    "Search limit" => self.word(SearchLimit, message)
+    _ => message
+  }
+}
+
+///|
 /// The Find bar's count: the matches of a non-empty query, else `idle`.
 fn CodeEditor::count_label(self : CodeEditor, ui : Ui, idle : String) -> String {
-  let error = self.find_error()
-  if error == "Search limit" {
-    ui.word(SearchLimit, error)
-  } else if !error.is_empty() {
-    ui.word(InvalidRegex, error)
+  if !self.find_error().is_empty() {
+    ui.find_message(self.find_error())
   } else if self.query().is_empty() {
     idle
   } else {

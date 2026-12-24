@@ -1,0 +1,43 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/services/insets"
+
+import {
+  "moonbitlang/core/debug",
+  "z23cc/nativebit/services",
+  "z23cc/nativebit/signal",
+}
+
+// Values
+pub fn decode(String) -> Snapshot?
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct Snapshot {
+  top : Double
+  right : Double
+  bottom : Double
+  left : Double
+  keyboard : Double
+}
+pub fn Snapshot::zero() -> Self
+
+type Source
+pub fn Source::changes(Self) -> @services.Events[Snapshot]
+pub fn Source::new(Snapshot) -> Self
+pub fn Source::publish(Self, Snapshot) -> Unit
+pub fn Source::snapshot(Self) -> Snapshot
+pub fn Source::watch(Self, @signal.Scope) -> Window
+
+pub struct Window {
+  top : @signal.Memo[Double]
+  right : @signal.Memo[Double]
+  bottom : @signal.Memo[Double]
+  left : @signal.Memo[Double]
+  keyboard : @signal.Memo[Double]
+}
+
+// Type aliases
+
+// Traits

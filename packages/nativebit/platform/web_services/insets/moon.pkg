@@ -1,0 +1,5 @@
+import {
+  "z23cc/nativebit/services/insets" @api,
+}
+
+supported_targets = "wasm-gc"

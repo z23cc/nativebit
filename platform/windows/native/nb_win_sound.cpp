@@ -1,0 +1,308 @@
+#define NOMINMAX
+#include <windows.h>
+#include <initguid.h>
+#include <mmdeviceapi.h>
+#include <propsys.h>
+#include <xaudio2.h>
+#include <wrl/client.h>
+#include <atomic>
+#include <cstdint>
+#include <cstring>
+#include <deque>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+namespace {
+using Microsoft::WRL::ComPtr;
+enum State { Cold, Warming, Ready, Resting, NoDevice };
+
+struct Events {
+  HANDLE wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+  std::atomic<bool> reset{false}, online{false};
+  // A failed open can itself trigger a critical error. Wait for an endpoint
+  // notification instead of feeding the worker another failing open.
+  void fault() { if (online.load()) changed(); }
+  ~Events() { if (wake) CloseHandle(wake); }
+  void changed() { reset = true; SetEvent(wake); }
+};
+
+// The endpoint service can retain a callback beyond the last UI command.
+struct Watch final : IMMNotificationClient {
+  std::atomic<ULONG> refs{1};
+  std::shared_ptr<Events> events;
+  explicit Watch(std::shared_ptr<Events> e) : events(std::move(e)) {}
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **out) override {
+    if (!out) return E_POINTER;
+    *out = nullptr;
+    if (id != __uuidof(IUnknown) && id != __uuidof(IMMNotificationClient)) return E_NOINTERFACE;
+    *out = static_cast<IMMNotificationClient *>(this);
+    AddRef();
+    return S_OK;
+  }
+  ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+  ULONG STDMETHODCALLTYPE Release() override {
+    auto n = --refs;
+    if (!n) delete this;
+    return n;
+  }
+  HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow flow, ERole role, LPCWSTR) override {
+    if (flow == eRender && role == eConsole) events->changed();
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR) override { return S_OK; }
+  HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR) override { return S_OK; }
+  HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR, DWORD) override { return S_OK; }
+  HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) override { return S_OK; }
+};
+
+struct PCM {
+  int hz;
+  std::vector<int16_t> samples;
+};
+
+struct Voice final : IXAudio2VoiceCallback {
+  std::atomic<uintptr_t> ticket{0};
+  IXAudio2SourceVoice *source = nullptr;
+  Events *events = nullptr;
+  int clip = 0;
+  void STDMETHODCALLTYPE OnVoiceProcessingPassStart(UINT32) override {}
+  void STDMETHODCALLTYPE OnVoiceProcessingPassEnd() override {}
+  void STDMETHODCALLTYPE OnStreamEnd() override {}
+  void STDMETHODCALLTYPE OnBufferStart(void *) override {}
+  void STDMETHODCALLTYPE OnLoopEnd(void *) override {}
+  void STDMETHODCALLTYPE OnBufferEnd(void *context) override {
+    auto expected = reinterpret_cast<uintptr_t>(context);
+    if (ticket.compare_exchange_strong(expected, 0)) SetEvent(events->wake);
+  }
+  void STDMETHODCALLTYPE OnVoiceError(void *, HRESULT) override { events->fault(); }
+  void destroy() {
+    if (source) source->DestroyVoice();
+    source = nullptr;
+    clip = 0;
+  }
+};
+
+struct Device final : IXAudio2EngineCallback {
+  std::shared_ptr<Events> events = std::make_shared<Events>();
+  ComPtr<IMMDeviceEnumerator> endpoints;
+  ComPtr<Watch> watch;
+  ComPtr<IXAudio2> engine;
+  IXAudio2MasteringVoice *master = nullptr;
+  Voice voices[16];
+  std::atomic<int> state{Cold};
+  std::atomic<bool> unplug{false}, uploading{false};
+  bool headphones = false, track = false, quitting = false, loaded = false;
+  HMODULE library = nullptr;
+  uintptr_t serial = 0;
+  std::map<int, PCM> bank;
+  std::mutex lock;
+  std::deque<std::function<void()>> work;
+  void STDMETHODCALLTYPE OnProcessingPassStart() override {}
+  void STDMETHODCALLTYPE OnProcessingPassEnd() override {}
+  void STDMETHODCALLTYPE OnCriticalError(HRESULT) override { events->fault(); }
+
+  void post(std::function<void()> action) {
+    std::lock_guard<std::mutex> guard(lock);
+    work.push_back(std::move(action));
+    SetEvent(events->wake);
+  }
+
+  bool personal() {
+    ComPtr<IMMDevice> current;
+    ComPtr<IPropertyStore> properties;
+    if (!endpoints || FAILED(endpoints->GetDefaultAudioEndpoint(eRender, eConsole, &current)) ||
+        FAILED(current->OpenPropertyStore(STGM_READ, &properties))) return false;
+    PROPVARIANT value{};
+    if (FAILED(properties->GetValue(PKEY_AudioEndpoint_FormFactor, &value))) return false;
+    bool found = value.vt == VT_UI4 && (value.ulVal == Headphones || value.ulVal == Headset);
+    PropVariantClear(&value);
+    return found;
+  }
+
+  void observe() {
+    if (watch) return;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(&endpoints)))) return;
+    watch.Attach(new Watch(events));
+    endpoints->RegisterEndpointNotificationCallback(watch.Get());
+    headphones = personal();
+  }
+
+  bool make(Voice &v) {
+    WAVEFORMATEX format{WAVE_FORMAT_PCM, 2, 48000, 192000, 4, 16, 0};
+    v.events = events.get();
+    return SUCCEEDED(engine->CreateSourceVoice(&v.source, &format, 0, 2.f, &v, nullptr, nullptr)) &&
+           SUCCEEDED(v.source->Start(0, XAUDIO2_COMMIT_NOW));
+  }
+
+  bool open() {
+    if (!library) library = LoadLibraryExW(L"xaudio2_9.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!library) return false;
+    auto addr = GetProcAddress(library, "XAudio2Create");
+    using Factory = HRESULT (WINAPI *)(IXAudio2 **, UINT32, XAUDIO2_PROCESSOR);
+    Factory create = nullptr;
+    static_assert(sizeof(create) == sizeof(addr));
+    std::memcpy(&create, &addr, sizeof(create));
+    if (!create || FAILED(create(&engine, 0, XAUDIO2_DEFAULT_PROCESSOR))) return false;
+    if (FAILED(engine->RegisterForCallbacks(this)) ||
+        FAILED(engine->CreateMasteringVoice(&master, 0, 0, 0, nullptr, nullptr, AudioCategory_GameEffects))) return false;
+    for (auto &v : voices) if (!make(v)) return false;
+    return true;
+  }
+
+  void down() {
+    events->online = false;
+    for (auto &v : voices) v.destroy();
+    if (master) master->DestroyVoice();
+    master = nullptr;
+    if (engine) engine->UnregisterForCallbacks(this);
+    engine.Reset();
+  }
+
+  void enable() {
+    observe();
+    if (state == Ready) return;
+    if (open()) {
+      events->online = true;
+      state = Ready;
+    }
+    else {
+      down();
+      state = NoDevice;
+    }
+  }
+
+  void reset() {
+    const bool current = personal();
+    if (headphones && !current && track) unplug = true;
+    headphones = current;
+    if (state == Cold || state == Resting) return;
+    for (auto &v : voices) v.ticket = 0;
+    down();
+    state = Warming;
+    enable();
+  }
+
+  void play(int slot, uintptr_t ticket, int clip, double gain, double rate) {
+    Voice &v = voices[slot];
+    if (v.ticket != ticket) return;
+    if (state == Resting) enable();
+    auto it = bank.find(clip);
+    if (state == Ready && it != bank.end() && (v.source || make(v))) {
+      const PCM &p = it->second;
+      XAUDIO2_BUFFER b{};
+      b.pAudioData = reinterpret_cast<const BYTE *>(p.samples.data());
+      b.AudioBytes = static_cast<UINT32>(p.samples.size() * sizeof(int16_t));
+      b.Flags = XAUDIO2_END_OF_STREAM;
+      b.pContext = reinterpret_cast<void *>(ticket);
+      v.clip = clip;
+      if (SUCCEEDED(v.source->SetVolume(static_cast<float>(gain), XAUDIO2_COMMIT_NOW)) &&
+          SUCCEEDED(v.source->SetFrequencyRatio(static_cast<float>(rate * p.hz / 48000), XAUDIO2_COMMIT_NOW)) &&
+          SUCCEEDED(v.source->SubmitSourceBuffer(&b, nullptr))) return;
+    }
+    v.ticket.compare_exchange_strong(ticket, 0);
+  }
+
+  DWORD timeout() const {
+    if (!loaded || track || state != Ready) return INFINITE;
+    for (const auto &v : voices) if (v.ticket) return INFINITE;
+    return 30000;
+  }
+
+  void rest() {
+    if (timeout() != INFINITE) {
+      state = Resting;
+      down();
+    }
+  }
+
+  void run() {
+    HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    while (!quitting) {
+      if (WaitForSingleObject(events->wake, timeout()) == WAIT_TIMEOUT) rest();
+      if (events->reset.exchange(false)) reset();
+      std::deque<std::function<void()>> batch;
+      {
+        std::lock_guard<std::mutex> guard(lock);
+        batch.swap(work);
+      }
+      for (auto &action : batch) action();
+    }
+    down();
+    if (watch) endpoints->UnregisterEndpointNotificationCallback(watch.Get());
+    watch.Reset();
+    endpoints.Reset();
+    if (library) FreeLibrary(library);
+    if (SUCCEEDED(hr)) CoUninitialize();
+  }
+};
+}  // namespace
+
+extern "C" int64_t nb_sound_new() {
+  auto d = std::make_unique<Device>();
+  if (!d->events->wake) return 0;
+  try {
+    std::thread([worker = d.get()] { worker->run(); delete worker; }).detach();
+  } catch (const std::system_error &) { return 0; }
+  return reinterpret_cast<int64_t>(d.release());
+}
+
+extern "C" int nb_sound_upload(int64_t h, int key, const uint8_t *bytes, int start, int n, int c, int hz) {
+  auto *d = reinterpret_cast<Device *>(h);
+  if (!d || d->uploading.exchange(true)) return 0;
+  std::vector<int16_t> input(static_cast<size_t>(n) * c);
+  std::memcpy(input.data(), bytes + start, input.size() * sizeof(int16_t));
+  d->post([d, key, hz, c, n, input = std::move(input)]() mutable {
+    PCM &p = d->bank[key];
+    p.hz = hz;
+    if (c == 2) p.samples = std::move(input);
+    else {
+      p.samples.resize(static_cast<size_t>(n) * 2);
+      for (int i = 0; i < n; i++) p.samples[2*i] = p.samples[2*i + 1] = input[i];
+    }
+    d->loaded = true;
+    d->uploading = false;
+  });
+  return 1;
+}
+
+extern "C" int nb_sound_play(int64_t h, int slot, int key, double gain, double rate) {
+  auto *d = reinterpret_cast<Device *>(h);
+  if (!d || d->state == NoDevice) return 0;
+  if (!++d->serial) ++d->serial;
+  uintptr_t ticket = d->serial;
+  d->voices[slot].ticket = ticket;
+  d->post([=] { d->play(slot, ticket, key, gain, rate); });
+  return 1;
+}
+
+extern "C" int nb_sound_cmd(int64_t h, int op, int arg) {
+  auto *d = reinterpret_cast<Device *>(h);
+  if (!d) return op == 0 ? NoDevice : 0;
+  switch (op) {
+    case 0: return d->uploading ? Warming : d->state.load();
+    case 1:
+      if (d->state != Ready) d->state = Warming;
+      d->post([=] { d->enable(); });
+      break;
+    case 2: return d->voices[arg].ticket != 0;
+    case 3:
+      d->voices[arg].ticket = 0;
+      d->post([=] { d->voices[arg].destroy(); });
+      break;
+    case 4:
+      d->post([=] {
+        for (auto &v : d->voices) if (v.clip == arg) v.destroy();
+        d->bank.erase(arg);
+      });
+      break;
+    case 5: d->post([=] { if (arg) d->observe(); d->track = arg != 0; }); break;
+    case 6: d->post([=] { d->quitting = true; }); break;
+    case 7: return d->unplug.exchange(false);
+  }
+  return 0;
+}

@@ -234,6 +234,7 @@ REQUIRED = {
     "packages/nativebit/platform/web_signal/host_views.mbt",
     "platform/macos/native/nb_video_macos.m",
     "platform/windows/native/nb_win_video.cpp",
+    "platform/windows/native/nb_win_sound.cpp",
     "platform/windows/native/nb_win_views.cpp",
     "platform/windows/native/nb_win_views.h",
     "platform/windows/native/views.manifest",

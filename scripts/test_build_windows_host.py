@@ -95,6 +95,7 @@ class BuildWindowsHostTests(unittest.TestCase):
             "nb_win_window.cpp",
             "nb_win_tsf.cpp",
             "nb_win_uia.cpp",
+            "nb_win_sound.cpp",
         )]
         is_file = Path.is_file
 

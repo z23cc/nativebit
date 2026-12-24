@@ -43,3 +43,5 @@ audio.set_track({ ..wish, paused: true })
 `audio.load(bytes, done)` 预热输出并返回取消函数。一次加载一段，参数错误同步返回，成功在应用轮次回调。未接入音轨时每轮调用 `audio.step()`，加载期间持续推进到回调。用 `audio.output()` 观察状态，`audio.enable()` 可提前预热。短音效和静默回放共用应用时钟，模拟时传 `now_ns`。
 
 `clip.play(volume=0.8, rate=1.0)` 返回 `Ok(voice)` 或错误。音量为 0–1，速率为 0.5–2，同时最多 16 个声部，第 17 个返回 `Busy`。用 `voice.stop()` 停一个，`audio.stop_all()` 停全部短音效，`clip.dispose()` 释放该段。无声部且音轨停止 30 秒后休眠，下一次播放自动唤醒。设备切换时丢弃正在播放的声部，设备恢复后可直接再播。检测到耳机断开时音轨暂停，需显式播放。
+
+Windows 使用系统 XAudio2。远程桌面没有重定向设备时返回 `NoDevice`，不回退到系统提示音。

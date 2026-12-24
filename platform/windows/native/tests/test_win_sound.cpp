@@ -1,0 +1,70 @@
+#include "../nb_win_sound.cpp"
+#include <mmsystem.h>
+#ifdef _MSC_VER
+#pragma comment(lib, "winmm.lib")
+#endif
+#include <cassert>
+#include <cstdio>
+#include <future>
+
+static void drain(Device *d) {
+  std::promise<void> ready;
+  auto future = ready.get_future();
+  d->post([&] { ready.set_value(); });
+  future.get();
+}
+
+int main() {
+  auto h = nb_sound_new();
+  assert(h != 0);
+  auto *d = reinterpret_cast<Device *>(h);
+  assert(nb_sound_cmd(h, 0, 0) == Cold && d->timeout() == INFINITE);
+  static const int16_t silence[24000]{};
+  assert(nb_sound_upload(h, 1, reinterpret_cast<const uint8_t *>(silence), 0, 24000, 1, 48000));
+  drain(d);
+  assert(d->bank[1].samples.size() == 48000);
+  Voice &v = d->voices[0];
+  v.events = d->events.get();
+  v.ticket = 22;
+  v.OnBufferEnd(reinterpret_cast<void *>(uintptr_t{21}));
+  assert(nb_sound_cmd(h, 2, 0));
+  v.OnBufferEnd(reinterpret_cast<void *>(uintptr_t{22}));
+  assert(!nb_sound_cmd(h, 2, 0));
+  // Only the CI runner may create a real graph. The entire buffer is zero.
+  if (GetEnvironmentVariableW(L"CI", nullptr, 0) > 0) {
+    nb_sound_cmd(h, 1, 0);
+    drain(d);
+    if (waveOutGetNumDevs() == 0) {
+      assert(nb_sound_cmd(h, 0, 0) == NoDevice);
+      assert(!nb_sound_play(h, 0, 1, 0.0, 1.0));
+      d->post([=] {
+        assert(!d->engine && !d->master && d->timeout() == INFINITE);
+        d->OnCriticalError(XAUDIO2_E_DEVICE_INVALIDATED);
+        assert(!d->events->reset);
+      });
+      drain(d);
+      std::puts("XAudio2: NoDevice, no retries");
+    } else {
+      assert(nb_sound_cmd(h, 0, 0) == Ready);
+      nb_sound_cmd(h, 5, 1);
+      d->post([=] { assert(d->timeout() == INFINITE); });
+      nb_sound_cmd(h, 5, 0);
+      d->post([=] { assert(d->timeout() == 30000); d->rest(); });
+      drain(d);
+      assert(nb_sound_cmd(h, 0, 0) == Resting);
+      ULONGLONG start = GetTickCount64();
+      for (int i = 0; i < 16; i++) assert(nb_sound_play(h, i, 1, 0.0, 1.0));
+      drain(d);
+      std::printf("XAudio2 restart through submit %llu ms\n", GetTickCount64() - start);
+      for (int i = 0; i < 16; i++) assert(nb_sound_cmd(h, 2, i));
+      for (int i = 0; i < 300 && nb_sound_cmd(h, 2, 0); i++) Sleep(10);
+      assert(!nb_sound_cmd(h, 2, 0) && nb_sound_cmd(h, 0, 0) == Ready);
+      std::puts("XAudio2: 16 submissions and natural completion");
+    }
+  }
+  nb_sound_cmd(h, 4, 1);
+  drain(d);
+  assert(d->bank.empty());
+  nb_sound_cmd(h, 6, 0);
+  std::puts("WIN_SOUND_TEST_PASS");
+}

@@ -55,6 +55,7 @@ HOST_SOURCES = LANE_A_SOURCES + LANE_B_SOURCES + (
     "nb_win_settings.cpp",
     "nb_win_http.cpp",
     "nb_win_secrets.cpp",
+    "nb_win_sound.cpp",
 )
 
 # Lane A (D3D11 / DXGI / DirectWrite / D2D / WIC) + Lane B (Win32 shell / DWM / IMM / TSF / UIA).
@@ -72,6 +73,7 @@ TEST_TARGETS = (
     ("test_win_damage", (), ("test_win_damage.cpp",), "WIN_DAMAGE_TEST_PASS"),
     ("test_win_render_dwrite", LANE_A_SOURCES,
      ("test_stubs_lane_a.cpp", "test_win_render_dwrite.cpp"), "WIN_RENDER_DWRITE_TEST_PASS"),
+    ("test_win_sound", (), ("test_win_sound.cpp",), "WIN_SOUND_TEST_PASS"),
     ("test_win_video", LANE_A_SOURCES,
      ("test_stubs_lane_a.cpp", "test_win_video.cpp"), "WIN_VIDEO_TEST_PASS"),
     ("test_win_shell_tsf_uia", LANE_B_SOURCES,

@@ -772,18 +772,23 @@ fn TextRows::update(self : TextRows, source : TextSource) -> Unit {
     source
   }
   // A code block that was here is not asked for again.
-  let answers : Map[String, Array[(@markdown.CodeBlock, TextBody)]] = Map([])
+  let old = self.rows
+  let answers : Map[UInt64, Int32] = Map([])
+  let key = (b : @markdown.CodeBlock) => {
+    (b.language, b.code).hash().reinterpret_as_uint().to_uint64()
+  }
   if self.fence is Some(_) {
-    for row in self.rows[from:] {
-      if row.body is (Code(b) | Fence({ block: b, .. })) {
-        answers.get_or_init(b.code, () => []).push((b, row.body))
+    for i in from..<old.length() {
+      if old[i].body is (Code(b) | Fence({ block: b, .. })) && !b.open {
+        answers[key(b)] = i
       }
     }
   }
   let code = (block : @markdown.CodeBlock) => {
     guard self.fence is Some(fence) && !block.open else { return Code(block) }
-    let same = answers.get(block.code).unwrap_or([])
-    if same.iter().find_first(a => a.0 == block) is Some((_, body)) {
+    if answers.get(key(block)) is Some(i) &&
+      old[i].body is (Code(b) | Fence({ block: b, .. }) as body) &&
+      b == block {
       return body
     }
     fence(block).map_or(TextBody::Code(block), show => Fence({ block, show, }))

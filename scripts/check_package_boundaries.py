@@ -127,6 +127,11 @@ for root, dirs, files in os.walk("."):
             }
             if unexpected:
                 sys.exit(f"{manifest} imports forbidden modules {sorted(unexpected)}")
+        # The math font is 107 KB. Only an app that shows formulas may name the package.
+        if f"{MODULE}/math" in imports and (
+                manifest.is_relative_to(SDK) or manifest.parent.as_posix() in
+                {"apps/web_workbench", "apps/workbench_app", "examples/web_preview"}):
+            sys.exit(f"{manifest} links the math font")
         forbidden = imports & retired
         if forbidden:
             sys.exit(f"{manifest} imports retired packages {sorted(forbidden)}")

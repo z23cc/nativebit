@@ -85,6 +85,8 @@ highlight=(block, palette) => {
 
 `copy_label`、`copied_label` 和 `select_all_label` 用来翻译按钮和菜单。
 
+**公式** 传入 `math=@math.markdown()` 后，`$$…$$` 和 `\[…\]` 显示为数学公式，见[数学公式](math.md)。不传时 `$` 是普通文字，应用也不会链接数学字体。
+
 ## 支持的 Markdown
 
 `z23cc/nativebit/markdown` 是独立的包，不依赖控件，支持 native、JS、Wasm 和 Wasm GC。`parse` 解析完整文本，`Stream` 供增长的文本使用。

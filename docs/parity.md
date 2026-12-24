@@ -109,7 +109,8 @@
 | ANSI log | 有 | [日志视图](diff-log.md) 复用终端解析器，支持有界滚动记录、跟随、过滤和复制 |
 | Rolling text | 有 | `Ui::rolling_text`，按字素逐位滚动到新值，AX 只读最终值；动画需要传入 `WorkbenchExt` |
 | Rich editor | P36 | 在文本片段样式和编辑模型之上实现 |
-| Math、Mermaid | P36 | 先评估依赖和体积再定范围 |
+| Math | 有 | `math` 包显示 `$$…$$` 和 `\[…\]` 独立公式，自带数学字体，不用的应用不链接，见[数学公式](math.md)。行内公式暂时显示源码 |
+| Mermaid | P36 | 计划支持流程图和时序图 |
 
 ## 图形与媒体
 

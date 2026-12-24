@@ -60,6 +60,9 @@ jobs:
         shell: bash
         run: ${{ env.CORE_PYTHON }} scripts/check_core_semantic_purity.py --github-output "$GITHUB_OUTPUT"
 
+      - name: Check that the math font is what its generator wrote
+        run: ${{ env.CORE_PYTHON }} -B scripts/generate_math_font.py --check
+
       - name: moon check (pure MoonBit packages, all targets)
         run: moon check --deny-warn --target all ${{ steps.pure.outputs.paths }}
 

@@ -33,6 +33,7 @@ if not wp_imports or (wp_imports - wp_allowed):
 signal_imports = extract_imports("packages/nativebit/signal/moon.pkg")
 signal_allowed = {
     "z23cc/nativebit",
+    "z23cc/nativebit/effect",
     "z23cc/nativebit/engine",
     "z23cc/nativebit/graphemes",
     "z23cc/nativebit/host",
@@ -154,6 +155,11 @@ for imp in extract_imports(richdoc_path):
     if package_source(imp) is not None and imp not in {f"{MODULE}/markdown", f"{MODULE}/graphemes"}:
         sys.exit(f"{richdoc_path} imports unexpected layer {imp}")
 
+# An effect is arithmetic. What shows it is Signal's.
+for imp in extract_imports(f"{SDK}/effect/moon.pkg"):
+    if package_source(imp) is not None and imp != MODULE:
+        sys.exit(f"{SDK}/effect/moon.pkg imports unexpected layer {imp}")
+
 widget_path = f"{SDK}/widgets/moon.pkg"
 widget_models = {f"{MODULE}/diff", f"{MODULE}/terminal"}
 for model in widget_models:
@@ -161,6 +167,7 @@ for model in widget_models:
         sys.exit(f"{model} must remain a standalone pure model")
 widget_deps = {
     MODULE,
+    f"{MODULE}/effect",
     f"{MODULE}/engine",
     f"{MODULE}/graphemes",
     f"{MODULE}/signal",

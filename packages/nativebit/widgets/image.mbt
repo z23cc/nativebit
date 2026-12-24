@@ -230,9 +230,41 @@ pub fn Ui::canvas(
 ) -> @signal.NodeHandle {
   let node = self.add_box(sc, parent, key, layout~)
   self.driver.bind_canvas(node, draw, keep~)
+  self.name_picture(node, alt)
+  node
+}
+
+///|
+fn Ui::name_picture(self : Ui, node : @signal.NodeHandle, alt : String) -> Unit {
   if alt != "" {
     self.driver.set_ax_role(node, Some(Image)) |> ignore
     self.driver.set_ax_label(node, alt) |> ignore
   }
+}
+
+///|
+/// A box the GPU draws from `effect` (`@signal.SceneDriver::bind_effect`), behind its children.
+/// `inputs` is a tracked read of the values the effect asks for, `fps` and `detail` say how often
+/// and how finely it is drawn.
+///
+/// `paint` is what the box shows until the effect is ready and wherever it cannot be drawn, so give
+/// it colours, or a gradient, that look intended. Its `radius` cuts the effect too. `alt` is that of
+/// `Ui::canvas`.
+pub fn Ui::effect(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  effect : @effect.Effect,
+  inputs? : () -> Array[@effect.EffectInput],
+  fps? : Double,
+  detail? : Double,
+  paint? : (Palette) -> @engine.PaintStyle,
+  alt~ : String = "",
+  key~ : UInt64 = 0UL,
+  layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
+) -> @signal.NodeHandle {
+  let node = self.surface(sc, parent, layout~, paint?, key~)
+  self.driver.bind_effect(node, effect, inputs?, fps?, detail?)
+  self.name_picture(node, alt)
   node
 }

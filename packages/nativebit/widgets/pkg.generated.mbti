@@ -5,6 +5,7 @@ import {
   "moonbitlang/core/debug",
   "z23cc/nativebit",
   "z23cc/nativebit/diff",
+  "z23cc/nativebit/effect",
   "z23cc/nativebit/engine",
   "z23cc/nativebit/host",
   "z23cc/nativebit/markdown",
@@ -1216,6 +1217,7 @@ pub fn Ui::diff_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Diff
 pub fn Ui::divider(Self, @signal.Scope, @signal.NodeHandle, vertical? : Bool) -> @signal.NodeHandle
 pub fn[T] Ui::draggable(Self, @signal.NodeHandle, DragGroup[T], () -> T, enabled? : () -> Bool) -> Bool
 pub fn[T] Ui::drop_target(Self, @signal.NodeHandle, DragGroup[T], (T) -> Bool, (T) -> Unit) -> () -> Bool
+pub fn Ui::effect(Self, @signal.Scope, @signal.NodeHandle, @effect.Effect, inputs? : () -> Array[@effect.EffectInput], fps? : Double, detail? : Double, paint? : (Palette) -> @engine.PaintStyle, alt? : String, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::emoji_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, EmojiSet, (String) -> Unit, spec? : EmojiPickerSpec, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::empty_state(Self, @signal.Scope, @signal.NodeHandle, () -> String, text? : () -> String, build? : (@signal.NodeHandle) -> Unit, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::gradient(Self, @nativebit.Gradient) -> @engine.BoxFill

@@ -4,6 +4,7 @@ package "z23cc/nativebit/signal"
 import {
   "moonbitlang/core/debug",
   "z23cc/nativebit",
+  "z23cc/nativebit/effect",
   "z23cc/nativebit/engine",
   "z23cc/nativebit/host",
 }
@@ -513,6 +514,7 @@ pub fn SceneDriver::bind_canvas(Self, NodeHandle, (CanvasSize) -> @engine.PixelB
 pub fn SceneDriver::bind_code_commands(Self, NodeHandle, handle~ : (UInt32) -> Bool, copy~ : () -> String?, same~ : ((Int32, Int32)) -> Unit) -> Bool
 pub fn SceneDriver::bind_code_decorations(Self, NodeHandle, () -> Array[@engine.CodeDecoration], on_hover? : (Int32?) -> Unit) -> Bool
 pub fn SceneDriver::bind_cursor(Self, NodeHandle, (CursorPoint) -> @host.CursorKind?) -> Bool
+pub fn SceneDriver::bind_effect(Self, NodeHandle, @effect.Effect, inputs? : () -> Array[@effect.EffectInput], fps? : Double, detail? : Double) -> Unit
 pub fn SceneDriver::bind_image(Self, NodeHandle, () -> ImageSource, cache? : ImageCache, max_side? : Int32, frame? : NodeHandle, auto_size? : Bool, ahead? : Bool, size? : () -> (Float, Float)) -> () -> ImageStatus
 pub fn SceneDriver::bind_record_key(Self, NodeHandle, () -> UInt64?) -> Bool
 pub fn SceneDriver::bind_strokes(Self, NodeHandle, () -> Array[@engine.Stroke]) -> Bool
@@ -783,7 +785,7 @@ pub fn[T : Eq] StyleRegistry::set(Self[T], Int32, T) -> Unit
 type SurfaceHost
 pub fn SurfaceHost::device_scale(Self) -> Float
 pub fn SurfaceHost::images(Self) -> &@engine.ImagePort?
-pub fn SurfaceHost::new(&@engine.PixelPort, video_context? : Int64, snapshot? : Bool, caps? : UInt32, caps_now? : () -> UInt32, icons? : &@engine.IconPort, images? : &@engine.ImagePort, outlines? : (String, String, FixedArray[Double], Bool) -> FixedArray[Double], reduced_motion? : () -> Bool, reduced_transparency? : () -> Bool, frame_cost_ms? : () -> Double) -> Self
+pub fn SurfaceHost::new(&@engine.PixelPort, video_context? : Int64, snapshot? : Bool, caps? : UInt32, caps_now? : () -> UInt32, icons? : &@engine.IconPort, images? : &@engine.ImagePort, outlines? : (String, String, FixedArray[Double], Bool) -> FixedArray[Double], effects? : &@engine.EffectPort, reduced_motion? : () -> Bool, reduced_transparency? : () -> Bool, frame_cost_ms? : () -> Double) -> Self
 pub fn SurfaceHost::outlines(Self) -> ((String, String, FixedArray[Double], Bool) -> FixedArray[Double])?
 pub fn SurfaceHost::pixels(Self) -> &@engine.PixelPort
 

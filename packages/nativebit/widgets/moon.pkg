@@ -2,6 +2,7 @@
 import {
   "moonbitlang/core/encoding/utf8",
   "z23cc/nativebit" @nb,
+  "z23cc/nativebit/effect",
   "z23cc/nativebit/engine",
   "z23cc/nativebit/graphemes",
   "z23cc/nativebit/markdown",

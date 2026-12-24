@@ -781,6 +781,19 @@ pub fn audit_scene_ext(
       detail: "\{n} strokes left out: a frame has \{max_frame_strokes} at most",
     })
   }
+  if scene.cold is Some({ ext: Some(ext), .. }) {
+    for _, watch in ext.drawn {
+      if watch.fault is Some(detail) {
+        packet_status = upgrade_status(packet_status, Warn)
+        issues.push({
+          check: PacketIntegrity,
+          severity: Warn,
+          node: Some(watch.id),
+          detail,
+        })
+      }
+    }
+  }
   match scene.cold {
     Some(cold) =>
       if !cold.var_vl_indexed_heights.is_empty() {

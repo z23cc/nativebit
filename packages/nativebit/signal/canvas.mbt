@@ -197,12 +197,16 @@ fn Canvas::step_now(
 }
 
 ///|
-/// The step to draw after the last one. Where frames are slow and take the
-/// app's own thread, it leaves some out: a loop never fills more than an eighth
-/// of the time.
+/// The step to draw after the last one.
 fn Canvas::next_step(self : Canvas, host : SurfaceHost) -> UInt64 {
-  let slow = ((host.frame_cost_ms)() / 4.0).clamp(min=0.0, max=14.0)
-  self.step + 1UL + slow.to_uint64()
+  self.step + 1UL + host.steps_to_skip()
+}
+
+///|
+/// The steps a moving picture leaves out where frames are slow and take the
+/// app's own thread: a loop never fills more than an eighth of the time.
+fn SurfaceHost::steps_to_skip(self : SurfaceHost) -> UInt64 {
+  ((self.frame_cost_ms)() / 4.0).clamp(min=0.0, max=14.0).to_uint64()
 }
 
 ///|

@@ -265,6 +265,29 @@ test "an animation rests while only the empty part of its box is in sight" {
 }
 
 ///|
+test "Ui.effect paints its box where the window has no effects" {
+  let (f, _) = picture_fx()
+  let node = f.ui.effect(
+    f.scope,
+    f.root,
+    @effect.Effect::new(p => @effect.V4::rgb(p.uv().x, 0.0, 0.0)),
+    paint=_ => {
+      ..@engine.PaintStyle::default(),
+      bg: @nb.Color::rgb(10, 20, 30),
+    },
+    alt="Water",
+    layout=@engine.LayoutStyle::default().with_w(Pt(12.0)).with_h(Pt(8.0)),
+  )
+  f.picture_frames()
+  assert_true(f.scene().node_surface(node.id()) is None)
+  assert_eq(
+    f.scene().resolved_paint(node.id()).unwrap().bg,
+    @nb.Color::rgb(10, 20, 30),
+  )
+  assert_eq(f.picture_label(node), "Water")
+}
+
+///|
 test "Ui.canvas attaches the drawing to a labelled node of the requested size" {
   let (f, pixels) = picture_fx()
   let node = f.ui.canvas(

@@ -1,6 +1,7 @@
 // The frontend depends on the retained engine and shared host protocol.
 import {
   "z23cc/nativebit" @nb,
+  "z23cc/nativebit/effect",
   "z23cc/nativebit/engine",
   "z23cc/nativebit/graphemes",
   "z23cc/nativebit/host",

@@ -53,6 +53,8 @@ struct DrawnWatch {
   /// The last frame encoded with the node in it.
   mut encoded : UInt32
   mut shown : Bool
+  /// Why the node shows its background instead of its picture, for the audit.
+  mut fault : String?
 }
 
 ///|
@@ -63,7 +65,7 @@ pub fn Scene::watch_drawn(
   id : StableId,
   need : UInt32,
 ) -> DrawnWatch {
-  let watch : DrawnWatch = { id, need, encoded: 0U, shown: false, }
+  let watch : DrawnWatch = { id, need, encoded: 0U, shown: false, fault: None, }
   self.ensure_cold().ensure_ext().drawn[pack_stable_id(id)] = watch
   watch
 }
@@ -77,6 +79,20 @@ pub fn Scene::unwatch_drawn(self : Scene, watch : DrawnWatch) -> Unit {
     if ext.drawn.get(pk) is Some(w) && physical_equal(w, watch) {
       ext.drawn.remove(pk)
     }
+  }
+}
+
+///|
+/// Has `audit_scene_ext` warn that a watched node shows its background and not
+/// its picture, and `why`, until told `None` or unwatched.
+pub fn Scene::set_picture_fault(
+  self : Scene,
+  id : StableId,
+  why : String?,
+) -> Unit {
+  if self.cold is Some({ ext: Some(ext), .. }) &&
+    ext.drawn.get(pack_stable_id(id)) is Some(watch) {
+    watch.fault = why
   }
 }
 

@@ -824,6 +824,13 @@ pub(all) enum EditOpKind {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) enum EffectState {
+  Compiling
+  Ready
+  Refused(String)
+}
+
+#derive(Eq, @debug.Debug)
 type EncodedCmd
 
 #derive(Eq, @debug.Debug)
@@ -1524,6 +1531,7 @@ pub fn Scene::set_node_surface(Self, StableId, SurfaceSpec?) -> Bool
 pub fn Scene::set_node_transform(Self, StableId, TransformStyle, Array[TransformDelta]) -> Bool
 pub fn Scene::set_node_zoom(Self, StableId, Double, Double, Double) -> Bool
 pub fn Scene::set_paint(Self, StableId, PaintStyle?) -> Bool
+pub fn Scene::set_picture_fault(Self, StableId, String?) -> Unit
 pub fn Scene::set_resolved_icons(Self, Map[UInt64, UInt32], UInt32) -> Unit
 pub fn Scene::set_root_node(Self, StableId) -> Bool
 pub fn Scene::set_scroll_offset(Self, StableId, Float, Float) -> Unit
@@ -2113,6 +2121,14 @@ pub(all) struct VirtualListWindowSpec {
 // Type aliases
 
 // Traits
+pub(open) trait EffectPort {
+  fn open(Self, String) -> UInt32
+  fn state(Self, UInt32) -> EffectState
+  fn surface(Self, Int32, Int32) -> SurfaceRef?
+  fn draw(Self, UInt32, SurfaceRef, FixedArray[Float]) -> Bool
+  fn close(Self, UInt32) -> Unit
+}
+
 pub(open) trait IconPort {
   fn icon_epoch(Self) -> UInt32
   fn resolve_icon(Self, IconSource) -> IconMetrics?

@@ -164,18 +164,31 @@ def build_library(cc: str, librarian: str) -> dict[str, Path]:
     return objs
 
 
+def build_and_run_test(cc: str, linker: str, objs: dict[str, Path], name: str,
+                       lane_sources: tuple[str, ...], extra: tuple[str, ...], marker: str) -> None:
+    test_objs = [objs[s] for s in lane_sources]
+    test_objs += [compile_obj(cc, TESTS / s) for s in extra]
+    exe = OUT / f"{name}.exe"
+    run(linker, "/nologo", "/SUBSYSTEM:CONSOLE", f"/OUT:{exe}",
+        "/MANIFEST:EMBED", f"/MANIFESTINPUT:{NATIVE / 'views.manifest'}",
+        *(str(o) for o in test_objs), *SYSTEM_LIBS)
+    result = run(str(ROOT / exe), stdout=subprocess.PIPE, text=True)
+    print(result.stdout, end="", flush=True)
+    if marker not in result.stdout:
+        raise RuntimeError(f"{name}.exe did not print {marker}")
+
+
 def build_and_run_tests(cc: str, linker: str, objs: dict[str, Path]) -> None:
-    for name, lane_sources, extra, marker in TEST_TARGETS:
-        test_objs = [objs[s] for s in lane_sources]
-        test_objs += [compile_obj(cc, TESTS / s) for s in extra]
-        exe = OUT / f"{name}.exe"
-        run(linker, "/nologo", "/SUBSYSTEM:CONSOLE", f"/OUT:{exe}",
-            "/MANIFEST:EMBED", f"/MANIFESTINPUT:{NATIVE / 'views.manifest'}",
-            *(str(o) for o in test_objs), *SYSTEM_LIBS)
-        result = run(str(ROOT / exe), stdout=subprocess.PIPE, text=True)
-        print(result.stdout, end="", flush=True)
-        if marker not in result.stdout:
-            raise RuntimeError(f"{name}.exe did not print {marker}")
+    """Run every target, so one failure does not hide the next one."""
+    failed = []
+    for target in TEST_TARGETS:
+        try:
+            build_and_run_test(cc, linker, objs, *target)
+        except (RuntimeError, subprocess.CalledProcessError) as error:
+            print(f"{getattr(error, 'stdout', None) or ''}{target[0]}: {error}", flush=True)
+            failed.append(target[0])
+    if failed:
+        raise RuntimeError(f"Failed Windows tests: {', '.join(failed)}")
 
 
 def build_example(env: dict[str, str], example: str = EXAMPLE) -> Path:

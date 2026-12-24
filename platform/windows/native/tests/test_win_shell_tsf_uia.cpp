@@ -1,5 +1,3 @@
-#include "../../../common/nb_ax_test_packet.h"
-#include "../../../common/nb_text_ranges.h"
 // Headless Lane B test: 64-bit focus barriers over dual logical windows, VK mapping, Retry
 // geometry proof (TSF + UIA, negative origin, 150% DPI), UIA provider / NBAX validation /
 // stale wrappers / action enqueue / 30 s hysteresis, the silent 0-tick pump, file drops, and
@@ -13,6 +11,8 @@
 #define _WIN32_WINNT 0x0A00
 #endif
 
+#include "../../../common/nb_ax_test_packet.h"
+#include "../../../common/nb_text_ranges.h"
 #include "../nb_win_internal.h"
 
 #include <ole2.h>

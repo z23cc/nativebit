@@ -50,18 +50,19 @@ let (node, id) = views.host_view(
 
 ## 在 Windows 接入一个文本框
 
-在 `@win_signal.run_signal_windows` 的 `on_window(ctx, win, request)` 中，从 `request.host.driver()` 取得驱动。安装时机和节点用法同 macOS。把示例中的工厂换成 `win.view_factory(sc, "EDIT")`，也可以传入已注册的窗口类名，在 `WM_CREATE` 中创建带 `WS_TABSTOP` 的子控件。控件由窗口线程创建和销毁。自定义控件应在 `WM_SHOWWINDOW` 隐藏时暂停后台工作。
+在 `@win_signal.run_signal_windows` 的 `on_window(ctx, win, request)` 中，从 `request.host.driver()` 取得驱动。安装时机和节点用法同 macOS。把上例的工厂换成 `win.view_factory(sc, "EDIT")`。单行输入框默认横向滚动，使用与窗口 DPI 匹配的系统消息字体。多行输入框可用 `win.view_factory(sc, "EDIT", style=0x00200044U)`（`WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL`）。也可以传入已注册的窗口类名，在 `WM_CREATE` 中创建带 `WS_TABSTOP` 的子控件。控件由窗口线程创建和销毁。自定义控件应在 `WM_SHOWWINDOW` 隐藏时暂停后台工作。
 
-- 需要 Windows 10 或以上系统和 DirectComposition。打包器和测试程序嵌入[兼容性清单](../platform/windows/native/views.manifest)。自行链接时也要声明 Windows 10 的 `supportedOS`，否则安装返回 `None`。类名无效或无法创建分层子窗口时，节点报告 `Failed(Unsupported)`。
-- 系统隐藏分层子窗口的直接显示，DirectComposition 用它的内容作为下层画面。上层按指令顺序开孔，只在孔内修正合成亮度。滚动、等比缩放、裁剪和上层像素一起提交。拒帧保留已接受的位置和命中区域。设备恢复或窗口改尺寸后重新建立绘制表面。
-- 父窗口按已接受的区域扣除遮挡，把鼠标坐标反变换到最深的子控件。原生左键按下也通知 `on_press_outside`。控件捕获鼠标后独自接收拖动。控件将滚轮消息交给默认窗口过程时，外层可以继续滚动。
-- Tab 和 Shift+Tab 在控件之间移动，到边界时交回场景。原生编辑和组字由系统处理。组字以外的 Esc 和预留的 Ctrl 组合键交回场景。例如 `commands=["p"]` 对应 Ctrl+P。UIA 将原生子树接到命名的 Group 下，按同一份区域表命中。仍需在真机上检查讲述人、跨屏 150% 缩放、输入法候选框位置和原生右键菜单。
+- 需要 Windows 10 或以上系统和 DirectComposition。打包器和测试程序嵌入[兼容性清单](../platform/windows/native/views.manifest)。自行链接时也要声明 Windows 10 的 `supportedOS`，否则安装返回 `None`。类名无效、分层子窗口创建失败或控件自行销毁时，该节点显示占位并报告 `Failed(Unavailable(reason))`，其他节点继续绘制。
+- 系统隐藏分层子窗口的直接显示，DirectComposition 用它的内容作为下层画面。上层按指令顺序开孔，只在孔内修正合成亮度。控件首次显示、恢复或改变尺寸时，先调整位置和大小并要求系统绘制，再把滚动、等比缩放、裁剪和上层像素一起提交。拒帧保留已接受的位置和命中区域。设备恢复或窗口改尺寸后重新建立绘制表面。
+- 父窗口按已接受的区域扣除遮挡，再从上到下询问控件的 `WM_NCHITTEST`。隐藏、禁用和返回 `HTTRANSPARENT` 的控件让出命中。滚动条等非客户区接收对应的系统消息。原生左键按下也通知 `on_press_outside`。控件捕获鼠标后独自接收拖动。控件将滚轮消息交给默认窗口过程时，外层可以继续滚动。
+- Tab 和 Shift+Tab 在控件之间移动，到边界时交回场景。原生编辑和组字由系统处理。组字以外的 Esc 和预留的 Ctrl 组合键交回场景。例如 `commands=["p"]` 对应 Ctrl+P。每项须为当前键盘布局可以映射的单个可打印 ASCII 字符，无法映射时安装返回 `None`。
+- UIA 将原生子树接到命名的 Group 下，与鼠标共用命中逻辑。控件增删、移动、显隐和焦点变化由系统事件更新，无须等待场景重绘。仍需在真机上检查讲述人、跨屏 150% 缩放、输入法候选框位置和原生右键菜单。
 
 ### Windows 帧节奏和开销
 
-普通窗口使用不透明翻转交换链和 `Present(1, 0)`，无需创建合成设备。启用视图的可见窗口每次 `Commit` 后调用 `DwmFlush` 等待桌面合成，避免同一刷新周期堆积多次绘制。设置 `NB_WIN_PRESENT_STATS=1` 后，`NB_DCOMP` 输出帧号、设备和尺寸代次、等待结果、合成刷新率、上次合成时间和下次预计时间。它们描述桌面合成周期，无法证明每次提交都单独上屏。
+普通窗口使用不透明翻转交换链和 `Present(1, 0)`，无需创建合成设备。启用视图的可见窗口每次 `Commit` 后在工作线程调用 `DwmFlush`。窗口线程最多等 50 ms。若调用立即失败，或上次等待仍未结束，本次按约 16 ms 限速，每个窗口最多保留一个未完成的等待。安装前设置 `NB_WIN_PRESENT_STATS=1` 后，`NB_DCOMP` 输出帧号、设备和尺寸代次、等待结果、合成刷新率、上次合成时间和下次预计时间。它们描述桌面合成周期，无法证明每次提交都单独上屏。
 
-启用视图后每帧重绘并复制整张画面。局部更新还需要保留上一帧的绘制目标，并追踪新旧开孔范围。下表是 Windows CI 在 WARP 软件光栅化下的实测值。窗口为 1440 × 900，每项预热 4 帧后取 32 帧的平均耗时，包含等待刷新。
+启用视图后每帧重绘并复制整张画面。局部重绘留待后续实现，需要保留上一帧的绘制目标，并把新旧开孔范围都计入重绘区域。下表是 Windows CI 在 WARP 软件光栅化下的实测值。窗口为 1440 × 900，每项预热 4 帧后取 32 帧的平均耗时，包含等待刷新。
 
 | 操作 | 普通窗口 | 启用宿主视图 |
 | --- | ---: | ---: |

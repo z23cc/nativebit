@@ -961,6 +961,7 @@ pub let secret_mask_char : Char = '•'
 /// read, meant for the request builder that sends the value; `runtime_abi`
 /// never routes it to script.
 struct SecretBuffer {
+  mut selected : Bool
   mut chars : Array[Char]
   mut caret : Int32
   filter : InputFilterSpec
@@ -980,6 +981,7 @@ pub fn SecretBuffer::new(
 ) -> SecretBuffer {
   {
     chars: [],
+    selected: false,
     caret: 0,
     filter,
     end_only,
@@ -1068,7 +1070,8 @@ pub fn SecretBuffer::caret(self : SecretBuffer) -> Int32 {
 
 ///|
 pub fn SecretBuffer::insert_text(self : SecretBuffer, text : String) -> Bool {
-  let budget = self.filter.max_utf16_len - self.units()
+  let budget = self.filter.max_utf16_len -
+    (if self.selected { 0 } else { self.units() })
   let (kept, rejected) = self.filter.admit(
     @engine.sanitize_single_line(text),
     if budget > 0 {
@@ -1081,13 +1084,19 @@ pub fn SecretBuffer::insert_text(self : SecretBuffer, text : String) -> Bool {
   if kept.is_empty() {
     return false
   }
-  let at = self.caret
+  let replaced = if self.selected {
+    let n = self.caret
+    self.clear()
+    (0, n)
+  } else {
+    (self.caret, self.caret)
+  }
   for ch in kept {
     self.chars.insert(self.caret, ch)
     self.caret = self.caret + 1
   }
   self.bump()
-  self.replaced = Some((at, at))
+  self.replaced = Some(replaced)
   true
 }
 
@@ -1096,6 +1105,22 @@ pub fn SecretBuffer::insert_text(self : SecretBuffer, text : String) -> Bool {
 /// value: a mask has no words to find.
 pub fn SecretBuffer::apply_selector(self : SecretBuffer, sel : UInt32) -> Bool {
   let n = self.chars.length()
+  if self.selected {
+    if is_delete_selector(sel) {
+      self.clear()
+      return true
+    }
+    if is_navigation_selector(sel) {
+      self.selected = false
+      if !self.end_only && sel == @engine.sel_move_left {
+        self.caret = 0
+        return true
+      }
+      if sel == @engine.sel_move_right {
+        return true
+      }
+    }
+  }
   if sel == @engine.sel_delete_backward {
     if self.caret > 0 {
       self.chars.remove(self.caret - 1) |> ignore
@@ -1159,6 +1184,7 @@ pub fn SecretBuffer::apply_selector(self : SecretBuffer, sel : UInt32) -> Bool {
 ///|
 /// Overwrites and empties the value.
 pub fn SecretBuffer::clear(self : SecretBuffer) -> Unit {
+  self.selected = false
   if self.chars.is_empty() {
     return
   }

@@ -278,6 +278,17 @@ test "a secret field shows only its mask and refuses composition and copy" {
   assert_eq(model.text, "•••••••")
   assert_true(driver.frame(shaper) is Staged(_))
   assert_eq(secret.with_plaintext(s => s), "hunter2")
+  let chord = c => driver.push_key(@signal.KeyInput::chord(@engine.mod_meta, c))
+  assert_eq(chord('a'), L2)
+  assert_eq(chord('x'), L2)
+  assert_eq(chord('c'), L2)
+  assert_false(driver.take_actions().iter().any(a => a is ClipboardWrite(_)))
+  assert_eq(secret.with_plaintext(s => s), "hunter2")
+  assert_eq(driver.push_key(@signal.KeyInput::text("new")), L1)
+  assert_eq(secret.with_plaintext(s => s), "new")
+  assert_eq(chord('a'), L2)
+  assert_true(secret.apply_selector(@engine.sel_delete_forward))
+  assert_false(secret.has_value())
 }
 
 ///|

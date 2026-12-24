@@ -1084,7 +1084,7 @@ fn field_value_rev(field : FieldRef) -> String {
 ///|
 /// `L2`: primary-mod `A`, `C`, `X` and `V` on a focused field, matched as
 /// exact chords — with Shift or Option added they belong to the keymap. A
-/// secret field never yields its value and has no selection to extend.
+/// secret field can select its mask but never yields its value.
 fn SceneDriver::apply_clipboard_chord(
   self : SceneDriver,
   field : FieldRef,
@@ -1099,6 +1099,9 @@ fn SceneDriver::apply_clipboard_chord(
   if chord == @engine.chord_char(pm, 'a') {
     if field is Plain(b, _) {
       b.select_all() |> ignore
+    } else if field is Secret(s, _) {
+      s.caret = s.chars.length()
+      s.selected = s.caret > 0
     }
     true
   } else if chord == @engine.chord_char(pm, 'c') ||
@@ -1844,10 +1847,14 @@ fn SceneDriver::focused_overlay_edit(self : SceneDriver) -> TextCaret? {
       let caret = buffer.caret()
       let state = {
         ..@engine.TextEditState::new(text=mask),
-        anchor: caret,
+        anchor: if buffer.selected {
+          0
+        } else {
+          caret
+        },
         focus: caret,
       }
-      (state, buffer.version.peek())
+      (state, if buffer.selected { -1 } else { buffer.version.peek() })
     }
   }
   Some({ text: field, edit, offset: edit.focus, revision, })

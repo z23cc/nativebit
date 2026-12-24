@@ -80,7 +80,7 @@ while !job.step(() => out_of_time()) {
 - `clip-path` 或视口的边缘落在像素中间时，多个子元素先合成再裁剪，下层不会从接缝透出。Chromium 对溢出裁剪逐个计算覆盖率。
 - 文件用到 `mix-blend-mode` 时视口裁剪不合成图层，混合才能看到下面的内容。
 - 旋转或倾斜的元素先在自身坐标轴上计算滤镜，再转到画面上，边缘会略微变软。
-- 模糊的耗时随面积增长。在 M 系列 Mac 上，1600 × 1200 的图层做 `stdDeviation` 为 8 的模糊约 111 ms，分段绘制时每段不超过几毫秒。
+- 模糊的耗时随面积增长。在 M5 Max 上，1600 × 1200 的图层做 `stdDeviation` 为 8 的模糊约 111 ms，分段绘制时每段不超过几毫秒。
 
 `python3 -B scripts/check_svg_suite.py` 把结果与 resvg 测试集的参考图比较，见[对照测试](../tests/svg_suite/README.md)。
 

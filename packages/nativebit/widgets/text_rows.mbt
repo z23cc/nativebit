@@ -3,9 +3,14 @@
 /// on screen. A row is a block that holds no other, with what the quotes and lists around it draw
 /// on its left.
 priv struct TextRow {
-  /// Stays with the row while its text changes. Its nodes and its place in the selection do too.
+  /// Names the nodes of the row. It stays while what is in it changes.
   key : UInt64
+  /// Names its text for the selection. It is another one as soon as it is not certain that this is
+  /// still the text it was.
+  text : UInt64
   levels : Array[TextLevel]
+  /// What the task is called that each level marks, "" where it marks none.
+  tasks : Array[String]
   /// The room above it, 0 for the first row.
   top : Float
   body : TextBody
@@ -44,10 +49,23 @@ priv enum TextBody {
   Words(level~ : Int32, soft~ : Bool, struck~ : Bool, Array[@markdown.Inline])
   Code(@markdown.CodeBlock)
   Grid(@markdown.Table)
-  Picture(@markdown.Image)
+  Picture(TextPicture)
   Rule
   /// The room below the last block. It is always there, so the rows before it only grow in number.
   End
+}
+
+///|
+priv struct TextPicture {
+  image : @markdown.Image
+  source : @signal.ImageSource
+  /// Another part of its link is the one to focus.
+  aside : Bool
+}
+
+///|
+impl Eq for TextPicture with fn equal(self, other) {
+  self.image == other.image && self.aside == other.aside
 }
 
 ///|
@@ -64,10 +82,42 @@ fn TextRow::is_like(self : TextRow, other : TextRow) -> Bool {
 }
 
 ///|
+/// Whether both show the same, wherever they stand.
+fn TextRow::has_content_of(self : TextRow, other : TextRow) -> Bool {
+  self.levels == other.levels && self.body == other.body
+}
+
+///|
 fn TextRow::is_same(self : TextRow, other : TextRow) -> Bool {
   self.top == other.top &&
-  self.levels == other.levels &&
-  self.body == other.body
+  self.tasks == other.tasks &&
+  self.has_content_of(other)
+}
+
+///|
+/// Whether one of two bodies begins with the other: one text that got longer or shorter at its end,
+/// or a table that did, a cell at a time.
+fn TextBody::goes_on_as(self : TextBody, now : TextBody) -> Bool {
+  let begins = (a : String, b : String) => a.has_prefix(b) || b.has_prefix(a)
+  match (self, now) {
+    (Words(_, ..), Words(_, ..)) | (Code(_), Code(_)) => {
+      let (a, b) = (self.item_text(0), now.item_text(0))
+      a != "" && b != "" && begins(a, b)
+    }
+    (Grid(a), Grid(b)) => {
+      let mut shared = false
+      for r in 0..<(a.rows.length().min(b.rows.length()) + 1) {
+        for c in 0..<a.align.length().min(b.align.length()) {
+          let was = @markdown.plain_text(table_cell(a, r, c))
+          let is_now = @markdown.plain_text(table_cell(b, r, c))
+          guard begins(was, is_now) else { return false }
+          shared = shared || (was != "" && is_now != "")
+        }
+      }
+      shared
+    }
+    _ => false
+  }
 }
 
 ///|
@@ -162,6 +212,7 @@ fn gap_between(
 priv struct TextPlace {
   /// The levels around it. Those of an item have their marker only for the first row.
   levels : Array[TextLevel]
+  tasks : Array[String]
   soft : Bool
   struck : Bool
   /// How many lists it is in.
@@ -169,22 +220,60 @@ priv struct TextPlace {
 }
 
 ///|
-fn TextPlace::inner(self : TextPlace, level : TextLevel) -> TextPlace {
-  { ..self, levels: [..self.levels, level], }
+fn TextPlace::inner(
+  self : TextPlace,
+  level : TextLevel,
+  task~ : String = "",
+) -> TextPlace {
+  { ..self, levels: [..self.levels, level], tasks: [..self.tasks, task], }
 }
 
 ///|
-/// The levels for the rows after the first.
-fn later(levels : Array[TextLevel]) -> Array[TextLevel] {
-  levels.map(level => {
-    ..level,
-    bar: if level.bar is Below {
-      Through
-    } else {
-      level.bar
-    },
-    marker: None,
-  })
+/// The place for the rows after the first.
+fn TextPlace::later(self : TextPlace) -> TextPlace {
+  {
+    ..self,
+    levels: self.levels.map(level => {
+      ..level,
+      bar: if level.bar is Below {
+        Through
+      } else {
+        level.bar
+      },
+      marker: None,
+    }),
+    tasks: self.tasks.map(_ => ""),
+  }
+}
+
+///|
+fn TextPlace::row(self : TextPlace, top : Float, body : TextBody) -> TextRow {
+  { key: 0UL, text: 0UL, levels: self.levels, tasks: self.tasks, top, body, }
+}
+
+///|
+/// What an item says, the lists in it left out: their items speak for themselves.
+fn task_name(blocks : Array[@markdown.Block]) -> String {
+  let parts = []
+  letrec read = (blocks : Array[@markdown.Block]) => {
+    for block in blocks {
+      match block {
+        Paragraph(inlines) | Heading(_, inlines) =>
+          parts.push(@markdown.plain_text(inlines))
+        Code(code) => parts.push(code.code)
+        Quote(blocks) => read(blocks)
+        Table(table) =>
+          for cells in [table.header, ..table.rows] {
+            for cell in cells {
+              parts.push(@markdown.plain_text(cell))
+            }
+          }
+        List(_) | Rule => ()
+      }
+    }
+  }
+  read(blocks)
+  parts.filter(part => !part.is_blank()).join(" ")
 }
 
 ///|
@@ -195,17 +284,22 @@ fn add_rows(
   block : @markdown.Block,
   place : TextPlace,
   top : Float,
-  pictures : (@markdown.Image) -> Bool,
+  pictures : (@markdown.Image) -> @signal.ImageSource?,
 ) -> Unit {
-  let add = (body : TextBody) => {
-    out.push({ key: 0UL, levels: place.levels, top, body, })
-  }
+  let add = (body : TextBody) => out.push(place.row(top, body))
   match block {
     Paragraph(inlines) => {
       let words = inlines => {
         TextBody::Words(level=0, soft=place.soft, struck=place.struck, inlines)
       }
-      if !inlines.iter().any(i => i is Image(image) && pictures(image)) {
+      let sources = inlines.map(inline => {
+        if inline is Image(image) {
+          pictures(image)
+        } else {
+          None
+        }
+      })
+      if sources.all(source => source is None) {
         add(words(inlines))
         return
       }
@@ -218,23 +312,32 @@ fn add_rows(
         }
         run = []
       }
-      for inline in inlines {
-        match inline {
-          Image(image) if pictures(image) => {
+      for i, inline in inlines {
+        match (inline, sources[i]) {
+          (Image(image), Some(source)) => {
             flush()
-            bodies.push(Picture(image))
+            let aside = image.link is Some(_) &&
+              inlines
+              .mapi((j, other) => {
+                match other {
+                  Text(span) => span.link == image.link && !span.text.is_blank()
+                  Image(other) => j < i && other.link == image.link
+                }
+              })
+              .contains(true)
+            bodies.push(Picture({ image, source, aside, }))
           }
           _ => run.push(inline)
         }
       }
       flush()
-      let rest = later(place.levels)
+      let rest = place.later()
       for i, body in bodies {
         out.push(
           if i == 0 {
-            { key: 0UL, levels: place.levels, top, body, }
+            place.row(top, body)
           } else {
-            { key: 0UL, levels: rest, top: block_gap, body, }
+            rest.row(block_gap, body)
           },
         )
       }
@@ -286,7 +389,10 @@ fn add_rows(
           out,
           item.blocks,
           {
-            ..around.inner({ width, bar: NoBar, marker: Some(marker), }),
+            ..around.inner(
+              { width, bar: NoBar, marker: Some(marker), },
+              task=if marker is Task(_) { task_name(item.blocks) } else { "" },
+            ),
             soft: place.soft || done,
             struck: done,
             lists: place.lists + 1,
@@ -297,7 +403,7 @@ fn add_rows(
         )
         top = if list.tight { tight_gap } else { block_gap }
         if i == 0 {
-          around = { ..place, levels: later(place.levels), }
+          around = place.later()
         }
       }
     }
@@ -311,7 +417,7 @@ fn add_blocks(
   place : TextPlace,
   top : Float,
   tight : Bool,
-  pictures : (@markdown.Image) -> Bool,
+  pictures : (@markdown.Image) -> @signal.ImageSource?,
 ) -> Unit {
   // An item or a quote with nothing in it still shows its marker.
   let blocks = if blocks.is_empty() {
@@ -319,7 +425,7 @@ fn add_blocks(
   } else {
     blocks
   }
-  let rest = { ..place, levels: later(place.levels), }
+  let rest = place.later()
   let mut before = None
   for i, block in blocks {
     if i == 0 {
@@ -334,8 +440,10 @@ fn add_blocks(
 ///|
 /// The rows of the text now, and what is built of them.
 priv struct TextRows {
-  /// Whether the app has a picture for an image. Else its alternative text is part of the paragraph.
-  pictures : (@markdown.Image) -> Bool
+  /// The app's picture for an image. Without one its alternative text is part of the paragraph.
+  ask : (@markdown.Image) -> @signal.ImageSource?
+  /// What it said for the images of the text, by their address.
+  mut asked : Map[String, Array[(@markdown.Image, @signal.ImageSource?)]]
   mut stream : @markdown.Stream
   /// Whether the rows are those of `stream`.
   mut streamed : Bool
@@ -344,11 +452,14 @@ priv struct TextRows {
   blocks : Array[Int32]
   /// The first item of each row, and how many there are at the end.
   starts : Array[Int32]
+  /// Where a row is, by its `key` and by its `text`.
   index : Map[UInt64, Int32]
   mut next_key : UInt64
   /// The rows with nodes now.
   cells : Map[UInt64, @signal.Signal[TextRow]]
-  /// The text node of an item, by the key of the item.
+  /// Moves whenever an item may have changed, built or not.
+  texts : @signal.Signal[Int32]
+  /// The text node of an item, by the `item_key` with the `key` of its row.
   leaves : Map[UInt64, @engine.StableId]
   log : @signal.Signal[@engine.VarListEditLog]
 }
@@ -356,10 +467,11 @@ priv struct TextRows {
 ///|
 fn TextRows::new(
   sc : @signal.Scope,
-  pictures : (@markdown.Image) -> Bool,
+  ask : (@markdown.Image) -> @signal.ImageSource?,
 ) -> TextRows {
   {
-    pictures,
+    ask,
+    asked: Map([]),
     stream: @markdown.Stream::new(),
     streamed: false,
     rows: [],
@@ -368,6 +480,7 @@ fn TextRows::new(
     index: Map([]),
     next_key: 1UL,
     cells: Map([]),
+    texts: sc.signal(0),
     leaves: Map([]),
     log: sc.signal(@engine.VarListEditLog::empty()),
   }
@@ -378,6 +491,7 @@ fn TextRows::new(
 /// text has. In a text that grows only the blocks at its end are looked at.
 fn TextRows::update(self : TextRows, source : TextSource) -> Unit {
   let mut kept = 0
+  let mut grew = false
   let blocks = match source {
     Document(document) => {
       self.streamed = false
@@ -390,6 +504,7 @@ fn TextRows::update(self : TextRows, source : TextSource) -> Unit {
       }
       self.stream.update(text, growing=source is Growing(_))
       kept = self.stream.kept()
+      grew = self.stream.grew()
       self.stream.blocks(start=(kept - 1).max(0))
     }
   }
@@ -397,7 +512,27 @@ fn TextRows::update(self : TextRows, source : TextSource) -> Unit {
   // The rows of the last block kept are made again, for the room between it and the next.
   self.blocks.truncate((kept - 1).max(0))
   let now : Array[TextRow] = []
-  let place = { levels: [], soft: false, struck: false, lists: 0, }
+  let place = { levels: [], tasks: [], soft: false, struck: false, lists: 0, }
+  // The answers for a text that is replaced go with it, but for the images that are in both.
+  let old = self.asked
+  if !grew {
+    self.asked = Map([])
+  }
+  let pictures = (image : @markdown.Image) => {
+    let of_url = self.asked.get_or_init(image.url, () => [])
+    let same = (seen : (@markdown.Image, @signal.ImageSource?)) => {
+      seen.0.title == image.title && seen.0.alt == image.alt
+    }
+    if of_url.iter().find_first(same) is Some((_, source)) {
+      return source
+    }
+    let source = match old.get(image.url) {
+      Some(seen) if seen.iter().find_first(same) is Some((_, source)) => source
+      _ => (self.ask)(image)
+    }
+    of_url.push((image, source))
+    source
+  }
   let mut before = None
   for i, block in blocks {
     self.blocks.push(from + now.length())
@@ -406,53 +541,117 @@ fn TextRows::update(self : TextRows, source : TextSource) -> Unit {
     } else {
       gap_between(before, block, false)
     }
-    add_rows(now, block, place, top, self.pictures)
+    add_rows(now, block, place, top, pictures)
     before = Some(block)
   }
-  now.push({ key: 0UL, levels: [], top: 0.0, body: End, })
-  self.replace(from, now)
+  now.push(place.row(0.0, End))
+  self.replace(from, now, grew)
+}
+
+///|
+fn TextRows::new_id(self : TextRows) -> UInt64 {
+  self.next_key += 1UL
+  self.next_key - 1UL
 }
 
 ///|
 /// Puts `now` in place of the rows from `from` on.
+///
+/// A row whose content stands in both keeps its nodes and its place in the selection. Between those
+/// at the start and those at the end a row takes over the nodes of the one that stood there, when
+/// they are alike. Its text counts as the same one only in a text that grew, or when it is the only
+/// one that the old text can have become. Otherwise a selection in it ends: it never moves to a
+/// text that the user did not pick.
 fn TextRows::replace(
   self : TextRows,
   from : Int32,
   now : Array[TextRow],
+  grew : Bool,
 ) -> Unit {
   let rows = self.rows
   let old = rows.length() - from
   let most = old.min(now.length())
+  let changed : Array[TextRow] = []
+  let keep = (was : TextRow, i : Int32) => {
+    if was.is_same(now[i]) {
+      now[i] = was
+    } else {
+      now[i] = { ..now[i], key: was.key, text: was.text, }
+      changed.push(now[i])
+    }
+  }
   let mut a = 0
-  while a < most && rows[from + a].is_same(now[a]) {
-    now[a] = rows[from + a]
+  while a < most && rows[from + a].has_content_of(now[a]) {
+    keep(rows[from + a], a)
     a += 1
   }
   let mut tail = 0
   while tail < most - a &&
-        rows[rows.length() - 1 - tail].is_same(now[now.length() - 1 - tail]) {
-    now[now.length() - 1 - tail] = rows[rows.length() - 1 - tail]
+        rows[rows.length() - 1 - tail].has_content_of(
+          now[now.length() - 1 - tail],
+        ) {
+    keep(rows[rows.length() - 1 - tail], now.length() - 1 - tail)
     tail += 1
-  }
-  let changed : Array[TextRow] = []
-  while a < most - tail && rows[from + a].is_like(now[a]) {
-    now[a] = { ..now[a], key: rows[from + a].key, }
-    changed.push(now[a])
-    a += 1
   }
   let gone = old - tail - a
   let come = now.length() - tail - a
+  let renew = (i : Int32) => {
+    if now[i].text != now[i].key {
+      self.index.remove(now[i].text)
+    }
+    now[i] = { ..now[i], text: self.new_id(), }
+  }
+  let mut renewed = false
+  if !grew && (gone == 0 || come == 0) {
+    // Rows of one content in a line do not say which of them came or went.
+    let same = (i : Int32) => {
+      if come > 0 {
+        now[i].has_content_of(now[i + come])
+      } else {
+        now[i].has_content_of(rows[from + i + gone])
+      }
+    }
+    let mut i = a - 1
+    while i >= 0 && gone + come > 0 && same(i) {
+      renew(i)
+      renewed = true
+      i -= 1
+    }
+  }
+  let goes_on = (i : Int32) => {
+    let was = rows[from + i].body
+    if gone == come && was == now[i].body {
+      return true
+    }
+    guard gone == 1 && was.goes_on_as(now[i].body) else { return false }
+    now[i + 1:i + come].iter().all(row => !was.goes_on_as(row.body))
+  }
+  let start = a
+  while a < most - tail && rows[from + a].is_like(now[a]) {
+    let was = rows[from + a]
+    let same = grew || goes_on(a)
+    now[a] = { ..now[a], key: was.key, text: was.text, }
+    if !same {
+      renew(a)
+    }
+    changed.push(now[a])
+    a += 1
+  }
+  let gone = gone - (a - start)
+  let come = come - (a - start)
   for i in 0..<gone {
     self.index.remove(rows[from + a + i].key)
+    self.index.remove(rows[from + a + i].text)
   }
   for i in 0..<come {
-    now[a + i] = { ..now[a + i], key: self.next_key, }
-    self.next_key += 1UL
+    let id = self.new_id()
+    now[a + i] = { ..now[a + i], key: id, text: id, }
   }
   rows.truncate(from)
   self.starts.truncate(from + 1)
   for row in now {
     self.index[row.key] = rows.length()
+    self.index[row.text] = rows.length()
     rows.push(row)
     self.starts.push(self.starts[self.starts.length() - 1] + row.body.items())
   }
@@ -464,10 +663,13 @@ fn TextRows::replace(
   if gone > 0 || come > 0 {
     self.log.set(self.log.peek().push(Splice(from + a, gone, come)))
   }
+  if gone > 0 || come > 0 || renewed || !changed.is_empty() {
+    self.texts.update(n => n + 1)
+  }
 }
 
 ///|
-/// Items of one row have its key in their upper half, and in the lower where they are in a table: a
+/// Items of one row have its id in their upper half, and in the lower where they are in a table: a
 /// cell stays the same item when the table gets another column, as it does while its header is
 /// being written. There is room for a million lines and 4096 columns.
 fn item_key(row : UInt64, line : Int32, column : Int32) -> UInt64 {
@@ -494,8 +696,16 @@ fn TextRows::locate(self : TextRows, i : Int32) -> (Int32, Int32) {
 }
 
 ///|
-fn TextRows::item_index(self : TextRows, key : UInt64) -> Int32? {
-  guard self.index.get(key >> 32) is Some(row) else { return None }
+/// Where an item is, by an `item_key` with the `text` of its row, or with its `key` for `node`.
+fn TextRows::item_index(
+  self : TextRows,
+  key : UInt64,
+  node~ : Bool = false,
+) -> Int32? {
+  let id = key >> 32
+  guard self.index.get(id) is Some(row) && (node || self.rows[row].text == id) else {
+    return None
+  }
   let line = ((key >> 12) & 0xFFFFFUL).to_int()
   let column = (key & 0xFFFUL).to_int()
   let columns = self.rows[row].body.columns()
@@ -508,17 +718,18 @@ fn TextRows::item_index(self : TextRows, key : UInt64) -> Int32? {
 }
 
 ///|
-/// The texts for the selection. `reveal` scrolls to a row.
+/// The texts for the selection, a tracked read. `reveal` scrolls to a row.
 fn TextRows::items(
   self : TextRows,
   reveal : (Int32) -> Unit,
 ) -> @signal.TextItems {
+  self.texts.get() |> ignore
   {
     count: () => self.starts[self.rows.length()],
     key: i => {
       let (row, k) = self.locate(i)
       let columns = self.rows[row].body.columns()
-      item_key(self.rows[row].key, k / columns, k % columns)
+      item_key(self.rows[row].text, k / columns, k % columns)
     },
     index: key => self.item_index(key),
     text: i => {
@@ -528,7 +739,7 @@ fn TextRows::items(
     shown: () => {
       let shown = []
       for key, id in self.leaves {
-        if self.item_index(key) is Some(i) {
+        if self.item_index(key, node=true) is Some(i) {
           shown.push((i, id))
         }
       }

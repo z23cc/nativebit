@@ -26,7 +26,6 @@ priv struct TextViewBuild {
   rows : TextRows
   padding : Float
   on_link : (@markdown.Link) -> Unit
-  image : ((@markdown.Image) -> @signal.ImageSource?)?
   highlight : ((@markdown.CodeBlock, Palette) -> Array[@engine.TextRun])?
   copy_label : String
   copied_label : String
@@ -52,9 +51,9 @@ priv struct TextViewBuild {
 ///
 /// `on_link` hears which link was pressed. The view opens nothing. The target comes from the text:
 /// check its scheme before you open it. `image` gives the picture for an image, which then stands
-/// on its own between the text around it. Without it, or where it gives none, the alternative text
-/// is part of the paragraph. It is asked whenever a block with the image is made, so it should only
-/// name the source, and `ImageSource` does the loading. `highlight` colors code: ranges in order,
+/// on its own between the text around it. Without it, or where it gives none, and in headings and
+/// table cells always, the alternative text is part of the text. It is asked once for each image of
+/// a text and should only name the source: `ImageSource` does the loading. `highlight` colors code: ranges in order,
 /// over the plain text of the block.
 pub fn Ui::text_view(
   self : Ui,
@@ -76,9 +75,7 @@ pub fn Ui::text_view(
   on_copy? : (@signal.ClipboardResult) -> Unit,
 ) -> TextView {
   let driver = self.driver
-  let rows = TextRows::new(sc, picture => {
-    image is Some(image) && image(picture) is Some(_)
-  })
+  let rows = TextRows::new(sc, picture => image.bind(ask => ask(picture)))
   sc.effect(() => {
     let now = source()
     sc.graph().untrack(() => sc.graph().batch(() => rows.update(now)))
@@ -88,7 +85,6 @@ pub fn Ui::text_view(
     rows,
     padding,
     on_link,
-    image,
     highlight,
     copy_label,
     copied_label,
@@ -178,6 +174,8 @@ pub fn Ui::text_view(
     self.selection_menu(sc, region, copy_label, select_all_label)
     Some(region)
   } else {
+    // Nor is it in the selection of what is around it.
+    driver.skip_selection(node) |> ignore
     None
   }
   { node, region, scroll, }
@@ -238,8 +236,8 @@ fn TextViewBuild::row(
     pad_l: self.padding,
     pad_r: self.padding,
   })
-  for level in first.levels {
-    self.level(sc, line, level, top, cell)
+  for i, level in first.levels {
+    self.level(sc, line, level, top, () => cell.get().tasks[i])
   }
   let content = ui.add_box(sc, line, 0UL)
   content.bind_layout(() => { ..rest_layout(), pad_t: top(), })
@@ -299,7 +297,7 @@ fn TextViewBuild::level(
   line : @signal.NodeHandle,
   level : TextLevel,
   top : () -> Float,
-  cell : @signal.Signal[TextRow],
+  task : () -> String,
 ) -> Unit {
   let ui = self.ui
   let slot = ui.add_box(
@@ -376,7 +374,7 @@ fn TextViewBuild::level(
         ui.driver.set_ax_hidden(mark, true) |> ignore
       }
       ui.driver.set_ax_role(box, Some(CheckBox(done))) |> ignore
-      ui.bind_ax_label(sc, box, () => cell.get().body.item_text(0))
+      ui.bind_ax_label(sc, box, task)
     }
   }
 }
@@ -407,10 +405,11 @@ fn TextViewBuild::words(
   } else {
     (text_size, 1.7)
   }
+  let links : TextLinks = { known: [], next: 0UL, }
   let node = ui.rich_text(
     sc,
     parent,
-    () => self.runs(inlines(), ui.palette.get(), struck),
+    () => self.runs(inlines(), links, ui.palette.get(), struck),
     size~,
     color=p => if soft || header { p.text_muted } else { p.text_primary },
     format=@engine.TextFormat::new(
@@ -447,22 +446,101 @@ fn TextViewBuild::add_leaf(
 }
 
 ///|
+/// A link of one text: where it leads, what it says, and a key that no other link there had.
+priv struct TextLink {
+  link : @markdown.Link
+  text : String
+  key : UInt64
+}
+
+///|
+priv struct TextLinks {
+  mut known : Array[TextLink]
+  mut next : UInt64
+}
+
+///|
+/// The links of `inlines` in order. One that was there keeps its key: the one with its target and
+/// text, or the only one left with its target. Where several could be it, it is a new link, so that
+/// a press or the focus never goes over to one it was not for.
+fn TextLinks::update(
+  self : TextLinks,
+  inlines : Array[@markdown.Inline],
+) -> Unit {
+  let now : Array[TextLink] = []
+  let mut before = None
+  for inline in inlines {
+    let (link, text) = match inline {
+      Text(span) => (span.link, span.text)
+      Image(image) => (image.link, image.alt)
+    }
+    if link is Some(to) {
+      if link == before && now.last() is Some(last) {
+        now[now.length() - 1] = { ..last, text: last.text + text, }
+      } else {
+        now.push({ link: to, text, key: 0UL, })
+      }
+    }
+    before = link
+  }
+  let mut left = self.known
+  for by_text in [true, false] {
+    let name = (l : TextLink) => {
+      (l.link.url, l.link.title, if by_text { l.text } else { "" })
+    }
+    let were : Map[(String, String, String), Array[UInt64]] = Map([])
+    for l in left {
+      were.get_or_init(name(l), () => []).push(l.key)
+    }
+    let are : Map[(String, String, String), Array[Int32]] = Map([])
+    for i, l in now {
+      if l.key == 0UL {
+        are.get_or_init(name(l), () => []).push(i)
+      }
+    }
+    for name, places in are {
+      if were.get(name) is Some(keys) &&
+        keys.length() == places.length() &&
+        (by_text || keys.length() == 1) {
+        for n, i in places {
+          now[i] = { ..now[i], key: keys[n], }
+        }
+        were.remove(name)
+      }
+    }
+    left = left.filter(l => were.contains(name(l)))
+  }
+  for i, l in now {
+    if l.key == 0UL {
+      self.next += 1UL
+      now[i] = { ..l, key: self.next, }
+    }
+  }
+  self.known = now
+}
+
+///|
 fn TextViewBuild::runs(
   self : TextViewBuild,
   inlines : Array[@markdown.Inline],
+  links : TextLinks,
   palette : Palette,
   struck : Bool,
 ) -> Array[RichRun] {
+  links.update(inlines)
   let runs = []
-  let mut links = 0UL
+  let mut at = -1
+  let mut before = None
   for inline in inlines {
     let (span, picture) = match inline {
       Text(span) => (span, false)
       Image(image) => (@markdown.Span::new(image.alt, link?=image.link), true)
     }
-    if span.link is Some(_) {
-      links += 1UL
+    let joined = span.link is Some(_) && span.link == before
+    if span.link is Some(_) && !joined {
+      at += 1
     }
+    before = span.link
     runs.push(
       RichRun::new(
         span.text,
@@ -482,7 +560,8 @@ fn TextViewBuild::runs(
         scale=if span.code { 0.88 } else { 1.0 },
         strikethrough=span.strikethrough || struck,
         on_press?=span.link.map(link => () => (self.on_link)(link)),
-        key?=if span.link is Some(_) { Some(links) } else { None },
+        key?=if span.link is Some(_) { Some(links.known[at].key) } else { None },
+        joined~,
       ),
     )
   }
@@ -620,40 +699,57 @@ fn TextViewBuild::picture(
   self : TextViewBuild,
   sc : @signal.Scope,
   parent : @signal.NodeHandle,
-  image : @markdown.Image,
+  shown : TextPicture,
 ) -> Unit {
   let ui = self.ui
-  guard self.image is Some(ask) &&
-    sc.graph().untrack(() => ask(image)) is Some(source) else {
-    return
+  let driver = ui.driver
+  let image = shown.image
+  let picture = ui.image(
+    sc,
+    parent,
+    () => shown.source,
+    alt=image.alt,
+    radius=8.0,
+    layout={
+      ..@engine.LayoutStyle::default().with_max_w(Pct(100.0)),
+      align_self: Start,
+      flex_shrink: 0.0,
+    },
+  )
+  guard image.link is Some(link) else { return }
+  let press = () => {
+    if !driver.is_disabled_within(parent) {
+      (self.on_link)(link)
+    }
   }
-  let picture = ui.image(sc, parent, () => source, alt=image.alt, radius=8.0, layout={
-    ..@engine.LayoutStyle::default().with_max_w(Pct(100.0)),
-    align_self: Start,
-    flex_shrink: 0.0,
-  })
-  if image.link is Some(link) {
-    let press = () => (self.on_link)(link)
-    let driver = ui.driver
-    driver.on_action(picture, press, keys=() => [(return_chord(), press)])
+  if shown.aside {
+    driver.on_action(picture, press) |> ignore
+    driver.mark_link(picture) |> ignore
+  } else {
+    ui.make_link(sc, picture, press, ring=2.0, label=() => {
+      if image.alt.is_blank() {
+        link.url
+      } else {
+        image.alt
+      }
+    })
+  }
+  // As for the links in a text: they follow what is disabled around them.
+  driver.on_layout(picture, _ => {
+    ui
+    .scene()
+    .set_control_flags(
+      picture.id(),
+      control_flags(
+        !driver.is_disabled_within(parent),
+        @engine.ctrl_clip_rounded,
+        focusable=!shown.aside,
+      ),
+    )
     |> ignore
-    picture.bind_control_flags(() => {
-      control_flags(true, @engine.ctrl_clip_rounded)
-    })
-    driver.set_ax_role(picture, Some(Link)) |> ignore
-    picture.bind_style_deltas(() => {
-      [
-        {
-          mask: @engine.StateMask::focus_visible(),
-          patch: @engine.patch().outline(
-            2.0,
-            ui.palette.get().focus_ring,
-            offset_pt=2.0,
-          ),
-        },
-      ]
-    })
-  }
+    false
+  })
+  |> ignore
 }
 
 ///|

@@ -1,4 +1,9 @@
 ///|
+fn row_picture(_ : @markdown.Image) -> @signal.ImageSource? {
+  Some(Key("picture"))
+}
+
+///|
 fn TextRows::check_update(
   self : TextRows,
   sc : @signal.Scope,
@@ -8,17 +13,21 @@ fn TextRows::check_update(
   let rev = self.log.peek().rev
   let boundaries = self.blocks.copy()
   self.update(next)
-  let fresh = TextRows::new(sc, self.pictures)
+  let fresh = TextRows::new(sc, self.ask)
   fresh.update(next)
   assert_eq(self.blocks, fresh.blocks)
   assert_eq(self.starts, fresh.starts)
   assert_eq(self.rows.length(), fresh.rows.length())
-  assert_eq(self.index.length(), self.rows.length())
+  assert_eq(
+    self.index.length(),
+    self.rows.length() + self.rows.filter(row => row.text != row.key).length(),
+  )
   let items = self.items(_ => ())
   let mut count = 0
   for i, row in self.rows {
     assert_true(row.is_same(fresh.rows[i]), msg="row \{i}")
     assert_eq(self.index.get(row.key), Some(i))
+    assert_eq(self.index.get(row.text), Some(i))
     assert_eq(self.starts[i], count)
     for j in 0..<row.body.items() {
       let key = (items.key)(count)
@@ -77,7 +86,13 @@ test "row updates agree with fresh reads across middle edits and source changes"
   for pictures in [false, true] {
     for a in sources {
       for b in sources {
-        let rows = TextRows::new(sc, _ => pictures)
+        let rows = TextRows::new(sc, image => {
+          if pictures {
+            row_picture(image)
+          } else {
+            None
+          }
+        })
         rows.update(a)
         rows.check_update(sc, b)
       }
@@ -91,17 +106,17 @@ test "finished block keys survive every split and successive chunks" {
   let sc = @signal.Scope::root(@signal.Graph::new())
   let text = "# Title\n\none **two** ![alt](p)\n\n> quote\n> - a\n> - b\n\n---\n\n" +
     "```mbt\ncode\n```\n\nintro\n| A | B |\n| :- | -: |\n| x | y |\n\nend"
-  let whole = TextRows::new(sc, _ => true)
+  let whole = TextRows::new(sc, row_picture)
   whole.update(Markdown(text))
   assert_eq(whole.blocks, [0, 1, 3, 6, 7, 8, 9, 10])
   for split in 0..<(text.length() + 1) {
-    let rows = TextRows::new(sc, _ => true)
+    let rows = TextRows::new(sc, row_picture)
     rows.update(Growing(text[:split].to_owned()))
     rows.check_update(sc, Growing(text))
     rows.check_update(sc, Markdown(text))
   }
   for step in [1, 3, 7] {
-    let rows = TextRows::new(sc, _ => true)
+    let rows = TextRows::new(sc, row_picture)
     for end = 0; end < text.length(); end = end + step {
       rows.check_update(sc, Growing(text[:end].to_owned()))
     }
@@ -113,7 +128,7 @@ test "finished block keys survive every split and successive chunks" {
 ///|
 test "selection items skip rules and pictures and use tabs only within table rows" {
   let sc = @signal.Scope::root(@signal.Graph::new())
-  let rows = TextRows::new(sc, _ => true)
+  let rows = TextRows::new(sc, row_picture)
   rows.update(
     Markdown("a\n\n---\n\n![pic](url)\n\nA|B\n-|-\nx|y\nz\n\n---\n\nb"),
   )
@@ -138,7 +153,7 @@ test "selection items skip rules and pictures and use tabs only within table row
 ///|
 test "one token at the end of ten thousand paragraphs leaves the settled rows alone" {
   let sc = @signal.Scope::root(@signal.Graph::new())
-  let rows = TextRows::new(sc, _ => false)
+  let rows = TextRows::new(sc, _ => None)
   let text = "a\n\n".repeat(9999) + "tail"
   rows.update(Growing(text))
   let rev = rows.log.peek().rev

@@ -4,6 +4,7 @@ pub struct RichRun {
   text : String
   on_press : (() -> Unit)?
   priv key : UInt64?
+  priv joined : Bool
   priv enabled : () -> Bool
   /// The style over `[start, end)`, given whether the run is enabled.
   priv style : (Int32, Int32, Palette, Bool) -> @engine.TextRun
@@ -17,6 +18,10 @@ pub struct RichRun {
 /// `key` tells one link of the paragraph from another. A link with a key keeps its focus, and a
 /// press that has begun, when its text or place changes. One without is another link as soon as
 /// its text or range is different.
+///
+/// A link in several styles is one run for each of them. With `joined` a run with `on_press` goes
+/// on with the link of the same key that ends where it begins: they are one link, with the action
+/// and `enabled` of its first run.
 pub fn RichRun::new(
   text : String,
   color? : @nb.Color,
@@ -31,12 +36,14 @@ pub fn RichRun::new(
   on_press? : () -> Unit,
   enabled~ : () -> Bool = always,
   key? : UInt64,
+  joined~ : Bool = false,
 ) -> RichRun {
   let link = on_press is Some(_)
   {
     text,
     on_press,
     key,
+    joined,
     enabled,
     style: (start, end, palette, on) => {
       let color = if !on {
@@ -104,8 +111,7 @@ fn RichContent::new(
 ) -> RichContent {
   let text = StringBuilder()
   let styles = []
-  let links = []
-  let left = old.map_or([], c => c.links.copy())
+  let links : Array[RichLink] = []
   let mut next_id = old.map_or(1UL, c => c.next_id)
   let mut at = 0
   for run in runs {
@@ -118,24 +124,36 @@ fn RichContent::new(
       styles.push((run.style)(start, end, palette, true))
       continue
     }
+    if run.joined &&
+      links.last() is Some(link) &&
+      link.end == start &&
+      link.key == run.key {
+      styles.push((run.style)(start, end, palette, link.enabled))
+      links[links.length() - 1] = { ..link, end, text: link.text + run.text, }
+      continue
+    }
     let enabled = (run.enabled)()
     styles.push((run.style)(start, end, palette, enabled))
-    let link : RichLink = {
-      id: next_id,
+    links.push({
+      id: 0UL,
       key: run.key,
       start,
       end,
       text: run.text,
       enabled,
       press,
-    }
-    match left.search_by(l => l.is_same(link)) {
-      Some(i) => links.push({ ..link, id: left.remove(i).id, })
+    })
+  }
+  let left = old.map_or([], c => c.links.copy())
+  for i, link in links {
+    let id = match left.search_by(l => l.is_same(link)) {
+      Some(i) => left.remove(i).id
       None => {
-        links.push(link)
         next_id += 1
+        next_id - 1
       }
     }
+    links[i] = { ..link, id, }
   }
   { text: text.to_string(), runs: styles, links, next_id, }
 }
@@ -198,6 +216,33 @@ pub fn Ui::rich_text(
 }
 
 ///|
+/// Makes `node` a link: for the hosts, for the keyboard and for assistive technology. `ring` is how
+/// far around it the focus shows.
+fn Ui::make_link(
+  self : Ui,
+  sc : @signal.Scope,
+  node : @signal.NodeHandle,
+  press : () -> Unit,
+  ring~ : Float,
+  label~ : () -> String,
+) -> Unit {
+  let driver = self.driver
+  driver.mark_link(node) |> ignore
+  driver.on_action(node, press, keys=() => [(return_chord(), press)]) |> ignore
+  driver.set_ax_role(node, Some(Link)) |> ignore
+  self.bind_ax_label(sc, node, label)
+  node.bind_style_deltas(() => {
+    let color = self.palette.get().focus_ring
+    [
+      {
+        mask: @engine.StateMask::focus_visible(),
+        patch: @engine.patch().outline(2.0, color, offset_pt=ring),
+      },
+    ]
+  })
+}
+
+///|
 /// The boxes of one link: a focusable one over its first stretch, and one inside it for every
 /// further stretch. They paint nothing but the focus ring, and follow the range of the link.
 fn Ui::rich_link(
@@ -219,25 +264,14 @@ fn Ui::rich_link(
   }
   let stretch = () => {
     let layout = @engine.LayoutStyle::default().with_w(Pt(0.0)).with_h(Pt(0.0))
-    let box = self.new_box(sc, 0UL, layout~)
-    driver.mark_link(box) |> ignore
-    box
+    self.new_box(sc, 0UL, layout~)
   }
   let first = stretch()
-  driver.on_action(first, press, keys=() => [(return_chord(), press)]) |> ignore
-  driver.set_ax_role(first, Some(Link)) |> ignore
-  self.bind_ax_label(sc, first, () => link().map_or("", l => l.text))
+  self.make_link(sc, first, press, ring=1.0, label=() => {
+    link().map_or("", l => l.text)
+  })
   first.bind_paint(() => {
     Some({ ..@engine.PaintStyle::default(), radius: @nb.Corners::all(3.0), })
-  })
-  first.bind_style_deltas(() => {
-    let ring = self.palette.get().focus_ring
-    [
-      {
-        mask: @engine.StateMask::focus_visible(),
-        patch: @engine.patch().outline(2.0, ring, offset_pt=1.0),
-      },
-    ]
   })
   let more : Array[@signal.NodeHandle] = []
   let place = (box : @signal.NodeHandle, r : @nb.Rect, x : Float, y : Float) => {
@@ -264,6 +298,7 @@ fn Ui::rich_link(
       if more.length() < i && !graph.is_write_gate_closed() {
         let box = stretch()
         first.append(box) |> ignore
+        driver.mark_link(box) |> ignore
         driver.on_action(box, press) |> ignore
         driver.set_ax_hidden(box, true) |> ignore
         more.push(box)

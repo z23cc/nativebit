@@ -107,7 +107,7 @@ test "a cursor by place gets the points the node was laid out in" {
     }),
   )
   f.frame()
-  let left = d.scene().accepted_node(node.id()).unwrap().window_rect
+  let left = d.scene().accepted_node(node.id()).unwrap().window_rect()
   d.push_pointer(left.x + 7.0, left.y + 6.0, Move)
   assert_eq(d.cursor(), Some(ResizeLeftRight))
   let at = seen[seen.length() - 1]

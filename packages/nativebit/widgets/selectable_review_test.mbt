@@ -420,7 +420,7 @@ test "a short line and a horizontal scroll preserve the goal column at normal an
       f.text_frames(shaper)
     }
     let map = f.scene().accepted_node(line.id()).unwrap().map
-    assert_eq(map.sx, if zoomed { 2.0 } else { 1.0 })
+    assert_eq(map.scale().0, if zoomed { 2.0 } else { 1.0 })
     let r = map.map_rect(f.driver.text_range_rects(line, 12, 13)[0])
     f.click_at(r.x + 1.0, r.y + r.h / 2.0)
     f.press(@engine.vk_down, mods=@engine.mod_shift) |> ignore
@@ -503,6 +503,51 @@ test "Shift Right reveals the caret through a zoom and a scroll area in either o
   }
   assert_eq(misses, [])
   assert_true(pans.iter().all(x => x < 0.0))
+}
+
+///|
+test "Shift Down that scrolls a list to its next line leaves the zoom around the list where it is" {
+  let f = layered_fx()
+  let zoom = @widgets.ZoomPan::new(f.scope, fitted=false)
+  let column = (w, h) => { ..zoom_box_layout(w, h), direction: Column, }
+  let lists = []
+  f.ui.zoom_pan(
+    f.scope,
+    f.root,
+    10UL,
+    () => "Page",
+    zoom,
+    (sc, page) => {
+      let list = f.ui.surface(sc, page, key=12UL, layout=column(220.0, 90.0))
+      let area = f.ui.selectable(sc, list, 13UL)
+      for i in 0..<9 {
+        let row = f.ui.surface(
+          sc,
+          area.node,
+          layout=zoom_box_layout(90.0, 18.0),
+        )
+        f.selection_line(row, "line \{i}") |> ignore
+      }
+      lists.push((list, area.region))
+    },
+    size=() => (400.0, 340.0),
+    layout=zoom_box_layout(300.0, 100.0),
+  )
+  |> ignore
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  f.text_frames(shaper)
+  zoom.pan_by(1000.0, 1000.0) |> ignore
+  f.text_frames(shaper)
+  let (list, region) = lists[0]
+  f.drag((6.0, 6.0), (12.0, 6.0))
+  f.text_frames(shaper)
+  for _ in 0..<7 {
+    f.press(@engine.vk_down, mods=@engine.mod_shift) |> ignore
+    f.text_frames(shaper)
+  }
+  assert_true(region.selected_text().contains("line 6"))
+  assert_true(f.scene().scroll_offset(list.id()).unwrap().1 > 40.0)
+  assert_eq(zoom.offset(), (0.0, 0.0))
 }
 
 ///|

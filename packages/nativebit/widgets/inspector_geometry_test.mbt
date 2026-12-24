@@ -8,8 +8,8 @@ fn geometry_node(idx : Int32, r : @nb.Rect) -> @engine.InspectorNode {
       0
     },
     layout_rect: r,
-    presented_rect: r,
-    clip_rect: r,
+    cover: r,
+    clip_cover: r,
   }
 }
 
@@ -19,8 +19,8 @@ fn geometry_snapshot(n~ : Int32 = 2) -> @engine.InspectorSnapshot {
   s.nodes[0] = geometry_node(0, @nb.Rect::new(40.0, 20.0, 400.0, 200.0))
   s.nodes[1] = {
     ..geometry_node(537, @nb.Rect::new(60.0, 30.0, 40.0, 20.0)),
-    presented_rect: @nb.Rect::new(280.0, 100.0, 80.0, 60.0),
-    clip_rect: @nb.Rect::new(280.0, 100.0, 60.0, 60.0),
+    cover: @nb.Rect::new(280.0, 100.0, 80.0, 60.0),
+    clip_cover: @nb.Rect::new(280.0, 100.0, 60.0, 60.0),
   }
   s
 }
@@ -80,8 +80,8 @@ test "inspector_geometry floors tiny outlines but omits empty and invalid rectan
   s.nodes[1] = {
     ..s.nodes[1],
     layout_rect: @nb.Rect::new(50.0, 30.0, 0.25, 1.0),
-    presented_rect: @nb.Rect::zero(),
-    clip_rect: @nb.Rect::new(50.0, 30.0, -1.0, 10.0),
+    cover: @nb.Rect::zero(),
+    clip_cover: @nb.Rect::new(50.0, 30.0, -1.0, 10.0),
   }
   let g = @widgets.inspector_geometry_layout(Some(s), 1, 200.0, 100.0)
   assert_eq(g.layout_rect, Some(@nb.Rect::new(5.0, 5.0, 2.0, 2.0)))
@@ -107,7 +107,7 @@ test "inspector_geometry maps a presented hit to the array index through both cl
   let s = geometry_snapshot(n=4)
   s.nodes[1] = { ..s.nodes[1], rounded_clip: true, rclip_len: 1, }
   s.rclip_floats.append([280.0, 100.0, 80.0, 60.0, 20.0, 20.0, 20.0, 20.0])
-  let overlay = s.nodes[1].presented_rect
+  let overlay = s.nodes[1].cover
   s.nodes[2] = { ..geometry_node(2, overlay), exiting: true, }
   s.nodes[3] = { ..geometry_node(3, overlay), inert: true, }
   let g = @widgets.inspector_geometry_layout(Some(s), 0, 200.0, 150.0)

@@ -29,8 +29,9 @@ fn panel_node(
     has_surface,
     rounded_clip,
     layout_rect: r,
-    presented_rect: @nb.Rect::new(14.0, 8.0, 100.0, 40.0),
-    clip_rect: @nb.Rect::new(0.0, 0.0, 300.0, 200.0),
+    cover: @nb.Rect::new(14.0, 8.0, 100.0, 40.0),
+    clip_cover: @nb.Rect::new(0.0, 0.0, 300.0, 200.0),
+    turned: None,
     rclip_start: 0,
     rclip_len: if rounded_clip {
       1

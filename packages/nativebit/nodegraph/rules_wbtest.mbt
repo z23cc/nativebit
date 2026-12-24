@@ -423,6 +423,7 @@ test "the name of a port is beside its dot in a node that got smaller" {
   let scene = r.driver.scene()
   // The title, then a row for each port: the second is that of the port at 60.
   let row = scene.accepted_node(scene.children_ids(r.live[1].id())[2]).unwrap()
-  let middle = row.window_rect.y + row.window_rect.h * 0.5
+  let row = row.window_rect()
+  let middle = row.y + row.h * 0.5
   assert_true((middle - r.window(0, 30).1).abs() < 0.01)
 }

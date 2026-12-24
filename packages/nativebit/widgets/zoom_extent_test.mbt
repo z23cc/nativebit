@@ -180,7 +180,7 @@ test "what lies outside the laid out content is drawn and pressed" {
   // The box the strokes are drawn in, with half a width and 2 px on each side.
   assert_true(quads.iter().any(q => q.w == 106.0 && q.h == 6.0))
   let at = f.scene().accepted_node(f.scene().find_unique_by_key(11UL)).unwrap()
-  let r = at.window_rect
+  let r = at.window_rect()
   assert_true(r.x > 0.0 && r.y > 0.0 && r.x + r.w < 200.0)
   f.drag((r.x + 5.0, r.y + 5.0), (r.x + 5.0, r.y + 5.0))
   assert_eq(presses.val, 1)

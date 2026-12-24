@@ -366,7 +366,7 @@ test "a frame holds so many strokes, draws the first ones and says so" {
   assert_eq(runs, Array::make(4, @engine.max_entry_strokes))
   scene.on_submit_result_presented(Accepted, 200, 200)
   let at = (node : @engine.StableId, y : Float) => {
-    let r = scene.accepted_node(node).unwrap().window_rect
+    let r = scene.accepted_node(node).unwrap().window_rect()
     scene.stroke_at(node, r.x + 50, r.y + y, reach=2)
   }
   assert_eq(at(first, 10), Some(0))

@@ -20,6 +20,7 @@ fn rig(doc : Document, fitted~ : Bool = false, own~ : Bool = true) -> Rig raise 
       @signal.SurfaceHost::new(
         @engine.MockPixelPort::new(),
         images=@engine.MockImagePort::new(),
+        caps=@engine.host_cap_all | @engine.host_cap_turn,
       ),
     ),
   )
@@ -129,7 +130,11 @@ test "what is drawn, what is hit and where the label is agree at every scale" {
       assert_eq(r.hit(n.x + n.w * 0.5, n.y + n.h * 0.9), Some(OnNode(n.key)))
       if scale >= 0.25 {
         // Its content lies where the document says, below zero too.
-        let at = r.driver.scene().accepted_node(r.live[n.key].id()).unwrap().window_rect
+        let at = r.driver
+          .scene()
+          .accepted_node(r.live[n.key].id())
+          .unwrap()
+          .window_rect()
         let (x, y) = r.window(n.x, n.y)
         assert_true((at.x - x).abs() < 0.01 && (at.y - y).abs() < 0.01)
         assert_true((at.w.to_double() - n.w * scale).abs() < 0.01)
@@ -142,6 +147,35 @@ test "what is drawn, what is hit and where the label is agree at every scale" {
     }
   }
   assert_eq(r.graph.hit_window(-5, 10), None)
+}
+
+///|
+test "a pointer finds the nodes of a turned graph, and nothing beside it" {
+  let r = rig(small())
+  r.driver
+  .surface_ext()
+  .bind_transform(r.graph.root, () => {
+    ..@engine.TransformStyle::default(),
+    rotate: 35.0,
+    skew: 10.0,
+  })
+  for scale in [0.5, 2.0] {
+    for n in r.doc.peek().nodes() {
+      let (x, y) = (n.x + n.w * 0.3, n.y + n.h * 0.9)
+      r.center(x, y, scale)
+      let root = r.driver.scene().accepted_node(r.graph.root.id()).unwrap()
+      let (wx, wy) = r.window(x, y)
+      let (wx, wy) = root.window_point(wx, wy)
+      assert_eq(r.graph.hit_window(wx, wy), Some(OnNode(n.key)))
+    }
+  }
+  let root = r.driver.scene().accepted_node(r.graph.root.id()).unwrap()
+  assert_true(r.graph.point(720.0, 450.0) is Some(_))
+  // In the upright box around the graph, but not on it.
+  let box = root.window_rect()
+  let (x, y) = root.window_point(1450.0, 450.0)
+  assert_true(x < box.x + box.w && y < box.y + box.h)
+  assert_true(r.graph.point(x, y) is None)
 }
 
 ///|
@@ -183,7 +217,7 @@ test "a changed document moves, adds and removes only the nodes it changed" {
   r.doc.set(d.apply(d.plan(Move([1], 30, 0))))
   r.go()
   assert_true(r.live[1].id() == first.id())
-  let at = r.driver.scene().accepted_node(first.id()).unwrap().window_rect
+  let at = r.driver.scene().accepted_node(first.id()).unwrap().window_rect()
   assert_eq((at.x, at.y), r.window(-270, -200))
   let d = r.doc.peek()
   r.doc.set(d.apply(d.plan(Remove([1], []))))

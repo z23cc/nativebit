@@ -19,6 +19,7 @@ fn fake_views(
   initial~ : @signal.HostReadiness = Ready(true),
   opacity~ : Bool = true,
   rounds~ : Int32 = 9,
+  caps~ : UInt32 = @engine.host_cap_all,
 ) -> FakeViews {
   let (d, root) = if layers {
     layered()
@@ -26,9 +27,7 @@ fn fake_views(
     let (driver, main, _) = canvas_window()
     (driver, main)
   }
-  let ext = @signal.WorkbenchExt::new(d, host_caps=@engine.host_cap_all, metrics_gen=() => {
-    9U
-  })
+  let ext = @signal.WorkbenchExt::new(d, host_caps=caps, metrics_gen=() => 9U)
   let views = ext
     .install_host_views(session~, window=7UL, opacity~, rounds~)
     .unwrap()
@@ -416,6 +415,67 @@ test "interaction removes later interactive bounds and preserves rounded corners
   assert_false(p.contains(6.0, 8.0))
   assert_true(p.contains(20.0, 8.0))
   assert_false(p.contains(39.9, 0.1))
+}
+
+///|
+test "a turned host view keeps its placeholder, and what is turned above one takes its upright box" {
+  let caps = @engine.host_cap_all | @engine.host_cap_turn
+  let turn : @engine.TransformStyle = {
+    ..@engine.TransformStyle::default(),
+    rotate: 90.0,
+  }
+  let f = fake_views(caps~)
+  let page = @signal.NodeHandle::box(
+    f.root.scope(),
+    f.d.scene(),
+    2UL,
+    layout=canvas_box(100.0, 60.0),
+  )
+  f.root.append(page) |> ignore
+  f.add(f.root.scope(), page, 3UL) |> ignore
+  let on = f.root.scope().signal(false)
+  f.ext.bind_transform(page, () => {
+    if on.get() {
+      turn
+    } else {
+      @engine.TransformStyle::default()
+    }
+  })
+  canvas_frame(f.d) |> ignore
+  assert_eq(f.views.state(f.made[0]), Some(Ready))
+  on.set(true)
+  canvas_frame(f.d) |> ignore
+  assert_eq(f.views.state(f.made[0]), Some(Failed(NonAxisAligned)))
+  assert_true(f.views.accepted().unwrap().placements.is_empty())
+  let g = fake_views(caps~)
+  let sc = g.root.scope()
+  g.add(sc, g.root, 2UL) |> ignore
+  let overlay = @signal.NodeHandle::box(sc, g.d.scene(), 3UL, layout={
+    ..canvas_box(20.0, 4.0),
+    margin_t: -12.0,
+    margin_b: 8.0,
+    overflow: Clip,
+  })
+  // It reaches past the box that clips it.
+  let barrier = @signal.NodeHandle::box(sc, g.d.scene(), 4UL, layout={
+    ..canvas_box(40.0, 4.0),
+    margin_l: -10.0,
+    flex_shrink: 0.0,
+  })
+  barrier.bind_control_flags(() => @engine.ctrl_pointer_barrier)
+  overlay.append(barrier) |> ignore
+  g.root.append(overlay) |> ignore
+  g.ext.bind_transform(overlay, () => turn)
+  canvas_frame(g.d) |> ignore
+  // Laid out from (0, 8) to (20, 12), shown from (8, 0) to (12, 20).
+  let p = g.views.accepted().unwrap().placements[0]
+  // The box itself, which can scroll, and the barrier.
+  assert_eq(p.box.subtract.length(), 2)
+  for cut in p.box.subtract {
+    assert_eq(cut.scissor, @nb.Rect::new(8.0, 0.0, 4.0, 20.0))
+  }
+  assert_true(p.contains(5.0, 10.0))
+  assert_false(p.contains(10.0, 3.0))
 }
 
 ///|

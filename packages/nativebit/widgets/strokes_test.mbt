@@ -73,7 +73,7 @@ test "a pointer meets the lines of the accepted frame, queued presses too" {
   })
   |> ignore
   f.picture_frames()
-  let r = f.scene().accepted_node(layer.node().id()).unwrap().window_rect
+  let r = f.scene().accepted_node(layer.node().id()).unwrap().window_rect()
   let press = (y : Float) => {
     f.drag((r.x + 30.0, r.y + y), (r.x + 30.0, r.y + y))
   }
@@ -134,7 +134,7 @@ test "a line is hit where it is painted: within the node's own clip, and as a st
   })
   f.picture_frames()
   let at = (layer : @widgets.StrokeLayer, x : Float, y : Float) => {
-    let r = f.scene().accepted_node(layer.node().id()).unwrap().window_rect
+    let r = f.scene().accepted_node(layer.node().id()).unwrap().window_rect()
     layer.hit_window(r.x + x, r.y + y)
   }
   assert_eq(at(clipped, 20.0, 20.0), Some(0))
@@ -169,7 +169,11 @@ test "a press on a stroke layer goes to what is around it, line or none" {
   f.picture_frames()
   let ax = f.zoom_ax(lines.node())
   assert_eq(ax.label, "Sales")
-  let r = f.driver.scene().accepted_node(lines.node().id()).unwrap().window_rect
+  let r = f.driver
+    .scene()
+    .accepted_node(lines.node().id())
+    .unwrap()
+    .window_rect()
   f.drag((r.x + 30.0, r.y + 21.0), (r.x + 30.0, r.y + 21.0))
   f.drag((r.x + 30.0, r.y + 50.0), (r.x + 30.0, r.y + 50.0))
   assert_eq(hits, [Some(0), None])

@@ -580,11 +580,14 @@ test "ADR-3: 1000 clipped rows skip empty clip pairs across all encoders" {
   let plain = scene.encode(64.0, 597.0, 1.0, clear)
   let (ext, _, _) = scene.encode_ext(64.0, 597.0, 1.0, clear, 0U)
   // Even an early-culled rounded clip records a zero scissor if visited.
-  let scissors = scene.ensure_cold().ensure_ext().candidate_rclip_child_scissor
-  assert_eq(scissors.get(last_key), None)
+  let ext_state = scene.ensure_cold().ensure_ext()
+  assert_eq(ext_state.candidate_rclip_child_scissor.get(last_key), None)
   scene.cull_layout_ordered = false
   ignore(scene.encode_ext(64.0, 597.0, 1.0, clear, 0U))
-  assert_eq(scissors.get(last_key), Some(@nb.Rect::zero()))
+  assert_eq(
+    ext_state.candidate_rclip_child_scissor.get(last_key),
+    Some(@nb.Rect::zero()),
+  )
   scene.cull_layout_ordered = true
   let presented = scene.encode_presented(64.0, 597.0, 1.0, clear)
   let fast = decode_packet(plain)

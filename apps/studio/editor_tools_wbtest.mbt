@@ -107,8 +107,9 @@ async test "Studio hover identifies the diagnostic under the glyph without movin
   with_save_fixture(studio => {
     let (replay, editor) = replay_editor_tools(studio, ") let value", 2, "let")
     let field = studio.mounted.unwrap().1
-    let (x, y) = studio.driver.scene().accepted_text_origin(field.id()).unwrap()
-    studio.driver.push_pointer(x + 2.0, y + 6.0, Move)
+    let text = studio.driver.scene().accepted_text(field.id()).unwrap()
+    let (x, y) = text.map_point(2.0, 6.0)
+    studio.driver.push_pointer(x, y, Move)
     replay.frame()
     assert_true(
       replay

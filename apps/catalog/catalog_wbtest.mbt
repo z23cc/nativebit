@@ -335,7 +335,7 @@ test "the name on the node page follows a scroll and a zoom under a pointer that
   }
   settle()
   let graph = scene.find_unique_by_key(308001UL)
-  let at = scene.accepted_node(graph).unwrap().window_rect
+  let at = scene.accepted_node(graph).unwrap().window_rect()
   let (x, y) = (at.x + 65.0F, at.y + 105.0F)
   let nothing = "8 nodes, 8 connections"
   // Above the first node, then over it, then left of it.

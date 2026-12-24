@@ -10,6 +10,8 @@ import {
 }
 
 // Values
+pub fn node_editor(@widgets.Ui, @signal.Scope, @signal.NodeHandle, UInt64, () -> Document, @widgets.ZoomPan, on_edit~ : (Edit, Bool) -> String?, new_edge? : (End, End) -> Edge, selection? : () -> Selection, on_selection? : (Selection) -> Unit, hand? : () -> Bool, build? : (@signal.Scope, @signal.NodeHandle, () -> Node) -> Unit, grid? : Double, label? : () -> String, words? : Words, edit_words? : EditWords, layout? : @engine.LayoutStyle) -> NodeGraph
+
 pub fn node_graph(@widgets.Ui, @signal.Scope, @signal.NodeHandle, UInt64, () -> Document, @widgets.ZoomPan, build? : (@signal.Scope, @signal.NodeHandle, () -> Node) -> Unit, grid? : Double, label? : () -> String, words? : Words, layout? : @engine.LayoutStyle) -> NodeGraph
 
 // Errors
@@ -104,6 +106,14 @@ pub fn Edit::inverse(Self) -> Self
 pub fn Edit::is_empty(Self) -> Bool
 pub fn Edit::new(nodes? : Array[Change[Node]], edges? : Array[Change[Edge]]) -> Self
 
+pub(all) struct EditWords {
+  problem : (Problem) -> String
+  moved : (Int32) -> String
+  port : (String, String) -> String
+  connected : (String, String) -> String
+}
+pub fn EditWords::english() -> Self
+
 #derive(Eq, Hash, @debug.Debug)
 pub(all) struct End {
   node : UInt64
@@ -169,6 +179,13 @@ pub struct RouteEnd {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) struct Selection {
+  nodes : Array[UInt64]
+  edges : Array[UInt64]
+}
+pub fn Selection::none() -> Self
+
+#derive(Eq, @debug.Debug)
 pub(all) enum Side {
   Left
   Right
@@ -178,6 +195,8 @@ pub(all) enum Side {
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Spotted {
+  OnPort(End)
+  OnHandle(UInt64, Bool)
   OnNode(UInt64)
   OnEdge(UInt64)
 }

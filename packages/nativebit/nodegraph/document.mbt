@@ -328,6 +328,7 @@ struct Document {
   edge_grid : Grid
   extent : Box?
   rules : Rules
+  shift : Shift?
 }
 
 ///|
@@ -362,6 +363,7 @@ pub fn Document::new(
     edge_grid: Grid::new(),
     extent: None,
     rules: { duplicates, loops, cycles, connects, route, },
+    shift: None,
   }
   empty.apply(
     Edit::new(
@@ -379,7 +381,7 @@ pub impl Eq for Document with fn equal(self, other) {
 
 ///|
 pub fn Document::node(self : Document, key : UInt64) -> Node? {
-  self.nodes.get(key)
+  self.nodes.get(key).map(_ => self.at(key))
 }
 
 ///|
@@ -467,25 +469,9 @@ pub fn Document::nodes_in(self : Document, area : @nb.Rect) -> Array[Node] {
 }
 
 ///|
-fn Document::nodes_at(self : Document, area : Box) -> Array[Node] {
-  let found = []
-  self.node_grid.query(area, s => found.push(self.rank(self.nodes[s.key])))
-  found.sort()
-  found.map(at => self.nodes[at.1])
-}
-
-///|
 /// The edges whose curves may touch `area`, by key: their bounds do.
 pub fn Document::edges_in(self : Document, area : @nb.Rect) -> Array[Edge] {
   self.edges_at(Box::of(area.sanitize()))
-}
-
-///|
-fn Document::edges_at(self : Document, area : Box) -> Array[Edge] {
-  let keys = []
-  self.edge_grid.query(area, s => keys.push(s.key))
-  keys.sort()
-  keys.map(k => self.edges[k].0)
 }
 
 ///|
@@ -496,15 +482,7 @@ fn around(x : Double, y : Double, reach : Double) -> Box {
 ///|
 /// The node at a point, the one on top where several are; a group only where no other node is.
 pub fn Document::node_at(self : Document, x : Double, y : Double) -> Node? {
-  let mut top : ((Int32, UInt64), Node)? = None
-  self.node_grid.query(around(x, y, 0), s => {
-    let node = self.nodes[s.key]
-    let rank = self.rank(node)
-    if !(top is Some((best, _)) && best > rank) {
-      top = Some((rank, node))
-    }
-  })
-  top.map(t => t.1)
+  self.nodes_at(around(x, y, 0)).last()
 }
 
 ///|
@@ -544,8 +522,8 @@ pub fn Document::route(self : Document, edge : UInt64) -> Route? {
 ///|
 /// The route of an edge whose nodes and ports are there.
 fn Document::run(self : Document, e : Edge) -> Route {
-  let from = self.nodes[e.from.node]
-  let to = self.nodes[e.to.node]
+  let from = self.at(e.from.node)
+  let to = self.at(e.to.node)
   // Its place among the edges between the same two ports.
   let (lane, lanes) = if self.rules.duplicates {
     let same = self.siblings(e)
@@ -556,6 +534,16 @@ fn Document::run(self : Document, e : Edge) -> Route {
   let offset = lane.to_double() - (lanes - 1).to_double() * 0.5
   let a = RouteEnd::of(from, from.port(e.from.port).unwrap(), offset)
   let b = RouteEnd::of(to, to.port(e.to.port).unwrap(), offset)
+  self.way(e, a, b)
+}
+
+///|
+fn Document::way(
+  self : Document,
+  e : Edge,
+  a : RouteEnd,
+  b : RouteEnd,
+) -> Route {
   {
     curves: ReadOnlyArray::from_array(
       match self.rules.route {

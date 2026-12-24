@@ -369,6 +369,14 @@ fn trim(route : Array[@engine.Stroke], room : Double) -> (Double, Double)? {
 }
 
 ///|
+/// The point of the way that is `room` from one of its ends, halfway on one too short for that.
+fn Route::handle(self : Route, input : Bool, room : Double) -> (Double, Double) {
+  let way = [..self.curves]
+  let way = if input { way } else { backwards(way) }
+  trim(way, room).unwrap_or(self.middle())
+}
+
+///|
 /// The curve from its start to `t`.
 fn up_to(c : @engine.Stroke, t : Double) -> @engine.Stroke {
   let mix = (a : (Double, Double), b : (Double, Double)) => {

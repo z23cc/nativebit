@@ -120,22 +120,72 @@ fn nodes_page(
   page : @signal.NodeHandle,
 ) -> Unit {
   let ui = demo.ui
-  let doc = if demo.open == "large" { large_graph() } else { picture_graph() }
+  let doc = sc.signal(
+    if demo.open == "large" {
+      large_graph()
+    } else {
+      picture_graph()
+    },
+  )
+  // The edits that lead back, and those that lead on again.
+  let undo : @signal.Signal[Array[@nodegraph.Edit]] = sc.signal([])
+  let redo : @signal.Signal[Array[@nodegraph.Edit]] = sc.signal([])
+  let step = (
+    from : @signal.Signal[Array[@nodegraph.Edit]],
+    to : @signal.Signal[Array[@nodegraph.Edit]],
+  ) => {
+    let list = from.peek().copy()
+    if list.pop() is Some(edit) {
+      doc.set(doc.peek().apply(edit)) catch {
+        _ => return
+      }
+      from.set(list)
+      to.set([..to.peek(), edit.inverse()])
+    }
+  }
+  let mut last = 1000UL
+  let hand = sc.signal(false)
   let view = @widgets.ZoomPan::new(sc, min=0.05, loose=true)
   demo.section(
     sc,
     page,
     "Node graph",
-    "Drag or scroll to move, Ctrl with the wheel to zoom. Move over a node or a connection to read its name.",
+    "Drag a node to move it, and from port to port to connect. The wheel moves the view, with Ctrl it zooms.",
     body => {
-      ui.zoom_controls(sc, body, 308002UL, view) |> ignore
-      let graph = @nodegraph.node_graph(
+      let bar = demo.line(sc, body)
+      ui.zoom_controls(sc, bar, 308002UL, view) |> ignore
+      ui.button(sc, bar, 308003UL, () => "Undo", () => step(undo, redo), enabled=() => {
+        !undo.get().is_empty()
+      })
+      |> ignore
+      ui.button(sc, bar, 308004UL, () => "Redo", () => step(redo, undo), enabled=() => {
+        !redo.get().is_empty()
+      })
+      |> ignore
+      ui.checkbox(sc, bar, 308005UL, "Hand", () => hand.get(), () => {
+        hand.update(on => !on)
+      })
+      |> ignore
+      let graph = @nodegraph.node_editor(
         ui,
         sc,
         body,
         308001UL,
-        () => doc,
+        () => doc.get(),
         view,
+        on_edit=(edit, _) => {
+          doc.set(doc.peek().apply(edit)) catch {
+            _ => return Some("The graph has changed")
+          }
+          undo.set([..undo.peek(), edit.inverse()])
+          redo.set([])
+          None
+        },
+        new_edge=(from, to) => {
+          last += 1
+          @nodegraph.Edge::new(last, (from.node, from.port), (to.node, to.port))
+        },
+        hand=() => hand.get(),
         layout={
           ..@engine.LayoutStyle::default().with_h(Pt(460)),
           align_self: Stretch,
@@ -154,14 +204,15 @@ fn nodes_page(
       demo.note(sc, body, () => {
         asked.get() |> ignore
         let r = rect()
+        let doc = doc.get()
         let hit = match pointer() {
           Some((x, y)) => graph.hit_window(r.x + x, r.y + y)
           None => None
         }
         let name = key => doc.node(key).map(n => n.name).unwrap_or("")
         match hit {
-          Some(OnNode(key)) => name(key)
-          Some(OnEdge(key)) =>
+          Some(OnNode(key)) | Some(OnPort({ node: key, .. })) => name(key)
+          Some(OnEdge(key)) | Some(OnHandle(key, _)) =>
             match doc.edge(key) {
               Some(e) => "\{name(e.from.node)} to \{name(e.to.node)}"
               None => ""

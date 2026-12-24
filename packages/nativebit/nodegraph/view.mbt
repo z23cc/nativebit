@@ -21,6 +21,10 @@ pub fn Words::english() -> Words {
 /// What is at a point of a graph.
 #derive(Eq, Debug)
 pub(all) enum Spotted {
+  /// A port, and the end of a selected edge that can be taken: the one at its input when `true`. Only
+  /// a `node_editor` has them.
+  OnPort(End)
+  OnHandle(UInt64, Bool)
   OnNode(UInt64)
   OnEdge(UInt64)
 }
@@ -36,6 +40,19 @@ struct NodeGraph {
   mut shown : Document
   mut staged : Document
   mut since : Int32
+  /// What moves the viewport of this graph.
+  view : () -> @widgets.ZoomPan
+  look : () -> Look?
+  /// What is drawn next, a tracked read.
+  doc : @signal.Memo[Document]
+  marks : Marks?
+}
+
+///|
+/// What an editor shows on a graph: tracked reads of whether a node and an edge are selected.
+priv struct Marks {
+  node : (UInt64) -> Bool
+  edge : (UInt64) -> Bool
 }
 
 ///|
@@ -96,9 +113,27 @@ pub fn NodeGraph::hit_window(
   y : Float,
   reach~ : Double = 6,
 ) -> Spotted? {
+  self.spot(x, y, reach, true)
+}
+
+///|
+/// `grips` false leaves out ports and handles.
+fn NodeGraph::spot(
+  self : NodeGraph,
+  x : Float,
+  y : Float,
+  reach : Double,
+  grips : Bool,
+) -> Spotted? {
   guard self.point(x, y) is Some((x, y, k)) else { return None }
   let doc = self.accepted()
   let node = doc.node_at(x, y)
+  if grips &&
+    self.marks is Some(marks) &&
+    k >= Detail &&
+    doc.grip_at(x, y, k, node, marks.edge) is Some(grip) {
+    return Some(grip)
+  }
   if node is Some({ group: false, key, .. }) {
     return Some(OnNode(key))
   }
@@ -106,6 +141,61 @@ pub fn NodeGraph::hit_window(
     Some(e) => Some(OnEdge(e.key))
     None => node.map(n => OnNode(n.key))
   }
+}
+
+///|
+/// How near to a port or handle a press takes it, and how far from the end of an edge its handle is, in
+/// points of the screen.
+const GripReach : Double = 12
+
+///|
+const HandleRoom : Double = 16
+
+///|
+/// The nearest handle, else the nearest port at a point. A port under a higher node, `top` at the point
+/// or another one over its dot, is not there.
+fn Document::grip_at(
+  self : Document,
+  x : Double,
+  y : Double,
+  k : Double,
+  top : Node?,
+  chosen : (UInt64) -> Bool,
+) -> Spotted? {
+  let near = around(x, y, GripReach / k)
+  let mut best = GripReach / k
+  let mut found = None
+  let see = (p : (Double, Double), what : Spotted) => {
+    let d = @math.hypot(p.0 - x, p.1 - y)
+    if d <= best {
+      best = d
+      found = Some(what)
+    }
+  }
+  for e in self.edges_at(near) {
+    if chosen(e.key) {
+      let route = self.run(e)
+      for input in [false, true] {
+        see(route.handle(input, HandleRoom / k), OnHandle(e.key, input))
+      }
+    }
+  }
+  if found is Some(_) {
+    return found
+  }
+  for n in self.nodes_at(near) {
+    let under = (top : Node?) => top is Some(t) && self.rank(t) > self.rank(n)
+    if under(top) {
+      continue
+    }
+    for p in n.ports {
+      let (px, py) = n.port_point(p)
+      if !under(self.node_at(px, py)) {
+        see((px, py), OnPort({ node: n.key, port: p.key, }))
+      }
+    }
+  }
+  found
 }
 
 ///|
@@ -229,10 +319,12 @@ fn Look::edges(
   self : Look,
   d : Document,
   p : @widgets.Palette,
+  marks~ : Marks? = None,
 ) -> Array[@engine.Stroke] {
   let out = []
   for e in d.edges_at(self.area) {
     let color = match e.color {
+      _ if marks is Some(m) && (m.edge)(e.key) => p.accent
       Some(c) => c.resolve(p)
       None => p.text_muted
     }
@@ -396,6 +488,24 @@ pub fn node_graph(
   words~ : Words = Words::english(),
   layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
 ) -> NodeGraph {
+  mount(ui, sc, parent, key, source, view, build, grid, label, words, layout)
+}
+
+///|
+fn mount(
+  ui : @widgets.Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+  source : () -> Document,
+  view : @widgets.ZoomPan,
+  build : ((@signal.Scope, @signal.NodeHandle, () -> Node) -> Unit)?,
+  grid : Double,
+  label : (() -> String)?,
+  words : Words,
+  layout : @engine.LayoutStyle,
+  marks? : Marks,
+) -> NodeGraph {
   let driver = ui.driver
   let doc = sc.memo(source)
   let mut content = parent
@@ -427,7 +537,18 @@ pub fn node_graph(
   root.bind_paint(() => {
     Some({ ..@engine.PaintStyle::default(), bg: ui.palette.get().bg_surface, })
   })
+  let room = driver.watch_layout(root)
+  let look = sc.memo(() => {
+    let r = room()
+    let view = mover()
+    let (x, y) = view.offset()
+    Look::new(view.scale(), x, y, r.w.to_double(), r.h.to_double(), grid~)
+  })
   let graph : NodeGraph = {
+    view: mover,
+    look: () => look.get(),
+    doc,
+    marks,
     root,
     content,
     driver,
@@ -443,13 +564,6 @@ pub fn node_graph(
     graph.staged = next
     graph.since = graph.frames()
     wake.start(0)
-  })
-  let room = driver.watch_layout(root)
-  let look = sc.memo(() => {
-    let r = room()
-    let view = mover()
-    let (x, y) = view.offset()
-    Look::new(view.scale(), x, y, r.w.to_double(), r.h.to_double(), grid~)
   })
   let drawn = sc.memo(() => {
     match look.get() {
@@ -477,6 +591,7 @@ pub fn node_graph(
         order,
         look,
         words,
+        marks,
         build.unwrap_or((sc, node, read) => face(ui, sc, node, read)),
       )
     })
@@ -488,7 +603,12 @@ pub fn node_graph(
     lines((_, p) => {
       of(drawn.get()).map(n => {
         let y = n.y + n.h * 0.5
-        @engine.Stroke::line(n.x, y, n.x + n.w, y, width=n.h, color=color(p))
+        let color = if marks is Some(m) && (m.node)(n.key) {
+          p.accent
+        } else {
+          color(p)
+        }
+        @engine.Stroke::line(n.x, y, n.x + n.w, y, width=n.h, color~)
       })
     })
   }
@@ -497,7 +617,7 @@ pub fn node_graph(
   }
   blocks(d => d.flat_groups, p => p.bg_hover)
   nodes(() => drawn.get().groups)
-  lines((look, p) => look.edges(doc.get(), p))
+  lines((look, p) => look.edges(doc.get(), p, marks~))
   labels(ui, sc, content, doc, look)
   blocks(d => d.flat, p => p.text_disabled)
   nodes(() => drawn.get().cards)
@@ -513,10 +633,11 @@ fn card(
   order : @signal.Memo[Order],
   look : @signal.Memo[Look?],
   words : Words,
+  marks : Marks?,
   build : (@signal.Scope, @signal.NodeHandle, () -> Node) -> Unit,
 ) -> @signal.NodeHandle {
   let driver = ui.driver
-  let mut last = doc.peek().nodes[key]
+  let mut last = doc.peek().at(key)
   // The document may lose the node before this scope ends.
   let node = sc.memo(() => {
     if doc.get().node(key) is Some(n) {
@@ -549,9 +670,33 @@ fn card(
       radius: @nb.Corners::all(8),
     })
   })
+  let mut face = me
+  if marks is Some(m) {
+    let chosen = sc.memo(() => (m.node)(key))
+    // Under what the app draws, so that it takes no press, and with the ports on it.
+    let ring = ui.surface(sc, me, paint=p => {
+      ..@engine.PaintStyle::default(),
+      border_color: if chosen.get() {
+        p.accent
+      } else {
+        @nb.Color::transparent()
+      },
+      radius: @nb.Corners::all(8),
+    })
+    placed(
+      ui,
+      ring,
+      () => {
+        let n = node.get()
+        (-1, -1, n.w, n.h)
+      },
+      layout=() => { ..@engine.LayoutStyle::default(), border_width: 2, },
+    )
+    face = ring
+  }
   let near = sc.memo(() => look.get() is Some({ detail: true, .. }))
   let ports = sc.memo(() => node.get().ports)
-  driver.bind_strokes(me, () => {
+  driver.bind_strokes(face, () => {
     let p = ui.palette.get()
     ports.get() |> ignore
     if near.get() {

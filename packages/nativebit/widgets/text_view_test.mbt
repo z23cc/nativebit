@@ -507,7 +507,12 @@ test "a virtual selection repaints on return and Shift+Right reveals an unmounte
   r.frame()
   check_selection(region, 0, 0, "first\n")
   assert_true(
-    r.f.scene().settled_node(r.text_id("second"), 480.0, 640.0).unwrap().visible_rect() is Some(_),
+    r.f
+    .scene()
+    .settled_node(r.text_id("second"), 480.0, 640.0)
+    .unwrap()
+    .visible_rect()
+    is Some(_),
   )
 }
 

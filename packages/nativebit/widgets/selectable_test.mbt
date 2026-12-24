@@ -491,7 +491,15 @@ test "the selection cursor follows plain text but not links, controls or outside
   assert_eq(f.driver.cursor(), Some(IBeam))
   f.driver.push_pointer(rich.x + 30.0, rich.y + 4.0, Move)
   assert_eq(f.driver.cursor(), Some(PointingHand))
-  assert_true(f.driver.cursor() != Some(IBeam))
+  // The press on the link follows it until it has become a selection, which then goes anywhere.
+  f.driver.push_pointer(rich.x + 30.0, rich.y + 4.0, Down)
+  f.driver.push_pointer(rich.x + 31.0, rich.y + 4.0, Move)
+  assert_eq(f.driver.cursor(), Some(PointingHand))
+  let (bx, by) = center(f.scene().abs_rect(button.id()).unwrap())
+  f.driver.push_pointer(bx, by, Move)
+  assert_eq(f.driver.cursor(), Some(IBeam))
+  f.driver.push_pointer(bx, by, Up)
+  assert_eq(f.driver.cursor(), None)
   for
     r in [
       f.scene().abs_rect(button.id()).unwrap(),

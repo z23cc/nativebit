@@ -207,7 +207,9 @@ test "keyboard selection reveals the moving end through the zoom viewport" {
   }
   assert_eq(z.region.selection().unwrap().1.offset, 21)
   let caret = z.f.scene().text_caret_rect(z.shaper, z.line.id(), 21).unwrap()
-  let shown = z.f.scene().accepted_node(z.line.id()).unwrap().map.map_rect(caret)
+  let shown = z.f.scene().accepted_node(z.line.id()).unwrap().map.map_rect(
+    caret,
+  )
   assert_true(
     shown.x >= 0.0 && shown.x + shown.w <= 200.0,
     msg=shown.x.to_string(),
@@ -417,7 +419,7 @@ test "a short line and a horizontal scroll preserve the goal column at normal an
       z.pan_by(1000.0, 1000.0) |> ignore
       f.text_frames(shaper)
     }
-    let map = f.scene().accepted_map(line.id())
+    let map = f.scene().accepted_node(line.id()).unwrap().map
     assert_eq(map.sx, if zoomed { 2.0 } else { 1.0 })
     let r = map.map_rect(f.driver.text_range_rects(line, 12, 13)[0])
     f.click_at(r.x + 1.0, r.y + r.h / 2.0)
@@ -486,7 +488,7 @@ test "Shift Right reveals the caret through a zoom and a scroll area in either o
     check_selection(area.region, 29, 30, "9")
     let scene = f.scene()
     let caret = scene.text_caret_rect(shaper, line.id(), 30).unwrap()
-    let shown = scene.accepted_map(line.id()).map_rect(caret)
+    let shown = scene.accepted_node(line.id()).unwrap().map.map_rect(caret)
     for box in [viewport, scrolls[0].viewport] {
       let r = scene.window_rect(box.id()).unwrap()
       if shown.x < r.x ||

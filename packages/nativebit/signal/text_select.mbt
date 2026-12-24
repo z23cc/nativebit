@@ -216,8 +216,8 @@ fn SceneDriver::select_hook(self : SceneDriver) -> SelectHook {
 /// `color` paints the selection behind the glyphs. Keyboard focus is on `focus`, or on `node`
 /// itself, which then becomes a stop in the Tab order. `on_copy` hears how every copy went.
 ///
-/// The region takes the one key handler (`on_keys`) and the one drag handler (`on_drag`) that `node`
-/// has. When `node` already has them or needs them later, put the texts in a box of their own.
+/// The region takes the one key handler (`on_keys`), the one drag handler (`on_drag`) and the one
+/// cursor (`bind_cursor`) that `node` has. When `node` already has them or needs them later, put the texts in a box of their own.
 /// Everything else on the node stays: its flags, its action, its role.
 ///
 /// A node has one region: another one on it takes its place. The region goes with the scope of
@@ -1030,9 +1030,7 @@ fn TextRegion::nearest(
     return Some(item)
   }
   for item in shown {
-    guard driver.seen_rect(item.1) is Some(r) && r.h > 0.0 else {
-      continue
-    }
+    guard driver.seen_rect(item.1) is Some(r) && r.h > 0.0 else { continue }
     let dx = (r.x - x).max(x - r.x - r.w).max(0.0)
     let dy = (r.y - y).max(y - r.y - r.h).max(0.0)
     if dx == 0.0 && dy == 0.0 {
@@ -1147,7 +1145,8 @@ fn TextRegion::move_focus(self : TextRegion, step : SelectStep) -> Unit {
         let first = (items.shown)()
           .iter()
           .find_first(item => {
-            driver.settled_node(item.1) is Some(n) && n.visible_rect() is Some(_)
+            driver.settled_node(item.1) is Some(n) &&
+            n.visible_rect() is Some(_)
           })
         guard first is Some((i, _)) else { return }
         let at = items.end_at(i, 0)
@@ -1233,11 +1232,14 @@ fn TextRegion::line_step(
     let line = map.map_rect(@nb.Rect::new(box.x + x, at.y, 0.0, at.h))
     if self.next_text(shown, id, line, forward) is Some(((j, id), r)) &&
       self.driver.settled_node(id) is Some({ map, layout_rect: box, .. }) {
-      let (x, y) = map.unmap_point(line.x, if forward {
-        r.y - 1.0
-      } else {
-        r.y + r.h + 1.0
-      })
+      let (x, y) = map.unmap_point(
+        line.x,
+        if forward {
+          r.y - 1.0
+        } else {
+          r.y + r.h + 1.0
+        },
+      )
       if scene.text_caret_at(shaper, id, x, y) is Some((pos, side)) {
         let pos = character_start((items.text)(j), pos)
         return ((j, pos, side), Some(x - box.x))

@@ -3,6 +3,7 @@
 // Included by `nb_window_macos.m` (compiled with -fobjc-arc -Wall -Wextra -Werror -O2).
 
 #include "../../common/nb_ax_wire.h"
+#include "../../common/nb_text_ranges.h"
 
 BOOL g_nb_test_force_voiceover_off = NO;
 BOOL g_nb_test_suppress_ax_notifications = NO;
@@ -39,7 +40,20 @@ static const NSUInteger NB_AX_MAX_SET_VALUE_UTF8 = 4194304U; // 4 MiB max incomi
 @implementation NbAxStagedValue
 @end
 
+@interface NbAxText : NSObject
+@property(nonatomic) int32_t focus;
+@property(nonatomic, copy) NSData *marks, *lines, *boxes;
+@property(nonatomic) NbEdits history;
+@end
+@implementation NbAxText
+- (NbText)text {
+  return (NbText){self.marks.bytes, (int32_t)self.marks.length - 1,
+                  self.lines.bytes, (int32_t)(self.lines.length / sizeof(int32_t))};
+}
+@end
+
 @interface NbAxElement : NSAccessibilityElement
+@property(nonatomic, strong) NbAxText *doc;
 @property(nonatomic, weak) NbWindowContext *winCtx;
 @property(nonatomic, weak) id axParent;
 @property(nonatomic, assign) uint32_t windowId;
@@ -206,6 +220,8 @@ static void nb_ax_invalidate_window(NbWindowContext *ctx) {
   ctx.axSnapshotRev = 0U;
   ctx.axStatuses = nil;
   ctx.axStagedRev = 0U;
+  ctx.axTextStage = nil;
+  ctx.axTextRev = 0;
   if (ctx.axStagedValues != nil) {
     [ctx.axStagedValues removeAllObjects];
   }
@@ -443,6 +459,7 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
 - (NSAccessibilitySubrole)accessibilitySubrole {
   if (self.invalidated) return nil;
   [self nbTouchQueried];
+  if (self.doc.focus < 0) return NSAccessibilitySecureTextFieldSubrole;
   if (self.axRole == 10U) {
     return NSAccessibilityDialogSubrole;
   }
@@ -628,7 +645,7 @@ static void nb_ax_add_unique(NSMutableArray *list, id obj) {
 
 - (NSString *)nbCurrentCommittedString {
   NbWindowContext *ctx = self.winCtx;
-  if (self.invalidated || ctx == nil) {
+  if (self.invalidated || ctx == nil || self.doc.focus < 0) {
     return nil;
   }
   nb_ax_mark_queried(ctx);
@@ -1399,6 +1416,43 @@ int32_t nb_host_window_ax_stage_value_chunk(
 }
 
 // Decode UTF-16LE bytes with strict lone-surrogate -> U+FFFD replacement (bijective with MoonBit).
+// Text v1 is a private desktop attachment. The only borrowed buffers here
+// are the arguments. Commit together with NBAX after full validation.
+int32_t nb_host_window_ax_text_v1(int64_t handle, uint32_t rev, uint64_t pk,
+    const uint16_t *text, int32_t n, int32_t focus, const uint8_t *marks,
+    const int32_t *lines, int32_t count, const int32_t *boxes, int32_t words,
+    int32_t start, int32_t removed, int32_t inserted) {
+  NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)handle;
+  if (!ctx.axActive || !ctx.windowInitialized || !pk || !nb_ax_rev_is_newer(rev,ctx.axSnapshotRev) ||
+      n < 0 || n > 8388608 || focus > n || count < 0 || words < 0 || words % 6) return 0;
+  if (ctx.axTextRev != rev) {
+    ctx.axTextStage = [NSMutableDictionary dictionary];
+    ctx.axTextRev = rev;
+  }
+  NbAxText *doc = [NbAxText new];
+  doc.focus = focus;
+  if (focus >= 0) {
+    if (n && (removed || inserted) && !nb_host_window_ax_stage_value_chunk(handle,rev,pk,0,text,n,n)) return 0;
+    doc.marks = [NSData dataWithBytes:marks length:n+1];
+    doc.boxes = [NSData dataWithBytes:boxes length:words*sizeof(int32_t)];
+    NSMutableData *table = [NSMutableData dataWithBytes:lines length:count*sizeof(int32_t)];
+    if (!count) {
+      for (int32_t i=0; i<n; ++i)
+        if (marks[i] & NB_PARAGRAPH) [table appendBytes:&i length:sizeof(i)];
+    }
+    if ((!n && !count) || (n && text[n-1]=='\n' && (!count || lines[count-1]!=n)))
+      [table appendBytes:&n length:sizeof(n)];
+    doc.lines = table;
+    NbAxElement *old = ctx.axElementsById[@(pk)];
+    NbEdits log = {0};
+    if (old.doc) log = old.doc.history;
+    if (removed || inserted) nb_text_edit(&log,(NbSplice){start,removed,inserted});
+    doc.history = log;
+  }
+  ctx.axTextStage[@(pk)] = doc;
+  return 1;
+}
+
 static NSString *nb_ax_decode_utf16_sanitized(const uint8_t *raw_bytes, uint32_t cu_len) {
   if (cu_len == 0U || raw_bytes == NULL) {
     return @"";
@@ -1502,6 +1556,7 @@ int32_t nb_host_window_publish_ax_snapshot(
       return 0;
     }
     uint32_t rev = hdr.rev_flags & NB_AX_REV_MASK;
+    NSDictionary *docs = ctx.axTextRev == rev ? ctx.axTextStage : nil;
     if (!nb_ax_rev_is_newer(rev, ctx.axSnapshotRev)) {
       return 0; // Stale or duplicate revision rejected before mutation!
     }
@@ -1566,6 +1621,8 @@ int32_t nb_host_window_publish_ax_snapshot(
       }
 
       uint32_t vmode = (rec.flags >> 4) & 3U;
+      NbAxText *doc = docs[pkNum];
+      if (doc && (doc.focus < 0 ? rec.value_total_cu != 0 : doc.marks.length != rec.value_total_cu+1ULL)) return 0;
       if (vmode == NB_AX_VALUE_MODE_EMPTY) {
         if (rec.value_off != 0U || rec.value_cu != 0U || rec.value_total_cu != 0U) {
           return 0;
@@ -1678,6 +1735,7 @@ int32_t nb_host_window_publish_ax_snapshot(
       memcpy(&rec, rec_base + (size_t)i * sizeof(NbAxNodeRecord), sizeof(NbAxNodeRecord));
       NSNumber *pkNum = @(rec.packed_id);
       NbAxElement *el = (NbAxElement *)oldEls[pkNum];
+      NbAxText *doc = docs[pkNum];
       BOOL isNew = (el == nil || el.invalidated);
       if (isNew) {
         el = [[NbAxElement alloc] init];
@@ -1695,7 +1753,7 @@ int32_t nb_host_window_publish_ax_snapshot(
         if (el.axRole != rec.role) {
           structureChanged = YES;
         }
-        if (el.selStart != rec.sel_start || el.selLen != rec.sel_len) {
+        if (doc.focus >= 0 && (el.selStart != rec.sel_start || el.selLen != rec.sel_len || el.doc.focus != doc.focus)) {
           [selectionChangedEls addObject:el];
         }
         NSString *oldV = oldValues[pkNum];
@@ -1734,6 +1792,7 @@ int32_t nb_host_window_publish_ax_snapshot(
         }
       }
 
+      el.doc = doc;
       el.winCtx = ctx;
       el.invalidated = NO;
       el.axRole = rec.role;
@@ -1887,6 +1946,7 @@ int32_t nb_host_window_publish_ax_snapshot(
     ctx.axCommittedValues = [nextValues copy]; // immutable NSDictionary!
     ctx.axFocusedIndex = hdr.focused_idx;
     ctx.axSnapshotRev = rev;
+    if (docs) { ctx.axTextStage = nil; ctx.axTextRev = 0; }
     if (ctx.axStagedRev != 0U && !nb_ax_rev_is_newer(ctx.axStagedRev, rev)) {
       ctx.axStagedRev = 0U;
       if (ctx.axStagedValues != nil) {

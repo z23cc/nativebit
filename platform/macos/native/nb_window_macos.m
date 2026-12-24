@@ -735,6 +735,8 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, id> *axElementsById;
 @property(nonatomic, strong) NSDictionary<NSNumber *, NSString *> *axCommittedValues;
 @property(nonatomic, assign) uint32_t axStagedRev;
+@property(nonatomic, assign) uint32_t axTextRev;
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, id> *axTextStage;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, id> *axStagedValues;
 @property(nonatomic, assign) uint64_t axStagedTotalBytes;
 @property(nonatomic, strong) NSMutableArray *axPendingNotifications;

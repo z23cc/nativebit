@@ -95,6 +95,54 @@ pub impl SignalWindowPort for NativeWindow with fn now_ns(_) {
 }
 
 ///|
+#borrow(text, marks, lines, boxes)
+extern "C" fn stage_ax_text(
+  window : Int64,
+  rev : UInt32,
+  id : UInt64,
+  text : String,
+  length : Int32,
+  focus : Int32,
+  marks : FixedArray[Byte],
+  lines : FixedArray[Int32],
+  count : Int32,
+  boxes : FixedArray[Int32],
+  words : Int32,
+  start : Int32,
+  removed : Int32,
+  inserted : Int32,
+) -> Int32 = "nb_host_window_ax_text_v1"
+
+///|
+pub impl SignalWindowPort for NativeWindow with fn encode_ax(
+  self,
+  driver,
+  rev,
+  baseline,
+) {
+  driver.encode_ax_text_v1(rev, baseline, (stamp, t) => {
+    let (a, b, c) = t.splice
+    stage_ax_text(
+      self.handle,
+      stamp,
+      t.id,
+      t.value,
+      t.value.length(),
+      t.focus,
+      t.marks,
+      t.lines,
+      t.lines.length(),
+      t.boxes,
+      t.boxes.length(),
+      a,
+      b,
+      c,
+    ) ==
+    1
+  })
+}
+
+///|
 pub impl SignalWindowPort for NativeWindow with fn publish_ax(self, bytes, rev) {
   let flags = bytes[28].to_uint() |
     (bytes[29].to_uint() << 8) |

@@ -19,6 +19,7 @@ priv struct AxBinding {
 
 ///|
 priv struct AxOffer {
+  mut doc : AxText?
   binding : AxBinding
   /// One bit per request kind, `1 << kind`.
   can : UInt32
@@ -230,7 +231,7 @@ fn SceneDriver::stage_ax_offers(
       Some(old) if old.text.0 == text => old.text
       _ => (text, rev)
     }
-    offers[node.packed_id] = { binding, can: node.can, since, text, }
+    offers[node.packed_id] = { binding, can: node.can, since, text, doc: None, }
   }
   self.ax_staged = { rev, nodes: offers, serial, statuses, }
 }

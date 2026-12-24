@@ -40,6 +40,7 @@ pub(open) trait SignalWindowPort {
   /// Replaces the window's AX tree with an NBAX v7 packet stamped `rev`;
   /// `false` when the window refused it.
   fn publish_ax(Self, FixedArray[Byte], UInt32) -> Bool
+  fn encode_ax(Self, @signal.SceneDriver, UInt32, Bool) -> FixedArray[Byte]? = _
   /// The monotonic clock AX publishing is paced by.
   fn now_ns(Self) -> UInt64
   /// The id the window's dispatch ledger stamps on its commands; `0` for none.
@@ -70,6 +71,11 @@ pub(open) trait SignalWindowPort {
   /// Presents a native context popup menu from encoded `NBMN` bytes at `(x_pt, y_pt)`,
   /// suppressing late Secondary `Up` for `trigger_seq_id`.
   fn popup_context_menu(Self, FixedArray[Byte], UInt32, Float, Float) -> Bool = _
+}
+
+///|
+impl SignalWindowPort with fn encode_ax(_, driver, rev, baseline) {
+  driver.encode_ax_publish_packet_v7(rev, baseline~).map(p => p.bytes)
 }
 
 ///|
@@ -996,15 +1002,15 @@ fn SignalHost::sync_ax(self : SignalHost, code : Int32) -> Unit {
   }
   guard self.ax_wait_ns(now) == Some(0UL) else { return }
   let d = self.host.driver()
-  guard d.encode_ax_publish_packet_v7(
-      self.ax_rev + 1U,
-      baseline=!self.ax_synced,
-    )
-    is Some({ bytes, .. }) else {
+  // Staging can fail partway. Never reuse a revision with uncommitted chunks.
+  self.ax_rev = (self.ax_rev + 1U) & 0x3fffffffU
+  if self.ax_rev == 0U {
+    self.ax_rev = 1U
+  }
+  guard self.window.encode_ax(d, self.ax_rev, !self.ax_synced) is Some(bytes) else {
     self.ax_not_before_ns = now + AX_THROTTLE_NS
     return
   }
-  self.ax_rev = self.ax_rev + 1U
   if self.window.publish_ax(bytes, self.ax_rev) {
     // The window holds this tree now: its ids are the ones a request may name.
     d.ax_published()

@@ -112,6 +112,16 @@ pub(all) enum AxRole {
   SpinButton(@host.AxRange)
 }
 
+pub struct AxText {
+  id : UInt64
+  value : String
+  marks : FixedArray[Byte]
+  lines : FixedArray[Int32]
+  boxes : FixedArray[Int32]
+  focus : Int32
+  splice : (Int32, Int32, Int32)
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) struct AxTreeItem {
   position : @host.AxPosition?
@@ -611,6 +621,7 @@ pub fn SceneDriver::drop_path(Self, Float, Float) -> Array[@engine.StableId]
 pub fn SceneDriver::effect_runs_in_frame(Self) -> Int32
 pub fn SceneDriver::encode_ax_packet_v7(Self, UInt32) -> FixedArray[Byte]?
 pub fn SceneDriver::encode_ax_publish_packet_v7(Self, UInt32, baseline? : Bool) -> @host.AxEncodedPacket?
+pub fn SceneDriver::encode_ax_text_v1(Self, UInt32, Bool, (UInt32, AxText) -> Bool) -> FixedArray[Byte]?
 pub fn SceneDriver::ext_needs_frame(Self) -> Bool
 pub fn SceneDriver::flush_commands(Self) -> Bool
 pub fn SceneDriver::focus_id(Self, @engine.StableId) -> Bool

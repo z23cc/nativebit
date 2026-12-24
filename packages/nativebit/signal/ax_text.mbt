@@ -1,0 +1,215 @@
+///|
+/// Text v1, staged on the UI thread. Only the acknowledged offer is a baseline.
+pub struct AxText {
+  id : UInt64
+  value : String
+  marks : FixedArray[Byte]
+  lines : FixedArray[Int32]
+  boxes : FixedArray[Int32]
+  focus : Int32
+  splice : (Int32, Int32, Int32)
+}
+
+///|
+/// Compare UTF-16 gaps, then widen only the recomputation to whole hard lines.
+/// A byte at each gap holds character, word start and paragraph start bits.
+fn ax_breaks(
+  text : String,
+  old : AxText?,
+) -> (FixedArray[Byte], (Int32, Int32, Int32)) {
+  let n = text.length()
+  let before = match old {
+    Some(t) => t.value
+    None => ""
+  }
+  let m = before.length()
+  if old is Some(t) && text == before {
+    return (t.marks, (0, 0, 0))
+  }
+  let mut a = 0
+  while a < n && a < m && text.code_unit_at(a) == before.code_unit_at(a) {
+    a += 1
+  }
+  let mut b = n
+  while b > a &&
+        m - n + b > a &&
+        text.code_unit_at(b - 1) == before.code_unit_at(m - n + b - 1) {
+    b -= 1
+  }
+  let splice = (a, m - n + b - a, b - a)
+  let bits = FixedArray::make(n + 1, b'\x00')
+  while a > 0 && text.code_unit_at(a - 1) != 10 {
+    a -= 1
+  }
+  while b < n && text.code_unit_at(b) != 10 {
+    b += 1
+  }
+  if b < n {
+    b += 1
+  }
+  if old is Some(t) {
+    t.marks.blit_to(bits, len=a)
+    t.marks.blit_to(bits, src_offset=m - n + b, dst_offset=b, len=n - b + 1)
+  }
+  let mut i = a
+  while i < b {
+    bits[i] = if i == 0 || text.code_unit_at(i - 1) == 10 {
+      b'\x07'
+    } else {
+      b'\x01'
+    }
+    i = @graphemes.next_boundary(text, i)
+  }
+  bits[n] = b'\x07'
+  i = a
+  while i < b {
+    let end = character_end(text, @engine.next_word_boundary(text, i))
+    let start = character_start(text, @engine.prev_word_boundary(text, end)).max(
+      i,
+    )
+    if start < b {
+      bits[start] = bits[start] | b'\x02'
+    }
+    i = end
+  }
+  (bits, splice)
+}
+
+///|
+fn SceneDriver::ax_layout(
+  self : SceneDriver,
+  id : @engine.StableId,
+  text : String,
+  rect : @nb.Rect,
+) -> (FixedArray[Int32], FixedArray[Int32]) {
+  guard self.input_shaper is Some(shaper) &&
+    self.scene.laid_out_text_shape(id, text, shaper.font_epoch())
+    is Some((sp, _)) else {
+    return ([], [])
+  }
+  let lines = sp.lines
+  let starts = FixedArray::makei(lines.length(), i => lines[i].utf16_start)
+  guard self.scene.accepted_text(id) is Some(map) &&
+    self.scene.accepted_node(id) is Some(node) &&
+    node.visible_rect().bind(r => r.intersect(rect)) is Some(clip) else {
+    return (starts, [])
+  }
+  let view = map.unmap_rect(clip)
+  let data : Array[Int32] = []
+  let mut low = 0
+  let mut high = lines.length()
+  while low < high {
+    let mid = (low + high) / 2
+    if @engine.visual_line_band(lines, mid).1 <= view.y {
+      low = mid + 1
+    } else {
+      high = mid
+    }
+  }
+  for i in low..<lines.length() {
+    let (top, bottom) = @engine.visual_line_band(lines, i)
+    if top >= view.y + view.h {
+      break
+    }
+    let line = lines[i]
+    let stop = line.utf16_start + line.utf16_len
+    let mut p = line.utf16_start
+    while p <= stop {
+      let q = if p == stop { p } else { @graphemes.next_boundary(text, p) }
+      let spans = if p == q {
+        let x = shaper
+          .caret_x_for_utf16(sp.shape_id, i, p)
+          .unwrap_or(line.width_pt)
+        [(x, x + 1.0)]
+      } else {
+        shaper.line_spans(
+          @engine.SpanQuery::new(sp.shape_id, i, p, q.min(stop)),
+        )
+      }
+      for span in spans {
+        let box = @nb.Rect::new(
+          line.x_pt + span.0,
+          top,
+          (span.1 - span.0).max(0.5),
+          bottom - top,
+        )
+        if map.map_rect(box).intersect(clip) is Some(r) {
+          data.push(p)
+          data.push(q)
+          for v in [r.x, r.y, r.w, r.h] {
+            data.push(v.reinterpret_as_uint().reinterpret_as_int())
+          }
+        }
+      }
+      if p == q {
+        break
+      }
+      p = q
+    }
+  }
+  (starts, FixedArray::makei(data.length(), i => data[i]))
+}
+
+///|
+/// The native sink must copy all borrowed data before returning. A negative
+/// focus marks a protected field. No part of its value is staged.
+pub fn SceneDriver::encode_ax_text_v1(
+  self : SceneDriver,
+  rev : UInt32,
+  baseline : Bool,
+  stage : (UInt32, AxText) -> Bool,
+) -> FixedArray[Byte]? {
+  let mut left = 32 * 1024 * 1024
+  let prepare = (node : AxRec) => {
+    let pk = node.packed_id
+    let id = engine_unpack(pk)
+    let st = match self.fields.get(pack_id(id)) {
+      Some(Secret(_, _)) => {
+        let secret : AxText = {
+          id: pk,
+          value: "",
+          focus: -1,
+          marks: [],
+          lines: [],
+          boxes: [],
+          splice: (0, 0, 0),
+        }
+        return if stage(self.ax_staged.rev, secret) { 1 } else { -1 }
+      }
+      Some(Plain(b, _)) if node.role is (TextField | TextArea | ComboBox(_)) =>
+        b.state()
+      _ => return 0
+    }
+    let n = st.text.length()
+    if n > (8 * 1024 * 1024).min(left) {
+      return 0
+    }
+    left -= n
+    let offer = self.ax_staged.nodes[pk]
+    let old = match self.ax_acked.nodes.get(pk) {
+      Some(prior) if !baseline && prior.binding == offer.binding => prior.doc
+      _ => None
+    }
+    let (marks, splice) = ax_breaks(st.text, old)
+    let (lines, boxes) = self.ax_layout(id, st.text, node.rect)
+    let doc : AxText = {
+      id: pk,
+      value: st.text,
+      focus: st.focus,
+      marks,
+      lines,
+      boxes,
+      splice,
+    }
+    offer.doc = Some(doc)
+    guard stage(self.ax_staged.rev, doc) else { return -1 }
+    if n == 0 {
+      1
+    } else if old is Some(_) && splice == (0, 0, 0) {
+      2
+    } else {
+      3
+    }
+  }
+  self.encode_ax(rev, baseline~, prepare~).map(p => p.0)
+}

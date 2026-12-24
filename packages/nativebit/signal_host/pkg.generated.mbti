@@ -83,6 +83,7 @@ pub(open) trait SignalWindowPort {
   fn ax_active(Self) -> Bool
   fn ax_expire(Self, UInt64) -> Bool
   fn publish_ax(Self, FixedArray[Byte], UInt32) -> Bool
+  fn encode_ax(Self, @signal.SceneDriver, UInt32, Bool) -> FixedArray[Byte]? = _
   fn now_ns(Self) -> UInt64
   fn window_id(Self) -> UInt32 = _
   fn set_file_drop(Self, Bool) -> Unit = _

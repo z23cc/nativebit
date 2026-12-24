@@ -149,6 +149,8 @@ REQUIRED = {
     "platform/windows/native/tests/test_win_damage.cpp",
     "platform/common/nb_wire.h",
     "platform/common/nb_ax_wire.h",
+    "platform/common/nb_text_ranges.h",
+    "platform/common/tests/test_text_ranges.c",
     "templates/counter/moon.mod.in",
     "templates/counter/nativebit.json.in",
     "templates/counter/app/counter.mbt.in",

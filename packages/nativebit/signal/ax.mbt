@@ -16,8 +16,7 @@ pub using @host {
 ///
 /// The wire format is `packages/nativebit/host/ax_packet.mbt`'s, byte for byte: a 32 B
 /// header, 72 B records, role extensions and a UTF-16LE string pool; packed ids are the
-/// engine's `(gen << 32) | idx`. Values are always inline (never
-/// `Unchanged` or external), so no host baseline has to be tracked.
+/// engine's `(gen << 32) | idx`. Only the desktop Text v1 sink stages external values.
 ///
 /// A secret field is published as a text field whose value is its mask;
 /// its plaintext never reaches the packet. NBAX has no "protected" bit.
@@ -1131,6 +1130,7 @@ fn SceneDriver::encode_ax(
   self : SceneDriver,
   rev : UInt32,
   baseline~ : Bool = false,
+  prepare? : (AxRec) -> Int32,
 ) -> (FixedArray[Byte], UInt32)? {
   guard self.ax_records() is Some((nodes, focused_idx, tree_truncated)) else {
     return None
@@ -1170,6 +1170,21 @@ fn SceneDriver::encode_ax(
   let val_offs = FixedArray::make(n, 0U)
   let val_cus = FixedArray::make(n, 0U)
   for i in 0..<n {
+    if prepare is Some(stage) {
+      let mode = stage(nodes[i])
+      if mode < 0 {
+        return None
+      }
+      if mode > 0 {
+        if mode > 1 {
+          nodes[i] = {
+            ..nodes[i],
+            flags: nodes[i].flags | (mode.reinterpret_as_uint() << 4),
+          }
+        }
+        continue
+      }
+    }
     let v = nodes[i].value
     if v.is_empty() {
       continue
@@ -1211,7 +1226,11 @@ fn SceneDriver::encode_ax(
   for i in 0..<n {
     let nd = nodes[i]
     let base = NBAX_HEADER_BYTES + i * NBAX_RECORD_BYTES
-    let total_cu = val_cus[i].reinterpret_as_int()
+    let total_cu = if (nd.flags & 48U) != 0U {
+      nd.value.length()
+    } else {
+      val_cus[i].reinterpret_as_int()
+    }
     let sel_start = nd.sel_start.clamp(min=0, max=total_cu)
     let sel_len = nd.sel_len.clamp(min=0, max=total_cu - sel_start)
     let mode = if val_cus[i] > 0U { VALUE_MODE_INLINE } else { 0U }
@@ -1236,7 +1255,7 @@ fn SceneDriver::encode_ax(
     ax_put_u32(out, base + 56, nd.flags | (mode << 4))
     ax_put_i32(out, base + 60, nd.row_index)
     ax_put_i32(out, base + 64, nd.row_count)
-    ax_put_u32(out, base + 68, val_cus[i])
+    ax_put_i32(out, base + 68, total_cu)
     ext = match nd.role {
       TreeItem(t) => @host.AxExtension::Siblings(t.position).write(out, ext)
       ColumnHeader(c, s) => @host.AxExtension::Span(c, Some(s)).write(out, ext)

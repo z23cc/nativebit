@@ -553,9 +553,13 @@ test "the border and the shadow of a turned box turn with the picture they lie o
         ..@engine.PaintStyle::default(),
         bg: @nb.Color::rgb(0, 0, 255),
         border_color: @nb.Color::rgb(255, 0, 0),
-        shadow_color: @nb.Color::rgb(0, 0, 0),
-        shadow_blur_pt: 4.0,
-        shadow_offset_y_pt: 2.0,
+        shadows: [
+          @engine.Shadow::new(
+            @nb.Color::rgb(0, 0, 0),
+            blur_pt=4.0,
+            offset_y_pt=2.0,
+          ),
+        ],
       }),
     )
     |> ignore

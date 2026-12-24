@@ -80,9 +80,9 @@ test "a box that shows a surface keeps its border and its shadow, above the pict
   let framed = {
     ..plain,
     border_color: @nb.Color::rgb(255, 0, 0),
-    shadow_color: @nb.Color::rgb(0, 0, 0),
-    shadow_blur_pt: 4,
-    shadow_offset_y_pt: 2,
+    shadows: [
+      @engine.Shadow::new(@nb.Color::rgb(0, 0, 0), blur_pt=4, offset_y_pt=2),
+    ],
   }
   let quads = (paint, border_width : Float, shows) => {
     let scene = @engine.Scene::new()

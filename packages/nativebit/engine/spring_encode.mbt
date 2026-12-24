@@ -166,6 +166,7 @@ fn Scene::encode_node_presented(
     let py1 = snap_edge_px_i64_d(py0_pt + ph_pt, scale_d)
     let pw = if px1 > px0 { px1 - px0 } else { 0L }
     let ph = if py1 > py0 { py1 - py0 } else { 0L }
+    let sh = rp.first_shadow()
     let quad : NbQuad = {
       x: Float::from_double(px0.to_double()),
       y: Float::from_double(py0.to_double()),
@@ -178,10 +179,14 @@ fn Scene::encode_node_presented(
       fill: rp.bg,
       border: rp.border_color,
       border_width: bw_pt * min_ms_f * scale,
-      shadow_blur: rp.shadow_blur_pt * min_ms_f * scale,
-      shadow: rp.shadow_color,
-      shadow_offset_y: rp.shadow_offset_y_pt * msy_f * scale,
-      shadow_offset_x: rp.shadow_offset_x_pt * msx_f * scale,
+      shadow_blur: sh.blur_pt * min_ms_f * scale,
+      shadow: if sh.inset {
+        @nb.Color::transparent()
+      } else {
+        sh.color
+      },
+      shadow_offset_y: sh.offset_y_pt * msy_f * scale,
+      shadow_offset_x: sh.offset_x_pt * msx_f * scale,
     }
     enc.push_clipped_quad(quad, eff_opacity, clip)
   }

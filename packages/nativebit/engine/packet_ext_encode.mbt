@@ -339,11 +339,23 @@ fn[H : HostPass] Scene::encode_node_ext(
   } else {
     ext.surface_specs.get(pk)
   }
-  if own_visible &&
-    (
-      (rp.has_quad && surface_opt is None) ||
-      (capture is Some(h) && h.nodes.contains(pk))
-    ) {
+  let watch : DrawnWatch? = if ext.drawn.is_empty() {
+    None
+  } else {
+    ext.drawn.get(pk)
+  }
+  if (
+      own_visible &&
+      (rp.has_quad || (capture is Some(h) && h.nodes.contains(pk)))
+    ) ||
+    surface_opt is Some(_) ||
+    watch is Some(_) {
+    let first = rp.first_shadow()
+    let layers = own_visible &&
+      rp.has_quad &&
+      (effective_caps & host_cap_shadow) != 0U &&
+      (rp.shadows.length() > 1 || first.inset || first.spread_pt != 0.0)
+    let sh = if layers || first.inset { no_shadow } else { first }
     let quad : NbQuad = {
       x: Float::from_double(px0.to_double()),
       y: Float::from_double(py0.to_double()),
@@ -356,128 +368,98 @@ fn[H : HostPass] Scene::encode_node_ext(
       fill: rp.bg,
       border: rp.border_color,
       border_width: bw_pt * min_ms_f * scale,
-      shadow_blur: rp.shadow_blur_pt * min_ms_f * scale,
-      shadow: rp.shadow_color,
-      shadow_offset_y: rp.shadow_offset_y_pt * msy_f * scale,
-      shadow_offset_x: rp.shadow_offset_x_pt * msx_f * scale,
+      shadow_blur: sh.blur_pt * min_ms_f * scale,
+      shadow: sh.color,
+      shadow_offset_y: sh.offset_y_pt * msy_f * scale,
+      shadow_offset_x: sh.offset_x_pt * msx_f * scale,
     }
-    if capture is Some(hosts) &&
-      hosts.emit(
-        self, pk, quad, turn, clip, eff_opacity, m, scale, ext, enc, st_opt,
-      ) {
-      return
+    if own_visible {
+      if capture is Some(hosts) &&
+        hosts.nodes.contains(pk) &&
+        hosts.emit(
+          self, pk, quad, turn, clip, eff_opacity, m, scale, ext, enc, st_opt,
+        ) {
+        return
+      }
+      if layers {
+        enc.shadow_layers(
+          sidecar,
+          quad,
+          rp.shadows,
+          false,
+          msx_f * scale,
+          msy_f * scale,
+          eff_opacity,
+          clip,
+        )
+      }
     }
-    // A blur has an upright source: in a group the box shows its `bg`.
-    if !(turn is None &&
-      self.push_blurred_quad(
-        slot,
+    if own_visible && rp.has_quad && surface_opt is None {
+      // A blur has an upright source: in a group the box shows its `bg`.
+      if !(turn is None &&
+        self.push_blurred_quad(
+          slot,
+          quad,
+          min_ms_f * scale,
+          eff_opacity,
+          clip,
+          ext,
+          effective_caps,
+          enc,
+          pass,
+        )) &&
+        !self.push_filled_quad(
+          slot,
+          pk,
+          quad,
+          min_ms_f * scale,
+          eff_opacity,
+          clip,
+          ext,
+          effective_caps,
+          enc,
+          sidecar,
+        ) {
+        enc.push_clipped_quad(quad, eff_opacity, clip)
+      }
+    }
+
+    if (surface_opt is Some(_) || watch is Some(_)) && pw > 0L && ph > 0L {
+      self.draw_surface(
+        surface_opt,
+        watch,
         quad,
-        min_ms_f * scale,
         eff_opacity,
+        scale_d,
         clip,
-        ext,
-        effective_caps,
-        enc,
-        pass,
-      )) &&
-      !self.push_filled_quad(
-        slot,
-        pk,
-        quad,
-        min_ms_f * scale,
-        eff_opacity,
-        clip,
-        ext,
+        active_rclips,
+        turn,
+        { x0: px0, y0: py0, x1: px1, y1: py1, },
         effective_caps,
         enc,
         sidecar,
-      ) {
-      enc.push_clipped_quad(quad, eff_opacity, clip)
-    }
-  }
-
-  // Controlled host offscreen surface quad (`docs/phase3-spec.md` §3.3.1):
-  // NEVER culled because placeholder `bg` is transparent; carries presented radii for `surfacePSO`.
-  let watch : DrawnWatch? = if ext.drawn.is_empty() {
-    None
-  } else {
-    ext.drawn.get(pk)
-  }
-  if (surface_opt is Some(_) || watch is Some(_)) && pw > 0L && ph > 0L {
-    let squad : NbQuad = {
-      x: Float::from_double(px0.to_double()),
-      y: Float::from_double(py0.to_double()),
-      w: Float::from_double(pw.to_double()),
-      h: Float::from_double(ph.to_double()),
-      r_tl: rp.radius.tl * min_ms_f * scale,
-      r_tr: rp.radius.tr * min_ms_f * scale,
-      r_br: rp.radius.br * min_ms_f * scale,
-      r_bl: rp.radius.bl * min_ms_f * scale,
-      fill: rp.bg,
-      border: @nb.Color::transparent(),
-      border_width: 0.0,
-      shadow_blur: 0.0,
-      shadow: @nb.Color::transparent(),
-      shadow_offset_y: 0.0,
-      shadow_offset_x: 0.0,
-    }
-    let op_u16 = (eff_opacity * (65535.0 : Float))
-      .round()
-      .to_int()
-      .clamp(min=0, max=65535)
-      .reinterpret_as_uint()
-    if op_u16 > 0U &&
-      clip.shows_through(squad, active_rclips, scale_d) &&
-      (match turn {
-        Some(t) => {
-          let own : PixelClip = { x0: px0, y0: py0, x1: px1, y1: py1, }
-          own.points(scale_d).intersect(clip.points(scale_d)) is Some(seen) &&
-          t.shows(seen, own=active_rclips)
-        }
-        None => true
-      }) {
-      if watch is Some(w) && (effective_caps & w.need) == w.need {
-        w.encoded = self.frame_id
-      }
-      if surface_opt is Some(spec) {
-        let need = spec.fit.caps()
-        let cap_surface_on = (effective_caps & need) == need
-        if cap_surface_on && spec.surface.is_valid() {
-          let ord = enc.push_surface_quad(squad, eff_opacity)
-          if ord >= 0 {
-            sidecar.push_surface_quad(
-              ord.reinterpret_as_uint(),
-              spec.surface.id,
-              spec.surface.gen,
-              op_u16,
-              spec.fit,
-              straight_alpha=spec.straight_alpha,
-            )
-          }
-        } else {
-          enc.push_quad(squad, eff_opacity)
-        }
+      )
+      if surface_opt is Some(_) && rp.has_quad && own_visible {
+        enc.push_clipped_quad(
+          { ..quad, fill: @nb.Color::transparent(), },
+          eff_opacity,
+          clip,
+        )
       }
     }
-    // The border lies on the picture, the shadow only outside the box.
-    if surface_opt is Some(_) && rp.has_quad && own_visible {
-      enc.push_clipped_quad(
-        {
-          ..squad,
-          fill: @nb.Color::transparent(),
-          border: rp.border_color,
-          border_width: bw_pt * min_ms_f * scale,
-          shadow_blur: rp.shadow_blur_pt * min_ms_f * scale,
-          shadow: rp.shadow_color,
-          shadow_offset_y: rp.shadow_offset_y_pt * msy_f * scale,
-          shadow_offset_x: rp.shadow_offset_x_pt * msx_f * scale,
-        },
+    if layers {
+      enc.shadow_layers(
+        sidecar,
+        quad,
+        rp.shadows,
+        true,
+        msx_f * scale,
+        msy_f * scale,
         eff_opacity,
         clip,
       )
     }
   }
-
   // Declarative R8 icon box (`docs/phase2-p211-inspector-spec.md` §4.1)
   if ext.icon_sources.contains(pk) && pw > 0L && ph > 0L && own_visible {
     let tint = if rp.has_text_color {
@@ -822,5 +804,69 @@ fn[H : HostPass] Scene::encode_node_ext(
   }
   if clipped {
     enc.pop_clip()
+  }
+}
+
+///|
+/// A surface that shows through the clip needs a quad even when the fallback colour is clear.
+fn Scene::draw_surface(
+  self : Scene,
+  surface_opt : SurfaceSpec?,
+  watch : DrawnWatch?,
+  quad : NbQuad,
+  eff_opacity : Float,
+  scale_d : Double,
+  clip : PixelClip,
+  active_rclips : Array[Float],
+  turn : Turn?,
+  own : PixelClip,
+  effective_caps : UInt32,
+  enc : PacketEncoder,
+  sidecar : SidecarEncoder,
+) -> Unit {
+  let squad = {
+    ..quad,
+    border: @nb.Color::transparent(),
+    border_width: 0.0,
+    shadow: @nb.Color::transparent(),
+    shadow_blur: 0.0,
+    shadow_offset_x: 0.0,
+    shadow_offset_y: 0.0,
+  }
+  let op_u16 = (eff_opacity * (65535.0 : Float))
+    .round()
+    .to_int()
+    .clamp(min=0, max=65535)
+    .reinterpret_as_uint()
+  if op_u16 > 0U &&
+    clip.shows_through(squad, active_rclips, scale_d) &&
+    (match turn {
+      Some(t) =>
+        own.points(scale_d).intersect(clip.points(scale_d)) is Some(seen) &&
+        t.shows(seen, own=active_rclips)
+      None => true
+    }) {
+    if watch is Some(w) && (effective_caps & w.need) == w.need {
+      w.encoded = self.frame_id
+    }
+    if surface_opt is Some(spec) {
+      let need = spec.fit.caps()
+      let cap_surface_on = (effective_caps & need) == need
+      if cap_surface_on && spec.surface.is_valid() {
+        let ord = enc.push_surface_quad(squad, eff_opacity)
+        if ord >= 0 {
+          sidecar.push_surface_quad(
+            ord.reinterpret_as_uint(),
+            spec.surface.id,
+            spec.surface.gen,
+            op_u16,
+            spec.fit,
+            straight_alpha=spec.straight_alpha,
+          )
+        }
+      } else {
+        enc.push_quad(squad, eff_opacity)
+      }
+    }
   }
 }

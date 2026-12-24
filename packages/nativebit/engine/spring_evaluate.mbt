@@ -39,51 +39,25 @@ fn apply_paint_prop_value(
         text_color: color_val,
       }
     OutlineColor => { ..base, outline_color: color_val, }
-    ShadowColor =>
-      {
-        ..base,
-        has_quad: if is_terminal {
-          base.has_quad
-        } else {
-          true
-        },
-        shadow_color: color_val,
-      }
     Opacity =>
       {
         ..base,
         opacity: Float::from_double(clamp_double(scalar_val, 0.0, 1.0)),
       }
-    ShadowBlur =>
+    ShadowColor | ShadowBlur | ShadowOffsetX | ShadowOffsetY => {
+      let sh = base.first_shadow()
+      let first = match prop {
+        ShadowColor => { ..sh, color: color_val, }
+        ShadowBlur => { ..sh, blur_pt: max_f(0.0, f), }
+        ShadowOffsetX => { ..sh, offset_x_pt: f, }
+        _ => { ..sh, offset_y_pt: f, }
+      }
       {
         ..base,
-        has_quad: if is_terminal {
-          base.has_quad
-        } else {
-          true
-        },
-        shadow_blur_pt: max_f(0.0, f),
+        has_quad: !is_terminal || base.has_quad,
+        shadows: base.animate_shadow(first),
       }
-    ShadowOffsetX =>
-      {
-        ..base,
-        has_quad: if is_terminal {
-          base.has_quad
-        } else {
-          true
-        },
-        shadow_offset_x_pt: f,
-      }
-    ShadowOffsetY =>
-      {
-        ..base,
-        has_quad: if is_terminal {
-          base.has_quad
-        } else {
-          true
-        },
-        shadow_offset_y_pt: f,
-      }
+    }
     OutlineWidth => { ..base, outline_width_pt: max_f(0.0, f), }
     OutlineOffset => { ..base, outline_offset_pt: f, }
     _ => base

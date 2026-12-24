@@ -265,10 +265,7 @@ pub(all) struct PaintStyle {
   bg : @nb.Color
   border_color : @nb.Color
   radius : @nb.Corners
-  shadow_color : @nb.Color
-  shadow_blur_pt : Float
-  shadow_offset_x_pt : Float
-  shadow_offset_y_pt : Float
+  shadows : ReadOnlyArray[Shadow]
   opacity : Float
   /// A gradient or lines over `bg`, `BoxFill::none()` by default.
   fill : BoxFill
@@ -288,10 +285,7 @@ pub fn PaintStyle::default() -> PaintStyle {
     bg: @nb.Color::transparent(),
     border_color: @nb.Color::transparent(),
     radius: @nb.Corners::zero(),
-    shadow_color: @nb.Color::transparent(),
-    shadow_blur_pt: 0.0,
-    shadow_offset_x_pt: 0.0,
-    shadow_offset_y_pt: 0.0,
+    shadows: [],
     opacity: 1.0,
     fill: BoxFill::none(),
     backdrop_blur_pt: 0.0,

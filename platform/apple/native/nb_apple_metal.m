@@ -209,8 +209,9 @@ vertex QuadVarying nb_quad_vertex(
   float2 box_min = body_min;
   float2 box_max = body_max;
   uint sh_a = (q.shadow_rgba >> 24) & 0xFFu;
-  if (sh_a > 0u) {
+  if (sh_a > 0u && (q.reserved & 1u) == 0u) {
     float2 pad = (q.shadow_blur > 0.0f) ? float2(ceil(3.0f * q.shadow_blur) + 1.0f) : room;
+    pad += max(0.0f, as_type<float>(q.reserved));
     float2 sh_min = float2(q.x + q.shadow_offset_x, q.y + q.shadow_offset_y) - pad;
     float2 sh_max = float2(q.x + q.w + q.shadow_offset_x, q.y + q.h + q.shadow_offset_y) + pad;
     box_min = min(body_min, sh_min);
@@ -249,7 +250,14 @@ inline float4 shade_quad(NbQuad q, float2 px_pos, float4 fill, float4 border, fl
   float out_a = fill_a + border_a;
 
   float4 shadow = unpack_rgba8(q.shadow_rgba);
-  if (shadow.a > 0.0f && body_cov < 1.0f) {
+  bool inset = (q.reserved & 1u) != 0u;
+  if (shadow.a > 0.0f && (inset ? inner_cov > 0.0f : body_cov < 1.0f)) {
+    float delta = as_type<float>(q.reserved & ~1u);
+    if (inset) delta = -delta - bw;
+    half_size += delta;
+    radii = select(float4(0.0f), max(radii + delta, 0.0f), radii > 0.0f);
+    bool empty = min(half_size.x, half_size.y) <= 0.0f;
+    half_size = max(half_size, 0.0f);
     float2 sh_center = center + float2(q.shadow_offset_x, q.shadow_offset_y);
     float sd_sh = sd_rounded_box(px_pos - sh_center, half_size, radii);
     float sh_cov = 0.0f;
@@ -265,7 +273,8 @@ inline float4 shade_quad(NbQuad q, float2 px_pos, float4 fill, float4 border, fl
       float z = sd_sh / (1.41421356f * q.shadow_blur);
       sh_cov = clamp(0.5f * (1.0f - nb_erf(z)), 0.0f, 1.0f);
     }
-    float sh_out_a = shadow.a * sh_cov * (1.0f - body_cov);
+    if (empty) sh_cov = 0.0f;
+    float sh_out_a = shadow.a * (inset ? (1.0f - sh_cov) * inner_cov : sh_cov * (1.0f - body_cov));
     out_rgb += srgb_to_linear(shadow.rgb) * sh_out_a;
     out_a += sh_out_a;
   }
@@ -1043,7 +1052,7 @@ BOOL nb_metal_init_pipelines(NbAppContext *app) {
 
   // Core pipelines ready -> base rendering & rounded-clip SDF always work even if optional PSOs fail.
   app.corePipelinesReady = YES;
-  uint32_t caps = NB_CAP_ROUNDED_CLIP;
+  uint32_t caps = NB_CAP_ROUNDED_CLIP | NB_CAP_SHADOW;
 
   app.fillPSO = nb_metal_pipeline(app, lib, qdesc, @"nb_quad_vertex", @"nb_fill_fragment");
   if (app.fillPSO != nil) {
@@ -1766,6 +1775,13 @@ static int32_t nb_validate_ext_packet(
           !nb_check_backdrop_blur(&ent, out_base_hdr, &blur_budget)) {
         return NB_SUBMIT_UNSUPPORTED_FEATURE;
       }
+      ci = ent.cmd_ordinal + 1U;
+    } else if (ent.kind == NB_EXT_SHADOW) {
+      seen_caps |= NB_CAP_SHADOW;
+      NbQuad q = {0};
+      if (target.tag == NB_CMD_DRAW_QUAD_RANGE && target.w2 == 1U)
+        memcpy(&q, quad_base + (size_t)target.w1 * sizeof(q), sizeof(q));
+      if (!nb_wire_shadow(ent.p, &q)) return NB_SUBMIT_UNSUPPORTED_FEATURE;
       ci = ent.cmd_ordinal + 1U;
     } else if (ent.kind == NB_EXT_TURN) {
       seen_caps |= NB_CAP_TURN;
@@ -2706,7 +2722,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
           memcpy(&ent, entry_base + (size_t)sidecarIdx * sizeof(NbSidecarEntry), sizeof(NbSidecarEntry));
           if (ent.cmd_ordinal == ci &&
               (ent.kind == NB_EXT_ICON_QUAD || ent.kind == NB_EXT_SURFACE_QUAD ||
-               ent.kind == NB_EXT_STROKES ||
+               ent.kind == NB_EXT_STROKES || ent.kind == NB_EXT_SHADOW ||
                ent.kind == NB_EXT_BACKDROP_BLUR ||
                (ent.kind == NB_EXT_FILL_QUAD &&
                 nb_read_box_fill(sidecar_bytes, &sc_hdr, &ent, cmd.tag, ent.p[1], &fill)))) {
@@ -2831,6 +2847,15 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
                     vertexStart:0
                     vertexCount:4
                   instanceCount:1];
+          } else if (matched_kind == NB_EXT_SHADOW) {
+            NbQuad q;
+            memcpy(&q, quad_base + (size_t)cmd.w1 * sizeof(q), sizeof(q));
+            nb_shadow_instance(&q, ent.p);
+            nb_metal_use(enc, app, &clipUniform, app.quadPSO);
+            [enc setVertexBytes:&q length:sizeof(q) atIndex:0];
+            [enc setVertexBytes:viewport length:sizeof(viewport) atIndex:1];
+            [enc setFragmentBytes:&q length:sizeof(q) atIndex:0];
+            [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
           } else if (matched_kind == NB_EXT_STROKES) {
             NbStrokeUniform su = nb_stroke_uniform(sidecar_bytes, &sc_hdr, &ent, viewport[0], viewport[1]);
             nb_metal_use(enc, app, &clipUniform, app.strokePSO);

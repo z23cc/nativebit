@@ -123,9 +123,7 @@ fn rebuild_preview_scene(st : WebPreviewState) -> Unit {
       bg: bg_bar,
       border_color: border_c,
       radius: @nb.Corners::all(10.0),
-      shadow_color: shadow_c,
-      shadow_blur_pt: 8.0,
-      shadow_offset_y_pt: 2.0,
+      shadows: [@engine.Shadow::new(shadow_c, blur_pt=8.0, offset_y_pt=2.0)],
     }),
     -1,
     -1,
@@ -223,13 +221,13 @@ fn rebuild_preview_scene(st : WebPreviewState) -> Unit {
           border_c
         },
         radius: @nb.Corners::all(8.0),
-        shadow_color: shadow_c,
-        shadow_blur_pt: if is_sel {
-          10.0
-        } else {
-          4.0
-        },
-        shadow_offset_y_pt: 2.0,
+        shadows: [
+          @engine.Shadow::new(
+            shadow_c,
+            blur_pt=if is_sel { 10.0 } else { 4.0 },
+            offset_y_pt=2.0,
+          ),
+        ],
       }),
       0,
       10 + i,

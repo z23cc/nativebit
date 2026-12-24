@@ -923,11 +923,17 @@ fn Scene::text_anchor_inset_pt(self : Scene, slot : Int32) -> Float {
 /// `outline_offset + outline_width` expansion in `encode_node`, both before pixel snapping.
 fn paint_reach_pt(p : PaintProps) -> Float {
   let mut reach : Float = 0.0
-  if p.shadow_color.a() > 0 {
-    let blur = max_f(0.0, @nb.sanitize_float(p.shadow_blur_pt))
-    let dx = @nb.sanitize_float(p.shadow_offset_x_pt).abs()
-    let dy = @nb.sanitize_float(p.shadow_offset_y_pt).abs()
-    reach = blur * 3.0 + 1.0 + max_f(dx, dy)
+  for i = 0; i < 4 && i < p.shadows.length(); i = i + 1 {
+    let sh = p.shadows[i]
+    if !sh.inset && sh.color.a() > 0 {
+      reach = max_f(
+        reach,
+        sh.blur_pt * 3.0 +
+        1.0 +
+        max_f(0.0, sh.spread_pt) +
+        max_f(sh.offset_x_pt.abs(), sh.offset_y_pt.abs()),
+      )
+    }
   }
   let ow = max_f(0.0, @nb.sanitize_float(p.outline_width_pt))
   if ow > 0.0 && p.outline_color.a() > 0 {

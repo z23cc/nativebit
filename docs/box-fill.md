@@ -172,3 +172,23 @@ macOS 的“减少透明度”、Windows 的“透明效果”和 Chromium 报�
 浏览器为了不超过 16 万个格子而放大格子时，误差会变大。用边长 16 像素的随机色块测试，标准差不小于格子边长时，硬边附近每通道最多差 17，标准差只有格子的一半时最多差 79。
 
 没有填充和模糊的节点不增加数据，绘制路径也不变。每个填充在扩展数据里占 48 字节，每个色标 8 字节，渐变文字的每一行各占一份。每个模糊占 48 字节。
+
+## 方块阴影
+
+在 `PaintStyle.shadows` 写一列阴影。目录第 306 页第一块渐变叠了内沿高光、内侧暗部和外投影。
+
+```moonbit
+let paint = @engine.PaintStyle::{
+  ..@engine.PaintStyle::default(),
+  bg: p.bg_surface,
+  shadows: [
+    @engine.Shadow::new(p.border, inset=true, spread_pt=1.0),
+    @engine.Shadow::new(@nb.Color::rgba(0, 0, 0, 70), blur_pt=5.0,
+      offset_y_pt=4.0, spread_pt=-2.0),
+  ],
+}
+```
+
+取前四层。外阴影只在轮廓外，内阴影在背景或图片上、边框以内，文字和子节点在上。内外各自排，先写的盖住后写的。正扩张让外投影变大、内阴影变厚，负值相反。偏移向右、向下为正。`blur_pt` 是标准差，负值按零算。Web 的模糊由浏览器计算，圆角附近与桌面稍有不同。
+
+旧的颜色、模糊和两项偏移字段改为 `shadows`，一层也写成列表。`PaintPatch::shadows` 整列替换，空列表取消阴影。动画通道调第一层。单层普通外阴影沿用基础帧；多层、扩张和内阴影需要 `WorkbenchExt` 与支持 `host_cap_shadow` 的宿主，Web 用 `SignalWebEntry::with_surfaces`。仅支持基础帧时只取第一层，忽略扩张，第一层是内阴影时不画。

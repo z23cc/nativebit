@@ -314,9 +314,9 @@ fn extract_scalar_prop(
 ) -> Double {
   match prop {
     Opacity => paint.opacity.to_double()
-    ShadowBlur => paint.shadow_blur_pt.to_double()
-    ShadowOffsetX => paint.shadow_offset_x_pt.to_double()
-    ShadowOffsetY => paint.shadow_offset_y_pt.to_double()
+    ShadowBlur => paint.first_shadow().blur_pt.to_double()
+    ShadowOffsetX => paint.first_shadow().offset_x_pt.to_double()
+    ShadowOffsetY => paint.first_shadow().offset_y_pt.to_double()
     OutlineWidth => paint.outline_width_pt.to_double()
     OutlineOffset => paint.outline_offset_pt.to_double()
     TranslateX => xform.translate_x_pt.to_double()
@@ -336,7 +336,7 @@ fn extract_color_prop(prop : SpringProp, paint : PaintProps) -> @nb.Color {
     BorderColor => paint.border_color
     TextColor => paint.text_color
     OutlineColor => paint.outline_color
-    ShadowColor => paint.shadow_color
+    ShadowColor => paint.first_shadow().color
     _ => @nb.Color::transparent()
   }
 }

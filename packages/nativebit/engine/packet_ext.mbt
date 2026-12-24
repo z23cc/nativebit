@@ -18,7 +18,13 @@ pub let host_cap_offscreen_surface : UInt32 = 4U
 pub let host_cap_surface_tile : UInt32 = 32U
 
 ///|
-pub let host_cap_all : UInt32 = 895U
+pub let host_cap_shadow : UInt32 = 1024U
+
+///|
+pub let ext_kind_shadow : UInt32 = 9U
+
+///|
+pub let host_cap_all : UInt32 = 1919U
 
 ///|
 /// Little-endian `"NBEX"` magic (`0x5845424EU`).
@@ -88,6 +94,7 @@ pub(all) enum SidecarEntry {
   )
   /// The body of a quad shows what lies behind it, see `backdrop_blur.mbt`.
   BackdropBlur(UInt32, BackdropBlur)
+  ShadowLayer(UInt32, Float, Bool)
   Turn(UInt32, PacketTurn) // cmd_ordinal -> NB_CMD_PUSH_CLIP
 }
 
@@ -378,6 +385,12 @@ pub fn SidecarEncoder::finish(self : SidecarEncoder) -> FixedArray[Byte] {
         buf.unsafe_write_uint32_le(off + 0, ord)
         buf.unsafe_write_uint32_le(off + 4, ext_kind_backdrop_blur)
         write_blur_entry(buf, off, blur)
+      }
+      ShadowLayer(ord, spread, inset) => {
+        buf.unsafe_write_uint32_le(off, ord)
+        buf.unsafe_write_uint32_le(off + 4, ext_kind_shadow)
+        buf.unsafe_write_uint32_le(off + 8, spread.reinterpret_as_uint())
+        buf.unsafe_write_uint32_le(off + 12, if inset { 1U } else { 0U })
       }
       Turn(ord, turn) => {
         buf.unsafe_write_uint32_le(off + 0, ord)
@@ -813,6 +826,27 @@ pub fn decode_sidecar_ext(
       }
       ci = ord_i + 1
       entries.push(BackdropBlur(ord, blur))
+    } else if kind == ext_kind_shadow {
+      let spread = Float::reinterpret_from_uint(
+        pkt_read_u32_le(sidecar_bytes, off + 8),
+      )
+      let inset = pkt_read_u32_le(sidecar_bytes, off + 12)
+      guard base.cmds[ord_i] is DrawQuadRange(first, 1U) &&
+        base.quads[first.reinterpret_as_int()] is q &&
+        q.w > 0.0 &&
+        q.h > 0.0 &&
+        spread.abs() <= 16777216.0 &&
+        inset <= 1U else {
+        raise InvalidEntryPayload(ei)
+      }
+      for i in 2..<10 {
+        guard pkt_read_u32_le(sidecar_bytes, off + 8 + i * 4) == 0U else {
+          raise InvalidEntryPayload(ei)
+        }
+      }
+      seen_caps = seen_caps | host_cap_shadow
+      ci = ord_i + 1
+      entries.push(ShadowLayer(ord, spread, inset == 1U))
     } else if kind == ext_kind_turn {
       seen_caps = seen_caps | host_cap_turn
       guard base.cmds[ord_i] is PushClip(_, _, _, _, _) &&

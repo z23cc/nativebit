@@ -48,9 +48,13 @@ fn turns_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
     bg: p.bg_surface,
     border_color: p.border,
     radius: @nb.Corners::all(14.0),
-    shadow_color: @nb.Color::rgba(0, 0, 0, 70),
-    shadow_blur_pt: 12.0,
-    shadow_offset_y_pt: 6.0,
+    shadows: [
+      @engine.Shadow::new(
+        @nb.Color::rgba(0, 0, 0, 70),
+        blur_pt=12.0,
+        offset_y_pt=6.0,
+      ),
+    ],
   }
   let words = (to : @signal.NodeHandle, text : () -> String, size : Float) => {
     ui.text(sc, to, text, size~, color=p => p.text_primary) |> ignore

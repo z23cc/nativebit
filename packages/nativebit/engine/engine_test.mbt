@@ -441,8 +441,12 @@ test "scene encoders agree on post-opacity shadow culling and quad batching" {
     let paint = @engine.PaintStyle::{
       ..@engine.PaintStyle::default(),
       bg: @nb.Color::rgb(100, 120, 130),
-      shadow_color: @nb.Color::rgba(10, 20, 30, alpha),
-      shadow_offset_x_pt: -30.0,
+      shadows: [
+        @engine.Shadow::new(
+          @nb.Color::rgba(10, 20, 30, alpha),
+          offset_x_pt=-30.0,
+        ),
+      ],
       opacity: 0.5,
     }
     let _ = arena.push_box(root, 0UL, layout, Some(paint), -1, -1)

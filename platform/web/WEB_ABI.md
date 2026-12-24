@@ -716,3 +716,14 @@ desktops, described in [`nb_outline.h`](../common/nb_outline.h).
 - A glyph with colors of its own is reported as such and has no outline.
 - A browser does not tell where underlines and raised letters go. The adapter
   answers what most fonts have.
+
+### Box shadows
+
+Capability 1024 (NB_CAP_SHADOW) enables NBEX kind 9 (NB_EXT_SHADOW). Each
+entry targets DRAW_QUAD_RANGE(first, 1) with positive width and height. Its
+quad supplies the box, radii, border width, offset, blur and shadow RGBA.
+Ignore fill and border colors. p0 is signed f32 spread in physical pixels,
+within ±2²⁴. p1 is 0 for an outer layer or 1 for inset. p2..p9 are zero.
+Outer layers exclude the body. Inset layers clip the inverse caster to
+the inside of the border. The engine emits back layers first. The packet
+and the quad's reserved word stay unchanged for a single plain shadow.

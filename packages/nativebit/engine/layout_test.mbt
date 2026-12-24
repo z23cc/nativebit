@@ -685,10 +685,14 @@ test "reconcile preserves unchanged container measure_cache, unwrapped text avoi
     ..@engine.PaintStyle::default(),
     bg: @nb.Color::rgb(255, 0, 0),
     opacity: 0.25,
-    shadow_color: @nb.Color::rgba(0, 0, 0, 1),
-    shadow_blur_pt: 0.0,
-    shadow_offset_x_pt: -536870912.0,
-    shadow_offset_y_pt: 0.0,
+    shadows: [
+      @engine.Shadow::new(
+        @nb.Color::rgba(0, 0, 0, 1),
+        blur_pt=0.0,
+        offset_x_pt=-536870912.0,
+        offset_y_pt=0.0,
+      ),
+    ],
   }
   let r_ext = a_ext.push_box(
     -1,

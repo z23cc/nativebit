@@ -197,11 +197,11 @@ function pathFor(x, y, w, h, radii) {
 
 // `paint` is the fill of an NBEX entry, which takes the place of the quad's colour or its border's,
 // or the result of `drawBlur`.
-function drawQuad(ctx, q, patch, paint) {
+function drawQuad(ctx, q, patch, paint, layer) {
   const { x, y, w, h, radii, fill, border, shadow, dx, dy, blur } = q;
   if (w <= 0 || h <= 0) return;
   const inset = Math.max(0, q.borderWidth);
-  if (!paint && !(shadow >>> 24) && inset === 0) {
+  if (!layer && !paint && !(shadow >>> 24) && inset === 0) {
     if (!(fill >>> 24)) return;
     // Keep subpixel edges on the original antialiased path.
     if (Number.isInteger(x) && Number.isInteger(y) && Number.isInteger(w) && Number.isInteger(h) &&
@@ -215,36 +215,41 @@ function drawQuad(ctx, q, patch, paint) {
     }
   }
   const body = pathFor(x, y, w, h, radii);
+  const inner = inset === 0 ? body : pathFor(x + inset, y + inset, w - 2 * inset, h - 2 * inset,
+    radii.map(radius => Math.max(0, radius - inset)));
   if (shadow >>> 24) {
+    const inside = layer?.p[1];
+    const grow = inside ? -layer.f[0] - inset : layer?.f[0] ?? 0;
+    const left = x - grow, top = y - grow, width = w + 2 * grow, height = h + 2 * grow;
+    const caster = pathFor(left, top, width, height, radii.map(r => r > 0 ? r + grow : 0));
     ctx.save();
-    const exterior = new Path2D(body);
-    const seen = userBox(ctx);
-    exterior.rect(seen.x, seen.y, seen.w, seen.h);
-    ctx.clip(exterior, "evenodd");
+    if (inside) {
+      ctx.clip(inner);
+      // The exterior casts the shadow. Keep the far edges beyond the blur kernel.
+      const pad = Math.abs(dx) + Math.abs(dy) + Math.abs(grow) + 4 * blur + 1;
+      caster.rect(x - pad, y - pad, w + 2 * pad, h + 2 * pad);
+    } else {
+      const exterior = new Path2D(body);
+      const seen = userBox(ctx);
+      exterior.rect(seen.x, seen.y, seen.w, seen.h);
+      ctx.clip(exterior, "evenodd");
+    }
     ctx.fillStyle = cssColor(shadow);
     if (blur > 0) {
-      // Offset the opaque caster beyond the clip so only its shadow can land in it.
-      const { a, b, c, d, e, f, isIdentity } = ctx.getTransform();
-      let offset = ctx.canvas.width + Math.abs(x) + w, left = x + offset;
-      if (!isIdentity) {
-        // The offset of a shadow is in the pixels of the canvas, and so is its caster's.
-        offset = Math.ceil(ctx.canvas.width - a * x - c * y - e - Math.min(0, a * w) - Math.min(0, c * h));
-        left = x;
-        ctx.setTransform(a, b, c, d, e + offset, f);
-      }
+      const { a, b, c, d, e, f } = ctx.getTransform();
+      const offset = Math.ceil(ctx.canvas.width - a * x - c * y - e +
+        (Math.abs(a) + Math.abs(c)) * (w + h + Math.abs(dx) + Math.abs(dy) + Math.abs(grow) + 4 * blur + 1));
+      ctx.setTransform(a, b, c, d, e + offset, f);
       ctx.shadowColor = cssColor(shadow);
       ctx.shadowOffsetX = a * dx + c * dy - offset;
       ctx.shadowOffsetY = b * dx + d * dy;
       ctx.shadowBlur = 2 * blur;
       ctx.fillStyle = "#000";
-      ctx.fill(pathFor(left, y, w, h, radii));
-    } else {
-      ctx.fill(pathFor(x + dx, y + dy, w, h, radii));
-    }
+    } else ctx.translate(dx, dy);
+    ctx.fill(caster, "evenodd");
     ctx.restore();
   }
-  const inner = inset === 0 ? body : pathFor(x + inset, y + inset, w - 2 * inset, h - 2 * inset,
-    radii.map(radius => Math.max(0, radius - inset)));
+  if (layer) return;
   if (inset > 0 && (paint?.onBorder || border >>> 24)) {
     const ring = new Path2D(body);
     ring.addPath(inner);
@@ -907,7 +912,7 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
           }
         } else {
           for (let j = words[1]; j < words[1] + words[2]; ++j) {
-            if (visible()) drawQuad(ctx, quads[j], partialItems ? rect : null, entry?.fill);
+            if (visible()) drawQuad(ctx, quads[j], partialItems ? rect : null, entry?.fill, entry?.kind === 9 ? entry : null);
           }
         }
       }

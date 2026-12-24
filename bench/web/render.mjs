@@ -227,6 +227,27 @@ export async function checkRender(scale) {
   check(inspection.damage.full === 2 && inspection.damage.last.kind === "full",
     "shadow and surface replay must repaint the full frame");
 
+  // Same horizontal cut as platform/common/tests/shadow_pixels.h.
+  {
+    const target = document.createElement("canvas"), draw = createRenderer(target, createShaper());
+    const green = 0xff00ff00;
+    const boxes = [blue, red, 0, green, blue].map((shadow, i) => [
+      ...quad(40, 40, 80, 80, i === 2 ? 0xffffffff : 0, 12).slice(0, 9),
+      i === 2 ? red : 0, bits(2), 0, shadow, 0, bits(i === 4 ? 6 : 0), 0,
+    ]);
+    const f = encodeFrame(boxes.map((_, i) => [2, i, 1]), boxes);
+    const e = encodeExtensions([[0, 9, bits(12)], [1, 9, bits(6)], [3, 9, bits(8), 1], [4, 9, bits(-2), 1]], 1, 1024);
+    check(submit(draw, f, e) === 0, "layered shadows");
+    const row = new Uint32Array(read(target).buffer);
+    for (let x = 0; x < 150; x++) {
+      const want = x < 28 || x >= 132 ? 0 : x < 34 || x >= 126 ? blue :
+        x < 42 || x >= 118 ? red : x < 46 ? blue : x < 50 || x >= 110 ? green : 0xffffffff;
+      check(row[scale * (80 * target.width + x)] === want, "shadow pixel " + x);
+    }
+    e[11] = 2;
+    check(submit(draw, f, e) === 4, "invalid inset accepted");
+  }
+
   const damageCanvas = document.createElement("canvas");
   const damageInspection = inspectFrames(damageCanvas);
   const previous = createRenderer(damageCanvas, createShaper());

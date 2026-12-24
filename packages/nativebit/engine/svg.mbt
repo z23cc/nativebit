@@ -536,6 +536,7 @@ pub fn nbfp_to_svg_ext(
       FillQuad(ord, _, _)
       | FillBorder(ord, _, _)
       | FillText(ord, _, _)
+      | ShadowLayer(ord, _, _)
       | BackdropBlur(ord, _) => entry_by_ord[ord.reinterpret_as_int()] = e
     }
   }
@@ -661,6 +662,14 @@ pub fn nbfp_to_svg_ext(
             buf.write_string("</g>")
           }
           Some(Strokes(_, place, run)) => write_strokes_svg(place, run, buf)
+          Some(ShadowLayer(_, spread, inset)) => {
+            let qi = first.reinterpret_as_int()
+            buf.write_string("<g data-inset=\"\{inset}\" data-spread=\"")
+            write_f32_px_fixed(spread, buf)
+            buf.write_string("\">")
+            write_quad_svg(decoded.quads[qi], qi, buf)
+            buf.write_string("</g>")
+          }
           Some(BackdropBlur(_, blur)) => {
             let qi = first.reinterpret_as_int()
             write_blur_svg_group(blur, buf)

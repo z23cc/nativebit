@@ -106,9 +106,13 @@ pub fn Ui::popover(
           },
           border_color: p.border,
           radius: @nb.Corners::all(self.metrics.get().radius(Md)),
-          shadow_color: @nb.Color::rgba(0, 0, 0, 72),
-          shadow_blur_pt: 12.0,
-          shadow_offset_y_pt: 4.0,
+          shadows: [
+            @engine.Shadow::new(
+              @nb.Color::rgba(0, 0, 0, 72),
+              blur_pt=12.0,
+              offset_y_pt=4.0,
+            ),
+          ],
         })
       })
       self.driver.set_ax_role(panel, Some(Dialog)) |> ignore

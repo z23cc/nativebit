@@ -118,16 +118,7 @@ let patch_bg : UInt32 = 1U
 let patch_border_color : UInt32 = 2U
 
 ///|
-let patch_shadow_color : UInt32 = 4U
-
-///|
-let patch_shadow_blur : UInt32 = 8U
-
-///|
-let patch_shadow_offset_x : UInt32 = 16U
-
-///|
-let patch_shadow_offset_y : UInt32 = 32U
+let patch_shadows : UInt32 = 4U
 
 ///|
 let patch_opacity : UInt32 = 64U
@@ -172,25 +163,10 @@ fn canonicalize_patch(p : PaintPatch) -> PaintPatch {
     } else {
       @nb.Color::transparent()
     },
-    shadow_color: if (f & patch_shadow_color) != 0U {
-      p.shadow_color
+    shadows: if (f & patch_shadows) != 0U {
+      p.shadows
     } else {
-      @nb.Color::transparent()
-    },
-    shadow_blur_pt: if (f & patch_shadow_blur) != 0U {
-      canonical_float(p.shadow_blur_pt)
-    } else {
-      0.0
-    },
-    shadow_offset_x_pt: if (f & patch_shadow_offset_x) != 0U {
-      canonical_float(p.shadow_offset_x_pt)
-    } else {
-      0.0
-    },
-    shadow_offset_y_pt: if (f & patch_shadow_offset_y) != 0U {
-      canonical_float(p.shadow_offset_y_pt)
-    } else {
-      0.0
+      []
     },
     opacity: if (f & patch_opacity) != 0U {
       canonical_float(p.opacity)
@@ -235,10 +211,7 @@ pub(all) struct PaintPatch {
   fields : UInt32
   bg : @nb.Color
   border_color : @nb.Color
-  shadow_color : @nb.Color
-  shadow_blur_pt : Float
-  shadow_offset_x_pt : Float
-  shadow_offset_y_pt : Float
+  shadows : ReadOnlyArray[Shadow]
   opacity : Float
   outline_width_pt : Float
   outline_color : @nb.Color
@@ -252,10 +225,7 @@ pub fn PaintPatch::new() -> PaintPatch {
     fields: 0U,
     bg: @nb.Color::transparent(),
     border_color: @nb.Color::transparent(),
-    shadow_color: @nb.Color::transparent(),
-    shadow_blur_pt: 0.0,
-    shadow_offset_x_pt: 0.0,
-    shadow_offset_y_pt: 0.0,
+    shadows: [],
     opacity: 1.0,
     outline_width_pt: 0.0,
     outline_color: @nb.Color::transparent(),
@@ -284,25 +254,11 @@ pub fn PaintPatch::border_color(
 }
 
 ///|
-pub fn PaintPatch::shadow(
+pub fn PaintPatch::shadows(
   self : PaintPatch,
-  color : @nb.Color,
-  blur_pt : Float,
-  offset_x_pt~ : Float = 0.0,
-  offset_y_pt~ : Float = 0.0,
+  shadows : ReadOnlyArray[Shadow],
 ) -> PaintPatch {
-  {
-    ..self,
-    fields: self.fields |
-    patch_shadow_color |
-    patch_shadow_blur |
-    patch_shadow_offset_x |
-    patch_shadow_offset_y,
-    shadow_color: color,
-    shadow_blur_pt: canonical_float(blur_pt),
-    shadow_offset_x_pt: canonical_float(offset_x_pt),
-    shadow_offset_y_pt: canonical_float(offset_y_pt),
-  }
+  { ..self, fields: self.fields | patch_shadows, shadows, }
 }
 
 ///|
@@ -348,16 +304,13 @@ pub(all) struct StateDelta {
 ///|
 /// Resolved per-slot paint properties output by the single pure `resolve_paint_props()` function.
 /// Contains base/overridden `PaintStyle` scalars plus non-layout `outline_*` and optional text color.
-#derive(Eq, Debug)
+#derive(Debug)
 pub(all) struct PaintProps {
   has_quad : Bool
   bg : @nb.Color
   border_color : @nb.Color
   radius : @nb.Corners
-  shadow_color : @nb.Color
-  shadow_blur_pt : Float
-  shadow_offset_x_pt : Float
-  shadow_offset_y_pt : Float
+  shadows : ReadOnlyArray[Shadow]
   opacity : Float
   outline_width_pt : Float
   outline_color : @nb.Color
@@ -373,10 +326,7 @@ pub fn PaintProps::default() -> PaintProps {
     bg: @nb.Color::transparent(),
     border_color: @nb.Color::transparent(),
     radius: @nb.Corners::zero(),
-    shadow_color: @nb.Color::transparent(),
-    shadow_blur_pt: 0.0,
-    shadow_offset_x_pt: 0.0,
-    shadow_offset_y_pt: 0.0,
+    shadows: [],
     opacity: 1.0,
     outline_width_pt: 0.0,
     outline_color: @nb.Color::transparent(),
@@ -404,10 +354,7 @@ pub fn resolve_paint_props(
   let mut bg = bp.bg
   let mut border_color = bp.border_color
   let radius = bp.radius
-  let mut shadow_color = bp.shadow_color
-  let mut shadow_blur_pt = bp.shadow_blur_pt
-  let mut shadow_offset_x_pt = bp.shadow_offset_x_pt
-  let mut shadow_offset_y_pt = bp.shadow_offset_y_pt
+  let mut shadows = bp.shadows
   let mut opacity = bp.opacity
   let mut outline_width_pt : Float = 0.0
   let mut outline_color = @nb.Color::transparent()
@@ -435,18 +382,9 @@ pub fn resolve_paint_props(
         border_color = p.border_color
         has_quad = true
       }
-      if (avail & patch_shadow_color) != 0U {
-        shadow_color = p.shadow_color
+      if (avail & patch_shadows) != 0U {
+        shadows = p.shadows
         has_quad = true
-      }
-      if (avail & patch_shadow_blur) != 0U {
-        shadow_blur_pt = canonical_float(p.shadow_blur_pt)
-      }
-      if (avail & patch_shadow_offset_x) != 0U {
-        shadow_offset_x_pt = canonical_float(p.shadow_offset_x_pt)
-      }
-      if (avail & patch_shadow_offset_y) != 0U {
-        shadow_offset_y_pt = canonical_float(p.shadow_offset_y_pt)
       }
       if (avail & patch_opacity) != 0U {
         opacity = canonical_float(p.opacity)
@@ -473,10 +411,7 @@ pub fn resolve_paint_props(
     bg,
     border_color,
     radius,
-    shadow_color,
-    shadow_blur_pt,
-    shadow_offset_x_pt,
-    shadow_offset_y_pt,
+    shadows,
     opacity,
     outline_width_pt,
     outline_color,
@@ -497,123 +432,58 @@ fn fnv_mix_u32(h : UInt64, v : UInt32) -> UInt64 {
 }
 
 ///|
-fn hash_state_deltas(deltas : Array[StateDelta]) -> UInt64 {
-  let mut h : UInt64 = 0xcbf29ce484222325UL
-  h = fnv_mix_u32(h, deltas.length().reinterpret_as_uint())
-  for i = 0; i < deltas.length(); i = i + 1 {
-    let d = deltas[i]
-    let p = d.patch
-    h = fnv_mix_u32(h, d.mask.0)
-    h = fnv_mix_u32(h, p.fields)
-    if (p.fields & patch_bg) != 0U {
-      h = fnv_mix_u32(h, p.bg.0)
+fn same_shadows(a : ReadOnlyArray[Shadow], b : ReadOnlyArray[Shadow]) -> Bool {
+  if a.length() != b.length() {
+    return false
+  }
+  for i, x in a {
+    let y = b[i]
+    if x.color != y.color ||
+      x.blur_pt != y.blur_pt ||
+      x.spread_pt != y.spread_pt ||
+      x.offset_x_pt != y.offset_x_pt ||
+      x.offset_y_pt != y.offset_y_pt ||
+      x.inset != y.inset {
+      return false
     }
-    if (p.fields & patch_border_color) != 0U {
-      h = fnv_mix_u32(h, p.border_color.0)
-    }
-    if (p.fields & patch_shadow_color) != 0U {
-      h = fnv_mix_u32(h, p.shadow_color.0)
-    }
-    if (p.fields & patch_shadow_blur) != 0U {
-      h = fnv_mix_u32(
-        h,
-        canonical_float(p.shadow_blur_pt).reinterpret_as_uint(),
-      )
-    }
-    if (p.fields & patch_shadow_offset_x) != 0U {
-      h = fnv_mix_u32(
-        h,
-        canonical_float(p.shadow_offset_x_pt).reinterpret_as_uint(),
-      )
-    }
-    if (p.fields & patch_shadow_offset_y) != 0U {
-      h = fnv_mix_u32(
-        h,
-        canonical_float(p.shadow_offset_y_pt).reinterpret_as_uint(),
-      )
-    }
-    if (p.fields & patch_opacity) != 0U {
-      h = fnv_mix_u32(h, canonical_float(p.opacity).reinterpret_as_uint())
-    }
-    if (p.fields & patch_outline_width) != 0U {
-      h = fnv_mix_u32(
-        h,
-        canonical_float(p.outline_width_pt).reinterpret_as_uint(),
-      )
-    }
-    if (p.fields & patch_outline_color) != 0U {
-      h = fnv_mix_u32(h, p.outline_color.0)
-    }
-    if (p.fields & patch_outline_offset) != 0U {
-      h = fnv_mix_u32(
-        h,
-        canonical_float(p.outline_offset_pt).reinterpret_as_uint(),
-      )
-    }
-    if (p.fields & patch_text_color) != 0U {
-      h = fnv_mix_u32(h, p.text_color.0)
-    }
-  }
-  h
-}
-
-///|
-fn patch_equal_canonical(a : PaintPatch, b : PaintPatch) -> Bool {
-  if a.fields != b.fields {
-    return false
-  }
-  let f = a.fields
-  if (f & patch_bg) != 0U && a.bg != b.bg {
-    return false
-  }
-  if (f & patch_border_color) != 0U && a.border_color != b.border_color {
-    return false
-  }
-  if (f & patch_shadow_color) != 0U && a.shadow_color != b.shadow_color {
-    return false
-  }
-  if (f & patch_shadow_blur) != 0U &&
-    canonical_float(a.shadow_blur_pt) != canonical_float(b.shadow_blur_pt) {
-    return false
-  }
-  if (f & patch_shadow_offset_x) != 0U &&
-    canonical_float(a.shadow_offset_x_pt) !=
-    canonical_float(b.shadow_offset_x_pt) {
-    return false
-  }
-  if (f & patch_shadow_offset_y) != 0U &&
-    canonical_float(a.shadow_offset_y_pt) !=
-    canonical_float(b.shadow_offset_y_pt) {
-    return false
-  }
-  if (f & patch_opacity) != 0U &&
-    canonical_float(a.opacity) != canonical_float(b.opacity) {
-    return false
-  }
-  if (f & patch_outline_width) != 0U &&
-    canonical_float(a.outline_width_pt) != canonical_float(b.outline_width_pt) {
-    return false
-  }
-  if (f & patch_outline_color) != 0U && a.outline_color != b.outline_color {
-    return false
-  }
-  if (f & patch_outline_offset) != 0U &&
-    canonical_float(a.outline_offset_pt) != canonical_float(b.outline_offset_pt) {
-    return false
-  }
-  if (f & patch_text_color) != 0U && a.text_color != b.text_color {
-    return false
   }
   true
 }
 
 ///|
+pub impl Eq for PaintProps with fn equal(a, b) {
+  a.has_quad == b.has_quad &&
+  a.bg == b.bg &&
+  a.border_color == b.border_color &&
+  a.radius == b.radius &&
+  a.opacity == b.opacity &&
+  a.outline_width_pt == b.outline_width_pt &&
+  a.outline_color == b.outline_color &&
+  a.outline_offset_pt == b.outline_offset_pt &&
+  a.has_text_color == b.has_text_color &&
+  a.text_color == b.text_color &&
+  same_shadows(a.shadows, b.shadows)
+}
+
+///|
+/// Interned patches already have canonical floats and default values in every unused field.
 fn deltas_equal(a : Array[StateDelta], b : Array[StateDelta]) -> Bool {
   if a.length() != b.length() {
     return false
   }
-  for i = 0; i < a.length(); i = i + 1 {
-    if a[i].mask != b[i].mask || !patch_equal_canonical(a[i].patch, b[i].patch) {
+  for i, delta in a {
+    let x = delta.patch
+    let y = b[i].patch
+    if delta.mask != b[i].mask ||
+      x.fields != y.fields ||
+      x.bg != y.bg ||
+      x.border_color != y.border_color ||
+      x.opacity != y.opacity ||
+      x.outline_width_pt != y.outline_width_pt ||
+      x.outline_color != y.outline_color ||
+      x.outline_offset_pt != y.outline_offset_pt ||
+      x.text_color != y.text_color ||
+      !same_shadows(x.shadows, y.shadows) {
       return false
     }
   }
@@ -673,21 +543,56 @@ fn StyleTable::intern(self : StyleTable, deltas : Array[StateDelta]) -> Int32 {
   // Canonicalize BEFORE hashing, comparing, and storing so raw struct literals with
   // NaN / +Inf / -0.0 can never poison a shared StyleTable entry.
   let canonical = canonicalize_deltas(deltas)
-  let h = hash_state_deltas(canonical)
-  let mut cur = match self.buckets.get(h) {
+  let mut h : UInt64 = 0xcbf29ce484222325UL
+  h = fnv_mix_u32(h, canonical.length().reinterpret_as_uint())
+  for i = 0; i < canonical.length(); i = i + 1 {
+    let d = canonical[i]
+    let p = d.patch
+    h = fnv_mix_u32(h, d.mask.0)
+    h = fnv_mix_u32(h, p.fields)
+    if (p.fields & patch_bg) != 0U {
+      h = fnv_mix_u32(h, p.bg.0)
+    }
+    if (p.fields & patch_border_color) != 0U {
+      h = fnv_mix_u32(h, p.border_color.0)
+    }
+    if (p.fields & patch_shadows) != 0U {
+      for a in p.shadows {
+        h = fnv_mix_u32(h, a.color.0)
+        h = fnv_mix_u32(h, a.blur_pt.reinterpret_as_uint())
+        h = fnv_mix_u32(h, a.offset_x_pt.reinterpret_as_uint())
+        h = fnv_mix_u32(h, a.offset_y_pt.reinterpret_as_uint())
+        h = fnv_mix_u32(h, a.spread_pt.reinterpret_as_uint())
+        h = fnv_mix_u32(h, if a.inset { 1U } else { 0U })
+      }
+    }
+    if (p.fields & patch_opacity) != 0U {
+      h = fnv_mix_u32(h, p.opacity.reinterpret_as_uint())
+    }
+    if (p.fields & patch_outline_width) != 0U {
+      h = fnv_mix_u32(h, p.outline_width_pt.reinterpret_as_uint())
+    }
+    if (p.fields & patch_outline_color) != 0U {
+      h = fnv_mix_u32(h, p.outline_color.0)
+    }
+    if (p.fields & patch_outline_offset) != 0U {
+      h = fnv_mix_u32(h, p.outline_offset_pt.reinterpret_as_uint())
+    }
+    if (p.fields & patch_text_color) != 0U {
+      h = fnv_mix_u32(h, p.text_color.0)
+    }
+  }
+  let prev_head = match self.buckets.get(h) {
     Some(head) => head
     None => -1
   }
+  let mut cur = prev_head
   while cur >= 0 {
     if self.refcounts[cur] > 0 && deltas_equal(self.entries[cur], canonical) {
       self.refcounts[cur] = self.refcounts[cur] + 1
       return cur
     }
     cur = self.next_in_bucket[cur]
-  }
-  let prev_head = match self.buckets.get(h) {
-    Some(head) => head
-    None => -1
   }
   let id = match self.free_ids.pop() {
     Some(reused) => {

@@ -48,9 +48,13 @@ fn fixture_packet() -> FixedArray[Byte] raise @engine.PacketError {
       ..@engine.PaintStyle::default(),
       bg: @nb.Color::rgb(220, 88, 40),
       radius: @nb.Corners::all(12.0),
-      shadow_color: @nb.Color::rgba(0, 0, 0, 128),
-      shadow_blur_pt: 4.0,
-      shadow_offset_x_pt: 6.0,
+      shadows: [
+        @engine.Shadow::new(
+          @nb.Color::rgba(0, 0, 0, 128),
+          blur_pt=4.0,
+          offset_x_pt=6.0,
+        ),
+      ],
     }),
     -1,
     -1,
@@ -62,8 +66,9 @@ fn fixture_packet() -> FixedArray[Byte] raise @engine.PacketError {
     Some({
       ..@engine.PaintStyle::default(),
       bg: @nb.Color::rgba(16, 144, 240, 128),
-      shadow_color: @nb.Color::rgba(0, 0, 0, 128),
-      shadow_offset_y_pt: 4.5,
+      shadows: [
+        @engine.Shadow::new(@nb.Color::rgba(0, 0, 0, 128), offset_y_pt=4.5),
+      ],
     }),
     -1,
     -1,

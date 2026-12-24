@@ -38,9 +38,10 @@
 #define NB_CAP_BACKDROP_BLUR (1U << 6)
 #define NB_CAP_STROKES (1U << 8)
 #define NB_CAP_TURN (1U << 9)
+#define NB_CAP_SHADOW (1U << 10)
 #define NB_CAP_ALL                                                                        \
   (NB_CAP_ROUNDED_CLIP | NB_CAP_R8_ICON_ATLAS | NB_CAP_OFFSCREEN_SURFACE | NB_CAP_BOX_FILL | \
-   NB_CAP_INK_FILL | NB_CAP_SURFACE_TILE | NB_CAP_BACKDROP_BLUR | NB_CAP_STROKES | NB_CAP_TURN)
+   NB_CAP_INK_FILL | NB_CAP_SURFACE_TILE | NB_CAP_BACKDROP_BLUR | NB_CAP_STROKES | NB_CAP_TURN | NB_CAP_SHADOW)
 #define NB_EXT_ROUNDED_CLIP 1U
 #define NB_EXT_ICON_QUAD 2U
 #define NB_EXT_SURFACE_QUAD 3U
@@ -48,6 +49,7 @@
 #define NB_EXT_BACKDROP_BLUR 5U
 #define NB_EXT_STROKES 7U
 #define NB_EXT_TURN 8U
+#define NB_EXT_SHADOW 9U
 #define NB_MAX_TURN_DEPTH 4
 #define NB_FILL_LINEAR 0U
 #define NB_FILL_RADIAL 1U
@@ -271,6 +273,21 @@ typedef struct {
   uint32_t kind;
   uint32_t p[10];
 } NbSidecarEntry;
+
+// One shadow-only quad. Signed spread in pixels, then the inset flag.
+static inline int nb_wire_shadow(const uint32_t p[10], const NbQuad *q) {
+  float spread;
+  memcpy(&spread, p, sizeof(spread));
+  for (int i = 2; i < 10; ++i) if (p[i]) return 0;
+  return q->w > 0 && q->h > 0 && spread >= -16777216 && spread <= 16777216 && p[1] <= 1;
+}
+
+// Only in the GPU copy. The wire's reserved word stays zero.
+static inline void nb_shadow_instance(NbQuad *q, const uint32_t p[10]) {
+  q->reserved = (p[0] & ~1U) | p[1]; // Low mantissa bit carries inset.
+  q->fill_rgba = 0;
+  q->border_rgba = 0;
+}
 
 // `p` of an NB_EXT_TURN on a PUSH_CLIP: what is drawn up to its POP_CLIP is in flat pixels, and
 // x * xx + y * yx + tx and x * xy + y * yy + ty make window pixels of them. The clip the group begins

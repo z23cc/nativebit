@@ -173,8 +173,9 @@ Varying vs_main(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
   }
   float2 lo = q.rect.xy - pad;
   float2 hi = q.rect.xy + q.rect.zw + pad;
-  if (box && (q.shadow >> 24) != 0u) {
+  if (box && (q.shadow >> 24) != 0u && (q.reserved & 1u) == 0u) {
     float2 spread = ceil(3.0 * max(q.shadow_blur, 0.0)) + pad;
+    spread += max(0.0, asfloat(q.reserved));
     float2 shifted = q.rect.xy + float2(q.shadow_dx, q.shadow_dy);
     lo = min(lo, shifted - spread);
     hi = max(hi, shifted + q.rect.zw + spread);
@@ -264,7 +265,15 @@ float4 shade_box(Instance q, float2 p, float4 fill, float4 border) {
   float inner = box_part(saturate(0.5 - sd - width * scale), q.rect.zw - 2.0 * width, turn_count);
   float4 c = premul(fill, inner) +
              premul(border, max(0.0, body - inner));
-  if ((q.shadow >> 24) != 0u && body < 1.0) {
+  bool inset = (q.reserved & 1u) != 0u;
+  if ((q.shadow >> 24) != 0u && (inset ? inner > 0.0 : body < 1.0)) {
+    float delta = asfloat(q.reserved & ~1u);
+    if (inset) delta = -delta - width;
+    q.rect.xy -= delta;
+    q.rect.zw += 2.0 * delta;
+    q.radii = (q.radii > 0.0) ? max(q.radii + delta, 0.0) : 0.0;
+    bool empty = min(q.rect.z, q.rect.w) <= 0.0;
+    q.rect.zw = max(q.rect.zw, 0.0);
     float2 back = p - float2(q.shadow_dx, q.shadow_dy);
     float sh = distance_to_rect(back, q.rect, q.radii);
     float edge = sh * edge_scale(back, q.rect, q.radii, turn_count);
@@ -277,7 +286,8 @@ float4 shade_box(Instance q, float2 p, float4 fill, float4 border) {
     if (q.shadow_blur > 0.0) {
       cov = saturate(0.5 * (1.0 - shadow_erf(sh / (1.41421356 * q.shadow_blur))));
     }
-    c += premul(unpack_rgba(q.shadow), cov * (1.0 - body));
+    if (empty) cov = 0.0;
+    c += premul(unpack_rgba(q.shadow), inset ? (1.0 - cov) * inner : cov * (1.0 - body));
   }
   return c;
 }
@@ -988,6 +998,13 @@ int32_t validate(const uint8_t *base, int32_t base_len, const uint8_t *extra, in
       }
       break;
     }
+    case NB_EXT_SHADOW: {
+      caps |= NB_CAP_SHADOW;
+      if (cmd.tag != NB_CMD_DRAW_QUAD_RANGE || cmd.w2 != 1) return NB_SUBMIT_UNSUPPORTED_FEATURE;
+      const auto q = record<NbQuad>(packet.quads, cmd.w1);
+      if (!nb_wire_shadow(entry.p, &q)) return NB_SUBMIT_UNSUPPORTED_FEATURE;
+      break;
+    }
     case NB_EXT_TURN: {
       caps |= NB_CAP_TURN;
       NbTurnWire turn;
@@ -1623,6 +1640,7 @@ bool prepare_draws(NbWinAppContext *app, const Packet &p, FrameDraws &frame,
     for (uint32_t q = cmd.w1; q < cmd.w1 + cmd.w2; ++q) {
       DrawInstance draw{};
       draw.quad = record<NbQuad>(p.quads, q);
+      if (e.kind == NB_EXT_SHADOW) nb_shadow_instance(&draw.quad, e.p);
       if (draw.quad.w > 0.0f && draw.quad.h > 0.0f) {
         frame.instances.push_back(draw);
       }

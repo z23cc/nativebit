@@ -55,9 +55,13 @@ fn Ui::overlay_paint(
     bg: p.bg_elevated,
     border_color: p.border,
     radius: @nb.Corners::all(self.metrics.get().radius_pt),
-    shadow_color: @nb.Color::rgba(0, 0, 0, alpha),
-    shadow_blur_pt: blur,
-    shadow_offset_y_pt: dy,
+    shadows: [
+      @engine.Shadow::new(
+        @nb.Color::rgba(0, 0, 0, alpha),
+        blur_pt=blur,
+        offset_y_pt=dy,
+      ),
+    ],
   }
 }
 

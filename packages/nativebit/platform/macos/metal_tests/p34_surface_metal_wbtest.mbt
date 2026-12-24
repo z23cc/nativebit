@@ -142,8 +142,7 @@ test "Metal draws the border and shadow of a box with a surface as those of any 
           bg: @nb.Color::rgb(0, 192, 0),
           radius: @nb.Corners::all(radius),
           border_color: @nb.Color::rgb(255, 0, 0),
-          shadow_color: @nb.Color::rgb(0, 0, 0),
-          shadow_blur_pt: 3,
+          shadows: [@engine.Shadow::new(@nb.Color::rgb(0, 0, 0), blur_pt=3)],
         },
       )
       scene.append_child(root, node) |> ignore

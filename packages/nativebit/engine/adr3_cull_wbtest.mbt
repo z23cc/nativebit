@@ -36,9 +36,9 @@ test "ADR-3: an offscreen box casts a shadow into the clip" {
     { ..cull_fixed(8.0, 8.0), margin_t: 76.0, },
     paint={
       ..PaintStyle::default(),
-      shadow_color: @nb.Color::rgb(100, 20, 30),
-      shadow_blur_pt: 3.0,
-      shadow_offset_y_pt: -5.0,
+      shadows: [
+        Shadow::new(@nb.Color::rgb(100, 20, 30), blur_pt=3.0, offset_y_pt=-5.0),
+      ],
     },
   )
   assert_true(scene.set_root_node(root))
@@ -57,7 +57,10 @@ test "ADR-3: hover shadow and focus-visible outline extend reach on activation" 
   let color = @nb.Color::rgb(100, 20, 30)
   for
     (mask, paint_patch) in [
-      (StateMask::hover(), patch().shadow(color, 3.0, offset_y_pt=-5.0)),
+      (
+        StateMask::hover(),
+        patch().shadows([Shadow::new(color, blur_pt=3.0, offset_y_pt=-5.0)]),
+      ),
       (StateMask::focus_visible(), patch().outline(4.0, color, offset_pt=10.0)),
     ] {
     let scene = Scene::new()
@@ -428,8 +431,7 @@ test "ADR-3: the spring candidate shadow can reach farther than logical paint" {
     { ..cull_fixed(8.0, 8.0), margin_t: 76.0, },
     Some({
       ..PaintStyle::default(),
-      shadow_color: @nb.Color::rgb(100, 20, 30),
-      shadow_blur_pt: 1.0,
+      shadows: [Shadow::new(@nb.Color::rgb(100, 20, 30), blur_pt=1.0)],
     }),
     -1,
     -1,

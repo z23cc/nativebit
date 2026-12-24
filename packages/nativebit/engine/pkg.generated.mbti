@@ -117,6 +117,8 @@ pub let ext_kind_icon_quad : UInt32
 
 pub let ext_kind_rounded_clip : UInt32
 
+pub let ext_kind_shadow : UInt32
+
 pub let ext_kind_strokes : UInt32
 
 pub let ext_kind_surface_quad : UInt32
@@ -166,6 +168,8 @@ pub let host_cap_offscreen_surface : UInt32
 pub let host_cap_r8_icon_atlas : UInt32
 
 pub let host_cap_rounded_clip : UInt32
+
+pub let host_cap_shadow : UInt32
 
 pub let host_cap_strokes : UInt32
 
@@ -1342,10 +1346,7 @@ pub(all) struct PaintPatch {
   fields : UInt32
   bg : @nativebit.Color
   border_color : @nativebit.Color
-  shadow_color : @nativebit.Color
-  shadow_blur_pt : Float
-  shadow_offset_x_pt : Float
-  shadow_offset_y_pt : Float
+  shadows : ReadOnlyArray[Shadow]
   opacity : Float
   outline_width_pt : Float
   outline_color : @nativebit.Color
@@ -1357,19 +1358,16 @@ pub fn PaintPatch::border_color(Self, @nativebit.Color) -> Self
 pub fn PaintPatch::new() -> Self
 pub fn PaintPatch::opacity(Self, Float) -> Self
 pub fn PaintPatch::outline(Self, Float, @nativebit.Color, offset_pt? : Float) -> Self
-pub fn PaintPatch::shadow(Self, @nativebit.Color, Float, offset_x_pt? : Float, offset_y_pt? : Float) -> Self
+pub fn PaintPatch::shadows(Self, ReadOnlyArray[Shadow]) -> Self
 pub fn PaintPatch::text_color(Self, @nativebit.Color) -> Self
 
-#derive(Eq, @debug.Debug)
+#derive(@debug.Debug)
 pub(all) struct PaintProps {
   has_quad : Bool
   bg : @nativebit.Color
   border_color : @nativebit.Color
   radius : @nativebit.Corners
-  shadow_color : @nativebit.Color
-  shadow_blur_pt : Float
-  shadow_offset_x_pt : Float
-  shadow_offset_y_pt : Float
+  shadows : ReadOnlyArray[Shadow]
   opacity : Float
   outline_width_pt : Float
   outline_color : @nativebit.Color
@@ -1378,16 +1376,14 @@ pub(all) struct PaintProps {
   text_color : @nativebit.Color
 }
 pub fn PaintProps::default() -> Self
+pub impl Eq for PaintProps
 
 #derive(Eq, @debug.Debug)
 pub(all) struct PaintStyle {
   bg : @nativebit.Color
   border_color : @nativebit.Color
   radius : @nativebit.Corners
-  shadow_color : @nativebit.Color
-  shadow_blur_pt : Float
-  shadow_offset_x_pt : Float
-  shadow_offset_y_pt : Float
+  shadows : ReadOnlyArray[Shadow]
   opacity : Float
   fill : BoxFill
   backdrop_blur_pt : Float
@@ -1741,6 +1737,17 @@ pub(all) enum ScrollPhase {
 }
 
 #derive(Eq, @debug.Debug)
+pub struct Shadow {
+  color : @nativebit.Color
+  blur_pt : Float
+  offset_x_pt : Float
+  offset_y_pt : Float
+  spread_pt : Float
+  inset : Bool
+}
+pub fn Shadow::new(@nativebit.Color, blur_pt? : Float, offset_x_pt? : Float, offset_y_pt? : Float, spread_pt? : Float, inset? : Bool) -> Self
+
+#derive(Eq, @debug.Debug)
 pub(all) struct ShapedLine {
   utf16_start : Int32
   utf16_len : Int32
@@ -1803,6 +1810,7 @@ pub(all) enum SidecarEntry {
   FillText(UInt32, FillShape, Array[(Float, @nativebit.Color)])
   Strokes(UInt32, StrokePlace, StrokeRun)
   BackdropBlur(UInt32, BackdropBlur)
+  ShadowLayer(UInt32, Float, Bool)
   Turn(UInt32, PacketTurn)
 }
 

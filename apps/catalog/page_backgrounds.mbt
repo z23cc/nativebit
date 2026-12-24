@@ -8,6 +8,7 @@ fn Demo::swatch(
   fill : (@widgets.Palette) -> @engine.BoxFill,
   key~ : UInt64 = 0UL,
   border~ : Float = 0.0,
+  shadows~ : ReadOnlyArray[@engine.Shadow] = [],
 ) -> @signal.NodeHandle {
   let ui = self.ui
   let cell = ui.surface(sc, row, layout={
@@ -31,6 +32,7 @@ fn Demo::swatch(
       border_color: p.border,
       radius: @nb.Corners::all(10.0),
       fill: fill(p),
+      shadows,
     },
   )
   self.note(sc, cell, () => name)
@@ -115,6 +117,25 @@ fn backgrounds_page(
         row,
         "Linear, 135°",
         p => ui.gradient(Linear(135.0, ends(p.accent, p.success))),
+        shadows=[
+          @engine.Shadow::new(
+            @nb.Color::rgba(255, 255, 255, 130),
+            inset=true,
+            spread_pt=1.0,
+          ),
+          @engine.Shadow::new(
+            @nb.Color::rgba(0, 0, 0, 100),
+            inset=true,
+            blur_pt=5.0,
+            offset_y_pt=-4.0,
+          ),
+          @engine.Shadow::new(
+            @nb.Color::rgba(0, 0, 0, 78),
+            blur_pt=5.0,
+            spread_pt=-2.0,
+            offset_y_pt=4.0,
+          ),
+        ],
         key=30601UL,
       )
       |> ignore
@@ -413,9 +434,13 @@ fn backgrounds_page(
         bg: p.bg_surface,
         border_color: blend(p.text_primary, 36),
         radius: @nb.Corners::all(14.0),
-        shadow_color: @nb.Color::rgba(0, 0, 0, 70),
-        shadow_blur_pt: 18.0,
-        shadow_offset_y_pt: 6.0,
+        shadows: [
+          @engine.Shadow::new(
+            @nb.Color::rgba(0, 0, 0, 70),
+            blur_pt=18.0,
+            offset_y_pt=6.0,
+          ),
+        ],
         backdrop_blur_pt: Float::from_double(sigma.get()),
         backdrop_tint: blend(p.bg_surface, 150),
       }

@@ -105,8 +105,7 @@ pub fn mount(blue : Double) -> Unit {
         ]),
       ),
       border_color: @nb.Color::rgb(255, 0, 0),
-      shadow_color: @nb.Color::rgb(0, 0, 0),
-      shadow_blur_pt: 4.0,
+      shadows: [@engine.Shadow::new(@nb.Color::rgb(0, 0, 0), blur_pt=4.0)],
     },
   )
   node.bind_layout(() => {

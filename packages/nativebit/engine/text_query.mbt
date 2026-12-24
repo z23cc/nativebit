@@ -76,7 +76,7 @@ pub fn Scene::text_range_at(
 
 ///|
 /// The start and the end of the visual line of a caret, and the side of `pos` that the caret is on:
-/// `Upstream` only at the end of a line that goes on in the next one.
+/// `Upstream` at a soft line end or on the trailing side of a bidi junction.
 pub fn Scene::text_line_at(
   self : Scene,
   id : StableId,
@@ -88,7 +88,17 @@ pub fn Scene::text_line_at(
   let lines = editable_visual_lines(self.texts[slot], sp, size)
   let (li, side) = resolve_caret_visual_line(lines, pos, affinity)
   let { utf16_start: start, utf16_len: length, .. } = lines[li]
-  Some((start, start + length, side))
+  Some(
+    (
+      start,
+      start + length,
+      if pos > start && pos < start + length {
+        affinity
+      } else {
+        side
+      },
+    ),
+  )
 }
 
 ///|
@@ -192,7 +202,8 @@ pub fn[T : TextLayoutPort] Scene::text_caret_rect(
   let ln = lines[li]
   let (top, bottom) = visual_line_band(lines, li)
   let at = pos.clamp(min=ln.utf16_start, max=ln.utf16_start + ln.utf16_len)
-  guard self.caret_x_in_box(shaper, slot, sp, lines, li, at) is Some(cx) else {
+  guard self.caret_x_in_box(shaper, slot, sp, lines, li, at, affinity)
+    is Some(cx) else {
     return None
   }
   Some(@nb.Rect::new(x + cx, y + top, 0.0, bottom - top))

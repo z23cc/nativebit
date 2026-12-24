@@ -60,7 +60,12 @@ pub(all) struct ShapedParagraph {
 ///|
 /// Whole-paragraph measurement, hit testing and resource lifetime.
 pub(open) trait TextLayoutPort {
-  /// A direction-aware window wraps the port only during layout.
+  /// A direction-aware window resolves both sides of a mixed-text boundary.
+  fn visual_x(Self, ShapedParagraph, String, Int32, Int32, CaretAffinity) -> Float? = _
+  fn visual_hit(Self, ShapedParagraph, String, Int32, Float) -> (
+    Int32,
+    CaretAffinity,
+  )? = _
   fn flow_box(Self, Scene, Int32, Bool) -> Unit = _
   fn flow_placement(Self, Int32, Placement) -> Placement = _
   fn font_epoch(Self) -> UInt32

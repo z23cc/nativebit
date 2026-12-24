@@ -234,6 +234,7 @@ pub fn DocView::line_end(Self, Bool, extends~ : Bool) -> Unit
 pub fn DocView::page(Self, Bool, extends~ : Bool) -> Unit
 pub fn DocView::reveal(Self) -> Unit
 pub fn DocView::take_focus(Self) -> Unit
+pub fn DocView::visual_step(Self, Bool, extends~ : Bool, edge? : Bool, word? : Bool) -> Bool
 pub fn DocView::watch_range(Self, NodeHandle, () -> (TextPoint, TextPoint)?) -> () -> @nativebit.Rect?
 
 #derive(Eq, @debug.Debug)

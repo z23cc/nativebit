@@ -8,6 +8,13 @@ priv struct Writing {
   mut window : () -> WritingDirection
   wrap : (&@engine.TextLayoutPort) -> &@engine.TextLayoutPort
   layer : (Scope, NodeHandle) -> Unit
+  navigate : (
+    &@engine.TextLayoutPort,
+    @engine.StableId,
+    @engine.TextEditState,
+    UInt32,
+    Bool,
+  ) -> @engine.TextEditState?
   physical : (Scope, NodeHandle) -> Scope
 }
 
@@ -28,12 +35,16 @@ fn SceneDriver::writing_state(self : SceneDriver) -> Writing {
     return state
   }
   let flow = @engine.WritingFlow::new(self.scene)
+  flow.enable_carets(@graphemes.next_boundary)
   let context : ContextKey[(() -> WritingDirection)?] = ContextKey::new(None)
   let state : Writing = {
     flow,
     context,
     window: () => Ltr,
     wrap: port => flow.port(port),
+    navigate: (port, id, state, sel, shift) => {
+      flow.visual_move(port, id, state, sel, shift)
+    },
     physical: (scope, root) => {
       let child = scope.child()
       child.provide(context, Some(() => Ltr))

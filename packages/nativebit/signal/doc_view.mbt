@@ -651,6 +651,9 @@ pub fn DocView::line_end(
   forward : Bool,
   extends~ : Bool,
 ) -> Unit {
+  if self.visual_step(forward, extends~, edge=true) {
+    return
+  }
   guard self.line_edge(forward) is Some(focus) else { return }
   // At a soft wrap the end of the line is not the start of the next one.
   let side : @engine.CaretAffinity = if forward { Upstream } else { Downstream }
@@ -815,4 +818,71 @@ fn DocView::paint(self : DocView, shaper : &@engine.TextLayoutPort) -> Unit {
       driver.vh,
     )
   }
+}
+
+///|
+pub fn DocView::visual_step(
+  self : DocView,
+  forward : Bool,
+  extends~ : Bool,
+  edge~ : Bool = false,
+  word~ : Bool = false,
+) -> Bool {
+  guard self.driver.writing is Some(w) &&
+    self.driver.text_shaper is Some(shaper) &&
+    self.caret(None) is Some((id, state)) else {
+    return false
+  }
+  let sel = if edge {
+    if forward {
+      @engine.sel_move_to_end_of_line
+    } else {
+      @engine.sel_move_to_beginning_of_line
+    }
+  } else if word {
+    if forward {
+      @engine.sel_move_word_right
+    } else {
+      @engine.sel_move_word_left
+    }
+  } else if forward {
+    @engine.sel_move_right
+  } else {
+    @engine.sel_move_left
+  }
+  let (anchor, focus) = (self.selection)()
+  guard (extends || edge || anchor.key == focus.key) &&
+    (w.navigate)(shaper, id, state, sel, extends) is Some(to) else {
+    return false
+  }
+  // Leaving a mixed line can mean leaving the block while the logical
+  // offset is still inside it. Enter the adjacent block at its visual edge.
+  if !edge && to == state {
+    let items = self.texts()
+    guard (items.index)(focus.key) is Some(i) else { return false }
+    let next = forward != (self.driver.direction(self.field.scope()) is Rtl)
+    let j = i + (if next { 1 } else { -1 })
+    guard j >= 0 && j < (items.count)() else { return true }
+    let key = (items.key)(j)
+    guard self.node(key) is Some(node) &&
+      self.driver.scene.text_of(node) is Some((text, _)) else {
+      return false
+    }
+    let at = if next { 0 } else { text.length() }
+    let start = { ..@engine.TextEditState::new(text~), anchor: at, focus: at, }
+    let line = if next {
+      @engine.sel_move_to_beginning_of_line
+    } else {
+      @engine.sel_move_to_end_of_line
+    }
+    let landing = (w.navigate)(shaper, node, start, line, false).unwrap_or(
+      start,
+    )
+    let point : TextPoint = { key, offset: landing.focus, }
+    self.put(if extends { anchor } else { point }, point, side=landing.affinity)
+    return true
+  }
+  let point = { ..focus, offset: to.focus, }
+  self.put(if extends { anchor } else { point }, point, side=to.affinity)
+  true
 }

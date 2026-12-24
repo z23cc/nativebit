@@ -539,6 +539,9 @@ fn RichView::step(
   extends~ : Bool,
   word~ : Bool = false,
 ) -> Unit {
+  if self.places.visual_step(forward, extends~, word~) {
+    return
+  }
   let doc = self.editor.doc
   let (anchor, focus) = self.editor.ends()
   let order = (pos : @richdoc.Pos) => {

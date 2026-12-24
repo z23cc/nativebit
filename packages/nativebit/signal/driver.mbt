@@ -763,6 +763,7 @@ fn[X : FramePoints] SceneDriver::stage_frame(
   // to be staged from a tree with no nodes awaiting removal.
   self.graph.drain_deferred() |> ignore
   guard self.has_live_root() else { return NoRoot }
+  let shaper = self.layout_port(shaper)
   self.text_shaper = Some(shaper)
   if self.text_fields > 0 {
     self.input_shaper = Some(shaper)

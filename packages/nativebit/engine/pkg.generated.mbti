@@ -2263,9 +2263,11 @@ pub fn WritingDirection::for_language(String) -> Self
 pub fn WritingDirection::offset(Self, Double, Double) -> Double
 
 type WritingFlow
+pub fn WritingFlow::enable_carets(Self, (String, Int32) -> Int32) -> Unit
 pub fn WritingFlow::new(Scene) -> Self
 pub fn WritingFlow::port(Self, &TextLayoutPort) -> &TextLayoutPort
 pub fn WritingFlow::set(Self, StableId?, WritingDirection?) -> Unit
+pub fn WritingFlow::visual_move(Self, &TextLayoutPort, StableId, TextEditState, UInt32, Bool) -> TextEditState?
 
 // Type aliases
 pub type FontResult = Result[FontFamily, FontError]
@@ -2318,6 +2320,8 @@ pub(open) trait SurfacePort {
 }
 
 pub(open) trait TextLayoutPort {
+  fn visual_x(Self, ShapedParagraph, String, Int32, Int32, CaretAffinity) -> Float? = _
+  fn visual_hit(Self, ShapedParagraph, String, Int32, Float) -> (Int32, CaretAffinity)? = _
   fn flow_box(Self, Scene, Int32, Bool) -> Unit = _
   fn flow_placement(Self, Int32, Placement) -> Placement = _
   fn font_epoch(Self) -> UInt32

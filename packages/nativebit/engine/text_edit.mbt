@@ -1,4 +1,5 @@
 ///|
+/// Upstream chooses the previous grapheme’s trailing edge at a bidi junction.
 /// Disambiguates visual line ownership when a caret sits on a soft-wrap boundary
 /// (`line[i].utf16_start + line[i].utf16_len == line[i + 1].utf16_start`).
 #derive(Eq, Debug)
@@ -885,8 +886,13 @@ fn[T : TextLayoutPort] Scene::caret_x_in_box(
   lines : Array[ShapedLine],
   li : Int32,
   at : Int32,
+  side : CaretAffinity,
 ) -> Float? {
-  let caret = caret_x_on_visual_line(shaper, sp, lines, li, at)
+  let caret = if shaper.visual_x(sp, self.texts[slot], li, at, side) is Some(x) {
+    Some(lines[li].x_pt + x)
+  } else {
+    caret_x_on_visual_line(shaper, sp, lines, li, at)
+  }
   guard caret is Some(x) && self.text_styles[slot].wrap else { return caret }
   let (_, _, _, _, pad_h, _) = box_edges(self.layouts[slot])
   let ln = lines[li]
@@ -922,6 +928,10 @@ pub fn[T : TextLayoutPort] hit_test_visual_text(
     }
   }
   let ln = lines[target_line]
+  if shaper.visual_hit(sp, text, target_line, local_x_pt - ln.x_pt)
+    is Some(found) {
+    return Some(found)
+  }
   let raw_off = if target_line >= sp.lines.length() {
     Some(ln.utf16_start)
   } else {

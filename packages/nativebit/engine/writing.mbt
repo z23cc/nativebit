@@ -101,11 +101,12 @@ struct WritingFlow {
   scene : Scene
   slots : Map[Int32, WritingSlot]
   mut base : WritingDirection?
+  mut visual : ((&TextLayoutPort, ShapedParagraph, String, Int32) -> VisualRow?)?
 }
 
 ///|
 pub fn WritingFlow::new(scene : Scene) -> WritingFlow {
-  { scene, slots: {}, base: None, }
+  { scene, slots: {}, base: None, visual: None, }
 }
 
 ///|

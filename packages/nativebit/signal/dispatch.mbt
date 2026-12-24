@@ -1202,9 +1202,13 @@ fn SceneDriver::apply_clipboard_chord(
 fn SceneDriver::apply_field_selector(
   self : SceneDriver,
   buffer : TextBuffer,
-  sel : UInt32,
+  ev : KeyInput,
 ) -> Bool {
-  guard @engine.is_visual_line_selector(sel) &&
+  let sel = ev.selector
+  guard (
+      @engine.is_visual_line_selector(sel) ||
+      (self.writing is Some(_) && is_navigation_selector(sel))
+    ) &&
     self.input_shaper is Some(shaper) else {
     return buffer.apply_unshaped_selector(sel)
   }
@@ -1232,7 +1236,22 @@ fn SceneDriver::apply_field_selector(
   }
   match laid_out {
     Some((shape, size)) =>
-      buffer.apply_shaped_selector(sel, shaper, Some(shape), size)
+      if self.writing is Some(w) &&
+        (w.navigate)(
+          shaper,
+          id,
+          buffer.state,
+          sel,
+          (ev.mods & @engine.mod_shift) != 0U,
+        )
+        is Some(next) {
+        buffer.install(next) |> ignore
+        true
+      } else if @engine.is_visual_line_selector(sel) {
+        buffer.apply_shaped_selector(sel, shaper, Some(shape), size)
+      } else {
+        buffer.apply_unshaped_selector(sel)
+      }
     // An invalidated font epoch must not turn a display-line deletion into
     // a hard-line deletion while a font table is being rebuilt.
     None => true
@@ -1492,7 +1511,7 @@ fn SceneDriver::apply_key_inner(
       let before = field_value_rev(f)
       let owned = self.edit_field(f, fr => {
         match fr {
-          Plain(b, _) => self.apply_field_selector(b, ev.selector)
+          Plain(b, _) => self.apply_field_selector(b, ev)
           Secret(s, _) => s.apply_selector(ev.selector)
           Doc(t, _) => (t.key)(ev)
         }

@@ -1057,6 +1057,15 @@ fn[X : FramePoints] SceneDriver::settle_submit(
     if replay {
       self.replay_held_input()
     }
+    // Revealing the dragged caret can scroll the field under a still pointer.
+    // Advance only on the geometry the host just accepted, after any queued Up.
+    if res is Accepted &&
+      self.pointer is Some({ text: Some(ts), .. }) &&
+      ts.edge &&
+      self.pointer_at is Some((x, y)) &&
+      !self.check_pointer() {
+      self.extend_text_selection(ts, x, y)
+    }
   }
 }
 

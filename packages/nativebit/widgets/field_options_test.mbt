@@ -82,3 +82,84 @@ test "growing field clamps lines and scrolls its last caret into view" {
   frame()
   assert_eq(height(), small)
 }
+
+///|
+test "dragging past a field edge keeps extending until release" {
+  let f = fx()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let frame = () => f.driver.frame(shaper) |> ignore
+  let b = @signal.TextBuffer::new(f.scope, initial="0123456789".repeat(30))
+  let n = f.ui.text_input(f.scope, f.root, 210UL, b, width=140.0)
+  frame()
+  let r = f.scene().abs_rect(n.id()).unwrap()
+  let y = r.y + r.h / 2
+  f.driver.push_pointer(r.x + 15, y, Down)
+  f.driver.push_pointer(r.x + r.w + 20, y, Move)
+  let first = b.selected_text().length()
+  assert_true(first > 0)
+  for _ in 0..<4 {
+    frame()
+  }
+  let more = b.selected_text().length()
+  assert_true(more > first, msg="\{first}, \{more}")
+  f.driver.push_pointer(r.x + r.w + 20, y, Up)
+  let last = b.selection()
+  for _ in 0..<3 {
+    frame()
+  }
+  assert_true(b.selection() == last)
+}
+
+///|
+test "dragging below a multiline field advances over more than one line" {
+  let f = fx()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let frame = () => f.driver.frame(shaper) |> ignore
+  let b = @signal.TextBuffer::new(
+    f.scope,
+    multiline=true,
+    initial="abc\n".repeat(40),
+  )
+  let n = f.ui.text_input(f.scope, f.root, 211UL, b)
+  f.ui.grow_lines(f.scope, n, min=2, max=3)
+  frame()
+  let r = f.scene().abs_rect(n.id()).unwrap()
+  let x = r.x + 13
+  f.driver.push_pointer(x, r.y + 13, Down)
+  f.driver.push_pointer(x, r.y + r.h + 10, Move)
+  let first = b.selected_text().length()
+  for _ in 0..<4 {
+    frame()
+  }
+  assert_true(b.selected_text().length() >= first + 8)
+  f.driver.push_pointer(x, r.y - 10, Move)
+  let back = b.selected_text().length()
+  for _ in 0..<4 {
+    frame()
+  }
+  assert_true(b.selected_text().length() < back)
+}
+
+///|
+test "ordinary fields undo on Ctrl+Z and stop editing when disabled" {
+  let f = fx()
+  let b = @signal.TextBuffer::new(f.scope)
+  let enabled = f.scope.signal(true)
+  let n = f.ui.text_input(f.scope, f.root, 212UL, b, enabled=() => enabled.get())
+  f.ui.grow_lines(f.scope, n, min=0, max=-1)
+  f.driver.set_primary_mod(@engine.mod_ctrl)
+  f.frame()
+  assert_true(f.scene().abs_rect(n.id()).unwrap().h > 0)
+  assert_true(f.driver.focus_id(n.id()))
+  f.driver.push_key(@signal.KeyInput::text("Hi")) |> ignore
+  let undo = @signal.KeyInput::chord(@engine.mod_ctrl, 'z')
+  assert_eq(f.driver.push_key(undo), L2)
+  assert_eq(b.text(), "")
+  let redo = @signal.KeyInput::chord(@engine.mod_ctrl | @engine.mod_shift, 'z')
+  assert_eq(f.driver.push_key(redo), L2)
+  assert_eq(b.text(), "Hi")
+  enabled.set(false)
+  f.frame()
+  f.driver.push_key(undo) |> ignore
+  assert_eq(b.text(), "Hi")
+}

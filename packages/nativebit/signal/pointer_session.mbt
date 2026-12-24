@@ -41,7 +41,7 @@ fn DragSession::move_to(self : DragSession, x : Float, y : Float) -> Unit {
 /// exact shown text its accepted geometry was read from, and where the frame
 /// of the press drew it. The session lives only while the buffer still shows
 /// that text. A zoom or a layout change under a still pointer selects
-/// nothing: only a wheel moves the text on for it.
+/// nothing inside the field. Wheel and edge scrolling advance the text.
 priv struct TextDragSession {
   id : @engine.StableId
   text : String
@@ -49,6 +49,7 @@ priv struct TextDragSession {
   mut at : @engine.NodeMap
   /// The frame `at` is from, by `accepted`.
   mut seen : Int32
+  mut edge : Bool
 }
 
 ///|
@@ -57,18 +58,21 @@ fn SceneDriver::text_drag(
   id : @engine.StableId,
   text : String,
 ) -> TextDragSession? {
-  self.scene.accepted_text(id).map(at => { id, text, at, seen: self.accepted, })
+  self.scene
+  .accepted_text(id)
+  .map(at => { id, text, at, seen: self.accepted, edge: false, })
 }
 
 ///|
-/// Where the press of `ts` finds its text: as at Down, or as the first frame after the last wheel
-/// shows it.
+/// The press geometry follows the wheel and the scrolling edge of a drag.
 fn SceneDriver::text_drag_at(
   self : SceneDriver,
   ts : TextDragSession,
 ) -> @engine.NodeMap {
-  if self.wheeled >= ts.seen &&
-    self.accepted > self.wheeled &&
+  if (
+      (ts.edge && self.accepted > ts.seen) ||
+      (self.wheeled >= ts.seen && self.accepted > self.wheeled)
+    ) &&
     self.scene.accepted_text(ts.id) is Some(at) {
     ts.at = at
     ts.seen = self.accepted
@@ -336,6 +340,8 @@ fn SceneDriver::apply_pointer_inner(
       if self.pointer is Some({ text: Some(ts), .. }) {
         guard !self.check_pointer() else { return }
         self.extend_text_selection(ts, x, y)
+        ts.edge = self.scene.accepted_node(ts.id) is Some(shown) &&
+          !shown.contains(x, y)
         return
       }
       guard self.pointer is Some({ drag: Some(ds), .. }) &&

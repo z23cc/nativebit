@@ -23,3 +23,124 @@ test "progress clamps its ratio and exposes one passive progress bar with a whol
   f.frame()
   assert_eq(f.ax_of(bar).value, "0%")
 }
+
+///|
+test "bar and circle clear stale percentages and stop moving when known" {
+  let f = fx()
+  let motion = @signal.WorkbenchExt::new(f.driver, host_caps=24U)
+  assert_true(motion.install())
+  let unknown = f.scope.signal(true)
+  let indeterminate = () => unknown.get()
+  let v = f.scope.signal((0.426 : Float))
+  f.ui.progress(
+    f.scope,
+    f.root,
+    2UL,
+    "Upload",
+    () => v.get(),
+    indeterminate~,
+    motion~,
+  )
+  |> ignore
+  f.ui.progress_circle(
+    f.scope,
+    f.root,
+    3UL,
+    "Download",
+    () => v.get(),
+    indeterminate~,
+    motion~,
+    text=() => "…",
+  )
+  |> ignore
+  for i in 0..<3 {
+    unknown.set(i != 1)
+    assert_true(skeleton_frame(f, caps=24U).length() > 0)
+    assert_eq(f.driver.ext_needs_frame(), i != 1)
+    let ax = ax_view(f.driver.encode_ax_packet_v7(1U).unwrap())
+    for rec in [ax[1], ax[2]] {
+      assert_eq(rec.role, 29U)
+      assert_eq(rec.row_index, if i == 1 { 4260 } else { -1 })
+      assert_eq(rec.value, if i == 1 { "43%" } else { "" })
+    }
+    assert_eq(ax.length(), 3)
+  }
+  motion.set_reduced_motion(true)
+  skeleton_frame(f, caps=24U) |> ignore
+  assert_false(f.driver.ext_needs_frame())
+  unknown.set(false)
+  v.set((1 : Float) / 0)
+  skeleton_frame(f, caps=24U) |> ignore
+  assert_eq(ax_view(f.driver.encode_ax_packet_v7(1U).unwrap())[2].value, "100%")
+  v.set((0 : Float) / 0)
+  skeleton_frame(f, caps=24U) |> ignore
+  assert_eq(ax_view(f.driver.encode_ax_packet_v7(1U).unwrap())[2].value, "0%")
+}
+
+///|
+test "a static spinner has a visible border, safe size and optional name" {
+  let f = fx()
+  assert_true(@signal.WorkbenchExt::new(f.driver, host_caps=24U).install())
+  let named = f.ui.spinner(
+    f.scope,
+    f.root,
+    key=2UL,
+    label="Loading",
+    size_pt=32,
+  )
+  for size in [(0 : Float) / 0, (1 : Float) / 0, -1] {
+    f.ui.spinner(f.scope, f.root, size_pt=size) |> ignore
+  }
+  let entries = skeleton_frame(f, caps=24U)
+  assert_eq(entries.length(), 4)
+  assert_true(entries[0] is FillBorder(_, _, _))
+  assert_false(f.driver.ext_needs_frame())
+  assert_eq(f.scene().abs_rect(named.id()).unwrap().w, 32)
+  let ax = ax_view(f.driver.encode_ax_packet_v7(1U).unwrap())
+  assert_eq(ax.length(), 2)
+  let rec = ax[1]
+  assert_eq((rec.role, rec.label, rec.row_index), (29U, "Loading", -1))
+}
+
+///|
+test "busy action stays focused at the same width and rejects all presses" {
+  let f = fx()
+  let active = f.scope.signal(false)
+  let enabled = f.scope.signal(true)
+  let mut n = 0
+  let row = f.ui.row(f.scope, f.root)
+  let b = f.ui.busy_button(
+    f.scope,
+    row,
+    2UL,
+    () => "Save",
+    () => active.get(),
+    () => {
+      n += 1
+      active.set(true)
+    },
+    enabled=() => enabled.get(),
+    busy_text="Saving",
+  )
+  f.frame()
+  let width = f.scene().abs_rect(b.id()).unwrap().w
+  f.press(@engine.vk_tab) |> ignore
+  f.press(@engine.vk_return) |> ignore
+  f.frame()
+  assert_true(f.is_focused(b))
+  assert_eq(f.scene().abs_rect(b.id()).unwrap().w, width)
+  assert_eq(f.ax_of(b).label, "Save, Saving")
+  f.press(@engine.vk_space) |> ignore
+  f.press(@engine.vk_return) |> ignore
+  f.click(b)
+  f.driver.push_ax_action(1, b.key()) |> ignore
+  assert_eq(n, 1)
+  active.set(false)
+  f.frame()
+  assert_eq(f.ax_of(b).label, "Save")
+  enabled.set(false)
+  f.frame()
+  assert_false(has(f.ax_of(b).flags, ax_press))
+  f.click(b)
+  assert_eq(n, 1)
+}

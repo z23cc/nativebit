@@ -5,6 +5,62 @@ fn feedback_page(
   page : @signal.NodeHandle,
 ) -> Unit {
   let ui = d.ui
+  d.section(
+    sc,
+    page,
+    "Progress",
+    "Toggle the estimate or start another upload.",
+    body => {
+      let motion = ui.driver.surface_ext()
+      let busy = sc.signal(true)
+      let unknown = () => busy.get()
+      let value = () => (0.64 : Float)
+      ui.progress(
+        sc,
+        body,
+        1350UL,
+        "Upload",
+        value,
+        indeterminate=unknown,
+        motion~,
+      )
+      |> ignore
+      let row = d.line(sc, body)
+      ui.progress_circle(
+        sc,
+        row,
+        1351UL,
+        "Upload",
+        value,
+        indeterminate=unknown,
+        motion~,
+        text=() => if busy.get() { "…" } else { "64%" },
+      )
+      |> ignore
+      ui.progress_circle(sc, row, 1352UL, "Download", value, text=() => "64%")
+      |> ignore
+      ui.spinner(sc, row, label="Refreshing", size_pt=28, motion~) |> ignore
+      let actions = d.line(sc, body)
+      ui.busy_button(
+        sc,
+        actions,
+        1353UL,
+        () => "Upload",
+        unknown,
+        () => busy.set(true),
+        motion~,
+      )
+      |> ignore
+      ui.button(
+        sc,
+        actions,
+        1354UL,
+        () => if busy.get() { "Show estimate" } else { "Hide estimate" },
+        () => busy.set(!busy.get()),
+      )
+      |> ignore
+    },
+  )
   let answer = sc.signal("No answer yet")
   d.section(sc, page, "Callout", "A note in the page.", body => {
     let tones : Array[(String, String, @widgets.Tone)] = [

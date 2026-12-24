@@ -24,7 +24,7 @@
 
 | 组件 | 状态 | 说明 |
 |---|---|---|
-| Button | 有 | `Ui::button`，四种表面和六种色调 |
+| Button | 有 | `Ui::button`，四种表面和六种色调。`busy_button` 忙时保留宽度和焦点，忽略重复操作，读屏名称附加 `busy_text` |
 | Toggle、Toggle group | 有 | `Ui::toggle`、`Ui::toggle_group` |
 | Link | 有 | `Ui::link`，段落里的链接用 `Ui::rich_text` |
 | Copy button | 有 | `Ui::copy_button`，按宿主回执显示结果 |
@@ -116,7 +116,7 @@
 
 | 组件 | 状态 | 说明 |
 |---|---|---|
-| Progress | 有 | `progress`，含不确定状态 |
+| Progress | 有 | `progress` 和 `progress_circle` 用 `indeterminate` 切换未知进度，此时读屏不报百分比。圆环可加居中文字。`spinner` 无名称时仅作装饰。传入 `motion` 才播放动画，减少动态效果时静止 |
 | Plot、Charts | 有 | [图表](charts.md)支持组合图形、双轴、键盘、提示和受控图例，见目录第 302 页 |
 | Image、GIF | 有 | `Ui::image` 支持 PNG、JPEG、WebP、GIF、SVG，按需解码、按预算缓存。Windows 的 WebP 依赖系统解码器，见[图片与画布](images.md) |
 | Canvas | 有 | `Ui::canvas` 按设备像素自绘，`graphics.drawing` 用点，数据变化时重画 |

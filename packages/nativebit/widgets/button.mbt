@@ -23,6 +23,26 @@ pub fn Ui::button(
   tone~ : Tone = Accent,
   layout~ : (@engine.LayoutStyle) -> @engine.LayoutStyle = identity_layout,
 ) -> @signal.NodeHandle {
+  self.button_body(
+    sc, parent, key, label, label, on_press, enabled, focusable, variant, tone, layout,
+  )
+}
+
+///|
+fn Ui::button_body(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+  label : () -> String,
+  ax_label : () -> String,
+  on_press : () -> Unit,
+  enabled : () -> Bool,
+  focusable : Bool,
+  variant : ControlVariant,
+  tone : Tone,
+  layout : (@engine.LayoutStyle) -> @engine.LayoutStyle,
+) -> @signal.NodeHandle {
   let node = self.add_box(sc, parent, key)
   // A surface without a border fills the control's whole size.
   let border : Float = if variant is (Ghost | Soft) { 0.0 } else { 1.0 }
@@ -57,6 +77,54 @@ pub fn Ui::button(
   |> ignore
   self.driver.set_ax_role(node, Some(Button)) |> ignore
   self.driver.set_ax_hidden(text, true) |> ignore
-  self.bind_ax_label(sc, node, label)
+  self.bind_ax_label(sc, node, ax_label)
+  node
+}
+
+///|
+/// Keeps focus and the label's width while busy. The accessible name includes
+/// busy_text because NBAX has no separate busy state.
+pub fn Ui::busy_button(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+  label : () -> String,
+  busy : () -> Bool,
+  on_press : () -> Unit,
+  enabled~ : () -> Bool = always,
+  primary~ : Bool = false,
+  focusable~ : Bool = true,
+  variant~ : ControlVariant = if primary { Solid } else { Outline },
+  tone~ : Tone = Accent,
+  layout~ : (@engine.LayoutStyle) -> @engine.LayoutStyle = identity_layout,
+  busy_text~ : String = "Busy",
+  motion? : @signal.WorkbenchExt,
+) -> @signal.NodeHandle {
+  let node = self.button_body(
+    sc,
+    parent,
+    key,
+    label,
+    () => if busy() { "\{label()}, \{busy_text}" } else { label() },
+    () => if enabled() && !busy() { on_press() },
+    enabled,
+    focusable,
+    variant,
+    tone,
+    base => {
+      let box = layout({ ..base, gap: 6, })
+      // Reserve the spinner and gap equally on both sides while idle.
+      let pad : Float = if busy() { 0 } else { (16 + box.gap) / 2 }
+      { ..box, pad_l: box.pad_l + pad, pad_r: box.pad_r + pad, }
+    },
+  )
+  @signal.show_in(sc, node, busy, s => {
+    self.new_spinner(s, part_key(key, 0x5350494EUL), 16, "", motion, colors=p => {
+      let style = p.control_style(variant, disabled=!enabled(), tone~)
+      let fg = style.foreground
+      (fg, mix_color(style.background.unwrap_or(p.bg_elevated), fg, 100))
+    })
+  })
   node
 }

@@ -845,7 +845,7 @@ fn TextRegion::press_down(self : TextRegion, x : Float, y : Float) -> Unit {
     return
   }
   let items = (self.items)()
-  guard self.point_at(items, x, y) is Some((i, offset, affinity)) else {
+  guard driver.text_point_at(items, x, y) is Some((i, offset, affinity)) else {
     return
   }
   let start = (from : SelectEnd, to : SelectEnd, unit : Int32) => {
@@ -859,8 +859,8 @@ fn TextRegion::press_down(self : TextRegion, x : Float, y : Float) -> Unit {
       last_x: x,
       last_y: y,
       dragging: false,
-      across: self.scroller(top, across=true),
-      down: self.scroller(top, across=false),
+      across: driver.scroller_around(top, across=true),
+      down: driver.scroller_around(top, across=false),
     })
   }
   let here = items.end_at(i, offset)
@@ -895,7 +895,9 @@ fn TextRegion::press_down(self : TextRegion, x : Float, y : Float) -> Unit {
     return
   }
   let unit = hook.clicks - 1
-  guard self.unit_at(items, x, y, unit) is Some((i, a, b)) else { return }
+  guard driver.text_unit_at(items, x, y, unit) is Some((i, a, b)) else {
+    return
+  }
   let (from, to) = (items.end_at(i, a), items.end_at(i, b))
   start(from, to, unit)
   self.put(from, to)
@@ -903,16 +905,16 @@ fn TextRegion::press_down(self : TextRegion, x : Float, y : Float) -> Unit {
 
 ///|
 /// The word or the paragraph under the point, and the item it is in.
-fn TextRegion::unit_at(
-  self : TextRegion,
+fn SceneDriver::text_unit_at(
+  self : SceneDriver,
   items : TextItems,
   x : Float,
   y : Float,
   unit : Int32,
 ) -> (Int32, Int32, Int32)? {
-  let scene = self.driver.scene
-  guard self.driver.text_shaper is Some(shaper) &&
-    self.nearest(items, x, y) is Some((i, id)) &&
+  let scene = self.scene
+  guard self.text_shaper is Some(shaper) &&
+    self.nearest_text(items, x, y) is Some((i, id)) &&
     scene.accepted_node(id) is Some({ map, .. }) else {
     return None
   }
@@ -926,7 +928,7 @@ fn TextRegion::unit_at(
 ///|
 /// Moves the focus of the selection to where the pointer of `p` is.
 fn TextRegion::drag_to(self : TextRegion, p : SelectPress) -> Unit {
-  let (x, y, beyond) = self.clamp_to_scrollers(p)
+  let (x, y, beyond) = self.driver.clamp_to_scrollers(p)
   if beyond != (0.0, 0.0) && !self.timer.is_pending() {
     self.timer.start(16)
   }
@@ -937,12 +939,14 @@ fn TextRegion::drag_to(self : TextRegion, p : SelectPress) -> Unit {
     return
   }
   if p.unit == 0 {
-    if self.point_at(items, x, y) is Some((i, offset, affinity)) {
+    if self.driver.text_point_at(items, x, y) is Some((i, offset, affinity)) {
       self.put(p.from, items.end_at(i, offset), affinity~)
     }
     return
   }
-  guard self.unit_at(items, x, y, p.unit) is Some((i, a, b)) else { return }
+  guard self.driver.text_unit_at(items, x, y, p.unit) is Some((i, a, b)) else {
+    return
+  }
   if (i, a) < from {
     self.put(p.to, items.end_at(i, a))
   } else {
@@ -959,8 +963,15 @@ fn TextRegion::autoscroll(self : TextRegion) -> Unit {
     self.driver.dragging() else {
     return
   }
+  self.driver.scroll_towards(p)
+  self.driver.graph.untrack(() => self.drag_to(p))
+}
+
+///|
+/// Scrolls what is around the press one step towards the pointer, the faster the further it is out.
+fn SceneDriver::scroll_towards(self : SceneDriver, p : SelectPress) -> Unit {
   let (_, _, (dx, dy)) = self.clamp_to_scrollers(p)
-  let scene = self.driver.scene
+  let scene = self.scene
   let step = (d : Float) => {
     let speed = (d.abs() * (0.3 : Float)).clamp(min=2.0, max=40.0).to_double()
     if d < 0.0 {
@@ -977,22 +988,20 @@ fn TextRegion::autoscroll(self : TextRegion) -> Unit {
   if scene.scroll_offset_d(p.down) is Some((sx, sy)) && dy != 0.0 {
     scene.apply_scroll_request(p.down, sx, sy + step(dy)) |> ignore
   }
-  self.driver.graph.untrack(() => self.drag_to(p))
 }
 
 ///|
 /// The pointer of `p` brought back to the edge of what still scrolls towards it, and how far past
 /// that edge it is.
-fn TextRegion::clamp_to_scrollers(
-  self : TextRegion,
+fn SceneDriver::clamp_to_scrollers(
+  self : SceneDriver,
   p : SelectPress,
 ) -> (Float, Float, (Float, Float)) {
-  let driver = self.driver
-  let scene = driver.scene
+  let scene = self.scene
   let none : Float = 0.0
   let edges = (id : @engine.StableId, across : Bool, at : Float, other : Float) => {
     guard scene.scroll_offset_d(id) is Some(offset) &&
-      driver.seen_rect(id) is Some(r) else {
+      self.seen_rect(id) is Some(r) else {
       return (at, none)
     }
     let limits = scene.scroll_limits(id)
@@ -1018,12 +1027,12 @@ fn TextRegion::clamp_to_scrollers(
 
 ///|
 /// The nearest box around `id` that has somewhere to scroll.
-fn TextRegion::scroller(
-  self : TextRegion,
+fn SceneDriver::scroller_around(
+  self : SceneDriver,
   id : @engine.StableId,
   across~ : Bool,
 ) -> @engine.StableId {
-  let scene = self.driver.scene
+  let scene = self.scene
   let found = Ref(@engine.StableId::invalid())
   scene.ax_live_is_hidden(id, p => {
     let id = engine_unpack(p)
@@ -1042,23 +1051,22 @@ fn TextRegion::scroller(
 /// The item whose text a point is for. A point in no text takes the nearest text on its row. When
 /// a text that ends above the point in another column is nearer, the point stays in that column.
 /// On no row it takes the vertically nearest text.
-fn TextRegion::nearest(
-  self : TextRegion,
+fn SceneDriver::nearest_text(
+  self : SceneDriver,
   items : TextItems,
   x : Float,
   y : Float,
 ) -> (Int32, @engine.StableId)? {
-  let driver = self.driver
   let mut row : (Float, (Int32, @engine.StableId), @nb.Rect)? = None
   let mut above : (Float, (Int32, @engine.StableId), @nb.Rect)? = None
   let mut any : (Float, Float, (Int32, @engine.StableId))? = None
   let shown = (items.shown)()
-  let top = driver.hit_accepted(x, y, false)
+  let top = self.hit_accepted(x, y, false)
   if shown.iter().find_first(item => item.1 == top) is Some(item) {
     return Some(item)
   }
   for item in shown {
-    guard driver.seen_rect(item.1) is Some(r) && r.h > 0.0 else { continue }
+    guard self.seen_rect(item.1) is Some(r) && r.h > 0.0 else { continue }
     let dx = (r.x - x).max(x - r.x - r.w).max(0.0)
     let dy = (r.y - y).max(y - r.y - r.h).max(0.0)
     if dx == 0.0 && dy == 0.0 {
@@ -1084,14 +1092,14 @@ fn TextRegion::nearest(
 
 ///|
 /// The place a point is for. Above the first text it is the start, and below the last one the end.
-fn TextRegion::point_at(
-  self : TextRegion,
+fn SceneDriver::text_point_at(
+  self : SceneDriver,
   items : TextItems,
   x : Float,
   y : Float,
 ) -> (Int32, Int32, @engine.CaretAffinity)? {
-  let scene = self.driver.scene
-  guard self.nearest(items, x, y) is Some((i, id)) &&
+  let scene = self.scene
+  guard self.nearest_text(items, x, y) is Some((i, id)) &&
     scene.accepted_node(id) is Some({ map, .. }) &&
     scene.abs_rect(id) is Some(r) else {
     return None
@@ -1104,7 +1112,7 @@ fn TextRegion::point_at(
   if i == (items.count)() - 1 && y > r.y + r.h {
     return Some((i, text.length(), Downstream))
   }
-  guard self.driver.text_shaper is Some(shaper) &&
+  guard self.text_shaper is Some(shaper) &&
     scene.text_caret_at(shaper, id, x, y) is Some((offset, affinity)) else {
     return None
   }
@@ -1219,21 +1227,21 @@ fn TextRegion::move_focus(self : TextRegion, step : SelectStep) -> Unit {
         next = (i, to, Downstream)
       }
       Line(forward) => {
-        let (to, x) = self.line_step(items, i, o, affinity, goal, forward)
+        let (to, x) = driver.line_step(items, i, o, affinity, goal, forward)
         next = to
         keep = x
       }
     }
     self.put(anchor, items.end_at(next.0, next.1), affinity=next.2, goal=keep)
-    self.reveal(items, next.0, next.1, next.2)
+    driver.reveal_text(items, next.0, next.1, next.2)
   })
 }
 
 ///|
 /// One line up or down on screen from offset `o` of item `i`, at the x it started from. Below the
 /// last line that is built it is the next item, and at the very end the end of the text.
-fn TextRegion::line_step(
-  self : TextRegion,
+fn SceneDriver::line_step(
+  self : SceneDriver,
   items : TextItems,
   i : Int32,
   o : Int32,
@@ -1241,12 +1249,12 @@ fn TextRegion::line_step(
   goal : Float?,
   forward : Bool,
 ) -> ((Int32, Int32, @engine.CaretAffinity), Float?) {
-  let scene = self.driver.scene
+  let scene = self.scene
   let shown = (items.shown)()
   let here = shown.iter().find_first(item => item.0 == i)
-  if self.driver.text_shaper is Some(shaper) &&
+  if self.text_shaper is Some(shaper) &&
     here is Some((_, id)) &&
-    self.driver.settled_node(id) is Some({ map, layout_rect: box, .. }) &&
+    self.settled_node(id) is Some({ map, layout_rect: box, .. }) &&
     scene.text_caret_rect(shaper, id, o, affinity~) is Some(at) {
     let x = goal.unwrap_or(at.x - box.x)
     let y = if forward { at.y + at.h + 0.5 } else { at.y - 0.5 }
@@ -1259,7 +1267,7 @@ fn TextRegion::line_step(
     // From here on in the window, which is what the texts have in common.
     let line = map.map_rect(@nb.Rect::new(box.x + x, at.y, 0.0, at.h))
     if self.next_text(shown, id, line, forward) is Some(((j, id), r)) &&
-      self.driver.settled_node(id) is Some({ map, layout_rect: box, .. }) {
+      self.settled_node(id) is Some({ map, layout_rect: box, .. }) {
       let (x, y) = map.unmap_point(
         line.x,
         if forward {
@@ -1299,14 +1307,14 @@ fn TextRegion::line_step(
 /// The text that the line after (or before) `line` of the text `id` is in: in the nearest row past
 /// it the one closest to the x of `line`. What stands beside the text, as the next cell or the next
 /// column does, is never it. With the text its rectangle in the window.
-fn TextRegion::next_text(
-  self : TextRegion,
+fn SceneDriver::next_text(
+  self : SceneDriver,
   shown : Array[(Int32, @engine.StableId)],
   id : @engine.StableId,
   line : @nb.Rect,
   forward : Bool,
 ) -> ((Int32, @engine.StableId), @nb.Rect)? {
-  let scene = self.driver.scene
+  let scene = self.scene
   let centre = line.y + line.h * 0.5
   let past : Array[((Int32, @engine.StableId), @nb.Rect)] = []
   let mut nearest : @nb.Rect? = None
@@ -1337,12 +1345,12 @@ fn TextRegion::next_text(
 
 ///|
 /// Whether two texts are in boxes that stand side by side, looked at where their ancestors part.
-fn TextRegion::is_beside(
-  self : TextRegion,
+fn SceneDriver::is_beside(
+  self : SceneDriver,
   a : @engine.StableId,
   b : @engine.StableId,
 ) -> Bool {
-  let scene = self.driver.scene
+  let scene = self.scene
   let around : Map[UInt64, @engine.StableId] = Map([])
   let mut below = a
   scene.ax_live_is_hidden(a, p => {
@@ -1376,24 +1384,24 @@ fn share_height(a : @nb.Rect, b : @nb.Rect) -> Bool {
 ///|
 /// Moves what is around the caret at offset `o` of item `i` until it is in sight, from the inside
 /// out: a scroll area by its offset, and whoever listens to `SceneDriver::on_reveal` by its handler.
-fn TextRegion::reveal(
-  self : TextRegion,
+fn SceneDriver::reveal_text(
+  self : SceneDriver,
   items : TextItems,
   i : Int32,
   o : Int32,
   affinity : @engine.CaretAffinity,
 ) -> Unit {
-  let scene = self.driver.scene
+  let scene = self.scene
   guard (items.shown)().iter().find_first(item => item.0 == i) is Some((_, id)) else {
     (items.reveal)(i)
     return
   }
-  guard self.driver.text_shaper is Some(shaper) &&
-    self.driver.settled_node(id) is Some({ map, .. }) &&
+  guard self.text_shaper is Some(shaper) &&
+    self.settled_node(id) is Some({ map, .. }) &&
     scene.text_caret_rect(shaper, id, o, affinity~) is Some(caret) else {
     return
   }
-  let hook = match self.driver.watch_ctl {
+  let hook = match self.watch_ctl {
     Some({ reveal: Some(hook), .. }) => {
       hook.selection_shown = true
       Some(hook)
@@ -1405,7 +1413,7 @@ fn TextRegion::reveal(
     let around = engine_unpack(p)
     if scene.scroll_limits(around) != (0.0, 0.0) &&
       scene.scroll_offset_d(around) is Some((sx, sy)) &&
-      self.driver.settled_node(around) is Some({ map, window_rect: box, .. }) {
+      self.settled_node(around) is Some({ map, window_rect: box, .. }) {
       let by = (start : Float, length : Float, view : Float) => {
         scroll_delta(
           start.to_double(),
@@ -1429,7 +1437,7 @@ fn TextRegion::reveal(
         )
       }
     }
-    if hook is Some(h) && self.driver.reveal_at(h, around, at) is Some(moved) {
+    if hook is Some(h) && self.reveal_at(h, around, at) is Some(moved) {
       at = moved
     }
     false

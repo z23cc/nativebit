@@ -25,3 +25,4 @@ for reader, result in (("PDFium", bytes(bitmap.buffer)), ("PDFKit", Path("_build
     large = sum(x > 40 for x in error)/len(error)
     print(reader, "mean channel error", mean, "fraction over 40", large)
     assert mean < 2 and large < .015
+assert "Alive" in pdf.PdfDocument("_build/numbers.pdf")[0].get_textpage().get_text_bounded()

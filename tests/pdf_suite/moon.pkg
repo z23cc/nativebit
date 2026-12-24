@@ -3,6 +3,7 @@ import {
   "moonbitlang/core/env",
   "z23cc/nativebit" @nb,
   "z23cc/nativebit/pdf",
+  "z23cc/nativebit/engine",
   "z23cc/nativebit/vector",
   "z23cc/nativebit/platform/outline",
 }

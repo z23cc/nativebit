@@ -61,7 +61,9 @@ pub fn PdfDocument::page(
   w : Float,
   h : Float,
 ) -> Page raise PdfError {
-  guard w > 0 && h > 0 && w <= 14400 && h <= 14400 else { raise InvalidPage }
+  guard w >= 0.001 && h >= 0.001 && w <= 14400 && h <= 14400 else {
+    raise InvalidPage
+  }
   guard doc.pages.length() < 256 else { raise Limit }
   let p = { w, h, fonts: doc.fonts, marks: [], outlines: doc.outlines, }
   doc.pages.push(p)
@@ -70,6 +72,7 @@ pub fn PdfDocument::page(
 
 ///|
 fn num(x : Double) -> String {
+  guard x.is_finite() else { return "!" }
   let n = (x.clamp(min=-2000000, max=2000000) * 1000).round().to_int()
   if n % 1000 == 0 {
     return (n / 1000).to_string()
@@ -94,8 +97,9 @@ fn path_data(p : @vector.Path) -> String {
 
 ///|
 pub fn Page::path(p : Page, shape : @vector.Path, color : @nb.Color) -> Unit {
-  if color.a() > 0 {
-    p.marks.push(Shape(path_data(shape), color))
+  let data = path_data(shape)
+  if color.a() > 0 && !data.contains("!") {
+    p.marks.push(Shape(data, color))
   }
 }
 
@@ -105,6 +109,7 @@ pub fn Page::image(
   rect : @nb.Rect,
   pixels : @engine.PixelBuffer,
 ) -> Unit {
+  guard (rect.x + rect.y + rect.w + rect.h).is_finite() else { return }
   let b = @engine.PixelBuffer::from_pixels(
     pixels.width_px,
     pixels.height_px,
@@ -125,12 +130,14 @@ pub fn Page::link(
     !url.iter().any(c => c.to_int() <= 32 || c == '\\') else {
     raise InvalidLink
   }
+  guard (rect.x + rect.y + rect.w + rect.h).is_finite() else { return }
   p.marks.push(Link(rect, url))
 }
 
 ///|
 pub fn Page::clip(p : Page, r : @nb.Rect) -> Unit {
-  p.marks.push(Clip("\{r.x} \{r.y} \{r.w} \{r.h} re "))
+  let re = [r.x, r.y, r.w, r.h].map(n => num(n.to_double())).join(" ")
+  p.marks.push(Clip(re + " re "))
 }
 
 ///|
@@ -149,7 +156,7 @@ pub fn Page::text(
   format~ : @engine.TextFormat = @engine.TextFormat::plain(),
   rtl~ : Bool = false,
 ) -> Double raise PdfError {
-  if text.is_empty() {
+  if text.is_empty() || !(x + baseline + size).is_finite() {
     return 0
   }
   let weight = match format.weight() {
@@ -196,6 +203,9 @@ pub fn Page::text(
       dx
     let chars = text[at:next[at]].to_owned()
     let glyph = (chars, path_data(path), size, adv)
+    guard !glyph.1.contains("!") && adv.is_finite() else {
+      raise MissingResource
+    }
     let ids = p.fonts.ids
     if !ids.contains(glyph) {
       guard ids.length() < 8160 else { raise Limit }

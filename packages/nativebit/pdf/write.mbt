@@ -133,13 +133,16 @@ pub fn PdfDocument::finish(doc : PdfDocument) -> PreparedPdf raise PdfError {
     let content = @buffer.Buffer()
     let links = StringBuilder()
     let mut depth = 0
-    content.write_utf8("1 0 0 -1 0 \{page.h} cm\n")
+    content.write_utf8("1 0 0 -1 0 \{num((page.h).to_double())} cm\n")
     for m in page.marks {
       match m {
         Shape(path, c) => content.write_utf8(paint(c) + path + "f\n")
         Clip(path) => {
           depth += 1
-          content.write_utf8("q " + path + "W n\n")
+          content.write_utf8("q\n")
+          if !path.contains("!") {
+            content.write_utf8(path + "W n\n")
+          }
         }
         Pop => {
           depth -= 1
@@ -167,7 +170,7 @@ pub fn PdfDocument::finish(doc : PdfDocument) -> PreparedPdf raise PdfError {
           let name = "/I\{w.offsets.length()}"
           images.write_string(name + " " + w.image(b))
           content.write_utf8(
-            "q \{paint(@nb.Color::rgb(0,0,0))}\{r.w} 0 0 -\{r.h} \{r.x} \{r.y+r.h} cm \{name} Do Q\n",
+            "q \{paint(@nb.Color::rgb(0,0,0))}\{num((r.w).to_double())} 0 0 \{num((-r.h).to_double())} \{num((r.x).to_double())} \{num((r.y+r.h).to_double())} cm \{name} Do Q\n",
           )
         }
         Link(r, url) => {
@@ -179,7 +182,7 @@ pub fn PdfDocument::finish(doc : PdfDocument) -> PreparedPdf raise PdfError {
             .join("")
           links.write_string(
             w.put(
-              "<</Type /Annot /Subtype /Link /Rect [\{r.x} \{top-r.h} \{r.x+r.w} \{top}] /Border [0 0 0] /A <</S /URI /URI <\{uri}>>>>>",
+              "<</Type /Annot /Subtype /Link /Rect [\{num((r.x).to_double())} \{num((top-r.h).to_double())} \{num((r.x+r.w).to_double())} \{num((top).to_double())}] /Border [0 0 0] /A <</S /URI /URI <\{uri}>>>>>",
             ) +
             " ",
           )
@@ -195,7 +198,7 @@ pub fn PdfDocument::finish(doc : PdfDocument) -> PreparedPdf raise PdfError {
     let stream = w.put("", stream=content.to_bytes())
     kids.write_string(
       w.put(
-        "<</Type /Page /Parent \{pages} /MediaBox [0 0 \{page.w} \{page.h}] /Contents \{stream} /Annots [\{links.to_string()}]>>",
+        "<</Type /Page /Parent \{pages} /MediaBox [0 0 \{num((page.w).to_double())} \{num((page.h).to_double())}] /Contents \{stream} /Annots [\{links.to_string()}]>>",
       ) +
       " ",
     )

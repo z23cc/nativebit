@@ -33,6 +33,27 @@ async fn main {
     "_build/sample.bgra",
     Bytes::from_array(bg.bytes.iter().collect()),
   )
+  let bad = @pdf.PdfDocument::new(@outline.system_outlines)
+  let sample = bad.page(100, 100)
+  let px = @engine.PixelBuffer::new(1, 1).unwrap()
+  for v in [0.0000001F, 0.0F / 0.0F, 1.0F / 0.0F] {
+    let r : @nb.Rect = { x: v, y: v, w: 2, h: 2, }
+    sample.clip(r)
+    sample.image(r, px)
+    sample.restore()
+    sample.link(r, "https://example.org/")
+    let vec = @vector.Path::new()
+    vec.move_to(v.to_double(), 0)
+    vec.line_to(0, v.to_double())
+    sample.path(vec, black)
+    sample.text("x", v.to_double(), v.to_double(), 12, black) |> ignore
+  }
+  sample.text("Alive", 10, 50, 12, black) |> ignore
+  let bytes = bad.finish().bytes
+  for token in [b"NaN", b"Infinity", b"e-7", b"e-07"] {
+    assert_true(bytes.find(token) is None)
+  }
+  @fs.write_binary("_build/numbers.pdf", bytes)
   let start = @env.now()
   let book = @pdf.PdfDocument::new(@outline.system_outlines)
   for _ in 0..<100 {

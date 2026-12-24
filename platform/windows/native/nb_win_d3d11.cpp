@@ -813,9 +813,15 @@ bool make_device(NbWinD3D11State &state, bool warp) {
   const auto driver = warp ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_HARDWARE;
   constexpr auto level = D3D_FEATURE_LEVEL_11_0;
   state.warp = warp;
-  return SUCCEEDED(D3D11CreateDevice(nullptr, driver, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                                     &level, 1, D3D11_SDK_VERSION, state.device.GetAddressOf(),
-                                     nullptr, state.context.GetAddressOf()));
+  auto create = [&](UINT flags) {
+    return SUCCEEDED(D3D11CreateDevice(nullptr, driver, nullptr, flags, &level, 1,
+        D3D11_SDK_VERSION, state.device.ReleaseAndGetAddressOf(), nullptr,
+        state.context.ReleaseAndGetAddressOf()));
+  };
+  // MFCreateDXGIDeviceManager expects video support. Older display drivers
+  // must still be able to open an ordinary window.
+  return create(D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT) ||
+         create(D3D11_CREATE_DEVICE_BGRA_SUPPORT);
 }
 
 bool mark_device_result(NbWinAppContext *app, HRESULT hr) {

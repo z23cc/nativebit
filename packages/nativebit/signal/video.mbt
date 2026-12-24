@@ -50,6 +50,7 @@ pub(all) struct VideoSample {
   duration : Double
   completed : Int32
   frame : Bool
+  network_wait : Bool
   buffering : Bool
   ended : Bool
   error : VideoError?
@@ -137,6 +138,7 @@ priv struct VideoView {
   mut active : Bool
   mut last : UInt64?
   mut progress : UInt64
+  mut waiting : (UInt64, Int32)?
 }
 
 ///|
@@ -157,6 +159,7 @@ fn VideoView::control(v : VideoView, play : Bool) -> Unit {
 
 ///|
 fn VideoView::suspend(v : VideoView) -> Unit {
+  v.waiting = None
   v.active = false
   v.control(false)
 }
@@ -209,6 +212,7 @@ fn VideoView::step(v : VideoView, d : SceneDriver) -> Bool {
   v.active = true
   v.control(playing && v.pending is None)
   if v.pending is Some((n, t)) && n != v.issued {
+    v.waiting = None
     v.issued = n
     (p.seek)(n, if state.duration > 0.0 { t.min(state.duration) } else { t })
   }
@@ -217,7 +221,42 @@ fn VideoView::step(v : VideoView, d : SceneDriver) -> Bool {
   if tick.error is Some(e) {
     return v.fail(h, e)
   }
-  if v.pending is Some((n, _)) && (tick.completed != n || !tick.frame) {
+  let awaiting = v.pending is Some((n, _)) &&
+    (tick.completed != n || !tick.frame)
+  // Metadata and seek completion each buy one new interval. A running audio
+  // clock alone cannot establish that a first or requested video frame exists.
+  if awaiting ||
+    (
+      playing &&
+      !tick.frame &&
+      !tick.ended &&
+      (state.width == 0 || tick.time <= state.time)
+    ) {
+    let stage = (if tick.duration > 0.0 { 1 } else { 0 }) +
+      (if v.pending is Some((n, _)) && tick.completed == n { 2 } else { 0 })
+    if v.waiting is Some((since, old)) && old >= stage && d.frame_ns >= since {
+      let limit = if tick.network_wait {
+        60_000_000_000UL
+      } else {
+        10_000_000_000UL
+      }
+      if d.frame_ns - since >= limit {
+        return v.fail(
+          h,
+          if tick.network_wait {
+            Network
+          } else {
+            MissingDecoder
+          },
+        )
+      }
+    } else {
+      v.waiting = Some((d.frame_ns, stage))
+    }
+  } else {
+    v.waiting = None
+  }
+  if awaiting {
     return false
   }
   let size = (tick.width, tick.height)
@@ -317,6 +356,7 @@ pub fn SceneDriver::bind_video(
     active: false,
     last: None,
     progress: 0UL,
+    waiting: None,
   }
   let board = self.picture_board()
   let work : PictureWork = {

@@ -34,6 +34,7 @@ fn player_probe(clipped~ : Bool = false) -> PlayerProbe {
     time: 0.0,
     duration: 10.0,
     buffering: false,
+    network_wait: false,
     ended: false,
     completed: 0,
     frame: true,
@@ -275,4 +276,77 @@ test "a scrolled out video with a nonempty box never opens a player" {
   f.idle()
   assert_eq(f.polls.val, 0)
   assert_true(f.controls.is_empty())
+}
+
+///|
+test "a seek with no response or no decoded frame expires and stops polling" {
+  for completed in [0, 1] {
+    let f = player_probe()
+    f.wish.set({ ..f.wish.peek(), paused: true, })
+    f.video.seek(1.0) |> ignore
+    f.sample.val = { ..f.sample.val, frame: false, completed, }
+    f.tick(100UL)
+    f.tick(10099UL)
+    assert_true(f.video.state().error is None)
+    f.tick(10100UL)
+    assert_eq(f.video.state().error, Some(MissingDecoder))
+    assert_eq(f.video.state().completed, 0)
+    assert_eq(f.closes.val, 1)
+    f.idle()
+  }
+}
+
+///|
+test "metadata makes progress but a moving clock alone cannot replace a first frame" {
+  let f = player_probe()
+  f.wish.set({ ..f.wish.peek(), src: "/two.mp4", })
+  f.sample.val = { ..f.sample.val, generation: 2, frame: false, duration: 0.0, }
+  f.tick(100UL)
+  f.sample.val = { ..f.sample.val, duration: 120.0, }
+  f.tick(9100UL)
+  f.sample.val = { ..f.sample.val, time: 8.0, }
+  f.tick(18100UL)
+  assert_true(f.video.state().error is None)
+  f.sample.val = { ..f.sample.val, time: 9.0, }
+  f.tick(19100UL)
+  assert_eq(f.video.state().error, Some(MissingDecoder))
+  f.idle()
+}
+
+///|
+test "a new seek and resuming from hidden each start a fresh wait" {
+  let f = player_probe()
+  f.sample.val = { ..f.sample.val, frame: false, }
+  f.video.seek(2.0) |> ignore
+  f.tick(100UL)
+  let n = f.video.seek(3.0)
+  f.tick(9800UL)
+  f.tick(19000UL)
+  f.d.set_occluded(true)
+  f.d.set_occluded(false)
+  f.tick(100000UL)
+  assert_true(f.video.state().error is None)
+  f.sample.val = { ..f.sample.val, frame: true, completed: n, }
+  f.tick(109000UL)
+  assert_eq(f.video.state().completed, n)
+}
+
+///|
+test "a network wait allows sixty seconds and expires as a network error" {
+  let f = player_probe()
+  f.wish.set({ ..f.wish.peek(), src: "https://example.test/slow.mp4", })
+  f.sample.val = {
+    ..f.sample.val,
+    generation: 2,
+    frame: false,
+    buffering: true,
+    network_wait: true,
+  }
+  f.tick(100UL)
+  f.tick(60099UL)
+  assert_true(f.video.state().buffering)
+  assert_true(f.video.state().error is None)
+  f.tick(60100UL)
+  assert_eq(f.video.state().error, Some(Network))
+  f.idle()
 }

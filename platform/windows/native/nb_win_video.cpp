@@ -69,6 +69,7 @@ struct Player {
   int32_t request = 0, in_flight = 0, completed = 0;
   double target = 0;
   bool frame = false;
+  bool remote = false;
   ~Player() {
     if (engine) {
       engine->Shutdown();
@@ -109,6 +110,7 @@ extern "C" int64_t nb_video_open(int64_t app, const wchar_t *src, int32_t length
   }
   auto v = std::make_unique<Player>();
   if (FAILED(api.start(MF_VERSION, MFSTARTUP_FULL))) return 0;
+  v->remote = url.compare(0, 8, L"https://") == 0;
   v->platform = &api;
   v->app = app;
   v->events.Attach(new Notifications());
@@ -129,6 +131,8 @@ extern "C" int64_t nb_video_open(int64_t app, const wchar_t *src, int32_t length
       FAILED(CoCreateInstance(CLSID_MFMediaEngineClassFactory, nullptr, CLSCTX_INPROC_SERVER,
                               IID_PPV_ARGS(&factory))) ||
       FAILED(factory->CreateInstance(0, attrs.Get(), &v->engine))) return 0;
+  // A paused first seek must load more than just metadata.
+  v->engine->SetPreload(MF_MEDIA_ENGINE_PRELOAD_AUTOMATIC);
   BSTR source = SysAllocString(url.c_str());
   if (!source) return 0;
   HRESULT hr = v->engine->SetSource(source);
@@ -184,6 +188,7 @@ extern "C" int32_t nb_video_sample(int64_t h, double *out) {
   out[4] = v->completed;
   out[5] = v->frame && w && height && ready >= MF_MEDIA_ENGINE_READY_HAVE_CURRENT_DATA;
   out[6] = ready < MF_MEDIA_ENGINE_READY_HAVE_FUTURE_DATA;
+  if (out[6] && v->remote && e->GetNetworkState() == MF_MEDIA_ENGINE_NETWORK_LOADING) out[6] = 2;
   out[7] = e->IsEnded() != FALSE;
   return 0;
 }

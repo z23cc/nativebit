@@ -823,6 +823,7 @@ pub(all) struct VideoSample {
   duration : Double
   completed : Int32
   frame : Bool
+  network_wait : Bool
   buffering : Bool
   ended : Bool
   error : VideoError?

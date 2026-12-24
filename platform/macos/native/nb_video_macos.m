@@ -131,6 +131,8 @@ int32_t nb_video_sample(int64_t h, double *out) {
     out[4] = v.completed;
     out[6] = v.playing && (item.status != AVPlayerItemStatusReadyToPlay ||
                           v.player.timeControlStatus == AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate);
+    if (v.remote && (out[6] || item.status == AVPlayerItemStatusUnknown ||
+                     item.playbackBufferEmpty)) out[6] = 2;
     out[7] = v.ended || (duration > 0 && out[2] >= duration);
     out[5] = 0;
     if (v.request != v.completed || item.status != AVPlayerItemStatusReadyToPlay) return 0;

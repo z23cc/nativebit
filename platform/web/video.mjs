@@ -115,7 +115,9 @@ export function connectVideo(context) {
           case 4: return p.completed;
           case 5: return +(el.readyState >= 2 && !el.seeking && !doc.hidden &&
             (p.frame || (!el.requestVideoFrameCallback && p.shown !== el.currentTime)));
-          case 6: return +(el.readyState < 3);
+          case 6:
+            if (el.readyState >= 3) return 0;
+            return el.networkState === 2 && !el.src.startsWith("blob:") ? 2 : 1;
           case 7: return +el.ended;
           default: return p.error;
         }

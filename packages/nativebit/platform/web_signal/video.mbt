@@ -36,6 +36,7 @@ pub fn web_video() -> @signal.VideoPort {
             3 => Some(AutoplayBlocked)
             _ => Some(MissingDecoder)
           }
+          let wait = video_read(h, 6)
           @signal.VideoSample::{
             generation,
             width: video_read(h, 0).to_int(),
@@ -44,7 +45,8 @@ pub fn web_video() -> @signal.VideoPort {
             duration: video_read(h, 3),
             completed: video_read(h, 4).to_int(),
             frame: video_read(h, 5) != 0.0,
-            buffering: video_read(h, 6) != 0.0,
+            buffering: wait != 0.0,
+            network_wait: wait == 2.0,
             ended: video_read(h, 7) != 0.0,
             error,
           }

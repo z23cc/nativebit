@@ -32,8 +32,15 @@ struct Window {
   std::unique_ptr<Target> target;
   GLuint present = 0;
   GLsync fence = nullptr;
+  unsigned tick = 0, active[3]{};
+  float mouseX = 0, mouseY = 0;
+  std::set<guint> pressed;
+  void listen();
+  void process(const Key &);
+  void key(GtkEventControllerKey *,guint,guint,GdkModifierType,bool);
+  void pointer(GtkEventController *,unsigned,unsigned,float,float);
 #ifdef NB_LINUX_TEST
-  uint32_t samples[2]{};
+  uint32_t samples[2]{}, mismatches = 0;
 #endif
 
   Window(App *host, int width, int height) : app(host), id(host->nextWindow++), w(width), h(height) {}
@@ -58,6 +65,7 @@ struct Window {
       glDeleteProgram(present);
     }
     gtk_window_destroy(shell);
+    app->ledger.close(id);
   }
 
   void updateTitle() {
@@ -80,12 +88,14 @@ struct Window {
     h = y;
     scale = s;
     ++generation;
+    app->ledger.signal(id,4,w,h,scale);
   }
 
   static gboolean render(GtkGLArea *, GdkGLContext *context, Window *win) {
     auto &t = win->target;
     auto &gpu = win->app->device;
-    if (!t || !t->accepted || t->generation != gpu.generation ||
+    // A resize requests a render before the new viewport event has reached the driver.
+    if (!t || !t->accepted || t->w!=win->w || t->h!=win->h || t->generation != gpu.generation ||
         !gpu.desktop || !gdk_gl_context_is_shared(context,gpu.desktop)) return FALSE;
     if (!win->present) win->present = program(presentVertex,presentFragment);
     if (!win->present) return FALSE;
@@ -99,6 +109,10 @@ struct Window {
 #ifdef NB_LINUX_TEST
     GLint viewport[4];
     glGetIntegerv(GL_VIEWPORT,viewport);
+    if (viewport[2]!=t->w || viewport[3]!=t->h) {
+      ++win->mismatches;
+      std::fprintf(stderr,"viewport %dx%d for %dx%d frame\n",viewport[2],viewport[3],t->w,t->h);
+    }
     glReadPixels(1,viewport[3]-2,1,1,GL_RGBA,GL_UNSIGNED_BYTE,win->samples);
     glReadPixels(1,1,1,1,GL_RGBA,GL_UNSIGNED_BYTE,win->samples+1);
 #endif
@@ -125,7 +139,7 @@ struct Window {
     g_signal_connect(area,"resize",G_CALLBACK(+[](GtkGLArea *,int,int,Window *win) {
       win->resize();
     }),this);
-    g_signal_connect(shell,"close-request",G_CALLBACK(+[](GtkWindow *,Window *) { return TRUE; }),this);
+    listen();
     gtk_widget_realize(GTK_WIDGET(shell));
     auto surface = gtk_native_get_surface(GTK_NATIVE(shell));
     g_signal_connect_object(surface,"notify::scale",G_CALLBACK(+[](GObject *,GParamSpec *,GtkGLArea *area) {
@@ -255,5 +269,7 @@ int32_t nb_host_window_op(int64_t handle, uint32_t id, int op, double *v, const 
 }
 
 #ifdef NB_LINUX_TEST
+unsigned nb_test_mismatches(int64_t handle) { return window(handle)->mismatches; }
+unsigned nb_test_iterations(int64_t handle) { return reinterpret_cast<App *>(handle)->ledger.iterations; }
 uint32_t nb_test_presented(int64_t handle,int row) { return window(handle)->samples[row]; }
 #endif

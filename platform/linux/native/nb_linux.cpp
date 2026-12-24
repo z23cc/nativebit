@@ -1,4 +1,6 @@
 #include <gtk/gtk.h>
+#include <deque>
+#include <set>
 #include <unistd.h>
 #include <hb-ot.h>
 #include <pango/pangocairo.h>
@@ -229,8 +231,10 @@ struct Device : Textures {
   }
 };
 
+#include "nb_dispatch.h"
 struct Window;
 struct App {
+  Ledger ledger;
   uint32_t nextWindow = 1;
   std::map<uint32_t,Window *> windows;
   Device device;
@@ -577,7 +581,9 @@ void nb_host_app_destroy(int64_t handle) {
     nb_host_window_destroy(reinterpret_cast<int64_t>(app->windows.begin()->second));
 }
 uint32_t nb_host_app_caps(int64_t app) { return app ? caps : 0; }
-uint32_t nb_host_shell_caps(int64_t) { return NB_SHELLCAP_NONE; }
+uint32_t nb_host_shell_caps(int64_t app) {
+  return app ? NB_SHELLCAP_MULTI_WINDOW | NB_SHELLCAP_HOVER_POINTER : 0;
+}
 uint32_t nb_host_primary_mod(int64_t) { return NB_MOD_CTRL; }
 
 int64_t nb_host_offscreen_create(int64_t handle, int32_t w, int32_t h) {
@@ -622,6 +628,7 @@ uint32_t nb_host_offscreen_read_pixel(int64_t handle, int32_t x, int32_t y) {
 }
 
 #include "nb_window.inc"
+#include "nb_input.inc"
 #include "nb_surfaces.inc"
 #include "nb_text.inc"
 #include "nb_outline.inc"

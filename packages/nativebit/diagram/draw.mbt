@@ -383,6 +383,11 @@ fn Graph::diagram(
   let layers = self.layers()
   let styles = self.styles
   let pens = styles.resolve(self.index, layers, named)
+  for i, node in nodes {
+    if node.shape.open_label() && styles.labels.get(i) is Some(ink) {
+      styles.labels[i] = { ..ink, fill: None, color: None, }
+    }
+  }
   let grids = self.cells(texts)
   let place = (sizes : Array[(Double, Double)]) => {
     let items : Array[Item] = nodes.mapi((i, node) => {

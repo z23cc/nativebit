@@ -279,12 +279,37 @@ fn Ink::draw(
   out : Array[@engine.Stroke],
 ) -> Unit {
   let shape = node.shape
-  if self.fill is Some(color) && shape is (Slanted(_) | Flag) {
-    fill_sides(b, shape.corners(b), color, out)
-  }
-  let first_stroke = out.length()
+  let colors = self.palette(p)
+  let filled = !node.group &&
+    !shape.open_label() &&
+    shape is (Slanted(_) | Flag | Outline(_)) &&
+    shape.paint(colors, b).bg.a() == 0
+  let start = out.length()
+  let rim = if filled { [] } else { out }
   if !node.group {
-    shape.draw(b, self.palette(p), out)
+    shape.draw(b, colors, rim)
+  }
+  if filled {
+    fill_sides(
+      rim,
+      shape
+      is Outline(
+        "disk"
+        | "docs"
+        | "doc"
+        | "lin-doc"
+        | "tag-doc"
+        | "tape"
+        | "stack"
+        | "slope",
+      ),
+      colors.bg_input,
+      out,
+    )
+  }
+  let first_stroke = if filled { out.length() } else { start }
+  if filled {
+    out.append(rim)
   }
   guard self.dash is Some((dash, gap)) else { return }
   if !node.group &&
@@ -348,58 +373,78 @@ fn rounded(b : Box, r : Double, color : @nb.Color) -> Array[@engine.Stroke] {
 }
 
 ///|
-/// Each right triangle is two tapered strokes meeting at the midpoint of the hypotenuse.
+fn Shape::open_label(self : Shape) -> Bool {
+  self
+  is (Symbol(_) | Outline("brace" | "brace-r" | "braces" | "store" | "text"))
+}
+
+///|
+/// Sweep across the outside edges. Documents and disks are single intervals
+/// down a column, the other outlines along a row.
 fn fill_sides(
-  b : Box,
-  c : Array[(Double, Double)],
+  rim : Array[@engine.Stroke],
+  columns : Bool,
   color : @nb.Color,
   out : Array[@engine.Stroke],
 ) -> Unit {
-  let triangle = fn(x : Double, y : Double, u : Double, v : Double) {
-    let (a, m) = ((x + u) / 2, (y + v) / 2)
-    out.push(
-      @engine.Stroke::line(a, y, a, m, width=(u - x).abs(), color~).tapered(0),
-    )
-    out.push(
-      @engine.Stroke::line(x, m, a, m, width=(v - y).abs(), color~).tapered(0),
-    )
+  let axes = (x, y) => if columns { (x, y) } else { (y, x) }
+  let edges = []
+  let cuts = []
+  for s in rim {
+    let mut last = axes(s.x0, s.y0)
+    let dx = (s.x3 - s.x0) / 3
+    let dy = (s.y3 - s.y0) / 3
+    let line = s.x1 == s.x0 + dx &&
+      s.y1 == s.y0 + dy &&
+      s.x2 == s.x3 - dx &&
+      s.y2 == s.y3 - dy
+    let n = if line { 1 } else { 12 }
+    for i in 1..<=n {
+      let (x, y) = s.point_at(i.to_double() / n.to_double())
+      let (a, b) = last
+      let (c, d) = axes(x, y)
+      if (c - a).abs() > 0.001 {
+        edges.push((a, b, c, d))
+        cuts.push(a)
+        cuts.push(c)
+      }
+      last = (c, d)
+    }
   }
-  let hi = b.y + b.h
-  let left = if c.length() == 5 { c[4].0 } else { c[0].0.max(c[3].0) }
-  let right = c[1].0.min(c[2].0)
-  let m = b.y + b.h / 2
-  out.push(@engine.Stroke::line(left, m, right, m, width=b.h, color~))
-  if c.length() == 5 {
-    triangle(left, b.y, b.x, m)
-    triangle(left, hi, b.x, m)
-  } else {
-    triangle(
-      left,
-      if left == c[0].0 {
-        hi
-      } else {
-        b.y
-      },
-      b.x,
-      if left == c[0].0 {
-        b.y
-      } else {
-        hi
-      },
-    )
-    triangle(
-      right,
-      if right == c[1].0 {
-        hi
-      } else {
-        b.y
-      },
-      b.x + b.w,
-      if right == c[1].0 {
-        b.y
-      } else {
-        hi
-      },
-    )
+  cuts.sort()
+  for i in 1..<cuts.length() {
+    let (x, u) = (cuts[i - 1], cuts[i])
+    guard u - x > 0.001 else { continue }
+    let mut lo = 1.0e9
+    let mut hi = -1.0e9
+    let mut left = 1.0e9
+    let mut right = -1.0e9
+    for (a, b, c, d) in edges {
+      guard a.min(c) <= x && a.max(c) >= u else { continue }
+      let slope = (d - b) / (c - a)
+      let (y, v) = (b + (x - a) * slope, b + (u - a) * slope)
+      lo = lo.min(y)
+      hi = hi.max(y)
+      left = left.min(v)
+      right = right.max(v)
+    }
+    // A tapered stroke is symmetric. When the middle shifts, overlap
+    // two, one following each edge. Bleed half a pixel at shared seams.
+    let (m, n) = ((lo + hi) / 2, (left + right) / 2)
+    let band = (k : Double, w : Double, h : Double) => {
+      let (a, b) = axes(x - 0.4, k)
+      let (c, d) = axes(u + 0.4, k)
+      out.push(
+        @engine.Stroke::line(a, b, c, d, width=w.max(0), color~).tapered(
+          h.max(0),
+        ),
+      )
+    }
+    let k = m.min(n)
+    band(k, 2 * (k - lo), 2 * (k - left))
+    if (m - n).abs() > 0.001 {
+      let q = m.max(n)
+      band(q, 2 * (hi - q), 2 * (right - q))
+    }
   }
 }

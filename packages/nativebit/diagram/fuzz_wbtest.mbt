@@ -139,7 +139,7 @@ fn check_layout(g : Graph, source : String) -> Bool raise {
   for i, node in g.nodes {
     guard !node.group else { continue }
     let box = placed.boxes[at[i]]
-    node.shape.draw(box, palette, outlines)
+    g.styles.labels.get(i).unwrap_or(theme).draw(node, box, palette, outlines)
     let corners = node.shape.corners(box)
     for corner in corners {
       let (x, y) = corner

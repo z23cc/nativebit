@@ -419,7 +419,12 @@ function nowPlaying(win, wake) {
       return bits;
     } catch { clear(); return 0; }
   }
-  return { panel_send, panel_poll: () => pending?.shift() ?? -64, clear };
+  function panel_poll() {
+    const command = pending?.shift() ?? -64;
+    if (pending?.length) wake();
+    return command;
+  }
+  return { panel_send, panel_poll, clear };
 }
 
 function speechOutput(win, wake) {
@@ -428,7 +433,9 @@ function speechOutput(win, wake) {
     if (!active) return;
     const ended = active.done;
     active = null;
-    if (!ended) win.speechSynthesis.cancel();
+    const engine = win.speechSynthesis;
+    if (!ended) engine.cancel();
+    if (engine.paused) engine.resume();
   }
   return {close, imports: {
     speaker(i) {

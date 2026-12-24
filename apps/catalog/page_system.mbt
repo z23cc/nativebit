@@ -342,7 +342,7 @@ fn system_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
     |> ignore
     speech.step() |> ignore
     d.note(sc, body, () => line.get())
-    d.ui.button(sc, body, 31333UL, () => "Next word", () => {
+    d.ui.button(sc, d.line(sc, body), 31333UL, () => "Next word", () => {
       i.val = (i.val + 1) % 3
       speech.step() |> ignore
     })

@@ -207,14 +207,43 @@ test("panel releases targets, old commands and cover URLs on every owner change"
   assert.equal(poll(),-64);
   assert.equal(actions.get("pause"),null);
   actions.get("seekto")({seekTime: 1.75});
+  actions.get("play")();
+  assert.equal(wakes,3);
   assert.equal(poll(),1.75);
+  assert.equal(wakes,4);
+  assert.equal(poll(),-1);
+  assert.equal(poll(),-64);
   assert.deepEqual(frames.at(-1),{position:1, duration:3, playbackRate:1});
   assert.equal(session.playbackState,"paused");
   host.dispose();
   assert.equal(actions.get("play"),null);
   assert.equal(session.metadata,null);
   assert.equal(session.playbackState,"none");
-  assert.equal(wakes,2);
+  assert.equal(wakes,4);
+});
+
+test("stop and dispose cancel paused speech before resuming the page queue", () => {
+  const started = [];
+  const engine = {
+    paused: false,
+    speak(u) { this.current = u; if (!this.paused) started.push(u.text); },
+    pause() { this.paused = true; },
+    cancel() { this.current = null; },
+    resume() { this.paused = false; if (this.current) started.push(this.current.text); },
+  };
+  const win = {speechSynthesis:engine, SpeechSynthesisUtterance:class { constructor(text) { this.text = text; } }};
+  const doc = {defaultView:win,addEventListener(){},removeEventListener(){}};
+  const host = connectSound({canvas:{ownerDocument:doc},wake(){}});
+  const {say,speech_cmd:cmd} = host.imports;
+  const h = say("First","",1,1,1);
+  cmd(h,1);
+  cmd(h,3);
+  const next = say("Next","",1,1,1);
+  assert.deepEqual(started,["First","Next"]);
+  cmd(next,1);
+  host.dispose();
+  assert.equal(engine.paused,false);
+  assert.deepEqual(started,["First","Next"]);
 });
 
 test("speech uses real UTF-16 starts, derives missing ends and drops late events", () => {

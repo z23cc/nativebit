@@ -72,7 +72,7 @@ async function run(browser, forceTextarea) {
   assert.deepEqual(await paste(), [[["b", text]], true], "the other canvas still does");
 
   // Formatted text, as `write_html` has it for its own reader. It arrives once and unchanged.
-  const html = `<p data-whole="">a <strong>${forceTextarea}</strong></p><ul><li><input type="checkbox" checked disabled>b</li></ul>`;
+  const html = `<p data-nativebit="whole">a <strong>${forceTextarea}</strong></p><ul><li><input type="checkbox" checked disabled>b</li></ul>`;
   const words = "a " + forceTextarea;
   await page.evaluate(([text, html]) => {
     const { b } = inputs;

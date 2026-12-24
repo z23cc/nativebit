@@ -451,6 +451,84 @@ test "what is copied and pasted" {
 }
 
 ///|
+/// Each character of a document with its link, and each atom.
+fn contents(document : Document) -> Array[(Body?, Atom?, String, Link?)] {
+  let out = []
+  for block in document.blocks {
+    guard block.body.inlines() is Some(text) else {
+      out.push((Some(block.body), None, "", None))
+      continue
+    }
+    for run in text.runs {
+      for i in run.start..<run.end {
+        let unit = text.text[i:i + 1].to_owned()
+        out.push((None, run.atom, unit, run.style.link))
+      }
+    }
+  }
+  out
+}
+
+///|
+test "a paste at a caret loses nothing of the document" {
+  let dice = Dice(101UL)
+  let check = (slice : Slice, to : Editor) => {
+    guard to.selection() is Range(at, _) else { return }
+    let was = contents(to.document())
+    let i = to.blocks.find(at.text).unwrap()
+    let blocks = to.blocks.list[:i].iter().collect()
+    blocks.push(to.blocks.list[i].part(0, at.offset))
+    let before = contents({ blocks: ReadOnlyArray::from_array(blocks), })
+    let drawn = to.draw()
+    assert_true(to.now(Paste(slice)))
+    let now = contents(to.document())
+    let after = was.length() - before.length()
+    if now.length() < was.length() ||
+      now[:before.length()].to_owned() != before ||
+      now[now.length() - after:].to_owned() != was[before.length():].to_owned() {
+      fail("\n\{write_html(slice)}\ninto\n\{drawn}\nis\n\{to.draw()}")
+    }
+  }
+  let to = () => {
+    let html = "<p><img src='https://a.b/a.png'>Bud<a href='https://a.b'>get</a></p>"
+    let editor = Editor::new(read_html(html).document)
+    editor.pick((0, 0), (0, 0))
+    editor
+  }
+  let ends = [("a⏎``` ", (1, 0)), ("a⏎``` xy", (1, 1)), ("a⏎", (1, 0))]
+  for end in ends {
+    let from = played(end.0)
+    from.pick((0, 0), end.1)
+    check(from.copy(), to())
+    check(read_html(write_html(from.copy())).to_slice(), to())
+  }
+  for _ in 0..<3000 {
+    let from = Editor::new(dice.document(1 + dice.below(4)))
+    random_select(dice, from)
+    let slice = from.copy()
+    guard !slice.is_empty() else { continue }
+    let slice = if dice.below(2) == 0 {
+      slice
+    } else {
+      read_html(write_html(slice), allow=_ => true).to_slice()
+    }
+    let to = Editor::new(dice.document(1 + dice.below(3)))
+    let at = dice.pos(to.blocks)
+    to.select(at, at)
+    check(slice, to)
+  }
+}
+
+///|
+test "all of a document is closed, as it is without a copy" {
+  for keys in ["a⏎b", "a⏎", "a⏎``` ", "a⏎# ", "- a⏎", "a⏎---"] {
+    let editor = played(keys)
+    ignore(editor.now(SelectAll))
+    assert_eq((keys, editor.copy().closed), (keys, true))
+  }
+}
+
+///|
 test "a pasted item is not the item it was copied from" {
   let editor = played("- a⏎b")
   editor.pick((0, 0), (1, 1))

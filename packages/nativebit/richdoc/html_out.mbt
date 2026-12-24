@@ -28,7 +28,7 @@ pub fn write_html(slice : Slice) -> String {
   for i, block in blocks.list {
     let levels = outline[i]
     let ends = slice.closed && i > 0 && i == blocks.list.length() - 1
-    let item = if ends { "<li data-whole=\"\">" } else { "<li>" }
+    let item = if ends { "<li data-nativebit=\"whole\">" } else { "<li>" }
     let kept = if i > 0 { shared(blocks.list[i - 1], block) } else { 0 }
     while open.length() > kept + 1 {
       close()
@@ -93,11 +93,11 @@ pub fn write_html(slice : Slice) -> String {
       levels.is_empty() &&
       block.body is Paragraph(_)
     let mark = if starts || (ends && !first) {
-      " data-whole=\"\""
+      " data-nativebit=\"whole\""
     } else if block.body is Code(_, _) &&
       !slice.closed &&
       i == blocks.list.length() - 1 {
-      " data-open=\"\""
+      " data-nativebit=\"open\""
     } else {
       ""
     }

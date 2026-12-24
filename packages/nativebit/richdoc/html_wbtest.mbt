@@ -23,17 +23,25 @@ fn check_html(document : Document) -> Unit raise {
 test "HTML out" {
   let cases = [
     ("a", "a"),
-    ("a⏎b", "<p data-whole=\"\">a</p><p data-whole=\"\">b</p>"),
-    ("a⏎", "<p data-whole=\"\">a</p><p data-whole=\"\"><br></p>"),
+    (
+      "a⏎b", "<p data-nativebit=\"whole\">a</p><p data-nativebit=\"whole\">b</p>",
+    ),
+    (
+      "a⏎", "<p data-nativebit=\"whole\">a</p><p data-nativebit=\"whole\"><br></p>",
+    ),
     ("# a", "<h1>a</h1>"),
     (
-      "- a⏎b⏎⇥c", "<ul><li>a</li><li>b<ul><li data-whole=\"\">c</li></ul></li></ul>",
+      "- a⏎b⏎⇥c", "<ul><li>a</li><li>b<ul><li data-nativebit=\"whole\">c</li></ul></li></ul>",
     ),
-    ("3. a⏎b", "<ol start=\"3\"><li>a</li><li data-whole=\"\">b</li></ol>"),
     (
-      "[x] a⏎b", "<ul><li><input type=\"checkbox\" checked disabled>a</li><li data-whole=\"\"><input type=\"checkbox\" disabled>b</li></ul>",
+      "3. a⏎b", "<ol start=\"3\"><li>a</li><li data-nativebit=\"whole\">b</li></ol>",
     ),
-    ("> a⏎b", "<blockquote><p>a</p><p data-whole=\"\">b</p></blockquote>"),
+    (
+      "[x] a⏎b", "<ul><li><input type=\"checkbox\" checked disabled>a</li><li data-nativebit=\"whole\"><input type=\"checkbox\" disabled>b</li></ul>",
+    ),
+    (
+      "> a⏎b", "<blockquote><p>a</p><p data-nativebit=\"whole\">b</p></blockquote>",
+    ),
     ("a  b", "<span style=\"white-space: pre-wrap\">a  b</span>"),
     ("a<b>&", "a&lt;b&gt;&amp;"),
     ("a↵b", "a<br>b"),
@@ -215,6 +223,23 @@ test "the text after an open end goes on in it" {
     let (read, before, within) = case
     assert_eq(paste("xy←←", read), before)
     assert_eq(paste("xy←", read), within)
+  }
+}
+
+///|
+test "only a block that was copied here says that its end is open" {
+  for
+    case in [
+      ("<h2>a</h2><pre data-nativebit=\"open\">b</pre>", false),
+      ("<h2>a</h2><pre data-open=\"\">b</pre>", true),
+      ("<h2>a</h2><div data-nativebit=\"open\"></div><pre>b</pre>", true),
+      ("<h2>a</h2><p data-nativebit=\"open\"></p><pre>b</pre>", true),
+      ("<div data-nativebit=\"open\"><h2>a</h2><pre>b</pre></div>", true),
+      ("<h2>a</h2><ul><li data-nativebit=\"whole\">b</li></ul>", true),
+      ("<h2>a</h2><ul><li data-nativebit=\"whole\">b<li>c</ul>", false),
+      ("<h2>a</h2><p data-nativebit=\"\">b</p>", false),
+    ] {
+    assert_eq((case.0, read_html(case.0).to_slice().closed), case)
   }
 }
 

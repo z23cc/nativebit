@@ -95,6 +95,8 @@ priv struct HtmlOpen {
   lists : Int32
   /// How many blocks there were.
   blocks : Int32
+  /// What `write_html` says of its block, see `write_html_block`.
+  mut edge : String?
 }
 
 ///|
@@ -479,6 +481,7 @@ fn HtmlReader::push(self : HtmlReader, name : String) -> Bool {
     levels: self.levels.length(),
     lists: self.lists.length(),
     blocks: self.out.blocks.length(),
+    edge: None,
   })
   true
 }
@@ -560,16 +563,7 @@ fn HtmlReader::start_block(
   if !self.push(name) {
     return false
   }
-  let count = self.out.blocks.length()
-  if attributes.contains("data-open") {
-    self.out.end = (count + 1, false)
-  } else if attributes.contains("data-whole") {
-    if count == 0 {
-      self.out.whole = true
-    } else {
-      self.out.end = (count + 1, true)
-    }
-  }
+  self.open[self.open.length() - 1].edge = attributes.get("data-nativebit")
   match name {
     "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
       let level = HeadingLevel::of(name.code_unit_at(1).to_int() - '0')
@@ -676,7 +670,21 @@ fn HtmlReader::end(self : HtmlReader, name : String) -> Unit {
 /// Closes the innermost element.
 fn HtmlReader::pop(self : HtmlReader) -> Unit {
   guard self.open.pop() is Some(element) else { return }
-  let { name, before, levels, lists, blocks, } = element
+  self.close(element)
+  // One that gave no block of its own says nothing of any other.
+  let count = element.blocks + 1
+  guard self.out.blocks.length() == count else { return }
+  match element.edge {
+    Some("open") => self.out.end = (count, false)
+    Some("whole") if count == 1 => self.out.whole = true
+    Some("whole") => self.out.end = (count, true)
+    _ => ()
+  }
+}
+
+///|
+fn HtmlReader::close(self : HtmlReader, element : HtmlOpen) -> Unit {
+  let { name, before, levels, lists, blocks, .. } = element
   if self.code is Some((language, code, depth)) {
     if self.open.length() > depth {
       if is_html_block(name) {

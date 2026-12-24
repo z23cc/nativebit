@@ -823,8 +823,7 @@ pub fn Editor::copy(self : Editor) -> Slice {
     levels.is_empty() {
     Slice::text(text)
   } else {
-    let closed = span.to > 0 &&
-      span.to == last.extent() &&
+    let closed = span.to == last.extent() &&
       (span.from == 0 || last.body is Code(_, _))
     { head, blocks: ReadOnlyArray::from_array(blocks), closed, }
   }
@@ -888,7 +887,12 @@ fn Editor::paste(self : Editor, slice : Slice) -> Unit raise Stop {
   }
   let come = self.renewed(slice.blocks, block.levels[:around])
   let end = come[come.length() - 1]
-  let joins = !slice.closed && end.body.is_text()
+  // Code would lose the atoms, links and styles of the text behind it, which then stays a block.
+  let joins = !slice.closed &&
+    end.body.is_text() &&
+    !(end.body is Code(_, _) &&
+    block.body.inlines() is Some(text) &&
+    !text.slice(at, block.extent()).is_plain())
   let is_head = depth >= 0 && blocks.head_of(i, depth) == i
   let mut follows = true
   if whole && block.extent() == 0 {

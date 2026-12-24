@@ -337,3 +337,13 @@ test "the name on the node page follows a scroll and a zoom under a pointer that
   assert_true(shows(nothing))
   app.host().close() |> ignore
 }
+
+///|
+test "an edit replaces only its lines" {
+  let at = fn(first : Int32, last : Int32) -> @widgets.DiffRange {
+    { path: "f", side: After, first, last, }
+  }
+  assert_eq(put_lines("a\nb\nc\n", at(2, 2), "x\ny"), "a\nx\ny\nc\n")
+  assert_eq(put_lines("a\nb\nc\n", at(1, 2), ""), "c\n")
+  assert_eq(put_lines("a\nb", at(2, 2), "c"), "a\nc")
+}

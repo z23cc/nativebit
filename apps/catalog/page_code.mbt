@@ -101,6 +101,58 @@ fn Demo::review_card(
 }
 
 ///|
+/// The text with these lines replaced by `put`, or without them when `put` is empty.
+fn put_lines(text : String, at : @widgets.DiffRange, put : String) -> String {
+  let lines = text.split("\n").map(l => l.to_owned()).collect()
+  let middle = if put.is_empty() { [] } else { [put] }
+  [..lines[:at.first - 1], ..middle, ..lines[at.last:]].join("\n")
+}
+
+///|
+/// A small field for a few lines, in the place of a comment.
+fn Demo::edit_card(
+  self : Demo,
+  sc : @signal.Scope,
+  card : @signal.NodeHandle,
+  key : UInt64,
+  text : String,
+  done : (String?) -> Unit,
+) -> Unit {
+  let ui = self.ui
+  let draft = @signal.TextBuffer::new(sc, initial=text, multiline=true)
+  let style = () => {
+    ..@engine.TextStyle::default().with_family(Mono),
+    font_size_pt: 12.0,
+    color: ui.palette.get().text_primary,
+  }
+  let line = ui.surface(sc, card, layout={
+    ..@engine.LayoutStyle::default().with_w(Pct(100.0)),
+    direction: Row,
+    flex_shrink: 0.0,
+  })
+  let field = ui.driver
+    .mount_text_field(sc, line, key, draft, style=sc.graph().untrack(style), layout={
+      ..@engine.LayoutStyle::default().with_w(Pt(0.0)),
+      flex_grow: 1.0,
+      border_width: 1.0,
+      pad_l: 8.0,
+      pad_r: 8.0,
+      pad_t: 6.0,
+      pad_b: 6.0,
+    })
+    .unwrap()
+  field.bind_paint(() => Some(ui.palette.get().input_style().paint(6.0)))
+  sc.effect(() => field.scene().set_text_style(field.id(), style()) |> ignore)
+  ui.bind_focus_ring(field)
+  ui.driver.set_ax_label(field, "Edited lines") |> ignore
+  ui.driver.set_ax_role(field, Some(TextArea)) |> ignore
+  let row = self.line(sc, card)
+  ui.link(sc, row, ui.next_key(), () => "Apply", () => done(Some(draft.text())))
+  |> ignore
+  ui.link(sc, row, ui.next_key(), () => "Cancel", () => done(None)) |> ignore
+}
+
+///|
 fn diff_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
   let ui = d.ui
   let middle = "\n  retries: 3,\n  region: \"west\",\n  port: 443,\n  codec: \"json\",\n  keep_alive: true,\n  verify: true,\n  trace: false,\n  cache: true,\n  version: 2,\n"
@@ -118,7 +170,7 @@ fn diff_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
     sc,
     page,
     "Review changes",
-    "Select code to copy. Press or drag on the line numbers to pick lines, then comment on them, or accept or revert only those.",
+    "Select code to copy. Press or drag on the line numbers to pick lines, then comment on them, accept or revert only those, or edit the new ones.",
     body => {
       let bar = d.line(sc, body)
       let reset = Ref(() => ())
@@ -152,6 +204,13 @@ fn diff_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
         next += 1UL
         (go.val)(key)
       }
+      // One edit at a time. It ends when its lines change under it.
+      let edit : @signal.Signal[(UInt64, @widgets.DiffRange)?] = sc.signal(None)
+      let edit_lines = (at : @widgets.DiffRange) => {
+        edit.set(Some((next, at)))
+        next += 1UL
+        (go.val)(next - 1UL)
+      }
       // A thread goes where its line goes. On line 0 it is lost, and the page says so.
       let set_pair = (a : String, b : String) => {
         let before = @diff.compare(pair.peek().0, a)
@@ -161,6 +220,13 @@ fn diff_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
           let d = if at.side is Before { before } else { after }
           let line = d.follow(at.line - 1, at.line).map_or(0, to => to.1)
           t.place.set({ ..at, line, })
+        }
+        if edit.peek() is Some((key, at)) {
+          edit.set(
+            after
+            .follow(at.first - 1, at.last)
+            .map(to => (key, { ..at, first: to.0 + 1, last: to.1, })),
+          )
         }
         pair.set((a, b))
       }
@@ -177,8 +243,29 @@ fn diff_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
         context_lines=2,
         on_change=set_pair,
         open_lines=comment_on,
-        comments=() => threads.get().map(t => t.place.get()),
+        comments=() => {
+          let places = threads.get().map(t => t.place.get())
+          if edit.get() is Some((key, { path, side, last, .. })) {
+            places.push({ key, path, side, line: last, })
+          }
+          places
+        },
         comment=(owner, card, key) => {
+          if edit.peek() is Some((id, at)) && id == key {
+            let lines = pair.peek().1
+              .split("\n")
+              .map(l => l.to_owned())
+              .collect()
+            let text = lines[at.first - 1:at.last].join("\n")
+            d.edit_card(owner, card, key, text, put => {
+              let now = edit.peek()
+              edit.set(None)
+              if put is Some(put) && now is Some((_, at)) {
+                let (a, b) = pair.peek()
+                set_pair(a, put_lines(b, at, put))
+              }
+            })
+          }
           if threads.peek().iter().find_first(t => t.key == key) is Some(t) {
             d.review_card(owner, card, t, () => {
               threads.set(threads.peek().filter(t => t.key != key))
@@ -224,6 +311,9 @@ fn diff_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
       })
       |> ignore
       let picked = () => view.selected_lines() is Some(_)
+      let editable = () => {
+        edit.get() is None && view.selected_lines() is Some({ side: After, .. })
+      }
       ui.link(
         child,
         nav,
@@ -249,6 +339,15 @@ fn diff_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
         () => "Revert lines",
         () => view.revert_lines(),
         enabled=picked,
+      )
+      |> ignore
+      ui.link(
+        child,
+        nav,
+        4029UL,
+        () => "Edit lines",
+        () => if view.selected_lines() is Some(at) { edit_lines(at) },
+        enabled=editable,
       )
       |> ignore
       d.note(child, col, () => {

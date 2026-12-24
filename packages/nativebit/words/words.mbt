@@ -248,6 +248,11 @@ pub fn for_language(
         Cut => "剪切"
         Paste => "粘贴"
         BringAllToFront => "全部置于顶层"
+        Shortcuts => "键盘快捷键"
+        RecordKey => "录制"
+        ResetKey => "重置"
+        ReservedKey => "系统保留的快捷键"
+        KeyTaken(name) => "\{name} 已使用"
       }
     }
     if tag == "zh-hant" ||
@@ -491,6 +496,11 @@ pub fn for_language(
         Cut => "剪下"
         Paste => "貼上"
         BringAllToFront => "將此程式所有視窗移至最前"
+        Shortcuts => "鍵盤快速鍵"
+        RecordKey => "錄製"
+        ResetKey => "重設"
+        ReservedKey => "系統保留的快速鍵"
+        KeyTaken(name) => "\{name} 已使用"
       }
     }
     if tag == "ja" || tag.has_prefix("ja-") {
@@ -729,6 +739,11 @@ pub fn for_language(
         Cut => "カット"
         Paste => "ペースト"
         BringAllToFront => "すべてを手前に移動"
+        Shortcuts => "キーボードショートカット"
+        RecordKey => "記録"
+        ResetKey => "リセット"
+        ReservedKey => "予約済みのキー"
+        KeyTaken(name) => "\{name} が使用中"
       }
     }
     if tag == "de" || tag.has_prefix("de-") {
@@ -996,6 +1011,11 @@ pub fn for_language(
         Cut => "Ausschneiden"
         Paste => "Einsetzen"
         BringAllToFront => "Alle nach vorne bringen"
+        Shortcuts => "Tastenkürzel"
+        RecordKey => "Aufnehmen"
+        ResetKey => "Zurücksetzen"
+        ReservedKey => "Reserviertes Kürzel"
+        KeyTaken(name) => "Belegt durch \{name}"
       }
     }
     english

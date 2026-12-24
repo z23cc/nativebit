@@ -534,6 +534,11 @@ pub enum WidgetText {
   Cut
   Paste
   BringAllToFront
+  Shortcuts
+  RecordKey
+  ResetKey
+  ReservedKey
+  KeyTaken(String)
 }
 
 ///|

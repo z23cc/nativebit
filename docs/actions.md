@@ -19,6 +19,16 @@ let command = @widgets.CommandItem::new(12U, "跳转", shortcut_label=hint)
 
 把文档命令注册在编辑器上，把窗口命令注册在根节点上。同一组合键优先交给当前焦点所在的控件。提示从相应作用域的绑定表中取首个匹配项。切换文档后，Studio 还会核对绑定时的文档身份。
 
+## 应用级快捷键表
+
+每个窗口建一个 `CommandRegistry::new(sc, send, driver~)`，在根节点用 `driver.on_keys(root, () => registry.bindings())` 接入。焦点路径上的绑定优先。创建命令时用 `group` 分组，`shortcut` 指定首键，`second` 指定可选的第二键。两键序列需要传入同一信号图上的 `driver`。在[控件目录](../apps/catalog/page_overlays.mbt)的 Overlays 页打开 Keyboard shortcuts，可以按组名、标题或按键搜索，用两个录制框依次设置按键。
+
+`registry.shortcuts()` 列出所有仍在作用域内的命令，包括禁用项。修改前用 `shortcut_owner(first, second~)` 查占用者。设置页会提示冲突。程序调用 `set_shortcut(id, first, second~)` 时，用户设置优先于默认值，后设置的命令接管相同组合，原有的用户绑定被清除。传入首键 `0U` 取消绑定，`reset_shortcut(id)` 恢复默认值。菜单、命令面板和按键同步更新。用户设置的首键不能占用系统菜单的主修饰键加 Q、W、H、O、S。AppKit 菜单只显示序列文字。Web 无法接管浏览器保留的 Cmd+W、Cmd+T、Cmd+N 等组合键。
+
+单键与序列前缀相同时，序列优先，超时不会执行单键。等候期间 `pending_shortcut()` 响应式返回首键，`shortcuts(after=first)` 给出可继续的命令和按键。按错键、Escape、失焦、开始组字或一秒超时均结束等候，返回值恢复为 `0U`。第二键不输入文本框，输入法组字优先。
+
+应用自行保存 `export_shortcuts()` 的文本。注册命令后用 `import_shortcuts(text)` 载入，每行依次是十进制命令编号、首键、第二键，以空格分隔。空文本清空设置。重复的编号或组合只取第一条有效记录，未知编号、格式错误和过长的行都会跳过，返回拒绝的行数。
+
 ## 从声明到执行
 
 用 `CommandItem::new` 指定稳定的命令编号与显示名称。把 `CommandPaletteModel::closed()` 放进当前窗口的 Signal，调用 [Ui::command_palette](../packages/nativebit/widgets/command_palette.mbt)，由 `items` 提供可选命令，`on_run` 根据编号执行操作。过滤会改变显示顺序，因此不能把列表位置当作命令编号。可用性取决于当前文档时，执行前再核对一次。

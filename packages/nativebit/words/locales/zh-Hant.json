@@ -245,5 +245,10 @@
   "ShowAll": "顯示全部",
   "Cut": "剪下",
   "Paste": "貼上",
-  "BringAllToFront": "將此程式所有視窗移至最前"
+  "BringAllToFront": "將此程式所有視窗移至最前",
+  "Shortcuts": "鍵盤快速鍵",
+  "RecordKey": "錄製",
+  "ResetKey": "重設",
+  "ReservedKey": "系統保留的快速鍵",
+  "KeyTaken": "{name} 已使用"
 }

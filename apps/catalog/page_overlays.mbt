@@ -25,25 +25,44 @@ fn menus_section(
     body => {
       let last = sc.signal("Nothing picked yet")
       let wrap = sc.signal(true)
-      let registry = @widgets.CommandRegistry::new(sc, (text : String) => {
-        if text == "Wrap lines" {
-          wrap.update(on => !on)
-        }
-        last.set(text)
-      })
-      let command = (id : UInt32, title : String, enabled : Bool) => {
-        @widgets.Command::new(id, title, title, enabled=() => enabled)
+      let registry = @widgets.CommandRegistry::new(
+        sc,
+        (text : String) => {
+          if text == "Wrap lines" {
+            wrap.update(on => !on)
+          }
+          last.set(text)
+        },
+        driver=ui.driver,
+      )
+      let pm = ui.driver.primary_mod()
+      let command = (
+        id : UInt32,
+        title : String,
+        group : String,
+        key : Char,
+        next : Char,
+      ) => {
+        @widgets.Command::new(
+          id,
+          title,
+          title,
+          group~,
+          enabled=() => id != 2U,
+          shortcut?=@widgets.Shortcut::primary(pm, key, id),
+          second=@engine.chord_char(pm, next),
+        )
       }
       registry.register(sc, [
-        command(1U, "New file", true),
-        command(2U, "Save", false),
-        command(3U, "Copy link", true),
-        command(4U, "Send by mail", true),
-        @widgets.Command::new(5U, "Wrap lines", "Wrap lines", checked=() => {
+        command(1U, "New file", "File", 'n', ' '),
+        command(2U, "Save", "File", ' ', ' '),
+        command(3U, "Copy link", "Share", 'k', 'c'),
+        command(4U, "Send by mail", "Share", 'k', 's'),
+        @widgets.Command::new(5U, "Wrap lines", "Wrap lines", group="View", checked=() => {
           wrap.get()
         }),
-        command(6U, "Zoom in", true),
-        command(7U, "About", true),
+        command(6U, "Zoom in", "View", '+', ' '),
+        command(7U, "About", "View", ' ', ' '),
       ])
       |> ignore
       let commands = sc.signal({
@@ -52,16 +71,18 @@ fn menus_section(
       })
       registry.palette(ui, sc, 3190UL, commands, details=id => {
         @widgets.CommandDetails::new(
-          group=match id {
-            1U | 2U => "File"
-            3U | 4U => "Share"
-            _ => "View"
-          },
           keywords=if id == 5U { ["break"] } else { [] },
         )
       })
       |> ignore
-      ui.button(sc, body, 3191UL, () => "Commands", () => {
+      let editor = sc.signal(d.open == "shortcuts")
+      registry.shortcut_sheet(ui, sc, 3192UL, editor) |> ignore
+      let actions = d.line(sc, body)
+      ui.button(sc, actions, 3193UL, () => "Keyboard shortcuts", () => {
+        editor.set(true)
+      })
+      |> ignore
+      ui.button(sc, actions, 3191UL, () => "Commands", () => {
         commands.set({ ..@widgets.CommandPaletteModel::closed(), open: true, })
       })
       |> ignore
@@ -105,7 +126,7 @@ fn menus_section(
         items,
         pick,
       )
-      d.window_keys.val = () => bar.bindings()
+      d.window_keys.val = () => [..bar.bindings(), ..registry.bindings()]
       sc.on_cleanup(() => d.window_keys.val = () => [])
       let row = d.line(sc, body)
       let button_model = sc.signal(

@@ -698,6 +698,7 @@ pub fn SceneDriver::close_window(Self) -> Bool
 pub fn SceneDriver::committed_source(Self, TextBuffer) -> String
 pub fn SceneDriver::composition_ended(Self, @engine.StableId, kept~ : Bool) -> Unit
 pub fn SceneDriver::confirmed_edit(Self) -> (UInt32, UInt64)
+pub fn SceneDriver::continue_keys(Self, Scope, (UInt32) -> Unit) -> Unit
 pub fn SceneDriver::cursor(Self) -> @host.CursorKind?
 pub fn SceneDriver::dark_appearance(Self) -> Bool
 pub fn SceneDriver::detach_window(Self, UInt64) -> Bool

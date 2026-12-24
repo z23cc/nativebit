@@ -414,6 +414,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Hover card
       #|Waiting: 0
       #|Ada Lovelace
+      #|Keyboard shortcuts
       #|Nothing picked yet
       #|Menu bar and menu button
       #|Rest the pointer on the name, or move focus to it.

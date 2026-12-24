@@ -283,11 +283,13 @@ pub struct Command[A] {
   id : UInt32
   title : String
   action : A
+  group : String
+  second : UInt32
   subtitle : String
   shortcut : Shortcut[UInt32]?
   // private fields
 }
-pub fn[A] Command::new(UInt32, String, A, subtitle? : String, shortcut? : Shortcut[UInt32], enabled? : () -> Bool, checked? : () -> Bool) -> Self[A]
+pub fn[A] Command::new(UInt32, String, A, group? : String, second? : UInt32, subtitle? : String, shortcut? : Shortcut[UInt32], enabled? : () -> Bool, checked? : () -> Bool) -> Self[A]
 
 pub struct CommandDetails {
   group : String
@@ -305,6 +307,16 @@ pub(all) struct CommandItem {
   shortcut_label : String
 }
 pub fn CommandItem::new(UInt32, String, subtitle? : String, shortcut_label? : String) -> Self
+
+#derive(Eq, @debug.Debug)
+pub struct CommandKeys {
+  id : UInt32
+  title : String
+  group : String
+  first : UInt32
+  second : UInt32
+  label : String
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) struct CommandMatch {
@@ -347,12 +359,20 @@ pub(all) enum CommandPaletteOutcome {
 
 type CommandRegistry[A]
 pub fn[A] CommandRegistry::bindings(Self[A]) -> Array[(UInt32, () -> Unit)]
+pub fn[A] CommandRegistry::export_shortcuts(Self[A]) -> String
+pub fn[A] CommandRegistry::import_shortcuts(Self[A], String) -> Int32
 pub fn[A] CommandRegistry::items(Self[A]) -> Array[CommandItem]
 pub fn[A] CommandRegistry::menu_item(Self[A], UInt32, label? : String) -> MenuItem
-pub fn[A] CommandRegistry::new(@signal.Scope, (A) -> Unit) -> Self[A]
+pub fn[A] CommandRegistry::new(@signal.Scope, (A) -> Unit, driver? : @signal.SceneDriver) -> Self[A]
 pub fn[A] CommandRegistry::palette(Self[A], Ui, @signal.Scope, UInt64, @signal.Signal[CommandPaletteModel], details? : (UInt32) -> CommandDetails) -> Bool
+pub fn[A] CommandRegistry::pending_shortcut(Self[A]) -> UInt32
 pub fn[A] CommandRegistry::register(Self[A], @signal.Scope, Array[Command[A]]) -> Bool
+pub fn[A] CommandRegistry::reset_shortcut(Self[A], UInt32) -> Unit
 pub fn[A] CommandRegistry::run(Self[A], UInt32) -> Bool
+pub fn[A] CommandRegistry::set_shortcut(Self[A], UInt32, UInt32, second? : UInt32) -> Bool
+pub fn[A] CommandRegistry::shortcut_owner(Self[A], UInt32, second? : UInt32) -> CommandKeys?
+pub fn[A] CommandRegistry::shortcut_sheet(Self[A], Ui, @signal.Scope, UInt64, @signal.Signal[Bool]) -> Bool
+pub fn[A] CommandRegistry::shortcuts(Self[A], after? : UInt32) -> Array[CommandKeys]
 
 pub struct CompletionRequest {
   source : String
@@ -1661,6 +1681,11 @@ pub enum WidgetText {
   Cut
   Paste
   BringAllToFront
+  Shortcuts
+  RecordKey
+  ResetKey
+  ReservedKey
+  KeyTaken(String)
 }
 
 type ZoomPan

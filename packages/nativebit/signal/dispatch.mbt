@@ -1327,6 +1327,19 @@ fn SceneDriver::apply_key_inner(
     self.log.record(L1)
     return L1
   }
+  if self.focus_hook is Some(h) && h.continuation is Some(f) {
+    if !ev.repeat {
+      f(
+        if ev.key_code == @engine.vk_escape {
+          0U
+        } else {
+          @engine.normalize_chord(ev.key_code, ev.mods, ev.chars)
+        },
+      )
+    }
+    self.log.record(L3)
+    return L3
+  }
   // An open drag takes its cancel keys after L0 and L1 and before the Cancel route (rule F6).
   if self.pointer is Some({ drag: Some(_), .. }) &&
     self.drag_hook is Some(h) &&
@@ -1676,6 +1689,7 @@ fn SceneDriver::apply_ime_marked(
   replace_len : Int32,
 ) -> Bool {
   guard self.ime_target(session) is Some(field) else { return false }
+  self.cancel_continuation()
   if self.trace is Some(t) {
     (t.node)(ImeMarked, unpack_id(self.ime_owner))
   }

@@ -253,5 +253,10 @@
   "ShowAll": "Alle einblenden",
   "Cut": "Ausschneiden",
   "Paste": "Einsetzen",
-  "BringAllToFront": "Alle nach vorne bringen"
+  "BringAllToFront": "Alle nach vorne bringen",
+  "Shortcuts": "Tastenkürzel",
+  "RecordKey": "Aufnehmen",
+  "ResetKey": "Zurücksetzen",
+  "ReservedKey": "Reserviertes Kürzel",
+  "KeyTaken": "Belegt durch {name}"
 }

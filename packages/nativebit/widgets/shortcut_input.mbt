@@ -43,7 +43,7 @@ pub fn chord_label(chord : UInt32, primary_mod : UInt32) -> String {
         break
       }
     }
-    if key.is_empty() {
+    if key.is_empty() && chord >> 8 <= 0x7EU {
       let c = (chord >> 8).reinterpret_as_int().unsafe_to_char()
       if @engine.chord_char(mods, c) == chord {
         key = c.to_ascii_uppercase().to_string()

@@ -7,6 +7,7 @@ priv struct FocusHook {
   outside : Map[UInt64, () -> Bool]
   press_outside : (Float, Float) -> Bool
   after_input : () -> Unit
+  mut continuation : ((UInt32) -> Unit)?
   mut native_focus : ((Bool?, Bool) -> Unit)?
   /// Tab traversal that wrapped back onto the node it started from: focus left and came back.
   wrapped : () -> Unit
@@ -22,6 +23,7 @@ fn SceneDriver::make_focus_hook(self : SceneDriver) -> FocusHook {
     if cur != last.val {
       let old = last.val
       last.val = cur
+      self.cancel_continuation()
       if blur.get(pack_id(old)) is Some(f) {
         self.invoke_app(f)
       }
@@ -55,7 +57,15 @@ fn SceneDriver::make_focus_hook(self : SceneDriver) -> FocusHook {
       self.invoke_app(f)
     }
   }
-  { blur, outside, press_outside, after_input, wrapped, native_focus: None, }
+  {
+    blur,
+    outside,
+    press_outside,
+    after_input,
+    wrapped,
+    continuation: None,
+    native_focus: None,
+  }
 }
 
 ///|
@@ -118,4 +128,34 @@ fn FocusHook::sync_focus(self : FocusHook, backwards~ : Bool? = None) -> Unit {
   if self.native_focus is Some(notify) {
     notify(backwards, false)
   }
+}
+
+///|
+fn SceneDriver::cancel_continuation(self : SceneDriver) -> Unit {
+  if self.focus_hook is Some(h) && h.continuation is Some(f) {
+    f(0U)
+  }
+}
+
+///|
+/// Continue a matched on_keys binding with one stroke. Zero ends the wait
+/// without a match on blur, composition, Escape or a one-second timeout.
+pub fn SceneDriver::continue_keys(
+  self : SceneDriver,
+  owner : Scope,
+  run : (UInt32) -> Unit,
+) -> Unit {
+  guard !owner.is_disposed() && physical_equal(owner.graph(), self.graph) else {
+    return
+  }
+  self.cancel_continuation()
+  let h = self.focus_hook()
+  let lease = owner.child()
+  let finish = (chord : UInt32) => {
+    lease.dispose()
+    self.invoke_app(() => run(chord))
+  }
+  h.continuation = Some(finish)
+  lease.on_cleanup(() => h.continuation = None)
+  self.timer(lease, () => finish(0U)).start(1000)
 }

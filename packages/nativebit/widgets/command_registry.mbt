@@ -5,6 +5,8 @@ pub struct Command[A] {
   id : UInt32
   title : String
   action : A
+  group : String
+  second : UInt32
   subtitle : String
   shortcut : Shortcut[UInt32]?
   priv enabled : () -> Bool
@@ -17,12 +19,14 @@ pub fn[A] Command::new(
   id : UInt32,
   title : String,
   action : A,
+  group~ : String = "",
+  second~ : UInt32 = 0U,
   subtitle~ : String = "",
   shortcut? : Shortcut[UInt32],
   enabled~ : () -> Bool = () => true,
   checked? : () -> Bool,
 ) -> Command[A] {
-  { id, title, action, subtitle, shortcut, enabled, checked, }
+  { id, title, group, second, action, subtitle, shortcut, enabled, checked, }
 }
 
 ///|
@@ -31,6 +35,11 @@ pub fn[A] Command::new(
 priv struct CommandEntry[A] {
   scope : @signal.Scope
   mut command : Command[A]?
+}
+
+///|
+impl[A] Eq for CommandEntry[A] with fn equal(a, b) {
+  physical_equal(a, b)
 }
 
 ///|
@@ -57,6 +66,9 @@ priv struct CommandGroup[A] {
 struct CommandRegistry[A] {
   owner : @signal.Scope
   groups : @signal.Signal[Array[CommandGroup[A]]]
+  driver : @signal.SceneDriver?
+  edits : @signal.Signal[Map[UInt32, (UInt32, UInt32)]]
+  pending : @signal.Signal[UInt32]
   mut send : ((A) -> Unit)?
 }
 
@@ -65,15 +77,20 @@ struct CommandRegistry[A] {
 pub fn[A] CommandRegistry::new(
   owner : @signal.Scope,
   send : (A) -> Unit,
+  driver? : @signal.SceneDriver,
 ) -> CommandRegistry[A] {
   let registry : CommandRegistry[A] = {
     owner,
+    driver: driver.filter(d => physical_equal(owner.graph(), d.graph())),
+    edits: owner.signal(Map([])),
+    pending: owner.signal(0U),
     groups: owner.signal([]),
     send: Some(send),
   }
   // Registered after the signal, so readers outside `owner` are notified before it is released.
   owner.on_cleanup(() => {
     registry.send = None
+    registry.pending.set(0U)
     let groups = registry.groups.peek()
     registry.groups.set([])
     for group in groups {
@@ -102,13 +119,13 @@ pub fn[A] CommandRegistry::register(
     return true
   }
   let ids : Map[UInt32, Unit] = Map([])
-  let chords : Map[UInt32, Unit] = Map([])
+  let chords : Map[(UInt32, UInt32), Unit] = Map([])
   for group in self.groups.peek() {
     for entry in group.entries {
       if entry.live() is Some(command) {
         ids[command.id] = ()
         if command.shortcut is Some(shortcut) {
-          chords[shortcut.chord] = ()
+          chords[(shortcut.chord, command.second)] = ()
         }
       }
     }
@@ -116,13 +133,19 @@ pub fn[A] CommandRegistry::register(
   for command in commands {
     guard !ids.contains(command.id) else { return false }
     ids[command.id] = ()
+    if command.second != 0U {
+      guard command.shortcut is Some(s) &&
+        self.valid_keys(s.chord, command.second) else {
+        return false
+      }
+    }
     if command.shortcut is Some(shortcut) {
       guard shortcut.command == command.id &&
         shortcut.chord != 0U &&
-        !chords.contains(shortcut.chord) else {
+        !chords.contains((shortcut.chord, command.second)) else {
         return false
       }
-      chords[shortcut.chord] = ()
+      chords[(shortcut.chord, command.second)] = ()
     }
   }
   let group : CommandGroup[A] = {
@@ -143,42 +166,23 @@ pub fn[A] CommandRegistry::register(
 }
 
 ///|
-/// Visits the enabled commands in order, tracking registrations and every `enabled` read.
-fn[A] CommandRegistry::each_available(
-  self : CommandRegistry[A],
-  f : (CommandEntry[A], Command[A]) -> Unit,
-) -> Unit {
-  // A read here would subscribe to a signal that has already been released.
-  guard !self.owner.is_disposed() else { return }
-  for group in self.groups.get() {
-    for entry in group.entries {
-      if entry.live() is Some(command) && (command.enabled)() {
-        f(entry, command)
-      }
-    }
-  }
-}
-
-///|
 /// The enabled commands as palette items. A reactive read.
 pub fn[A] CommandRegistry::items(
   self : CommandRegistry[A],
 ) -> Array[CommandItem] {
-  let out : Array[CommandItem] = []
-  self.each_available((_, command) => {
-    out.push(
-      CommandItem::new(
-        command.id,
-        command.title,
-        subtitle=command.subtitle,
-        shortcut_label=match command.shortcut {
-          Some(shortcut) => shortcut.label
-          None => ""
-        },
-      ),
-    )
-  })
+  let out = []
+  for (_, c, k) in self.resolved() {
+    if (c.enabled)() {
+      out.push(c.item(k.label))
+    }
+  }
   out
+}
+
+///|
+fn[A] Command::item(self : Command[A], label : String) -> CommandItem {
+  let { id, title, subtitle, .. } = self
+  CommandItem::new(id, title, subtitle~, shortcut_label=label)
 }
 
 ///|
@@ -193,24 +197,17 @@ pub fn[A] CommandRegistry::menu_item(
 ) -> MenuItem {
   let row = (title : String) => if label.is_empty() { title } else { label }
   let none = menu_action(id.to_uint64(), row(""), id, disabled=true)
-  // A read here would subscribe to a signal that has already been released.
-  guard !self.owner.is_disposed() else { return none }
-  for group in self.groups.get() {
-    for entry in group.entries {
-      if entry.live() is Some(command) && command.id == id {
-        return {
-          ..menu_action(
-            id.to_uint64(),
-            row(command.title),
-            id,
-            shortcut_label=match command.shortcut {
-              Some(shortcut) => shortcut.label
-              None => ""
-            },
-            disabled=!(command.enabled)(),
-          ),
-          checked: command.checked.map(on => Check(if on() { On } else { Off })),
-        }
+  for (_, c, k) in self.resolved() {
+    if c.id == id {
+      return {
+        ..menu_action(
+          id.to_uint64(),
+          row(c.title),
+          id,
+          shortcut_label=k.label,
+          disabled=!(c.enabled)(),
+        ),
+        checked: c.checked.map(on => Check(if on() { On } else { Off })),
       }
     }
   }
@@ -224,11 +221,31 @@ pub fn[A] CommandRegistry::bindings(
   self : CommandRegistry[A],
 ) -> Array[(UInt32, () -> Unit)] {
   let out : Array[(UInt32, () -> Unit)] = []
-  self.each_available((entry, command) => {
-    if command.shortcut is Some(shortcut) {
-      out.push((shortcut.chord, () => self.dispatch(entry) |> ignore))
+  let revision = () => (self.groups.writes(), self.edits.writes())
+  let bound = revision()
+  let seen = Map([])
+  for (entry, c, k) in self.resolved() {
+    if k.first != 0U && !seen.contains(k.first) && (c.enabled)() {
+      seen[k.first] = ()
+      let run = () => {
+        guard revision() == bound && entry.live() is Some(_) else { return }
+        if k.second == 0U {
+          self.dispatch(entry) |> ignore
+        } else if self.driver is Some(driver) {
+          driver.continue_keys(self.owner, second => {
+            self.pending.set(0U)
+            if second != 0U &&
+              revision() == bound &&
+              self.shortcut_owner(k.first, second~) is Some(target) {
+              self.run(target.id) |> ignore
+            }
+          })
+          self.pending.set(k.first)
+        }
+      }
+      out.push((k.first, run))
     }
-  })
+  }
   out
 }
 
@@ -276,35 +293,26 @@ pub fn[A] CommandRegistry::palette(
   details~ : (UInt32) -> CommandDetails = _ => CommandDetails::new(),
 ) -> Bool {
   let entries = sc.memo(() => {
-    let index : Map[UInt32, (Int32, Int32)] = Map([])
+    let index = Map([])
     let rows = []
-    if !self.owner.is_disposed() {
-      for g, group in self.groups.get() {
-        for i, entry in group.entries {
-          if entry.live() is Some(c) {
-            index[c.id] = (g, i)
-            rows.push(
-              CommandItem::new(
-                c.id,
-                c.title,
-                subtitle=c.subtitle,
-                shortcut_label=c.shortcut.map_or("", k => k.label),
-              ),
-            )
-          }
-        }
-      }
+    for (entry, c, k) in self.resolved() {
+      index[c.id] = entry
+      rows.push(c.item(k.label))
     }
     (index, rows)
   })
   let read = (id : UInt32) => {
-    guard entries.get().0.get(id) is Some((g, i)) &&
-      self.groups.get()[g].entries[i].live() is Some(c) else {
+    guard entries.get().0.get(id) is Some(entry) && entry.live() is Some(c) else {
       return CommandDetails::new(enabled=false)
     }
     let d = details(id)
     {
       ..d,
+      group: if d.group == "" {
+        c.group
+      } else {
+        d.group
+      },
       enabled: (c.enabled)(),
       checked: c.checked.map(on => Check(if on() { On } else { Off })),
     }

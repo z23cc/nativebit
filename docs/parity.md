@@ -190,7 +190,7 @@ moon run --target native apps/catalog_mac
 | 网页标题与安全区 | 未排期 | 网页不能设标题和预览文字，也读不到安全区和键盘边距 |
 | 系统文字大小 | 有 | [`prefs.text_scale`](system.md#窗口偏好) 给出相对默认大小的倍数，应用自己决定哪些字号跟随 |
 | 键盘布局 | 未排期 | 读不到当前键盘布局，也收不到布局变化 |
-| 应用级快捷键表 | 部分 | 快捷键绑在聚焦节点上。不能列出全应用的绑定和说明 |
+| 应用级快捷键表 | 有 | [CommandRegistry](actions.md#应用级快捷键表) 按作用域列出命令，支持搜索、录制、冲突查询、用户改绑与导入导出、两键序列及后续键提示。浏览器保留的组合键除外 |
 | 后代取值 | 有 | [ContextKey 和 Scope::provide](actions.md#派生值与异步加载) 取最近的值，弹层继承声明处的值 |
 | 网络进度与取消 | 部分 | [macOS](phase7.md#macos) 和 [Web](phase7.md#web) 共用字节流、下载进度、限时、取消和 [SSE](phase7.md#服务器发送事件sse)。macOS 还报告上传进度。Windows 适配器待接入 |
 | 容器宽度响应 | 有 | `driver.watch_layout(panel)` 读取自身宽度并调整内部布局，见[分栏布局](headless.md#分栏布局) |

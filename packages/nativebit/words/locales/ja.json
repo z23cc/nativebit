@@ -245,5 +245,10 @@
   "ShowAll": "すべてを表示",
   "Cut": "カット",
   "Paste": "ペースト",
-  "BringAllToFront": "すべてを手前に移動"
+  "BringAllToFront": "すべてを手前に移動",
+  "Shortcuts": "キーボードショートカット",
+  "RecordKey": "記録",
+  "ResetKey": "リセット",
+  "ReservedKey": "予約済みのキー",
+  "KeyTaken": "{name} が使用中"
 }

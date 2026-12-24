@@ -1,4 +1,52 @@
 ///|
+test "draggable keeps local types and hands off only once outside the window" {
+  let f = fx()
+  let group = @widgets.DragGroup::new()
+  let drops = []
+  let ends : Array[@signal.DragResult] = []
+  let starts = []
+  let source = p33_slot(f, 10UL)
+  let dest = p33_slot(f, 20UL)
+  f.ui.drop_target(dest, group, _ => true, n => drops.push(n)) |> ignore
+  assert_true(
+    f.ui.draggable(source, group, () => 7, external=n => Text(n.to_string()), on_end=r => {
+      ends.push(r)
+    }),
+  )
+  f.frame()
+  p33_drag_to(f, 10UL, 20UL)
+  p33_release(f, 20UL)
+  assert_eq(drops, [7])
+  assert_true(ends.is_empty())
+  // Web cannot turn a captured pointermove into a trusted dragstart.
+  p33_drag_to(f, 10UL, 20UL)
+  f.p33_pointer(-5, 60, Move)
+  f.p33_pointer(-8, 60, Move)
+  p33_release(f, 20UL)
+  assert_eq(ends, [Unsupported])
+  assert_eq(drops, [7, 7])
+  f.driver.set_drag_writer(
+    Some((kind, _, _, s) => {
+      if kind > 0 {
+        starts.push(s)
+        1
+      } else {
+        2
+      }
+    }),
+  )
+  p33_drag_to(f, 10UL, 20UL)
+  f.p33_pointer(-5, 60, Move)
+  f.p33_pointer(-8, 60, Move)
+  p33_release(f, 20UL)
+  assert_eq(starts, ["7"])
+  assert_eq(drops, [7, 7])
+  f.driver.poll_drag()
+  f.driver.poll_drag()
+  assert_eq(ends, [Unsupported, Moved])
+}
+
+///|
 fn p33_slots(
   f : Fx,
   area : @widgets.ScrollArea,

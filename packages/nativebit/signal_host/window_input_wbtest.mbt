@@ -1,4 +1,44 @@
 ///|
+test "a pending external drag keeps stepping, completes once and cancels on shutdown" {
+  let (desktop, _, _) = input_window()
+  let d = desktop.host().driver()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let requests = []
+  let results : Array[@signal.DragResult] = []
+  let done = r => results.push(r)
+  let status = Ref(0)
+  d.set_drag_writer(
+    Some((k, png, paths, text) => {
+      if k < 0 {
+        return status.val
+      }
+      requests.push((k, png.length(), paths, text))
+      1
+    }),
+  )
+  assert_false(d.drag_out(Data(Png(b"invalid")), done))
+  assert_false(d.drag_out(Text("a\u{0}b"), done))
+  assert_true(d.drag_out(Url("https://example.org/"), done))
+  assert_eq(desktop.wait_ms(), 8)
+  assert_eq(desktop.step(shaper), 0)
+  assert_true(d.drag_pending())
+  status.val = 1
+  assert_eq(desktop.step_report(shaper).error, 0)
+  assert_false(d.drag_pending())
+  assert_true(d.drag_out(Data(Files(["/a", "/b"])), done))
+  status.val = -1
+  assert_eq(desktop.step_report(shaper).error, 0)
+  assert_true(d.drag_out(Data(Png(b"\x89PNG\r\n\x1a\n")), done))
+  assert_eq(desktop.shutdown(), 0)
+  assert_eq(results, [Unsupported, Unsupported, Copied, Cancelled, Cancelled])
+  assert_eq(requests, [
+    (2, 0, "", "https://example.org/"),
+    (1, 0, "/a\u{0}/b", ""),
+    (1, 8, "", ""),
+  ])
+}
+
+///|
 fn input_window() -> (SignalHost, CapsWindow, @signal.NodeHandle) raise {
   let driver = @signal.SceneDriver::new(@signal.Graph::new())
   let bar : Ref[@signal.NodeHandle?] = Ref(None)

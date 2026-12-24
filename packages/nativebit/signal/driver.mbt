@@ -200,6 +200,8 @@ struct SceneDriver {
   mut clipboard_rich : (() -> Clip)?
   mut clipboard_data : (() -> ClipData?)?
   mut data_writer : ((Bytes, String, String, (CopyResult) -> Unit) -> Unit)?
+  mut drag_writer : ((Int32, Bytes, String, String) -> Int32)?
+  mut drag_done : ((DragResult) -> Unit)?
   mut paste_handlers : Map[UInt64, (ClipData) -> Unit]?
   mut clipboard_writer : ((String, (ClipboardResult) -> Unit) -> Unit)?
   /// Edit sequences and clipboard batches of host keys (`host_keys.mbt`).
@@ -351,6 +353,8 @@ pub fn SceneDriver::new(
     clipboard_rich: None,
     clipboard_data: None,
     data_writer: None,
+    drag_writer: None,
+    drag_done: None,
     paste_handlers: None,
     clipboard_writer: None,
     keys: HostKeys::new(),

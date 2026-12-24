@@ -28,6 +28,7 @@
 #include <thread>
 #include <vector>
 
+int nb_win_test_drag(decltype(&DoDragDrop));
 IRawElementProviderFragmentRoot *nb_win_uia_test_root(NbWinWindowContext *win);
 extern "C" int32_t nb_host_window_ax_text_v1(int64_t,uint32_t,uint64_t,const uint16_t *,int,int,int,
     const uint8_t *,const int32_t *,int,const int32_t *,int,int);
@@ -2455,17 +2456,28 @@ void test_silent_pump(int64_t app) {
     const int32_t n = nb_host_clipboard_get_data(nullptr, 0, 4096);
     CHECK(n > 8 && n <= 4096 && nb_host_clipboard_get_data(out, n, 4096) == n);
     CHECK(!std::memcmp(out, png, 8));
-    CHECK(nb_host_clipboard_set_data(out, n, nullptr, 0, clip, 3) == 1);
+    CHECK(nb_win_test_drag([](IDataObject *data, IDropSource *source, DWORD allowed, DWORD *effect) -> HRESULT {
+      FORMATETC url{static_cast<CLIPFORMAT>(RegisterClipboardFormatW(L"UniformResourceLocatorW")),
+                    nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+      if (FAILED(data->QueryGetData(&url)) || !(allowed & DROPEFFECT_MOVE) ||
+          source->QueryContinueDrag(FALSE, MK_LBUTTON) != S_OK ||
+          source->QueryContinueDrag(TRUE, MK_LBUTTON) != DRAGDROP_S_CANCEL ||
+          source->QueryContinueDrag(FALSE, 0) != DRAGDROP_S_DROP) return E_FAIL;
+      *effect = DROPEFFECT_MOVE;
+      return DRAGDROP_S_DROP;
+    }) == 2);
+    CHECK(nb_host_transfer(0, 1, nullptr, 0, nullptr, 0, clip, 3) == -1);
+    CHECK(nb_host_transfer(0, 0, out, n, nullptr, 0, clip, 3) == 1);
     CHECK(IsClipboardFormatAvailable(RegisterClipboardFormatW(L"PNG")) && IsClipboardFormatAvailable(CF_DIBV5));
     CHECK(nb_host_clipboard_get_utf16(back, 8) == 3 && back[1] == 0x00E9);
     const DWORD prior = GetClipboardSequenceNumber();
-    CHECK(nb_host_clipboard_set_data(out, 8, nullptr, 0, nullptr, 0) == -2);
-    CHECK(nb_host_clipboard_set_data(nullptr, 0, clip, 3, nullptr, 0) == -2);
+    CHECK(nb_host_transfer(0, 0, out, 8, nullptr, 0, nullptr, 0) == -2);
+    CHECK(nb_host_transfer(0, 0, nullptr, 0, clip, 3, nullptr, 0) == -2);
     CHECK(GetClipboardSequenceNumber() == prior);
-    CHECK(nb_host_clipboard_set_data(out, n, nullptr, 0, nullptr, 0) == 1);
+    CHECK(nb_host_transfer(0, 0, out, n, nullptr, 0, nullptr, 0) == 1);
     CHECK(nb_host_clipboard_get_data(out, 4096, 4096) >= n && !std::memcmp(out, png, 8));
     const uint16_t paths[] = {'C',':','\\','a',0,'C',':','\\','b'};
-    CHECK(nb_host_clipboard_set_data(nullptr, 0, paths, 9, clip, 3) == 1);
+    CHECK(nb_host_transfer(0, 0, nullptr, 0, paths, 9, clip, 3) == 1);
     CHECK(nb_host_clipboard_get_data(out, 4096, 4096) == -9 && !std::memcmp(out, "C:\\a\0C:\\b", 9));
     CHECK(nb_host_clipboard_get_utf16(back, 8) == 3 && back[1] == 0x00E9);
     put(CF_DIBV5, &dib, sizeof(dib));

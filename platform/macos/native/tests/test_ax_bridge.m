@@ -350,7 +350,51 @@ static void test_ranges(int64_t appH, NbAppContext *app) {
 }
 @end
 
+@interface NbTestSource : NbMetalView
+@property(nonatomic, strong) NSArray<NSDraggingItem *> *sent;
+@end
+
+@implementation NbTestSource
+- (NSDraggingSession *)beginDraggingSessionWithItems:(NSArray<NSDraggingItem *> *)items
+                                              event:(NSEvent *)event source:(id<NSDraggingSource>)source {
+  assert(event == self.dragEvent && source == self);
+  self.sent = items;
+  return (id)self;
+}
+@end
+
+static void test_drag_data(void) {
+  NbAppContext *app = [NbAppContext new];
+  NbWindowContext *ctx = [NbWindowContext new];
+  ctx.app = app;
+  ctx.windowId = 1;
+  int64_t h = (int64_t)(uintptr_t)(__bridge void *)ctx;
+  NbTestSource *view = [[NbTestSource alloc] initWithFrame:NSMakeRect(0,0,100,100)];
+  ctx.metalView = view;
+  view.winCtx = ctx;
+  NSString *url = @"https://example.org";
+  uint16_t chars[32] = {};
+  [url getCharacters:chars range:NSMakeRange(0,url.length)];
+  assert(nb_host_transfer(h,2,NULL,0,NULL,0,chars,(int)url.length) == -1);
+  ctx.activePointerSeqs[@0] = @7;
+  view.dragEvent = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged location:NSMakePoint(102,5)
+      modifierFlags:0 timestamp:0 windowNumber:0 context:nil eventNumber:1 clickCount:1 pressure:1];
+  assert(nb_host_transfer(h,2,NULL,0,NULL,0,chars,(int)url.length) == 1);
+  assert(ctx.activePointerSeqs.count == 0 && view.sent.count == 1);
+  NSPasteboardItem *item = (id)view.sent[0].item;
+  assert([[item stringForType:NSPasteboardTypeURL] isEqual:url]);
+  assert([[item stringForType:NSPasteboardTypeString] isEqual:url]);
+  assert(![view draggingSession:(id)view sourceOperationMaskForDraggingContext:NSDraggingContextWithinApplication]);
+  assert(nb_host_transfer(h,-1,NULL,0,NULL,0,NULL,0) == 0);
+  for (NSNumber *op in @[@(NSDragOperationCopy), @(NSDragOperationMove), @(NSDragOperationNone)]) {
+    [view draggingSession:(id)view endedAtPoint:NSZeroPoint operation:op.unsignedIntegerValue];
+    assert(nb_host_transfer(h,-1,NULL,0,NULL,0,NULL,0) ==
+        (op.intValue == NSDragOperationCopy ? 1 : op.intValue == NSDragOperationMove ? 2 : -1));
+  }
+}
+
 static void test_clip_data(void) {
+  test_drag_data();
   NbTestClip *clip = [NbTestClip new];
   NSPasteboard *pb = (id)clip;
   clip.files = YES;

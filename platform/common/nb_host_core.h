@@ -293,9 +293,10 @@ int32_t nb_host_clipboard_set_rich(
 int32_t nb_host_clipboard_get_rich(uint8_t *out_bytes, int32_t cap, int32_t max_html);
 // Positive PNG size, negative NUL-separated UTF-8 path size, or zero. Fill only when cap suffices.
 int32_t nb_host_clipboard_get_data(uint8_t *out, int32_t cap, int32_t limit);
-// 1 written, 0 denied, -1 unsupported, -2 invalid. Paths are NUL-separated UTF-16.
-int32_t nb_host_clipboard_set_data(const uint8_t *png, int32_t n, const uint16_t *paths, int32_t units,
-                                   const uint16_t *text, int32_t length);
+// 0 copies (1 written, 0 denied, -1 unsupported, -2 invalid). Paths are NUL-separated UTF-16.
+// 1 starts an external drag, 2 includes the URL format. Poll with -1: pending 0, copy 1, move 2, cancel -1.
+int32_t nb_host_transfer(int64_t window, int32_t kind, const uint8_t *png, int32_t n,
+                         const uint16_t *paths, int32_t units, const uint16_t *text, int32_t length);
 
 // On-demand NBAX v1 accessibility bridge
 int32_t nb_host_window_ax_is_active(int64_t window_handle);

@@ -251,11 +251,25 @@ pub(all) struct DragEvent {
   press : DragPress
 }
 
+pub(all) enum DragPayload {
+  Text(String)
+  Url(String)
+  Data(ClipData)
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) struct DragPress {
   time_ns : UInt64
   number : UInt32
   on_control : Bool
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DragResult {
+  Copied
+  Moved
+  Cancelled
+  Unsupported
 }
 
 type ExtPart
@@ -746,6 +760,8 @@ pub fn SceneDriver::discard_pending_input(Self) -> Int32
 pub fn SceneDriver::dismiss_popups(Self) -> Bool
 pub fn SceneDriver::dispatch_log(Self) -> DispatchLog
 pub fn SceneDriver::doc_view(Self, NodeHandle, NodeHandle, VarListHandle, items~ : () -> TextItems, selection~ : () -> (TextPoint, TextPoint), select~ : (TextPoint, TextPoint) -> Unit, hold~ : (TextPoint, TextPoint) -> Unit, held~ : () -> (TextPoint, TextPoint), click_on~ : (TextPoint, UInt32) -> (() -> Unit)?) -> DocView
+pub fn SceneDriver::drag_out(Self, DragPayload, (DragResult) -> Unit) -> Bool
+pub fn SceneDriver::drag_pending(Self) -> Bool
 pub fn SceneDriver::dragging(Self) -> Bool
 pub fn SceneDriver::draws_window_controls(Self) -> Bool
 pub fn SceneDriver::drop_path(Self, Float, Float) -> Array[@engine.StableId]
@@ -824,6 +840,7 @@ pub fn SceneDriver::phase(Self) -> FramePhase
 pub fn SceneDriver::physical_scope(Self, Scope, NodeHandle) -> Scope
 pub fn SceneDriver::picture_wait_ms(Self, Int32) -> Int32
 pub fn SceneDriver::pictures_pending(Self) -> Bool
+pub fn SceneDriver::poll_drag(Self) -> Unit
 pub fn SceneDriver::primary_mod(Self) -> UInt32
 pub fn SceneDriver::publish_fonts(Self) -> Unit
 pub fn SceneDriver::push_alt_release(Self) -> Unit
@@ -871,6 +888,7 @@ pub fn SceneDriver::set_clipboard_writer(Self, ((String, (ClipboardResult) -> Un
 pub fn SceneDriver::set_data_writer(Self, ((Bytes, String, String, (CopyResult) -> Unit) -> Unit)?) -> Unit
 pub fn SceneDriver::set_dialog_port(Self, &@host.DialogPort) -> Bool
 pub fn SceneDriver::set_double_click_interval_ns(Self, UInt64) -> Unit
+pub fn SceneDriver::set_drag_writer(Self, ((Int32, Bytes, String, String) -> Int32)?) -> Unit
 pub fn SceneDriver::set_draws_window_controls(Self, Bool) -> Unit
 pub fn SceneDriver::set_edit_state(Self, TextBuffer, @engine.TextEditState) -> Bool
 pub fn SceneDriver::set_frame_ext(Self, FrameExtHook?) -> Bool

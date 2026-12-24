@@ -751,7 +751,9 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 static void nb_ax_invalidate_window(NbWindowContext *ctx);
 static void nb_ax_flush_deferred_notifications(NbWindowContext *ctx);
 
-@interface NbMetalView : NSView <NSTextInputClient>
+@interface NbMetalView : NSView <NSTextInputClient, NSDraggingSource>
+@property(nonatomic, strong) NSEvent *dragEvent;
+@property(nonatomic) int32_t dragResult;
 @property(nonatomic, weak) NbWindowContext *winCtx;
 @property(nonatomic, strong) NSTrackingArea *trackingArea;
 - (CAMetalLayer *)metalLayer;
@@ -1219,6 +1221,14 @@ static uint8_t nb_wire_button_from_number(NSInteger buttonNumber) {
   [self addTrackingArea:self.trackingArea];
 }
 
+- (NSDragOperation)draggingSession:(NSDraggingSession *)session sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
+  return context == NSDraggingContextOutsideApplication ? NSDragOperationCopy | NSDragOperationMove : NSDragOperationNone;
+}
+
+- (void)draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)point operation:(NSDragOperation)op {
+  self.dragResult = op == NSDragOperationMove ? 2 : op == NSDragOperationCopy ? 1 : -1;
+}
+
 - (NSDragOperation)nbFileDropOperation:(id<NSDraggingInfo>)sender {
   NbWindowContext *ctx = self.winCtx;
   if (ctx == nil || !ctx.acceptsFileDrops || sender == nil ||
@@ -1447,14 +1457,15 @@ static void nb_scene_cursor(NbWindowContext *ctx) {
     ctx.activePointerSeqs[key] = @(seq_id);
   } else if (phase == 1U) { // Move / Drag
     seq_id = useActiveSeq ? ctx.activePointerSeqs[key].unsignedIntValue : 0U;
-  } else if (phase == 2U) { // Up
+  } else if (phase == 2U || phase == 3U) { // Up or Cancel
     seq_id = ctx.activePointerSeqs[key].unsignedIntValue;
     [ctx.activePointerSeqs removeObjectForKey:key];
   }
+  if (buttonNumber == 0 && phase != 1U) self.dragEvent = nil;
   nb_event_append_pointer(
       ctx.app, ctx.windowId, nb_host_now_ns(), seq_id, phase, wire_btn, mods,
       (float)pt.x, (float)pt.y);
-  if (phase == 2U && (ctx.pendingLeave || !NSPointInRect(pt, self.bounds))) {
+  if ((phase == 2U || phase == 3U) && (ctx.pendingLeave || !NSPointInRect(pt, self.bounds))) {
     ctx.pendingLeave = YES;
     [self leavePointer];
   } else if (phase != 2U && !ctx.pendingLeave) {
@@ -1498,6 +1509,7 @@ static void nb_scene_cursor(NbWindowContext *ctx) {
 }
 
 - (void)mouseDragged:(NSEvent *)event {
+  self.dragEvent = event;
   NbWindowContext *ctx = self.winCtx;
   if (ctx != nil && ctx.swallowingPrimaryGesture) {
     if ([self hasMarkedText]) {
@@ -4392,11 +4404,31 @@ static int32_t nb_write_data(NSPasteboard *pb, NSArray *items) {
   return [pb writeObjects:items] ? 1 : 0;
 }
 
-int32_t nb_host_clipboard_set_data(const uint8_t *png, int32_t n, const uint16_t *paths, int32_t units,
-                                   const uint16_t *text, int32_t length) {
+int32_t nb_host_transfer(int64_t window, int32_t kind, const uint8_t *png, int32_t n,
+                         const uint16_t *paths, int32_t units, const uint16_t *text, int32_t length) {
   @autoreleasepool {
-    return nb_write_data(NSPasteboard.generalPasteboard, nb_transfer_items([NSData dataWithBytes:png length:n],
-        [NSString stringWithCharacters:paths length:units], [NSString stringWithCharacters:text length:length]));
+    NbMetalView *view = ((__bridge NbWindowContext *)(void *)(uintptr_t)window).metalView;
+    if (kind < 0) return view.dragResult;
+    NSString *s = [NSString stringWithCharacters:text length:length];
+    NSArray *items = nb_transfer_items([NSData dataWithBytes:png length:n],
+        [NSString stringWithCharacters:paths length:units], s);
+    if (!kind) return nb_write_data(NSPasteboard.generalPasteboard, items);
+    NSEvent *event = view.dragEvent;
+    if (!items.count || !event || !view.winCtx.activePointerSeqs[@0] ||
+        (kind == 2 && ![items.firstObject setString:s forType:NSPasteboardTypeURL])) return -1;
+    NSPoint p = [view convertPoint:event.locationInWindow fromView:nil];
+    p.x = fmin(fmax(p.x, 12), NSWidth(view.bounds) - 12);
+    p.y = fmin(fmax(p.y, 12), NSHeight(view.bounds) - 12);
+    NSMutableArray *drag = [NSMutableArray array];
+    for (NSPasteboardItem *item in items) {
+      NSDraggingItem *di = [[NSDraggingItem alloc] initWithPasteboardWriter:item];
+      [di setDraggingFrame:NSMakeRect(p.x - 12, p.y - 12, 24, 24) contents:[NSImage imageNamed:NSImageNameMultipleDocuments]];
+      [drag addObject:di];
+    }
+    view.dragResult = 0;
+    if (![view beginDraggingSessionWithItems:drag event:event source:view]) return -1;
+    [view enqueuePointerFromEvent:event phase:3U buttonNumber:0 useActiveSeq:YES];
+    return 1;
   }
 }
 

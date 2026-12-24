@@ -133,6 +133,7 @@ pub fn NativeWindow::test_set_next_submit_retry(Self, Bool) -> Bool
 pub fn NativeWindow::test_set_origin_px(Self, Int32, Int32, Float) -> Bool
 pub fn NativeWindow::titlebar_insets(Self) -> (Float, Float)
 pub fn NativeWindow::toggle_maximize_window(Self) -> Bool
+pub fn NativeWindow::transfer(Self, Int32, Bytes, String, String) -> Int32
 pub fn NativeWindow::view_factory(Self, @signal.Scope, String, style? : UInt32) -> @signal.HostViewFactory
 pub fn NativeWindow::window_id(Self) -> UInt32
 pub fn NativeWindow::window_maximized(Self) -> Bool

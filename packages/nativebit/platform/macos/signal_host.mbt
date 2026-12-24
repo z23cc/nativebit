@@ -82,22 +82,27 @@ pub impl SignalWindowPort for NativeWindow with fn read_clip(_) {
 ///|
 #borrow(png, paths, text)
 extern "C" fn write_data(
+  handle : Int64,
+  kind : Int32,
   png : Bytes,
   n : Int32,
   paths : String,
   units : Int32,
   text : String,
   len : Int32,
-) -> Int32 = "nb_host_clipboard_set_data"
+) -> Int32 = "nb_host_transfer"
 
 ///|
-pub impl SignalWindowPort for NativeWindow with fn write_clip_data(
-  _,
+pub impl SignalWindowPort for NativeWindow with fn transfer(
+  self,
+  kind,
   png,
   paths,
   text,
 ) {
-  write_data(png, png.length(), paths, paths.length(), text, text.length())
+  let n = png.length()
+  let units = paths.length()
+  write_data(self.handle, kind, png, n, paths, units, text, text.length())
 }
 
 ///|

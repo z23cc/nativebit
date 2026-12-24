@@ -59,28 +59,112 @@ pub fn SceneDriver::copy_data(
   done : (CopyResult) -> Unit,
 ) -> Unit {
   guard self.data_writer is Some(write) else { return done(Unsupported) }
-  guard text.length() <= MAX_CLIP_BYTES / 2 else { return done(TooLarge) }
-  guard !text.contains_char('\u{0}') else { return done(Invalid) }
+  match prepare_transfer(Some(data), text) {
+    Ok((png, paths)) => write(png, paths, text, done)
+    Err(e) => done(e)
+  }
+}
+
+///|
+fn prepare_transfer(
+  data : ClipData?,
+  text : String,
+) -> Result[(Bytes, String), CopyResult] {
+  guard text.length() <= MAX_CLIP_BYTES / 2 else { return Err(TooLarge) }
+  guard !text.contains_char('\u{0}') else { return Err(Invalid) }
   let left = MAX_CLIP_BYTES - text.length() * 2
   match data {
-    WebFiles(_) => done(Unsupported)
-    Png(bytes) => {
-      guard bytes.length() <= left else { return done(TooLarge) }
-      guard bytes.has_prefix(b"\x89PNG\r\n\x1a\n") else { return done(Invalid) }
-      write(bytes, "", text, done)
+    None => if text.is_empty() { Err(Invalid) } else { Ok((b"", "")) }
+    Some(WebFiles(_)) => Err(Unsupported)
+    Some(Png(bytes)) => {
+      guard bytes.length() <= left else { return Err(TooLarge) }
+      guard bytes.has_prefix(b"\x89PNG\r\n\x1a\n") else { return Err(Invalid) }
+      Ok((bytes, ""))
     }
-    Files(paths) => {
-      guard !paths.is_empty() else { return done(Invalid) }
+    Some(Files(paths)) => {
+      guard !paths.is_empty() else { return Err(Invalid) }
       let mut space = left / 2 - 1
       for p in paths {
         guard !p.is_empty() && !p.contains_char('\u{0}') else {
-          return done(Invalid)
+          return Err(Invalid)
         }
-        guard p.length() < space else { return done(TooLarge) }
+        guard p.length() < space else { return Err(TooLarge) }
         space -= p.length() + 1
       }
-      write(b"", paths.join("\u{0}"), text, done)
+      Ok((b"", paths.join("\u{0}")))
     }
+  }
+}
+
+///|
+pub(all) enum DragPayload {
+  Text(String)
+  Url(String)
+  Data(ClipData)
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) enum DragResult {
+  Copied
+  Moved
+  Cancelled
+  Unsupported
+}
+
+///|
+pub fn SceneDriver::set_drag_writer(
+  self : SceneDriver,
+  writer : ((Int32, Bytes, String, String) -> Int32)?,
+) -> Unit {
+  self.drag_writer = writer
+  if writer is None {
+    self.poll_drag()
+  }
+}
+
+///|
+pub fn SceneDriver::drag_out(
+  self : SceneDriver,
+  payload : DragPayload,
+  done : (DragResult) -> Unit,
+) -> Bool {
+  let (kind, data, text) = match payload {
+    Text(s) => (1, None, s)
+    Url(s) => (2, None, s)
+    Data(d) => (1, Some(d), "")
+  }
+  guard self.drag_done is None &&
+    self.drag_writer is Some(write) &&
+    prepare_transfer(data, text) is Ok((png, paths)) &&
+    write(kind, png, paths, text) == 1 else {
+    done(Unsupported)
+    return false
+  }
+  self.drag_done = Some(done)
+  true
+}
+
+///|
+pub fn SceneDriver::drag_pending(self : SceneDriver) -> Bool {
+  self.drag_done is Some(_)
+}
+
+///|
+pub fn SceneDriver::poll_drag(self : SceneDriver) -> Unit {
+  guard self.drag_done is Some(done) else { return }
+  let status = match self.drag_writer {
+    Some(write) => write(-1, b"", "", "")
+    None => -1
+  }
+  if status != 0 {
+    self.drag_done = None
+    let result : DragResult = match status {
+      1 => Copied
+      2 => Moved
+      _ => Cancelled
+    }
+    self.invoke_app(() => done(result))
   }
 }
 

@@ -75,13 +75,18 @@ fn drag_started(e : @signal.DragEvent) -> Bool {
 }
 
 ///|
+/// On leaving the window, offer the payload to other apps once per press.
+/// An unsupported handoff still lets the pointer return to a local target.
 pub fn[T] Ui::draggable(
   self : Ui,
   node : @signal.NodeHandle,
   group : DragGroup[T],
   payload : () -> T,
   enabled~ : () -> Bool = always,
+  external? : (T) -> @signal.DragPayload,
+  on_end~ : (@signal.DragResult) -> Unit = _ => (),
 ) -> Bool {
+  let attempted = Ref(false)
   let value : Ref[T?] = Ref(None)
   let clear = () => {
     if value.val is Some(_) {
@@ -94,6 +99,12 @@ pub fn[T] Ui::draggable(
   .scope()
   .effect(() => if !enabled() || !self.driver.window_active() { clear() })
   self.driver.on_drag(node, e => {
+    if e.phase is Down {
+      attempted.val = false
+    }
+    if attempted.val && value.val is None {
+      return
+    }
     if e.phase is Down ||
       e.phase is Cancel ||
       !enabled() ||
@@ -114,6 +125,17 @@ pub fn[T] Ui::draggable(
         clear()
         if zone is Some(z) {
           (z.drop)(item)
+        }
+      } else if zone is None && !attempted.val && external is Some(make) {
+        let (w, h) = self.driver.viewport()
+        if e.window_x < 0.0 ||
+          e.window_y < 0.0 ||
+          e.window_x >= w ||
+          e.window_y >= h {
+          attempted.val = true
+          if self.driver.drag_out(make(item), on_end) {
+            clear()
+          }
         }
       }
     }

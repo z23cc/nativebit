@@ -1,4 +1,30 @@
 ///|
+#borrow(png, paths, text)
+extern "C" fn write_data(
+  handle : Int64,
+  kind : Int32,
+  png : Bytes,
+  n : Int32,
+  paths : String,
+  units : Int32,
+  text : String,
+  len : Int32,
+) -> Int32 = "nb_host_transfer"
+
+///|
+pub fn NativeWindow::transfer(
+  self : NativeWindow,
+  kind : Int32,
+  png : Bytes,
+  paths : String,
+  text : String,
+) -> Int32 {
+  let n = png.length()
+  let units = paths.length()
+  write_data(self.handle, kind, png, n, paths, units, text, text.length())
+}
+
+///|
 #borrow(base_bytes, sidecar_bytes)
 extern "C" fn nb_host_window_submit_ext(
   window_handle : Int64,

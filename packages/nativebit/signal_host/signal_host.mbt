@@ -32,7 +32,7 @@ pub(open) trait SignalWindowPort {
   /// comes.
   fn read_clip(Self) -> @signal.Clip = _
   fn read_clip_data(Self) -> @signal.ClipData? = _
-  fn write_clip_data(Self, Bytes, String, String) -> Int32 = _
+  fn transfer(Self, Int32, Bytes, String, String) -> Int32 = _
   /// Whether an assistive client is reading the window's AX tree. A query
   /// with no side effect.
   fn ax_active(Self) -> Bool
@@ -106,7 +106,7 @@ impl SignalWindowPort with fn read_clip_data(_) {
 }
 
 ///|
-impl SignalWindowPort with fn write_clip_data(_, _, _, _) {
+impl SignalWindowPort with fn transfer(_, _, _, _, _) {
   -1
 }
 
@@ -364,7 +364,7 @@ pub fn SignalHost::new(
   .set_data_writer(
     Some((png, paths, text, done) => {
       done(
-        match window.write_clip_data(png, paths, text) {
+        match window.transfer(0, png, paths, text) {
           1 => Done
           0 => Denied
           -1 => Unsupported
@@ -373,6 +373,9 @@ pub fn SignalHost::new(
       )
     }),
   )
+  host
+  .driver()
+  .set_drag_writer(Some((k, p, f, s) => window.transfer(k, p, f, s)))
   {
     host,
     window,
@@ -946,6 +949,7 @@ fn SignalHost::needs_frame_at(self : SignalHost, now : UInt64) -> Bool {
   !(self.host.state() is Loaded && self.mount_error != 0) &&
   (
     self.window_dirty ||
+    self.host.driver().drag_pending() ||
     self.host.driver().fonts_ready() ||
     !self.pending.is_empty() ||
     (
@@ -1120,6 +1124,8 @@ pub fn SignalHost::shutdown(self : SignalHost) -> Int32 {
   self.sync_file_drop()
   d.set_draws_window_controls(false)
   d.set_window_action(None)
+  d.set_drag_writer(None)
+  d.set_data_writer(None)
   d.detach_window(self.files) |> ignore
   let rc = self.host.close()
   d.graph().drain_deferred() |> ignore
@@ -1362,6 +1368,7 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(
     return { code: self.mount_error, submitted: None, error: self.mount_error, }
   }
   self.in_step = true
+  self.host.driver().poll_drag()
   if self.host.state() is Loaded {
     let rc = self.host.mount()
     if rc != 0 {

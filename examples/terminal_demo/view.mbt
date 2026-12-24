@@ -106,7 +106,7 @@ fn row_runs(cells : Array[@terminal.Cell], cursor : Int32) -> Array[Run] {
     }
     let text = StringBuilder()
     for col in start..<end {
-      text.write_char(cells[col].character)
+      text.write_string(cells[col].text())
     }
     let fg = resolve_color(style.foreground, foreground, bright=style.bold)
     let bg = resolve_color(style.background, background)

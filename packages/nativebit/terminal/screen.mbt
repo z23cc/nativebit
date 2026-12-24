@@ -9,6 +9,7 @@ pub(all) enum Color {
 ///|
 #derive(Eq, Debug)
 pub struct Style {
+  link : String?
   foreground : Color
   background : Color
   dim : Bool
@@ -22,6 +23,8 @@ pub struct Style {
 ///|
 #derive(Eq, Debug)
 pub(all) struct Cell {
+  width : Int32
+  suffix : String
   character : Char
   style : Style
 }
@@ -38,6 +41,7 @@ pub fn Style::new(
   inverse~ : Bool = false,
 ) -> Style {
   {
+    link: None,
     foreground,
     background,
     bold,
@@ -54,23 +58,42 @@ let default_style : Style = Style::new()
 
 ///|
 fn blank(style : Style) -> Cell {
-  { character: ' ', style, }
+  {
+    character: ' ',
+    width: 1,
+    suffix: "",
+    style: if style.background == Default {
+      default_style
+    } else {
+      { ..default_style, background: style.background, }
+    },
+  }
 }
 
 ///|
 pub fn clamp_rows(rows : Int32) -> Int32 {
-  rows.clamp(min=1, max=120)
+  rows.clamp(min=1, max=300)
 }
 
 ///|
 pub fn clamp_columns(columns : Int32) -> Int32 {
-  columns.clamp(min=1, max=240)
+  columns.clamp(min=1, max=500)
 }
 
 ///|
 struct Terminal {
   mut rows : Int32
   mut columns : Int32
+  mut main : Terminal?
+  mut margin : Int32
+  mut bottom : Int32
+  mut insert : Bool
+  mut tick : UInt64
+  mut versions : Array[UInt64]
+  mut cache : Array[LogLine?]
+  mut title : String
+  mut replies : String
+  mut modes : Modes
   mut grid : Array[Array[Cell]]
   mut top : Int32
   history : Array[LogLine?]
@@ -96,17 +119,27 @@ struct Terminal {
 pub fn Terminal::new(
   rows : Int32,
   columns : Int32,
-  scrollback~ : Int32 = 500,
-  scrollback_bytes~ : Int32 = 8388608,
+  scrollback~ : Int32 = 10000,
+  scrollback_bytes~ : Int32 = 33554432,
 ) -> Terminal {
   let rows = clamp_rows(rows)
   let columns = clamp_columns(columns)
   {
     rows,
     columns,
+    main: None,
+    margin: 0,
+    bottom: rows - 1,
+    insert: false,
+    tick: 1UL,
+    versions: Array::make(rows, 1UL),
+    cache: Array::make(rows, None),
+    title: "",
+    replies: "",
+    modes: initial_modes,
     grid: Array::makei(rows, _ => Array::make(columns, blank(default_style))),
     top: 0,
-    history: Array::make(scrollback.clamp(min=0, max=2000), None),
+    history: Array::make(scrollback.clamp(min=0, max=100000), None),
     count: 0,
     first: 1UL,
     used: 0,
@@ -134,12 +167,14 @@ fn Terminal::line(self : Terminal, row : Int32) -> Array[Cell] {
 ///|
 fn line_text(line : Array[Cell]) -> String {
   let mut end = line.length()
-  while end > 0 && line[end - 1].character == ' ' {
+  while end > 0 &&
+        line[end - 1].character == ' ' &&
+        line[end - 1].suffix.is_empty() {
     end -= 1
   }
   let text = StringBuilder()
   for col in 0..<end {
-    text.write_char(line[col].character)
+    text.write_string(line[col].text())
   }
   text.to_string()
 }
@@ -149,7 +184,8 @@ fn terminal_line(key : UInt64, cells : Array[Cell]) -> LogLine {
   let mut end = cells.length()
   while end > 0 {
     let c = cells[end - 1]
-    if c.character != ' ' ||
+    if !c.suffix.is_empty() ||
+      c.character != ' ' ||
       c.style.background != Default ||
       c.style.inverse ||
       c.style.underline ||
@@ -164,7 +200,13 @@ fn terminal_line(key : UInt64, cells : Array[Cell]) -> LogLine {
 ///|
 /// Budget text and runs together so a style change on every cell is charged too.
 fn LogLine::charge(self : LogLine) -> Int32 {
-  64 + 4 * self.text.length() + 96 * self.spans.length()
+  let mut cost = 64 + 4 * self.text.length() + 96 * self.spans.length()
+  for span in self.spans {
+    if span.style.link is Some(link) {
+      cost += 4 * link.length()
+    }
+  }
+  cost
 }
 
 ///|
@@ -179,6 +221,10 @@ fn Terminal::evict(self : Terminal) -> Unit {
 
 ///|
 fn Terminal::remember(self : Terminal, line : Array[Cell]) -> Unit {
+  if self.main is Some(_) {
+    self.first += 1UL
+    return
+  }
   let cap = self.history.length()
   if cap == 0 || self.budget == 0 {
     self.first += 1UL
@@ -217,17 +263,18 @@ pub fn Terminal::length(self : Terminal) -> Int32 {
 /// A snapshot from the oldest retained row through the bottom screen row.
 pub fn Terminal::output_line(self : Terminal, index : Int32) -> LogLine? {
   guard index >= 0 && index < self.length() else { return None }
-  if index < self.count {
-    let line = self.history_line(index)
-    Some({ ..line, spans: line.spans.copy(), })
+  let line = if index < self.count {
+    self.history_line(index)
   } else {
-    Some(
-      terminal_line(
-        self.first + index.to_uint64(),
-        self.line(index - self.count),
-      ),
-    )
+    let row = index - self.count
+    let slot = (self.top + row) % self.rows
+    self.cache[slot].unwrap_or_else(() => {
+      let result = terminal_line(self.first + index.to_uint64(), self.line(row))
+      self.cache[slot] = Some(result)
+      result
+    })
   }
+  Some({ ..line, spans: line.spans.copy(), })
 }
 
 ///|
@@ -287,6 +334,19 @@ pub fn Terminal::resize(self : Terminal, rows : Int32, columns : Int32) -> Unit 
   if rows == self.rows && columns == self.columns {
     return
   }
+  if self.main is Some(t) {
+    t.resize_grid(rows, columns)
+  }
+  self.resize_grid(rows, columns)
+  self.updates.emit()
+}
+
+///|
+fn Terminal::resize_grid(
+  self : Terminal,
+  rows : Int32,
+  columns : Int32,
+) -> Unit {
   let offset = (self.row - rows + 1).max(0)
   for row in 0..<offset {
     self.remember(self.line(row))
@@ -298,6 +358,9 @@ pub fn Terminal::resize(self : Terminal, rows : Int32, columns : Int32) -> Unit 
       for col in 0..<columns.min(self.columns) {
         line[col] = old[col]
       }
+    }
+    if line[columns - 1].width == 2 {
+      line[columns - 1] = blank(default_style)
     }
     line
   })
@@ -317,7 +380,11 @@ pub fn Terminal::resize(self : Terminal, rows : Int32, columns : Int32) -> Unit 
   )
   self.saved_col = saved_col
   self.saved_wrap = saved_wrap
-  self.updates.emit()
+  self.margin = 0
+  self.bottom = rows - 1
+  self.cache = Array::make(rows, None)
+  self.tick += 1UL
+  self.versions = Array::make(rows, self.tick)
 }
 
 ///|
@@ -330,26 +397,15 @@ fn Terminal::place_cursor(self : Terminal, row : Int32, col : Int32) -> Unit {
 ///|
 fn Terminal::advance_line(self : Terminal) -> Unit {
   self.wrap = false
-  if self.row < self.rows - 1 {
-    self.row += 1
+  if self.row != self.bottom {
+    self.row = (self.row + 1).min(self.rows - 1)
+  } else if self.margin != 0 || self.bottom != self.rows - 1 {
+    self.scroll(self.margin, 1)
   } else {
     self.remember(self.line(0))
     self.grid[self.top] = Array::make(self.columns, blank(self.style))
     self.top = (self.top + 1) % self.rows
-  }
-}
-
-///|
-fn Terminal::put(self : Terminal, character : Char) -> Unit {
-  if self.wrap {
-    self.col = 0
-    self.advance_line()
-  }
-  self.line(self.row)[self.col] = { character, style: self.style, }
-  if self.col == self.columns - 1 {
-    self.wrap = true
-  } else {
-    self.col += 1
+    self.dirty(self.bottom)
   }
 }
 
@@ -362,6 +418,9 @@ fn Terminal::erase_line(
 ) -> Unit {
   let line = self.line(row)
   let erased = blank(self.style)
+  self.dirty(row)
+  split_at(line, start, erased)
+  split_at(line, end, erased)
   for col in start..<end {
     line[col] = erased
   }

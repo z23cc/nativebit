@@ -5,7 +5,12 @@ fn sgr(initial : Style, params : Array[Int32]) -> Style {
     let code = params[index]
     let style = current
     current = match code {
-      0 => default_style
+      0 =>
+        if style.link is None {
+          default_style
+        } else {
+          { ..default_style, link: style.link, }
+        }
       1 => { ..style, bold: true, }
       2 => { ..style, dim: true, }
       3 => { ..style, italic: true, }

@@ -279,6 +279,9 @@ pub fn Ui::terminal_view(
   row_h_pt~ : Double = default_code_row_h_pt,
   palette~ : AnsiPalette = AnsiPalette::new(),
 ) -> LogView {
+  let discard = () => terminal.take_replies() |> ignore
+  discard()
+  sc.on_cleanup(terminal.subscribe(discard))
   self.output_view(
     sc,
     parent,

@@ -50,7 +50,7 @@ term.feed(bytes)
 
 `length()` 包括屏幕，`history_length()` 只算历史。`output_line(i)` 按从旧到新的顺序返回带样式的快照，`first_key()` 给出最早行键。屏幕行滚入历史时键不变。`subscribe` 订阅每次输入、结束和实际尺寸变化，返回取消订阅的函数。
 
-历史同时受行数和字节预算约束，行数默认 500，最多 2000。`scrollback_bytes` 默认 8 MiB，最多 32 MiB，任一限制为零就不保留历史。每行按 64 字节加每个 UTF-16 码元 4 字节、每段样式 96 字节计算，和具体运行时的堆占用有差异。按最旧行优先淘汰，单行过大时连同更早的行一起丢弃。当前屏幕独立限制在 120 × 240 个格子内。
+历史同时受行数和字节预算约束，行数默认 10,000，最多 100,000。`scrollback_bytes` 默认及上限均为 32 MiB，任一限制为零就不保留历史。每行按 64 字节加每个 UTF-16 码元 4 字节、每段样式 96 字节计算，链接按每个 UTF-16 码元另计 4 字节，和具体运行时的堆占用有差异。按最旧行优先淘汰，单行过大时连同更早的行一起丢弃。当前屏幕独立限制在 300 × 500 个格子内。
 
 ## Embed a terminal
 
@@ -59,11 +59,19 @@ Import `z23cc/nativebit/terminal` for the shared model and `z23cc/nativebit/plat
 1. Call `Session::start(rows, columns)` after the user's request to open a terminal and arrange to call `close()` on every dismissal or error path.
 2. Encode keyboard input with `terminal.encode_key`. Use `Key::Text` for committed text and a key variant for navigation, Enter, or a control character. Pass the encoded bytes to `Session::write`. It accepts at most 16 KiB of the bytes in one call and returns the accepted count. If the result is short or zero, resume from the returned count with the optional `offset` on a later UI turn. Keep the pending input queue bounded and preserve its order.
 3. Poll `Session::read()` on the window's event loop and call `Terminal::feed(bytes)` before inspecting status. A read delivers up to 16 KiB. Empty output can mean either idle or end of stream. Keep reading through `Draining` and stop on `Exited(code)`. Call `Terminal::finish()` once to flush any partial UTF-8 at end of stream. The shell's exit status is its ordinary numeric status, or 128 plus the terminating signal.
-4. Convert the viewport to a grid using the font's measured advance and your line height. Call `Session::resize(rows, columns)` and `Terminal::resize(rows, columns)` together. Grid dimensions are clamped to 1–120 rows and 1–240 columns. The model preserves cells that fit and does not reflow earlier lines.
-5. Draw `Terminal::screen()` as top-to-bottom rows of styled cells. The snapshot is independent of later edits. Draw the cursor from the zero-based `cursor()` coordinates and `cursor_visible()`. Use `transcript()` for plain text history followed by the visible rows, with trailing spaces removed. History defaults to 500 lines and clamps between 0 and 2,000.
+4. Convert the viewport to a grid using the font's measured advance and your line height. Call `Session::resize(rows, columns)` and `Terminal::resize(rows, columns)` together. Grid dimensions are clamped to 1–300 rows and 1–500 columns. The model preserves cells that fit and does not reflow earlier lines.
+5. Draw `Terminal::screen()` as top-to-bottom rows of styled cells. The snapshot is independent of later edits. Draw the cursor from the zero-based `cursor()` coordinates and `cursor_visible()`. Use `transcript()` for plain text history followed by the visible rows, with trailing spaces removed. History defaults to 10,000 lines under a 32 MiB budget.
 
 Use the native session from one thread and give it ownership of waiting for its shell process. Reads, writes, resize and status polling avoid waiting for child output or exit. Explicit close hangs up the PTY and terminates and reaps the shell. Processes that detach from the terminal or survive terminal hangup can outlive the session. The shell inherits the application's working directory and uses a small environment with fixed system PATH, UTF-8 locale, no shell startup files, no readline configuration and no saved shell history. It runs with the local user's permissions.
 
 ## Terminal behavior
 
-The model supports incremental UTF-8, CR, LF, backspace, tabs, delayed wrapping, scrolling, basic cursor movement and save/restore, erase operations, cursor visibility and SGR styles. SGR supports ANSI, indexed and RGB colors, bold, underline and inverse. The demo renders bold as a brighter ANSI foreground for base palette colors. Each Unicode scalar occupies one cell. Wide and combining characters, alternate screens, scrolling regions and full-screen application compatibility are outside this VT subset. Terminal control strings such as OSC and DCS are discarded, including title and clipboard commands embedded in shell output.
+The model supports incremental UTF-8, CR, LF, backspace, tabs, delayed wrapping, scrolling, basic cursor movement and save/restore, erase operations, cursor visibility and SGR styles. SGR supports ANSI, indexed and RGB colors, bold, underline and inverse. The demo renders bold as a brighter ANSI foreground for base palette colors.
+
+## 屏幕和控制序列
+
+主屏使用稳定行键。用 `row_version(index)` 与行键一起判断该行是否需要重绘。`?1049` 进入独立的备用屏幕，退出时恢复主屏和光标。支持滚动区域、反向换行、行和字符的插入、删除与移动。`modes()` 提供应用光标键、焦点、鼠标和粘贴模式及光标形状。
+
+`Cell` 字面量新增 `width` 和 `suffix`，普通单格分别填 `1` 和 `""`。`character` 保留首字符，`text()` 返回完整文本。宽字符占两格，续格宽 0、文本为空。按 Unicode 17.0 东亚宽度 W/F 算两格，歧义宽度算一格，组合标记附到前一格。支持 VS16、肤色、旗帜和常见 ZWJ 表情，每格最多 32 个码点。单列窗口将宽字符压为一格。
+
+OSC 0/2 只更新 `title()`（最多 256 个码点），OSC 8 只提供 `Style.link`。视图不打开链接、不操作文件、不处理 OSC 52。OSC 和 CSI 载荷上限 4096 字节，超长序列丢弃到结尾。`take_replies()` 取走并清空最多 1 KiB 的应答，只含 DA1、DSR 5 和 DSR 6 的固定字节和屏幕坐标。只读视图会丢弃应答。

@@ -82,8 +82,12 @@ fn styled_line(key : UInt64, cells : Array[Cell], end : Int32) -> LogLine {
   let mut start = 0
   for i in 0..<end {
     let c = cells[i]
-    out.write_char(c.character)
-    offset += if c.character.to_int() > 65535 { 2 } else { 1 }
+    if c.width != 0 {
+      out.write_char(c.character)
+      out.write_string(c.suffix)
+      offset += (if c.character.to_int() > 65535 { 2 } else { 1 }) +
+        c.suffix.length()
+    }
     if i + 1 == end || cells[i + 1].style != c.style {
       spans.push({ start, end: offset, style: c.style, })
       start = offset
@@ -109,7 +113,7 @@ pub fn LogBuffer::line(self : LogBuffer, index : Int32) -> LogLine? {
 ///|
 fn LogBuffer::put(self : LogBuffer, c : Char) -> Unit {
   if self.col < self.max_columns {
-    let cell : Cell = { character: c, style: self.style, }
+    let cell : Cell = { character: c, style: self.style, width: 1, suffix: "", }
     if self.col < self.cells.length() {
       self.cells[self.col] = cell
     } else {
@@ -205,6 +209,7 @@ pub fn LogBuffer::append(self : LogBuffer, bytes : Bytes) -> Unit {
     put: c => self.put(c),
     control: b => self.control(b),
     escape: _ => (),
+    osc: _ => (),
     dispatch_csi: (seq, c) => {
       if c == 'm' && !seq.question {
         self.style = sgr(self.style, seq.params)

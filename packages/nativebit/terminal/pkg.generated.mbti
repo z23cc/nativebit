@@ -17,15 +17,25 @@ pub fn encode_key(Key) -> Bytes
 // Types and methods
 #derive(Eq, @debug.Debug)
 pub(all) struct Cell {
+  width : Int32
+  suffix : String
   character : Char
   style : Style
 }
+pub fn Cell::text(Self) -> String
 
 #derive(Eq, @debug.Debug)
 pub(all) enum Color {
   Default
   Indexed(Int32)
   Rgb(Int32, Int32, Int32)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CursorShape {
+  Block
+  Underline
+  Bar
 }
 
 #derive(Eq, @debug.Debug)
@@ -70,8 +80,19 @@ pub struct LogSpan {
   style : Style
 }
 
+pub struct Modes {
+  application_cursor : Bool
+  bracketed_paste : Bool
+  focus : Bool
+  mouse : Int32
+  sgr_mouse : Bool
+  shape : CursorShape
+  blink : Bool
+}
+
 #derive(Eq, @debug.Debug)
 pub struct Style {
+  link : String?
   foreground : Color
   background : Color
   dim : Bool
@@ -84,6 +105,7 @@ pub struct Style {
 pub fn Style::new(foreground? : Color, background? : Color, bold? : Bool, dim? : Bool, italic? : Bool, underline? : Bool, strikethrough? : Bool, inverse? : Bool) -> Self
 
 type Terminal
+pub fn Terminal::alternate(Self) -> Bool
 pub fn Terminal::cursor(Self) -> (Int32, Int32)
 pub fn Terminal::cursor_visible(Self) -> Bool
 pub fn Terminal::feed(Self, Bytes) -> Unit
@@ -91,11 +113,16 @@ pub fn Terminal::finish(Self) -> Unit
 pub fn Terminal::first_key(Self) -> UInt64
 pub fn Terminal::history_length(Self) -> Int32
 pub fn Terminal::length(Self) -> Int32
+pub fn Terminal::modes(Self) -> Modes
 pub fn Terminal::new(Int32, Int32, scrollback? : Int32, scrollback_bytes? : Int32) -> Self
 pub fn Terminal::output_line(Self, Int32) -> LogLine?
 pub fn Terminal::resize(Self, Int32, Int32) -> Unit
+pub fn Terminal::row_version(Self, Int32) -> UInt64
 pub fn Terminal::screen(Self) -> Array[Array[Cell]]
+pub fn Terminal::size(Self) -> (Int32, Int32)
 pub fn Terminal::subscribe(Self, () -> Unit) -> () -> Unit
+pub fn Terminal::take_replies(Self) -> Bytes
+pub fn Terminal::title(Self) -> String
 pub fn Terminal::transcript(Self) -> Array[String]
 
 // Type aliases

@@ -59,32 +59,13 @@ fn observe_builds(
 
 默认以最近有滚动范围的裁剪容器为界，否则用窗口。传 `ancestor=panel` 指定祖先，`margin=12` 向外扩 12 点，负数向内缩。其他裁剪边界仍生效。按布局后的矩形计算，包含吸顶行的裁剪，不判断浮层或不透明兄弟节点的遮挡。未挂载的行没有矩形。
 
-## 在顶部继续向上滚动时刷新
+## 下拉刷新
 
-在已到顶部时开始新的手势，用 `on_wheel` 接收向上的增量。它只接收手势开始时的滚动请求，接管后也会收到后续事件。刷新回调要合并重复请求，并为键盘和屏幕阅读器提供同一操作的按钮。此例没有回弹动画，也不会抢走已经交给页面的惯性滚动。
+`let read = list.scroll.pull_refresh(threshold=64, done => load(done))`。在顶端下拉时，用 `read().0`（0 到 1）驱动进度提示，达到阈值并松手后调用一次 `load`。提前松手或取消手势会复位。加载期间保持满格，`read().1` 为真，成功或失败后调用 `done()` 复位。节点销毁后的完成通知无效。
 
-```moonbit
-fn pull_refresh(
-  driver : @signal.SceneDriver,
-  scroll : @signal.Scroll,
-  refresh : () -> Unit,
-) -> Unit {
-  driver.on_wheel(scroll.node, e => {
-    guard e.mods == 0U &&
-      e.momentum is None &&
-      e.dy < 0 &&
-      e.dy.abs() > e.dx.abs() &&
-      scroll.at_edge().2 else {
-      return false
-    }
-    refresh()
-    true
-  })
-  |> ignore
-}
-```
+此方法占用该节点的 `on_wheel`，只接收有开始和结束阶段的精确手势（macOS 触控板、Web 触摸），滚轮和惯性不会触发。另提供刷新按钮供键盘、读屏和没有该手势的宿主使用。
 
-[可运行示例与测试](../packages/nativebit/widgets/lazy_list_test.mbt)
+[可运行示例与测试](../packages/nativebit/widgets/pull_refresh_test.mbt)
 
 ## 看板
 

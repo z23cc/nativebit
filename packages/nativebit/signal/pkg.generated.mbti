@@ -1157,6 +1157,7 @@ pub fn Scroll::direction(Self) -> @engine.WritingDirection
 pub fn Scroll::fixed_row(Self, VirtualListHandle, Int32, align? : ScrollAlign, smooth? : Bool) -> Unit
 pub fn Scroll::into_view(Self, NodeHandle, align? : ScrollAlign, smooth? : Bool) -> Unit
 pub fn Scroll::offset(Self) -> (Double, Double)
+pub fn Scroll::pull_refresh(Self, threshold? : Double, (() -> Unit) -> Unit) -> () -> (Double, Bool)
 pub fn Scroll::scroll_by(Self, Double, Double, smooth? : Bool) -> Unit
 pub fn Scroll::set_offset(Self, Double, Double, smooth? : Bool) -> Unit
 pub fn Scroll::snap(Self, item_pt? : Double, vertical? : Bool) -> Unit

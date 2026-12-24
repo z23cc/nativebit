@@ -497,26 +497,6 @@ fn observe_builds(
 }
 
 ///|
-fn pull_refresh(
-  driver : @signal.SceneDriver,
-  scroll : @signal.Scroll,
-  refresh : () -> Unit,
-) -> Unit {
-  driver.on_wheel(scroll.node, e => {
-    guard e.mods == 0U &&
-      e.momentum is None &&
-      e.dy < 0 &&
-      e.dy.abs() > e.dx.abs() &&
-      scroll.at_edge().2 else {
-      return false
-    }
-    refresh()
-    true
-  })
-  |> ignore
-}
-
-///|
 test "recipe: start at row, read, prefetch, load both ways and pull at top" {
   let f = fx()
   let list = f.ui.lazy_list(
@@ -542,7 +522,10 @@ test "recipe: start at row, read, prefetch, load both ways and pull at top" {
     (a, b) => ranges.push((a, b)),
     i => seen.push(i),
   )
-  pull_refresh(f.driver, list.scroll, () => refreshed += 1)
+  let _pull = list.scroll.pull_refresh(done => {
+    refreshed += 1
+    done()
+  })
   list.into_view(60)
   f.frame()
   assert_eq(seen, [56, 57, 58, 59, 60])
@@ -553,7 +536,7 @@ test "recipe: start at row, read, prefetch, load both ways and pull at top" {
   f.frame()
   assert_eq(pages, [false, true])
   f.driver.push_scroll(10, 10, 0, -20, precise=false) |> ignore
-  assert_eq(refreshed, 1)
+  assert_eq(refreshed, 0)
 }
 
 ///|

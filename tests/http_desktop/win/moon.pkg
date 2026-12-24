@@ -7,5 +7,5 @@ supported_targets = "-all+native"
 pkgtype(kind: "executable")
 
 options(
-  link: { "native": { "cc-link-flags": "_build/windows/libnb_host_win.lib" } },
+  link: { "native": { "cc-link-flags": "_build/windows/obj/nb_win_http.obj" } },
 )

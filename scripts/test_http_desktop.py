@@ -163,9 +163,9 @@ def main():
     if not WINDOWS:
         check_link_table()
     name = "win" if WINDOWS else "mac"
-    lib = "_build/windows/libnb_host_win.lib" if WINDOWS else "_build/macos/libnb_host_macos.a"
+    lib = "_build/windows/obj/nb_win_http.obj" if WINDOWS else "_build/macos/libnb_host_macos.a"
     exe = ROOT / f"_build/native/release/build/z23cc/nativebit_tests/http_desktop/{name}/{name}.exe"
-    # Moon cannot see the static archive named only in cc-link-flags.
+    # Moon cannot see native inputs named only in cc-link-flags.
     if exe.exists() and exe.stat().st_mtime < (ROOT / lib).stat().st_mtime:
         exe.unlink()
     subprocess.run(["moon", "build", "--release", "--target", "native", "--deny-warn", f"tests/http_desktop/{name}"],

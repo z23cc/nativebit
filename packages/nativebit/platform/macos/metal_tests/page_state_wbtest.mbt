@@ -352,22 +352,73 @@ test "a refused link does not end a request that has not started" {
 ///|
 test "a page that adds an entry on every Back does not keep back() busy" {
   judge(j => {
-    for late in [false, true] {
+    for turn in 0..<4 {
+      let (late, forward) = (turn % 2 == 1, turn > 1)
       j.go(j.b + "/first")
       j.go(j.a + "/base")
       let push = "history.pushState(1,'','/state/PUSH2')"
       let push = if late { "setTimeout(()=>\{push})" } else { push }
+      // The state of an entry is null for /base, so only the command answers.
       eval_page(
-        "history.pushState(1,'','/state/PUSH1');addEventListener('popstate',()=>\{push})",
+        "let n=0;history.pushState(1,'','/state/PUSH1');addEventListener('popstate',e=>{if(!!e.state==\{forward}){document.title='answer '+ ++n;\{push};e.stopImmediatePropagation()}},true)",
       )
       j.until("push", () => j.page.state().url == j.a + "/state/PUSH1")
+      if forward {
+        eval_page("history.back()")
+        j.until("base", () => {
+          j.page.state().url == j.a + "/base" && j.page.state().can_forward
+        })
+      }
       let start = @macos_host.host_now_ns()
-      assert_true(j.page.back())
+      assert_true(if forward { j.page.forward() } else { j.page.back() })
       j.until("back", () => !j.page.state().loading)
       assert_true(@macos_host.host_now_ns() - start < 1000000000UL)
       j.until("late push", () => j.page.state().url == j.a + "/state/PUSH2")
+      j.pump(50)
       j.truth("back")
       assert_true(j.page.state().error is None)
+      assert_eq(j.page.state().title, "answer 1")
+    }
+  })
+}
+
+///|
+/// The list then looks as if the page had answered a Back.
+test "an entry the page adds before Back starts does not end it" {
+  judge(j => {
+    for other in [false, true] {
+      for turns in 0..<4 {
+        j.go(j.b + "/first")
+        let end = if other { j.b + "/first" } else { j.a + "/base" }
+        j.go(if other { j.a + "/state/start" } else { end })
+        if !other {
+          eval_page("history.pushState(1,'','/state/PUSH1')")
+          j.until("push", () => j.page.state().url == j.a + "/state/PUSH1")
+        }
+        assert_true(j.page.back())
+        for _ in 0..<turns {
+          let batch = j.ctx.poll_dispatch(wait_ms=0)
+          j.ctx.ack_barrier(batch.max_barrier_serial)
+        }
+        eval_page("history.pushState(1,'','/state/PUSH3')")
+        // Turn by turn: a Back that is given up can still start a moment later.
+        let start = @macos_host.host_now_ns()
+        while j.page.state().loading {
+          let batch = j.ctx.poll_dispatch(wait_ms=4)
+          j.ctx.ack_barrier(batch.max_barrier_serial)
+          assert_true(@macos_host.host_now_ns() - start < 10000000000UL)
+        }
+        // Within a document the address is read a moment after the end of Back,
+        // and after a turn the entry can come after it.
+        if other {
+          assert_eq(j.page.state().url, end)
+        } else if turns == 0 {
+          j.until("base", () => j.page.state().url == end)
+        }
+        j.pump(50)
+        j.truth("back")
+        assert_true(j.page.state().error is None)
+      }
     }
   })
 }

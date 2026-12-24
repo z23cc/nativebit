@@ -28,6 +28,7 @@ typedef NS_ENUM(int, Action) { Initial = 1, Link, History, Reload, Redirect };
 @property WKBackForwardListItem *item;
 @property BOOL started, queued, asked, repeats;
 @property int open; // Sent, but WebKit has not asked yet.
+@property int number; // Tells the document one Back from the next.
 @end
 @implementation NbLoad @end
 
@@ -86,7 +87,7 @@ static BOOL fragment(NSString *from, NSString *to) {
 // name as soon as it is sent, so from then on nothing counts as started.
 @property WKNavigation *blank, *inlinePage, *started;
 @property End reason;
-@property int serial;
+@property int serial, loads;
 @property BOOL dirty, closed, terminated, focused;
 @end
 
@@ -96,21 +97,21 @@ static BOOL fragment(NSString *from, NSString *to) {
 }
 - (BOOL)acceptsFirstResponder { return !_closed; }
 - (BOOL)becomeFirstResponder { return [self.window makeFirstResponder:_web]; }
-- (void)installChannel:(WKUserContentController *)controller {
+- (void)install:(NSString *)source world:(WKContentWorld *)world {
+  [_web.configuration.userContentController addUserScript:[(WKUserScript *)[NSClassFromString(@"WKUserScript") alloc]
+    initWithSource:source injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+    forMainFrameOnly:YES inContentWorld:world]];
+}
+- (void)installChannel {
   _messages = [NSMutableArray new];
-  [controller addScriptMessageHandlerWithReply:self contentWorld:channel() name:@"nb"];
-  void (^install)(WKContentWorld *, NSString *) = ^(WKContentWorld *world, NSString *source) {
-    [controller addUserScript:[(WKUserScript *)[NSClassFromString(@"WKUserScript") alloc]
-      initWithSource:source injectionTime:WKUserScriptInjectionTimeAtDocumentStart
-      forMainFrameOnly:YES inContentWorld:world]];
-  };
+  [_web.configuration.userContentController addScriptMessageHandlerWithReply:self contentWorld:channel() name:@"nb"];
   // Only the isolated world can reach the IPC endpoint. Buffer early messages
   // there until didCommit binds the document, even for a script in <head>.
   // WebKit's own queue has no useful limit, so the next message waits for the
   // answer to the last. A new token starts over: a page kept for Back can lose one.
   // A page that is left has no endpoint: stop there, or the loop never ends. One
   // that comes back drops its old messages and holds new ones for its next token.
-  install(channel(), @"if(location.protocol==='https:'){let token,sending;const queue=[];"
+  [self install:@"if(location.protocol==='https:'){let token,sending;const queue=[];"
     "async function pump(t){if(!t||sending===t)return;sending=t;"
     "while(token===t&&queue.length){const s=queue.shift();"
     "try{await webkit.messageHandlers.nb.postMessage([t,s])}catch{break}}"
@@ -119,10 +120,10 @@ static BOOL fragment(NSString *from, NSString *to) {
     "addEventListener('nbmessage',e=>{if(queue.length>31)return;const s=e.detail;"
     "if(typeof s==='string'&&s.length<=16384){queue.push(s);pump(token)}});"
     "globalThis.begin=t=>{token=t;pump(t)};"
-    "globalThis.receive=(t,s)=>{if(token===t)dispatchEvent(new MessageEvent('message',{data:s}))}}");
-  install([NSClassFromString(@"WKContentWorld") pageWorld],
-    @"if(location.protocol==='https:')window.nativebit={postMessage(s){"
-    "if(typeof s==='string'&&s.length<=16384)dispatchEvent(new CustomEvent('nbmessage',{detail:s}))}}");
+    "globalThis.receive=(t,s)=>{if(token===t)dispatchEvent(new MessageEvent('message',{data:s}))}}" world:channel()];
+  [self install:@"if(location.protocol==='https:')window.nativebit={postMessage(s){"
+    "if(typeof s==='string'&&s.length<=16384)dispatchEvent(new CustomEvent('nbmessage',{detail:s}))}}"
+    world:[NSClassFromString(@"WKContentWorld") pageWorld]];
 }
 - (BOOL)configure:(BOOL)messages ephemeral:(BOOL)ephemeral {
   static dispatch_once_t once;
@@ -132,7 +133,9 @@ static BOOL fragment(NSString *from, NSString *to) {
   if (ephemeral) config.websiteDataStore = [NSClassFromString(@"WKWebsiteDataStore") nonPersistentDataStore];
   _web = [(WKWebView *)[NSClassFromString(@"WKWebView") alloc] initWithFrame:self.bounds configuration:config];
   if (!_web) return NO;
-  if (messages) [self installChannel:_web.configuration.userContentController];
+  // For `send`. Before any script of the page, which can answer or stop the event.
+  [self install:@"addEventListener('popstate',e=>{if(e.isTrusted)globalThis.nbAt=location.href},true)" world:channel()];
+  if (messages) [self installChannel];
   _allowed = [NSMutableOrderedSet new];
   _web.navigationDelegate = self;
   _web.UIDelegate = self;
@@ -187,6 +190,8 @@ static BOOL fragment(NSString *from, NSString *to) {
 - (BOOL)waiting { return _pending.kind && !_pending.started; }
 // Back within a document and a load of its fragment end without a navigation. A
 // page can answer such a Back with a new entry, and the target is gone at once.
+// macOS 26 keeps it, and the list looks as if the page had only added an entry.
+// Then only the document knows, see `send`.
 - (BOOL)arrived {
   NSURL *url = _web.URL;
   WKBackForwardList *list = _web.backForwardList;
@@ -203,17 +208,26 @@ static BOOL fragment(NSString *from, NSString *to) {
   if (![self waiting] || load.queued) return;
   if ([self arrived]) return [self finish:NoError];
   load.queued = YES;
-  dispatch_async(dispatch_get_main_queue(), ^{
+  void (^go)(void) = ^{
     load.queued = load.asked = NO;
     if (self.pending != load || ![self waiting]) return;
     self.started = nil;
     load.open++;
     WKWebView *web = self.web;
+    if (load.item) [web evaluateJavaScript:[NSString stringWithFormat:
+      @"if(globalThis.nbLoad!==%d){nbLoad=%d;nbAt=''}", load.number, load.number]
+      inFrame:nil inContentWorld:channel() completionHandler:nil];
     if (load.html) self.inlinePage = [web loadHTMLString:load.html baseURL:nil];
     load.navigation = load.html ? self.inlinePage : load.item ? [web goToBackForwardListItem:load.item] :
       load.kind == Reload ? [web reload] : [web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:load.url]]];
     if (!load.navigation) [self finish:LoadFailed];
-  });
+  };
+  if (!load.item || !load.navigation) return dispatch_async(dispatch_get_main_queue(), go);
+  NSString *ask = [NSString stringWithFormat:@"globalThis.nbLoad===%d?nbAt:''", load.number];
+  [_web evaluateJavaScript:ask inFrame:nil inContentWorld:channel() completionHandler:^(id at, NSError *error) {
+    if (!error && self.pending == load && [self waiting] && [load.item.URL isEqual:[NSURL URLWithString:at]]) [self finish:NoError];
+    go();
+  }];
 }
 - (void)dropQuestion {
   if (_question) [self answer:_question.serial reason:Cancelled];
@@ -251,6 +265,7 @@ static BOOL fragment(NSString *from, NSString *to) {
   [self finish:NoError];
   _pending = [NbLoad new];
   _pending.url = url;
+  _pending.number = ++_loads;
   __weak NbWebPage *weak = self;
   __weak NbLoad *load = _pending;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 60LL * NSEC_PER_SEC), dispatch_get_main_queue(), ^{

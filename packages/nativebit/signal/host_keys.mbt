@@ -84,9 +84,10 @@ fn HostKeys::new() -> HostKeys {
 }
 
 ///|
-/// Modifiers kept on text the platform inserted: Ctrl and Command make a
-/// chord, not text.
-let text_mods_mask : UInt32 = (@engine.mod_ctrl | @engine.mod_meta) ^
+/// Inserted text is already resolved, including Option and AltGr.
+let text_mods_mask : UInt32 = (
+    @engine.mod_ctrl | @engine.mod_meta | @engine.mod_alt
+  ) ^
   0xFFFF_FFFFU
 
 ///|

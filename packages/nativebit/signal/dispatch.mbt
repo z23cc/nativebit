@@ -1470,6 +1470,17 @@ fn SceneDriver::apply_key_inner(
       self.dispatch_keymap(ev) {
       return L3
     }
+    // A document can take raw Option chords. Host InsertText carries
+    // only Shift here, including text produced by AltGr.
+    if f is Doc(t, _) && (t.chord)(ev) is Some(act) {
+      self.edit_field(f, _ => {
+        act()
+        true
+      })
+      |> ignore
+      self.log.record(L3)
+      return L3
+    }
     // L1, not composing: text and editing selectors belong to the field.
     // Shift and Option both produce real text on macOS; only a command or
     // control chord is not typing.
@@ -1497,15 +1508,6 @@ fn SceneDriver::apply_key_inner(
       self.log.edits = self.log.edits + 1
       self.log.record(L1)
       return L1
-    }
-    if f is Doc(t, _) && (t.chord)(ev) is Some(act) {
-      self.edit_field(f, _ => {
-        act()
-        true
-      })
-      |> ignore
-      self.log.record(L3)
-      return L3
     }
     if ev.selector != 0U {
       let before = field_value_rev(f)

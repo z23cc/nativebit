@@ -440,9 +440,9 @@ fn log_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
     sc,
     page,
     "Terminal output",
-    "Scroll back through the build. Select any lines to copy them.",
+    "Type at the prompt to echo text. Ctrl+Tab leaves the terminal.",
     body => {
-      let term = @terminal.Terminal::new(4, 64, scrollback=40)
+      let term = @terminal.Terminal::new(7, 64, scrollback=40)
       for _ in 0..<3 {
         term.feed(
           b"\x1b[36m$\x1b[0m moon check\r\n\x1b[32mOK\x1b[0m  No warnings\r\n",
@@ -451,12 +451,23 @@ fn log_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
       term.feed(
         b"\x1b[36m$\x1b[0m moon test\r\n  \x1b[2mRunning tests...\x1b[0m\r\x1b[2K\x1b[32mPASS\x1b[0m  parser\r\n\x1b[32mPASS\x1b[0m  layout\r\n\x1b[32mPASS\x1b[0m  widgets\r\n\x1b[1;32m3 passed\x1b[0m  0 failed",
       )
-      ui.terminal_view(
+      term.feed(b"\r\n\x1b[36m$\x1b[0m ")
+      ui.terminal_input(
         sc,
         body,
         4034UL,
         term,
         viewport_h=154.0,
+        on_input=bytes => {
+          if bytes == b"\r" {
+            term.feed(b"\r\n$ ")
+          } else if bytes == b"\x7f" {
+            term.feed(b"\x08 \x08")
+          } else if !bytes.iter().any(b => b == b'\x1b') {
+            term.feed(bytes)
+          }
+        },
+        on_resize=(_, _) => (),
         palette=@widgets.AnsiPalette::new(indexed=[
           @nb.Color::rgb(24, 27, 35),
           @nb.Color::rgb(185, 38, 64),

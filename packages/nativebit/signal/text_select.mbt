@@ -558,9 +558,7 @@ fn SceneDriver::live_selection(
   self : SceneDriver,
   hook : SelectHook,
 ) -> (Selected, TextItems, (Int32, Int32), (Int32, Int32))? {
-  guard hook.current is Some(s) && self.focused_field() is None else {
-    return None
-  }
+  guard hook.current is Some(s) && s.region.can_select() else { return None }
   let items = self.graph.untrack(s.region.items)
   self.graph.untrack(() => {
     guard s.anchor.place(items) is Some(a) && s.focus.place(items) is Some(f) else {
@@ -695,16 +693,20 @@ pub fn TextRegion::selected_text(self : TextRegion) -> String {
 }
 
 ///|
+fn TextRegion::can_select(self : TextRegion) -> Bool {
+  self.driver.focused_field() is None ||
+  self.driver.input_focus() == self.node.id()
+}
+
+///|
 /// Selects from `anchor` to `focus`. An offset inside a character goes back to its start. `false`
-/// when one of the items is not there, or while a text field has focus.
+/// when one of the items is not there, or while another text field has focus.
 pub fn TextRegion::select(
   self : TextRegion,
   anchor : TextPoint,
   focus : TextPoint,
 ) -> Bool {
-  guard self.is_live() && self.driver.focused_field() is None else {
-    return false
-  }
+  guard self.is_live() && self.can_select() else { return false }
   self.driver.graph.untrack(() => {
     let items = (self.items)()
     let end = (p : TextPoint) => {
@@ -740,7 +742,7 @@ fn TextRegion::put(
 pub fn TextRegion::select_all(self : TextRegion) -> Unit {
   guard self.is_live() else { return }
   self.take_focus()
-  guard self.driver.focused_field() is None else { return }
+  guard self.can_select() else { return }
   self.driver.graph.untrack(() => {
     let items = (self.items)()
     let n = (items.count)()
@@ -804,7 +806,7 @@ fn TextRegion::pressed_outside(self : TextRegion) -> Unit {
 ///|
 /// All pointer input of a region: the drag of its node, by points of the window, since each text may
 /// have a zoom of its own around it.
-fn TextRegion::pointer(self : TextRegion, ev : DragEvent) -> Unit {
+pub fn TextRegion::pointer(self : TextRegion, ev : DragEvent) -> Unit {
   let hook = self.hook
   let (x, y) = (ev.window_x, ev.window_y)
   match ev.phase {

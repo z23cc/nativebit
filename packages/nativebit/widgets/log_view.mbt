@@ -4,6 +4,7 @@
 pub struct LogView {
   finder : TextFinder
   pane : CodePane
+  priv epoch : @signal.Signal[Int32]
   priv following : @signal.Signal[Bool]
 }
 
@@ -309,6 +310,7 @@ fn Ui::output_view(
   filter~ : () -> String = () => "",
   soft_wrap~ : () -> Bool = () => false,
   live~ : Bool = false,
+  input~ : Bool = false,
 ) -> LogView {
   let root = self.surface(sc, parent, key~, layout={
     ..@engine.LayoutStyle::default(),
@@ -340,11 +342,18 @@ fn Ui::output_view(
     row_h_pt,
     gutter,
     () => {
-      if buffer is Screen(_) {
+      if input {
+        self.word(TerminalOutput, "Terminal output") +
+        " · Ctrl+Tab → · Ctrl+Shift+Tab ←"
+      } else if buffer is Screen(_) {
         self.word(TerminalOutput, "Terminal output")
       } else {
         self.word(Log, "Log")
       }
+    },
+    screen=match buffer {
+      Screen(t) => Some(t)
+      _ => None
     },
   )
   let following = sc.signal(true)
@@ -355,8 +364,8 @@ fn Ui::output_view(
     Some(pane.scroll),
     log=buffer,
   )
-  let view : LogView = { pane, following, finder, }
   let dirty = sc.signal(0)
+  let view : LogView = { pane, following, finder, epoch: dirty, }
   let mut pending = false
   sc.on_cleanup(
     buffer.subscribe(() => {
@@ -407,7 +416,9 @@ fn Ui::output_view(
       }
     }
     oldest = first
-    if !wrap {
+    if buffer is Screen(t) {
+      widest = t.size().1
+    } else if !wrap {
       if scanned < first {
         widest = 0
       }
@@ -431,7 +442,11 @@ fn Ui::output_view(
       columns,
       line_numbers,
       timestamp,
-      widest * 8 + gutter.to_double().to_int() + 24,
+      if input {
+        width().w.to_int()
+      } else {
+        widest * 8 + gutter.to_double().to_int() + 24
+      },
       cache,
       include_line,
       palette,

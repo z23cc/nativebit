@@ -38,6 +38,20 @@ moon test packages/nativebit/platform/macos/pty --target native --deny-warn
 moon build examples/terminal_demo --target native --deny-warn
 ```
 
+## 交互终端
+
+```mbt
+let term = @terminal.Terminal::new(24, 80)
+let view = ui.terminal_input(sc, parent, 3UL, term, viewport_h=320.0,
+  on_input=enqueue_bytes, on_resize=resize_session)
+```
+
+视图按字体和可见区域调整网格，回调参数依次为行数、列数。应用负责字节流。Web 端可把 WebSocket 二进制消息交给 `term.feed(bytes)`，把 `on_input` 收到的字节发回服务端，按双方约定传输尺寸。每帧合并刷新，只重建变动的可见行。读写队列要有上限，满时暂停上游。视图会取出并发送模型的应答。
+
+Tab 交给程序，Ctrl+Tab 移到下一个控件，Ctrl+Shift+Tab 返回上一个。应用可用纯函数 `shortcut` 查询快捷键，返回 `Some(action)` 时只执行应用动作。其余可编码的键由终端接收，包括 Ctrl、Alt、方向键和 F1–F12。Command 和未匹配的键继续交给应用。系统和浏览器保留键可能不会到达控件。输入法只发送提交后的文字，尚未支持 Kitty 键盘协议。
+
+Windows 用 Ctrl+Shift+C / V 复制、粘贴。有选区时 Ctrl+C 复制并清除选区，再按一次中断程序。macOS 用 Command+C / V。粘贴前保留制表符、把换行统一为 CR，去除 ESC 等其他控制字符，再按程序要求加上粘贴边界。程序可开启焦点报告及 SGR 1006 鼠标报告（主键、移动、滚轮）。按住 Shift 拖动始终选择文本。传入 `motion` 且未开启减弱动态效果时，闪烁光标才会闪动。
+
 ## 只读终端输出
 
 ```mbt

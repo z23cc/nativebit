@@ -493,6 +493,7 @@ fn Ui::code_pane(
   label : () -> String,
   visible~ : () -> Bool = () => true,
   mark? : (Int32) -> LineMark,
+  screen~ : @terminal.Terminal? = None,
 ) -> CodePane {
   let row_h_pt = if row_h_pt.is_finite() && row_h_pt > 0.0 {
     row_h_pt
@@ -557,13 +558,20 @@ fn Ui::code_pane(
       })
       let mut identity : String? = None
       let mut generation = 0UL
+      let mut last = (0UL, 0UL)
       @signal.for_each_in(
         scope,
         row,
         () => {
           let rows = data.get()
           let control = rows.controls.get(r).map(c => c.key)
-          if control is None || identity != control {
+          if screen is Some(t) {
+            let revision = (t.first_key(), t.row_version(r))
+            if revision != last {
+              last = revision
+              generation += 1UL
+            }
+          } else if control is None || identity != control {
             generation += 1UL
             identity = control
           }

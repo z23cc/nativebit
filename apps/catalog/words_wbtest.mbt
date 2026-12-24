@@ -1314,8 +1314,9 @@ test "only application text remains in Latin script across the catalog" {
       #|─────  Waiting for edits
       #|16 ─────  Waiting for edits
       #|24 ─────  Waiting for edits
+      #|· Ctrl+Tab → · Ctrl+Shift+Tab ←
       #|Scroll up to pause following. Filter by a word such as PASS.
-      #|Scroll back through the build. Select any lines to copy them.
+      #|Type at the prompt to echo text. Ctrl+Tab leaves the terminal.
       #|
     ),
   )

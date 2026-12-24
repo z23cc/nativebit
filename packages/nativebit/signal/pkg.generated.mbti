@@ -1149,6 +1149,7 @@ pub fn TextRegion::clear(Self) -> Unit
 pub fn TextRegion::copy(Self) -> Unit
 pub fn TextRegion::dragging(Self) -> Bool
 pub fn TextRegion::has_selection(Self) -> Bool
+pub fn TextRegion::pointer(Self, DragEvent) -> Unit
 pub fn TextRegion::select(Self, TextPoint, TextPoint) -> Bool
 pub fn TextRegion::select_all(Self) -> Unit
 pub fn TextRegion::selected_text(Self) -> String

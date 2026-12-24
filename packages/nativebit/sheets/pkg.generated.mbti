@@ -8,6 +8,14 @@ import {
 // Values
 
 // Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror XlsxError {
+  InvalidZip
+  InvalidXml
+  InvalidBook
+  TooLarge
+  Unsupported(String)
+}
 
 // Types and methods
 type Book
@@ -36,6 +44,12 @@ pub(all) enum Failure {
 }
 pub fn Failure::text(Self) -> String
 
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum NumberFormat {
+  Builtin(Int32)
+  Pattern(String)
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) enum Value {
   Blank
@@ -46,6 +60,18 @@ pub(all) enum Value {
   Pending
 }
 pub fn Value::display(Self) -> String
+
+pub(all) struct Xlsx {
+  book : Book
+  formats : Map[(String, Int32, Int32), NumberFormat]
+  widths : Map[(String, Int32), Double]
+  merges : Map[String, Array[String]]
+  frozen : Map[String, (Int32, Int32)]
+  warnings : Array[String]
+}
+pub fn Xlsx::new(Book) -> Self
+pub fn Xlsx::read(Bytes, today? : () -> Int32) -> Self raise XlsxError
+pub fn Xlsx::write(Self) -> Bytes raise XlsxError
 
 // Type aliases
 

@@ -1,6 +1,13 @@
 import {
   "moonbitlang/core/debug",
+  "moonbitlang/core/buffer",
+  "moonbitlang/core/encoding/utf8",
+  "z23cc/nativebit/compress",
   "moonbitlang/core/string",
   "moonbitlang/core/sorted_map",
   "moonbitlang/core/math",
 }
+
+import {
+  "moonbitlang/core/encoding/base64",
+} for "wbtest"

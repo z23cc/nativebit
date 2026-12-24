@@ -39,6 +39,9 @@ pub fn Book::value(
   let stack : Array[Task] = [Visit((s, r, c))]
   let path : Map[Key, Int32] = Map([])
   let chain = []
+  // Keep unresolved components on the path until their root returns.
+  // Back edges can still join sibling branches after one has finished.
+  let roots : Array[Int32] = []
   let cycles : Map[Key, Bool] = Map([])
   let vals : Array[Arg] = []
   let pop = () => vals.pop().unwrap().at(0, 0)
@@ -54,12 +57,14 @@ pub fn Book::value(
           None => vals.push(One(Blank))
           Some(cell) if cell.cache != Pending => vals.push(One(cell.cache))
           _ if path.get(k) is Some(start) => {
-            for i in start..<chain.length() {
-              cycles[chain[i]] = true
+            while roots[roots.length() - 1] > start {
+              ignore(roots.pop())
             }
+            cycles[chain[roots[roots.length() - 1]]] = true
             vals.push(One(Error(Cycle)))
           }
           Some(cell) => {
+            roots.push(chain.length())
             path[k] = chain.length()
             chain.push(k)
             stack.push(Save(k))
@@ -67,11 +72,13 @@ pub fn Book::value(
           }
         }
       Save(k) => {
-        path.remove(k)
-        ignore(chain.pop())
         let value = pop()
-        // Every active cell back to the repeated address is in the cycle,
-        // even if IFERROR or a counting function would normally swallow it.
+        let pos = path[k]
+        guard pos == roots[roots.length() - 1] else {
+          vals.push(One(Error(Cycle)))
+          continue
+        }
+        ignore(roots.pop())
         let scalar = if cycles.contains(k) {
           Error(Cycle)
         } else if value == Blank {
@@ -79,7 +86,11 @@ pub fn Book::value(
         } else {
           value
         }
-        b.cells[k].cache = scalar
+        while chain.length() > pos {
+          let cell = chain.pop().unwrap()
+          path.remove(cell)
+          b.cells[cell].cache = scalar
+        }
         vals.push(One(scalar))
       }
       Eval(Lit(v)) => vals.push(One(v))

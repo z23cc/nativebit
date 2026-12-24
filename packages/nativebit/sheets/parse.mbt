@@ -108,7 +108,7 @@ fn tokenize(s : String) -> Array[StringView] raise Bad {
     lexmatch rest {
       (re"^[[:space:]]+", after=b) => rest = b
       (
-        re"^(\"([^\"]|\"\")*\"|'([^']|'')*'|#([dD][iI][vV]/0!|[nN]/[aA]|[A-Za-z]+[!?])|([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+\-]?[0-9]+)?|[a-zA-Z_$.][a-zA-Z_$.0-9]*|<=|>=|<>|.)" as t,
+        re"^(\"([^\"]|\"\")*\"|'([^']|'')*'|#([dD][iI][vV]/0!|[nN]/[aA]|[A-Za-z]+[!?])|([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+\-]?[0-9]+)?|[a-zA-Z_$.\u{80}-\u{10ffff}][a-zA-Z_$.0-9\u{80}-\u{10ffff}]*|<=|>=|<>|.)" as t,
         after=b,
       ) => {
         out.push(t)
@@ -227,7 +227,7 @@ fn Parser::atom(p : Parser, d : Int32) -> Expr raise Bad {
           args[2] = Read(target, true)
         }
       }
-      return Call(name, args)
+      return Call(if name == "_XLFN.XLOOKUP" { "XLOOKUP" } else { name }, args)
     }
     guard args.length() == 1 else { raise Bad }
     return args[0]

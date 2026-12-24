@@ -98,3 +98,21 @@ test "patterns outside the supported subset do not silently produce numbers" {
     assert_true(b.value("Data", 0, 0) == Error(Value))
   }
 }
+
+///|
+test "overlapping cycles share one result, including a returned sibling" {
+  for i in 0..<3 {
+    let b = Book::new()
+    ignore(b.add_sheet("Data"))
+    for j, f in ["=B1+C1", "=A1", "=IFERROR(B1,5)", "=IFERROR(A1,6)"] {
+      ignore(b.set("Data", 0, j, f))
+    }
+    assert_true(b.value("Data", 0, i) == Error(Cycle))
+    for j in 0..<3 {
+      assert_true(b.value("Data", 0, j) == Error(Cycle))
+    }
+    assert_true(b.value("Data", 0, 3) == Number(6))
+    ignore(b.set("Data", 0, 1, "1"))
+    assert_true(b.value("Data", 0, 0) == Number(2))
+  }
+}

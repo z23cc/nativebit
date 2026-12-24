@@ -90,7 +90,11 @@ fn cmp(x : Value, y : Value) -> Int32 raise Fault {
     _ => {
       let a = num(x)
       let b = num(y)
-      if a == b || digits(a) == digits(b) {
+      if a == b ||
+        (
+          (a - b).abs() <= 1.0e-14 * a.abs().max(b.abs()) &&
+          digits(a) == digits(b)
+        ) {
         0
       } else {
         a.compare(b)
@@ -413,6 +417,7 @@ fn compute(
       | "DAY",
       0,
     ) => Error(Value)
+    ("TRUE" | "FALSE", 0) => Boolean(f == "TRUE")
     ("NOT", 1) => Boolean(num(a) == 0)
     ("ABS", 1) => number(num(a).abs())
     ("SQRT", 1) => number(num(a).sqrt())

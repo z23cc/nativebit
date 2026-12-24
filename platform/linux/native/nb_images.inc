@@ -1,6 +1,28 @@
+#include <mutex>
 namespace {
 using FileBytes = std::vector<uint8_t>;
+// GTK's animation iterator still takes a GTimeVal, including on GTK 4.
+G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+struct Sequence {
+#ifdef NB_LINUX_TEST
+  int parses=0;
+#endif
+  std::atomic<unsigned> requested{0};
+  std::mutex lock;
+  GdkPixbufAnimation *animation=nullptr;
+  GdkPixbufAnimationIter *iter=nullptr;
+  GTimeVal clock{};
+  int side=0,frame=0,w=0,h=0;
+  ~Sequence() { reset(); }
+  void reset() {
+    g_clear_object(&iter);
+    g_clear_object(&animation);
+  }
+};
+G_GNUC_END_IGNORE_DEPRECATIONS
 struct Picture {
+  std::shared_ptr<Sequence> sequence;
+  int64_t kept=0;
   std::shared_ptr<const FileBytes> file;
   FileBytes pixels;
   int wh[4]{}, state=NB_IMAGE_PENDING;
@@ -14,7 +36,7 @@ struct Decode {
   int frame,side;
   Picture result;
 
-  int load() {
+  int parse(Sequence &seq) {
     auto &bytes=*result.file;
     auto b=bytes.data();
     const char *type=bytes.size()<4 ? nullptr :
@@ -45,14 +67,38 @@ struct Decode {
         NB_IMAGE_OUT_OF_MEMORY : NB_IMAGE_CORRUPT;
     auto anim=gdk_pixbuf_loader_get_animation(loader);
     if (!anim) return NB_IMAGE_CORRUPT;
-    // The installed GIF loader composites partial frames. Its iterator takes GTimeVal.
-    G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-    GTimeVal clock{};
-    G_GNUC_END_IGNORE_DEPRECATIONS
-    g_autoptr(GdkPixbufAnimationIter) iter=gdk_pixbuf_animation_get_iter(anim,&clock);
-    for (int i=0;i<frame;++i) {
+#ifdef NB_LINUX_TEST
+    ++seq.parses;
+#endif
+    seq.animation=GDK_PIXBUF_ANIMATION(g_object_ref(anim));
+    seq.w=result.wh[2];
+    seq.h=result.wh[3];
+    seq.side=side;
+    return NB_IMAGE_READY;
+  }
+
+  int load() {
+    auto &seq=*result.sequence;
+    std::lock_guard<std::mutex> hold(seq.lock);
+    if (revision!=seq.requested) return NB_IMAGE_CORRUPT;
+    if (!seq.animation || side!=seq.side) {
+      seq.reset();
+      int status=parse(seq);
+      if (status!=NB_IMAGE_READY) return status;
+    }
+    result.wh[2]=seq.w;
+    result.wh[3]=seq.h;
+    if (!seq.iter || frame<seq.frame) {
+      g_clear_object(&seq.iter);
+      seq.clock={};
+      seq.iter=gdk_pixbuf_animation_get_iter(seq.animation,&seq.clock);
+      seq.frame=0;
+    }
+    auto iter=seq.iter;
+    auto &clock=seq.clock;
+    for (;seq.frame<frame;++seq.frame) {
       int ms=gdk_pixbuf_animation_iter_get_delay_time(iter);
-      if (ms<0) return NB_IMAGE_UNSUPPORTED;
+      if (ms<0) { seq.reset(); return NB_IMAGE_UNSUPPORTED; }
       clock.tv_usec+=std::max(1,ms)*1000L;
       clock.tv_sec+=clock.tv_usec/1000000;
       clock.tv_usec%=1000000;
@@ -63,6 +109,9 @@ struct Decode {
     auto orientation=gdk_pixbuf_get_option(raw,"orientation");
     if (orientation && *orientation>='5' && *orientation<='8') std::swap(result.wh[2],result.wh[3]);
     g_autoptr(GdkPixbuf) upright=gdk_pixbuf_apply_embedded_orientation(raw);
+    if (gdk_pixbuf_animation_is_static_image(seq.animation)) seq.reset();
+    // GdkPixbuf hides its allocations. Charge compressed patches plus canvas and undo.
+    else result.kept=int64_t(seq.w)*seq.h*8+int64_t(result.file->size());
     if (!upright) return NB_IMAGE_OUT_OF_MEMORY;
     int w=result.wh[0]=gdk_pixbuf_get_width(upright), h=result.wh[1]=gdk_pixbuf_get_height(upright);
     if (std::max(w,h)>side || int64_t(w)*h>67108864) return NB_IMAGE_CORRUPT;
@@ -93,6 +142,7 @@ int32_t nb_host_image_open(int64_t h,const uint8_t *data,int len) {
   if (!h || !data || len<=0 || application(h)->nextImage==INT32_MAX) return 0;
   try {
     auto image=std::make_shared<Picture>();
+    image->sequence=std::make_shared<Sequence>();
     image->file=std::make_shared<FileBytes>(data,data+len);
     int id=++application(h)->nextImage;
     application(h)->images.emplace(id,image);
@@ -103,10 +153,11 @@ int32_t nb_host_image_open(int64_t h,const uint8_t *data,int len) {
 void nb_host_image_decode(int64_t h,int ticket,int frame,int side) {
   auto image=picture(h,ticket);
   if (!image) return;
-  ++image->revision;
+  image->sequence->requested=++image->revision;
   if (frame<0 || frame>=10000 || side<=0) { image->state=NB_IMAGE_CORRUPT; return; }
   auto work=new (std::nothrow) Decode{image,&application(h)->ledger,image->revision,frame,side,{}};
   if (!work) { image->state=NB_IMAGE_OUT_OF_MEMORY; return; }
+  work->result.sequence=image->sequence;
   work->result.file=image->file;
   work->result.revision=image->revision;
   image->state=NB_IMAGE_PENDING;
@@ -149,5 +200,14 @@ int32_t nb_host_image_place(int64_t h,int ticket,uint32_t id,uint32_t gen) {
 void nb_host_image_close(int64_t h,int ticket) { if (h) application(h)->images.erase(ticket); }
 int32_t nb_host_image_open_count(int64_t h) { return h ? application(h)->images.size() : 0; }
 
-// No animation canvas survives a decode. The shared cache accounts for file and output.
-extern "C" int64_t nb_win_image_kept(int64_t,int) { return 0; }
+extern "C" int64_t nb_win_image_kept(int64_t h,int ticket) {
+  auto image=picture(h,ticket);
+  return image ? image->kept : 0;
+}
+#ifdef NB_LINUX_TEST
+int nb_test_image_parses(int64_t h,int ticket) {
+  auto image=picture(h,ticket);
+  std::lock_guard<std::mutex> hold(image->sequence->lock);
+  return image->sequence->parses;
+}
+#endif

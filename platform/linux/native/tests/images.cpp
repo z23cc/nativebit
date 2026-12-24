@@ -6,6 +6,8 @@
 #include <cstring>
 #include <cstdio>
 
+extern int nb_test_image_parses(int64_t,int);
+extern "C" int64_t nb_win_image_kept(int64_t,int);
 static std::vector<uint8_t> fetch() {
   auto server=soup_server_new(nullptr,nullptr);
   soup_server_add_handler(server,"/blue",[](SoupServer *,SoupServerMessage *msg,const char *,GHashTable *,void *) {
@@ -80,12 +82,16 @@ int main() {
   pixel(jpeg,2,4,0,0,255,255,8);
   pixel(jpeg,13,4,255,0,0,255,8);
   auto gif=open(kPartialGif);
+  assert(!nb_win_image_kept(app,jpeg));
+  assert(decode(gif)==NB_IMAGE_READY && nb_win_image_kept(app,gif)>=8*8*4);
   assert(decode(gif,1)==NB_IMAGE_READY && wh[0]==8 && wh[1]==8);
   pixel(gif,1,1,0,0,255);
   pixel(gif,6,6,0,255,0);
   assert(decode(gif)==NB_IMAGE_READY);
   pixel(gif,6,6,0,0,255);
+  assert(nb_test_image_parses(app,gif)==1);
   assert(decode(gif,1,4)==NB_IMAGE_READY && wh[0]==4 && wh[1]==4 && wh[2]==8);
+  assert(nb_test_image_parses(app,gif)==2);
   int webp=open(kGreenWebp),state=decode(webp);
   assert(state==NB_IMAGE_UNSUPPORTED || (state==NB_IMAGE_READY && wh[0]==8 && wh[1]==4));
   if (state==NB_IMAGE_READY) pixel(webp,3,2,0,255,0,255,8);

@@ -275,6 +275,8 @@ pub fn resolve_paint_props(PaintStyle?, Array[StateDelta], UInt32) -> PaintProps
 
 pub fn sanitize_single_line(String) -> String
 
+pub let scope_apart : UInt32
+
 pub let scope_autofocus : UInt32
 
 pub let scope_dismissible : UInt32

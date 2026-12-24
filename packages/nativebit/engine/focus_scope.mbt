@@ -12,6 +12,12 @@ pub let scope_autofocus : UInt32 = 4U
 pub let scope_dismissible : UInt32 = 8U
 
 ///|
+/// Tab neither enters the scope nor leaves it. Focus gets in and out by a press, a key of the app or
+/// assistive technology, and keys bubble through it, unlike `scope_trap`. A trap inside it holds Tab
+/// only once focus is in there: from outside of the scope Tab then does nothing.
+pub let scope_apart : UInt32 = 16U
+
+///|
 /// Focus group (Roving Tabindex) modes packed into a single integer column.
 pub let focus_group_none : UInt32 = 0U
 
@@ -1176,6 +1182,16 @@ let tab_stay : Int32 = -2
 let tab_clear : Int32 = -1
 
 ///|
+/// The nearest `scope_apart` around `slot`, or -1.
+fn Scene::apart_of(self : Scene, slot : Int32) -> Int32 {
+  let mut at = slot
+  while at >= 0 && (self.cold_scope_flags(at) & scope_apart) == 0U {
+    at = self.parents[at]
+  }
+  at
+}
+
+///|
 /// The slot Tab moves focus to, or `tab_stay` / `tab_clear`. Reads only.
 fn Scene::tab_target_slot(
   self : Scene,
@@ -1201,10 +1217,12 @@ fn Scene::tab_target_slot(
   } else {
     -1
   }
+  let home = self.apart_of(focused)
   for s in raw {
     if (self.control_flags[s] & ctrl_skip_tab) != 0U {
       continue
     }
+    guard self.apart_of(s) == home else { continue }
     let g = self.find_nearest_roving_group(s)
     if g < 0 || !self.is_slot_in_subtree(g, sub_root) {
       order.push(s)

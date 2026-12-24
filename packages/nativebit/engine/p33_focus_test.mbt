@@ -182,3 +182,36 @@ test "P33 scoped Tab resumes beside a lost stop unless explicit focus supersedes
     }
   }
 }
+
+///|
+test "Tab passes a scope that is apart, stays in it, and leaves it with the scope" {
+  let scene = @engine.Scene::new()
+  let root = scene.create_box(1, p33_layout(100.0))
+  assert_true(scene.set_root_node(root))
+  let before = scene.create_box(2, p33_layout(10.0))
+  let node = scene.create_box(3, p33_layout(20.0))
+  let after = scene.create_box(4, p33_layout(10.0))
+  let one = scene.create_box(5, p33_layout(10.0))
+  let two = scene.create_box(6, p33_layout(10.0))
+  for n in [before, node, after] {
+    assert_true(scene.append_child(root, n))
+  }
+  for n in [one, two] {
+    assert_true(scene.append_child(node, n))
+  }
+  for n in [before, after, one, two] {
+    assert_true(scene.set_control_flags(n, @engine.ctrl_focusable))
+  }
+  assert_true(scene.set_focus_scope(node, @engine.scope_apart))
+  p33_publish(scene)
+  let tab = (back : Bool) => {
+    assert_true(scene.apply_tab_in_scope(back, 100, 100))
+    scene.focused_id()
+  }
+  assert_eq([tab(false), tab(false), tab(true)], [before, after, before])
+  // A press, a key of the app and assistive technology still get in.
+  assert_true(scene.focus_id(one, 100, 100))
+  assert_eq([tab(false), tab(false), tab(true)], [two, one, two])
+  scene.set_focus_scope(node, 0) |> ignore
+  assert_eq(tab(false), after)
+}

@@ -1631,3 +1631,21 @@ pub fn SceneDriver::bind_text_marks(
     }
   })
 }
+
+///|
+/// Reveal the first visual line of a range through all its enclosing scroll areas.
+pub fn SceneDriver::reveal_text_range(
+  self : SceneDriver,
+  id : @engine.StableId,
+  start : Int32,
+  end : Int32,
+) -> Unit {
+  guard self.text_shaper is Some(shaper) &&
+    self.settled_node(id) is Some({ map, .. }) &&
+    self.scene.text_range_rects(shaper, id, start, end).get(0) is Some(r) else {
+    return
+  }
+  let level = map.group()
+  self.scroll_to_rect(id, { level, rect: map.within(level).map_rect(r), }, None)
+  |> ignore
+}

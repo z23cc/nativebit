@@ -11,6 +11,8 @@ pub struct TextMatch {
 ///|
 struct TextFinder {
   ui : Ui
+  scroll : @signal.Scroll?
+  mut pending : (() -> Unit)?
   items : () -> @signal.TextItems
   log : @terminal.LogBuffer?
   hits : @signal.Signal[Array[TextMatch]]
@@ -23,6 +25,7 @@ fn TextFinder::new(
   ui : Ui,
   sc : @signal.Scope,
   items : () -> @signal.TextItems,
+  scroll : @signal.Scroll?,
   log? : @terminal.LogBuffer,
 ) -> TextFinder {
   let hits = sc.signal([])
@@ -30,10 +33,23 @@ fn TextFinder::new(
   let finder : TextFinder = {
     ui,
     items,
+    scroll,
+    pending: None,
     log,
     hits,
     active,
     error: sc.signal(""),
+  }
+  if scroll is Some(_) {
+    let after_layout = _ => {
+      guard finder.pending is Some(go) else { return false }
+      finder.pending = None
+      go()
+      true
+    }
+    ui.driver
+    .surface_ext()
+    .attach(@signal.ExtPart::new(after_layout~), owner=sc)
   }
   let groups : Map[UInt64, Array[TextMatch]] = Map([])
   sc.effect(() => {
@@ -156,6 +172,7 @@ pub fn TextFinder::find(
   whole_word~ : Bool = false,
   regex~ : Bool = false,
 ) -> Unit {
+  self.pending = None
   let starts = []
   let flags = find_flags(ignore_case, whole_word, regex)
   let text = if query == "" { "" } else { self.document(starts, bounded=regex) }
@@ -213,8 +230,27 @@ pub fn TextFinder::reveal(self : TextFinder, hit : TextMatch) -> Bool {
     }
     i += 1
   }
+  self.pending = None
   self.active.set(Some(hit))
-  (page.reveal)(i)
+  let (_, offset) = self.key((page.key)(i))
+  let show = () => {
+    guard (page.shown)().iter().find_first(p => p.0 == i) is Some((_, id)) else {
+      return false
+    }
+    self.ui.driver.reveal_text_range(id, hit.start - offset, hit.end - offset)
+    true
+  }
+  if !show() && self.scroll is Some(scroll) {
+    (page.reveal)(i)
+    let position = () => self.ui.scene().scroll_offset_d(scroll.node.id())
+    let y = position()
+    self.pending = Some(() => {
+      // The list mounts on the first pass. Its text has geometry on the next.
+      if self.active.peek() == Some(hit) && position() == y {
+        self.pending = Some(() => show() |> ignore)
+      }
+    })
+  }
   true
 }
 

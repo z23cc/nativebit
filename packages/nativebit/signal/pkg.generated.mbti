@@ -797,6 +797,7 @@ pub fn SceneDriver::request_context_menu(Self, FixedArray[Byte], Float, Float, t
 pub fn SceneDriver::request_copy(Self, String, (ClipboardResult) -> Unit) -> Unit
 pub fn SceneDriver::retire_in_flight(Self, replay_input? : Bool) -> Bool
 pub fn SceneDriver::reveal_selection(Self, TextBuffer) -> Bool
+pub fn SceneDriver::reveal_text_range(Self, @engine.StableId, Int32, Int32) -> Unit
 pub fn SceneDriver::revoke_proposal(Self) -> Bool
 pub fn SceneDriver::root(Self) -> NodeHandle?
 pub fn SceneDriver::root_scope(Self) -> Scope

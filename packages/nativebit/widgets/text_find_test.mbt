@@ -116,3 +116,140 @@ test "readers can anchor a toolbar after dragging and clear its bounds" {
   region.clear()
   assert_eq(region.bounds(), None)
 }
+
+///|
+fn expect_hit(
+  f : Fx,
+  view : @widgets.TextView,
+  shaper : @engine.DeterministicMetricsShaper,
+) -> Unit raise {
+  let hit = view.finder.matches()[view.finder.current().unwrap()]
+  let page = view.region.unwrap().text_items()
+  let i = (page.index)(hit.key).unwrap()
+  guard (page.shown)().iter().find_first(pair => pair.0 == i) is Some((_, id)) else {
+    fail("unmounted")
+  }
+  let box = f.scene().settled_node(id, 480, 640).unwrap()
+  guard box.visible_rect() is Some(clip) else { fail("no clip") }
+  let ranges = f.scene().text_range_rects(shaper, id, hit.start, hit.end)
+  assert_true(!ranges.is_empty())
+  for rect in ranges {
+    let r = box.map.map_rect(rect)
+    assert_true(
+      r.x >= clip.x - 0.01 &&
+      r.x + r.w <= clip.x + clip.w + 0.01 &&
+      r.y >= clip.y - 0.01 &&
+      r.y + r.h <= clip.y + clip.h + 0.01,
+      msg="hit \{r.x},\{r.y} size \{r.w},\{r.h} in \{clip.w},\{clip.h}",
+    )
+  }
+}
+
+///|
+test "reveal brings line 150 of an unmounted 200 line block into view" {
+  let r = reader(
+    Markdown(
+      "pad\n\n".repeat(60) +
+      "```\n" +
+      "x\n".repeat(149) +
+      "target\n" +
+      "x\n".repeat(50) +
+      "```",
+    ),
+    true,
+    h=300,
+  )
+  r.view.finder.find("target")
+  assert_true(r.view.finder.step())
+  r.frame()
+  expect_hit(r.f, r.view, r.shaper)
+}
+
+///|
+test "reveal brings a word deep inside a wrapped paragraph into view" {
+  let r = reader(
+    Markdown("word ".repeat(630) + "target " + "word ".repeat(120)),
+    true,
+    h=300,
+  )
+  r.view.finder.find("target")
+  assert_true(r.view.finder.step())
+  r.frame()
+  expect_hit(r.f, r.view, r.shaper)
+}
+
+///|
+test "reveal scrolls sideways inside a code block" {
+  let r = reader(
+    Markdown("```\n" + "x".repeat(299) + "target" + "y".repeat(100) + "\n```"),
+    true,
+    h=300,
+  )
+  r.view.finder.find("target")
+  assert_true(r.view.finder.step())
+  r.frame()
+  expect_hit(r.f, r.view, r.shaper)
+}
+
+///|
+test "reveal reaches a scroll area outside a reader without a height" {
+  let f = layered_fx(w=480)
+  let area = f.ui.scroll_area(f.scope, f.root, 7UL, height=240)
+  let view = f.ui.text_view(f.scope, area.viewport, 8UL, () => {
+    Markdown("pad\n\n".repeat(24) + "target")
+  })
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  f.frame_with(shaper)
+  view.finder.find("target")
+  assert_true(view.finder.step())
+  f.frame_with(shaper)
+  expect_hit(f, view, shaper)
+}
+
+///|
+test "a pending find cannot pull back a second reveal, a new search or a manual scroll" {
+  for action in 0..<3 {
+    let r = reader(
+      Markdown(
+        "target\n\n" +
+        "pad\n\n".repeat(120) +
+        "```\n" +
+        "x\n".repeat(149) +
+        "target\n" +
+        "x\n".repeat(50) +
+        "```",
+      ),
+      true,
+      h=300,
+    )
+    let finder = r.view.finder
+    let scroll = r.view.scroll.unwrap()
+    finder.find("target")
+    let old = finder.matches()[1]
+    assert_true(finder.step(backward=true))
+    match action {
+      0 => assert_true(finder.step())
+      1 => finder.find("pad")
+      _ => scroll.set_offset(0, 100)
+    }
+    r.frame()
+    match action {
+      0 => expect_hit(r.f, r.view, r.shaper)
+      1 => {
+        assert_eq(finder.current(), None)
+        let page = r.view.region.unwrap().text_items()
+        for (i, id) in (page.shown)() {
+          guard (page.key)(i) == old.key else { continue }
+          let box = r.f.scene().settled_node(id, 480, 640).unwrap()
+          if box.visible_rect() is Some(clip) {
+            let rect = r.f
+              .scene()
+              .text_range_rects(r.shaper, id, old.start, old.end)[0]
+            assert_true(clip.intersect(box.map.map_rect(rect)) is None)
+          }
+        }
+      }
+      _ => assert_eq(scroll.offset().1, 100.0)
+    }
+  }
+}

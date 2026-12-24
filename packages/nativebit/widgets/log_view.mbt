@@ -208,6 +208,7 @@ pub fn Ui::log_view(
     self,
     sc,
     () => pane.region.text_items(),
+    Some(pane.scroll),
     log=buffer,
   )
   let view : LogView = { pane, following, finder, }

@@ -207,7 +207,7 @@ pub fn Ui::text_view(
     driver.skip_selection(node) |> ignore
     None
   }
-  let finder = TextFinder::new(self, sc, () => rows.items(reveal))
+  let finder = TextFinder::new(self, sc, () => rows.items(reveal), scroll)
   { node, region, scroll, finder, }
 }
 

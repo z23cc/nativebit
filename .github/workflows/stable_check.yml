@@ -125,7 +125,7 @@ jobs:
         shell: bash
 
   # The release half of core-check. Nearly all of its time goes into compiling the native tests with -O2,
-  # so those have jobs of their own, two with gcc.
+  # so those have jobs of their own. macOS has one, because its machines are the scarcest.
   core-release:
     name: core-release (${{ matrix.os }}, ${{ matrix.part }})
     strategy:
@@ -136,7 +136,8 @@ jobs:
           - { os: ubuntu-24.04, part: native 1, targets: native, tests: half1 }
           - { os: ubuntu-24.04, part: native 2, targets: native, tests: half2 }
           - { os: windows-latest, part: wasm and js, targets: wasm wasm-gc js, tests: tests }
-          - { os: windows-latest, part: native, targets: native, tests: tests }
+          - { os: windows-latest, part: native 1, targets: native, tests: half1 }
+          - { os: windows-latest, part: native 2, targets: native, tests: half2 }
           - { os: macos-latest, part: wasm and js, targets: wasm wasm-gc js, tests: tests }
           - { os: macos-latest, part: native, targets: native, tests: tests }
     runs-on: ${{ matrix.os }}

@@ -1,6 +1,7 @@
 import subprocess
 import unittest
 
+import check_core_semantic_purity as purity
 import ci_plan
 import local_ci
 
@@ -75,6 +76,10 @@ class PlanTests(unittest.TestCase):
 
 
 class LocalTests(unittest.TestCase):
+    def test_each_package_is_in_one_half(self):
+        one, two = purity.halves().values()
+        self.assertEqual(sorted(one + two), sorted(purity.package_id(pkg) for pkg in purity.PURE_PACKAGES))
+
     def test_every_step_of_the_local_jobs_can_be_read(self):
         text = local_ci.WORKFLOW.read_text(encoding="utf-8")
         parts = local_ci.releases(text)

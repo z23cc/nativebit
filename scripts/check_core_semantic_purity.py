@@ -160,6 +160,15 @@ def check_paths() -> list[str]:
     return [pkg if pkg != SDK else f"{SDK}/nativebit.mbt" for pkg in PURE_PACKAGES]
 
 
+def halves() -> dict[str, list[str]]:
+    """Two parts that compile for about as long, because their tests have about the same size."""
+    sizes = {pkg: sum(f.stat().st_size for f in (REPO_ROOT / pkg).glob("*test.mbt")) for pkg in PURE_PACKAGES}
+    parts: dict[str, list[str]] = {"half1": [], "half2": []}
+    for pkg in sorted(sizes, key=sizes.get, reverse=True):
+        min(parts.values(), key=lambda part: sum(sizes[p] for p in part)).append(pkg)
+    return {name: [package_id(pkg) for pkg in part] for name, part in parts.items()}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--app", type=pathlib.Path, help="also verify a generated consumer app package")
@@ -203,8 +212,7 @@ def main() -> int:
         packages = [package_id(pkg) for pkg in PURE_PACKAGES]
         with args.github_output.open("a", encoding="utf-8") as stream:
             print("paths=" + " ".join(paths), file=stream)
-            # `half1` and `half2` take about as long to compile.
-            for name, part in ("tests", packages), ("half1", packages[::2]), ("half2", packages[1::2]):
+            for name, part in ("tests", packages), *halves().items():
                 print(f"{name}=" + " ".join(f"-p {pkg}" for pkg in part), file=stream)
 
     print("CORE_SEMANTIC_PURITY_PASS (pure packages free of bare kVK literals, hardcoded editing mod_meta, and duplicate host types)")

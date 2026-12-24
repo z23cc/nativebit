@@ -516,18 +516,6 @@ jobs:
       - name: Check desktop benchmark and acceptance kit invariants
         run: python scripts/test_windows_acceptance.py
 
-      - name: Check standalone source updates and invalid window sizes with x64 MSVC
-        run: |
-          Get-Command cl.exe -ErrorAction Stop
-          if ($env:VSCMD_ARG_TGT_ARCH -ne 'x64') { throw "Expected x64 MSVC" }
-          python scripts/test_nativebit.py -v NativeBitTests.test_probe_uses_current_source NativeBitTests.test_run_rejects_invalid_size NativeBitTests.test_windows_warp_counter
-
-      - name: Test the Windows template verifier
-        run: python -B scripts/test_windows_templates_unit.py -v
-
-      - name: Link external templates with x64 MSVC Release and smoke the counter on WARP
-        run: python -B scripts/test_windows_templates.py
-
       - name: Build Windows host, test D3D11/DirectWrite/Shell/TSF/UIA and smoke the extracted kit
         run: python scripts/build_windows_host.py --package
 
@@ -577,6 +565,40 @@ jobs:
           name: NativeBit-windows-x64-acceptance
           path: _build/dist/NativeBit-windows-x64-acceptance.zip
           if-no-files-found: error
+
+  # New apps from the templates, outside the checkout, with MSVC.
+  windows-templates:
+    name: windows-templates (windows-latest)
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'windows-templates')
+    runs-on: windows-latest
+    continue-on-error: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - *install_moonbit
+      - *wait_moonbit
+      - *retry_moonbit
+
+      - name: Setup x64 MSVC dev env
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: moon update
+        run: moon update
+
+      - name: Check standalone source updates and invalid window sizes with x64 MSVC
+        run: |
+          Get-Command cl.exe -ErrorAction Stop
+          if ($env:VSCMD_ARG_TGT_ARCH -ne 'x64') { throw "Expected x64 MSVC" }
+          python scripts/test_nativebit.py -v NativeBitTests.test_probe_uses_current_source NativeBitTests.test_run_rejects_invalid_size NativeBitTests.test_windows_warp_counter
+
+      - name: Test the Windows template verifier
+        run: python -B scripts/test_windows_templates_unit.py -v
+
+      - name: Link external templates with x64 MSVC Release and smoke the counter on WARP
+        run: python -B scripts/test_windows_templates.py
 
   # Phase 4 P4.3 production Web host (`platform/web/` + `apps/web_workbench/`, `docs/phase4-spec.md` §4.1).
   web-workbench:

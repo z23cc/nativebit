@@ -12,6 +12,10 @@
 extern "C" void nb_panel_wake(int64_t);
 namespace {
 using Data = std::vector<uint8_t>; using Clock = std::chrono::steady_clock;
+std::string deviceName(std::string s){
+  for(auto &c:s) if(c=='\n'||c=='\t'||c=='\r') c=' ';
+  return s;
+}
 struct Packet {
   int code; Data b; Clock::time_point at;
   bool off() const { return b.size()>=3 && (b[0]>>4==8 || (b[0]>>4==9 && !b[2])); }
@@ -21,10 +25,11 @@ struct Device {
   std::deque<Packet> q; unsigned lost=0;
   void push(int code,Data b={}, Clock::time_point at=Clock::now()) {
     std::lock_guard guard(lock);
+    if(code==1 && std::any_of(q.begin(),q.end(),[](auto &p){return p.code==1;}))return;
     Packet e{code,std::move(b),at};
     if (q.size()==256) {
       ++lost;
-      auto i=std::find_if(q.begin(),q.end(),[](auto &p){return p.code==3 && !p.off();});
+      auto i=std::find_if(q.begin(),q.end(),[](auto &p){return p.code==6 || (p.code==3 && !p.off());});
       if(i==q.end() && code==3 && !e.off()) return;
       q.erase(i==q.end()?q.begin():i);
     }

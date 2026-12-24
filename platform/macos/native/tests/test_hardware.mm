@@ -1,8 +1,23 @@
 #include "../nb_hardware.m"
 #include "../../../common/tests/hardware.h"
+#include "pty.h"
 int main(){
   @autoreleasepool {
     queueTest();
+    Hid hid;
+    assert(!hid.manager);
+    assert(!hid.parse({0x75}));
+    assert(!hid.parse({0x76,255,255,0x96,255,255,0x91,1}));
+    assert(hid.parse({0x85,3,0x75,8,0x95,2,0x91,1,0xb1,1,0x81,1}));
+    assert(hid.bits[0x9003]==16 && hid.bits[0xb003]==16);
+    uint8_t report[]={3,5,6};
+    Hid::receive(&hid,0,nullptr,kIOHIDReportTypeInput,3,report,3);
+    Hid::receive(&hid,0,nullptr,kIOHIDReportTypeInput,3,report+1,2);
+    assert(hid.q.size()==2 && hid.q[0].b==hid.q[1].b);
+    assert(!hid.valid(12,{3,5}) && !hid.valid(13,{5,1,2}));
+    assert(hid.valid(12,{3,5,6}) && hid.valid(14,{3}));
+    assert(!hid.valid(12,{}) && !hid.valid(14,{3,4}));
+    ptyTest(getenv("NB_LONG_PTY")?1000:10);
     if(getenv("GITHUB_ACTIONS")){
       MIDIClientRef client;
       MIDIEndpointRef source;

@@ -462,6 +462,41 @@ fn system_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
       d.note(sc, body, () => status.get())
     },
   )
+  d.section(sc, page, "Serial and HID", "Simulated devices. Choose an input.", body => {
+    let status = sc.signal("Waiting for data")
+    let items : Array[(Int32, Double, Bytes)] = []
+    let link : @hardware.Link = {
+      take: () => items.pop(),
+      send: (_, _, _) => true,
+      close: _ => (),
+    }
+    let port : @hardware.Port = {
+      start: (_, _, _) => Some(link),
+      now_ms: () => 0,
+    }
+    let serial = port.devices(sc, Serial).unwrap()
+    let hid = port.devices(sc, Hid).unwrap()
+    let row = d.line(sc, body)
+    d.ui.button(sc, row, 31364UL, () => "Serial", () => {
+      items.push((3, 0, b"24.5"))
+      serial.step(e => {
+        if e is Input(b) {
+          status.set("Sensor · \{@utf8.decode_lossy(b)} °C")
+        }
+      })
+    })
+    |> ignore
+    d.ui.button(sc, row, 31365UL, () => "HID", () => {
+      items.push((6, 0, b"\x01\x40"))
+      hid.step(e => {
+        if e is Report(id, b) {
+          status.set("Report \{id.to_int()} · \{b[0].to_int()}")
+        }
+      })
+    })
+    |> ignore
+    d.note(sc, body, () => status.get())
+  })
 }
 
 ///|

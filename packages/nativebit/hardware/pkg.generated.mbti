@@ -15,6 +15,34 @@ pub fn Decoder::feed(Self, Double, Byte) -> MidiEvent?
 pub fn Decoder::new(sysex? : Bool) -> Self
 
 #derive(Eq)
+pub(all) enum DeviceEvent {
+  Found(Array[DeviceInfo])
+  Connected
+  Input(Bytes)
+  Report(Byte, Bytes)
+  Feature(Byte, Bytes)
+  Written
+  Failed(Failure)
+}
+
+#derive(Eq)
+pub(all) struct DeviceInfo {
+  id : String
+  vendor : Int32
+  product : Int32
+  page : Int32
+  usage : Int32
+}
+pub fn DeviceInfo::matches(Self, vendor? : Int32, product? : Int32, page? : Int32, usage? : Int32) -> Bool
+pub fn DeviceInfo::protected_input(Self) -> Bool
+
+type Devices
+pub fn Devices::close(Self) -> Unit
+pub fn Devices::open(Self, DeviceInfo, serial? : SerialConfig) -> Result[Unit, Failure]
+pub fn Devices::step(Self, (DeviceEvent) -> Unit) -> Unit
+pub fn Devices::write(Self, Transfer) -> Result[Unit, Failure]
+
+#derive(Eq)
 pub(all) struct Endpoint {
   id : String
   name : String
@@ -52,11 +80,42 @@ pub(all) enum MidiEvent {
   Error(Failure)
 }
 
+pub(all) enum Parity {
+  Even
+  Odd
+  NoParity
+}
+
 pub(all) struct Port {
   start : (Int32, String, Int32) -> Link?
   now_ms : () -> Double
 }
+pub fn Port::devices(Self, @signal.Scope, Scan) -> Result[Devices, Failure]
 pub fn Port::midi(Self, @signal.Scope, sysex? : Bool) -> Result[Midi, Failure]
+
+pub(all) enum Scan {
+  Serial
+  Hid
+  RequestSerialFromGesture
+  RequestHidFromGesture
+}
+
+pub(all) struct SerialConfig {
+  baud : Int32
+  bits : Int32
+  parity : Parity
+  stops : Int32
+  hardware_flow : Bool
+  dtr : Bool?
+  rts : Bool?
+}
+
+pub(all) enum Transfer {
+  Serial(Bytes)
+  Output(Byte, Bytes)
+  SetFeature(Byte, Bytes)
+  GetFeature(Byte)
+}
 
 // Type aliases
 

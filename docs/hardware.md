@@ -12,3 +12,14 @@
 每路队列最多 256 包。满时优先淘汰最旧的普通数据包，保护 Note Off 和速度为零的 Note On。只剩受保护的包时拒绝新普通包，新的释放消息可以替换最旧包。应用先收到 `Error(Overflow(n))` 再收到保留下来的数据。计数单位为宿主包，一个 CoreMIDI 包可能含多条消息，长消息也可能分包。共享的 `Decoder` 还原运行状态、穿插的实时消息和分片，超长的系统专用消息单独计一次溢出。
 
 Linux 尚无 ALSA 序列器适配器，返回 `Unsupported`。枚举、订阅、排程、取消与断连需要独立的事件循环和缓冲区管理。
+
+## 串口与 HID
+
+调用 `port.devices(scope, Serial)` 或 `port.devices(scope, Hid)`，在主循环醒来后用 `devices.step(emit)` 处理事件。枚举只在调用时启动。浏览器返回已授权设备。要在安全上下文里显示选择器，请在点击回调中直接传入 `RequestSerialFromGesture` 或 `RequestHidFromGesture`，不要延迟到下一帧。缺少 API 时返回 `Unsupported`，取消或权限拒绝为 `Failed(Denied)`。
+
+- `Found(items)` 中的 id 只用于本次枚举。用 `item.matches(vendor=..., product=..., page=..., usage=...)` 筛选，省略的字段不限。每次枚举只打开一个设备。不要持久化下标。
+- 串口使用 `devices.open(item, serial=config)`，设置波特率、7 或 8 个数据位、1 或 2 个停止位、无校验或奇偶校验、硬件流控及可选的 DTR 和 RTS。开启硬件流控时不要手动指定 RTS。连接后用 `devices.write(Serial(bytes))` 发出 1 至 65,536 字节，`Input(bytes)` 是一批字节，按应用协议自行拼包。桌面独占打开，关闭时还原串口参数。
+- HID 使用 `devices.open(item)`。为避免系统输入监控授权及读取系统输入，拒绝鼠标、指针、键盘和小键盘。先检查 `item.protected_input()`。调用 `write` 时传 `Output(id, bytes)`、`SetFeature(id, bytes)` 或 `GetFeature(id)`。收到 `Report(id, bytes)` 或 `Feature(id, bytes)`。报告号与数据分开，没有报告号用 0。写入前检查描述符长度，Windows 按 HIDP_CAPS 的固定报告长度减去首字节，较短的数据由应用补零。macOS 拒绝无法解析的描述符，包括全局 Push/Pop。
+- 收到 `Connected` 再写。每次只允许一个在途写入或特征查询，收到 `Written` 或 `Feature` 后才能继续，否则返回 `Busy`。收到 `Failed(Overflow(n))` 表示丢了 n 个输入批次，请重新同步协议。断开时 `Failed(Disconnected)` 结束会话，包括还在等待的操作。调用 `close()` 或释放作用域会关闭连接并丢弃迟到的事件。
+
+串口使用 macOS 的 termios、Windows 的 COM 和 Web Serial。Linux 的 termios 适配器支持常用波特率，枚举 ttyUSB 和 ttyACM 系列。HID 使用 IOKit、Windows HID 和 WebHID。Linux hidraw 还需按接口解析描述符并处理权限，当前返回 `Unsupported`。

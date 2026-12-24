@@ -2,8 +2,15 @@
 #include "../../../common/tests/hardware.h"
 int main(){
   queueTest();
+  Peripheral hid(true);
+  hid.caps.OutputReportByteLength=3; hid.caps.FeatureReportByteLength=8;
+  assert(!hid.valid(12,2) && hid.valid(12,3));
+  assert(!hid.valid(13,1) && hid.valid(13,8));
+  assert(!hid.valid(14,8) && hid.valid(14,1));
+  hid.close(0);
   auto d=std::make_shared<Midi>();
   d->base=Clock::now()-std::chrono::milliseconds(50);
+  Midi::receive(nullptr,MIM_ERROR,(DWORD_PTR)d.get(),0,0);
   Midi::receive(nullptr,MIM_DATA,(DWORD_PTR)d.get(),0x4501B0,12);
   HwLink h=d;
   uint8_t b[65536]; double v[2];

@@ -301,7 +301,7 @@ REQUIRED = {
     "platform/web/entropy.mjs",
     "packages/nativebit/compress/encode.mbt",
     "docs/sound.md", "docs/hardware.md",
-    "platform/common/nb_hardware.h", "platform/web/hardware.mjs",
+    "platform/common/nb_hardware.h", "platform/common/nb_serial.h", "packages/nativebit/hardware/devices.mbt", "platform/web/hardware.mjs",
     "platform/windows/native/nb_win_speech.cpp", "platform/macos/native/nb_speech.m",
     *(f"packages/nativebit/{p}/speech.mbt" for p in ("sound", "platform/sound", "platform/web_sound")),
     "platform/windows/native/nb_win_playing.cpp",

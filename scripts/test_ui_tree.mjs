@@ -45,7 +45,7 @@ function snapshot(revision, nodes) {
 
 const chrome = process.argv[2] ?? process.env.CHROME_PATH;
 assert(chrome, "Pass the Chrome executable or set CHROME_PATH");
-const modules = new Map(await Promise.all(["nb_aria_mirror.mjs", "nb_wire.mjs"].map(async name => [
+const modules = new Map(await Promise.all(["nb_aria_mirror.mjs", "nb_wire.mjs", "nb_strokes.mjs"].map(async name => [
   "/js/" + name, await readFile(new URL("../platform/web/js/" + name, import.meta.url)),
 ])));
 const server = createServer((request, response) => {

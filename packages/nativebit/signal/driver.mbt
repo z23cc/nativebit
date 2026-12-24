@@ -228,6 +228,9 @@ struct SceneDriver {
   /// The extension slot (`frame_ext.mbt`) and the packet its `encode` staged.
   mut ext : FrameExtHook?
   mut staged_ext : StagedExtPacket?
+  /// Encodes a frame of a window without an extension, in the place of `Scene::encode`. Only
+  /// `bind_strokes` sets it, so an app without strokes links none of it.
+  mut plain_encode : ((@engine.Scene, Float, Float, Float, @nb.Color) -> StagedExtPacket? raise @engine.PacketError)?
   /// The attached input trace, if any (`trace.mbt`).
   mut trace : TraceHook?
   /// Timers and the hover, focus and layout readers (`watch.mbt`).
@@ -352,6 +355,7 @@ pub fn SceneDriver::new(
     focus_floor: 0U,
     ext: None,
     staged_ext: None,
+    plain_encode: None,
     trace: None,
     watch: None,
     reduced_scroll: false,

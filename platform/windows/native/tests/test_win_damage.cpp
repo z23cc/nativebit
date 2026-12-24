@@ -104,6 +104,15 @@ int main() {
   next.stops[1].offset = 0.75f;
   expect_rect("fill stop offset", plan(fill, next), full);
 
+  // A stroke is in the same table, so a control point that moves is a stop that differs.
+  Frame stroke = base;
+  stroke.entries = {{1, NB_EXT_STROKES, {1, 0, 0, 0, 0x3f800000U, 0x3f800000U, 65535}}};
+  stroke.stops.assign(NB_STROKE_SLOTS, {1.0f, 0x40000000U});
+  next = stroke;
+  check(eligible(stroke) && plan(stroke, next).area() == 0, "equal strokes");
+  next.stops[2].offset = 1.5f;
+  expect_rect("stroke control point", plan(stroke, next), full);
+
   Frame text = base;
   text.commands.push_back({NB_CMD_DRAW_SHAPE, 1, 0, 1, 0, 0, 0xffffffff, 65535});
   ++text.header.cmd_count;

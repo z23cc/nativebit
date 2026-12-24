@@ -207,8 +207,11 @@ impl FramePoints for NoExt with fn needs_frame(_, _) {
 }
 
 ///|
-impl FramePoints for NoExt with fn encode(_, _, _, _, _, _) {
-  None
+impl FramePoints for NoExt with fn encode(_, d, w, h, scale, clear) {
+  match d.plain_encode {
+    Some(encode) => encode(d.scene, w, h, scale, clear)
+    None => None
+  }
 }
 
 ///|
@@ -272,7 +275,7 @@ impl FramePoints for ExtSlot with fn needs_frame(_, d) {
 impl FramePoints for ExtSlot with fn encode(_, d, w, h, scale, clear) {
   match d.ext {
     Some(hook) => (hook.encode)(w, h, scale, clear)
-    None => None
+    None => FramePoints::encode(NoExt, d, w, h, scale, clear)
   }
 }
 

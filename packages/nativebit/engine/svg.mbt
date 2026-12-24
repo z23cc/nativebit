@@ -533,6 +533,7 @@ pub fn nbfp_to_svg_ext(
       SurfaceQuad(ord, _, _, _, _) => entry_by_ord[ord.reinterpret_as_int()] = e
       FillQuad(ord, _, _) | FillBorder(ord, _, _) | FillText(ord, _, _) =>
         entry_by_ord[ord.reinterpret_as_int()] = e
+      Strokes(ord, _, _) => entry_by_ord[ord.reinterpret_as_int()] = e
     }
   }
 
@@ -643,6 +644,7 @@ pub fn nbfp_to_svg_ext(
             write_quad_svg(decoded.quads[qi], qi, buf)
             buf.write_string("</g>")
           }
+          Some(Strokes(_, place, run)) => write_strokes_svg(place, run, buf)
           _ => {
             let start_i = first.reinterpret_as_int()
             let count_i = count.reinterpret_as_int()

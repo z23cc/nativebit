@@ -34,18 +34,27 @@
 #define NB_CAP_OFFSCREEN_SURFACE (1U << 2)
 #define NB_CAP_BOX_FILL (1U << 3)
 #define NB_CAP_INK_FILL (1U << 4) // NB_EXT_FILL_QUAD on borders and text
-#define NB_CAP_ALL (NB_CAP_ROUNDED_CLIP | NB_CAP_R8_ICON_ATLAS | NB_CAP_OFFSCREEN_SURFACE | \
-                    NB_CAP_BOX_FILL | NB_CAP_INK_FILL)
+#define NB_CAP_STROKES (1U << 8)
+#define NB_CAP_ALL                                                                        \
+  (NB_CAP_ROUNDED_CLIP | NB_CAP_R8_ICON_ATLAS | NB_CAP_OFFSCREEN_SURFACE | NB_CAP_BOX_FILL | \
+   NB_CAP_INK_FILL | NB_CAP_STROKES)
 #define NB_EXT_ROUNDED_CLIP 1U
 #define NB_EXT_ICON_QUAD 2U
 #define NB_EXT_SURFACE_QUAD 3U
 #define NB_EXT_FILL_QUAD 4U
+#define NB_EXT_STROKES 7U
 #define NB_FILL_LINEAR 0U
 #define NB_FILL_RADIAL 1U
 #define NB_FILL_CONIC 2U
 #define NB_FILL_STRIPES 3U
 #define NB_FILL_MAX_STOPS 8U
 #define NB_FILL_ON_BORDER 1U
+#define NB_MAX_ENTRY_STROKES 65536U
+#define NB_STROKE_SLOTS 8U
+#define NB_STROKE_MAX_STEPS 128U
+#define NB_STROKE_JOINS_START 1U
+#define NB_STROKE_JOINS_END 2U
+#define NB_STROKE_ROUND_ENDS 4U // alone: a solid stroke of one width with round ends
 #define NB_MAX_ROUNDED_CLIP_DEPTH 8
 #define NB_SURFACE_STORAGE_SHARED 0U
 #define NB_SURFACE_STORAGE_PRIVATE 1U
@@ -238,7 +247,7 @@ typedef struct {
   uint32_t icon_epoch;
   uint32_t entry_count;
   uint32_t total_bytes;
-  uint32_t stop_count; // NbSidecarStop records after the entries; 0 without NB_CAP_BOX_FILL
+  uint32_t stop_count; // NbSidecarStop records after the entries; see nb_sidecar_table_allowed
 } NbSidecarHeader;
 
 // Fixed 48-byte NBEX v1 SidecarEntry (Little-Endian)

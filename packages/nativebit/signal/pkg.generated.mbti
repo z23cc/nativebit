@@ -406,6 +406,7 @@ pub fn SceneDriver::bind_code_decorations(Self, NodeHandle, () -> Array[@engine.
 pub fn SceneDriver::bind_cursor(Self, NodeHandle, (CursorPoint) -> @host.CursorKind?) -> Bool
 pub fn SceneDriver::bind_image(Self, NodeHandle, () -> ImageSource, cache? : ImageCache, max_side? : Int32, frame? : NodeHandle, auto_size? : Bool, ahead? : Bool) -> () -> ImageStatus
 pub fn SceneDriver::bind_record_key(Self, NodeHandle, () -> UInt64?) -> Bool
+pub fn SceneDriver::bind_strokes(Self, NodeHandle, () -> Array[@engine.Stroke]) -> Bool
 pub fn SceneDriver::bind_video(Self, NodeHandle, NodeHandle, VideoPort, () -> VideoWish) -> Video
 pub fn SceneDriver::bind_window(Self, UInt32, dialogs? : &@host.DialogPort) -> Bool
 pub fn SceneDriver::cancel_drag(Self) -> Bool

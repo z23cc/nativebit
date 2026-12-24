@@ -1,4 +1,5 @@
 import { fillPath } from "./nb_box_fill.mjs";
+import { drawStrokes, sameStrokes } from "./nb_strokes.mjs";
 import { decodeExt, decodeFrame, unpackU16Bytes } from "./nb_wire.mjs";
 import { configureText, makeCanvas, placeParts } from "./nb_text_shaper.mjs";
 
@@ -283,8 +284,8 @@ function paintList(frame, entries, shaper) {
         const q = frame.quads[j];
         if (q.shadow >>> 24) return null;
         const values = [tag, q.x, q.y, q.w, q.h, ...q.radii, q.fill, q.border, q.borderWidth];
-        if (entry) values.push(...(entry.fill ? flat(entry.fill) : entry.p));
-        items.push({ box: { x: q.x, y: q.y, w: q.w, h: q.h }, clip, values });
+        if (entry && !entry.strokes) values.push(...(entry.fill ? flat(entry.fill) : entry.p));
+        items.push({ box: { x: q.x, y: q.y, w: q.w, h: q.h }, clip, values, strokes: entry?.strokes });
       }
     }
   }
@@ -293,7 +294,8 @@ function paintList(frame, entries, shaper) {
 
 function samePaint(a, b) {
   return a.clip === b.clip && a.values.length === b.values.length &&
-    a.values.every((value, i) => value === b.values[i]);
+    a.values.every((value, i) => value === b.values[i]) &&
+    (a.strokes && b.strokes ? sameStrokes(a.strokes, b.strokes) : a.strokes === b.strokes);
 }
 
 function planDamage(previous, next) {
@@ -718,7 +720,7 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
         inkFills += entry.fill?.onBorder ? 1 : 0;
         const q = frame.quads[words[1]];
         if (tag !== drawQuadRange || words[2] !== 1 || q.w <= 0 || q.h <= 0)
-          return entry.fill ? unsupportedFeature : retry;
+          return entry.fill || entry.strokes ? unsupportedFeature : retry;
       }
     }
     return entryIndex === ext.entries.length && Boolean(ext.caps & 16) === inkFills > 0 ? accepted : retry;
@@ -788,6 +790,8 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
           if (paintSurface(q, entry) && surfaceRect === null) {
             surfaceRect = Object.freeze({ x: q.x / scale, y: q.y / scale, w: q.w / scale, h: q.h / scale });
           }
+        } else if (entry?.strokes) {
+          if (visible()) drawStrokes(ctx, entry.strokes, cssColor);
         } else {
           for (let j = words[1]; j < words[1] + words[2]; ++j) {
             if (visible()) drawQuad(ctx, quads[j], partialItems ? rect : null, entry?.fill);

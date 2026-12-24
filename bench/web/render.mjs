@@ -637,4 +637,92 @@ export async function checkRender(scale) {
     check(submit(renderer, ringed, packet(0, 0, 32, 0.5, ramp)) === 1, "16 without its fill");
     renderer.dispose();
   }
+  checkStrokes();
+
+  // Every pixel by its distance to the curve. The same scene is in `metal_tests/stroke_wbtest.mbt`
+  // and `test_win_render_dwrite.cpp`.
+  function checkStrokes() {
+    const white = 0xffffffff;
+    const strokes = [
+      { p: [10, 14, 50, 14, 50, 58, 80, 58], w: [3, 3], color: blue },
+      { p: [80, 58, 83, 58, 86, 58, 89, 58], w: [10, 0], color: blue },
+      { p: [10, 62, 10, 40, 24, 30, 40, 40], w: [2, 9], color: green },
+      { p: [50, 8, 60, 8, 70, 8, 86, 8], w: [4, 4], color: red, dash: [6, 5, 2] },
+      { p: [66, 26, 78, 20, 90, 24, 86, 36], w: [8, 8], color: green, round: true },
+    ];
+    const canvas = document.createElement("canvas"), frames = inspectFrames(canvas);
+    const painter = createRenderer(canvas, createShaper());
+    const width = 96, height = 72;
+    const packet = (list, place) => {
+      const words = new Uint32Array(20 + 16 * list.length);
+      words.set([0x5845424e, 1, 1, 256, 0, 1, words.byteLength, 8 * list.length, 0, 7,
+        list.length, 0, ...place.map(float), 65535]);
+      list.forEach(({ p, w, color, dash = [0, 0, 0], round }, i) =>
+        words.set([...[...p, ...w, ...dash].map(float), color, round ? 4 : 0, 0], 20 + 16 * i));
+      return words;
+    };
+    const area = encodeFrame([drawFixed], [quad(0, 0, width, height, 0)], { width, height, clear: white });
+    const pixels = () => new Uint32Array(read(canvas).buffer);
+    for (const [zoom, x, y] of [[1, 0, 0], [0.25, 20, 10], [8, -300, -200], [8, -560, -400], [8, -400, -20]]) {
+      const place = [x * scale, y * scale, zoom * scale, zoom * scale];
+      check(submit(painter, area, packet(strokes, place)) === 0, "strokes submit");
+      const image = pixels();
+      // Along each curve: a place in px, half the width there, and how far along it is in points.
+      const samples = strokes.map(({ p, w }) => {
+        const list = [];
+        let along = 0, last = null;
+        for (let i = 0; i <= 2000; ++i) {
+          const t = i / 2000, u = 1 - t;
+          const at = k => u * u * u * p[k] + 3 * u * u * t * p[k + 2] + 3 * u * t * t * p[k + 4] + t * t * t * p[k + 6];
+          const point = [at(0), at(1)];
+          if (last) along += Math.hypot(point[0] - last[0], point[1] - last[1]);
+          last = point;
+          const half = (w[0] * u + w[1] * t) / 2 * place[2];
+          list.push([point[0] * place[2] + place[0], point[1] * place[3] + place[1],
+            w[0] === w[1] ? Math.max(half, 0.5) : half, along]);
+        }
+        return list;
+      });
+      let inside = 0, outside = 0;
+      for (let py = 0; py < canvas.height; ++py) for (let px = 0; px < canvas.width; ++px) {
+        let want = white, sure = true;
+        strokes.forEach(({ color, dash, w, round }, n) => {
+          let best = Infinity, near = 0;
+          samples[n].forEach(([sx, sy, half], i) => {
+            const d = Math.hypot(sx - px - 0.5, sy - py - 0.5) - half;
+            if (d < best) [best, near] = [d, i];
+          });
+          // The circles of a taper reach a little over its slanted sides.
+          const margin = 1 + 0.08 * Math.abs(w[0] - w[1]) * place[2];
+          if (best > margin) return;
+          if (best > -margin || !round && (near < 60 || near > 1940)) { sure = false; return; }
+          if (dash) {
+            const u = (samples[n][near][3] + dash[2]) % (dash[0] + dash[1]);
+            const edge = Math.min(u, Math.abs(u - dash[0]), dash[0] + dash[1] - u) * place[2];
+            if (edge < 1.2) { sure = false; return; }
+            if (u > dash[0]) return;
+          }
+          want = color;
+          sure = true;
+        });
+        if (!sure) continue;
+        if (want === white) ++outside;
+        else ++inside;
+        const got = image[py * canvas.width + px];
+        check([0, 8, 16, 24].every(c => Math.abs((got >>> c & 255) - (want >>> c & 255)) <= 2),
+          `stroke at zoom ${zoom} (${px},${py}) = ${got.toString(16)}, not ${want.toString(16)}`);
+      }
+      check(outside && (zoom < 1 || inside > 20), `nothing tested at zoom ${zoom}: ${inside}`);
+      check(zoom >= 1 || image.some(v => v !== white), "strokes vanished when small");
+    }
+    const place = [0, 0, scale, scale];
+    check(submit(painter, area, packet(strokes, place)) === 0, "strokes submit");
+    check(submit(painter, area, packet(strokes, place)) === 0 && frames.damage.last.kind === "unchanged",
+      "equal strokes redrew");
+    const before = pixels();
+    const moved = strokes.map((s, i) => i ? s : { ...s, p: s.p.with(3, 30) });
+    check(submit(painter, area, packet(moved, place)) === 0 && frames.damage.last.kind !== "unchanged" &&
+      !samePixels(before, pixels()), "a moved control point did not repaint");
+    painter.dispose();
+  }
 }

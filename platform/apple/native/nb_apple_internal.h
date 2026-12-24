@@ -144,6 +144,7 @@ typedef struct {
 
 @interface NbUploadSlot : NSObject
 @property(nonatomic, strong) id<MTLBuffer> quadBuffer;
+@property(nonatomic, strong) id<MTLBuffer> strokeBuffer;
 @property(nonatomic, strong) id<MTLBuffer> glyphBuffer;
 @property(nonatomic, strong) id<MTLBuffer> stagingBuffer;
 @property(nonatomic, assign) BOOL inUse;
@@ -251,6 +252,7 @@ typedef struct {
 @property(nonatomic, strong, readonly) NbGpuSubmitGate *gpuGate;
 @property(nonatomic, strong) id<MTLRenderPipelineState> quadPSO;
 @property(nonatomic, strong) id<MTLRenderPipelineState> fillPSO;
+@property(nonatomic, strong) id<MTLRenderPipelineState> strokePSO;
 @property(nonatomic, strong) id<MTLRenderPipelineState> glyphPSO;
 @property(nonatomic, strong) id<MTLRenderPipelineState> glyphFillPSO;
 @property(nonatomic, strong) id<MTLRenderPipelineState> iconPSO;

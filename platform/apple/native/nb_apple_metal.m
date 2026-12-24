@@ -1,6 +1,7 @@
 #import "nb_apple_internal.h"
 #include "../../common/nb_box_fill.h"
 #include "../../common/nb_pixels.h"
+#include "../../common/nb_strokes.h"
 #import <ImageIO/ImageIO.h>
 #include <TargetConditionals.h>
 #include <limits.h>
@@ -273,6 +274,141 @@ fragment float4 nb_fill_fragment(
   bool on_border = u.on_border != 0u;
   return shade_quad(q, in.px_pos, on_border ? unpack_linear(q.fill_rgba) : color,
                     on_border ? color : unpack_linear(q.border_rgba), clip_mask);
+}
+
+// NbStroke and NbStrokeUniform of nb_strokes.h.
+struct NbStroke {
+  float p[8];
+  float width[2];
+  float dash;
+  float gap;
+  float phase;
+  uint rgba;
+  uint ends;
+  uint zero;
+};
+
+struct NbStrokeUniform {
+  float2 viewport;
+  float2 origin;
+  float2 scale;
+  float opacity;
+  uint steps;
+  uint first;
+};
+
+struct StrokeVarying {
+  float4 position [[position]];
+  float2 px_pos;
+  float across;      // px from the middle of the line
+  float half_width;
+  float from_start;  // px along it from an end that is smoothed, 1 and more elsewhere
+  float from_end;
+  float along;       // px into the dash pattern
+  float slant [[flat]];
+  bool round [[flat]]; // the ends are half circles
+  float2 dash [[flat]]; // dash and period, px
+  float4 color [[flat]];
+};
+
+struct NbCubic {
+  float2 a, b, c, d;
+  float2 at(float t) const {
+    float u = 1.0f - t;
+    return u * u * u * a + 3.0f * u * t * (u * b + t * c) + t * t * t * d;
+  }
+  // The unit direction at `t`. Where a control point lies on an end, of the next point.
+  float2 direction(float t) const {
+    float u = 1.0f - t;
+    float2 v = u * u * (b - a) + 2.0f * u * t * (c - b) + t * t * (d - c);
+    if (dot(v, v) < 1e-8f) v = (t < 0.5f) ? c - a : d - b;
+    if (dot(v, v) < 1e-8f) v = d - a;
+    float l = length(v);
+    return (l > 0.0f) ? v / l : float2(1.0f, 0.0f);
+  }
+};
+
+vertex StrokeVarying nb_stroke_vertex(
+    uint vid [[vertex_id]],
+    uint iid [[instance_id]],
+    device const NbStroke *strokes [[buffer(0)]],
+    constant NbStrokeUniform &u [[buffer(1)]]) {
+  device const NbStroke &s = strokes[iid];
+  NbCubic q;
+  q.a = u.origin + u.scale * float2(s.p[0], s.p[1]);
+  q.b = u.origin + u.scale * float2(s.p[2], s.p[3]);
+  q.c = u.origin + u.scale * float2(s.p[4], s.p[5]);
+  q.d = u.origin + u.scale * float2(s.p[6], s.p[7]);
+  float unit = min(u.scale.x, u.scale.y);
+  float w0 = s.width[0] * unit;
+  float w1 = s.width[1] * unit;
+  float bend = max(length(q.a - 2.0f * q.b + q.c), length(q.b - 2.0f * q.c + q.d));
+  float pieces = (bend < 0.01f) ? 1.0f : ceil(sqrt(3.0f * (bend + max(w0, w1))));
+  uint n = uint(clamp(pieces, 1.0f, float(u.steps)));
+  uint i = min(vid >> 1, n);
+  float t = float(i) / float(n);
+  float2 pos = q.at(t);
+  float2 dir = q.direction(t);
+  float half_width = 0.5f * mix(w0, w1, t);
+  if (s.width[0] == s.width[1]) half_width = max(half_width, 0.5f);
+  bool ends_start = (s.ends & 1u) == 0u;
+  bool ends_end = (s.ends & 2u) == 0u;
+
+  StrokeVarying out;
+  float widening = 0.5f * (w1 - w0) / max(distance(q.a, q.d), 1e-3f);
+  out.slant = rsqrt(1.0f + widening * widening);
+  out.along = 0.0f;
+  if (s.dash > 0.0f) {
+    float2 last = q.a;
+    for (uint k = 1u; k <= i; k++) {
+      float2 next = q.at(float(k) / float(n));
+      out.along += distance(last, next);
+      last = next;
+    }
+    out.along += s.phase * unit;
+  }
+  out.round = s.ends == 4u;
+  float beyond = 0.5f + (out.round ? half_width : 0.0f);
+  float grow = 0.0f;
+  if (i == 0u && ends_start) grow = -beyond;
+  if (i == n && ends_end) grow = beyond;
+  out.from_start = 1.0f;
+  out.from_end = 1.0f;
+  if (ends_start) {
+    float first = distance(q.a, q.at(1.0f / float(n)));
+    out.from_start = (i == 0u) ? -beyond : (i == 1u) ? first + max(grow, 0.0f) : first + 1.0f;
+  }
+  if (ends_end) {
+    float last = distance(q.d, q.at(1.0f - 1.0f / float(n)));
+    out.from_end = (i == n) ? -beyond : (i + 1u == n) ? last - min(grow, 0.0f) : last + 1.0f;
+  }
+  out.along += grow;
+  out.half_width = half_width;
+  out.across = ((vid & 1u) ? 1.0f : -1.0f) * (half_width + 0.5f / out.slant);
+  pos += dir * grow + float2(-dir.y, dir.x) * out.across;
+  out.px_pos = pos;
+  out.position = float4(pos.x / u.viewport.x * 2.0f - 1.0f, 1.0f - pos.y / u.viewport.y * 2.0f, 0.0f, 1.0f);
+  out.dash = float2(s.dash, s.dash + s.gap) * unit;
+  float4 color = unpack_rgba8(s.rgba);
+  out.color = float4(srgb_to_linear(color.rgb), color.a * u.opacity);
+  return out;
+}
+
+fragment float4 nb_stroke_fragment(
+    StrokeVarying in [[stage_in]],
+    constant NbClipUniform &clipUniform [[buffer(2)]]) {
+  float away = abs(in.across);
+  if (in.round) away = length(float2(away, max(0.0f, -min(in.from_start, in.from_end))));
+  float coverage = saturate((in.half_width - away) * in.slant + 0.5f);
+  coverage = min(coverage, 2.0f * in.half_width);
+  if (!in.round) coverage *= saturate(in.from_start + 0.5f) * saturate(in.from_end + 0.5f);
+  if (in.dash.x > 0.0f) {
+    float a = in.along - 0.5f;
+    a -= floor(a / in.dash.y) * in.dash.y;
+    coverage *= fill_line_length(a + 1.0f, in.dash.x, in.dash.y) - fill_line_length(a, in.dash.x, in.dash.y);
+  }
+  float alpha = in.color.a * coverage * eval_rounded_clip_mask(in.px_pos, clipUniform);
+  return float4(in.color.rgb * alpha, alpha);
 }
 
 struct GlyphVarying {
@@ -638,6 +774,12 @@ BOOL nb_metal_init_pipelines(NbAppContext *app) {
   if (app.fillPSO != nil && app.glyphFillPSO != nil) {
     caps |= NB_CAP_INK_FILL;
   }
+  qdesc.vertexFunction = [lib newFunctionWithName:@"nb_stroke_vertex"];
+  qdesc.fragmentFunction = [lib newFunctionWithName:@"nb_stroke_fragment"];
+  app.strokePSO = [app.device newRenderPipelineStateWithDescriptor:qdesc error:&err];
+  if (app.strokePSO != nil) {
+    caps |= NB_CAP_STROKES;
+  }
 
   MTLSamplerDescriptor *isdesc = [[MTLSamplerDescriptor alloc] init];
   isdesc.minFilter = MTLSamplerMinMagFilterLinear;
@@ -980,7 +1122,7 @@ static int32_t nb_validate_ext_packet(
     return NB_SUBMIT_UNSUPPORTED_FEATURE;
   }
   if (sh.flags != 0U ||
-      (sh.stop_count != 0U && (sh.required_caps & NB_CAP_BOX_FILL) == 0U)) {
+      !nb_sidecar_table_allowed(&sh)) {
     return NB_SUBMIT_RETRY;
   }
   uint64_t expected_total = nb_sidecar_expected_bytes(&sh);
@@ -1152,6 +1294,19 @@ static int32_t nb_validate_ext_packet(
         seen_caps |= NB_CAP_INK_FILL;
       }
       next_stop += fill.count;
+      ci = ent.cmd_ordinal + 1U;
+    } else if (ent.kind == NB_EXT_STROKES) {
+      seen_caps |= NB_CAP_STROKES;
+      if (target.tag != NB_CMD_DRAW_QUAD_RANGE || target.w2 != 1U) {
+        return NB_SUBMIT_UNSUPPORTED_FEATURE;
+      }
+      NbQuad box;
+      memcpy(&box, quad_base + (size_t)target.w1 * sizeof(NbQuad), sizeof(NbQuad));
+      uint32_t slots = nb_check_strokes(sidecar_bytes, &sh, &ent, next_stop);
+      if (!(box.w > 0.0f && box.h > 0.0f) || slots == 0U) {
+        return NB_SUBMIT_UNSUPPORTED_FEATURE;
+      }
+      next_stop += slots;
       ci = ent.cmd_ordinal + 1U;
     } else {
       return NB_SUBMIT_UNSUPPORTED_FEATURE;
@@ -1868,6 +2023,17 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
       slot.glyphBuffer = gb;
       memcpy(gb.contents, glyphs, gbytes);
     }
+    if (has_sidecar && (sc_hdr.required_caps & NB_CAP_STROKES) != 0U) {
+      // The whole table, stops of fills too, so that an entry's first slot is its place here.
+      NSUInteger sbytes = (NSUInteger)sc_hdr.stop_count * sizeof(NbSidecarStop);
+      id<MTLBuffer> tb = nb_ensure_shared_buffer(app.device, slot.strokeBuffer, sbytes);
+      if (tb == nil || tb.contents == NULL) {
+        abort_result = NB_SUBMIT_RETRY;
+        break;
+      }
+      slot.strokeBuffer = tb;
+      memcpy(tb.contents, nb_stroke_records(sidecar_bytes, &sc_hdr, 0U), sbytes);
+    }
     if (pendingBlitCount > 0 && stagingData.length > 0) {
       id<MTLBuffer> sb =
           nb_ensure_shared_buffer(app.device, slot.stagingBuffer, stagingData.length);
@@ -2044,11 +2210,12 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
       } else if (cmd.tag == NB_CMD_DRAW_QUAD_RANGE) {
         uint32_t matched_kind = 0U;
         NbBoxFill fill;
+        NbSidecarEntry ent;
         if (has_sidecar && sidecarIdx < sc_hdr.entry_count) {
-          NbSidecarEntry ent;
           memcpy(&ent, entry_base + (size_t)sidecarIdx * sizeof(NbSidecarEntry), sizeof(NbSidecarEntry));
           if (ent.cmd_ordinal == ci &&
               (ent.kind == NB_EXT_ICON_QUAD || ent.kind == NB_EXT_SURFACE_QUAD ||
+               ent.kind == NB_EXT_STROKES ||
                (ent.kind == NB_EXT_FILL_QUAD &&
                 nb_read_box_fill(sidecar_bytes, &sc_hdr, &ent, cmd.tag, ent.p[1], &fill)))) {
             sidecarIdx++;
@@ -2109,6 +2276,17 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
                     vertexStart:0
                     vertexCount:4
                   instanceCount:1];
+          } else if (matched_kind == NB_EXT_STROKES) {
+            NbStrokeUniform su = nb_stroke_uniform(sidecar_bytes, &sc_hdr, &ent, viewport[0], viewport[1]);
+            [enc setRenderPipelineState:app.strokePSO];
+            [enc setVertexBuffer:slot.strokeBuffer
+                          offset:(NSUInteger)ent.p[1] * sizeof(NbSidecarStop)
+                         atIndex:0];
+            [enc setVertexBytes:&su length:sizeof(su) atIndex:1];
+            [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip
+                    vertexStart:0
+                    vertexCount:2 * (su.steps + 1U)
+                  instanceCount:ent.p[0]];
           } else {
             BOOL filled = matched_kind == NB_EXT_FILL_QUAD && app.fillPSO != nil;
             [enc setRenderPipelineState:filled ? app.fillPSO : app.quadPSO];

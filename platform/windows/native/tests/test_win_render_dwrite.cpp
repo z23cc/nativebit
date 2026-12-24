@@ -1,4 +1,5 @@
 #include "../nb_win_internal.h"
+#include "../../../common/nb_strokes.h"
 #include "image_fixtures.h"
 
 #include <algorithm>
@@ -333,6 +334,181 @@ void test_box_fill(int64_t target) {
           NB_SUBMIT_UNSUPPORTED_FEATURE);
     extra.pop_back();
     CHECK(submit(target, base, extra) == NB_SUBMIT_RETRY);
+  }
+}
+
+std::vector<uint8_t> stroke_sidecar(const std::vector<NbStroke> &strokes, float x, float y,
+                                    float zoom, uint32_t opacity = 65535) {
+  auto extra = sidecar(NB_CAP_STROKES, 0,
+                       {{0, NB_EXT_STROKES,
+                         {static_cast<uint32_t>(strokes.size()), 0, bits(x), bits(y), bits(zoom),
+                          bits(zoom), opacity}}});
+  for (const auto &stroke : strokes) {
+    append(extra, stroke);
+  }
+  NbSidecarHeader header{};
+  std::memcpy(&header, extra.data(), sizeof(header));
+  header.stop_count = static_cast<uint32_t>(strokes.size()) * NB_STROKE_SLOTS;
+  header.total_bytes = static_cast<uint32_t>(extra.size());
+  std::memcpy(extra.data(), &header, sizeof(header));
+  return extra;
+}
+
+struct StrokeSample {
+  double x, y, half, along;
+};
+
+// Every pixel by its distance to the curve. The same scene is in `metal_tests/stroke_wbtest.mbt` and
+// `bench/web/render.mjs`.
+void test_strokes(int64_t target) {
+  const uint32_t red = rgba(255, 0, 0), green = rgba(0, 255, 0), blue = rgba(0, 0, 255);
+  const uint32_t white = 0xffffffffU;
+  const auto width = static_cast<float>(kWidth), height = static_cast<float>(kHeight);
+  const auto base = base_packet(white, {draw_quads(0)}, {quad(0, 0, width, height, 0)});
+  const std::vector<NbStroke> strokes{
+      {{10, 14, 50, 14, 50, 58, 80, 58}, {3, 3}, 0, 0, 0, blue, 0, 0},
+      {{80, 58, 83, 58, 86, 58, 89, 58}, {10, 0}, 0, 0, 0, blue, 0, 0},
+      {{10, 62, 10, 40, 24, 30, 40, 40}, {2, 9}, 0, 0, 0, green, 0, 0},
+      {{50, 8, 62, 8, 74, 8, 86, 8}, {4, 4}, 6, 5, 2, red, 0, 0},
+      {{66, 26, 78, 20, 90, 24, 86, 36}, {8, 8}, 0, 0, 0, green, NB_STROKE_ROUND_ENDS, 0},
+  };
+  constexpr int kSamples = 600;
+  std::vector<uint8_t> image(static_cast<size_t>(kWidth) * kHeight * 4);
+  const auto read = [&] {
+    const auto size = static_cast<int32_t>(image.size());
+    CHECK(nb_host_offscreen_read_rgba(target, image.data(), size) == size);
+  };
+  const float views[][3] = {
+      {1, 0, 0}, {0.25f, 20, 10}, {8, -300, -200}, {8, -560, -400}, {8, -400, -20}};
+  for (const auto &view : views) {
+    const double zoom = static_cast<double>(view[0]);
+    CHECK(submit(target, base, stroke_sidecar(strokes, view[1], view[2], view[0])) ==
+          NB_SUBMIT_ACCEPTED);
+    read();
+    std::vector<std::vector<StrokeSample>> samples;
+    for (const auto &s : strokes) {
+      std::vector<StrokeSample> list;
+      double along = 0, last_x = 0, last_y = 0;
+      for (int i = 0; i <= kSamples; ++i) {
+        const double t = static_cast<double>(i) / kSamples, u = 1 - t;
+        const auto at = [&](int k) {
+          return u * u * u * static_cast<double>(s.p[k]) +
+                 3 * u * u * t * static_cast<double>(s.p[k + 2]) +
+                 3 * u * t * t * static_cast<double>(s.p[k + 4]) +
+                 t * t * t * static_cast<double>(s.p[k + 6]);
+        };
+        const double x = at(0), y = at(1);
+        along += i == 0 ? 0.0 : std::hypot(x - last_x, y - last_y);
+        last_x = x;
+        last_y = y;
+        const double half = zoom / 2 * (static_cast<double>(s.width[0]) * u +
+                                        static_cast<double>(s.width[1]) * t);
+        list.push_back({x * zoom + static_cast<double>(view[1]),
+                        y * zoom + static_cast<double>(view[2]),
+                        s.width[0] == s.width[1] ? std::max(half, 0.5) : half, along});
+      }
+      samples.push_back(std::move(list));
+    }
+    size_t inside = 0, ink = 0;
+    for (int py = 0; py < kHeight; ++py) {
+      for (int px = 0; px < kWidth; ++px) {
+        uint32_t got = 0;
+        std::memcpy(&got, image.data() + static_cast<size_t>(py * kWidth + px) * 4, 4);
+        ink += got != white ? 1U : 0U;
+        uint32_t want = white;
+        bool sure = true;
+        for (size_t n = 0; n < strokes.size(); ++n) {
+          const auto &s = strokes[n];
+          double best = 1e9;
+          int near_to = 0;
+          for (int i = 0; i <= kSamples; ++i) {
+            const auto &p = samples[n][static_cast<size_t>(i)];
+            const double d = std::hypot(p.x - px - 0.5, p.y - py - 0.5) - p.half;
+            if (d < best) {
+              best = d;
+              near_to = i;
+            }
+          }
+          // The circles of a taper reach a little over its slanted sides.
+          const double margin =
+              1 + 0.08 * std::abs(static_cast<double>(s.width[0] - s.width[1])) * zoom;
+          if (best > margin) {
+            continue;
+          }
+          const bool flat = s.ends != NB_STROKE_ROUND_ENDS;
+          if (best > -margin || (flat && (near_to < 18 || near_to > kSamples - 18))) {
+            sure = false;
+            continue;
+          }
+          if (s.dash > 0) {
+            const double dash = static_cast<double>(s.dash);
+            const double period = dash + static_cast<double>(s.gap);
+            const double u = std::fmod(samples[n][static_cast<size_t>(near_to)].along +
+                                           static_cast<double>(s.phase), period);
+            if (std::min({u, std::abs(u - dash), period - u}) * zoom < 1.2) {
+              sure = false;
+              continue;
+            }
+            if (u > dash) {
+              continue;
+            }
+          }
+          want = s.rgba;
+          sure = true;
+        }
+        if (sure) {
+          inside += want != white ? 1U : 0U;
+          for (unsigned shift = 0; shift < 32; shift += 8) {
+            const int delta = static_cast<int>(got >> shift & 255U) -
+                              static_cast<int>(want >> shift & 255U);
+            if (std::abs(delta) > 2) {
+              std::fprintf(stderr, "stroke at zoom %g (%d,%d) got %08X expected %08X\n", zoom, px,
+                           py, static_cast<unsigned>(got), static_cast<unsigned>(want));
+              CHECK(std::abs(delta) <= 2);
+            }
+          }
+        }
+      }
+    }
+    CHECK(ink > 20 && (zoom < 1 || inside > 20));
+  }
+
+  // The seam of two joined strokes in the middle of a pixel is covered once.
+  const uint32_t half = rgba(0, 0, 0, 128);
+  const auto line = [&](float x0, float x1, uint32_t ends) {
+    const float third = (x1 - x0) / 3;
+    return NbStroke{{x0, 20, x0 + third, 20, x1 - third, 20, x1, 20}, {8, 8}, 0, 0, 0, half, ends, 0};
+  };
+  CHECK(submit(target, base, stroke_sidecar({line(10, 40.5f, 2), line(40.5f, 80, 1)}, 0, 0, 1)) ==
+        NB_SUBMIT_ACCEPTED);
+  for (int x = 11; x < 79; ++x) {
+    pixel(target, x, 20, rgba(187, 187, 187));
+  }
+  CHECK(submit(target, base, stroke_sidecar({line(10, 40, 0)}, 0, 0, 1, 32768)) ==
+        NB_SUBMIT_ACCEPTED);
+  pixel(target, 20, 20, rgba(225, 225, 225));
+
+  // As `bad_strokes` of `stroke_test.mbt`: the dashed stroke is the fourth record.
+  const auto extra = stroke_sidecar(strokes, 0, 0, 1);
+  const uint32_t nan = 0x7fc00000U, minus = 0xbf800000U;
+  const uint32_t refused[][2] = {
+      {10, 0},     {10, 6},           {10, 65537},         {10, 0xffffffffU}, {11, 1},
+      {12, nan},   {13, 0x7f800000U}, {14, 0},             {15, minus},       {16, 65536},
+      {17, 1},     {18, 1},           {19, 1},             {20, nan},         {27, 0xff800000U},
+      {23, 0x501502f9U},              {28, minus},         {29, 0x7f800000U}, {30, 0x3f800000U},
+      {32, 0x3f800000U},              {34, 5},             {35, 1},           {78, minus},
+      {79, 0},     {80, 0x41800000U}, {77, 0x3f800000U},
+      {50, 4},     {82, 4},
+  };
+  for (const auto &change : refused) {
+    auto invalid = extra;
+    std::memcpy(invalid.data() + change[0] * 4, &change[1], 4);
+    CHECK(submit(target, base, invalid) == NB_SUBMIT_UNSUPPORTED_FEATURE);
+  }
+  for (const uint32_t slots : {31U, 33U}) {
+    auto invalid = extra;
+    std::memcpy(invalid.data() + 28, &slots, 4);
+    CHECK(submit(target, base, invalid) == NB_SUBMIT_RETRY);
   }
 }
 
@@ -1195,6 +1371,7 @@ int main() {
   test_png(target);
   test_box_fill(target);
   test_fill_jumps(target);
+  test_strokes(target);
   test_icon(app, target);
   uint32_t surface[2]{};
   test_surface(app, target, surface);

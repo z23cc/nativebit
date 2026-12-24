@@ -963,6 +963,11 @@ pub struct StripTab {
 }
 pub fn StripTab::new(UInt64, String, dirty? : Bool, closable? : Bool, disabled? : Bool) -> Self
 
+type StrokeLayer
+pub fn StrokeLayer::hit(Self, Double, Double, reach? : Double) -> Int32?
+pub fn StrokeLayer::hit_window(Self, Float, Float, reach? : Double) -> Int32?
+pub fn StrokeLayer::node(Self) -> @signal.NodeHandle
+
 pub struct SwipeAction {
   label : String
   run : (UInt64) -> Unit
@@ -1212,6 +1217,7 @@ pub fn Ui::spacer(Self, @signal.Scope, @signal.NodeHandle) -> @signal.NodeHandle
 pub fn Ui::split_pane(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Float, (Float) -> Unit, on_commit? : (Float) -> Unit, min_pt? : Float, max_pt~ : Float, step_pt? : Float, page_pt? : Float, label? : String, enabled? : () -> Bool, handle_pt? : Float) -> SplitPane
 pub fn Ui::status_bar(Self, @signal.Scope, @signal.NodeHandle, UInt64, (BarSlots) -> Unit, label? : String) -> @signal.NodeHandle
 pub fn Ui::stripes(Self, Float, Float, @nativebit.Color) -> @engine.BoxFill
+pub fn Ui::strokes(Self, @signal.Scope, @signal.NodeHandle, () -> Array[@engine.Stroke], alt? : String, key? : UInt64, layout? : @engine.LayoutStyle) -> StrokeLayer
 pub fn Ui::surface(Self, @signal.Scope, @signal.NodeHandle, layout? : @engine.LayoutStyle, paint? : (Palette) -> @engine.PaintStyle, deltas? : (Palette) -> Array[@engine.StateDelta], key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::swipe_row(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> UInt64, () -> String, @signal.Signal[(UInt64, SwipeSide)?], (@signal.Scope, @signal.NodeHandle) -> Unit, leading? : Array[SwipeAction], trailing? : Array[SwipeAction], on_press? : (UInt64) -> Unit, full_swipe? : Bool, enabled? : () -> Bool, menu_label? : String, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
 pub fn Ui::tab_strip(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[StripTab], () -> UInt64, (UInt64) -> Unit, on_close? : (UInt64) -> Unit, on_move? : (UInt64, Int32) -> Unit, enabled? : () -> Bool, more_label? : String) -> @signal.NodeHandle

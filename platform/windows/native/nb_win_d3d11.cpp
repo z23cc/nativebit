@@ -2,6 +2,7 @@
 #include "nb_win_damage.h"
 #include "../../common/nb_box_fill.h"
 #include "../../common/nb_pixels.h"
+#include "../../common/nb_strokes.h"
 
 #include <d3d11_1.h>
 
@@ -26,7 +27,7 @@ constexpr uint32_t kMaxTexture = D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
 constexpr size_t kMaxClipDepth = 64;
 constexpr DXGI_FORMAT kColor = DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
 
-enum Pipeline : unsigned { Quad, Glyph, Icon, Surface, Fill, GlyphFill, PipelineCount };
+enum Pipeline : unsigned { Quad, Glyph, Icon, Surface, Fill, GlyphFill, Stroke, PipelineCount };
 
 struct ClipUniform {
   uint32_t count = 0;
@@ -238,6 +239,143 @@ float4 ps_fill(Varying input) : SV_Target {
   }
   return shade_box(q, p, fill, border) * clip_mask(p);
 }
+// NbStroke and NbStrokeUniform of nb_strokes.h.
+struct Stroke {
+  float2 a;
+  float2 b;
+  float2 c;
+  float2 d;
+  float2 width;
+  float dash;
+  float gap;
+  float phase;
+  uint rgba;
+  uint ends;
+  uint zero;
+};
+StructuredBuffer<Stroke> strokes : register(t2);
+cbuffer StrokeUniform : register(b3) {
+  float2 stroke_viewport;
+  float2 stroke_origin;
+  float2 stroke_scale;
+  float stroke_opacity;
+  uint stroke_steps;
+  uint stroke_first;
+  uint3 stroke_pad;
+};
+struct StrokeVarying {
+  float4 pos : SV_Position;
+  // px from the middle of the line, half its width, and px from an end that is smoothed, 1 and more
+  // elsewhere.
+  float4 place : TEXCOORD0;
+  float along : TEXCOORD1; // px into the dash pattern
+  nointerpolation float4 shape : TEXCOORD2; // dash and period in px, slant of a taper, 1 for round ends
+  nointerpolation float4 color : TEXCOORD3;
+};
+float2 cubic_at(float2 a, float2 b, float2 c, float2 d, float t) {
+  float u = 1.0 - t;
+  return u * u * u * a + 3.0 * u * t * (u * b + t * c) + t * t * t * d;
+}
+// The unit direction at `t`. Where a control point lies on an end, of the next point.
+float2 cubic_direction(float2 a, float2 b, float2 c, float2 d, float t) {
+  float u = 1.0 - t;
+  float2 v = u * u * (b - a) + 2.0 * u * t * (c - b) + t * t * (d - c);
+  if (dot(v, v) < 1e-8) {
+    v = t < 0.5 ? c - a : d - b;
+  }
+  if (dot(v, v) < 1e-8) {
+    v = d - a;
+  }
+  float l = length(v);
+  return l > 0.0 ? v / max(l, 1e-30) : float2(1.0, 0.0);
+}
+StrokeVarying vs_stroke(uint vid : SV_VertexID, uint iid : SV_InstanceID) {
+  Stroke s = strokes[stroke_first + iid];
+  float2 a = stroke_origin + stroke_scale * s.a;
+  float2 b = stroke_origin + stroke_scale * s.b;
+  float2 c = stroke_origin + stroke_scale * s.c;
+  float2 d = stroke_origin + stroke_scale * s.d;
+  float unit = min(stroke_scale.x, stroke_scale.y);
+  float2 width = s.width * unit;
+  float bend = max(length(a - 2.0 * b + c), length(b - 2.0 * c + d));
+  float pieces = bend < 0.01 ? 1.0 : ceil(sqrt(3.0 * (bend + max(width.x, width.y))));
+  uint n = (uint)clamp(pieces, 1.0, (float)stroke_steps);
+  uint i = min(vid >> 1u, n);
+  float t = (float)i / (float)n;
+  float2 p = cubic_at(a, b, c, d, t);
+  float2 dir = cubic_direction(a, b, c, d, t);
+  float half_width = 0.5 * lerp(width.x, width.y, t);
+  if (s.width.x == s.width.y) {
+    half_width = max(half_width, 0.5);
+  }
+  float widening = 0.5 * (width.y - width.x) / max(distance(a, d), 1e-3);
+  float slant = 1.0 / sqrt(1.0 + widening * widening);
+  bool open_start = (s.ends & 1u) == 0u;
+  bool open_end = (s.ends & 2u) == 0u;
+  float along = 0.0;
+  if (s.dash > 0.0) {
+    float2 last = a;
+    [loop] for (uint k = 1u; k <= i; ++k) {
+      float2 next = cubic_at(a, b, c, d, (float)k / (float)n);
+      along += distance(last, next);
+      last = next;
+    }
+    along += s.phase * unit;
+  }
+  bool round_ends = s.ends == 4u;
+  float beyond = 0.5 + (round_ends ? half_width : 0.0);
+  float grow = 0.0;
+  if (i == 0u && open_start) {
+    grow = -beyond;
+  }
+  if (i == n && open_end) {
+    grow = beyond;
+  }
+  float from_start = 1.0;
+  float from_end = 1.0;
+  if (open_start) {
+    float first_piece = distance(a, cubic_at(a, b, c, d, 1.0 / (float)n));
+    from_start = i == 0u ? -beyond : (i == 1u ? first_piece + max(grow, 0.0) : first_piece + 1.0);
+  }
+  if (open_end) {
+    float last_piece = distance(d, cubic_at(a, b, c, d, 1.0 - 1.0 / (float)n));
+    from_end = i == n ? -beyond : (i + 1u == n ? last_piece - min(grow, 0.0) : last_piece + 1.0);
+  }
+  float across = ((vid & 1u) != 0u ? 1.0 : -1.0) * (half_width + 0.5 / slant);
+  p += dir * grow + float2(-dir.y, dir.x) * across;
+  float4 color = unpack_rgba(s.rgba);
+  StrokeVarying output;
+  output.pos = float4(2.0 * p.x / stroke_viewport.x - 1.0, 1.0 - 2.0 * p.y / stroke_viewport.y, 0.0, 1.0);
+  output.place = float4(across, half_width, from_start, from_end);
+  output.along = along + grow;
+  output.shape = float4(s.dash * unit, (s.dash + s.gap) * unit, slant, round_ends ? 1.0 : 0.0);
+  output.color = float4(linear_rgb(color.rgb), color.a * stroke_opacity);
+  return output;
+}
+float dash_length(float x, float2 shape) {
+  float k = floor(x / shape.y);
+  return k * shape.x + min(x - k * shape.y, shape.x);
+}
+float4 ps_stroke(StrokeVarying input) : SV_Target {
+  float half_width = input.place.y;
+  bool round_ends = input.shape.w > 0.5;
+  float away = abs(input.place.x);
+  if (round_ends) {
+    away = length(float2(away, max(0.0, -min(input.place.z, input.place.w))));
+  }
+  float coverage = min(saturate((half_width - away) * input.shape.z + 0.5), 2.0 * half_width);
+  if (!round_ends) {
+    coverage *= saturate(input.place.z + 0.5) * saturate(input.place.w + 0.5);
+  }
+  if (input.shape.x > 0.0) {
+    float2 shape = float2(input.shape.x, max(input.shape.y, 1e-30));
+    float a = input.along - 0.5;
+    a -= floor(a / shape.y) * shape.y;
+    coverage *= dash_length(a + 1.0, shape) - dash_length(a, shape);
+  }
+  float alpha = input.color.a * coverage * clip_mask(input.pos.xy);
+  return float4(input.color.rgb * alpha, alpha);
+}
 float2 atlas_uv(float2 p, Instance q) {
   return lerp(q.uv.xy, q.uv.zw, saturate((p - q.rect.xy) / q.rect.zw));
 }
@@ -394,7 +532,7 @@ struct Batch {
   uint32_t first = 0;
   uint32_t count = 0;
   Pipeline pipeline = Quad;
-  uint32_t fill = 0; // of FrameDraws::fills, for Pipeline::Fill and GlyphFill
+  uint32_t fill = 0; // of FrameDraws::fills or stroke_uniforms, for Fill, GlyphFill and Stroke
 };
 
 template <typename T> T read_wire(const void *bytes) {
@@ -497,7 +635,7 @@ int32_t validate(const uint8_t *base, int32_t base_len, const uint8_t *extra, in
       return NB_SUBMIT_UNSUPPORTED_FEATURE;
     }
     const uint64_t bytes = nb_sidecar_expected_bytes(&sh);
-    if (sh.flags != 0 || (sh.stop_count != 0 && (sh.required_caps & NB_CAP_BOX_FILL) == 0) ||
+    if (sh.flags != 0 || !nb_sidecar_table_allowed(&sh) ||
         sh.frame_id != h.frame_id ||
         sh.entry_count > h.cmd_count || sh.total_bytes != bytes ||
         bytes != static_cast<uint64_t>(extra_len)) {
@@ -591,6 +729,19 @@ int32_t validate(const uint8_t *base, int32_t base_len, const uint8_t *extra, in
         caps |= NB_CAP_INK_FILL;
       }
       next_stop += fill.count;
+      break;
+    }
+    case NB_EXT_STROKES: {
+      caps |= NB_CAP_STROKES;
+      if (cmd.tag != NB_CMD_DRAW_QUAD_RANGE || cmd.w2 != 1) {
+        return NB_SUBMIT_UNSUPPORTED_FEATURE;
+      }
+      const auto q = record<NbQuad>(packet.quads, cmd.w1);
+      const auto slots = nb_check_strokes(packet.extra, &packet.sidecar, &entry, next_stop);
+      if (q.w <= 0.0f || q.h <= 0.0f || slots == 0) {
+        return NB_SUBMIT_UNSUPPORTED_FEATURE;
+      }
+      next_stop += slots;
       break;
     }
     default:
@@ -706,10 +857,22 @@ Offscreen *offscreen_from(int64_t handle) {
 
 } // namespace
 
+namespace {
+
+// A structured buffer that grows.
+struct Table {
+  ComPtr<ID3D11Buffer> buffer;
+  ComPtr<ID3D11ShaderResourceView> view;
+  UINT capacity = 0;
+};
+
+} // namespace
+
 struct NbWinD3D11State {
   ComPtr<ID3D11Device> device;
   ComPtr<ID3D11DeviceContext> context;
   ComPtr<ID3D11VertexShader> vertex;
+  ComPtr<ID3D11VertexShader> stroke_vertex;
   std::array<ComPtr<ID3D11PixelShader>, PipelineCount> pixels;
   ComPtr<ID3D11SamplerState> sampler;
   ComPtr<ID3D11BlendState> blend;
@@ -717,9 +880,9 @@ struct NbWinD3D11State {
   ComPtr<ID3D11Buffer> draw_uniform;
   ComPtr<ID3D11Buffer> clip_uniform;
   ComPtr<ID3D11Buffer> fill_uniform;
-  ComPtr<ID3D11Buffer> instance_buffer;
-  ComPtr<ID3D11ShaderResourceView> instance_view;
-  UINT instance_capacity = 0;
+  ComPtr<ID3D11Buffer> stroke_uniform;
+  Table instances;
+  Table strokes;
   std::unordered_map<uint32_t, SurfaceRing> surfaces;
   uint32_t next_surface_id = 1;
   bool warp = false;
@@ -759,8 +922,15 @@ bool make_pipelines(NbWinD3D11State &d) {
                                           d.vertex.GetAddressOf()))) {
     return false;
   }
+  code.Reset();
+  if (!compile("vs_stroke", "vs_5_0", code) ||
+      FAILED(d.device->CreateVertexShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr,
+                                          d.stroke_vertex.GetAddressOf()))) {
+    return false;
+  }
   const char *const entries[] = {"ps_quad",    "ps_glyph", "ps_icon",
-                                 "ps_surface", "ps_fill",  "ps_glyph_fill"};
+                                 "ps_surface", "ps_fill",  "ps_glyph_fill",
+                                 "ps_stroke"};
   for (unsigned i = 0; i < PipelineCount; ++i) {
     code.Reset();
     if (!compile(entries[i], "ps_5_0", code) ||
@@ -806,7 +976,11 @@ bool make_pipelines(NbWinD3D11State &d) {
     return false;
   }
   constant.ByteWidth = static_cast<UINT>(sizeof(NbBoxFill));
-  return SUCCEEDED(d.device->CreateBuffer(&constant, nullptr, d.fill_uniform.GetAddressOf()));
+  if (FAILED(d.device->CreateBuffer(&constant, nullptr, d.fill_uniform.GetAddressOf()))) {
+    return false;
+  }
+  constant.ByteWidth = static_cast<UINT>(sizeof(NbStrokeUniform));
+  return SUCCEEDED(d.device->CreateBuffer(&constant, nullptr, d.stroke_uniform.GetAddressOf()));
 }
 
 bool make_device(NbWinD3D11State &state, bool warp) {
@@ -943,6 +1117,8 @@ struct FrameDraws {
   std::vector<DrawInstance> instances;
   std::vector<Batch> batches;
   std::vector<NbBoxFill> fills;
+  std::vector<NbStroke> strokes;
+  std::vector<NbStrokeUniform> stroke_uniforms;
   std::vector<SurfaceSlot *> sampled_slots;
 };
 
@@ -1060,6 +1236,20 @@ bool prepare_draws(NbWinAppContext *app, const Packet &p, FrameDraws &frame,
         continue;
       }
     }
+    if (e.kind == NB_EXT_STROKES) {
+      auto uniform = nb_stroke_uniform(p.extra, &p.sidecar, &e,
+                                       static_cast<float>(p.header.viewport_w_px),
+                                       static_cast<float>(p.header.viewport_h_px));
+      const size_t start = frame.strokes.size();
+      uniform.first = static_cast<uint32_t>(start);
+      frame.strokes.resize(start + e.p[0]);
+      std::memcpy(frame.strokes.data() + start, nb_stroke_records(p.extra, &p.sidecar, e.p[1]),
+                  static_cast<size_t>(e.p[0]) * sizeof(NbStroke));
+      frame.batches.push_back({{}, scissor, clip, 0, e.p[0], Stroke,
+                               static_cast<uint32_t>(frame.stroke_uniforms.size())});
+      frame.stroke_uniforms.push_back(uniform);
+      continue;
+    }
     if (e.kind == NB_EXT_FILL_QUAD) {
       NbBoxFill fill;
       if (nb_read_box_fill(p.extra, &p.sidecar, &e, cmd.tag, e.p[1], &fill) != 0) {
@@ -1085,19 +1275,20 @@ bool prepare_draws(NbWinAppContext *app, const Packet &p, FrameDraws &frame,
   return true;
 }
 
-HRESULT upload_instances(NbWinD3D11State &d, const std::vector<DrawInstance> &instances) {
-  if (instances.empty()) {
+template <typename T>
+HRESULT upload(NbWinD3D11State &d, Table &table, const std::vector<T> &records) {
+  if (records.empty()) {
     return S_OK;
   }
-  constexpr UINT stride = static_cast<UINT>(sizeof(DrawInstance));
+  constexpr UINT stride = static_cast<UINT>(sizeof(T));
   constexpr UINT max_capacity = (1U << 27U) / stride;
-  if (instances.size() > max_capacity) {
+  if (records.size() > max_capacity) {
     return E_OUTOFMEMORY;
   }
-  const UINT count = static_cast<UINT>(instances.size());
-  if (d.instance_capacity < count) {
+  const UINT count = static_cast<UINT>(records.size());
+  if (table.capacity < count) {
     const UINT capacity =
-        std::max(count, std::max(256U, std::min(d.instance_capacity * 2U, max_capacity)));
+        std::max(count, std::max(256U, std::min(table.capacity * 2U, max_capacity)));
     D3D11_BUFFER_DESC buffer{};
     buffer.ByteWidth = capacity * stride;
     buffer.BindFlags = D3D11_BIND_SHADER_RESOURCE;
@@ -1116,12 +1307,12 @@ HRESULT upload_instances(NbWinD3D11State &d, const std::vector<DrawInstance> &in
     if (FAILED(hr)) {
       return hr;
     }
-    d.instance_buffer = std::move(next);
-    d.instance_view = std::move(view);
-    d.instance_capacity = capacity;
+    table.buffer = std::move(next);
+    table.view = std::move(view);
+    table.capacity = capacity;
   }
   D3D11_BOX box{0, 0, 0, count * stride, 1, 1};
-  d.context->UpdateSubresource(d.instance_buffer.Get(), 0, &box, instances.data(), 0, 0);
+  d.context->UpdateSubresource(table.buffer.Get(), 0, &box, records.data(), 0, 0);
   return S_OK;
 }
 
@@ -1170,7 +1361,8 @@ int32_t render(NbWinAppContext *app, const Target &target, const Packet &p,
                       damage->previous.header.viewport_w_px != 0;
   if (window && retain && !damage->backing.texture) region = full;
   auto *partial = region.area() < full.area() ? d.clear_context.Get() : nullptr;
-  if (region.area() && !mark_device_result(app, upload_instances(d, frame.instances))) {
+  if (region.area() && (!mark_device_result(app, upload(d, d.instances, frame.instances)) ||
+                        !mark_device_result(app, upload(d, d.strokes, frame.strokes)))) {
     return NB_SUBMIT_RETRY;
   }
   auto *ctx = d.context.Get();
@@ -1201,15 +1393,17 @@ int32_t render(NbWinAppContext *app, const Target &target, const Packet &p,
     ctx->RSSetState(d.rasterizer.Get());
     ctx->RSSetViewports(1, &viewport);
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-    ctx->VSSetShader(d.vertex.Get(), nullptr, 0);
     auto *sampler = d.sampler.Get();
     ctx->PSSetSamplers(0, 1, &sampler);
     ID3D11Buffer *const buffers[]{d.draw_uniform.Get(), d.clip_uniform.Get(),
                                   d.fill_uniform.Get()};
     ctx->VSSetConstantBuffers(0, 1, buffers);
     ctx->PSSetConstantBuffers(0, 3, buffers);
-    auto *instance_view = d.instance_view.Get();
-    ctx->VSSetShaderResources(0, 1, &instance_view);
+    auto *stroke_uniform = d.stroke_uniform.Get();
+    ctx->VSSetConstantBuffers(3, 1, &stroke_uniform);
+    auto *instance_view = d.instances.view.Get();
+    ID3D11ShaderResourceView *const tables[]{instance_view, nullptr, d.strokes.view.Get()};
+    ctx->VSSetShaderResources(0, 3, tables);
     for (const auto &batch : frame.batches) {
       auto scissor = batch.scissor;
       if (partial) {
@@ -1225,15 +1419,22 @@ int32_t render(NbWinAppContext *app, const Target &target, const Packet &p,
       if (batch.pipeline == Fill || batch.pipeline == GlyphFill) {
         ctx->UpdateSubresource(d.fill_uniform.Get(), 0, nullptr, &frame.fills[batch.fill], 0, 0);
       }
+      UINT vertices = 4;
+      if (batch.pipeline == Stroke) {
+        const auto &uniform = frame.stroke_uniforms[batch.fill];
+        ctx->UpdateSubresource(stroke_uniform, 0, nullptr, &uniform, 0, 0);
+        vertices = 2U * (uniform.steps + 1U);
+      }
+      ctx->VSSetShader((batch.pipeline == Stroke ? d.stroke_vertex : d.vertex).Get(), nullptr, 0);
       ctx->RSSetScissorRects(1, &scissor);
       ctx->PSSetShader(d.pixels[batch.pipeline].Get(), nullptr, 0);
       ID3D11ShaderResourceView *const views[]{instance_view, batch.view.Get()};
       ctx->PSSetShaderResources(0, 2, views);
-      ctx->DrawInstanced(4, batch.count, 0, 0);
+      ctx->DrawInstanced(vertices, batch.count, 0, 0);
     }
-    ID3D11ShaderResourceView *const no_views[]{nullptr, nullptr};
+    ID3D11ShaderResourceView *const no_views[]{nullptr, nullptr, nullptr};
     ctx->PSSetShaderResources(0, 2, no_views);
-    ctx->VSSetShaderResources(0, 1, no_views);
+    ctx->VSSetShaderResources(0, 3, no_views);
     ctx->OMSetRenderTargets(0, nullptr, nullptr);
     std::sort(frame.sampled_slots.begin(), frame.sampled_slots.end(), std::less<SurfaceSlot *>{});
     const auto end = std::unique(frame.sampled_slots.begin(), frame.sampled_slots.end());

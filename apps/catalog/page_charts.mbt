@@ -246,4 +246,5 @@ fn charts_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
     )
     |> ignore
   })
+  strokes_section(d, sc, page)
 }

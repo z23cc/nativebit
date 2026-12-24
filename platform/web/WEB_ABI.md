@@ -418,7 +418,7 @@ points at a `DRAW_SHAPE`. It never draws the fill over the wrong thing.
 
 | Part | Bytes | Content |
 |---|---|---|
-| Header | 32 | `u32` at 28 is `stop_count`. It is `0` unless `required_caps` has bit `8`. |
+| Header | 32 | `u32` at 28 is `stop_count`. It is `0` unless `required_caps` has bit `8` or `256` (section 14). |
 | Entries | 48 each | As before, in command order. |
 | Stops | 8 each | `f32` offset, `u32` colour as RGBA8 with red in the low byte. |
 
@@ -495,3 +495,55 @@ A positive ticket owns one video element for one source generation.
 | `video_read(ticket: i32, field: i32) -> f64` | Fields 0–8 are width, height, current seconds, duration, completed request, picture, buffering, ended and error. Picture codes 0–2 mean absent, new and already shown. Buffering is 0 when ready, 1 when waiting locally, 2 when waiting for the network. Errors 0–5 mean none, format, network, autoplay blocked, unavailable and load failed. Read field 8 first to consume the notification. |
 | `video_place(ticket: i32, id: u32, gen: u32) -> i32` | Copy the settled frame to a surface. Zero keeps the frame pending. |
 | `video_close(ticket: i32)` | Stop playback, detach callbacks and discard the ticket. |
+
+## 14. Strokes
+
+A node with strokes (`SceneDriver::bind_strokes`, `Ui::strokes`) sends NBEX v1
+entries of kind `7`. It needs capability bit `256` (`host_cap_strokes`,
+`NB_CAP_STROKES`). A host without it is sent boxes and round dots along the
+lines in the base packet instead. The records lie in the table of section 12, in
+entry order with the stops: one record takes eight of its 8 byte slots, and
+`stop_count` counts slots, whatever they hold.
+
+The entry points at a `DRAW_QUAD_RANGE` of one quad with a width and a height
+above zero. The quad says where the strokes are, for damage tracking and for the
+clip. It is transparent and not drawn.
+
+| Word | Content |
+|---|---|
+| `p0` | Number of strokes, `1` to `65536`. A longer list is sent as several entries. |
+| `p1` | First slot. Entries use the table in order and use all of it. |
+| `p2`, `p3` | `f32` origin of the strokes in physical pixels. |
+| `p4`, `p5` | `f32` pixels per unit across and down, above zero. |
+| `p6` | Opacity, `0` to `65535`. |
+| `p7`..`p9` | `0`. |
+
+| Record byte | Content |
+|---|---|
+| 0 | `x0 y0 x1 y1 x2 y2 x3 y3`, `f32`: a cubic, in units. A straight line is one too. |
+| 32 | Width at the start and at the end, `f32`, in units, not negative. |
+| 40 | Dash, gap and phase, `f32`, in units along the curve. |
+| 52 | Colour as RGBA8 with red in the low byte. |
+| 56 | Bit `0`: the start joins the stroke before. Bit `1`: the end joins the one after. Or `4` alone: both ends are round. |
+| 60 | `0`. |
+
+- Every number is finite and at most `1e9` in size. Dash and gap are both `0`,
+  with phase `0`, for a solid line. Otherwise both are above zero and the phase
+  is between `0` and their sum. A stroke with two widths has no dashes.
+  Round ends are for a solid stroke with one width.
+- A stroke with one width is drawn `max(width * min(p4, p5), 1)` pixels wide.
+  One with two is not widened, so it can end in a point.
+- A round end is half a circle as wide as the line, beyond the end of the curve.
+  Other ends are flat. The sides, the ends that do not join and both ends of a dash are
+  smoothed over one pixel. An end that joins is cut exactly there, so the two
+  strokes cover each pixel between them once.
+- The colour is multiplied by the opacity. Strokes are drawn in order, each over
+  the ones before.
+- A renderer that draws straight pieces uses `n = ceil(sqrt(3 * (m + w)))`,
+  from 1 to 128, even in the parameter of the cubic. `m` is the larger of
+  `|p0 - 2 p1 + p2|` and `|p1 - 2 p2 + p3|` and `w` the width, both in physical
+  pixels. Where `m` is below `0.01`, one piece is enough. The error is at most
+  0.25 pixel while `m + w` is below 5,461 pixels, and `m / 21845` pixels above.
+- A host checks every rule before it draws and reads nothing beyond
+  `total_bytes`. It answers `UnsupportedFeature` to an entry that breaks one, as
+  for a fill. The window then sends boxes.

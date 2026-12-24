@@ -65,6 +65,8 @@ pub let ctrl_text_line_numbers : UInt32
 
 pub let ctrl_virtual_list : UInt32
 
+pub fn dash_route(ArrayView[Stroke], Double, Double, phase? : Double) -> Array[Stroke]
+
 pub fn decode_event_ring(FixedArray[Byte], byte_len? : Int32) -> Array[HostEvent] raise EventDecodeError
 
 pub fn decode_packet(FixedArray[Byte]) -> DecodedPacket raise PacketDecodeError
@@ -109,6 +111,8 @@ pub let ext_kind_icon_quad : UInt32
 
 pub let ext_kind_rounded_clip : UInt32
 
+pub let ext_kind_strokes : UInt32
+
 pub let ext_kind_surface_quad : UInt32
 
 pub fn fit_image_size(Int32, Int32, Int32) -> (Int32, Int32)
@@ -133,6 +137,8 @@ pub let frame_magic : UInt32
 
 pub let frame_version : UInt32
 
+pub fn hit_strokes(ArrayView[Stroke], Double, Double, reach~ : Double) -> Int32?
+
 pub fn[T : TextLayoutPort] hit_test_glyph_visual_text(T, String, ShapedParagraph, Float, Float, Float) -> Int32?
 
 pub fn[T : TextLayoutPort] hit_test_visual_text(T, String, ShapedParagraph, Float, Float, Float) -> (Int32, CaretAffinity)?
@@ -150,6 +156,8 @@ pub let host_cap_offscreen_surface : UInt32
 pub let host_cap_r8_icon_atlas : UInt32
 
 pub let host_cap_rounded_clip : UInt32
+
+pub let host_cap_strokes : UInt32
 
 pub fn icon_source_key(IconSource) -> String
 
@@ -182,6 +190,8 @@ pub let layer_flag_stack_root : UInt32
 pub let layer_flag_topmost : UInt32
 
 pub let max_clip_depth : Int32
+
+pub let max_entry_strokes : Int32
 
 pub let max_fill_stops : Int32
 
@@ -478,6 +488,7 @@ pub suberror SidecarDecodeError {
   InvalidEntryTarget(Int32, UInt32)
   InvalidEntryPayload(Int32)
   InvalidFill(Int32)
+  InvalidStrokes(Int32)
   RoundedClipDepthExceeded(Int32)
   RequiredCapsMismatch(UInt32, UInt32)
   InvalidIconEpoch(UInt32, UInt32)
@@ -1438,6 +1449,7 @@ pub fn Scene::set_resolved_icons(Self, Map[UInt64, UInt32], UInt32) -> Unit
 pub fn Scene::set_root_node(Self, StableId) -> Bool
 pub fn Scene::set_scroll_offset(Self, StableId, Float, Float) -> Unit
 pub fn Scene::set_scroll_offset_d(Self, StableId, Double, Double) -> Unit
+pub fn Scene::set_strokes(Self, StableId, ArrayView[Stroke]) -> Bool
 pub fn Scene::set_style_deltas(Self, StableId, Array[StateDelta]) -> Bool
 pub fn Scene::set_text(Self, StableId, String) -> Bool
 pub fn Scene::set_text_runs(Self, StableId, Array[TextRun]?) -> Bool
@@ -1451,6 +1463,7 @@ pub fn Scene::settled_node(Self, StableId, Float, Float) -> ShownNode?
 pub fn Scene::shaped_of(Self, StableId) -> ShapedParagraph?
 pub fn Scene::shaped_paragraph(Self, StableId) -> ShapedParagraph?
 pub fn Scene::stable_ids_in_arena_order(Self, FrameArena) -> Array[StableId]
+pub fn Scene::stroke_node_count(Self) -> Int32
 pub fn Scene::style_table_live_count(Self) -> Int32
 pub fn Scene::sync_cold_after_reconcile(Self, FrameArena, StableId) -> Unit
 pub fn Scene::sync_hover_latch_after_pointer(Self, PointerPhase, Float, Float, StableId) -> Unit
@@ -1591,6 +1604,7 @@ pub(all) enum SidecarEntry {
   FillQuad(UInt32, FillShape, Array[(Float, @nativebit.Color)])
   FillBorder(UInt32, FillShape, Array[(Float, @nativebit.Color)])
   FillText(UInt32, FillShape, Array[(Float, @nativebit.Color)])
+  Strokes(UInt32, StrokePlace, StrokeRun)
 }
 
 pub struct SpanQuery {
@@ -1710,6 +1724,49 @@ pub(all) enum StreamMode {
   Replace
   Append
 }
+
+#derive(Eq, @debug.Debug)
+pub struct Stroke {
+  x0 : Double
+  y0 : Double
+  x1 : Double
+  y1 : Double
+  x2 : Double
+  y2 : Double
+  x3 : Double
+  y3 : Double
+  width : Double
+  end_width : Double
+  dash : Double
+  gap : Double
+  phase : Double
+  round : Bool
+  color : @nativebit.Color
+}
+pub fn Stroke::bounds(Self) -> (Double, Double, Double, Double)
+pub fn Stroke::curve(Double, Double, Double, Double, Double, Double, Double, Double, width~ : Double, color~ : @nativebit.Color) -> Self
+pub fn Stroke::dashed(Self, Double, Double, phase? : Double) -> Self
+pub fn Stroke::distance(Self, Double, Double) -> Double
+pub fn Stroke::length(Self) -> Double
+pub fn Stroke::line(Double, Double, Double, Double, width~ : Double, color~ : @nativebit.Color) -> Self
+pub fn Stroke::point_at(Self, Double) -> (Double, Double)
+pub fn Stroke::round_ends(Self) -> Self
+pub fn Stroke::tapered(Self, Double) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) struct StrokePlace {
+  x : Float
+  y : Float
+  sx : Float
+  sy : Float
+  opacity_u16 : UInt32
+}
+
+type StrokeRun
+pub fn StrokeRun::length(Self) -> Int32
+pub fn StrokeRun::strokes(Self) -> Array[Stroke]
+pub impl Eq for StrokeRun
+pub impl @debug.Debug for StrokeRun
 
 pub struct StyledText {
   text : String

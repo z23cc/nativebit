@@ -14,7 +14,7 @@ pub let host_cap_r8_icon_atlas : UInt32 = 2U
 pub let host_cap_offscreen_surface : UInt32 = 4U
 
 ///|
-pub let host_cap_all : UInt32 = 31U
+pub let host_cap_all : UInt32 = 287U
 
 ///|
 /// Little-endian `"NBEX"` magic (`0x5845424EU`).
@@ -77,6 +77,11 @@ pub(all) enum SidecarEntry {
   FillBorder(UInt32, FillShape, Array[(Float, @nb.Color)])
   /// The same over the glyphs of an NB_CMD_DRAW_SHAPE, places counted from the command's origin.
   FillText(UInt32, FillShape, Array[(Float, @nb.Color)])
+  Strokes(
+    UInt32, // cmd_ordinal -> NB_CMD_DRAW_QUAD_RANGE(first, 1)
+    StrokePlace,
+    StrokeRun,
+  )
 }
 
 ///|
@@ -114,8 +119,10 @@ pub suberror SidecarDecodeError {
   InvalidEntryTarget(Int32, UInt32)
   InvalidEntryPayload(Int32)
   /// The entry of a box fill that breaks a rule of `box_fill_wire.mbt`, or the number of entries
-  /// when they leave stops of the table over.
+  /// when they leave slots of the table over.
   InvalidFill(Int32)
+  /// The entry of strokes that breaks a rule of `stroke_wire.mbt`.
+  InvalidStrokes(Int32)
   RoundedClipDepthExceeded(Int32)
   RequiredCapsMismatch(UInt32, UInt32)
   InvalidIconEpoch(UInt32, UInt32)
@@ -133,6 +140,7 @@ pub fn SidecarDecodeError::to_submit_result(
     | UnsupportedCaps(_, _)
     | UnknownEntryKind(_, _)
     | InvalidFill(_)
+    | InvalidStrokes(_)
     | RoundedClipDepthExceeded(_) => UnsupportedFeature
     _ => Retry
   }
@@ -155,6 +163,7 @@ pub fn SidecarDecodeError::describe(self : SidecarDecodeError) -> String {
     InvalidEntryTarget(ei, ord) => "sidecar_invalid_target(\{ei},\{ord})"
     InvalidEntryPayload(ei) => "sidecar_invalid_payload(\{ei})"
     InvalidFill(ei) => "sidecar_invalid_fill(\{ei})"
+    InvalidStrokes(ei) => "sidecar_invalid_strokes(\{ei})"
     RoundedClipDepthExceeded(ei) => "sidecar_rounded_depth_exceeded(\{ei})"
     RequiredCapsMismatch(req, seen) =>
       "sidecar_required_caps_mismatch(\{req},\{seen})"
@@ -271,11 +280,11 @@ pub fn SidecarEncoder::finish(self : SidecarEncoder) -> FixedArray[Byte] {
   // Counted from what is written below: the writes are unchecked.
   let mut stop_count = 0
   for entry in self.entries {
-    if entry
-      is (FillQuad(_, _, stops)
-      | FillBorder(_, _, stops)
-      | FillText(_, _, stops)) {
-      stop_count += stops.length()
+    match entry {
+      FillQuad(_, _, stops) | FillBorder(_, _, stops) | FillText(_, _, stops) =>
+        stop_count += stops.length()
+      Strokes(_, _, run) => stop_count += run.count * stroke_slots
+      _ => ()
     }
   }
   guard sidecar_bytes(count, stop_count) is Some(total_bytes) else {
@@ -343,6 +352,12 @@ pub fn SidecarEncoder::finish(self : SidecarEncoder) -> FixedArray[Byte] {
           buf.unsafe_write_uint32_le(off + 36, fill_place_border)
         }
         next_stop += stops.length()
+      }
+      Strokes(ord, place, run) => {
+        buf.unsafe_write_uint32_le(off + 0, ord)
+        buf.unsafe_write_uint32_le(off + 4, ext_kind_strokes)
+        write_strokes_entry(buf, off, stops_off, next_stop, place, run)
+        next_stop += run.count * stroke_slots
       }
     }
   }
@@ -526,7 +541,10 @@ pub fn decode_sidecar_ext(
   let total_bytes = pkt_read_u32_le(sidecar_bytes, 24)
   let stop_count = pkt_read_u32_le(sidecar_bytes, 28)
   if flags != 0U ||
-    (stop_count != 0U && (required_caps & host_cap_box_fill) == 0U) {
+    (
+      stop_count != 0U &&
+      (required_caps & (host_cap_box_fill | host_cap_strokes)) == 0U
+    ) {
     raise InvalidFlagsOrReserved
   }
   let expected_total = sidecar_header_bytes.to_uint64() +
@@ -732,6 +750,20 @@ pub fn decode_sidecar_ext(
           FillQuad(ord, shape, stops)
         },
       )
+    } else if kind == ext_kind_strokes {
+      seen_caps = seen_caps | host_cap_strokes
+      let stops_off = sidecar_header_bytes + entry_count_i * sidecar_entry_bytes
+      guard base.cmds[ord_i] is DrawQuadRange(first, 1U) &&
+        base.quads[first.reinterpret_as_int()] is q &&
+        q.w > 0.0 &&
+        q.h > 0.0 &&
+        read_strokes_entry(sidecar_bytes, off, stops_off, next_stop, stop_count)
+        is Some((place, run)) else {
+        raise InvalidStrokes(ei)
+      }
+      next_stop = next_stop + (run.count * stroke_slots).reinterpret_as_uint()
+      ci = ord_i + 1
+      entries.push(Strokes(ord, place, run))
     } else {
       raise UnknownEntryKind(ei, kind)
     }

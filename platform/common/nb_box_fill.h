@@ -32,6 +32,13 @@ static inline uint64_t nb_sidecar_expected_bytes(const NbSidecarHeader *header) 
          (uint64_t)header->stop_count * (uint64_t)sizeof(NbSidecarStop);
 }
 
+// The one table after the entries holds the stops of fills and the records of strokes, and only a
+// header with one of their bits has it.
+static inline int nb_sidecar_table_allowed(const NbSidecarHeader *header) {
+  return header->stop_count == 0U ||
+         (header->required_caps & (NB_CAP_BOX_FILL | NB_CAP_STROKES)) != 0U;
+}
+
 // Fills `out` and returns 1, or returns 0 when the entry breaks a rule. The host then answers
 // NB_SUBMIT_UNSUPPORTED_FEATURE, never NB_SUBMIT_RETRY: the window would send the same bytes again
 // for ever, and so it sends the flat box instead. `sidecar` is as long as

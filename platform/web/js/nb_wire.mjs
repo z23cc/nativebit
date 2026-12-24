@@ -1,3 +1,5 @@
+import { readStrokes } from "./nb_strokes.mjs";
+
 export function unpackU16Bytes(str, byteLen) {
   if (!Number.isSafeInteger(byteLen) || byteLen < 0 || str.length !== Math.ceil(byteLen / 2))
     throw new RangeError("invalid packed byte length");
@@ -89,11 +91,15 @@ export function decodeFrame(bytes) {
   return { id:u(8), flags:short(6), clear:u(12), width,height,scale,commands,quads };
 }
 
+// The capability an entry of each kind needs. Bits 16 to 128 and kinds 5 and 6 are other paint.
+const kindCaps = { 1: 1, 2: 2, 3: 4, 4: 8, 7: 256 };
+const knownCaps = 287;
+
 export function decodeExt(bytes) {
   const { u, f, short } = reader(bytes, 0x5845424e, 32);
   const caps = u(12), count = u(20), stopCount = u(28), entries = [], table = 32 + count * 48;
-  check((caps & ~31) === 0, "unsupported render caps", 4);
-  check(!short(6) && (!stopCount || caps & 8) && u(24) === bytes.length && bytes.length === table + stopCount * 8,
+  check((caps & ~knownCaps) === 0, "unsupported render caps", 4);
+  check(!short(6) && (!stopCount || caps & 264) && u(24) === bytes.length && bytes.length === table + stopCount * 8,
     "invalid NBEX length or reserved bits");
   let previous = -1, observed = 0, nextStop = 0;
   // The numbers and stops of a box fill, WEB_ABI.md, "Box fills". A broken one is refused for good.
@@ -115,10 +121,18 @@ export function decodeExt(bytes) {
     const ordinal = u(at), kind = u(at+4), p = words(u, at+8, 10), floats = words(f, at+8, 10);
     check(ordinal > previous, "invalid NBEX ordinal");
     previous = ordinal;
-    check(kind >= 1 && kind <= 4, "unsupported NBEX kind", 4);
-    observed |= 1 << (kind - 1);
+    check(kindCaps[kind], "unsupported NBEX kind", 4);
+    observed |= kindCaps[kind];
     if (kind === 4) {
       entries.push({ ordinal, kind, p, f:floats, fill:readFill(p, floats) });
+      continue;
+    }
+    if (kind === 7) {
+      const strokes = p[1] === nextStop && nextStop + 8 * p[0] <= stopCount ?
+        readStrokes(bytes, table + 8 * nextStop, p, floats) : null;
+      check(strokes, "invalid strokes", 4);
+      nextStop += 8 * strokes.count;
+      entries.push({ ordinal, kind, p, f:floats, strokes });
       continue;
     }
     if (kind === 1) {

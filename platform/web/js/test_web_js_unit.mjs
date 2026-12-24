@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { setImmediate as nextTick } from "node:timers/promises";
 import { createMirror, readMirrorTree } from "./nb_aria_mirror.mjs";
 import { boxFill } from "./nb_box_fill.mjs";
+import { drawStrokes, sameStrokes } from "./nb_strokes.mjs";
 import { createRenderer } from "./nb_canvas_renderer.mjs";
 import { createInput } from "./nb_input_ime.mjs";
 import { createShaper } from "./nb_text_shaper.mjs";
@@ -662,6 +663,78 @@ function testBoxFill() {
     const fade = boxFill(ctx, box, { ...fills[0], stops: [[0, 255], [1, blue]] });
     assert(fade.style.stops.some(({ color }) => color === "rgba(0, 0, 255, 0)"));
   });
+}
+
+function testStrokes() {
+  const blue = 0xffff0000, bits = v => new Uint32Array(new Float32Array([v]).buffer)[0];
+  // The packet of `stroke_test.mbt`: a dashed curve, and the arrow head it runs into.
+  const records = [
+    [...[10, 20, 50, 20, 50, 80, 90, 80, 2, 2, 4, 3, 1].map(bits), blue, 0, 0],
+    [...[90, 80, 93, 80, 96, 80, 99, 80, 8, 0, 0, 0, 0].map(bits), blue, 0, 0],
+  ];
+  function side(records, place = [0, 0, 1, 1], opacity = 65535) {
+    const words = new Uint32Array(20 + 16 * records.length);
+    words.set([0x5845424e, 1, 1, 256, 0, 1, words.byteLength, 8 * records.length, 0, 7,
+      records.length, 0, ...place.map(bits), opacity]);
+    words.set(records.flat(), 20);
+    return words;
+  }
+  const decode = words => decodeExt(new Uint8Array(words.buffer));
+  const { entries, caps } = decode(side(records));
+  assert.equal(caps, 256);
+  const { strokes } = entries[0];
+  assert.deepEqual([strokes.count, strokes.opacity, ...strokes.place], [2, 1, 0, 0, 1, 1]);
+  assert.deepEqual(Array.from(strokes.words), records.flat());
+  // As `bad_strokes` of `stroke_test.mbt`.
+  for (const [at, word] of [
+    [10, 0], [10, 1], [10, 3], [10, 65537], [10, 0xffffffff], [11, 1], [12, 0x7fc00000], [13, 0x7f800000],
+    [14, 0], [15, 0xbf800000], [14, 0x7f800000], [16, 65536], [17, 1], [18, 1], [19, 1],
+    [20, 0x7fc00000], [27, 0xff800000], [23, 0x501502f9], [28, 0xbf800000], [29, 0x7f800000],
+    [30, 0xbf800000], [30, 0], [31, 0xbf800000], [31, 0], [32, 0xbf800000], [32, 0x41200000],
+    [32, 0x7fc00000], [29, 0x40800000], [34, 4], [50, 4], [34, 5], [35, 1],
+  ]) {
+    const words = side(records);
+    words[at] = word;
+    assert.throws(() => decode(words), { name: "RangeError", submitResult: 4 }, `word ${at} = ${word}`);
+  }
+  for (const [at, word] of [[3, 0], [7, 15], [7, 17]]) {
+    const words = side(records);
+    words[at] = word;
+    assert.throws(() => decode(words), { name: "RangeError", submitResult: 2 });
+  }
+  const moved = side(records);
+  moved[23] = bits(21);
+  assert(sameStrokes(strokes, decode(side(records)).entries[0].strokes));
+  assert(!sameStrokes(strokes, decode(moved).entries[0].strokes));
+
+  function calls(records, ...place) {
+    const log = [], ctx = new Proxy({}, {
+      get: (_, name) => (...args) => { log.push([name, ...args]); },
+      set: (_, name, value) => { log.push([name, value]); return true; },
+    });
+    drawStrokes(ctx, decode(side(records, ...place)).entries[0].strokes, color => color);
+    return name => log.filter(([key]) => key === name).map(([, ...args]) => args);
+  }
+  const plain = (x, color = blue, width = 2, ends = 0) =>
+    [...[x, 0, x + 3, 0, x + 6, 0, x + 9, 0, width, width, 0, 0, 0].map(bits), color, ends, 0];
+  // One path for a run, and one subpath where a stroke goes on from the one before.
+  let made = calls([plain(0, blue, 2, 2), plain(9, blue, 2, 1), plain(40), plain(60, 0xff0000ff), plain(80, 0xff0000ff, 3)]);
+  assert.deepEqual([made("stroke").length, made("moveTo").length], [3, 4]);
+  assert.equal(calls([plain(0, 0x80ff0000), plain(40, 0x80ff0000)])("stroke").length, 2);
+  assert.equal(calls([plain(0), plain(40)], [0, 0, 1, 1], 30000)("stroke").length, 2);
+  // Round ends are a path of their own.
+  made = calls([plain(0), plain(40, blue, 2, 4), plain(60, blue, 2, 4)]);
+  assert.deepEqual([made("stroke").length, made("lineCap")], [2, [["butt"], ["round"]]]);
+  // Never thinner than a pixel, and scaled by the smaller side.
+  assert.deepEqual(calls([plain(1)], [5, 7, 0.25, 0.5])("lineWidth"), [[1]]);
+  made = calls([plain(1)], [5, 7, 4, 3]);
+  assert.deepEqual([made("lineWidth"), made("moveTo")], [[[6]], [[9, 7]]]);
+  made = calls(records, [0, 0, 2, 2]);
+  assert.deepEqual([made("setLineDash"), made("lineDashOffset")], [[[[8, 6]], [[]]], [[2]]]);
+  assert.deepEqual([made("moveTo").at(-1), made("lineTo")], [[180, 168], [[198, 160], [198, 160], [180, 152]]]);
+  // Dashes shorter than a pixel are a paler line.
+  made = calls(records, [0, 0, 0.125, 0.125]);
+  assert.deepEqual([made("setLineDash").length, made("globalAlpha")[0]], [1, [4 / 7]]);
 }
 
 function testAccessibility() {
@@ -2780,6 +2853,7 @@ testClusterSplits();
 testShapeCost();
 testExtensions();
 testBoxFill();
+testStrokes();
 testAccessibility();
 testAccessibilityVersions();
 

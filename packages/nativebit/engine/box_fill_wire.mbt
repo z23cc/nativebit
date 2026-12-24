@@ -2,7 +2,8 @@
 /// The `NBEX` v1 entry of a box fill, and the stop table that follows the entries.
 ///
 /// ```text
-/// header   32 B   reserved@28 = stop_count, 0 unless required_caps has host_cap_box_fill
+/// header   32 B   reserved@28 = stop_count, 0 unless required_caps has host_cap_box_fill or
+///                 host_cap_strokes, whose records are in the same table (`stroke_wire.mbt`)
 /// entries  48 B each, one per command as before
 /// stops     8 B each: offset f32, colour RGBA8
 ///

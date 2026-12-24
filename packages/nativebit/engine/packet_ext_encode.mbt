@@ -30,6 +30,7 @@ pub fn Scene::encode_ext(
   ext.candidate_rclip_child_scissor.clear()
   ext.candidate_rclip_floats.clear()
   ext.candidate_rclip_of.clear()
+  ext.strokes_rise = self.prune_strokes()
 
   let sidecar = SidecarEncoder::new(fid, ext.resolved_icon_epoch)
   let active_rclips : Array[Float] = []
@@ -578,6 +579,12 @@ fn Scene::encode_node_ext(
     }
   }
 
+  if ext.strokes is Some(sets) && sets.get(pk) is Some(set) {
+    set.encode(
+      abs_x, abs_y, m, eff_opacity, scale_d, child_clip, effective_caps, enc, sidecar,
+    )
+  }
+
   if self.kinds[slot] is Text {
     match self.shaped[slot] {
       Some(sp) =>
@@ -633,7 +640,8 @@ fn Scene::encode_node_ext(
   // `layout_box` placed it at.
   let can_stop = self.cull_layout_ordered &&
     self.children_y_sorted[slot] &&
-    self.cull_xforms_idle(st_opt)
+    self.cull_xforms_idle(st_opt) &&
+    !ext.strokes_rise
   let stop_below = child_clip.y1.to_double() + self.reach_px(m, scale_d) + 3.0
   let mut c = self.first_child[slot]
   while c >= 0 {

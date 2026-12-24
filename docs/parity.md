@@ -122,10 +122,11 @@
 | Canvas | 有 | `Ui::canvas` 按设备像素自绘，`graphics.drawing` 用点，数据变化时重画 |
 | SVG、Path | 部分 | `vector` 包用纯 MoonBit 把路径、描边和 SVG 画进位图，配合 `Ui::canvas` 显示，见[矢量绘制](vector.md)。`graphics.svg` 跟随主题和布局 |
 | Gradient、Pattern | 有 | `Ui::gradient`、`Ui::stripes` 给任意方块画线性、径向、锥形渐变或斜线，也能画在文字和边框上，可移动，见[渐变与图案背景](box-fill.md)和目录第 306 页。位图图案用 `vector` 画布 |
+| Path stroke | 有 | `Ui::strokes` 由宿主直接画直线、三次曲线、虚线和渐细线，自带命中判断，见[线条](strokes.md)和目录第 302 页。端点是平头或圆头，没有填充路径 |
 | Rotation | 部分 | `vector` 画布内可旋转，节点变换仍只有平移和缩放 |
 | Zoom pan、Media viewer | 有 | `Ui::zoom_pan`、`Ui::zoom_controls`、`Ui::media_viewer`，见[图片与画布](images.md#缩放与平移)。原生触控板捏合要等宿主上报 |
 | Timeline | 有 | [时间线编辑器](timeline.md)，见目录第 305 页。Shift 扩选不能反向收缩，触控板轻微横移可能拦截页面滚动，Windows 读屏尚不能跟随活动片段 |
-| Node graph | P36 | 依赖路径 |
+| Node graph | P36 | 线条和画布范围已经具备，组件还没有 |
 | Shader | P36 | 各平台着色语言不同，先做预置效果 |
 | Video | 有 | [`Ui::video`](video.md) 支持封面、定位、变速、循环和静音，见目录第 309 页。编码格式取决于系统，Web 跨域视频需允许 CORS，Windows 仅在 WARP 上验证 |
 | Host view | 宿主 | 计划让系统视图按布局放置，菜单和弹层仍在它上面 |

@@ -62,7 +62,7 @@ Call `editor.reveal_range(hit.start, query)` after checking document identity. C
 
 ## 查找选项
 
-查找栏或 `editor.find_options(ignore_case=true, whole_word=true, regex=true)` 设置选项。全词按标识符及数字判断。正则使用 MoonBit 核心库语法，数字用 `[0-9]`，替换支持 `$0` 到 `$9`。忽略零宽匹配。普通查找按 UTF-16 单元线性扫描，不限长度。忽略大小写时折叠 ASCII、Latin-1、希腊和西里尔字母的单单元大小写，保留原始偏移。不做规范化、语言特定转换或多单元展开（如 ß 与 ss），其他文字和补充平面按原文匹配。只有正则模式限制为 128 单元模式、65536 单元文档，正则至多一个左花括号。核心库不支持中断，按每次匹配前剩余输入长度预扣 200 万单元预算，超限整批取消，查找栏及 `find_error()` 提示 Search limit。
+查找栏或 `editor.find_options(ignore_case=true, whole_word=true, regex=true)` 设置选项。全词按标识符及数字判断。正则使用 MoonBit 核心库语法，数字用 `[0-9]`，替换支持 `$0` 到 `$9`。忽略零宽匹配。普通查找按 UTF-16 单元线性扫描，不限长度。忽略大小写时对整个基本多文种平面按 Unicode 16 折叠大小写。若结果超过一个 UTF-16 单元，改用单单元小写，否则保持原样。这样可保留原始偏移。不做规范化、语言特定转换或多单元展开（如 ß 与 ss），补充平面按原文匹配。只有正则模式限制为 128 单元模式、65536 单元文档，正则至多一个左花括号。核心库不支持中断，按每次匹配前剩余输入长度预扣 200 万单元预算，超限整批取消，查找栏及 `find_error()` 提示 Search limit。
 
 ## 标记和语言服务
 

@@ -323,3 +323,33 @@ test "case insensitive search scans 1 MiB to a final hit" (b : @bench.T) {
     b.keep(e.match_count())
   })
 }
+
+///|
+test "plain search folds one BMP unit at a time across scripts" {
+  for
+    (a, b) in [
+      ("ŁÓDŹ", "łódź"),
+      ("ĐƯỜNG", "đường"),
+      ("ČŘȘȚ", "čřșț"),
+      ("ẞ", "ß"),
+      ("ＡＢＣ", "ａｂｃ"),
+      ("Ԁ", "ԁ"),
+      ("Ա", "ա"),
+      ("Ꭰ", "ꭰ"),
+      ("K", "K"),
+      ("İ", "İ"),
+    ] {
+    for (text, query) in [(a, b), (b, a)] {
+      let (_, e) = editor_fx("😀" + text)
+      e.find_options(ignore_case=true)
+      e.set_query(query) |> ignore
+      assert_eq(e.match_count(), 1, msg=text)
+      assert_true(e.find_next())
+      assert_eq(e.selection_range(), (2, 2 + text.length()))
+    }
+  }
+  let (_, e) = editor_fx("İ")
+  e.find_options(ignore_case=true)
+  e.set_query("i") |> ignore
+  assert_eq(e.match_count(), 0)
+}

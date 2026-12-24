@@ -1,0 +1,9 @@
+import {
+  "z23cc/nativebit/sound" @api,
+}
+
+supported_targets = "-all+native"
+
+options(
+  "native-stub": [ "alert.c" ],
+)

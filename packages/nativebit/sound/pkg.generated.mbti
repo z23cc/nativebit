@@ -1,0 +1,50 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/sound"
+
+import {
+  "moonbitlang/core/debug",
+  "z23cc/nativebit/signal",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+type Audio
+pub fn Audio::alert(Self) -> Result[Unit, Failure]
+pub fn Audio::mute(Self, Bool) -> Unit
+pub fn Audio::muted(Self) -> Bool
+pub fn Audio::new(@signal.Scope, port? : Port, now_ns? : () -> UInt64, record? : (Entry) -> Unit) -> Self
+pub fn Audio::replay(@signal.Scope, Array[Entry], now_ns~ : () -> UInt64) -> Self
+pub fn Audio::replayed(Self) -> Bool
+pub fn Audio::video_port(Self, @signal.VideoPort) -> @signal.VideoPort
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Command {
+  Mute(Bool)
+  Alert
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Entry {
+  time_ns : UInt64
+  command : Command
+  result : Result[Unit, Failure]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Failure {
+  Unsupported
+  Muted
+  Closed
+  ReplayMismatch
+}
+
+type Port
+pub fn Port::new(() -> Result[Unit, Failure]) -> Self
+pub fn Port::silent() -> Self
+
+// Type aliases
+
+// Traits

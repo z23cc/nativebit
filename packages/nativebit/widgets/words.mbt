@@ -16,6 +16,7 @@ pub fn words_for_language(
       tag.has_prefix("zh-my-") ||
       tag == "zh" {
       return match key {
+        SpellingLanguage => language()
         DiffChanges(count) => "\{count} 处更改"
         DiffOverview => "更改概览"
         CodeInformation => "代码信息"
@@ -23,6 +24,8 @@ pub fn words_for_language(
         InvalidRegex => "正则表达式无效"
         Regex => "正则表达式"
         WholeWord => "全词匹配"
+        SpellIgnore => "忽略"
+        SpellLearn => "学习拼写"
         IgnoreCase => "忽略大小写"
         OpenLink => "打开链接"
         CopyLink => "复制链接地址"
@@ -265,6 +268,7 @@ pub fn words_for_language(
       tag == "zh-mo" ||
       tag.has_prefix("zh-mo-") {
       return match key {
+        SpellingLanguage => language()
         DiffChanges(count) => "\{count} 處變更"
         DiffOverview => "變更概覽"
         CodeInformation => "程式碼資訊"
@@ -272,6 +276,8 @@ pub fn words_for_language(
         InvalidRegex => "規則運算式無效"
         Regex => "規則運算式"
         WholeWord => "全字相符"
+        SpellIgnore => "略過"
+        SpellLearn => "學習拼字"
         IgnoreCase => "忽略大小寫"
         OpenLink => "開啟連結"
         CopyLink => "複製連結網址"
@@ -507,6 +513,7 @@ pub fn words_for_language(
     }
     if tag == "ja" || tag.has_prefix("ja-") {
       return match key {
+        SpellingLanguage => language()
         DiffChanges(count) => "\{count} 件の変更"
         DiffOverview => "変更の概要"
         CodeInformation => "コード情報"
@@ -514,6 +521,8 @@ pub fn words_for_language(
         InvalidRegex => "無効な正規表現"
         Regex => "正規表現"
         WholeWord => "単語単位"
+        SpellIgnore => "無視"
+        SpellLearn => "スペルを記憶"
         IgnoreCase => "大文字と小文字を区別しない"
         OpenLink => "リンクを開く"
         CopyLink => "リンクのアドレスをコピー"
@@ -751,6 +760,7 @@ pub fn words_for_language(
     }
     if tag == "de" || tag.has_prefix("de-") {
       return match key {
+        SpellingLanguage => language()
         DiffChanges(count) =>
           match texts_one(count) {
             0 => "\{count} Änderung"
@@ -762,6 +772,8 @@ pub fn words_for_language(
         InvalidRegex => "Ungültiger regulärer Ausdruck"
         Regex => "Regulärer Ausdruck"
         WholeWord => "Ganzes Wort"
+        SpellIgnore => "Ignorieren"
+        SpellLearn => "Lernen"
         IgnoreCase => "Groß-/Kleinschreibung ignorieren"
         OpenLink => "Link öffnen"
         CopyLink => "Linkadresse kopieren"
@@ -1021,6 +1033,9 @@ pub fn words_for_language(
         ReservedKey => "Reserviertes Kürzel"
         KeyTaken(name) => "Belegt durch \{name}"
       }
+    }
+    if key is SpellingLanguage {
+      return language()
     }
     english
   }

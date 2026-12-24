@@ -1,4 +1,6 @@
 {
+  "SpellIgnore": "無視",
+  "SpellLearn": "スペルを記憶",
   "TerminalOutput": "端末の出力",
   "OpenLink": "リンクを開く",
   "CopyLink": "リンクのアドレスをコピー",

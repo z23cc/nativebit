@@ -11,6 +11,7 @@ struct RichEditor {
   rev : @signal.Signal[Int32]
   /// The rows that came and went, for the list of the view.
   log : @signal.Signal[@engine.VarListEditLog]
+  mut spell : ((RichRows, UInt64, @signal.NodeHandle) -> Unit)?
   mut view : RichView?
   /// Reactive.
   mut is_read_only : () -> Bool
@@ -56,6 +57,7 @@ pub fn RichEditor::new(
     rev: scope.signal(0),
     log: scope.signal(@engine.VarListEditLog::empty()),
     view: None,
+    spell: None,
     is_read_only: () => false,
     settled: 0UL,
     unsettled: false,

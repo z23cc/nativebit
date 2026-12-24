@@ -312,6 +312,10 @@ pub enum WidgetText {
   InvalidRegex
   Regex
   WholeWord
+  SpellIgnore
+  SpellLearn
+  /// Return the active language tag, or "" for the system default.
+  SpellingLanguage
   IgnoreCase
   OpenLink
   CopyLink

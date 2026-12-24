@@ -375,6 +375,9 @@ fn RichRows::words(
     }
   })
   self.add_text(sc, id, node)
+  if self.editor.spell is Some(bind) {
+    bind(self, id, node)
+  }
   if level > 0 {
     ui.driver.set_ax_role(node, Some(Heading(level))) |> ignore
   }

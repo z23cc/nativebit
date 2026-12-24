@@ -37,7 +37,7 @@
 | 组件 | 状态 | 说明 |
 |---|---|---|
 | Checkbox、Switch、Radio、Segmented | 有 | `checkbox`、`toggle_switch`、`radio_group`、`segmented_control`。复选框 `mixed~` 优先于勾选，切换由应用决定。signal 和 host 的 AxRole 新增 MixedCheckBox，穷举匹配需补分支 |
-| 输入框（Input、Textarea） | 有 | `text_input` 默认支持撤销和重做。对返回的节点调用 `placeholder` 设置占位文字和颜色，`field_colors` 设置光标和选区颜色，`grow_lines` 限制多行输入框的最小和最大行数。到达上限后滚动显示光标，拖选越过边缘会继续滚动 |
+| 输入框（Input、Textarea） | 有 | `text_input` 默认支持撤销和重做。对返回的节点调用 `placeholder` 设置占位文字和颜色，`field_colors` 设置光标和选区颜色，`grow_lines` 限制多行输入框的最小和最大行数。到达上限后滚动显示光标，拖选越过边缘会继续滚动。桌面可选[拼写检查](#拼写检查) |
 | Select、Combobox | 有 | `select` 展开后输入连续字符按前缀定位，跳过禁用项，确认才提交。关闭时保留快捷键。与 `combo_box`、`multi_select` 共用 `SelectParts`，支持分组、固定上下栏、前置节点和清空按钮（触发器上按主修饰键 + Backspace）。上下栏可用 Tab 到达，Esc 关闭 |
 | Slider | 有 | `slider` 和 `range_slider` 支持 `vertical=true`（从下往上，`width_pt` 为轨道长度）、`logarithmic=true`（需 0 < min < max，非法范围禁用）。对数模式 step 是轨道比例，如 1–100 设 0.5 得 1、10、100。回调、读屏文本和最小间距均为实际值 |
 | Date picker | 有 | `date_picker`、`date_range_picker`、`date_time_picker` 均可清空。单日和区间支持应用提供的预设，日期时间按本地钟面值比较，不带时区 |
@@ -113,7 +113,7 @@
 | Diff view | 有 | [差异视图](diff-log.md) 支持分栏、统一布局、逐行背景、词级高亮、补丁、按行定位、改动概览、独立行数统计、按行选择、行间评审和按行接受或撤销。修改文本用代码编辑器，或在行间放小输入框 |
 | ANSI log | 有 | [日志视图](diff-log.md) 复用终端解析器，支持调色板、有界滚动记录、清空、跟随、逐行过滤和复制 |
 | Rolling text | 有 | `Ui::rolling_text`，按字素逐位滚动到新值，AX 只读最终值；动画需要传入 `WorkbenchExt` |
-| Rich editor | 有 | `Ui::rich_editor` 编辑标题、列表、任务、引用、代码和图片，支持撤销、协作、只读和长文档，复制和粘贴带格式，图片和文件交给应用处理，见[富文本编辑器](rich-editor.md) |
+| Rich editor | 有 | `Ui::rich_editor` 编辑标题、列表、任务、引用、代码和图片，支持撤销、协作、只读和长文档，复制和粘贴带格式，图片和文件交给应用处理，见[富文本编辑器](rich-editor.md)。可选[拼写检查](#拼写检查) |
 | Math | 有 | `math` 包显示行内公式和单独成行的公式，自带数学字体，不用的应用不链接，见[数学公式](math.md) |
 | Mermaid | 有 | `diagram` 包在文本视图里显示流程图、时序图、状态图、类图和实体关系图，不用的应用不链接，见[Mermaid 图](diagram.md)。未支持的类型显示源码 |
 
@@ -227,3 +227,11 @@ moon run --target native apps/catalog_mac
 ### 键入定位
 
 菜单、菜单栏、展开的选择框和树在获得焦点时用键盘传来的文字匹配名称前缀。可用任意文字，重复同一首字符会跳到下一个匹配项，停顿一秒后重新开始。定位只移动高亮，按回车才确认。行内编辑器仍接收自己的输入。列表不启动输入法会话，也不会弹出候选窗，因此只能匹配键盘直接提供的文字。
+
+### 拼写检查
+
+在支持弹层的桌面窗口中，从 `z23cc/nativebit/platform/services/spelling` 取得 `let port = @spelling.desktop(ui.driver)`。对 `text_input` 返回的单行或多行节点调用 `ui.spellcheck(field, port)`。富文本见[编辑器](rich-editor.md)。默认不启用，密码框和代码编辑器不接入。Web 的拼写检查由浏览器自己的输入控件负责，画布无法读取建议。SDK 不附带词典。
+
+macOS 交给 NSSpellChecker，Windows 在后台线程调用 ISpellChecker。停笔 260 毫秒后只检查变动的段落，每个编辑器每帧最多提交一段。单段超过 32,768 个 UTF-16 单位时跳过，单个节点最多画 1,024 处。当前输入的词和组字不画红色波浪线。右键点错词先列建议，再列「忽略」和「学习拼写」。忽略只在这个编辑器生效，只有选择学习才会写入系统用户词典。
+
+`words_for_language` 自动提供语言标签。自定义 `with_words` 可为 `SpellingLanguage` 返回如 `en-US` 的标签，返回空串则沿用系统语言。`SpellIgnore` 和 `SpellLearn` 是两个菜单项的译文。

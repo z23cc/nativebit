@@ -59,6 +59,7 @@ MACOS_SRCS=(
   platform/macos/native/nb_window_macos.m
   platform/macos/native/nb_video_macos.m
   platform/macos/native/nb_sound.m
+  platform/macos/native/nb_spell.m
   platform/macos/native/nb_services.m
   platform/macos/native/nb_http.m
   platform/macos/native/nb_links.m

@@ -1,4 +1,6 @@
 {
+  "SpellIgnore": "略過",
+  "SpellLearn": "學習拼字",
   "TerminalOutput": "終端機輸出",
   "OpenLink": "開啟連結",
   "CopyLink": "複製連結網址",

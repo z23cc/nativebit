@@ -81,6 +81,7 @@ class BuildWindowsHostTests(unittest.TestCase):
             "nb_win_image.cpp",
             "nb_win_video.cpp",
             "nb_win_views.cpp",
+            "nb_win_spell.cpp",
             "nb_win_services.cpp",
             "nb_win_links.cpp",
             "nb_win_launch.cpp",

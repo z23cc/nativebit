@@ -720,6 +720,7 @@ pub fn SceneDriver::bind_direction(Self, Scope, () -> @engine.WritingDirection, 
 pub fn SceneDriver::bind_effect(Self, NodeHandle, @effect.Effect, inputs? : () -> Array[@effect.EffectInput], fps? : Double, detail? : Double) -> Unit
 pub fn SceneDriver::bind_image(Self, NodeHandle, () -> ImageSource, cache? : ImageCache, max_side? : Int32, frame? : NodeHandle, auto_size? : Bool, ahead? : Bool, size? : () -> (Float, Float)) -> () -> ImageStatus
 pub fn SceneDriver::bind_record_key(Self, NodeHandle, () -> UInt64?) -> Bool
+pub fn SceneDriver::bind_squiggles(Self, NodeHandle, () -> Array[@engine.CodeDecoration]) -> Unit
 pub fn SceneDriver::bind_strokes(Self, NodeHandle, () -> Array[@engine.Stroke]) -> Bool
 pub fn SceneDriver::bind_text_marks(Self, Scope, () -> Array[(@engine.StableId, Int32, Int32, @nativebit.Color)]) -> Unit
 pub fn SceneDriver::bind_video(Self, NodeHandle, NodeHandle, MediaPort, () -> MediaWish) -> Media
@@ -886,6 +887,7 @@ pub fn SceneDriver::set_window_action(Self, ((WindowControl) -> Bool)?) -> Unit
 pub fn SceneDriver::set_window_maximized(Self, Bool) -> Unit
 pub fn SceneDriver::show_layer(Self, Scope, () -> Bool, LayerSpec, (Scope, NodeHandle) -> Unit, offset? : () -> (Float, Float), on_dismiss? : (DismissReason) -> Unit, on_exit_done? : () -> Unit, exit_target? : () -> @engine.StableId) -> Bool
 pub fn SceneDriver::skip_selection(Self, NodeHandle) -> Bool
+pub fn SceneDriver::spelling_field(Self, NodeHandle) -> (TextBuffer, (Int32, Int32, String) -> Unit)?
 pub fn SceneDriver::staged_ext_packet(Self) -> StagedExtPacket?
 pub fn SceneDriver::staged_frames(Self) -> Int32
 pub fn SceneDriver::staged_packet(Self) -> FixedArray[Byte]?

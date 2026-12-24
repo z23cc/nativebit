@@ -1090,6 +1090,12 @@ pub(all) enum Spacing {
   Xl
 }
 
+pub(all) struct SpellPort {
+  check : (@signal.Scope, String, String, (Array[(Int32, Int32)]) -> Unit) -> Unit
+  suggest : (@signal.Scope, String, String, (Array[String]) -> Unit) -> Unit
+  learn : (String, String) -> Unit
+}
+
 pub struct SplitPane {
   root : @signal.NodeHandle
   start : @signal.NodeHandle
@@ -1429,6 +1435,8 @@ pub fn Ui::soft_picture(Self, @signal.Scope, @signal.NodeHandle, (Palette) -> So
 pub fn Ui::sortable(Self, @signal.NodeHandle, SortGroup, () -> SortPosition, () -> String, columns? : Int32, handle? : @signal.NodeHandle, scroll? : @signal.Scroll, enabled? : () -> Bool) -> Unit
 pub fn Ui::sortable_empty(Self, @signal.NodeHandle, SortGroup, UInt64) -> Unit
 pub fn Ui::spacer(Self, @signal.Scope, @signal.NodeHandle) -> @signal.NodeHandle
+pub fn Ui::spellcheck(Self, @signal.NodeHandle, SpellPort) -> Bool
+pub fn Ui::spellcheck_rich(Self, @signal.Scope, RichEditor, SpellPort) -> Bool
 pub fn Ui::spinner(Self, @signal.Scope, @signal.NodeHandle, key? : UInt64, size_pt? : Float, label? : String, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
 pub fn Ui::split_pane(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Float, (Float) -> Unit, on_commit? : (Float) -> Unit, min_pt? : Float, max_pt~ : Float, step_pt? : Float, page_pt? : Float, label? : String, enabled? : () -> Bool, handle_pt? : Float) -> SplitPane
 pub fn Ui::status_bar(Self, @signal.Scope, @signal.NodeHandle, UInt64, (BarSlots) -> Unit, label? : String) -> @signal.NodeHandle
@@ -1496,6 +1504,9 @@ pub enum WidgetText {
   InvalidRegex
   Regex
   WholeWord
+  SpellIgnore
+  SpellLearn
+  SpellingLanguage
   IgnoreCase
   OpenLink
   CopyLink

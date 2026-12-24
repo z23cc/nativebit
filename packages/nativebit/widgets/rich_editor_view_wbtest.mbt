@@ -21,6 +21,7 @@ fn RichPage::RichPage(
   keys? : Array[(UInt32, RichAction)],
   on_link? : (@richdoc.Link) -> Unit,
   layers~ : Bool = true,
+  spell? : SpellPort,
 ) -> RichPage raise {
   let driver = @signal.SceneDriver::new(@signal.Graph::new())
   let layout = @engine.LayoutStyle::default()
@@ -56,6 +57,9 @@ fn RichPage::RichPage(
     scope,
     @richdoc.read_markdown(markdown).document,
   )
+  if spell is Some(port) {
+    assert_true(ui.spellcheck_rich(scope, editor, port))
+  }
   let locked = scope.signal(false)
   let field = ui.rich_editor(
     scope,
@@ -579,4 +583,34 @@ test "the caret stays in sight when the editor gets lower" {
   height(120.0)
   height(80.0)
   assert_eq((page.point((0, 0)), in_sight()), (top, false))
+}
+
+///|
+test "spelling: rich heading accepts a replacement and code stays private" {
+  let seen = []
+  let page = RichPage("# teh cat\n\n```\nteh\n```", spell={
+    check: (_, p, _, k) => {
+      seen.push(p)
+      k([(0, 3)])
+    },
+    suggest: (_, _, _, k) => k(["the"]),
+    learn: (_, _) => (),
+  })
+  let driver = page.driver
+  for t in [0UL, 300UL, 320UL, 340UL] {
+    driver.set_frame_time(t)
+    page.frame()
+  }
+  assert_eq(seen, ["teh cat"])
+  let (x, y) = page.point((0, 1))
+  driver.push_pointer(x, y, Down, button=Secondary)
+  page.frame()
+  page.frame()
+  driver.push_key(@signal.KeyInput::key(@engine.vk_return)) |> ignore
+  page.frame()
+  let doc = page.editor.doc
+  let id = doc.block(0).unwrap().id
+  assert_eq(doc.shown(id).unwrap().text, "the cat")
+  assert_true(page.editor.undo())
+  assert_eq(doc.shown(id).unwrap().text, "teh cat")
 }

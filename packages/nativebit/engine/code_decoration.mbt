@@ -16,6 +16,7 @@ pub fn Scene::apply_code_decorations(
   viewport_w : Float,
   viewport_h : Float,
   shaper : &TextLayoutPort,
+  gutter~ : Bool = true,
 ) -> Unit {
   guard self.shaped_of(id) is Some(sp) else { return }
   let slot = id.idx
@@ -105,6 +106,7 @@ pub fn Scene::apply_code_decorations(
       if color is Some(c) &&
         lo <= start &&
         start <= hi &&
+        gutter &&
         self.layouts[slot].pad_l >= 8.0 &&
         (start < hi || !is_soft_wrap_boundary(lines, li)) {
         ov.marked_underlines.push({

@@ -1,4 +1,6 @@
 {
+  "SpellIgnore": "Ignorieren",
+  "SpellLearn": "Lernen",
   "TerminalOutput": "Terminalausgabe",
   "OpenLink": "Link öffnen",
   "CopyLink": "Linkadresse kopieren",

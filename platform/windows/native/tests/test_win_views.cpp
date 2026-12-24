@@ -689,6 +689,18 @@ void measure(int64_t handle) {
 }
 }  // namespace
 
+#include "../../../common/nb_services.h"
+static void test_spelling() {
+  const uint16_t text[] = {'t','h','e',' ','m','i','s','p','e','l','l','e','d'};
+  const uint16_t lang[] = {'e','n','-','U','S'};
+  auto h = nb_spell_start(0, text, 13, lang, 5);
+  CHECK(h);
+  uint16_t buf[2048]{};
+  for (int i = 0; i < 500 && nb_spell_poll(h, buf) < 0; ++i) Sleep(20);
+  CHECK(nb_spell_poll(h, buf) >= 4 && buf[0] == 4 && buf[1] == 13);
+  nb_spell_drop(h);
+}
+
 int main() {
   wchar_t runner[64]{};
   bool hosted = GetEnvironmentVariableW(L"RUNNER_ENVIRONMENT", runner, 64) &&
@@ -783,6 +795,7 @@ int main() {
   CHECK(submit(handle, 90, true, 6) == NB_SUBMIT_ACCEPTED);
   check(90);
   if (hosted) {
+    test_spelling();
     measure(handle);
     waitTest(*win->views);
   }

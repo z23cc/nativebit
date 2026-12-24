@@ -407,6 +407,19 @@ static void check_lifetime(int64_t app) {
   }
 }
 
+#include "../../../common/nb_services.h"
+static void test_spelling(void) {
+  if (!getenv("RUNNER_ENVIRONMENT") || strcmp(getenv("RUNNER_ENVIRONMENT"), "github-hosted")) return;
+  const uint16_t text[] = {'t','h','e',' ','m','i','s','p','e','l','l','e','d'};
+  const uint16_t lang[] = {'e','n','-','U','S'};
+  int64_t h = nb_spell_start(0, text, 13, lang, 5);
+  uint16_t buf[2048] = {};
+  for (int i = 0; i < 500 && nb_spell_poll(h, buf) < 0; ++i)
+    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+  assert(nb_spell_poll(h, buf) >= 4 && buf[0] == 4 && buf[1] == 13);
+  nb_spell_drop(h);
+}
+
 int main(void) {
   setvbuf(stdout, NULL, _IONBF, 0);
   @autoreleasepool {
@@ -472,6 +485,7 @@ int main(void) {
     check_pixels(app, win, f, YES, 255);
     nb_views_action(win, 1, 0);
     assert(!editor.window && releases == 1);
+    test_spelling();
     check_lifetime(app);
     check_keys(win, ctx.app, f);
     check_colors();

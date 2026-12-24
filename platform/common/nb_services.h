@@ -9,6 +9,12 @@ int32_t nb_services_take(int64_t handle, int32_t *code);
 void nb_services_hold(int64_t handle);
 void nb_services_done(int64_t handle, int32_t ticket, int32_t code);
 
+// Check (0), suggest (1) or learn (2). Poll returns -1 while busy, then
+// byte count of UTF-16 pairs [start,end) or LF-separated suggestions.
+int64_t nb_spell_start(int32_t, const uint16_t *, int32_t, const uint16_t *, int32_t);
+int32_t nb_spell_poll(int64_t, void *out4096);
+void nb_spell_drop(int64_t);
+
 #ifdef NB_SERVICES_IMPLEMENTATION
 #include <stdlib.h>
 #ifdef _WIN32

@@ -267,6 +267,46 @@ static void drawText(int64_t app) {
   nb_host_offscreen_destroy(target);
 }
 
+unsigned nb_test_resets(int64_t);
+std::string nb_test_identity(int64_t, int);
+
+static bool glyphPressure(int64_t app, int size, int count, int frames) {
+  std::vector<uint16_t> text(count);
+  for (int i=0; i<count; ++i) text[i] = frames > 1 ? 32 + i%95 : "MWQXHGNORUDAK"[i];
+  uint32_t words[2]{}, meta[4];
+  float bounds[2];
+  auto id = nb_host_shape_styled(app,text.data(),count,size,frames > 1 ? 960 : -1,words,2,0,meta,bounds);
+  assert(id && meta[2]);
+  auto target = nb_host_offscreen_create(app,960,600);
+  struct { NbFrameHeader h; NbCmdWire c; } packet{};
+  auto &h = packet.h;
+  h.magic = NB_FRAME_MAGIC;
+  h.version = NB_FRAME_VERSION;
+  h.flags = h.cmd_count = 1;
+  h.scale_factor = 1;
+  h.viewport_w_px = 960;
+  h.viewport_h_px = 600;
+  h.cmd_offset = sizeof(h);
+  h.quad_offset = h.total_bytes = sizeof(packet);
+  unsigned start = nb_test_resets(app);
+  bool ok = true;
+  for (int i=0; i<frames; ++i) {
+    uint32_t zoom = (nb_bt_bits(1.f+i*2.f/119) >> 13) - 0x1c000;
+    packet.c = {NB_CMD_DRAW_SHAPE,id,0,meta[2],0,nb_bt_bits(-0.35f*size),0xffffffff,(zoom<<16)|65535};
+    auto submit = [&]() { return nb_host_offscreen_submit(target,reinterpret_cast<uint8_t *>(&packet),sizeof(packet)); };
+    auto status = submit();
+    if (status == NB_SUBMIT_RETRY) status = submit();
+    if (status != NB_SUBMIT_ACCEPTED) { ok = false; break; }
+  }
+  std::vector<uint8_t> pixels(960*600*4);
+  ok = ok && nb_host_offscreen_read_rgba(target,pixels.data(),pixels.size()) &&
+       std::count(pixels.begin(), pixels.end(), uint8_t(255)) > 1000;
+  std::fprintf(stderr,"size %d, %d chars, %d frames, %u resets, drawn %d\n",size,count,frames,nb_test_resets(app)-start,ok);
+  nb_host_release_shape(app,id);
+  nb_host_offscreen_destroy(target);
+  return ok;
+}
+
 static void fonts(int64_t app) {
   auto stage = [&](int slot, const char *file, int lo, int hi, std::vector<uint32_t> opts = {}) {
     std::ifstream in(std::string("apps/catalog/fonts/") + file, std::ios::binary);
@@ -282,8 +322,10 @@ static void fonts(int64_t app) {
   };
   uint32_t epoch = nb_host_app_font_epoch(app);
   assert(stage(3,"Regular.woff",400,400));
+  auto abandoned = nb_test_identity(app,3);
   assert(!stage(3,"Bold.ttf",600,800));
   assert(stage(1,"Regular.woff",400,400));
+  assert(abandoned != nb_test_identity(app,1));
   assert(stage(1,"Bold.ttf",700,700));
   assert(stage(2,"Variable.ttf",400,700));
   assert(stage(5,"Flex.woff2",400,400));
@@ -331,7 +373,11 @@ int main() {
   assert(check_line_end_blanks(app));
   layout(app);
   drawText(app);
+  bool large = glyphPressure(app,1500,1,1);
+  bool many = glyphPressure(app,1100,13,1);
+  bool zoom = glyphPressure(app,16,3000,120);
   fonts(app);
+  assert(large && many && zoom);
   paragraph(app, 200);
   paragraph(app, 10000);
   std::printf("%s · %s\n", glGetString(GL_RENDERER), glGetString(GL_VERSION));

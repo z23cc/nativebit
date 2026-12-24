@@ -27,7 +27,7 @@ struct GlyphCache {
     fonts.clear();
   }
 
-  bool raster(PangoFont *font, PangoGlyphInfo glyph, float scale, Entry &entry) {
+  bool raster(PangoFont *font, PangoGlyphInfo glyph, float scale, Entry &entry, bool spill) {
     PangoRectangle ink;
     pango_font_get_glyph_extents(font, glyph.glyph, &ink, nullptr);
     if (!ink.width || !ink.height || glyph.glyph == PANGO_GLYPH_EMPTY) return true;
@@ -36,14 +36,16 @@ struct GlyphCache {
     q.y = std::floor(ink.y / pt * scale) - 1;
     q.w = std::ceil((ink.x + ink.width) / pt * scale) - q.x + 1;
     q.h = std::ceil((ink.y + ink.height) / pt * scale) - q.y + 1;
-    if (!(q.w > 0 && q.h > 0 && q.w <= dim && q.h <= dim)) return false;
-    int w = int(q.w), h = int(q.h);
+    if (!(q.w > 0 && q.h > 0) || !std::isfinite(q.w+q.h)) return false;
+    float factor = std::min(1.f,dim/std::max(q.w,q.h));
+    int w = std::clamp(int(std::ceil(q.w*factor)),1,dim);
+    int h = std::clamp(int(std::ceil(q.h*factor)),1,dim);
     if (!pages.empty() && pages.back().x + w > dim) {
       pages.back().x = 0;
       pages.back().y = pages.back().bottom;
     }
     if (pages.empty() || pages.back().y + h > dim) {
-      if (int(pages.size()) >= maxPages) return false;
+      if (!spill && int(pages.size()) >= maxPages) return false;
       pages.emplace_back();
       glGenTextures(1, &pages.back().texture);
       glBindTexture(GL_TEXTURE_2D, pages.back().texture);
@@ -54,6 +56,7 @@ struct GlyphCache {
     std::vector<uint8_t> pixels(w*h*4);
     auto image = cairo_image_surface_create_for_data(pixels.data(), CAIRO_FORMAT_ARGB32, w, h, w*4);
     auto cr = cairo_create(image);
+    cairo_scale(cr, w/q.w, h/q.h);
     cairo_translate(cr, -q.x, -q.y);
     cairo_scale(cr, scale, scale);
     cairo_set_source_rgb(cr, 1, 1, 1);
@@ -82,7 +85,7 @@ struct GlyphCache {
   }
 
   bool append(const Shape &shape, const NbCmdWire &c, float scale, std::vector<NbQuad> &out,
-              std::vector<GlyphRun> &runs, Rect *ink, const nb_damage::Frame &frame) {
+              std::vector<GlyphRun> &runs, Rect *ink, const nb_damage::Frame &frame, bool spill) {
     float zoom;
     nb_wire_shape_zoom(c.w7, &zoom);
     scale *= zoom;
@@ -122,7 +125,7 @@ struct GlyphCache {
           if (box) continue;
           auto [at, fresh] = entries.try_emplace(Key{font, g.glyph, scale});
           auto &entry = at->second;
-          if (fresh && !raster(font, g, scale, entry)) return false;
+          if (fresh && !raster(font, g, scale, entry, spill)) return false;
           if (!entry.texture) continue;
           auto q = entry.quad;
           q.x += std::round(read_wire<float>(&c.w4) + pos * scale);

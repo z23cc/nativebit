@@ -134,7 +134,7 @@ float erfApprox(float x) {
 void main() {
   vec2 p = gl_FragCoord.xy;
   if (mode == 2) {
-    vec2 uv = radii.xy + clamp(p - rect.xy, vec2(0), rect.zw);
+    vec2 uv = radii.xy + clamp((p - rect.xy)/rect.zw, 0.0, 1.0)*radii.zw;
     vec4 sampleColor = textureLod(image, uv / vec2(textureSize(image, 0)), 0.0);
     float a = sampleColor.a;
     vec4 fg = colors.y == 0u && fillCount > 0 ? gradient(p - textOrigin) : rgba(colors.x);

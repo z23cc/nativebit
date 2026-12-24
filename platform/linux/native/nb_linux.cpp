@@ -1,3 +1,4 @@
+#include <unistd.h>
 #include <hb-ot.h>
 #include <pango/pangocairo.h>
 #include <pango/pangofc-fontmap.h>
@@ -205,7 +206,7 @@ struct Target {
     return true;
   }
 
-  int submit(const Packet &p);
+  int submit(const Packet &p, bool spill = false);
 };
 
 Rect intersect(Rect r, NbCmdWire c) {
@@ -265,7 +266,11 @@ void draw(Device &gpu, uint32_t first, uint32_t count, const NbSidecarEntry &e) 
   glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, count);
 }
 
-int Target::submit(const Packet &p) {
+int Target::submit(const Packet &p, bool spill) {
+  struct Trim {
+    GlyphCache &cache;
+    ~Trim() { if (int(cache.pages.size()) > cache.maxPages) cache.reset(true); }
+  } trim{gpu.glyphs};
   const auto &h0 = p.header;
   if (h0.viewport_w_px != unsigned(w) || h0.viewport_h_px != unsigned(h)) return NB_SUBMIT_NEED_FULL;
   if (p.sidecar.required_caps & ~caps) return NB_SUBMIT_UNSUPPORTED_FEATURE;
@@ -308,10 +313,10 @@ int Target::submit(const Packet &p) {
         std::memcpy(prepared.data(), p.quads, h0.quad_count * sizeof(NbQuad));
       }
       if (!gpu.glyphs.append(it->second, cmd, h0.scale_factor, prepared, text[i],
-                             partial ? &next.ink[i] : nullptr, next)) {
+                             partial ? &next.ink[i] : nullptr, next, spill)) {
         gpu.glyphs.reset(true);
         ++gpu.glyphs.evictions;
-        return NB_SUBMIT_RETRY;
+        return spill ? NB_SUBMIT_RETRY : submit(p, true);
       }
     }
     if (partial) next.commands.push_back(cmd);
@@ -477,6 +482,10 @@ uint32_t nb_host_offscreen_read_pixel(int64_t handle, int32_t x, int32_t y) {
 #include "nb_outline.inc"
 
 #ifdef NB_LINUX_TEST
+unsigned nb_test_resets(int64_t app) { return reinterpret_cast<App *>(app)->device.glyphs.evictions; }
+std::string nb_test_identity(int64_t app, int slot) {
+  return bookFor(app)->pending.at("nb-app-"+std::to_string(slot)).front().name;
+}
 void nb_test_lose_device(int64_t app) { reinterpret_cast<App *>(app)->device.lost = true; }
 uint64_t nb_test_damage(int64_t target) { return reinterpret_cast<Target *>(target)->painted; }
 #endif

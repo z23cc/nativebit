@@ -59,6 +59,7 @@ struct Face {
 };
 
 struct Fonts {
+  uint64_t serial = 0;
   std::map<std::string, std::vector<Face>> pending, active;
   std::shared_ptr<FcConfig> config;
   std::shared_ptr<PangoFontMap> owned;
@@ -103,15 +104,21 @@ struct Fonts {
     if (FT_Load_Sfnt_Table(f, 0, 0, nullptr, &size) || !size || size > (32u<<20)) return false;
     std::vector<uint8_t> sfnt(size);
     if (FT_Load_Sfnt_Table(f, 0, 0, sfnt.data(), &size)) return false;
-    face.file.reset(std::tmpfile(), [](FILE *f) { if (f) std::fclose(f); });
+    // A rejected family can leave patterns in the private config. Never reuse its file or family.
+    char *path = nullptr;
+    int fd = g_file_open_tmp("nativebit-XXXXXX", &path, nullptr);
+    if (fd < 0) return false;
+    face.file.reset(fdopen(fd, "wb"), [fd,path](FILE *f) {
+      if (f) std::fclose(f); else close(fd);
+      std::remove(path);
+      g_free(path);
+    });
     if (!face.file || std::fwrite(sfnt.data(),1,size,face.file.get()) != size || std::fflush(face.file.get()))
       return false;
-    int fd = fileno(face.file.get());
-    auto path = "/proc/self/fd/" + std::to_string(fd);
-    auto *file = reinterpret_cast<const FcChar8 *>(path.c_str());
+    auto *file = reinterpret_cast<const FcChar8 *>(path);
     if (!FcConfigAppFontAddFile(config.get(), file)) return false;
     auto set = FcConfigGetFonts(config.get(), FcSetApplication);
-    face.name = "NativeBitFace" + std::to_string(fd);
+    face.name = "NativeBitFace" + std::to_string(++serial);
     for (int i = 0; i < set->nfont; ++i) {
       auto pattern = set->fonts[i];
       FcChar8 *filename = nullptr;

@@ -72,7 +72,18 @@ def stage_launch(output: Path, target: str, name: str, config: dict) -> None:
                         encoding="utf-8")
 
 
+def strip_and_sign(binary: Path, bundle: Path | None = None) -> None:
+    # The MoonBit runtime archive can retain absolute debug paths after moon --strip.
+    subprocess.run(["/usr/bin/strip", "-S", "-x", binary], check=True)
+    target = bundle or binary
+    subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", target], check=True)
+    subprocess.run(["codesign", "--verify", "--strict", target], check=True)
+
+
 def stage_macos(output: Path, binary: Path, name: str, app: dict) -> None:
+    symbols = output / "symbols"
+    symbols.mkdir()
+    shutil.copy2(binary, symbols / name)
     contents = output / f"{name}.app" / "Contents"
     executables = contents / "MacOS"
     executables.mkdir(parents=True)
@@ -139,6 +150,9 @@ def package(project: Path, target: str, output: Path, *, locked: bool = False) -
             else:
                 nativebit.stage_web(output, project, binary)
             stage_launch(output, target, name, config)
+            if target == "macos":
+                bundle = output / f"{name}.app"
+                strip_and_sign(bundle / "Contents" / "MacOS" / name, bundle)
         except BaseException:
             shutil.rmtree(output)
             raise

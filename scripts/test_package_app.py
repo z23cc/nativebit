@@ -373,13 +373,35 @@ class PackageAppTests(unittest.TestCase):
         ).assert_called_once()
         executable = "counter.app/Contents/MacOS/counter"
         info = "counter.app/Contents/Info.plist"
-        self.assert_layout(executable, info, "counter.app/Contents/Resources/nativebit.info")
+        self.assert_layout(executable, info, "counter.app/Contents/Resources/nativebit.info", "symbols/counter")
+        self.assertEqual((self.output / "symbols/counter").read_bytes(), DESKTOP_BINARY)
         self.assertEqual((self.output / executable).read_bytes(), DESKTOP_BINARY)
         if os.name != "nt":
             self.assertTrue(os.access(self.output / executable, os.X_OK))
         plist = plistlib.loads((self.output / info).read_bytes())
         self.assertEqual(plist["CFBundleExecutable"], "counter")
         self.assertEqual(plist["CFBundlePackageType"], "APPL")
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires macOS and Xcode tools")
+    def test_macos_packaged_counter_symbols_resolve_a_local_function(self):
+        self.package("macos")
+        bundle = self.output / "counter.app"
+        shipped = bundle / "Contents/MacOS/counter"
+        symbols = self.output / "symbols/counter"
+
+        def run(*args):
+            return self.run_checked(*args, cwd=self.root)
+
+        run("codesign", "--verify", "--strict", bundle)
+        self.assertLess(shipped.stat().st_size, symbols.stat().st_size)
+        self.assertEqual(run("/usr/bin/dwarfdump", "--uuid", shipped).split()[1],
+                         run("/usr/bin/dwarfdump", "--uuid", symbols).split()[1])
+        base = run("otool", "-l", shipped).split("segname __TEXT", 1)[1].split()[1]
+        locals_ = [line.split() for line in run("/usr/bin/nm", "-n", symbols).splitlines()
+                   if " t _" in line]
+        address, _, name = locals_[0]
+        self.assertNotIn(" t " + name + "\n", run("/usr/bin/nm", "-n", shipped))
+        self.assertIn(name[1:], run("atos", "-o", symbols, "-l", base, "0x" + address))
 
     def test_windows_packages_executable_and_app_info(
         self,

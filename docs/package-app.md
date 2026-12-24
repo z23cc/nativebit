@@ -42,6 +42,8 @@ from the last component of the module name in `moon.mod`.
 | `windows` | Windows x64 with MSVC | `counter.exe`, linked with the NativeBit host and using Windows system libraries |
 | `web` | A host that supports the MoonBit `wasm-gc` build | `index.html`, `app.mjs`, `web.wasm`, and the SDK's browser runtime modules under `js/`, plus `files.mjs` and `files-worker.mjs` for Explorer |
 
+On macOS the packager removes local symbols from the executable and signs the finished bundle ad hoc. Ship only `counter.app` and keep the matching unstripped `symbols/counter` from the same output directory for crash reports. Check the UUID with `/usr/bin/dwarfdump --uuid symbols/counter`, then run `atos -o symbols/counter -l <load-address> <address>` using the addresses in the report.
+
 ## Rebuild against a pinned SDK
 
 After validating an application with an extracted SDK, [record the snapshot](sdk.md) once. To reproduce it, use the SDK that matches the project's `nativebit.lock`. Keep the original ZIP and the lock with the source distribution.

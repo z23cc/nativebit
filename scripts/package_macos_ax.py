@@ -9,6 +9,7 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from nativebit import artifact
+from package_app import strip_and_sign
 from probe_source import git_commit
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,12 +35,9 @@ def build_examples(target: Path) -> tuple[Path, Path]:
 
 def stage_binary(source: Path, app: Path) -> tuple[str, str]:
     shutil.copy(source, app)
-    # The MoonBit runtime archive can retain absolute debug paths after moon --strip.
-    subprocess.run(["/usr/bin/strip", "-S", app], check=True)
+    strip_and_sign(app)
     if os.fsencode(ROOT) in app.read_bytes():
         raise ValueError("the executable still contains the checkout path")
-    subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", app], check=True)
-    subprocess.run(["codesign", "--verify", "--strict", app], check=True)
     arch = subprocess.check_output(["lipo", "-archs", app], text=True).strip()
     build_info = subprocess.check_output(["vtool", "-show-build", app], text=True)
     (minimum,) = [line.split()[1] for line in build_info.splitlines()

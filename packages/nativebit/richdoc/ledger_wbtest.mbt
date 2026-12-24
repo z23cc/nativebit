@@ -201,6 +201,18 @@ fn Ledger::action(
             Inlines::new(self.text(2))
           }
           let blocks = self.blocks(dice, dice.below(4))
+          if dice.below(3) == 0 {
+            // Into cells, when the selection is in some.
+            let table = self.renewed(dice, Table(dice.table()))
+            return (
+              "paste a table",
+              false,
+              editor => {
+                let blocks : ReadOnlyArray[Block] = [Block::new(table)]
+                editor.run(Paste({ ..no_slice, blocks, }), at_ms~)
+              },
+            )
+          }
           Paste({ ..no_slice, head, blocks: ReadOnlyArray::from_array(blocks), })
         }
         command => command

@@ -111,6 +111,7 @@ pub(all) enum Command {
   InsertBlock(Body)
   SetBody(UInt64, Body)
   Paste(Slice)
+  Table(TableCommand)
 }
 
 #derive(Eq, @debug.Debug)
@@ -362,6 +363,19 @@ pub fn Table::cell(Self, Int32, Int32) -> UInt64
 pub fn Table::new(Array[Array[Inlines]], columns? : Array[Column], header? : Bool) -> Self
 pub fn Table::plain_text(Self) -> String
 pub fn Table::text(Self, Int32, Int32) -> Inlines?
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TableCommand {
+  AddRow(after~ : Bool)
+  AddColumn(after~ : Bool)
+  DeleteRows
+  DeleteColumns
+  ToggleHeader
+  SetAlign(Align?)
+  SetWidth(UInt64, UInt64, Int32?)
+  NextCell
+  PreviousCell
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum TextKind {

@@ -58,7 +58,9 @@ pub(all) enum Command {
   InsertBlock(Body)
   /// Gives the block with this id other contents, whatever is selected.
   SetBody(UInt64, Body)
+  /// In a cell the blocks become lines of text. A table goes into the cells from there on.
   Paste(Slice)
+  Table(TableCommand)
 }
 
 ///|
@@ -125,7 +127,9 @@ fn Command::is_for_blocks(self : Command) -> Bool {
   | MoveUp
   | MoveDown
   | MoveTo(_)
-  | SetBody(_))
+  | SetBody(_)
+  | Table(_)) ||
+  (self is Paste(slice) && slice.only_table() is Some(_))
 }
 
 ///|
@@ -218,15 +222,22 @@ fn Editor::perform(self : Editor, command : Command) -> Unit raise Stop {
     InsertBlock(body) => self.insert_block(self.named(Block::new(body).body))
     SetBody(id, body) => {
       guard self.blocks.find(id) is Some(i) else { raise Refused }
-      let old = self.blocks.list[i]
-      let block = { ..old, body: self.named(Block::new(body).body, old~), }
-      self.edit(Before(id), self.blocks.boundary(i + 1), {
-        ..no_slice,
-        blocks: [block],
-      })
+      self.set_body(i, Block::new(body).body)
     }
     Paste(slice) => self.paste(slice)
+    Table(command) => self.table_command(command)
   }
+}
+
+///|
+/// Gives a block another body. Rows and columns of a table that are not in the old one get ids.
+fn Editor::set_body(self : Editor, i : Int32, body : Body) -> Unit raise Stop {
+  let old = self.blocks.list[i]
+  let block = { ..old, body: self.named(body, old~), }
+  self.edit(Before(old.id), self.blocks.boundary(i + 1), {
+    ..no_slice,
+    blocks: [block],
+  })
 }
 
 ///|
@@ -281,7 +292,14 @@ fn Editor::cut(
 
 ///|
 fn Editor::delete_selection(self : Editor) -> Unit raise Stop {
-  if self.blocks.has_cells(self.state.selection) {
+  // With all of its cells the table goes.
+  if self.blocks.area(self.state.selection)
+    is Some((_, table, { top, left, bottom, right, })) &&
+    (
+      top + left > 0 ||
+      bottom + 1 < table.rows.length() ||
+      right + 1 < table.columns.length()
+    ) {
     self.touch()
     ignore(self.fill(no_inlines))
     return
@@ -582,22 +600,53 @@ pub fn Editor::style(self : Editor) -> Style {
     return { ..style, link: self.link_at_caret().map(found => found.0), }
   }
   let mut all : Style? = None
-  for i in span.first..<=span.last {
-    guard self.rich_part(span, i) is Some((text, from, to)) else { continue }
+  // Whether a text after it can still matter.
+  let add = (text : Inlines, from : Int32, to : Int32) => {
     for run in text.runs {
       if run.start < to && run.end > from {
-        let style = match all {
-          Some(style) => style.common(run.style)
-          None => run.style
-        }
-        if style == plain_style {
-          return style
-        }
-        all = Some(style)
+        all = Some(all.map_or(run.style, style => style.common(run.style)))
       }
+    }
+    all != Some(plain_style)
+  }
+  for i in span.first..<=span.last {
+    let goes_on = if self.cells_in(span, i) is Some((table, area)) {
+      table.rows
+      .iter()
+      .drop(area.top)
+      .take(area.bottom + 1 - area.top)
+      .all(row => {
+        row.texts
+        .iter()
+        .drop(area.left)
+        .take(area.right + 1 - area.left)
+        .all(text => add(text, 0, text.length()))
+      })
+    } else if self.rich_part(span, i) is Some((text, from, to)) {
+      add(text, from, to)
+    } else {
+      true
+    }
+    if !goes_on {
+      break
     }
   }
   all.unwrap_or(plain_style)
+}
+
+///|
+/// The table that block `i` is, with its selected cells.
+fn Editor::cells_in(self : Editor, span : Span, i : Int32) -> (Table, Area)? {
+  guard self.blocks.list[i].body is Table(table) else { return None }
+  if self.blocks.area(self.state.selection) is Some((_, _, area)) {
+    return Some((table, area))
+  }
+  if (i == span.first && span.from > 0) || (i == span.last && span.to == 0) {
+    return None
+  }
+  let bottom = table.rows.length() - 1
+  let right = table.columns.length() - 1
+  Some((table, { top: 0, left: 0, bottom, right, }))
 }
 
 ///|
@@ -663,6 +712,8 @@ fn Editor::restyle(self : Editor, f : (Style) -> Style) -> Unit raise Stop {
   for i in span.first..<=span.last {
     if self.rich_part(span, i) is Some((text, from, to)) {
       self.restyle_part(i, text, from, to, f)
+    } else if self.cells_in(span, i) is Some((table, area)) {
+      self.edit_cells(table, area, text => text.restyled(0, text.length(), f))
     }
   }
 }
@@ -803,7 +854,9 @@ fn Editor::insert_block(self : Editor, body : Body) -> Unit raise Stop {
     self.edit(At(start), At(start), { ..no_slice, blocks: [fresh, tail], })
   }
   let place = blocks.find(fresh.id).unwrap_or(0)
-  if body.is_text() {
+  if body is Table(table) {
+    self.set_caret(table.cell(0, 0), 0)
+  } else if body.is_text() {
     self.set_caret(fresh.id, fresh.extent())
   } else if blocks.list.get(place + 1) is Some(next) && next.body.is_text() {
     self.set_caret(next.id, 0)
@@ -896,7 +949,11 @@ fn Editor::paste(self : Editor, slice : Slice) -> Unit raise Stop {
   if slice.is_empty() {
     raise Refused
   }
-  if self.whole is Some(_) {
+  let in_cells = self.blocks.has_cells(self.state.selection)
+  if in_cells && slice.only_table() is Some(table) {
+    return self.paste_cells(table)
+  }
+  if in_cells || self.whole is Some(_) {
     ignore(self.put(slice.in_one_text()))
     self.state = { ..self.state, pending: None, }
     return
@@ -1104,6 +1161,15 @@ fn Slice::in_one_text(self : Slice) -> Inlines {
     match block.body {
       Paragraph(text) | Heading(_, text) => out.add(text, 0, text.length())
       Picture(picture) => out.add_atom(Picture(picture), plain_style)
+      Table(table) =>
+        for r, row in table.rows {
+          for k, text in row.texts {
+            if r + k > 0 {
+              out.add_text(if k == 0 { "\n" } else { "\t" }, plain_style)
+            }
+            out.add(text, 0, text.length())
+          }
+        }
       Divider => ()
       body => out.add_text(body.shown_text(), plain_style)
     }

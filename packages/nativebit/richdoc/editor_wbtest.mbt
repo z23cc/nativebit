@@ -279,7 +279,23 @@ fn random_command(
     // What changes a table.
     let tables = editor.blocks.list.filter(block => block.body is Table(_))
     if !tables.is_empty() && dice.pick(tables) is { id, body: Table(table), .. } {
-      return SetBody(id, Table(dice.changed(table, text)))
+      return if dice.below(2) == 0 {
+        SetBody(id, Table(dice.changed(table, text)))
+      } else {
+        Table(
+          dice.pick([
+            AddRow(after=dice.below(2) == 0),
+            AddColumn(after=dice.below(2) == 0),
+            DeleteRows,
+            DeleteColumns,
+            ToggleHeader,
+            SetAlign(Some(Center)),
+            SetWidth(id, dice.pick(table.column_ids()), Some(1 + dice.below(9))),
+            NextCell,
+            PreviousCell,
+          ]),
+        )
+      }
     }
   }
   let ink = () => {
@@ -313,7 +329,21 @@ fn random_command(
       let gap = editor.blocks.boundary(dice.below(editor.count() + 1))
       MoveTo(dice.pick(editor.blocks.list).id, gap)
     }
-    29 => SetBody(dice.pick(editor.blocks.list).id, dice.body())
+    29 => {
+      let body = match dice.body() {
+        Table(table) => {
+          let rows = table.rows
+            .iter()
+            .map(row => {
+              let texts = row.texts.iter().map(_ => text())
+              { ..row, texts: ReadOnlyArray::from_iter(texts), }
+            })
+          Body::Table({ ..table, rows: ReadOnlyArray::from_iter(rows), })
+        }
+        body => body
+      }
+      SetBody(dice.pick(editor.blocks.list).id, body)
+    }
     _ =>
       if dice.below(2) == 0 {
         Paste(editor.copy())
@@ -406,7 +436,9 @@ test "no random step makes an edit under the lock" {
         _ => {
           let update = editor.run(command, at_ms=0UL)
           assert_eq((command, can), (command, update is Some(_)))
-          assert_true(!can || command is SelectAll)
+          assert_true(
+            !can || command is (SelectAll | Table(NextCell | PreviousCell)),
+          )
           update
         }
       }

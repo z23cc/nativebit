@@ -249,7 +249,7 @@ test "what a peer wrote in a cell and took away does not come back" {
       offset: 0,
     })
     pair.run(true, Delete)
-    pair.check(":")
+    pair.check(":/e:")
   }
   let write = (pair : Pair, offset : Int32, text : String) => {
     let at : Pos = { text: pair.b.table().cell(0, 0), offset, }
@@ -258,35 +258,35 @@ test "what a peer wrote in a cell and took away does not come back" {
   }
   let redo = (pair : Pair) => ignore(pair.go(true, editor => editor.redo()))
   // It wrote in the text that the step takes away.
-  let pair = table_pair("abc:d")
+  let pair = table_pair("abc:d/e:")
   clear(pair)
   pair.undo()
   write(pair, 2, "xy")
   write(pair, 1, "z")
   redo(pair)
-  pair.check("zxy:")
+  pair.check("zxy:/e:")
   pair.undo()
-  pair.check("azbxyc:d")
+  pair.check("azbxyc:d/e:")
   pair.b.select({ text: pair.b.table().cell(0, 0), offset: 3, }, {
     text: pair.b.table().cell(0, 0),
     offset: 5,
   })
   pair.run(false, Delete)
   redo(pair)
-  pair.check("z:")
+  pair.check("z:/e:")
   pair.undo()
-  pair.check("azbc:d")
+  pair.check("azbc:d/e:")
   // And in the cell that it left empty.
-  let pair = table_pair("abc:d")
+  let pair = table_pair("abc:d/e:")
   clear(pair)
   write(pair, 0, "abx")
   pair.run(false, Backspace)
   pair.undo()
-  pair.check("ababc:d")
+  pair.check("ababc:d/e:")
   pair.run(false, Backspace)
   pair.run(false, Backspace)
   redo(pair)
-  pair.check(":")
+  pair.check(":/e:")
 }
 
 ///|

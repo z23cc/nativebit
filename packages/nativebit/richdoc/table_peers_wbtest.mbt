@@ -42,7 +42,7 @@ test "text typed for a rectangle is of the one who typed it" {
 test "two rectangles that come at once are as they are one by one" {
   for composes in [false, true] {
     for at_once in [true, false] {
-      let pair = table_pair(":d")
+      let pair = table_pair(":d/e:")
       pair.a.go_to(0, 0)
       if composes {
         let compose = (editor : Editor) => {
@@ -68,14 +68,14 @@ test "two rectangles that come at once are as they are one by one" {
         assert_true(pair.a.apply_remote(edits) is Some(_))
       }
       assert_true(!pair.a.can_undo() && !pair.a.is_composing())
-      pair.check("ni:")
+      pair.check("ni:/e:")
     }
   }
 }
 
 ///|
 test "what a peer wrote in a cell stays its own when that is cleared again" {
-  let pair = table_pair("abc:d")
+  let pair = table_pair("abc:d/e:")
   pair.a.pick_cells((0, 0), (0, 1))
   pair.run(true, Delete)
   pair.undo()
@@ -83,12 +83,12 @@ test "what a peer wrote in a cell stays its own when that is cleared again" {
   pair.b.select(at, at)
   pair.typed(false, "X")
   ignore(pair.go(true, editor => editor.redo()))
-  pair.check("X:")
+  pair.check("X:/e:")
   assert_true(pair.b.can_undo())
   ignore(pair.go(false, editor => editor.undo()))
-  pair.check(":")
+  pair.check(":/e:")
   pair.undo()
-  pair.check("abc:d")
+  pair.check("abc:d/e:")
 }
 
 ///|
@@ -282,6 +282,21 @@ test "can says what run does with a cell" {
     slice([paragraph(8UL, "x"), paragraph(9UL, "y")]),
     slice([Block::new(Table(table_of("x:y")))]),
     slice([Block::new(Divider)]),
+    ..[
+      TableCommand::AddRow(after=true),
+      AddRow(after=false),
+      AddColumn(after=true),
+      AddColumn(after=false),
+      DeleteRows,
+      DeleteColumns,
+      ToggleHeader,
+      SetAlign(Some(Center)),
+      SetAlign(None),
+      SetWidth(2UL, 5UL, Some(90)),
+      SetWidth(9UL, 5UL, Some(90)),
+      NextCell,
+      PreviousCell,
+    ].map(command => Command::Table(command)),
   ]
   let editor = table_pair("abc:d/:e").a
   let pick = (from : (Int32, Int32, Int32), to : (Int32, Int32, Int32)) => {

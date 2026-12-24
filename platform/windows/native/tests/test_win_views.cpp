@@ -1355,8 +1355,9 @@ static void timing(int64_t app) {
   }
 }
 
-// After show, exactly one WindowMoved (signal 6) reports the client origin in
-// screen points: ClientToScreen divided by the window display's scale.
+// Every viewport report carries WindowMoved (signal 6), so show may repeat it.
+// The last one is the client origin in screen points: ClientToScreen divided by
+// the scale of the window's display.
 static void origin_after_show() {
   auto app = nb_host_app_create_warp();
   CHECK(app);
@@ -1391,7 +1392,7 @@ static void origin_after_show() {
   const float s = win->scale_factor > 0.0f ? win->scale_factor : 1.0f;
   std::printf("WIN_ORIGIN want=%.2f,%.2f got=%.2f,%.2f found=%d\n",
               pt.x / s, pt.y / s, gotX, gotY, found);
-  CHECK(found == 1);
+  CHECK(found >= 1);
   CHECK(std::fabs(gotX - pt.x / s) < 0.51f && std::fabs(gotY - pt.y / s) < 0.51f);
   nb_host_window_destroy(handle);
 }

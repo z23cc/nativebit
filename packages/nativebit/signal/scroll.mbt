@@ -293,7 +293,7 @@ pub fn Scroll::set_offset(
   for s in self.peers() {
     s.timer.stop()
   }
-  if !smooth || self.driver.reduced_scroll || (self.reduced)() {
+  if !smooth || self.driver.motion_reduced || (self.reduced)() {
     scene.apply_scroll_request(id, x, y) |> ignore
     return
   }
@@ -307,7 +307,7 @@ pub fn Scroll::set_offset(
       start = Some(now)
     }
     let elapsed = (now - start.unwrap_or(now)).to_double()
-    let t = if self.driver.reduced_scroll || (self.reduced)() {
+    let t = if self.driver.motion_reduced || (self.reduced)() {
       0.0
     } else {
       (1.0 - elapsed / 180.0).max(0.0)

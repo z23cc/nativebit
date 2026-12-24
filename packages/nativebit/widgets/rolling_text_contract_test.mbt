@@ -97,3 +97,39 @@ test "two simultaneous rolls with identical values have independent keys and AX 
     assert_eq(texts.map(n => n.label), [next, next])
   }
 }
+
+///|
+test "system motion changes wake a resting roll and settle its springs" {
+  let f = fx()
+  let ext = @signal.WorkbenchExt::new(f.driver)
+  assert_true(ext.install())
+  let still = Ref(false)
+  f.driver.set_surface_host(
+    Some(
+      @signal.SurfaceHost::new(@engine.MockPixelPort::new(), reduced_motion=() => {
+        still.val
+      }),
+    ),
+  )
+  let text = f.scope.signal("1")
+  f.ui.rolling_text(f.scope, f.root, 40UL, () => text.get(), motion=ext)
+  |> ignore
+  let r = { f, text, now: 1000000000UL, }
+  r.frame()
+  text.set("2")
+  r.frame()
+  assert_true(f.scene().active_spring_count() > 0)
+  still.val = true
+  r.frame()
+  assert_eq(f.scene().active_spring_count(), 0)
+  text.set("3")
+  r.frame(ms=800UL)
+  assert_eq(r.mounted(), ["3"])
+  assert_true(r.sleeps())
+  still.val = false
+  assert_true(f.driver.ext_needs_frame())
+  r.frame()
+  text.set("4")
+  r.frame()
+  assert_true(f.scene().active_spring_count() > 0)
+}

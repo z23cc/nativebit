@@ -250,7 +250,7 @@ struct SceneDriver {
   mut trace : TraceHook?
   /// Timers and the hover, focus and layout readers (`watch.mbt`).
   mut watch : &WatchHooks?
-  mut reduced_scroll : Bool
+  mut motion_reduced : Bool
   mut scroll_hook : ScrollHook?
   mut watch_ctl : WatchCtl?
   /// Where the pointer was last, `None` once it left. Kept without `watch` too, for a hover reader
@@ -393,7 +393,7 @@ pub fn SceneDriver::new(
     plain_encode: None,
     trace: None,
     watch: None,
-    reduced_scroll: false,
+    motion_reduced: false,
     scroll_hook: None,
     watch_ctl: None,
     pointer_at: None,

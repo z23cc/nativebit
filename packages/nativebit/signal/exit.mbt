@@ -51,7 +51,7 @@ fn WorkbenchExt::register_exit(
       d.root is Some(root) &&
       root.is_alive() &&
       !d.root_scope.is_disposed() &&
-      (shared || !self.motion_still()) {
+      (shared || !self.reduced_motion()) {
       g.leave(id)
     }
     if prev is Some(f) {

@@ -5627,15 +5627,9 @@ void nb_host_dialog_release(int64_t app_handle, uint64_t req_id) {
   }
 }
 
-int32_t nb_host_prefers_reduced_motion(void) {
-  @autoreleasepool {
-    return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? 1 : 0;
-  }
-}
-
-// Asked for every frame of a window with a blur, and by nothing else. A change sends such an app one
-// event, which makes its loop look, also while the settings are in front.
-int32_t nb_host_prefers_reduced_transparency(void) {
+// A window with resting animation or blur may have no deadline to poll again.
+// Both preferences share the same notification. The next query re-arms it.
+static void nb_watch_accessibility(void) {
   static id observer;
   static BOOL asked;
   @autoreleasepool {
@@ -5661,6 +5655,19 @@ int32_t nb_host_prefers_reduced_transparency(void) {
                     }
                   }];
     }
+  }
+}
+
+int32_t nb_host_prefers_reduced_motion(void) {
+  @autoreleasepool {
+    nb_watch_accessibility();
+    return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? 1 : 0;
+  }
+}
+
+int32_t nb_host_prefers_reduced_transparency(void) {
+  @autoreleasepool {
+    nb_watch_accessibility();
     return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceTransparency ? 1 : 0;
   }
 }

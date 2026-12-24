@@ -81,7 +81,7 @@ fn WorkbenchExt::motion_book(self : WorkbenchExt) -> MotionBook {
       if m.link_frame is Some(stage) && d.text_shaper is Some(shaper) {
         stage(shaper)
       }
-      let still = self.motion_still()
+      let still = self.reduced_motion()
       for v in values {
         if v.track is Some(t) {
           if still || now >= v.due {
@@ -181,12 +181,6 @@ fn WorkbenchExt::motion_book(self : WorkbenchExt) -> MotionBook {
 }
 
 ///|
-fn WorkbenchExt::motion_still(self : WorkbenchExt) -> Bool {
-  self.reduced_motion ||
-  (self.driver.surface_host() is Some(host) && (host.reduced_motion)())
-}
-
-///|
 /// None for a nonfinite initial value, a dead or foreign owner or an uninstalled extension.
 pub fn WorkbenchExt::motion_value(
   self : WorkbenchExt,
@@ -272,7 +266,7 @@ fn MotionValue::start_track(
 pub fn MotionValue::read(self : MotionValue) -> (Double, Double) {
   guard self.live && self.track is Some(t) else { return (self.x, 0) }
   let now = (self.ext.clock)()
-  let still = self.ext.motion_still()
+  let still = self.ext.reduced_motion()
   if !still && now < self.start {
     return (self.x, 0)
   }

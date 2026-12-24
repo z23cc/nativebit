@@ -1679,8 +1679,10 @@ fn ImageView::surface(self : ImageView) -> @engine.SurfaceRef? {
 
 ///|
 fn SceneDriver::is_still(self : SceneDriver, host : SurfaceHost) -> Bool {
-  (self.workbench is Some(ext) && ext.reduced_motion()) ||
-  (host.reduced_motion)()
+  match self.workbench {
+    Some(ext) => ext.reduced_motion()
+    None => (host.reduced_motion)()
+  }
 }
 
 ///|

@@ -911,7 +911,8 @@ static void test_display_options_wake(void) {
   uint8_t buf[256];
   for (int pass = 0; pass < 4; pass++) {
     clear_test_app_queue(app);
-    if (pass == 1 || pass == 3) (void)nb_host_prefers_reduced_transparency();
+    if (pass == 1) (void)nb_host_prefers_reduced_transparency();
+    if (pass == 3) (void)nb_host_prefers_reduced_motion();
     [NSWorkspace.sharedWorkspace.notificationCenter
         postNotificationName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
                       object:nil];

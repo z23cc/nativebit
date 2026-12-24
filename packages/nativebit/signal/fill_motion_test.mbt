@@ -131,6 +131,8 @@ test "fill loops sleep out of view, at rest and after disposal" {
   assert_eq(stripe_shift(driver), -2)
   assert_false(driver.needs_frame() || driver.ext_needs_frame())
   reduced.val = false
+  assert_true(driver.ext_needs_frame())
+  assert_eq(stripe_shift(driver), -4)
   driver.scene().set_scroll_offset(clip.id(), 0, 0)
   assert_true(canvas_frame(driver) is Staged(_))
   assert_false(driver.needs_frame() || driver.ext_needs_frame())

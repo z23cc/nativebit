@@ -62,14 +62,3 @@ pub fn WorkbenchExt::loop_fill_phase(
 pub fn SceneDriver::blur_cost(self : SceneDriver) -> @engine.BlurCost {
   self.scene.blur_cost()
 }
-
-///|
-/// Whether the loops rest in the frame being encoded. The system is asked only while there is one.
-fn WorkbenchExt::fills_rest(self : WorkbenchExt) -> Bool {
-  self.reduced_motion ||
-  (
-    self.driver.scene.has_fill_loops() &&
-    self.driver.surface_host() is Some(host) &&
-    (host.reduced_motion)()
-  )
-}

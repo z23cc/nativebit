@@ -1019,8 +1019,9 @@ LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SETTINGCHANGE:
       if (win->material.surface) {
         win->material.reduced = nb_host_prefers_reduced_transparency() != 0;
-        nb_emit_viewport(win);
       }
+      // A settings broadcast may identify a category instead of an SPI action.
+      nb_emit_viewport(win);
       if (lp != 0 && std::wcscmp(reinterpret_cast<const wchar_t *>(lp), L"ImmersiveColorSet") == 0) {
         DWORD light = 1U;
         DWORD sz = sizeof(light);

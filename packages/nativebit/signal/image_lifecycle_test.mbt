@@ -191,6 +191,7 @@ test "a clipped animation has no deadline or uploads until scrolled into view" {
   assert_eq(pixels.upload_count(), uploads)
   assert_eq(driver.picture_wait_ms(-1), -1)
   reduced.val = false
+  assert_true(driver.ext_needs_frame())
   at(7000UL)
   assert_eq(pixels.upload_count(), uploads + 1)
 }

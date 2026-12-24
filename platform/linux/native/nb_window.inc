@@ -186,6 +186,10 @@ struct Window {
       static_cast<Window *>(g_object_get_data(G_OBJECT(area),"window"))->resize();
     }),area,G_CONNECT_DEFAULT);
     g_object_set_data(G_OBJECT(area),"window",this);
+    g_signal_connect_object(gtk_widget_get_settings(GTK_WIDGET(area)),"notify::gtk-enable-animations",
+        G_CALLBACK(+[](GtkSettings *,GParamSpec *,GtkGLArea *a) {
+          static_cast<Window *>(g_object_get_data(G_OBJECT(a),"window"))->app->ledger.frame=true;
+        }),area,G_CONNECT_DEFAULT);
     gtk_widget_realize(GTK_WIDGET(area));
     if (gtk_gl_area_get_error(area)) return false;
     if (!gdk_gl_context_is_shared(gtk_gl_area_get_context(area),app->device.desktop)) return false;

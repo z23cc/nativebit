@@ -33,7 +33,7 @@ struct WorkbenchExt {
   /// Springs declared per node, by `StableId` index and generation. The scene
   /// holds them only while motion is not reduced.
   springs : Map[(Int32, UInt32), Array[@engine.SpringSpec]]
-  mut reduced_motion : Bool
+  mut app_reduced : Bool
   mut motion : MotionBook?
   parts : Array[ExtPart]
   /// Capabilities the sidecar staged in flight needs, `0` for a base packet.
@@ -106,7 +106,7 @@ pub fn WorkbenchExt::new(
     surface_revs: Map([]),
     held_back: 0U,
     springs: Map([]),
-    reduced_motion: false,
+    app_reduced: false,
     motion: None,
     parts: [],
     staged_caps: 0U,
@@ -344,7 +344,7 @@ fn WorkbenchExt::write_springs(
   self : WorkbenchExt,
   key : (Int32, UInt32),
 ) -> Unit {
-  let specs = if self.reduced_motion {
+  let specs = if self.driver.motion_reduced {
     []
   } else {
     self.springs.get(key).unwrap_or([])
@@ -365,9 +365,16 @@ pub fn WorkbenchExt::set_reduced_motion(
   self : WorkbenchExt,
   reduced : Bool,
 ) -> Unit {
-  guard self.reduced_motion != reduced else { return }
-  self.reduced_motion = reduced
-  self.driver.reduced_scroll = reduced
+  self.app_reduced = reduced
+  self.sync_motion()
+}
+
+///|
+/// Apply the preference even when a settings event was the only reason to wake.
+fn WorkbenchExt::sync_motion(self : WorkbenchExt) -> Unit {
+  let reduced = self.reduced_motion()
+  guard self.driver.motion_reduced != reduced else { return }
+  self.driver.motion_reduced = reduced
   if self.motion is Some(m) {
     m.wake = true
   }
@@ -385,7 +392,8 @@ pub fn WorkbenchExt::set_reduced_motion(
 
 ///|
 pub fn WorkbenchExt::reduced_motion(self : WorkbenchExt) -> Bool {
-  self.reduced_motion
+  self.app_reduced ||
+  (self.driver.surface_host() is Some(host) && (host.reduced_motion)())
 }
 
 ///|
@@ -402,6 +410,7 @@ fn WorkbenchExt::hook(self : WorkbenchExt) -> FrameExtHook {
   let d = self.driver
   FrameExtHook::new(
     before_layout=shaper => {
+      self.sync_motion()
       d.scene.set_turn_host(self.effective_caps, d.scale)
       self.compact_parts()
       for p in self.parts {
@@ -427,6 +436,7 @@ fn WorkbenchExt::hook(self : WorkbenchExt) -> FrameExtHook {
       }
     },
     needs_frame=() => {
+      d.motion_reduced != self.reduced_motion() ||
       d.scene.has_active_springs() ||
       d.scene.has_moving_fill() ||
       self.held_back != self.held_back_caps() ||
@@ -670,5 +680,5 @@ fn WorkbenchExt::prepare_paint(
     b.works.each(w => (w.work)(budget))
   }
   self.sync_icons()
-  scene.set_fill_clock(now, still=self.fills_rest())
+  scene.set_fill_clock(now, still=self.driver.motion_reduced)
 }

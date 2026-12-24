@@ -20,7 +20,7 @@ PROBE = ROOT / "tests/history_web"
 
 
 class Quiet(SiteHandler):
-    def log_message(self, fmt, *args):
+    def log_message(self, format, *args):
         pass
 
 

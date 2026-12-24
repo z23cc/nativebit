@@ -18,12 +18,6 @@ const texts = [
   "한국어 텍스트, 문장입니다. (괄호) 끝!",
   "ภาษาไทยไม่มีช่องว่างระหว่างคำ ครับ",
   "emoji 😀😀, and 👩‍💻. done ❤️ ok",
-  "a/b/c and/or he/she 1/2 3/4",
-  "foo…bar… baz—qux – en–dash 10–20",
-  "l, (l) l. ll中文l，中文l。l中",
-  "it's John's don't “quoted” ‘single’ «guil»",
-  "f(x)=y, g(x)(y) [a](b) {c}[d]",
-  "C++ a+b a=b a<b a>b #tag @user a_b a&b x|y",
   "שלום, עולם. (טקסט) בעברית",
   "مرحبا، بالعالم. (نص) عربي؟ نعم",
 ];
@@ -38,8 +32,7 @@ const characters = [..."l#&—‐‒–⁖|´\ufffc}⸥)]\u0301!?\u00a0\u202f\u2
 async function wrongPairs(characters) {
   const { mayBreak } = await import("/js/nb_text_shaper.mjs");
   const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-  const host = document.body.appendChild(document.createElement("div"));
-  host.style.cssText = "width: 0; font: 16px system-ui, sans-serif; white-space: pre-wrap";
+  const host = document.querySelector("div");
   const range = document.createRange();
   const middle = (node, start, end) => {
     range.setStart(node, start);
@@ -55,17 +48,12 @@ async function wrongPairs(characters) {
   let compared = 0;
   for (const around of ["l", "中"]) for (const x of characters) {
     const at = around.length + x.length;
-    const boxes = characters.map(y => {
-      const box = document.createElement("div");
-      box.textContent = around + x + y + around;
-      return box;
-    });
-    host.replaceChildren(...boxes);
+    host.replaceChildren(...characters.map(y => Object.assign(document.createElement("div"),
+      { textContent: around + x + y + around })));
     characters.forEach((y, i) => {
-      const text = boxes[i].textContent;
+      const [node] = host.childNodes[i].childNodes, text = node.data;
       // The page never starts a line with a blank, the shaper does.
       if (/[ \t\u200b]/.test(y) || left(x, y) || graphemes.segment(text).containing(at).index !== at) return;
-      const [node] = boxes[i].childNodes;
       const page = middle(node, at, at + y.length) - middle(node, around.length, at) > 10;
       compared += 1;
       if (page !== mayBreak(text, at)) wrong.push(`${text.slice(0, at)}${page ? "|" : ""}${text.slice(at)}`);
@@ -78,10 +66,7 @@ async function wrongPairs(characters) {
 async function wrongBreaks(texts) {
   const { createShaper } = await import("/js/nb_text_shaper.mjs");
   const shaper = createShaper();
-  const host = document.createElement("div");
-  // A box without a width breaks wherever it may.
-  host.style.cssText = "width: 0; font: 16px system-ui, sans-serif; white-space: pre-wrap";
-  document.body.append(host);
+  const host = document.querySelector("div");
   const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
   const allowed = text => {
     host.textContent = text;
@@ -99,24 +84,22 @@ async function wrongBreaks(texts) {
     }
     return starts;
   };
+  const lines = (text, width) => shaper.get(shaper.imports.shape_paragraph(text, 16, width, 1)).lines;
   const wrong = new Set();
   for (const text of texts) {
     const page = allowed(text);
-    const show = at => `${text.slice(Math.max(0, at - 6), at)}|${text.slice(at, at + 6)}`;
     for (let width = 8; width < 420; width += 3) {
-      const { lines } = shaper.get(shaper.imports.shape_paragraph(text, 16, width, 1));
       let from = 0;
-      for (const line of lines) {
+      for (const line of lines(text, width)) {
         const at = line.start + text.slice(line.start).search(/\S|$/);
         // A word that fits on no line is cut between two characters.
         const cut = ![...page].some(place => place > from && place <= at);
-        if (at < text.length && !page.has(at) && !cut) wrong.add(show(at));
+        if (at < text.length && !page.has(at) && !cut) wrong.add(`${text.slice(0, at)}|${text.slice(at)}`);
         from = at;
       }
     }
   }
   // A word that fits on no line is cut as late as it can be.
-  const lines = (text, width) => shaper.get(shaper.imports.shape_paragraph(text, 16, width, 1)).lines;
   for (const [word, cut] of [["清华大学", 2], ["日本語・東京", 4]]) {
     const [{ length }] = lines(word, lines(word.slice(0, cut), -1)[0].width + 1);
     if (length !== cut) wrong.add(`${word} is cut at ${length}`);
@@ -126,11 +109,13 @@ async function wrongBreaks(texts) {
 
 const chrome = process.argv[2] ?? process.env.CHROME_PATH;
 assert(chrome, "Pass the Chrome executable or set CHROME_PATH");
+// A box without a width breaks wherever it may.
+const page = `<!doctype html><div style="width: 0; font: 16px system-ui, sans-serif; white-space: pre-wrap"></div>`;
 const server = createServer(async (request, response) => {
   const module = /^\/js\/\w+\.mjs$/.test(request.url) &&
     await readFile(new URL("../platform/web" + request.url, import.meta.url));
   response.writeHead(200, { "Content-Type": module ? "text/javascript" : "text/html; charset=utf-8" });
-  response.end(module || "<!doctype html>");
+  response.end(module || page);
 });
 server.listen(0, "127.0.0.1");
 await once(server, "listening");

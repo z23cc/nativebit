@@ -89,14 +89,26 @@ fn GridView::band(
     )
     ui.driver.set_ax_hidden(cap, true) |> ignore
   }
+  let add_rule = (s, parent, mix) => {
+    let paint = (p : Palette) => {
+      ..@engine.PaintStyle::default(),
+      bg: mix_code(p.border, p.text_muted, mix),
+    }
+    let r = ui.surface(s, parent, paint~)
+    ui.driver.set_ax_hidden(r, true) |> ignore
+    r
+  }
   if !is_rec {
     row.bind_layout(() => {
-      let h = Float::from_double(ui.metrics.get().row_h_pt)
+      let h0 = Float::from_double(ui.metrics.get().row_h_pt)
+      let h = if band is Filter(_) { h0 + 8.0 } else { h0 }
       let w = Float::from_double(self.plan.geom.get().sheet_w)
       { ..def.with_h(Pt(h)).with_w(Pt(w)), direction: Row, flex_shrink: 0.0, }
     })
     row.bind_paint(elev)
   }
+  // Pinned zones sit above the free window (`z=1`). Local offsets inside each zone
+  // are measured from the zone's start so wide sheets keep sub-pixel precision.
   for zi, zone in ([Left, Free, Right] : Array[GridPin]) {
     let zbox = ui.add_box(sc, row, 0UL)
     if !is_rec && !(zone is Free) {
@@ -192,6 +204,16 @@ fn GridView::band(
           }
         })
         add_cap(cs, cell, () => find_run().map_or("", r => r.title))
+        let bar = add_rule(cs, cell, 42)
+        bar.bind_layout(() => {
+          guard find_run() is Some(r) else { return def.with_h(Pt(0.0)) }
+          let (a, b) = self.win.get()
+          let free = zone is Free
+          let gs : Float = if !free || r.start >= a { 5.0 } else { 0.0 }
+          let ge : Float = if !free || r.end <= b { 5.0 } else { 0.0 }
+          let h = def.with_h(Pt(1.5))
+          h.with_absolute(start=Pt(gs), end=Pt(ge), bottom=Pt(2.0), z=1)
+        })
         cell.bind_control_flags(() => control_flags((f.enabled)(), 0U))
         cs.effect(() => {
           if find_run() is Some(r) &&
@@ -238,13 +260,21 @@ fn GridView::band(
         guard i >= 0 else { return def.with_w(Pt(0.0)) }
         let za = [0, self.win.get().0, self.plan.order.get().right_start][zi]
         let w = self.plan.geom.get().local_w(za, i)
-        let pe : Float = if has_res { 0.0 } else { 6.0 }
+        let flt = band is Filter(_)
+        let (ps, pv) : (Float, Float) = if flt {
+          (3.0, 2.0)
+        } else {
+          (6.0, 0.0)
+        }
+        let pe : Float = if has_res { 0.0 } else { ps }
         let st = def
           .with_h(Pct(100.0))
           .with_w(Pt(w))
-          .with_inline(ui.driver.direction(sc), pad_start=6.0, pad_end=pe)
+          .with_inline(ui.driver.direction(sc), pad_start=ps, pad_end=pe)
         {
           ..st,
+          pad_t: pv,
+          pad_b: pv,
           overflow: Clip,
           flex_shrink: 0.0,
           direction: Row,
@@ -286,6 +316,8 @@ fn GridView::band(
         }
       })
       cell.bind_paint(() => {
+        // Unpinned cells share the row background. Only pinned cells
+        // need an opaque surface over scrolling siblings.
         if is_rec && !selected() && zone is Free {
           return None
         }
@@ -390,11 +422,18 @@ fn GridView::band(
             }
           })
           let fkey = data_grid_mix(data_grid_mix(key, 0x4447464C54520000UL), id)
-          let flay = def.with_w(Pct(100.0)).with_h(Pct(100.0))
-          let input = ui.driver
-            .mount_text_field(cs, cell, fkey, buf, layout=flay)
-            .unwrap()
-          ui.driver.set_ax_label(input, col.title) |> ignore
+          let input = ui.text_input(
+            cs,
+            cell,
+            fkey,
+            buf,
+            label=col.title,
+            show_label=false,
+            enabled=f.enabled,
+            input_h=30.0,
+            layout=l => l.with_w(Pct(100.0)),
+          )
+          ui.placeholder(cs, input, () => ui.word(Search, "Search"))
           let frect = ui.driver.watch_layout(input)
           cs.effect(() => {
             if self.filter_focus.get() == Some(id) {
@@ -505,6 +544,25 @@ fn GridView::band(
         }
       }
       cell
+    })
+  }
+  for is_left in [true, false] {
+    let edge = add_rule(sc, row, 35)
+    edge.bind_layout(() => {
+      let g = self.plan.geom.get()
+      let (sx, vw) = ((self.inline_sx)(), self.layout.width.get().to_double())
+      let (isx, vwd, max_x) = g.inline_view(sx, vw)
+      let ok_l = is_left && g.left_w > 0.0 && isx > 0.5
+      let ok_r = !is_left && g.right_w > 0.0 && isx + 0.5 < max_x
+      let show = g.total_w > g.left_w + g.right_w + 0.5 && (ok_l || ok_r)
+      let dx = if is_left {
+        isx + g.left_w - 1.0
+      } else {
+        isx + vwd - g.right_w
+      }
+      let w : Float = if show { 1.0 } else { 0.0 }
+      let st = def.with_w(Pt(w)).with_h(Pct(100.0))
+      st.with_absolute(start=Pt(Float::from_double(dx)), top=Pt(0.0), z=2)
     })
   }
 }

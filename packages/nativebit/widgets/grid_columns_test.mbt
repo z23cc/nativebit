@@ -503,10 +503,17 @@ test "filter row updates filters, clears on Escape, and Tab reveals unmounted co
   f.frame()
 
   let f1 = f.ax().filter(n => n.label == "F1" && n.role != 40U)[0]
+  let f1_id : @engine.StableId = {
+    idx: f1.packed.to_uint().reinterpret_as_int(),
+    gen: (f1.packed >> 32).to_uint(),
+  }
+  let hint_id = f.scene().children_ids(f1_id)[0]
+  assert_eq(f.scene().text_of(hint_id).unwrap().0, "Search")
   assert_true(f.driver.push_ax_action_packed(2, f1.packed))
   f.frame()
   assert_true(f.driver.push_paste("alp"))
   f.frame()
+  assert_eq(f.scene().text_of(hint_id).unwrap().0, "")
   assert_eq(filters.get().get(1UL), Some("alp"))
   assert_eq(grid.body.total_rows(), 2)
 
@@ -613,4 +620,74 @@ test "double-clicking or pressing Return on a resize divider fits column width w
     .find_by_key(@widgets.data_grid_header_key(0xBEEFUL, 90UL))
     .is_present(),
   )
+}
+
+///|
+test "pinned inner-edge dividers track underflow and group runs leave a gap between adjacent span rules" {
+  let cols = Array::makei(12, i => {
+    @widgets.DataGridColumn::new(
+      (i + 1).to_uint64(),
+      "C\{i + 1}",
+      width_pt=80.0,
+    )
+  })
+  let f = fx(w=420.0, h=240.0)
+  let groups = (id : UInt64) => {
+    if id is (2UL..<=4UL) {
+      ["Q1"]
+    } else if id is (5UL..<=7UL) {
+      ["Q2"]
+    } else {
+      []
+    }
+  }
+  let features = @widgets.GridFeatures::new(
+    f.scope,
+    cols,
+    (r, id) => "\{r}:\{id}",
+    header_groups=groups,
+  )
+  features.pin(1UL, Left)
+  features.pin(12UL, Right)
+  let grid = f.ui.data_grid(
+    f.scope,
+    f.root,
+    dg_key,
+    cols,
+    () => 10,
+    viewport_h=120.0,
+    r => (r + 1).to_uint64(),
+    k => Some(k.to_int() - 1),
+    (s, cell, r, c, st) => {
+      f.ui.data_grid_text(s, cell, () => "\{r}:\{c}", st) |> ignore
+    },
+    () => None,
+    width_pt=400.0,
+    features~,
+  )
+  f.frame()
+
+  let q1 = f
+    .scene()
+    .find_unique_by_key(@widgets.data_grid_group_key(dg_key, 0, 2UL))
+  let q2 = f
+    .scene()
+    .find_unique_by_key(@widgets.data_grid_group_key(dg_key, 0, 5UL))
+  let b1 = f.scene().abs_rect(f.scene().children_ids(q1)[1]).unwrap()
+  let b2 = f.scene().abs_rect(f.scene().children_ids(q2)[1]).unwrap()
+  assert_true(b1.w > 200.0 && b2.w > 200.0)
+  assert_true(b2.x - (b1.x + b1.w) >= 8.0)
+
+  let row0 = grid.body.row_id(0).unwrap()
+  let edges = () => {
+    let ch = f.scene().children_ids(row0)
+    (f.scene().abs_rect(ch[3]).unwrap().w, f.scene().abs_rect(ch[4]).unwrap().w)
+  }
+  assert_eq(edges(), (0.0, 1.0))
+  f.driver.watch_scroll(grid.root).set_offset(120.0, 0.0)
+  f.frame()
+  assert_eq(edges(), (1.0, 1.0))
+  f.driver.watch_scroll(grid.root).set_offset(9999.0, 0.0)
+  f.frame()
+  assert_eq(edges(), (1.0, 0.0))
 }

@@ -284,7 +284,8 @@ fn rich_editor_page(
     d.section(sc, page, "Editor guides", sub, b => {
       let base = "fn sum(xs : Array[Int]) -> Int {\n  let mut n = 0\n  n\n}\n"
       let src = "fn sum(xs : Array[Int]) -> Int {\n    let mut n = 0\n\n    // 宽字符对齐列标尺\n\tfor x in xs {\n\t\tn = n + x\n\t}\n    n\n}"
-      let ed = @widgets.CodeEditor::new(ui.driver, sc, src, language=MoonBit)
+      let ed = @widgets.CodeEditor::new(ui.driver, sc, src)
+      ui.syntax(@grammars.find("moonbit")).install(ed)
       ed.query_buffer().set_text("xs") |> ignore
       let (a, bi) = (@widgets.EditorAssist::new(sc, ed), sc.signal(0))
       let md : Array[@widgets.VisibleBlanks] = [All, Selection, Hidden]

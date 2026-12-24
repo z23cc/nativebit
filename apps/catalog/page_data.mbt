@@ -760,8 +760,11 @@ fn wide_sheet_demo(
     )
     let sb = ui.driver.watch_scroll(grid.root)
     let _ = ui.scrollbar(sc, wrap, sb, horizontal=true, auto_hide=false)
+    if d.open == "wide-scrolled" {
+      ui.driver.scene().set_scroll_offset_d(grid.root.id(), 220, 0) |> ignore
+    }
   })
-  if d.open == "wide" {
-    ui.driver.scene().set_scroll_offset_d(page.id(), 0, 3400)
+  if d.open == "wide" || d.open == "wide-scrolled" {
+    ui.driver.scene().set_scroll_offset_d(page.id(), 0, 99999) |> ignore
   }
 }

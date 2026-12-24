@@ -34,7 +34,7 @@ pub(all) enum EditorChanges {
 priv struct EditorGuides {
   assist : EditorAssist
   cfg : (() -> VisibleBlanks, () -> Bool, () -> Int32, () -> Array[Int32])
-  fmap : () -> FoldMap
+  fmap : () -> (FoldMap, Bool)
   guides : @signal.Memo[Array[(Int32, Int32)]]
   changes : () -> Array[EditorChange]
   pitch : @signal.Signal[FixedArray[Float]]
@@ -106,18 +106,18 @@ pub fn EditorAssist::guides(
   changes~ : () -> EditorChanges = () => NoChanges,
 ) -> Unit {
   let (sc, ed) = (self.scope, self.editor)
-  let mut cfm = ("", FoldMap::new(""))
+  let mut cached_map = ("", FoldMap::new(""), false)
   let fmap = () => {
     let s = ed.source.get()
-    if s != cfm.0 {
-      cfm = (s, FoldMap::new(s))
+    if s != cached_map.0 {
+      cached_map = (s, FoldMap::new(s), s.contains("\t\t"))
     }
-    cfm.1
+    (cached_map.1, cached_map.2)
   }
   let guides = sc.memo(() => {
     ed.doc.display() |> ignore
     guard indent_guides() && !ed.doc.is_composing() else { return [] }
-    fmap().indent_guides(ed.doc.state().focus, tab_stops())
+    fmap().0.indent_guides(ed.doc.state().focus, tab_stops())
   })
   let clamp = (xs : Array[EditorChange], n : Int32) => {
     xs.filter_map(c => {
@@ -144,7 +144,7 @@ pub fn EditorAssist::guides(
   let run_d = () => if !sc.is_disposed() { live.set(diff_of(job.0, job.1)) }
   let timer = ed.driver.timer(sc, run_d)
   sc.effect(() => {
-    let (text, n) = (ed.source.get(), fmap().starts.length().max(1))
+    let (text, n) = (ed.source.get(), fmap().0.starts.length().max(1))
     let mode = changes()
     guard mode is BaseText(base) else {
       timer.stop()
@@ -242,113 +242,176 @@ fn EditorGuides::paint(
   ids : (@engine.StableId, @engine.StableId, Float, Double),
   shaper : &@engine.TextLayoutPort,
 ) -> Unit {
-  let (ed, scene, (outer, fid, sz, m0)) = (self.assist.editor, ui.scene(), ids)
-  guard scene.shaped_of(fid) is Some(sp) &&
+  let (outer, field_id, font_size, measured_mono) = ids
+  let (editor, scene) = (self.assist.editor, ui.scene())
+  guard scene.shaped_of(field_id) is Some(shaped) &&
     scene.layout_rect(outer) is Some(rect) else {
     return
   }
-  let (p, fm, guides) = (ui.palette.get(), (self.fmap)(), self.guides.get())
-  let (bmode, tab) = ((self.cfg.0)(), (self.cfg.2)().clamp(min=1, max=16))
-  let (rulers, chgs) = ((self.cfg.3)(), (self.changes)())
-  let (comp, text) = (ed.is_composing(), ed.text())
-  let dg = fm.starts.length().to_string().length()
-  let pad_l = (sz * Float::from_int(dg) + 12.0).to_double()
-  let mono = if m0 > 0.0 { m0 } else { (sz * 0.6 * 1.0625).to_double() }
-  let (sx, sy) = scene.scroll_offset_d(outer).unwrap_or((0.0, 0.0))
-  let lines = @engine.editable_visual_lines(text, sp, sz)
+  let (palette, (fold_map, nested_tabs)) = (ui.palette.get(), (self.fmap)())
+  let (guides, changes) = (self.guides.get(), (self.changes)())
+  let (blank_mode, rulers) = ((self.cfg.0)(), (self.cfg.3)())
+  let tab_stops = (self.cfg.2)().clamp(min=1, max=16)
+  let (text, line_total) = (editor.text(), fold_map.starts.length())
+  let digits = Float::from_int(line_total.to_string().length())
+  let pad_left = (font_size * digits + 12.0).to_double()
+  let fallback_mono = (font_size * 0.6 * 1.0625).to_double()
+  let mono_pt = if measured_mono > 0.0 { measured_mono } else { fallback_mono }
+  let (scroll_x, scroll_y) = scene.scroll_offset_d(outer).unwrap_or((0.0, 0.0))
+  let lines = @engine.editable_visual_lines(text, shaped, font_size)
+  let (line_count, rect_h) = (lines.length(), rect.h.to_double())
+  let (font_pt, shape_id) = (font_size.to_double(), shaped.shape_id)
   let band = (i : Int32) => @engine.visual_line_band(lines, i)
-  let (szd, ln_n, rh) = (sz.to_double(), lines.length(), rect.h.to_double())
-  let (all, sy0) = (ln_n <= 400, (sy - 8.0).max(0.0))
-  let ey = if ln_n > 0 { band(ln_n - 1).1.to_double() } else { 0.0 }
-  let (vtop, vbot) = if all { (0.0, ey.max(rh)) } else { (sy0, sy0 + rh) }
-  let fli = last_before(ln_n, i => band(i).1.to_double() < vtop) + 1
+  let end_y = lines.last().map_or(0.0, _ => band(line_count - 1).1.to_double())
+  let max_sy = (end_y - rect_h + 16.0).max(0.0)
+  let clamped_y = if rect_h > 0.0 { scroll_y.min(max_sy) } else { scroll_y }
+  let view_top = (clamped_y - 8.0).max(0.0)
+  let view_h = if rect_h > 0.0 { rect_h + 16.0 } else { end_y }
+  let view_bottom = view_top + view_h
+  let is_above = (i : Int32) => band(i).1.to_double() < view_top
+  let first_line = last_before(line_count, is_above) + 1
+  let (margin_x, pitch) = (mono_pt * 4.0, self.pitch.peek())
+  let view_x0 = (scroll_x - margin_x).max(0.0)
+  let view_x1 = scroll_x + rect.w.to_double() + margin_x
+  let space_tab = tab_stops.to_double() * mono_pt
+  let raw_tab = if pitch.length() == 5 { pitch[4].to_double() } else { 0.0 }
+  let shaped_tab = if raw_tab > mono_pt * 1.5 { raw_tab } else { space_tab }
   let strokes : Array[@engine.Stroke] = []
-  let sln = (a, b, x, y, w, c) => {
-    @engine.Stroke::line(a, b, x, y, width=w, color=c)
+  let stroke = (a, b, x, y, width, color) => {
+    @engine.Stroke::line(a, b, x, y, width~, color~)
   }
-  let push = (a, b, x, y, w, c) => strokes.push(sln(a, b, x, y, w, c))
-  let rd = (c : @nb.Color) => readable(c, p.bg_input)
-  let act_c = rd(mix_code(p.border, p.text_primary, 65))
-  let bc = mix_code(p.bg_input, p.text_muted, 72)
-  let (add_c, mod_c, del_c) = (rd(p.success), rd(p.info), rd(p.text_error))
-  let sels = if bmode is Selection { ed.selections() } else { [] }
-  let mx = mono * 4.0
-  let (vx0, vx1) = ((sx - mx).max(0.0), sx + rect.w.to_double() + mx)
-  let has_s = !(bmode is Selection) || sels.any(r => r.0 != r.1)
-  let mut budget = if bmode is Hidden || comp || !has_s { 0 } else { 1024 }
-  let (pt, t0) = (self.pitch.peek(), tab.to_double() * mono)
-  let pw = if pt.length() == 5 { pt[4].to_double() } else { 0.0 }
-  let ptw = if pw > mono * 1.5 { pw } else { t0 }
-  let segs : Array[(Double, Double)] = []
-  let mut stop = vtop
-  for li in fli..<lines.length() {
-    let (lt, lb) = band(li)
-    let (y0, y1) = (lt.to_double(), lb.to_double())
-    guard y0 <= vbot else { break }
-    let ln = lines[li]
-    let src = fm.line_of(ln.utf16_start)
-    if ln.gap_after_pt > 0.0 {
-      segs.push((stop, y1.min(vbot)))
-      stop = stop.max(y1 + ln.gap_after_pt.to_double())
+  let add_line = (a, b, x, y, w, c) => strokes.push(stroke(a, b, x, y, w, c))
+  let on_input = (c : @nb.Color) => readable(c, palette.bg_input)
+  let active_c = on_input(mix_code(palette.border, palette.text_primary, 65))
+  let blank_color = mix_code(palette.bg_input, palette.text_muted, 72)
+  let (add_c, mod_c) = (on_input(palette.success), on_input(palette.info))
+  let del_c = on_input(palette.text_error)
+  let sels = if blank_mode is Selection { editor.selections() } else { [] }
+  let has_sel = !(blank_mode is Selection) || sels.any(r => r.0 != r.1)
+  let show_blanks = !(blank_mode is Hidden) && !editor.is_composing() && has_sel
+  let mut blank_budget = if show_blanks { 4096 } else { 0 }
+  let paint_guides = (source_line : Int32, y0 : Double, y1 : Double) => {
+    guard guides.get(source_line) is Some((levels, active)) else { return }
+    let s = fold_map.line_text(source_line)
+    let tabbed = s.has_prefix("\t") || (s.is_empty() && nested_tabs)
+    let step = if tabbed { shaped_tab } else { space_tab }
+    for level in 0..<levels {
+      let guide_x = pad_left + level.to_double() * step + 0.5
+      let width = if level == active { 1.4 } else { 1.0 }
+      let color = if level == active { active_c } else { palette.border }
+      add_line(guide_x, y0, guide_x, y1, width, color)
     }
-    if guides.get(src) is Some((cnt, act)) {
-      let s0 = fm.line_text(src)
-      let tln = s0.has_prefix("\t") || (s0.is_empty() && text.contains("\t\t"))
-      let tw = if tln { ptw } else { t0 }
-      for l in 0..<cnt {
-        let gx = pad_l + l.to_double() * tw + 0.5
-        let (gw, gc) = if l == act { (1.4, act_c) } else { (1.0, p.border) }
-        push(gx, y0, gx, y1, gw, gc)
-      }
-    }
-    let my = (ln.baseline_y_pt - sz * 0.28).to_double()
-    let end = (ln.utf16_start + ln.utf16_len).min(text.length())
-    let cx = (k : Int32) => shaper.caret_x_for_utf16(sp.shape_id, li, k)
-    for idx in ln.utf16_start..<(if budget > 0 { end } else { 0 }) {
-      guard budget > 0 else { break }
-      let cu = text[idx].to_int()
-      let in_s = sels.any(r => idx >= r.0.min(r.1) && idx < r.0.max(r.1))
-      let ws = (cu == 0x20 || cu == 0x09) && (!(bmode is Selection) || in_s)
-      guard ws && cx(idx) is Some(a) && cx(idx + 1) is Some(b) else { continue }
-      let (x0, x1) = (a.to_double(), b.to_double())
-      guard x1 > x0 && x1 >= vx0 && x0 <= vx1 else { continue }
-      budget -= 1
-      if cu == 0x20 {
-        let (cx0, dw) = (pad_l + (x0 + x1) * 0.5, (szd * 0.15).max(1.6))
-        strokes.push(sln(cx0 - 0.35, my, cx0 + 0.35, my, dw, bc).round_ends())
-      } else if x1 - x0 > 3.4 {
-        let (ax, bx) = (pad_l + x0 + 1.2, pad_l + x1 - 1.2)
-        let aw = (szd * 0.085).max(1.1)
-        let hd = ((bx - ax) * 0.35).min(szd * 0.24).max(1.5)
-        push(ax, my, bx, my, aw, bc)
-        push(bx - hd, my - hd * 0.85, bx, my, aw, bc)
-        push(bx, my, bx - hd, my + hd * 0.85, aw, bc)
-      }
-    }
-    let frow = li == 0 || !@engine.is_soft_wrap_boundary(lines, li - 1)
-    let bx = pad_l - 5.5
-    for c in chgs {
-      if c.kind is Removed {
-        let on_row = frow && c.start_line == src
-        if on_row || (li == ln_n - 1 && c.start_line >= fm.starts.length()) {
-          let ym = if on_row { y0.max(3.5) } else { y1 }
-          push(bx - 1.5, ym - 3.0, bx - 1.5, ym + 3.0, 2.0, del_c)
-          push(bx - 1.5, ym, bx + 4.0, ym, 2.0, del_c)
+  }
+  let in_sel = i => sels.any(r => i >= r.0.min(r.1) && i < r.0.max(r.1))
+  let selected = (i : Int32) => !(blank_mode is Selection) || in_sel(i)
+  let paint_blanks = (li : Int32, line : @engine.ShapedLine) => {
+    guard blank_budget > 0 else { return }
+    let mid_y = line.baseline_y_pt.to_double() - font_pt * 0.28
+    let line_end = (line.utf16_start + line.utf16_len).min(text.length())
+    let caret_x = (k : Int32) => shaper.caret_x_for_utf16(shape_id, li, k)
+    let dot_w = (font_pt * 0.15).max(1.6)
+    let mark = (a, b) => stroke(a, mid_y, b, mid_y, dot_w, blank_color)
+    let mut i = line.utf16_start
+    while i < line_end && blank_budget > 0 {
+      let ch = text[i].to_int()
+      if ch == 0x20 && selected(i) {
+        let start = i
+        while i < line_end && text[i].to_int() == 0x20 && selected(i) {
+          i += 1
         }
-      } else if src >= c.start_line && src < c.end_line {
-        let col = if c.kind is Added { add_c } else { mod_c }
-        let s = sln(bx, y0, bx, y1, 3.0, col)
-        strokes.push(if c.kind is Modified { s.dashed(3.0, 2.0) } else { s })
+        if caret_x(start) is Some(a) && caret_x(i) is Some(b) {
+          let (x0, x1, count) = (a.to_double(), b.to_double(), i - start)
+          if x1 > x0 && x1 >= view_x0 && x0 <= view_x1 {
+            let step = (x1 - x0) / count.to_double()
+            let slot = (x : Double) => ((x - x0) / step).floor().to_int()
+            let k0 = slot(view_x0).clamp(min=0, max=count - 1)
+            let k1 = (slot(view_x1) + 1).clamp(min=k0 + 1, max=count)
+            let vx0 = x0 + k0.to_double() * step
+            let vx1 = x0 + k1.to_double() * step
+            blank_budget -= 1
+            if k1 - k0 >= 2 && step > dot_w + 0.4 {
+              let half = (step - dot_w) * 0.5
+              let run = mark(pad_left + vx0 + half, pad_left + vx1 - half)
+              strokes.push(run.dashed(dot_w, step - dot_w))
+            } else {
+              let cx = pad_left + (vx0 + vx1) * 0.5
+              strokes.push(mark(cx - 0.35, cx + 0.35).round_ends())
+            }
+          }
+        }
+      } else {
+        let is_tab = ch == 0x09 && selected(i)
+        if is_tab && caret_x(i) is Some(a) && caret_x(i + 1) is Some(b) {
+          let (x0, x1) = (a.to_double(), b.to_double())
+          if x1 - x0 > 3.4 && x1 >= view_x0 && x0 <= view_x1 {
+            blank_budget -= 1
+            let (tail, tip) = (pad_left + x0 + 1.2, pad_left + x1 - 1.2)
+            let arrow_w = (font_pt * 0.085).max(1.1)
+            let head = ((tip - tail) * 0.35).min(font_pt * 0.24).max(1.5)
+            let (neck, wing) = (tip - head, head * 0.85)
+            add_line(tail, mid_y, tip, mid_y, arrow_w, blank_color)
+            add_line(neck, mid_y - wing, tip, mid_y, arrow_w, blank_color)
+            add_line(tip, mid_y, neck, mid_y + wing, arrow_w, blank_color)
+          }
+        }
+        i += 1
       }
     }
   }
-  segs.push((stop, vbot))
-  for col in rulers {
-    guard col is (1..<=10000) && mono > 0.0 else { continue }
-    let rx = pad_l + col.to_double() * mono
-    segs.each(s => if s.1 > s.0 { push(rx, s.0, rx, s.1, 1.0, p.border) })
+  let bar_x = pad_left - 5.5
+  let paint_changes = (source_line, first_row, last_row, y0 : Double, y1) => {
+    for change in changes {
+      if change.kind is Removed {
+        let on_line = first_row && change.start_line == source_line
+        if on_line || (last_row && change.start_line >= line_total) {
+          let stem = bar_x - 1.5
+          let mark_y = if on_line { y0.max(3.5) } else { y1 }
+          add_line(stem, mark_y - 3.0, stem, mark_y + 3.0, 2.0, del_c)
+          add_line(stem, mark_y, bar_x + 4.0, mark_y, 2.0, del_c)
+        }
+      } else if source_line >= change.start_line &&
+        source_line < change.end_line {
+        let color = if change.kind is Added { add_c } else { mod_c }
+        let bar = stroke(bar_x, y0, bar_x, y1, 3.0, color)
+        let dashed = change.kind is Modified
+        strokes.push(if dashed { bar.dashed(3.0, 2.0) } else { bar })
+      }
+    }
   }
-  scene.set_strokes(fid, strokes) |> ignore
+  let segments : Array[(Double, Double)] = []
+  let prev_y = i => band(i).1.to_double() + lines[i].gap_after_pt.to_double()
+  let prev_top = if first_line > 0 { prev_y(first_line - 1) } else { 0.0 }
+  let mut seg_top = view_top.max(prev_top)
+  for li in first_line..<line_count {
+    let (bt, bb) = band(li)
+    let (y0, y1) = (bt.to_double(), bb.to_double())
+    guard y0 <= view_bottom else { break }
+    let line = lines[li]
+    let source_line = fold_map.line_of(line.utf16_start)
+    if line.gap_after_pt > 0.0 {
+      segments.push((seg_top, y1.min(view_bottom)))
+      seg_top = seg_top.max(y1 + line.gap_after_pt.to_double())
+    }
+    paint_guides(source_line, y0, y1)
+    paint_blanks(li, line)
+    let first_row = li == 0 || !@engine.is_soft_wrap_boundary(lines, li - 1)
+    paint_changes(source_line, first_row, li == line_count - 1, y0, y1)
+  }
+  segments.push((seg_top, view_bottom))
+  let paint_rulers = () => {
+    let border = palette.border
+    for column in rulers {
+      guard column is (1..<=10000) && mono_pt > 0.0 else { continue }
+      let rx = pad_left + column.to_double() * mono_pt
+      segments.each(s => {
+        if s.1 > s.0 {
+          add_line(rx, s.0, rx, s.1, 1.0, border)
+        }
+      })
+    }
+  }
+  paint_rulers()
+  scene.set_strokes(field_id, strokes) |> ignore
 }
 
 ///|
@@ -367,7 +430,7 @@ fn EditorGuides::mount(
   if scene.children_ids(outer.id()).get(0) is Some(g) {
     sc.effect(() => {
       let st = { ..style(), color: ui.palette.get().text_muted, wrap: false, }
-      let dg = (self.fmap)().starts.length().to_string().length()
+      let dg = (self.fmap)().0.starts.length().to_string().length()
       let gw = st.font_size_pt * Float::from_int(dg) + 12.0
       let gl = { ..def.with_w(Pt(gw)).with_h(Pt(0.0)), flex_shrink: 0.0, }
       scene.set_text_style(g, st) |> ignore
@@ -384,13 +447,13 @@ fn EditorGuides::mount(
   let abs = def.with_w(Pt(14.0)).with_absolute(right=Pt(0.0), top=Pt(0.0), z=2)
   ov.bind_layout(() => abs.with_h(Pt(obox().h)))
   let ranges = () => {
-    let tf = Float::from_int((self.fmap)().starts.length().max(1))
+    let tf = Float::from_int((self.fmap)().0.starts.length().max(1))
     let f = (n : Int32) => Float::from_int(n) / tf
     (self.changes)().map(c => (f(c.start_line), f(c.end_line)))
   }
   let _ = ui.bind_overview_slider(sc, ov, ranges, i => {
     if !ed.is_composing() && (self.changes)().get(i) is Some(c) {
-      let st = sc.graph().untrack(() => (self.fmap)().starts)
+      let st = sc.graph().untrack(() => (self.fmap)().0.starts)
       let at = st[c.start_line.clamp(min=0, max=st.length() - 1)]
       ignore(
         ed.select_range(at, at) &&
@@ -402,7 +465,7 @@ fn EditorGuides::mount(
   let _ = ui.driver.bind_strokes(ov, () => {
     let h = obox().h.to_double()
     guard h > 0.0 && !off() else { return [] }
-    let (p, fm) = (ui.palette.get(), (self.fmap)())
+    let (p, fm) = (ui.palette.get(), (self.fmap)().0)
     let (bg, tot) = (p.bg_surface, fm.starts.length().max(1).to_double())
     let sln = (a, b, x, y, w, c) => {
       @engine.Stroke::line(a, b, x, y, width=w, color=c)

@@ -33,7 +33,13 @@ fn guides_ax(f : Fx) -> Array[AxView] {
 
 ///|
 fn first_strokes(f : Fx) -> Array[@engine.Stroke] raise {
-  guide_stroke_entries(f).get(0).map_or([], e => e.1)
+  let out : Array[@engine.Stroke] = []
+  for e in guide_stroke_entries(f) {
+    if e.0.x < 50.0 {
+      out.append(e.1)
+    }
+  }
+  out
 }
 
 ///|
@@ -62,11 +68,12 @@ test "B.1 visible blanks render dots and arrows as strokes only and never touch 
   mode.set(All)
   assert_true(f.driver.frame_ext(shaper) is Staged(_))
   let all_s = first_strokes(f)
-  let dots = all_s.filter(s => s.round)
-  let non_dots = all_s.filter(s => !s.round)
-  // 6 spaces -> 6 round dots; 2 tabs -> 2 * 3 = 6 arrow segments.
-  assert_eq(dots.length(), 6)
-  assert_eq(non_dots.length(), 6)
+  let single_dots = all_s.filter(s => s.round)
+  let run_dots = all_s.filter(s => s.dash > 0.0)
+  let arrow_segs = all_s.filter(s => !s.round && s.dash == 0.0)
+  assert_eq(run_dots.length(), 1)
+  assert_eq(single_dots.length(), 4)
+  assert_eq(arrow_segs.length(), 6)
 
   mode.set(Selection)
   assist_caret(f, ed, 2)
@@ -76,9 +83,8 @@ test "B.1 visible blanks render dots and arrows as strokes only and never touch 
   assert_true(ed.set_selections([(0, 6)]))
   assert_true(f.driver.frame_ext(shaper) is Staged(_))
   let sel_s = first_strokes(f)
-  // "  let\t" has 2 spaces (2 dots) and 1 tab (3 arrow segments).
-  assert_eq(sel_s.filter(s => s.round).length(), 2)
-  assert_eq(sel_s.filter(s => !s.round).length(), 3)
+  assert_eq(sel_s.filter(s => s.dash > 0.0).length(), 1)
+  assert_eq(sel_s.filter(s => !s.round && s.dash == 0.0).length(), 3)
 
   // Text, selection, copied range and AX packet never contain '·' or '→'.
   assert_eq(ed.text(), src)
@@ -402,4 +408,117 @@ test "B.4 change bars and overview marks pass WCAG contrast in both themes, defe
   f.driver.set_frame_time(1160UL)
   assert_true(f.driver.frame_ext(shaper) is Staged(_))
   assert_true(field_bars() >= 1)
+}
+
+///|
+test "B.5 visible blanks render at the bottom of a scrolled 300-line file and across 60 visible lines of 24 leading spaces" {
+  let f1 = layered_fx(w=600, h=240)
+  install_guides_ext(f1)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let buf300 = StringBuilder()
+  for i in 0..<300 {
+    if i > 0 {
+      buf300.write_char('\n')
+    }
+    buf300.write_string(" ".repeat(8 + i % 5))
+    buf300.write_string("let row_\{i} = \{i}")
+  }
+  let ed1 = @widgets.CodeEditor::new(
+    f1.driver,
+    f1.scope,
+    buf300.to_string(),
+    language=MoonBit,
+  )
+  let assist1 = @widgets.EditorAssist::new(f1.scope, ed1)
+  assist1.guides(blanks=() => All)
+  let field1 = f1.ui.code_editor(
+    f1.scope,
+    f1.root,
+    506UL,
+    ed1,
+    width=600,
+    height=240,
+    assist=assist1,
+  )
+  assert_true(
+    f1.driver.frame_ext(shaper, viewport_w=600.0, viewport_h=240.0) is Staged(_),
+  )
+  let sp1 = f1.scene().shaped_of(field1.id()).unwrap()
+  let vlines1 = @engine.editable_visual_lines(ed1.text(), sp1, 14.0)
+  let (last_t, last_b) = @engine.visual_line_band(vlines1, 299)
+  let outer1 = f1
+    .scene()
+    .find_unique_by_key(@widgets.part_key(506UL, 0x434F4445UL))
+  let oh = f1.scene().layout_rect(outer1).unwrap().h.to_double()
+  let target_sy = (last_b.to_double() - oh + 20.0).max(0.0)
+  f1.scene().set_scroll_offset_d(outer1, 0.0, target_sy)
+  assert_true(
+    f1.driver.frame_ext(shaper, viewport_w=600.0, viewport_h=240.0) is Staged(_),
+  )
+  let (_, sy1) = f1.scene().scroll_offset_d(outer1).unwrap()
+  assert_true(sy1 > 2000.0)
+  let strokes1 = first_strokes(f1)
+  let mut visible_bottom = 0
+  for li in 0..<vlines1.length() {
+    let (yt, yb) = @engine.visual_line_band(vlines1, li)
+    if yt.to_double() >= sy1 && yb.to_double() <= sy1 + oh - 16.0 {
+      visible_bottom += 1
+      assert_true(
+        strokes1.any(s => {
+          s.dash > 0.0 && s.y0 >= yt.to_double() && s.y0 <= yb.to_double()
+        }),
+      )
+    }
+  }
+  assert_true(visible_bottom >= 1)
+  assert_true(
+    strokes1.any(s => {
+      s.dash > 0.0 && s.y0 >= last_t.to_double() && s.y0 <= last_b.to_double()
+    }),
+  )
+
+  let f2 = layered_fx(w=640, h=1400)
+  install_guides_ext(f2)
+  let buf60 = StringBuilder()
+  let lead24 = " ".repeat(24)
+  for i in 0..<60 {
+    if i > 0 {
+      buf60.write_char('\n')
+    }
+    buf60.write_string(lead24)
+    buf60.write_string("fn item_\{i}() {}")
+  }
+  let ed2 = @widgets.CodeEditor::new(
+    f2.driver,
+    f2.scope,
+    buf60.to_string(),
+    language=MoonBit,
+  )
+  let assist2 = @widgets.EditorAssist::new(f2.scope, ed2)
+  assist2.guides(blanks=() => All)
+  let field2 = f2.ui.code_editor(
+    f2.scope,
+    f2.root,
+    507UL,
+    ed2,
+    width=640,
+    height=1360,
+    assist=assist2,
+  )
+  assert_true(
+    f2.driver.frame_ext(shaper, viewport_w=640.0, viewport_h=1400.0)
+    is Staged(_),
+  )
+  let sp2 = f2.scene().shaped_of(field2.id()).unwrap()
+  let vlines2 = @engine.editable_visual_lines(ed2.text(), sp2, 14.0)
+  assert_eq(vlines2.length(), 60)
+  let strokes2 = first_strokes(f2)
+  let run_strokes2 = strokes2.filter(s => s.dash > 0.0)
+  assert_eq(run_strokes2.length(), 60)
+  for li in 0..<60 {
+    let (yt, yb) = @engine.visual_line_band(vlines2, li)
+    assert_true(
+      run_strokes2.any(s => s.y0 >= yt.to_double() && s.y0 <= yb.to_double()),
+    )
+  }
 }

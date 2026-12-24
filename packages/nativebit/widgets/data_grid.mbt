@@ -320,9 +320,17 @@ pub fn Ui::data_grid(
       _ => -1
     }
   }
+  // The selection is keyed: data that moves under the selected key moves its index.
   sc.effect(() => {
     selected_idx.set_if_changed(resolve(selected_key.get())) |> ignore
   })
+  // The cursor (`active_idx`, the body's cursor record) and its key, rule D2: the last write
+  // wins. A run that finds the cursor changed since it last looked saw a write, by the keyboard,
+  // a click or the app, so the key follows the row that write names now (read normalized; `-1`
+  // clears the key). A run that finds the cursor unchanged saw only the data move, so the cursor
+  // follows the key to its new row; a key filtered out leaves the cursor empty but the key kept,
+  // and the row comes back with it. Both run in one effect, so a data change and a write in the
+  // same batch cannot overwrite each other in effect order.
   let seen_idx = Ref(-1)
   sc.effect(() => {
     let (i, n, follow) = (active_idx.get(), total(), resolve(active_key.get()))
@@ -340,6 +348,8 @@ pub fn Ui::data_grid(
       active_idx.set(follow)
     }
   })
+  // Virtual lists own the vertical axis only. A single outer clip scrolls the
+  // header and all mounted cells together when columns exceed the viewport.
   let root = self.add_box(sc, parent, key)
   root.bind_layout(() => {
     ..@engine.LayoutStyle::default().with_w(Pt(layout.width.get())),
@@ -522,6 +532,7 @@ pub fn Ui::data_grid(
       }
     },
     on_activate=activate,
+    // A click acts on the record the row showed, wherever it is now (rule G).
     row_key~,
     index_of=k => index_of(k).filter(i => i >= 0 && i < total()),
     overscan~,
@@ -615,6 +626,9 @@ pub fn Ui::data_grid(
       })
     }
   }
+  // PageUp and PageDown move the cursor by the rows the body shows (at least one), through the
+  // same cursor record, so the row is revealed like any other cursor write. With no cursor the
+  // page counts from the first row.
   let page = () => {
     let row_h = self.metrics.peek().row_h_pt
     let h = match self.driver.scene().abs_rect(body.node().id()) {
@@ -664,7 +678,7 @@ pub fn Ui::data_grid(
 }
 
 ///|
-/// Widths shared by a standalone `data_grid_header` and its rows.
+/// One geometry calculation shared by the header and the visible rows.
 pub struct DataGridLayout {
   priv columns : Array[DataGridColumn]
   priv source_by_id : Map[UInt64, Int32]
@@ -744,8 +758,8 @@ pub fn DataGridLayout::new(
 }
 
 ///|
-/// Header row for a custom grid body. Without a scroll reader, mounts all
-/// columns from `layout`'s plan.
+/// A sortable header for `data_grid` or an application-specific virtual body.
+/// Without a scroll reader, mounts all columns from `layout`'s plan.
 pub fn Ui::data_grid_header(
   self : Ui,
   sc : @signal.Scope,
@@ -761,6 +775,7 @@ pub fn Ui::data_grid_header(
   if in_grid {
     self.driver.set_ax_role(header, Some(TableRow(1, false))) |> ignore
   }
+  // Fixed columns wider than the grid must not paint or hit-test past its edge.
   header.bind_layout(() => {
     let w = Float::from_double(layout.plan.geom.get().sheet_w)
     {
@@ -781,6 +796,7 @@ pub fn Ui::data_grid_header(
     let col = layout.columns[ord.sources[i]]
     let resize = if col.width_pt > 0.0 { layout.resize } else { None }
     let cell_key = data_grid_header_key(key, col.id)
+    // The public key targets the header action, never the two-control wrapper.
     let slot = self.add_box(
       sc,
       header,

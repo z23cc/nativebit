@@ -1,4 +1,4 @@
-// The same native plane and draw commands as a live window, never ordered on screen.
+// Only the hosted material capture orders a window on screen.
 #import "platform/macos/native/nb_window_macos.m"
 #import "platform/macos/native/nb_views_macos.m"
 #include <assert.h>
@@ -420,11 +420,80 @@ static void test_spelling(void) {
   nb_spell_drop(h);
 }
 
-int main(void) {
+static NSColor *sample_center(NSWindow *w) {
+  NSPoint pt = [w convertPointToScreen:NSMakePoint(100, 100)];
+  NSString *area = [NSString stringWithFormat:@"-R%d,%d,4,4",(int)pt.x,(int)(NSMaxY(NSScreen.screens.firstObject.frame)-pt.y)];
+  NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingString:@".png"]];
+  NSTask *task = [NSTask new];
+  task.executableURL = [NSURL fileURLWithPath:@"/usr/sbin/screencapture"];
+  task.arguments = @[@"-x",area,path];
+  if (![task launchAndReturnError:NULL]) return nil;
+  [task waitUntilExit];
+  NSData *bytes = [NSData dataWithContentsOfFile:path];
+  [NSFileManager.defaultManager removeItemAtPath:path error:NULL];
+  if (!bytes.length) return nil;
+  NSBitmapImageRep *bmp = [NSBitmapImageRep imageRepWithData:bytes];
+  return [[bmp colorAtX:1 y:1] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+}
+
+static void materials(int64_t app) {
+  int64_t win = nb_host_window_create(app, NULL, 0, 320, 240);
+  assert(win);
+  NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)win;
+  double v[14] = {1,2,0,0xfffcfaf8,10,10,210,180};
+  uint32_t wid = nb_host_window_id(win);
+  assert(nb_host_window_op(app,wid,22,v,NULL,0));
+  assert(ctx.effect.superview == ctx.metalView.superview && !ctx.nsWindow.opaque);
+  assert(NSEqualRects([ctx.metalView convertRect:ctx.effect.frame fromView:ctx.effect.superview],NSMakeRect(10,10,210,180)));
+  assert(!nb_host_window_op(app,wid,13,v,NULL,0) && !nb_views_enable(win));
+  Frame f = packet(win);
+  show(win,&f);
+  assert(ctx.presentTracker.material.clear == f.header.clear_rgba);
+  if (getenv("RUNNER_ENVIRONMENT") && !strcmp(getenv("RUNNER_ENVIRONMENT"),"github-hosted")) {
+    BOOL capture = CGPreflightScreenCaptureAccess();
+    printf("MAC_MATERIAL_REDUCED %d\n", nb_host_prefers_reduced_transparency());
+    [ctx.nsWindow center];
+    NSWindow *bg = [[NSWindow alloc] initWithContentRect:NSInsetRect(ctx.nsWindow.frame,-50,-50)
+        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    bg.releasedWhenClosed = NO;
+    [bg orderFront:nil];
+    nb_host_window_show(win);
+    for (int i=1;i<=7;++i) for (int dark=0;dark<=1;++dark) {
+      v[0] = i; v[2] = dark; v[3] = dark ? 0xff2a170f : 0xfffcfaf8;
+      assert(nb_host_window_op(app,wid,22,v,NULL,0));
+      assert(ctx.effect && ctx.effectKind == i);
+      for (int white=0;white<=1 && capture;++white) {
+        bg.backgroundColor = white ? NSColor.whiteColor : NSColor.blackColor;
+        for (int raw=1;raw>=0;--raw) {
+          float tint = ctx.tint;
+          if (raw) ctx.tint = 0;
+          [ctx.metalView syncDrawableMetricsAndEmit:NO];
+          f.header.frame_id++;
+          show(win,&f);
+          ctx.tint = tint;
+          [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.35]];
+          NSColor *p = sample_center(ctx.nsWindow);
+          if (!p) { capture = NO; break; }
+          printf("MAC_MATERIAL %d %d %d %d %.0f %.0f %.0f\n",i,dark,white,raw,p.redComponent*255,p.greenComponent*255,p.blueComponent*255);
+        }
+      }
+    }
+    if (!capture) puts("MAC_MATERIAL_CAPTURE_REFUSED");
+    [bg close];
+  }
+  v[0] = v[3] = 0;
+  assert(nb_host_window_op(app,wid,22,v,NULL,0));
+  assert(!ctx.effect && ctx.nsWindow.opaque && !ctx.presentTracker.alphaPSO);
+  nb_host_window_destroy(win);
+}
+
+int main(int argc, char **argv) {
   setvbuf(stdout, NULL, _IONBF, 0);
   @autoreleasepool {
     int64_t app = nb_host_app_create();
     assert(app);
+    materials(app);
+    if (argc == 2 && strcmp(argv[1],"--materials-only") == 0) { nb_host_app_destroy(app); return 0; }
     int64_t win = nb_host_window_create(app, NULL, 0, 160, 88);
     assert(win);
     NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)win;

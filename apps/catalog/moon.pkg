@@ -19,6 +19,7 @@ import {
   "z23cc/nativebit/richdoc",
   "z23cc/nativebit/runtime_abi",
   "z23cc/nativebit/signal",
+  "z23cc/nativebit/signal_desktop",
   "z23cc/nativebit/sound",
   "z23cc/nativebit/services/links",
   "z23cc/nativebit/services/launch",

@@ -73,6 +73,16 @@ pub fn HeadlessWindows::new() -> Self
 pub fn HeadlessWindows::pixels(Self) -> @engine.MockPixelPort
 pub fn HeadlessWindows::window(Self, UInt32) -> HeadlessWindow?
 
+pub(all) enum MacMaterial {
+  Sidebar
+  Header
+  Menu
+  Popover
+  HUD
+  UnderWindow
+  Glass
+}
+
 pub(all) struct NativeWindowOps {
   window_id : UInt32
   port : &@signal_host.SignalWindowPort
@@ -113,6 +123,7 @@ pub fn SignalWindowGroup::turn(Self, (SignalWindowManager) -> Unit raise) -> Uni
 pub fn SignalWindowGroup::wait_ms(Self) -> Int32
 
 type SignalWindowManager
+pub fn SignalWindowManager::bind_material(Self, UInt32, @signal.Scope, () -> WindowMaterial?) -> () -> Bool
 pub fn SignalWindowManager::close(Self, UInt32) -> Bool
 pub fn SignalWindowManager::configure(Self, UInt32, WindowSetting) -> Unit raise WindowError
 pub fn SignalWindowManager::displays(Self) -> Array[Display] raise WindowError
@@ -128,6 +139,7 @@ pub fn SignalWindowManager::request_guarded_quit(Self, () -> Bool) -> Bool
 pub fn SignalWindowManager::request_quit(Self) -> Bool
 pub fn SignalWindowManager::role(Self, UInt32) -> WindowRole?
 pub fn SignalWindowManager::set_menu(Self, UInt32, @menu_codec.MenuSnapshot) -> Unit raise WindowError
+pub fn SignalWindowManager::tab(Self, UInt32, WindowTabAction) -> Unit raise WindowError
 pub fn SignalWindowManager::watch_displays(Self, @signal.Scope) -> (() -> Array[Display]) raise WindowError
 pub fn SignalWindowManager::watch_window(Self, UInt32, @signal.Scope) -> (() -> WindowState) raise WindowError
 
@@ -149,6 +161,14 @@ pub fn ToolbarSpec::new(Array[Array[ToolbarItem]], navigation? : Array[ToolbarIt
 pub(all) enum WindowDomain {
   Shared
   Isolated
+}
+
+pub(all) struct WindowMaterial {
+  mac : MacMaterial
+  windows : WindowsMaterial
+  dark : Bool
+  surface : @nativebit.Color
+  region : @nativebit.Rect?
 }
 
 pub(all) struct WindowRequest {
@@ -180,6 +200,8 @@ pub(all) enum WindowSetting {
   Zoomed(Bool)
   Topmost(Bool)
   AllDesktops(Bool)
+  TabGroup(String?)
+  Material(WindowMaterial?)
   PassThrough(Bool)
   Taskbar(Bool)
 }
@@ -195,6 +217,20 @@ pub struct WindowState {
   minimized : Bool
   zoomed : Bool
   // private fields
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WindowTabAction {
+  MergeAll
+  MoveToNewWindow
+  Next
+  Previous
+}
+
+pub(all) enum WindowsMaterial {
+  Mica
+  MicaAlt
+  Acrylic
 }
 
 // Type aliases

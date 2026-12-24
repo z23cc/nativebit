@@ -4,6 +4,7 @@ package "z23cc/nativebit_apps/catalog"
 import {
   "z23cc/nativebit/runtime_abi",
   "z23cc/nativebit/signal",
+  "z23cc/nativebit/signal_desktop",
   "z23cc/nativebit/widgets",
 }
 
@@ -18,6 +19,7 @@ pub fn page_slugs() -> Array[String]
 type Catalog
 pub fn Catalog::host(Self) -> @runtime_abi.RuntimeHost
 pub fn Catalog::load(spelling? : (@signal.SceneDriver) -> @widgets.SpellPort, video? : @signal.MediaPort, platform~ : String, width? : Float, height? : Float, page? : String, dark? : Bool, open? : String) -> Self raise
+pub fn Catalog::open(Self, @signal_desktop.SignalWindowManager) -> Unit raise
 
 type Texts
 pub fn Texts::files(Self, count~ : Int32) -> String

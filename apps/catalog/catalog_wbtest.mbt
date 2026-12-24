@@ -14,6 +14,32 @@ fn catalog_frame(app : Catalog, width : Float) -> Unit raise {
 }
 
 ///|
+test "the catalog binds its dark sidebar to the desktop window on first mount" {
+  let app = Catalog::load(platform="test", dark=true)
+  let backend = @signal_desktop.HeadlessWindows::new()
+  let seen = Ref(false)
+  let group = @signal_desktop.SignalWindowGroup::new(
+    create=req => backend.create(req),
+    cancel_quit=_ => (),
+    window_port=(_, op, v, _) => {
+      if op != 22 {
+        return false
+      }
+      seen.val = v[0] == 1 &&
+        v[1] == 2 &&
+        v[2] == 1 &&
+        v[3] == @widgets.Palette::dark().bg_surface.to_uint().to_double() &&
+        v[6] == sidebar_pt.to_double() &&
+        v[7] > 0
+      true
+    },
+  )
+  defer group.finish()
+  group.turn(manager => app.open(manager))
+  assert_true(seen.val)
+}
+
+///|
 test "no two catalog pages share an id or a slug" {
   let ids : Map[UInt64, String] = Map([])
   let slugs : Map[String, UInt64] = Map([])

@@ -4,6 +4,8 @@ test "settings before show, display removal, signal title and native readback" {
   let second = Ref(true)
   let title = Ref("")
   let reads = Ref(0)
+  let tabs = []
+  let materials = []
   let state = FixedArray::make(13, 0.0)
   state[2] = 400
   state[3] = 300
@@ -45,6 +47,9 @@ test "settings before show, display removal, signal title and native readback" {
           }
         7..<=10 => state[op + 2] = v[0]
         14 => return v[0] == 25
+        19 => return text == "Docs"
+        20 => tabs.push(v[0].to_int())
+        22 => materials.push((v[0], v[1], v[2], v[3], v[4], v[7]))
         15 => return v[0] == 0
         _ => return false
       }
@@ -55,6 +60,7 @@ test "settings before show, display removal, signal title and native readback" {
   group.turn(m => {
     let id = m.open(one_text, settings=[
       OnDisplay(75U),
+      TabGroup(Some("Docs")),
       Limits(min=Some(@nb.Size::new(320, 180)), max=None, aspect=Some(16.0 / 9)),
       Resizable(true),
       Zoomed(true),
@@ -87,6 +93,56 @@ test "settings before show, display removal, signal title and native readback" {
     displays().clear()
     assert_eq(displays().length(), 2)
     m.configure(id, Taskbar(false))
+    m.tab(id, MergeAll)
+    m.tab(id, MoveToNewWindow)
+    m.tab(id, Next)
+    m.tab(id, Previous)
+    assert_eq(tabs, [1, 2, 3, 4])
+    let surface = @nb.Color::rgb(15, 23, 42)
+    let rect = @nb.Rect::new(3, 4, 120, 300)
+    let backdrop : @signal_desktop.WindowMaterial = {
+      mac: Sidebar,
+      windows: MicaAlt,
+      dark: false,
+      surface,
+      region: Some(rect),
+    }
+    for
+      bad in [
+        @nb.Rect::new(0, 0, 0, 3),
+        @nb.Rect::new(0, 0, 3, 0.0 / 0.0),
+        @nb.Rect::new(1.0 / 0.0, 0, 3, 1),
+      ] {
+      let refused = try {
+        m.configure(id, Material(Some({ ..backdrop, region: Some(bad), })))
+        false
+      } catch {
+        InvalidSetting => true
+        e => raise e
+      }
+      assert_true(refused)
+    }
+    let palette = scope.signal(false)
+    let enabled = scope.signal(true)
+    let active = m.bind_material(id, scope, () => {
+      if enabled.get() {
+        Some({ ..backdrop, dark: palette.get(), })
+      } else {
+        None
+      }
+    })
+    graph.flush() |> ignore
+    assert_true(active())
+    palette.set(true)
+    graph.flush() |> ignore
+    enabled.set(false)
+    graph.flush() |> ignore
+    assert_false(active())
+    assert_eq(materials, [
+      (1, 4, 0, 0xff2a170fU.to_double(), 3, 300),
+      (1, 4, 1, 0xff2a170fU.to_double(), 3, 300),
+      (0, 0, 0, 0, 0, 0),
+    ])
     // The second screen is left of the primary. Anchor inside its work area.
     for icon in [@nb.Rect::new(-30, 0, 20, 20), @nb.Rect::new(-30, 780, 20, 20)] {
       let screen = m.displays().filter(d => d.bounds.intersect(icon) is Some(_))[0]

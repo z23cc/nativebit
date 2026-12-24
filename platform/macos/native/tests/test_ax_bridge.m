@@ -364,11 +364,23 @@ static void test_ranges(int64_t appH, NbAppContext *app) {
 @end
 
 @interface NbIncoming : NSObject
+@property(nonatomic) NSInteger draggingSequenceNumber;
 @property(nonatomic, strong) NSPasteboard *draggingPasteboard;
 @property(nonatomic) NSDragOperation draggingSourceOperationMask;
 @property(nonatomic) NSPoint draggingLocation;
 @end
 @implementation NbIncoming
+@end
+
+@interface NbCountFiles : NSObject
+@property(nonatomic) int reads;
+@end
+@implementation NbCountFiles
+- (NSArray *)readObjectsForClasses:(NSArray *)classes options:(NSDictionary *)opts {
+  assert(classes.count && opts.count);
+  self.reads++;
+  return @[[NSURL fileURLWithPath:@"/tmp/row.txt" isDirectory:NO]];
+}
 @end
 
 static int leaves;
@@ -380,7 +392,68 @@ static int32_t test_hover(int64_t win,float x,float y,int64_t ptr,int32_t n) {
   return x > 10 && y > 0;
 }
 
+static void test_alpha_output(void) {
+  id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+  if (!dev) { puts("ALPHA_NO_DEVICE"); return; }
+  id<MTLRenderPipelineState> pso = nb_metal_cover_pipeline(dev, YES);
+  assert(pso);
+  MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm_sRGB
+      width:4 height:1 mipmapped:NO];
+  d.storageMode = MTLStorageModeShared;
+  d.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+  id<MTLTexture> src = [dev newTextureWithDescriptor:d], dst = [dev newTextureWithDescriptor:d];
+  uint32_t pixels[] = {0,0x80bcbcbc,0x80000000,0xffabcdef};
+  MTLRegion row = MTLRegionMake2D(0,0,4,1);
+  [src replaceRegion:row mipmapLevel:0 withBytes:pixels bytesPerRow:16];
+  id<MTLCommandBuffer> cb = [[dev newCommandQueue] commandBuffer];
+  MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+  pass.colorAttachments[0].texture = dst;
+  pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+  id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:pass];
+  [enc setRenderPipelineState:pso];
+  NbMaterial m = {};
+  [enc setFragmentBytes:&m length:sizeof(m) atIndex:0];
+  [enc setFragmentTexture:src atIndex:0];
+  [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+  [enc endEncoding];
+  [cb commit];
+  [cb waitUntilCompleted];
+  [dst getBytes:pixels bytesPerRow:16 fromRegion:row mipmapLevel:0];
+  assert(!pixels[0] && pixels[1] == 0x80808080 && pixels[2] == 0x80000000 && pixels[3] == 0xffabcdef);
+  // A solid surface must cover the region exactly and leave the surrounding clear unchanged.
+  uint32_t empty[] = {0,0,0,0};
+  [src replaceRegion:row mipmapLevel:0 withBytes:empty bytesPerRow:16];
+  m = (NbMaterial){.bounds={1,0,3,1},.surface=0xff2a170f,.clear=0xfffcfaf8,.tint=1};
+  cb = [[dev newCommandQueue] commandBuffer];
+  enc = [cb renderCommandEncoderWithDescriptor:pass];
+  [enc setRenderPipelineState:pso];
+  [enc setFragmentBytes:&m length:sizeof(m) atIndex:0];
+  [enc setFragmentTexture:src atIndex:0];
+  [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+  [enc endEncoding];
+  [cb commit];
+  [cb waitUntilCompleted];
+  [dst getBytes:pixels bytesPerRow:16 fromRegion:row mipmapLevel:0];
+  assert(pixels[0] == 0xfff8fafc && pixels[3] == pixels[0]);
+  assert(pixels[1] == 0xff0f172a && pixels[2] == pixels[1]);
+  puts("ALPHA_OK");
+}
+
+@interface NbTabs : NSObject
+@property(nonatomic, getter=isVisible) BOOL visible;
+@property(nonatomic) NSWindowTabbingMode tabbingMode;
+@property(nonatomic,copy) NSString *tabbingIdentifier;
+@property(nonatomic) int actions;
+@end
+@implementation NbTabs
+- (void)mergeAllWindows:(id)sender { (void)sender; self.actions |= 1; }
+- (void)moveTabToNewWindow:(id)sender { (void)sender; self.actions |= 2; }
+- (void)selectNextTab:(id)sender { (void)sender; self.actions |= 4; }
+- (void)selectPreviousTab:(id)sender { (void)sender; self.actions |= 8; }
+@end
+
 static void test_drag_data(void) {
+  test_alpha_output();
   NbAppContext *app = [NbAppContext new];
   NbWindowContext *ctx = [NbWindowContext new];
   ctx.app = app;
@@ -390,9 +463,23 @@ static void test_drag_data(void) {
   ctx.metalView = view;
   view.winCtx = ctx;
   NbIncoming *incoming = [NbIncoming new];
-  incoming.draggingPasteboard = [NSPasteboard pasteboardWithUniqueName];
+  NbTabs *tabs = [NbTabs new];
+  ctx.nsWindow = (id)tabs;
+  app.windows = [@{@1:ctx} mutableCopy];
+  int64_t ah = (int64_t)(__bridge void *)app;
+  double values[14] = {};
+  uint16_t key[] = {'a'};
+  assert(nb_host_window_op(ah,1,19,values,key,1));
+  assert(tabs.tabbingMode == NSWindowTabbingModePreferred && [tabs.tabbingIdentifier isEqual:@"a"]);
+  for (int act=1;act<=4;act++) {
+    values[0] = act;
+    assert(nb_host_window_op(ah,1,20,values,NULL,0));
+  }
+  assert(tabs.actions == 15);
+  ctx.nsWindow = nil;
+  NbCountFiles *files = [NbCountFiles new];
+  incoming.draggingPasteboard = (id)files;
   incoming.draggingSourceOperationMask = NSDragOperationCopy;
-  assert([incoming.draggingPasteboard writeObjects:@[[NSURL fileURLWithPath:@"/tmp/row.txt" isDirectory:NO]]]);
   id<NSDraggingInfo> drag = (id)incoming;
   app.hostCommands = [NSMutableDictionary dictionary];
   app.dispatchLedger = [NSMutableData data];
@@ -403,13 +490,15 @@ static void test_drag_data(void) {
   incoming.draggingLocation = NSMakePoint(2,50);
   assert([view draggingEntered:drag] == NSDragOperationNone);
   incoming.draggingLocation = NSMakePoint(30,50);
-  assert([view draggingUpdated:drag] == NSDragOperationCopy);
+  for (int i = 0; i < 10; ++i) assert([view draggingUpdated:drag] == NSDragOperationCopy);
+  assert(files.reads == 1);
   [view draggingExited:drag];
+  incoming.draggingSequenceNumber++;
   assert(leaves == 1 && [view draggingEntered:drag] == NSDragOperationCopy);
   assert([view performDragOperation:drag]);
   assert([app.hostCommands[@1].strings isEqual:@[@"/tmp/row.txt"]]);
   assert(nb_host_window_set_file_drop(h,0));
-  [incoming.draggingPasteboard releaseGlobally];
+  assert(files.reads == 2);
   NSString *url = @"https://example.org";
   uint16_t chars[32] = {};
   [url getCharacters:chars range:NSMakeRange(0,url.length)];

@@ -20,6 +20,8 @@ pub(all) enum WindowSetting {
   Zoomed(Bool)
   Topmost(Bool)
   AllDesktops(Bool)
+  TabGroup(String?)
+  Material(WindowMaterial?)
   PassThrough(Bool)
   Taskbar(Bool)
 }
@@ -266,14 +268,139 @@ fn SignalWindowManager::apply(
     Zoomed(b) => flag(10, b)
     Topmost(b) => flag(11, b)
     AllDesktops(b) => flag(12, b)
+    TabGroup(Some(name)) => {
+      guard name != "" && !name.contains("\u{0}") else { raise InvalidSetting }
+      19
+    }
+    TabGroup(None) => 19
+    Material(None) => 22
+    Material(Some(m)) => {
+      guard m.surface.a() == 255 else { raise InvalidSetting }
+      v[0] = match m.mac {
+        Sidebar => 1
+        Header => 2
+        Menu => 3
+        Popover => 4
+        HUD => 5
+        UnderWindow => 6
+        Glass => 7
+      }
+      v[1] = match m.windows {
+        Mica => 2
+        MicaAlt => 4
+        Acrylic => 3
+      }
+      v[2] = if m.dark { 1 } else { 0 }
+      v[3] = m.surface.to_uint().to_double()
+      if m.region is Some(r) {
+        guard r.x.abs() <= 1000000 &&
+          r.y.abs() <= 1000000 &&
+          r.w > 0 &&
+          r.h > 0 &&
+          r.w <= 1000000 &&
+          r.h <= 1000000 else {
+          raise InvalidSetting
+        }
+        v[4] = r.x.to_double()
+        v[5] = r.y.to_double()
+        v[6] = r.w.to_double()
+        v[7] = r.h.to_double()
+      }
+      22
+    }
     PassThrough(b) => flag(13, b)
     Taskbar(b) => flag(15, b)
   }
   let text = match option {
-    Title(s) | RepresentedFile(Some(s)) => s
+    Title(s) | RepresentedFile(Some(s)) | TabGroup(Some(s)) => s
     _ => ""
   }
   guard call(id, op, v, text) else { raise Unsupported }
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) enum WindowTabAction {
+  MergeAll
+  MoveToNewWindow
+  Next
+  Previous
+}
+
+///|
+pub(all) enum MacMaterial {
+  Sidebar
+  Header
+  Menu
+  Popover
+  HUD
+  UnderWindow
+  Glass
+}
+
+///|
+pub(all) enum WindowsMaterial {
+  Mica
+  MicaAlt
+  Acrylic
+}
+
+///|
+pub(all) struct WindowMaterial {
+  mac : MacMaterial
+  windows : WindowsMaterial
+  dark : Bool
+  surface : @nb.Color
+  region : @nb.Rect?
+}
+
+///|
+/// Read the returned signal before leaving the background transparent.
+pub fn SignalWindowManager::bind_material(
+  self : SignalWindowManager,
+  id : UInt32,
+  scope : @signal.Scope,
+  read : () -> WindowMaterial?,
+) -> () -> Bool {
+  let active = scope.signal(false)
+  fn clear() {
+    self.configure(id, Material(None)) catch {
+      _ => ()
+    }
+  }
+  scope.effect(() => {
+    let m = read()
+    let ok = try {
+      self.configure(id, Material(m))
+      m is Some(_)
+    } catch {
+      _ => {
+        clear()
+        false
+      }
+    }
+    active.set_if_changed(ok) |> ignore
+  })
+  scope.on_cleanup(clear)
+  () => active.get()
+}
+
+///|
+pub fn SignalWindowManager::tab(
+  self : SignalWindowManager,
+  id : UInt32,
+  action : WindowTabAction,
+) -> Unit raise WindowError {
+  guard self.group.live(id) is Some(_) else { raise WindowClosed }
+  guard self.group.window_port is Some(call) else { raise Unsupported }
+  let v = FixedArray::make(14, 0.0)
+  v[0] = match action {
+    MergeAll => 1
+    MoveToNewWindow => 2
+    Next => 3
+    Previous => 4
+  }
+  guard call(id, 20, v, "") else { raise Unsupported }
 }
 
 ///|

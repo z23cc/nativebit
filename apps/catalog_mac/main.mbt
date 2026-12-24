@@ -17,13 +17,17 @@ fn main {
       dark=@env.get_env_var("NATIVEBIT_CATALOG_DARK") is Some("1"),
       open=@env.get_env_var("NATIVEBIT_CATALOG_OPEN").unwrap_or(""),
     )
-    @mac.run_signal(
-      app.host(),
-      title="NativeBit Catalog",
-      unified_titlebar=true,
-      width=960,
-      height=720,
-    )
+    if @env.args().get(1) == Some("--nb-snapshot") {
+      @mac.run_signal(
+        app.host(),
+        title="NativeBit Catalog",
+        unified_titlebar=true,
+        width=960,
+        height=720,
+      )
+    } else {
+      @mac.run_signal_windows(manager => app.open(manager))
+    }
   }
   run() catch {
     e => {

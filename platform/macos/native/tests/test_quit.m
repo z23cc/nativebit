@@ -97,6 +97,10 @@ int main(void) {
     probe.nsWindow = [[ProbeWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 180)
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
         backing:NSBackingStoreBuffered defer:NO];
+    probe.presentTracker = [NbPresentTracker new];
+    probe.metalView = [NbMetalView new];
+    probe.metalView.wantsLayer = YES;
+    probe.metalView.metalLayer.device = MTLCreateSystemDefaultDevice();
     app.windows[@1] = probe;
     double v[14] = {0};
     assert(nb_host_window_op(h, 0, 0, v, NULL, 0) && v[9] > 0 && v[10]);
@@ -109,6 +113,7 @@ int main(void) {
     assert(nb_host_window_op(h, 1, 1, v, NULL, 0) && fabs(v[8] - 16.0 / 9) < .001);
     v[0] = 1;
     assert(nb_host_window_op(h, 1, 13, v, NULL, 0) && !probe.nsWindow.opaque);
+    assert(probe.presentTracker.alphaPSO && !probe.metalView.metalLayer.opaque);
     assert(nb_host_window_op(h, 1, 11, v, NULL, 0) && probe.nsWindow.level == NSFloatingWindowLevel);
     assert(nb_host_window_op(h, 1, 12, v, NULL, 0) &&
         (probe.nsWindow.collectionBehavior & NSWindowCollectionBehaviorCanJoinAllSpaces));

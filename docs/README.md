@@ -137,7 +137,40 @@ QuickJS 只链接进选择使用它的可执行文件和该包自己的测试。
 
 桌面用 `Topmost(true)` 置顶，macOS 用 `AllDesktops(true)` 加入所有空间。`PassThrough(true)` 将清屏色改为透明，点击穿过已接受帧中透明的空白处。不要给根节点铺满底色。Windows 每帧读回像素，只有透明度为零的区域被挖空，其余像素不与桌面混合。嵌入原生视图时不支持穿透。穷举 `WindowSetting` 的代码需补上这三项。
 
+macOS 普通窗口可在打开时传 `TabGroup(Some("docs"))`，将相同标识的窗口编入原生标签组；传 `TabGroup(None)` 禁止编组。用 `manager.tab(id, MergeAll)` 合并，也可用 `MoveToNewWindow` 拆出当前标签、`Next` 或 `Previous` 切换。其他平台返回 `Unsupported`。穷举 `WindowSetting` 时需补上 `TabGroup`。
+
 默认关闭最后一个窗口后退出。服务可用 `let release = manager.hold()` 保持运行，在界面线程调用 `release()` 或交给服务作用域的 `on_cleanup`。重复释放无效，最后一个持有者释放后若没有窗口就退出，确认退出时忽略持有数。需要从 Dock 重开时，在窗口作用域之外订阅[启动事件](system.md)，收到 `Reopen(false)` 后在 `on_turn` 里调用 `manager.open`。
+
+### 窗口材质
+
+用 `bind_material` 把窗口背景绑定到主题和布局。返回的函数报告材质是否启用。为真时将侧栏背景留空，为假时用主题的实色背景。作用域销毁或回调返回 `None` 时恢复普通窗口。目前仅 macOS 启用材质，其他平台始终返回假。
+
+```mbt
+let active = manager.bind_material(id, scope, () => {
+  let (w, h) = driver.watch_viewport()
+  if w < 640 || h <= 0 { return None }
+  Some({
+    mac: Sidebar, windows: Mica, dark: dark.get(),
+    surface: ui.palette.get().bg_surface,
+    region: Some(@nb.Rect::new(0, 0, 190, h)),
+  })
+})
+```
+
+每个窗口有一个矩形，从内容区左上角按逻辑点量取，`region: None` 覆盖全窗。区域外保留清屏色。应用提供不透明的 `surface`，开启“减少透明度”后直接使用该颜色，切换设置时无需重开窗口。窗口材质不能与透明处穿透或原生子视图同时使用。穷举 `WindowSetting` 需补上 `Material`。
+
+macOS 支持 `Sidebar`、`Header`、`Menu`、`Popover`、`HUD`、`UnderWindow` 和 `Glass`。没有玻璃效果时用 `UnderWindow`。
+
+材质上叠加应用的 `surface`。下表使用默认主题，浅色为 `#0F172A` 文字配 `#F8FAFC` 底色，深色为 `#F1F5F9` 文字配 `#0F172A` 底色。自定义主题也应检查正文至少达到 4.5∶1。
+
+| macOS 七种材质 | 主题 | 底色不透明度 | 最低对比度 |
+| --- | --- | --- | --- |
+| 减少透明度，实测 | 浅 | 100% | 17.21∶1 |
+| 减少透明度，实测 | 深 | 100% | 14.99∶1 |
+| 半透明，按纯黑到纯白的背景估算 | 浅 | 62% | 6.41∶1 |
+| 半透明，按纯黑到纯白的背景估算 | 深 | 88% | 5.39∶1 |
+
+[macOS 测试机](https://github.com/z23cc/nativebit/actions/runs/51639539647)开启了“减少透明度”，七种材质的截图都只测到实色。半透明时暂用保守值，按 sRGB 和线性光两种混合方式估算后取较低值。
 
 ### 系统菜单
 

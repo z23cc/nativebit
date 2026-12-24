@@ -672,6 +672,10 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 @property(nonatomic, assign) uint32_t windowId;
 @property(nonatomic, strong) NSWindow *nsWindow;
 @property(nonatomic) BOOL passThrough;
+@property(nonatomic, strong) NSView *effect;
+@property(nonatomic) NSRect effectRect;
+@property(nonatomic) float tint;
+@property(nonatomic) int effectKind;
 @property(nonatomic, strong) NbMetalView *metalView;
 @property(nonatomic, strong) NSView<NbHostPlane> *plane;
 @property(nonatomic) BOOL replayingViews;
@@ -757,6 +761,9 @@ static void nb_ax_invalidate_window(NbWindowContext *ctx);
 static void nb_ax_flush_deferred_notifications(NbWindowContext *ctx);
 
 @interface NbMetalView : NSView <NSTextInputClient, NSDraggingSource>
+@property(nonatomic) NSInteger fileSequence;
+@property(nonatomic, strong) NSArray<NSString *> *filePaths;
+@property(nonatomic, strong) NSData *fileTypes;
 @property(nonatomic, strong) NSEvent *dragEvent;
 @property(nonatomic) int32_t dragResult;
 @property(nonatomic, weak) NbWindowContext *winCtx;
@@ -1243,6 +1250,8 @@ static NSPoint nb_event_point(NSView *view, NSEvent *event) {
 
 - (void)draggingExited:(id<NSDraggingInfo>)sender {
   (void)sender;
+  self.filePaths = nil;
+  self.fileTypes = nil;
   NbWindowContext *ctx = self.winCtx;
   if (ctx.fileHover) ctx.fileHover((int64_t)(__bridge void *)ctx,0,0,0,0);
   nb_post_wake_if_blocking(ctx.app);
@@ -1254,17 +1263,24 @@ static NSPoint nb_event_point(NSView *view, NSEvent *event) {
       (sender.draggingSourceOperationMask & NSDragOperationCopy) == 0) {
     return NSDragOperationNone;
   }
-  NSDictionary *opts = @{NSPasteboardURLReadingFileURLsOnlyKey : @YES};
-  NSArray *urls = [sender.draggingPasteboard readObjectsForClasses:@[NSURL.class] options:opts];
-  if (!urls.count) return NSDragOperationNone;
-  if (ctx.fileHover) {
-    NSMutableArray *types = [NSMutableArray array];
+  if (!self.filePaths || self.fileSequence != sender.draggingSequenceNumber) {
+    self.fileSequence = sender.draggingSequenceNumber;
+    NSDictionary *opts = @{NSPasteboardURLReadingFileURLsOnlyKey : @YES};
+    NSArray *urls = [sender.draggingPasteboard readObjectsForClasses:@[NSURL.class] options:opts];
+    NSMutableArray *paths = [NSMutableArray array], *types = [NSMutableArray array];
     for (NSURL *url in urls) {
-      if (types.count >= 2 * NB_FILE_DROP_MAX_PATHS) break;
+      if (paths.count >= NB_FILE_DROP_MAX_PATHS) break;
+      if (![url isKindOfClass:NSURL.class] || !url.path.length) { [paths removeAllObjects]; break; }
+      [paths addObject:url.path];
       [types addObject:url.lastPathComponent];
       [types addObject:[UTType typeWithFilenameExtension:url.pathExtension].preferredMIMEType ?: @""];
     }
-    NSData *bytes = [[types componentsJoinedByString:@"\0"] dataUsingEncoding:NSUTF8StringEncoding];
+    self.filePaths = paths;
+    self.fileTypes = [[types componentsJoinedByString:@"\0"] dataUsingEncoding:NSUTF8StringEncoding];
+  }
+  if (!self.filePaths.count) return NSDragOperationNone;
+  if (ctx.fileHover) {
+    NSData *bytes = self.fileTypes;
     nb_post_wake_if_blocking(ctx.app);
     NSPoint pt = [self convertPoint:sender.draggingLocation fromView:nil];
     if (!ctx.fileHover((int64_t)(__bridge void *)ctx, (float)pt.x, (float)pt.y,
@@ -1290,21 +1306,9 @@ static NSPoint nb_event_point(NSView *view, NSEvent *event) {
   if ([self nbFileDropOperation:sender] == NSDragOperationNone || ctx.app == nil) {
     return NO;
   }
-  NSDictionary *opts = @{NSPasteboardURLReadingFileURLsOnlyKey : @YES};
-  NSArray *urls = [sender.draggingPasteboard readObjectsForClasses:@[ [NSURL class] ]
-                                                           options:opts];
-  // One path past the inbox limit is enough for MoonBit to reject an oversized drop.
-  NSMutableArray<NSString *> *paths = [NSMutableArray arrayWithCapacity:NB_FILE_DROP_MAX_PATHS];
-  for (id obj in urls) {
-    if (paths.count >= NB_FILE_DROP_MAX_PATHS) break;
-    if (![obj isKindOfClass:[NSURL class]]) return NO;
-    NSString *path = ((NSURL *)obj).path;
-    if (path.length == 0U) return NO;
-    [paths addObject:path];
-  }
-  if (paths.count == 0U) {
-    return NO;
-  }
+  NSArray *paths = self.filePaths;
+  self.filePaths = nil;
+  self.fileTypes = nil;
   NSPoint pt = [self convertPoint:sender.draggingLocation fromView:nil];
   return nb_ledger_push_host_command(
              ctx.app, NB_HOST_CMD_FILES_DROPPED, ctx.windowId, 0ULL, 0U, (float)pt.x,
@@ -1377,6 +1381,17 @@ static void nb_scene_cursor(NbWindowContext *ctx) {
                       ? self.window.backingScaleFactor
                       : 1.0;
   NSRect bounds = self.bounds;
+  if (ctx.effect) {
+    NSRect r = NSIsEmptyRect(ctx.effectRect) ? bounds : NSIntersectionRect(bounds, ctx.effectRect);
+    ctx.effect.frame = [self convertRect:r toView:self.superview];
+    NbMaterial m = ctx.presentTracker.material;
+    m.bounds[0] = NSMinX(r) * scale;
+    m.bounds[1] = NSMinY(r) * scale;
+    m.bounds[2] = NSMaxX(r) * scale;
+    m.bounds[3] = NSMaxY(r) * scale;
+    m.tint = nb_host_prefers_reduced_transparency() ? 1 : ctx.tint;
+    ctx.presentTracker.material = m;
+  }
   int32_t w_px = (int32_t)llround(bounds.size.width * scale);
   int32_t h_px = (int32_t)llround(bounds.size.height * scale);
   if (w_px < 1) w_px = 1;
@@ -3167,7 +3182,7 @@ NSView<NbHostPlane> *nb_window_plane(int64_t handle) {
 
 BOOL nb_window_install_plane(int64_t handle, NSView<NbHostPlane> *plane) {
   NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)handle;
-  if (!ctx.metalView || ctx.plane || ctx.passThrough || !plane || ctx.nsWindow.visible) return NO;
+  if (!ctx.metalView || ctx.plane || ctx.passThrough || ctx.effect || !plane || ctx.nsWindow.visible) return NO;
   NbMetalView *top = ctx.metalView;
   ctx.plane = plane;
   // The damage cache keys only the packet. Native readiness can change a
@@ -3231,7 +3246,12 @@ int32_t nb_host_window_submit_ext(
     }
     // The window server sees alpha only for drawables actually presented.
     __attribute__((objc_precise_lifetime)) NSMutableData *transparent = nil;
-    if (ctx.passThrough) {
+    if (ctx.effect) {
+      NbMaterial m = ctx.presentTracker.material;
+      memcpy(&m.clear, base_bytes + offsetof(NbFrameHeader, clear_rgba), sizeof(m.clear));
+      ctx.presentTracker.material = m;
+    }
+    if (ctx.passThrough || ctx.effect) {
       transparent = [NSMutableData dataWithBytes:base_bytes length:base_len];
       ((NbFrameHeader *)transparent.mutableBytes)->clear_rgba = 0;
       base_bytes = transparent.bytes;
@@ -5548,8 +5568,12 @@ int32_t nb_host_prefers_reduced_transparency(void) {
                     asked = NO;
                     for (NSWindow *window in NSApp.windows) {
                       if ([window.delegate isKindOfClass:[NbWindowDelegate class]]) {
-                        [((NbWindowDelegate *)window.delegate)
-                                .winCtx.metalView viewDidChangeEffectiveAppearance];
+                        NbWindowContext *win = ((NbWindowDelegate *)window.delegate).winCtx;
+                        if (win.effect) {
+                          win.lastNotifiedMetricsGen = 0;
+                          [win.metalView syncDrawableMetricsAndEmit:YES];
+                        }
+                        [win.metalView viewDidChangeEffectiveAppearance];
                       }
                     }
                   }];
@@ -5730,6 +5754,21 @@ static void nb_outer(NSRect r, double top, double *v) {
   v[2] = r.size.width; v[3] = r.size.height;
 }
 
+static NSView *nb_material_view(int kind) {
+  if (kind == 7) {
+    Class glass = NSClassFromString(@"NSGlassEffectView");
+    if (glass) return [[glass alloc] initWithFrame:NSZeroRect];
+  }
+  static const NSVisualEffectMaterial choices[] = {
+      NSVisualEffectMaterialSidebar, NSVisualEffectMaterialHeaderView, NSVisualEffectMaterialMenu,
+      NSVisualEffectMaterialPopover, NSVisualEffectMaterialHUDWindow, NSVisualEffectMaterialUnderWindowBackground};
+  NSVisualEffectView *view = [NSVisualEffectView new];
+  view.material = choices[MIN(kind, 6) - 1];
+  view.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+  view.state = NSVisualEffectStateActive;
+  return view;
+}
+
 int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, double *v,
                           const uint16_t *text, int32_t len) {
   @autoreleasepool {
@@ -5748,6 +5787,21 @@ int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, double *v,
     if (!w) return 0;
     BOOL on = v[0] != 0;
     switch (op) {
+      case 19:
+        if (ctx.isInspectorPanel || w.visible) return 0;
+        if (len) w.tabbingIdentifier = [NSString stringWithCharacters:text length:len];
+        w.tabbingMode = len ? NSWindowTabbingModePreferred : NSWindowTabbingModeDisallowed;
+        break;
+      case 20:
+        if (ctx.isInspectorPanel || w.tabbingMode == NSWindowTabbingModeDisallowed) return 0;
+        switch ((int)v[0]) {
+          case 1: [w mergeAllWindows:nil]; break;
+          case 2: [w moveTabToNewWindow:nil]; break;
+          case 3: [w selectNextTab:nil]; break;
+          case 4: [w selectPreviousTab:nil]; break;
+          default: return 0;
+        }
+        break;
       case 1: {
         nb_outer(w.frame, NSMaxY(NSScreen.screens.firstObject.frame), v);
         NSSize lo = w.contentMinSize, hi = w.contentMaxSize, ratio = w.contentAspectRatio;
@@ -5788,9 +5842,27 @@ int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, double *v,
                                   : w.collectionBehavior & ~NSWindowCollectionBehaviorCanJoinAllSpaces;
         break;
       case 13:
-        if (ctx.plane) return 0;
-        if (ctx.passThrough == on) return 1;
-        ctx.passThrough = on;
+      case 22:
+        if (ctx.plane || (op == 13 ? ctx.effect != nil : ctx.passThrough)) return 0;
+        if (op == 13 ? ctx.passThrough == on : (!on && !ctx.effect)) return 1;
+        if (op == 22 && on && !(v[0] >= 1 && v[0] <= 7)) return 0;
+        ctx.presentTracker.alphaPSO = on ? ctx.presentTracker.alphaPSO ?:
+            nb_metal_cover_pipeline(ctx.metalView.metalLayer.device, YES) : nil;
+        if (on && !ctx.presentTracker.alphaPSO) return 0;
+        if (!on) ctx.presentTracker.alphaBacking = nil;
+        ctx.passThrough = op == 13 && on;
+        if (op == 22) {
+          if (ctx.effectKind != (int)v[0]) {
+            [ctx.effect removeFromSuperview];
+            ctx.effectKind = (int)v[0];
+            ctx.effect = on ? nb_material_view(ctx.effectKind) : nil;
+            if (on) [ctx.metalView.superview addSubview:ctx.effect positioned:NSWindowBelow relativeTo:ctx.metalView];
+          }
+          ctx.effect.appearance = [NSAppearance appearanceNamed:v[2] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+          ctx.effectRect = NSMakeRect(v[4],v[5],v[6],v[7]);
+          ctx.tint = v[2] ? 0.88f : 0.62f;
+          ctx.presentTracker.material = (NbMaterial){.surface = (uint32_t)v[3]};
+        }
         ctx.metalView.metalLayer.opaque = !on;
         w.opaque = !on;
         w.backgroundColor = on ? NSColor.clearColor : NSColor.windowBackgroundColor;

@@ -1325,7 +1325,7 @@ static BOOL nb_metal_draw_blur(NbAppContext *app, id<MTLCommandBuffer> cb, NbMet
 @implementation NbDamageFrame
 @end
 
-static id<MTLRenderPipelineState> nb_damage_clear_pipeline(id<MTLDevice> device) {
+id<MTLRenderPipelineState> nb_metal_cover_pipeline(id<MTLDevice> device, BOOL alpha) {
   NSString *source = @R"(
 #include <metal_stdlib>
 using namespace metal;
@@ -1337,6 +1337,24 @@ fragment float4 nb_clear_fragment(constant float4 &color [[buffer(0)]]) {
   return color;
 }
 
+// Blend in linear light. Core Animation expects premultiplication after sRGB encoding.
+struct Material { float4 bounds; uint surface, clear; float tint, pad; };
+fragment float4 nb_alpha_fragment(float4 p [[position]], texture2d<float, access::read> image [[texture(0)]],
+                                  constant Material &m [[buffer(0)]]) {
+  float4 c = image.read(uint2(p.xy));
+  if (m.surface && c.a < 1) {
+    bool inside = all(p.xy >= m.bounds.xy) && all(p.xy < m.bounds.zw);
+    uint q = inside ? m.surface : m.clear;
+    float3 rgb = float3(q & 255, (q >> 8) & 255, (q >> 16) & 255) / 255.f;
+    float3 linear = select(pow((rgb + 0.055f) / 1.055f, float3(2.4f)), rgb / 12.92f, rgb <= 0.04045f);
+    c += float4(linear, 1) * ((inside ? m.tint : 1.f) * (1.f - c.a));
+  }
+  if (c.a == 0 || c.a == 1) return c;
+  float3 x = saturate(c.rgb / c.a);
+  float3 s = c.a * select(1.055f * pow(x, float3(1.f / 2.4f)) - 0.055f, 12.92f * x, x <= 0.0031308f);
+  return float4(select(pow((s + 0.055f) / 1.055f, float3(2.4f)), s / 12.92f, s <= 0.04045f), c.a);
+}
+
 )";
   NSError *err = nil;
   id<MTLLibrary> lib = [device newLibraryWithSource:source options:nil error:&err];
@@ -1344,7 +1362,7 @@ fragment float4 nb_clear_fragment(constant float4 &color [[buffer(0)]]) {
   // Replacement, not source-over: transparent clears must erase the old pixels.
   MTLRenderPipelineDescriptor *clear = [[MTLRenderPipelineDescriptor alloc] init];
   clear.vertexFunction = [lib newFunctionWithName:@"nb_cover_vertex"];
-  clear.fragmentFunction = [lib newFunctionWithName:@"nb_clear_fragment"];
+  clear.fragmentFunction = [lib newFunctionWithName:alpha ? @"nb_alpha_fragment" : @"nb_clear_fragment"];
   clear.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm_sRGB;
   return [device newRenderPipelineStateWithDescriptor:clear error:&err];
 }
@@ -1381,7 +1399,7 @@ static NbDamageFrame *nb_prepare_damage(
 
   if (!damage.attempted) {
     damage.attempted = YES;
-    damage.clearPSO = nb_damage_clear_pipeline(output.device);
+    damage.clearPSO = nb_metal_cover_pipeline(output.device, NO);
   }
   if (!damage.clearPSO) return nil;
 
@@ -1430,7 +1448,7 @@ static NbDamageFrame *nb_prepare_damage(
       texture2DDescriptorWithPixelFormat:output.pixelFormat width:output.width
                                  height:output.height mipmapped:NO];
   desc.storageMode = MTLStorageModePrivate;
-  desc.usage = MTLTextureUsageRenderTarget;
+  desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
   next.backing = [output.device newTextureWithDescriptor:desc];
   if (!next.backing) return nil;
   return next;
@@ -2579,7 +2597,21 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
     BOOL partial = !CGRectEqualToRect(region, viewportRect);
     BOOL unchanged = CGRectIsEmpty(region);
     MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
-    rp.colorAttachments[0].texture = candidate.backing ?: colorTexture;
+    id<MTLTexture> scene = candidate.backing;
+    id<MTLRenderPipelineState> alpha = present_tracker.alphaPSO;
+    if (alpha && !scene) {
+      scene = present_tracker.alphaBacking;
+      if (scene.width != colorTexture.width || scene.height != colorTexture.height) {
+        MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:colorTexture.pixelFormat
+            width:colorTexture.width height:colorTexture.height mipmapped:NO];
+        desc.storageMode = MTLStorageModePrivate;
+        desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        scene = [colorTexture.device newTextureWithDescriptor:desc];
+        if (!scene) { abort_result = NB_SUBMIT_RETRY; break; }
+        present_tracker.alphaBacking = scene;
+      }
+    }
+    rp.colorAttachments[0].texture = scene ?: colorTexture;
     rp.colorAttachments[0].loadAction =
         (hdr.flags & 1U) && !partial ? MTLLoadActionClear : MTLLoadActionLoad;
     rp.colorAttachments[0].storeAction = MTLStoreActionStore;
@@ -2627,7 +2659,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
     nb_metal_bind_clips(enc, &clipUniform);
 
     NSArray<NbMetalBlur *> *blurPlan =
-        has_sidecar ? nb_metal_plan_blurs(app, colorTexture, &sc_hdr, entry_base, blurs.shown) : nil;
+        has_sidecar ? nb_metal_plan_blurs(app, rp.colorAttachments[0].texture, &sc_hdr, entry_base, blurs.shown) : nil;
     NSMutableArray<NbMetalBlur *> *blursShown = blurPlan ? [NSMutableArray array] : nil;
     uint32_t blurIdx = 0U;
     uint64_t blursDrawn = 0U;
@@ -3008,7 +3040,18 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
     }
     if (holes && !unchanged) nb_metal_correct_holes(enc, holes, region);
     [enc endEncoding];
-    if (candidate.backing) {
+    if (alpha) {
+      rp.colorAttachments[0].texture = colorTexture;
+      rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+      id<MTLRenderCommandEncoder> resolve = [cb renderCommandEncoderWithDescriptor:rp];
+      if (!resolve) { abort_result = NB_SUBMIT_RETRY; break; }
+      [resolve setRenderPipelineState:alpha];
+      NbMaterial material = present_tracker.material;
+      [resolve setFragmentBytes:&material length:sizeof(material) atIndex:0];
+      [resolve setFragmentTexture:scene atIndex:0];
+      [resolve drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+      [resolve endEncoding];
+    } else if (candidate.backing) {
       id<MTLBlitCommandEncoder> copy = [cb blitCommandEncoder];
       if (!copy) {
         abort_result = NB_SUBMIT_RETRY;

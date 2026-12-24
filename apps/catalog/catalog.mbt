@@ -95,6 +95,7 @@ fn pages() -> Array[Page] {
 ///|
 /// The catalog on a `RuntimeHost`, the app a desktop host runs.
 struct Catalog {
+  mut manager : @signal_desktop.SignalWindowManager?
   spelling : @widgets.SpellPort
   video : @signal.MediaPort
   host : @runtime_abi.RuntimeHost
@@ -139,6 +140,7 @@ pub fn Catalog::load(
     None => all[0].id
   }
   let app : Catalog = {
+    manager: None,
     spelling: spelling.map_or(sample_spelling, make => make(host.driver())),
     video,
     host,
@@ -154,6 +156,22 @@ pub fn Catalog::load(
 ///|
 pub fn Catalog::host(self : Catalog) -> @runtime_abi.RuntimeHost {
   self.host
+}
+
+///|
+pub fn Catalog::open(
+  self : Catalog,
+  manager : @signal_desktop.SignalWindowManager,
+) -> Unit raise {
+  self.manager = Some(manager)
+  manager.open(
+    () => self.host,
+    title="NativeBit Catalog",
+    unified_titlebar=true,
+    width=960,
+    height=720,
+  )
+  |> ignore
 }
 
 ///|
@@ -235,6 +253,23 @@ fn Catalog::build(
     )
   })
   let narrow = owner.memo(() => ui.is_compact(breakpoint))
+  let material = match self.manager {
+    None => () => false
+    Some(manager) =>
+      manager.bind_material(driver.window_id(), owner, () => {
+        let (_, h) = driver.watch_viewport()
+        if narrow.get() || h <= 0 {
+          return None
+        }
+        Some({
+          mac: Sidebar,
+          windows: Mica,
+          dark: dark.get(),
+          surface: ui.palette.get().bg_surface,
+          region: Some(@nb.Rect::new(0, 0, sidebar_pt, h)),
+        })
+      })
+  }
   ui.title_bar(owner, root, 0x434154424152UL, slots => {
     ui.text(owner, slots.center, () => "NativeBit Catalog", size=13.0, color=p => {
       p.text_primary
@@ -244,7 +279,11 @@ fn Catalog::build(
   |> ignore
   let frame = ui.surface(owner, root, key=key_frame, paint=p => {
     ..@engine.PaintStyle::default(),
-    bg: p.bg_surface,
+    bg: if material() {
+      @nb.Color::transparent()
+    } else {
+      p.bg_surface
+    },
   })
   frame.bind_layout(() => {
     ..@engine.LayoutStyle::default().with_w(Pct(100.0)).with_h(Pt(0)),
@@ -333,6 +372,14 @@ fn Catalog::build(
       pad_b: 20.0,
       overflow: Clip,
     })
+    if self.manager is Some(_) {
+      body.bind_paint(() => {
+        Some({
+          ..@engine.PaintStyle::default(),
+          bg: ui.palette.get().bg_surface,
+        })
+      })
+    }
     driver.set_ax_role(body, Some(Group)) |> ignore
     driver.set_ax_label(body, page.title) |> ignore
     (page.build)(demo, sc, body)

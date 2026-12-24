@@ -135,7 +135,7 @@
 | Box shadow | 有 | `PaintStyle.shadows` 最多四层，可内投影、扩张或收缩，见[方块阴影](box-fill.md#方块阴影)和目录第 306 页 |
 | Border | 有 | `Ui::bordered` 支持[四边不同的宽度和颜色、虚线和圆点](box-fill.md#四边边框)，相邻边按斜线分色，见目录第 306 页 |
 | Edge fade、Group opacity | 有 | `bind_group` 将图片或滚动视口先合成再[淡化四边或整体](box-fill.md#边缘渐隐与组透明度)。Web 需启用 `boxEffects`，不嵌套 |
-| Backdrop blur | 有 | `PaintStyle.backdrop_blur_pt` 模糊面板身后的内容，见[背景模糊](box-fill.md#背景模糊)和目录第 306 页。只模糊本窗口的内容，压在宿主视图上时显示纯色，还没有窗口级的系统材质 |
+| Backdrop blur | 有 | `PaintStyle.backdrop_blur_pt` 模糊面板身后的内容，见[背景模糊](box-fill.md#背景模糊)和目录第 306 页。只模糊本窗口的内容，压在宿主视图上时显示纯色。需要系统背景时用[窗口材质](README.md#窗口材质) |
 | Path stroke | 有 | `Ui::strokes` 由宿主直接画直线、三次曲线、虚线和渐细线，自带命中判断，见[线条](strokes.md)和目录第 302 页。端点是平头或圆头，没有填充路径 |
 | Rotation | 有 | `Ui::turn` [旋转或倾斜](turn.md)节点和里面的内容，可带弹簧动画，见目录第 312 页。宿主视图不能转 |
 | Zoom pan、Media viewer | 有 | `Ui::zoom_pan`、`Ui::zoom_controls`、`Ui::media_viewer`，见[图片与画布](images.md#缩放与平移)。任意节点用 `on_pinch` 接收捏合，macOS 还支持双指轻点两次 |
@@ -201,6 +201,8 @@ moon run --target native apps/catalog_mac
 | 测试替身 | 有 | [`@http.fake`](phase7.md#71-http) 记录请求，由测试给出头、正文和结束 |
 | 剪贴板图片与文件 | 有 | [`copy_data` 和 `on_paste_data`](rich-editor.md#复制与粘贴) 读写 PNG 和桌面文件路径，可附文字，上限 64 MiB。Web 文件只读，`ClipData` 穷举匹配需补 `WebFiles` |
 | 窗口与显示器 | 有 | 桌面可改标题、选屏、恢复位置、限制尺寸和宽高比、订阅显示器和窗口状态、置顶和透明处穿透。macOS 可在所有桌面显示。网页支持标题和全屏，见[窗口设置](README.md#窗口设置) |
+| 窗口标签 | 部分 | macOS 普通窗口可按标识[编入原生标签组](README.md#窗口设置)、合并、拆分和切换，Windows 和 Web 没有 |
+| 窗口材质 | 部分 | [跟随主题的全窗或局部背景](README.md#窗口材质)支持 macOS 视觉效果与玻璃。减少透明度时显示应用底色，Windows 还没有 |
 | 网页标题与安全区 | 有 | 运行时标题用 SignalWindow；打包的链接预览文字由 `nativebit.json` 的 `page` 写入 index.html；安全区与键盘边距见 `services/insets`（桌面为 0） |
 | 系统文字大小 | 有 | [`prefs.text_scale`](system.md#窗口偏好) 给出相对默认大小的倍数，应用自己决定哪些字号跟随 |
 | 键盘布局 | 有 | [桌面与 Web](system.md#设备状态)的无修饰键位和布局变化，Web 取决于浏览器支持 |

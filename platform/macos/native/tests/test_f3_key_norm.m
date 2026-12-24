@@ -72,6 +72,7 @@
 @end
 
 @interface NbFakeDraggingInfo : NSObject
+@property(nonatomic) NSInteger draggingSequenceNumber;
 @property(nonatomic, strong) NSPasteboard *draggingPasteboard;
 @property(nonatomic, assign) NSDragOperation draggingSourceOperationMask;
 @property(nonatomic, assign) NSPoint draggingLocation;

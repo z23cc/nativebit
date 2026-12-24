@@ -367,12 +367,17 @@ id<MTLRenderPipelineState> nb_metal_hole_pipeline(id<MTLDevice> device);
 @property(nonatomic, assign) uint64_t drawn;              // since the start
 @end
 
+id<MTLRenderPipelineState> nb_metal_cover_pipeline(id<MTLDevice> device, BOOL alpha);
+typedef struct { float bounds[4]; uint32_t surface, clear; float tint, pad; } NbMaterial;
 @interface NbPresentTracker : NSObject {
 @public
   os_unfair_lock _lock;
   uint64_t _ringNs[NB_PRESENT_RING_CAP];
 }
 @property(nonatomic, assign) const NbMetalHoles *holes;
+@property(nonatomic, strong) id<MTLRenderPipelineState> alphaPSO;
+@property(nonatomic, strong) id<MTLTexture> alphaBacking;
+@property(nonatomic) NbMaterial material;
 @property(nonatomic, assign) uint64_t firstPresentNs;
 @property(nonatomic, assign) uint64_t presentCount;
 @property(nonatomic, strong) NbMetalDamage *damage;

@@ -95,8 +95,8 @@
 | Cursor styles | 有 | `SceneDriver::bind_cursor` 按节点和位置指定 16 种光标，见[鼠标光标](headless.md#鼠标光标)。Windows 没有抓取手形 |
 | Swipe row | 有 | `Ui::swipe_row`，两侧操作，`full_swipe` 打开后滑到底直接执行，每个列表只开一行；行尾“…”菜单给键盘和 AX 同样的操作。用鼠标按住拖动，触控板横向轻扫还不支持 |
 | 绝对定位 | 有 | 子项用 `with_absolute` 脱离排版，按父框内边框定位，支持点数、百分比和局部 `z` 顺序 |
-| 换行排列、单项对齐 | 有 | 布局字段 `flex_wrap`（仅横向）和 `align_self` |
-| Grid layout | 有 | `Ui::grid` 等宽分列，`LayoutStyle::with_grid` 支持固定、比例和内容轨道，`with_span` 跨行跨列 |
+| 换行排列、单项对齐 | 有 | `with_flow(wrap=true, reverse=true)` 支持行列换行和反向排列，`align_self` 设置单项对齐 |
+| Grid layout | 有 | `Ui::grid` 等宽分列，`LayoutStyle::with_grid` 支持固定、比例和内容轨道，`with_span` 跨行跨列，`with_repeat` 自适应列数，`with_cell` 定位，`with_dense` 回填 |
 | Safe area | 部分 | Web 通过 `services/insets` 实时读到安全区，桌面为 0 |
 
 ## 文本与内容
@@ -168,6 +168,10 @@ moon run --target native apps/catalog_mac
 ## 网格布局
 
 `with_absolute(top=Pt(8), end=Pct(5), z=1)` 从父框的内边框起算。百分比的基准未知时按 `Auto` 处理。同侧冲突时 `start`、`end` 优先于 `left`、`right`。两端固定时自动尺寸拉伸。绝对定位项不参与父框测量，随父框裁剪和滚动，可扩大滚动范围。先画普通项，再按 `z` 从小到大绘制，同值按声明顺序。命中取最上层，焦点和辅助功能仍按声明顺序。
+
+`JustifyContent` 新增 `SpaceAround` 和 `SpaceEvenly`，分别让两端留半份和一份间距。`AlignItems` 新增 `Baseline`，横排文字按首行基线对齐，普通盒子取底边。反向排列改变绘制、命中顺序，保留阅读顺序。单写 `flex_wrap` 仍只换行，纵排用 `with_flow(wrap=true)`。
+
+`GridTrack` 新增 `MinMax(80, 2)`，表示至少 80 点并参与 2 份剩余空间的分配。这三个枚举的穷举匹配需要补新分支。`with_repeat(120, Fit)` 按宽度重复等分列，折叠空列及其间距；`Fill` 保留空列。宽度未知先排一列，最小列宽至少一点，至多一万列。`with_cell(column=1, row=0)` 从零计数，先占格再自动排布，列限制在现有列内，行号至多 65535。在网格后调用 `with_dense()` 可回填空位。
 
 `with_grid([Fixed(80), Fraction(1), Content], rows=[Content, Content])` 按行从左到右找下一个放得下的位置，不回填空位。子项用 `with_span(columns=2, rows=2)` 跨格，内部间距计入宽高。跨度最小为一，列跨度最多占满全部列。行跨度可延伸到隐式行，上限为子项数和显式行数中较大的一项，至少允许跨两行，自动增加的行按内容定高。留在树上但不绘制的子项仍占位，移除后腾出位置。
 

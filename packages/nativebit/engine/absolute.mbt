@@ -13,7 +13,6 @@ priv struct Insets {
 ///|
 priv struct Absolute {
   edges : Insets
-  equal : (Insets, Insets) -> Bool
   arrange : (
     Scene,
     Int32,
@@ -43,11 +42,8 @@ pub fn LayoutStyle::with_absolute(
     ..self,
     grid: {
       ..self.grid,
-      absolute: Some({
-        edges,
-        equal: (a, b) => a == b,
-        arrange: arrange_absolute,
-      }),
+      equal: Some(layout_options_equal),
+      absolute: Some({ edges, arrange: arrange_absolute, }),
     },
   }
 }
@@ -75,12 +71,12 @@ fn arrange_absolute(
   let border = @nb.sanitize_float(s.layouts[slot].border_width).max(0)
   let pw = (w - 2 * border).max(0)
   let ph = (h - 2 * border).max(0)
-  let order : Array[Int32] = []
+  let order : Array[Int32] = cache.order.unwrap_or([])
   let floating : Array[(Int32, Int32, Int32)] = []
   for i = s.first_child[slot]; i >= 0; i = s.next_sibling[i] {
     if s.layouts[i].grid.absolute is Some(a) {
       floating.push((a.edges.z, floating.length(), i))
-    } else {
+    } else if cache.order is None {
       order.push(i)
     }
   }

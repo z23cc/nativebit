@@ -40,6 +40,7 @@ pub(all) enum AlignItems {
   Center
   End
   Stretch
+  Baseline
 }
 
 ///|
@@ -59,6 +60,8 @@ pub(all) enum JustifyContent {
   Center
   End
   SpaceBetween
+  SpaceAround
+  SpaceEvenly
 }
 
 ///|

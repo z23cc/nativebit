@@ -10,6 +10,38 @@ fn data_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
     "Release history",
     "Scroll through 5,000 builds by month, or use the arrow keys.",
     body => {
+      let summary = ui.surface(sc, body, layout={
+        ..@engine.LayoutStyle::default()
+        .with_w(Pct(100))
+        .with_repeat(137, Fit)
+        .with_dense(),
+        gap: 8,
+      })
+      for i, label in ["Builds", "Passed", "Skipped"] {
+        let card = ui.surface(
+          sc,
+          summary,
+          layout={
+            ..@engine.LayoutStyle::default()
+            .with_h(Pt(48))
+            .with_flow(reverse=true),
+            direction: Row,
+            align_items: Baseline,
+            justify_content: SpaceEvenly,
+            pad_t: 10,
+          },
+          paint=p => {
+            ..@engine.PaintStyle::default(),
+            bg: p.tone_soft(Accent),
+            radius: @nb.Corners::all(6),
+          },
+        )
+        let count = ["5,000", "3,000", "2,000"][i]
+        ui.text(sc, card, () => label, size=12, color=p => p.text_primary)
+        |> ignore
+        ui.text(sc, card, () => count, size=20, color=p => p.text_primary)
+        |> ignore
+      }
       let area = ui.scroll_area(
         sc,
         body,

@@ -16,16 +16,19 @@
 /// A node qualifies when its own border box is pinned by two absolute `Pt` dimensions, so
 /// `measure_node` provably returns `(clamp(w), clamp(h))` regardless of this node's content:
 /// its contribution to the parent's flex, and therefore every sibling rect, cannot move.
-/// `Text` leaves qualify on the `Pt x Pt` pair alone; containers additionally require
+/// Text metrics still move siblings in a baseline row. Containers additionally require
 /// `overflow is Clip` (so no descendant can visually escape the pinned box) and a recorded
 /// complete placement to re-place against.
 fn Scene::is_relayout_boundary(self : Scene, slot : Int32) -> Bool {
   let st = self.layouts[slot]
-  if !(st.w() is Pt(_)) || !(st.h() is Pt(_)) {
+  // The two low dimension tags are both Pt. Avoid allocating two Dim values on every invalidation.
+  if (st.dim_kinds & 15U) != 5U {
     return false
   }
   if self.kinds[slot] is Text {
-    self.first_child[slot] < 0
+    let parent = self.parents[slot]
+    self.first_child[slot] < 0 &&
+    !(parent >= 0 && self.layouts[parent].align_items is Baseline)
   } else {
     st.overflow is Clip && self.measure_cache[slot].placed_nodes != 0UL
   }

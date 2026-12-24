@@ -5,23 +5,38 @@ pub(all) enum GridTrack {
   Fixed(Float)
   Fraction(Float)
   Content
+  MinMax(Float, Float)
 }
 
 ///|
 /// Immutable snapshot. Only constructing a grid links its solver.
 struct GridStyle {
+  equal : ((GridStyle, GridStyle) -> Bool)?
   tracks : GridSpec?
   absolute : Absolute?
+  reverse : ((Array[Int32]) -> Unit)?
+  column_wrap : Bool
+  col : Int32
+  row : Int32
 }
 
 ///|
-let plain_grid : GridStyle = { tracks: None, absolute: None, }
+let plain_grid : GridStyle = {
+  equal: None,
+  tracks: None,
+  absolute: None,
+  reverse: None,
+  column_wrap: false,
+  col: -1,
+  row: -1,
+}
 
 ///|
 priv struct GridSpec {
+  repeat : GridRepeat?
+  dense : Bool
   columns : Array[GridTrack]
   rows : Array[GridTrack]
-  equal : (GridSpec, GridSpec) -> Bool
   solve : (
     Scene,
     Int32,
@@ -35,14 +50,41 @@ priv struct GridSpec {
 
 ///|
 pub impl Eq for GridStyle with fn equal(a, b) {
+  if physical_equal(a, b) {
+    return true
+  }
+  if a.equal is Some(eq) {
+    eq(a, b)
+  } else {
+    false
+  }
+}
+
+///|
+/// The shared default carries no comparator, keeping extension code out of plain flex apps.
+fn layout_options_equal(a : GridStyle, b : GridStyle) -> Bool {
+  guard b.equal is Some(_) else { return false }
+  if (a.reverse is Some(_)) != (b.reverse is Some(_)) ||
+    a.column_wrap != b.column_wrap ||
+    a.col != b.col ||
+    a.row != b.row {
+    return false
+  }
   match (a.absolute, b.absolute) {
     (None, None) => ()
-    (Some(x), Some(y)) if (x.equal)(x.edges, y.edges) => ()
+    (Some(x), Some(y)) if x.edges == y.edges => ()
     _ => return false
   }
   match (a.tracks, b.tracks) {
     (None, None) => true
-    (Some(a), Some(b)) => (a.equal)(a, b)
+    (Some(a), Some(b)) =>
+      physical_equal(a, b) ||
+      (
+        a.columns == b.columns &&
+        a.rows == b.rows &&
+        a.repeat == b.repeat &&
+        a.dense == b.dense
+      )
     _ => false
   }
 }
@@ -67,18 +109,69 @@ pub fn LayoutStyle::with_grid(
     ..self,
     grid: {
       ..self.grid,
+      equal: Some(layout_options_equal),
       tracks: Some({
+        repeat: None,
+        dense: false,
         columns: if columns.is_empty() {
           [Content]
         } else {
           columns.copy()
         },
         rows: rows.copy(),
-        equal: (a, b) => {
-          physical_equal(a, b) || (a.columns == b.columns && a.rows == b.rows)
-        },
         solve: solve_grid,
       }),
+    },
+  }
+}
+
+///|
+#derive(Eq, Debug)
+pub(all) enum GridRepeat {
+  Fit
+  Fill
+}
+
+///|
+/// Repeat minmax(min_pt, 1fr) across the available width. Fit removes
+/// empty columns and their gaps after placement. Fill retains them.
+pub fn LayoutStyle::with_repeat(
+  self : LayoutStyle,
+  min_pt : Float,
+  mode : GridRepeat,
+  rows~ : Array[GridTrack] = [],
+) -> LayoutStyle {
+  let st = self.with_grid([MinMax(@nb.sanitize_float(min_pt).max(1), 1)], rows~)
+  {
+    ..st,
+    grid: {
+      ..st.grid,
+      tracks: Some({ ..st.grid.tracks.unwrap(), repeat: Some(mode), }),
+    },
+  }
+}
+
+///|
+/// Backfill holes left by earlier spans. Apply after with_grid or with_repeat.
+pub fn LayoutStyle::with_dense(self : LayoutStyle) -> LayoutStyle {
+  guard self.grid.tracks is Some(t) else { return self }
+  { ..self, grid: { ..self.grid, tracks: Some({ ..t, dense: true, }), }, }
+}
+
+///|
+/// Zero-based cell. Span is set separately with with_span.
+pub fn LayoutStyle::with_cell(
+  self : LayoutStyle,
+  column~ : Int32,
+  row~ : Int32,
+) -> LayoutStyle {
+  {
+    ..self,
+    grid: {
+      ..self.grid,
+      equal: Some(layout_options_equal),
+      col: column.max(0),
+      row: row.clamp(min=0, max=65535),
     },
   }
 }
@@ -97,7 +190,7 @@ pub fn LayoutStyle::with_span(
 ///|
 priv struct GridCell {
   slot : Int32
-  col : Int32
+  mut col : Int32
   row : Int32
   cols : Int32
   rows : Int32
@@ -133,9 +226,15 @@ fn grid_axis(
 ) -> Array[Float] {
   let sizes : Array[Float] = []
   let mut weight : Float = 0
+  let mut bounded = false
   for t in tracks {
     match t {
       Fixed(v) => sizes.push(@nb.sanitize_float(v).max(0))
+      MinMax(lo, v) => {
+        bounded = true
+        weight += @nb.sanitize_float(v).max(0)
+        sizes.push(@nb.sanitize_float(lo).max(0))
+      }
       Fraction(v) => {
         weight += @nb.sanitize_float(v).max(0)
         sizes.push(0)
@@ -145,7 +244,7 @@ fn grid_axis(
   }
   let fraction = (i : Int32) => {
     match tracks[i] {
-      Fraction(v) => @nb.sanitize_float(v).max(0)
+      Fraction(v) | MinMax(_, v) => @nb.sanitize_float(v).max(0)
       _ => (0.0 : Float)
     }
   }
@@ -200,7 +299,37 @@ fn grid_axis(
       }
     }
   }
-  if available >= 0 && weight > 0 {
+  if available >= 0 && bounded && weight > 0 {
+    // Freeze tracks whose weighted share falls below their minimum.
+    let mut free = available -
+      gap * Float::from_int((sizes.length() - 1).max(0))
+    let active = Array::makei(sizes.length(), i => fraction(i) > 0)
+    for i, size in sizes {
+      if !active[i] {
+        free -= size
+      }
+    }
+    while weight > 0 {
+      let unit = free.max(0) / weight.max(1)
+      let mut frozen = false
+      for i, size in sizes {
+        if active[i] && size > unit * fraction(i) {
+          active[i] = false
+          free -= size
+          weight -= fraction(i)
+          frozen = true
+        }
+      }
+      if !frozen {
+        for i in 0..<sizes.length() {
+          if active[i] {
+            sizes[i] = unit * fraction(i)
+          }
+        }
+        break
+      }
+    }
+  } else if available >= 0 && weight > 0 {
     let free = (available - track_extent(sizes, 0, sizes.length(), gap)).max(0)
     for i, t in tracks {
       if t is Fraction(v) {
@@ -233,8 +362,17 @@ fn solve_grid(
   let style = scene.layouts[slot]
   guard style.grid.tracks is Some(grid) else { return (0, 0) }
   let gap = @nb.sanitize_float(style.gap).max(0)
-  let n = grid.columns.length()
-  // The cursor never moves backwards, so each column needs only its first free row.
+  let mut columns = grid.columns
+  if grid.repeat is Some(_) && w >= 0 && columns[0] is MinMax(minimum, _) {
+    let count = ((w.to_double() + gap.to_double()) /
+      (minimum.to_double() + gap.to_double()))
+      .floor()
+      .clamp(min=1, max=10000)
+      .to_int()
+    columns = Array::make(count, columns[0])
+  }
+  let n = columns.length()
+  // The sparse cursor only needs each column’s first free row. Fit also tracks which columns are occupied.
   let until = Array::make(n, 0)
   let cells : Array[GridCell] = []
   let mut row = 0
@@ -242,11 +380,36 @@ fn solve_grid(
   let mut height = grid.rows.length()
   let mut child = scene.first_child[slot]
   let mut count = 0
+  let mut positioned = false
   while child >= 0 {
     if scene.layouts[child].grid.absolute is None {
       count += 1
+      if scene.layouts[child].grid.row >= 0 {
+        positioned = true
+      }
     }
     child = scene.next_sibling[child]
+  }
+  // Simple forward grids keep only the frontier. Reserve explicit rectangles
+  // before searching for auto placements, regardless of source order.
+  let occupied : Array[GridCell] = []
+  let complex = positioned || grid.dense
+  let max_span = count.max(grid.rows.length()).max(2)
+  if positioned {
+    for i = scene.first_child[slot]; i >= 0; i = scene.next_sibling[i] {
+      let st = scene.layouts[i]
+      if st.grid.absolute is None && st.grid.row >= 0 {
+        let col = st.grid.col.min(n - 1)
+        occupied.push({
+          slot: i,
+          col,
+          row: st.grid.row,
+          cols: st.column_span.clamp(min=1, max=n - col),
+          rows: st.row_span.clamp(min=1, max=max_span),
+          need: 0,
+        })
+      }
+    }
   }
   child = scene.first_child[slot]
   while child >= 0 {
@@ -258,46 +421,91 @@ fn solve_grid(
       child = scene.next_sibling[child]
       continue
     }
-    let cols = st.column_span.clamp(min=1, max=n)
-    let rows = st.row_span.clamp(
-      min=1,
-      max=count.max(grid.rows.length()).max(2),
-    )
-    while true {
-      if col > n - cols {
+    let fixed = st.grid.row >= 0
+    let start = if fixed { st.grid.col.min(n - 1) } else { 0 }
+    let cols = st.column_span.clamp(min=1, max=n - start)
+    let rows = st.row_span.clamp(min=1, max=max_span)
+    if !fixed {
+      if grid.dense {
         col = 0
-        row += 1
+        row = 0
       }
-      let mut next = col
-      for i in col..<(col + cols) {
-        if until[i] > row {
-          next = i + 1
+      while true {
+        if col > n - cols {
+          col = 0
+          row += 1
         }
+        let mut next = col
+        if complex {
+          for c in occupied {
+            if c.row < row + rows &&
+              row < c.row + c.rows &&
+              c.col < col + cols &&
+              col < c.col + c.cols {
+              next = next.max(c.col + c.cols)
+            }
+          }
+        } else {
+          for i in col..<(col + cols) {
+            if until[i] > row {
+              next = i + 1
+            }
+          }
+        }
+        if next == col {
+          break
+        }
+        col = next
       }
-      if next == col {
+    }
+    let at = if fixed { start } else { col }
+    let line = if fixed { st.grid.row } else { row }
+    for i in at..<(at + cols) {
+      until[i] = line + rows
+    }
+    let cell : GridCell = {
+      slot: child,
+      col: at,
+      row: line,
+      cols,
+      rows,
+      need: 0,
+    }
+    if complex && !fixed {
+      occupied.push(cell)
+    }
+    cells.push(cell)
+    if !fixed {
+      col += cols
+    }
+    height = height.max(line + rows)
+    for i in at..<(at + cols) {
+      if columns[i] is Content ||
+        (w < 0 && columns[i] is (Fraction(_) | MinMax(_, _))) {
+        cell.need = measure(child, -1, avail_h, -1, -1, -1).0
         break
       }
-      col = next
     }
-    for i in col..<(col + cols) {
-      until[i] = row + rows
-    }
-    height = height.max(row + rows)
-    let mut need : Float = 0
-    for i in col..<(col + cols) {
-      if grid.columns[i] is Content || (w < 0 && grid.columns[i] is Fraction(_)) {
-        need = measure(child, -1, avail_h, -1, -1, -1).0
-        break
-      }
-    }
-    cells.push({ slot: child, col, row, cols, rows, need, })
-    col += cols
     child = scene.next_sibling[child]
   }
   if count == 0 {
     return (0, 0)
   }
-  let widths = grid_axis(grid.columns, cells, true, w, gap)
+  if grid.repeat is Some(Fit) {
+    let kept : Array[GridTrack] = []
+    for i in 0..<n {
+      let used = until[i] > 0
+      until[i] = kept.length()
+      if used {
+        kept.push(columns[i])
+      }
+    }
+    for c in cells {
+      c.col = until[c.col]
+    }
+    columns = kept
+  }
+  let widths = grid_axis(columns, cells, true, w, gap)
   let tracks = grid.rows.copy()
   while tracks.length() < height {
     tracks.push(Content)
@@ -308,6 +516,9 @@ fn solve_grid(
   }
   let heights = grid_axis(tracks, cells, false, h, gap)
   if place is Some(put) {
+    if complex {
+      scene.children_y_sorted[slot] = false
+    }
     let xs = grid_offsets(widths, gap)
     let ys = grid_offsets(heights, gap)
     let (pl, _, pt, _, _, _) = box_edges(style)
@@ -317,5 +528,8 @@ fn solve_grid(
       put(c.slot, pl + xs[c.col], pt + ys[c.row], cw, ch, cw, ch)
     }
   }
-  (track_extent(widths, 0, n, gap), track_extent(heights, 0, height, gap))
+  (
+    track_extent(widths, 0, widths.length(), gap),
+    track_extent(heights, 0, height, gap),
+  )
 }

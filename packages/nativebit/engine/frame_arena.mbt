@@ -285,23 +285,23 @@ priv struct MeasureCache2 {
   mut placed_nodes : UInt64
   mut placed_pct_w : Float
   mut placed_pct_h : Float
-  valid0 : Bool
-  wq0 : Int32
-  hq0 : Int32
-  pwq0 : Int32
-  phq0 : Int32
-  fwq0 : Int32
-  out_w0 : Float
-  out_h0 : Float
-  valid1 : Bool
-  wq1 : Int32
-  hq1 : Int32
-  pwq1 : Int32
-  phq1 : Int32
-  fwq1 : Int32
-  out_w1 : Float
-  out_h1 : Float
-  next_evict : Int32
+  mut valid0 : Bool
+  mut wq0 : Int32
+  mut hq0 : Int32
+  mut pwq0 : Int32
+  mut phq0 : Int32
+  mut fwq0 : Int32
+  mut out_w0 : Float
+  mut out_h0 : Float
+  mut valid1 : Bool
+  mut wq1 : Int32
+  mut hq1 : Int32
+  mut pwq1 : Int32
+  mut phq1 : Int32
+  mut fwq1 : Int32
+  mut out_w1 : Float
+  mut out_h1 : Float
+  mut next_evict : Int32
 }
 
 ///|

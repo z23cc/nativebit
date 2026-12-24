@@ -389,34 +389,27 @@ fn Scene::measure_cache_put(
   out_h : Float,
 ) -> Unit {
   let c = self.measure_cache[slot]
+  c.placed_nodes = 0UL
   if !c.valid0 || (c.valid1 && c.next_evict == 0) {
-    self.measure_cache[slot] = {
-      ..c,
-      placed_nodes: 0UL,
-      valid0: true,
-      wq0: wq,
-      hq0: hq,
-      pwq0: pwq,
-      phq0: phq,
-      fwq0: fwq,
-      out_w0: out_w,
-      out_h0: out_h,
-      next_evict: 1,
-    }
+    c.valid0 = true
+    c.wq0 = wq
+    c.hq0 = hq
+    c.pwq0 = pwq
+    c.phq0 = phq
+    c.fwq0 = fwq
+    c.out_w0 = out_w
+    c.out_h0 = out_h
+    c.next_evict = 1
   } else {
-    self.measure_cache[slot] = {
-      ..c,
-      placed_nodes: 0UL,
-      valid1: true,
-      wq1: wq,
-      hq1: hq,
-      pwq1: pwq,
-      phq1: phq,
-      fwq1: fwq,
-      out_w1: out_w,
-      out_h1: out_h,
-      next_evict: 0,
-    }
+    c.valid1 = true
+    c.wq1 = wq
+    c.hq1 = hq
+    c.pwq1 = pwq
+    c.phq1 = phq
+    c.fwq1 = fwq
+    c.out_w1 = out_w
+    c.out_h1 = out_h
+    c.next_evict = 0
   }
 }
 
@@ -674,14 +667,24 @@ fn[T : TextLayoutPort] Scene::layout_sized_root(
 ) -> Unit {
   let st = self.layouts[slot]
   let (mw, mh) = self.measure_node(slot, vw, vh, vw, vh, shaper)
-  let rw = match resolve_dim(st.w(), vw) {
-    Some(w) => clamp_min_max(w, st.min_w(), st.max_w(), vw)
-    None => clamp_min_max(mw, st.min_w(), st.max_w(), vw)
-  }
-  let rh = match resolve_dim(st.h(), vh) {
-    Some(h) => clamp_min_max(h, st.min_h(), st.max_h(), vh)
-    None => clamp_min_max(mh, st.min_h(), st.max_h(), vh)
-  }
+  let rw = clamp_min_max(
+    match resolve_dim(st.w(), vw) {
+      Some(v) => v
+      None => mw
+    },
+    st.min_w(),
+    st.max_w(),
+    vw,
+  )
+  let rh = clamp_min_max(
+    match resolve_dim(st.h(), vh) {
+      Some(v) => v
+      None => mh
+    },
+    st.min_h(),
+    st.max_h(),
+    vh,
+  )
   self.layout_box(slot, 0.0, 0.0, rw, rh, vw, vh, shaper)
 }
 
@@ -874,6 +877,30 @@ fn[T : TextLayoutPort] Scene::layout_box(
 }
 
 ///|
+/// Reverse visual order only. Enable wrapping on either axis. Plain flex_wrap
+/// continues to wrap rows only for existing layouts.
+pub fn LayoutStyle::with_flow(
+  self : LayoutStyle,
+  reverse~ : Bool = false,
+  wrap~ : Bool = self.flex_wrap,
+) -> LayoutStyle {
+  {
+    ..self,
+    flex_wrap: wrap,
+    grid: {
+      ..self.grid,
+      equal: Some(layout_options_equal),
+      reverse: if reverse {
+        Some(xs => xs.rev_in_place())
+      } else {
+        None
+      },
+      column_wrap: wrap,
+    },
+  }
+}
+
+///|
 fn LayoutStyle::alignment(
   self : LayoutStyle,
   parent : LayoutStyle,
@@ -905,7 +932,7 @@ fn[T : TextLayoutPort] Scene::flex_layout(
   let inner_main = if is_row { inner_w } else { inner_h }
   let inner_cross = if is_row { inner_h } else { inner_w }
   let gap = max_f(0, @nb.sanitize_float(st.gap))
-  let wrap = is_row && st.flex_wrap && inner_main >= 0
+  let wrap = (is_row || st.grid.column_wrap) && st.flex_wrap && inner_main >= 0
   let children : Array[Int32] = []
   for c = self.first_child[slot]; c >= 0; c = self.next_sibling[c] {
     if self.layouts[c].grid.absolute is Some(a) {
@@ -952,7 +979,7 @@ fn[T : TextLayoutPort] Scene::flex_layout(
   let mut y_sorted = true
   let mut prev_top = 0.0F
   let mut start = 0
-  let mut line_y = pt
+  let mut line_start = if is_row { pt } else { pl }
   let mut longest = 0.0F
   let mut breadth = 0.0F
   while start < n {
@@ -1027,6 +1054,40 @@ fn[T : TextLayoutPort] Scene::flex_layout(
         line_cross = max_f(line_cross, final_cross[i] + cross_margin[i])
       }
     }
+    let mut baseline = 0.0F
+    if is_row && st.align_items is Baseline {
+      let mut descent = 0.0F
+      for i in start..<end {
+        let child = children[i]
+        let cs = self.layouts[child]
+        if cs.align_self is Auto {
+          let b = if self.kinds[child] is Text {
+            let (_, _, top, _, pad, _) = box_edges(cs)
+            shaper.flow_box(self, child, false)
+            let shape = self.ensure_text_shaped(
+              child,
+              max_f(0, final_main[i] - pad),
+              shaper,
+            )
+            if shape.lines.length() > 0 {
+              top + shape.lines[0].baseline_y_pt
+            } else {
+              final_cross[i]
+            }
+          } else {
+            final_cross[i]
+          }
+          baseline = max_f(baseline, b + @nb.sanitize_float(cs.margin_t))
+          descent = max_f(
+            descent,
+            final_cross[i] - b + @nb.sanitize_float(cs.margin_b),
+          )
+          // Baseline items never stretch, so their cross margin is no longer needed.
+          cross_margin[i] = b
+        }
+      }
+      line_cross = max_f(line_cross, baseline + descent)
+    }
     if !place {
       longest = if start == 0 {
         resolved_main_sum
@@ -1048,12 +1109,15 @@ fn[T : TextLayoutPort] Scene::flex_layout(
       Start => (0.0, 0.0)
       Center => (rem * (0.5 : Float), 0.0)
       End => (rem, 0.0)
-      SpaceBetween =>
-        if n > 1 {
-          (0.0, rem / Float::from_int(n - 1))
-        } else {
-          (0.0, 0.0)
-        }
+      SpaceAround => {
+        let unit = rem / Float::from_int(n)
+        (unit * 0.5, unit)
+      }
+      SpaceEvenly => {
+        let unit = rem / Float::from_int(n + 1)
+        (unit, unit)
+      }
+      SpaceBetween => (0, if n > 1 { rem / Float::from_int(n - 1) } else { 0 })
     }
 
     let mut cursor_main = start_offset
@@ -1093,17 +1157,32 @@ fn[T : TextLayoutPort] Scene::flex_layout(
       let margin_cross_total = if is_row { mt + mb } else { ml + mr }
       let cross_rem = max_f(0.0, inner_cross - cr - margin_cross_total)
       let cross_offset : Float = match align {
+        Baseline =>
+          if is_row {
+            baseline - cross_margin[i]
+          } else {
+            margin_cross_start
+          }
         Start | Stretch => margin_cross_start
         Center => margin_cross_start + cross_rem * (0.5 : Float)
         End => margin_cross_start + cross_rem
       }
-      let (cx, cy, cw, ch_h) = if is_row {
-        (pl + cursor_main + ml, line_y + cross_offset, m, cr)
+      let origin = if is_row { pl } else { pt }
+      let main = if st.grid.reverse is Some(_) {
+        origin + inner_main - cursor_main - m - (if is_row { mr } else { mb })
       } else {
-        (pl + cross_offset, pt + cursor_main + mt, cr, m)
+        origin + cursor_main + (if is_row { ml } else { mt })
+      }
+      let (cx, cy, cw, ch_h) = if is_row {
+        (main, line_start + cross_offset, m, cr)
+      } else {
+        (line_start + cross_offset, main, cr, m)
       }
       self.layout_box(ch, cx, cy, cw, ch_h, child_pct_w, child_pct_h, shaper)
       let placed = self.rects[ch]
+      if placed.y < 0 {
+        self.cull_layout_ordered = false
+      }
       if i > 0 && placed.y < prev_top {
         y_sorted = false
       }
@@ -1115,14 +1194,16 @@ fn[T : TextLayoutPort] Scene::flex_layout(
     }
 
     start = end
-    line_y += inner_cross + gap
+    line_start += inner_cross + gap
   }
 
   if place {
+    if st.grid.reverse is Some(reverse) && n > 0 {
+      reverse(children)
+      self.measure_cache[slot].order = Some(children)
+      y_sorted = false
+    }
     self.children_y_sorted[slot] = y_sorted
-  }
-
-  if place {
     (max_right, max_bottom)
   } else {
     if wrap {

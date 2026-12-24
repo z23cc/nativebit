@@ -577,6 +577,7 @@ pub(all) enum AlignItems {
   Center
   End
   Stretch
+  Baseline
 }
 
 #derive(Eq, @debug.Debug)
@@ -958,6 +959,12 @@ pub fn Glides::on_exit(Self, StableId, Curve) -> Bool
 pub fn Glides::stage(Self, UInt64, (Float, Float), Bool) -> Bool
 pub fn Glides::watch(Self, StableId, Curve, shared? : UInt64) -> Bool
 
+#derive(Eq, @debug.Debug)
+pub(all) enum GridRepeat {
+  Fit
+  Fill
+}
+
 type GridStyle
 pub impl Eq for GridStyle
 pub impl @debug.Debug for GridStyle
@@ -967,6 +974,7 @@ pub(all) enum GridTrack {
   Fixed(Float)
   Fraction(Float)
   Content
+  MinMax(Float, Float)
 }
 
 pub struct HostBox {
@@ -1104,6 +1112,8 @@ pub(all) enum JustifyContent {
   Center
   End
   SpaceBetween
+  SpaceAround
+  SpaceEvenly
 }
 
 #derive(Eq, @debug.Debug)
@@ -1186,6 +1196,9 @@ pub fn LayoutStyle::min_h(Self) -> Dim
 pub fn LayoutStyle::min_w(Self) -> Dim
 pub fn LayoutStyle::w(Self) -> Dim
 pub fn LayoutStyle::with_absolute(Self, top? : Dim, right? : Dim, bottom? : Dim, left? : Dim, start? : Dim, end? : Dim, z? : Int32) -> Self
+pub fn LayoutStyle::with_cell(Self, column~ : Int32, row~ : Int32) -> Self
+pub fn LayoutStyle::with_dense(Self) -> Self
+pub fn LayoutStyle::with_flow(Self, reverse? : Bool, wrap? : Bool) -> Self
 pub fn LayoutStyle::with_grid(Self, Array[GridTrack], rows? : Array[GridTrack]) -> Self
 pub fn LayoutStyle::with_h(Self, Dim) -> Self
 pub fn LayoutStyle::with_inline(Self, WritingDirection, pad_start? : Float, pad_end? : Float, margin_start? : Float, margin_end? : Float) -> Self
@@ -1193,6 +1206,7 @@ pub fn LayoutStyle::with_max_h(Self, Dim) -> Self
 pub fn LayoutStyle::with_max_w(Self, Dim) -> Self
 pub fn LayoutStyle::with_min_h(Self, Dim) -> Self
 pub fn LayoutStyle::with_min_w(Self, Dim) -> Self
+pub fn LayoutStyle::with_repeat(Self, Float, GridRepeat, rows? : Array[GridTrack]) -> Self
 pub fn LayoutStyle::with_span(Self, columns? : Int32, rows? : Int32) -> Self
 pub fn LayoutStyle::with_w(Self, Dim) -> Self
 

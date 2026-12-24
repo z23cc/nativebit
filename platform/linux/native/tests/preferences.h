@@ -1,4 +1,7 @@
+#include <sys/timerfd.h>
 extern "C" {
+int nb_test_clock_fd(int64_t);
+int nb_settings_clock(uint16_t *,int);
 int nb_settings_read(uint16_t *,int);
 int64_t nb_settings_start(int64_t);
 int nb_settings_take(int64_t);
@@ -11,9 +14,36 @@ int nb_tray_take(int64_t,double *);
 }
 
 static void preferences(int64_t app) {
+  auto path=std::string(g_get_home_dir())+"/nb-test-localtime";
+  assert(symlink("/usr/share/zoneinfo/Asia/Tokyo",path.c_str())==0);
+  g_setenv("NB_TEST_LOCALTIME",path.c_str(),true);
   auto watch=nb_settings_start(app);
   assert(watch && nb_settings_take(watch) && !nb_settings_take(watch));
   uint16_t buf[4096];
+  auto zone=[&]{
+    int size=nb_settings_clock(buf,4096);
+    return std::u16string(buf,buf+size);
+  };
+  assert(zone()==u"Asia/Tokyo\n");
+  auto changed=[&]{
+    for(int i=0;i<1000;i++) {
+      g_main_context_iteration(nullptr,false);
+      if(nb_settings_take(watch)==2) return true;
+      g_usleep(1000);
+    }
+    return false;
+  };
+  int fd=nb_test_clock_fd(watch);
+  itimerspec timer={};
+  assert(timerfd_gettime(fd,&timer)==0 && timer.it_value.tv_sec>1000000000);
+  timer.it_value.tv_sec=0;
+  timer.it_value.tv_nsec=1;
+  assert(timerfd_settime(fd,0,&timer,nullptr)==0 && changed());
+  assert(timerfd_gettime(fd,&timer)==0 && timer.it_value.tv_sec>1000000000);
+  assert(symlink("/usr/share/zoneinfo/Europe/Paris",(path+"2").c_str())==0);
+  assert(rename((path+"2").c_str(),path.c_str())==0 && changed());
+  assert(zone()==u"Europe/Paris\n");
+  puts("LINUX_CLOCK_PASS");
   assert(!nb_settings_read(buf,1));
   auto settings=gtk_settings_get_default();
   gboolean initial=FALSE;
@@ -24,6 +54,8 @@ static void preferences(int64_t app) {
   assert(n>=10 && buf[n-3]==(initial ? '1' : '0'));
   g_object_set(settings,"gtk-enable-animations",initial,nullptr);
   nb_settings_stop(watch);
+  unlink(path.c_str());
+  g_unsetenv("NB_TEST_LOCALTIME");
 
   const uint16_t key[]={'t','e','s','t','/','a'};
   const uint8_t data[]={0,127,255,0,17};

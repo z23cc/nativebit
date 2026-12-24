@@ -3,6 +3,7 @@ package "z23cc/nativebit/format"
 
 import {
   "z23cc/nativebit/services/settings",
+  "z23cc/nativebit/signal",
   "z23cc/nativebit/widgets",
 }
 
@@ -13,9 +14,11 @@ pub let en_gb : @widgets.Locale
 
 pub let en_us : @widgets.Locale
 
-pub fn from_window(@settings.Window, packs? : Array[@widgets.Locale]) -> @widgets.Locale
+pub fn from_window(@settings.Window, packs? : Array[@widgets.Locale], clock? : @signal.Memo[@settings.Clock]) -> @widgets.Locale
 
 pub let ja_jp : @widgets.Locale
+
+pub fn relative_time(@widgets.Locale, @signal.Memo[@settings.Clock], Int64, now_ms~ : () -> Int64) -> String
 
 pub fn select(String, Array[@widgets.Locale]) -> @widgets.Locale
 

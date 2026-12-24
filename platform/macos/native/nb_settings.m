@@ -25,17 +25,33 @@ int32_t nb_settings_read(uint16_t *buf, int32_t cap) {
   }
 }
 
+int32_t nb_settings_clock(uint16_t *buf, int32_t cap) {
+  @autoreleasepool {
+    NSDateFormatter *f = [NSDateFormatter new];
+    f.locale = NSLocale.currentLocale;
+    f.dateStyle = NSDateFormatterShortStyle;
+    f.timeStyle = NSDateFormatterNoStyle;
+    NSString *value = [NSString stringWithFormat:@"%@\n%@", NSTimeZone.systemTimeZone.name ?: @"", f.dateFormat ?: @""];
+    if ((NSInteger)value.length > cap) return 0;
+    [value getCharacters:buf range:NSMakeRange(0, value.length)];
+    return (int32_t)value.length;
+  }
+}
+
 @interface NbSettings : NSObject
 @property(nonatomic, weak) NbAppContext *app;
-@property(nonatomic) BOOL dirty;
+@property(nonatomic) BOOL dirty, adjusted;
 @end
 @implementation NbSettings
 - (void)changed:(NSNotification *)note {
-  (void)note;
+
   if (!NSThread.isMainThread) {
-    [self performSelectorOnMainThread:@selector(changed:) withObject:nil waitUntilDone:NO];
+    [self performSelectorOnMainThread:@selector(changed:) withObject:note waitUntilDone:NO];
     return;
   }
+  if ([note.name isEqualToString:NSSystemClockDidChangeNotification] ||
+      [note.name isEqualToString:NSSystemTimeZoneDidChangeNotification] ||
+      [note.name isEqualToString:NSApplicationDidBecomeActiveNotification]) self.adjusted = YES;
   NbAppContext *app = self.app;
   if (app && !self.dirty) {
     self.dirty = YES;
@@ -49,7 +65,8 @@ int64_t nb_settings_start(int64_t handle) {
     NbSettings *s = [NbSettings new];
     s.app = (__bridge NbAppContext *)(void *)(uintptr_t)handle;
     s.dirty = YES;
-    for (NSString *name in @[NSCurrentLocaleDidChangeNotification, NSApplicationDidBecomeActiveNotification,
+    for (NSString *name in @[NSSystemClockDidChangeNotification, NSSystemTimeZoneDidChangeNotification,
+                            NSCurrentLocaleDidChangeNotification, NSApplicationDidBecomeActiveNotification,
                             NSUserDefaultsDidChangeNotification]) {
       [NSNotificationCenter.defaultCenter addObserver:s selector:@selector(changed:) name:name object:nil];
     }
@@ -61,7 +78,8 @@ int64_t nb_settings_start(int64_t handle) {
 
 int32_t nb_settings_take(int64_t handle) {
   NbSettings *s = (__bridge NbSettings *)(void *)(uintptr_t)handle;
-  BOOL dirty = s.dirty;
+  int dirty = s.adjusted ? 2 : s.dirty;
+  s.adjusted = NO;
   s.dirty = NO;
   return dirty;
 }

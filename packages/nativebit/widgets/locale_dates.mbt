@@ -1,6 +1,9 @@
 ///|
 // Year, month and day positions in the same short form used for editing.
 fn Locale::order(self : Locale) -> (Int32, Int32, Int32, String) {
+  if self.short_date is Some((y, m, d, sep, _, _)) {
+    return (y, m, d, sep)
+  }
   if self.pack is Some(_) {
     let sep = self.item("sep")
     return match self.item("order") {
@@ -65,8 +68,16 @@ pub fn Locale::date(
     let (year, month, date, sep) = self.order()
     let parts = ["", "", ""]
     parts[year] = y
-    parts[month] = m
-    parts[date] = day
+    parts[month] = if self.short_date is Some((_, _, _, _, true, _)) {
+      d.month.to_string()
+    } else {
+      m
+    }
+    parts[date] = if self.short_date is Some((_, _, _, _, _, true)) {
+      d.day.to_string()
+    } else {
+      day
+    }
     return if self.pack is Some(_) {
       self.localize(parts.join(sep))
     } else {
@@ -87,7 +98,7 @@ pub fn Locale::date(
   if self.language == "de" {
     return "\{d.day}. \{month} \{y}"
   }
-  if self.order().2 == 0 {
+  if self.region != "US" && self.region != "CA" {
     "\{d.day} \{month} \{y}"
   } else {
     "\{month} \{d.day}, \{y}"
@@ -237,4 +248,38 @@ pub fn Locale::relative(
     "zh-Hans" => "\{n}\{name}后"
     _ => "\{n}\{name}後"
   }
+}
+
+///|
+/// Apply a numeric host pattern when display and parsing can share it.
+/// A year always has four digits so every CalendarDate round trips.
+pub fn Locale::with_short_date(self : Locale, pattern : String) -> Locale {
+  guard pattern.length() <= 128 else { return self }
+  let text = normalize_digits(pattern.replace_all(old="'", new=""))
+  for sep in ["/", ".", "-", " "] {
+    let fields = text.split(sep).to_array()
+    if fields.length() != 3 {
+      continue
+    }
+    let mut year = -1
+    let mut month = -1
+    let mut day = -1
+    for i, f in fields {
+      match f {
+        "y" | "yy" | "yyyy" => year = i
+        "M" | "MM" => month = i
+        "d" | "dd" => day = i
+        _ => ()
+      }
+    }
+    if year >= 0 && month >= 0 && day >= 0 {
+      return {
+        ..self,
+        short_date: Some(
+          (year, month, day, sep, fields[month] == "M", fields[day] == "d"),
+        ),
+      }
+    }
+  }
+  self
 }

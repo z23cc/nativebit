@@ -783,6 +783,7 @@ pub fn Locale::span(Self, Int32, SpanUnit, numeric? : Bool) -> String
 pub fn Locale::table(String, String) -> Self
 pub fn Locale::time(Self, TimeOfDay, seconds? : Bool, hour12? : Bool) -> String
 pub fn Locale::weekday(Self, CalendarDate) -> String
+pub fn Locale::with_short_date(Self, String) -> Self
 
 pub struct LogView {
   finder : TextFinder

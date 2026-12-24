@@ -20,13 +20,21 @@ fn Snapshot::copy(self : Snapshot) -> Snapshot {
 /// One source per host. A test can publish snapshots without an adapter.
 struct Source {
   mut current : Snapshot
+  mut clock : Clock
+  clocks : Map[Int32, (Clock) -> Unit]
   mut serial : Int32
   listeners : Map[Int32, (Snapshot) -> Unit]
 }
 
 ///|
 pub fn Source::new(initial : Snapshot) -> Source {
-  { current: initial.copy(), serial: 0, listeners: {}, }
+  {
+    clock: { revision: 0, zone: None, short_date_pattern: None, },
+    clocks: {},
+    current: initial.copy(),
+    serial: 0,
+    listeners: {},
+  }
 }
 
 ///|
@@ -119,5 +127,86 @@ pub fn decode(raw : String) -> Snapshot? {
     text_scale: percent.to_double() / 100,
     reduced_motion: motion == "1",
     increased_contrast: contrast == "1",
+  })
+}
+
+///|
+/// Unsupported device preferences are absent. Patterns use the host's syntax.
+#derive(Eq, Debug)
+pub struct Clock {
+  revision : Int32
+  zone : String?
+  short_date_pattern : String?
+}
+
+///|
+/// Observe clock adjustments and zone/pattern changes as one value.
+pub fn Source::clock(self : Source, sc : @signal.Scope) -> @signal.Memo[Clock] {
+  let signal = sc.signal(self.clock)
+  self.serial += 1
+  let key = self.serial
+  self.clocks[key] = v => signal.set(v)
+  sc.on_cleanup(() => self.clocks.remove(key))
+  sc.memo(() => signal.get())
+}
+
+///|
+/// Adapters and fakes supply the IANA name, a newline and the raw short date pattern.
+pub fn Source::publish_clock(
+  self : Source,
+  raw : String,
+  adjusted~ : Bool = false,
+) -> Unit {
+  guard raw.split_once("\n") is Some((name, pattern)) else { return }
+  let zone = if name.is_empty() { None } else { Some(name.to_owned()) }
+  let short_date_pattern = if pattern.is_empty() {
+    None
+  } else {
+    Some(pattern.to_owned())
+  }
+  if !adjusted &&
+    zone == self.clock.zone &&
+    short_date_pattern == self.clock.short_date_pattern {
+    return
+  }
+  self.clock = { zone, short_date_pattern, revision: self.clock.revision + 1, }
+  for key in self.clocks.keys().to_array() {
+    if self.clocks.get(key) is Some(f) {
+      f(self.clock)
+    }
+  }
+}
+
+///|
+/// Fire once at an absolute Unix millisecond deadline. Re-read the wall
+/// clock on each revision and on timer delivery, including a backward jump.
+pub fn Source::deadline(
+  self : Source,
+  sc : @signal.Scope,
+  driver : @signal.SceneDriver,
+  at_ms : Int64,
+  now_ms~ : () -> Int64,
+  fire : () -> Unit,
+) -> Unit {
+  let owner = sc.child()
+  let clock = self.clock(owner)
+  let mut arm : () -> Unit = () => ()
+  let timer = driver.timer(owner, () => arm())
+  arm = () => {
+    let now = now_ms()
+    if now >= at_ms {
+      owner.dispose()
+      fire()
+    } else {
+      timer.start(
+        (at_ms.to_double() - now.to_double())
+        .clamp(min=1.0, max=2147483647.0)
+        .to_int(),
+      )
+    }
+  }
+  owner.effect(() => {
+    clock.get() |> ignore
+    arm()
   })
 }

@@ -54,6 +54,7 @@
 | Time field | 有 | `time_field`，时、分、秒与上下午分段编辑 |
 | 地区格式 | 有 | [按需导入的地区格式](language.md#按需导入的地区格式)，日历和输入框共用 Locale |
 | IANA 时区 | 有 | [系统时区和固定 TZif 数据](language.md#指定时区)，反查区分不存在和重复的钟面时间 |
+| 设备时钟 | 有 | [时区名、短日期模式及绝对期限](system.md#设备时钟和绝对期限)。用户短日期模式限 macOS 和 Windows |
 | Multi-select、Tags | 有 | `multi_select`、`tag`、`tag_group`。标签按宽度多行排布，字段随之长高；`max_lines` 限制行数，超出的合入“+N”。方向键按阅读顺序走标签，RTL 镜像 |
 | Shortcut input | 有 | `shortcut_input`、`chord_label` |
 | Range slider | 有 | `range_slider`，双滑块不交叉，可设最小间距 |

@@ -102,3 +102,13 @@ test "regional overrides are resolved together" {
   assert_eq(@es.locale.list(["a", "b", "c"]), "a, b y c")
   assert_eq(@tr.locale.percent(0.5), "%50")
 }
+
+///|
+test "short date override retains localized digits and long date" {
+  let date = @widgets.CalendarDate::new(2026, 12, 4).unwrap()
+  let ar = @ar.locale.with_short_date("yyyy.MM.dd")
+  assert_eq(ar.date(date), "٢٠٢٦.١٢.٠٤")
+  assert_true(ar.parse_date(ar.date(date)) == Some(date))
+  assert_eq(ar.date(date, style=Long), @ar.locale.date(date, style=Long))
+  assert_eq(@es.locale.with_short_date("bad").date(date), @es.locale.date(date))
+}

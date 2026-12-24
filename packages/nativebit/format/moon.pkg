@@ -1,15 +1,11 @@
 import {
   "z23cc/nativebit/widgets",
   "z23cc/nativebit/services/settings",
+  "z23cc/nativebit/signal",
 }
 
 import {
-  "z23cc/nativebit/signal",
-} for "wbtest"
-
-import {
   "z23cc/nativebit/engine",
-  "z23cc/nativebit/signal",
   "z23cc/nativebit/format/es",
   "z23cc/nativebit/format/fr",
   "z23cc/nativebit/format/pt",

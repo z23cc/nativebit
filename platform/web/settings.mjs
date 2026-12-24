@@ -8,6 +8,13 @@ export function connectSettings({ canvas, wake }) {
   sample.style.cssText = "position:absolute;top:0;left:0;display:block;visibility:hidden;pointer-events:none;font-size:medium;width:1em;height:0";
   doc.body.appendChild(sample);
   let pending = false, stopped = false, refresh;
+  const skew = () => (view.Date || Date).now() - (view.performance || performance).now();
+  let previous = skew();
+  function clock() {
+    const current = skew(), adjusted = Math.abs(current - previous) > 250;
+    previous = current;
+    return +adjusted + (new view.Intl.DateTimeFormat().resolvedOptions().timeZone || "") + "\n";
+  }
   function change() {
     if (!stopped && !pending) { pending = true; wake(); }
   }
@@ -29,7 +36,7 @@ export function connectSettings({ canvas, wake }) {
       +motion.matches, +(contrast.matches || forced.matches)].join("\n");
   }
   return {
-    imports: { settings_read: read, settings_register(f) { refresh = f; } },
+    imports: { settings_read: read, settings_clock: clock, settings_register(f) { refresh = f; } },
     beforeStep() { if (pending) { pending = false; refresh?.(); } },
     dispose() {
       stopped = true;

@@ -5,6 +5,7 @@ pub struct Locale {
   region : String
   hour24 : Bool
   first_day : Int32
+  priv short_date : (Int32, Int32, Int32, String, Bool, Bool)?
   priv pack : Map[String, String]?
 }
 
@@ -43,6 +44,7 @@ pub fn Locale::new(
   {
     language,
     pack: None,
+    short_date: None,
     region: area.to_upper(),
     first_day,
     hour24: hour24.unwrap_or(

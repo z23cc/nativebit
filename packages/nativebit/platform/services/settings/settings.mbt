@@ -20,6 +20,24 @@ fn snapshot() -> @api.Snapshot? {
 }
 
 ///|
+#borrow(buf)
+extern "C" fn clock_read(buf : Bytes, cap : Int32) -> Int32 = "nb_settings_clock"
+
+///|
+fn refresh_clock(source : @api.Source, adjusted : Bool) -> Unit {
+  let buf = Bytes::make(4096, 0)
+  let n = clock_read(buf, 2048)
+  source.publish_clock(
+    if n > 0 && n <= 2048 {
+      @utf16.decode_lossy(buf[:n * 2], endianness=Little)
+    } else {
+      "\n"
+    },
+    adjusted~,
+  )
+}
+
+///|
 pub struct Session {
   source : @api.Source
   priv mut attached : Bool
@@ -27,7 +45,11 @@ pub struct Session {
 
 ///|
 pub fn Session::new() -> Session? {
-  snapshot().map(s => { source: @api.Source::new(s), attached: false, })
+  snapshot().map(s => {
+    let source = @api.Source::new(s)
+    refresh_clock(source, false)
+    { source, attached: false, }
+  })
 }
 
 ///|
@@ -38,8 +60,13 @@ pub fn Session::attach(self : Session, app : Int64) -> (() -> Unit, () -> Unit) 
   self.attached = true
   let mut live = true
   let drain = () => {
-    if live && take(h) != 0 && snapshot() is Some(next) {
-      self.source.publish(next)
+    guard live else { return }
+    let change = take(h)
+    if change != 0 {
+      refresh_clock(self.source, change == 2)
+      if snapshot() is Some(next) {
+        self.source.publish(next)
+      }
     }
   }
   drain()

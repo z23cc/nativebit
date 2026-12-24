@@ -33,6 +33,7 @@ extern "C" void nb_links_send(int64_t, int32_t, int, const char16_t *, int);
 extern "C" int nb_notify_init(const char16_t *, int);
 extern "C" int nb_indicate(int64_t, uint32_t, int, int);
 
+extern "C" int32_t nb_settings_clock(uint16_t *, int32_t);
 extern "C" int32_t nb_settings_read(uint16_t *, int32_t);
 extern "C" int64_t nb_settings_start(int64_t);
 extern "C" int32_t nb_settings_take(int64_t);
@@ -46,6 +47,28 @@ static void settings(int64_t app) {
   assert(!nb_settings_read(buf, 1));
   int n = nb_settings_read(buf, 32768);
   assert(n > 0 && n <= 32768 && std::count(buf, buf + n, 10) == 6);
+  assert(!nb_settings_clock(buf, 1));
+  n = nb_settings_clock(buf, 32768);
+  assert(n > 1 && n <= 32768);
+  auto split = std::find(buf, buf + n, 10);
+  assert(split < buf + n - 1);
+#ifdef _WIN32
+  wchar_t date[256];
+  int size = GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_SSHORTDATE, date, 256);
+  assert(size == buf + n - split && std::equal(split + 1, buf + n, date));
+#else
+  @autoreleasepool {
+    NSDateFormatter *date = [NSDateFormatter new];
+    date.locale = NSLocale.currentLocale;
+    date.dateStyle = NSDateFormatterShortStyle;
+    auto name = [NSString stringWithCharacters:buf length:split-buf];
+    auto pattern = [NSString stringWithCharacters:split+1 length:buf+n-split-1];
+    assert([name isEqualToString:NSTimeZone.systemTimeZone.name]);
+    assert([pattern isEqualToString:date.dateFormat]);
+    [NSNotificationCenter.defaultCenter postNotificationName:NSSystemClockDidChangeNotification object:nil];
+    assert(nb_settings_take(handle) == 2 && !nb_settings_take(handle));
+  }
+#endif
   nb_settings_stop(handle);
 }
 

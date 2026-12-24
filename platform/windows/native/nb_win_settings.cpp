@@ -51,10 +51,33 @@ extern "C" int64_t nb_settings_start(int64_t handle) {
 }
 extern "C" int32_t nb_settings_take(int64_t handle) {
   auto *app = reinterpret_cast<NbWinAppContext *>(handle);
-  bool changed = app->settings_dirty;
+  int changed = app->clock_dirty ? 2 : app->settings_dirty;
+  app->clock_dirty = false;
   app->settings_dirty = false;
   return changed;
 }
 extern "C" void nb_settings_stop(int64_t handle) {
   reinterpret_cast<NbWinAppContext *>(handle)->watch_settings = false;
+}
+
+extern "C" int32_t nb_settings_clock(uint16_t *buf, int32_t cap) {
+  std::wstring zone;
+  DYNAMIC_TIME_ZONE_INFORMATION tz = {};
+  static HMODULE dll = LoadLibraryExW(L"icu.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  if (dll) {
+    using Convert = int (__cdecl *)(const wchar_t*, int, const char*, wchar_t*, int, int*);
+    Convert convert = nullptr;
+    static auto entry = GetProcAddress(dll, "ucal_getTimeZoneIDForWindowsID");
+    std::memcpy(&convert, &entry, sizeof(convert));
+    if (convert && GetDynamicTimeZoneInformation(&tz) != TIME_ZONE_ID_INVALID) {
+      wchar_t id[512];
+      int err = 0;
+      int n = convert(tz.TimeZoneKeyName, -1, nullptr, id, 512, &err);
+      if (err <= 0 && n > 0 && n < 512) zone.assign(id, n);
+    }
+  }
+  auto text = zone + L"\n" + info(LOCALE_SSHORTDATE);
+  if (cap < 0 || text.size() > static_cast<size_t>(cap)) return 0;
+  std::memcpy(buf, text.data(), text.size() * sizeof(wchar_t));
+  return static_cast<int32_t>(text.size());
 }

@@ -1,12 +1,46 @@
+#include <sys/timerfd.h>
+#include <glib-unix.h>
 namespace {
+static const char *zone_link() {
+#ifdef NB_LINUX_TEST
+  if (const char *p=g_getenv("NB_TEST_LOCALTIME")) return p;
+#endif
+  return "/etc/localtime";
+}
 struct SettingsWatch {
   App *app;
   GtkSettings *settings;
-  bool pending=true;
+  bool pending=true,adjusted=false;
+  int timer=-1;
+  guint source=0;
+  GFileMonitor *monitor=nullptr;
+  void changed() {
+    pending=adjusted=true;
+    app->ledger.frame=true;
+  }
+  bool arm() {
+    // A distant absolute expiry lets a discontinuity cancel the wait.
+    itimerspec t={};
+    t.it_value.tv_sec=INT64_C(8000000000);
+    return timerfd_settime(timer,TFD_TIMER_ABSTIME|TFD_TIMER_CANCEL_ON_SET,&t,nullptr)==0;
+  }
 };
 }
 
 extern "C" {
+int nb_settings_clock(uint16_t *out,int cap) {
+  char path[PATH_MAX];
+  std::string zone;
+  const char *root="/usr/share/zoneinfo/";
+  if (realpath(zone_link(),path) && g_str_has_prefix(path,root)) zone=path+strlen(root);
+  auto value=utf16((zone+"\n").c_str());
+  if (cap<1 || value.size()>unsigned(cap)) return 0;
+  std::copy(value.begin(),value.end(),out);
+  return value.size();
+}
+#ifdef NB_LINUX_TEST
+int nb_test_clock_fd(int64_t h) {return reinterpret_cast<SettingsWatch *>(h)->timer;}
+#endif
 int nb_settings_read(uint16_t *out,int cap) {
   if (!out || cap<1) return 0;
   std::string tags,region;
@@ -50,6 +84,22 @@ int64_t nb_settings_start(int64_t h) {
   auto s=gtk_settings_get_default();
   if (!s || !h) return 0;
   auto w=new SettingsWatch{application(h),s};
+  w->timer=timerfd_create(CLOCK_REALTIME,TFD_CLOEXEC|TFD_NONBLOCK);
+  if (w->timer>=0 && w->arm()) {
+    w->source=g_unix_fd_add(w->timer,GIOCondition(G_IO_IN|G_IO_ERR),+[](int fd,GIOCondition,gpointer data)->gboolean {
+      auto watch=static_cast<SettingsWatch *>(data);
+      uint64_t n;
+      if (read(fd,&n,sizeof n)>0 || errno==ECANCELED) watch->changed();
+      if (watch->arm()) return G_SOURCE_CONTINUE;
+      watch->source=0;
+      return G_SOURCE_REMOVE;
+    },w);
+  }
+  auto file=g_file_new_for_path(zone_link());
+  w->monitor=g_file_monitor_file(file,G_FILE_MONITOR_WATCH_MOVES,nullptr,nullptr);
+  g_object_unref(file);
+  auto zone=+[](GFileMonitor *,GFile *,GFile *,GFileMonitorEvent,SettingsWatch *watch){watch->changed();};
+  if (w->monitor) g_signal_connect(w->monitor,"changed",G_CALLBACK(zone),w);
   auto changed=+[](GtkSettings *,GParamSpec *,SettingsWatch *watch) {
     watch->pending=true;
     watch->app->ledger.frame=true;
@@ -62,12 +112,21 @@ int nb_settings_take(int64_t h) {
   auto w=reinterpret_cast<SettingsWatch *>(h);
   if (!w || !w->pending) return 0;
   w->pending=false;
-  return 1;
+  int result=w->adjusted ? 2 : 1;
+  w->adjusted=false;
+  return result;
 }
 void nb_settings_stop(int64_t h) {
   auto w=reinterpret_cast<SettingsWatch *>(h);
   if (!w) return;
   g_signal_handlers_disconnect_by_data(w->settings,w);
+  if (w->source) g_source_remove(w->source);
+  if (w->timer>=0) close(w->timer);
+  if (w->monitor) {
+    g_signal_handlers_disconnect_by_data(w->monitor,w);
+    g_file_monitor_cancel(w->monitor);
+    g_object_unref(w->monitor);
+  }
   delete w;
 }
 

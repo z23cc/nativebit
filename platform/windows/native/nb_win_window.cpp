@@ -828,8 +828,9 @@ LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   }
   if (msg == WM_MOUSEACTIVATE && nb_extra(win).panel) return MA_NOACTIVATE;
   if (msg == WM_FONTCHANGE) nb_win_fonts_changed();
-  if (win->app->watch_settings && (msg == WM_SETTINGCHANGE ||
+  if (win->app->watch_settings && (msg == WM_TIMECHANGE || msg == WM_SETTINGCHANGE ||
       msg == WM_THEMECHANGED || (msg == WM_ACTIVATEAPP && wp))) {
+    if (msg == WM_TIMECHANGE || msg == WM_ACTIVATEAPP) win->app->clock_dirty = true;
     win->app->settings_dirty = true;
     win->app->service_ready.store(true);
     nb_win_ledger_wake_ui(win->app);

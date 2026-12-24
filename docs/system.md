@@ -294,3 +294,22 @@ macOS 按系统的「查询与数据检测器」设置处理用力点按或三�
 在创建窗口之前调用 `launch.start`，按启动事件的接入方式监听 `Arrival.Search(id)`，即使应用此前没有运行，队列也保留该事件直到第一次监听。打开前按当前账号重新检查访问权限。
 
 Linux 手柄使用 evdev。仅活动窗口监听时读取有 BTN_GAMEPAD 的设备，权限不足的设备不显示。按键按位置映射，摇杆死区由共享层应用一次。震动需可写且支持 FF_RUMBLE。实体手柄和震动未实测。
+
+### 设备时钟和绝对期限
+
+在现有 `services/settings` 的 `source` 上调用 `source.clock(scope)`，从同一个
+`Memo[Clock]` 读取 `revision`、IANA 时区名 `zone` 和用户短日期格式
+`short_date_pattern`。不能取得的值为 `None`。macOS 返回 NSDateFormatter
+的短日期模式，Windows 返回含用户覆盖的 LOCALE_SSHORTDATE；两者语法不同，
+不能直接互换。Windows 用系统 ICU 把 Windows 区名映射到代表性的 IANA 区名。
+Linux 根据 /etc/localtime 的链接读系统名，若只复制了数据文件则没有名称。
+Linux 和浏览器不提供用户短日期模式。
+
+`source.deadline(scope, driver, due_ms, now_ms=read_wall_clock, fire)`
+以 Unix 毫秒安排一次回调。由应用提供当前墙钟，不能传帧时间。系统调钟、
+时区或日期模式改变、桌面窗口重新激活（macOS、Windows）后重新计算剩余时间。
+浏览器在焦点或可见性等设置事件上比较墙钟与单调钟，偏差超过 250 毫秒才报告调钟。
+Linux 用 timerfd 检测跳变，监听 localtime 替换。无空闲轮询。期限已过时在
+下一次图更新或计时器回调中执行一次，窗口隐藏时遵守窗口计时器的暂停规则。
+销毁作用域即取消。夏令时换挡不改变 Unix 时间，固定的本地会议时刻应先按
+[时区规则](language.md#指定时区)处理缺口和重复的小时。

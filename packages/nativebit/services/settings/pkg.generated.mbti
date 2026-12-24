@@ -14,6 +14,13 @@ pub fn decode(String) -> Snapshot?
 
 // Types and methods
 #derive(Eq, @debug.Debug)
+pub struct Clock {
+  revision : Int32
+  zone : String?
+  short_date_pattern : String?
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct Snapshot {
   languages : Array[String]
   region : String
@@ -26,8 +33,11 @@ pub(all) struct Snapshot {
 
 type Source
 pub fn Source::changes(Self) -> @services.Events[Snapshot]
+pub fn Source::clock(Self, @signal.Scope) -> @signal.Memo[Clock]
+pub fn Source::deadline(Self, @signal.Scope, @signal.SceneDriver, Int64, now_ms~ : () -> Int64, () -> Unit) -> Unit
 pub fn Source::new(Snapshot) -> Self
 pub fn Source::publish(Self, Snapshot) -> Unit
+pub fn Source::publish_clock(Self, String, adjusted? : Bool) -> Unit
 pub fn Source::snapshot(Self) -> Snapshot
 pub fn Source::watch(Self, @signal.Scope) -> Window
 

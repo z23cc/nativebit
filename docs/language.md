@@ -191,3 +191,15 @@ POSIX 固定偏移、M 规则，不支持闰秒表或 J、年内日数规则。�
 浏览器用 Intl longOffset，两者反查时取钟面值及前后两天的偏移再逐一验证，
 可能遗漏两天内连续切换产生的短暂偏移。系统数据库版本可能不同。名称不合法、
 未知时区、平台或规则不支持、文件损坏、时间越界均为 `ZoneError`。
+
+窗口时区名和系统短日期模式由 [设备时钟](system.md#设备时钟和绝对期限)
+提供。用 `let clock = source.clock(scope)` 取得信号，传入
+`@format.from_window(window, packs=[@es.locale], clock~)` 可让输入框跟随系统短日期。
+也可用 `locale.with_short_date(pattern)`。支持数字年、月、日和相同的分隔符
+（点、斜杠、连字符或空格）；单个 M 或 d 不补零，年份始终四位，避免两位年歧义。
+月份名称、纪年等模式仍用地区默认值。短日期的显示和解析共用顺序和分隔符，
+长日期和本地数字不受影响。
+
+在响应式文本内用 `@format.relative_time(locale, clock, due_ms, now_ms=read_wall_clock)`。
+系统调钟后立即重新计算，绝对差值按秒、分钟、小时或满 24 小时的天数截断；
+需要随时间自然流逝刷新时，由应用在 `now_ms` 中读取相应频率的信号。

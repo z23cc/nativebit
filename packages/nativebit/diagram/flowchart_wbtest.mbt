@@ -25,7 +25,7 @@ fn Graph::summary(self : Graph) -> String {
       Flag => "flag"
       Slanted(a, b, c, d) =>
         [a, b, c, d].map(x => if x > 0 { "1" } else { "0" }).join("")
-      Mark(word) => word
+      Mark(word) | Outline(word) | Symbol(word, _, _, _) => word
     }
     let parent = if n.parent < 0 { "" } else { "@\{n.parent}" }
     "\{shape}:\{n.label}\{parent}"
@@ -106,7 +106,10 @@ test "a directive ends at a semicolon outside its quotes" {
   assert_eq(summary(text), "box:A box:B box:C 0->1 1->2")
   let inner = "graph;subgraph S;direction LR;A;end;subgraph T u;B;end;A-->B"
   assert_eq(summary(inner), "group:S box:A@0 group:T u box:B@2 1->3")
-  assert_true(refused("graph;A-->B;style A fill:red;C@{ shape: rect }"))
+  assert_eq(
+    summary("graph;A-->B;style A fill:red;C@{ shape: rect }"),
+    "box:A box:B box:C 0->1",
+  )
   let titles = "graph\nsubgraph \"P [one]; x\"\nend\nsubgraph \"a b\" [\"c;d\"]\nend\nsubgraph Tom &amp; Jerry\nend"
   assert_eq(
     summary(titles),
@@ -128,11 +131,11 @@ test "bad or incomplete diagrams are refused as a whole" {
   assert_true(refused("sequenceDiagram\nA-->B"))
   for
     body in [
-      "A[foo (bar)]", "A[foo", "subgraph S\nA", "A; end", "A@{ shape: rect }", "subgraph S\nA\nend\nS --> A",
-      "subgraph S [hello)\nA\nend", "subgraph S (hello}\nA\nend", "subgraph S {hello]\nA\nend",
-      "subgraph \"a b\" [c)\nA\nend", "subgraph a \"b\"\nA\nend", "subgraph Step #35;1\nA\nend",
-      "subgraph S#35;1\nA\nend", "subgraph [c]\nA\nend", "A[\"#ne;\"]", "A[\"&copy;\"]",
-      "A -->|#fff;| B", "A-->B\n%%{init: {\nB-->C",
+      "A[foo (bar)]", "A[foo", "subgraph S\nA", "A; end", "A@{ shape: unknown }",
+      "subgraph S\nA\nend\nS --> A", "subgraph S [hello)\nA\nend", "subgraph S (hello}\nA\nend",
+      "subgraph S {hello]\nA\nend", "subgraph \"a b\" [c)\nA\nend", "subgraph a \"b\"\nA\nend",
+      "subgraph Step #35;1\nA\nend", "subgraph S#35;1\nA\nend", "subgraph [c]\nA\nend",
+      "A[\"#ne;\"]", "A[\"&copy;\"]", "A -->|#fff;| B", "A-->B\n%%{init: {\nB-->C",
     ] {
     assert_true(refused("graph\n" + body), msg=body)
   }

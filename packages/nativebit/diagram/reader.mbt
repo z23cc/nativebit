@@ -186,10 +186,17 @@ fn bare(text : StringView) -> String raise Refused {
 /// none: there, only `<br>` and entities mean anything. `Refused` for an entity that is not known.
 fn clean(text : StringView, plain~ : Bool = false) -> String raise Refused {
   let mut text = text.trim(chars=" \n\t")
-  let mut is_markdown = false
   if !plain && text is ['`', .. inner, '`'] {
-    text = inner
-    is_markdown = true
+    guard inner.length() <= max_label else { raise Refused }
+    let lines = inner
+      .split("\n")
+      .map(s => {
+        match @markdown.parse(s.to_owned()).blocks {
+          [Paragraph(spans)] => @markdown.plain_text(spans)
+          _ => s.to_owned()
+        }
+      })
+    text = lines.join("\n")[:]
   }
   let r : Reader = { text: text.to_array(), at: 0, }
   let out = StringBuilder()
@@ -199,9 +206,6 @@ fn clean(text : StringView, plain~ : Bool = false) -> String raise Refused {
     r.at += 1
     if !plain && c == '\\' && r.take("n") {
       out.write_char('\n')
-      continue
-    }
-    if is_markdown && c == '*' {
       continue
     }
     if c == '<' {

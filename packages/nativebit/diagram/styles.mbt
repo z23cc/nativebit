@@ -282,10 +282,19 @@ fn Ink::draw(
   if self.fill is Some(color) && shape is (Slanted(_) | Flag) {
     fill_sides(b, shape.corners(b), color, out)
   }
+  let first_stroke = out.length()
   if !node.group {
     shape.draw(b, self.palette(p), out)
   }
   guard self.dash is Some((dash, gap)) else { return }
+  if !node.group &&
+    shape is (Outline(_) | Symbol(_)) &&
+    !(shape is Outline("double" | "lined" | "pane" | "div" | "tag")) {
+    for i, s in @engine.dash_route(out[first_stroke:], dash, gap) {
+      out[first_stroke + i] = s
+    }
+    return
+  }
   let n = if node.group { 0 } else { shape.corners(b).length() }
   if n > 0 {
     let first = out.length() - n
@@ -307,7 +316,7 @@ fn Ink::draw(
   } else {
     match shape {
       Round | Cylinder => 10.0
-      Stadium | Circle | Mark("start" | "end") => b.h / 2
+      Stadium | Circle | Outline("double") | Mark("start" | "end") => b.h / 2
       Mark(_) => 2.0
       _ => 4.0
     }

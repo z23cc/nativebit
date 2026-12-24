@@ -12,6 +12,8 @@ priv enum Shape {
   /// and bottom left.
   Slanted(Double, Double, Double, Double)
   Flag
+  Outline(String)
+  Symbol(String, Double, Double, Bool)
   /// A state without a name, by its word in Mermaid: `choice`, `fork` or `join`, or else `start` or
   /// `end`.
   Mark(String)
@@ -181,6 +183,12 @@ fn read_flowchart(r : Reader) -> Graph raise Refused {
     guard r.is_done() else { raise Refused }
   }
   g.check()
+  for n in g.nodes {
+    n.label = flow_label(n.label)
+  }
+  for i, e in g.edges {
+    g.edges[i] = { ..e, label: flow_label(e.label), }
+  }
   g
 }
 
@@ -290,6 +298,10 @@ fn Graph::read_nodes(self : Graph, r : Reader) -> Array[Int32] raise Refused {
         self.nodes[i].shape = same[k].2
         break
       }
+    }
+    r.blanks()
+    if r.take("@{") {
+      r.attributes(self.nodes[i])
     }
     self.styles.suffix(id, r)
     r.blanks()

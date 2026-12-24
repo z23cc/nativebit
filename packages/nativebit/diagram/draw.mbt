@@ -16,6 +16,12 @@ fn Shape::around(self : Shape, w : Double, h : Double) -> (Double, Double) {
     }
     // Its text takes two thirds of its width and a third of its height.
     Diamond => ((w + 16) * 1.5, h * 3)
+    Symbol(_, x, y, _) => (wide.max(x), high + y)
+    Outline("tri" | "flip") => (wide * 2, high * 2)
+    Outline("das") => (wide + 34, high + 12)
+    Outline("double") => Circle.around(w + 10, h + 10)
+    Outline("docs" | "stack") => (wide + 12, high + 18)
+    Outline(_) => (wide + 14, high + 14)
     Cylinder => (wide, high + 8)
     Subroutine => (wide + 12, high)
     Rect | Round => (wide, high)
@@ -67,6 +73,26 @@ fn Shape::draw(
   p : @widgets.Palette,
   out : Array[@engine.Stroke],
 ) -> Unit {
+  match self {
+    Outline(name) => return outline(name, b, p.text_muted, out)
+    Symbol(name, w, h, top) =>
+      return symbol(
+        name,
+        Box::{
+          x: b.x + (b.w - w) / 2,
+          y: if top {
+            b.y + b.h - h
+          } else {
+            b.y
+          },
+          w,
+          h,
+        },
+        p.text_muted,
+        out,
+      )
+    _ => ()
+  }
   let color = p.text_muted
   let line = (a : (Double, Double), b : (Double, Double)) => {
     out.push(
@@ -126,9 +152,9 @@ fn Shape::paint(
   b : Box,
 ) -> @engine.PaintStyle {
   let radius = match self {
-    Rect | Subroutine => 4.0
+    Rect | Subroutine | Outline("lined" | "pane" | "div" | "tag") => 4.0
     Round | Cylinder => 10.0
-    Stadium | Circle | Mark("start" | "end") => b.h / 2
+    Stadium | Circle | Outline("double") | Mark("start" | "end") => b.h / 2
     Mark("fork" | "join") => 2.0
     _ => return @engine.PaintStyle::default()
   }
@@ -410,7 +436,15 @@ fn Graph::diagram(
       } else {
         b.y + b.h / 2
       }
-      (b.x + b.w / 2, y)
+      let x = b.x + b.w / 2
+      match nodes[i].shape {
+        Symbol(_, _, h, top) => (x, if top { y - h / 2 } else { y + h / 2 })
+        Outline("tri") => (x, y + b.h / 4)
+        Outline("flip") => (x, y - b.h / 4)
+        Outline("stack" | "docs") => (x - 5, y + 3)
+        Outline("div" | "pane" | "disk" | "slope") => (x, y + 6)
+        _ => (x, y)
+      }
     })
     for i, route in routes {
       if i >= edges.length() || named[i] >= 0 {

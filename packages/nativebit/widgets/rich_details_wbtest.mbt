@@ -1,6 +1,6 @@
 ///|
 /// Details with the summary "sum" and the blocks "in" and "ner", between "ab" and "cd".
-let details_text = "ab\n\n<details><summary>sum</summary><p>in</p><p>ner</p></details>\n\ncd"
+let details_text = "ab\n\n<details><summary>sum</summary>\n\nin\n\nner\n\n</details>\n\ncd"
 
 ///|
 /// The rows that have nodes, each with its arrow and its room above.
@@ -134,9 +134,9 @@ test "an undo opens what it changed, and what a peer writes leaves them closed" 
 ///|
 test "an undo in closed details far away brings the caret into sight" {
   let cells = Array::makei(8, k => "<td>cell \{k}</td>").join("")
-  let lines = Array::makei(40, i => "<p>line \{i}</p>").join("")
+  let lines = Array::makei(40, i => "line \{i}\n\n").join("")
   let page = RichPage(
-    "<details><summary>sum</summary>\{lines}<table><tr>\{cells}</tr></table></details>\n\n" +
+    "<details><summary>sum</summary>\n\n\{lines}<table><tr>\{cells}</tr></table>\n\n</details>\n\n" +
     "after\n\n".repeat(60),
     height=200.0,
   )
@@ -173,7 +173,7 @@ test "an undo in closed details far away brings the caret into sight" {
 ///|
 test "details in details, and at the end of the document" {
   let page = RichPage(
-    "<details><summary>a</summary><details><summary>b</summary><p>c</p></details><p>d</p></details>",
+    "<details><summary>a</summary>\n\n<details><summary>b</summary>\n\nc\n\n</details>\n\nd\n\n</details>",
   )
   let bottom = () => {
     page.editor.view.unwrap().rows.read(
@@ -220,7 +220,7 @@ test "a document that is read starts with closed details, which open" {
 
 ///|
 test "a screen reader has a button that says whether details are open" {
-  let page = RichPage("\{details_text}\n\n<details><hr></details>")
+  let page = RichPage("\{details_text}\n\n<details>\n\n---\n\n</details>")
   let { driver, .. } = page
   let buttons = () => {
     page.told().filter(node => node.0 == 27).map(node => node.3)

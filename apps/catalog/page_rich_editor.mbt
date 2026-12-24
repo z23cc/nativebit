@@ -57,13 +57,25 @@ let editor_tables : String =
 
 ///|
 let editor_details : String =
-  #|<details><summary><b>Can I change my order?</b></summary>
-  #|<p>Yes, until it is packed. Open the order and choose <i>Edit</i>.</p>
-  #|<ul><li>The price is worked out again.</li><li>The address can change, too.</li></ul>
-  #|<details><summary>What if it is packed already?</summary><p>Send it back within 30 days.</p></details>
+  #|<details><summary>**Can I change my order?**</summary>
+  #|
+  #|Yes, until it is packed. Open the order and choose *Edit*.
+  #|
+  #|- The price is worked out again.
+  #|- The address can change, too.
+  #|
+  #|<details><summary>What if it is packed already?</summary>
+  #|
+  #|Send it back within 30 days.
+  #|
+  #|</details>
   #|</details>
   #|
-  #|<details><summary>发票可以重新开具吗？</summary><p>可以，每个订单一次。</p></details>
+  #|<details><summary>发票可以重新开具吗？</summary>
+  #|
+  #|可以，每个订单一次。
+  #|
+  #|</details>
 
 ///|
 fn rich_editor_page(

@@ -5,36 +5,47 @@
 /// a space. A style that ends at a space takes it out, and where Markdown has no way to change the
 /// style within a word, the text around has only the styles that go through whole words. A table loses
 /// the widths of its columns. One without a header, or with a line break or `\|` in code in a cell, is
-/// HTML, and so are details with all that is in them.
+/// HTML. Details are the tags of HTML with Markdown in between.
 pub fn write_markdown(slice : Slice) -> String {
   let blocks = slice.to_blocks()
-  let details = blocks.take_details()
   blocks.drop_empty()
   let outline = blocks.outline(0, blocks.list.length())
   let out = StringBuilder()
+  let put = (before : String, line : String) => {
+    // No spaces at the end of an empty line.
+    if line.is_empty() {
+      out.write_view(before.trim_end())
+    } else {
+      out.write_string(before)
+      out.write_string(line)
+    }
+    out.write_char('\n')
+  }
   // For each open level what comes before a line in it.
   let mut open : Array[String] = []
   // Whether the list that an item is in at each level has ")" behind its numbers.
   let mut paren : Array[Bool] = []
+  // Ends the details that block `i` is the last of, but for those in the first `kept` levels.
+  let close = (i : Int32, kept : Int32) => {
+    for d = open.length() - 1; d >= kept; d = d - 1 {
+      if outline[i][d].level is Fold(_) {
+        let before = open[:d].join("")
+        put(before, "")
+        put(before, "</details>")
+      }
+    }
+  }
   for i, block in blocks.list {
     let levels = outline[i]
     let kept = if i > 0 { shared(blocks.list[i - 1], block) } else { 0 }
+    close(i - 1, kept)
     let before = [..open[:kept]]
     let parens = [..paren[:kept]]
-    let put = (before : String, line : String) => {
-      // No spaces at the end of an empty line.
-      if line.is_empty() {
-        out.write_view(before.trim_end())
-      } else {
-        out.write_string(before)
-        out.write_string(line)
-      }
-      out.write_char('\n')
-    }
     if i > 0 && !is_tight(blocks.list[i - 1], block, levels, kept) {
       put(before.join(""), "")
     }
     let mut first = before.join("")
+    let mut lines = markdown_lines(block)
     for d in kept..<levels.length() {
       let was = if d == kept && i > 0 {
         outline[i - 1].get(d).map(one => one.level)
@@ -42,7 +53,8 @@ pub fn write_markdown(slice : Slice) -> String {
         None
       }
       let (mark, rest, is_paren) = match levels[d].level {
-        Quote(_) | Fold(_) => ("> ", "> ", false)
+        Quote(_) => ("> ", "> ", false)
+        Fold(_) => ("<details>", "", false)
         Item(_, Bullet) => ("- ", "  ", false)
         Item(_, Task(done)) =>
           (if done { "- [x] " } else { "- [ ] " }, "  ", false)
@@ -70,6 +82,14 @@ pub fn write_markdown(slice : Slice) -> String {
         put(first + mark, "")
         first = before.join("")
         put(first, "")
+      } else if levels[d].level is Fold(_) {
+        put(first, mark)
+        first = before.join("")
+        if d + 1 == levels.length() && markdown_summary(block) is Some(text) {
+          lines = ["<summary>\{text}</summary>"]
+        } else {
+          put(first, "")
+        }
       } else {
         first += mark
       }
@@ -77,52 +97,32 @@ pub fn write_markdown(slice : Slice) -> String {
     open = before
     paren = parens
     let rest = open.join("")
-    let lines = match details.get(block.id) {
-      Some(html) => [html]
-      None => markdown_lines(block)
-    }
     for k, line in lines {
       put(if k == 0 { first } else { rest }, line)
     }
   }
+  close(blocks.list.length() - 1, 0)
   out.to_string()
 }
 
 ///|
-/// Puts one block in place of all of each details, which Markdown has only as HTML. That HTML, on one
-/// line, by the id of the block.
-fn Blocks::take_details(self : Blocks) -> Map[UInt64, String] {
-  let html : Map[UInt64, String] = Map([])
-  let kept = []
-  let mut i = 0
-  while i < self.list.length() {
-    let block = self.list[i]
-    guard block.levels.search_by(level => level is Fold(_)) is Some(depth) else {
-      kept.push(block)
-      i += 1
-      continue
-    }
-    let end = self.end_of(i, depth)
-    let blocks = self.list[i:end].map(block => {
-      ..block,
-      levels: ReadOnlyArray::from_array(block.levels[depth:]),
-    })
-    html[block.id] = write_html({
-      ..no_slice,
-      blocks: ReadOnlyArray::from_array(blocks),
-    }).replace_all(old="\n", new="&#10;")
-    let levels = ReadOnlyArray::from_array(block.levels[:depth])
-    kept.push({ ..block, levels, body: Divider, })
-    i = end
+/// The text of a block between the tags of a summary, which have to be on one line. `None` when it
+/// cannot be there. Then it is the first block behind the tag of the details.
+fn markdown_summary(block : Block) -> String? {
+  guard block.body is Paragraph(text) && !text.text.contains_char('\n') else {
+    return None
   }
-  self.list.clear()
-  self.list.append(kept)
-  html
+  if is_blank(text.text) {
+    return Some("&#32;")
+  }
+  Some(markdown_inlines(text, one_line=true)).filter(text => {
+    !text.contains("</summary>")
+  })
 }
 
 ///|
 /// Takes out the paragraphs without text, which no Markdown says. One that is all of an item or
-/// a quote stays.
+/// a quote stays, and so does a summary.
 fn Blocks::drop_empty(self : Blocks) -> Unit {
   let list = self.list
   let empty = (i : Int32) => {
@@ -137,7 +137,11 @@ fn Blocks::drop_empty(self : Blocks) -> Unit {
     let depth = block.levels.length() - 1
     let alone = depth >= 0 &&
       (i == 0 || shared(list[i - 1], block) <= depth) &&
-      (i + 1 == list.length() || shared(block, list[i + 1]) <= depth)
+      (
+        i + 1 == list.length() ||
+        shared(block, list[i + 1]) <= depth ||
+        block.levels[depth] is Fold(_)
+      )
     if !empty(i) || alone {
       kept.push(block)
     }
@@ -162,7 +166,10 @@ fn is_tight(
   guard before.body is Paragraph(text) &&
     !is_blank(text.text) &&
     !(block.body is Paragraph(text) && is_blank(text.text)) &&
-    kept < levels.length() else {
+    kept < levels.length() &&
+    // Behind a tag of HTML there is an empty line.
+    !(before.levels.last() is Some(Fold(_))) &&
+    !before.levels[kept:].iter().any(level => level is Fold(_)) else {
     return false
   }
   // It starts a list in the text of the item before, where only some may.

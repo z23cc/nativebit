@@ -416,13 +416,11 @@ fn as_markdown(document : Document) -> Document {
   let blocks = document.blocks
     .iter()
     .map(block => {
-      let in_details = block.levels.iter().any(level => level is Fold(_))
       let body : Body = match block.body {
         Paragraph(text) | Heading(_, text) as body =>
-          body.with_inlines(text_of(text, in_details))
-        Picture(_) as body if in_details => body
+          body.with_inlines(text_of(text, false))
         Table(table) => {
-          let is_html = in_details || markdown_lines(block).length() == 1
+          let is_html = markdown_lines(block).length() == 1
           let table = each_text(table, text => text_of(text, is_html))
           let columns = table.columns
             .iter()
@@ -764,26 +762,96 @@ test "details from elsewhere" {
     ),
     "▾ ## |a\n  b\n▾ ",
   )
-  // Markdown has them where nothing in them is an empty line.
-  let markdown = "x\n\n- <details>\n  <summary>S</summary>\n  a *b*\n  </details>\n- c\n"
-  assert_eq(
-    drawn(read_markdown(markdown).document),
-    "|x\n- ▾ S\n    a *b*\n- c",
-  )
-  // A form with empty lines and Markdown in it stays text.
-  let apart = "<details>\n<summary>S</summary>\n\na\n\n</details>\n"
-  assert_true(
-    read_markdown(apart).document.blocks.iter().all(b => b.levels.is_empty()),
-  )
-  // Empty lines in code do not end them.
-  let code = Block::new(Code("", "a\n\n```\nb"), levels=[Fold(7UL)])
+  // What is in them is Markdown, with empty lines or without.
+  let markdown = "x\n\n- <details open>\n  <summary>S *t*</summary>\n  a *b*\n  </details>\n- c\n"
+  let there = "|x\n- ▾ S {i:t}\n    a {i:b}\n- c"
+  assert_eq(drawn(read_markdown(markdown).document), there)
+  let apart = markdown.replace_all(old="</summary>", new="</summary>\n")
+  assert_eq(drawn(read_markdown(apart).document), there)
+  let table = "<details>\n\n# h\n\n<table><tr><td>a<br>b</table>\n\n</details>\n"
+  assert_eq(drawn(read_markdown(table).document), "▾ # |h\n  (a\nb)")
+}
+
+///|
+test "details in Markdown are as on a page of GitHub" {
+  let within = (body : Body, levels : Array[Level]) => Block::new(body, levels~)
+  let words = (text : String) => Body::Paragraph(Inlines::new(text))
   let document = Document::new([
-    Block::new(Paragraph(Inlines::new("s")), levels=[Fold(7UL)]),
-    code,
-    Block::new(Paragraph(Inlines::new("t"))),
+    within(words("s"), [Fold(7UL)]),
+    within(words("a"), [Fold(7UL), Item(8UL, Bullet)]),
+    within(words("b"), [Fold(7UL), Item(9UL, Bullet)]),
+    within(Heading(H2, Inlines::new("c")), [
+      Fold(7UL),
+      Item(9UL, Bullet),
+      Fold(10UL),
+    ]),
+    within(Code("", "a\n\n</details>\nb"), [
+      Fold(7UL),
+      Item(9UL, Bullet),
+      Fold(10UL),
+    ]),
+    within(words("t"), []),
   ])
-  let again = markdown_of(document)
-  assert_eq(again.split("\n").count(), 4)
-  assert_eq(seen(read_markdown(again).document), seen(document))
-  assert_eq(write_text(document.to_slice()), "s\na\n\n```\nb\nt")
+  let markdown = markdown_of(document)
+  assert_eq(
+    markdown,
+    (
+      #|<details>
+      #|<summary>s</summary>
+      #|
+      #|- a
+      #|- b
+      #|
+      #|  <details>
+      #|
+      #|  ## c
+      #|
+      #|  ```
+      #|  a
+      #|
+      #|  </details>
+      #|  b
+      #|  ```
+      #|
+      #|  </details>
+      #|
+      #|</details>
+      #|
+      #|t
+      #|
+    ),
+  )
+  assert_eq(seen(read_markdown(markdown).document), seen(document))
+  assert_eq(
+    write_text(document.to_slice()),
+    "s\n- a\n- b\n  c\n  a\n\n</details>\nb\nt",
+  )
+  // Whatever the summary is, it is still the first block and the next one is not.
+  let code = Inlines::new("</summary>", style={ ..plain_style, code: true, })
+  let bodies : Array[Body] = [
+    words(""),
+    words("a\nb"),
+    words("</summary>"),
+    words("<summary>a</summary>"),
+    words("</details>"),
+    words("<details>"),
+    Paragraph(code),
+    Divider,
+    Code("", ""),
+    Picture(Picture::new("https://a.b/c.png")),
+    Paragraph(Inlines::atom(Picture(Picture::new("https://a.b/c.png")))),
+  ]
+  for first in bodies {
+    for
+      levels in (
+        [[Fold(7UL)], [Item(8UL, Task(true)), Fold(7UL)]] : Array[Array[Level]]) {
+      for
+        rest in (
+          [[], [words("x")], [Divider, words("</details>")]] :
+          Array[Array[Body]]) {
+        let blocks = [first, ..rest].map(body => within(body, levels))
+        check_markdown(Document::new([..blocks, within(words("y"), [])]))
+      }
+    }
+  }
 }

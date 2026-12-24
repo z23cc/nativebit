@@ -56,12 +56,28 @@ pub(all) enum Command {
 }
 
 ///|
-/// Does what the command says as one step of the history.
+/// Does what the command says as one step of the history. With a `range` it does it there and takes
+/// the text of that out first, as when the text asked for the command: "/head" typed for a menu.
 pub fn Editor::run(
   self : Editor,
   command : Command,
+  range? : (Pos, Pos),
   at_ms~ : UInt64,
 ) -> Update? {
+  if range is Some((from, to)) {
+    self.begin()
+    let done = self.step(Other, at_ms, () => {
+      guard self.blocks.settle(from, to, Exact) is Some(Range(_) as range) else {
+        raise Refused
+      }
+      self.set_selection(range)
+      if self.caret() is None {
+        self.delete_selection()
+      }
+      self.perform(command)
+    })
+    return self.finish(done)
+  }
   if command is Backspace && self.state.rule {
     return self.undo()
   }

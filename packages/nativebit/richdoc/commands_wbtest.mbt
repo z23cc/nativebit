@@ -390,6 +390,35 @@ test "a pasted item is not the item it was copied from" {
 }
 
 ///|
+test "a menu takes out what was typed for it in the same step" {
+  let run = (editor : Editor, command : Command) => {
+    let text = editor.block(1).unwrap().id
+    let range : (Pos, Pos) = ({ text, offset: 2, }, { text, offset: 5, })
+    editor.run(command, range~, at_ms=0UL) is Some(_)
+  }
+  let cases : Array[(Command, String)] = [
+    (SetKind(Heading(H1)), "a\n# b |"),
+    (ToggleList(Bullet), "a\n- b |"),
+    (InsertBlock(Divider), "a\nb \n---\n|"),
+    // It has nothing to do, but what was typed goes.
+    (SetKind(Paragraph), "a\nb |"),
+  ]
+  for case in cases {
+    let editor = played("a⏎b /he")
+    assert_true(run(editor, case.0))
+    assert_eq(editor.draw(), case.1)
+    ignore(editor.undo())
+    assert_eq(editor.draw(), "a\nb /he|")
+    ignore(editor.redo())
+    assert_eq(editor.draw(), case.1)
+  }
+  // All of it or nothing.
+  let editor = played("a⏎b /he")
+  assert_true(!run(editor, MoveDown))
+  assert_eq(editor.draw(), "a\nb /he|")
+}
+
+///|
 test "what a view draws" {
   let editor = played("a")
   ignore(

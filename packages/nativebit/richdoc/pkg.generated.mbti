@@ -134,7 +134,7 @@ pub fn Editor::is_composing(Self) -> Bool
 pub fn Editor::new(Document, site? : UInt32) -> Self
 pub fn Editor::outline(Self, Int32, Int32) -> Array[Array[OutlineLevel]]
 pub fn Editor::redo(Self) -> Update?
-pub fn Editor::run(Self, Command, at_ms~ : UInt64) -> Update?
+pub fn Editor::run(Self, Command, range? : (Pos, Pos), at_ms~ : UInt64) -> Update?
 pub fn Editor::select(Self, Pos, Pos) -> Unit
 pub fn Editor::selected_in(Self, UInt64) -> (Int32, Int32)?
 pub fn Editor::selection(Self) -> Selection

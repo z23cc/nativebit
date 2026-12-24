@@ -86,9 +86,6 @@ pub fn desktop(
     })
   }
   let source : @policy.Source = { pkg, send, verify, now, stage, rollback, }
-  if pkg.target != "macos-arm64" && pkg.target != "macos-x64" {
-    return Ok(@policy.connect(owner, source))
-  }
   Ok(
     @policy.connect(owner, source, floor?, prepare=(offer, restart) => {
       let h = handle

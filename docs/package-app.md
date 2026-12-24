@@ -166,16 +166,16 @@ python3 -B scripts/nativebit.py update-manifest counter-1.2.3.zip --key "$HOME/u
 
 `platform/updates` 的 `current()` 从本应用读取配置。`updates.Package::check` 接收整个清单文件的字节、验证函数 `platform/updates.verify` 和当前 UTC 秒。先用 P-256 和 SHA-256 验证原始字节，再检查应用、平台、版本和期限。没有新版本或已回退的版本返回 `Ok(None)`，不支持的平台使用 `updates.unsupported`。
 
-应用可用 `platform/updates.desktop(driver, scope, send)` 创建客户端。`send` 来自桌面 HTTP 端口的 `bind`。macOS 自动记录回退过的最高三段版本号。`rollback=` 只能进一步提高门槛。创建后不联网。先调用 `client.check()`，界面通过 `client.state()` 读取状态。测试和目录示例可用 `updates.fake(scope)` 模拟一个可下载版本，不访问网络或磁盘。需要自定义传输、时钟和存储的测试用 `updates.connect(scope, source)`。
+应用可用 `platform/updates.desktop(driver, scope, send)` 创建客户端。`send` 来自桌面 HTTP 端口的 `bind`。macOS 和 Windows 自动记录回退过的最高三段版本号。`rollback=` 只能进一步提高门槛。创建后不联网。先调用 `client.check()`，界面通过 `client.state()` 读取状态。测试和目录示例可用 `updates.fake(scope)` 模拟一个可下载版本，不访问网络或磁盘。需要自定义传输、时钟和存储的测试用 `updates.connect(scope, source)`。
 
 - `Nothing` 表示空闲或没有新版。`Checking` 成功后，`Available(offer)` 提供版本和大小。只有此时调用 `client.download()` 才会开始下载。
 - 两次请求均禁止重定向，要求服务器直接返回 200 且不带 Content-Encoding。清单上限 16 KiB。压缩包从同目录获取，按块写入应用旁的随机暂存目录。`Downloading(received, total)` 按已写入的字节计数。
-- 后台线程核对 SHA-256，按打包器的路径规则解开仅存储的 ZIP，核对内置更新配置的应用标识、平台、版本和清单期限。`Ready(offer)` 在 macOS 上还要求新版符合当前应用的指定签名要求，签名覆盖的应用标识和版本也必须相符。Windows 目前只下载、解包。
+- 后台线程核对 SHA-256，按打包器的路径规则解开仅存储的 ZIP，核对内置更新配置的应用标识、平台、版本和清单期限。`Ready(offer)` 在 macOS 上还要求新版符合当前应用的指定签名要求，签名覆盖的应用标识和版本也必须相符。Windows 会核对 EXE 内嵌资源和资源目录，已签名的安装还要求新版通过 Authenticode 验证。
 - `Failed(reason)` 表示失败。`client.cancel()`、重新检查或销毁作用域会停止请求并清理暂存目录。若后台校验正在进行，线程退出时完成清理。已经安排的安装可以跨过窗口作用域的销毁，仍可用取消或重新检查撤销。
 
 ### macOS 安装与回退
 
-各版本都要链接 `platform/updates`，使用 `run_signal_windows` 。应用及其目录必须允许当前用户更新，不请求提权。新增的失败原因有 `NotWritable`（无法创建暂存文件）、`Translocated`（系统隔离运行）和 `CodeSignature`（包括未签名和临时签名）。穷举匹配 `Failure` 的应用需要处理这三项。
+各版本都要链接 `platform/updates`，使用 `run_signal_windows`。应用及其目录必须允许当前用户更新，不请求提权。新增的失败原因有 `NotWritable`（无法创建暂存文件）、`Translocated`（系统隔离运行）和 `CodeSignature`（包括未签名和临时签名）。穷举匹配 `Failure` 的应用需要处理这三项。
 
 在 `Ready` 时从 `on_turn` 调用 `client.install_and_restart(manager)`。返回真表示已发起退出表决。等各窗口处理完在途帧后，任一关闭守卫拒绝都会保留窗口和 `Ready`。全体同意且窗口正常关闭后，再次检查有效期，原子交换两个应用包，关闭单实例服务，再启动新版。旧进程等待首帧实际显示，最多 60 秒。新版提前退出或超时，旧进程等新版结束后恢复并启动备份。
 
@@ -184,3 +184,9 @@ python3 -B scripts/nativebit.py update-manifest counter-1.2.3.zip --key "$HOME/u
 如果登录时只进入托盘，或锁屏、窗口被遮挡时可能收不到首帧通知，请在应用完成初始化、可以正常使用后调用 `platform/updates.confirm()`。它与首次显示画面的确认效果相同，重复调用无影响。不要在初始化前确认。重启时若更新已过期或交换失败，会重新打开未改动的应用。
 
 新版由旧进程启动。macOS 是否会把麦克风、文件访问等权限归到新版应用，尚未用 Developer ID 签名的发行版验证。
+
+### Windows 安装与回退
+
+与 macOS 使用相同的安装、退出表决、60 秒重启监护和两次未确认后的回退规则。窗口未显示时同样需要在应用就绪后调用 `platform/updates.confirm()`。无签名的安装依赖已签名的清单。签名证书可以续换。最高回退版本保存在 EXE 旁的 `.exe.nb-rollback` 文件中。
+
+目录必须允许当前账户写入。先核对按内容命名的资源目录，已有目录只校验和复用。先放好新资源，再用 `ReplaceFileW` 替换 EXE。如果系统不允许，会先把旧 EXE 移到旁边的随机暂存目录，再把新版移到原位。两次移动之间中断，或退出安装后新版根本无法加载时，可能需要手动从 `.nb-update-*/!old-版本.exe` 恢复。确认后等待旧进程退出再清理备份。如果同一目录有其他 EXE，会保留可能共享的旧资源。

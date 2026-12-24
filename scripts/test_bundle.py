@@ -248,7 +248,9 @@ class BundleTests(unittest.TestCase):
         exe.parent.mkdir()
         probe.write_text(READER)
         if os.name == "nt":
-            probe.write_text(READER.replace("int main(void) {", """#include <fcntl.h>
+            with zipfile.ZipFile(archive) as z:
+                version = json.loads(z.read("nativebit.update"))["version"]
+            probe.write_text(READER.replace('"1.0.0",5',f'"{version}",{len(version)}').replace("int main(void) {", """#include <fcntl.h>
 int main(void) {
     _setmode(_fileno(stdin),_O_BINARY); _setmode(_fileno(stdout),_O_BINARY);"""))
             subprocess.run(["cl", "/nologo", f"/I{src}", probe, "bcrypt.lib", f"/Fe{exe}"], cwd=self.root,check=True)

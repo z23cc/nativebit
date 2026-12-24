@@ -11,6 +11,131 @@ import zipfile
 CLI = Path(__file__).with_name("nativebit.py").resolve()
 
 
+@unittest.skipUnless(sys.platform == "win32", "Windows running EXE replacement")
+class AWindowsUpdates(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        work = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(work.cleanup)
+        cls.binary = Path(work.name) / "sample.exe"
+        subprocess.run(["cl", "/nologo", "/O2", "/utf-8", CLI.with_name("test_update_win.c"),
+                        f"/Fe{cls.binary}"], cwd=work.name, check=True)
+
+        import shutil
+        folder = cls.binary.parent
+        shutil.copy2(cls.binary,folder / "proof.exe")
+        incoming = cls.binary.read_bytes()+b"proof"
+        (folder / "incoming.exe").write_bytes(incoming)
+        subprocess.run([folder / "proof.exe","proof"],cwd=folder,check=True,timeout=15)
+        if (folder/"proof.exe").read_bytes()!=incoming or (folder/"previous.exe").read_bytes()!=cls.binary.read_bytes():
+            raise AssertionError("live exchange failed")
+
+    def setUp(self):
+        import updates, bundle, shutil
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name) / "install space"
+        self.root.mkdir()
+        self.live = self.root / "sample.exe"
+        self.events = self.root / "events"
+        self.source = self.root / "source"
+        self.source.mkdir()
+        self.next = self.source / "sample.exe"
+        self.settings = dict(feed="https://example.org/feed", publicKey="04"+"00"*64)
+        self.app = dict(name="App", version="1.0.0", build="1", identifier="dev.nativebit.sample")
+        shutil.copy2(self.binary,self.live)
+        updates.embed(self.root,"sample","windows",dict(app=self.app,updates=self.settings))
+        shutil.copy2(self.binary,self.next)
+        folder = self.source / "resources"
+        (folder / "icons").mkdir(parents=True)
+        (folder / "icons/star.txt").write_bytes(b"star")
+        self.folder = bundle.content_name(bundle.files(folder))
+        folder.rename(self.source / self.folder)
+        updates.embed(self.source,"sample","windows",
+                      dict(app=dict(self.app,version="2.10.0"),updates=self.settings),folder=self.folder)
+        release = self.source / "release.zip"
+        updates.archive(self.next,release)
+        self.data=release.read_bytes()
+
+    def start(self, *args, status=0):
+        result = subprocess.run([self.live,*args],cwd=self.root,timeout=25,
+                                input=hashlib.sha256(self.data).digest()+self.data,capture_output=True)
+        self.assertEqual(result.returncode,status,(result.stdout,result.stderr))
+
+    def wait(self, text):
+        import time
+        for _ in range(400):
+            if self.events.exists() and self.events.read_text()==text and not list(self.root.glob(".nb-update-*")):
+                # A relaunched process may still have the mapped image open.
+                try:
+                    self.live.touch()
+                    return
+                except PermissionError:
+                    pass
+            time.sleep(.025)
+        self.fail((self.events.read_text() if self.events.exists() else "no events",list(self.root.iterdir())))
+
+    def test_signed_install_requires_a_valid_signature(self):
+        code = subprocess.call([self.live,"signer"],cwd=self.root,timeout=20,
+                               env=dict(os.environ, TEST_SIGNED_PROGRAM=sys.executable))
+        if code==33:
+            self.skipTest("runner's Python is not Authenticode signed and trusted")
+        self.assertEqual(code,0)
+
+    def test_restart(self):
+        (self.root/"frame").touch()
+        self.start("restart")
+        self.wait("closed\nnew\n")
+        self.assertEqual(self.live.read_bytes(),self.next.read_bytes())
+
+    def test_timeout_and_floor(self):
+        (self.root/"hang").touch()
+        self.live.with_suffix(".exe.nb-rollback").write_bytes(b"2.11.0")
+        self.start("restart")
+        self.wait("closed\nnew\n2.11.0\n")
+
+    def test_early_exit(self):
+        self.start("restart")
+        self.wait("closed\nnew\n2.10.0\n")
+
+    def test_on_quit_third_start(self):
+        self.start("quit")
+        self.assertFalse(self.events.exists())
+        self.start(status=17)
+        self.start(status=17)
+        self.start()
+        self.wait("new\nnew\n2.10.0\n")
+
+    def test_expired(self):
+        self.start("expired")
+        self.wait("closed\nold\n")
+
+    def test_existing_assets(self):
+        import shutil
+        tree = self.root / self.folder
+        shutil.copytree(self.source / self.folder,tree)
+        star = tree/"icons/star.txt"
+        star.write_bytes(b"bad!")
+        self.start("bad")
+        self.assertEqual(star.read_bytes(),b"bad!")
+        star.write_bytes(b"star")
+        inode = star.stat().st_ino
+        self.start("quit")
+        (self.root/"confirm").touch()
+        self.start()
+        self.wait("new\n")
+        self.assertEqual(star.stat().st_ino,inode)
+
+    def test_embedded_metadata(self):
+        with zipfile.ZipFile(self.source/"release.zip") as z:
+            with zipfile.ZipFile(self.source/"different.zip","w") as out:
+                for name in z.namelist():
+                    data=z.read(name)
+                    out.writestr(name, data.replace(b"2.10.0",b"2.20.0") if name=="nativebit.update" else data)
+        self.data=(self.source/"different.zip").read_bytes()
+        self.start("bad")
+
+
 class UpdateAuthorTests(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()

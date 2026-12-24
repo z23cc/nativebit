@@ -19,6 +19,8 @@
 #include <new>
 #include <string>
 
+extern "C" { __declspec(selectany) void (*nb_update_frame)(void) = nullptr; }
+
 namespace {
 
 using Microsoft::WRL::ComPtr;
@@ -2736,6 +2738,7 @@ int32_t nb_win_d3d11_window_submit_ext(NbWinWindowContext *win, const uint8_t *b
   if ((win->pass_through || win->has_region) && !nb_apply_holes(win, empty)) return NB_SUBMIT_RETRY;
   if (state.damage) state.damage->accept(painted, uint64_t{w} * h);
   ++app->submits_accepted;
+  if ((present || win->views) && nb_update_frame) nb_update_frame();
   nb_win_tsf_on_frame_accepted(win);
   nb_win_uia_on_frame_accepted(win);
   return NB_SUBMIT_ACCEPTED;

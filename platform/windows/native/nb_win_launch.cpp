@@ -165,7 +165,10 @@ static int elect(const std::wstring &key, std::wstring &args) {
   return sent ? -1 : ERROR_PIPE_NOT_CONNECTED;
 }
 
+extern "C" { __declspec(selectany) void (*nb_update_stop_launch)(void) = nullptr; }
+
 ENTRY int nb_launch_start(const wchar_t *key, int length) {
+  nb_update_stop_launch = nb_launch_close;
   if (inbox.active) return ERROR_BUSY;
   DWORD size = GetCurrentDirectoryW(0, nullptr);
   std::wstring args(size, 0);

@@ -51,10 +51,13 @@ typedef struct { char *name; const uint8_t *data; unsigned length; } Entry;
 typedef struct {
     Ch path[CAP]; int root, count;
     FILE *file;
-#ifndef _WIN32
-    char version[32], live[CAP];
-    int installed;
+    char version[32];
+    Ch live[CAP];
+#ifdef _WIN32
+    Ch assets[24],exe[CAP];
+    int reuse;
 #endif
+    int installed;
     Atomic refs, result;
     uint8_t digest[32], meta[16384];
     Entry entries[MAX_FILES];
@@ -69,13 +72,16 @@ static void path(Stage *s, const char *name) {
 
 #ifndef _WIN32
 #include "install_macos.h"
+#else
+#include "install_windows.h"
 #endif
 
 static int create(Stage *s) {
 #ifdef _WIN32
-    DWORD n = GetModuleFileNameW(NULL,s->path,CAP);
+    if (!live_path(s->live)) return 0;
+    wcscpy(s->path,s->live);
     uint64_t token;
-    if (!n || n >= CAP-48 || BCryptGenRandom(NULL,(PUCHAR)&token,8,BCRYPT_USE_SYSTEM_PREFERRED_RNG)) return 0;
+    if (BCryptGenRandom(NULL,(PUCHAR)&token,8,BCRYPT_USE_SYSTEM_PREFERRED_RNG)) return 0;
     wchar_t *base = wcsrchr(s->path,L'\\');
     if (!base) return 0;
     swprintf(base,48,L"\\.nb-update-%016llx",(unsigned long long)token);
@@ -120,11 +126,7 @@ int64_t nb_stage_new(uint8_t *digest, uint8_t *version, int32_t len) {
     if (!s) return 0;
     int ready=create(s);
     if (ready<=0) { free(s); return ready; }
-#ifndef _WIN32
     if (len>0 && len<32) memcpy(s->version,version,len);
-#else
-    (void)version; (void)len;
-#endif
     publish(s->refs,1);
     memcpy(s->digest,digest,32);
     path(s,"payload.zip");
@@ -266,6 +268,7 @@ static worker verify_stage(void *ctx) {
         if (data && !BCryptOpenAlgorithmProvider(&alg,BCRYPT_SHA256_ALGORITHM,NULL,0) &&
             !BCryptHash(alg,NULL,0,data,n,hash,32))
             result=memcmp(hash,s->digest,32)?-1:extract(s,data,n);
+        if (result>0) result=check_app(s,result,alg);
         if (alg) BCryptCloseAlgorithmProvider(alg,0);
         if (data) UnmapViewOfFile(data);
         if (map) CloseHandle(map);
@@ -315,7 +318,7 @@ int32_t nb_stage_poll(int64_t h,uint8_t *out) { return -3; }
 void nb_stage_drop(int64_t h) {}
 #endif
 
-#if defined(__APPLE__) && TARGET_OS_OSX
+#if defined(_WIN32) || (defined(__APPLE__) && TARGET_OS_OSX)
 void nb_update_retain(int64_t h) {
     Stage *s=(Stage *)(intptr_t)h;
     add(s->refs,1);
@@ -324,6 +327,9 @@ void nb_update_retain(int64_t h) {
 void nb_update_install(int64_t h,int32_t restart,int64_t expires) {
     Stage *s=(Stage *)(intptr_t)h;
     if (s->installed || add(s->result,0)<=0) return;
+#ifdef _WIN32
+    s->installed=install(s,restart,expires,60000);
+#else
     Swap t={0};
     strcpy(t.live,s->live);
     memcpy(t.dir,s->path,s->root);
@@ -331,6 +337,7 @@ void nb_update_install(int64_t h,int32_t restart,int64_t expires) {
     path(s,"payload.zip");
     unlink(s->path);
     s->installed=install(&t,restart,expires,60);
+#endif
     if (!s->installed) fprintf(stderr,"NativeBit: did not install update\n");
 }
 #else
@@ -342,7 +349,7 @@ void nb_update_install(int64_t h,int32_t restart,int64_t expires) {
 #endif
 
 void nb_update_confirm(void) {
-#if defined(__APPLE__) && TARGET_OS_OSX
+#if defined(_WIN32) || (defined(__APPLE__) && TARGET_OS_OSX)
     nb_update_presented();
 #endif
 }

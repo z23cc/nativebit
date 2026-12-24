@@ -192,7 +192,14 @@ test "keys that sort rows of a turned page keep the row to go to in view" {
 ///|
 test "a looping canvas that a round corner cuts off asks for no frame, turned or not" {
   for rotate in ([0.0, 45.0, 90.0] : Array[Float]) {
-    for at in ([(4.0, false), (90.0, true)] : Array[(Float, Bool)]) {
+    // The second one is behind the curve, and in front of the line that touches it at 45 degrees.
+    for
+      at in (
+        [
+          (4.0, 4.0, 15.0, false),
+          (0.0, 44.0, 8.0, false),
+          (90.0, 90.0, 15.0, true),
+        ] : Array[(Float, Float, Double, Bool)]) {
       let f = turning_fx()
       let shaper = @engine.DeterministicMetricsShaper::new()
       let frame = f.ui.surface(
@@ -210,9 +217,9 @@ test "a looping canvas that a round corner cuts off asks for no frame, turned or
       )
       frame.bind_control_flags(() => @engine.ctrl_clip_rounded)
       let node = f.ui.surface(f.scope, frame, layout={
-        ..zoom_box_layout(15.0, 15.0),
+        ..zoom_box_layout(at.2, at.2),
         margin_l: at.0,
-        margin_t: at.0,
+        margin_t: at.1,
       })
       let mut draws = 0
       f.driver.bind_canvas(
@@ -233,9 +240,9 @@ test "a looping canvas that a round corner cuts off asks for no frame, turned or
         f.driver.set_frame_time_ns(i.to_uint64() * 50_000_000UL)
         f.text_frames(shaper)
       }
-      let msg = "\{rotate} at \{at.0}: \{draws}"
-      assert_eq(draws > 0, at.1, msg~)
-      assert_eq(f.driver.picture_wait_ms(-1) >= 0, at.1, msg~)
+      let msg = "\{rotate} at \{at.0},\{at.1}: \{draws}"
+      assert_eq(draws > 0, at.3, msg~)
+      assert_eq(f.driver.picture_wait_ms(-1) >= 0, at.3, msg~)
     }
   }
 }

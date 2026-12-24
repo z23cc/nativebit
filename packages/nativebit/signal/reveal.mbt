@@ -49,7 +49,9 @@ fn SceneDriver::reveal_watch(
   hook : RevealHook,
 ) -> () -> Bool {
   let caret_key = () => {
-    self.focused_overlay_edit().map(at => (self.ime_session, at.2, at.1.focus))
+    self
+    .focused_overlay_edit()
+    .map(at => (self.ime_session, at.revision, at.edit.focus))
   }
   let mut focus = self.owner_focus()
   let mut caret = caret_key()

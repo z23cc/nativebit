@@ -43,6 +43,8 @@ priv struct DragHook {
   handlers : Map[UInt64, (DragEvent) -> Unit]
   /// What else a node's session needs to go on, when its binder says.
   guards : Map[UInt64, () -> Bool]
+  /// The field beside a drag node that a press in the node focuses (`SceneDriver::doc_view`).
+  fields : Map[UInt64, @engine.StableId]
   /// The drag node a press at the point would start a session on, if it may take one now.
   start : (Float, Float, UInt64, UInt32) -> DragSession?
   /// Runs the node's handler, through `invoke_app`, if it is still bound.
@@ -128,6 +130,7 @@ fn SceneDriver::make_drag_hook(self : SceneDriver) -> DragHook {
   {
     handlers,
     guards,
+    fields: Map([]),
     running: None,
     start: (x, y, ns, mods) => {
       let id = hit_node(x, y)

@@ -83,8 +83,20 @@ pub(all) struct TextTarget {
   finish : (Bool) -> Unit
   /// Another number for each settled value.
   revision : () -> UInt64
-  /// The text node with the caret, what is selected in it, and a number that changes with them.
-  overlay : () -> (@engine.StableId, @engine.TextEditState, Int32)?
+  /// `None` while no text node has the caret.
+  overlay : () -> TextCaret?
+}
+
+///|
+/// Where the caret of a field is drawn.
+pub(all) struct TextCaret {
+  /// A text node with `ctrl_editable_text`, and what is selected in it.
+  text : @engine.StableId
+  edit : @engine.TextEditState
+  /// Where the caret is in the text that the host is shown.
+  offset : Int32
+  /// Another one for each selection and text.
+  revision : Int32
 }
 
 ///|

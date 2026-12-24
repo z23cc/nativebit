@@ -835,8 +835,7 @@ fn[X : FramePoints] SceneDriver::stage_frame(
       // Like Elm's edit generation, preserve reveal on a batch of edits that
       // returns the caret to its old state. The session detects a new focus owner.
       let revision = next_overlay.map(overlay => {
-        let (_, edit, version) = overlay
-        (self.ime_session, version, edit.focus)
+        (self.ime_session, overlay.revision, overlay.edit.focus)
       })
       let auto_reveal = self.overlay_revision != revision
       // Skip a frame that settled to nothing.
@@ -874,7 +873,7 @@ fn[X : FramePoints] SceneDriver::stage_frame(
         ) ==
         0U {
         early = Some(Unchanged)
-      } else if next_overlay is Some((id, edit, _)) {
+      } else if next_overlay is Some({ text: id, edit, offset, .. }) {
         self.scene.clear_all_text_overlays()
         let style = @engine.TextOverlayStyle::default()
         let mut caret = self.scene.apply_text_edit_overlay(
@@ -899,7 +898,10 @@ fn[X : FramePoints] SceneDriver::stage_frame(
             shaper,
           )
         }
-        self.staged_caret = caret.map(value => (self.ime_session, value))
+        self.staged_caret = caret.map(value => {
+          let caret_utf16 = value.caret_utf16 + offset - edit.focus
+          (self.ime_session, { ..value, caret_utf16, })
+        })
         self.overlay_revision = revision
       } else {
         if self.overlay_revision is Some(_) || self.painters is Some(_) {

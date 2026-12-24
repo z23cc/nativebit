@@ -66,12 +66,19 @@ priv struct SelectPress {
   to : SelectEnd
   /// 0 selects by character, 1 by word, 2 by paragraph.
   unit : Int32
-  /// Points of the window, here and below.
+  /// Points of the window.
   x : Float
   y : Float
-  mut last_x : Float
-  mut last_y : Float
   mut dragging : Bool
+  reach : DragReach
+}
+
+///|
+/// Where the pointer of a selecting drag is, and what scrolls when it is past an edge.
+priv struct DragReach {
+  /// Points of the window.
+  mut x : Float
+  mut y : Float
   /// The nearest boxes around the press that scroll sideways and up and down.
   across : @engine.StableId
   down : @engine.StableId
@@ -803,8 +810,8 @@ fn TextRegion::pointer(self : TextRegion, ev : DragEvent) -> Unit {
       guard hook.press is Some(p) && physical_equal(p.region, self) else {
         return
       }
-      p.last_x = x
-      p.last_y = y
+      p.reach.x = x
+      p.reach.y = y
       if !p.dragging && (x - p.x).abs().max((y - p.y).abs()) >= select_slop_pt {
         p.dragging = true
         // The press has become a selection, so its release follows no link.
@@ -856,11 +863,8 @@ fn TextRegion::press_down(self : TextRegion, x : Float, y : Float) -> Unit {
       unit,
       x,
       y,
-      last_x: x,
-      last_y: y,
       dragging: false,
-      across: driver.scroller_around(top, across=true),
-      down: driver.scroller_around(top, across=false),
+      reach: driver.drag_reach(top, x, y),
     })
   }
   let here = items.end_at(i, offset)
@@ -928,7 +932,7 @@ fn SceneDriver::text_unit_at(
 ///|
 /// Moves the focus of the selection to where the pointer of `p` is.
 fn TextRegion::drag_to(self : TextRegion, p : SelectPress) -> Unit {
-  let (x, y, beyond) = self.driver.clamp_to_scrollers(p)
+  let (x, y, beyond) = self.driver.clamp_to_scrollers(p.reach)
   if beyond != (0.0, 0.0) && !self.timer.is_pending() {
     self.timer.start(16)
   }
@@ -963,13 +967,29 @@ fn TextRegion::autoscroll(self : TextRegion) -> Unit {
     self.driver.dragging() else {
     return
   }
-  self.driver.scroll_towards(p)
+  self.driver.scroll_towards(p.reach)
   self.driver.graph.untrack(() => self.drag_to(p))
 }
 
 ///|
+/// The reach of a press at a point of the window with `top` under it.
+fn SceneDriver::drag_reach(
+  self : SceneDriver,
+  top : @engine.StableId,
+  x : Float,
+  y : Float,
+) -> DragReach {
+  {
+    x,
+    y,
+    across: self.scroller_around(top, across=true),
+    down: self.scroller_around(top, across=false),
+  }
+}
+
+///|
 /// Scrolls what is around the press one step towards the pointer, the faster the further it is out.
-fn SceneDriver::scroll_towards(self : SceneDriver, p : SelectPress) -> Unit {
+fn SceneDriver::scroll_towards(self : SceneDriver, p : DragReach) -> Unit {
   let (_, _, (dx, dy)) = self.clamp_to_scrollers(p)
   let scene = self.scene
   let step = (d : Float) => {
@@ -995,7 +1015,7 @@ fn SceneDriver::scroll_towards(self : SceneDriver, p : SelectPress) -> Unit {
 /// that edge it is.
 fn SceneDriver::clamp_to_scrollers(
   self : SceneDriver,
-  p : SelectPress,
+  p : DragReach,
 ) -> (Float, Float, (Float, Float)) {
   let scene = self.scene
   let none : Float = 0.0
@@ -1020,8 +1040,8 @@ fn SceneDriver::clamp_to_scrollers(
       (at, none)
     }
   }
-  let (x, dx) = edges(p.across, true, p.last_x, p.last_y)
-  let (y, dy) = edges(p.down, false, p.last_y, p.last_x)
+  let (x, dx) = edges(p.across, true, p.x, p.y)
+  let (y, dy) = edges(p.down, false, p.y, p.x)
   (x, y, (dx, dy))
 }
 
@@ -1257,10 +1277,7 @@ fn SceneDriver::line_step(
     self.settled_node(id) is Some({ map, layout_rect: box, .. }) &&
     scene.text_caret_rect(shaper, id, o, affinity~) is Some(at) {
     let x = goal.unwrap_or(at.x - box.x)
-    let y = if forward { at.y + at.h + 0.5 } else { at.y - 0.5 }
-    if scene.text_caret_at(shaper, id, box.x + x, y) is Some((pos, side)) &&
-      scene.text_caret_rect(shaper, id, pos, affinity=side) is Some(to) &&
-      (to.y - at.y).abs() > 0.5 {
+    if self.next_line(shaper, id, at, box.x + x, forward) is Some((pos, side)) {
       let pos = character_start((items.text)(i), pos)
       return ((i, pos, side), Some(x))
     }
@@ -1301,6 +1318,25 @@ fn SceneDriver::line_step(
     (i, 0)
   }
   ((j, offset, Downstream), None)
+}
+
+///|
+/// The place at `x` in the line after or before the caret `at` of a text, `None` past its last one.
+fn SceneDriver::next_line(
+  self : SceneDriver,
+  shaper : &@engine.TextLayoutPort,
+  id : @engine.StableId,
+  at : @nb.Rect,
+  x : Float,
+  forward : Bool,
+) -> (Int32, @engine.CaretAffinity)? {
+  let y = if forward { at.y + at.h + 0.5 } else { at.y - 0.5 }
+  guard self.scene.text_caret_at(shaper, id, x, y) is Some((pos, side)) &&
+    self.scene.text_caret_rect(shaper, id, pos, affinity=side) is Some(to) &&
+    (to.y - at.y).abs() > 0.5 else {
+    return None
+  }
+  Some((pos, side))
 }
 
 ///|
@@ -1408,7 +1444,21 @@ fn SceneDriver::reveal_text(
     }
     _ => None
   }
-  let mut at = map.map_rect(caret)
+  self.scroll_to_rect(id, map.map_rect(caret), hook) |> ignore
+}
+
+///|
+/// Scrolls the boxes around `id` until the rectangle `rect` of the window, which is in it, is in
+/// sight. Whether one moved.
+fn SceneDriver::scroll_to_rect(
+  self : SceneDriver,
+  id : @engine.StableId,
+  rect : @nb.Rect,
+  hook : RevealHook?,
+) -> Bool {
+  let scene = self.scene
+  let mut at = rect
+  let mut scrolled = false
   scene.ax_live_is_hidden(id, p => {
     let around = engine_unpack(p)
     if scene.scroll_limits(around) != (0.0, 0.0) &&
@@ -1429,6 +1479,7 @@ fn SceneDriver::reveal_text(
       )
       |> ignore
       if scene.scroll_offset_d(around) is Some((nx, ny)) {
+        scrolled = scrolled || nx != sx || ny != sy
         at = @nb.Rect::new(
           at.x - Float::from_double((nx - sx) * map.sx),
           at.y - Float::from_double((ny - sy) * map.sy),
@@ -1443,4 +1494,5 @@ fn SceneDriver::reveal_text(
     false
   })
   |> ignore
+  scrolled
 }

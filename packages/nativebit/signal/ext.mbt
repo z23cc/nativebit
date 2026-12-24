@@ -629,13 +629,8 @@ fn WorkbenchExt::prepare_paint(
   scene.sync_spring_targets(now)
   scene.evaluate_springs_and_xforms(now) |> ignore
   if self.driver.staged_caret is Some((session, caret)) &&
-    scene.materialize_presented_caret(
-      self.driver.input_focus(),
-      Some(caret),
-      w,
-      h,
-    )
-    is Some(shown) {
+    self.driver.focused_overlay_edit() is Some({ text, .. }) &&
+    scene.materialize_presented_caret(text, Some(caret), w, h) is Some(shown) {
     self.driver.staged_caret = Some((session, shown))
   }
   self.sync_icons()

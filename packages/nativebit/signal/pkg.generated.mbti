@@ -163,6 +163,14 @@ pub fn DispatchLog::non_ime_dispatches(Self) -> Int32
 pub fn DispatchLog::reset(Self) -> Unit
 pub fn DispatchLog::stale_ime(Self) -> Int32
 
+type DocView
+pub fn DocView::caret(Self, (Int32, Int32)?) -> (@engine.StableId, @engine.TextEditState)?
+pub fn DocView::line(Self, Bool, extends~ : Bool) -> Unit
+pub fn DocView::line_edge(Self, Bool) -> TextPoint?
+pub fn DocView::line_end(Self, Bool, extends~ : Bool) -> Unit
+pub fn DocView::page(Self, Bool, extends~ : Bool) -> Unit
+pub fn DocView::reveal(Self) -> Unit
+
 #derive(Eq, @debug.Debug)
 pub(all) struct DragEvent {
   mods : UInt32
@@ -526,6 +534,7 @@ pub fn SceneDriver::dialog(Self, Scope, () -> Bool, UInt64, String, (Scope, Node
 pub fn SceneDriver::discard_pending_input(Self) -> Int32
 pub fn SceneDriver::dismiss_popups(Self) -> Bool
 pub fn SceneDriver::dispatch_log(Self) -> DispatchLog
+pub fn SceneDriver::doc_view(Self, NodeHandle, NodeHandle, items~ : () -> TextItems, selection~ : () -> (TextPoint, TextPoint), select~ : (TextPoint, TextPoint) -> Unit) -> DocView
 pub fn SceneDriver::dragging(Self) -> Bool
 pub fn SceneDriver::draws_window_controls(Self) -> Bool
 pub fn SceneDriver::drop_path(Self, Float, Float) -> Array[@engine.StableId]
@@ -802,6 +811,13 @@ pub fn TextBuffer::state(Self) -> @engine.TextEditState
 pub fn TextBuffer::text(Self) -> String
 pub fn TextBuffer::unmark(Self) -> Bool
 
+pub(all) struct TextCaret {
+  text : @engine.StableId
+  edit : @engine.TextEditState
+  offset : Int32
+  revision : Int32
+}
+
 pub(all) struct TextItems {
   count : () -> Int32
   key : (Int32) -> UInt64
@@ -853,7 +869,7 @@ pub(all) struct TextTarget {
   is_composing : () -> Bool
   finish : (Bool) -> Unit
   revision : () -> UInt64
-  overlay : () -> (@engine.StableId, @engine.TextEditState, Int32)?
+  overlay : () -> TextCaret?
 }
 
 type Timer

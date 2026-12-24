@@ -715,6 +715,10 @@ fn SceneDriver::focus_target(
     } else if (flags & @engine.ctrl_focusable) != 0U {
       found.val = cand
       true
+    } else if self.drag_hook is Some(h) &&
+      h.fields.get(pack_id(cand)) is Some(field) {
+      found.val = field
+      true
     } else {
       false
     }
@@ -1779,9 +1783,7 @@ pub fn SceneDriver::ime_model(self : SceneDriver) -> ImeModel? {
 }
 
 ///|
-fn SceneDriver::focused_overlay_edit(
-  self : SceneDriver,
-) -> (@engine.StableId, @engine.TextEditState, Int32)? {
+fn SceneDriver::focused_overlay_edit(self : SceneDriver) -> TextCaret? {
   // Painting reads this frame's focus; whether input may reach it is checked on input.
   let field = self.window_text_focus()
   guard field.is_present() &&
@@ -1806,7 +1808,7 @@ fn SceneDriver::focused_overlay_edit(
       (state, buffer.version.peek())
     }
   }
-  Some((field, edit, revision))
+  Some({ text: field, edit, offset: edit.focus, revision, })
 }
 
 ///|

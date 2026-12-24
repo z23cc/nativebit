@@ -503,3 +503,109 @@ test "Metal takes the largest frame of strokes, and refuses a larger one for goo
   target.destroy()
   app.destroy()
 }
+
+///|
+/// Strokes, a box with a filled border, strokes again and a filled text, one under the other. Only
+/// the part `only` has any paint, or all of them.
+fn mixed_table_frame(
+  app : @macos_host.AppContext,
+  only : Int32?,
+) -> (FixedArray[Byte], FixedArray[Byte]) raise {
+  let scene = @engine.Scene::new()
+  let sized = @engine.LayoutStyle::default().with_w(Pt(96))
+  let root = scene.create_box(1UL, {
+    ..sized.with_h(Pt(120)),
+    direction: Column,
+  })
+  scene.set_root_node(root) |> ignore
+  let red = @nb.Color::rgb(255, 0, 0)
+  let blue = @nb.Color::rgb(0, 0, 255)
+  let clear = @nb.Color::transparent()
+  let shown = (i : Int32) => only.map_or(true, part => part == i)
+  let ramp = @engine.BoxFill::gradient(
+    Linear(90, [{ offset: 0, color: red, }, { offset: 1, color: blue, }]),
+  )
+  let fill = (i : Int32, fill : @engine.BoxFill) => {
+    if shown(i) {
+      fill
+    } else {
+      @engine.BoxFill::none()
+    }
+  }
+  let above = scene.create_box(2UL, sized.with_h(Pt(20)))
+  let framed = scene.create_box(
+    3UL,
+    { ..sized.with_h(Pt(30)), border_width: 4, },
+    paint={
+      ..@engine.PaintStyle::default(),
+      border_color: clear,
+      fill: fill(1, ramp.on_border()),
+    },
+  )
+  let below = scene.create_box(4UL, sized.with_h(Pt(20)))
+  let text = scene.create_text(
+    5UL,
+    sized,
+    "ink",
+    { ..@engine.TextStyle::default(), font_size_pt: 30, color: clear, }.with_format(
+      weight=Bold,
+    ),
+    paint={ ..@engine.PaintStyle::default(), fill: fill(3, ramp.on_text()), },
+  )
+  for node in [above, framed, below, text] {
+    scene.append_child(root, node) |> ignore
+  }
+  let line = (color : @nb.Color, up : Double) => {
+    @engine.Stroke::curve(
+      8,
+      10,
+      30,
+      10 - up,
+      60,
+      10 + up,
+      88,
+      10,
+      width=3,
+      color~,
+    )
+  }
+  if shown(0) {
+    scene.set_strokes(above, [line(red, 6), line(blue, 2)]) |> ignore
+  }
+  if shown(2) {
+    scene.set_strokes(below, [line(blue, -6)]) |> ignore
+  }
+  scene.layout(96, 120, @macos_host.MacosTextShaper::new(app))
+  scene.evaluate_springs_and_xforms(0UL) |> ignore
+  let white = @nb.Color::rgb(255, 255, 255)
+  let (base, side, _) = scene.encode_ext(
+    96, 120, 1, white, @engine.host_cap_all,
+  )
+  (base, side)
+}
+
+///|
+test "Metal draws strokes, a filled border and a filled text from one table" {
+  let app = @macos_host.AppContext::new()
+  defer app.destroy()
+  let target = @macos_host.OffscreenTarget::new(app, 96, 120)
+  defer target.destroy()
+  let draw = (only : Int32?) => {
+    let (base, side) = mixed_table_frame(app, only)
+    assert_eq(target.submit_packet_ext(base, side), Accepted)
+    target.read_all_rgba()
+  }
+  // The parts do not touch, so together they are what each is alone.
+  let want = FixedArray::make(96 * 120 * 4, b'\xff')
+  for part in 0..<4 {
+    let mut ink = 0
+    for i, value in draw(Some(part)) {
+      if value != b'\xff' {
+        want[i] = value
+        ink += 1
+      }
+    }
+    assert_true(ink > 200, msg="part \{part} has \{ink}")
+  }
+  assert_eq(draw(None), want)
+}

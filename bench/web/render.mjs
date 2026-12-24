@@ -638,6 +638,55 @@ export async function checkRender(scale) {
     renderer.dispose();
   }
   checkStrokes();
+  checkMixedTable();
+
+  // Strokes, a filled border, strokes again and a filled text take their records from one table.
+  function checkMixedTable() {
+    const canvas = document.createElement("canvas"), shaper = createShaper();
+    const painter = createRenderer(canvas, shaper);
+    const id = shaper.imports.shape_paragraph("ink", 30, -1, 1);
+    const framed = quad(8, 32, 80, 28, 0);
+    framed[10] = bits(4);
+    const stops = [float(0), red, float(1), blue];
+    const curve = (y, color) =>
+      [...[8, y, 30, y - 9, 60, y + 9, 88, y, 3, 3, 0, 0, 0].map(float), color, 0, 0];
+    const strokes = count => at => [7, count, at, 0, 0, float(1), float(1), 65535, 0, 0, 0];
+    const fill = onBorder => at =>
+      [4, 2 << 8, at, float(0.5), float(1 / (80 * scale)), 0, 0, 0, onBorder, 0, 0];
+    const parts = [
+      { box: quad(0, 0, 96, 30, 0), caps: 256, entry: strokes(2),
+        records: [curve(15 * scale, red), curve(20 * scale, blue)].flat() },
+      { box: framed, caps: 24, entry: fill(1), records: stops },
+      { box: quad(0, 60, 96, 30, 0), caps: 256, entry: strokes(1), records: curve(75 * scale, blue) },
+      { command: [3, id, 0, 1, bits(8), bits(92), 0xff000000, 65535], caps: 24, entry: fill(0),
+        records: stops },
+    ];
+    const draw = list => {
+      const quads = [], records = [], entries = [];
+      let caps = 0;
+      const commands = list.map((part, i) => {
+        entries.push(i, ...part.entry(records.length / 2));
+        records.push(...part.records);
+        caps |= part.caps;
+        return part.command ?? [2, quads.push(part.box) - 1, 1];
+      });
+      const base = encodeFrame(commands, quads, { width: 96, height: 140, clear: 0xffffffff });
+      const words = Uint32Array.from([0x5845424e, 1, 1, caps, 0, list.length, 0, records.length / 2,
+        ...entries, ...records]);
+      words[6] = words.byteLength;
+      check(submit(painter, base, words) === 0, `mixed table with ${caps}`);
+      return read(canvas);
+    };
+    // The parts do not touch, so together they are what each is alone.
+    const want = new Uint8Array(96 * 140 * 4 * scale * scale).fill(255);
+    parts.forEach((part, i) => {
+      let ink = 0;
+      draw([part]).forEach((value, at) => { if (value !== 255) { want[at] = value; ++ink; } });
+      check(ink > 200, `part ${i} of the mixed table has ${ink}`);
+    });
+    check(samePixels(draw(parts), want), "strokes and fills in one table differ from each alone");
+    painter.dispose();
+  }
 
   // Every pixel by its distance to the curve. The same scene is in `metal_tests/stroke_wbtest.mbt`
   // and `test_win_render_dwrite.cpp`.

@@ -1115,6 +1115,83 @@ void test_ink_fill(int64_t app, int64_t target) {
   release(app, s.id);
 }
 
+// Strokes, a filled border, strokes again and a filled text take their records from one table.
+void test_mixed_table(int64_t app, int64_t target) {
+  constexpr uint32_t red = rgba(255, 0, 0), blue = rgba(0, 0, 255);
+  constexpr uint32_t ink_caps = NB_CAP_BOX_FILL | NB_CAP_INK_FILL;
+  constexpr uint16_t text[]{'M', 'H', 'M'};
+  const auto s = shape_styled(app, text, 24.0f, -1.0f, {kMono, 0});
+  const auto curve = [](float y, uint32_t color) {
+    return NbStroke{{8, y, 30, y - 9, 60, y + 9, 88, y}, {3, 3}, 0, 0, 0, color, 0, 0};
+  };
+  std::vector<uint8_t> two, one, stops;
+  append(two, curve(12, red));
+  append(two, curve(17, blue));
+  append(one, curve(70, blue));
+  append(stops, NbSidecarStop{0.0f, red});
+  append(stops, NbSidecarStop{1.0f, blue});
+  const auto strokes = [](uint32_t ordinal, uint32_t count, uint32_t first) {
+    return NbSidecarEntry{ordinal, NB_EXT_STROKES,
+                          {count, first, 0, 0, bits(1), bits(1), 65535}};
+  };
+  const auto fill = [](uint32_t ordinal, uint32_t place, uint32_t first) {
+    NbSidecarEntry entry{ordinal, NB_EXT_FILL_QUAD,
+                         {0x200U | NB_FILL_LINEAR, first, bits(0.5f), bits(1.0f / 80)}};
+    entry.p[7] = place;
+    return entry;
+  };
+  const auto draw = [&](const std::vector<uint8_t> &base, std::vector<uint8_t> extra,
+                        std::initializer_list<std::vector<uint8_t>> tables) {
+    NbSidecarHeader header{};
+    std::memcpy(&header, extra.data(), sizeof(header));
+    for (const auto &table : tables) {
+      extra.insert(extra.end(), table.begin(), table.end());
+      header.stop_count += static_cast<uint32_t>(table.size() / sizeof(NbSidecarStop));
+    }
+    header.total_bytes = static_cast<uint32_t>(extra.size());
+    std::memcpy(extra.data(), &header, sizeof(header));
+    CHECK(submit(target, base, extra) == NB_SUBMIT_ACCEPTED);
+    std::vector<uint8_t> pixels(static_cast<size_t>(kWidth * kHeight * 4));
+    CHECK(nb_host_offscreen_read_rgba(target, pixels.data(), length(pixels)) == length(pixels));
+    return pixels;
+  };
+  constexpr uint32_t white = 0xffffffffU;
+  const auto above = quad(0, 0, 96, 28, 0), below = quad(0, 60, 96, 20, 0);
+  auto framed = quad(8, 30, 80, 28, 0);
+  framed.border_width = 4;
+  const auto ink = draw_shape(s.id, s.lines, 8, 84);
+  const std::vector<uint8_t> alone[] = {
+      draw(base_packet(white, {draw_quads(0)}, {above}),
+           sidecar(NB_CAP_STROKES, 0, {strokes(0, 2, 0)}), {two}),
+      draw(base_packet(white, {draw_quads(0)}, {framed}),
+           sidecar(ink_caps, 0, {fill(0, NB_FILL_ON_BORDER, 0)}), {stops}),
+      draw(base_packet(white, {draw_quads(0)}, {below}),
+           sidecar(NB_CAP_STROKES, 0, {strokes(0, 1, 0)}), {one}),
+      draw(base_packet(white, {ink}, {}), sidecar(ink_caps, 0, {fill(0, 0, 0)}), {stops}),
+  };
+  // The parts do not touch, so together they are what each is alone.
+  std::vector<uint8_t> want(static_cast<size_t>(kWidth * kHeight * 4), 255);
+  for (const auto &part : alone) {
+    int painted = 0;
+    for (size_t i = 0; i < part.size(); ++i) {
+      if (part[i] != 255) {
+        want[i] = part[i];
+        ++painted;
+      }
+    }
+    CHECK(painted > 200);
+  }
+  const auto got =
+      draw(base_packet(white, {draw_quads(0), draw_quads(1), draw_quads(2), ink},
+                       {above, framed, below}),
+           sidecar(ink_caps | NB_CAP_STROKES, 0,
+                   {strokes(0, 2, 0), fill(1, NB_FILL_ON_BORDER, 16), strokes(2, 1, 18),
+                    fill(3, 0, 26)}),
+           {two, stops, one, stops});
+  CHECK(got == want);
+  release(app, s.id);
+}
+
 void test_styled_ellipsis(int64_t app) {
   constexpr uint16_t text[]{'a', 'b', 'c', 'd', ' ', 'a', 'b', 'c', 'd', ' ', 'a', 'b',
                             'c', 'd', ' ', 'a', 'b', 'c', 'd', ' ', 'a', 'b', 'c', 'd'};
@@ -1443,6 +1520,7 @@ int main() {
   test_styled_fonts(app);
   test_styled_colors(app, target);
   test_ink_fill(app, target);
+  test_mixed_table(app, target);
   test_styled_ellipsis(app);
   test_styled_cut_state(app);
   test_right_to_left_cut(app);

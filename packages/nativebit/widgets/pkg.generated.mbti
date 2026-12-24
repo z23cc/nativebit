@@ -584,6 +584,7 @@ pub fn EditorAssist::publish_completions(Self, CompletionRequest, Array[String],
 pub fn EditorAssist::publish_diagnostics(Self, DiagnosticRequest, Array[EditorDiagnostic]) -> Bool
 pub fn EditorAssist::request_completion(Self) -> CompletionRequest?
 pub fn EditorAssist::request_diagnostics(Self) -> DiagnosticRequest?
+pub fn EditorAssist::select_columns(Self, (Int32, Int32), (Int32, Int32), folds? : FoldMap) -> Bool
 pub fn EditorAssist::set_folds(Self, Array[(Int32, Int32)]) -> Unit
 pub fn EditorAssist::set_marks(Self, Array[EditorDiagnostic]) -> Bool
 

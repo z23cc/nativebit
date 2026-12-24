@@ -27,6 +27,7 @@ priv enum CompletionState {
 struct EditorAssist {
   scope : @signal.Scope
   editor : CodeEditor
+  mut columns : ColumnSelection?
   mut snippet : Snippet?
   mut inline_help : InlineHooks?
   blocks : @signal.Signal[Array[EditorBlock]]
@@ -87,6 +88,7 @@ pub fn EditorAssist::new(
     folds: [],
     revision: observed,
     scroll,
+    columns: None,
     snippet: None,
     inline_help: None,
     blocks: scope.signal([]),

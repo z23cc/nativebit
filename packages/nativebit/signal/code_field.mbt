@@ -47,7 +47,7 @@ priv struct CodeField {
   /// The driver's press count at the last click: a press anywhere else in
   /// between, of any button, breaks the run.
   mut press_no : UInt32
-  /// `0` caret, `1` word, `2` paragraph: what a drag of this press extends by.
+  /// `0` caret, `1` word, `2` paragraph, `3` columns: what a drag of this press extends by.
   mut unit : Int32
   mut anchor : (Int32, Int32)
   /// The press while it can be dragged on.
@@ -639,7 +639,9 @@ fn SceneDriver::code_press(
     go(offset)
     return
   }
-  if (mods & @engine.mod_shift) != 0U && !b.is_composing() {
+  let columns = (mods & @engine.mod_alt) != 0U &&
+    cf.commands is Some({ column: Some(_), .. })
+  if !columns && (mods & @engine.mod_shift) != 0U && !b.is_composing() {
     cf.clicks = 0
     guard self.text_drag(cf.id, b.state.text) is Some(ts) &&
       self.text_pointer_offset(cf.id, ts.at, x, y) is Some((off, aff)) else {
@@ -661,6 +663,12 @@ fn SceneDriver::code_press(
   cf.press = Some(ts)
   if composing || b.is_composing() {
     cf.clicks = 0
+    cf.anchor = (b.state.focus, b.state.focus)
+    return
+  }
+  if columns {
+    cf.clicks = 0
+    cf.unit = 3
     cf.anchor = (b.state.focus, b.state.focus)
     return
   }
@@ -711,6 +719,14 @@ fn SceneDriver::code_drag(
     b.state.text == ts.text &&
     self.input_focus() == cf.id else {
     cf.press = None
+    return
+  }
+  if cf.unit == 3 && !b.is_composing() {
+    if cf.commands is Some({ column: Some(select), .. }) &&
+      self.text_pointer_offset(cf.id, self.text_drag_at(ts), x, y)
+      is Some((off, _)) {
+      self.invoke_app(() => select(cf.anchor.0, off))
+    }
     return
   }
   if cf.unit == 0 || b.is_composing() {
@@ -1108,6 +1124,7 @@ fn SceneDriver::add_painter(
 
 ///|
 priv struct CodeCommands {
+  column : ((Int32, Int32) -> Unit)?
   handle : (UInt32) -> Bool
   copy : () -> String?
   same : ((Int32, Int32)) -> Unit
@@ -1123,6 +1140,7 @@ pub fn SceneDriver::bind_code_commands(
   handle~ : (UInt32) -> Bool,
   copy~ : () -> String?,
   same~ : ((Int32, Int32)) -> Unit,
+  column? : (Int32, Int32) -> Unit,
 ) -> Bool {
   guard field.is_alive() &&
     physical_equal(field.scene(), self.scene) &&
@@ -1130,6 +1148,6 @@ pub fn SceneDriver::bind_code_commands(
     hook.fields.search_by(cf => cf.id == field.id()) is Some(i) else {
     return false
   }
-  hook.fields[i].commands = Some({ handle, copy, same, })
+  hook.fields[i].commands = Some({ handle, copy, same, column, })
   true
 }

@@ -89,3 +89,9 @@ Call `editor.reveal_range(hit.start, query)` after checking document identity. C
 在 `publish_completions` 的 `accept` 回调中调用 `assist.insert_completion(text, snippet=true)`。可传 `range` 和 `additional`，所有范围均按修改前的 UTF-16 源码计算，不能重叠或同起点。附加编辑为纯文本，与主编辑一次撤销。
 
 支持 `$1`、`${1:name}`、`${2|red,blue|}`（取第一项）和 `$0`。同号占位符一起修改。Tab 和 Shift + Tab 按编号前进和后退，末尾停在 `$0` 或片段末端。Esc、离开占位符或焦点移出编辑器时结束。嵌套项和变量只展开默认文本，不执行转换。
+
+## 列选择
+
+传入 `assist` 后，按住 Alt（macOS 为 Option）拖动，或按 Shift + Alt + 方向键扩展矩形。每行生成一个选区，主选区跟随活动端；输入会同时替换各行，撤销恢复全部选区。列按源码中的字素簇计算，制表符前进到下一个四列边界，行内提示不占列。短行只选到行尾，不补空格。
+
+`assist.select_columns((row, col), (row2, col2), folds=map)` 按折叠快照的可见行选择，行列从零计，隐藏行保持不变。普通编辑区显示完整源码，省略 `folds` 时按源码行选择。

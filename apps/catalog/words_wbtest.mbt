@@ -1203,9 +1203,9 @@ test "only application text remains in Latin script across the catalog" {
       #|Release plan
       #|Long document
       #|releases/current/
-      #|Use Ctrl or Cmd + / to toggle a comment.
       #|Grows as you type. / lists blocks and @ lists people.
       #|10,000 blocks, of which only those on screen are built.
+      #|Alt + drag selects columns. Ctrl or Cmd + / toggles comments.
       #|Select text to style or link it. Tab changes the level in a list.
       #|[server]
       #|host = localhost

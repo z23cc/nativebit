@@ -734,7 +734,7 @@ pub fn SceneDriver::begin_file_dialog(Self, Scope, UInt32, @host.FileDialogKind,
 pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(Self, Float, Float, Float, @nativebit.Color, T) -> FrameOutcome
 pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame_ext(Self, Float, Float, Float, @nativebit.Color, T) -> FrameOutcome
 pub fn SceneDriver::bind_canvas(Self, NodeHandle, (CanvasSize) -> @engine.PixelBuffer, keep? : Bool, loop_ms? : UInt64, moves? : () -> Bool, fit? : @engine.SurfaceFit, own_size? : Bool) -> Unit
-pub fn SceneDriver::bind_code_commands(Self, NodeHandle, handle~ : (UInt32) -> Bool, copy~ : () -> String?, same~ : ((Int32, Int32)) -> Unit) -> Bool
+pub fn SceneDriver::bind_code_commands(Self, NodeHandle, handle~ : (UInt32) -> Bool, copy~ : () -> String?, same~ : ((Int32, Int32)) -> Unit, column? : (Int32, Int32) -> Unit) -> Bool
 pub fn SceneDriver::bind_code_decorations(Self, NodeHandle, () -> Array[@engine.CodeDecoration], on_hover? : (Int32?) -> Unit, definition? : (Int32) -> Unit) -> Bool
 pub fn SceneDriver::bind_cursor(Self, NodeHandle, (CursorPoint) -> @host.CursorKind?) -> Bool
 pub fn SceneDriver::bind_direction(Self, Scope, () -> @engine.WritingDirection, root? : NodeHandle) -> Unit

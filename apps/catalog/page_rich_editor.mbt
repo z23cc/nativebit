@@ -49,7 +49,7 @@ fn rich_editor_page(
       sc,
       page,
       "INI editor",
-      "Use Ctrl or Cmd + / to toggle a comment.",
+      "Alt + drag selects columns. Ctrl or Cmd + / toggles comments.",
       body => {
         let ini = @widgets.CodeEditor::new(
           ui.driver,
@@ -144,13 +144,17 @@ fn rich_editor_page(
           ui.button(child, buttons, 4057UL, () => "Add section", add) |> ignore
         })
         |> ignore
+        if d.open == "columns" {
+          assist.select_columns((1, 0), (3, 4)) |> ignore
+          ui.driver.focus_id(field.id()) |> ignore
+        }
         if d.open == "snippet" {
           add()
         }
       },
     )
   }
-  if d.open == "code" || d.open == "snippet" {
+  if d.open == "code" || d.open == "snippet" || d.open == "columns" {
     code()
   }
   let image = (picture : @richdoc.Picture) => {
@@ -263,7 +267,7 @@ fn rich_editor_page(
       |> ignore
     },
   )
-  if d.open != "code" && d.open != "snippet" {
+  if d.open != "code" && d.open != "snippet" && d.open != "columns" {
     code()
   }
 }

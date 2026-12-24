@@ -175,6 +175,7 @@ pub fn Ui::code_editor(
       (inline_help is Some(h) && (h.command)(selector)) ||
       editor.multi_command(selector)
     },
+    column?=tools.map(t => (a, b) => t.assist.drag_columns(a, b)),
     copy=() => editor.copy_ranges(),
     same=pair => editor.repeat_selection(pair),
   )

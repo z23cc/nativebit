@@ -75,6 +75,18 @@ fn EditorTools::bindings(
   keys : Array[(UInt32, () -> Unit)],
 ) -> Unit {
   let editor = self.assist.editor
+  let mods = @engine.mod_alt | @engine.mod_shift
+  for
+    (key, dx, dy) in [
+      (@engine.vk_left, -1, 0),
+      (@engine.vk_right, 1, 0),
+      (@engine.vk_up, 0, -1),
+      (@engine.vk_down, 0, 1),
+    ] {
+    keys.push(
+      (@engine.chord_key(mods, key), () => self.assist.extend_columns(dx, dy)),
+    )
+  }
   if self.assist.definition is Some(go) {
     keys.push(
       (
@@ -148,6 +160,10 @@ fn Ui::editor_tools(
   let editor = assist.editor
   sc.effect(() => {
     editor.doc.display() |> ignore
+    if assist.columns is Some(c) &&
+      (c.map.source != editor.text() || c.ranges != editor.selections()) {
+      assist.columns = None
+    }
     if assist.snippet is Some(s) && !editor.is_composing() {
       let (a, b) = editor.selection_range()
       if !editor.in_sync() ||

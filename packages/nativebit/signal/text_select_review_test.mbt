@@ -340,3 +340,60 @@ test "a pinned list tracks an append and each frame of a resize until the user s
   assert_false(f.list.pinned_bottom())
   assert_eq(f.list.scroll_y(), 5760.0)
 }
+
+///|
+test "select all on a disabled or hidden region stays empty when a field loses focus" {
+  let states = []
+  for hidden in [false, true] {
+    let (d, root) = watch_fx()
+    let sc = root.scope()
+    let box = @signal.NodeHandle::box(sc.child(), d.scene(), 2UL)
+    assert_true(root.append(box))
+    selection_text(box, 3UL, "inside") |> ignore
+    let region = d.text_region(box, color=selection_color)
+    let field = d
+      .mount_text_field(
+        sc,
+        root,
+        4UL,
+        @signal.TextBuffer::new(sc),
+        layout=field_layout(),
+      )
+      .unwrap()
+    let other = @signal.NodeHandle::box(
+      sc.child(),
+      d.scene(),
+      5UL,
+      layout=field_layout(),
+    )
+    assert_true(root.append(other))
+    assert_true(d.scene().set_control_flags(other.id(), @engine.ctrl_focusable))
+    watch_frame(d, 1UL)
+    assert_true(d.focus_id(field.id()))
+    if hidden {
+      assert_true(d.set_hidden(box, true))
+    } else {
+      assert_true(
+        d
+        .scene()
+        .set_control_flags(
+          box.id(),
+          @engine.ctrl_focusable | @engine.ctrl_disabled,
+        ),
+      )
+    }
+    region.select_all()
+    assert_eq(d.scene().focused_id(), field.id())
+    assert_true(region.selection() is None)
+    assert_false(region.has_selection())
+    assert_true(d.focus_id(other.id()))
+    states.push(
+      (
+        region.selection() is None,
+        region.has_selection(),
+        region.selected_text(),
+      ),
+    )
+  }
+  assert_eq(states, [(true, false, ""), (true, false, "")])
+}

@@ -433,7 +433,15 @@ test "a short line and a horizontal scroll preserve the goal column at normal an
 
 ///|
 test "Shift Right reveals the caret through a zoom and a scroll area in either order" {
-  for zoom_inside in [false, true] {
+  let misses = []
+  let pans = []
+  for
+    (zoom_inside, settle_focus) in [
+      (false, true),
+      (true, true),
+      (false, false),
+      (true, false),
+    ] {
     let (f, _) = picture_fx()
     let shaper = @engine.DeterministicMetricsShaper::new()
     let scrolls = []
@@ -470,7 +478,9 @@ test "Shift Right reveals the caret through a zoom and a scroll area in either o
     area.region.select_all()
     let p = { ..area.region.selection().unwrap().0, offset: 29, }
     assert_true(area.region.select(p, p))
-    f.text_frames(shaper)
+    if settle_focus {
+      f.text_frames(shaper)
+    }
     f.press(@engine.vk_right, mods=@engine.mod_shift) |> ignore
     f.text_frames(shaper)
     check_selection(area.region, 29, 30, "9")
@@ -479,14 +489,66 @@ test "Shift Right reveals the caret through a zoom and a scroll area in either o
     let shown = scene.accepted_map(line.id()).map_rect(caret)
     for box in [viewport, scrolls[0].viewport] {
       let r = scene.window_rect(box.id()).unwrap()
-      assert_true(
-        shown.x >= r.x &&
-        shown.x + shown.w <= r.x + r.w &&
-        shown.y >= r.y &&
-        shown.y + shown.h <= r.y + r.h,
-        msg="zoom inside=\{zoom_inside}, caret x=\{shown.x}, box x=\{r.x}, width=\{r.w}",
-      )
+      if shown.x < r.x ||
+        shown.x + shown.w > r.x + r.w ||
+        shown.y < r.y ||
+        shown.y + shown.h > r.y + r.h {
+        misses.push((zoom_inside, settle_focus, shown.x, r.x, r.w))
+      }
     }
-    assert_true(zoom.offset().0 < 0.0 && scrolls[0].scroll.offset().0 > 0.0)
+    assert_true(scrolls[0].scroll.offset().0 > 0.0)
+    pans.push(zoom.offset().0)
   }
+  assert_eq(misses, [])
+  assert_true(pans.iter().all(x => x < 0.0))
+}
+
+///|
+test "a pending pan leaves presses, double clicks and drags in the last accepted frame" {
+  let (f, _) = picture_fx()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let regions = []
+  let lines = []
+  let (view, _) = zoom_view(f, 400.0, 200.0, fitted=false, build=(sc, page) => {
+    let area = f.ui.selectable(sc, page, 12UL, layout={
+      ..zoom_box_layout(200.0, 40.0),
+      direction: Column,
+    })
+    regions.push(area.region)
+    for text in ["alpha", "bravo"] {
+      lines.push(f.selection_line(area.node, text))
+    }
+  })
+  let region = regions[0]
+  f.text_frames(shaper)
+  view.zoom_to(2.0)
+  view.pan_by(1000.0, 1000.0) |> ignore
+  f.text_frames(shaper)
+  let scene = f.scene()
+  let line = scene.window_rect(lines[0].id()).unwrap()
+  let (x, y) = (line.x + 12.0, line.y + line.h / 2.0)
+  assert_eq(view.scale(), 2.0)
+  region.select_all()
+  let (first, last) = region.selection().unwrap()
+  region.clear()
+  assert_true(view.pan_by(0.0, -line.h.to_double()))
+  let results = []
+  for i, key in [first.key, last.key] {
+    if i == 1 {
+      f.text_frames(shaper)
+    }
+    assert_eq(scene.hit_test_accepted_ext(x, y), lines[i].id())
+    f.driver.push_pointer(x, y, Down, now_ns=100_000_000UL)
+    let pressed = region.selection().map(s => (s.0.key == key, s.0.offset))
+    f.driver.push_pointer(x, y, Up)
+    f.driver.push_pointer(x, y, Down, now_ns=200_000_000UL)
+    f.driver.push_pointer(x, y, Up)
+    let word = region.selected_text()
+    f.drag((x, y), (x + 36.0, y))
+    results.push((pressed, word, region.selected_text()))
+  }
+  assert_eq(results, [
+    (Some((true, 1)), "alpha", "lph"),
+    (Some((true, 1)), "bravo", "rav"),
+  ])
 }

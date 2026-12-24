@@ -1,18 +1,27 @@
 ///|
 /// What a diagram tells assistive technology.
 pub(all) enum Said {
-  /// The whole diagram.
+  /// A whole flowchart.
   Flowchart(nodes~ : Int32, links~ : Int32)
   /// A node, and its links but for those that only lead to it.
   Node(String, Array[NodeLink])
+  /// A whole sequence diagram.
+  Sequence(participants~ : Int32, messages~ : Int32)
+  /// Who sends a message, and the message with who gets it.
+  Message(String, NodeLink)
+  /// Whom a note is for, and its text.
+  Note(Array[String], String)
+  /// A frame around messages or the next part of one: its word in Mermaid, such as `loop` or `else`,
+  /// and its condition.
+  Frame(String, String)
 }
 
 ///|
-/// A link as one of its nodes has it.
+/// A link as one of its nodes has it, or a message as its sender has it.
 pub(all) struct NodeLink {
-  /// The node at its other end.
+  /// The node at its other end, or who gets the message.
   node : String
-  /// The text at the link, or "".
+  /// Its text, or "".
   label : String
   way : LinkWay
 }
@@ -32,19 +41,24 @@ pub(all) enum LinkWay {
 fn in_english(said : Said) -> String {
   match said {
     Flowchart(nodes~, links~) => "Flowchart, \{nodes} nodes, \{links} links"
-    Node(name, links) => {
-      let links = links.map(link => {
-        let { node, label, way, } = link
-        let mark = match way {
-          To => "→"
-          Both => "↔"
-          Plain => "–"
-        }
-        " \{mark} \{node}" + (if label == "" { "" } else { ": \{label}" })
-      })
-      name + links.join(",")
-    }
+    Node(name, links) => name + links.map(NodeLink::in_english).join(",")
+    Sequence(participants~, messages~) =>
+      "Sequence diagram, \{participants} participants, \{messages} messages"
+    Message(from, link) => from + link.in_english()
+    Note(names, text) => "Note, \{names.join(", ")}: \{text}"
+    Frame(kind, text) => if text == "" { kind } else { "\{kind}: \{text}" }
   }
+}
+
+///|
+fn NodeLink::in_english(self : NodeLink) -> String {
+  let { node, label, way, } = self
+  let mark = match way {
+    To => "→"
+    Both => "↔"
+    Plain => "–"
+  }
+  " \{mark} \{node}" + (if label == "" { "" } else { ": \{label}" })
 }
 
 ///|
@@ -58,7 +72,12 @@ pub fn markdown(
   block => {
     guard block.language == "mermaid" else { return None }
     try {
-      let diagram = read_flowchart(Reader::new(block.code)).diagram(say)
+      let reader = Reader::new(block.code)
+      let diagram = if reader.has("sequenceDiagram") {
+        read_sequence(reader).diagram(say)
+      } else {
+        read_flowchart(reader).diagram(say)
+      }
       let first = (diagram.place)(diagram.texts.map(guess_size))
       Some((ui, sc, parent, width) => diagram.show(first, ui, sc, parent, width))
     } catch {
@@ -77,6 +96,19 @@ priv struct Label {
   width : Double
   /// What it is called, or "" where another text tells of it.
   said : String
+  /// The group it is in, or -1.
+  within : Int32
+}
+
+///|
+/// A group for assistive technology, around texts that follow each other. They come in the order of
+/// their groups.
+priv struct Group {
+  said : String
+  /// The group it is in, or -1.
+  within : Int32
+  /// The box that shows it.
+  box : Int32
 }
 
 ///|
@@ -95,6 +127,7 @@ priv struct Placed {
 priv struct Diagram {
   said : String
   texts : Array[Label]
+  groups : Array[Group]
   paints : Array[(@widgets.Palette, Box) -> @engine.PaintStyle]
   /// Lays it out for the size of each text. It is `Refused` for all sizes or for none.
   place : (Array[(Double, Double)]) -> Placed raise Refused
@@ -153,10 +186,23 @@ fn Diagram::show(
   let lines = ui
     .strokes(sc, sheet, () => (placed.get().strokes)(ui.palette.get()))
     .node()
+  let groups = []
   let texts = self.texts.map(label => {
+    while groups.length() <= label.within {
+      let { said, within, .. } = self.groups[groups.length()]
+      let parent = if within < 0 { lines } else { groups[within] }
+      let group = ui.surface(sc, parent, layout=fixed)
+      ui.driver.set_ax_role(group, Some(Group)) |> ignore
+      ui.driver.set_ax_label(group, said) |> ignore
+      groups.push(group)
+    }
     let text = ui.text(
       sc,
-      lines,
+      if label.within < 0 {
+        lines
+      } else {
+        groups[label.within]
+      },
       () => label.text,
       size=label.size,
       color=p => if label.muted { p.text_muted } else { p.text_primary },
@@ -202,9 +248,21 @@ fn Diagram::show(
     for i, box in all.boxes {
       put(boxes[i], box.x, box.y, box.w, box.h)
     }
+    // Places in a group count from its corner.
+    let corner = within => {
+      guard within >= 0 else { return (0.0, 0.0) }
+      let { x, y, .. } = all.boxes[self.groups[within].box]
+      (x, y)
+    }
+    for i, group in groups {
+      let { x, y, w, h, } = all.boxes[self.groups[i].box]
+      let from = corner(self.groups[i].within)
+      put(group, x - from.0, y - from.1, w, h)
+    }
     for i, at in all.middles {
       let (w, h) = now[i]
-      put(texts[i], at.0 - w / 2, at.1 - h / 2, w, h)
+      let from = corner(self.texts[i].within)
+      put(texts[i], at.0 - w / 2 - from.0, at.1 - h / 2 - from.1, w, h)
     }
     scene.set_node_zoom(sheet.id(), zoom, 0, 0) |> ignore
     let was = size

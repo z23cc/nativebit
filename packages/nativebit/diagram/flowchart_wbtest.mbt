@@ -29,6 +29,7 @@ fn summary(source : String) -> String raise Refused {
       Arrow => ">"
       Cross => "x"
       Dot => "o"
+      _ => "?"
     }
   }
   for e in g.edges {

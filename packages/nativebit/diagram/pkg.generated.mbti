@@ -28,6 +28,10 @@ pub(all) struct NodeLink {
 pub(all) enum Said {
   Flowchart(nodes~ : Int32, links~ : Int32)
   Node(String, Array[NodeLink])
+  Sequence(participants~ : Int32, messages~ : Int32)
+  Message(String, NodeLink)
+  Note(Array[String], String)
+  Frame(String, String)
 }
 
 // Type aliases

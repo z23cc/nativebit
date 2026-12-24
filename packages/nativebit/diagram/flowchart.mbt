@@ -31,6 +31,8 @@ priv enum Tip {
   Arrow
   Dot
   Cross
+  /// An arrow of two lines.
+  Open
 }
 
 ///|
@@ -123,18 +125,10 @@ fn read_flowchart(r : Reader) -> Graph raise Refused {
         r.statement() |> ignore
         continue
       }
-      "accTitle" | "accDescr" => {
-        r.blanks()
-        if word == "accDescr" && r.take("{") {
-          r.run(c => c != '}') |> ignore
-          r.take("}") |> ignore
+      "accTitle" | "accDescr" =>
+        if r.skip_told(brace=word == "accDescr") {
           continue
         }
-        if r.peek() == ':' {
-          r.run(c => c != '\n') |> ignore
-          continue
-        }
-      }
       "direction" if blank =>
         if flow_of(r.statement()) is Some(flow) {
           if g.open.last() is Some(group) {

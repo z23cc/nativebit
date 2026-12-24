@@ -175,6 +175,7 @@ fn Tip::draw(
   let by : Double = match self {
     Plain => return
     Arrow => 9
+    Open => 8
     Dot => 3.5
     Cross => 5
   }
@@ -187,6 +188,12 @@ fn Tip::draw(
   match self {
     Arrow => out.push(line(base, end, 8).tapered(0))
     Dot => out.push(line(base, base, 7).round_ends())
+    // Only level lines have it.
+    Open => {
+      out.push(line(base, end, 1.2))
+      out.push(line((base.0, base.1 - 5), end, 1.2))
+      out.push(line((base.0, base.1 + 5), end, 1.2))
+    }
     _ => {
       let (x, y) = base
       out.push(line((x - 4, y - 4), (x + 4, y + 4), 1.5))
@@ -198,11 +205,11 @@ fn Tip::draw(
 ///|
 fn Edge::draw(
   self : Edge,
-  route : Route,
+  path : Array[Curve],
   color : @nb.Color,
   out : Array[@engine.Stroke],
 ) -> Unit {
-  let path = route.curves.copy()
+  let path = path.copy()
   self.end.draw(path, color, out)
   turn(path)
   self.start.draw(path, color, out)
@@ -217,6 +224,15 @@ fn Edge::draw(
       line
     },
   )
+}
+
+///|
+fn Edge::way(self : Edge) -> LinkWay {
+  match (self.start, self.end) {
+    (Plain, Plain) => Plain
+    (Plain, _) | (_, Plain) => To
+    _ => Both
+  }
 }
 
 ///|
@@ -243,11 +259,7 @@ fn Graph::diagram(self : Graph, say : (Said) -> String) -> Diagram {
   let said : Array[Array[NodeLink]] = nodes.map(_ => [])
   for edge in shown {
     let { from, to, label, start, end, .. } = edge
-    let way : LinkWay = match (start, end) {
-      (Plain, Plain) => Plain
-      (Plain, _) | (_, Plain) => To
-      _ => Both
-    }
+    let way = edge.way()
     let add = (at : Int32, other : Int32) => {
       said[at].push({ node: nodes[other].label, label, way, })
     }
@@ -261,9 +273,23 @@ fn Graph::diagram(self : Graph, say : (Said) -> String) -> Diagram {
   let texts : Array[Label] = nodes.mapi((i, node) => {
     let said = say(Node(node.label, said[i]))
     if node.group {
-      { text: node.label, size: 12.0, muted: true, width: 320, said, }
+      {
+        text: node.label,
+        size: 12.0,
+        muted: true,
+        width: 320,
+        said,
+        within: -1,
+      }
     } else {
-      { text: node.label, size: 13.0, muted: false, width: label_width, said, }
+      {
+        text: node.label,
+        size: 13.0,
+        muted: false,
+        width: label_width,
+        said,
+        within: -1,
+      }
     }
   })
   // Which text each link has.
@@ -275,6 +301,7 @@ fn Graph::diagram(self : Graph, say : (Said) -> String) -> Diagram {
       muted: true,
       width: label_width,
       said: "",
+      within: -1,
     })
     texts.length() - 1
   })
@@ -335,7 +362,7 @@ fn Graph::diagram(self : Graph, say : (Said) -> String) -> Diagram {
       }
       for i, edge in edges {
         if !(edge.pen is Hidden) {
-          edge.draw(routes[i], p.text_muted, out)
+          edge.draw(routes[i].curves, p.text_muted, out)
         }
       }
       out
@@ -351,6 +378,7 @@ fn Graph::diagram(self : Graph, say : (Said) -> String) -> Diagram {
       ),
     ),
     texts,
+    groups: [],
     paints: layers.map(layer => {
       let node = nodes[layer.1]
       (p, b) => {

@@ -158,6 +158,22 @@ fn Reader::label(
 }
 
 ///|
+/// Reads over what `accTitle` or `accDescr` says. The answer is no where nothing of the kind follows.
+fn Reader::skip_told(self : Reader, brace~ : Bool) -> Bool {
+  self.blanks()
+  if brace && self.take("{") {
+    self.run(c => c != '}') |> ignore
+    self.take("}") |> ignore
+    return true
+  }
+  let told = self.peek() == ':'
+  if told {
+    self.run(c => c != '\n') |> ignore
+  }
+  told
+}
+
+///|
 /// A label without the quotes around it.
 fn bare(text : StringView) -> String {
   match text.trim() {
@@ -167,11 +183,12 @@ fn bare(text : StringView) -> String {
 }
 
 ///|
-/// What a label says: its entities and line breaks as characters, and no styles.
-fn clean(text : StringView) -> String {
+/// What a label says: its entities and line breaks as characters, and no styles. A `plain` one has
+/// none: there, only `<br>` and entities mean anything.
+fn clean(text : StringView, plain~ : Bool = false) -> String {
   let mut text = text.trim(chars=" \n\t")
   let mut is_markdown = false
-  if text is ['`', .. inner, '`'] {
+  if !plain && text is ['`', .. inner, '`'] {
     text = inner
     is_markdown = true
   }
@@ -181,7 +198,7 @@ fn clean(text : StringView) -> String {
     let start = r.at
     let c = r.peek()
     r.at += 1
-    if c == '\\' && r.take("n") {
+    if !plain && c == '\\' && r.take("n") {
       out.write_char('\n')
       continue
     }
@@ -197,7 +214,7 @@ fn clean(text : StringView) -> String {
           out.write_char('\n')
           continue
         }
-        if tags.contains(name) {
+        if !plain && tags.contains(name) {
           continue
         }
       }

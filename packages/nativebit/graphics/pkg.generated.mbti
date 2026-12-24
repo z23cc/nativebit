@@ -10,6 +10,8 @@ import {
 }
 
 // Values
+pub fn clip_path(@vector.Path, width~ : Double, height~ : Double, rule? : @vector.FillRule) -> @engine.PathClip
+
 pub fn drawing(@widgets.Ui, @signal.Scope, @signal.NodeHandle, (@vector.Canvas, Double, Double) -> Unit, alt~ : String, key? : UInt64, layout? : @engine.LayoutStyle, keep? : Bool) -> @signal.NodeHandle
 
 pub fn install_svg(@signal.SceneDriver) -> Bool

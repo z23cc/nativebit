@@ -684,6 +684,8 @@ pub fn decode_sidecar_ext(
     seen_caps = host_cap_visual
     guard flags <= 4096U else { raise InvalidFlagsOrReserved }
     let mut owner = 0
+    let mut vertices = 0
+    let mut rule = 0U
     let mut blend = 0U
     let mut prev = -1
     let mut start = 0U
@@ -696,8 +698,10 @@ pub fn decode_sidecar_ext(
       guard ord >= 0 && ord >= prev && ord < base.cmds.length() else {
         raise InvalidEntryPayload(i)
       }
-      if word(1) == 3U {
-        count = if ord == prev { count + 1 } else { 1 }
+      if word(1) == 3U || word(1) == 4U {
+        if ord != prev {
+          vertices = 0
+        }
         let f = j => Float::reinterpret_from_uint(word(j))
         let field = j => {
           pkt_read_u32_le(
@@ -708,6 +712,31 @@ pub fn decode_sidecar_ext(
         while owner < entry_count_i && field(0) < word(0) {
           owner += 1
         }
+        if word(1) == 4U {
+          if vertices == 0 {
+            rule = word(3)
+          }
+          guard owner < entry_count_i &&
+            field(0) == word(0) &&
+            field(4) == ext_kind_group &&
+            Float::reinterpret_from_uint(field(16)) <= 8192 &&
+            Float::reinterpret_from_uint(field(20)) <= 8192 &&
+            vertices < 512 &&
+            word(2) <= 1 &&
+            (vertices > 0 || word(2) == 1) &&
+            rule <= 1 &&
+            word(3) == rule &&
+            (word(4) | word(5)) == 0 &&
+            f(6).abs() <= 16 &&
+            f(7).abs() <= 16 else {
+            raise InvalidEntryPayload(i)
+          }
+          vertices += 1
+          prev = ord
+          continue
+        }
+        guard vertices == 0 else { raise InvalidEntryPayload(i) }
+        count = if ord == prev { count + 1 } else { 1 }
         if count == 1 {
           blend = word(3)
         }

@@ -871,6 +871,7 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects) {
           }
         }
         ctx.save();
+        if (command.mask && layers.at(-1)?.[3]!==command) ctx.clip(new Path2D());
         let round;
         if (entry?.kind === roundedClip) {
           // Canvas Path2D rounds and antialiases the edge differently from the native SDF.

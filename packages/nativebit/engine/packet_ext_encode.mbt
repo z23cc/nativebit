@@ -389,9 +389,7 @@ fn[H : HostPass] Scene::encode_node_ext(
   )
 
   let pk = pack_stable_id({ idx: slot, gen: self.slot_gen[slot], })
-  if (effective_caps & host_cap_group) != 0U &&
-    turn is None &&
-    ext.groups is Some(g) &&
+  if ext.groups is Some(g) &&
     g.nodes.get(pk) is Some(open) &&
     open(
       self,
@@ -401,9 +399,16 @@ fn[H : HostPass] Scene::encode_node_ext(
       { x0: px0, y0: py0, x1: px1, y1: py1, },
       scale * msx_f,
       scale * msy_f,
-      (effective_caps & host_cap_visual) != 0U,
+      if turn is None {
+        effective_caps
+      } else {
+        0U
+      },
     )
     is Some(inner) {
+    if inner.is_empty() {
+      return
+    }
     self.encode_node_ext(
       slot,
       parent_layout_x,

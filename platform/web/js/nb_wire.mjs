@@ -114,10 +114,18 @@ export function decodeExt(bytes, effects, frame) {
       const i = u(at), c = frame?.commands[i], start = u(at+8), end = u(at+12);
       const op=u(at+4),color=u(at+16),s = f(at+20), dx = f(at+24), dy = f(at+28);
       check(c && i>=prev && Math.abs(dx)<=16384 && Math.abs(dy)<=16384, "invalid visual record");
-      if (op===3) {
+      if (op===3 || op===4) {
         while (entry<table && u(entry)<i) entry+=48;
         const k=start, kind=u(entry+4);
-        check(entry<table && u(entry)===i && (kind===10 || kind===3 && k<9 && !end) &&
+        check(entry<table && u(entry)===i,"invalid visual record");
+        if (op===4) {
+          check(kind===10 && k<=1 && end<=1 && !(color||u(at+20)) && Math.abs(dx)<=16 && Math.abs(dy)<=16 &&
+            f(entry+16)<=8192 && f(entry+20)<=8192 && (c.mask?c.mask.length<512 && end===c.odd:k),
+            "invalid visual record");
+          (c.mask??=[]).push([k,dx,dy]); c.odd=end; prev=i;
+          continue;
+        }
+        check(!c.mask && (kind===10 || kind===3 && k<9 && !end) &&
           k<=10 && end<=15 && (k===6 ? Math.abs(s)<=360 : s>=0 && s<=(k>=9?100:k>=2&&k<=4?8:1)) &&
           (k===10 || !color && !dx && !dy) &&
           (!c.ops || c.blend===end && c.ops.length<8), "invalid visual record");

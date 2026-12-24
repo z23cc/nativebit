@@ -60,20 +60,31 @@ float nbCurve(float x, float y, float r, float h, float s) { \
 })
 static inline int nb_validate_effects(NbEffects t, const uint8_t *cmd, uint32_t count, const uint8_t *entries, uint32_t n) {
   if (t.n > 4096) return 0;
-  uint32_t pos=0, program=0, mode=0;
+  uint32_t pos=0, program=0, mode=0, vertices=0, rule=0;
   uint32_t prev = 0, layers = 0, start = 0, end = 0;
   for (uint32_t i = 0; i < t.n; ++i) {
     NbVisual e = nb_effect(t,i);
     if (e.cmd < prev || e.cmd >= count) return 0;
     NbCmdWire c;
     memcpy(&c, cmd + e.cmd * sizeof(c), sizeof(c));
-    if (e.op==3) {
+    if (e.cmd!=prev) vertices=0;
+    if (e.op==3 || e.op==4) {
       NbSidecarEntry entry;
       do {
         if (pos>=n) return 0;
         memcpy(&entry,entries+pos*sizeof(entry),sizeof(entry));
         if (entry.cmd_ordinal<e.cmd) ++pos;
       } while (entry.cmd_ordinal<e.cmd);
+      if (e.op==4) {
+        float box[4];
+        memcpy(box,entry.p,sizeof(box));
+        if (!vertices) rule=e.end;
+        if (entry.cmd_ordinal!=e.cmd || entry.kind!=NB_EXT_GROUP || box[2]>8192 || box[3]>8192 ||
+            vertices>=512 || e.start>1 || (!vertices && !e.start) || e.end!=rule || rule>1 ||
+            e.color || e.sigma || !(fabsf(e.x)<=16 && fabsf(e.y)<=16)) return 0;
+        ++vertices; prev=e.cmd; continue;
+      }
+      if (vertices) return 0;
       if (!program || prev!=e.cmd) { program=0; mode=e.end; }
       uint32_t k=e.start;
       if (entry.cmd_ordinal!=e.cmd || ++program>8 || e.end!=mode || mode>15 || k>10 ||

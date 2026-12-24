@@ -284,7 +284,7 @@ struct Target {
   Book &book;
   int w, h;
   unsigned generation = 0;
-  Buffer image{}, layer[6]{};
+  Buffer image{}, layer[7]{};
   Blur blurs[NB_BLUR_MAX_COUNT]{};
   uint64_t groupAllocations = 0;
   bool accepted = false;
@@ -545,6 +545,20 @@ int Target::submit(const Packet &p, bool spill) {
           glActiveTexture(GL_TEXTURE0);
           glBindTexture(GL_TEXTURE_2D,layer[src].texture);
           auto r=nb_fx_rect(&fx);
+          if (dst<0 && fx.path.n) {
+            if (r.r<=r.x || r.b<=r.y || !ensure(6)) return NB_SUBMIT_RETRY;
+            int stride=nb_mask_row_bytes(r);
+            std::vector<uint8_t> pixels(stride*(r.b-r.y));
+            nb_raster_path(&fx,r,pixels.data());
+            glUniform1i(glGetUniformLocation(gpu.shader,"pathMask"),2);
+            glActiveTexture(GL_TEXTURE2);
+            glBindTexture(GL_TEXTURE_2D,layer[6].texture);
+            glPixelStorei(GL_UNPACK_ROW_LENGTH,stride/4);
+            glTexSubImage2D(GL_TEXTURE_2D,0,r.x,r.y,r.r-r.x,r.b-r.y,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+            glPixelStorei(GL_UNPACK_ROW_LENGTH,0);
+            glBindFramebuffer(GL_FRAMEBUFFER,parent.fbo);
+            glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D,layer[src].texture);
+          }
           auto a=stack[depth-1];
           if (dst>=0) {scissor(region); clear(0); a=region;}
           scissor({std::max(r.x,a.left),std::max(r.y,a.top),std::min(r.r,a.right),std::min(r.b,a.bottom)});

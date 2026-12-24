@@ -784,3 +784,10 @@ in [0,8], hue in [-360,360] and blur or shadow sigma in [0,100] px.
 Only drop shadow uses color and offsets in [-16384,16384] px. Other
 filters require these three words to be zero. A surface accepts only
 ids 0–8 and normal blending. The host validates even without boxEffects.
+
+Opcode 4 follows the filters on a group. Each vertex is
+`[ordinal, 4, move, evenOdd, 0, 0, x, y]`, with finite normalized coordinates
+of magnitude at most 16. The first vertex starts a contour. Each move closes
+the last one. At most 512 vertices per group share one winding rule.
+The group dimensions cannot exceed 8192 pixels. Without the optional hook
+the whole masked subtree is hidden.

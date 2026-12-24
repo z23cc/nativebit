@@ -86,6 +86,20 @@ test "the 65th visible group falls back to normal painting" {
     s.capture_inspector_snapshot(base, side, caps).skipped_effects,
     (1, 0, 0),
   )
+  s.set_group(
+    cards[64],
+    @engine.Group::new(mask=@engine.PathClip::new([[(0, 0), (1, 0), (0, 1)]])),
+  )
+  |> ignore
+  let (b, e, c) = fill_frame(s)
+  let (packet, d) = @engine.decode_sidecar_ext(b, e, c)
+  assert_eq(d.unwrap().entries.length(), 64)
+  assert_eq(packet.quads.length(), 64)
+  s.on_submit_result_presented(Accepted, 300, 200)
+  assert_eq(s.capture_inspector_snapshot(b, e, c).skipped_effects, (0, 0, 1))
+  assert_false(
+    s.hit_test_accepted_ext(2, 129, require_action=false) == cards[64],
+  )
 }
 
 ///|
@@ -174,4 +188,76 @@ test "drop shadow and blur resolve in order and reject inconsistent blend modes"
     _ => fail("wrong error")
   }
   assert_true(refused)
+}
+
+///|
+test "path clips follow the visible frame across rejection and close on fallback" {
+  let (scene, root, child) = direct_ext_scene()
+  let mask = @engine.PathClip::new([[(0, 0), (0.2, 0), (0, 0.2)]])
+  scene.set_group(root, @engine.Group::new(mask~)) |> ignore
+  let hit = (x, y) => {
+    scene.hit_test_accepted_ext(x, y, require_action=false) == child
+  }
+  direct_ext_frame(scene, 1, Accepted)
+  assert_true(hit(5, 5))
+  assert_false(hit(50, 25))
+  scene.set_group(root, @engine.Group::new(mask=@engine.PathClip::new([])))
+  |> ignore
+  direct_ext_frame(scene, 2, Retry)
+  assert_true(hit(5, 5))
+  direct_ext_frame(scene, 3, Accepted)
+  assert_false(hit(5, 5))
+  scene.set_group(root, @engine.Group::new(mask~)) |> ignore
+  direct_ext_frame(scene, 4, Accepted, caps=0)
+  assert_false(hit(5, 5))
+}
+
+///|
+test "nonzero and even-odd masks close open contours and reject bad vertices" {
+  let (s, _, id) = direct_ext_scene()
+  let contour : Array[(Float, Float)] = [(0, 0), (1, 0), (1, 1), (0, 1)]
+  for odd in [true, false] {
+    s.set_group(
+      id,
+      @engine.Group::new(
+        mask=@engine.PathClip::new([contour, contour], even_odd=odd),
+      ),
+    )
+    |> ignore
+    direct_ext_frame(s, 1, Accepted)
+    assert_eq(s.hit_test_accepted_ext(40, 20, require_action=false) == id, !odd)
+    let (b, e, c) = fill_frame(s)
+    let (_, d) = @engine.decode_sidecar_ext(b, e, c)
+    assert_true(d.unwrap().entries is [Group(_, _)])
+    for
+      (offset, value) in [
+        (48, Float::reinterpret_as_uint(8193.0)),
+        (e.length() - 4, 0x7fc00000U),
+      ] {
+      let bad = e.copy()
+      bad.unsafe_write_uint32_le(offset, value)
+      let mut refused = false
+      ignore(@engine.decode_sidecar_ext(b, bad, c)) catch {
+        InvalidEntryPayload(_) => refused = true
+        _ => fail("wrong error")
+      }
+      assert_true(refused)
+    }
+  }
+}
+
+///|
+test "nested paths intersect in their own coordinate spaces" {
+  let (s, root, child) = direct_ext_scene()
+  let left = @engine.PathClip::new([[(0, 0), (0.2, 0), (0.2, 1), (0, 1)]])
+  let top = @engine.PathClip::new([[(0, 0), (1, 0), (1, 0.5), (0, 0.5)]])
+  s.set_group(root, @engine.Group::new(mask=left)) |> ignore
+  s.set_group(child, @engine.Group::new(mask=top)) |> ignore
+  direct_ext_frame(s, 1, Accepted)
+  let hit = (x, y) => {
+    s.hit_test_accepted_ext(x, y, require_action=false) == child
+  }
+  assert_true(hit(10, 10))
+  assert_false(hit(10, 30))
+  assert_false(hit(70, 10))
 }

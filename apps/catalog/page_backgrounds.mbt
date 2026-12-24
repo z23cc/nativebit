@@ -118,6 +118,7 @@ fn backgrounds_page(
         ("Screen", Screen, []),
         ("Hue + blur", Normal, [Hue(110), Blur(3)]),
         ("Soft light + sepia", SoftLight, [Sepia(0.6)]),
+        ("Path clip", Multiply, []),
       ]
       for (label, mode, filters) in samples {
         let card = d.swatch(sc, row, label, _ => {
@@ -141,9 +142,21 @@ fn backgrounds_page(
         .surface_ext()
         .bind_group(dot, () => @engine.Group::new(blend=mode))
         |> ignore
+        let mask = if label == "Path clip" {
+          let path = @vector.Path::new()
+          path.move_to(74, 82)
+          path.cubic_to(46, 64, 8, 44, 14, 22)
+          path.cubic_to(19, 1, 51, -5, 74, 17)
+          path.cubic_to(97, -5, 129, 1, 134, 22)
+          path.cubic_to(140, 44, 102, 64, 74, 82)
+          path.close()
+          Some(@graphics.clip_path(path, width=148, height=84))
+        } else {
+          None
+        }
         ui.driver
         .surface_ext()
-        .bind_group(card, () => @engine.Group::new(filters~))
+        .bind_group(card, () => @engine.Group::new(filters~, mask?))
         |> ignore
       }
     },

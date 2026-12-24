@@ -126,7 +126,22 @@ fn Scene::publish_node_snapshot_presented(
   } else {
     None
   }
-  let rounds = if own is None { rounds } else { own }
+  let rounds = if rounds is Some(f) && f.paths is Some(paths) {
+    if paths.get(self.slot_pack(slot)) is Some(inside) {
+      Some({
+        ..f,
+        inside: Some((x, y) => {
+          inside(x, y) && f.inside.map_or(true, check => check(x, y))
+        }),
+      })
+    } else {
+      rounds
+    }
+  } else if own is None {
+    rounds
+  } else {
+    own
+  }
   let has_action = self.action_slot[slot] >= 0 &&
     (flags & ctrl_scroll_only) == 0U
   let (max_sx, max_sy) = self.max_scroll_d(slot)
@@ -298,6 +313,11 @@ fn Scene::accept_presented(self : Scene, vw : Float, vh : Float) -> Unit {
   if st_opt is Some(st) {
     st.accepted_extra.clear()
   }
+  let paths = if scold.ext is Some(ext) && ext.accepted_rounds.paths is Some(_) {
+    Some(ext.accepted_rounds)
+  } else {
+    None
+  }
   let turns = scold.accepted_turns
   if scold.has_layer_stack && self.is_valid(self.root) {
     scold.accepted_layers.clear()
@@ -322,7 +342,7 @@ fn Scene::accept_presented(self : Scene, vw : Float, vh : Float) -> Unit {
           clip,
           st_opt,
           turns,
-          None,
+          paths,
         )
       }
       let hit_end = self.accepted_hits.length()
@@ -354,7 +374,7 @@ fn Scene::accept_presented(self : Scene, vw : Float, vh : Float) -> Unit {
       vp,
       st_opt,
       turns,
-      None,
+      paths,
     )
   }
 

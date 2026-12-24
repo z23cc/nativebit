@@ -440,7 +440,7 @@ fn Scene::commit_ext_accepted(self : Scene) -> Unit {
 /// The round clips of the last accepted frame, `None` when it has none.
 fn Scene::accepted_rounds(self : Scene) -> FrameRounds? {
   guard self.cold is Some({ ext: Some({ accepted_rounds: r, .. }), .. }) &&
-    !(r.of.is_empty() && r.inner.is_empty()) else {
+    !(r.of.is_empty() && r.inner.is_empty() && r.paths is None) else {
     return None
   }
   Some(r)

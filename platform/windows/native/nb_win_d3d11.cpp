@@ -605,6 +605,7 @@ float4 sample_surface(float2 uv, Instance q) {
 }
 cbuffer FxUniform : register(b6) {float4 fx[26];};
 Texture2D<float4> fxOther : register(t3);
+Texture2D<float4> pathMask : register(t4);
 #define FXPARAM
 #define FXTEX
 #define FXARG
@@ -620,6 +621,7 @@ float4 ps_surface(Varying input) : SV_Target {
     float4 mask = saturate(float4(d, q.rect.zw - d) / max(q.radii, 0.00001));
     mask=q.radii>0?mask:1.0;
     float cover=clip_mask(input.pos.xy)*q.opacity*min(mask.x,mask.z)*min(mask.y,mask.w);
+    if (fx[18].x<0) cover*=pathMask.Load(int3(input.pos.xy,0)).a;
     result = fxLinear(fxPass(input.pos.xy,cover));
   } else {
   float2 p = to_flat(input.pos.xy, turn_count);
@@ -741,7 +743,7 @@ struct Target {
     ComPtr<ID3D11Texture2D> texture;
     ComPtr<ID3D11ShaderResourceView> srv;
     ComPtr<ID3D11RenderTargetView> rtv;
-  } layers[6];
+  } layers[7];
   ComPtr<ID3D11Buffer> program;
   uint64_t group_allocations = 0;
 };
@@ -1731,8 +1733,8 @@ int32_t render(NbWinAppContext *app, Target &target, const Packet &p,
       return true;
     };
     auto aimLayer=[&](ID3D11RenderTargetView *view,bool clear) {
-      ID3D11ShaderResourceView *none[3]{};
-      ctx->PSSetShaderResources(1,3,none);
+      ID3D11ShaderResourceView *none[4]{};
+      ctx->PSSetShaderResources(1,4,none);
       const float zero[4]{};
       if (clear) ctx->ClearRenderTargetView(view,zero);
       ctx->OMSetRenderTargets(1,&view,nullptr);
@@ -1819,13 +1821,22 @@ int32_t render(NbWinAppContext *app, Target &target, const Packet &p,
                           std::min(r.right,scissor.right),std::min(r.bottom,scissor.bottom)};
             if (r.left>=r.right || r.top>=r.bottom) break;
             ctx->RSSetScissorRects(1,&r);
+            if (dst<0 && fx.path.n) {
+              if (!ensure(6)) return NB_SUBMIT_RETRY;
+              UINT stride=nb_mask_row_bytes(a);
+              std::vector<uint8_t> coverage(stride*(a.b-a.y));
+              nb_raster_path(&fx,a,coverage.data());
+              D3D11_BOX box{UINT(a.x),UINT(a.y),0,UINT(a.r),UINT(a.b),1};
+              ctx->UpdateSubresource(layer[6].texture.Get(),0,&box,coverage.data(),stride,0);
+            }
             image=layer[src].srv.Get();
           }
           auto *buffer=target.program.Get();
           ctx->UpdateSubresource(buffer,0,nullptr,&fx.data,0,0);
           ctx->PSSetConstantBuffers(6,1,&buffer);
-          ID3D11ShaderResourceView *const views[]{instance_view,image,nullptr,other<0?nullptr:layer[other].srv.Get()};
-          ctx->PSSetShaderResources(0,4,views);
+          ID3D11ShaderResourceView *const views[]{instance_view,image,nullptr,other<0?nullptr:layer[other].srv.Get(),
+            dst<0 && fx.path.n ? layer[6].srv.Get() : nullptr};
+          ctx->PSSetShaderResources(0,5,views);
           if (other==5) ctx->OMSetBlendState(nullptr,nullptr,UINT_MAX);
           ctx->DrawInstanced(vertices,batch.count,0,0);
           if (other==5) ctx->OMSetBlendState(d.blend.Get(),nullptr,UINT_MAX);
@@ -1838,8 +1849,8 @@ int32_t render(NbWinAppContext *app, Target &target, const Packet &p,
       ctx->DrawInstanced(vertices, batch.count, 0, 0);
       if (hole) ctx->OMSetBlendState(d.blend.Get(), nullptr, UINT_MAX);
     }
-    ID3D11ShaderResourceView *const no_views[4]{};
-    ctx->PSSetShaderResources(0, 4, no_views);
+    ID3D11ShaderResourceView *const no_views[5]{};
+    ctx->PSSetShaderResources(0, 5, no_views);
     ctx->VSSetShaderResources(0, 3, no_views);
     ctx->OMSetRenderTargets(0, nullptr, nullptr);
     std::sort(frame.sampled_slots.begin(), frame.sampled_slots.end(), std::less<SurfaceSlot *>{});

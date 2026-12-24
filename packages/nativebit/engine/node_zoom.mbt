@@ -104,6 +104,8 @@ fn AcceptedHitEntry::contains_finer(
 /// The round clips of one frame. They bring along the function that asks them, and that knows turns
 /// too, so that a Web module without the two need not carry it.
 priv struct FrameRounds {
+  mut paths : Map[UInt64, (Float, Float) -> Bool]?
+  inside : ((Float, Float) -> Bool)?
   /// Nine numbers each, ending in corner smoothing.
   shapes : Array[Float]
   /// Which of them cut a node in its group: the first one times 16, plus how many.
@@ -118,6 +120,8 @@ priv struct FrameRounds {
 ///|
 fn FrameRounds::new() -> FrameRounds {
   {
+    paths: None,
+    inside: None,
     shapes: [],
     of: Map([]),
     inner: Map([]),
@@ -137,7 +141,8 @@ let no_rounds : FrameRounds? = Some(FrameRounds::new())
 
 ///|
 impl Eq for FrameRounds with fn equal(a, b) {
-  physical_equal(a, b) || (a.of == b.of && a.shapes == b.shapes)
+  physical_equal(a, b) ||
+  (a.paths is None && b.paths is None && a.of == b.of && a.shapes == b.shapes)
 }
 
 ///|
@@ -155,6 +160,9 @@ fn FrameRounds::let_through(
   x : Float,
   y : Float,
 ) -> Bool {
+  if self.inside is Some(check) && !check(x, y) {
+    return false
+  }
   let (x, y) = match turn {
     Some(t) => {
       let (x, y) = (x.to_double(), y.to_double())

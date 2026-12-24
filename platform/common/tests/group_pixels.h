@@ -1,5 +1,6 @@
 #pragma once
 #include "backdrop_blur_pixels.h"
+#include "../nb_filters.h"
 
 #ifdef __cplusplus
 extern "C"
@@ -55,6 +56,31 @@ static int check_filter_pixels(int64_t target, NbBlurShot *shot) {
       row[4*154+1],row[4*154+2],row[4*190+3],row[4*74+3]);return 0;
   }
   t.visual[1].sigma=101;
+  if (nb_bt_submit(&t,target)==NB_SUBMIT_ACCEPTED) return 0;
+  const NbVisual path[]={{0,4,1,0,0,0,0,0},{0,4,0,0,0,0,1,0},{0,4,0,0,0,0,0,1}};
+  // The right bound rounds up by a pixel at maximum width.
+  const float wide[]={0.99999f,0,8192,1};
+  const NbEffects edges={(const uint8_t*)path,3};
+  NbProgram pg=nb_program(edges,0,wide,0,10000,1);
+  int src,other;
+  if (nb_pass(&pg,&src,&other)>=0) return 0;
+  const NbFxRect bounds=nb_fx_rect(&pg);
+  static uint8_t strip[8192*4+256];
+  nb_raster_path(&pg,bounds,strip);
+  if (strip[3] || strip[4*100+3]<223 || strip[4*8000+3]>32) return 0;
+  memcpy(t.visual,path,sizeof(path));
+  uint64_t allocated=0;
+  for(int i=0;i<10;++i) {
+    t.visual[1].x=1.0f-i*0.01f;
+    if (!nb_bt_draw(&t,target,shot)) return 0;
+    if (!i) allocated=nb_test_group_allocations(target);
+    int border=(int)row[4*89+3];
+    if (allocated!=nb_test_group_allocations(target) || row[4*76+3]!=255 ||
+        row[4*95+3]!=0 || (!i && abs(border-128)>2) || (i>2 && border!=0)) {
+      fprintf(stderr,"path frame %d samples %d %d %d\n",i,row[4*76+3],border,row[4*95+3]);return 0;
+    }
+  }
+  t.visual[1].x=NAN;
   return nb_bt_submit(&t,target)!=NB_SUBMIT_ACCEPTED;
 }
 

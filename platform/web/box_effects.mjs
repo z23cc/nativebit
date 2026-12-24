@@ -129,7 +129,7 @@ export function boxEffects(makeCanvas, shaper, bounds, kernel, blurRows) {
       else layer.width = width;
       return ctx;
     },
-    end(output, ctx, [x, y, w, h, left, top, right, bottom, opacity], {ops,blend}) {
+    end(output, ctx, [x, y, w, h, left, top, right, bottom, opacity], {ops,blend,mask:points,odd}) {
       ctx.globalCompositeOperation = "destination-in";
       function mask(ax, ay, bx, by, size, start, end) {
         if (!start && !end) return;
@@ -145,6 +145,11 @@ export function boxEffects(makeCanvas, shaper, bounds, kernel, blurRows) {
       mask(x, y, x, y + h, h, top, bottom);
       if (ctx.isContextLost?.()) throw new DOMException("Lost group", "InvalidStateError");
       output.save();
+      if (points) {
+        const path=new Path2D();
+        for (const [move,u,v] of points) path[move?"moveTo":"lineTo"](x+u*w,y+v*h);
+        output.clip(path,odd?"evenodd":"nonzero");
+      }
       output.globalAlpha = opacity;
       if (blend) output.globalCompositeOperation="source-over multiply screen overlay darken lighten color-dodge color-burn hard-light soft-light difference exclusion hue saturation color luminosity".split(" ")[blend];
       const layer=ctx.canvas;

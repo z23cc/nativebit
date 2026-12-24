@@ -746,7 +746,7 @@ static inline float4 sample_surface_premul_linear(
 )" NB_FILTER_SHADER R"(
 float4 fxLinear(float4 c) {return float4(srgb_to_linear(c.rgb/max(c.a,0.000001f)),1.0f)*c.a;}
 fragment float4 nb_surface_fragment(
-    constant float4 *fx [[buffer(1)]], texture2d<float> other [[texture(1)]],
+    constant float4 *fx [[buffer(1)]], texture2d<float> other [[texture(1)]], texture2d<float> path [[texture(2)]],
     SurfaceVarying in [[stage_in]],
     constant NbSurfaceUniform &su [[buffer(0)]],
     texture2d<float> surfaceTex [[texture(0)]],
@@ -758,6 +758,7 @@ fragment float4 nb_surface_fragment(
     float4 mask = saturate(float4(d, su.rect.zw - d) / max(su.radii, 0.00001f));
     mask=select(float4(1),mask,su.radii>0);
     float cover=eval_clip_mask(in.position.xy,in.px_pos,clipUniform,turns)*su.opacity*min(mask.x,mask.z)*min(mask.y,mask.w);
+    if (fx[18].x<0) cover*=path.read(uint2(in.position.xy)).a;
     return fxLinear(fxPass(in.position.xy,cover,fx,surfaceTex,other));
   }
   float clip_mask = eval_clip_mask(in.position.xy, in.px_pos, clipUniform, turns);
@@ -2880,6 +2881,20 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
               [copy copyFromTexture:parent.colorAttachments[0].texture toTexture:layer(5)];
               [copy endEncoding]; other=5;
             }
+            BOOL masked=dst<0 && program->path.n;
+            if (masked) {
+              NbFxRect a=nb_fx_rect(program);
+              if (a.r<=a.x || a.b<=a.y) {abort_result=NB_SUBMIT_RETRY; break;}
+              NSUInteger stride=nb_mask_row_bytes(a);
+              id<MTLBuffer> buf=[app.device newBufferWithLength:stride*(a.b-a.y) options:MTLResourceStorageModeShared];
+              id<MTLBlitCommandEncoder> copy=[cb blitCommandEncoder];
+              if (!copy || !buf || !layer(6)) {abort_result=NB_SUBMIT_RETRY; break;}
+              nb_raster_path(program,a,buf.contents);
+              [copy copyFromBuffer:buf sourceOffset:0 sourceBytesPerRow:stride sourceBytesPerImage:0
+                sourceSize:MTLSizeMake(a.r-a.x,a.b-a.y,1) toTexture:layer(6) destinationSlice:0
+                destinationLevel:0 destinationOrigin:MTLOriginMake(a.x,a.y,0)];
+              [copy endEncoding];
+            }
             enc=[cb renderCommandEncoderWithDescriptor:pass];
             if (!enc) {abort_result=NB_SUBMIT_RETRY; break;}
             nb_metal_bind_clips(enc,&clipUniform);
@@ -2895,6 +2910,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
             [enc setFragmentBytes:&groups[level] length:sizeof(NbSurfaceUniform) atIndex:0];
             [enc setFragmentBytes:&program->data length:sizeof(NbFilter) atIndex:1];
             [enc setFragmentTexture:layer(src) atIndex:0];
+            [enc setFragmentTexture:layer(masked?6:src) atIndex:2];
             [enc setFragmentTexture:layer(other<0?src:other) atIndex:1];
             [enc setFragmentSamplerState:app.iconSampler atIndex:0];
             [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
@@ -3051,6 +3067,7 @@ static int32_t nb_metal_submit_ext_to_texture_gated(
             fx.data.p[16][1]=(float)fx.count;
             [enc setFragmentBytes:&fx.data length:sizeof(NbFilter) atIndex:1];
             [enc setFragmentTexture:ps.texture atIndex:1];
+            [enc setFragmentTexture:ps.texture atIndex:2];
             [enc setFragmentTexture:ps.texture atIndex:0];
             [enc setFragmentSamplerState:app.iconSampler atIndex:0];
             [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip

@@ -67,6 +67,7 @@ fn BlendMode::code(self : BlendMode) -> UInt32 {
 /// Fades run from transparent at the edge to opaque at the given distance in points.
 #derive(Eq, Debug)
 pub struct Group {
+  mask : PathClip?
   filters : ReadOnlyArray[Filter]
   blend : BlendMode
   opacity : Float
@@ -78,6 +79,7 @@ pub struct Group {
 
 ///|
 pub fn Group::new(
+  mask? : PathClip,
   filters~ : Array[Filter] = [],
   blend~ : BlendMode = Normal,
   opacity~ : Float = 1,
@@ -87,6 +89,7 @@ pub fn Group::new(
   bottom_pt~ : Float = 0,
 ) -> Group {
   {
+    mask,
     filters: ReadOnlyArray::from_array(filters),
     blend,
     opacity: @nb.sanitize_float(opacity).clamp(min=0, max=1),
@@ -110,7 +113,7 @@ priv struct Groups {
       PixelClip,
       Float,
       Float,
-      Bool,
+      UInt32,
     ) -> PixelClip? raise PacketError,
   ]
   prune : (Scene) -> Bool
@@ -157,9 +160,11 @@ fn Scene::open_group(
   box : PixelClip,
   sx : Float,
   sy : Float,
-  fx : Bool,
+  caps : UInt32,
 ) -> PixelClip? raise PacketError {
-  guard !side.open_layers.contains(pk) && !box.is_empty() else { return None }
+  guard !side.open_layers.contains(pk) else { return None }
+  let fx = (caps & host_cap_visual) != 0U
+  let rounds = self.ensure_cold().ensure_ext().candidate_rounds
   let program : Array[UInt32] = []
   let mut pad = 0
   let mut spatial = false
@@ -167,13 +172,26 @@ fn Scene::open_group(
   let fail : () -> PixelClip? = () => {
     let (filters, blends, masks) = side.skipped
     side.skipped = (
-      filters + (if mode != 0 && g.filters.is_empty() { 0 } else { 1 }),
+      filters +
+      (if (mode != 0 || g.mask is Some(_)) && g.filters.is_empty() {
+        0
+      } else {
+        1
+      }),
       blends + (if mode != 0 { 1 } else { 0 }),
-      masks,
+      masks + (if g.mask is Some(_) { 1 } else { 0 }),
     )
-    None
+    if g.mask is Some(_) {
+      rounds.mask(pk, (_, _) => false)
+      Some({ x0: 0L, y0: 0L, x1: 0L, y1: 0L, })
+    } else {
+      None
+    }
   }
-  if g.filters.length() > 8 || (!fx && (mode != 0 || !g.filters.is_empty())) {
+  if (caps & host_cap_group) == 0U ||
+    box.is_empty() ||
+    g.filters.length() > 8 ||
+    (!fx && (g.mask is Some(_) || mode != 0 || !g.filters.is_empty())) {
     return fail()
   }
   for op in g.filters {
@@ -223,6 +241,35 @@ fn Scene::open_group(
   if mode != 0 && program.is_empty() {
     program.append([0U, 3U, 0U, mode, 0U, 0U, 0U, 0U])
   }
+  if g.mask is Some(path) {
+    guard path.points.length() >= 3 &&
+      path.points.length() <= 512 &&
+      box.x1 - box.x0 <= 8192L &&
+      box.y1 - box.y0 <= 8192L else {
+      return fail()
+    }
+    for p in path.points {
+      guard p.1.abs() <= 16 && p.2.abs() <= 16 else { return fail() }
+      program.append([
+        0U,
+        4U,
+        if p.0 {
+          1U
+        } else {
+          0U
+        },
+        if path.odd {
+          1U
+        } else {
+          0U
+        },
+        0U,
+        0U,
+        p.1.reinterpret_as_uint(),
+        p.2.reinterpret_as_uint(),
+      ])
+    }
+  }
   if program.is_empty() &&
     g.opacity == 1 &&
     g.left + g.right + g.top + g.bottom == 0 {
@@ -231,7 +278,8 @@ fn Scene::open_group(
   if side.visual.length() + program.length() + 80 > 32768 {
     return fail()
   }
-  if !spatial &&
+  if g.mask is None &&
+    !spatial &&
     mode == 0 &&
     g.opacity == 1 &&
     g.left + g.right + g.top + g.bottom == 0 &&
@@ -255,12 +303,13 @@ fn Scene::open_group(
     clamp_i64(box.x0, clip.x0, clip.x1)
   let h_visible = clamp_i64(box.y1, clip.y0, clip.y1) -
     clamp_i64(box.y0, clip.y0, clip.y1)
-  guard w_visible > 0 && h_visible > 0 else { return None }
+  guard w_visible > 0 && h_visible > 0 else { return fail() }
   let margin = 2L * pad.to_int64()
   let area = (w_visible + margin) * (h_visible + margin)
   // Reuse across siblings. Count the union of slots touched by this frame,
   // including the output and upload used by the WebGL color pass.
   let slots = side.group_slots |
+    (if g.mask is Some(_) { 64 } else { 0 }) |
     (1 << depth) |
     (if spatial {
       60
@@ -312,7 +361,13 @@ fn Scene::open_group(
     g.opacity,
     0,
   ]
-  guard valid_group(fields) else { return None }
+  guard valid_group(fields) else { return fail() }
+  if g.mask is Some(path) {
+    let scale = enc.scale_factor
+    rounds.mask(pk, (px, py) => {
+      path.contains((px * scale - x) / w, (py * scale - y) / h)
+    })
+  }
   let inner = enc.push_clip_edges(x0, y0, x1, y1)
   side.open_layers.push(pk)
   side.program(enc.current_cmd_count() - 1, program)

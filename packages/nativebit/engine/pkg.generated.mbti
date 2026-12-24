@@ -1028,6 +1028,7 @@ pub(all) enum GridTrack {
 
 #derive(Eq, @debug.Debug)
 pub struct Group {
+  mask : PathClip?
   filters : ReadOnlyArray[Filter]
   blend : BlendMode
   opacity : Float
@@ -1036,7 +1037,7 @@ pub struct Group {
   right : Float
   bottom : Float
 }
-pub fn Group::new(filters? : Array[Filter], blend? : BlendMode, opacity? : Float, left_pt? : Float, top_pt? : Float, right_pt? : Float, bottom_pt? : Float) -> Self
+pub fn Group::new(mask? : PathClip, filters? : Array[Filter], blend? : BlendMode, opacity? : Float, left_pt? : Float, top_pt? : Float, right_pt? : Float, bottom_pt? : Float) -> Self
 
 pub struct HostBox {
   node : StableId
@@ -1480,6 +1481,10 @@ pub(all) enum ParagraphFlow {
   Pretty
   PrettyJustify
 }
+
+#derive(Eq, @debug.Debug)
+type PathClip
+pub fn PathClip::new(Array[Array[(Float, Float)]], even_odd? : Bool) -> Self
 
 #derive(Eq, @debug.Debug)
 pub struct PictureMatrix {

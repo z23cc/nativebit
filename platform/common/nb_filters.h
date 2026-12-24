@@ -5,7 +5,7 @@
 // In 16: first op, exclusive end, blend mode, pass. 17 holds input bounds,
 // 18 the two sample steps and radius, 19..25 the weights.
 typedef struct { float p[26][4]; } NbFilter;
-typedef struct { NbFilter data; int pad, begin, count, blend, source, saved, stage, step; } NbProgram;
+typedef struct { NbFilter data; NbEffects path; int pad, begin, count, blend, source, saved, stage, step; } NbProgram;
 
 static inline NbProgram nb_program(NbEffects all, uint32_t cmd, const void *box, int source, int w, int h) {
   NbProgram p;
@@ -15,6 +15,7 @@ static inline NbProgram nb_program(NbEffects all, uint32_t cmd, const void *box,
   if (box) memcpy(p.data.p[17],box,16);
   for (uint32_t i=0;i<t.n;++i) {
     NbVisual v=nb_effect(t,i);
+    if (v.op==4) {p.path.data=t.data+i*sizeof(v); p.path.n=t.n-i; break;}
     if (v.op!=3) continue;
     float *q=p.data.p[p.count];
     q[0]=(float)v.start; q[1]=v.sigma; q[2]=v.x; q[3]=v.y;
@@ -33,7 +34,7 @@ static inline int nb_pass(NbProgram *p, int *read, int *other) {
   *read=p->source; *other=-1;
   while (i<p->count && p->data.p[i][0]<9) ++i;
   flag[0]=(float)p->begin; flag[1]=(float)i; flag[2]=0;
-  if (i==p->count) {flag[2]=(float)p->blend; flag[3]=0; return -1;}
+  if (i==p->count) {if (p->path.n) {step[0]=-1; p->pad=0;} flag[2]=(float)p->blend; flag[3]=0; return -1;}
   float sigma=p->data.p[i][1];
   if (!p->stage && i!=p->begin) {
     flag[3]=1; p->begin=i;
@@ -67,6 +68,75 @@ static inline NbFxRect nb_fx_rect(const NbProgram *p) {
     ((int)fminf(s[2],q[0]+q[2]+d)+step-1)/step,((int)fminf(s[3],q[1]+q[3]+d)+step-1)/step};
   return a;
 }
+// Supersample vertically, split edge pixels horizontally, then integrate
+// the accumulated span differences once per scanline. The final pass
+// reads alpha so the same allocation works on sRGB targets and GLES.
+typedef struct {float x; int dir;} NbCross;
+static int nb_compare_cross(const void *a,const void *b) {
+  float d=((const NbCross*)a)->x-((const NbCross*)b)->x;
+  return (d>0)-(d<0);
+}
+static inline int nb_mask_row_bytes(NbFxRect r) {return ((r.r-r.x)*4+255)&~255;}
+static inline void nb_raster_path(NbProgram *p,NbFxRect r,uint8_t *out) {
+  NbVisual v[512];
+  int successor[512],active[512];
+  NbCross cuts[512];
+  float delta[8192 + 1 + 2]; // A fractional origin may round the far edge up. Keep two span sentinels.
+  const float *q=p->data.p[17];
+  const int n=(int)p->path.n,w=r.r-r.x;
+  for(int i=0;i<n;++i) {
+    v[i]=nb_effect(p->path,i);
+    v[i].x=v[i].x*q[2]+q[0]-r.x;
+    v[i].y=v[i].y*q[3]+q[1];
+  }
+  for(int i=0,a=0;i<n;++i) {
+    if(v[i].start) a=i;
+    successor[i]=i+1==n||v[i+1].start?a:i+1;
+  }
+  for(int y=r.y;y<r.b;++y,out+=nb_mask_row_bytes(r)) {
+    uint8_t edges[513]={0};
+    memset(delta,0,(w+2)*sizeof(float));
+    int count=0;
+    for(int i=0;i<n;++i) {
+      float a=v[i].y,b=v[successor[i]].y;
+      if ((a>y||b>y) && (a<y+1||b<y+1)) active[count++]=i;
+    }
+    for(int row=0;row<8;++row) {
+      float t=y+(row+.5f)/8;
+      int m=0;
+      for(int id=0;id<count;++id) {
+        int i=active[id],j=successor[i];
+        if((v[i].y>t)==(v[j].y>t)) continue;
+        cuts[m].x=v[i].x+(v[j].x-v[i].x)*((t-v[i].y)/(v[j].y-v[i].y));
+        cuts[m++].dir=v[i].y>t?1:-1;
+      }
+      if(m>2) qsort(cuts,m,sizeof(NbCross),nb_compare_cross);
+      else if(m==2&&cuts[0].x>cuts[1].x) {NbCross c=cuts[0];cuts[0]=cuts[1];cuts[1]=c;}
+      for(int i=0,inside=0;i<m;++i) {
+        int next=v[0].end?!inside:inside+cuts[i].dir;
+        if((inside==0)!=(next==0)) {
+          float x=fminf((float)w,fmaxf(0,cuts[i].x)), d=next?1.f:-1.f;
+          int k=(int)x;
+          edges[k/16]=edges[(k+1)/16]=1;
+          delta[k]+=d*(1-(x-k)); delta[k+1]+=d*(x-k);
+        }
+        inside=next;
+      }
+    }
+    float sum=0;
+    // A span with no crossings is a constant run, usually most of the row.
+    for(int x=0;x<w;++x) {
+      if (!(x%16) && !edges[x/16] && w-x>=16) {
+        memset(out+4*x,(int)(sum*(255.f/8)+.5f),64);
+        x+=15; continue;
+      }
+      sum+=delta[x];
+      uint8_t value=(uint8_t)(sum*(255.f/8)+.5f);
+      memset(out+4*x,value,4);
+    }
+  }
+}
+
 // Filter shader. All samples are premultiplied encoded sRGB. The native
 // sRGB samplers decode to linear, so convert on input and output only.
 #define NB_FILTER_SHADER NB_SHADER_TEXT(\

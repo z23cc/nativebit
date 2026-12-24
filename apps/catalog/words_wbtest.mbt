@@ -721,6 +721,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Multiply
       #|Original
       #|Gradients
+      #|Path clip
       #|Four sides
       #|Hard edges
       #|Hue + blur

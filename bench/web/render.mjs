@@ -360,6 +360,18 @@ export async function checkRender(scale) {
         !row[4*154*scale+2]&&!row[4*190*scale+3]&&Math.abs(row[4*74*scale+3]-144)<=2,
         "filter pixels "+[row[4*94*scale+1],row[4*154*scale+1],row[4*74*scale+3]]);
     }
+    const path=program([[0,10,...box]],[[0,4,1,0,0,0,0,0],[0,4,0,0,0,0,bits(1/scale),0],[0,4,0,0,0,0,0,bits(1/scale)]]);
+    check(submit(draw,programFrame,path)===0,"path clip");
+    const alpha=(x,y)=>read(target)[4*(y*scale*target.width+x*scale)+3];
+    check(alpha(77,50)>252 && !alpha(96,50),"path samples");
+    const bare=document.createElement("canvas"), plain=createRenderer(bare,createShaper());
+    check(submit(plain,programFrame,path)===0 && !read(bare).some(v=>v),"missing mask hook must close");
+    plain.dispose();
+    path[path.length-3]=bits(NaN);
+    check(submit(draw,programFrame,path)!==0,"invalid mask reserved bits");
+    path[path.length-3]=0;
+    path[path.length-1]=bits(NaN);
+    check(submit(draw,programFrame,path)!==0,"invalid vertex");
     e[18] = bits(1.5);
     check(submit(draw,f,e) === 4, "group opacity > 1");
   }

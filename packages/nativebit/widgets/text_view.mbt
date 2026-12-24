@@ -138,6 +138,7 @@ pub fn Ui::text_view(
         anchor_mode=if follow_end { BottomAnchor } else { TopAnchor },
         row_key=i => rows.rows.get(i).map_or(0UL, row => row.key),
       )
+      driver.set_ax_role(list.node(), Some(Group)) |> ignore
       if follow_end {
         list.scroll_to(1.0e12)
       }
@@ -216,7 +217,23 @@ fn TextViewBuild::row(
       rows.cells.remove(key)
     }
   })
+  // A virtual row is a block, not necessarily an item in a document list.
+  let mut item = parent
+  for i, _ in first.positions {
+    let owner = item
+    sc.effect(() => {
+      ui.driver.set_ax_role(owner, Some(ListItem(cell.get().positions[i])))
+      |> ignore
+    })
+    if i + 1 < first.positions.length() {
+      item = ui.add_box(sc, item, 0UL, layout=column_layout())
+    }
+  }
+  if first.positions.is_empty() {
+    ui.driver.set_ax_role(parent, Some(Group)) |> ignore
+  }
   if first.body is End {
+    ui.driver.set_ax_hidden(parent, true) |> ignore
     ui.add_box(sc, parent, 0UL, layout=column_layout().with_h(Pt(self.padding)))
     |> ignore
     return
@@ -230,12 +247,15 @@ fn TextViewBuild::row(
       self.padding
     }
   }
-  let line = ui.add_box(sc, parent, 0UL, layout={
+  let line = ui.add_box(sc, item, 0UL, layout={
     ..column_layout(),
     direction: Row,
     pad_l: self.padding,
     pad_r: self.padding,
   })
+  if !first.positions.is_empty() && first.levels.any(l => !(l.bar is NoBar)) {
+    ui.driver.set_ax_role(line, Some(Group)) |> ignore
+  }
   for i, level in first.levels {
     self.level(sc, line, level, top, () => cell.get().tasks[i])
   }
@@ -259,6 +279,14 @@ fn TextViewBuild::row(
       )
       if level > 0 {
         ui.driver.set_ax_role(node, Some(Heading(level))) |> ignore
+      } else if first.levels.any(l => l.marker is Some(Task(_))) {
+        sc.effect(() => {
+          let row = cell.get()
+          let duplicate = row.body is Words(inlines, ..) &&
+            inlines.all(i => i is Text({ link: None, .. })) &&
+            row.tasks.contains(@markdown.plain_text(inlines))
+          ui.driver.set_ax_hidden(node, duplicate) |> ignore
+        })
       }
     }
     Code(_) =>
@@ -330,7 +358,7 @@ fn TextViewBuild::level(
         pad_t: top(),
         pad_r: 7.0,
       })
-      ui.text(
+      let bullet = ui.text(
         sc,
         slot,
         () => sign,
@@ -338,7 +366,7 @@ fn TextViewBuild::level(
         color=p => p.text_muted,
         format=@engine.TextFormat::new(align=End, line_height=1.7),
       )
-      |> ignore
+      ui.driver.set_ax_hidden(bullet, true) |> ignore
     }
     Some(Task(done)) => {
       let box = ui.surface(sc, slot, paint=p => {
@@ -798,6 +826,14 @@ fn TextViewBuild::table(
   let ui = self.ui
   let frame = self.frame(sc, parent)
   let view = self.sideways(sc, frame, () => "")
+  sc.effect(() => {
+    let t = table()
+    ui.driver.set_ax_role(
+      view,
+      Some(Table(t.rows.length() + 1, t.align.length())),
+    )
+    |> ignore
+  })
   let widths = sc.memo(() => column_widths(table()))
   // The lines between the rows are what shows of it.
   let grid = ui.surface(sc, view, paint=p => {
@@ -827,6 +863,7 @@ fn TextViewBuild::table(
           },
         },
       )
+      ui.driver.set_ax_role(row, Some(TableRow(r + 1, false))) |> ignore
       let aligns = rsc.memo(() => table().align)
       @signal.for_each_in(
         rsc,
@@ -847,6 +884,18 @@ fn TextViewBuild::table(
         (csc, k) => {
           let c = (k / 4UL).to_int()
           let cell = ui.new_box(csc, 0UL)
+          let loc = @signal.AxCell::new(r + 1, c + 1).unwrap()
+          ui.driver.set_ax_role(
+            cell,
+            Some(
+              if r == 0 {
+                ColumnHeader(loc, Unsorted)
+              } else {
+                Cell(loc, false)
+              },
+            ),
+          )
+          |> ignore
           cell.bind_layout(() => {
             let (least, share) = widths.get().get(c).unwrap_or((48.0, 1.0))
             {
@@ -860,6 +909,7 @@ fn TextViewBuild::table(
           })
           // While a table grows, the cells that are there do nothing.
           let inlines = csc.memo(() => table_cell(table(), r, c))
+          ui.bind_ax_label(csc, cell, () => @markdown.plain_text(inlines.get()))
           self.words(
             csc,
             cell,

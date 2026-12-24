@@ -735,7 +735,7 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
           // A plain glyph run already supplies the cell name. Keep explicit nodes and controls.
           if note is None &&
             parent_export >= 0 &&
-            out[parent_export].role is Cell(_, _) &&
+            out[parent_export].role is (Cell(_, _) | ColumnHeader(_, _)) &&
             out[parent_export].label == nd.text &&
             pk != focused_pk {
             None
@@ -790,8 +790,9 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
     } else {
       match role {
         StaticText => nd.text
+        // A list item with semantic children gets its name from them on the host.
+        ListItem(_) => if nd.kind is Text { nd.text } else { "" }
         Button
-        | ListItem(_)
         | MenuEntry(_)
         | TabItem(_, _)
         | OptionItem(_, _, _)

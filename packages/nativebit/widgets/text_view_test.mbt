@@ -691,3 +691,49 @@ test "vertical wheel over code in a popup leaves the page behind it still" {
   r.frame()
   assert_true(page.offset().1 > 0.0)
 }
+
+///|
+test "text view exposes document lists, quotes and tables without repeating task names" {
+  for bounded in [false, true] {
+    let r = reader(
+      Markdown(
+        "> Quote\n\n- One\n- [x] Done\n\n| A | B |\n|---|---|\n| X | Y |",
+      ),
+      bounded,
+      h=600.0,
+    )
+    let nodes = r.ax()
+    let quote = nodes.filter(n => n.label == "Quote")[0]
+    assert_eq(nodes[quote.parent_idx].role, 1U)
+    assert_eq(
+      nodes.filter(n => n.role == 7U).map(n => (n.row_index, n.row_count)),
+      [(1, 2), (2, 2)],
+    )
+    assert_eq(nodes.filter(n => n.label == "Done").map(n => n.role), [11U])
+    let table = nodes.filter(n => n.role == 38U)[0]
+    assert_eq((table.row_index, table.row_count), (2, 2))
+    assert_eq(nodes.filter(n => n.role == 39U).map(n => n.row_index), [1, 2])
+    assert_eq(nodes.filter(n => n.role == 40U).map(n => n.label), ["A", "B"])
+    assert_eq(
+      nodes
+      .filter(n => n.role == 42U)
+      .map(n => (n.label, n.row_index, n.row_count)),
+      [("X", 2, 1), ("Y", 2, 2)],
+    )
+  }
+}
+
+///|
+test "virtual text list uses the complete list even after an append" {
+  let md = Array::makei(150, i => "- entry \{i}").join("\n")
+  let r = reader(Markdown(md), true, h=120.0)
+  for total in [150, 151] {
+    if total == 151 {
+      r.source.set(Markdown(md + "\n- last"))
+      r.frame()
+    }
+    let items = r.ax().filter(n => n.role == 7U)
+    assert_true(items.length() > 0 && items.length() < total)
+    assert_eq((items[0].row_index, items[0].row_count), (1, total))
+  }
+}

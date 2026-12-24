@@ -8,6 +8,8 @@ priv struct TextRow {
   /// Names its text for the selection. It is another one as soon as it is not certain that this is
   /// still the text it was.
   text : UInt64
+  // Keep ordinals out of layout identity when an item is appended.
+  positions : Array[@signal.AxPosition]
   levels : Array[TextLevel]
   /// What the task is called that each level marks, "" where it marks none.
   tasks : Array[String]
@@ -90,6 +92,7 @@ fn TextRow::has_content_of(self : TextRow, other : TextRow) -> Bool {
 ///|
 fn TextRow::is_same(self : TextRow, other : TextRow) -> Bool {
   self.top == other.top &&
+  self.positions == other.positions &&
   self.tasks == other.tasks &&
   self.has_content_of(other)
 }
@@ -248,7 +251,15 @@ fn TextPlace::later(self : TextPlace) -> TextPlace {
 
 ///|
 fn TextPlace::row(self : TextPlace, top : Float, body : TextBody) -> TextRow {
-  { key: 0UL, text: 0UL, levels: self.levels, tasks: self.tasks, top, body, }
+  {
+    key: 0UL,
+    text: 0UL,
+    positions: [],
+    levels: self.levels,
+    tasks: self.tasks,
+    top,
+    body,
+  }
 }
 
 ///|
@@ -384,6 +395,7 @@ fn add_rows(
                 )
             }
         }
+        let first = out.length()
         let done = item.checked is Some(true)
         add_blocks(
           out,
@@ -401,6 +413,10 @@ fn add_rows(
           list.tight,
           pictures,
         )
+        if out.get(first) is Some(row) {
+          let pos = @signal.AxPosition::new(i + 1, list.items.length()).unwrap()
+          out[first] = { ..row, positions: [pos, ..row.positions], }
+        }
         top = if list.tight { tight_gap } else { block_gap }
         if i == 0 {
           around = place.later()

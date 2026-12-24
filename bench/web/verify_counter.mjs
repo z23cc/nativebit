@@ -70,9 +70,9 @@ async function checkRemount(page) {
     host.dispose();
     const second = cleanup();
 
-    const { startApp } = await import(new URL("./js/nb_web_host.mjs", document.baseURI).href);
+    const { startApp, pastePng } = await import(new URL("./js/nb_web_host.mjs", document.baseURI).href);
     const next = await startApp(canvas, mirror, new URL("./web.wasm", document.baseURI),
-      { debugGlobal: "__nbWebHost" });
+      { debugGlobal: "__nbWebHost", pastePng });
     return { mounted, first, second, remounted: input(), fresh: next !== host && window.__nbWebHost === next };
   });
   assert.equal(Number(lifecycle.mounted.editContext) + lifecycle.mounted.textareas, 1);

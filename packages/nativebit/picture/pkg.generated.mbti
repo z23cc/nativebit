@@ -26,6 +26,7 @@ pub(all) struct Entry {
 
 type Pictures
 pub fn Pictures::new(@signal.SceneDriver, @signal.Scope, (@signal.Scope, @http.Call, (@streams.Update[@http.Part, @http.Progress, @http.Failure]) -> Unit) -> Result[() -> Unit, @http.Failure], disk? : Disk, limit? : Int32, loopback? : Bool, capacity? : Int32) -> Self
+pub fn Pictures::prefetch(Self, String) -> (() -> Unit)?
 pub fn Pictures::retry(Self, String) -> Unit
 pub fn Pictures::source(Self, String) -> @signal.ImageSource
 

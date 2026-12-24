@@ -71,6 +71,7 @@ priv struct ImageFile {
   mut load : (((Result[Bytes, String]) -> Unit) -> Unit)?
   mut cancel : () -> Unit
   mut asking : Bool
+  mut ahead_users : Ref[Int32]?
   /// Counts the requests. Only the answer to the last one counts, and none once
   /// the file is dropped.
   mut ask : Int32
@@ -227,6 +228,7 @@ pub fn ImageCache::remove(self : ImageCache, key : String) -> Unit {
   guard self.keys.get(key) is Some(file) else { return }
   self.keys.remove(key)
   file.pinned = false
+  file.ahead_users = None
   self.drop_unused(file)
   self.wake()
 }
@@ -252,6 +254,7 @@ pub fn ImageCache::loader(
 ///|
 fn ImageFile::stop_load(self : ImageFile) -> Unit {
   self.asking = false
+  self.ahead_users = None
   let cancel = self.cancel
   self.cancel = () => ()
   cancel()
@@ -363,6 +366,7 @@ fn ImageCache::file(self : ImageCache, key : String) -> ImageFile {
     pinned: false,
     load: None,
     asking: false,
+    ahead_users: None,
     cancel: () => (),
     ask: 0,
     bytes: None,
@@ -694,7 +698,63 @@ fn ImageCache::loaded(
       file.error = Some(NotLoaded(message))
     }
   }
+  if file.ahead_users is Some(_) {
+    file.ahead_users = None
+    if file.entries.is_empty() {
+      if file.error is Some(_) {
+        self.drop_file(file)
+      } else {
+        // Give the bytes an ordinary, evictable slot. Leave decoding to a node.
+        file.load = None
+        self.entry(file, image_default_side) |> ignore
+        self.trim()
+      }
+    }
+  }
   self.wake()
+}
+
+///|
+/// Hold one interest in a load without a view. A full queue can still
+/// serve a cache hit or join a request already running.
+pub fn ImageCache::prefetch(
+  self : ImageCache,
+  source : ImageSource,
+  admit~ : Bool = true,
+) -> (() -> Unit)? {
+  guard source is Load(key, load) else { return None }
+  let existing = self.keys.get(key)
+  if existing is Some({ bytes: Some(_), .. }) {
+    return Some(() => ())
+  }
+  if !admit && !(existing is Some({ asking: true, .. })) {
+    return None
+  }
+  let file = self.file(key)
+  guard file.error is None else { return None }
+  let users = file.ahead_users.unwrap_or(Ref(0))
+  users.val += 1
+  file.ahead_users = Some(users)
+  if !file.asking {
+    file.load = Some(load)
+    file.ask += 1
+    file.asking = true
+    let ask = file.ask
+    load(answer => self.loaded(file, ask, answer))
+  }
+  let mut live = true
+  Some(() => {
+    if live &&
+      file.ahead_users is Some(current) &&
+      physical_equal(current, users) {
+      live = false
+      users.val -= 1
+      if users.val == 0 {
+        file.ahead_users = None
+        self.drop_unused(file)
+      }
+    }
+  })
 }
 
 ///|
@@ -1052,7 +1112,7 @@ fn ImageCache::drop_unused(self : ImageCache, file : ImageFile) -> Unit {
 ///|
 /// Drops the file unless something needs it. A late answer finds it not asking.
 fn ImageCache::drop_file(self : ImageCache, file : ImageFile) -> Unit {
-  guard file.entries.is_empty() else { return }
+  guard file.entries.is_empty() && file.ahead_users is None else { return }
   file.drop_kept()
   file.load = None
   file.stop_load()

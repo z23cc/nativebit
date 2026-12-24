@@ -98,6 +98,9 @@ pub fn Pictures::source(self : Pictures, url : String) -> @signal.ImageSource {
     let scope = self.owner.child()
     scope.on_cleanup(() => {
       self.queue.remove(url)
+      if self.owner.is_disposed() {
+        done(Err("Picture owner disposed"))
+      }
       if !self.queue.is_empty() {
         (self.schedule)()
       }
@@ -250,4 +253,16 @@ fn Pictures::fetch(
   if (self.send)(scope, call, offer) is Err(_) {
     finish(Err("Picture unavailable"))
   }
+}
+
+///|
+/// Read the file ahead of display. Visible nodes have priority. No slot
+/// is taken for a duplicate URL or a memory hit.
+pub fn Pictures::prefetch(self : Pictures, url : String) -> (() -> Unit)? {
+  guard !self.owner.is_disposed() && allowed(url, self.loopback) else {
+    return None
+  }
+  self.driver
+  .image_cache()
+  .prefetch(self.source(url), admit=self.queue.length() < 32)
 }

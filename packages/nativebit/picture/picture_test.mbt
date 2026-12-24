@@ -267,3 +267,130 @@ test "retries stop after two waits, disposal prevents a pending retry" {
   f.tick(count=30)
   assert_eq(f.calls.length(), 4)
 }
+
+///|
+test "two prefetches hold one request and cancelling both leaves a visible user" {
+  let f = fixture()
+  let a = f.pictures.prefetch(address).unwrap()
+  let b = f.pictures.prefetch(address).unwrap()
+  f.tick(count=3)
+  assert_eq(f.calls.length(), 1)
+  a()
+  a()
+  assert_eq(f.stops, [])
+  let (_, status) = f.view(3UL, address)
+  f.tick(count=3)
+  b()
+  assert_eq(f.stops, [])
+  f.respond(200, bytes=png)
+  assert_true(status() is Shown(_))
+  assert_eq(f.calls.length(), 1)
+}
+
+///|
+test "a prefetched file survives as evictable bytes and never downloads again for its first view" {
+  let f = fixture()
+  let cancel = f.pictures.prefetch(address).unwrap()
+  f.tick(count=3)
+  f.respond(200, bytes=png)
+  assert_eq(f.driver.image_cache().used_bytes(), png.length().to_int64())
+  cancel()
+  let (_, status) = f.view(3UL, address)
+  f.tick(count=4)
+  assert_true(status() is Shown(_))
+  assert_eq(f.calls.length(), 1)
+}
+
+///|
+test "visible work takes the next slot and queued prefetches are bounded" {
+  let f = fixture()
+  assert_true(f.pictures.prefetch("file:///tmp/demo") is None)
+  let stops = Array::makei(32, i => {
+    f.pictures.prefetch(address + i.to_string()).unwrap()
+  })
+  assert_true(f.pictures.prefetch(address + "full") is None)
+  let cancel = f.pictures.prefetch(address + "0").unwrap()
+  cancel()
+  let (_, status) = f.view(2UL, address)
+  f.tick(count=3)
+  assert_eq(f.calls.length(), 1)
+  assert_eq(f.calls[0].url, address)
+  for stop in stops {
+    stop()
+  }
+  f.respond(200, bytes=png)
+  assert_true(status() is Shown(_))
+  assert_eq(f.calls.length(), 1)
+}
+
+///|
+test "last cancel releases the transport and a new request ignores the old cancellation" {
+  let f = fixture()
+  let cancel = f.pictures.prefetch(address).unwrap()
+  f.tick(count=3)
+  cancel()
+  f.tick(count=2)
+  assert_eq(f.stops, [1])
+  let next = f.pictures.prefetch(address).unwrap()
+  cancel()
+  f.tick(count=3)
+  assert_eq(f.calls.length(), 2)
+  f.respond(404)
+  next()
+  assert_true(f.pictures.prefetch(address) is Some(_))
+}
+
+///|
+test "an existing viewer may disappear while a prefetch is still interested" {
+  let f = fixture()
+  let (v, _) = f.view(2UL, address)
+  f.tick(count=3)
+  let release = f.pictures.prefetch(address).unwrap()
+  v.dispose()
+  assert_eq(f.stops, [])
+  f.respond(200, bytes=png)
+  release()
+  let (_, status) = f.view(3UL, address)
+  f.tick(count=4)
+  assert_true(status() is Shown(_))
+  assert_eq(f.calls.length(), 1)
+}
+
+///|
+test "prefetch reads through the disk cache before the first view" {
+  let reads = Ref(0)
+  let f = fixture(disk={
+    read: (url, _, finish) => {
+      if url == address {
+        reads.val += 1
+      }
+      finish(
+        Some({ data: png, tag: "a", modified: "", control: "max-age=120", }),
+        12,
+      )
+    },
+    write: (_, _) => (),
+  })
+  let cancel = f.pictures.prefetch(address).unwrap()
+  f.tick(count=3)
+  cancel()
+  let (_, status) = f.view(3UL, address)
+  f.tick(count=4)
+  assert_true(status() is Shown(_))
+  assert_eq(reads.val, 1)
+  assert_eq(f.calls.length(), 0)
+}
+
+///|
+test "disposing the owner drops queued and active prefetches" {
+  let f = fixture()
+  assert_true(f.pictures.prefetch("http://example.org/") is None)
+  let cancel = f.pictures.prefetch(address).unwrap()
+  f.tick(count=3)
+  f.pictures.prefetch(address + "?second") |> ignore
+  f.root.scope().dispose()
+  assert_true(f.pictures.prefetch(address) is None)
+  cancel()
+  assert_eq(f.stops, [1])
+  assert_eq(f.calls.length(), 1)
+}

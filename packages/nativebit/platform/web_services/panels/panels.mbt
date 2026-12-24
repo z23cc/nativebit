@@ -30,3 +30,34 @@ pub fn pick() -> (((@nb.Color?) -> Unit) -> Unit)? {
 pub fn share() -> @services.Op[(@api.Share, @nb.Rect), @api.Receipt] {
   @api.share(wire(1))
 }
+
+///|
+fn print_pdf(
+  t : Int32,
+  data : String,
+  n : Int32,
+  done : FuncRef[(Int32, Int32) -> Unit],
+) -> Unit = "host" "panel_print"
+
+///|
+pub fn printer() -> @api.Printer {
+  guard available(2) else { return @services.Op::absent() }
+  {
+    status: () => Available,
+    call: (doc, done) => {
+      let start = t => {
+        print_pdf(
+          t,
+          @web.pack_bytes_view_u16(doc.bytes[:]),
+          doc.bytes.length(),
+          fn(i, c) { pump.finish(i, c) },
+        )
+      }
+      pump.submit(
+        start,
+        code => @api.decode(code).map(_ => @api.Receipt::Submitted),
+        done,
+      )
+    },
+  }
+}

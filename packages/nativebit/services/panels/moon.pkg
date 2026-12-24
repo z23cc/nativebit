@@ -1,4 +1,5 @@
 import {
+  "z23cc/nativebit/pdf",
   "z23cc/nativebit" @nb,
   "z23cc/nativebit/services",
   "z23cc/nativebit/services/links",

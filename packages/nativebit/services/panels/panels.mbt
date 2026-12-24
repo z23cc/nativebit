@@ -152,3 +152,17 @@ pub fn message(port : Wire) -> @services.Op[Message, Int32] {
     i => i,
   )
 }
+
+///|
+pub type Printer = @services.Op[@pdf.PreparedPdf, Receipt]
+
+///|
+pub fn fake_printer(reply : (@pdf.PreparedPdf) -> Int32) -> Printer {
+  {
+    status: () => Available,
+    call: (doc, done) => {
+      done(decode(reply(doc)).map(_ => Submitted))
+      () => ()
+    },
+  }
+}

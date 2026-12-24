@@ -49,3 +49,33 @@ void nb_preview(const NbPanel *c, const unichar *s) {
   [panel makeKeyAndOrderFront:nil];
   nb_services_done(q,t,0);
 }
+
+NSPrintOperation *nb_pdf_operation(NSData *data, NSPrintInfo *info) {
+  PDFDocument *pdf = [[PDFDocument alloc] initWithData:data];
+  return [pdf printOperationForPrintInfo:info scalingMode:kPDFPrintPageScaleToFit autoRotate:YES];
+}
+
+@interface NbPrintReply : NSObject
+@end
+@implementation NbPrintReply
++ (void)operation:(NSPrintOperation *)op success:(BOOL)ok context:(void *)ctx {
+  (void)op;
+  void (^finish)(BOOL) = (__bridge_transfer id)ctx;
+  finish(ok);
+}
+@end
+
+void nb_print(const NbPanel *c, const void *data) {
+  int64_t q=c->queue; int t=(int)c->ticket;
+  nb_services_hold(q);
+  NSWindow *win = panelWindow(c->app,(uint32_t)c->window);
+  if (!win || win.attachedSheet) return nb_services_done(q,t,win ? -3 : -4);
+  NSPrintOperation *op = nb_pdf_operation([NSData dataWithBytes:data length:c->length],
+                                          NSPrintInfo.sharedPrintInfo.copy);
+  if (!op) return nb_services_done(q,t,-5);
+  op.showsPrintPanel = YES;
+  void (^finish)(BOOL) = ^(BOOL ok){ nb_services_done(q,t,ok ? 0 : -1); };
+  [op runOperationModalForWindow:win delegate:NbPrintReply.class
+                 didRunSelector:@selector(operation:success:context:)
+                    contextInfo:(__bridge_retained void *)[finish copy]];
+}

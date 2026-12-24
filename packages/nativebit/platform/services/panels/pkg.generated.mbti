@@ -3,6 +3,7 @@ package "z23cc/nativebit/platform/services/panels"
 
 import {
   "z23cc/nativebit",
+  "z23cc/nativebit/pdf",
   "z23cc/nativebit/services/links",
 }
 
@@ -19,6 +20,7 @@ pub(all) struct Panels {
 pub fn Panels::message(Self) -> @z23cc/nativebit/services.Op[@z23cc/nativebit/services/panels.Message, Int32]
 pub fn Panels::pick(Self) -> (((@nativebit.Color?) -> Unit) -> Unit)?
 pub fn Panels::preview(Self) -> @z23cc/nativebit/services.Op[@z23cc/nativebit/services/panels.Preview, @links.Receipt]
+pub fn Panels::printer(Self) -> @z23cc/nativebit/services.Op[@pdf.PreparedPdf, @links.Receipt]
 pub fn Panels::share(Self) -> @z23cc/nativebit/services.Op[(@z23cc/nativebit/services/panels.Share, @nativebit.Rect), @links.Receipt]
 
 // Type aliases

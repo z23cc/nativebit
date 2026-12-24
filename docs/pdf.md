@@ -13,3 +13,9 @@
 长文用 `@widgets.paginate(doc, Markdown(source), shaper, width~, height~, margin~, header~, footer~)`。页眉和页脚回调接收页面、从 1 开始的页码和本次排版的总页数，请在页边距内绘制。段落和代码按行分页，等宽列的表格按整行分页并重复表头。表头和单行合计超过可用高度会报 `Limit`。链接沿用 HTTP(S) 约束，图片使用替代文字。
 
 Web 仅对 PDF 提高轮廓采样密度（640 像素/em）。在装有测试字体的 Mac 上运行 `node tests/pdf_suite/trace.mjs`，可比较 Chromium 轮廓与 CoreText 原始曲线，检查拉丁字母、汉字和极细字形的双向距离。
+
+## 系统打印
+
+共享应用接收 `services/panels` 的 `Printer`。打印请求只接受 `doc.finish()` 返回的 `PreparedPdf`。先生成文档，在用户按下打印键时调用 `scope.on_cleanup((printer.call)(pdf, done))`。取消回调不会撤销已提交的打印作业。测试用 `fake_printer(p => 0)` 模拟系统接受请求，返回 -1 模拟取消。没有适配器时传 `@services.Op::absent()`。
+
+macOS 入口用 [系统面板](system.md)的 `panels.printer()`，通过 PDFKit 将文档交给所属窗口的打印面板。Web 入口安装 `connectPanels`，调用 `platform/web_services/panels` 的 `printer()`。浏览器需要内置 PDF 查看器和用户手势。PDF 在隐藏框架中打开，打印后或会话结束时释放临时地址。浏览器可能拦截打印，也不会回报用户是否点了取消。`Submitted` 只表示已调用打印接口。

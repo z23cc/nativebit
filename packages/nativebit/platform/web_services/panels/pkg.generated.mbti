@@ -3,12 +3,15 @@ package "z23cc/nativebit/platform/web_services/panels"
 
 import {
   "z23cc/nativebit",
+  "z23cc/nativebit/pdf",
   "z23cc/nativebit/services",
   "z23cc/nativebit/services/links",
 }
 
 // Values
 pub fn pick() -> (((@nativebit.Color?) -> Unit) -> Unit)?
+
+pub fn printer() -> @services.Op[@pdf.PreparedPdf, @links.Receipt]
 
 pub fn share() -> @services.Op[(@z23cc/nativebit/services/panels.Share, @nativebit.Rect), @links.Receipt]
 

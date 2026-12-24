@@ -3,6 +3,7 @@ package "z23cc/nativebit/services/panels"
 
 import {
   "z23cc/nativebit",
+  "z23cc/nativebit/pdf",
   "z23cc/nativebit/services",
   "z23cc/nativebit/services/links",
 }
@@ -11,6 +12,8 @@ import {
 pub fn decode(Int32) -> Result[Int32, @services.Failure]
 
 pub fn fake((String) -> Int32) -> ((String, (Result[Int32, @services.Failure]) -> Unit) -> (() -> Unit))?
+
+pub fn fake_printer((@pdf.PreparedPdf) -> Int32) -> @services.Op[@pdf.PreparedPdf, @links.Receipt]
 
 pub fn message(((String, (Result[Int32, @services.Failure]) -> Unit) -> (() -> Unit))?) -> @services.Op[Message, Int32]
 
@@ -50,6 +53,8 @@ pub(all) enum Style {
 }
 
 // Type aliases
+pub type Printer = @services.Op[@pdf.PreparedPdf, @links.Receipt]
+
 pub using @links {type Receipt}
 
 pub type Wire = ((String, (Result[Int32, @services.Failure]) -> Unit) -> (() -> Unit))?

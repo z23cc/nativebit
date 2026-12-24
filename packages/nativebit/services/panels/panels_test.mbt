@@ -112,3 +112,26 @@ test "preview current item and close" {
   ])
   assert_true((@panels.preview(None).status)() is Unsupported)
 }
+
+///|
+test "only a prepared document reaches the print port, with cancellation and success" {
+  let doc = @pdf.PdfDocument::new((_, _, _, _) => [])
+  doc.page(72, 72) |> ignore
+  let pdf = doc.finish()
+  for code in [0, -1] {
+    let pages = []
+    let port = @panels.fake_printer(p => {
+      pages.push(p.count())
+      code
+    })
+    let result = []
+    let cancel = (port.call)(pdf, r => result.push(r))
+    cancel()
+    assert_eq(pages, [1])
+    if code == 0 {
+      assert_true(result[0] is Ok(Submitted))
+    } else {
+      assert_true(result[0] is Err(Cancelled))
+    }
+  }
+}

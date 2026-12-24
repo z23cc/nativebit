@@ -78,3 +78,46 @@ pub fn Panels::preview(self : Panels) -> PreviewOp {
 pub fn Panels::preview(_self : Panels) -> PreviewOp {
   @services.Op::absent()
 }
+
+///|
+#cfg(not(platform="windows"))
+#borrow(c, data)
+extern "C" fn print_pdf(c : FixedArray[Int64], data : Bytes) = "nb_print"
+
+///|
+#cfg(platform="windows")
+pub fn Panels::printer(_self : Panels) -> @api.Printer {
+  @services.Op::absent()
+}
+
+///|
+#cfg(not(platform="windows"))
+pub fn Panels::printer(self : Panels) -> @api.Printer {
+  let bus = self.bus
+  guard bus.handle != 0L && self.app != 0L else {
+    return @services.Op::absent()
+  }
+  {
+    status: () => Available,
+    call: (pdf, done) => {
+      let send = (t : Int32) => {
+        let data = pdf.bytes
+        print_pdf(
+          [
+            bus.handle,
+            t.to_int64(),
+            self.app,
+            self.window.to_int64(),
+            data.length().to_int64(),
+          ],
+          data,
+        )
+      }
+      bus.pump.submit(
+        send,
+        code => @api.decode(code).map(_ => @api.Receipt::Submitted),
+        done,
+      )
+    },
+  }
+}

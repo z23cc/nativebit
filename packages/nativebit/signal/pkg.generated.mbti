@@ -11,6 +11,8 @@ import {
 // Values
 pub fn for_each_in(Scope, NodeHandle, () -> Array[UInt64], (Scope, UInt64) -> NodeHandle) -> Unit
 
+pub let host_edit_bits : Int32
+
 pub let image_default_side : Int32
 
 pub fn mount_var_list(WorkbenchExt, Scope, NodeHandle, UInt64, viewport_h~ : Double, () -> Int32, (Scope, NodeHandle, Int32) -> Unit, edit_log? : () -> @engine.VarListEditLog, initial_est_pt? : Double, overscan_pt? : Double, anchor_mode? : @engine.VarListAnchorMode, row_key? : (Int32) -> UInt64) -> VarListHandle
@@ -227,10 +229,23 @@ pub(all) enum HostAction {
   DiscardIme(UInt32)
 }
 
+pub(all) enum HostChange {
+  Insert(String)
+  Compose(String, (Int32, Int32))
+  Settle
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) enum HostDirection {
   Forward
   Backward
+}
+
+pub(all) struct HostEdit {
+  session : UInt32
+  number : UInt64
+  range : (Int32, Int32)?
+  change : HostChange
 }
 
 #derive(Eq, @debug.Debug)
@@ -478,6 +493,7 @@ pub fn SceneDriver::accepted_action_count(Self) -> Int32
 pub fn SceneDriver::accepted_frames(Self) -> Int32
 pub fn SceneDriver::accepts_file_drops(Self) -> Bool
 pub fn SceneDriver::admit_proposal(Self, NodeHandle, ProposalSpec) -> Array[RejectReason]
+pub fn SceneDriver::adopt_text_target(Self, NodeHandle, UInt64, TextTarget) -> Unit
 pub fn SceneDriver::attach_window(Self, UInt32) -> UInt64?
 pub fn SceneDriver::ax_published(Self) -> Unit
 pub fn SceneDriver::ax_revision(Self) -> Int32
@@ -501,6 +517,7 @@ pub fn SceneDriver::capture_keys(Self, NodeHandle, () -> Bool) -> Bool
 pub fn SceneDriver::claim_drag(Self) -> Bool
 pub fn SceneDriver::close_window(Self) -> Bool
 pub fn SceneDriver::committed_source(Self, TextBuffer) -> String
+pub fn SceneDriver::composition_ended(Self, @engine.StableId) -> Unit
 pub fn SceneDriver::confirmed_edit(Self) -> (UInt32, UInt64)
 pub fn SceneDriver::cursor(Self) -> @host.CursorKind?
 pub fn SceneDriver::dark_appearance(Self) -> Bool
@@ -521,6 +538,7 @@ pub fn SceneDriver::focus_id(Self, @engine.StableId) -> Bool
 pub fn[T : @engine.TextLayoutPort] SceneDriver::frame(Self, T, viewport_w? : Float, viewport_h? : Float, scale? : Float, clear_color? : @nativebit.Color) -> FrameOutcome
 pub fn[T : @engine.TextLayoutPort] SceneDriver::frame_ext(Self, T, viewport_w? : Float, viewport_h? : Float, scale? : Float, clear_color? : @nativebit.Color) -> FrameOutcome
 pub fn SceneDriver::frame_ext_hook(Self) -> FrameExtHook?
+pub fn SceneDriver::frame_ms(Self) -> UInt64
 pub fn SceneDriver::graph(Self) -> Graph
 pub fn SceneDriver::has_pending_action(Self, (HostAction) -> Bool) -> Bool
 pub fn SceneDriver::has_proposal(Self) -> Bool
@@ -796,6 +814,14 @@ pub(all) struct TextItems {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) struct TextMirror {
+  text : String
+  selection : (Int32, Int32)
+  marked : (Int32, Int32)?
+  number : UInt64
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct TextPoint {
   key : UInt64
   offset : Int32
@@ -814,6 +840,20 @@ pub fn TextRegion::selected_text(Self) -> String
 pub fn TextRegion::selection(Self) -> (TextPoint, TextPoint)?
 pub fn TextRegion::take_focus(Self) -> Unit
 pub fn TextRegion::takes_press(Self, Float, Float) -> Bool
+
+pub(all) struct TextTarget {
+  mirror : (UInt32?) -> TextMirror
+  edit : (HostEdit) -> Unit
+  key : (KeyInput) -> Bool
+  select_all : () -> Unit
+  copy : (Bool) -> String?
+  paste : (String) -> Unit
+  replace : (String) -> Unit
+  is_composing : () -> Bool
+  finish : (Bool) -> Unit
+  revision : () -> UInt64
+  overlay : () -> (@engine.StableId, @engine.TextEditState, Int32)?
+}
 
 type Timer
 pub fn Timer::is_pending(Self) -> Bool

@@ -199,7 +199,7 @@ fn InputTrace::record(
   let at = pack_id(id)
   let key = match d.fields.get(at) {
     _ if secret => None
-    Some(Plain(_, k)) | Some(Secret(_, k)) => Some(k)
+    Some(Plain(_, k) | Secret(_, k) | Doc(_, k)) => Some(k)
     None => d.accepted_actions.get(at).map(e => e.node_key)
   }
   self.seq = self.seq + 1UL

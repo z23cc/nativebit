@@ -142,14 +142,9 @@ fn SceneDriver::apply_window_focus(self : SceneDriver, focused : Bool) -> Unit {
     self.invoke_app(() => w.window_focus(focused))
   }
   if !focused &&
-    self.fields.get(self.ime_owner) is Some(Plain(b, key)) &&
-    b.is_composing() {
-    self.edit_field(Plain(b, key), _ => {
-      b.unmark() |> ignore
-      true
-    })
-    |> ignore
-    self.outbox.push(DiscardIme(self.ime_session))
+    self.fields.get(self.ime_owner) is Some(field) &&
+    field_composing(field) {
+    self.keep_composition(field)
   }
   if self.sync_ime_owner() {
     self.scene.mark_dirty(@engine.dirty_paint)

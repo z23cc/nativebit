@@ -5,6 +5,7 @@ import {
   "z23cc/nativebit/engine",
   "z23cc/nativebit/graphemes",
   "z23cc/nativebit/markdown",
+  "z23cc/nativebit/richdoc",
   "z23cc/nativebit/signal",
   "z23cc/nativebit/diff",
   "z23cc/nativebit/terminal",
@@ -15,3 +16,7 @@ import {
 import {
   "moonbitlang/core/bench",
 } for "test"
+
+import {
+  "moonbitlang/core/random",
+} for "wbtest"

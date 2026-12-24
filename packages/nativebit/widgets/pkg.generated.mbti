@@ -8,6 +8,7 @@ import {
   "z23cc/nativebit/engine",
   "z23cc/nativebit/host",
   "z23cc/nativebit/markdown",
+  "z23cc/nativebit/richdoc",
   "z23cc/nativebit/signal",
   "z23cc/nativebit/terminal",
 }
@@ -767,6 +768,22 @@ pub(all) enum Radius {
   Lg
   Pill
 }
+
+type RichEditor
+pub fn RichEditor::apply_remote(Self, Array[@richdoc.Edit]) -> Bool
+pub fn RichEditor::can(Self, @richdoc.Command) -> Bool
+pub fn RichEditor::can_redo(Self) -> Bool
+pub fn RichEditor::can_undo(Self) -> Bool
+pub fn RichEditor::document(Self) -> @richdoc.Document
+pub fn RichEditor::is_composing(Self) -> Bool
+pub fn RichEditor::new(@signal.SceneDriver, @signal.Scope, @richdoc.Document, site? : UInt32) -> Self
+pub fn RichEditor::on_edits(Self, (Array[@richdoc.Edit]) -> Unit) -> Unit
+pub fn RichEditor::redo(Self) -> Bool
+pub fn RichEditor::run(Self, @richdoc.Command) -> Bool
+pub fn RichEditor::select(Self, @richdoc.Pos, @richdoc.Pos) -> Bool
+pub fn RichEditor::selection(Self) -> @richdoc.Selection
+pub fn RichEditor::style(Self) -> @richdoc.Style
+pub fn RichEditor::undo(Self) -> Bool
 
 pub struct RichRun {
   text : String

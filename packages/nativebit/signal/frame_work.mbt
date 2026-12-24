@@ -46,7 +46,8 @@ pub fn SceneDriver::set_frame_time_ns(
 }
 
 ///|
-fn SceneDriver::frame_ms(self : SceneDriver) -> UInt64 {
+/// The host frame clock, in the milliseconds that `set_frame_time` takes.
+pub fn SceneDriver::frame_ms(self : SceneDriver) -> UInt64 {
   self.frame_ns / 1_000_000UL
 }
 

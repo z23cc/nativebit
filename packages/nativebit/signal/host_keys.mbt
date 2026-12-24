@@ -59,6 +59,9 @@ priv struct HostKeys {
   /// sequence the driver applied in it.
   mut ack_session : UInt32
   mut ack_seq : UInt64
+  /// The IME session and the edit sequence of the host edit that runs, 0
+  /// without one.
+  mut running : (UInt32, UInt64)
   /// The newest input batch that read the clipboard for a paste.
   mut read_batch : UInt64
   /// The last text a cut or copy of input batch `clip_batch` wrote: later
@@ -72,6 +75,7 @@ fn HostKeys::new() -> HostKeys {
   {
     ack_session: 0U,
     ack_seq: 0UL,
+    running: (0U, 0UL),
     read_batch: 0UL,
     clip_batch: 0UL,
     clip_text: "",
@@ -132,9 +136,19 @@ pub fn SceneDriver::push_host_key(
 
 ///|
 /// The host edit the driver applied last: its IME session and edit sequence.
-/// The window keeps its own text mirror until this confirms its edits.
+/// The window keeps its own text mirror until this confirms its edits. For a
+/// `TextTarget` it is at least the number of the text the window is to show.
 pub fn SceneDriver::confirmed_edit(self : SceneDriver) -> (UInt32, UInt64) {
-  (self.keys.ack_session, self.keys.ack_seq)
+  let { ack_session, ack_seq, .. } = self.keys
+  guard self.focused_field() is Some(Doc(t, _)) else {
+    return (ack_session, ack_seq)
+  }
+  let shown = (t.mirror)(Some(self.ime_session)).number
+  if ack_session == self.ime_session && ack_seq > shown {
+    (ack_session, ack_seq)
+  } else {
+    (self.ime_session, shown)
+  }
 }
 
 ///|
@@ -189,6 +203,9 @@ fn SceneDriver::apply_host_key(self : SceneDriver, k : HostKey) -> Unit {
   if k.interps.is_empty() {
     key(k.chars, 0U, k.ime, k.mods, types)
   }
+  if counted {
+    keys.running = (stamp, k.seq)
+  }
   for i, interp in k.interps {
     // Each interpretation reads what the one before it wrote.
     if i > 0 {
@@ -203,7 +220,11 @@ fn SceneDriver::apply_host_key(self : SceneDriver, k : HostKey) -> Unit {
       // A replacement range (a TSF SetText over existing text) is kept; -1
       // targets the composition or selection.
       InsertText(start, len, text) =>
-        if k.ime || start >= 0 {
+        // A window that was given a newer text before its composition arrived
+        // here says that it types what settles it.
+        if k.ime ||
+          start >= 0 ||
+          (self.focused_field() is Some(Doc(t, _)) && (t.is_composing)()) {
           self.apply_ime_commit(text, stamp, start, len) |> ignore
         } else {
           // The platform already decided this is text, e.g. AltGr arrives as
@@ -220,6 +241,7 @@ fn SceneDriver::apply_host_key(self : SceneDriver, k : HostKey) -> Unit {
       SpillRef(_) => ()
     }
   }
+  keys.running = (0U, 0UL)
   // An edit quoting a session that ended (a Tab or a blur it caused, or one
   // stamped before) was not applied to the session the window now mirrors.
   if counted && stamp == self.ime_session {

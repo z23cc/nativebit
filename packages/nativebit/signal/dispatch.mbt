@@ -71,6 +71,7 @@ pub(all) enum HostAction {
 priv enum FieldRef {
   Plain(TextBuffer, UInt64)
   Secret(SecretBuffer, UInt64)
+  Doc(TextTarget, UInt64)
 }
 
 ///|
@@ -372,6 +373,16 @@ fn SceneDriver::adopt_field(
     node.scope().dispose()
     return None
   }
+  self.register_field(node, field)
+  Some(node)
+}
+
+///|
+fn SceneDriver::register_field(
+  self : SceneDriver,
+  node : NodeHandle,
+  field : FieldRef,
+) -> Unit {
   let k = pack_id(node.id())
   self.fields[k] = field
   let plain = field is Plain(_, _)
@@ -399,7 +410,6 @@ fn SceneDriver::adopt_field(
       }
     }
   })
-  Some(node)
 }
 
 ///|
@@ -567,11 +577,20 @@ fn SceneDriver::focused_list(self : SceneDriver) -> VirtualListHandle? {
 /// Ends the current owner's IME session: a live composition is discarded on
 /// the host under the session it was composed in, and the session moves on.
 fn SceneDriver::release_owner(self : SceneDriver) -> Unit {
-  if self.fields.get(self.ime_owner) is Some(Plain(b, _)) &&
-    b.cancel_composition() {
-    if self.code is Some(h) {
-      (h.cancelled)(b)
+  let cancelled = match self.fields.get(self.ime_owner) {
+    Some(Plain(b, _)) if b.cancel_composition() => {
+      if self.code is Some(h) {
+        (h.cancelled)(b)
+      }
+      true
     }
+    Some(Doc(t, _)) if (t.is_composing)() => {
+      (t.finish)(false)
+      true
+    }
+    _ => false
+  }
+  if cancelled {
     self.outbox.push(DiscardIme(self.ime_session))
   }
   self.ime_owner = 0UL
@@ -606,16 +625,11 @@ fn SceneDriver::sync_ime_owner(self : SceneDriver) -> Bool {
   if self.ime_owner != 0UL {
     let old = unpack_id(self.ime_owner)
     match self.fields.get(self.ime_owner) {
-      Some(Plain(b, key)) if self.scene.is_valid(old) &&
+      Some(field) if self.scene.is_valid(old) &&
         !self.is_hidden(old) &&
         (self.scene.control_flags_of(old) & @engine.ctrl_disabled) == 0U &&
-        b.is_composing() => {
-        self.edit_field(Plain(b, key), _ => {
-          b.unmark() |> ignore
-          true
-        })
-        |> ignore
-        self.outbox.push(DiscardIme(self.ime_session))
+        field_composing(field) => {
+        self.keep_composition(field)
         self.ime_owner = 0UL
         self.ime_session = self.ime_session + 1U
       }
@@ -645,15 +659,10 @@ fn SceneDriver::commit_lost_composition(self : SceneDriver) -> Bool {
   guard !f.is_present() || pack_id(f) != self.ime_owner else { return false }
   let old = unpack_id(self.ime_owner)
   match self.fields.get(self.ime_owner) {
-    Some(Plain(b, key)) if self.scene.is_valid(old) &&
+    Some(field) if self.scene.is_valid(old) &&
       !l.eligible(old) &&
-      b.is_composing() => {
-      self.edit_field(Plain(b, key), _ => {
-        b.unmark() |> ignore
-        true
-      })
-      |> ignore
-      self.outbox.push(DiscardIme(self.ime_session))
+      field_composing(field) => {
+      self.keep_composition(field)
       true
     }
     _ => false
@@ -671,8 +680,7 @@ fn SceneDriver::invalidate_composition(
   if self.fields.get(self.ime_owner) is Some(Plain(b, _)) &&
     physical_equal(b, buffer) &&
     b.cancel_composition() {
-    self.outbox.push(DiscardIme(self.ime_session))
-    self.ime_session = self.ime_session + 1U
+    self.discard_session()
   }
 }
 
@@ -1022,7 +1030,7 @@ fn SceneDriver::apply_edit(
   let composing = field_composing(field)
   let handled = f(field)
   let key = match field {
-    Plain(_, k) | Secret(_, k) => k
+    Plain(_, k) | Secret(_, k) | Doc(_, k) => k
   }
   let changed = field_value_rev(field) != before
   if handled && changed {
@@ -1043,16 +1051,19 @@ fn field_composing(field : FieldRef) -> Bool {
   match field {
     Plain(b, _) => b.is_composing()
     Secret(_, _) => false
+    Doc(t, _) => (t.is_composing)()
   }
 }
 
 ///|
 /// Identifies the committed value: the text of a plain field, the edit
-/// revision of a secret one (its text is not for comparing here).
+/// revision of a secret one (its text is not for comparing here) and of one
+/// that keeps its own text.
 fn field_value_rev(field : FieldRef) -> String {
   match field {
     Plain(b, _) => b.text()
     Secret(s, _) => s.version.peek().to_string()
+    Doc(t, _) => (t.revision)().to_string()
   }
 }
 
@@ -1066,6 +1077,9 @@ fn SceneDriver::apply_clipboard_chord(
   ev : KeyInput,
   origin : KeyOrigin,
 ) -> Bool {
+  if field is Doc(t, k) {
+    return self.target_chord(t, k, ev, origin)
+  }
   let chord = @engine.normalize_chord(ev.key_code, ev.mods, ev.chars)
   let pm = self.primary_mod
   if chord == @engine.chord_char(pm, 'a') {
@@ -1217,8 +1231,8 @@ fn SceneDriver::apply_key_inner(
   let field = self.focused_field()
   // L1, composing: consume unconditionally.
   let composing = match field {
-    Some(Plain(b, _)) => b.is_composing()
-    _ => false
+    Some(f) => field_composing(f)
+    None => false
   }
   // Explicit submit fields commit marked text in their Return handler.
   if composing &&
@@ -1338,6 +1352,7 @@ fn SceneDriver::apply_key_inner(
       (match f {
         Plain(buffer, _) => !buffer.multiline
         Secret(_, _) => true
+        Doc(_, _) => false
       }) &&
       self.dispatch_keymap(ev) {
       return L3
@@ -1350,13 +1365,18 @@ fn SceneDriver::apply_key_inner(
       if self.code is Some(h) {
         h.replacing.val = true
       }
-      self.edit_field(f, fr => {
-        match fr {
-          Plain(b, _) => b.insert_text(ev.chars)
-          Secret(s, _) => s.insert_text(ev.chars)
-        }
-      })
-      |> ignore
+      if f is Doc(t, k) {
+        self.target_edit(t, k, -1, 0, Insert(ev.chars)) |> ignore
+      } else {
+        self.edit_field(f, fr => {
+          match fr {
+            Plain(b, _) => b.insert_text(ev.chars)
+            Secret(s, _) => s.insert_text(ev.chars)
+            Doc(_, _) => false
+          }
+        })
+        |> ignore
+      }
       self.log.edits = self.log.edits + 1
       self.log.record(L1)
       return L1
@@ -1367,6 +1387,7 @@ fn SceneDriver::apply_key_inner(
         match fr {
           Plain(b, _) => self.apply_field_selector(b, ev.selector)
           Secret(s, _) => s.apply_selector(ev.selector)
+          Doc(t, _) => (t.key)(ev)
         }
       })
       if owned {
@@ -1502,18 +1523,18 @@ fn SceneDriver::apply_key_inner(
 }
 
 ///|
-/// The plain field an IME event of `session` may edit: the current owner,
+/// The field an IME event of `session` may edit: the current owner,
 /// and only while `session` is current. A late event of an earlier session
 /// is counted and dropped; a secret field never takes IME input.
-fn SceneDriver::ime_target(self : SceneDriver, session : UInt32) -> TextBuffer? {
+fn SceneDriver::ime_target(self : SceneDriver, session : UInt32) -> FieldRef? {
   self.sync_ime_owner() |> ignore
   if session != self.ime_session {
     self.log.stale_ime = self.log.stale_ime + 1
     return None
   }
   match self.fields.get(self.ime_owner) {
-    Some(Plain(b, _)) if self.ime_owner != 0UL &&
-      self.layer_ok(unpack_id(self.ime_owner)) => Some(b)
+    Some(Plain(_, _) | Doc(_, _) as field) if self.ime_owner != 0UL &&
+      self.layer_ok(unpack_id(self.ime_owner)) => Some(field)
     _ => None
   }
 }
@@ -1559,12 +1580,23 @@ fn SceneDriver::apply_ime_marked(
   replace_start : Int32,
   replace_len : Int32,
 ) -> Bool {
-  guard self.ime_target(session) is Some(b) else { return false }
+  guard self.ime_target(session) is Some(field) else { return false }
   if self.trace is Some(t) {
     (t.node)(ImeMarked, unpack_id(self.ime_owner))
   }
+  if field is Doc(t, k) {
+    let start = if sel_start < 0 { text.length() } else { sel_start }
+    return self.target_edit(
+      t,
+      k,
+      replace_start,
+      replace_len,
+      Compose(text, (start, start + sel_len.max(0))),
+    )
+  }
+  guard field is Plain(b, _) else { return false }
   // Over a selection or an explicit range a composition also edits committed text.
-  self.edit_field(Plain(b, self.owner_key()), _ => {
+  self.edit_field(field, _ => {
     b.edit(replace_start, replace_len, text, true, sel_start, sel_len, clauses)
     |> ignore
     true
@@ -1600,14 +1632,18 @@ fn SceneDriver::apply_ime_commit(
   replace_start : Int32,
   replace_len : Int32,
 ) -> Bool {
-  guard self.ime_target(session) is Some(b) else { return false }
+  guard self.ime_target(session) is Some(field) else { return false }
   if self.trace is Some(t) {
     (t.node)(ImeCommit, unpack_id(self.ime_owner))
   }
+  if field is Doc(t, k) {
+    return self.target_edit(t, k, replace_start, replace_len, Insert(text))
+  }
+  guard field is Plain(b, _) else { return false }
   if self.code is Some(h) {
     h.replacing.val = true
   }
-  self.edit_field(Plain(b, self.owner_key()), _ => {
+  self.edit_field(field, _ => {
     b.commit_range(text, replace_start, replace_len) |> ignore
     true
   })
@@ -1627,22 +1663,18 @@ pub fn SceneDriver::push_ime_unmark(
 
 ///|
 fn SceneDriver::apply_ime_unmark(self : SceneDriver, session : UInt32) -> Bool {
-  guard self.ime_target(session) is Some(b) else { return false }
+  guard self.ime_target(session) is Some(field) else { return false }
   if self.trace is Some(t) {
     (t.node)(ImeUnmark, unpack_id(self.ime_owner))
   }
-  self.edit_field(Plain(b, self.owner_key()), _ => {
-    b.unmark() |> ignore
-    true
-  })
-}
-
-///|
-/// Scene key of the IME owner's node, for `TextEdited`.
-fn SceneDriver::owner_key(self : SceneDriver) -> UInt64 {
-  match self.fields.get(self.ime_owner) {
-    Some(Plain(_, k)) | Some(Secret(_, k)) => k
-    None => 0UL
+  match field {
+    Doc(t, k) => self.target_edit(t, k, -1, 0, Settle)
+    Plain(b, _) =>
+      self.edit_field(field, _ => {
+        b.unmark() |> ignore
+        true
+      })
+    Secret(_, _) => false
   }
 }
 
@@ -1667,6 +1699,10 @@ fn SceneDriver::apply_paste(self : SceneDriver, text : String) -> Bool {
         match fr {
           Plain(b, _) => b.insert_text(text)
           Secret(s, _) => s.insert_text(text)
+          Doc(t, _) => {
+            (t.paste)(text)
+            true
+          }
         }
       })
     }
@@ -1722,6 +1758,22 @@ pub fn SceneDriver::ime_model(self : SceneDriver) -> ImeModel? {
         marked_start: -1,
         marked_len: 0,
       })
+    Some(Doc(t, _)) => {
+      let { text, selection, marked, .. } = (t.mirror)(Some(self.ime_session))
+      let (marked_start, marked_len) = match marked {
+        Some((from, to)) => (from, to - from)
+        None => (-1, 0)
+      }
+      Some({
+        active: true,
+        session: self.ime_session,
+        text,
+        sel_start: selection.0,
+        sel_len: selection.1 - selection.0,
+        marked_start,
+        marked_len,
+      })
+    }
     None => None
   }
 }
@@ -1737,7 +1789,11 @@ fn SceneDriver::focused_overlay_edit(
     self.fields.get(pack_id(field)) is Some(entry) else {
     return None
   }
+  if entry is Doc(t, _) {
+    return (t.overlay)()
+  }
   let (edit, revision) = match entry {
+    Doc(_, _) => return None
     Plain(buffer, _) => (buffer.state(), buffer.version.peek())
     Secret(buffer, _) => {
       guard self.scene.text_of(field) is Some((mask, _)) else { return None }

@@ -1,0 +1,274 @@
+///|
+/// A document that `Ui::rich_editor` shows and edits. The app keeps it, and every change of the
+/// document goes through it: what is typed, commands, and the edits of peers.
+///
+/// Nothing changes while a frame is in flight. The method says so with `false`.
+struct RichEditor {
+  driver : @signal.SceneDriver
+  doc : @richdoc.Editor
+  host : HostText
+  /// Bumped with every change of the document and of the selection.
+  rev : @signal.Signal[Int32]
+  /// How many settled values the document had.
+  mut settled : UInt64
+  /// The node that has the focus and the input method for it, once it is shown.
+  mut field : @engine.StableId?
+  mut on_edits : ((Array[@richdoc.Edit]) -> Unit)?
+}
+
+///|
+/// An editor of the document that lives in `scope`. Give each peer of a document its own `site`.
+pub fn RichEditor::new(
+  driver : @signal.SceneDriver,
+  scope : @signal.Scope,
+  document : @richdoc.Document,
+  site~ : UInt32 = 0U,
+) -> RichEditor {
+  let doc = @richdoc.Editor::new(document, site~)
+  {
+    driver,
+    doc,
+    host: HostText(doc),
+    rev: scope.signal(0),
+    settled: 0UL,
+    field: None,
+    on_edits: None,
+  }
+}
+
+///|
+/// The document now. Reactive.
+pub fn RichEditor::document(self : RichEditor) -> @richdoc.Document {
+  self.rev.get() |> ignore
+  self.doc.document()
+}
+
+///|
+/// Reactive.
+pub fn RichEditor::selection(self : RichEditor) -> @richdoc.Selection {
+  self.rev.get() |> ignore
+  self.doc.selection()
+}
+
+///|
+/// Whether text of an input method is not settled yet. It is in the document, but it is better not
+/// to save it. Reactive.
+pub fn RichEditor::is_composing(self : RichEditor) -> Bool {
+  self.rev.get() |> ignore
+  self.doc.is_composing()
+}
+
+///|
+/// The style of the next text, or what all of the selected text has. Reactive.
+pub fn RichEditor::style(self : RichEditor) -> @richdoc.Style {
+  self.rev.get() |> ignore
+  self.doc.style()
+}
+
+///|
+/// Whether `run` would do something. Reactive.
+pub fn RichEditor::can(self : RichEditor, command : @richdoc.Command) -> Bool {
+  self.rev.get() |> ignore
+  self.doc.can(command)
+}
+
+///|
+/// Reactive.
+pub fn RichEditor::can_undo(self : RichEditor) -> Bool {
+  self.rev.get() |> ignore
+  self.doc.can_undo()
+}
+
+///|
+/// Reactive.
+pub fn RichEditor::can_redo(self : RichEditor) -> Bool {
+  self.rev.get() |> ignore
+  self.doc.can_redo()
+}
+
+///|
+/// Calls `f` with the edits of each change that was made here, for peers to apply. The edits of a
+/// peer do not come back.
+pub fn RichEditor::on_edits(
+  self : RichEditor,
+  f : (Array[@richdoc.Edit]) -> Unit,
+) -> Unit {
+  self.on_edits = Some(f)
+}
+
+///|
+pub fn RichEditor::run(self : RichEditor, command : @richdoc.Command) -> Bool {
+  self.change(doc => doc.run(command, at_ms=self.driver.frame_ms()))
+}
+
+///|
+pub fn RichEditor::undo(self : RichEditor) -> Bool {
+  self.change(doc => doc.undo())
+}
+
+///|
+pub fn RichEditor::redo(self : RichEditor) -> Bool {
+  self.change(doc => doc.redo())
+}
+
+///|
+/// Selects from `anchor` to `focus`, or puts the caret where the two are one.
+pub fn RichEditor::select(
+  self : RichEditor,
+  anchor : @richdoc.Pos,
+  focus : @richdoc.Pos,
+) -> Bool {
+  guard !self.is_held() else { return false }
+  let was = self.doc.selection()
+  self.doc.select(anchor, focus)
+  guard self.doc.selection() != was else { return false }
+  self.follow([])
+  self.wake()
+  true
+}
+
+///|
+/// Makes the edits that a peer made, which have to be for the document as it is.
+pub fn RichEditor::apply_remote(
+  self : RichEditor,
+  edits : Array[@richdoc.Edit],
+) -> Bool {
+  guard !self.is_held() else { return false }
+  guard self.doc.apply_remote(edits) is Some(update) else { return false }
+  self.follow(update.edits)
+  self.show(update)
+  true
+}
+
+///|
+fn RichEditor::is_held(self : RichEditor) -> Bool {
+  self.driver.graph().is_write_gate_closed()
+}
+
+///|
+/// The way of every change that is not an edit of the host.
+fn RichEditor::change(
+  self : RichEditor,
+  f : (@richdoc.Editor) -> @richdoc.Update?,
+) -> Bool {
+  guard !self.is_held() && f(self.doc) is Some(update) else { return false }
+  self.follow(update.edits)
+  self.show(update)
+  self.send(update)
+  true
+}
+
+///|
+fn RichEditor::follow(self : RichEditor, edits : Array[@richdoc.Edit]) -> Unit {
+  if self.host.follow(edits) {
+    self.lose_composition()
+  }
+}
+
+///|
+/// The host still composes a text that is settled here.
+fn RichEditor::lose_composition(self : RichEditor) -> Unit {
+  if self.field is Some(field) {
+    self.driver.composition_ended(field)
+  }
+}
+
+///|
+fn RichEditor::show(self : RichEditor, _update : @richdoc.Update) -> Unit {
+  if !self.doc.is_composing() {
+    self.settled += 1UL
+  }
+  self.wake()
+}
+
+///|
+fn RichEditor::send(self : RichEditor, update : @richdoc.Update) -> Unit {
+  if self.on_edits is Some(f) && !update.edits.is_empty() {
+    f(update.edits)
+  }
+}
+
+///|
+fn RichEditor::wake(self : RichEditor) -> Unit {
+  self.rev.update(n => n + 1)
+}
+
+///|
+/// Makes a node the field of this editor.
+fn RichEditor::adopt(
+  self : RichEditor,
+  node : @signal.NodeHandle,
+  key : UInt64,
+) -> Unit {
+  self.field = Some(node.id())
+  self.driver.adopt_text_target(node, key, self.target())
+  node
+  .scope()
+  .on_cleanup(() => if self.field == Some(node.id()) { self.field = None })
+}
+
+///|
+/// What the driver has of it for the node that is its field.
+fn RichEditor::target(self : RichEditor) -> @signal.TextTarget {
+  let doc = self.doc
+  let now = () => self.driver.frame_ms()
+  {
+    mirror: session => self.host.mirror(session),
+    edit: edit => {
+      let lost = self.host.apply(edit, now(), update => {
+        self.show(update)
+        self.send(update)
+      })
+      if lost {
+        self.lose_composition()
+      }
+    },
+    key: ev => self.key(ev),
+    select_all: () => self.run(SelectAll) |> ignore,
+    copy: cut => {
+      let slice = doc.copy()
+      guard !slice.is_empty() else { return None }
+      if cut {
+        self.run(Delete) |> ignore
+      }
+      Some(@richdoc.write_text(slice))
+    },
+    paste: text => {
+      let slice = @richdoc.read_text(text).to_slice()
+      self.run(Paste(slice)) |> ignore
+    },
+    replace: text => {
+      let (from, to) = self.host.whole()
+      self.change(doc => doc.insert(text, range=(from, to), at_ms=now()))
+      |> ignore
+    },
+    is_composing: () => doc.is_composing(),
+    finish: keep => {
+      // The driver ends the session itself.
+      let update = if keep {
+        doc.commit(None, at_ms=now())
+      } else {
+        doc.cancel()
+      }
+      if update is Some(update) {
+        self.host.follow(update.edits) |> ignore
+        self.show(update)
+        self.send(update)
+      }
+    },
+    revision: () => self.settled,
+    overlay: () => None,
+  }
+}
+
+///|
+/// Whether it took a selector or a chord.
+fn RichEditor::key(self : RichEditor, ev : @signal.KeyInput) -> Bool {
+  match ev.selector {
+    s if s == @engine.sel_delete_backward => self.run(Backspace) |> ignore
+    s if s == @engine.sel_delete_forward => self.run(Delete) |> ignore
+    s if s == @engine.sel_insert_newline => self.run(Enter) |> ignore
+    _ => return false
+  }
+  true
+}

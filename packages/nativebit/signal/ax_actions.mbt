@@ -418,6 +418,10 @@ fn SceneDriver::ax_set_value(
         s.replace_from_input(value)
         true
       }
+      Doc(t, _) => {
+        (t.replace)(value)
+        true
+      }
     }
   })
 }

@@ -104,6 +104,7 @@ struct SceneDriver {
   mut window_action : ((WindowControl) -> Bool)?
   mut maximized : Signal[Bool]?
   mut viewport_size : Signal[(Float, Float)]?
+  mut screen_origin : (Float, Float)?
   mut staged : Int32
   mut unchanged : Int32
   mut accepted : Int32
@@ -296,6 +297,7 @@ pub fn SceneDriver::new(
     window_action: None,
     maximized: None,
     viewport_size: None,
+    screen_origin: None,
     staged: 0,
     unchanged: 0,
     accepted: 0,
@@ -458,6 +460,48 @@ pub fn SceneDriver::layout_runs(self : SceneDriver) -> Int32 {
 ///|
 pub fn SceneDriver::viewport(self : SceneDriver) -> (Float, Float) {
   (self.vw, self.vh)
+}
+
+///|
+/// The window's content origin in screen logical points, as last reported by the
+/// host (`WindowMoved`), or `None` where the host reports none, as on the Web.
+pub fn SceneDriver::screen_origin(self : SceneDriver) -> (Float, Float)? {
+  self.screen_origin
+}
+
+///|
+/// Adopts the host's screen origin for this window. Non-finite reports are dropped.
+pub fn SceneDriver::set_screen_origin(
+  self : SceneDriver,
+  origin : (Float, Float)?,
+) -> Unit {
+  self.screen_origin = match origin {
+    Some((x, y)) if x.is_finite() && y.is_finite() => Some((x, y))
+    _ => None
+  }
+}
+
+///|
+/// A window point in screen logical points, given the window's screen `origin`.
+pub fn screen_point(
+  origin : (Float, Float),
+  x : Float,
+  y : Float,
+) -> (Float, Float) {
+  (origin.0 + x, origin.1 + y)
+}
+
+///|
+/// A screen origin in logical points from a host's physical-pixel origin at
+/// `scale` (the window display's points-per-pixel factor, 1 on an unscaled
+/// display). A non-positive or non-finite scale behaves as 1.
+pub fn screen_origin_from_px(
+  px_x : Float,
+  px_y : Float,
+  scale : Float,
+) -> (Float, Float) {
+  let s = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 }
+  (px_x / s, px_y / s)
 }
 
 ///|

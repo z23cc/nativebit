@@ -1160,6 +1160,21 @@ pub fn ScriptParser::feed_line(
           }
           ViewportChanged(wp, hp, sc)
         }
+        "moved" => {
+          if toks.length() < 4 {
+            raise InvalidSyntax(line_no, "signal moved requires <x_pt> <y_pt>")
+          }
+          next_i = 4
+          let x = match toks[2] {
+            Word(w) => parse_float_strict(w, line_no)
+            _ => raise InvalidSyntax(line_no, "moved x_pt")
+          }
+          let y = match toks[3] {
+            Word(w) => parse_float_strict(w, line_no)
+            _ => raise InvalidSyntax(line_no, "moved y_pt")
+          }
+          WindowMoved(x, y)
+        }
         _ => raise InvalidSyntax(line_no, "unknown signal kind: " + sk)
       }
       let mut win = 1U

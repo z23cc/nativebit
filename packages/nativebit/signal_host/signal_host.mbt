@@ -1275,6 +1275,7 @@ fn SignalHost::feed_events(
             self.window_dirty = true
           }
           WindowFocusChanged(focused) => d.push_window_focus(focused)
+          WindowMoved(x, y) => d.set_screen_origin(Some((x, y)))
           AppearanceChanged(dark) => d.push_appearance(dark)
         }
     }

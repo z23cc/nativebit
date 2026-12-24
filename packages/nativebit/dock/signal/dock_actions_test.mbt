@@ -288,6 +288,30 @@ test "outside release needs screen coordinates and never removes a tab" {
 }
 
 ///|
+test "outside release uses the host screen origin when the app gives none" {
+  let calls = []
+  let h = DockHarness::new(on_tear_out=(id, x, y) => calls.push((id, x, y)))
+  h.driver.set_screen_origin(Some((1000.0, 200.0)))
+  let (x, y) = center(h.ax("two", Tab(true)).rect)
+  h.pointer(Down, x, y)
+  h.pointer(Move, 501, 41)
+  h.pointer(Up, 502, 42)
+  assert_eq(calls, [("two", 1502.0, 242.0)])
+}
+
+///|
+test "screen conversion handles two monitors at different scales" {
+  // A window on a 150% monitor: physical origin (3000, 600) px is (2000, 400) pt.
+  let origin = @sg.screen_origin_from_px(3000.0, 600.0, 1.5)
+  assert_eq(origin, (2000.0, 400.0))
+  assert_eq(@sg.screen_point(origin, 502.0, 42.0), (2502.0, 442.0))
+  // An unscaled monitor and hostile scales stay exact.
+  assert_eq(@sg.screen_origin_from_px(300.0, 60.0, 1.0), (300.0, 60.0))
+  assert_eq(@sg.screen_origin_from_px(300.0, 60.0, 0.0), (300.0, 60.0))
+  assert_eq(@sg.screen_origin_from_px(300.0, 60.0, -2.0), (300.0, 60.0))
+}
+
+///|
 test "menu and drag count past hidden tabs" {
   let h = DockHarness::new(tree=Tabs("docs", ["a", "b", "c"], Some("a")), policy=t => {
     close: false,

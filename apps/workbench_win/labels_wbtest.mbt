@@ -1,25 +1,67 @@
 ///|
-test "paint the labels catalog on WARP" {
-  let ctx = @win.AppContext::new_warp()
-  defer ctx.destroy()
-  let shaper = @win.WinTextShaper::new(ctx)
-  let target = @win.OffscreenTarget::new(ctx, 390, 1100)
-  defer target.destroy()
-  let host = @catalog.Catalog::load(
-    platform="windows",
-    page="labels",
-    width=390,
-    height=1100,
-  ).host()
-  assert_eq(host.mount(), 0)
-  defer host.close() |> ignore
-  host.dispatch_pending() |> ignore
-  defer host.driver().scene().release_all_shapes(shaper)
-  let frame = host.flush(shaper, viewport_w=390, viewport_h=1100, submit=packet => {
-    target.submit_packet(packet)
-  })
-  assert_true(frame is Frame(Staged(_), Some(Accepted)))
-  if @env.get_env_var("NB_LABELS_PNG") is Some(path) {
-    target.save_png(utf8_bytes(path))
+test "paint the labels and private fonts catalogs on WARP" {
+  for (page, output) in [("labels", "NB_LABELS_PNG"), ("fonts", "NB_FONTS_PNG")] {
+    let ctx = @win.AppContext::new_warp()
+    defer ctx.destroy()
+    let shaper = @win.WinTextShaper::new(ctx)
+    let target = @win.OffscreenTarget::new(ctx, 390, 1100)
+    defer target.destroy()
+    let host = @catalog.Catalog::load(
+      platform="windows",
+      page~,
+      width=390,
+      height=1100,
+    ).host()
+    let driver = host.driver()
+    driver.set_surface_host(
+      Some(
+        @signal.SurfaceHost::new(
+          @win.WinSurfacePort::new(ctx),
+          fonts=ctx.fonts(),
+        ),
+      ),
+    )
+    defer driver.set_surface_host(None)
+    assert_eq(host.mount(), 0)
+    defer host.close() |> ignore
+    host.dispatch_pending() |> ignore
+    defer host.driver().scene().release_all_shapes(shaper)
+    let flush = () => {
+      host.flush(shaper, viewport_w=390, viewport_h=1100, submit=packet => {
+        target.submit_packet(packet)
+      })
+    }
+    assert_true(flush() is Frame(Staged(_), Some(Accepted)))
+    if page == "fonts" {
+      let mut loaded = 0
+      let done = (r : @engine.FontResult) => if r is Ok(_) { loaded += 1 }
+      let face = @fonts.roboto_flex()
+      for
+        variant in [
+          face,
+          face.with_settings(axes=[("wdth", 25)]).unwrap(),
+          face
+          .with_settings(axes=[("wdth", 151), ("GRAD", 150)], features=[
+            ("liga", 0U),
+          ])
+          .unwrap(),
+          @fonts.lilex()[0],
+        ] {
+        driver.register_font([variant], done~)
+      }
+      driver.register_font(@fonts.lilex(), done~)
+      for _ in 0..<100 {
+        if loaded == 5 {
+          break
+        }
+        ctx.poll_dispatch(wait_ms=100) |> ignore
+        driver.publish_fonts()
+      }
+      assert_eq(loaded, 5)
+      flush() |> ignore
+    }
+    if @env.get_env_var(output) is Some(path) {
+      target.save_png(utf8_bytes(path))
+    }
   }
 }

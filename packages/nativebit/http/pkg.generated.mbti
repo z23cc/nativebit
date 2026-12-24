@@ -12,6 +12,8 @@ import {
 // Values
 pub fn fake((Int32, Call, (@streams.Update[Part, Progress, Failure]) -> @streams.PostResult) -> Unit, capacity? : Int32, ack? : (Int32) -> Unit, cancel? : (Int32) -> Unit) -> Port
 
+pub fn font_source((@signal.Scope, Call, (@streams.Update[Part, Progress, Failure]) -> Unit) -> Result[() -> Unit, Failure], @signal.Scope, String) -> ((Bytes?) -> Unit) -> Unit
+
 pub fn format_json(String) -> Result[String, String]
 
 pub fn format_json_detailed(String) -> Result[String, JsonIssue]

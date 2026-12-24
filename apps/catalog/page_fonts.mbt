@@ -98,16 +98,27 @@ fn fonts_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
       }
     },
   )
-  d.section(sc, page, "Mixed scripts", "The system supplies missing glyphs.", body => {
-    ui.rich_text(
-      sc,
-      body,
-      () => [@widgets.RichRun::new("Hello, 世界 🌏", family=sample())],
-      size=23,
-      color=p => p.text_primary,
-    )
-    |> ignore
-  })
+  d.section(
+    sc,
+    page,
+    "Mixed scripts",
+    "Latin on demand · system fallback for Han and emoji",
+    body => {
+      let slices = @signal.FontSlices::new(ui.driver, sc)
+      slices.add('A', 'z', done => done(Some(@fonts.lilex()[0].bytes)))
+      |> ignore
+      let line = "Hello, 世界 🌏"
+      ui.styled_text(
+        sc,
+        body,
+        () => line,
+        runs=() => if compare.get() { [] } else { slices.runs(line) },
+        size=23,
+        color=p => p.text_primary,
+      )
+      |> ignore
+    },
+  )
   d.section(
     sc,
     page,

@@ -531,9 +531,10 @@ jobs:
           $env:MOON_CC = "cl"
           python -B scripts/test_http_desktop.py
 
-      - name: Paint the labels catalog with WARP
+      - name: Paint the labels and fonts catalogs with WARP
         run: |
           $env:MOON_CC = "cl"
+          $env:NB_FONTS_PNG = Join-Path $PWD "_build/windows/fonts.png"
           $env:NB_LABELS_PNG = Join-Path $PWD "_build/windows/labels.png"
           moon test --target native --deny-warn apps/workbench_win/labels_wbtest.mbt
 
@@ -545,6 +546,7 @@ jobs:
             _build/windows/views.bmp
             _build/windows/type.bmp
             _build/windows/labels.png
+            _build/windows/fonts.png
           if-no-files-found: error
 
       - name: Exchange messages, close and reopen Win32 peers on WARP

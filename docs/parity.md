@@ -189,7 +189,7 @@ moon run --target native apps/catalog_mac
 | 可写派生值 | 有 | [writable_memo](actions.md#派生值与异步加载) 允许手动赋值，来源变化后重新计算 |
 | 关键帧与布局动画 | 有 | [关键帧](animation.md#关键帧与颜色)支持分段缓动、重复、往返和颜色插值。[布局动画](animation.md#布局动画)支持位置与尺寸过渡、新增淡入。[普通节点退出](animation.md#退出)支持淡出与同键返回。 |
 | 共享元素动画 | 有 | [共享元素](animation.md#共享元素)使用同一图层内唯一的非零 `shared` 键，在导航页之间或同一弹窗内接续 |
-| 应用字体 | 有 | macOS、Windows、Web 支持[注册 TTF、OTF、WOFF、WOFF2 和已安装字体](text.md#应用字体)，含多个字重和可变字重。枚举 `FontFamily` 新增 `App(_)`。用 `FontFace::with_settings` 为段落或片段选择 OpenType 特性和可变轴。Web 取决于浏览器对字体描述符的支持 |
+| 应用字体 | 有 | macOS、Windows、Web 支持[注册 TTF、OTF、WOFF、WOFF2 和已安装字体](text.md#应用字体)，含多个字重和可变字重。`FontSlices` 可按字符范围加载。枚举 `FontFamily` 新增 `App(_)`。用 `FontFace::with_settings` 为段落或片段选择 OpenType 特性和可变轴。Web 取决于浏览器对字体描述符的支持 |
 | 画布文字 | 有 | [`text_cache` 和 `Canvas::text`](vector.md#画布文字) 量字、写字和描边文字，可随画布旋转。彩色表情不支持 |
 | 多语言 | 部分 | [texts](language.md) 从各语言 JSON 生成具名参数和整数复数方法，支持逐键回退与运行时切换。`Ui::with_words` 同步更新各组件的默认文案和读屏标签（开发者检查器除外），可选简繁中文、日语、德语、阿拉伯语和希伯来语译表 |
 | 本地数字与日期格式 | 有 | [窗口格式](language.md#窗口格式) 支持英、德、简繁中文和日语。Ui::with_locale 同步组件文案、数字、日期、周首日和时制。date_input 接受键入日期 |

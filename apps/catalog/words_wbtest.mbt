@@ -779,9 +779,9 @@ test "only application text remains in Latin script across the catalog" {
       #|Width, grade and ligatures
       #|wdth 151 · GRAD 150 · liga off
       #|Compare with the interface font
-      #|The system supplies missing glyphs.
       #|A monospaced family bundled with the catalog.
       #|A damaged file leaves the interface font in place.
+      #|Latin on demand · system fallback for Han and emoji
       #|== charts ==
       #|Fri
       #|Mon

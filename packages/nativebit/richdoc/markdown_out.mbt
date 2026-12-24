@@ -311,6 +311,7 @@ fn reads_as(markdown : String, pieces : Array[Chunk]) -> Bool {
       match one {
         Text(span) => span.text
         Image(_) => "\u{FFFC}"
+        Math(formula) => formula.source
       }
     })
     .join("")

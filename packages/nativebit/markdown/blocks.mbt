@@ -87,10 +87,14 @@ priv struct Blocks {
   mut next_col : Int32
   /// The last line, still without its line break, in a text that grows.
   mut partial : Bool
+  math : MathSyntax?
+  /// The lines that begin before this offset are the inside of a formula.
+  mut formula_end : Int32
+  missing : FixedArray[Int32]
 }
 
 ///|
-fn Blocks::new(src : String) -> Blocks {
+fn Blocks::new(src : String, math : MathSyntax?) -> Blocks {
   {
     src,
     open: [Node::new(Root, 0)],
@@ -103,6 +107,9 @@ fn Blocks::new(src : String) -> Blocks {
     next: 0,
     next_col: 0,
     partial: false,
+    math,
+    formula_end: 0,
+    missing: FixedArray::make(4, 0),
   }
 }
 
@@ -644,6 +651,7 @@ fn Blocks::expect_table(self : Blocks) -> Unit {
   let tip = self.tip()
   guard tip.kind is Paragraph &&
     tip.lines.last() is Some(row) &&
+    row.start >= self.formula_end &&
     at(self.src, row.start) == '|' else {
     return
   }
@@ -679,7 +687,34 @@ fn Blocks::heading_text(self : Blocks, from : Int32) -> Range {
 }
 
 ///|
-fn Blocks::read_line(self : Blocks) -> Unit {
+/// Whether the line is inside a formula that began on a line of the paragraph before it.
+fn Blocks::in_formula(self : Blocks) -> Bool {
+  self.line < self.formula_end && self.tip().kind is Paragraph
+}
+
+///|
+/// Adds the rest of the line to a paragraph. A formula of several lines that begins here takes them
+/// all, up to its end or, in a text that grows, up to where the text ends for now.
+fn Blocks::add_text(self : Blocks, node : Node, growing : Bool) -> Unit {
+  node.lines.push({ start: self.next, end: self.end, })
+  if self.math is Some(math) && self.line >= self.formula_end {
+    let search : MathSearch = {
+      text: self.src,
+      start: self.next,
+      first: true,
+      growing,
+      missing: self.missing,
+    }
+    match (math.read)(search) {
+      Closed({ display: true, .. }, end) => self.formula_end = end
+      Unclosed => self.formula_end = self.src.length()
+      _ => ()
+    }
+  }
+}
+
+///|
+fn Blocks::read_line(self : Blocks, growing : Bool) -> Unit {
   self.pos = self.line
   self.col = 0
   self.tab = 0
@@ -696,7 +731,8 @@ fn Blocks::read_line(self : Blocks) -> Unit {
   }
   let unmatched = matched < self.open.length()
   let mut started = false
-  while !(self.open[matched - 1].kind is (Fenced(_, _, _, _) | Indented)) {
+  while !(self.open[matched - 1].kind is (Fenced(_, _, _, _) | Indented)) &&
+        !self.in_formula() {
     self.look()
     match self.start_block(matched) {
       Nothing => break
@@ -709,7 +745,7 @@ fn Blocks::read_line(self : Blocks) -> Unit {
   self.look()
   let blank = self.blank()
   if unmatched && !started && !blank && self.tip().kind is Paragraph {
-    self.tip().lines.push({ start: self.next, end: self.end, })
+    self.add_text(self.tip(), growing)
     return
   }
   self.close_to(matched)
@@ -734,18 +770,12 @@ fn Blocks::read_line(self : Blocks) -> Unit {
       tip.code.write_string(slice(self.src, from, self.end))
       tip.code.write_char('\n')
     }
-    Paragraph => tip.lines.push({ start: self.next, end: self.end, })
+    Paragraph => self.add_text(tip, growing)
     Table(_, _) => {
       tip.lines.push({ start: self.next, end: self.end, })
       tip.growing = self.partial
     }
-    _ =>
-      if !blank {
-        self.add(Paragraph, self.line).lines.push({
-          start: self.next,
-          end: self.end,
-        })
-      }
+    _ => if !blank { self.add_text(self.add(Paragraph, self.line), growing) }
   }
 }
 
@@ -864,11 +894,11 @@ fn Blocks::read(self : Blocks, growing~ : Bool) -> Int32 {
     self.end = end
     if end >= src.length() && growing {
       self.partial = true
-      if self.undecided() {
+      if !self.in_formula() && self.undecided() {
         break
       }
     }
-    self.read_line()
+    self.read_line(growing)
     let whole = end < src.length()
     self.line = end +
       (if at(src, end) == '\r' && at(src, end + 1) == '\n' { 2 } else { 1 })

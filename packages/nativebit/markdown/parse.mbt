@@ -12,9 +12,10 @@
 /// - Quotes and list items nest 32 deep. Deeper markers are text.
 /// - A single `~` is no strikethrough, since `1~5` is a range. A table has at most 128 columns.
 ///
-/// Any text gives a document, in time linear in its length.
-pub fn parse(text : String) -> Document {
-  let stream = Stream::new()
+/// Any text gives a document, in time linear in its length. Formulas are read with `math`, and
+/// without it their marks are text.
+pub fn parse(text : String, math? : MathSyntax) -> Document {
+  let stream = Stream::new(math?)
   stream.update(text, growing=false)
   { blocks: stream.blocks(), }
 }
@@ -25,10 +26,12 @@ pub fn parse(text : String) -> Document {
 ///
 /// While the text grows, what is open at its end shows as if it were closed, so that nothing jumps
 /// when the rest arrives: `**bold` is bold, `[a](htt` is `a`, and a marker or a fence with nothing
-/// after it yet is not shown. The document of the finished text is the one that `parse` gives.
+/// after it yet is not shown. A formula shows as it is written until its end arrives. The document of
+/// the finished text is the one that `parse` gives.
 ///
 /// A link definition can change any block before it. A text that has one is read whole each time.
 struct Stream {
+  math : MathSyntax?
   mut text : String
   /// The blocks before `from`, an offset in `text`, and those after it.
   settled : Array[Block]
@@ -39,8 +42,8 @@ struct Stream {
 }
 
 ///|
-pub fn Stream::new() -> Stream {
-  { text: "", settled: [], tail: [], from: 0, kept: 0, grew: true, }
+pub fn Stream::new(math? : MathSyntax) -> Stream {
+  { math, text: "", settled: [], tail: [], from: 0, kept: 0, grew: true, }
 }
 
 ///|
@@ -58,13 +61,13 @@ pub fn Stream::update(
   self.text = text
   self.kept = self.settled.length()
   let tail = slice(text, self.from, text.length())
-  let mut blocks = Blocks::new(tail)
+  let mut blocks = Blocks::new(tail, self.math)
   let mut settled = blocks.read(growing~)
   if !blocks.definitions.is_empty() && self.from > 0 {
     self.settled.clear()
     self.kept = 0
     self.from = 0
-    blocks = Blocks::new(text)
+    blocks = Blocks::new(text, self.math)
     settled = blocks.read(growing~)
   }
   let whole = !blocks.definitions.is_empty()
@@ -116,7 +119,7 @@ fn Blocks::build(self : Blocks, node : Node) -> Block {
     } else {
       text
     }
-    read_inlines(text, self.definitions, growing~)
+    read_inlines(text, self.definitions, self.math, growing~)
   }
   match node.kind {
     Root | Quote => Quote(node.children.map(child => self.build(child)))
@@ -187,7 +190,12 @@ fn Blocks::text_of(self : Blocks, node : Node) -> Array[Inline] {
   while end > 0 && is_blank(at(text, end - 1)) {
     end -= 1
   }
-  read_inlines(slice(text, 0, end), self.definitions, growing=node.growing)
+  read_inlines(
+    slice(text, 0, end),
+    self.definitions,
+    self.math,
+    growing=node.growing,
+  )
 }
 
 ///|

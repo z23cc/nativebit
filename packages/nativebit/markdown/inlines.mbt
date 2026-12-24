@@ -28,6 +28,7 @@ priv struct Token {
   /// The target is empty for an image that is still being written, which does not show.
   mut image : Link?
   mut image_end : Bool
+  math : Formula?
 }
 
 ///|
@@ -69,6 +70,8 @@ priv struct Inlines {
   mut ticks : Map[Int32, Int32]?
   /// The offset up to which no address with an `@` begins.
   mut no_mail : Int32
+  math : MathSyntax?
+  missing : FixedArray[Int32]
   mut pos : Int32
 }
 
@@ -79,6 +82,7 @@ fn token(
   count~ : Int32 = 0,
   code~ : Bool = false,
   auto? : Link,
+  math? : Formula,
 ) -> Token {
   {
     text,
@@ -96,6 +100,7 @@ fn token(
     link_end: false,
     image: None,
     image_end: false,
+    math,
   }
 }
 
@@ -103,6 +108,7 @@ fn token(
 fn read_inlines(
   s : String,
   definitions : Map[String, Link],
+  math : MathSyntax?,
   growing~ : Bool,
 ) -> Array[Inline] {
   let r : Inlines = {
@@ -116,6 +122,8 @@ fn read_inlines(
     taken: 0,
     ticks: None,
     no_mail: 0,
+    math,
+    missing: FixedArray::make(4, 0),
     pos: 0,
   }
   while r.pos < s.length() {
@@ -147,6 +155,7 @@ fn Inlines::step(self : Inlines) -> Unit {
     let c = at(s, p)
     match c {
       '\n' | '\\' | '`' | '*' | '_' | '~' | '[' | ']' | '!' | '<' | '&' => break
+      '$' if self.math is Some(_) => break
       _ =>
         if is_alnum(c) && !is_alnum(at(s, p - 1)) {
           match self.read_address(p) {
@@ -170,6 +179,34 @@ fn Inlines::step(self : Inlines) -> Unit {
   }
   self.push(start, p)
   self.pos = p + 1
+  if (c == '$' || c == '\\') && self.math is Some(math) {
+    let search : MathSearch = {
+      text: s,
+      start: p,
+      first: p == 0 || at(s, p - 1) == '\n',
+      growing: self.growing,
+      missing: self.missing,
+    }
+    match (math.read)(search) {
+      Closed(formula, end) => {
+        self.tokens.push(token("", math=formula))
+        self.pos = end
+        return
+      }
+      Unclosed => {
+        self.push(p, s.length())
+        self.pos = s.length()
+        return
+      }
+      NoMath =>
+        if c == '$' {
+          // Of two signs that open nothing the second opens nothing either.
+          self.pos = if at(s, p + 1) == '$' { p + 2 } else { p + 1 }
+          self.push(p, self.pos)
+          return
+        }
+    }
+  }
   match c {
     '\\' => {
       let next = at(s, p + 1)
@@ -1018,6 +1055,14 @@ fn Inlines::collect(self : Inlines) -> Array[Inline] {
       strike -= t.strike_end
       if t.link_end {
         link = None
+      }
+    }
+    if t.math is Some(formula) {
+      if images == 0 {
+        flush()
+        out.push(Math({ ..formula, link, }))
+      } else {
+        text.write_string(formula.source)
       }
     }
     if t.count > 0 || t.text != "" {

@@ -307,6 +307,7 @@ fn dump_runs(out : StringBuilder, runs : Array[@markdown.Inline]) -> Unit {
         out.write_char(':')
         out.write_string(s.text)
       }
+      Math(f) => out.write_string("m:" + f.source)
       Image(m) => {
         out.write_string("img " + m.url + "|" + m.title + "|" + m.alt)
         if m.link is Some(l) {

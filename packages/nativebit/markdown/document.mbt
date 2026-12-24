@@ -72,6 +72,30 @@ pub(all) struct Table {
 pub(all) enum Inline {
   Text(Span)
   Image(Image)
+  Math(Formula)
+}
+
+///|
+/// A formula in TeX. The parser makes one only when it is given a `MathSyntax`.
+#derive(Eq, Debug)
+pub(all) struct Formula {
+  tex : String
+  /// It is for a line of its own, wherever it stands in the text.
+  display : Bool
+  /// The formula as it is written, with its marks. It is what stands for it as text.
+  source : String
+  link : Link?
+}
+
+///|
+/// A formula between dollar signs.
+pub fn Formula::new(
+  tex : String,
+  display~ : Bool = false,
+  link? : Link,
+) -> Formula {
+  let mark = if display { "$$" } else { "$" }
+  { tex, display, source: mark + tex + mark, link, }
 }
 
 ///|
@@ -130,7 +154,7 @@ pub fn Span::new(
 }
 
 ///|
-/// The text of the pieces, with an image as its alternative text.
+/// The text of the pieces, with an image as its alternative text and a formula as its source.
 pub fn plain_text(inlines : Array[Inline]) -> String {
   match inlines {
     [] => ""
@@ -141,6 +165,7 @@ pub fn plain_text(inlines : Array[Inline]) -> String {
         match inline {
           Text(span) => out.write_string(span.text)
           Image(image) => out.write_string(image.alt)
+          Math(formula) => out.write_string(formula.source)
         }
       }
       out.to_string()

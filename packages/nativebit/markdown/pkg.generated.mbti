@@ -6,7 +6,7 @@ import {
 }
 
 // Values
-pub fn parse(String) -> Document
+pub fn parse(String, math? : MathSyntax) -> Document
 
 pub fn plain_text(Array[Inline]) -> String
 
@@ -44,6 +44,15 @@ pub(all) struct Document {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) struct Formula {
+  tex : String
+  display : Bool
+  source : String
+  link : Link?
+}
+pub fn Formula::new(String, display? : Bool, link? : Link) -> Self
+
+#derive(Eq, @debug.Debug)
 pub(all) struct Image {
   url : String
   title : String
@@ -55,6 +64,7 @@ pub(all) struct Image {
 pub(all) enum Inline {
   Text(Span)
   Image(Image)
+  Math(Formula)
 }
 
 #derive(Eq, @debug.Debug)
@@ -78,6 +88,9 @@ pub(all) struct ListItem {
   blocks : Array[Block]
 }
 
+type MathSyntax
+pub fn MathSyntax::tex() -> Self
+
 #derive(Eq, @debug.Debug)
 pub(all) struct Span {
   text : String
@@ -93,7 +106,7 @@ type Stream
 pub fn Stream::blocks(Self, start? : Int32) -> Array[Block]
 pub fn Stream::grew(Self) -> Bool
 pub fn Stream::kept(Self) -> Int32
-pub fn Stream::new() -> Self
+pub fn Stream::new(math? : MathSyntax) -> Self
 pub fn Stream::update(Self, String, growing? : Bool) -> Unit
 
 #derive(Eq, @debug.Debug)

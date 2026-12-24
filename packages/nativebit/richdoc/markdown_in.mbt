@@ -103,6 +103,12 @@ fn Collector::from_markdown(
           None => out.add_text(image.alt, style)
         }
       }
+      // `parse` finds none unless it is asked to.
+      Math(formula) =>
+        out.add_text(formula.source, {
+          ..plain_style,
+          link: link_of(formula.link),
+        })
     }
   }
   out.done()

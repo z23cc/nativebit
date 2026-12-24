@@ -124,6 +124,20 @@ export function makeCanvas(width, height) {
   return canvas;
 }
 
+// A box of the canvas, which is all of it if not given, in the units `ctx` draws in. In a turned
+// group it is the whole units around it.
+export function userBox(ctx, box = { x: 0, y: 0, w: ctx.canvas.width, h: ctx.canvas.height }) {
+  const matrix = ctx.getTransform();
+  if (matrix.isIdentity) return box;
+  const { a, b, c, d, e, f } = matrix.inverse(), { x, y, w, h } = box;
+  return {
+    x: Math.floor(a * x + c * y + e + Math.min(0, a * w) + Math.min(0, c * h)) - 1,
+    y: Math.floor(b * x + d * y + f + Math.min(0, b * w) + Math.min(0, d * h)) - 1,
+    w: Math.ceil(Math.abs(a * w) + Math.abs(c * h)) + 3,
+    h: Math.ceil(Math.abs(b * w) + Math.abs(d * h)) + 3,
+  };
+}
+
 export function configureText(ctx, { style, size, family }, direction) {
   ctx.font = `${style}${size}px ${family}`;
   ctx.textAlign = "left";

@@ -93,8 +93,10 @@ export function decodeFrame(bytes) {
 
 // The capability an entry of each kind needs. Bits 16 and 32 have no kind of their own; 128 and
 // kind 6 are not read.
-const kindCaps = { 1: 1, 2: 2, 3: 4, 4: 8, 5: 64, 7: 256 };
-const knownCaps = 383;
+const kindCaps = { 1: 1, 2: 2, 3: 4, 4: 8, 5: 64, 7: 256, 8: 512 };
+const knownCaps = 895;
+// How large the numbers of a turn may be, WEB_ABI.md, "Turned nodes".
+const turnLimits = [64, 64, 64, 64, 1e9, 1e9, 2 ** 24, 2 ** 24, 2 ** 25, 2 ** 25];
 
 export function decodeExt(bytes) {
   const { u, f, short } = reader(bytes, 0x5845424e, 32);
@@ -141,6 +143,11 @@ export function decodeExt(bytes) {
       const radii = floats.slice(4, 8);
       check(floats.slice(0,8).every(Number.isFinite) && floats[2] > 0 && floats[3] > 0 &&
         radii.every(v => v >= 0) && radii.some(v => v > 0) && !p[8] && !p[9], "invalid rounded clip");
+    }
+    else if (kind === 8) {
+      const area = floats[0] * floats[3] - floats[1] * floats[2];
+      check(turnLimits.every((most, i) => floats[i] >= (i < 8 ? -most : 0) && floats[i] <= most) &&
+        area > 0.99 && area < 1.01, "invalid turn", 4);
     }
     // Fit 2 repeats the surface.
     else if (kind === 3 && (p[3] & 255) === 2) observed |= 32;

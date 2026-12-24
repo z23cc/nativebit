@@ -153,7 +153,7 @@ function withTextCanvas(test) {
         return { x0, y0, x1, y1, stops, addColorStop: (offset, color) => stops.push({ offset, color }) };
       },
       matrix: [1, 0, 0, 1, 0, 0],
-      setTransform(...matrix) { this.matrix = matrix; },
+      transform(...matrix) { this.matrix = matrix; },
       fillText(text, x) {
         const [scale, , , , left] = this.matrix;
         paints.push({ text, x: left + x * scale, scale, font: this.font, direction: this.direction,
@@ -170,7 +170,7 @@ function withTextCanvas(test) {
         if (this.globalCompositeOperation === "source-in") tints.push(this.fillStyle);
       },
       save() {},
-      restore() {},
+      restore() { this.matrix = [1, 0, 0, 1, 0, 0]; },
     };
 
     getContext() { return this.context; }

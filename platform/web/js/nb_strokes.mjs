@@ -61,17 +61,17 @@ function taper(ctx, points, w0, w1) {
 }
 
 // The dashes of a stroke one by one, for a scale that is not the same both ways: they are lengths in units, and
-// canvas measures its own in pixels. Those outside the canvas are passed over at once.
-function dashes(ctx, points, width, sx, sy, dash, gap, phase) {
-  const { width: w, height: h } = ctx.canvas, period = dash + gap;
+// canvas measures its own in pixels. Those outside `seen` are passed over at once.
+function dashes(ctx, points, width, sx, sy, dash, gap, phase, seen) {
+  const period = dash + gap;
   // The units before the piece at hand, and how far the last dash has come.
   let gone = 0, inked = -1, last;
   cuts(points, width, (t, x, y) => {
     if (last) {
       const [px, py] = last, dx = x - px, dy = y - py, long = Math.hypot(dx / sx, dy / sy);
       let from = 0, to = 1;
-      for (const [p, d, size] of [[px, dx || 1e-9, w], [py, dy || 1e-9, h]]) {
-        const a = (-width - p) / d, b = (size + width - p) / d;
+      for (const [p, d, low, size] of [[px, dx || 1e-9, seen.x, seen.w], [py, dy || 1e-9, seen.y, seen.h]]) {
+        const a = (low - width - p) / d, b = (low + size + width - p) / d;
         [from, to] = [Math.max(from, Math.min(a, b)), Math.min(to, Math.max(a, b))];
       }
       const first = Math.floor((gone + from * long + phase) / period);
@@ -92,7 +92,8 @@ function dashes(ctx, points, width, sx, sy, dash, gap, phase) {
 
 // Strokes of one colour, width and kind of end in a row are one path. Only opaque ones: where two translucent
 // strokes cross, the crossing is darker, and one path would paint it once.
-export function drawStrokes(ctx, { place: [ox, oy, sx, sy], opacity, words, floats }, cssColor) {
+export function drawStrokes(ctx, { place: [ox, oy, sx, sy], opacity, words, floats }, cssColor,
+    seen = { x: 0, y: 0, w: ctx.canvas.width, h: ctx.canvas.height }) {
   const unit = Math.min(sx, sy);
   ctx.save();
   ctx.lineJoin = "round";
@@ -138,7 +139,7 @@ export function drawStrokes(ctx, { place: [ox, oy, sx, sy], opacity, words, floa
       ctx.lineWidth = wide;
       ctx.lineCap = ends;
     }
-    if (own) dashes(ctx, points, wide, sx, sy, floats[at + 10], floats[at + 11], floats[at + 12]);
+    if (own) dashes(ctx, points, wide, sx, sy, floats[at + 10], floats[at + 11], floats[at + 12], seen);
     else {
       if (!open || !(words[at + 14] & 1)) ctx.moveTo(x0, y0);
       // WebKit draws no ends on a curve without a length: a dot is a line too short to see.

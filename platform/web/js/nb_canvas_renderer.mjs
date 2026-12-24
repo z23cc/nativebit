@@ -2,7 +2,7 @@ import { drawBlur, fillWithBlur, readBlurs, reuseBlurs } from "./nb_backdrop_blu
 import { fillPath } from "./nb_box_fill.mjs";
 import { drawStrokes, sameStrokes } from "./nb_strokes.mjs";
 import { decodeExt, decodeFrame, unpackU16Bytes } from "./nb_wire.mjs";
-import { configureText, makeCanvas, placeParts } from "./nb_text_shaper.mjs";
+import { configureText, makeCanvas, placeParts, userBox } from "./nb_text_shaper.mjs";
 
 const accepted = 0;
 const retry = 1;
@@ -18,6 +18,7 @@ const roundedClip = 1;
 const iconQuad = 2;
 const surfaceQuad = 3;
 const blurredQuad = 5;
+const turnedGroup = 8;
 const noBlurs = Object.freeze([]);
 const pageSize = 1024;
 const mayHaveColorEmoji = /[\p{Extended_Pictographic}\p{Emoji_Presentation}\u20e3]/u;
@@ -57,10 +58,11 @@ function drawPiece(target, piece, colored, scale, x, y, base, own = true) {
   // The canvas scales the text, not the font: system fonts space their glyphs differently at
   // another size, and text has to be as wide as it was measured.
   const draw = (text, at, style) => {
+    target.save();
     target.fillStyle = style;
-    target.setTransform(scale, 0, 0, scale, x, y);
+    target.transform(scale, 0, 0, scale, x, y);
     target.fillText(text, at, 0);
-    target.setTransform(1, 0, 0, 1, 0, 0);
+    target.restore();
   };
   // WebKit goes on drawing an emoji with the pixels it first had in a font, at whatever scale that
   // was. A name that no font has makes it another font.
@@ -83,11 +85,11 @@ function drawPiece(target, piece, colored, scale, x, y, base, own = true) {
       }
       // Joined letters keep their shapes only when they are drawn together, so each color shows
       // between its advances. WebKit drops marks from text that is filled with a gradient.
-      const reach = target.canvas.width + extent;
+      const reach = target.canvas.width + target.canvas.height + extent;
       const start = from > 0 ? Math.round(left + from * extent) : left - reach;
       const end = to < 1 ? Math.round(left + to * extent) : left + reach;
       target.save();
-      target.clip(pathFor(start, 0, end - start, target.canvas.height, []));
+      target.clip(pathFor(start, y - reach, end - start, 2 * reach, []));
       draw(text, shift + at, style);
       target.restore();
     }
@@ -216,18 +218,26 @@ function drawQuad(ctx, q, patch, paint) {
   if (shadow >>> 24) {
     ctx.save();
     const exterior = new Path2D(body);
-    exterior.rect(0, 0, ctx.canvas.width, ctx.canvas.height);
+    const seen = userBox(ctx);
+    exterior.rect(seen.x, seen.y, seen.w, seen.h);
     ctx.clip(exterior, "evenodd");
     ctx.fillStyle = cssColor(shadow);
     if (blur > 0) {
       // Offset the opaque caster beyond the clip so only its shadow can land in it.
-      const offset = ctx.canvas.width + Math.abs(x) + w;
+      const { a, b, c, d, e, f, isIdentity } = ctx.getTransform();
+      let offset = ctx.canvas.width + Math.abs(x) + w, left = x + offset;
+      if (!isIdentity) {
+        // The offset of a shadow is in the pixels of the canvas, and so is its caster's.
+        offset = Math.ceil(ctx.canvas.width - a * x - c * y - e - Math.min(0, a * w) - Math.min(0, c * h));
+        left = x;
+        ctx.setTransform(a, b, c, d, e + offset, f);
+      }
       ctx.shadowColor = cssColor(shadow);
-      ctx.shadowOffsetX = dx - offset;
-      ctx.shadowOffsetY = dy;
+      ctx.shadowOffsetX = a * dx + c * dy - offset;
+      ctx.shadowOffsetY = b * dx + d * dy;
       ctx.shadowBlur = 2 * blur;
       ctx.fillStyle = "#000";
-      ctx.fill(pathFor(x + offset, y, w, h, radii));
+      ctx.fill(pathFor(left, y, w, h, radii));
     } else {
       ctx.fill(pathFor(x + dx, y + dy, w, h, radii));
     }
@@ -297,6 +307,8 @@ function paintList(frame, entries, shaper, surfaceFor) {
     const command = frame.commands[i];
     const { tag, words } = command;
     const entry = entries[index]?.ordinal === i ? entries[index++] : null;
+    // What changed in a turned group is not where its boxes say.
+    if (entry?.kind === turnedGroup) return null;
     if (tag === pushClip) {
       clips.push(clip);
       clip += "/" + words.join(",") + ":" + (entry?.p.join(",") ?? "");
@@ -405,7 +417,8 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
   const ctx = staging.getContext("2d");
   let maskAtlas, colorAtlas, tintScratch, tintCtx, surfaceScratch, surfaceCtx;
   makeScratch();
-  // Where the command being drawn can show: its clips and what is repainted, in whole pixels.
+  // Where the command being drawn can show: its clips and what is repainted, in whole pixels of its
+  // group.
   let shown = null;
   const icons = new Map();
   const surfaces = new Map();
@@ -757,23 +770,23 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
   function validateExtensions(frame, ext) {
     if (!ext) return accepted;
     if (ext.id !== frame.id) return retry;
+    // The kinds of the entries on the open clips.
     const clips = [];
-    let roundedDepth = 0;
+    const deep = kind => clips.filter(open => open === kind).length;
     let entryIndex = 0;
     let inkFills = 0;
     for (let i = 0; i < frame.commands.length; ++i) {
       const { tag, words } = frame.commands[i];
       const entry = ext.entries[entryIndex]?.ordinal === i ? ext.entries[entryIndex++] : null;
       if (tag === pushClip) {
-        const rounded = entry?.kind === roundedClip;
-        clips.push(rounded);
-        if (rounded && ++roundedDepth > 8) return unsupportedFeature;
-      } else if (tag === popClip && clips.pop()) {
-        roundedDepth--;
-      }
+        clips.push(entry?.kind);
+        if (entry && (deep(roundedClip) > 8 || deep(turnedGroup) > 4)) return unsupportedFeature;
+      } else if (tag === popClip) clips.pop();
       if (!entry) continue;
-      if (entry.kind === roundedClip) {
-        if (tag !== pushClip) return retry;
+      if (entry.kind === roundedClip || entry.kind === turnedGroup) {
+        if (tag !== pushClip) return entry.kind === roundedClip ? retry : unsupportedFeature;
+      } else if (entry.kind === blurredQuad && deep(turnedGroup)) {
+        return unsupportedFeature;
       } else if (entry.fill && tag === drawShape) {
         if (!(ext.caps & 16) || entry.fill.onBorder) return unsupportedFeature;
         inkFills++;
@@ -840,10 +853,19 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
         }
         const clip = { x: words[1] | 0, y: words[2] | 0, w: words[3] | 0, h: words[4] | 0 };
         const box = pathFor(clip.x, clip.y, clip.w, clip.h, []);
-        ctx.clip(box);
-        paths?.push({ round, box });
         clips.push(shown);
-        shown = intersect(shown, clip);
+        if (entry?.kind === turnedGroup) {
+          // Its command has a clip of the window, also in another group. Host views are never in one.
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.clip(box);
+          ctx.setTransform(...entry.f.slice(0, 6));
+          ctx.clip(pathFor(...entry.f.slice(6), []));
+          shown = userBox(ctx, intersect(rect, clip));
+        } else {
+          ctx.clip(box);
+          shown = intersect(shown, clip);
+        }
+        paths?.push({ round, box });
       } else if (tag === popClip) {
         ctx.restore();
         paths?.pop();
@@ -871,7 +893,7 @@ export function createRenderer(canvas, shaper, wake = () => {}) {
             surfaceRect = Object.freeze({ x: q.x / scale, y: q.y / scale, w: q.w / scale, h: q.h / scale });
           }
         } else if (entry?.strokes) {
-          if (visible()) drawStrokes(ctx, entry.strokes, cssColor);
+          if (visible()) drawStrokes(ctx, entry.strokes, cssColor, shown);
         } else if (entry?.kind === blurredQuad) {
           const n = blurIndex++;
           if (visible()) {

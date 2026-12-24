@@ -1,5 +1,5 @@
 // Draws an NBEX fill entry with Canvas 2D. The formulas are in WEB_ABI.md, "Box fills".
-import { makeCanvas } from "./nb_text_shaper.mjs";
+import { makeCanvas, userBox } from "./nb_text_shaper.mjs";
 
 const channel = (rgba, i) => (rgba >>> (8 * i)) & 255;
 const straight = rgba => [0, 1, 2, 3].map(i => channel(rgba, i));
@@ -103,9 +103,9 @@ function conic(ctx, cx, cy, [f0, x, y], stops) {
 // The stripes have one value along each line x + y, and the pixel centres of a page lie on
 // integer ones. One texel for each, sheared over the box, gives every pixel its exact colour.
 function stripes(ctx, cx, cy, { x, y, w, h }, [f0, width, period], [[, back], [, line]]) {
-  const { canvas } = ctx;
-  const left = Math.max(0, Math.floor(x)), top = Math.max(0, Math.floor(y));
-  const right = Math.min(canvas.width, Math.ceil(x + w)), bottom = Math.min(canvas.height, Math.ceil(y + h));
+  const seen = userBox(ctx);
+  const left = Math.max(seen.x, Math.floor(x)), top = Math.max(seen.y, Math.floor(y));
+  const right = Math.min(seen.x + seen.w, Math.ceil(x + w)), bottom = Math.min(seen.y + seen.h, Math.ceil(y + h));
   if (right <= left || bottom <= top) return null;
   const length = right - left + bottom - top;
   const strip = makeCanvas(length, 1), target = strip.getContext("2d");
@@ -144,7 +144,7 @@ export function fillPath(ctx, path, q, fill, { rule = "nonzero", cx, cy } = {}) 
   if (matrix) {
     const local = new Path2D();
     local.addPath(path, matrix.inverse());
-    ctx.setTransform(matrix);
+    ctx.transform(matrix.a, 0, 0, matrix.d, matrix.e, matrix.f);
     ctx.fill(local, rule);
   } else ctx.fill(path, rule);
   ctx.restore();

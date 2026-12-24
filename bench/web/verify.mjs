@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { devices } from "playwright";
 import { engines } from "./engines.mjs";
 import { countClipboardWrites, pasteDuringFocusChange } from "./paste.mjs";
 import { checkRender, wrongBlanks } from "./render.mjs";
+import { checkTurns, turnCases } from "./turns.mjs";
 
 const url = process.argv[2];
+const cases = turnCases(await readFile(new URL("../../platform/common/tests/turn_cases.inc", import.meta.url), "utf8"));
 const editor = '#mirror [role="textbox"][aria-multiline="true"]';
 const search = '#mirror [role="textbox"][aria-multiline="false"]';
 const list = '#mirror [role="listbox"]';
@@ -292,6 +295,7 @@ for (const engine of engines) {
       await checkTypedBlanks(page);
       assert.deepEqual(await page.evaluate(wrongBlanks), []);
       for (const scale of [1, 2]) await page.evaluate(checkRender, scale);
+      assert.deepEqual((await page.evaluate(checkTurns, { cases })).failures, []);
       await checkMotionAfterDispose(page);
       console.log("WEB_RENDER_PASS", engine.name());
     } catch (error) {

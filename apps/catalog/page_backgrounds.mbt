@@ -7,6 +7,7 @@ fn Demo::swatch(
   name : String,
   fill : (@widgets.Palette) -> @engine.BoxFill,
   key~ : UInt64 = 0UL,
+  border~ : Float = 0.0,
 ) -> @signal.NodeHandle {
   let ui = self.ui
   let cell = ui.surface(sc, row, layout={
@@ -22,10 +23,12 @@ fn Demo::swatch(
     layout={
       ..@engine.LayoutStyle::default().with_h(Pt(84.0)),
       flex_shrink: 0.0,
+      border_width: border,
     },
     paint=p => {
       ..@engine.PaintStyle::default(),
       bg: p.bg_hover,
+      border_color: p.border,
       radius: @nb.Corners::all(10.0),
       fill: fill(p),
     },
@@ -148,6 +151,121 @@ fn backgrounds_page(
         ui.stripes(12.0, 20.0, blend(p.accent, 90))
       })
       |> ignore
+    },
+  )
+  d.section(
+    sc,
+    page,
+    "Text and borders",
+    "The same fills over the letters or in the ring of the border.",
+    body => {
+      let motion = ui.driver.surface_ext()
+      let bold = @engine.TextFormat::new(weight=Bold)
+      let lines = d.swatches(sc, body)
+      let title = ui.text(
+        sc,
+        lines,
+        () => "Gradient text",
+        size=34.0,
+        color=p => p.accent,
+        format=bold,
+        key=30621UL,
+      )
+      title.bind_paint(() => {
+        Some({
+          ..@engine.PaintStyle::default(),
+          fill: ui.gradient(Linear(90.0, rainbow)).on_text(),
+        })
+      })
+      let shimmer = ui.text(
+        sc,
+        lines,
+        () => "Working on it…",
+        size=34.0,
+        color=p => p.text_muted,
+        format=bold,
+      )
+      shimmer.bind_paint(() => {
+        let p = ui.palette.get()
+        Some({
+          ..@engine.PaintStyle::default(),
+          fill: ui
+          .gradient(
+            Linear(100.0, [
+              { offset: -0.2, color: blend(p.text_primary, 0), },
+              { offset: 0.0, color: p.text_primary, },
+              { offset: 0.2, color: blend(p.text_primary, 0), },
+            ]),
+          )
+          .on_text(),
+        })
+      })
+      motion.loop_fill_phase(shimmer, from=-0.25, to=1.25, period_ms=1800UL)
+      |> ignore
+      let start = "One gradient runs on through every line of a paragraph. A run with "
+      let own = "its own color"
+      let middle = " keeps it, and so does the 🚀 emoji. An "
+      let under = "underline"
+      let words = ui.text(
+        sc,
+        body,
+        () => start + own + middle + under + " stays flat.",
+        size=17.0,
+        color=p => p.accent,
+        wrap=true,
+        layout=@engine.LayoutStyle::default().with_w(Pt(300.0)),
+      )
+      words.bind_text_runs(() => {
+        let color = ui.palette.get().text_error
+        let at = start.length() + own.length()
+        let line = at + middle.length()
+        [
+          @engine.TextRun::new(start.length(), at, color~, weight=Bold),
+          @engine.TextRun::new(line, line + under.length(), underline=true),
+        ]
+      })
+      words.bind_paint(() => {
+        let p = ui.palette.get()
+        Some({
+          ..@engine.PaintStyle::default(),
+          fill: ui.gradient(Linear(135.0, ends(p.accent, p.success))).on_text(),
+        })
+      })
+      let row = d.swatches(sc, body)
+      d.swatch(
+        sc,
+        row,
+        "Border, 3 pt",
+        p => ui.gradient(Linear(135.0, ends(p.accent, p.success))).on_border(),
+        border=3.0,
+      )
+      |> ignore
+      d.swatch(
+        sc,
+        row,
+        "Striped border, 8 pt",
+        p => ui.stripes(5.0, 5.0, p.warning).on_border(),
+        border=8.0,
+      )
+      |> ignore
+      let ring = d.swatch(
+        sc,
+        row,
+        "One turn in 3 s",
+        p => {
+          ui
+          .gradient(
+            Conic(center_x=0.5, center_y=0.5, from=0.0, [
+              { offset: 0.0, color: blend(p.accent, 0), },
+              { offset: 0.5, color: blend(p.accent, 0), },
+              { offset: 1.0, color: p.accent, },
+            ]),
+          )
+          .on_border()
+        },
+        border=2.0,
+      )
+      motion.loop_fill_phase(ring, from=0.0, to=1.0, period_ms=3000UL) |> ignore
     },
   )
   d.section(

@@ -112,3 +112,19 @@ test "blanks go beside a formula, and stay beside a picture and in code" {
     sc.dispose()
   }
 }
+
+///|
+test "a table column makes room for a formula wider than the view" {
+  let sc = @signal.Scope::root(@signal.Graph::new())
+  defer sc.dispose()
+  let math = TextMath::new(
+    @markdown.MathSyntax::tex(),
+    measure=(_, _) => Some({ width: 320, ascent: 12, descent: 4, }),
+    show=(_, _, parent, _, _, _, _) => parent,
+  )
+  let rows = TextRows::new(sc, _ => None, math=Some(math))
+  rows.set_width(100) |> ignore
+  rows.update(Markdown("a|b\n-|-\nc|$wide$"))
+  guard rows.rows[0].body is Grid(t) else { fail("expected a table") }
+  assert_true(rows.column_widths(t)[1].0 >= 320)
+}

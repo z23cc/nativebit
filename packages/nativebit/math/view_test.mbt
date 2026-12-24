@@ -14,6 +14,7 @@ fn page(
   source : @widgets.TextSource,
   bounded~ : Bool = false,
   math~ : Bool = true,
+  on_link? : (@markdown.Link) -> Unit,
 ) -> Page raise {
   let d = @signal.SceneDriver::new(@signal.Graph::new())
   let root = d
@@ -39,6 +40,7 @@ fn page(
     root,
     2UL,
     () => source.get(),
+    on_link?,
     math?=if math { Some(@math.markdown()) } else { None },
     height?=if bounded { Some(() => 120.0) } else { None },
   )
@@ -97,6 +99,13 @@ test "a display formula exposes one image named with TeX and no child text" {
   let word = p.text("中文")
   let stub = p.text("\u{fffc}")
   assert_eq(p.scene.children_ids(id), [word, stub])
+  let nodes = p.ax()
+  assert_false(nodes.any(n => n.0 == word.idx || n.0 == stub.idx))
+  assert_eq(nodes.filter(n => n.1 == 33), [(id.idx, 33, tex)])
+}
+
+///|
+fn Page::ax(p : Page) -> Array[(Int32, Int32, String)] {
   let b = p.ui.driver.encode_ax_packet_v7(1U).unwrap()
   let read = i => {
     b[i].to_int() |
@@ -104,24 +113,17 @@ test "a display formula exposes one image named with TeX and no child text" {
     (b[i + 2].to_int() << 16) |
     (b[i + 3].to_int() << 24)
   }
-  let mut images = 0
-  for i in 0..<read(16) {
+  Array::makei(read(16), i => {
     let r = 32 + i * 72
-    assert_false(read(r) == word.idx || read(r) == stub.idx)
-    if read(r + 12) == 33 {
-      images += 1
-      assert_eq(read(r), id.idx)
-      let at = read(20) + read(r + 32)
-      assert_eq(read(r + 36), tex.length())
-      for j in 0..<tex.length() {
-        assert_eq(
-          b[at + 2 * j].to_int() | (b[at + 2 * j + 1].to_int() << 8),
-          tex[j].to_int(),
-        )
-      }
+    let at = read(20) + read(r + 32)
+    let label = StringBuilder()
+    for j in 0..<read(r + 36) {
+      let k = at + j * 2
+      let unit = b[k].to_int() | (b[k + 1].to_int() << 8)
+      label.write_char(unit.unsafe_to_char())
     }
-  }
-  assert_eq(images, 1)
+    (read(r), read(r + 12), label.to_string())
+  })
 }
 
 ///|
@@ -181,6 +183,10 @@ test "the first upload uses the measured host width instead of the guess" {
   assert_eq(p.scene.layout_rect(id).unwrap().w.to_int(), width)
   assert_eq(@engine.SurfacePort::size_px(p.pixels, surface).unwrap().0, width)
   assert_eq(p.pixels.upload_count(), 1)
+  let p = page(Markdown("$\\text{中文}$"))
+  let id = p.text("\u{fffc}")
+  let measured = p.scene.shaped_of(p.text("中文")).unwrap().width_pt
+  assert_eq(p.scene.inline_box_rect(p.shaper, id, 0).unwrap().w, measured)
 }
 
 ///|
@@ -321,5 +327,87 @@ test "the formula redraws in the theme ink of the surrounding paragraph or quote
     p.frame()
     assert_eq(p.pixels.upload_count(), count + 1)
     p.check_ink(ink(p.ui.palette.peek()))
+  }
+}
+
+///|
+test "one Shift step copies one inline formula and unbuilt rows keep their marks" {
+  let line = "(中文 $x^2$, 中 \\(y\\))"
+  let md = line + "\n\n# $h$\n\na|b\n-|-\n$c$|d\n\n" + "end\n\n".repeat(300)
+  let p = page(Markdown(md), bounded=true)
+  p.frame()
+  let id = p.text("(中文 \u{fffc}, 中 \u{fffc})")
+  let r = p.view.region.unwrap()
+  r.select_all()
+  let start = { ..r.selection().unwrap().0, offset: 4, }
+  assert_true(r.select(start, start))
+  let step = @signal.KeyInput::key(@engine.vk_right, mods=@engine.mod_shift)
+  p.ui.driver.push_key(step) |> ignore
+  assert_eq(r.selected_text(), "$x^2$")
+  let scroll = p.view.scroll.unwrap()
+  scroll.set_offset(0, 250)
+  p.frame()
+  assert_true(p.scene.is_valid(id))
+  assert_eq(p.pixels.live_count(), 0)
+  scroll.set_offset(0, 5000)
+  p.frame()
+  assert_false(p.scene.is_valid(id))
+  r.select_all()
+  r.copy()
+  assert_eq(p.copies, [line + "\n$h$\na\tb\n$c$\td" + "\nend".repeat(300)])
+}
+
+///|
+test "inline math appears at the closing mark and keeps its canvas as words move" {
+  let p = page(Growing("\\(x"))
+  assert_eq(p.pixels.live_count(), 0)
+  let change = fn(md) raise {
+    p.source.set(Growing(md))
+    p.frame()
+    p.surface().0
+  }
+  let id = change("\\(x\\)")
+  assert_eq(change("\\(x\\) tail"), id)
+  assert_eq(change("head \\(x\\) tail"), id)
+  assert_not_eq(change("head \\(xy\\) tail"), id)
+  let text = p.text("head \u{fffc} tail")
+  let box = p.scene.inline_box_rect(p.shaper, text, 5).unwrap()
+  assert_eq(box.w, Float::from_double(@math.typeset("xy").width * 16.5))
+}
+
+///|
+test "only the formula too wide for its paragraph falls back to source" {
+  let wide = "$abcdefghijklmnop$"
+  let p = page(Markdown("$x$ and " + wide))
+  for w in [60.0F, 480.0F] {
+    let layout = @engine.LayoutStyle::default().with_w(Pt(w))
+    p.scene.set_layout(p.view.node.id(), layout) |> ignore
+    p.frame()
+    p.text("\u{fffc} and " + (if w == 60 { wide } else { "\u{fffc}" }))
+    |> ignore
+    assert_eq(p.pixels.live_count(), if w == 60 { 1 } else { 2 })
+  }
+}
+
+///|
+test "a press inside a linked formula follows it and its name speaks the TeX" {
+  let urls = []
+  let p = page(Markdown("[see $x^2$](/go)"), on_link=l => urls.push(l.url))
+  assert_eq(p.ax().filter(n => n.1 == 25).map(n => n.2), ["see x^2"])
+  let id = p.text("see \u{fffc}")
+  let box = p.scene.inline_box_rect(p.shaper, id, 4).unwrap()
+  for phase in [@engine.PointerPhase::Down, Up] {
+    p.ui.driver.push_pointer(box.x + box.w / 2, box.y + box.h / 2, phase)
+  }
+  assert_eq(urls, ["/go"])
+}
+
+///|
+test "inline math is named once in its text and cell without separate images" {
+  let p = page(Markdown("$x$ and $y$\n\nA|B\n-|-\narea $r^2$|b"))
+  let nodes = p.ax()
+  assert_false(nodes.any(n => n.1 == 33 || n.2.contains("\u{fffc}")))
+  for name in ["x and y", "area r^2"] {
+    assert_eq(nodes.filter(n => n.2 == name).length(), 1, msg=name)
   }
 }

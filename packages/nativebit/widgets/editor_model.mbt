@@ -361,27 +361,55 @@ fn fold_unit(u : UInt16) -> UInt16 {
 let find_max_units = 65536
 
 ///|
+/// What searching with a regular expression may cost.
+let find_budget = 2000000
+
+///|
 fn find_all(
   text : String,
   query : String,
   flags : Int32,
 ) -> (Array[FindHit], String) {
-  let hits = []
-  guard !query.is_empty() else { return (hits, "") }
-  let regex = (flags & 4) != 0
-  let word = (i : Int32) => {
-    i >= 0 &&
-    i < text.length() &&
-    (identifier_unit(text[i]) || ascii_digit(text[i]))
+  guard !query.is_empty() else { return ([], "") }
+  if (flags & 4) != 0 && text.length() > find_max_units {
+    return ([], "Search limit")
   }
-  fn add(start : Int32, end : Int32, groups : Array[StringView]) -> Bool {
+  match find_in(query, flags) {
+    Ok(search) =>
+      match search(text, find_budget) {
+        Some((hits, _)) => (hits, "")
+        None => ([], "Search limit")
+      }
+    Err(message) => ([], message)
+  }
+}
+
+///|
+/// Takes in a query that is not empty, to search any number of texts for it. Each search has the
+/// matches and what it cost, or `None` when that is more than it was given.
+fn find_in(
+  query : String,
+  flags : Int32,
+) -> Result[(String, Int32) -> (Array[FindHit], Int32)?, String] {
+  fn add(
+    hits : Array[FindHit],
+    text : String,
+    start : Int32,
+    end : Int32,
+    groups : Array[StringView],
+  ) -> Bool {
+    let word = (i : Int32) => {
+      i >= 0 &&
+      i < text.length() &&
+      (identifier_unit(text[i]) || ascii_digit(text[i]))
+    }
     if start < end && ((flags & 2) == 0 || (!word(start - 1) && !word(end))) {
       hits.push({ start, end, groups, })
       return true
     }
     false
   }
-  if !regex {
+  if (flags & 4) == 0 {
     // KMP retains the overlapping suffix only when a boundary rejected a hit.
     let lower = (flags & 1) != 0
     let unit = (u : UInt16) => if lower { fold_unit(u) } else { u }
@@ -402,43 +430,48 @@ fn find_all(
     for i in 1..<n {
       borders[i] = advance(borders[i - 1], needle[i])
     }
-    let mut j = 0
-    for i in 0..<text.length() {
-      j = advance(j, unit(text[i]))
-      if j == n {
-        j = if add(i + 1 - n, i + 1, []) { 0 } else { borders[j - 1] }
+    return Ok((text, _) => {
+      let hits = []
+      let mut j = 0
+      for i in 0..<text.length() {
+        j = advance(j, unit(text[i]))
+        if j == n {
+          j = if add(hits, text, i + 1 - n, i + 1, []) {
+            0
+          } else {
+            borders[j - 1]
+          }
+        }
       }
-    }
-    return (hits, "")
+      Some((hits, 0))
+    })
   }
   // The DFA has no cancellation hook. Charge each search its entire remaining
   // input before entering core. Disallow nested counted expansion.
-  let limit = "Search limit"
-  guard query.length() <= 128 && text.length() <= find_max_units else {
-    return ([], limit)
+  guard query.length() <= 128 && query.split("{").count() <= 2 else {
+    return Err("Search limit")
   }
-  let mut pattern = query
-  if query.split("{").count() > 2 {
-    return ([], limit)
-  }
-  if (flags & 1) != 0 {
-    pattern = "(?i:\{pattern})"
-  }
-  let re = @string.Regex(pattern[:]) catch { _ => return ([], "Invalid regex") }
-  let mut budget = 2000000
-  for i = 0; i < text.length(); {
-    budget -= text.length() - i
-    guard budget >= 0 else { return ([], limit) }
-    guard re.execute(text[:], last_index=i) is Some(m) else { break }
-    let at = m.before().length()
-    let end = at + m.content().length()
-    let accepted = add(at, end, Array::makei(10, j => m.group(j).unwrap_or("")))
-    if at == text.length() {
-      break
+  let pattern = if (flags & 1) != 0 { "(?i:\{query})" } else { query }
+  let re = @string.Regex(pattern[:]) catch { _ => return Err("Invalid regex") }
+  Ok((text, budget) => {
+    guard text.length() <= find_max_units else { return None }
+    let hits = []
+    let mut cost = 0
+    for i = 0; i < text.length(); {
+      cost += text.length() - i
+      guard cost <= budget else { return None }
+      guard re.execute(text[:], last_index=i) is Some(m) else { break }
+      let at = m.before().length()
+      let end = at + m.content().length()
+      let groups = Array::makei(10, j => m.group(j).unwrap_or(""))
+      let accepted = add(hits, text, at, end, groups)
+      if at == text.length() {
+        break
+      }
+      continue if accepted { end } else { @engine.next_code_point(text, at) }
     }
-    continue if accepted { end } else { @engine.next_code_point(text, at) }
-  }
-  (hits, "")
+    Some((hits, cost))
+  })
 }
 
 ///|

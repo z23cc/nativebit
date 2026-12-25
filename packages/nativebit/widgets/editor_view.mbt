@@ -34,14 +34,66 @@ fn Ui::find_message(self : Ui, message : String) -> String {
 }
 
 ///|
-/// The Find bar's count: the matches of a non-empty query, else `idle`.
-fn CodeEditor::count_label(self : CodeEditor, ui : Ui, idle : String) -> String {
-  if !self.find_error().is_empty() {
-    ui.find_message(self.find_error())
-  } else if self.query().is_empty() {
+/// What the find and replace bar works on.
+priv struct FindBar {
+  query : @signal.TextBuffer
+  replacement : @signal.TextBuffer
+  /// The committed query.
+  needle : () -> String
+  options : @signal.Signal[Int32]
+  /// How many matches there are, and what is wrong with the query.
+  found : () -> (Int32, String)
+  /// Whether nothing composes that a step to a match, or a replacement, would end.
+  is_free : (Bool) -> Bool
+  /// Goes to the next match, or to the one before.
+  step : (Bool) -> Bool
+  /// Replaces one match, or all of them.
+  replace : (Bool) -> Bool
+  /// With Undo and Redo.
+  history : CodeEditor?
+}
+
+///|
+fn CodeEditor::find_bar(self : CodeEditor, inline : Bool) -> FindBar {
+  {
+    query: self.query,
+    replacement: self.replacement,
+    needle: () => self.query(),
+    options: self.options,
+    found: () => (self.match_count(), self.find_error()),
+    is_free: replaces => {
+      self.buffer().display() |> ignore
+      if replaces {
+        !self.is_composing()
+      } else {
+        !self.buffer().is_composing()
+      }
+    },
+    step: forward => self.find(forward),
+    replace: all => {
+      if all {
+        self.replace_all()
+      } else {
+        self.replace_current()
+      }
+    },
+    history: if inline {
+      Some(self)
+    } else {
+      None
+    },
+  }
+}
+
+///|
+/// The bar's count: the matches of a non-empty query, else `idle`.
+fn FindBar::label(self : FindBar, ui : Ui, idle : String) -> String {
+  let (n, error) = (self.found)()
+  if !error.is_empty() {
+    ui.find_message(error)
+  } else if (self.needle)().is_empty() {
     idle
   } else {
-    let n = self.match_count()
     ui.word(Matches(n), if n == 1 { "1 match" } else { "\{n} matches" })
   }
 }
@@ -197,7 +249,7 @@ pub fn Ui::code_editor(
   }
   let inline = find_open is None
   let build = (child : @signal.Scope) => {
-    self.code_editor_controls(child, key, editor, inline)
+    self.find_controls(child, key, editor.find_bar(inline)).0
   }
   match find_open {
     None => root.append(build(sc)) |> ignore
@@ -207,14 +259,13 @@ pub fn Ui::code_editor(
 }
 
 ///|
-/// The find and replace bar, and with `inline` the history buttons.
-fn Ui::code_editor_controls(
+/// The find and replace bar, and its Find field.
+fn Ui::find_controls(
   self : Ui,
   sc : @signal.Scope,
   key : UInt64,
-  editor : CodeEditor,
-  inline : Bool,
-) -> @signal.NodeHandle {
+  on : FindBar,
+) -> (@signal.NodeHandle, @signal.NodeHandle) {
   let controls = self.new_box(sc, part_key(key, 0x4354524CUL), layout={
     ..@engine.LayoutStyle::default(),
     direction: Column,
@@ -236,15 +287,12 @@ fn Ui::code_editor_controls(
       gap: 6.0,
     })
   }
-  let has_matches = () => {
-    editor.buffer().display() |> ignore
-    editor.match_count() > 0 && !editor.buffer().is_composing()
-  }
+  let has_matches = () => (on.found)().0 > 0 && (on.is_free)(false)
   // Replacing reads the replacement too, so a composition in any field holds it.
   let can_replace = () => {
-    editor.query_buffer().display() |> ignore
-    editor.replacement_buffer().display() |> ignore
-    has_matches() && !editor.is_composing()
+    on.query.display() |> ignore
+    on.replacement.display() |> ignore
+    (on.found)().0 > 0 && (on.is_free)(true)
   }
   let caption = (row : @signal.NodeHandle, salt : UInt64, text : () -> String) => {
     self.add_text(
@@ -283,7 +331,7 @@ fn Ui::code_editor_controls(
     )
     |> ignore
   }
-  if inline {
+  if on.history is Some(editor) {
     action(edit_bar, 0x554E444FUL, title(Undo, "Undo"), () => editor.undo(), () => {
       editor.can_undo()
     })
@@ -296,9 +344,9 @@ fn Ui::code_editor_controls(
     edit_bar,
     part_key(key, 0x434E5420UL),
     () => {
-      editor.count_label(
+      on.label(
         self,
-        if inline {
+        if on.history is Some(_) {
           ""
         } else {
           self.word(FindAndReplace, "Find and replace")
@@ -315,7 +363,7 @@ fn Ui::code_editor_controls(
     buffer : @signal.TextBuffer,
     label : () -> String,
     submit : () -> Bool,
-  ) -> Unit {
+  ) -> @signal.NodeHandle {
     let box = self.text_input(
       sc,
       row,
@@ -327,28 +375,30 @@ fn Ui::code_editor_controls(
       layout=grow,
     )
     self.bind_ax_label(sc, box, label)
+    box
   }
   let find = bar(0x46494E44UL)
   let search = title(Find, "Find")
   caption(find, 0x46434150UL, search)
-  let next = () => editor.find_next()
-  entry(find, 0x46494C44UL, editor.query_buffer(), search, next)
-  let prev = () => editor.find_previous()
+  let next = () => (on.step)(true)
+  let field = entry(find, 0x46494C44UL, on.query, search, next)
+  let prev = () => (on.step)(false)
   action(find, 0x50524556UL, title(Previous, "Previous"), prev, has_matches)
   action(find, 0x4E455854UL, title(Next, "Next"), next, has_matches)
   let replace = bar(0x5245504CUL)
   let change = title(Replace, "Replace")
-  let one = () => editor.replace_current()
+  let one = () => (on.replace)(false)
   caption(replace, 0x52434150UL, change)
   entry(
     replace,
     0x52464C44UL,
-    editor.replacement_buffer(),
+    on.replacement,
     title(ReplaceWith, "Replace with"),
     one,
   )
+  |> ignore
   action(replace, 0x52504C31UL, change, one, can_replace)
-  let all = () => editor.replace_all()
+  let all = () => (on.replace)(true)
   action(
     replace,
     0x52504C41UL,
@@ -369,13 +419,13 @@ fn Ui::code_editor_controls(
       flags,
       part_key(key, 0x464c4100UL + i.to_uint64()),
       title(token, en),
-      () => (editor.options.get() & mask) != 0,
-      () => editor.options.update(f => f ^ mask),
+      () => (on.options.get() & mask) != 0,
+      () => on.options.update(f => f ^ mask),
     )
     |> ignore
   }
-  if !inline {
+  if on.history is None {
     focus_scope(controls, autofocus=true)
   }
-  controls
+  (controls, field)
 }

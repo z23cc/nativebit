@@ -234,6 +234,30 @@ test "local app quit waits for the frame and asks each guard, including a veto" 
 }
 
 ///|
+test "input asks for a turn, which the loop runs without a turn hook" {
+  let backend = @signal_desktop.HeadlessWindows::new()
+  let started = []
+  let manager : Ref[@signal_desktop.SignalWindowManager?] = Ref(None)
+  @signal_desktop.drive(
+    m => {
+      manager.val = Some(m)
+      m.open(one_text) |> ignore
+    },
+    create=req => backend.create(req),
+    poll=(_, _) => {
+      let m = manager.val.unwrap()
+      assert_eq(started.length(), 0)
+      started.push(m.request_guarded_quit(() => true))
+      m.next_turn(() => started.push(m.request_guarded_quit(() => true)))
+      batch([])
+    },
+    cancel_quit=_ => abort("unexpected platform token"),
+    ack=_ => (),
+  )
+  assert_eq(started, [false, true])
+}
+
+///|
 test "guarded quit releases hold after veto and calls exit only after teardown" {
   let backend = @signal_desktop.HeadlessWindows::new()
   let events = []

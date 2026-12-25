@@ -24,6 +24,7 @@ fn rig(
   width~ : Float = 640,
   height~ : Float = 480,
   language~ : String = "en",
+  manager? : @signal_desktop.SignalWindowManager,
 ) -> Rig raise {
   let mut made : (
     @updates.Client,
@@ -41,19 +42,30 @@ fn rig(
       let ui = ui.with_words(@words.for_language(() => language))
       let skipped = sc.signal("")
       let notes = sc.signal("## New\n\n- Faster **search**")
-      let client = @updates.connect(sc, {
-        pkg,
-        rollback: None,
-        now: () => 100L,
-        verify: (_, _, _) => Ok(()),
-        send: (_, _, receive) => {
-          events.push(receive)
-          Ok(() => ())
+      let client = @updates.connect(
+        sc,
+        {
+          pkg,
+          rollback: None,
+          now: () => 100L,
+          verify: (_, _, _) => Ok(()),
+          send: (_, _, receive) => {
+            events.push(receive)
+            Ok(() => ())
+          },
+          stage: (_, _) => {
+            Ok({
+              write: _ => true,
+              finish: f => done.push(f),
+              discard: () => (),
+            })
+          },
         },
-        stage: (_, _) => {
-          Ok({ write: _ => true, finish: f => done.push(f), discard: () => (), })
+        prepare=(_, restart) => {
+          installs.push(restart)
+          _ => ()
         },
-      })
+      )
       ui.button(sc, root, 5UL, () => "Page", () => ()) |> ignore
       let prompt = @prompt.prompt(
         ui,
@@ -62,11 +74,15 @@ fn rig(
         client,
         app="Notes",
         version="1.0.0",
-        install=restart => {
-          if accept.val {
-            installs.push(restart)
-          }
-          accept.val
+        install=match manager {
+          Some(m) => client.installer(m)
+          None =>
+            (restart, answer) => {
+              if accept.val {
+                installs.push(restart)
+              }
+              answer(accept.val)
+            }
         },
         notes=v => if v == "1.1.0" { notes.get() } else { "" },
         skipped=() => skipped.get(),
@@ -170,6 +186,129 @@ test "a check that was asked for shows each step up to the restart" {
 }
 
 ///|
+fn Rig::make_ready(self : Rig) -> Unit raise {
+  self.prompt.check()
+  self.answer()
+  self.app.press(button("Install"))
+  self.receive(12000000)
+  self.events.last().unwrap()(End(Ok(())))
+  self.done[0](Ok(@updates.Package::read(package_json("1.1.0")).unwrap()))
+  self.app.run_for(50)
+}
+
+///|
+test "the button restarts through the windows of the app, also after one kept itself open" {
+  let backend = @signal_desktop.HeadlessWindows::new()
+  let group = @signal_desktop.SignalWindowGroup::new(
+    create=req => backend.create(req),
+    cancel_quit=_ => (),
+  )
+  let mut close = false
+  group.turn(m => {
+    m.open(
+      () => {
+        @runtime_abi.RuntimeHost::new(
+          @signal.SceneDriver::new(@signal.Graph::new()),
+          @runtime_abi.HostConfig::new(contract_version="t@1", platform="test"),
+        )
+      },
+      on_close=() => close,
+    )
+    |> ignore
+  })
+  let f = rig(manager=group.manager())
+  defer f.app.close()
+  f.make_ready()
+  let press = () => {
+    f.app.press(button("Restart now"))
+    f.app.run_for(50)
+    assert_true(f.prompt.is_open())
+    group.turn(_ => ())
+    group.step_all()
+    group.advance()
+    f.app.run_for(50)
+  }
+  press()
+  // The window that refused has the word now. The release stays.
+  assert_false(f.prompt.is_open())
+  assert_true(f.client.state() is Ready(_))
+  assert_eq(group.live_count(), 1)
+  close = true
+  f.prompt.check()
+  f.app.run_for(50)
+  press()
+  assert_eq(group.live_count(), 0)
+  group.finish()
+  assert_eq(f.installs, [true])
+}
+
+///|
+test "the button says that a restart was refused" {
+  let backend = @signal_desktop.HeadlessWindows::new()
+  let group = @signal_desktop.SignalWindowGroup::new(
+    create=req => backend.create(req),
+    cancel_quit=_ => (),
+  )
+  defer group.finish()
+  let f = rig(manager=group.manager())
+  defer f.app.close()
+  f.make_ready()
+  // An install at quit is already arranged elsewhere in the app.
+  assert_true(f.client.install_on_quit(group.manager()))
+  f.app.press(button("Restart now"))
+  group.turn(_ => ())
+  f.app.run_for(50)
+  assert_true(f.prompt.is_open())
+  assert_true(
+    f.app
+    .status_messages()
+    .contains("The installation did not start. Try again."),
+  )
+}
+
+///|
+test "the dialog opens on the button that changes nothing, also when it opens by itself" {
+  for quiet in [true, false] {
+    let f = rig()
+    defer f.app.close()
+    f.app.focus(button("Page"))
+    if quiet {
+      f.prompt.check_quietly()
+    } else {
+      f.prompt.check()
+      f.app.run_for(50)
+    }
+    f.answer()
+    assert_true(f.app.focused(button("Later")))
+  }
+}
+
+///|
+test "in a low window the notes give way and no text is squeezed" {
+  let status : @testkit.Selector = Role(
+    Status,
+    "You have version 1.0.0. The download is 12 MB.",
+  )
+  let tall = rig(width=300, height=640)
+  defer tall.app.close()
+  tall.prompt.check()
+  tall.answer()
+  let whole = tall.app.bounds(status).h
+  let f = rig(width=300, height=200)
+  defer f.app.close()
+  f.notes.set("- one line\n".repeat(80))
+  f.prompt.check()
+  f.answer()
+  let text = f.app.bounds(status)
+  assert_eq(text.h, whole)
+  let notes = f.app.bounds(Text("Release notes"))
+  let later = f.app.bounds(button("Later"))
+  let install = f.app.bounds(button("Install"))
+  assert_true(text.y + text.h <= notes.y && notes.y + notes.h <= later.y)
+  assert_true(install.y + install.h <= 200.0)
+}
+
+///|
 test "the check at the start speaks only for a version that was not skipped" {
   let f = rig()
   defer f.app.close()
@@ -189,16 +328,16 @@ test "the check at the start speaks only for a version that was not skipped" {
   f.app.run_for(50)
   assert_eq(f.skipped.peek(), "1.1.0")
   assert_false(f.prompt.is_open())
-  f.client.cancel()
   f.prompt.check_quietly()
   f.answer()
   assert_false(f.prompt.is_open())
   // Asked for, the skipped version is still offered.
   f.prompt.check()
+  f.answer()
   assert_true(f.titled("Notes 1.1.0 is available"))
   f.app.key("Escape")
   f.app.run_for(50)
-  f.client.cancel()
+  // Later is no answer for the version after it.
   f.prompt.check_quietly()
   f.answer(version="1.2.0")
   assert_true(f.titled("Notes 1.2.0 is available"))
@@ -340,7 +479,7 @@ test "the simulated client goes from the check to the restart" {
         @updates.fake(sc),
         app="Notes",
         version="1.0.0",
-        install=_ => true,
+        install=(_, answer) => answer(true),
       ),
     )
   })

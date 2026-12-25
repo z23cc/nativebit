@@ -270,6 +270,22 @@ pub fn Client::install_and_restart(
 }
 
 ///|
+/// The `install` of `updates/prompt`. A button is pressed outside a manager turn, where
+/// `install_and_restart` always refuses, so the restart waits for the next one.
+pub fn Client::installer(
+  self : Client,
+  manager : @signal_desktop.SignalWindowManager,
+) -> (Bool, (Bool) -> Unit) -> Unit {
+  (restart, answer) => {
+    if restart {
+      manager.next_turn(() => answer(self.install_and_restart(manager)))
+    } else {
+      answer(self.install_on_quit(manager))
+    }
+  }
+}
+
+///|
 fn Client::schedule(
   self : Client,
   manager : @signal_desktop.SignalWindowManager,

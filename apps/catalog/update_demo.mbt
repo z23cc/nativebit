@@ -115,9 +115,9 @@ fn update_section(
     client,
     app="Notes",
     version="1.0.0",
-    install=restart => {
+    install=(restart, answer) => {
       last.set(if restart { "Restart requested" } else { "Installs on quit" })
-      true
+      answer(true)
     },
     notes=_ => demo_notes,
     on_link=link => last.set(link.url),

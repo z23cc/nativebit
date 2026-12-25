@@ -12,6 +12,9 @@ struct Prompt {
   scheduled : @signal.Signal[Bool]
   /// The last request to install was refused.
   refused : @signal.Signal[Bool]
+  scope : @signal.Scope
+  /// `install` has not answered yet.
+  mut starting : Bool
 }
 
 ///|
@@ -55,9 +58,9 @@ fn Prompt::step(self : Prompt) -> Step {
 /// Mount the dialog of `client` on a window with layers. It stays closed until `check`, or until
 /// `check_quietly` finds a version that `skipped()` does not name.
 ///
-/// `install` gets true to restart now and false to install at the normal end of the app. It
-/// answers false when nothing was started. See `Client::install_and_restart` and
-/// `Client::install_on_quit`. `notes` gives the release notes of a version in Markdown and may
+/// `install` gets true to restart now and false to install at the normal end of the app, and
+/// answers once whether that was started. A desktop app passes `client.installer(manager)`.
+/// `notes` gives the release notes of a version in Markdown and may
 /// read a signal that a request fills later. Without `on_skip` there is no button to skip.
 ///
 /// Escape answers Later, and during a download Cancel. A press outside does nothing.
@@ -68,7 +71,7 @@ pub fn prompt(
   client : @updates.Client,
   app~ : String,
   version~ : String,
-  install~ : (Bool) -> Bool,
+  install~ : (Bool, (Bool) -> Unit) -> Unit,
   notes~ : (String) -> String = _ => "",
   on_link~ : (@markdown.Link) -> Unit = _ => (),
   skipped~ : () -> String = () => "",
@@ -83,6 +86,8 @@ pub fn prompt(
     wanted: sc.signal(""),
     scheduled: sc.signal(false),
     refused: sc.signal(false),
+    scope: sc,
+    starting: false,
   }
   sc.effect(() => {
     let state = client.state()
@@ -171,11 +176,11 @@ pub fn prompt(
 
 ///|
 /// The user asked: open the dialog and say what comes of it. A check, a download or a release
-/// that is already there is shown as it is.
+/// ready to install is shown as it is. A version that was only offered is looked up again.
 pub fn Prompt::check(self : Prompt) -> Unit {
   self.graph.batch(() => {
     self.quiet.set(false)
-    if self.graph.untrack(() => self.client.state()) is (Nothing | Failed(_)) {
+    if self.stale() {
       self.client.check()
     }
     self.open.set(true)
@@ -183,14 +188,21 @@ pub fn Prompt::check(self : Prompt) -> Unit {
 }
 
 ///|
+/// Nothing is under way or on the screen, so the answer of the server may have changed.
+fn Prompt::stale(self : Prompt) -> Bool {
+  match self.graph.untrack(() => self.client.state()) {
+    Nothing | Failed(_) => true
+    Available(_) => !self.open.peek()
+    _ => false
+  }
+}
+
+///|
 /// The check at the start of an app. Only a new version that was not skipped opens the dialog.
 /// No connection, no new version and a skipped one stay silent. Call `check` for an answer.
 pub fn Prompt::check_quietly(self : Prompt) -> Unit {
   self.graph.batch(() => {
-    guard !self.open.peek() &&
-      self.graph.untrack(() => self.client.state()) is (Nothing | Failed(_)) else {
-      return
-    }
+    guard !self.open.peek() && self.stale() else { return }
     self.client.check()
     self.quiet.set(true)
   })

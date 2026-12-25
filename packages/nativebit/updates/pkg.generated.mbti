@@ -25,6 +25,7 @@ pub fn Client::check(Self) -> Unit
 pub fn Client::download(Self) -> Unit
 pub fn Client::install_and_restart(Self, @signal_desktop.SignalWindowManager) -> Bool
 pub fn Client::install_on_quit(Self, @signal_desktop.SignalWindowManager) -> Bool
+pub fn Client::installer(Self, @signal_desktop.SignalWindowManager) -> (Bool, (Bool) -> Unit) -> Unit
 pub fn Client::state(Self) -> State
 
 #derive(Eq, @debug.Debug)

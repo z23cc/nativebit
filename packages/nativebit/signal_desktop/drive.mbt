@@ -123,6 +123,8 @@ pub fn drive(
     }
     if on_turn is Some(f) {
       group.turn(f)
+    } else if !group.later.is_empty() {
+      group.turn(_ => ())
     }
     group.flush()
   }
@@ -148,6 +150,18 @@ pub fn SignalWindowManager::hold(self : SignalWindowManager) -> () -> Unit {
       active.val = false
       g.holds -= 1
     }
+  }
+}
+
+///|
+/// Run `f` in the next manager turn, once. For a button or a menu command, whose handler runs
+/// outside a turn. Dropped when the app ends first.
+pub fn SignalWindowManager::next_turn(
+  self : SignalWindowManager,
+  f : () -> Unit,
+) -> Unit {
+  if !self.group.stopped {
+    self.group.later.push(f)
   }
 }
 

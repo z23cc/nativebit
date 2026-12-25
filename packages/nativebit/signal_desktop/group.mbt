@@ -42,6 +42,8 @@ struct SignalWindowGroup {
   mut holds : Int32
   mut approval : ((Bool) -> Bool)?
   exits : Array[(Bool) -> Unit]
+  /// What the next turn runs first.
+  later : Array[() -> Unit]
   mut completed : Bool
   create : (WindowRequest) -> NativeWindowOps raise
   cancel_quit : (UInt64) -> Unit
@@ -98,6 +100,7 @@ pub fn SignalWindowGroup::new(
     holds: 0,
     approval: None,
     exits: [],
+    later: [],
     completed: false,
     create,
     cancel_quit,
@@ -189,6 +192,11 @@ pub fn SignalWindowGroup::turn(
   self.active = true
   defer {
     self.active = false
+  }
+  let later = self.later.copy()
+  self.later.clear()
+  for job in later {
+    job()
   }
   f(self.manager())
 }

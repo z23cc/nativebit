@@ -9,6 +9,8 @@ import {
 
 import {
   "z23cc/nativebit/http",
+  "z23cc/nativebit/runtime_abi",
+  "z23cc/nativebit/signal_desktop",
   "z23cc/nativebit/testkit",
   "z23cc/nativebit/words",
   "moonbitlang/core/encoding/utf8",

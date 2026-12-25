@@ -145,6 +145,7 @@ pub fn SignalWindowManager::front_to_back(Self) -> Array[UInt32] raise WindowErr
 pub fn SignalWindowManager::hold(Self) -> () -> Unit
 pub fn SignalWindowManager::host(Self, UInt32) -> @signal_host.SignalHost?
 pub fn SignalWindowManager::ids(Self) -> Array[UInt32]
+pub fn SignalWindowManager::next_turn(Self, () -> Unit) -> Unit
 pub fn SignalWindowManager::on_exit(Self, (Bool) -> Unit) -> Unit
 pub fn SignalWindowManager::open(Self, () -> @runtime_abi.RuntimeHost raise, title? : String, settings? : Array[WindowSetting], width? : Int32, height? : Int32, unified_titlebar? : Bool, role? : WindowRole, domain? : WindowDomain, primary? : Bool, activate? : Bool, toolbar? : ToolbarSpec, on_close? : () -> Bool, on_menu_command? : (UInt64, UInt32) -> Unit, after_step? : (@signal_host.SignalHost) -> Unit, on_closing? : () -> Unit, on_close_done? : () -> Unit, extended_packets? : Bool) -> UInt32 raise
 pub fn SignalWindowManager::perform_menu_role(Self, UInt32, @menu_codec.MenuRole) -> Unit raise WindowError

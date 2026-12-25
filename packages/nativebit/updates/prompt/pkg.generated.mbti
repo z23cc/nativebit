@@ -9,7 +9,7 @@ import {
 }
 
 // Values
-pub fn prompt(@widgets.Ui, @signal.Scope, UInt64, @updates.Client, app~ : String, version~ : String, install~ : (Bool) -> Bool, notes? : (String) -> String, on_link? : (@markdown.Link) -> Unit, skipped? : () -> String, on_skip? : (String) -> Unit, motion? : @signal.WorkbenchExt) -> Prompt
+pub fn prompt(@widgets.Ui, @signal.Scope, UInt64, @updates.Client, app~ : String, version~ : String, install~ : (Bool, (Bool) -> Unit) -> Unit, notes? : (String) -> String, on_link? : (@markdown.Link) -> Unit, skipped? : () -> String, on_skip? : (String) -> Unit, motion? : @signal.WorkbenchExt) -> Prompt
 
 // Errors
 

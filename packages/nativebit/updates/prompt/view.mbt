@@ -5,7 +5,7 @@ priv struct View {
   app : String
   version : String
   prompt : Prompt
-  install : (Bool) -> Bool
+  install : (Bool, (Bool) -> Unit) -> Unit
   notes : (String) -> String
   on_link : (@markdown.Link) -> Unit
   on_skip : ((String) -> Unit)?
@@ -30,15 +30,19 @@ fn View::leave(self : View) -> Unit {
 ///|
 fn View::start(self : View, restart : Bool) -> Unit {
   let prompt = self.prompt
-  if (self.install)(restart) {
-    prompt.refused.set(false)
-    if !restart {
-      prompt.scheduled.set(true)
-    }
-    prompt.open.set(false)
-  } else {
-    prompt.refused.set(true)
-  }
+  guard !prompt.starting else { return }
+  prompt.starting = true
+  (self.install)(restart, started => {
+    prompt.starting = false
+    guard !prompt.scope.is_disposed() else { return }
+    prompt.graph.batch(() => {
+      prompt.refused.set(!started)
+      if started {
+        prompt.scheduled.set(!restart)
+        prompt.open.set(false)
+      }
+    })
+  })
 }
 
 ///|
@@ -101,10 +105,16 @@ fn View::body(
   // The first button is the one that changes nothing, and it gets the focus: a dialog that opens
   // by itself must not install because of a key meant for the page below.
   let driver = self.ui.driver
+  let focus = () => {
+    driver.focus_id(driver.scene().find_unique_by_key(self.part(16UL)))
+  }
+  // While the layer opens, only its autofocus counts, and that takes the notes.
+  let opened = driver.timer(sc, () => focus() |> ignore)
   sc.effect(() => {
     step.get() |> ignore
-    driver.focus_id(driver.scene().find_unique_by_key(self.part(16UL)))
-    |> ignore
+    if !focus() {
+      opened.start(0)
+    }
   })
 }
 
@@ -131,6 +141,8 @@ fn View::say(
     size=self.ui.metrics.peek().font_size_pt,
     color=p => p.text_muted,
     wrap=true,
+    // In a low window the notes give way.
+    layout={ ..@engine.LayoutStyle::default(), flex_shrink: 0.0, },
   )
   // A change of the step is spoken, not only the control that gets the focus.
   self.ui.driver.set_ax_role(node, Some(Status)) |> ignore

@@ -33,6 +33,10 @@ priv struct WebHandle {
   mut handle : Int64
   meta : FixedArray[Int32]
   buf : FixedArray[Byte]
+  /// The parts of an answer so far.
+  mut part : Bytes
+  /// The generation and the script of each question until its script runs.
+  scripts : Map[Int32, (Int32, String)]
 }
 
 ///|
@@ -177,7 +181,80 @@ fn WebHandle::drain(
         }
       }
       12 => views.leave(id, if n < 0 { Backward } else { Forward }) |> ignore
+      16 => {
+        self.part += Bytes::from_array(self.buf[:m[4]])
+        if serial == 0 {
+          let text = @utf8.decode_lossy(self.part)
+          self.part = b""
+          self.step(page, n, text)
+        }
+      }
       _ => ()
+    }
+  }
+}
+
+///|
+fn web_json(text : String) -> Json? {
+  Some(@json.parse(text)) catch {
+    _ => None
+  }
+}
+
+///|
+/// A DevTools method gives a script a world of its own and waits for a promise,
+/// ExecuteScript does neither. It needs the frame, then the world, then the
+/// script. Only the answer says which step it is of. An error has no text: then
+/// the document is gone, which is reported on its own.
+fn WebHandle::step(
+  self : WebHandle,
+  page : @signal.WebPage,
+  id : Int32,
+  text : String,
+) -> Unit {
+  guard text != "t" else {
+    self.scripts.remove(id)
+    page.answer(id, text, web_json)
+    return
+  }
+  let ask = fn(name : String, params : Json) {
+    if self.scripts.get(id) is Some((n, _)) {
+      self.send(14, n~, serial=id, text=name + "\n" + params.stringify())
+      |> ignore
+    }
+  }
+  match web_json(text) {
+    Some({ "frameTree": { "frame": { "id": frame, .. }, .. }, .. }) =>
+      ask("Page.createIsolatedWorld", {
+        "frameId": frame,
+        "worldName": "NativeBit",
+      })
+    Some({ "executionContextId": world, .. }) =>
+      if self.scripts.get(id) is Some((_, script)) {
+        ask("Runtime.evaluate", {
+          "contextId": world,
+          "expression": script,
+          "awaitPromise": true,
+          "returnByValue": true,
+        })
+      }
+    answer => {
+      self.scripts.remove(id)
+      match answer {
+        // The script catches what it throws, so this is its syntax.
+        Some(
+          {
+            "exceptionDetails": {
+              "exception": { "description": String(why), .. },
+              ..
+            },
+            ..
+          },
+        ) => page.answer(id, "e" + why, web_json)
+        Some({ "result": { "value": String(value), .. }, .. }) =>
+          page.answer(id, value, web_json)
+        _ => ()
+      }
     }
   }
 }
@@ -192,6 +269,8 @@ pub fn NativeWindow::web_port(
     handle: 0L,
     meta: FixedArray::make(6, 0),
     buf: FixedArray::make(196608, b'\x00'),
+    part: b"",
+    scripts: Map([]),
   }
   let instance = Ref(0UL)
   {
@@ -255,6 +334,13 @@ pub fn NativeWindow::web_port(
         Stop => native.send(7)
         Save(n, text, over) => native.send(12, n~, text~, serial=over.to_int())
         Drop(n) => native.send(13, n~)
+        Evaluate(id, n, ms, text) => {
+          native.scripts[id] = (n, text)
+          if ms > 0 {
+            native.send(15, n=ms, serial=id) |> ignore
+          }
+          native.send(14, n~, serial=id, text="Page.getFrameTree\n{}")
+        }
       }
       ok
     },

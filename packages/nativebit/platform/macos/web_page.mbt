@@ -32,6 +32,8 @@ priv struct WebHandle {
   mut handle : Int64
   meta : FixedArray[Int32]
   buf : FixedArray[Byte]
+  /// The parts of an answer so far.
+  mut part : Bytes
 }
 
 ///|
@@ -159,8 +161,23 @@ fn WebHandle::drain(
           |> ignore
         }
       }
+      16 => {
+        self.part += Bytes::from_array(self.buf[:m[4]])
+        if serial == 0 {
+          let text = @utf8.decode_lossy(self.part)
+          self.part = b""
+          page.answer(n, text, web_json)
+        }
+      }
       _ => ()
     }
+  }
+}
+
+///|
+fn web_json(text : String) -> Json? {
+  Some(@json.parse(text)) catch {
+    _ => None
   }
 }
 
@@ -174,6 +191,7 @@ pub fn NativeWindow::web_port(
     handle: 0L,
     meta: FixedArray::make(6, 0),
     buf: FixedArray::make(196608, b'\x00'),
+    part: b"",
   }
   let instance = Ref(0UL)
   {
@@ -213,6 +231,12 @@ pub fn NativeWindow::web_port(
         Save(n, text, over) => native.send(12, n~, text~, serial=over.to_int())
         // The page can be closing here, and hears nothing more.
         Drop(n) => return native.send(13, n~)
+        Evaluate(id, n, ms, text) => {
+          if ms > 0 {
+            native.send(15, n=ms, serial=id) |> ignore
+          }
+          return native.send(14, n~, serial=id, text~)
+        }
       }
       if self.views is Some(v) && v.pages.get(instance.val) is Some(drain) {
         drain(false)

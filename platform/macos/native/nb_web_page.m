@@ -84,6 +84,9 @@ static BOOL fragment(NSString *from, NSString *to) {
 @property NbLoad *pending, *ended;
 @property NSMutableArray<NSString *> *messages;
 @property NSMutableOrderedSet<NSString *> *allowed;
+// What scripts of the application gave: the number of the question and UTF-8.
+@property NSMutableArray<NSArray *> *answers;
+@property NSUInteger passed; // Bytes of the first answer that are on their way.
 @property NbQuestion *question;
 @property NbFiles *files; // Only for an application that takes downloads.
 // `web.URL` is the address of `started`. A request of the application takes that
@@ -153,6 +156,7 @@ static BOOL fragment(NSString *from, NSString *to) {
     _files.blocked = ^(End reason) { [weak blocked:reason]; };
   }
   _allowed = [NSMutableOrderedSet new];
+  _answers = [NSMutableArray new];
   _web.navigationDelegate = self;
   _web.UIDelegate = self;
   _web.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -497,6 +501,41 @@ static BOOL fragment(NSString *from, NSString *to) {
   [web callAsyncJavaScript:@"if(new URL(u).origin===location.origin)globalThis.begin?.(t)"
     arguments:@{@"t":doc.token, @"u":url} inFrame:nil inContentWorld:channel() completionHandler:nil];
 }
+- (void)reply:(int)question text:(NSString *)text {
+  if (_closed) return;
+  [_answers addObject:@[@(question), [text dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:YES]]];
+  [self wake];
+}
+// A question of the application, see WebPage::ask. It runs beside the page's own
+// scripts and beside the channel, so neither can change what it uses.
+- (void)run:(NSString *)script question:(int)question {
+  // WebKit forgets a world that nobody holds, and with it all that it keeps.
+  static WKContentWorld *world;
+  if (!world) world = [NSClassFromString(@"WKContentWorld") worldWithName:@"NativeBit app"];
+  __weak NbWebPage *weak = self;
+  [_web callAsyncJavaScript:[@"return " stringByAppendingString:script] arguments:nil inFrame:nil inContentWorld:world
+    completionHandler:^(id value, NSError *error) {
+      NSString *why = error.userInfo[@"WKJavaScriptExceptionMessage"];
+      if ([value isKindOfClass:NSString.class]) [weak reply:question text:value];
+      // The script catches the rest. Any other error means that its document is gone,
+      // which is reported on its own, or that its promise can never settle.
+      else if ([why hasPrefix:@"SyntaxError"]) [weak reply:question text:[@"e" stringByAppendingString:why]];
+    }];
+}
+- (int)passAnswer:(int32_t *)meta out:(uint8_t *)out {
+  NSArray *answer = _answers.firstObject;
+  if (!answer) return 0;
+  NSData *data = answer[1];
+  NSUInteger count = MIN(data.length - _passed, 196608);
+  memcpy(out, (const uint8_t *)data.bytes + _passed, count);
+  _passed += count;
+  meta[0] = [answer[0] intValue];
+  meta[1] = _passed < data.length;
+  meta[3] = 0;
+  meta[4] = (int)count;
+  if (!meta[1]) { _passed = 0; [_answers removeObjectAtIndex:0]; }
+  return 16;
+}
 - (void)userContentController:(WKUserContentController *)c didReceiveScriptMessage:(WKScriptMessage *)m
     replyHandler:(void (^)(id, NSString *))reply {
   reply(nil, nil);
@@ -569,7 +608,7 @@ int32_t nb_web_next(int64_t handle, int32_t *meta, uint8_t *out) {
       [page.messages removeObjectAtIndex:0];
       return 10;
     }
-    return 0;
+    return [page passAnswer:meta out:out];
   }
 }
 int32_t nb_web_command(int64_t handle, int op, int n, int serial, const uint16_t *text, int count) {
@@ -577,7 +616,7 @@ int32_t nb_web_command(int64_t handle, int op, int n, int serial, const uint16_t
     NbWebPage *page = (__bridge NbWebPage *)(void *)handle;
     if (!page || page.closed) return 0;
     NSString *s = [[NSString alloc] initWithCharacters:text length:count];
-    if (op >= 11) return [page.files command:op file:n flag:serial != 0 path:s];
+    if (op >= 11 && op <= 13) return [page.files command:op file:n flag:serial != 0 path:s];
     WKWebView *web = page.web;
     WKBackForwardListItem *item = op == 4 ? web.backForwardList.backItem : web.backForwardList.forwardItem;
     if ((op == 4 || op == 5) && !item) return 0;
@@ -613,6 +652,17 @@ int32_t nb_web_command(int64_t handle, int op, int n, int serial, const uint16_t
         [web callAsyncJavaScript:@"if(location.href.split('#')[0]===u.split('#')[0])location.hash=u.slice(u.indexOf('#'))"
             arguments:@{@"u":s} inFrame:nil inContentWorld:channel() completionHandler:nil];
         return 1;
+      case 14:
+        // Another document has its own report on the way, and that ends the question.
+        if (page.document.generation == n && page.document.url.length) [page run:s question:serial];
+        return 1;
+      case 15: {
+        __weak NbWebPage *weak = page;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)n * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+          [weak reply:serial text:@"t"];
+        });
+        return 1;
+      }
     }
     return 0;
   }

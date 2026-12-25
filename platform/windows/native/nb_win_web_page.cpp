@@ -96,14 +96,44 @@ void NbWeb::act(int todo) {
 }
 bool NbWeb::arm() {
   const auto key=reinterpret_cast<UINT_PTR>(this);
-  const uint64_t at=due(), now=GetTickCount64();
+  const uint64_t now=GetTickCount64();
+  uint64_t at=due();
+  for (auto& c : clocks) if (!at || c.first<at) at=c.first;
   if (!at) { KillTimer(win->hwnd,key); return true; }
   return SetTimer(win->hwnd,key,at>now ? UINT(at-now) : 1,nullptr)!=0;
 }
 void NbWeb::timer() {
-  if (closing || !due()) return;
-  if (GetTickCount64()>=due()) act(expire());
+  if (closing || (!due() && clocks.empty())) return;
+  const uint64_t now=GetTickCount64();
+  const size_t before=clocks.size();
+  for (size_t i=before; i--;) if (now>=clocks[i].first) {
+    reply(clocks[i].second,L"t");
+    clocks.erase(clocks.begin()+ptrdiff_t(i));
+  }
+  if (before && clocks.empty()) update();
+  if (due() && now>=due()) act(expire());
   else arm();
+}
+void NbWeb::reply(int id,const W& s) {
+  const int size=int(s.size()), n=WideCharToMultiByte(CP_UTF8,0,s.data(),size,nullptr,0,nullptr,nullptr);
+  std::string bytes(size_t(n),'\0');
+  WideCharToMultiByte(CP_UTF8,0,s.data(),size,bytes.data(),n,nullptr,nullptr);
+  answers.emplace_back(id,std::move(bytes));
+  wake();
+}
+// One step of a question: the name of a DevTools method, a line break, its parameters. The adapter
+// reads the answer and takes the next step. An empty one means that the document is gone.
+void NbWeb::ask(int id,int n,const W& text) {
+  const size_t cut=text.find(L'\n');
+  if (asleep) web->Resume();
+  if (doc.generation!=n || blocked || doc.url.empty() ||
+      FAILED(web->CallDevToolsProtocolMethod(text.substr(0,cut).c_str(),text.c_str()+cut+1,
+        nb_handler<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
+        [weak=weak_from_this(),id](HRESULT hr,LPCWSTR out)->HRESULT {
+          auto p=weak.lock();
+          if (p && !p->closing) p->reply(id,SUCCEEDED(hr) && out ? out : L"");
+          return S_OK;
+        }).Get()))) reply(id,{});
 }
 // Back and Forward leave out the inline and empty documents, as WebKit does. Step 0 only looks.
 HRESULT NbWeb::history(int step) {
@@ -293,7 +323,9 @@ HRESULT NbWeb::policy() {
 
 bool NbWeb::run(int op,int n,int token,const W& text) {
   if (closing || ended || status>Available) return false;
-  if (op>=11) return command_file(op,n,token!=0,text);
+  if (op>=11 && op<=13) return command_file(op,n,token!=0,text);
+  if (op==14) { if (status==Available) ask(token,n,text); return true; }
+  if (op==15) { clocks.emplace_back(GetTickCount64()+uint64_t(n),token); arm(); return true; }
   if (op==8) {
     timer();
     if (serial!=token || !pending.id || pending.allowed) return false;
@@ -351,6 +383,15 @@ int NbWeb::next(int* m,char* buf) {
     return 9;
   }
   if (int file=next_file(m,buf)) return file;
+  if (!answers.empty()) {
+    const auto& [id,bytes]=answers.front();
+    const size_t n=std::min<size_t>(bytes.size()-passed,196608);
+    memcpy(buf,bytes.data()+passed,n);
+    passed+=n;
+    m[0]=id; m[1]=passed<bytes.size(); m[3]=0; m[4]=int(n);
+    if (!m[1]) { passed=0; answers.erase(answers.begin()); }
+    return 16;
+  }
   if (!pending.id || pending.asked || pending.allowed) return 0;
   pending.asked=true;
   m[1]=serial;

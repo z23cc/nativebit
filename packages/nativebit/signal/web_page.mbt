@@ -91,6 +91,11 @@ pub(all) enum WebCommand {
   Save(Int32, String, Bool)
   /// Give a download up. True only if its file is in its place already.
   Drop(Int32)
+  /// Run an expression for a question in the document of a generation. The first
+  /// number names the question. The third is how many milliseconds until the host
+  /// answers it with `t`, or 0 if that clock runs already. False only if this host
+  /// cannot do it: a document that has changed since then gives no answer.
+  Evaluate(Int32, Int32, Int32, String)
 }
 
 ///|
@@ -115,6 +120,8 @@ struct WebPage {
   swipe : Bool
   on_download : ((WebDownload) -> Unit)?
   files : Map[Int32, WebDownload]
+  questions : Map[Int32, WebQuestion]
+  mut asked : Int32
   scope : Scope
   queue : Array[String]
   mut generation : Int32
@@ -412,6 +419,8 @@ pub fn WebPage::new(
     swipe,
     on_download,
     files: Map([]),
+    questions: Map([]),
+    asked: 0,
     scope: sc,
     report: sc.signal({
       url: "",
@@ -499,6 +508,7 @@ pub fn WebPage::close(self : WebPage) -> Unit {
     file.cancel()
   }
   (self.port.close)()
+  self.leave(-1)
 }
 
 ///|
@@ -538,6 +548,14 @@ fn WebPage::navigate(self : WebPage, cmd : WebCommand) -> Bool {
 }
 
 ///|
+/// The application wants another document, so nobody waits for this one.
+fn WebPage::replace(self : WebPage, cmd : WebCommand) -> Bool {
+  guard self.navigate(cmd) else { return false }
+  self.leave(-1)
+  true
+}
+
+///|
 pub fn WebPage::load(self : WebPage, raw : String) -> Bool {
   if self.port.capabilities.controls_navigation &&
     raw.contains("#") &&
@@ -547,7 +565,7 @@ pub fn WebPage::load(self : WebPage, raw : String) -> Bool {
     return self.navigate(Fragment(url))
   }
   match self.decide(Initial, raw) {
-    Ok(url) => self.navigate(Load(url))
+    Ok(url) => self.replace(Load(url))
     Err(Cancelled) => false
     Err(reason) => {
       let address = match web_address(raw) {
@@ -564,7 +582,7 @@ pub fn WebPage::load(self : WebPage, raw : String) -> Bool {
 pub fn WebPage::inline_html(self : WebPage, text : String) -> Bool {
   self.live &&
   text.length() <= 524288 &&
-  self.navigate(Inline(web_static_html(text)))
+  self.replace(Inline(web_static_html(text)))
 }
 
 ///|
@@ -599,6 +617,7 @@ pub fn WebPage::publish(
     loading: pending is Some(_),
     received: self.report.peek().received,
   })
+  self.leave(self.generation)
 }
 
 ///|

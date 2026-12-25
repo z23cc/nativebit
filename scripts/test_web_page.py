@@ -265,6 +265,15 @@ def main():
                 check=True,
             )
             asked = hits[last:]
+            scripts = len(hits)
+            subprocess.run(
+                ["moon", "test", "--target", "native", "-v",
+                 "packages/nativebit/platform/macos/metal_tests/page_script_wbtest.mbt"],
+                env={**os.environ, "NB_PAGE_TEST_PORT": str(remote.server_port),
+                     "NB_PAGE_RELEASE": f"http://127.0.0.1:{local.server_port}/release"},
+                check=True,
+            )
+            assert not [x for x in hits[scripts:] if x.startswith("/heard?mark/state")], hits[scripts:]
             assert not [x for x in asked if "NO" in x or "unwanted" in x], asked
             seen = hits[first:last]
             assert seen.count("/interrupted") == 2, seen

@@ -719,27 +719,29 @@ fn check() -> Unit raise {
       assert_eq(page.state().title, "controlled")
       println("TLS_CONTROLLED")
     }
-  } else if mode.has_prefix("file-") {
+  } else if mode.has_prefix("file-") || mode == "evaluate" {
     go(base + "/one")
     asked.clear()
     let folder = "\{page_file(6, "")}\\\{mode}"
     page_file(4, folder) |> ignore
-    files(
-      {
-        page,
-        base,
-        folder,
-        got,
-        asked,
-        wrong: [],
-        pump,
-        wait,
-        truth,
-        go,
-        close: () => sc.dispose(),
-      },
-      mode,
-    )
+    let f : Files = {
+      page,
+      base,
+      folder,
+      got,
+      asked,
+      wrong: [],
+      pump,
+      wait,
+      truth,
+      go,
+      close: () => sc.dispose(),
+    }
+    if mode == "evaluate" {
+      scripts(f)
+    } else {
+      files(f, mode)
+    }
   } else if mode == "scripts" || mode == "still" {
     let on = mode == "scripts"
     let address = base + "/script?" + mode
@@ -754,6 +756,9 @@ fn check() -> Unit raise {
     pump(300)
     assert_eq(page.state().title, if on { "Changed" } else { "Before" })
     assert_eq(page_count(4), if on { 0 } else { 1 })
+    if !on {
+      assert_true(page.evaluate("", _ => ()) is Err(Unsupported))
+    }
   } else if mode == "swipe" {
     go(other + "/first")
     go(base + "/second")

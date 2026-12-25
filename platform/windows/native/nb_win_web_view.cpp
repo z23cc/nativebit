@@ -153,7 +153,8 @@ void NbWeb::update() {
   bool hide=blocked || asleep;
   web->put_IsMuted(hide);
   ctl->put_IsVisible(!hide);
-  if (hide && !pending.id && !flying() && !blocked)
+  // A page that is suspended runs no script, so it stays awake while a question has time.
+  if (hide && !pending.id && !flying() && !blocked && clocks.empty())
     web->TrySuspend(nb_handler<ICoreWebView2TrySuspendCompletedHandler>([](HRESULT,BOOL){return S_OK;}).Get());
   if (!hide) {
     web->Resume();

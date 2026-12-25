@@ -38,7 +38,7 @@ page.load("https://example.org/help") |> ignore
 | `downloads` | 用 `on_download` 接收下载 | 同 macOS | 不支持，沙箱拦下所有下载 |
 
 - `scripts=false` 只关闭网页和子框架自己的脚本，地址核对、遮挡和读屏照常工作。没有脚本就没有消息通道，所以不能与 `messages=true` 同时使用。
-- 自己实现 `WebPort` 或穷尽匹配的应用要跟着改：`WebPage::options` 改为 `switches`，`WebCommand` 新增 `Save` 和 `Drop`（文件已在正式位置时 `Drop` 才返回 `true`），`WebCapabilities` 新增表中最后三个字段。
+- 自己实现 `WebPort` 或穷尽匹配的应用要跟着改：`WebPage::options` 改为 `switches`，`WebCommand` 新增 `Save`、`Drop` 和 `Evaluate`（文件已在正式位置时 `Drop` 才返回 `true`，不支持的命令一律返回 `false`），`WebCapabilities` 新增表中最后三个字段。
 - 轻扫默认关闭。开启后它算页面自己的后退或前进，按 `History` 询问 `allow`，被拒绝时留在原页。应用自己的加载还没开始时，轻扫不会取消它。
 
 ## 开启远程页面前
@@ -56,7 +56,30 @@ page.load("https://example.org/help") |> ignore
 - 可调用 `back()`、`forward()`、`reload()`、`stop()`。重定向每一跳都重新授权，通常按 `Redirect` 询问，macOS 上后退和前进途中的重定向按 `History` 询问。macOS 上，应用的加载、后退、前进和刷新在真正开始之前只属于应用，直到它开始、失败、超时或应用发出下一条命令。其间页面自己的主文档请求（包括片段跳转）直接拒绝，不询问应用，也不影响应用的请求。被 WebKit 丢掉的请求会重新发送，所以同一地址可能请求多次。`load()` 开始后若被页面打断，原地址仍获准且应用没有发出新导航命令，macOS 会再试一次，第二次取消会报告 `Cancelled`。页面脚本可以调用 `window.stop()` 丢掉尚未开始的请求，WebKit 不会通知，应用在 60 秒后收到 `TimedOut`。要确保离开这样的页面，请关闭视图。Windows 上，若页面打断了应用的 `load()`，原地址仍获准且应用没有发出新导航命令，会立即重试一次，第二次取消会报告 `Cancelled`。其间页面自己的请求单独询问，拒绝它不影响应用的 `load()`。应用调用 `stop()` 直接停止。
 - 提交前的取消、拒绝、下载、无内容和加载失败分别报告 `Cancelled`、`Denied`、`Download`、`NoContent` 和 `LoadFailed`。加载失败时，macOS 保留原页，Windows 在 WebView2 提交错误页后改为显示占位，其余情况都保留旧文档。应用可再次调用 `page.load(url)` 重试。若浏览器已经提交未经许可的地址，桌面端会立即遮住页面、暂停媒体并换成空文档。`url` 为空，`Denied` 保留到下一次导航。若另一个请求仍在进行，页面只被遮住，由该请求的文档替换。该请求失败时才换成空文档，`error` 是它自己的原因。macOS 上只有应用自己的请求会继续，页面发起的请求随之停止。Windows 上，已经在进行的页面请求也会继续，但被遮住的页面不能再发起新的主文档请求。弹窗和外部协议分别报告 `Popup`、`External`。授权等待超过 10 秒或加载超过 60 秒会返回 `TimedOut`。迟到的决定无效。进程终止后状态为 `ProcessEnded`，显示占位。需要重试时卸载旧节点并新建页面。
 - `messages=true` 仅限 macOS，只为获准的 HTTPS 主文档开启消息。首段脚本即可调用 `window.nativebit.postMessage("ready")`，无需等待事件。应用读取 `page.take_message()`，用 `page.send("ok")` 发送，页面监听 `message` 的 `data`。同源子框架也能通过父页面的对象发送消息。
-- 仅传字符串，每条至多 16,384 个 UTF-16 单元，页面的隔离环境和应用各自最多缓存 32 条，满时丢弃新消息。隔离环境在转发前检查类型和长度，每次只转发一条，收到宿主的答复后再转发下一条。页面发得更快时，多出的消息在页面进程里丢弃，不占用应用内存。宿主核对主框架、来源和文档代次。只有提交新文档才替换旧通道。卸载、关闭窗口和进程终止时取消未决请求、清空消息。没有运行应用脚本的接口。
+- 仅传字符串，每条至多 16,384 个 UTF-16 单元，页面的隔离环境和应用各自最多缓存 32 条，满时丢弃新消息。隔离环境在转发前检查类型和长度，每次只转发一条，收到宿主的答复后再转发下一条。页面发得更快时，多出的消息在页面进程里丢弃，不占用应用内存。宿主核对主框架、来源和文档代次。只有提交新文档才替换旧通道。卸载、关闭窗口和进程终止时取消未决请求、清空消息。
+
+## 在页面里运行脚本
+
+`evaluate` 在当前显示的文档里运行一段应用脚本，取回一次 JSON。支持 macOS 和 Windows，浏览器和 Linux 返回 `Err(Unsupported)`。
+
+```moonbit
+let asked = page.evaluate(
+  "const list = [...document.querySelectorAll('h2')]; return list.map(x => x.textContent)",
+  answer => match answer {
+    Ok(titles) => show(titles)
+    Err(reason) => report(reason)
+  },
+  timeout_ms=5000,
+)
+```
+
+- 脚本是异步函数的函数体，用 `return` 交出结果，可以用 `await`。返回的 Promise 会等到有结果，`undefined` 变成 `null`，不成对的代理项变成 U+FFFD。
+- `asked` 为 `Err` 时脚本没有运行，回调也不会来：宿主不支持或 `scripts=false`（`Unsupported`），没有获准的文档或正在显示内联文档（`NoDocument`），已有 64 个问题没有答复（`Busy`），脚本超过 1,048,576 个 UTF-16 单元（`TooLarge`）。
+- `asked` 为 `Ok` 时回调只来一次：结果，或者 `Failed(脚本抛出的错误)`、`TooLarge`（JSON 超过 1,048,576 个 UTF-16 单元或 64 层）、`TimedOut`（默认 30 秒）、`Ended`。
+- 问题属于提问时的文档。文档被替换、提交被拒绝、应用调用 `load` 或 `inline_html`、关闭或卸载页面都以 `Ended` 结束它，片段、`pushState` 和 `replaceState` 不会。脚本开始前会在页面进程里再核对一次地址，不会跑进地址不同的下一个文档。如果下一个文档的地址相同，脚本可能在其中运行，结果仍是 `Ended`。
+- `TimedOut` 和 `Ended` 只表示应用不再等待。脚本停不下来，可能已经改过页面，也可能稍后才运行。
+- 脚本和页面共用文档，但在单独的 JavaScript 环境里运行：它看不到页面的变量，页面也看不到它的，改写 `JSON`、`Promise` 等内置对象影响不了脚本和结果。同一文档里，多次调用共用 `globalThis`。
+- **文档内容由页面决定，所以结果和网络数据一样不可信。** 使用前先检查类型和取值，不要拿它当授权凭据。
 
 ## 下载
 

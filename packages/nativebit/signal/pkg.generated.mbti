@@ -3,6 +3,7 @@ package "z23cc/nativebit/signal"
 
 import {
   "moonbitlang/core/debug",
+  "moonbitlang/core/json",
   "z23cc/nativebit",
   "z23cc/nativebit/effect",
   "z23cc/nativebit/engine",
@@ -1514,6 +1515,7 @@ pub(all) enum WebCommand {
   Stop
   Save(Int32, String, Bool)
   Drop(Int32)
+  Evaluate(Int32, Int32, Int32, String)
 }
 
 pub struct WebDownload {
@@ -1559,9 +1561,11 @@ pub(all) enum WebNavigation {
 
 type WebPage
 pub fn WebPage::advance(Self, Int32, WebDownloadState) -> Unit
+pub fn WebPage::answer(Self, Int32, String, (String) -> @json.Json?) -> Unit
 pub fn WebPage::back(Self) -> Bool
 pub fn WebPage::close(Self) -> Unit
 pub fn WebPage::decide(Self, WebNavigation, String) -> Result[String, WebError]
+pub fn WebPage::evaluate(Self, String, (Result[@json.Json, WebScriptError]) -> Unit, timeout_ms? : Int32) -> Result[Unit, WebScriptError]
 pub fn WebPage::factory(Self) -> HostViewFactory
 pub fn WebPage::forward(Self) -> Bool
 pub fn WebPage::inline_html(Self, String) -> Bool
@@ -1586,6 +1590,17 @@ pub(all) struct WebPort {
   mount : (HostViewId, WebPage) -> Bool
   command : (WebCommand) -> Bool
   close : () -> Unit
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WebScriptError {
+  Unsupported
+  NoDocument
+  Busy
+  TooLarge
+  Failed(String)
+  TimedOut
+  Ended
 }
 
 #derive(Eq, @debug.Debug)

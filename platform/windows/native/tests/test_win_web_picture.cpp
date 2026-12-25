@@ -135,6 +135,32 @@ extern "C" int page_eval(const wchar_t* code,int len,int compare) {
   if (FAILED(p->web->ExecuteScript(L"location.href",callback.Get()))) observationStatus=-1;
   return observationStatus;
 }
+// What the steps of a question answer in this runtime. The product keeps an error to itself.
+static void step(NbWeb& page,const wchar_t* name,std::wstring params,std::function<void(std::wstring)> next) {
+  page.web->CallDevToolsProtocolMethod(name,params.c_str(),nb_handler<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
+    [name,next](HRESULT hr,LPCWSTR data) {
+      const std::wstring text=data ? data : L"";
+      printf("STEP %ls hr=%08lx %.600ls\n",name,static_cast<unsigned long>(hr),text.c_str());
+      fflush(stdout);
+      if (SUCCEEDED(hr) && next) next(text);
+      return S_OK;
+    }).Get());
+}
+extern "C" void page_steps() {
+  auto p=observed.lock();
+  if (!p || !p->web) return;
+  step(*p,L"Page.getFrameTree",L"{}",[](std::wstring tree) {
+    const size_t at=tree.find(L"\"id\":\"",tree.find(L"\"frame\":{"));
+    auto q=observed.lock();
+    if (!q || at==std::wstring::npos) return;
+    step(*q,L"Page.createIsolatedWorld",L"{\"frameId\":\""+tree.substr(at+6,tree.find(L'"',at+6)-at-6)+L"\"}",[](std::wstring world) {
+      const size_t from=world.find(L':');
+      auto r=observed.lock();
+      if (!r || from==std::wstring::npos) return;
+      step(*r,L"Runtime.evaluate",L"{\"expression\":\"let = ;\",\"contextId\":"+world.substr(from+1),nullptr);
+    });
+  });
+}
 // Hold the window thread, then run an app command in the same turn, before any queued event.
 // Operation 0 only holds. The text names the address that waits from now on.
 extern "C" int page_rush(const wchar_t* text,int len,int op,int ms) {

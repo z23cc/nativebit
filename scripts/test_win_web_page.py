@@ -230,7 +230,7 @@ def main():
         with nullcontext() if flags else trust_fixture(cert):
             if not flags:
                 assert b"TLS_CONTROLLED" in check("pin") and "/sw.js" in hits
-            for mode in ["picture","replace","basic","nothing","forms","close","stop","held","history","inline","commit","start","body","reset","same","frame","allow","refuse","timeout","unmount","scripts","still","swipe",*FILES,*os.environ.get("NB_PAGE_SEEDS","1 6 10 13 14 23 25 27").split()]:
+            for mode in ["picture","replace","basic","nothing","forms","close","stop","held","history","inline","commit","start","body","reset","same","frame","allow","refuse","timeout","unmount","scripts","still","evaluate","swipe",*FILES,*os.environ.get("NB_PAGE_SEEDS","1 6 10 13 14 23 25 27").split()]:
                 if not check(mode,flags):
                     failures.append(mode)
                 if mode in FILES:

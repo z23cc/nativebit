@@ -122,11 +122,12 @@ static int64_t resized_picture(int64_t app, int64_t h, int64_t previous, int wid
   uint32_t shared[2];
   CHECK(nb_host_surface_create(app, width, height, NB_SURFACE_STORAGE_SHARED, shared));
   nb_screen_attach(h, writer);
-  wait_for(h, "resized picture", [&] {
-    return nb_frames_poll(writer) && nb_frames_place(writer, shared[0], shared[1]);
-  }, until);
+  // The system may first send a picture from between the new size and the next paint.
   const int pixels[][5] = {{40, 40, 0, 255, 0}, {260, 120, 0, 0, 255}};
-  CHECK(check_video_pixels(app, shared, pixels, 2));
+  wait_for(h, "resized picture", [&] {
+    return nb_frames_poll(writer) && nb_frames_place(writer, shared[0], shared[1]) &&
+           check_video_pixels(app, shared, pixels, 2);
+  }, until);
   nb_host_surface_destroy(app, shared[0], shared[1]);
   return writer;
 }

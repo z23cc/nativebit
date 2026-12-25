@@ -226,6 +226,15 @@ fn inputs_page(
         v => big.set(v),
       )
       |> ignore
+      let quote = @signal.TextBuffer::new(sc)
+      ui.smart_text_input(
+        sc,
+        body,
+        1506UL,
+        quote,
+        label="Smart punctuation (type \"quotes\" -- wait... )",
+      )
+      |> ignore
     },
   )
   demo.section(sc, page, "One-time code", "Paste 123-456 into any cell.", body => {

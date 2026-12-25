@@ -409,6 +409,7 @@ fn utf16_len(s : String) -> Int32 {
 /// A managed, filter-guarded text draft.
 struct TextBuffer {
   mut shortcut : ((TextBuffer, Int32, String) -> (Int32, EditPlan)?)?
+  mut smart : SmartQuotes?
   mut history : FieldHistory?
   mut select_on_entry : Bool
   submit_composition : Bool
@@ -439,6 +440,7 @@ pub fn TextBuffer::new(
     select_on_entry: false,
     history: None,
     shortcut: None,
+    smart: None,
     filter,
     multiline,
     submit_composition,
@@ -518,6 +520,45 @@ fn TextBuffer::edit(
     expand(self, s, typed) is Some((from, replacement)) {
     start_of_edit = from
     plan = replacement
+  }
+  if self.smart is Some(quotes) &&
+    !mark &&
+    !st.has_marked() &&
+    start < 0 &&
+    s == e &&
+    typed.length() == 1 &&
+    plan.kept == typed &&
+    self.history is Some({ paste: false, .. }) {
+    let before = st.text.unsafe_substring(start=0, end=s)
+    if smart_punctuate(before, typed, quotes) is Some((back, replacement)) {
+      // Install the character as typed first, then the replacement, with a
+      // checkpoint between: the first undo shows the character as typed.
+      let literal = @engine.TextEditState::new(text=plan.text)
+        .apply_insert_text(plan.at, 0, plan.kept, multiline=self.multiline)
+      let changed = self.install(literal)
+      if self.history is Some(h) {
+        h.stack = h.stack.checkpoint()
+      }
+      let lit = literal.text
+      let from = plan.at - back
+      let new_text = lit.unsafe_substring(start=0, end=from) +
+        replacement +
+        lit.unsafe_substring(start=plan.at + 1, end=lit.length())
+      let caret = from + replacement.length()
+      let next : @engine.TextEditState = {
+        text: new_text,
+        anchor: caret,
+        focus: caret,
+        goal_x_pt: -1.0,
+        affinity: Downstream,
+        marked_start: -1,
+        marked_len: 0,
+        marked_clauses: [],
+      }
+      let changed2 = self.install(next)
+      self.replaced = Some((from, plan.at))
+      return changed || changed2
+    }
   }
   if !mark && !typed.is_empty() && plan.kept.is_empty() && !plan.cut {
     let (lo, hi) = if st.has_marked() {

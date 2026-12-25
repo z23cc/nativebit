@@ -49,6 +49,8 @@ pub fn set_turn_monitor(((TurnStage) -> TurnStage)?) -> Unit
 
 pub fn show_in(Scope, NodeHandle, () -> Bool, (Scope) -> NodeHandle) -> Unit
 
+pub fn smart_punctuate(String, String, SmartQuotes) -> (Int32, String)?
+
 pub fn turn_stage(TurnStage) -> TurnStage
 
 pub fn virtual_list_row_key(UInt64, Int32) -> UInt64
@@ -1258,6 +1260,16 @@ pub fn[T] Signal::subscriber_count(Self[T]) -> Int32
 pub fn[T] Signal::update(Self[T], (T) -> T) -> Unit
 pub fn[T] Signal::writes(Self[T]) -> Int32
 
+#derive(Eq, @debug.Debug)
+pub(all) struct SmartQuotes {
+  double_open : String
+  double_close : String
+  single_open : String
+  single_close : String
+}
+pub fn SmartQuotes::english() -> Self
+pub fn SmartQuotes::new(String, String, String, String) -> Self
+
 pub struct StagedExtPacket {
   base : FixedArray[Byte]
   sidecar : FixedArray[Byte]?
@@ -1308,6 +1320,7 @@ pub fn TextBuffer::selected_text(Self) -> String
 pub fn TextBuffer::selection(Self) -> (Int32, Int32)
 pub fn TextBuffer::set_marked(Self, String, sel_start? : Int32, sel_len? : Int32, clauses? : Array[@engine.MarkedClause]) -> Bool
 pub fn TextBuffer::set_replacements(Self, ((String) -> String?)?) -> Unit
+pub fn TextBuffer::set_smart_punctuation(Self, SmartQuotes?) -> Unit
 pub fn TextBuffer::set_text(Self, String, dirty? : Bool) -> Bool
 pub fn TextBuffer::state(Self) -> @engine.TextEditState
 pub fn TextBuffer::text(Self) -> String

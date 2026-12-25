@@ -169,10 +169,7 @@ pub fn wrapped_chip_count(
 }
 
 ///|
-fn drop_stale_widths(
-  widths : Map[UInt64, () -> Float],
-  live : Array[UInt64],
-) -> Unit {
+fn[T] drop_stale_widths(widths : Map[UInt64, T], live : Array[UInt64]) -> Unit {
   let stale = widths
     .iter()
     .filter(pair => live.search_by(v => v == pair.0) is None)
@@ -253,6 +250,7 @@ pub fn Ui::tag_group(
   self.driver.set_ax_label(row, label) |> ignore
   let nodes : Map[UInt64, @signal.NodeHandle] = Map([])
   let widths : Map[UInt64, () -> Float] = Map([])
+  let folded : Map[UInt64, String] = Map([])
   let slots = sc.signal(0)
   let scene = self.scene()
   let room = self.driver.watch_layout(row)
@@ -264,6 +262,8 @@ pub fn Ui::tag_group(
     }
     let ws = all.map(t => {
       match widths.get(t.key) {
+        Some(_) if folded.get(t.key) is Some(label) && label != t.label =>
+          (0.0 : Float)
         Some(w) => w()
         None => 0.0
       }
@@ -278,7 +278,11 @@ pub fn Ui::tag_group(
     all.iter().take(n).map(t => t.key).to_array()
   })
   let hidden = () => source.get().length() - visible.get().length()
-  sc.effect(() => drop_stale_widths(widths, source.get().map(t => t.key)))
+  sc.effect(() => {
+    let keys = source.get().map(t => t.key)
+    drop_stale_widths(widths, keys)
+    drop_stale_widths(folded, keys)
+  })
   let badge_key = part_key(key, 0x54474244UL)
   let focus_tag = (k : UInt64) => {
     if nodes.get(k) is Some(tag) {
@@ -363,11 +367,17 @@ pub fn Ui::tag_group(
           enabled,
           true,
         )
+        folded.remove(k)
         nodes[k] = node
         self.track_width(widths, slots, k, node)
         // The last measured width stays: a folded chip has no layout to measure,
         // and forgetting it would unfold the group again on the next frame.
-        child.on_cleanup(() => nodes.remove(k))
+        child.on_cleanup(() => {
+          nodes.remove(k)
+          if widths.contains(k) {
+            folded[k] = last
+          }
+        })
         node
       }
     },

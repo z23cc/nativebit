@@ -767,3 +767,31 @@ test "a tag that cannot go stays marked, and its neighbours still go" {
   f.step_key(@engine.vk_backspace)
   assert_eq(t.selected.get(), [2UL])
 }
+
+///|
+test "a folded tag fits again after a shorter rename" {
+  let f = fx(w=200.0)
+  let tags = f.scope.signal([
+    @widgets.Choice::new(1UL, "A"),
+    @widgets.Choice::new(2UL, "A label far too wide to fit beside A"),
+  ])
+  f.ui.tag_group(
+    f.scope,
+    f.root,
+    80UL,
+    "Tags",
+    () => tags.get(),
+    _ => (),
+    max_lines=1,
+  )
+  |> ignore
+  let shown = () => {
+    f.frame()
+    f.frame()
+    f.frame()
+    input_scene_text(f.scene(), f.scene().root_id())
+  }
+  assert_true(shown().contains("+1"))
+  tags.set([tags.peek()[0], @widgets.Choice::new(2UL, "B")])
+  assert_true(shown().contains("B"))
+}

@@ -17,7 +17,11 @@ priv struct Fixture {
 }
 
 ///|
-fn fixture(disk? : @picture.Disk, loopback~ : Bool = false) -> Fixture {
+fn fixture(
+  disk? : @picture.Disk,
+  loopback~ : Bool = false,
+  capacity~ : Int32 = 1,
+) -> Fixture {
   let driver = @signal.SceneDriver::new(
     @signal.Graph::new(),
     viewport_w=300.0,
@@ -48,7 +52,7 @@ fn fixture(disk? : @picture.Disk, loopback~ : Bool = false) -> Fixture {
     root.scope(),
     port.bind(work, root.scope()).unwrap(),
     disk?,
-    capacity=1,
+    capacity~,
     loopback~,
     limit=64,
   )

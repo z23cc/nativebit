@@ -100,7 +100,10 @@ pub fn Pictures::source(self : Pictures, url : String) -> @signal.ImageSource {
     let scope = self.owner.child()
     let load = self.board.open(url, scope)
     scope.on_cleanup(() => {
-      self.queue.remove(url)
+      // The address may be in the queue again by now.
+      if self.queue.get(url) is Some(job) && physical_equal(job.scope, scope) {
+        self.queue.remove(url)
+      }
       if self.owner.is_disposed() {
         done(Err("Picture owner disposed"))
       }

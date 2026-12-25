@@ -26,7 +26,12 @@ priv struct Waiter {
 ///|
 /// One address on its way, from the queue to the answer.
 priv struct Load {
-  mut received : Received?
+  /// Bytes are coming: `shown` counts.
+  mut going : Bool
+  shown : @signal.Signal[Received]
+  /// Newer than `shown`, held back while `pause` runs.
+  mut held : Received?
+  pause : @signal.Timer
   mut answer : Prefetched
   waiters : Array[Waiter]
 }
@@ -34,47 +39,37 @@ priv struct Load {
 ///|
 /// What the readers and callers of a loader wait for.
 priv struct Board {
+  driver : @signal.SceneDriver
   loads : Map[String, Load]
-  /// Counts the changes of `loads` that `progress` reads.
+  /// Counts the starts and ends of downloads. What comes in between is known
+  /// to the readers of the one address.
   moved : @signal.Signal[Int32]
-  /// Runs while changes are held back.
-  pause : @signal.Timer
-  held : Ref[Bool]
   /// Answers wait for a turn of their own, so that a caller may ask again from
   /// one without a load being half way through its end.
-  answers : Array[() -> Unit]
+  answers : Ref[Array[() -> Unit]]
   turn : @signal.Timer
 }
 
 ///|
 fn Board::new(driver : @signal.SceneDriver, owner : @signal.Scope) -> Board {
   let moved = owner.signal(0)
-  let held = Ref(false)
-  let mut again = () => ()
-  let pause = driver.timer(owner, () => {
-    if held.val {
-      held.val = false
-      moved.update(n => n + 1)
-      again()
-    }
-  })
-  again = () => pause.start(100)
-  let answers = []
+  let answers = Ref([])
   let flush = () => {
-    let due = answers.copy()
-    answers.clear()
+    let due = answers.val
+    // `clear` would keep the callbacks.
+    answers.val = []
     for answer in due {
       answer()
     }
   }
   let turn = driver.timer(owner, flush)
   owner.on_cleanup(flush)
-  { loads: Map([]), moved, pause, held, answers, turn, }
+  { driver, loads: Map([]), moved, answers, turn, }
 }
 
 ///|
 fn Board::later(self : Board, answer : () -> Unit) -> Unit {
-  self.answers.push(answer)
+  self.answers.val.push(answer)
   self.turn.start(0)
 }
 
@@ -95,31 +90,49 @@ fn Board::arrived(
   total : Int64?,
 ) -> Unit {
   let bytes = bytes.to_int64()
-  load.received = Some({
-    bytes,
-    // A browser may hide that it unpacked the bytes.
-    total: total.filter(n => n >= bytes),
-  })
-  if self.pause.is_pending() {
-    self.held.val = true
-  } else {
+  // A browser may hide that it unpacked the bytes.
+  let now = { bytes, total: total.filter(n => n >= bytes), }
+  if load.going && load.pause.is_pending() {
+    load.held = Some(now)
+    return
+  }
+  load.shown.set(now)
+  load.pause.start(100)
+  if !load.going {
+    load.going = true
     self.moved.update(n => n + 1)
-    self.pause.start(100)
   }
 }
 
 ///|
 /// Nothing of the file is under way any more. Readers hear of it at once.
 fn Board::rest(self : Board, load : Load) -> Unit {
-  if load.received is Some(_) {
-    load.received = None
+  load.held = None
+  if load.going {
+    load.going = false
     self.moved.update(n => n + 1)
   }
 }
 
 ///|
 fn Board::open(self : Board, url : String, scope : @signal.Scope) -> Load {
-  let load : Load = { received: None, answer: GivenUp, waiters: [], }
+  let shown = scope.signal({ bytes: 0L, total: None, })
+  let mut due = () => ()
+  let load : Load = {
+    going: false,
+    shown,
+    held: None,
+    pause: self.driver.timer(scope, () => due()),
+    answer: GivenUp,
+    waiters: [],
+  }
+  due = () => {
+    if load.held is Some(now) {
+      load.held = None
+      load.shown.set(now)
+      load.pause.start(100)
+    }
+  }
   self.loads[url] = load
   scope.on_cleanup(() => {
     if self.loads.get(url) is Some(now) && physical_equal(now, load) {
@@ -140,7 +153,10 @@ fn Board::open(self : Board, url : String, scope : @signal.Scope) -> Load {
 /// memory or disk, and as soon as the last byte is there.
 pub fn Pictures::progress(self : Pictures, url : String) -> Received? {
   self.board.moved.get() |> ignore
-  self.board.loads.get(url).bind(load => load.received)
+  match self.board.loads.get(url) {
+    Some(load) if load.going => Some(load.shown.get())
+    _ => None
+  }
 }
 
 ///|

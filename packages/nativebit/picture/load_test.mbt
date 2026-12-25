@@ -32,11 +32,10 @@ test "progress counts one request for two nodes, tells readers every 100 ms, and
   for i in 0..<8 {
     f.send(1, Chunk(png[i * 4:i * 4 + 4].to_owned()))
   }
-  assert_eq(f.seen(), Some((32, Some(33))))
   // 180 ms after the head: one more look, and the next is held back.
-  assert_eq(runs, 3)
+  assert_eq((f.seen(), runs), (Some((20, Some(33))), 3))
   f.tick(count=6)
-  assert_eq(runs, 4)
+  assert_eq((f.seen(), runs), (Some((32, Some(33))), 4))
   f.send(1, Chunk(png[32:].to_owned()))
   f.replies[1](End(Ok(()))) |> ignore
   f.tick()
@@ -62,6 +61,7 @@ test "progress has no total for unknown, unpacked, false and absurd lengths" {
     ] {
     f.send(call, Head(200, headers))
     f.send(call, Chunk(b"abcd"))
+    f.tick(count=6)
     assert_eq(f.seen(), Some((4, None)))
     f.replies[call](End(Ok(()))) |> ignore
     f.tick()
@@ -78,6 +78,7 @@ test "progress starts again after an error and leaves out the wait, redirects an
   f.tick(count=3)
   f.send(1, Head(200, [("Content-Length", "33")]))
   f.send(1, Chunk(png[:20].to_owned()))
+  f.tick(count=6)
   assert_eq(f.seen(), Some((20, Some(33))))
   f.replies[1](End(Err(Network))) |> ignore
   f.tick()
@@ -268,4 +269,52 @@ test "measure asks the decoder where the header is silent, and says why it faile
   f.root.scope().dispose()
   assert_eq(said.length(), 2)
   assert_eq(f.stops.last(), Some(3))
+}
+
+///|
+test "the end of one address does not show the bytes of another early" {
+  let f = fixture(capacity=2)
+  let other = address + "2"
+  let seen = []
+  f.root
+  .scope()
+  .effect(() => {
+    if f.pictures.progress(address) is Some(p) &&
+      seen.last() != Some(p.bytes.to_int()) {
+      seen.push(p.bytes.to_int())
+    }
+  })
+  let (_, _) = f.view(2UL, address)
+  let (_, _) = f.view(3UL, other)
+  f.tick(count=3)
+  f.send(1, Head(200, []))
+  f.sent = 0UL
+  f.send(2, Head(200, []))
+  f.sent = 1UL
+  f.send(1, Chunk(b"abcd"))
+  f.replies[2](End(Ok(()))) |> ignore
+  f.tick()
+  assert_eq(f.seen(url=other), None)
+  assert_eq(seen, [0])
+  f.tick(count=6)
+  assert_eq(seen, [0, 4])
+}
+
+///|
+test "a view that goes leaves a new request of its address in the queue" {
+  let f = fixture()
+  let said = []
+  let (old, _) = f.view(2UL, address)
+  f.tick(count=3)
+  assert_eq(f.calls.length(), 1)
+  let ask = name => {
+    f.pictures.prefetch_then(address, end => said.push((name, end))) |> ignore
+  }
+  ask("old")
+  f.driver.image_cache().remove("url:" + address)
+  ask("new")
+  old.dispose()
+  f.tick(count=4)
+  f.respond(200, bytes=png)
+  assert_eq(said, [("old", @picture.GivenUp), ("new", Ready)])
 }

@@ -437,6 +437,7 @@ pub fn Ui::command_palette(
   let empty_text = empty_text.unwrap_or(() => {
     self.word(NoCommands, "No matching commands")
   })
+  let height = options.bind(o => o.row_height)
   let details = options.map(o => o.details)
   let external = options.bind(o => o.searching)
   let busy = () => external is Some(read) && read()
@@ -453,7 +454,7 @@ pub fn Ui::command_palette(
       palette_header_h(m) +
       palette_field_h +
       2.0 * m.padding_pt
-    let row_h = Float::from_double(m.row_h_pt) +
+    let row_h = option_height(height, m.row_h_pt) +
       (if details is Some(_) { 22.0 } else { 0.0 })
     let n = if row_h > 0.0 { ((vh - chrome) / row_h).to_int() } else { rows }
     let n = n.clamp(min=1, max=rows)
@@ -696,7 +697,7 @@ pub fn Ui::command_palette(
             let m = self.metrics.get()
             {
               ..@engine.LayoutStyle::default().with_h(
-                Pt(Float::from_double(m.row_h_pt)),
+                Pt(option_height(height, m.row_h_pt)),
               ),
               direction: Row,
               align_items: Center,
@@ -741,69 +742,82 @@ pub fn Ui::command_palette(
             }
           })
           |> ignore
-          let label = self.add_text(
-            row_scope,
-            item,
-            0UL,
-            () => {
-              match entry() {
-                Some(it) =>
-                  if details is None {
-                    it.title
-                  } else {
-                    command_mark(info().checked) + it.title
-                  }
-                None => ""
-              }
-            },
-            size=m => m.font_size_pt,
-            color=p => {
-              if !info().enabled {
-                p.text_disabled
-              } else if is_active() {
-                p.text_selected(under=p.bg_elevated)
-              } else {
-                p.text_primary
-              }
-            },
-            layout={
-              ..@engine.LayoutStyle::default(),
-              flex_grow: 1.0,
-              flex_shrink: 1.0,
-              overflow: Clip,
-            },
-          )
-          let detail = self.add_text(
-            row_scope,
-            item,
-            0UL,
-            () => {
-              match entry() {
-                Some(it) =>
-                  if it.shortcut_label.is_empty() {
-                    it.subtitle
-                  } else if self.driver.direction(row_scope) is Rtl {
-                    ltr_literal(it.shortcut_label)
-                  } else {
-                    it.shortcut_label
-                  }
-                None => ""
-              }
-            },
-            size=m => m.label_size_pt,
-            color=p => {
-              if !info().enabled {
-                p.text_disabled
-              } else if is_active() {
-                p.text_selected(under=p.bg_elevated)
-              } else {
-                p.text_muted
-              }
-            },
-            layout={ ..@engine.LayoutStyle::default(), flex_shrink: 0.0, },
-          )
-          self.driver.set_ax_hidden(label, true) |> ignore
-          self.driver.set_ax_hidden(detail, true) |> ignore
+          if options.bind(o => o.row) is Some(draw) {
+            self.option_drawing(
+              row_scope,
+              item,
+              () => entry().map(o => o.id.to_uint64()),
+              (s, p, k) => {
+                draw(s, p, k.to_uint(), is_active, () => {
+                  info().checked is (Some(Check(On)) | Some(Radio(true)))
+                })
+              },
+            )
+          } else {
+            let label = self.add_text(
+              row_scope,
+              item,
+              0UL,
+              () => {
+                match entry() {
+                  Some(it) =>
+                    if details is None {
+                      it.title
+                    } else {
+                      command_mark(info().checked) + it.title
+                    }
+                  None => ""
+                }
+              },
+              size=m => m.font_size_pt,
+              color=p => {
+                if !info().enabled {
+                  p.text_disabled
+                } else if is_active() {
+                  p.text_selected(under=p.bg_elevated)
+                } else {
+                  p.text_primary
+                }
+              },
+              layout={
+                ..@engine.LayoutStyle::default(),
+                flex_grow: 1.0,
+                flex_shrink: 1.0,
+                overflow: Clip,
+              },
+            )
+            let detail = self.add_text(
+              row_scope,
+              item,
+              0UL,
+              () => {
+                match entry() {
+                  Some(it) =>
+                    if it.shortcut_label.is_empty() {
+                      it.subtitle
+                    } else if self.driver.direction(row_scope) is Rtl {
+                      ltr_literal(it.shortcut_label)
+                    } else {
+                      it.shortcut_label
+                    }
+                  None => ""
+                }
+              },
+              size=m => m.label_size_pt,
+              color=p => {
+                if !info().enabled {
+                  p.text_disabled
+                } else if is_active() {
+                  p.text_selected(under=p.bg_elevated)
+                } else {
+                  p.text_muted
+                }
+              },
+              layout={ ..@engine.LayoutStyle::default(), flex_shrink: 0.0, },
+            )
+            self.driver.set_ax_hidden(label, true) |> ignore
+            self.driver.set_ax_hidden(detail, true) |> ignore
+          }
           row_scope.effect(() => {
             let name = match entry() {
               Some(it) =>
@@ -838,7 +852,7 @@ pub fn Ui::command_palette(
           match details {
             None => item
             Some(read) =>
-              self.group_row(row_scope, item, () => {
+              self.group_row(row_scope, item, options.bind(o => o.header), () => {
                 guard (
                     external is Some(_) ||
                     trim_spaces(committed.get()).is_empty()

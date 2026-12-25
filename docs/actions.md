@@ -47,6 +47,8 @@ let command = @widgets.CommandItem::new(12U, "跳转", shortcut_label=hint)
 
 应用自行检索时，传入 `CommandOptions::new(searching=() => busy.get())`，读取 `model.get().query` 发起检索。等待期间保留上一批结果，完成后按 `items` 原顺序显示，保留仍存在的活动 ID。应用负责丢弃过期响应。
 
+`CommandOptions::new(row_height=52, row=..., header=...)` 的[绘制约定](headless.md#搜索和选择)与选择器相同。行键是命令 ID，`active()` 表示当前高亮，`selected()` 表示勾选或单选选中。只绘制图文，行内按钮不可达。检索和读屏仍使用命令标题。
+
 ## 按窗口注册扩展
 
 [Studio 的实现](../apps/studio/extensions.mbt)把项目、编辑器和控制台分别注册到一个

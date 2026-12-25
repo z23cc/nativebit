@@ -383,7 +383,7 @@ pub(all) struct CommandMatch {
 }
 
 type CommandOptions
-pub fn CommandOptions::new(details? : (UInt32) -> CommandDetails, searching? : () -> Bool) -> Self
+pub fn CommandOptions::new(details? : (UInt32) -> CommandDetails, searching? : () -> Bool, row_height? : Float, row? : (@signal.Scope, @signal.NodeHandle, UInt32, () -> Bool, () -> Bool) -> Unit, header? : (@signal.Scope, @signal.NodeHandle, () -> String) -> Unit) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum CommandPaletteEvent {
@@ -1168,7 +1168,7 @@ pub(all) enum SelectOutcome {
 }
 
 type SelectParts
-pub fn SelectParts::new(group? : (UInt64) -> String, before? : (@signal.Scope, @signal.NodeHandle) -> Unit, above? : (@signal.Scope, @signal.NodeHandle) -> Unit, below? : (@signal.Scope, @signal.NodeHandle) -> Unit, clear? : () -> Unit) -> Self
+pub fn SelectParts::new(group? : (UInt64) -> String, before? : (@signal.Scope, @signal.NodeHandle) -> Unit, above? : (@signal.Scope, @signal.NodeHandle) -> Unit, below? : (@signal.Scope, @signal.NodeHandle) -> Unit, clear? : () -> Unit, row_height? : Float, row? : (@signal.Scope, @signal.NodeHandle, UInt64, () -> Bool, () -> Bool) -> Unit, header? : (@signal.Scope, @signal.NodeHandle, () -> String) -> Unit, tag? : (@signal.Scope, @signal.NodeHandle, UInt64) -> Unit) -> Self
 
 pub struct Selectable {
   node : @signal.NodeHandle

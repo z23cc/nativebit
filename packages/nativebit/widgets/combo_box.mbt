@@ -326,7 +326,10 @@ fn Ui::combo_popup(
           }) +
           (if parts.below is Some(_) { field_h + m.padding_pt } else { 0 })
         ((room - chrome - extra).to_double() /
-        (m.row_h_pt + (if parts.group is Some(_) { 22 } else { 0 })))
+        (
+          option_height(parts.row_height, m.row_h_pt).to_double() +
+          (if parts.group is Some(_) { 22 } else { 0 })
+        ))
         .to_int()
         .clamp(min=1, max=rows)
       }
@@ -539,7 +542,8 @@ fn Ui::combo_popup(
       ..@engine.LayoutStyle::default().with_h(
         Pt(
           Float::from_double(
-            self.metrics.get().row_h_pt * count.to_double() +
+            option_height(parts.row_height, self.metrics.get().row_h_pt).to_double() *
+            count.to_double() +
             22.0 * headings.to_double(),
           ),
         ),
@@ -608,7 +612,7 @@ fn Ui::combo_row(
     let m = self.metrics.get()
     {
       ..@engine.LayoutStyle::default().with_h(
-        Pt(Float::from_double(m.row_h_pt)),
+        Pt(option_height(parts.row_height, m.row_h_pt)),
       ),
       direction: Row,
       align_items: Center,
@@ -656,31 +660,37 @@ fn Ui::combo_row(
     }
   })
   |> ignore
-  let text = self.add_text(
-    sc,
-    item,
-    0UL,
-    name,
-    size=m => m.font_size_pt,
-    color=p => if disabled() { p.text_disabled } else { p.text_primary },
-    layout={
-      ..@engine.LayoutStyle::default(),
-      flex_grow: 1.0,
-      flex_shrink: 1.0,
-      overflow: Clip,
-    },
-  )
-  let mark = self.add_text(
-    sc,
-    item,
-    0UL,
-    () => if is_selected() { "✓" } else { "" },
-    size=m => m.font_size_pt,
-    color=p => if disabled() { p.text_disabled } else { p.accent },
-    layout={ ..@engine.LayoutStyle::default(), flex_shrink: 0.0, },
-  )
-  self.driver.set_ax_hidden(text, true) |> ignore
-  self.driver.set_ax_hidden(mark, true) |> ignore
+  if parts.row is Some(draw) {
+    self.option_drawing(sc, item, () => entry().map(o => o.key), (s, p, k) => {
+      draw(s, p, k, is_active, is_selected)
+    })
+  } else {
+    let text = self.add_text(
+      sc,
+      item,
+      0UL,
+      name,
+      size=m => m.font_size_pt,
+      color=p => if disabled() { p.text_disabled } else { p.text_primary },
+      layout={
+        ..@engine.LayoutStyle::default(),
+        flex_grow: 1.0,
+        flex_shrink: 1.0,
+        overflow: Clip,
+      },
+    )
+    let mark = self.add_text(
+      sc,
+      item,
+      0UL,
+      () => if is_selected() { "✓" } else { "" },
+      size=m => m.font_size_pt,
+      color=p => if disabled() { p.text_disabled } else { p.accent },
+      layout={ ..@engine.LayoutStyle::default(), flex_shrink: 0.0, },
+    )
+    self.driver.set_ax_hidden(text, true) |> ignore
+    self.driver.set_ax_hidden(mark, true) |> ignore
+  }
   self.bind_ax_label(sc, item, () => {
     match (parts.group, entry()) {
       (Some(group), Some(opt)) => grouped_name(group(opt.key), opt.label)

@@ -162,6 +162,64 @@ fn pickers_page(
       }
     },
   )
+  d.section(sc, page, "Contacts", "Search by name or choose a teammate.", body => {
+    let ui = d.ui
+    let contacts = [
+      ("Mina Park", "Product designer"),
+      ("Leo Martin", "Illustrator"),
+      ("Ada Chen", "iOS engineer"),
+      ("Theo Diaz", "Web engineer"),
+    ]
+    let value = sc.signal(1UL)
+    let people = contacts.mapi((i, c) => {
+      @widgets.SelectOption::new(i.to_uint64(), c.0)
+    })
+    let parts = @widgets.SelectParts::new(
+      row_height=52,
+      group=k => if k < 2UL { "Design" } else { "Engineering" },
+      header=(s, p, name) => {
+        ui.text(s, p, name, size=12, color=c => c.text_muted) |> ignore
+      },
+      row=(s, p, k, active, selected) => {
+        let (name, role) = contacts[k.to_int()]
+        ui.avatar(s, p, () => name, size_pt=34, image=() => {
+          sceneries[k.to_int()].source(160, 112)
+        })
+        |> ignore
+        let col = ui.column(s, p, gap=2)
+        ui.text(s, col, () => name, size=14, color=c => {
+          if active() {
+            c.accent
+          } else {
+            c.text_primary
+          }
+        })
+        |> ignore
+        ui.text(s, col, () => role, size=12, color=c => c.text_muted) |> ignore
+        ui.spacer(s, p) |> ignore
+        ui.text(s, p, () => if selected() { "✓" } else { "" }, size=14, color=c => {
+          c.accent
+        })
+        |> ignore
+      },
+    )
+    ui.combo_box(
+      sc,
+      body,
+      53020UL,
+      "Teammate",
+      () => people,
+      () => value.get(),
+      k => value.set(k),
+      sc.signal({
+        ..@widgets.SelectModel::closed(),
+        open: d.open == "contacts",
+      }),
+      parts~,
+      width=260,
+    )
+    |> ignore
+  })
   emoji_section(d, sc, page)
   wheel_section(d, sc, page)
   pad_section(d, sc, page)

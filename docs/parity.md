@@ -40,6 +40,7 @@
 | Web 表单、链接与粘贴 | 有 | [connectPage](../platform/web/WEB_ABI.md#表单链接和粘贴按钮) 与共享 `signal_page.Port` 的 `field_purpose`、`link_address` 和 `read_paste`，支持密码管理器、键盘类型、浏览器链接操作和点击读取文本 |
 | 输入框（Input、Textarea） | 有 | `text_input` 默认支持撤销和重做。对返回的节点调用 `placeholder` 设置占位文字和颜色，`field_colors` 设置光标和选区颜色，`grow_lines` 限制多行输入框的最小和最大行数。到达上限后滚动显示光标，拖选越过边缘会继续滚动。桌面和 Web 可选[拼写检查](#拼写检查) |
 | Select、Combobox | 有 | `select` 展开后输入连续字符按前缀定位，跳过禁用项，确认才提交。关闭时保留快捷键。与 `combo_box`、`multi_select` 共用 `SelectParts`，支持分组、固定上下栏、前置节点和清空按钮（触发器上按主修饰键 + Backspace）。上下栏可用 Tab 到达，Esc 关闭 |
+| 自绘选项 | 有 | 选择器和命令面板支持自绘行、组标题和统一行高，多选支持自绘标签。保留原标签检索和读屏，行内仅放图文 |
 | 键位和键义 | 有 | [键位与字符](images.md#键位和键义)，保留左右修饰键、小键盘和长按信息 |
 | 触觉反馈 | 有 | macOS 下 `driver.haptic(Alignment)`、`LevelChange`、`Generic` 请求系统反馈。返回 true 表示已请求，实际反馈取决于设备和设置，其他平台返回 false。`slider` 和 `range_slider` 拖过步进刻度、`split_pane` 拖到边界时可用 `haptics=true` 开启 |
 | 游戏手柄 | 有 | [标准布局、焦点和振动](system.md#游戏手柄)，仅前台订阅时读取 |

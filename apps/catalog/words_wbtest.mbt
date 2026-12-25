@@ -384,8 +384,10 @@ test "only application text remains in Latin script across the catalog" {
       #|Meeting
       #|Objects
       #|Symbols
+      #|Contacts
       #|Keywords
       #|PIN ○○○○
+      #|Teammate
       #|Add emoji
       #|Keyword 1
       #|Keyword 2
@@ -399,6 +401,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Swipe row
       #|zany face
       #|Activities
+      #|Leo Martin
       #|Mon, 09:30
       #|thumbs up,
       #|Appointment
@@ -447,6 +450,7 @@ test "only application text remains in Latin script across the catalog" {
       #|smiling face with smiling eyes
       #|Design review moved to Thursday
       #|grinning face with smiling eyes
+      #|Search by name or choose a teammate.
       #|Lisbon, Porto, Coimbra, Braga, Aveiro
       #|Choose a city. Clear with ⌘ Backspace.
       #|Press a month title to browse months and years.

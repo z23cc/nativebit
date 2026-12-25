@@ -11,6 +11,7 @@ fn Ui::tag_box(
   removable : () -> Bool,
   enabled : () -> Bool,
   focusable : Bool,
+  drawing? : (@signal.Scope, @signal.NodeHandle) -> Unit,
 ) -> @signal.NodeHandle {
   let node = self.new_box(sc, key)
   node.bind_layout(() => {
@@ -33,9 +34,16 @@ fn Ui::tag_box(
   node.bind_paint(() => {
     Some(style(self.palette.get()).paint(self.metrics.get().radius(Sm)))
   })
-  let text = self.add_text(sc, node, 0UL, label, size=m => m.label_size_pt, color=p => {
-    style(p).foreground
-  })
+  let text = if drawing is Some(draw) {
+    let box = self.add_box(sc, node, 0UL)
+    self.driver.set_ax_hidden(box, true) |> ignore
+    draw(sc, box)
+    box
+  } else {
+    self.add_text(sc, node, 0UL, label, size=m => m.label_size_pt, color=p => {
+      style(p).foreground
+    })
+  }
   if on_remove is Some(remove) {
     let can = () => enabled() && removable()
     @signal.show_in(sc, node, removable, child => {
@@ -608,6 +616,7 @@ pub fn Ui::multi_select(
       () => removable(k),
       enabled,
       false,
+      drawing?=parts.tag.map(draw => (s, p) => draw(s, p, k)),
     )
     self.track_width(chip_widths, chip_slots, k, node)
     node

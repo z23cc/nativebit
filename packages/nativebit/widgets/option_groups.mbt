@@ -3,6 +3,7 @@ fn Ui::group_row(
   self : Ui,
   sc : @signal.Scope,
   item : @signal.NodeHandle,
+  header : ((@signal.Scope, @signal.NodeHandle, () -> String) -> Unit)?,
   heading : () -> String,
 ) -> @signal.NodeHandle {
   let box = self.new_box(sc, 0UL, layout={
@@ -11,6 +12,15 @@ fn Ui::group_row(
     flex_shrink: 0,
   })
   @signal.show_in(sc, box, () => !heading().is_empty(), s => {
+    if header is Some(build) {
+      let holder = self.new_box(s, 0UL, layout={
+        ..@engine.LayoutStyle::default().with_h(Pt(22)),
+        overflow: Clip,
+      })
+      self.driver.set_ax_hidden(holder, true) |> ignore
+      build(s, holder, heading)
+      return holder
+    }
     let text = self.new_text(
       s,
       0UL,
@@ -60,6 +70,9 @@ pub fn CommandDetails::new(
 
 ///|
 struct CommandOptions {
+  row_height : Float?
+  row : ((@signal.Scope, @signal.NodeHandle, UInt32, () -> Bool, () -> Bool) -> Unit)?
+  header : ((@signal.Scope, @signal.NodeHandle, () -> String) -> Unit)?
   details : (UInt32) -> CommandDetails
   searching : (() -> Bool)?
 }
@@ -69,8 +82,11 @@ struct CommandOptions {
 pub fn CommandOptions::new(
   details~ : (UInt32) -> CommandDetails = _ => CommandDetails::new(),
   searching? : () -> Bool,
+  row_height? : Float,
+  row? : (@signal.Scope, @signal.NodeHandle, UInt32, () -> Bool, () -> Bool) -> Unit,
+  header? : (@signal.Scope, @signal.NodeHandle, () -> String) -> Unit,
 ) -> CommandOptions {
-  { details, searching, }
+  { row_height, row, header, details, searching, }
 }
 
 ///|
@@ -107,6 +123,10 @@ fn command_mark(mark : MenuMark?) -> String {
 
 ///|
 struct SelectParts {
+  row_height : Float?
+  row : ((@signal.Scope, @signal.NodeHandle, UInt64, () -> Bool, () -> Bool) -> Unit)?
+  header : ((@signal.Scope, @signal.NodeHandle, () -> String) -> Unit)?
+  tag : ((@signal.Scope, @signal.NodeHandle, UInt64) -> Unit)?
   group : ((UInt64) -> String)?
   before : ((@signal.Scope, @signal.NodeHandle) -> Unit)?
   above : ((@signal.Scope, @signal.NodeHandle) -> Unit)?
@@ -123,8 +143,12 @@ pub fn SelectParts::new(
   above? : (@signal.Scope, @signal.NodeHandle) -> Unit,
   below? : (@signal.Scope, @signal.NodeHandle) -> Unit,
   clear? : () -> Unit,
+  row_height? : Float,
+  row? : (@signal.Scope, @signal.NodeHandle, UInt64, () -> Bool, () -> Bool) -> Unit,
+  header? : (@signal.Scope, @signal.NodeHandle, () -> String) -> Unit,
+  tag? : (@signal.Scope, @signal.NodeHandle, UInt64) -> Unit,
 ) -> SelectParts {
-  { group, before, above, below, clear, }
+  { row_height, row, header, tag, group, before, above, below, clear, }
 }
 
 ///|
@@ -181,7 +205,7 @@ fn Ui::option_row(
 ) -> @signal.NodeHandle {
   guard parts.group is Some(group) else { return item }
   let at = (i : Int32) => options().get(i).map_or("", o => group(o.key))
-  self.group_row(sc, item, () => {
+  self.group_row(sc, item, parts.header, () => {
     let i = row()
     let name = at(i)
     if i == top() || name != at(i - 1) {
@@ -190,4 +214,47 @@ fn Ui::option_row(
       ""
     }
   })
+}
+
+///|
+fn option_height(height : Float?, fallback : Double) -> Float {
+  match height {
+    Some(h) if h.is_finite() && h >= 1 => h
+    _ => Float::from_double(fallback)
+  }
+}
+
+///|
+/// A recycled slot can switch records on search or paging. Keep the drawing
+/// keyed to the record while its highlight and selection change in place.
+fn Ui::option_drawing(
+  self : Ui,
+  sc : @signal.Scope,
+  item : @signal.NodeHandle,
+  key : () -> UInt64?,
+  build : (@signal.Scope, @signal.NodeHandle, UInt64) -> Unit,
+) -> Unit {
+  @signal.for_each_in(
+    sc,
+    item,
+    () => {
+      match key() {
+        Some(k) => [k]
+        None => []
+      }
+    },
+    (s, k) => {
+      let box = self.new_box(s, 0UL, layout={
+        ..@engine.LayoutStyle::default(),
+        direction: Row,
+        align_items: Center,
+        gap: 8,
+        flex_grow: 1,
+        overflow: Clip,
+      })
+      self.driver.set_ax_hidden(box, true) |> ignore
+      build(s, box, k)
+      box
+    },
+  )
 }

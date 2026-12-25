@@ -398,6 +398,35 @@ fn state_of(
 }
 
 ///|
+/// Some places for `replace_each`, in blocks and in cells.
+fn random_words(dice : Dice, editor : Editor) -> Array[(Pos, Pos, String)] {
+  let out = []
+  let add = (text : UInt64, inlines : Inlines) => {
+    let mut from = 0
+    while from < inlines.length() {
+      let to = @graphemes.next_boundary(inlines.text(), from)
+      if dice.below(3) == 0 {
+        let word = if dice.below(3) == 0 { "" } else { dice.word() }
+        out.push(({ text, offset: from, }, { text, offset: to, }, word))
+      }
+      from = to
+    }
+  }
+  for block in editor.blocks.list {
+    if block.body is Table(table) {
+      for r, row in table.rows {
+        for c, text in row.texts {
+          add(table.cell(r, c), text)
+        }
+      }
+    } else if block.body.inlines() is Some(text) {
+      add(block.id, text)
+    }
+  }
+  out
+}
+
+///|
 test "no random step makes an edit under the lock" {
   let mut composed = 0
   let mut selected = 0
@@ -431,7 +460,12 @@ test "no random step makes an edit under the lock" {
         3 => editor.cancel()
         4 => editor.compose(dice.word(), caret=(0, 0), at_ms=0UL)
         5 => editor.insert(dice.word(), range~, at_ms=0UL)
-        6 => editor.replace([range], dice.word(), at_ms=0UL)
+        6 =>
+          if dice.below(2) == 0 {
+            editor.replace([range], dice.word(), at_ms=0UL)
+          } else {
+            editor.replace_each(random_words(dice, editor), at_ms=0UL)
+          }
         7 => editor.run(command, range~, at_ms=0UL)
         _ => {
           let update = editor.run(command, at_ms=0UL)
@@ -482,7 +516,8 @@ test "thousands of random commands" {
       let entries = editor.undos.length()
       let before = (was.0, was.1)
       let update = match dice.below(12) {
-        0 | 1 | 2 => editor.insert(dice.word(), at_ms~)
+        0 | 1 => editor.insert(dice.word(), at_ms~)
+        2 => editor.replace_each(random_words(dice, editor), at_ms~)
         3 => {
           let range = (dice.pos(editor.blocks), dice.pos(editor.blocks))
           editor.insert(dice.word(), range~, at_ms~)

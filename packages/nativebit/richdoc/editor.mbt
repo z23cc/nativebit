@@ -887,6 +887,31 @@ pub fn Editor::replace(
 }
 
 ///|
+/// Puts a text of its own in for each of `places`, which are in the order of the document and each
+/// within one text. It has the style and the link of the first character that it is for. All of it is
+/// one step of the history, and an edit for each place, so what a peer writes between them stays. A
+/// composition ends first, with what it has.
+pub fn Editor::replace_each(
+  self : Editor,
+  places : Array[(Pos, Pos, String)],
+  at_ms~ : UInt64,
+) -> Update? {
+  self.begin()
+  let done = self.step(Other, at_ms, () => {
+    // The last one first, so that the others are where they were.
+    for place in places.rev_iter() {
+      let (from, to, text) = place
+      guard from.text == to.text && self.blocks.text(from.text) is Some(was) else {
+        raise Refused
+      }
+      let style = was.style_at(from.offset).unwrap_or(plain_style)
+      self.edit(At(from), At(to), Slice::text(from_clean(clean(text), style)))
+    }
+  })
+  self.finish(done)
+}
+
+///|
 /// See `replace`. Where the text starts, and its style.
 fn Editor::put_in(
   self : Editor,

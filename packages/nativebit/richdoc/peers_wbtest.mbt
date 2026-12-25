@@ -341,6 +341,56 @@ test "an undo of a wrap leaves all that a peer wrote, and a redo wraps it" {
 }
 
 ///|
+test "many places get their texts in one step, whatever a peer writes between them" {
+  let html = "<p>on<b>e t</b>wo <a href='https://a.b'>one</a>.</p><pre>one</pre><table><tr><td><i>one</i></td><td>x</td></tr></table>"
+  let document = read_html(html).document
+  let pair = {
+    a: Editor::new(document, site=1U),
+    b: Editor::new(document, site=2U),
+  }
+  let (text, code) = (document.blocks[0].id, document.blocks[1].id)
+  guard document.blocks[2].body is Table(table) else { fail("no table") }
+  let place = (text : UInt64, from : Int32, to : Int32, word : String) => {
+    let place : (Pos, Pos, String) = (
+      { text, offset: from, },
+      { text, offset: to, },
+      word,
+    )
+    place
+  }
+  let places = [
+    place(text, 0, 3, "1"),
+    place(text, 8, 11, "un"),
+    place(code, 0, 3, "1"),
+    place(table.cell(0, 0), 0, 3, ""),
+  ]
+  assert_true(
+    pair.go(true, editor => editor.replace_each(places, at_ms=0UL)) is Some(_),
+  )
+  let texts = pair.b.text(text).unwrap()
+  assert_eq(texts.text(), "1 two un.")
+  assert_eq([0, 1].map(i => texts.style_at(i).unwrap().bold), [false, true])
+  assert_eq([5, 6, 7, 8].map(i => texts.style_at(i).unwrap().link is Some(_)), [
+    false, true, true, false,
+  ])
+  assert_eq(pair.b.text(code).unwrap().text(), "1")
+  assert_eq(pair.b.text(table.cell(0, 0)).unwrap().text(), "")
+  pair.b.select({ text, offset: 3, }, { text, offset: 3, })
+  pair.typed(false, "X")
+  assert_eq(pair.b.text(text).unwrap().text(), "1 tXwo un.")
+  let written = pair.a.document()
+  pair.undo()
+  assert_eq(pair.b.text(text).unwrap().text(), "one tXwo one.")
+  assert_true(!pair.a.can_undo())
+  ignore(pair.go(true, editor => editor.redo()))
+  assert_eq(pair.b.document(), written)
+  // A place that is not there any more refuses all of them.
+  assert_true(
+    pair.a.replace_each([place(9999UL, 0, 1, "y")], at_ms=0UL) is None,
+  )
+}
+
+///|
 test "no id comes twice, and there is a last one" {
   let ids = (document : Document) => document.blocks.map(block => block.id)
   let document = Document::new([

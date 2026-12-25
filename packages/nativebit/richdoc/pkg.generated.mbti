@@ -171,6 +171,7 @@ pub fn Editor::new(Document, site? : UInt32, input_rules? : Bool) -> Self
 pub fn Editor::outline(Self, Int32, Int32) -> Array[Array[OutlineLevel]]
 pub fn Editor::redo(Self) -> Update?
 pub fn Editor::replace(Self, Array[(Pos, Pos)], String, compose? : (Int32, Int32), at_ms~ : UInt64) -> Update?
+pub fn Editor::replace_each(Self, Array[(Pos, Pos, String)], at_ms~ : UInt64) -> Update?
 pub fn Editor::run(Self, Command, range? : (Pos, Pos), at_ms~ : UInt64) -> Update?
 pub fn Editor::select(Self, Pos, Pos) -> Unit
 pub fn Editor::selected_in(Self, UInt64) -> (Int32, Int32)?

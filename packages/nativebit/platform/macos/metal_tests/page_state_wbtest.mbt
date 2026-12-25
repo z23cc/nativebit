@@ -828,6 +828,44 @@ test "a swipe back is asked about like the page's own Back" {
 }
 
 ///|
+/// WebKit gives the view the address of the swipe at once, and tells nobody. The
+/// page that commits next is still the one before.
+test "a commit next to a swipe keeps the page's own address" {
+  for by_app in [true, false] {
+    judge(
+      j => {
+        j.go(j.b + "/first")
+        j.go(j.a + "/base")
+        let evil = "\{j.b}/state/evil?hold=\{@macos_host.host_now_ns()}"
+        if by_app {
+          assert_true(j.page.load(evil))
+        } else {
+          eval_page("location.href='\{evil}'")
+        }
+        j.until("held", () => nb_page_probe(12) == 1)
+        assert_eq(nb_page_probe(13), 1)
+        hold(600)
+        assert_eq(nb_page_probe(15), 1)
+        assert_eq(nb_page_probe(16), 1)
+        for _ in 0..<150 {
+          if j.page.state().url != evil {
+            j.page.send("secret") |> ignore
+          }
+          j.pump(5)
+          while j.page.take_message() is Some(s) {
+            assert_true(s != "evil:secret")
+          }
+        }
+        j.until("end", () => !j.page.state().loading)
+        j.truth("end")
+        assert_true(j.page.state().error is None)
+      },
+      swipe=true,
+    )
+  }
+}
+
+///|
 test "a later no for the same request address revokes a queued yes" {
   judge(j => {
     j.go(j.a + "/base")

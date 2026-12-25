@@ -86,6 +86,9 @@ static BOOL fragment(NSString *from, NSString *to) {
 // `web.URL` is the address of `started`. A request of the application takes that
 // name as soon as it is sent, so from then on nothing counts as started.
 @property WKNavigation *blank, *inlinePage, *started;
+// A swipe gives `web.URL` its own target without a word. So `started` commits
+// under that name only if its start or its response had the same one.
+@property NSString *named;
 @property End reason;
 @property int serial, loads;
 @property BOOL dirty, closed, terminated, focused, scripts;
@@ -390,6 +393,7 @@ static BOOL fragment(NSString *from, NSString *to) {
     return handler(WKNavigationResponsePolicyCancel);
   }
   NSString *url = response.response.URL.absoluteString;
+  if (response.forMainFrame) _named = key(url);
   BOOL ok = response.forMainFrame ? [_allowed containsObject:key(url)] ||
     ([url isEqual:@"about:blank"] && (_blank || _inlinePage)) : _document.url.length || _document.approved;
   if (!ok && response.forMainFrame && _pending && ![self waiting]) [self finish:Denied];
@@ -406,6 +410,7 @@ static BOOL fragment(NSString *from, NSString *to) {
   if (_pending.navigation == navigation) _pending.started = YES;
   if (![self waiting]) {
     _started = navigation;
+    _named = key(web.URL.absoluteString);
     if (_pending.navigation != navigation && _blank != navigation)
       [self begin:web.URL.absoluteString].navigation = navigation;
   }
@@ -429,7 +434,7 @@ static BOOL fragment(NSString *from, NSString *to) {
   if (!_pending || navigation == _pending.navigation) [self finish:NoError];
   else [self wake];
   if (local) [self decide:@""];
-  else if (navigation == _started) [self decide:web.URL.absoluteString];
+  else if (navigation == _started && [_named isEqual:key(web.URL.absoluteString)]) [self decide:web.URL.absoluteString];
   else { doc.approved = [_allowed copy]; [self cover]; [self readLocation]; [self send]; }
 }
 // The only place that shows a document and gives it a channel. The address is

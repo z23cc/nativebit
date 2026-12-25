@@ -193,6 +193,9 @@ def main():
         base = f"https://127.0.0.1:{remote.server_port}"
         if args.mac or args.state_only:
             subprocess.run(["bash", "scripts/build_macos_host.sh"], check=True)
+            # moon does not see a new host library, and would run the old program again.
+            for old in (ROOT / "_build/native").rglob("metal_tests*.exe"):
+                old.unlink()
             subprocess.run(
                 ["moon", "test", "--target", "native", "-v",
                  "packages/nativebit/platform/macos/metal_tests/page_state_wbtest.mbt"],

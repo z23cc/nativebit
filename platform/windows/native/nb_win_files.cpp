@@ -65,13 +65,13 @@ static int link_target(const Path &p, Text &out) {
   memcpy(field,data.data()+8,sizeof field);
   // Placeholders of cloud folders and app aliases are reparse points too.
   if (tag != IO_REPARSE_TAG_SYMLINK && tag != IO_REPARSE_TAG_MOUNT_POINT) return -1;
-  const size_t names = tag == IO_REPARSE_TAG_SYMLINK ? 20 : 16;
-  const bool print = field[3] != 0;
-  const size_t at = names + field[print ? 2 : 0], size = field[print ? 3 : 1];
+  // The system follows the substitute name. The print name is only for show and can say anything.
+  const size_t at = (tag == IO_REPARSE_TAG_SYMLINK ? 20 : 16) + field[0], size = field[1];
   if (at + size > n) return -11;
   out.resize(size/2);
   memcpy(out.data(),data.data()+at,out.size()*2);
-  if (!print && out.compare(0,4,u"\\??\\") == 0) out.erase(0,4);
+  if (out.compare(0,8,u"\\??\\UNC\\") == 0) out.replace(0,8,u"\\\\");
+  else if (out.compare(0,4,u"\\??\\") == 0) out.erase(0,4);
   return 0;
 }
 static void replace(const Path &p, const std::string &data) {

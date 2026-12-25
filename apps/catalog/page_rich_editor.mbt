@@ -488,8 +488,11 @@ fn rich_editor_page(
         let find = @widgets.RichFind::new(editor, sc)
         find.find_options(ignore_case=true)
         find.query_buffer().set_text("box") |> ignore
-        ui.button(sc, d.line(sc, body), 4080UL, () => "Find", () => find.open())
-        |> ignore
+        let line = d.line(sc, body)
+        ui.button(sc, line, 4080UL, () => "Find", () => find.open()) |> ignore
+        d.note(sc, line, () => {
+          "\{editor.characters()} characters, \{editor.words()} words"
+        })
         let slot = ui.column(sc, body)
         ui.rich_find(sc, slot, 4081UL, find)
         ui.rich_editor(

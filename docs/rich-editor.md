@@ -26,7 +26,7 @@ ui.rich_editor(
 
 编辑器自己滚动，只创建屏幕附近的块。高度由 `height` 决定；传入 `max_height` 后，高度随文档从 `height` 增加到 `max_height`，内容减少时再缩回，表格、图片和展开的折叠块都按实际高度计算。`rich_lines(n)` 给出容纳 n 行正文的高度，例如 `height=() => rich_lines(4), max_height=() => rich_lines(12)`，改过 `padding` 时也要传给它。
 
-一个 `RichEditor` 同时只能有一个界面。`apps/catalog` 的“Rich editor”页有完整文档、表格、折叠块、带查找的便笺、空文档和一万个块的长文档六个示例。
+一个 `RichEditor` 同时只能有一个界面。`apps/catalog` 的“Rich editor”页有完整文档、表格、折叠块、带查找和字数的便笺、空文档和一万个块的长文档六个示例。
 
 | 参数 | 用途 |
 |---|---|
@@ -154,6 +154,20 @@ ui.rich_editor(sc, parent, 60UL, editor, height=() => 480.0) |> ignore
 - 正则表达式有长度和计算量限制，超出时 `find_error()` 为 `Search limit`，没有匹配，换一个查找内容后重新计算。
 
 不需要查找栏时，用 `query_buffer()`、`find_options`、`find_next()`、`replace_all()` 和 `match_count()` 自己做界面。
+
+## 字数
+
+`editor.characters()` 和 `editor.words()` 是响应式读取，可以直接显示在编辑器旁边：
+
+```moonbit
+ui.text(sc, parent, () => "\{editor.characters()} characters") |> ignore
+```
+
+- 字符按读者看到的计算，一个家庭表情算一个。`characters(utf16=true)` 返回字符串长度，可与服务端的长度限制比较。块内换行和提及等行内元素各算一个字符，块与块、单元格与单元格之间不算。
+- 含有字母或数字的一段连续文字算一个词，`don't` 和 `3.14` 各算一个。中文和日文每个字算一个词，与光标按词移动的步子一致。
+- 输入法尚未确认的文字也计算在内。
+
+第一次读取时统计整个文档，之后只重新统计改动过的段落或单元格。编辑器不限制字数，需要上限时由应用比较并提示。
 
 ## 保存与协作
 

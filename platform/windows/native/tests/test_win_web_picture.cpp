@@ -78,6 +78,23 @@ static void observe(NbWeb& page) {
     if (p->doc.url==waiting) { ++wrong; printf("FALSE ADDRESS after a change in the document %ls\n",waiting.c_str()); }
     return S_OK;
   }).Get(),&t);
+  page.web->add_DownloadStarting(nb_handler<ICoreWebView2DownloadStartingEventHandler>([](auto*,auto* event) {
+    ComPtr<ICoreWebView2DownloadOperation> op;
+    LPWSTR raw=nullptr;
+    event->get_DownloadOperation(&op);
+    event->get_ResultFilePath(&raw);
+    INT64 bytes=0;
+    op->get_BytesReceived(&bytes);
+    printf("DOWNLOAD op=%p bytes=%lld path=%ls\n",static_cast<void*>(op.Get()),bytes,nb_string(raw).c_str());
+    fflush(stdout);
+    return S_OK;
+  }).Get(),&t);
+  page.web->add_PermissionRequested(nb_handler<ICoreWebView2PermissionRequestedEventHandler>([](auto*,auto* event) {
+    COREWEBVIEW2_PERMISSION_KIND kind{};
+    event->get_PermissionKind(&kind);
+    printf("PERMISSION %d\n",int(kind));
+    return S_OK;
+  }).Get(),&t);
   page.web->add_NavigationCompleted(nb_handler<ICoreWebView2NavigationCompletedEventHandler>([](auto*,auto* event) {
     UINT64 id=0;
     COREWEBVIEW2_WEB_ERROR_STATUS failure{};

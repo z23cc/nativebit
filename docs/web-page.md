@@ -33,6 +33,12 @@ page.load("https://example.org/help") |> ignore
 | `document_messages` | 可显式开启 | 不支持 | 不支持 |
 | `history` | 可后退和前进 | 同 macOS | 不支持 |
 | `private_mode` | 可使用临时会话 | 独立的 InPrivate 会话 | 不支持 |
+| `scripts_off` | `scripts=false` 时页面不运行脚本 | 同 macOS | 同 macOS |
+| `history_swipe` | `swipe=true` 时可轻扫后退和前进 | 同 macOS | 不支持 |
+| `downloads` | 用 `on_download` 接收下载 | 同 macOS | 不支持，沙箱拦下所有下载 |
+
+- `scripts=false` 只关闭网页和子框架自己的脚本，地址核对、遮挡和读屏照常工作。没有脚本就没有消息通道，所以不能与 `messages=true` 同时使用。
+- 轻扫默认关闭。开启后它算页面自己的后退或前进，按 `History` 询问 `allow`，被拒绝时留在原页。应用自己的加载还没开始时，轻扫不会取消它。
 
 ## 开启远程页面前
 
@@ -50,6 +56,41 @@ page.load("https://example.org/help") |> ignore
 - 提交前的取消、拒绝、下载、无内容和加载失败分别报告 `Cancelled`、`Denied`、`Download`、`NoContent` 和 `LoadFailed`。加载失败时，macOS 保留原页，Windows 在 WebView2 提交错误页后改为显示占位，其余情况都保留旧文档。应用可再次调用 `page.load(url)` 重试。若浏览器已经提交未经许可的地址，桌面端会立即遮住页面、暂停媒体并换成空文档。`url` 为空，`Denied` 保留到下一次导航。若另一个请求仍在进行，页面只被遮住，由该请求的文档替换。该请求失败时才换成空文档，`error` 是它自己的原因。macOS 上只有应用自己的请求会继续，页面发起的请求随之停止。Windows 上，已经在进行的页面请求也会继续，但被遮住的页面不能再发起新的主文档请求。弹窗和外部协议分别报告 `Popup`、`External`。授权等待超过 10 秒或加载超过 60 秒会返回 `TimedOut`。迟到的决定无效。进程终止后状态为 `ProcessEnded`，显示占位。需要重试时卸载旧节点并新建页面。
 - `messages=true` 仅限 macOS，只为获准的 HTTPS 主文档开启消息。首段脚本即可调用 `window.nativebit.postMessage("ready")`，无需等待事件。应用读取 `page.take_message()`，用 `page.send("ok")` 发送，页面监听 `message` 的 `data`。同源子框架也能通过父页面的对象发送消息。
 - 仅传字符串，每条至多 16,384 个 UTF-16 单元，页面的隔离环境和应用各自最多缓存 32 条，满时丢弃新消息。隔离环境在转发前检查类型和长度，每次只转发一条，收到宿主的答复后再转发下一条。页面发得更快时，多出的消息在页面进程里丢弃，不占用应用内存。宿主核对主框架、来源和文档代次。只有提交新文档才替换旧通道。卸载、关闭窗口和进程终止时取消未决请求、清空消息。没有运行应用脚本的接口。
+
+## 下载
+
+不传 `on_download` 时，下载一律拒绝并报告 `Download`。传入后，页面每提供一个文件就回调一次，应用决定存到哪里，也可以等保存面板关闭后再答复。
+
+```moonbit
+let page = @signal.WebPage::new(
+  sc, port,
+  allow=(url, _) => url.has_prefix("https://example.org/"),
+  on_download=file => {
+    let spec = @host.FileDialogSpec::new(default_name=file.name)
+    let opened = driver.begin_file_dialog(
+      sc, driver.window_id(), Save, spec,
+      answer => {
+        let saved = answer is Selected([path, ..]) &&
+          file.save(path, overwrite=true)
+        if !saved {
+          file.cancel()
+        }
+      },
+    )
+    if opened is Err(_) {
+      file.cancel()
+    }
+  },
+).unwrap()
+```
+
+- 文件地址和主文档一样要经过 `allow`。带 `download` 属性的链接和子框架里的附件按 `Link` 询问。只支持 HTTPS 地址，网页自己生成的 `blob:` 文件不能下载。Windows 上，WebView2 先发出请求并跟随重定向，再告诉宿主，所以带 `download` 属性的链接只询问最后一个地址，拒绝时请求已经到过服务器。
+- 原来的网页不变。由主文档请求变成的下载仍以 `error = Some(Download)` 结束这次导航，同时回调 `on_download`。
+- `file.name` 只有文件名，已去掉路径、控制字符、开头的点和系统保留名，最长 200 个 UTF-16 单元。`total` 是服务器给出的大小，可能为 `None`。
+- `save` 要求绝对路径。相对路径、文件夹和已存在的文件都返回 `false`，这时可以换个路径再试。保存面板已经问过用户是否替换，所以示例传 `overwrite=true`。
+- `file.state` 依次为 `Asking`、`Running(已收到的字节数)`，最后是 `Done` 或 `Failed(原因)`。内容先写进同一文件夹里以 `.nbpart` 结尾的临时项，收完才改成正式的名字。失败、取消、关闭页面或窗口都会删除它。应用崩溃时它可能留下。应用答复之前，WebView2 把已到的内容放在它自己的数据目录里，不碰用户的“下载”文件夹。
+- 每个页面最多同时有 4 个下载，还没答复的也算在内。用不到的文件请调用 `cancel()`，否则会一直占着名额。
+- 保存的文件带有系统的“来自互联网”标记。macOS 同时记下来源地址，私密会话也一样。Windows 的标记由 WebView2 写入，私密会话不记来源地址。不支持这种标记的磁盘上照常保存，但没有标记。
 
 ## 离线报告
 

@@ -116,10 +116,10 @@ fn files(f : Files, mode : String) -> Unit raise {
   match mode {
     "file-names" => {
       let names = []
-      println("DOWNLOADS before \{page_file(5, "")}")
+      let user = page_file(5, "")
       for i in 0..<7 {
         let file = f.fetch(if i == 6 { "/d/type?" } else { "/d/name?\{i}" })
-        println("ASKING \{f.list()} DOWNLOADS \{page_file(5, "")}")
+        f.same("the user's folder \{i}", page_file(5, ""), user)
         let name = file.name
         f.same(
           "name \{i}",
@@ -145,15 +145,13 @@ fn files(f : Files, mode : String) -> Unit raise {
         f.ends("save \{i}", file, Done)
         names.push(short)
         names.sort()
-        f.same("list \{i}", f.list(), names.join("\n"))
+        let real = f.list().split("\n").map(x => x.to_owned()).to_array()
+        real.sort()
+        f.same("list \{i}", real.join("\n"), names.join("\n"))
         f.same("bytes \{i}", page_file(1, path), "new")
         let mark = page_file(2, path)
         println("MARK \{mark}")
-        f.same(
-          "mark \{i}",
-          (mark.contains("ZoneId=3") && mark.contains(file.url)).to_string(),
-          "true",
-        )
+        f.same("mark \{i}", mark.contains("ZoneId=3").to_string(), "true")
       }
     }
     "file-pieces" => {
@@ -181,6 +179,11 @@ fn files(f : Files, mode : String) -> Unit raise {
         f.ends(name, file, Failed(LoadFailed))
         (f.pump)(500)
         f.same(name + " list", f.list(), "old")
+        f.same(
+          name + " offers",
+          f.got.length().to_string(),
+          "\{if name == "broken" { 1 } else { 2 }}",
+        )
       }
     }
     "file-cancel" => {

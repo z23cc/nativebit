@@ -177,7 +177,7 @@
 | 外部 GPU 帧 | 有 | [`Ui::frames`](video.md#外部帧) 复用视频表面。macOS 接 IOSurface 或 CVPixelBuffer，Windows 接共享 D3D11 纹理，Web 接 VideoFrame 或 ImageBitmap，Linux 只接同上下文的 GLES 3.1 纹理 |
 | 摄像头 | 有 | [`watch_camera`](video.md#摄像头) 列举和监听设备，显式请求权限，视频帧交给 Ui::frames。支持 macOS、Windows、Linux 和 Web |
 | Host view | 有 | [HostViews::host_view](host-views.md) 可嵌入 macOS 的 NSView、Windows 10 及以上的分层子窗口、Linux 的 GTK 控件和 Web 的 DOM 元素。菜单和弹层绘制在上方。视图重叠时下层显示占位 |
-| Web view | 有 | [WebPage](web-page.md) 支持 macOS WKWebView、Windows WebView2 和浏览器沙箱 iframe，见目录第 310 页。浏览器只能批准首地址，消息通道目前仅在 macOS 提供 |
+| Web view | 有 | [WebPage](web-page.md) 支持 macOS WKWebView、Windows WebView2 和浏览器沙箱 iframe，见目录第 310 页。可关闭页面脚本。桌面端可接收[下载](web-page.md#下载)和轻扫后退。浏览器只能批准首地址，消息通道目前仅在 macOS 提供 |
 
 ## 查看组件
 

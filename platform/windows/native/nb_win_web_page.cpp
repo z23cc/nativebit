@@ -158,6 +158,12 @@ HRESULT NbWeb::policy() {
   WV_TRY(settings->put_AreDevToolsEnabled(FALSE));
   WV_TRY(settings->put_AreDefaultScriptDialogsEnabled(FALSE));
   WV_TRY(settings->put_IsBuiltInErrorPageEnabled(FALSE));
+  // Until the app names a place the bytes wait here and not in the folder of the user.
+  ComPtr<ICoreWebView2Profile> profile;
+  LPWSTR raw=nullptr;
+  WV_TRY(web->get_Profile(&profile));
+  WV_TRY(env->get_UserDataFolder(&raw));
+  WV_TRY(profile->put_DefaultDownloadFolderPath((nb_string(raw)+L"\\Downloads").c_str()));
   WV_TRY(web->AddWebResourceRequestedFilterWithRequestSourceKinds(L"*",
     COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_DOCUMENT));
   EventRegistrationToken t{};
@@ -265,7 +271,13 @@ HRESULT NbWeb::policy() {
     p->download(a);
   );
   ON(LaunchingExternalUriScheme,a->put_Cancel(TRUE); p->error=4; p->changed());
-  ON(PermissionRequested,a->put_State(COREWEBVIEW2_PERMISSION_STATE_DENY));
+  ON(PermissionRequested,
+    COREWEBVIEW2_PERMISSION_KIND k{};
+    a->get_PermissionKind(&k);
+    // The second download without a click. The app is asked about each one.
+    const bool ok=(p->options&16) && k==COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS;
+    a->put_State(ok ? COREWEBVIEW2_PERMISSION_STATE_ALLOW : COREWEBVIEW2_PERMISSION_STATE_DENY);
+  );
   ON(ScreenCaptureStarting,a->put_Cancel(TRUE));
   ON(ProcessFailed,
     COREWEBVIEW2_PROCESS_FAILED_KIND k{};

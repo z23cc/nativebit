@@ -7,13 +7,12 @@ struct NbWebFile {
   using W=std::wstring;
   enum Phase { Question, Offer, Asking, Running, Over };
   int id=0, phase=Question, end=-1; // The end is -1 while it runs.
-  W url,path,part;
+  W url,path;
   bool overwrite=false, told=false, leaving=false;
   INT64 bytes=0;
   ComPtr<ICoreWebView2DownloadStartingEventArgs> args;
   ComPtr<ICoreWebView2DownloadOperation> op;
   ComPtr<ICoreWebView2Deferral> token;
-  void sweep() { if (!part.empty()) DeleteFileW(part.c_str()); }
   void refuse() {
     if (!token) return;
     args->put_Cancel(TRUE);
@@ -22,6 +21,7 @@ struct NbWebFile {
   }
   bool save(const W&,bool);
   int place();
+  void fail();
 };
 namespace {
 using W=std::wstring;
@@ -46,41 +46,38 @@ bool NbWebFile::save(const W& text,bool replace) {
   if (phase!=Asking || target.empty()) return false;
   const DWORD kind=GetFileAttributesW(target.c_str());
   if (kind!=INVALID_FILE_ATTRIBUTES && (!replace || (kind&FILE_ATTRIBUTE_DIRECTORY))) return false;
-  HANDLE file=INVALID_HANDLE_VALUE;
-  // One that was left behind by a crash does not block the name.
-  for (int i=0;i<10 && file==INVALID_HANDLE_VALUE;++i) {
-    part=target+L".nbpart"+(i ? std::to_wstring(i) : W{});
-    file=CreateFileW(part.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
-    if (file==INVALID_HANDLE_VALUE && GetLastError()!=ERROR_FILE_EXISTS) break;
-  }
-  if (file==INVALID_HANDLE_VALUE) { part.clear(); return false; }
-  CloseHandle(file);
-  if (FAILED(args->put_ResultFilePath(part.c_str())) || FAILED(token->Complete())) { sweep(); part.clear(); return false; }
+  // WebView2 makes its own file and numbers the name if that one is taken. So this one only
+  // tells whether there can be a file, and is gone at once.
+  const W part=target+L".nbpart";
+  HANDLE file=CreateFileW(part.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_FLAG_DELETE_ON_CLOSE,nullptr);
+  if (file!=INVALID_HANDLE_VALUE) CloseHandle(file);
+  else if (GetLastError()!=ERROR_FILE_EXISTS) return false;
+  if (FAILED(args->put_ResultFilePath(part.c_str())) || FAILED(token->Complete())) return false;
   token.Reset(); args.Reset();
   path=target;
   overwrite=replace;
   phase=Running;
   return true;
 }
-// The file is complete. WebView2 says where it really is.
+// The file is complete and has its mark of the web. WebView2 says where it is.
 int NbWebFile::place() {
   LPWSTR raw=nullptr;
   op->get_ResultFilePath(&raw);
-  const W real=nb_string(raw), mark=real+L":Zone.Identifier";
+  op->get_BytesReceived(&bytes);
+  const W part=nb_string(raw);
   // Chromium can take a body that ends too early for a whole one.
-  if (path.empty() || real.empty() || total(op.Get())>bytes) return 5;
-  HANDLE zone=CreateFileW(mark.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
-  if (zone!=INVALID_HANDLE_VALUE) {
-    std::string text="[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=";
-    for (wchar_t c : url) text+=char(c); // An https address is ASCII.
-    DWORD n=0;
-    WriteFile(zone,(text+"\r\n").data(),DWORD(text.size()+2),&n,nullptr);
-    CloseHandle(zone);
-  }
-  const bool ok=MoveFileExW(real.c_str(),path.c_str(),overwrite ? MOVEFILE_REPLACE_EXISTING : 0)!=0;
-  if (!ok) DeleteFileW(real.c_str());
-  if (real!=part) sweep();
-  return ok ? 0 : 5;
+  if (!path.empty() && total(op.Get())<=bytes &&
+      MoveFileExW(part.c_str(),path.c_str(),overwrite ? MOVEFILE_REPLACE_EXISTING : 0)) return 0;
+  DeleteFileW(part.c_str());
+  return 5;
+}
+void NbWebFile::fail() {
+  phase=Over;
+  end=5;
+  told=false;
+  refuse();
+  // Without this WebView2 keeps the bytes and could go on.
+  if (auto last=std::exchange(op,{})) last->Cancel();
 }
 
 void NbWeb::download(ICoreWebView2DownloadStartingEventArgs* a) {
@@ -89,6 +86,16 @@ void NbWeb::download(ICoreWebView2DownloadStartingEventArgs* a) {
   a->put_Handled(TRUE);
   if (SUCCEEDED(a->get_DownloadOperation(&file->op))) file->op->get_Uri(&raw);
   file->url=nb_string(raw);
+  // A connection that breaks makes WebView2 start again by itself, and it comes here again.
+  for (auto& old : downloads) {
+    INT64 n=0;
+    if (!old->op || (old->op.Get()!=file->op.Get() && (old->phase!=NbWebFile::Running || old->url!=file->url ||
+        FAILED(old->op->get_BytesReceived(&n)) || n>=old->bytes))) continue;
+    a->put_Cancel(TRUE);
+    old->fail();
+    wake();
+    return;
+  }
   // The address of a main document has its permission already.
   auto known=std::find(reported.begin(),reported.end(),address(file->url));
   const bool asked=known!=reported.end();
@@ -96,7 +103,10 @@ void NbWeb::download(ICoreWebView2DownloadStartingEventArgs* a) {
   EventRegistrationToken t{};
   auto weak=weak_from_this();
   auto moved=nb_handler<ICoreWebView2BytesReceivedChangedEventHandler>([weak,file](ICoreWebView2DownloadOperation* op,IUnknown*) {
-    op->get_BytesReceived(&file->bytes);
+    INT64 n=0;
+    op->get_BytesReceived(&n);
+    if (n<=file->bytes) return S_OK;
+    file->bytes=n;
     file->told=false;
     if (auto p=weak.lock()) p->wake();
     return S_OK;
@@ -107,16 +117,13 @@ void NbWeb::download(ICoreWebView2DownloadStartingEventArgs* a) {
     if (state==COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS) return S_OK;
     auto p=weak.lock();
     if (file->phase!=NbWebFile::Over) {
-      op->get_BytesReceived(&file->bytes);
-      file->end=state==COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED ? file->place() : 5;
-      file->phase=NbWebFile::Over;
-      file->told=false;
-      file->refuse();
-      // An interrupted one could still go on and keeps its bytes for that.
-      if (file->end) op->Cancel();
+      if (state==COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED && file->op) {
+        file->end=file->place();
+        file->phase=NbWebFile::Over;
+        file->told=false;
+      } else file->fail();
       if (p) p->wake();
     } else if (std::exchange(file->leaving,false) && p) --p->parting;
-    if (file->end) file->sweep();
     file->op.Reset();
     return S_OK;
   });
@@ -141,11 +148,9 @@ void NbWeb::drop(NbWebFile& file) {
   file.end=file.end<0 ? 6 : file.end;
   if (over) return;
   file.refuse();
-  auto op=file.op;
-  // Its last event deletes the file once more, when WebView2 has let go of it.
-  if (running) { file.leaving=true; ++parting; op->Cancel(); }
-  else file.op.Reset();
-  file.sweep();
+  // WebView2 deletes the bytes and then sends its last event.
+  if (running) { file.leaving=true; ++parting; }
+  if (auto op=std::exchange(file.op,{}); running) op->Cancel();
 }
 bool NbWeb::command_file(int op,int n,bool flag,const W& text) {
   auto at=std::find_if(downloads.begin(),downloads.end(),[n](auto& f){ return f->id==n; });

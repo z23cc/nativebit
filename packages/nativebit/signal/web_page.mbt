@@ -495,7 +495,7 @@ pub fn WebPage::close(self : WebPage) -> Unit {
   }
   self.queue.clear()
   for _, file in self.files {
-    file.now.set(Failed(Cancelled))
+    file.finish(Failed(Cancelled))
   }
   self.files.clear()
   (self.port.close)()

@@ -158,3 +158,30 @@ test "a question about a file does not end the application's own request" {
   assert_true(p.load("https://a.example/"))
   assert_eq(nested.val, Some(true))
 }
+
+///|
+test "a download that is unmounted with its page says so to whoever watches it" {
+  let graph = Graph::new()
+  let app = Scope::root(graph)
+  defer app.dispose()
+  let sc = app.child()
+  let got : Array[WebDownload] = []
+  let page = WebPage::new(sc, mock_page(sc).port, on_download=d => got.push(d)).unwrap()
+  page.live = true
+  page.offer(1, "https://a.example/ok", "a", None)
+  page.offer(2, "https://a.example/ok", "b", None)
+  let seen = []
+  app.effect(() => seen.push(got[0].state.get()))
+  graph.flush() |> ignore
+  assert_true(got[0].save("/a"))
+  page.advance(1, Running(3L))
+  graph.flush() |> ignore
+  page.advance(2, Done)
+  let scopes = graph.live_scopes
+  sc.dispose()
+  graph.flush() |> ignore
+  assert_eq(got[0].state.peek(), Failed(Cancelled))
+  assert_eq(got[1].state.peek(), Done)
+  assert_eq(seen.last(), Some(Failed(Cancelled)))
+  assert_eq(graph.live_scopes, scopes - 2)
+}

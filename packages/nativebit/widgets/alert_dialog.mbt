@@ -31,7 +31,9 @@ pub fn AlertAction::new(
 /// action, `Cancel` first so that focus starts on the safe answer. `on_action` gets the key of
 /// the answer; the caller closes the alert by making `when()` false.
 ///
-/// Escape picks the `Cancel` action and does nothing without one. A press outside never answers.
+/// By default Escape picks the `Cancel` action (or does nothing without one) and a press outside
+/// never answers. Pass `on_dismiss` to let either a press outside or Escape close without picking
+/// an action; the caller still closes the alert by making `when()` false.
 /// Up to two actions share a row while they fit; more are stacked at full width. Without actions
 /// nobody could answer, so nothing is mounted and the result is `false`, as it is where
 /// `Ui::dialog` returns `false`.
@@ -45,6 +47,7 @@ pub fn Ui::alert_dialog(
   actions : Array[AlertAction],
   on_action : (UInt64) -> Unit,
   width~ : () -> Float = () => 340.0,
+  on_dismiss? : () -> Unit,
 ) -> Bool {
   guard !actions.is_empty() else { return false }
   let cancel = actions.iter().find_first(a => a.role is Cancel)
@@ -108,8 +111,13 @@ pub fn Ui::alert_dialog(
         |> ignore
       }
     },
-    reason => if reason is Cancel && cancel is Some(a) { on_action(a.key) },
+    reason => {
+      match on_dismiss {
+        Some(dismiss) => if reason is (Cancel | OutsideClick) { dismiss() }
+        None => if reason is Cancel && cancel is Some(a) { on_action(a.key) }
+      }
+    },
     width~,
-    dismiss_on_outside=false,
+    dismiss_on_outside=on_dismiss is Some(_),
   )
 }

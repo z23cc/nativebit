@@ -143,3 +143,64 @@ test "alert without actions rejects the mount and leaves focus alone" {
   assert_false(f.scene().active_focus_trap().is_present())
   assert_true(f.is_focused(opener))
 }
+
+///|
+test "alert with on_dismiss closes on outside press and Escape without picking an action" {
+  let f = layered_fx()
+  let open = f.scope.signal(false)
+  let answers = []
+  let dismissed = Ref(0)
+  let opener = f.ui.button(f.scope, f.root, 10UL, () => "Open", () => {
+    open.set(true)
+  })
+  assert_true(
+    f.ui.alert_dialog(
+      f.scope,
+      20UL,
+      () => open.get(),
+      "Discard changes?",
+      () => "Your edits will be lost.",
+      [
+        @widgets.AlertAction::new(21UL, "Discard", role=Destructive),
+        @widgets.AlertAction::new(22UL, "Keep", role=Cancel),
+      ],
+      key => {
+        answers.push(key)
+        open.set(false)
+      },
+      on_dismiss=() => {
+        dismissed.val += 1
+        open.set(false)
+      },
+    ),
+  )
+  f.frame()
+  f.step_key(@engine.vk_tab)
+  assert_true(f.is_focused(opener))
+  // Open and dismiss by clicking outside.
+  f.step_key(@engine.vk_return)
+  assert_true(f.on(22UL))
+  f.driver.push_pointer(2.0, 2.0, Down)
+  f.driver.push_pointer(2.0, 2.0, Up)
+  f.frame()
+  assert_false(open.get())
+  assert_eq(answers, [])
+  assert_eq(dismissed.val, 1)
+  assert_true(f.is_focused(opener))
+  // Open again and dismiss by Escape — calls on_dismiss, not the Cancel action.
+  f.step_key(@engine.vk_return)
+  assert_true(f.on(22UL))
+  f.step_key(@engine.vk_escape)
+  assert_false(open.get())
+  assert_eq(answers, [])
+  assert_eq(dismissed.val, 2)
+  assert_true(f.is_focused(opener))
+  // Action buttons still work normally.
+  f.step_key(@engine.vk_return)
+  f.click_key(21UL)
+  f.frame()
+  assert_false(open.get())
+  assert_eq(answers, [21UL])
+  assert_eq(dismissed.val, 2)
+  assert_true(f.is_focused(opener))
+}

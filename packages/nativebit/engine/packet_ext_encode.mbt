@@ -214,6 +214,7 @@ fn[H : HostPass] Scene::encode_node_ext(
           for x in rounded {
             active_rclips.push(x / scale)
           }
+          active_rclips.push(0)
         }
       }
       next

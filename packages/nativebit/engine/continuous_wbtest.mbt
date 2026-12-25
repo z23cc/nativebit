@@ -51,3 +51,66 @@ test "continuous clip keeps the diagonal until the corner reaches the midpoint" 
     point_in_rounded_rect(9, 9, 0, 0, 80, 80, 40, 40, 40, 40, smoothing=1),
   )
 }
+
+///|
+test "a rounded crossfade clips a turned picture in it" {
+  let s = Scene::new()
+  let root = s.create_box(1UL, cull_fixed(80, 80))
+  let face = s.create_box(2UL, cull_fixed(80, 80), paint=cull_fill())
+  let picture = s.create_box(3UL, cull_fixed(40, 40))
+  assert_true(s.set_root_node(root))
+  assert_true(s.append_child(root, face))
+  assert_true(s.append_child(face, picture))
+  assert_true(
+    s.set_node_surface(
+      picture,
+      Some({
+        surface: { id: 3U, gen: 1U, },
+        fit: Stretch,
+        straight_alpha: false,
+      }),
+    ),
+  )
+  assert_true(
+    s.set_node_transform(
+      picture,
+      { ..TransformStyle::default(), rotate: 30, },
+      [],
+    ),
+  )
+  s.layout(80, 80, DeterministicMetricsShaper::new())
+  s.sync_spring_targets(0UL)
+  s.evaluate_springs_and_xforms(0UL) |> ignore
+  let rect = s.rects[face.idx]
+  let draw : Map[Int32, Projection] = Map([])
+  draw[face.idx] = {
+    rect,
+    alpha: 1,
+    clip: false,
+    stack: Some({
+      faces: [{ id: face, rect, alpha: 1, }],
+      radius: @nb.Corners::all(20),
+      mode: Fit,
+      clip: true,
+    }),
+    corners: None,
+  }
+  let (base, side, _) = s.encode_pass(
+    80,
+    80,
+    1,
+    @nb.Color::transparent(),
+    host_cap_all,
+    Map([]),
+    sidecar => GlidePass::{ sidecar, draw, trailing: Map([]), },
+  )
+  let entries = decode_sidecar_ext(base, side, host_cap_all).1.unwrap().entries
+  assert_true(
+    entries
+    is [
+      RoundedClip(0U, _, _, _, _, 20, 20, 20, 20),
+      Turn(_, _),
+      SurfaceQuad(_, 3U, 1U, _, _),
+    ],
+  )
+}

@@ -26,7 +26,7 @@ struct Session:std::enable_shared_from_this<Session>{
   uint64_t seq=0;
   int state=0,w=0,h=0,fps=0,fd=-1;
   bool changed=true,hide=false,sandbox=false,fake=false;
-  gint64 deadline=0;
+  gint64 deadline=0,next=0;
   bool screen=false,cursor=false;
   unsigned closed=0,node=0;
   guint64 serial=0;
@@ -107,14 +107,18 @@ struct Session:std::enable_shared_from_this<Session>{
   void tick(){
     if(hidden()){end(5);return;}
     if(state==2&&g_get_monotonic_time()>deadline){end(11);return;}
-    if(!frame.sink)return;
+    // appsink replaces a queued sample on every change, including the last
+    // one before a desktop goes idle. Throttle consumption, not production.
+    gint64 now=g_get_monotonic_time();
+    if(!frame.sink||(screen&&now<next))return;
     if(!frame.pull()){end(9);return;}
     if(!frame.sample)return;
     if(state!=3||w!=frame.w||h!=frame.h){
       detach();w=frame.w;h=frame.h;
       auto caps=media::frames().gst_sample_get_caps(frame.sample);
       int n=0,d=1;api().gst_structure_get_fraction(media::frames().gst_caps_get_structure(caps,0),"framerate",&n,&d);
-      fps=d?int(double(n)/d+.5):0;report(3);
+      if(!screen)fps=d?int(double(n)/d+.5):0;
+      report(3);
     }
     if(!writer){if(!screen)frame.drop();return;}
     struct Lease {int64_t app;uint32_t ref[2];};
@@ -128,22 +132,27 @@ struct Session:std::enable_shared_from_this<Session>{
     if(!frame.place(app,id,gen)){done(l,0);end(9);return;}
     auto texture=reinterpret_cast<void*>(uintptr_t(surface(app,id,gen)->texture));
     int result=nb_frames_offer(writer,++seq,NB_FRAME_GL,texture,done,l);
+    if(!result&&screen){
+      gint64 step=1000000/fps;
+      if(now>=next+step)next=now;
+      next+=step;
+    }
     if(result)done(l,result);
     if(result==NB_FRAME_FORMAT||result==NB_FRAME_SIZE)end(9);
   }
   void start(){
-    report(2);deadline=g_get_monotonic_time()+10000000;
+    next=0;report(2);deadline=g_get_monotonic_time()+10000000;
     std::string src=sandbox?"pipewiresrc":"v4l2src";
 #ifdef NB_LINUX_TEST
-    if(fake)src="videotestsrc is-live=true";
+    if(fake)src=screen?"appsrc is-live=true format=time do-timestamp=true "
+      "caps=video/x-raw,format=BGRA,width=640,height=360,framerate=30/1":"videotestsrc is-live=true";
 #endif
     std::string desc=src+" name=source ! videoconvert ! videoscale ! videorate ! video/x-raw,format=BGRA,pixel-aspect-ratio=1/1,width="+
       std::to_string(w)+",height="+std::to_string(h)+",framerate="+std::to_string(fps)+
       "/1 ! appsink name=preview max-buffers=1 drop=true sync=false enable-last-sample=false";
     if(screen){
       auto max=std::to_string(side);
-      auto input=fake?" ! video/x-raw,width=640,height=360,framerate=30/1":"";
-      desc=src+" name=source"+input+" ! videoconvert ! videoscale ! videorate drop-only=true max-rate="+std::to_string(fps)+
+      desc=src+" name=source ! videoconvert ! videoscale"
         " ! video/x-raw,format=BGRA,pixel-aspect-ratio=1/1,width=(int)[1,"+max+"],height=(int)[1,"+max+
         "] ! appsink name=preview max-buffers=1 drop=true sync=false enable-last-sample=false";
     }

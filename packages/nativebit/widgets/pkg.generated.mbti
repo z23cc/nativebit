@@ -1082,6 +1082,21 @@ pub(all) struct RichEntry {
   pick : RichPick
 }
 
+type RichFind
+pub fn RichFind::close(Self) -> Unit
+pub fn RichFind::find_error(Self) -> String
+pub fn RichFind::find_next(Self) -> Bool
+pub fn RichFind::find_options(Self, ignore_case? : Bool, whole_word? : Bool, regex? : Bool) -> Unit
+pub fn RichFind::find_previous(Self) -> Bool
+pub fn RichFind::is_open(Self) -> Bool
+pub fn RichFind::match_count(Self) -> Int32
+pub fn RichFind::new(RichEditor, @signal.Scope) -> Self
+pub fn RichFind::open(Self) -> Unit
+pub fn RichFind::query_buffer(Self) -> @signal.TextBuffer
+pub fn RichFind::replace_all(Self) -> Bool
+pub fn RichFind::replace_current(Self) -> Bool
+pub fn RichFind::replacement_buffer(Self) -> @signal.TextBuffer
+
 pub(all) enum RichPick {
   Run(@richdoc.Command)
   Call(() -> Unit)
@@ -1628,6 +1643,7 @@ pub fn Ui::required(Self) -> (String) -> String
 pub fn Ui::responsive_stack(Self, @signal.Scope, @signal.NodeHandle, breakpoint~ : Float, gap? : Float, key? : UInt64, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::rich_bubble(Self, @signal.Scope, UInt64, RichEditor) -> Bool
 pub fn Ui::rich_editor(Self, @signal.Scope, @signal.NodeHandle, UInt64, RichEditor, height~ : () -> Float, max_height? : () -> Float, padding? : Float, label? : String, placeholder? : String, read_only? : () -> Bool, image? : (@richdoc.Picture) -> @signal.ImageSource?, highlight? : (@markdown.CodeBlock, Palette) -> Array[@engine.TextRun], keys? : Array[(UInt32, RichAction)], on_link? : (@richdoc.Link) -> Unit) -> @signal.NodeHandle
+pub fn Ui::rich_find(Self, @signal.Scope, @signal.NodeHandle, UInt64, RichFind) -> Unit
 pub fn Ui::rich_menu(Self, @signal.Scope, UInt64, RichEditor, Char, String, (String) -> Array[RichEntry], visible_rows? : Int32, width? : Float) -> Bool
 pub fn Ui::rich_text(Self, @signal.Scope, @signal.NodeHandle, () -> Array[RichRun], size~ : Float, color~ : (Palette) -> @nativebit.Color, wrap? : Bool, format? : @engine.TextFormat, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::rolling_text(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, size? : (Metrics) -> Float, color? : (Palette) -> @nativebit.Color, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle

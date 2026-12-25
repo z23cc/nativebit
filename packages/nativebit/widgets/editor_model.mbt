@@ -46,6 +46,28 @@ struct CodeEditor {
 }
 
 ///|
+let any_text : @signal.InputFilterSpec = {
+  max_utf16_len: 0x7FFF_FFFF,
+  allow: Any,
+  drop_rejected: true,
+}
+
+///|
+/// The Find and the Replace field, and the committed query. They keep tabs and long text exactly; a
+/// single line still takes no line break.
+fn find_fields(
+  scope : @signal.Scope,
+) -> (@signal.TextBuffer, @signal.TextBuffer, @signal.Memo[String]) {
+  let query = @signal.TextBuffer::new(scope, filter=any_text)
+  let replacement = @signal.TextBuffer::new(scope, filter=any_text)
+  let needle = scope.memo(() => {
+    query.display() |> ignore
+    query.text()
+  })
+  (query, replacement, needle)
+}
+
+///|
 /// An editor of `text` owned by `scope`, with an empty history and empty find fields.
 pub fn CodeEditor::new(
   driver : @signal.SceneDriver,
@@ -53,27 +75,16 @@ pub fn CodeEditor::new(
   text : String,
   language~ : CodeLanguage = PlainText,
 ) -> CodeEditor {
-  let filter : @signal.InputFilterSpec = {
-    max_utf16_len: 0x7FFF_FFFF,
-    allow: Any,
-    drop_rejected: true,
-  }
   let doc = @signal.TextBuffer::new(
     scope,
     initial=text,
-    filter~,
+    filter=any_text,
     multiline=true,
   )
-  // Find and Replace keep tabs and long text exactly; a single line still takes no line break.
-  let query = @signal.TextBuffer::new(scope, filter~)
-  let replacement = @signal.TextBuffer::new(scope, filter~)
+  let (query, replacement, needle) = find_fields(scope)
   let source = scope.memo(() => {
     doc.display() |> ignore
     driver.committed_source(doc)
-  })
-  let needle = scope.memo(() => {
-    query.display() |> ignore
-    query.text()
   })
   let editor : CodeEditor = {
     driver,

@@ -887,8 +887,8 @@ pub fn Editor::replace(
 }
 
 ///|
-/// Puts a text of its own in for each of `places`, which are in the order of the document and each
-/// within one text. It has the style and the link of the first character that it is for. All of it is
+/// Puts a text of its own in for each of `places`. Each is within one text, and those of the same
+/// text are in order. What is put in has the style and the link of the first character that it is for. All of it is
 /// one step of the history, and an edit for each place, so what a peer writes between them stays. A
 /// composition ends first, with what it has.
 pub fn Editor::replace_each(

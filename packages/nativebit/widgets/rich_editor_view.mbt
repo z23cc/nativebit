@@ -556,6 +556,9 @@ fn RichView::chord(self : RichView, ev : @signal.KeyInput) -> (() -> Unit)? {
     }
   }
   let editor = self.editor
+  if editor.find is Some(find) && find.chord(ev) is Some(act) {
+    return Some(act)
+  }
   let chord = @engine.normalize_chord(ev.key_code, ev.mods, ev.chars)
   let extends = (ev.mods & @engine.mod_shift) != 0U
   let mods = plain_mods(ev)

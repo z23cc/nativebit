@@ -303,6 +303,50 @@ test("panel releases targets, old commands and cover URLs on every owner change"
   assert.equal(wakes,4);
 });
 
+test("the list of devices follows the browser, and so does a chosen output", async () => {
+  const device = (kind, deviceId, label, groupId = deviceId) => ({ kind, deviceId, label, groupId });
+  const a = device("audiooutput", "a", "Speakers"), b = device("audiooutput", "b", "Headset");
+  let all = [device("audiooutput", "", ""), device("videoinput", "v", "Camera")];
+  const sinks = [], lists = [], doc = new EventTarget(), devices = new EventTarget();
+  devices.enumerateDevices = async () => all;
+  class AudioContext {
+    async resume() { this.state = "running"; }
+    async close() {}
+    async setSinkId(id) { sinks.push(id); }
+  }
+  doc.defaultView = { AudioContext, navigator: { mediaDevices: devices }, setTimeout() {}, clearTimeout() {} };
+  const host = connectSound({ canvas: { ownerDocument: doc }, wake() {} });
+  const { sound_open, sound_cmd, sound_watch, sound_choose } = host.imports;
+  const settle = () => new Promise(done => setImmediate(done));
+  const change = async list => { all = list; devices.dispatchEvent(new Event("devicechange")); await settle(); };
+  sound_watch(text => lists.push(text));
+  await settle();
+  assert.deepEqual(lists, [""]);
+  await change([device("audiooutput", "default", "Default - Speakers", "a"), a, b, device("audioinput", "m", "Mic")]);
+  assert.equal(lists.at(-1), "O\0a\0Speakers\0o\0b\0Headset\0i\0m\0Mic\0");
+  const id = sound_open();
+  // Only a trusted gesture starts a context, so this one gets none.
+  assert.equal(sound_choose("b"), 1);
+  sound_cmd(id, 1, 0);
+  assert.deepEqual(sinks, []);
+  const click = new Event("click");
+  Object.defineProperty(click, "isTrusted", { value: true });
+  doc.dispatchEvent(click);
+  await settle();
+  assert.deepEqual(sinks, ["b"]);
+  sound_choose("");
+  sound_choose("b");
+  assert.deepEqual(sinks, ["b", "", "b"]);
+  await change([a]);
+  assert.equal(sinks.at(-1), "");
+  delete AudioContext.prototype.setSinkId;
+  assert.equal(sound_choose("a"), 0);
+  const count = lists.length;
+  host.dispose();
+  await change([a, b]);
+  assert.equal(lists.length, count);
+});
+
 test("stop and dispose cancel paused speech before resuming the page queue", () => {
   const started = [];
   const engine = {

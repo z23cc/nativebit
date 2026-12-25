@@ -39,6 +39,52 @@ static void testSpeech(void) {
 }
 void nb_panel_wake(int64_t h) { assert(h == 1); dispatch_semaphore_signal(wake); }
 
+static atomic_int held, told;
+void nb_services_hold(int64_t bus) { assert(bus == 5); held++; }
+void nb_services_done(int64_t bus, int32_t ticket, int32_t code) { assert(bus == 5 && !code); told = ticket; }
+
+// Reads the list and follows a choice. No device is opened.
+static void testDevices(void) {
+    static uint8_t text[65536];
+    int n = nb_sound_devices(text, sizeof text), outputs = 0;
+    NSArray<NSString *> *parts = [[[NSString alloc] initWithBytes:text length:n encoding:NSUTF8StringEncoding]
+        componentsSeparatedByString:@"\0"];
+    assert(parts.count % 3 == 1 && nb_sound_devices(text, 1) == MIN(n, 1));
+    int64_t h = nb_sound_new();
+    NBClipEngine *e = (__bridge id)(void *)h;
+    dispatch_sync(e->queue, ^{ [e watch]; });
+    for (NSUInteger i = 0; i + 3 < parts.count; i += 3) {
+        assert(parts[i].length == 1 && parts[i + 1].length);
+        if (![parts[i].lowercaseString isEqual:@"o"]) continue;
+        outputs++;
+        unichar uid[512];
+        NSUInteger len = MIN(parts[i + 1].length, 512u);
+        [parts[i + 1] getCharacters:uid range:NSMakeRange(0, len)];
+        nb_sound_choose(uid, (int)len);
+        UInt32 found = chosen_device();
+        assert(found && [device_info(found, kAudioDevicePropertyDeviceUID) isEqual:parts[i + 1]]);
+    }
+    const unichar gone[] = {'x'};
+    nb_sound_choose(gone, 1);
+    assert(!chosen_device());
+    // A resting engine takes the change with its next start.
+    dispatch_sync(e->queue, ^{ e->state = 3; e->picked = 9; e->voices[0].ticket = 4; });
+    nb_sound_choose(NULL, 0);
+    dispatch_sync(e->queue, ^{});
+    assert(e->state == 3 && e->voices[0].ticket == 4 && e->device == property(kAudioObjectSystemObject, route));
+    nb_sound_watch(5, 7);
+    assert(held == 1 && !told);
+    devices_changed();
+    assert(told == 7);
+    told = 0;
+    devices_changed();
+    dispatch_sync(e->queue, ^{});
+    assert(!told && !e->graph);
+    nb_sound_cmd(h, 6, 0);
+    dispatch_sync(e->queue, ^{});
+    printf("CoreAudio outputs %d\n", outputs);
+}
+
 // Test the actual callback and upload path, without constructing an audio graph.
 int main(void) {
     @autoreleasepool {
@@ -128,6 +174,7 @@ int main(void) {
         }
         nb_sound_cmd(h, 6, 0);
         dispatch_sync(e->queue, ^{});
+        testDevices();
         // Never started, so nothing is played.
         const float half[] = {.5f, .5f};
         h = nb_stream_open(44100, 1, 100, .5);

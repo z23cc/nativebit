@@ -8,6 +8,7 @@
 #include <propsys.h>
 #include <xaudio2.h>
 #include <wrl/client.h>
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -16,10 +17,12 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
 #include "../../common/nb_samples.h"
+#include "../../common/nb_services.h"
 #include "../../common/nb_stream.h"
 namespace {
 using Microsoft::WRL::ComPtr;
@@ -28,6 +31,8 @@ enum State { Cold, Warming, Ready, Resting, NoDevice };
 struct Events {
   HANDLE wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
   std::atomic<bool> reset{false}, online{false};
+  // The system has another default output, or the choice may give another one.
+  std::atomic<bool> system{false}, outputs{false};
   // A failed open can itself trigger a critical error. Wait for an endpoint
   // notification instead of feeding the worker another failing open.
   void fault() { if (online.load()) changed(); }
@@ -35,7 +40,42 @@ struct Events {
   void changed() { reset = true; SetEvent(wake); }
 };
 
+// The output of the app. It stays until the process ends, for late callbacks.
+struct Outputs {
+  std::mutex lock;
+  std::wstring chosen;
+  std::vector<std::weak_ptr<Events>> engines;
+  std::vector<std::pair<int64_t, int32_t>> waiting; // For the next change of the devices.
+  std::wstring choice() {
+    std::lock_guard<std::mutex> guard(lock);
+    return chosen;
+  }
+  void follow() {
+    std::lock_guard<std::mutex> guard(lock);
+    auto end = std::remove_if(engines.begin(), engines.end(), [](auto &weak) {
+      auto e = weak.lock();
+      if (e) {
+        e->outputs = true;
+        SetEvent(e->wake);
+      }
+      return !e;
+    });
+    engines.erase(end, engines.end());
+  }
+  void changed() {
+    std::vector<std::pair<int64_t, int32_t>> all;
+    {
+      std::lock_guard<std::mutex> guard(lock);
+      all.swap(waiting);
+    }
+    follow();
+    for (auto [bus, ticket] : all) nb_services_done(bus, ticket, 0);
+  }
+};
+Outputs &outputs() { static auto *all = new Outputs; return *all; }
+
 // The endpoint service can retain a callback beyond the last UI command.
+// Without events it speaks for the list of devices.
 struct Watch final : IMMNotificationClient {
   std::atomic<ULONG> refs{1};
   std::shared_ptr<Events> events;
@@ -55,12 +95,20 @@ struct Watch final : IMMNotificationClient {
     return n;
   }
   HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(EDataFlow flow, ERole role, LPCWSTR) override {
-    if (flow == eRender && role == eConsole) events->changed();
+    if (role != eConsole) return S_OK;
+    if (events && flow == eRender) {
+      events->system = true;
+      SetEvent(events->wake);
+    }
+    return listed();
+  }
+  HRESULT listed() {
+    if (!events) outputs().changed();
     return S_OK;
   }
-  HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR) override { return S_OK; }
-  HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR) override { return S_OK; }
-  HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR, DWORD) override { return S_OK; }
+  HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR) override { return listed(); }
+  HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR) override { return listed(); }
+  HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR, DWORD) override { return listed(); }
   HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) override { return S_OK; }
 };
 
@@ -202,6 +250,7 @@ struct Device final : IXAudio2EngineCallback {
   ComPtr<Watch> watch;
   ComPtr<IXAudio2> engine;
   IXAudio2MasteringVoice *master = nullptr;
+  std::wstring picked;
   Voice voices[16];
   std::atomic<int> state{Cold}, frames{0}, decodedFormat{0};
   std::atomic<bool> unplug{false}, uploading{false};
@@ -223,6 +272,16 @@ struct Device final : IXAudio2EngineCallback {
     SetEvent(events->wake);
   }
 
+  // The chosen output while it can play, else none for that of the system.
+  std::wstring output() {
+    auto id = outputs().choice();
+    ComPtr<IMMDevice> found;
+    DWORD active = 0;
+    if (id.empty() || !endpoints || FAILED(endpoints->GetDevice(id.c_str(), &found)) ||
+        FAILED(found->GetState(&active)) || active != DEVICE_STATE_ACTIVE) return {};
+    return id;
+  }
+
   bool personal() {
     ComPtr<IMMDevice> current;
     ComPtr<IPropertyStore> properties;
@@ -241,7 +300,19 @@ struct Device final : IXAudio2EngineCallback {
                                 IID_PPV_ARGS(&endpoints)))) return;
     watch.Attach(new Watch(events));
     endpoints->RegisterEndpointNotificationCallback(watch.Get());
+    {
+      std::lock_guard<std::mutex> guard(outputs().lock);
+      outputs().engines.push_back(events);
+    }
     headphones = personal();
+  }
+
+  bool route() {
+    picked = output();
+    const auto to = [&](LPCWSTR id) {
+      return SUCCEEDED(engine->CreateMasteringVoice(&master, 0, 0, 0, id, nullptr, AudioCategory_GameEffects));
+    };
+    return (!picked.empty() && to(picked.c_str())) || to(nullptr);
   }
 
   bool make(Voice &v) {
@@ -273,8 +344,7 @@ struct Device final : IXAudio2EngineCallback {
     static_assert(sizeof(create) == sizeof(addr));
     std::memcpy(&create, &addr, sizeof(create));
     if (!create || FAILED(create(&engine, 0, XAUDIO2_DEFAULT_PROCESSOR))) return false;
-    if (FAILED(engine->RegisterForCallbacks(this)) ||
-        FAILED(engine->CreateMasteringVoice(&master, 0, 0, 0, nullptr, nullptr, AudioCategory_GameEffects))) return false;
+    if (FAILED(engine->RegisterForCallbacks(this)) || !route()) return false;
     if (ring) return play(voices[0]);
     for (auto &v : voices) if (!make(v)) return false;
     return true;
@@ -306,10 +376,14 @@ struct Device final : IXAudio2EngineCallback {
     }
   }
 
-  void reset() {
+  // For the app's track, which stays on the system's output.
+  void plugs() {
     const bool current = personal();
     if (headphones && !current && track) unplug = true;
     headphones = current;
+  }
+
+  void reset() {
     if (state == Cold || state == Resting) return;
     for (auto &v : voices) v.ticket = 0;
     down();
@@ -357,7 +431,10 @@ struct Device final : IXAudio2EngineCallback {
     HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     while (!quitting) {
       if (WaitForSingleObject(events->wake, timeout()) == WAIT_TIMEOUT) rest();
-      if (events->reset.exchange(false)) reset();
+      const bool fault = events->reset.exchange(false), system = events->system.exchange(false);
+      const bool moved = events->outputs.exchange(false) && output() != picked;
+      if (fault || system) plugs();
+      if (fault || moved || (system && picked.empty())) reset();
       std::deque<std::function<void()>> batch;
       {
         std::lock_guard<std::mutex> guard(lock);
@@ -374,6 +451,74 @@ struct Device final : IXAudio2EngineCallback {
   }
 };
 }  // namespace
+
+static std::wstring endpoint_id(IMMDevice *device) {
+  LPWSTR id = nullptr;
+  if (!device || FAILED(device->GetId(&id))) return {};
+  std::wstring text = id;
+  CoTaskMemFree(id);
+  return text;
+}
+
+static std::wstring endpoint_name(IMMDevice *device) {
+  // PKEY_Device_FriendlyName
+  static const PROPERTYKEY key = {{0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 14};
+  ComPtr<IPropertyStore> properties;
+  PROPVARIANT value{};
+  if (FAILED(device->OpenPropertyStore(STGM_READ, &properties)) || FAILED(properties->GetValue(key, &value))) return {};
+  std::wstring text = value.vt == VT_LPWSTR ? value.pwszVal : L"";
+  PropVariantClear(&value);
+  return text;
+}
+
+extern "C" int nb_sound_devices(uint8_t *out, int cap) {
+  static IMMDeviceEnumerator *endpoints = [] {
+    // The calling thread may have no apartment.
+    CO_MTA_USAGE_COOKIE keep;
+    CoIncrementMTAUsage(&keep);
+    IMMDeviceEnumerator *all = nullptr;
+    if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&all))))
+      all->RegisterEndpointNotificationCallback(new Watch(nullptr));
+    return all;
+  }();
+  std::string text;
+  for (auto flow : {eRender, eCapture}) {
+    ComPtr<IMMDevice> standard;
+    ComPtr<IMMDeviceCollection> all;
+    UINT count = 0;
+    if (!endpoints || FAILED(endpoints->EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE, &all)) ||
+        FAILED(all->GetCount(&count))) break;
+    endpoints->GetDefaultAudioEndpoint(flow, eConsole, &standard);
+    const auto system = endpoint_id(standard.Get());
+    for (UINT i = 0; i < count; ++i) {
+      ComPtr<IMMDevice> device;
+      if (FAILED(all->Item(i, &device))) continue;
+      const auto id = endpoint_id(device.Get());
+      const wchar_t kind = id == system ? (flow == eRender ? L'O' : L'I') : flow == eRender ? L'o' : L'i';
+      const auto row = std::wstring(1, kind) + L'\0' + id + L'\0' + endpoint_name(device.Get()) + L'\0';
+      char bytes[4096];
+      const int n = WideCharToMultiByte(CP_UTF8, 0, row.data(), static_cast<int>(row.size()), bytes, sizeof(bytes), nullptr, nullptr);
+      if (!id.empty()) text.append(bytes, static_cast<size_t>(n));
+    }
+  }
+  const int n = std::min(static_cast<int>(text.size()), cap);
+  std::memcpy(out, text.data(), static_cast<size_t>(n));
+  return n;
+}
+
+extern "C" void nb_sound_watch(int64_t bus, int32_t ticket) {
+  nb_services_hold(bus);
+  std::lock_guard<std::mutex> guard(outputs().lock);
+  outputs().waiting.emplace_back(bus, ticket);
+}
+
+extern "C" void nb_sound_choose(const uint16_t *id, int n) {
+  {
+    std::lock_guard<std::mutex> guard(outputs().lock);
+    outputs().chosen.assign(reinterpret_cast<const wchar_t *>(id), static_cast<size_t>(n));
+  }
+  outputs().follow();
+}
 
 static int64_t new_device(StreamRing *ring) {
   auto d = std::make_unique<Device>();

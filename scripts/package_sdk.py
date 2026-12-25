@@ -341,7 +341,7 @@ REQUIRED = {
     "packages/nativebit/sound/clip.mbt",
     "packages/nativebit/sound/samples.mbt",
     "packages/nativebit/sound/peaks.mbt",
-    *(f"packages/nativebit/{p}/stream.mbt" for p in ("sound", "platform/sound", "platform/web_sound")),
+    *(f"packages/nativebit/{p}/{f}.mbt" for f in ("stream", "devices") for p in ("sound", "platform/sound", "platform/web_sound")),
     "platform/common/nb_stream.h",
     "packages/nativebit/sound/input.mbt",
     "packages/nativebit/platform/sound/input.mbt",

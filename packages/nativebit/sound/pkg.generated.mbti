@@ -11,7 +11,11 @@ import {
 // Values
 pub fn clip_metadata(Int32, Int32) -> Result[(Int32, Int32, Int32), Failure]
 
+pub fn device_port(() -> Array[Device], (() -> Unit) -> () -> Unit, (String) -> Bool) -> DevicePort
+
 pub fn input_port(() -> Permission, (Int32) -> Capture) -> InputPort
+
+pub fn read_devices(String) -> Array[Device]
 
 pub fn recording_state(Int32) -> Recording
 
@@ -81,6 +85,23 @@ pub(all) enum Command {
   Seek(Int32, Double)
   Sample(@signal.MediaSample)
 }
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Device {
+  id : String
+  name : String
+  input : Bool
+  system : Bool
+}
+
+type DevicePort
+
+type Devices
+pub fn Devices::choose(Self, String?) -> Result[Unit, Failure]
+pub fn Devices::chosen(Self) -> String?
+pub fn Devices::inputs(Self) -> Array[Device]
+pub fn Devices::new(@signal.Scope, DevicePort) -> Self
+pub fn Devices::outputs(Self) -> Array[Device]
 
 #derive(Eq, @debug.Debug)
 pub(all) struct Entry {

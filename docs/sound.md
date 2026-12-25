@@ -96,6 +96,32 @@ feed()
 
 更换输出设备时流和缓冲都保留，在新设备上接着放，已交给旧设备的约 50 毫秒可能丢失。没有设备时 `output()` 为 `NoDevice`，缓冲不再减少，设备出现后自动继续。Web 在首次手势前为 `Locked`，写入的内容留到那时播放。浏览器没有 AudioWorklet 时 `stream` 返回 `Unsupported`，内容安全策略须允许 blob 工作模块。模拟的 `Audio` 按 `now_ns` 消耗缓冲，不打开设备。流不写入回放记录。
 
+## 声音设备
+
+`@sound.Devices` 列出输入和输出设备，插拔设备或更换系统默认设备时更新。它不打开设备，也不请求权限。桌面传 `@device.devices(bus)`，`bus` 是[系统服务队列](system.md#连接宿主)，先 `attach` 再创建。Web 传 `@web_sound.devices()`，需要前面的 `connectSound`。
+
+```moonbit
+let devices = @sound.Devices::new(app_scope, @device.devices(bus))
+let names = () => devices.outputs().map(d => d.name)
+match devices.choose(Some(id)) {
+  Ok(_) => save_output(id)
+  Err(_) => () // Unsupported 或 NoDevice
+}
+```
+
+`outputs()` 和 `inputs()` 可订阅。每项有 `id`、`name`、`input` 和 `system`，`system` 表示系统当前的默认设备。`id` 重启后不变，可以保存。Linux 和 Web 的列表在创建后稍晚才就绪，恢复保存的选择要等它出现在 `outputs()` 里。
+
+`choose(Some(id))` 让本应用的短音效和采样流改用这个输出，`choose(None)` 改回系统默认输出。系统设置不变。正在放的采样流接着放。正在放的短音效在 macOS 和 Windows 上停止，和更换系统输出时一样，在 Linux 和 Web 上接着放。选中的设备断开后改用系统默认输出，重新接上后自动用回，`chosen()` 始终是最后的选择。应用音轨、视频、朗读和系统提示音始终用系统默认输出，录音始终用系统默认输入。
+
+| 平台 | 说明 |
+| --- | --- |
+| macOS、Windows | 列表立即可用 |
+| Linux | 需要 libpulse.so.0，不列出输出的监听源 |
+| Chromium | 允许使用麦克风之前浏览器不给标识和名称，列表为空。录音获准后自动更新 |
+| Safari、Firefox | 只有列表，`choose` 返回 `Unsupported`。Firefox 不标出默认设备 |
+
+测试传 `@sound.device_port(list, watch, choose)`。
+
 ## 麦克风
 
 macOS 应用在 `nativebit.json` 里写 `{"format": 1, "app": {"microphone": "录制用户选择保存的语音备忘"}}`。打包时这一项同时设置 `NSMicrophoneUsageDescription` 和签名权限 `com.apple.security.device.audio-input`。缺少说明时返回 `Unavailable`，不会请求权限。开发时请用打包后的应用测试。Web 需要安全上下文、用户激活及允许加载 blob 工作模块的内容安全策略。

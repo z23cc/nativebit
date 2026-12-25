@@ -4,7 +4,7 @@ const Cold = 0, Warming = 1, Ready = 2, Resting = 3, NoDevice = 4, Locked = 5;
 export function connectSound(context) {
   const doc = context.canvas.ownerDocument;
   const win = doc.defaultView;
-  const mic = inputs(win);
+  const mic = inputs(win, () => survey());
   const speech = speechOutput(win, () => context.wake());
   const panel = nowPlaying(win, () => context.wake());
   const devices = win.navigator?.mediaDevices;
@@ -17,6 +17,31 @@ export function connectSound(context) {
   }
   const gestures = ["pointerup", "click", "keydown"];
   let serial = 0, activated = false;
+  let listen, chosen = "", known = [];
+
+  // Asks for no permission. Until the page has one the browser gives no ids.
+  async function survey() {
+    if (!listen) return;
+    const all = await devices.enumerateDevices().catch(() => []);
+    if (!listen) return;
+    known = all.filter(d => !["", "default", "communications"].includes(d.deviceId) && d.kind.startsWith("audio"));
+    for (const a of apps.values()) route(a.ctx);
+    listen(known.map(d => {
+      const system = all.some(x => x.deviceId === "default" && x.kind === d.kind &&
+        x.groupId === d.groupId && x.label.endsWith(d.label));
+      const kind = d.kind === "audioinput" ? "i" : "o";
+      return [system ? kind.toUpperCase() : kind, d.deviceId, d.label, ""].join("\0");
+    }).join(""));
+    context.wake();
+  }
+
+  function route(ctx) {
+    const id = known.some(d => d.kind === "audiooutput" && d.deviceId === chosen) ? chosen : "";
+    // Its own sinkId lags behind while a change is on the way.
+    if (!ctx?.setSinkId || (ctx.wanted ?? "") === id) return;
+    ctx.wanted = id;
+    ctx.setSinkId(id).catch(() => { ctx.wanted = null; });
+  }
 
   function publish(a, state) {
     if (!apps.has(a.id) || state === a.state) return;
@@ -72,6 +97,7 @@ export function connectSound(context) {
     try {
       const s = a.stream;
       const ctx = a.ctx ??= new win.AudioContext(s && { sampleRate: s.rate });
+      route(ctx);
       if (s) s.loading ??= attach(a, ctx, s).catch(error => {
         s.loading = null;
         throw error;
@@ -127,6 +153,7 @@ export function connectSound(context) {
   }
 
   function changed() {
+    survey();
     for (const a of apps.values()) {
       if (!a.wanted || !activated || a.state === Resting) continue;
       if (a.stream) {
@@ -195,6 +222,17 @@ export function connectSound(context) {
         return text;
       },
       sound_open,
+      sound_watch(f) {
+        if (!devices?.enumerateDevices) return;
+        listen = f;
+        survey();
+      },
+      sound_choose(id) {
+        if (!win.AudioContext?.prototype.setSinkId) return 0;
+        chosen = id;
+        for (const a of apps.values()) route(a.ctx);
+        return 1;
+      },
       stream_open(rate, channels, frames, gain) {
         if (!win.AudioWorkletNode) return 0;
         const id = sound_open(), a = apps.get(id);
@@ -326,6 +364,7 @@ export function connectSound(context) {
       },
     },
     dispose() {
+      listen = null;
       panel.clear();
       speech.close();
       mic.dispose();
@@ -348,7 +387,7 @@ function streamWorklet() {
   class Stream extends AudioWorkletProcessor {
     constructor({ processorOptions: { gain, paused } }) {
       super();
-      Object.assign(this, { gain, paused, level: gain,blocks: [], at: 0, read: 0, underruns: 0, tail: 0, turn: 0 });
+      Object.assign(this, { gain, paused, level: gain, blocks: [], at: 0, read: 0, underruns: 0, tail: 0, turn: 0 });
       this.port.onmessage = ({ data }) => {
         if (data instanceof Float32Array) this.blocks.push(data);
         else Object.assign(this, data);
@@ -418,7 +457,7 @@ function recorderWorklet() {
   registerProcessor("nb-recorder", Recorder);
 }
 
-function inputs(win) {
+function inputs(win, granted) {
   let serial = 0, permission = 0;
   const sessions = new Map();
   const stopTracks = stream => stream?.getTracks().forEach(t => t.stop());
@@ -437,6 +476,7 @@ function inputs(win) {
       const stream = await win.navigator.mediaDevices.getUserMedia({ audio: true });
       if (s.state !== 1) return stopTracks(stream);
       permission = 1;
+      granted();
       s.stream = stream;
       const ctx = s.ctx = new win.AudioContext({ sampleRate: 48000 });
       if (ctx.sampleRate > 48000) throw Error("sample rate");

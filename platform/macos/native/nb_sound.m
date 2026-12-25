@@ -5,6 +5,7 @@
 #include <dlfcn.h>
 #include <sched.h>
 #include <stdatomic.h>
+#include "../../common/nb_services.h"
 #include "../../common/nb_stream.h"
 
 typedef struct {
@@ -45,9 +46,9 @@ static void render(Slot *v, unsigned count, float *left, float *right) {
     dispatch_queue_t queue;
     NSMutableDictionary<NSNumber *, NSData *> *bank;
     AVAudioEngine *graph;
-    id change, wake;
+    id change, wake, outputs;
     AudioObjectPropertyListenerBlock listener;
-    AudioDeviceID device;
+    AudioDeviceID device, picked; // Nothing is picked while the system's output plays.
     BOOL headphones, loaded, track, closed, ticking;
     int idle;
     atomic_int state, frames, format;
@@ -66,6 +67,38 @@ static UInt32 property(UInt32 object, AudioObjectPropertyAddress addr) {
     UInt32 value = 0, n = sizeof(value);
     if (read) read(object, &addr, 0, NULL, &n, &value);
     return value;
+}
+
+static id device_info(UInt32 device, UInt32 key) {
+    typeof(&AudioObjectGetPropertyData) read = dlsym(RTLD_DEFAULT, "AudioObjectGetPropertyData");
+    AudioObjectPropertyAddress addr = {key, kAudioObjectPropertyScopeGlobal, 0};
+    CFTypeRef value = NULL;
+    UInt32 n = sizeof(value);
+    if (read) read(device, &addr, 0, NULL, &n, &value);
+    return CFBridgingRelease(value);
+}
+
+static AudioObjectPropertyAddress devices = {kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal, 0};
+static AudioObjectPropertyAddress microphone = {kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal, 0};
+static NSString *chosen;
+static NSString *const NBOutputs = @"nativebit.outputs";
+
+static void each_device(void (^visit)(UInt32 device, NSString *uid)) {
+    typeof(&AudioObjectGetPropertyData) read = dlsym(RTLD_DEFAULT, "AudioObjectGetPropertyData");
+    UInt32 ids[256], n = sizeof(ids);
+    if (!read || read(kAudioObjectSystemObject, &devices, 0, NULL, &n, ids)) return;
+    for (UInt32 i = 0; i < n / sizeof(*ids); i++) {
+        NSString *uid = device_info(ids[i], kAudioDevicePropertyDeviceUID);
+        if (uid.length) visit(ids[i], uid);
+    }
+}
+
+static UInt32 chosen_device(void) {
+    NSString *want;
+    @synchronized(NBOutputs) { want = chosen; }
+    __block UInt32 found = 0;
+    if (want) each_device(^(UInt32 device, NSString *uid) { if ([uid isEqual:want]) found = device; });
+    return found;
 }
 
 @implementation NBClipEngine
@@ -90,23 +123,35 @@ static UInt32 property(UInt32 object, AudioObjectPropertyAddress addr) {
 - (void)reset {
     if (closed) return;
     [self routeChanged];
-    if (!state || state == 3) return;
-    for (int i = 0; i < 16; i++) voices[i].ticket = 0;
+    if (!state) return;
+    // A clip that is about to end the rest keeps its voice.
+    if (state != 3) for (int i = 0; i < 16; i++) voices[i].ticket = 0;
     if (change) [NSNotificationCenter.defaultCenter removeObserver:change];
     change = nil;
     [graph stop];
     graph = nil;
-    [self start];
+    if (state != 3) [self start];
+}
+
+- (void)outputsChanged {
+    if (!closed && chosen_device() != picked) [self reset];
 }
 
 - (void)watch {
     if (listener || closed) return;
     dlopen("/System/Library/Frameworks/CoreAudio.framework/CoreAudio", RTLD_LAZY | RTLD_GLOBAL);
     __weak NBClipEngine *weak = self;
-    listener = ^(UInt32 n, const AudioObjectPropertyAddress *a) { (void)n; (void)a; [weak reset]; };
+    // The app's track stays on the system's output, so its plugs count in any case.
+    listener = ^(UInt32 n, const AudioObjectPropertyAddress *a) {
+        (void)n; (void)a;
+        NBClipEngine *e = weak;
+        if (e && e->picked) [e routeChanged]; else [e reset];
+    };
     [self listen:YES device:kAudioObjectSystemObject key:route];
     [self routeChanged];
     dispatch_queue_t q = queue;
+    outputs = [NSNotificationCenter.defaultCenter addObserverForName:NBOutputs object:nil queue:nil
+        usingBlock:^(NSNotification *note) { (void)note; dispatch_async(q, ^{ [weak outputsChanged]; }); }];
     wake = [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceDidWakeNotification
         object:nil queue:nil usingBlock:^(NSNotification *note) { (void)note; dispatch_async(q, ^{ [weak reset]; }); }];
 }
@@ -137,6 +182,8 @@ static UInt32 property(UInt32 object, AudioObjectPropertyAddress addr) {
         if (!graph) {
             dlopen("/System/Library/Frameworks/AVFoundation.framework/AVFoundation", RTLD_LAZY);
             graph = [NSClassFromString(@"AVAudioEngine") new];
+            picked = chosen_device();
+            if (picked) [graph.outputNode.AUAudioUnit setDeviceID:picked error:NULL];
             StreamRing *r = ring;
             AVAudioFormat *fmt = [[NSClassFromString(@"AVAudioFormat") alloc]
                 initStandardFormatWithSampleRate:r ? r->rate : 48000 channels:r ? r->channels : 2];
@@ -181,6 +228,71 @@ int64_t nb_sound_new(void) {
     e->bank = [NSMutableDictionary new];
     e->queue = dispatch_queue_create("nativebit.clips", DISPATCH_QUEUE_SERIAL);
     return (int64_t)CFBridgingRetain(e);
+}
+
+static NSMutableArray<dispatch_block_t> *waiting; // For the next change of the devices.
+
+static void devices_changed(void) {
+    NSArray<dispatch_block_t> *all;
+    @synchronized(NBOutputs) { all = waiting; waiting = nil; }
+    [NSNotificationCenter.defaultCenter postNotificationName:NBOutputs object:nil];
+    for (dispatch_block_t done in all) done();
+}
+
+static BOOL has_streams(UInt32 device, BOOL input) {
+    typeof(&AudioObjectGetPropertyDataSize) size = dlsym(RTLD_DEFAULT, "AudioObjectGetPropertyDataSize");
+    AudioObjectPropertyAddress addr = {kAudioDevicePropertyStreams,
+        input ? kAudioDevicePropertyScopeInput : kAudioDevicePropertyScopeOutput, 0};
+    UInt32 n = 0;
+    return size && !size(device, &addr, 0, NULL, &n) && n;
+}
+
+int nb_sound_devices(uint8_t *out, int cap) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        dlopen("/System/Library/Frameworks/CoreAudio.framework/CoreAudio", RTLD_LAZY | RTLD_GLOBAL);
+        typeof(&AudioObjectAddPropertyListenerBlock) add = dlsym(RTLD_DEFAULT, "AudioObjectAddPropertyListenerBlock");
+        dispatch_queue_t queue = dispatch_queue_create("nativebit.outputs", DISPATCH_QUEUE_SERIAL);
+        AudioObjectPropertyListenerBlock call = ^(UInt32 n, const AudioObjectPropertyAddress *a) {
+            (void)n; (void)a;
+            devices_changed();
+        };
+        if (add) for (int i = 0; i < 3; i++)
+            add(kAudioObjectSystemObject, (AudioObjectPropertyAddress *[]){&devices, &route, &microphone}[i], queue, call);
+    });
+    NSMutableData *text = [NSMutableData data];
+    UInt32 speaker = property(kAudioObjectSystemObject, route), mic = property(kAudioObjectSystemObject, microphone);
+    each_device(^(UInt32 device, NSString *uid) {
+        // An audio engine builds devices of its own that only this process sees.
+        if (property(device, (AudioObjectPropertyAddress){kAudioDevicePropertyTransportType, kAudioObjectPropertyScopeGlobal, 0}) ==
+                kAudioDeviceTransportTypeAggregate &&
+            [[device_info(device, kAudioAggregateDevicePropertyComposition) objectForKey:@kAudioAggregateDeviceIsPrivateKey] boolValue]) return;
+        NSString *name = device_info(device, kAudioObjectPropertyName) ?: @"";
+        for (int input = 0; input < 2; input++) {
+            if (!has_streams(device, input)) continue;
+            NSString *kind = input ? device == mic ? @"I" : @"i" : device == speaker ? @"O" : @"o";
+            for (NSString *part in @[kind, uid, name]) {
+                [text appendData:[part dataUsingEncoding:NSUTF8StringEncoding]];
+                [text appendBytes:"" length:1];
+            }
+        }
+    });
+    int n = MIN((int)text.length, cap);
+    memcpy(out, text.bytes, n);
+    return n;
+}
+
+void nb_sound_watch(int64_t bus, int32_t ticket) {
+    nb_services_hold(bus);
+    @synchronized(NBOutputs) {
+        if (!waiting) waiting = [NSMutableArray array];
+        [waiting addObject:^{ nb_services_done(bus, ticket, 0); }];
+    }
+}
+
+void nb_sound_choose(const uint16_t *uid, int n) {
+    @synchronized(NBOutputs) { chosen = n ? [NSString stringWithCharacters:uid length:n] : nil; }
+    [NSNotificationCenter.defaultCenter postNotificationName:NBOutputs object:nil];
 }
 
 static StreamRing *stream_of(int64_t h) { return ((__bridge NBClipEngine *)(void *)h)->ring; }
@@ -371,6 +483,7 @@ int nb_sound_cmd(int64_t h, int op, int arg) {
                 [e listen:NO device:e->device key:source];
                 [e listen:NO device:kAudioObjectSystemObject key:route];
                 [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:e->wake];
+                [NSNotificationCenter.defaultCenter removeObserver:e->outputs];
             }
             if (e->change) [NSNotificationCenter.defaultCenter removeObserver:e->change];
             [e->graph stop];

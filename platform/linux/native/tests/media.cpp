@@ -1,4 +1,5 @@
 #include "../nb_linux.h"
+#include "../../../common/nb_services.h"
 #include <gtk/gtk.h>
 #include <cassert>
 #include <cmath>
@@ -93,6 +94,57 @@ static void monitor(){
   nb_sound_cmd(s,6,0);
   nb_mic_cmd(m,2);assert(nb_mic_cmd(m,0)==3);
   nb_mic_cmd(m,3);nb_sound_cmd(h,6,0);
+}
+extern "C" {
+int nb_sound_devices(uint8_t*,int);
+void nb_sound_watch(int64_t,int32_t);
+void nb_sound_choose(const uint16_t*,int);
+}
+// A second null sink comes, is chosen and goes. The microphone hears the first.
+static void outputs(){
+  auto list=[]{
+    std::vector<uint8_t> v(65536);
+    v.resize(nb_sound_devices(v.data(),v.size()));
+    return std::string(v.begin(),v.end());
+  };
+  const std::string end(1,'\0'),first="O"+end+"nb_null"+end,second="o"+end+"nb_second"+end;
+  auto has=[&](const std::string &row){return list().find(row)!=std::string::npos;};
+  wait([&]{return has(first);});
+  assert(!has(".monitor"));
+  auto bus=nb_services_new(0);
+  int32_t code=0;
+  nb_sound_watch(bus,7);
+  assert(!nb_services_take(bus,&code));
+  auto pipe=popen("pactl load-module module-null-sink sink_name=nb_second rate=48000 channels=2","r");
+  int module=0;
+  assert(fscanf(pipe,"%d",&module)==1&&!pclose(pipe));
+  wait([&]{return nb_services_take(bus,&code)==7;});
+  wait([&]{return has(second);});
+  auto choose=[](const char16_t *id){nb_sound_choose((const uint16_t*)id,std::char_traits<char16_t>::length(id));};
+  auto h=nb_sound_new();auto m=nb_mic_open(0);
+  int16_t data[120]={16000};
+  assert(nb_sound_upload(h,2,(const uint8_t*)data,0,120,1,48000));
+  nb_sound_cmd(h,1,0);
+  wait([&]{return nb_sound_cmd(h,0,0)==2&&nb_mic_cmd(m,0)==2;});
+  auto loud=[&](bool want){
+    int same=0;
+    wait([&]{
+      int16_t v[480];
+      int n=nb_mic_pull(m,(uint8_t*)v,480);
+      if(n)same=(*std::max_element(v,v+n)>8000)==want?same+n:0;
+      return same>=9600;
+    });
+    assert(nb_sound_cmd(h,2,0)&&nb_sound_cmd(h,0,0)==2);
+  };
+  assert(nb_sound_play(h,0,2,1,1,0,1));loud(true);
+  choose(u"nb_second");loud(false);
+  choose(u"");loud(true);
+  choose(u"nobody");loud(true);
+  choose(u"nb_second");loud(false);
+  assert(!system(("pactl unload-module "+std::to_string(module)).c_str()));
+  wait([&]{return !has(second);});loud(true);
+  choose(u"");
+  nb_mic_cmd(m,3);nb_sound_cmd(h,6,0);nb_services_close(bus);
 }
 extern "C" void test_camera(int64_t);
 extern "C" {
@@ -252,5 +304,5 @@ int main(){
     nb_video_close(h);
     puts("LINUX_MISSING_MEDIA_PASS");return 0;
   }
-  test_devices();monitor();track();panel();video();stills();puts("LINUX_MEDIA_PASS");
+  test_devices();outputs();monitor();track();panel();video();stills();puts("LINUX_MEDIA_PASS");
 }

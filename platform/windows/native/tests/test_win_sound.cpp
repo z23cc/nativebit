@@ -18,8 +18,49 @@ static void drain(Device *d) {
   future.get();
 }
 
+static std::atomic<int> held{0}, told{0};
+extern "C" void nb_services_hold(int64_t bus) { assert(bus == 5); held++; }
+extern "C" void nb_services_done(int64_t bus, int32_t ticket, int32_t code) {
+  assert(bus == 5 && !code);
+  told = ticket;
+}
+
+// Reads the list and follows a choice. No device is opened.
+static void test_devices() {
+  std::vector<uint8_t> text(65536);
+  const int n = nb_sound_devices(text.data(), 65536);
+  std::vector<std::string> parts(1);
+  for (int i = 0; i < n; i++) if (text[i]) parts.back() += static_cast<char>(text[i]); else parts.emplace_back();
+  assert(parts.size() % 3 == 1 && nb_sound_devices(text.data(), 1) == std::min(n, 1));
+  auto h = nb_sound_new();
+  auto *d = reinterpret_cast<Device *>(h);
+  nb_sound_cmd(h, 5, 1);
+  drain(d);
+  int found = 0;
+  for (size_t i = 0; i + 3 < parts.size(); i += 3) {
+    if (parts[i] != "o" && parts[i] != "O") continue;
+    const std::wstring id(parts[i + 1].begin(), parts[i + 1].end());
+    nb_sound_choose(reinterpret_cast<const uint16_t *>(id.data()), static_cast<int>(id.size()));
+    d->post([=] { assert(d->output() == id); });
+    drain(d);
+    found++;
+  }
+  const uint16_t gone[] = {'x'};
+  nb_sound_choose(gone, 1);
+  d->post([=] { assert(d->output().empty() && d->picked.empty() && !d->engine); });
+  drain(d);
+  nb_sound_choose(gone, 0);
+  nb_sound_watch(5, 7);
+  assert(held == 1);
+  outputs().changed();
+  assert(told == 7 && outputs().waiting.empty());
+  nb_sound_cmd(h, 6, 0);
+  std::printf("Core Audio outputs %d\n", found);
+}
+
 int main() {
   test_samples(); test_capture_ring(); test_stream_ring();
+  test_devices();
   auto h = nb_sound_new();
   assert(h != 0);
   auto *d = reinterpret_cast<Device *>(h);

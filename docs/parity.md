@@ -257,6 +257,7 @@ moon run --target native apps/catalog_mac
 | 桌面卡顿 | 有 | [超时日志与恢复回调](ui-testing.md#桌面卡顿)，按需开启 |
 | 离线解码 | 有 | [分块读取 PCM](sound.md#离线读取采样)，Web 先解码整段，桌面每次等待读完一块 |
 | 采样流 | 有 | [应用边算边放的 PCM](sound.md#采样流)，桌面和 Web，含断流计数、暂停、结束、组音量和换设备 |
+| 声音设备 | 有 | [随插拔更新的输入输出列表，为短音效和采样流选择输出](sound.md#声音设备)，Safari 和 Firefox 不能选择，返回 `Unsupported` |
 | 波形 | 有 | [Peaks 和 `Ui::waveform`](sound.md#波形)，分级峰值、可见范围、定位和选区，见目录第 313 页 |
 | 声音 | 部分 | [应用静音、系统提示音、静默回放、桌面和 Web 短音效混音、分组音量、压缩格式、长音轨和麦克风录音](sound.md)，Web 无系统提示音 |
 | 正在播放和媒体键 | 有 | [macOS、Windows 与 Web 的主动发布和可用指令](sound.md#正在播放和媒体键)，Web 仅音轨 |

@@ -6,6 +6,8 @@ import {
 }
 
 // Values
+pub fn devices() -> @sound.DevicePort
+
 pub fn microphone() -> @sound.InputPort
 
 pub fn panel() -> @sound.PanelPort

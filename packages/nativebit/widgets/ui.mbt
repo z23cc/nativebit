@@ -580,6 +580,78 @@ pub enum WidgetText {
   BoardRemoved
   BoardColumn(String, Int32, Int32)
   Details
+  Cancel
+  UpdateChecking
+  UpdateNewest(String)
+  UpdateFound(String, String)
+  UpdateLoading(String)
+  UpdateReady(String)
+  UpdateBroken
+  UpdateVersion(String)
+  UpdateSize(String, String)
+  UpdateLater
+  UpdateSkip
+  UpdateInstall
+  UpdateVerifying
+  UpdatePart(String, String)
+  UpdateRefused
+  UpdateReopens(String)
+  UpdateAtQuit
+  UpdateRestart
+  UpdateWaiting(String)
+  UpdateOffline
+  UpdateStorage
+  UpdateFolder
+  UpdateUnsupported
+  UpdateUnverified
+  UpdateNotes
+}
+
+///|
+/// The words of the update dialog, from the English sentence with `{name}` and `{value}` in it.
+pub fn Ui::update_word(
+  self : Ui,
+  label : String,
+  name~ : String = "",
+  value~ : String = "",
+) -> String {
+  let english = label
+    .replace(old="{name}", new=name)
+    .replace(old="{value}", new=value)
+  let key : WidgetText = match label {
+    "Cancel" => Cancel
+    "Close" => Close
+    "Retry" => Retry
+    "Checking for updates" => UpdateChecking
+    "{name} is up to date" => UpdateNewest(name)
+    "{name} {value} is available" => UpdateFound(name, value)
+    "Downloading version {name}" => UpdateLoading(name)
+    "Version {name} is ready to install" => UpdateReady(name)
+    "The update failed" => UpdateBroken
+    "You have version {name}." => UpdateVersion(name)
+    "You have version {name}. The download is {value} MB." =>
+      UpdateSize(name, value)
+    "Later" => UpdateLater
+    "Skip this version" => UpdateSkip
+    "Install" => UpdateInstall
+    "Checking the download" => UpdateVerifying
+    "{name} of {value} MB" => UpdatePart(name, value)
+    "The installation did not start. Try again." => UpdateRefused
+    "{name} closes and opens again with the new version." => UpdateReopens(name)
+    "Install on quit" => UpdateAtQuit
+    "Restart now" => UpdateRestart
+    "It will be installed when you quit {name}." => UpdateWaiting(name)
+    "The update server could not be reached." => UpdateOffline
+    "There was no room or no access to save the update." => UpdateStorage
+    "The app cannot be changed where it is. Move it to a folder you can write to." =>
+      UpdateFolder
+    "This copy cannot update itself." => UpdateUnsupported
+    "The update could not be verified, so it was not installed." =>
+      UpdateUnverified
+    "Release notes" => UpdateNotes
+    _ => return english
+  }
+  self.word(key, english)
 }
 
 ///|

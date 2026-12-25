@@ -8,6 +8,7 @@ import {
   "z23cc/nativebit/digest",
   "moonbitlang/core/encoding/hex",
   "z23cc/nativebit/updates",
+  "z23cc/nativebit/updates/prompt",
   "moonbitlang/core/encoding/utf8",
   "z23cc/nativebit" @nb,
   "z23cc/nativebit/dock/signal" @dock,

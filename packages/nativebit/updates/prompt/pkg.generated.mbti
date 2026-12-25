@@ -1,0 +1,24 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/updates/prompt"
+
+import {
+  "z23cc/nativebit/markdown",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/updates",
+  "z23cc/nativebit/widgets",
+}
+
+// Values
+pub fn prompt(@widgets.Ui, @signal.Scope, UInt64, @updates.Client, app~ : String, version~ : String, install~ : (Bool) -> Bool, notes? : (String) -> String, on_link? : (@markdown.Link) -> Unit, skipped? : () -> String, on_skip? : (String) -> Unit, motion? : @signal.WorkbenchExt) -> Prompt
+
+// Errors
+
+// Types and methods
+type Prompt
+pub fn Prompt::check(Self) -> Unit
+pub fn Prompt::check_quietly(Self) -> Unit
+pub fn Prompt::is_open(Self) -> Bool
+
+// Type aliases
+
+// Traits

@@ -889,7 +889,6 @@ test "only application text remains in Latin script across the catalog" {
       #|de-DE
       #|zh-TW
       #|Accent
-      #|Cancel
       #|Hidden
       #|Notify
       #|Online
@@ -913,11 +912,11 @@ test "only application text remains in Latin script across the catalog" {
       #|Page insets
       #|Export notes
       #|Screen color
-      #|Check updates
       #|Device status
       #|Notifications
       #|Ready to send
       #|Create receipt
+      #|Forget skipped
       #|Keyboard opens
       #|Ready to check
       #|Serial and HID
@@ -925,18 +924,21 @@ test "only application text remains in Latin script across the catalog" {
       #|TCP half-close
       #|Keyboard closes
       #|Request receipt
+      #|Software update
       #|System services
       #|Choose an action
       #|Controller 1 · 0
       #|Waiting for data
+      #|Check as at start
       #|Check destination
+      #|Check for updates
       #|Download redirect
-      #|No pending update
       #|Ready to compress
       #|Window preferences
       #|[Blue] moon rising
       #|0 / 12 s · Sound on
       #|No recent documents
+      #|No update installed
       #|TW · Sun · 12h · 100%
       #|First light · North Pier
       #|Permission not requested
@@ -948,6 +950,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Simulated input. No device required.
       #|Simulated sleep, network and startup.
       #|Simulation only. Files stay untouched.
+      #|Lose the connection during the download
       #|Try the media keys in a silent preview.
       #|Simulate a sample and save it in memory.
       #|Simulated permission and app indicators.
@@ -956,6 +959,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Switch profiles here without changing the system.
       #|Simulation only. Review the destination before continuing.
       #|Simulated receipt. Close the write side and read the reply.
+      #|A simulated server and app. Nothing is downloaded or installed.
       #|Simulated here; a phone reports the real safe area and keyboard.
       #|Click to move, drag to select, use the arrow keys with or without Shift.
       #|== fonts ==

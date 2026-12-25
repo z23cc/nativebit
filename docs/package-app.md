@@ -218,6 +218,26 @@ python3 -B scripts/nativebit.py update-manifest counter-1.2.3.zip --key "$HOME/u
 - 后台线程核对 SHA-256，按打包器的路径规则解开仅存储的 ZIP，核对内置更新配置的应用标识、平台、版本和清单期限。`Ready(offer)` 在 macOS 上还要求新版符合当前应用的指定签名要求，签名覆盖的应用标识和版本也必须相符。Windows 会核对 EXE 内嵌资源和资源目录，已签名的安装还要求新版通过 Authenticode 验证。
 - `Failed(reason)` 表示失败。`client.cancel()`、重新检查或销毁作用域会停止请求并清理暂存目录。若后台校验正在进行，线程退出时完成清理。已经安排的安装可以跨过窗口作用域的销毁，仍可用取消或重新检查撤销。
 
+### 更新窗口
+
+`updates/prompt` 在客户端之上提供现成的对话框，包含版本、更新说明、跳过、稍后、下载进度、立即重启或退出时安装，失败后可以重试。各端共用，在有弹层的窗口里挂载一次。不导入这个包的应用不会增大。
+
+```moonbit
+let window = @prompt.prompt(ui, sc, 900UL, client,
+  app="Notes", version="1.0.0",
+  install=restart => if restart { client.install_and_restart(manager) } else { client.install_on_quit(manager) },
+  notes=version => notes.get(),
+  skipped=() => skipped.get(),
+  on_skip=version => skipped.set(version))
+window.check_quietly()
+```
+
+- 启动时用 `check_quietly()`，只有发现未跳过的新版才打开。没有新版、检查失败和已跳过的版本都不提示。菜单里的“检查更新”用 `check()`，每种结果都会显示，已跳过的版本也会再次列出。
+- `notes` 按版本返回 Markdown，由应用提供，清单不含说明。可以读信号，内容到达后自动显示，空字符串不占位置。链接交给 `on_link`，应用检查后再打开。
+- 跳过的版本由应用保存，例如用 `services/store` 按名称写入。不传 `on_skip` 就不显示跳过按钮。
+- `install` 返回假时窗口提示安装没有开始。关闭守卫拒绝退出后更新仍然就绪，再次调用 `check()` 会回到安装这一步。
+- 焦点先落在不改变任何东西的按钮上。Esc 等于稍后，在检查和下载时等于取消。文字随 [`ui.with_words`](language.md#组件的默认文案) 翻译，穷举匹配 `WidgetText` 的应用需补上 `Cancel` 和 `Update*` 分支。
+
 ### macOS 安装与回退
 
 各版本都要链接 `platform/updates`，使用 `run_signal_windows`。应用及其目录必须允许当前用户更新，不请求提权。新增的失败原因有 `NotWritable`（无法创建暂存文件）、`Translocated`（系统隔离运行）和 `CodeSignature`（包括未签名和临时签名）。穷举匹配 `Failure` 的应用需要处理这三项。

@@ -1,0 +1,15 @@
+// The update dialog. Apart from `updates`, so that an app with its own window links none of it.
+import {
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/markdown",
+  "z23cc/nativebit/signal",
+  "z23cc/nativebit/updates",
+  "z23cc/nativebit/widgets",
+}
+
+import {
+  "z23cc/nativebit/http",
+  "z23cc/nativebit/testkit",
+  "z23cc/nativebit/words",
+  "moonbitlang/core/encoding/utf8",
+} for "test"

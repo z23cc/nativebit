@@ -1654,6 +1654,7 @@ pub fn Ui::lazy_grid(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Int3
 pub fn Ui::lazy_list(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Int32, item_pt~ : Double, viewport_h? : Double, page? : @signal.Scroll, vertical? : Bool, measured? : Bool, anchor_mode? : @engine.VarListAnchorMode, headers? : () -> Array[Int32], active~ : @signal.Signal[Int32], selected~ : @signal.Signal[Int32], (@signal.Scope, @signal.NodeHandle, Int32, RowState) -> Unit, on_activate? : (Int32) -> Unit, row_key? : (Int32) -> UInt64, index_of? : (UInt64) -> Int32?, enabled? : () -> Bool, label? : String) -> @signal.LazyListHandle
 pub fn Ui::link(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, () -> Unit, enabled? : () -> Bool, embedded? : Bool) -> @signal.NodeHandle
 pub fn Ui::list(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Int32, viewport_h~ : Double, active~ : @signal.Signal[Int32], selected~ : @signal.Signal[Int32], (@signal.Scope, @signal.NodeHandle, Int32, RowState) -> Unit, on_activate? : (Int32) -> Unit, row_key? : (Int32) -> UInt64, index_of? : (UInt64) -> Int32?, enabled? : () -> Bool, focusable? : Bool, label? : String, overscan? : Int32, stride? : Int32) -> @signal.VirtualListHandle
+pub fn Ui::live_dialog(Self, @signal.Scope, UInt64, () -> Bool, () -> String, (@signal.Scope, @signal.NodeHandle) -> Unit, (@signal.DismissReason) -> Unit, width? : () -> Float, dismiss_on_outside? : Bool) -> Bool
 pub fn Ui::log_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, @terminal.LogBuffer, viewport_h~ : Double, row_h_pt? : Double, line_numbers? : Bool, timestamp? : (UInt64) -> String, include_line? : (@terminal.LogLine) -> Bool, palette? : AnsiPalette, filter? : () -> String, soft_wrap? : () -> Bool, live? : Bool) -> LogView
 pub fn Ui::master_detail(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> UInt64, () -> Unit, (UInt64) -> String, (@signal.Scope, @signal.NodeHandle) -> Unit, (@signal.Scope, @signal.NodeHandle, UInt64) -> Unit, master_title? : () -> String, empty? : (@signal.Scope, @signal.NodeHandle) -> Unit, split_at? : Float, master_width? : Float, header? : Bool, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
 pub fn Ui::max_length(Self, Int32) -> (String) -> String
@@ -1752,6 +1753,7 @@ pub fn Ui::tree(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> A
 pub fn Ui::tree_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[TreeItem], () -> UInt64, viewport_h~ : Double, on_select? : (UInt64) -> Unit, on_expand? : (UInt64) -> Unit, on_collapse? : (UInt64) -> Unit, enabled? : () -> Bool, indent_pt? : Float, options? : TreeOptions, initial_active? : UInt64, overscan? : Int32, stride? : Int32) -> @signal.VirtualListHandle
 pub fn Ui::turn(Self, @signal.NodeHandle, () -> Float, skew? : () -> Float, pivot? : (Float, Float), spring? : @engine.SpringConfig) -> Unit
 pub fn Ui::uint64_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> UInt64, (UInt64) -> Unit, min? : UInt64, max? : UInt64, step? : UInt64, scrub? : Bool, enabled? : () -> Bool, error? : () -> String, invalid_message? : String, show_label? : Bool, width? : Float) -> @signal.NodeHandle
+pub fn Ui::update_word(Self, String, name? : String, value? : String) -> String
 pub fn Ui::video(Self, @signal.Scope, @signal.NodeHandle, @signal.MediaPort, () -> @signal.MediaWish, alt~ : String, layout~ : @engine.LayoutStyle, key? : UInt64, fit? : ImageFit, radius? : Float, poster? : () -> @signal.ImageSource) -> (@signal.NodeHandle, @signal.Media)
 pub fn Ui::video_controls(Self, @signal.Scope, @signal.NodeHandle, UInt64, @signal.Media, () -> @signal.MediaWish, (@signal.MediaWish) -> Unit, video? : @signal.NodeHandle, buffered? : () -> Double, on_fullscreen? : () -> Unit, motion? : @signal.WorkbenchExt, screen_reader? : () -> Bool, enabled? : () -> Bool, play_label? : String, pause_label? : String, seek_label? : String, volume_label? : String, mute_label? : String, unmute_label? : String, rate_label? : String, fullscreen_label? : String) -> @signal.NodeHandle
 pub fn Ui::waveform(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Double, (Double, Double) -> (Float, Float)?, () -> Double, (Double) -> Unit, view? : () -> (Double, Double), selection? : () -> (Double, Double)?, on_select? : ((Double, Double)?) -> Unit, enabled? : () -> Bool, height_pt? : Float, format_value? : (Double) -> String) -> @signal.NodeHandle
@@ -2071,6 +2073,31 @@ pub enum WidgetText {
   BoardRemoved
   BoardColumn(String, Int32, Int32)
   Details
+  Cancel
+  UpdateChecking
+  UpdateNewest(String)
+  UpdateFound(String, String)
+  UpdateLoading(String)
+  UpdateReady(String)
+  UpdateBroken
+  UpdateVersion(String)
+  UpdateSize(String, String)
+  UpdateLater
+  UpdateSkip
+  UpdateInstall
+  UpdateVerifying
+  UpdatePart(String, String)
+  UpdateRefused
+  UpdateReopens(String)
+  UpdateAtQuit
+  UpdateRestart
+  UpdateWaiting(String)
+  UpdateOffline
+  UpdateStorage
+  UpdateFolder
+  UpdateUnsupported
+  UpdateUnverified
+  UpdateNotes
 }
 
 type ZoomPan

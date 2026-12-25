@@ -97,7 +97,8 @@ pub fn Ui::dialog(
 }
 
 ///|
-fn Ui::live_dialog(
+/// `Ui::dialog` with a title that follows what it reads, for one that goes through several steps.
+pub fn Ui::live_dialog(
   self : Ui,
   sc : @signal.Scope,
   key : UInt64,

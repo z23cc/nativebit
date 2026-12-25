@@ -80,6 +80,17 @@ pub fn words_for_language(
         BoardDropped(name, value) => "已将\{name}放在\{value}"
         BoardColumn(name, index, count) =>
           "\{name}，第 \{index} 列，共 \{count} 列。"
+        UpdateNewest(name) => "\{name} 已是最新版本"
+        UpdateFound(name, value) => "\{name} \{value} 可供安装"
+        UpdateLoading(name) => "正在下载 \{name} 版"
+        UpdateReady(name) => "\{name} 版可以安装了"
+        UpdateVersion(name) => "当前版本是 \{name}。"
+        UpdateSize(name, value) =>
+          "当前版本是 \{name}，需要下载 \{value} MB。"
+        UpdatePart(name, value) => "已下载 \{name} MB，共 \{value} MB"
+        UpdateReopens(name) =>
+          "\{name} 会关闭，并以新版本重新打开。"
+        UpdateWaiting(name) => "退出 \{name} 时会安装更新。"
         _ => captions_zh_hans[caption(key)]
       }
     }
@@ -156,6 +167,17 @@ pub fn words_for_language(
         BoardDropped(name, value) => "已將\{name}放在\{value}"
         BoardColumn(name, index, count) =>
           "\{name}，第 \{index} 欄，共 \{count} 欄。"
+        UpdateNewest(name) => "\{name} 已是最新版本"
+        UpdateFound(name, value) => "\{name} \{value} 可供安裝"
+        UpdateLoading(name) => "正在下載 \{name} 版"
+        UpdateReady(name) => "\{name} 版可以安裝了"
+        UpdateVersion(name) => "目前版本是 \{name}。"
+        UpdateSize(name, value) =>
+          "目前版本是 \{name}，需要下載 \{value} MB。"
+        UpdatePart(name, value) => "已下載 \{name} MB，共 \{value} MB"
+        UpdateReopens(name) =>
+          "\{name} 會關閉，並以新版本重新開啟。"
+        UpdateWaiting(name) => "結束 \{name} 時會安裝更新。"
         _ => captions_zh_hant[caption(key)]
       }
     }
@@ -227,6 +249,20 @@ pub fn words_for_language(
         BoardDropped(name, value) => "\{name}を配置しました。\{value}"
         BoardColumn(name, index, count) =>
           "\{name}、全 \{count} 列中 \{index} 列目。"
+        UpdateNewest(name) => "\{name}は最新です"
+        UpdateFound(name, value) => "\{name} \{value} を利用できます"
+        UpdateLoading(name) =>
+          "バージョン \{name} をダウンロード中"
+        UpdateReady(name) =>
+          "バージョン \{name} をインストールできます"
+        UpdateVersion(name) => "現在のバージョンは \{name} です。"
+        UpdateSize(name, value) =>
+          "現在のバージョンは \{name} です。ダウンロードサイズは \{value} MB です。"
+        UpdatePart(name, value) => "\{value} MB 中 \{name} MB"
+        UpdateReopens(name) =>
+          "\{name}を終了し、新しいバージョンで開き直します。"
+        UpdateWaiting(name) =>
+          "\{name}の終了時にインストールされます。"
         _ => captions_ja[caption(key)]
       }
     }
@@ -326,6 +362,18 @@ pub fn words_for_language(
         BoardDropped(name, value) => "\{name} abgelegt in \{value}"
         BoardColumn(name, index, count) =>
           "\{name}, Spalte \{index} von \{count}."
+        UpdateNewest(name) => "\{name} ist auf dem neuesten Stand"
+        UpdateFound(name, value) => "\{name} \{value} ist verfügbar"
+        UpdateLoading(name) => "Version \{name} wird geladen"
+        UpdateReady(name) => "Version \{name} kann installiert werden"
+        UpdateVersion(name) => "Installiert ist Version \{name}."
+        UpdateSize(name, value) =>
+          "Installiert ist Version \{name}. Der Download ist \{value} MB groß."
+        UpdatePart(name, value) => "\{name} von \{value} MB"
+        UpdateReopens(name) =>
+          "\{name} wird beendet und mit der neuen Version wieder geöffnet."
+        UpdateWaiting(name) =>
+          "Das Update wird beim Beenden von \{name} installiert."
         _ => captions_de[caption(key)]
       }
     }
@@ -461,6 +509,18 @@ pub fn words_for_language(
         BoardDropped(name, value) => "تم وضع \{name} في \{value}"
         BoardColumn(name, index, count) =>
           "\{name}، العمود \{index} من \{count}."
+        UpdateNewest(name) => "\{name} محدّث إلى أحدث إصدار"
+        UpdateFound(name, value) => "يتوفر \{name} \{value}"
+        UpdateLoading(name) => "جارٍ تنزيل الإصدار \{name}"
+        UpdateReady(name) => "الإصدار \{name} جاهز للتثبيت"
+        UpdateVersion(name) => "الإصدار الحالي هو \{name}."
+        UpdateSize(name, value) =>
+          "الإصدار الحالي هو \{name}. حجم التنزيل \{value} م.ب."
+        UpdatePart(name, value) => "\{name} من \{value} م.ب"
+        UpdateReopens(name) =>
+          "سيُغلق \{name} ثم يُفتح بالإصدار الجديد."
+        UpdateWaiting(name) =>
+          "سيُثبَّت التحديث عند إنهاء \{name}."
         _ => captions_ar[caption(key)]
       }
     }
@@ -572,6 +632,18 @@ pub fn words_for_language(
         BoardDropped(name, value) => "הכרטיס \{name} הונח ב\{value}"
         BoardColumn(name, index, count) =>
           "\{name}, עמודה \{index} מתוך \{count}."
+        UpdateNewest(name) => "\{name} מעודכן"
+        UpdateFound(name, value) => "\{name} \{value} זמין"
+        UpdateLoading(name) => "גרסה \{name} בהורדה"
+        UpdateReady(name) => "גרסה \{name} מוכנה להתקנה"
+        UpdateVersion(name) => "הגרסה הנוכחית היא \{name}."
+        UpdateSize(name, value) =>
+          "הגרסה הנוכחית היא \{name}. גודל ההורדה \{value} MB."
+        UpdatePart(name, value) => "\{name} מתוך \{value} MB"
+        UpdateReopens(name) =>
+          "\{name} ייסגר וייפתח מחדש בגרסה החדשה."
+        UpdateWaiting(name) =>
+          "העדכון יותקן ביציאה מ-\{name}."
         _ => captions_he[caption(key)]
       }
     }
@@ -800,6 +872,22 @@ fn caption(key : WidgetText) -> Int32 {
     BoardBack => 212
     BoardRemoved => 213
     Details => 214
+    Cancel => 215
+    UpdateChecking => 216
+    UpdateBroken => 217
+    UpdateLater => 218
+    UpdateSkip => 219
+    UpdateInstall => 220
+    UpdateVerifying => 221
+    UpdateRefused => 222
+    UpdateAtQuit => 223
+    UpdateRestart => 224
+    UpdateOffline => 225
+    UpdateStorage => 226
+    UpdateFolder => 227
+    UpdateUnsupported => 228
+    UpdateUnverified => 229
+    UpdateNotes => 230
     _ => abort("not a caption")
   }
 }
@@ -839,7 +927,10 @@ let captions_zh_hans : Array[String] = [
     "深色\u001f多余的右括号\u001f括号未闭合\u001f服务\u001f编辑\u001f窗口",
     "隐藏其他\u001f全部显示\u001f剪切\u001f粘贴\u001f全部置于顶层\u001f键盘快捷键",
     "录制\u001f重置\u001f系统保留的快捷键\u001f页面\u001f目录\u001f准备打印本页",
-    "打印本页\u001f查询\u001f已放回原位。\u001f卡片已移除。\u001f折叠块",
+    "打印本页\u001f查询\u001f已放回原位。\u001f卡片已移除。\u001f折叠块\u001f取消",
+    "正在检查更新\u001f更新失败\u001f稍后\u001f跳过此版本\u001f安装\u001f正在校验下载的文件",
+    "安装没有开始，请重试。\u001f退出时安装\u001f立即重启\u001f无法连接更新服务器。\u001f空间不足或没有权限，无法保存更新。\u001f无法更改当前位置的应用，请把它移到你有写入权限的文件夹。",
+    "这份应用不支持自动更新。\u001f更新没有通过校验，因此没有安装。\u001f更新说明",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -881,7 +972,10 @@ let captions_zh_hant : Array[String] = [
     "深色\u001f多餘的右括號\u001f括號未閉合\u001f服務\u001f編輯\u001f視窗",
     "隱藏其他\u001f顯示全部\u001f剪下\u001f貼上\u001f將此程式所有視窗移至最前\u001f鍵盤快速鍵",
     "錄製\u001f重設\u001f系統保留的快速鍵\u001f頁面\u001f目錄\u001f準備列印本頁",
-    "列印本頁\u001f查詢\u001f已放回原位。\u001f卡片已移除。\u001f摺疊區塊",
+    "列印本頁\u001f查詢\u001f已放回原位。\u001f卡片已移除。\u001f摺疊區塊\u001f取消",
+    "正在檢查更新\u001f更新失敗\u001f稍後\u001f略過此版本\u001f安裝\u001f正在驗證下載的檔案",
+    "安裝沒有開始，請再試一次。\u001f結束時安裝\u001f立即重新啟動\u001f無法連線到更新伺服器。\u001f空間不足或沒有權限，無法儲存更新。\u001f無法更改目前位置的應用程式，請把它移到你有寫入權限的檔案夾。",
+    "這份應用程式不支援自動更新。\u001f更新沒有通過驗證，因此沒有安裝。\u001f更新說明",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -923,7 +1017,10 @@ let captions_ja : Array[String] = [
     "濃い肌色\u001f予期しない閉じ括弧\u001f閉じ括弧がありません\u001fサービス\u001f編集\u001fウインドウ",
     "ほかを非表示\u001fすべてを表示\u001fカット\u001fペースト\u001fすべてを手前に移動\u001fキーボードショートカット",
     "記録\u001fリセット\u001f予約済みのキー\u001fページ\u001f目次\u001fページの印刷を準備",
-    "ページを印刷\u001f調べる\u001f元に戻しました。\u001fカードが削除されました。\u001f折りたたみ",
+    "ページを印刷\u001f調べる\u001f元に戻しました。\u001fカードが削除されました。\u001f折りたたみ\u001fキャンセル",
+    "アップデートを確認中\u001fアップデートに失敗しました\u001f後で\u001fこのバージョンをスキップ\u001fインストール\u001fダウンロードを検証中",
+    "インストールを開始できませんでした。もう一度お試しください。\u001f終了時にインストール\u001f今すぐ再起動\u001fアップデートサーバーに接続できませんでした。\u001f空き容量または権限が足りないため、アップデートを保存できませんでした。\u001f現在の場所ではアプリを変更できません。書き込みできるフォルダに移動してください。",
+    "このアプリは自動アップデートに対応していません。\u001fアップデートを検証できなかったため、インストールしませんでした。\u001fリリースノート",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -965,7 +1062,10 @@ let captions_de : Array[String] = [
     "dunkel\u001fUnerwartete schließende Klammer\u001fNicht geschlossene Klammer\u001fDienste\u001fBearbeiten\u001fFenster",
     "Andere ausblenden\u001fAlle einblenden\u001fAusschneiden\u001fEinsetzen\u001fAlle nach vorne bringen\u001fTastenkürzel",
     "Aufnehmen\u001fZurücksetzen\u001fReserviertes Kürzel\u001fSeiten\u001fInhalt\u001fDruck vorbereiten",
-    "Seite drucken\u001fNachschlagen\u001fZurückgelegt.\u001fDie Karte wurde entfernt.\u001fDetails",
+    "Seite drucken\u001fNachschlagen\u001fZurückgelegt.\u001fDie Karte wurde entfernt.\u001fDetails\u001fAbbrechen",
+    "Suche nach Updates\u001fDas Update ist fehlgeschlagen\u001fSpäter\u001fVersion überspringen\u001fInstallieren\u001fDer Download wird geprüft",
+    "Die Installation wurde nicht gestartet. Bitte noch einmal versuchen.\u001fBeim Beenden installieren\u001fJetzt neu starten\u001fDer Update-Server ist nicht erreichbar.\u001fDas Update konnte nicht gespeichert werden. Es fehlt Platz oder die Berechtigung.\u001fDie App kann an diesem Ort nicht geändert werden. Bitte in einen Ordner mit Schreibrecht verschieben.",
+    "Diese Kopie kann sich nicht selbst aktualisieren.\u001fDas Update konnte nicht geprüft werden und wurde nicht installiert.\u001fVersionshinweise",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -1008,7 +1108,10 @@ let captions_ar : Array[String] = [
     "داكن\u001fعلامة إغلاق غير متوقعة\u001fعلامة فتح غير مغلقة\u001fالخدمات\u001fتحرير\u001fنافذة",
     "إخفاء البقية\u001fإظهار الكل\u001fقص\u001fلصق\u001fإحضار الكل إلى المقدمة\u001fاختصارات لوحة المفاتيح",
     "تسجيل\u001fإعادة تعيين\u001fاختصار محجوز\u001fالصفحات\u001fالفهرس\u001fتجهيز الصفحة للطباعة",
-    "طباعة الصفحة\u001fبحث في القاموس\u001fأُعيدت البطاقة.\u001fأُزيلت البطاقة.\u001fتفاصيل",
+    "طباعة الصفحة\u001fبحث في القاموس\u001fأُعيدت البطاقة.\u001fأُزيلت البطاقة.\u001fتفاصيل\u001fإلغاء",
+    "جارٍ البحث عن تحديثات\u001fفشل التحديث\u001fلاحقًا\u001fتخطي هذا الإصدار\u001fتثبيت\u001fجارٍ التحقق من التنزيل",
+    "لم يبدأ التثبيت. حاول مرة أخرى.\u001fالتثبيت عند الإنهاء\u001fإعادة التشغيل الآن\u001fتعذر الوصول إلى خادم التحديثات.\u001fتعذر حفظ التحديث لعدم توفر المساحة أو الإذن.\u001fلا يمكن تغيير التطبيق في مكانه الحالي. انقله إلى مجلد يمكنك الكتابة فيه.",
+    "لا يمكن لهذه النسخة تحديث نفسها.\u001fتعذر التحقق من التحديث، لذلك لم يُثبَّت.\u001fملاحظات الإصدار",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -1051,7 +1154,10 @@ let captions_he : Array[String] = [
     "כהה\u001fתו סגירה בלתי צפוי\u001fתו פתיחה ללא סגירה\u001fשירותים\u001fעריכה\u001fחלון",
     "הסתרת האחרים\u001fהצגת הכול\u001fגזירה\u001fהדבקה\u001fהעברת הכול לחזית\u001fקיצורי מקשים",
     "הקלטה\u001fאיפוס\u001fקיצור שמור\u001fעמודים\u001fתוכן עניינים\u001fהכנה להדפסת העמוד",
-    "הדפסת העמוד\u001fחיפוש במילון\u001fהכרטיס הוחזר.\u001fהכרטיס הוסר.\u001fפרטים",
+    "הדפסת העמוד\u001fחיפוש במילון\u001fהכרטיס הוחזר.\u001fהכרטיס הוסר.\u001fפרטים\u001fביטול",
+    "מתבצע חיפוש עדכונים\u001fהעדכון נכשל\u001fאחר כך\u001fדילוג על גרסה זו\u001fהתקנה\u001fההורדה נבדקת",
+    "ההתקנה לא התחילה. יש לנסות שוב.\u001fהתקנה ביציאה\u001fהפעלה מחדש עכשיו\u001fלא ניתן להגיע לשרת העדכונים.\u001fלא היה מקום או הרשאה לשמור את העדכון.\u001fלא ניתן לשנות את היישום במקומו הנוכחי. יש להעביר אותו לתיקייה שניתן לכתוב בה.",
+    "עותק זה אינו יכול לעדכן את עצמו.\u001fלא ניתן היה לאמת את העדכון, ולכן הוא לא הותקן.\u001fהערות גרסה",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -1092,7 +1198,10 @@ let caption_keys : FixedArray[String] = [
   "MenuServices", "MenuEdit", "MenuWindow", "HideOthers", "ShowAll", "Cut", "Paste",
   "BringAllToFront", "Shortcuts", "RecordKey", "ResetKey", "ReservedKey", "PdfPages",
   "PdfOutline", "PdfPrepare", "PdfPrint", "LookUp", "BoardBack", "BoardRemoved",
-  "Details",
+  "Details", "Cancel", "UpdateChecking", "UpdateBroken", "UpdateLater", "UpdateSkip",
+  "UpdateInstall", "UpdateVerifying", "UpdateRefused", "UpdateAtQuit", "UpdateRestart",
+  "UpdateOffline", "UpdateStorage", "UpdateFolder", "UpdateUnsupported", "UpdateUnverified",
+  "UpdateNotes",
 ]
 
 ///|
@@ -1170,6 +1279,15 @@ fn Translations::widget(self : Translations, key : WidgetText) -> String? {
     BoardDropped(name, value) => self.lookup("BoardDropped", [name, value])
     BoardColumn(name, index, count) =>
       self.lookup("BoardColumn", [name, index.to_string(), count.to_string()])
+    UpdateNewest(name) => self.lookup("UpdateNewest", [name])
+    UpdateFound(name, value) => self.lookup("UpdateFound", [name, value])
+    UpdateLoading(name) => self.lookup("UpdateLoading", [name])
+    UpdateReady(name) => self.lookup("UpdateReady", [name])
+    UpdateVersion(name) => self.lookup("UpdateVersion", [name])
+    UpdateSize(name, value) => self.lookup("UpdateSize", [name, value])
+    UpdatePart(name, value) => self.lookup("UpdatePart", [name, value])
+    UpdateReopens(name) => self.lookup("UpdateReopens", [name])
+    UpdateWaiting(name) => self.lookup("UpdateWaiting", [name])
     _ => self.lookup(caption_keys[caption(key)], [])
   }
 }
@@ -1184,14 +1302,17 @@ fn widget_messages() -> Array[(String, String, Bool)] {
     ),
     ("Results", "name count", true),
     (
-      "Checked Mixed Unchecked ClearField Busy Dismiss Failure Remove Decrease Increase Minimum Maximum Recording NoShortcut CurrentPage Unsaved CloseTab BackTo CurrentStep DoneStep ErrorStep CurrentSlide ZoomReset EditCell CurrentPicture Today Incompatible AboutApp HideApp QuitApp KeyTaken BoardPick",
+      "Checked Mixed Unchecked ClearField Busy Dismiss Failure Remove Decrease Increase Minimum Maximum Recording NoShortcut CurrentPage Unsaved CloseTab BackTo CurrentStep DoneStep ErrorStep CurrentSlide ZoomReset EditCell CurrentPicture Today Incompatible AboutApp HideApp QuitApp KeyTaken BoardPick UpdateNewest UpdateLoading UpdateReady UpdateVersion UpdateReopens UpdateWaiting",
       "name", false,
     ),
     (
       "TooShort TooLong Points Page CurrentPageNumber Slide PictureNumber", "count",
       false,
     ),
-    ("ShortcutLabel BoardMoving BoardDropped", "name value", false),
+    (
+      "ShortcutLabel BoardMoving BoardDropped UpdateFound UpdateSize UpdatePart",
+      "name value", false,
+    ),
     ("PagePosition StepPosition PicturePosition", "index count", false),
     ("SlidePosition BoardPlace BoardColumn", "name index count", false),
     ("SlideRange", "first last count", false),

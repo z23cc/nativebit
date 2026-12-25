@@ -5,6 +5,7 @@
 #include <dlfcn.h>
 #include <sched.h>
 #include <stdatomic.h>
+#include "../../common/nb_stream.h"
 
 typedef struct {
     atomic_uint ticket;
@@ -53,6 +54,7 @@ static void render(Slot *v, unsigned count, float *left, float *right) {
     atomic_bool unplug, uploading;
     unsigned serial;
     Slot voices[16];
+    StreamRing *ring; // Plays in place of the voices.
 }
 @end
 
@@ -135,13 +137,16 @@ static UInt32 property(UInt32 object, AudioObjectPropertyAddress addr) {
         if (!graph) {
             dlopen("/System/Library/Frameworks/AVFoundation.framework/AVFoundation", RTLD_LAZY);
             graph = [NSClassFromString(@"AVAudioEngine") new];
-            AVAudioFormat *fmt = [[NSClassFromString(@"AVAudioFormat") alloc] initStandardFormatWithSampleRate:48000 channels:2];
-            for (int i = 0; i < 16; i++) {
+            StreamRing *r = ring;
+            AVAudioFormat *fmt = [[NSClassFromString(@"AVAudioFormat") alloc]
+                initStandardFormatWithSampleRate:r ? r->rate : 48000 channels:r ? r->channels : 2];
+            for (int i = 0; i < (r ? 1 : 16); i++) {
                 Slot *v = voices + i;
                 AVAudioSourceNode *src = [[NSClassFromString(@"AVAudioSourceNode") alloc] initWithFormat:fmt
                     renderBlock:^OSStatus(BOOL *silent, const AudioTimeStamp *ts, AVAudioFrameCount n, AudioBufferList *buf) {
                         (void)ts; (void)silent;
-                        render(v, n, buf->mBuffers[0].mData, buf->mBuffers[1].mData);
+                        if (r) stream_pull(r, buf->mBuffers[0].mData, r->channels > 1 ? buf->mBuffers[1].mData : NULL, 1, n);
+                        else render(v, n, buf->mBuffers[0].mData, buf->mBuffers[1].mData);
                         return 0;
                     }];
                 [graph attachNode:src];
@@ -167,6 +172,8 @@ static UInt32 property(UInt32 object, AudioObjectPropertyAddress addr) {
     } @catch (NSException *exception) { state = 4; }
     [self tick];
 }
+
+- (void)dealloc { stream_free(ring); }
 @end
 
 int64_t nb_sound_new(void) {
@@ -175,6 +182,22 @@ int64_t nb_sound_new(void) {
     e->queue = dispatch_queue_create("nativebit.clips", DISPATCH_QUEUE_SERIAL);
     return (int64_t)CFBridgingRetain(e);
 }
+
+static StreamRing *stream_of(int64_t h) { return ((__bridge NBClipEngine *)(void *)h)->ring; }
+
+int64_t nb_stream_open(int rate, int channels, int frames, double gain) {
+    StreamRing *r = stream_new(rate, channels, frames, gain);
+    if (!r) return 0;
+    int64_t h = nb_sound_new();
+    NBClipEngine *e = (__bridge id)(void *)h;
+    e->ring = r;
+    e->loaded = YES;
+    return h;
+}
+
+int nb_stream_cmd(int64_t h, int op, int arg) { return stream_cmd(stream_of(h), op, arg); }
+void nb_stream_gain(int64_t h, double gain) { stream_of(h)->gain = gain; }
+void nb_stream_write(int64_t h, const float *samples, int frames) { stream_write(stream_of(h), samples, frames); }
 
 typedef struct { int frames, channels, hz; float samples[]; } PCM;
 

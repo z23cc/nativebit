@@ -381,5 +381,8 @@ pub fn Audio::set_group_volume(
       }
     }
   }
+  for s in self.streams {
+    s.apply()
+  }
   self.event(GroupVolume(group, volume), Ok(()))
 }

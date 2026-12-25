@@ -14,6 +14,10 @@ int64_t nb_sound_new();
 int nb_sound_cmd(int64_t,int,int);
 int nb_sound_upload(int64_t,int,const uint8_t*,int,int,int,int);
 int nb_sound_play(int64_t,int,int,double,double,double,int);
+int64_t nb_stream_open(int,int,int,double);
+int nb_stream_cmd(int64_t,int,int);
+void nb_stream_gain(int64_t,double);
+void nb_stream_write(int64_t,const float*,int);
 int64_t nb_mic_open(int);
 int nb_mic_cmd(int64_t,int);
 int nb_mic_pull(int64_t,uint8_t*,int);
@@ -73,6 +77,20 @@ static void monitor(){
   assert(nb_sound_play(h,0,2,.5,1,-1,1));
   assert(nb_sound_play(h,1,2,.5,1,1,1));
   sample(8000,120);
+  nb_sound_cmd(h,3,0);nb_sound_cmd(h,3,1);
+  // The same pulse from a stream, a muted second of it, then its end.
+  auto s=nb_stream_open(48000,1,48000,.5);
+  std::vector<float> pulses(48000);
+  for(int i=0;i<48000;i+=120)pulses[i]=.5f;
+  auto fill=[&]{int n=nb_stream_cmd(s,0,0)/120*120;nb_stream_write(s,pulses.data(),n);};
+  fill();nb_sound_cmd(s,5,1);nb_sound_cmd(s,1,0);
+  sample(8192,120);fill();
+  nb_stream_gain(s,0);sample(0,0);
+  assert(nb_stream_cmd(s,1,0)==0);
+  nb_stream_cmd(s,2,0);
+  wait([&]{return nb_stream_cmd(s,3,0)==1;});
+  assert(nb_stream_cmd(s,0,0)==48000&&nb_sound_cmd(s,0,0)==2);
+  nb_sound_cmd(s,6,0);
   nb_mic_cmd(m,2);assert(nb_mic_cmd(m,0)==3);
   nb_mic_cmd(m,3);nb_sound_cmd(h,6,0);
 }
@@ -183,8 +201,9 @@ static void panel(){
 }
 extern "C" void test_devices();
 #include "../../../../tests/sound/samples_test.h"
+#include "../../../../tests/sound/stream_test.h"
 int main(){
-  test_samples(); if(getenv("NB_PCM_ONLY"))return 0;
+  test_samples(); test_stream_ring(); if(getenv("NB_PCM_ONLY"))return 0;
   assert(getenv("NB_PRIVATE_AUDIO")&&!strcmp(getenv("PULSE_SINK"),"nb_null"));
   if(getenv("NB_NO_MEDIA_SERVER")){
     auto mix=nb_sound_new();

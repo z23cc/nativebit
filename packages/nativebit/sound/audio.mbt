@@ -80,6 +80,7 @@ struct Audio {
   port : Port
   muted : @signal.Signal[Bool]
   gains : Array[Gain]
+  streams : Array[Stream]
   clock : () -> UInt64
   record : ((Entry) -> Unit)?
   mut expected : Array[Entry]?
@@ -107,6 +108,7 @@ pub fn Audio::new(
     port,
     muted: scope.signal(false),
     gains: [],
+    streams: [],
     clock: now_ns,
     record,
     expected: None,
@@ -118,6 +120,9 @@ pub fn Audio::new(
       g.close()
     }
     a.gains.clear()
+    for s in a.streams.copy() {
+      s.close()
+    }
     a.bank.pending = None
     a.stop_all()
     if a.bank.host is Some(h) {
@@ -212,6 +217,9 @@ pub fn Audio::mute(self : Audio, value : Bool) -> Unit {
       g.apply(value)
     }
     self.muted.set(value)
+    for s in self.streams {
+      s.apply()
+    }
   }
   self.event(Mute(value), Ok(())) |> ignore
 }

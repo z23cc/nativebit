@@ -15,6 +15,8 @@ pub fn input_port(() -> Permission, (Int32) -> Capture) -> InputPort
 
 pub fn recording_state(Int32) -> Recording
 
+pub fn stream_port((Int32, Int32, Int32, Double) -> StreamHost?) -> StreamPort
+
 pub fn write_wav(@files.Port, @signal.Scope, String, Int32, Array[Bytes], (Result[Unit, @files.Failure]) -> Unit) -> () -> Unit
 
 // Errors
@@ -36,6 +38,7 @@ pub fn Audio::set_track(Self, @signal.MediaWish) -> Unit
 pub fn Audio::simulate_track(Self, Double) -> Unit
 pub fn Audio::step(Self) -> Unit
 pub fn Audio::stop_all(Self) -> Unit
+pub fn Audio::stream(Self, @signal.Scope, StreamPort, rate~ : Int32, channels? : Int32, seconds? : Double, volume? : Double, group? : Group) -> Result[Stream, Failure]
 pub fn Audio::track(Self) -> @signal.Media
 pub fn Audio::video_port(Self, @signal.MediaPort) -> @signal.MediaPort
 
@@ -238,6 +241,32 @@ pub(all) struct SpeechPort {
   begin : (String, String, Double, Double, Double) -> Int64
   command : (Int64, Int32) -> Int32
 }
+
+type Stream
+pub fn Stream::close(Self) -> Unit
+pub fn Stream::ended(Self) -> Bool
+pub fn Stream::finish(Self) -> Unit
+pub fn Stream::output(Self) -> Output
+pub fn Stream::pause(Self, Bool) -> Unit
+pub fn Stream::played(Self) -> Double
+pub fn Stream::room(Self) -> Int32
+pub fn Stream::set_volume(Self, Double) -> Unit
+pub fn Stream::underruns(Self) -> Int32
+pub fn Stream::write(Self, ArrayView[Float]) -> Int32
+
+pub(all) struct StreamHost {
+  output : () -> Output
+  run : (Bool) -> Unit
+  room : () -> Int32
+  underruns : () -> Int32
+  ended : () -> Bool
+  write : (FixedArray[Float]) -> Unit
+  finish : () -> Unit
+  gain : (Double) -> Unit
+  close : () -> Unit
+}
+
+type StreamPort
 
 type Voice
 pub fn Voice::stop(Self) -> Unit

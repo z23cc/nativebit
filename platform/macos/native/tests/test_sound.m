@@ -4,6 +4,7 @@
 #include <assert.h>
 #include "../../../../tests/sound/capture_test.h"
 #include "../../../../tests/sound/samples_test.h"
+#include "../../../../tests/sound/stream_test.h"
 
 static dispatch_semaphore_t wake;
 static void testSpeech(void) {
@@ -41,7 +42,7 @@ void nb_panel_wake(int64_t h) { assert(h == 1); dispatch_semaphore_signal(wake);
 // Test the actual callback and upload path, without constructing an audio graph.
 int main(void) {
     @autoreleasepool {
-        test_samples(); test_capture_ring();
+        test_samples(); test_capture_ring(); test_stream_ring();
         testSpeech();
         pending = [NSMutableArray array];
         NSMutableArray *old = pending;
@@ -127,6 +128,14 @@ int main(void) {
         }
         nb_sound_cmd(h, 6, 0);
         dispatch_sync(e->queue, ^{});
+        // Never started, so nothing is played.
+        const float half[] = {.5f, .5f};
+        h = nb_stream_open(44100, 1, 100, .5);
+        nb_stream_write(h, half, 2);
+        assert(nb_stream_cmd(h, 0, 0) == 98 && nb_sound_cmd(h, 0, 0) == 0);
+        nb_stream_gain(h, 0);
+        assert(stream_of(h)->gain == 0 && stream_of(h)->level == .5f);
+        nb_sound_cmd(h, 6, 0);
     }
     return 0;
 }

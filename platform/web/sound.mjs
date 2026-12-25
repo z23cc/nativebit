@@ -70,7 +70,13 @@ export function connectSound(context) {
     if (a.state === Ready) return idle(a);
     const turn = ++a.turn;
     try {
-      const ctx = a.ctx ??= new win.AudioContext();
+      const s = a.stream;
+      const ctx = a.ctx ??= new win.AudioContext(s && { sampleRate: s.rate });
+      if (s && !s.loading) s.loading = attach(a, ctx, s).catch(() => {
+        a.turn++;
+        s.loading = null;
+        publish(a, NoDevice);
+      });
       ctx.onstatechange = () => {
         if (a.ctx !== ctx || a.state === Resting || a.state === Warming) return;
         if (ctx.state === "running") {
@@ -97,6 +103,21 @@ export function connectSound(context) {
     }
   }
 
+  async function attach(a, ctx, s) {
+    await addWorklet(ctx, streamWorklet);
+    if (a.ctx !== ctx) return;
+    const node = new win.AudioWorkletNode(ctx, "nb-stream", {
+      numberOfInputs: 0, outputChannelCount: [s.channels], processorOptions: { gain: s.gain },
+    });
+    node.port.onmessage = ({ data }) => {
+      Object.assign(s, data);
+      if (data.done) context.wake();
+    };
+    node.connect(ctx.destination);
+    s.queue.forEach(m => node.port.postMessage(m));
+    s.queue = { push: m => node.port.postMessage(m) };
+  }
+
   function unlock(event) {
     if (!event.isTrusted || event.repeat || event.key === "Escape") return;
     activated = true;
@@ -109,6 +130,11 @@ export function connectSound(context) {
   function changed() {
     for (const a of apps.values()) {
       if (!a.wanted || !activated || a.state === Resting) continue;
+      if (a.stream) {
+        // Its context goes along with the system, a new one would lose the queue.
+        if (a.state === NoDevice) enable(a);
+        continue;
+      }
       reset(a);
       publish(a, Cold);
       enable(a);
@@ -119,6 +145,13 @@ export function connectSound(context) {
     apps.delete(a.id);
     reset(a);
     a.bank.clear();
+  }
+
+  function sound_open() {
+    const id = ++serial;
+    apps.set(id, { id, state: activated ? Cold : Locked, turn: 0,
+      bank: new Map(), voices: new Map(), ctx: null, timer: 0 });
+    return id;
   }
 
   for (const event of gestures) doc.addEventListener(event, unlock, true);
@@ -162,11 +195,35 @@ export function connectSound(context) {
         for (let i = 0; i < block.length; i += 8192) text += String.fromCharCode(...block.subarray(i,i+8192));
         return text;
       },
-      sound_open() {
-        const id = ++serial;
-        apps.set(id, { id, state: activated ? Cold : Locked, turn: 0,
-          bank: new Map(), voices: new Map(), ctx: null, timer: 0 });
+      sound_open,
+      stream_open(rate, channels, frames, gain) {
+        if (!win.AudioWorkletNode) return 0;
+        const id = sound_open(), a = apps.get(id);
+        a.loaded = true;
+        a.stream = { rate, channels, frames, gain, written: 0, read: 0, underruns: 0, done: false, queue: [] };
         return id;
+      },
+      stream_cmd(id, op, arg) {
+        const s = apps.get(id)?.stream;
+        if (!s) return 0;
+        switch (op) {
+          case 0: return s.frames - (s.written - s.read);
+          case 1: return s.underruns;
+          case 2: s.queue.push({ finished: true }); break;
+          case 3: return +s.done;
+          case 4: s.queue.push({ paused: !!arg }); break;
+          case 5: s.queue.push({ gain: arg }); break;
+        }
+        return 0;
+      },
+      stream_write(id, data) {
+        const s = apps.get(id)?.stream;
+        if (!s) return;
+        const units = new Uint16Array(data.length);
+        for (let i = 0; i < units.length; i++) units[i] = data.charCodeAt(i);
+        const block = new Float32Array(units.buffer);
+        s.written += block.length / s.channels;
+        s.queue.push(block);
       },
       sound_cmd(id, op, arg) {
         const a = apps.get(id);
@@ -280,6 +337,54 @@ export function connectSound(context) {
   };
 }
 
+async function addWorklet(ctx, code) {
+  const url = URL.createObjectURL(new Blob(["(" + code + ")()"], { type: "text/javascript" }));
+  try { await ctx.audioWorklet.addModule(url); }
+  finally { URL.revokeObjectURL(url); }
+}
+
+// Runs on the audio thread, with the rules of nb_stream.h.
+function streamWorklet() {
+  class Stream extends AudioWorkletProcessor {
+    constructor({ processorOptions: { gain } }) {
+      super();
+      Object.assign(this, { gain, level: gain, blocks: [], at: 0, read: 0, underruns: 0, tail: 0, turn: 0 });
+      this.port.onmessage = ({ data }) => {
+        if (data instanceof Float32Array) this.blocks.push(data);
+        else Object.assign(this, data);
+      };
+    }
+    process(_, [out]) {
+      const c = out.length, step = 200 / sampleRate;
+      const { read, underruns } = this;
+      for (let i = 0; i < out[0].length; i++) {
+        const move = (this.paused ? 0 : this.gain) - this.level;
+        this.level += Math.min(step, Math.max(-step, move));
+        if (this.paused && !this.level) continue;
+        const block = this.blocks[0];
+        if (block) {
+          for (let k = 0; k < c; k++) out[k][i] = block[this.at++] * this.level;
+          this.read++;
+          this.starved = false;
+          if (this.at === block.length) { this.blocks.shift(); this.at = 0; }
+        } else if (this.finished) this.tail++;
+        else if (this.read && !this.paused && !this.starved) {
+          this.starved = true;
+          this.underruns++;
+        }
+      }
+      const done = this.tail >= sampleRate / 5;
+      this.moved ||= read !== this.read || underruns !== this.underruns;
+      if (done || (this.moved && ++this.turn % 4 === 0)) {
+        this.port.postMessage({ read: this.read, underruns: this.underruns, done });
+        this.moved = false;
+      }
+      return !done;
+    }
+  }
+  registerProcessor("nb-stream", Stream);
+}
+
 // Runs on the audio thread. Only a pull or the final flush transfers samples.
 function recorderWorklet() {
   class Recorder extends AudioWorkletProcessor {
@@ -325,7 +430,6 @@ function inputs(win) {
     s.ctx = null;
   }
   async function start(s, limit) {
-    let url;
     try {
       if (!win.navigator.mediaDevices?.getUserMedia) { s.state = 6; return; }
       if (!win.navigator.userActivation?.isActive) { s.state = 7; return; }
@@ -336,8 +440,7 @@ function inputs(win) {
       const ctx = s.ctx = new win.AudioContext({ sampleRate: 48000 });
       if (ctx.sampleRate > 48000) throw Error("sample rate");
       s.rate = ctx.sampleRate;
-      url = URL.createObjectURL(new Blob(["(" + recorderWorklet.toString() + ")()"], {type:"text/javascript"}));
-      await ctx.audioWorklet.addModule(url);
+      await addWorklet(ctx, recorderWorklet);
       await ctx.resume();
       if (s.state !== 1) return;
       const node = s.node = new win.AudioWorkletNode(ctx, "nb-recorder", {
@@ -359,7 +462,7 @@ function inputs(win) {
         if (s.state === 4) permission = 2;
         release(s);
       }
-    } finally { if (url) URL.revokeObjectURL(url); }
+    }
   }
   function close(s) { s.state = 3; release(s); }
   return {

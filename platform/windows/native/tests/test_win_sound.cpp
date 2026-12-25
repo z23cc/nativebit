@@ -6,6 +6,7 @@
 #include <cassert>
 #include "../../../../tests/sound/capture_test.h"
 #include "../../../../tests/sound/samples_test.h"
+#include "../../../../tests/sound/stream_test.h"
 #include <cstdio>
 #include <future>
 #include <fstream>
@@ -18,7 +19,7 @@ static void drain(Device *d) {
 }
 
 int main() {
-  test_samples(); test_capture_ring();
+  test_samples(); test_capture_ring(); test_stream_ring();
   auto h = nb_sound_new();
   assert(h != 0);
   auto *d = reinterpret_cast<Device *>(h);
@@ -84,6 +85,24 @@ int main() {
       for (int i = 0; i < 300 && nb_sound_cmd(h, 2, 0); i++) Sleep(10);
       assert(!nb_sound_cmd(h, 2, 0) && nb_sound_cmd(h, 0, 0) == Ready);
       std::puts("XAudio2: 16 submissions and natural completion");
+      // A silent stream drains, goes on after a new device and ends.
+      auto s = nb_stream_open(44100, 1, 44100, 1);
+      auto *e = reinterpret_cast<Device *>(s);
+      const std::vector<float> zero(22050);
+      nb_stream_write(s, zero.data(), 22050);
+      nb_sound_cmd(s, 5, 1);
+      nb_sound_cmd(s, 1, 0);
+      drain(e);
+      assert(nb_sound_cmd(s, 0, 0) == Ready);
+      for (int i = 0; i < 300 && nb_stream_cmd(s, 0, 0) < 26000; i++) Sleep(10);
+      int room = nb_stream_cmd(s, 0, 0);
+      assert(room >= 26000 && room < 44100);
+      e->events->changed();
+      nb_stream_cmd(s, 2, 0);
+      for (int i = 0; i < 300 && !nb_stream_cmd(s, 3, 0); i++) Sleep(10);
+      assert(nb_stream_cmd(s, 3, 0) && !nb_stream_cmd(s, 1, 0) && nb_sound_cmd(s, 0, 0) == Ready);
+      nb_sound_cmd(s, 6, 0);
+      std::puts("XAudio2: stream across a device change");
     }
   }
   nb_sound_cmd(h, 4, 1);

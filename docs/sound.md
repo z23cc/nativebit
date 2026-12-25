@@ -66,6 +66,30 @@ Windows 使用系统 XAudio2。远程桌面没有重定向设备时返回 `NoDev
 
 可在手势前加载。此时播放返回 `Locked`，点击不会积压。首次真实手势尝试激活，浏览器拒绝时下次手势重试。若浏览器通知设备变更，丢弃当前声部并重建输出。Web 无法可靠判断耳机是否拔出。
 
+## 采样流
+
+合成器、模拟器、通话这类边算边放的声音用 `Audio::stream`。端口在桌面是 `@device.streams()`，在 Web 是 `@web_sound.streams()`，后者需要前面的 `connectSound`。
+
+```moonbit
+let stream = audio.stream(scope, @device.streams(), rate=44100, channels=1).unwrap()
+let timer = driver.timer(scope, () => {
+  let n = stream.room()
+  stream.write(synth.render(n)) |> ignore
+  timer.start(20)
+})
+```
+
+`rate` 取应用自己的采样率，8,000 到 96,000，由系统换算到设备。`channels` 为 1 或 2，立体声交错排列。`seconds` 是缓冲时长，0.05 到 10 秒，默认 0.25 秒，窗口隐藏时定时器变慢，需要更长的缓冲。
+
+- `room()` 返回还能放入的帧数，`write` 接受放得下的整帧，返回帧数。超出 −1 到 1 的值会截断，NaN 变为静音。
+- `underruns()` 是断流次数，一次中断只算一次。首次写入前、暂停中和结束后不计。
+- `pause(true)` 在 5 毫秒内淡出并保留缓冲，暂停 30 秒后设备休眠。
+- `finish()` 之后不再接受采样，最后一帧放完后 `ended()` 为真。`close()` 立即停止。作用域释放时自动关闭。
+- `played()` 是设备已取走的秒数，不含断流的间隙。
+- 默认组是 `Music`，组音量和 `set_volume` 相乘。应用静音时流继续走，只是没有声音。
+
+更换输出设备时流和缓冲都保留，在新设备上接着放。没有设备时 `output()` 为 `NoDevice`，缓冲不再减少，设备出现后自动继续。Web 在首次手势前为 `Locked`，写入的内容留到那时播放。浏览器没有 AudioWorklet 时 `stream` 返回 `Unsupported`，内容安全策略须允许 blob 工作模块。模拟的 `Audio` 按 `now_ns` 消耗缓冲，不打开设备。流不写入回放记录。
+
 ## 麦克风
 
 macOS 应用在 `nativebit.json` 里写 `{"format": 1, "app": {"microphone": "录制用户选择保存的语音备忘"}}`。打包时这一项同时设置 `NSMicrophoneUsageDescription` 和签名权限 `com.apple.security.device.audio-input`。缺少说明时返回 `Unavailable`，不会请求权限。开发时请用打包后的应用测试。Web 需要安全上下文、用户激活及允许加载 blob 工作模块的内容安全策略。

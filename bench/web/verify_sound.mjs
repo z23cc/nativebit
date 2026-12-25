@@ -133,6 +133,55 @@ for (const engine of engines) {
       host.dispose();
       return [sizes, buffer.getChannelData(0)[4800], buffer.getChannelData(1)[4800]];
     }, fixtures);
+    const stream = await page.evaluate(async () => {
+      const ctx = new OfflineAudioContext(2, 4000, 8000), resume = ctx.resume.bind(ctx);
+      Object.defineProperties(ctx, {
+        state: { value: "running" }, resume: { value: async () => {} }, close: { value: async () => {} },
+      });
+      let click, rate;
+      const doc = {
+        addEventListener(type, fn) { if (type === "click") click = fn; },
+        removeEventListener() {},
+        defaultView: { AudioWorkletNode, clearTimeout() {}, setTimeout: () => 0,
+          AudioContext: class { constructor(o) { rate = o.sampleRate; return ctx; } } },
+      };
+      let ended;
+      const done = new Promise(resolve => { ended = resolve; });
+      const host = connectSound({ canvas: { ownerDocument: doc },
+        wake() { if (api.stream_cmd(id, 3, 0)) ended(); } });
+      const api = host.imports, id = api.stream_open(8000, 2, 400, 1);
+      const write = (n, at) => {
+        const data = new Uint16Array(new Float32Array(2 * n).map((_, i) => (i % 2 ? -1 : 1) * (at + (i >> 1)) / 1024).buffer);
+        api.stream_write(id, String.fromCharCode(...data));
+      };
+      const locked = api.sound_cmd(id, 0);
+      api.sound_cmd(id, 5, 1);
+      api.sound_cmd(id, 1);
+      write(100, 1);
+      write(200, 101);
+      const room = api.stream_cmd(id, 0, 0);
+      click({ isTrusted: true });
+      // One gap, then the rest while the graph renders.
+      ctx.suspend(.128).then(async () => {
+        write(100, 301);
+        api.stream_cmd(id, 2, 0);
+        await new Promise(r => setTimeout(r, 50));
+        resume();
+      });
+      // WebKit loses what a worklet posts just before the end.
+      ctx.suspend(.384).then(() => done).then(() => resume());
+      await new Promise(r => setTimeout(r, 200));
+      const buffer = await ctx.startRendering();
+      const [l, r] = [buffer.getChannelData(0), buffer.getChannelData(1)];
+      const at = l.indexOf(301 / 1024);
+      const result = { rate, locked, room, first: [l[0], r[0], l[299], r[299], l[300]].map(v => v * 1024),
+        at, last: [l[at + 99], r[at + 99], l[at + 100]].map(v => v * 1024),
+        free: api.stream_cmd(id, 0, 0), underruns: api.stream_cmd(id, 1, 0) };
+      host.dispose();
+      return result;
+    });
+    assert.deepEqual(stream, { rate: 8000, locked: 5, room: 100, first: [1, -1, 300, -300, 0],
+      at: 1024, last: [400, -400, 0], free: 400, underruns: 1 });
     console.log(engine.name(), sizes, left, right);
     assert.ok(sizes.mp3 > 0 && sizes.flac === 4800 && sizes["long.flac"] === -2);
     assert.ok(Math.abs(left - .5) < 1 / 32768 && Math.abs(right + .25) < 1 / 32768);

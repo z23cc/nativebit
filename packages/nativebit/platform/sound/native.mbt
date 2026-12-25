@@ -28,18 +28,21 @@ extern "C" fn play(
 ) -> Int32 = "nb_sound_play"
 
 ///|
+fn output(h : Int64) -> @api.Output {
+  match send(h, 0, 0) {
+    0 => Cold
+    1 => Warming
+    2 => Ready
+    3 => Resting
+    _ => NoDevice
+  }
+}
+
+///|
 fn clips() -> @api.ClipPort {
   let h = create()
   {
-    output: () => {
-      match send(h, 0, 0) {
-        0 => Cold
-        1 => Warming
-        2 => Ready
-        3 => Resting
-        _ => NoDevice
-      }
-    },
+    output: () => output(h),
     enable: () => send(h, 1, 0) |> ignore,
     active: i => send(h, 2, i) != 0,
     stop: i => send(h, 3, i) |> ignore,

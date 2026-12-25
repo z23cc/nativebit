@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <mutex>
 #include "../../common/nb_samples.h"
+#include "../../common/nb_stream.h"
 namespace media {
 struct Library {
   void *lib;
@@ -23,10 +24,14 @@ struct Pulse:Library {
   NB_FN(pa_simple_read,int,void*,void*,size_t,int*);
   NB_FN(pa_simple_write,int,void*,const void*,size_t,int*);
   NB_FN(pa_simple_free,void,void*);
-  void *open(bool input) {
+  void *open(bool input,StreamRing *r=nullptr) {
     struct {int format; uint32_t rate; uint8_t channels;} spec{3,48000,uint8_t(input?1:2)};
     uint32_t attr[]={UINT32_MAX,7680,0,1920,960};
-    return ok?pa_simple_new(nullptr,"NativeBit",input?2:1,nullptr,input?"Record":"Clips",&spec,nullptr,attr,nullptr):nullptr;
+    if(r){
+      spec={5,uint32_t(r->rate),uint8_t(r->channels)};
+      attr[1]=r->rate/25*r->channels*4; attr[3]=attr[1]/4;
+    }
+    return ok?pa_simple_new(nullptr,"NativeBit",input?2:1,nullptr,input?"Record":r?"Stream":"Clips",&spec,nullptr,attr,nullptr):nullptr;
   }
 };
 static Pulse &pulse(){static Pulse p; return p;}
@@ -106,15 +111,20 @@ struct Mixer {
   int state=0,frames=0,format=0,loading=0;
   bool track=false,quit=false,reopen=false;
   int rest=3000;
+  StreamRing *ring=nullptr; // Plays in place of the voices.
+  ~Mixer(){stream_free(ring);}
   void run() {
     void *sink=nullptr;
     std::unique_lock<std::mutex> lock(mutex);
     int idle=0;
     while(!quit){
       if(!sink){
-        cv.wait(lock,[&]{return quit||state==1||reopen;});
+        auto go=[&]{return quit||state==1||reopen;};
+        // A stream looks for a server again, clips are played again.
+        if(ring&&state==4)cv.wait_for(lock,std::chrono::seconds(1),go);
+        else cv.wait(lock,go);
         if(quit)break;
-        lock.unlock(); sink=pulse().open(false); lock.lock();
+        lock.unlock(); sink=pulse().open(false,ring); lock.lock();
         reopen=false;
         if(!sink)for(auto &v:voices)v.key=0;
         state=sink?2:4; idle=0; continue;
@@ -141,8 +151,15 @@ struct Mixer {
       }
       lock.unlock();
       int16_t pcm[960];
-      for(int i=0;i<960;++i)pcm[i]=int16_t(std::clamp(mix[i],-1.f,1.f)*32767);
-      bool failed=pulse().pa_simple_write(sink,pcm,sizeof pcm,nullptr)<0;
+      float block[1920];
+      const void *data=pcm;
+      size_t size=sizeof pcm;
+      if(ring){
+        int c=ring->channels,n=ring->rate/100;
+        stream_pull(ring,block,c>1?block+1:nullptr,c,n);
+        data=block;size=n*c*sizeof(float);
+      }else for(int i=0;i<960;++i)pcm[i]=int16_t(std::clamp(mix[i],-1.f,1.f)*32767);
+      bool failed=pulse().pa_simple_write(sink,data,size,nullptr)<0;
       lock.lock();
       if(failed){
         state=4;for(auto &v:voices)v.key=0;
@@ -179,10 +196,20 @@ struct Capture {
 };
 using MicHandle=std::shared_ptr<Capture>;
 }
-extern "C" int64_t nb_sound_new(){
+static int64_t new_mixer(StreamRing *ring){
   auto h=new media::MixHandle(std::make_shared<media::Mixer>());
+  (*h)->ring=ring;
   std::thread([m=*h]{m->run();}).detach();return int64_t(h);
 }
+static StreamRing *stream_of(int64_t h){return (*reinterpret_cast<media::MixHandle*>(h))->ring;}
+extern "C" int64_t nb_sound_new(){return new_mixer(nullptr);}
+extern "C" int64_t nb_stream_open(int rate,int channels,int frames,double gain){
+  auto *r=stream_new(rate,channels,frames,gain);
+  return r?new_mixer(r):0;
+}
+extern "C" int nb_stream_cmd(int64_t h,int op,int arg){return stream_cmd(stream_of(h),op,arg);}
+extern "C" void nb_stream_gain(int64_t h,double gain){stream_of(h)->gain=float(gain);}
+extern "C" void nb_stream_write(int64_t h,const float *samples,int frames){stream_write(stream_of(h),samples,frames);}
 extern "C" int nb_sound_cmd(int64_t h,int op,int arg){
   auto p=reinterpret_cast<media::MixHandle*>(h);
   auto m=*p; std::lock_guard<std::mutex> lock(m->mutex);

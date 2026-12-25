@@ -25,19 +25,22 @@ fn play(
 ) -> Int32 = "host" "sound_play"
 
 ///|
+fn output(h : Int32) -> @api.Output {
+  match cmd(h, 0, 0) {
+    0 => Cold
+    1 => Warming
+    2 => Ready
+    3 => Resting
+    5 => Locked
+    _ => NoDevice
+  }
+}
+
+///|
 fn clips() -> @api.ClipPort {
   let h = open()
   {
-    output: () => {
-      match cmd(h, 0, 0) {
-        0 => Cold
-        1 => Warming
-        2 => Ready
-        3 => Resting
-        5 => Locked
-        _ => NoDevice
-      }
-    },
+    output: () => output(h),
     enable: () => cmd(h, 1, 0) |> ignore,
     active: i => cmd(h, 2, i) != 0,
     stop: i => cmd(h, 3, i) |> ignore,

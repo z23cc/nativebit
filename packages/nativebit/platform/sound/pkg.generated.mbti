@@ -10,6 +10,8 @@ pub fn panel(Int64) -> @z23cc/nativebit/sound.PanelPort
 
 pub fn speech() -> @z23cc/nativebit/sound.SpeechPort
 
+pub fn streams() -> @z23cc/nativebit/sound.StreamPort
+
 // Errors
 
 // Types and methods

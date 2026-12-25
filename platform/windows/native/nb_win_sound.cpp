@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "../../common/nb_samples.h"
+#include "../../common/nb_stream.h"
 namespace {
 using Microsoft::WRL::ComPtr;
 enum State { Cold, Warming, Ready, Resting, NoDevice };
@@ -158,6 +159,20 @@ struct Voice final : IXAudio2VoiceCallback {
   IXAudio2SourceVoice *source = nullptr;
   Events *events = nullptr;
   int clip = 0;
+  // A stream goes round three buffers of 20 ms.
+  StreamRing *ring = nullptr;
+  std::atomic<bool> feeding{false};
+  std::vector<float> blocks;
+  bool feed(uintptr_t i) {
+    const int c = ring->channels, n = ring->rate / 50;
+    float *p = blocks.data() + i * static_cast<size_t>(n * c);
+    stream_pull(ring, p, c > 1 ? p + 1 : nullptr, c, n);
+    XAUDIO2_BUFFER b{};
+    b.pAudioData = reinterpret_cast<const BYTE *>(p);
+    b.AudioBytes = static_cast<UINT32>(n * c) * sizeof(float);
+    b.pContext = reinterpret_cast<void *>(i);
+    return SUCCEEDED(source->SubmitSourceBuffer(&b, nullptr));
+  }
   void STDMETHODCALLTYPE OnVoiceProcessingPassStart(UINT32) override {}
   void STDMETHODCALLTYPE OnVoiceProcessingPassEnd() override {}
   void STDMETHODCALLTYPE OnStreamEnd() override {}
@@ -165,10 +180,15 @@ struct Voice final : IXAudio2VoiceCallback {
   void STDMETHODCALLTYPE OnLoopEnd(void *) override {}
   void STDMETHODCALLTYPE OnBufferEnd(void *context) override {
     auto expected = reinterpret_cast<uintptr_t>(context);
+    if (ring) {
+      if (feeding) feed(expected);
+      return;
+    }
     if (ticket.compare_exchange_strong(expected, 0)) SetEvent(events->wake);
   }
   void STDMETHODCALLTYPE OnVoiceError(void *, HRESULT) override { events->fault(); }
   void destroy() {
+    feeding = false;
     if (source) source->DestroyVoice();
     source = nullptr;
     clip = 0;
@@ -190,6 +210,8 @@ struct Device final : IXAudio2EngineCallback {
   std::map<int, PCM> bank;
   std::mutex lock;
   std::deque<std::function<void()>> work;
+  StreamRing *ring = nullptr; // Plays in place of the voices.
+  ~Device() { stream_free(ring); }
   void STDMETHODCALLTYPE OnProcessingPassStart() override {}
   void STDMETHODCALLTYPE OnProcessingPassEnd() override {}
   void STDMETHODCALLTYPE OnCriticalError(HRESULT) override { events->fault(); }
@@ -228,6 +250,19 @@ struct Device final : IXAudio2EngineCallback {
            SUCCEEDED(v.source->Start(0, XAUDIO2_COMMIT_NOW));
   }
 
+  bool play(Voice &v) {
+    const WORD c = static_cast<WORD>(ring->channels), size = static_cast<WORD>(4 * c);
+    const DWORD hz = static_cast<DWORD>(ring->rate);
+    WAVEFORMATEX format{WAVE_FORMAT_IEEE_FLOAT, c, hz, hz * size, size, 32, 0};
+    v.events = events.get();
+    v.ring = ring;
+    v.blocks.resize(static_cast<size_t>(hz / 50 * c * 3));
+    if (FAILED(engine->CreateSourceVoice(&v.source, &format, 0, 2.f, &v, nullptr, nullptr))) return false;
+    for (uintptr_t i = 0; i < 3; ++i) if (!v.feed(i)) return false;
+    v.feeding = true;
+    return SUCCEEDED(v.source->Start(0, XAUDIO2_COMMIT_NOW));
+  }
+
   bool open() {
     if (!library) library = LoadLibraryExW(L"xaudio2_9.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!library) return false;
@@ -239,6 +274,7 @@ struct Device final : IXAudio2EngineCallback {
     if (!create || FAILED(create(&engine, 0, XAUDIO2_DEFAULT_PROCESSOR))) return false;
     if (FAILED(engine->RegisterForCallbacks(this)) ||
         FAILED(engine->CreateMasteringVoice(&master, 0, 0, 0, nullptr, nullptr, AudioCategory_GameEffects))) return false;
+    if (ring) return play(voices[0]);
     for (auto &v : voices) if (!make(v)) return false;
     return true;
   }
@@ -338,13 +374,27 @@ struct Device final : IXAudio2EngineCallback {
 };
 }  // namespace
 
-extern "C" int64_t nb_sound_new() {
+static int64_t new_device(StreamRing *ring) {
   auto d = std::make_unique<Device>();
+  d->ring = ring;
+  d->loaded = ring != nullptr;
   if (!d->events->wake) return 0;
   try {
     std::thread([worker = d.get()] { worker->run(); delete worker; }).detach();
   } catch (const std::system_error &) { return 0; }
   return reinterpret_cast<int64_t>(d.release());
+}
+
+static StreamRing *stream_of(int64_t h) { return reinterpret_cast<Device *>(h)->ring; }
+extern "C" int64_t nb_sound_new() { return new_device(nullptr); }
+extern "C" int64_t nb_stream_open(int rate, int channels, int frames, double gain) {
+  auto *r = stream_new(rate, channels, frames, gain);
+  return r ? new_device(r) : 0;
+}
+extern "C" int nb_stream_cmd(int64_t h, int op, int arg) { return stream_cmd(stream_of(h), op, arg); }
+extern "C" void nb_stream_gain(int64_t h, double gain) { stream_of(h)->gain = static_cast<float>(gain); }
+extern "C" void nb_stream_write(int64_t h, const float *samples, int frames) {
+  stream_write(stream_of(h), samples, frames);
 }
 
 extern "C" int nb_sound_upload(int64_t h, int key, const uint8_t *bytes, int start, int n, int c, int hz) {

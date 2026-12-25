@@ -12,9 +12,17 @@ namespace {
 constexpr const char *promiseMime="application/x-nativebit-file-promise";
 constexpr size_t promiseMarker=4096;
 constexpr int promiseName=240;  // Bytes, so that a number in front of it still fits a file name.
+constexpr unsigned promiseWait=60;  // Seconds for another program to make its next step.
 
-struct Folder {
-  std::string root,file;
+// One file in a folder of its own. The worker shares it with the thread of the windows,
+// which alone removes it, at any time and without waiting for the worker.
+struct Copy {
+  std::string root,file,from;
+  uint64_t limit=UINT64_MAX;
+  std::atomic<uint64_t> bytes{0};
+  std::atomic<bool> stopped{false};
+  std::mutex making;
+
   bool make(const char *kind,const std::string &name) {
     CString path(g_build_filename(g_get_tmp_dir(),kind,nullptr),g_free);
     if (!g_path_is_absolute(path.get()) || !mkdtemp(path.get())) return false;
@@ -22,26 +30,25 @@ struct Folder {
     file=root+"/"+name;
     return true;
   }
-  ~Folder() {
+
+  void clear() {
+    std::lock_guard<std::mutex> lock(making);
+    stopped=true;
     if (root.empty()) return;
     unlink(file.c_str());
     rmdir(root.c_str());
+    root.clear();
   }
-};
 
-// What a worker shares with the thread of the windows.
-struct Copy {
-  Folder folder;
-  std::string from;
-  uint64_t limit=UINT64_MAX;
-  std::atomic<uint64_t> bytes{0};
-  std::atomic<bool> stopped{false};
+  int create() {
+    std::lock_guard<std::mutex> lock(making);
+    return stopped ? -1 : open(file.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600);
+  }
 
   int run() {
     int in=open(from.c_str(),O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
     struct stat st;
-    bool file=in>=0 && !fstat(in,&st) && S_ISREG(st.st_mode);
-    int out=file ? open(folder.file.c_str(),O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC,0600) : -1;
+    int out=in>=0 && !fstat(in,&st) && S_ISREG(st.st_mode) ? create() : -1;
     int code=-1;
     std::vector<char> part(1<<16);
     while (out>=0 && !stopped) {
@@ -64,6 +71,18 @@ struct Copy {
   }
 };
 
+// Every file that is there. The end of the process removes what is left.
+struct Copies {
+  std::set<std::shared_ptr<Copy>> all;
+  std::shared_ptr<Copy> add() { return *all.insert(std::make_shared<Copy>()).first; }
+  void remove(std::shared_ptr<Copy> copy) {
+    if (!copy) return;
+    copy->clear();
+    all.erase(copy);
+  }
+  ~Copies() { for (auto &copy:all) copy->clear(); }
+} copies;
+
 // Copy on a worker, then call done with the code on this thread.
 template<class F> void copyLater(std::shared_ptr<Copy> copy,F done) {
   struct Answer { F done; int code; };
@@ -84,47 +103,72 @@ struct Want {
   ~Want() { g_object_unref(out); }
 };
 
-// Some targets read the file after they have ended the drop.
-std::set<std::shared_ptr<Copy>> delivered;
+// Calls late() of its owner, once, unless the owner goes on before that.
+struct Deadline {
+  unsigned id=0;
+  ~Deadline() { stop(); }
+  void stop() {
+    if (id) g_source_remove(id);
+    id=0;
+  }
+  template<class T> void start(T *owner,unsigned seconds=promiseWait) {
+    stop();
+    id=g_timeout_add_seconds(seconds,[](void *p) {
+      auto o=static_cast<T *>(p);
+      o->deadline.id=0;
+      o->late();
+      return G_SOURCE_REMOVE;
+    },owner);
+  }
+};
 
+// The side that drags. Only finish() ends it, from any phase and once.
 struct Offer : std::enable_shared_from_this<Offer> {
+  enum Phase {
+    Dragging,
+    Dropped,  // The target has a time limit to ask for the file.
+    Making,   // The app has none to make it.
+    Served,   // The target has one to say that it is done.
+    Over
+  } phase=Dragging;
   App *app;
   uint32_t wid;
   std::string name;
   GdkDrag *drag=nullptr;  // Not owned: the drag holds the provider, which holds this.
   std::shared_ptr<Copy> copy;
   std::vector<GTask *> waiting;
-  unsigned timer=0;
+  Deadline deadline;
   int result=0;
-  bool dropped=false,ready=false;
 
-  ~Offer() { finish(-2); }
-
-  void wake() {
-    if (app) nb_services_wake(reinterpret_cast<int64_t>(app));
+  void enter(Phase next) {
+    phase=next;
+    if (next==Dropped || next==Served) deadline.start(this);
+    else deadline.stop();
+    if (next==Making || next==Over) nb_services_wake(reinterpret_cast<int64_t>(app));
   }
 
+  void late() { finish(-2); }
+
   void finish(int code) {
-    if (result) return;
+    if (phase==Over) return;
+    auto self=shared_from_this();
+    enter(Over);
     result=code;
-    if (timer) g_source_remove(timer);
-    timer=0;
     if (code==2) {
-      delivered.insert(copy);
-      g_timeout_add_seconds(300,[](void *p) {
-        auto old=static_cast<Copy *>(p);
-        for (auto it=delivered.begin();it!=delivered.end();++it) if (it->get()==old) {
-          delivered.erase(it);
-          break;
-        }
-        return G_SOURCE_REMOVE;
-      },copy.get());
+      // Some targets read the file after they have ended the drop.
+      g_timeout_add_seconds_full(G_PRIORITY_DEFAULT,300,[](void *) { return G_SOURCE_REMOVE; },
+        new std::shared_ptr<Copy>(copy),[](void *p) {
+          std::unique_ptr<std::shared_ptr<Copy>> old(static_cast<std::shared_ptr<Copy> *>(p));
+          copies.remove(*old);
+        });
     } else {
-      if (copy) copy->stopped=true;
+      copies.remove(copy);
       for (auto task:waiting) refuse(task);
       waiting.clear();
     }
-    wake();
+    // GDK may never hear of the end. The next drag must not wait for it.
+    auto it=app->windows.find(wid);
+    if (drag && it!=app->windows.end() && it->second->dragging==drag) stopDrag(it->second);
   }
 
   static void refuse(GTask *task) {
@@ -134,7 +178,7 @@ struct Offer : std::enable_shared_from_this<Offer> {
 
   void serve(GTask *task) {
     auto want=static_cast<Want *>(g_task_get_task_data(task));
-    auto file=g_file_new_for_path(copy->folder.file.c_str());
+    auto file=g_file_new_for_path(copy->file.c_str());
     GValue list=G_VALUE_INIT;
     g_value_init(&list,GDK_TYPE_FILE_LIST);
     g_value_take_boxed(&list,gdk_file_list_new_from_array(&file,1));
@@ -151,45 +195,29 @@ struct Offer : std::enable_shared_from_this<Offer> {
   }
 
   void ask(GTask *task) {
-    if (ready) return serve(task);
-    if (result) return refuse(task);
+    if (phase==Served || (result==2 && !copy->stopped)) return serve(task);
+    if (phase==Over) return refuse(task);
     waiting.push_back(task);
-    if (dropped) wake();
+    if (phase==Dropped) enter(Making);
   }
 
   void drop() {
-    if (result) return;
-    dropped=true;
-    if (!waiting.empty()) wake();
-    // A target that never asks must not keep the app waiting.
-    timer=g_timeout_add_seconds(60,[](void *p) {
-      auto o=static_cast<Offer *>(p);
-      o->timer=0;
-      if (!o->copy && o->waiting.empty()) o->finish(-2);
-      return G_SOURCE_REMOVE;
-    },this);
+    if (phase==Dragging) enter(waiting.empty() ? Dropped : Making);
   }
 
   void send(std::string path) {
-    if (copy) return;
-    copy=std::make_shared<Copy>();
+    if (phase!=Making || copy) return;
+    copy=copies.add();
     copy->from=std::move(path);
-    if (copy->from[0]!='/' || !copy->folder.make("nb-offer-XXXXXX",name)) return finish(-1);
+    if (copy->from[0]!='/' || !copy->make("nb-offer-XXXXXX",name)) return finish(-1);
     copyLater(copy,[self=shared_from_this()](int code) {
-      if (self->result) return;
+      if (self->phase!=Making) return;
       if (code!=1) return self->finish(-1);
-      self->ready=true;
+      self->enter(Served);
       auto tasks=std::move(self->waiting);
       self->waiting.clear();
       for (auto task:tasks) self->serve(task);
     });
-  }
-
-  void release() {
-    auto it=app->windows.find(wid);
-    if (!dropped && drag && it!=app->windows.end() && it->second->dragging==drag) stopDrag(it->second);
-    app=nullptr;
-    finish(-2);
   }
 };
 
@@ -240,9 +268,19 @@ std::string cleanName(std::string s) {
   return s.empty() ? "file" : s;
 }
 
+bool dropFiles(Window *,const GValue *,double,double);
+
+// The side that receives. Only end() ends it, from any phase and once.
 struct Promise : std::enable_shared_from_this<Promise> {
+  enum Phase {
+    Hovering,
+    Released,  // We took the drop before its name was known.
+    Plain,     // No zone wants it, so it goes the way of an ordinary file.
+    Claimed,
+    Over
+  } phase=Hovering;
   App *app;
-  Window *window;  // While it hovers. Cleared by Window::leavePromise.
+  Window *window;  // Its promises hold this one until a zone claims it or it ends.
   GdkDrop *drop;
   GCancellable *cancel=g_cancellable_new();
   GInputStream *input=nullptr;
@@ -251,11 +289,11 @@ struct Promise : std::enable_shared_from_this<Promise> {
   int64_t size=-1;
   double x=0,y=0;
   bool placed=false;  // X11 enters at 0,0 and says where with the first motion.
-  bool known=false,bad=false,dropped=false;
-  std::shared_ptr<Promise> claimed;
+  bool known=false,bad=false;
+  std::shared_ptr<Promise> claimed;  // Itself, from the claim to the release by the app.
   std::shared_ptr<Copy> copy;
   NbIdle idle{};
-  unsigned timer=0;
+  Deadline deadline;
   int state=0;
 
   Promise(Window *w,GdkDrop *d) : app(w->app),window(w),drop(GDK_DROP(g_object_ref(d))) {}
@@ -291,6 +329,7 @@ struct Promise : std::enable_shared_from_this<Promise> {
   }
 
   void learn(size_t n) {
+    if (phase==Over) return;
     std::string text(marker.data(),n);
     auto a=text.find('\0');
     auto b=a==text.npos ? a : text.find('\0',a+1);
@@ -304,27 +343,43 @@ struct Promise : std::enable_shared_from_this<Promise> {
       size=g_ascii_strtoll(text.c_str()+b+1,&end,10);
       if (*end || size<0) size=-1;
     }
-    if (!window) return;
-    if (!bad && placed) hover(-1);
-    // The drop came before the name.
-    if (dropped) {
-      if (bad || !hover(-2)) gdk_drop_finish(drop,GdkDragAction(0));
-      window->leavePromise();
+    if (phase==Hovering) {
+      if (!bad && placed) hover(-1);
+    } else if (bad || !hover(-2)) {
+      phase=Plain;
+      deadline.start(this);
+      read();
     }
+  }
+
+  // The drop. False leaves it to the next target of the window.
+  bool take(double px,double py) {
+    if (bad) return false;
+    x=px;
+    y=py;
+    if (known) return hover(-2);
+    phase=Released;
+    deadline.start(this);
+    return true;
+  }
+
+  void late() {
+    if (phase==Claimed && !nb_stalled(&idle,g_get_monotonic_time()/1000,copy->bytes,0)) deadline.start(this,1);
+    else end(-3);
   }
 
   void claim(int64_t limit) {
     claimed=shared_from_this();
-    copy=std::make_shared<Copy>();
+    leave();
+    phase=Claimed;
+    copy=copies.add();
     copy->limit=limit;
     idle.since=g_get_monotonic_time()/1000;
-    timer=g_timeout_add_seconds(1,[](void *p)->gboolean {
-      auto me=static_cast<Promise *>(p);
-      if (!nb_stalled(&me->idle,g_get_monotonic_time()/1000,me->copy->bytes,0)) return G_SOURCE_CONTINUE;
-      me->timer=0;
-      me->end(-3);
-      return G_SOURCE_REMOVE;
-    },this);
+    deadline.start(this,1);
+    read();
+  }
+
+  void read() {
     gdk_drop_read_value_async(drop,GDK_TYPE_FILE_LIST,G_PRIORITY_DEFAULT,cancel,
       [](GObject *d,GAsyncResult *r,void *p) {
         std::unique_ptr<Ref> self(static_cast<Ref *>(p));
@@ -333,7 +388,8 @@ struct Promise : std::enable_shared_from_this<Promise> {
   }
 
   void fetch(const GValue *v) {
-    if (state) return;
+    if (phase==Plain) return end(dropFiles(window,v,x,y) ? 1 : -1);
+    if (phase!=Claimed) return;
     auto files=v && G_VALUE_HOLDS(v,GDK_TYPE_FILE_LIST) ?
       gdk_file_list_get_files(static_cast<GdkFileList *>(g_value_get_boxed(v))) : nullptr;
     CString path(files && !files->next ? g_file_get_path(G_FILE(files->data)) : nullptr,g_free);
@@ -341,38 +397,51 @@ struct Promise : std::enable_shared_from_this<Promise> {
     if (!path) return end(-1);
     if (size>=0 && uint64_t(size)>copy->limit) return end(-2);
     copy->from=path.get();
-    if (!copy->folder.make("nb-drop-XXXXXX","0-"+name)) return end(-1);
+    if (!copy->make("nb-drop-XXXXXX","0-"+name)) return end(-1);
     copyLater(copy,[self=shared_from_this()](int code) {
-      if (self->state) return;
+      if (self->phase!=Claimed) return;
       if (code==1 && self->size>=0 && self->copy->bytes!=uint64_t(self->size)) code=-1;
       self->end(code);
     });
   }
 
+  void leave() {
+    if (!window) return;
+    auto &all=window->promises;
+    window=nullptr;
+    all.erase(std::find_if(all.begin(),all.end(),[&](const Ref &p) { return p.get()==this; }));
+  }
+
   void end(int code) {
-    if (state) return;
+    if (phase==Over) return;
+    auto self=shared_from_this();
+    // GTK ends a drop that nobody took.
+    bool taken=phase!=Hovering;
+    phase=Over;
     state=code;
-    if (timer) g_source_remove(timer);
-    timer=0;
-    if (code!=1) copy->stopped=true;
+    deadline.stop();
+    leave();
     g_cancellable_cancel(cancel);
-    gdk_drop_finish(drop,code==1 ? GDK_ACTION_COPY : GdkDragAction(0));
-    if (app) nb_services_wake(reinterpret_cast<int64_t>(app));
+    if (code!=1) copies.remove(copy);
+    if (taken) gdk_drop_finish(drop,code==1 ? GDK_ACTION_COPY : GdkDragAction(0));
+    if (claimed) nb_services_wake(reinterpret_cast<int64_t>(app));
   }
 
   void release() {
-    app=nullptr;
     end(-3);
-    copy.reset();
+    copies.remove(copy);
     claimed.reset();
   }
 };
 
-void Window::leavePromise() {
-  if (!promise) return;
-  promise->window=nullptr;
-  if (!promise->claimed) g_cancellable_cancel(promise->cancel);
-  promise.reset();
+void Window::endPromises() {
+  while (!promises.empty()) promises.back()->end(-3);
+}
+
+// The one under the pointer. Those before it wait for their sender.
+std::shared_ptr<Promise> hovering(Window *w) {
+  bool any=!w->promises.empty() && w->promises.back()->phase==Promise::Hovering;
+  return any ? w->promises.back() : nullptr;
 }
 
 void addPromiseTarget(Window *w) {
@@ -380,13 +449,13 @@ void addPromiseTarget(Window *w) {
   const char *formats[]={promiseMime};
   auto target=w->promiseTarget=gtk_drop_target_async_new(gdk_content_formats_new(formats,1),GDK_ACTION_COPY);
   g_signal_connect(target,"drag-enter",G_CALLBACK(+[](GtkDropTargetAsync *,GdkDrop *drop,double,double,Window *win) {
-    win->leavePromise();
-    win->promise=std::make_shared<Promise>(win,drop);
-    win->promise->describe();
+    if (auto old=hovering(win)) old->end(-3);
+    win->promises.push_back(std::make_shared<Promise>(win,drop));
+    win->promises.back()->describe();
     return GDK_ACTION_COPY;
   }),w);
   g_signal_connect(target,"drag-motion",G_CALLBACK(+[](GtkDropTargetAsync *,GdkDrop *,double x,double y,Window *win) {
-    auto p=win->promise;
+    auto p=hovering(win);
     if (!p || p->bad) return GdkDragAction(0);
     p->x=x;
     p->y=y;
@@ -394,28 +463,23 @@ void addPromiseTarget(Window *w) {
     return !p->known || p->hover(-1) ? GDK_ACTION_COPY : GdkDragAction(0);
   }),w);
   g_signal_connect(target,"drag-leave",G_CALLBACK(+[](GtkDropTargetAsync *,GdkDrop *,Window *win) {
-    auto p=win->promise;
-    if (!p || p->dropped) return;
+    auto p=hovering(win);
+    if (!p) return;
     if (p->known) p->hover(-3);
-    win->leavePromise();
+    p->end(-3);
   }),w);
-  // Without a zone for it the drop is one of an ordinary file, for the target of nb_drop.inc.
   g_signal_connect(target,"drop",G_CALLBACK(+[](GtkDropTargetAsync *,GdkDrop *,double x,double y,Window *win)->gboolean {
-    auto p=win->promise;
-    if (!p || p->bad) return FALSE;
-    p->x=x;
-    p->y=y;
-    p->dropped=true;
-    if (!p->known) return TRUE;
-    bool taken=p->hover(-2);
-    win->leavePromise();
-    return taken;
+    auto p=hovering(win);
+    if (!p) return FALSE;
+    if (p->take(x,y)) return TRUE;
+    p->end(-3);
+    return FALSE;
   }),w);
   gtk_widget_add_controller(GTK_WIDGET(w->area),GTK_EVENT_CONTROLLER(target));
 }
 
 void removePromiseTarget(Window *w) {
-  w->leavePromise();
+  w->endPromises();
   if (w->promiseTarget) gtk_widget_remove_controller(GTK_WIDGET(w->area),GTK_EVENT_CONTROLLER(w->promiseTarget));
   w->promiseTarget=nullptr;
 }
@@ -439,10 +503,7 @@ extern "C" int64_t nb_offer(int64_t key,int32_t op,uint32_t wid,const uint16_t *
     files->offer=new std::shared_ptr<Offer>(offer);
     GdkContentProvider *both[]={gdk_content_provider_new_for_bytes(promiseMime,bytes),&files->parent};
     g_bytes_unref(bytes);
-    if (startDrag(it->second,gdk_content_provider_new_union(both,2))!=1) {
-      offer->app=nullptr;
-      return 0;
-    }
+    if (startDrag(it->second,gdk_content_provider_new_union(both,2))!=1) return 0;
     auto drag=offer->drag=it->second->dragging;
     auto connect=[&](const char *signal,GCallback call) {
       g_signal_connect_data(drag,signal,call,new std::shared_ptr<Offer>(offer),
@@ -451,7 +512,7 @@ extern "C" int64_t nb_offer(int64_t key,int32_t op,uint32_t wid,const uint16_t *
     connect("drop-performed",G_CALLBACK(+[](GdkDrag *,std::shared_ptr<Offer> *p) { (*p)->drop(); }));
     connect("dnd-finished",G_CALLBACK(+[](GdkDrag *d,std::shared_ptr<Offer> *p) {
       (*p)->drag=nullptr;
-      (*p)->finish((*p)->ready && gdk_drag_get_selected_action(d)==GDK_ACTION_COPY ? 2 : -2);
+      (*p)->finish((*p)->phase==Offer::Served && gdk_drag_get_selected_action(d)==GDK_ACTION_COPY ? 2 : -2);
     }));
     connect("cancel",G_CALLBACK(+[](GdkDrag *,GdkDragCancelReason,std::shared_ptr<Offer> *p) {
       (*p)->drag=nullptr;
@@ -462,17 +523,12 @@ extern "C" int64_t nb_offer(int64_t key,int32_t op,uint32_t wid,const uint16_t *
   auto ref=reinterpret_cast<std::shared_ptr<Offer> *>(key);
   auto &offer=**ref;
   if (op<0) {
-    offer.release();
+    offer.finish(-2);
     delete ref;
     return 0;
   }
-  if (offer.result) return offer.result;
-  if (!offer.dropped || offer.waiting.empty()) return 0;
-  if (op==1) {
-    offer.send(utf8(name,n));
-    if (offer.result) return offer.result;
-  }
-  return 1;
+  if (op==1) offer.send(utf8(name,n));
+  return offer.phase==Offer::Making ? 1 : offer.result;
 }
 
 extern "C" int32_t nb_promise(int64_t key,int32_t op,int32_t i,int64_t limit,uint8_t *buf,int64_t *size) {
@@ -489,7 +545,7 @@ extern "C" int32_t nb_promise(int64_t key,int32_t op,int32_t i,int64_t limit,uin
   }
   if (i) return -1;
   if (op==5 && p.state!=1) return p.state;
-  auto &text=op==2 ? p.name : op==3 ? p.type : p.copy->folder.file;
+  auto &text=op==2 ? p.name : op==3 ? p.type : p.copy->file;
   if (op==2) *size=p.size;
   std::memcpy(buf,text.data(),text.size());
   return text.size();

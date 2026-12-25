@@ -61,8 +61,9 @@ struct FileDrop {
   bool read(const GValue *v) {
     if (v && G_VALUE_HOLDS_STRING(v)) return text(g_value_get_string(v));
     if (!v || !G_VALUE_HOLDS(v,GDK_TYPE_FILE_LIST)) return false;
-    auto list=static_cast<GdkFileList *>(g_value_get_boxed(v));
-    for (auto p=gdk_file_list_get_files(list);p;p=p->next) {
+    std::unique_ptr<GSList,decltype(&g_slist_free)> list(
+      gdk_file_list_get_files(static_cast<GdkFileList *>(g_value_get_boxed(v))),g_slist_free);
+    for (auto p=list.get();p;p=p->next) {
       CString path(g_file_get_path(G_FILE(p->data)),g_free);
       if (!path && !count && !p->next) {
         CString uri(g_file_get_uri(G_FILE(p->data)),g_free);
@@ -90,6 +91,19 @@ struct FileDrop {
     return w->hover(reinterpret_cast<int64_t>(w),x,y,reinterpret_cast<int64_t>(types.data()),types.size());
   }
 };
+
+bool dropFiles(Window *win,const GValue *v,double x,double y) {
+  FileDrop f;
+  if (!f.read(v) || !f.accept(win,x,y)) return false;
+  auto &l=win->app->ledger;
+  auto token=l.next++;
+  Payload p{{0,NB_DISPATCH_CHAN_HOST_CMD,win->id,token},{NB_HOST_CMD_FILES_DROPPED,win->id,f.types=="text/plain"?1u:0u,f.count}};
+  p.bytes=std::move(f.paths);
+  p.x=x;
+  p.y=y;
+  l.entries.emplace(token,std::move(p));
+  return true;
+}
 } // namespace
 
 extern "C" {
@@ -142,16 +156,7 @@ int nb_host_window_set_file_drop(int64_t handle,int enable) {
     win->app->ledger.frame=true;
   }),w);
   auto drop=+[](GtkDropTarget *,const GValue *v,double x,double y,Window *win) -> gboolean {
-    FileDrop f;
-    if (!f.read(v) || !f.accept(win,x,y)) return FALSE;
-    auto &l=win->app->ledger;
-    auto token=l.next++;
-    Payload p{{0,NB_DISPATCH_CHAN_HOST_CMD,win->id,token},{NB_HOST_CMD_FILES_DROPPED,win->id,f.types=="text/plain"?1u:0u,f.count}};
-    p.bytes=std::move(f.paths);
-    p.x=x;
-    p.y=y;
-    l.entries.emplace(token,std::move(p));
-    return TRUE;
+    return dropFiles(win,v,x,y);
   };
   g_signal_connect(target,"drop",G_CALLBACK(drop),w);
   gtk_widget_add_controller(GTK_WIDGET(w->area),GTK_EVENT_CONTROLLER(target));

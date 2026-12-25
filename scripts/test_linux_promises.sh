@@ -5,7 +5,8 @@ set -eu
 if [ "$1" != --seat ]; then
   out=$(cd "$1" && pwd)
   "${CXX:-g++}" -std=c++17 -O2 -Wall -Wextra -Werror -DNB_LINUX_TEST platform/linux/native/tests/promises.cpp \
-    "$out/host.o" $(pkg-config --cflags --libs gtk4 pangofc libsecret-1) -lEGL -lGLESv2 -o "$out/promises"
+    "$out/host.o" $(pkg-config --cflags --libs gtk4 pangofc libsecret-1) -lEGL -lGLESv2 -o "$out/promises" \
+    -Wl,--wrap=gdk_drop_finish,--wrap=g_timeout_add_seconds,--wrap=g_input_stream_read_all_async
   exec dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24' timeout 150 sh "$0" --seat "$out/promises" "$2"
 fi
 check=$2 kind=$3
@@ -17,7 +18,7 @@ printf dragged >file
 s= r= wm=
 trap 'kill $s $r $wm 2>/dev/null || :; cd /; rm -rf "$work"' EXIT
 if [ "$kind" = wayland ]; then
-  export XDG_RUNTIME_DIR="$work" WLR_BACKENDS=x11 WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman
+  export XDG_RUNTIME_DIR="$work" SWAYSOCK="$work/sway.sock" WLR_BACKENDS=x11 WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman
   printf 'xwayland disable\noutput * mode 1280x800\ndefault_border none\n' >config
   sway -c "$work/config" >sway.log 2>&1 &
   wm=$!
@@ -37,22 +38,32 @@ await() {
 }
 place() {
   if [ "$kind" = x11 ]; then
-    xdotool search --sync --name "^$1\$" windowmove --sync "$2" 200
-    sleep .3
+    xdotool search --sync --name '^sender$' windowmove --sync 100 200
+    xdotool search --sync --name '^receiver$' windowmove --sync 700 200
+  else
+    swaymsg -q '[title="^sender$"] move left'
   fi
+  sleep .1
 }
-glide() { for x in $1; do xdotool mousemove "$x" 350; sleep .1; done; }
-for mode in ok foreign plain hostile limit refuse abandon cancel withdraw; do
+glide() { for x in $1; do xdotool mousemove "$x" 350; sleep .04; done; }
+again() {
+  sleep .2
+  xdotool mousemove 300 350
+  sleep .1
+  xdotool mousedown 1
+}
+for mode in ok foreign plain hostile limit refuse abandon cancel withdraw \
+  late lateplain lateclose silent stuck ignore quit; do
   : >send
   : >recv
+  rm -f withdraw described close ended
   "$check" sender "$mode" "$work/file" >send 2>&1 &
   s=$!
-  await READY send "$s"
-  place sender 100
   "$check" receiver "$mode" "$work/file" >recv 2>&1 &
   r=$!
+  await READY send "$s"
   await READY recv "$r"
-  place receiver 700
+  place
   xdotool mousemove 300 350
   sleep .1
   xdotool mousedown 1
@@ -72,19 +83,34 @@ for mode in ok foreign plain hostile limit refuse abandon cancel withdraw; do
       await WITHDRAWN send "$s"
       sleep .3
       xdotool mouseup 1
-      sleep .3
-      xdotool mousemove 300 350
-      sleep .3
-      xdotool mousedown 1
+      again
       ;;
   esac
-  sleep .3
+  sleep .2
   if grep WANTED send; then echo "$mode: asked before the drop"; exit 1; fi
   if [ "$mode" = cancel ]; then xdotool key Escape; sleep .2; fi
   xdotool mouseup 1
+  case $mode in
+    late*) sleep .2 ;;
+  esac
+  case $mode in
+    late|lateplain) : >described ;;
+    lateclose|silent)
+      : >close
+      await ENDED recv "$r"
+      : >described
+      ;;
+    stuck|ignore)
+      await ENDED send "$s"
+      : >ended
+      await REFUSED recv "$r"
+      again
+      ;;
+  esac
   wait "$s" || { cat send recv; exit 1; }
-  if [ "$mode" = cancel ] || [ "$mode" = withdraw ]; then
-    if grep DROPPED recv; then echo "$mode: dropped"; exit 1; fi
+  xdotool mouseup 1
+  if [ "$mode" = cancel ] || [ "$mode" = withdraw ] || [ "$mode" = quit ]; then
+    if [ "$mode" != quit ] && grep DROPPED recv; then echo "$mode: dropped"; exit 1; fi
     kill "$r"
     wait "$r" || :
   else wait "$r" || { cat send recv; exit 1; }; fi

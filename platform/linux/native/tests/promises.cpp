@@ -25,7 +25,44 @@ template<class F> void wait_for(F condition) {
 
 static std::string mode;
 static int64_t limit=1000,claimed=0;
-static int entered=0,left=0;
+static int entered=0,left=0,finished=0;
+static bool is(const char *names) { return g_strv_contains(g_strsplit(names," ",0),mode.c_str()); }
+static bool there(const char *file) { return !access(file,F_OK); }
+
+// The linker sends these calls of the host here. See scripts/test_linux_promises.sh.
+extern "C" void __real_gdk_drop_finish(GdkDrop *,GdkDragAction);
+extern "C" void __wrap_gdk_drop_finish(GdkDrop *drop,GdkDragAction action) {
+  ++finished;
+  __real_gdk_drop_finish(drop,action);
+}
+// A minute is a second where the other side never answers.
+extern "C" guint __real_g_timeout_add_seconds(guint,GSourceFunc,gpointer);
+extern "C" guint __wrap_g_timeout_add_seconds(guint seconds,GSourceFunc f,gpointer data) {
+  return __real_g_timeout_add_seconds(seconds==60 && is("silent stuck ignore") ? 1 : seconds,f,data);
+}
+// The description comes when the script says so.
+extern "C" void __real_g_input_stream_read_all_async(GInputStream *,void *,gsize,int,GCancellable *,GAsyncReadyCallback,gpointer);
+extern "C" void __wrap_g_input_stream_read_all_async(GInputStream *s,void *buf,gsize n,int priority,GCancellable *cancel,
+                                                     GAsyncReadyCallback done,gpointer data) {
+  struct Held { GAsyncReadyCallback done; gpointer data; GObject *source; GAsyncResult *result; };
+  if (!is("late lateplain lateclose silent"))
+    return __real_g_input_stream_read_all_async(s,buf,n,priority,cancel,done,data);
+  __real_g_input_stream_read_all_async(s,buf,n,priority,cancel,[](GObject *source,GAsyncResult *result,gpointer p) {
+    auto held=static_cast<Held *>(p);
+    held->source=G_OBJECT(g_object_ref(source));
+    held->result=G_ASYNC_RESULT(g_object_ref(result));
+    g_timeout_add(5,[](gpointer q)->gboolean {
+      if (!there("described")) return G_SOURCE_CONTINUE;
+      auto h=static_cast<Held *>(q);
+      h->done(h->source,h->result,h->data);
+      g_object_unref(h->source);
+      g_object_unref(h->result);
+      delete h;
+      puts("DESCRIBED");
+      return G_SOURCE_REMOVE;
+    },held);
+  },new Held{done,data,nullptr,nullptr});
+}
 
 static std::string text(int64_t key,int op,int64_t *size) {
   static uint8_t buf[32768];
@@ -36,7 +73,7 @@ static std::string text(int64_t key,int op,int64_t *size) {
 
 static int hover(int64_t,float x,float y,int64_t key,int n) {
   if (n>=0) return 1;
-  if (mode=="plain") return 0;
+  if (is("plain lateplain")) return 0;
   printf("%d at %.0f %.0f\n",n,x,y);
   assert(n==-3 || (x>0 && y>0));
   if (n==-3) {
@@ -61,7 +98,64 @@ static int hover(int64_t,float x,float y,int64_t key,int n) {
   return 1;
 }
 
+// How many ordinary files came.
+static int files(int64_t app) {
+  NbDispatchEntry e[64];
+  int n=nb_host_peek_dispatch(app,0,e,64),count=0;
+  for (int i=0;i<n;++i) if (e[i].channel==NB_DISPATCH_CHAN_HOST_CMD) {
+    uint32_t meta[4];
+    uint64_t number;
+    float xy[2];
+    uint8_t bytes[4096];
+    int size;
+    assert(nb_host_take_host_command(app,e[i].payload_handle,meta,&number,xy,bytes,sizeof bytes,&size)==1);
+    assert(meta[0]==NB_HOST_CMD_FILES_DROPPED && !meta[2] && meta[3]==1 && xy[0]>0 && xy[1]>0);
+    std::string path(reinterpret_cast<char *>(bytes)+4,size-4);
+    assert(path.substr(path.rfind('/'))=="/报告 1.pdf");
+    ++count;
+  }
+  return count;
+}
+
+static void linger(int ms) {
+  auto until=g_get_monotonic_time()+ms*1000;
+  wait_for([&] { return g_get_monotonic_time()>until; });
+}
+
+// Another program that takes the drop and does not end it.
+static int silent(GtkWindow *top) {
+  static GdkDrop *drop=nullptr;
+  static int reads=0,values=0;
+  static auto read=+[] {
+    gdk_drop_read_value_async(drop,GDK_TYPE_FILE_LIST,G_PRIORITY_DEFAULT,nullptr,[](GObject *d,GAsyncResult *r,void *) {
+      // A closed pipe is an empty list for GTK on Wayland.
+      auto v=gdk_drop_read_value_finish(GDK_DROP(d),r,nullptr);
+      if (v && gdk_file_list_get_files(static_cast<GdkFileList *>(g_value_get_boxed(v)))) ++values;
+      ++reads;
+    },nullptr);
+  };
+  auto target=gtk_drop_target_async_new(gdk_content_formats_new_for_gtype(GDK_TYPE_FILE_LIST),GDK_ACTION_COPY);
+  g_signal_connect(target,"drop",G_CALLBACK(+[](GtkDropTargetAsync *,GdkDrop *d,double,double,void *)->gboolean {
+    drop=GDK_DROP(g_object_ref(d));
+    if (mode=="stuck") read();
+    return TRUE;
+  }),nullptr);
+  gtk_widget_add_controller(GTK_WIDGET(top),GTK_EVENT_CONTROLLER(target));
+  puts("READY");
+  wait_for([&] { return drop && there("ended"); });
+  if (mode=="stuck") {
+    // The offer was cancelled, so its file is gone and nobody may get its name.
+    assert(reads==1 && values==1);
+    read();
+    linger(200);
+    assert(values==1);
+  }
+  puts("REFUSED");
+  return 0;
+}
+
 static int receive(int64_t app,int64_t window,GtkWindow *top) {
+  if (is("stuck ignore")) return silent(top);
   if (mode=="foreign") {
     static bool read=false;
     auto target=gtk_drop_target_new(GDK_TYPE_FILE_LIST,GDK_ACTION_COPY);
@@ -83,25 +177,29 @@ static int receive(int64_t app,int64_t window,GtkWindow *top) {
   assert(nb_host_window_set_file_drop(window,1));
   nb_host_file_hover(window,hover);
   puts("READY");
-  if (mode=="plain") {
+  if (is("plain lateplain")) {
     // No zone wants the promise, so the app gets a path like from any other file.
-    wait_for([&] {
-      NbDispatchEntry e[64];
-      int n=nb_host_peek_dispatch(app,0,e,64);
-      for (int i=0;i<n;++i) if (e[i].channel==NB_DISPATCH_CHAN_HOST_CMD) {
-        uint32_t meta[4];
-        uint64_t number;
-        float xy[2];
-        uint8_t bytes[4096];
-        int size;
-        assert(nb_host_take_host_command(app,e[i].payload_handle,meta,&number,xy,bytes,sizeof bytes,&size)==1);
-        assert(meta[0]==NB_HOST_CMD_FILES_DROPPED && !meta[2] && meta[3]==1);
-        std::string path(reinterpret_cast<char *>(bytes)+4,size-4);
-        assert(path.substr(path.rfind('/'))=="/报告 1.pdf");
-        return true;
-      }
-      return false;
-    });
+    wait_for([&] { return files(app)==1; });
+    linger(100);
+    assert(!files(app) && finished==(mode=="lateplain"));
+    return 0;
+  }
+  if (mode=="silent") {
+    wait_for([] { return finished==1; });
+    puts("ENDED");
+  }
+  if (mode=="lateclose") {
+    wait_for([] { return there("close"); });
+    assert(!finished);
+    nb_host_window_destroy(window);
+    assert(finished==1);
+    puts("ENDED");
+  }
+  if (is("silent lateclose")) {
+    // The description still comes, to nobody.
+    wait_for([] { return there("described"); });
+    linger(100);
+    assert(finished==1 && !claimed && !files(app));
     return 0;
   }
   wait_for([&] { return claimed!=0; });
@@ -125,11 +223,14 @@ static int receive(int64_t app,int64_t window,GtkWindow *top) {
     assert(!stat(folder.c_str(),&st) && (st.st_mode&0777)==0700);
     g_autofree char *bytes=nullptr;
     assert(g_file_get_contents(file.c_str(),&bytes,nullptr,nullptr) && !strcmp(bytes,"dragged"));
+    assert(finished==1);
+    if (mode=="late") return 0;
     nb_promise(claimed,6,0,0,nullptr,nullptr);
-    wait_for([&] { return access(folder.c_str(),F_OK)!=0; });
+    assert(!there(folder.c_str()));
     return 0;
   }
   nb_promise(claimed,6,0,0,nullptr,nullptr);
+  assert(finished==1);
   return 0;
 }
 
@@ -185,7 +286,7 @@ static int send(int64_t app,int64_t window,GtkWindow *top,const char *path) {
   puts("DRAG");
   if (mode=="withdraw") {
     // The script makes this file while the pointer is over the other window.
-    wait_for([] { return !access("withdraw",F_OK); });
+    wait_for([] { return there("withdraw"); });
     assert(!nb_offer(key,0,0,nullptr,0,nullptr,0,-1));
     nb_offer(key,-1,0,nullptr,0,nullptr,0,-1);
     puts("WITHDRAWN");
@@ -197,26 +298,40 @@ static int send(int64_t app,int64_t window,GtkWindow *top,const char *path) {
   }
   int state=0;
   wait_for([&] { return (state=nb_offer(key,0,0,nullptr,0,nullptr,0,-1))!=0; });
-  if (mode=="cancel") {
+  if (is("cancel ignore")) {
     assert(state==-2);
   } else {
     assert(state==1);
     puts("WANTED");
-    if (mode!="refuse" && mode!="abandon") {
+    if (!is("refuse abandon lateclose silent")) {
       auto units=g_utf8_to_utf16(path,-1,nullptr,nullptr,nullptr);
       int n=0;
       while (units[n]) ++n;
       assert(nb_offer(key,1,0,units,n,nullptr,0,-1)>=0);
       g_free(units);
     }
+    if (mode=="quit") {
+      // The copy is made, and its answer waits for a turn that never comes.
+      g_usleep(150000);
+      nb_offer(key,-1,0,nullptr,0,nullptr,0,-1);
+      return 0;
+    }
     if (mode!="refuse") {
       wait_for([&] { return (state=nb_offer(key,0,0,nullptr,0,nullptr,0,-1))!=0 && state!=1; });
       // GDK does not pass on that an X11 target turned the content down after it read it.
       bool x11=!strcmp(g_getenv("GDK_BACKEND"),"x11");
-      assert(state==(mode=="abandon" || (mode=="limit" && !x11) ? -2 : 2));
+      assert(state==(is("abandon lateclose silent stuck") || (mode=="limit" && !x11) ? -2 : 2));
     }
   }
+  if (mode=="late") return 0;
   nb_offer(key,-1,0,nullptr,0,nullptr,0,-1);
+  if (is("stuck ignore")) {
+    puts("ENDED");
+    press(app);
+    key=nb_offer(app,2,wid,name,8,type,15,7);
+    assert(key);
+    nb_offer(key,-1,0,nullptr,0,nullptr,0,-1);
+  }
   return 0;
 }
 
@@ -233,9 +348,10 @@ int main(int argc,char **argv) {
   nb_host_window_show(window);
   wait_for([&] { return gtk_widget_get_mapped(GTK_WIDGET(top)) && gtk_widget_get_width(GTK_WIDGET(top))>0; });
   int code=side=="sender" ? send(app,window,top,argv[3]) : receive(app,window,top);
-  // The last answer to the other side leaves through the main loop.
-  auto until=g_get_monotonic_time()+1000000;
-  wait_for([&] { return g_get_monotonic_time()>until; });
+  // The last answer to the other side leaves through the main loop. In these two modes both
+  // sides end at once, without a release of the file.
+  if (!is("quit late")) linger(150);
+  gdk_display_flush(gdk_display_get_default());
   puts("PASS");
   g_object_unref(top);
   nb_host_app_destroy(app);

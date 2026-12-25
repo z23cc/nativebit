@@ -456,3 +456,25 @@ test "an opted-in node answers pointer, Return, Space and AX once each" {
   p.frame()
   assert_false(d.push_ax_action_packed(1, ids[0]))
 }
+
+///|
+test "sankey fence renders in light and dark, speaks flows, and falls back on cycles" {
+  let good = "sankey-beta\nSolar,Grid,30\nWind,Grid,20\nGrid,Homes,50"
+  let p = page(Markdown("```mermaid\n" + good + "\n```"))
+  for label in ["Solar 30", "Grid 50", "Homes 50"] {
+    assert_true(p.text(label) is Some(_), msg=label)
+  }
+  let names = p.names()
+  assert_true(names.contains("Sankey diagram, 4 nodes, 3 links"))
+  assert_true(names.contains("Solar → Grid: 30"))
+  assert_true(names.contains("Homes"))
+  p.ui.palette.set(@widgets.Palette::dark())
+  p.frame()
+  assert_eq(
+    p.scene.text_of(p.text("Grid 50").unwrap()).unwrap().1.color,
+    @widgets.Palette::dark().text_primary,
+  )
+  let cyclic = "sankey-beta\nA,B,10\nB,A,5"
+  let bad = page(Markdown("```mermaid\n" + cyclic + "\n```"))
+  assert_true(bad.text(cyclic) is Some(_))
+}

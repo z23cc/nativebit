@@ -1295,6 +1295,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Change
       #|Design
       #|Guests
+      #|Losses
       #|Orders
       #|PARCEL
       #|Packed
@@ -1304,6 +1305,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Region
       #|Steady
       #|Target
+      #|Useful
       #|orders
       #|string
       #|tracks
@@ -1338,14 +1340,18 @@ test "only application text remains in Latin script across the catalog" {
       #|of all ￼
       #|Collected
       #|Inventory
+      #|Losses 40
       #|Requested
       #|Streaming
+      #|Useful 80
       #|parcel_id
       #|sums to 1
       #|sums to ￼
       #|#2 on shop
       #|#3 on main
       #|4. Refused
+      #|Budget 120
+      #|Energy 120
       #|First shop
       #|scanned_at
       #|+dispatch()
@@ -1429,6 +1435,7 @@ test "only application text remains in Latin script across the catalog" {
       #|What to stock first
       #|2021: Web shop opens
       #|A delivery exception
+      #|Budget → Energy: 120
       #|Collected → Refunded
       #|South : 986 (34.01%)
       #|Being fulfilled → end
@@ -1473,13 +1480,17 @@ test "only application text remains in Latin script across the catalog" {
       #|Orders → Web shop: 3. Accepted
       #|Check → Approve, → Clean: fails
       #|Small steps are easier to undo.
+      #|packet-beta
+      #|0-15: "Source Port"
       #|the color of its link a^2 + b^2
       #|Design, 2025-01-06 to 2025-01-10
       #|Gantt chart, 2 sections, 4 tasks
       #|Git graph, 3 commits, 2 branches
       #|Note, 待付款: Ends after 30 minutes
       #|Packing → Shipped: label printed
+      #|Sankey diagram, 4 nodes, 3 links
       #|Select across blocks, then copy.
+      #|Energy → Useful: 80, → Losses: 40
       #|Note, Orders: Packed within a day
       #|ER diagram, 2 entities, 1 relation
       #|Class diagram, 2 classes, 1 relation
@@ -1501,10 +1512,6 @@ test "only application text remains in Latin script across the catalog" {
       #|Sequence diagram, 3 participants, 5 messages
       #|What it cannot draw stays as it was written:
       #|Shares of a whole, and when the work happens:
-      #|sankey-beta
-      #|
-      #|Budget,Energy,120
-      #|Energy,Useful,40
       #|\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}
       #|How the work grew, and two kinds of measured chart:
       #|Right-click the dashboard link to copy its address.

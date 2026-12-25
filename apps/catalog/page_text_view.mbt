@@ -317,13 +317,19 @@ let diagram_text : String =
   #|  line "Target" [30, 55, 80, 100]
   #|```
   #|
-  #|What it cannot draw stays as it was written:
-  #|
   #|```mermaid
   #|sankey-beta
   #|
   #|Budget,Energy,120
-  #|Energy,Useful,40
+  #|Energy,Useful,80
+  #|Energy,Losses,40
+  #|```
+  #|
+  #|What it cannot draw stays as it was written:
+  #|
+  #|```mermaid
+  #|packet-beta
+  #|0-15: "Source Port"
   #|```
 
 ///|

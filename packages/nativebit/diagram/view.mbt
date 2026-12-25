@@ -38,6 +38,8 @@ pub(all) enum Said {
   Quadrant(points~ : Int32)
   /// A whole xy chart.
   Xy(series~ : Int32, points~ : Int32)
+  /// A whole Sankey diagram.
+  Sankey(nodes~ : Int32, links~ : Int32)
   /// A task or a point in time of a Gantt chart, from one day to another, or on one day when
   /// the second day is "".
   Dated(String, String, String)
@@ -115,6 +117,7 @@ fn in_english(said : Said) -> String {
       "Git graph, \{commits} commits, \{branches} branches"
     Quadrant(points~) => "Quadrant chart, \{points} points"
     Xy(series~, points~) => "XY chart, \{series} rows, \{points} points"
+    Sankey(nodes~, links~) => "Sankey diagram, \{nodes} nodes, \{links} links"
     Dated(name, from, to) =>
       if to == "" {
         "\{name}, \{from}"
@@ -198,6 +201,8 @@ pub fn markdown(
         read_quadrant(reader).diagram(say)
       } else if reader.has("xychart") {
         read_xy(reader).diagram(say)
+      } else if reader.has("sankey") {
+        read_sankey(reader).diagram(say)
       } else {
         let g = read_flowchart(reader)
         styles = g.styles

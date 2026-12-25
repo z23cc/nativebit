@@ -320,6 +320,12 @@ ui.zoom_pan(
 
 Web 使用 `SignalWebEntry::with_surfaces`。有缩放区域的应用调用 `input.captureZoom()` 接管 Ctrl 加滚轮和 Safari 捏合手势，否则由浏览器缩放整个网页。
 
+## 图片对比
+
+`ui.compare_view(sc, parent, key, first, second, position, on_position)` 的两个构建函数各接收作用域和容器。默认并排显示。传 `mode=() => Wipe` 时，两幅图重合，分隔线只裁剪第二幅图。传 `mode=() => Overlay` 时，底部滑杆控制第二幅图的不透明度。放在卡片里可沿用默认的横向拉伸布局。
+
+位置从 0 到 1，按阅读方向从起始边计算。拖动手柄或聚焦滑杆后用方向键调整 1%，翻页键调整 10%，Home 和 End 移到两端。`label` 给读屏软件提供名称。
+
 ## 图片查看器
 
 `Ui::media_viewer` 在模态层里显示一组图片，需要 `mount_layered_root`。`index` 由调用方保存。

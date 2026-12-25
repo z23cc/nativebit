@@ -130,6 +130,12 @@ fields.date_input(sc, body, 2UL, "日期", () => date.get(), d => date.set(d)) |
 
 `date` 和 `range` 可选 Short、Medium、Long。公历年份限 1 到 9999，不换时区。键入日期时用 Short 的顺序和分隔符，`parse_date` 与 `parse_number` 失败返回 None。数字可省略分组符，写出时每组三位。接受全角数字和多种负号。数字或日期草稿在切换地区时保留原解析规则，回车或失焦后用新地区显示提交值。
 
+## 精确整数和拖动步进
+
+`ui.int64_input` 和 `ui.uint64_input` 用十进制文本读写 64 位整数，支持 `min`、`max` 和 `step`。例如 `9007199254740993L` 提交后仍保留每一位。读屏协议的范围用浮点数近似表示，字段文本保留精确值。
+
+这两个字段以及 `number_input`、`optional_number_input` 都可传 `scrub=true` 显示拖动手柄。横向拖动两点走一步，按住 Shift 加速十倍，按住 Alt 则每二十点走一步。松手后显示应用接收的值。
+
 ## 按需导入的地区格式
 
 需要其他语言时，在应用的 `moon.pkg` 中导入 `z23cc/nativebit/format` 和所需的子包，例如 `z23cc/nativebit/format/es`、`z23cc/nativebit/format/ru`。每个包提供同一种 `Locale`，直接传给 `ui.with_locale(() => @es.locale)`，或在窗口里用 `@format.from_window(window, packs=[@es.locale, @ru.locale])`。日历、日期范围、金额和编辑框共用它。

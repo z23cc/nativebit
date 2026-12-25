@@ -271,6 +271,12 @@ ui.rich_text(sc, area.node, () => body.get(), size=15.0, color=p => p.text_prima
 
 NBAX v7 只为文本框传递选区，所以辅助技术能读到完整文字，但读不到只读文字的选区。全选和复制的快捷键不受影响。
 
+## 智能标点
+
+对普通输入框调用 `ui.enable_smart_punctuation(buffer)`，直引号会按前文和地区转换，连续输入两个或三个连字符、三个点也会替换。字母、数字、闭括号或闭引号后的双空格变为句点和空格。组字和粘贴不触发替换，撤销先退回替换。它与快捷短语共用一个替换回调，请勿用于密码或代码输入框。
+
+富文本编辑器可传 `smart_quotes=locale.smart_quotes()` 给 `RichEditor::new`。代码块、行内代码和段首分隔线保留原样。自定义编辑器可直接调用 `@graphemes.smart_punctuate(before, typed, quotes)`，返回值中的回退长度按 UTF-16 单元计。
+
 ## macOS 文本替换
 
 在界面线程调用 `@mac.text_replacements(field)` 为一个普通 `TextBuffer` 开启系统快捷短语。词尾输入空格或常用标点时按原样查找刚输入的词，只有输入过滤器能完整接受替换结果时才展开。快捷短语和分隔符作为一步撤销。不会写入系统词典，也不处理组字、粘贴或 `set_text`。密码框不支持此功能。

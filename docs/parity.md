@@ -51,8 +51,8 @@
 | Form | 有 | `FormField` 与校验。内置规则有必填 `required`、正则 `pattern`（与查找栏同一引擎，无回溯）和最短、最长长度 `min_length`、`max_length`，每条规则一条本地化消息；空值只由必填拦截 |
 | Calendar | 有 | `calendar`、`range_calendar` 按实测宽度并排显示整月，支持 `CalendarDay` 自绘日期格内容、行高与读屏附注。点击标题或按 Alt+↑ 逐级选择月份和年份 |
 | Number input | 有 | `number_input` 和可留空的 `optional_number_input`，支持步进、范围、精度与按住连发 |
-| 智能标点 | 有 | 纯函数 `smart_punctuate` 按光标前文把直引号、两三个连字符、三点和双空格换成地区引号与标点（双空格只在词、数字、闭括号或闭引号后）；经 `TextBuffer` 已有的替换钩子接入文本框，受字段过滤和长度上限约束，撤销先退替换，组字、代码和密码字段不启用；富文本编辑器经 `RichEditor::new(smart_quotes=...)` 在段落和标题中同样替换，代码块与行内代码除外 |
-| 精确整数输入 | 有 | `int64_input`、`uint64_input` 全程不用 `Double`（9007199254740993 不丢位），支持范围、步进和可选拖动手柄（Shift 加速、Alt 精细）；读屏范围仍是协议的 Double 近似，字段文本精确 |
+| 智能标点 | 有 | [文本框](text.md#智能标点)和富文本编辑器可按地区替换引号、连字符、省略号和双空格 |
+| 精确整数输入 | 有 | [`int64_input` 和 `uint64_input`](language.md#精确整数和拖动步进) 保留全部整数位，支持拖动步进 |
 | OTP input | 有 | `otp_input`，分格输入、整段粘贴、可遮盖 |
 | Time field | 有 | `time_field`，时、分、秒与上下午分段编辑 |
 | 地区格式 | 有 | [按需导入的地区格式](language.md#按需导入的地区格式)，日历和输入框共用 Locale |
@@ -158,7 +158,7 @@
 | Progress | 有 | `progress` 和 `progress_circle` 用 `indeterminate` 切换未知进度，此时读屏不报百分比。圆环可加居中文字。`spinner` 无名称时仅作装饰。传入 `motion` 才播放动画，减少动态效果时静止 |
 | Plot、Charts | 有 | [图表](charts.md)支持组合图形、双轴、键盘、提示、受控图例、框选、联动缩放、SVG 和 PNG 导出及 GeoJSON 分区地图，见目录第 302 页 |
 | Image、GIF | 有 | `Ui::image` 支持 PNG、JPEG、WebP、GIF、SVG，APNG 和 WebP 可播放动画。AVIF、JPEG XL 按系统能力显示首帧，穷举 `ImageFormat` 时补上 `Avif`、`Jxl`。支持像素画放大，按需解码、按预算缓存，可[调整亮度、对比度和灰度](images.md#图片调色)。网址图片可读[下载进度](images.md#显示下载进度)、预取结果和[尺寸](images.md#只要尺寸)。选出的照片可在上传前[缩小并去掉附加信息](images.md#选照片缩小上传)。`Ui::web_image` 用 img 显示未开放跨域读取的网页图片，桌面走网址加载。Windows 的 WebP 依赖系统解码器，见[图片与画布](images.md) |
-| 图表入场 | 有 | 传 `motion` 后标记按一条 600 ms 缓出计时（按帧时钟）画入：线从起点展开、柱从基线长出、点与格从中心长出、扇形绕中心扫过，标签同进度淡入；`Frame::draw_at` 用同一进度。减少动态效果时直接完成；应用以 `AppearScope` 保存已播的 `appear_key`，同一作用域再次挂载不重播 |
+| 图表入场 | 有 | [图表](charts.md#图表入场)传入 `motion` 后按统一进度展开，`AppearScope` 可避免重播 |
 | 广色域与 HDR | 部分 | [wide](images.md#广色域窗口) 提供 P3、线性浮点表面和显示器读数。Mac、Windows 可请求 HDR，Web 只输出 SDR，Linux 只输出 sRGB |
 | OpenEXR | 部分 | [纯 MoonBit 解码](images.md#openexr)支持分片、取消和读取线性像素。[查看器](images.md#在查看器中比较曝光)支持曝光、三条曲线和指针原值，限单部件、非深度、全采样 RGB 或 Y，可带 A |
 | Canvas | 有 | `Ui::canvas` 按设备像素自绘，`graphics.drawing` 按点绘制。支持[文字测量与绘制、描边命中测试](vector.md#画布文字)，文字需要宿主提供轮廓 |
@@ -179,8 +179,8 @@
 | 单节点导出 | 有 | [透明背景导出](images.md#导出一个节点)支持 macOS、Windows、Linux 和 Web。Web 要接上读取模块，不含 DOM 视图 |
 | QR、条码 | 有 | `codes` 包生成 QR（版本 1 到 40、四档纠错、最短分段）和 Code 128、EAN-13、UPC-A，`Ui::qr_code`、`Ui::bar_code` 按模块绘制，读屏只读应用给的名称，见目录媒体页末尾 |
 | Video | 有 | [`Ui::video`](video.md) 支持封面、定位、变速、循环和静音，见目录第 309 页。编码格式取决于系统，Web 跨域视频需允许 CORS，Windows 仅在 WARP 上验证 |
-| 图片对比 | 有 | `Ui::compare_view` 两块等大内容并排、拖线擦除或叠加透明；分隔线为读屏滑杆，支持方向键、翻页键和 RTL |
-| 视频控制条 | 有 | `Ui::video_controls` 用现有控件组装播放、时间、带缓冲段的进度、音量静音、倍速和可选全屏；播放时 2.5 秒后隐藏，指针、焦点或减少动态效果时保留。播放器不提供缓冲范围，未传 `buffered` 时不画缓冲段 |
+| 图片对比 | 有 | [`compare_view`](images.md#图片对比) 支持并排、拖动分隔线和调节叠加透明度 |
+| 视频控制条 | 有 | [`video_controls`](video.md#视频控制条) 支持播放、定位、缓冲进度、音量、倍速和可选全屏 |
 | 外部 GPU 帧 | 有 | [`Ui::frames`](video.md#外部帧) 复用视频表面。macOS 接 IOSurface 或 CVPixelBuffer，Windows 接共享 D3D11 纹理，Web 接 VideoFrame 或 ImageBitmap，Linux 只接同上下文的 GLES 3.1 纹理 |
 | 摄像头 | 有 | [`watch_camera`](video.md#摄像头) 列举和监听设备，显式请求权限，视频帧交给 Ui::frames。支持 macOS、Windows、Linux 和 Web |
 | Host view | 有 | [HostViews::host_view](host-views.md) 可嵌入 macOS 的 NSView、Windows 10 及以上的分层子窗口、Linux 的 GTK 控件和 Web 的 DOM 元素。菜单和弹层绘制在上方。视图重叠时下层显示占位 |

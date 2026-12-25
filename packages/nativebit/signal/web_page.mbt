@@ -420,7 +420,9 @@ pub fn WebPage::factory(self : WebPage) -> HostViewFactory {
       }
       bound.val = Some(id)
       let result = (f.create)(id)
-      guard result is Ready(_) else { return result }
+      if result is Failed(_) {
+        return result
+      }
       guard (self.port.mount)(id, self) else {
         self.close()
         return Failed(Unsupported)

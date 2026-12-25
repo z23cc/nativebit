@@ -48,6 +48,9 @@ HOST_SOURCES = LANE_A_SOURCES + LANE_B_SOURCES + (
     "nb_win_video.cpp",
     "nb_win_camera.cpp",
     "nb_win_views.cpp",
+    "nb_win_web_page.cpp",
+    "nb_win_web_view.cpp",
+    "nb_win_web_loader.cpp",
     "nb_win_spell.cpp",
     "nb_win_pdf.cpp",
     "nb_win_services.cpp", "nb_win_gamepad.cpp",
@@ -84,9 +87,11 @@ SYSTEM_LIBS = (
 
 TEST_TARGETS = (
     # (exe name, lane sources, extra test sources, pass marker)
+    ("test_win_web_loader", ("nb_win_web_loader.cpp",), ("test_win_web_loader.cpp",), "WIN_LOADER_TEST_PASS"),
     ("test_win_views", HOST_SOURCES, ("test_win_views.cpp",), "WIN_VIEWS_TEST_PASS"),
     ("test_win_pdf", ("nb_win_pdf.cpp",), ("test_win_pdf.cpp",), "PDF_READER_PASS"),
     ("test_win_damage", (), ("test_win_damage.cpp",), "WIN_DAMAGE_TEST_PASS"),
+    ("test_win_web_state", (), ("test_win_web_state.cpp",), "WIN_WEB_STATE_PASS"),
     ("test_win_render_dwrite", LANE_A_SOURCES,
      ("test_stubs_lane_a.cpp", "test_win_render_dwrite.cpp"), "WIN_RENDER_DWRITE_TEST_PASS"),
     ("test_win_hardware", (), ("test_win_hardware.cpp",), "WIN_HARDWARE_PASS"),

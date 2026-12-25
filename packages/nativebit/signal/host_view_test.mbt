@@ -922,3 +922,36 @@ test "tab does not land on an inert child behind a dismissing menu" {
   assert_false(f.d.scene().focused_id() == node.id())
   assert_eq(f.enters, [])
 }
+
+///|
+test "a page can queue its first load while the host controller is creating" {
+  let f = fake_views(initial=Creating)
+  let sc = f.root.scope().child()
+  let mounted = Ref(false)
+  let page = @signal.WebPage::new(sc, {
+    capabilities: {
+      ..@signal.WebCapabilities::desktop(),
+      document_messages: false,
+    },
+    factory: f.factory,
+    origin: "",
+    mount: (_, _) => {
+      mounted.val = true
+      true
+    },
+    close: () => mounted.val = false,
+    command: _ => mounted.val,
+  }).unwrap()
+  f.views.host_view(
+    sc,
+    f.root,
+    7UL,
+    page.factory(),
+    label="Page",
+    layout=@engine.LayoutStyle::default().with_w(Pt(90)).with_h(Pt(52)),
+  )
+  |> ignore
+  assert_true(page.inline_html("Report"))
+  sc.dispose()
+  assert_false(mounted.val)
+}

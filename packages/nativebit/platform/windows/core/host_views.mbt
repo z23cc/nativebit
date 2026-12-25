@@ -63,6 +63,8 @@ extern "C" fn nb_views_action(
 ///|
 priv struct ViewBindings {
   session : UInt64
+  views : @signal.HostViews
+  pages : Map[UInt64, (Bool) -> Unit]
   ids : Map[UInt64, @signal.HostViewId]
   stage : () -> Bool
   close : () -> Unit
@@ -157,6 +159,7 @@ pub fn NativeWindow::install_host_views(
     return None
   }
   let ids : Map[UInt64, @signal.HostViewId] = Map([])
+  let pages : Map[UInt64, (Bool) -> Unit] = Map([])
   let windows = match app.view_focus {
     Some(m) => m
     None => {
@@ -175,6 +178,12 @@ pub fn NativeWindow::install_host_views(
       }
       if ids.get(failed) is Some(id) {
         views.report(id, Failed(Unavailable("Win32 control lost"))) |> ignore
+      }
+    }
+    guard self.handle != 0L else { return }
+    if !pages.is_empty() {
+      for pump in pages.values().to_array() {
+        pump(false)
       }
     }
     guard self.handle != 0L else { return }
@@ -204,7 +213,15 @@ pub fn NativeWindow::install_host_views(
     session,
     ids,
     stage: () => self.stage_views(views),
-    close: () => windows.remove(self.id),
+    views,
+    pages,
+    close: () => {
+      windows.remove(self.id)
+      for pump in pages.values().to_array() {
+        pump(true)
+      }
+      pages.clear()
+    },
   })
   Some(views)
 }

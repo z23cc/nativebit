@@ -134,6 +134,7 @@ if [[ "${BUILD_TESTS}" -eq 1 ]]; then
   /usr/bin/clang "${FLAGS[@]}" -fmodules "-fmodules-cache-path=$OUT/modules" platform/macos/native/tests/test_sound.m "${FRAMEWORKS[@]}" -o "${OUT}/test_sound"
   /usr/bin/clang++ "${FLAGS[@]}" -std=c++17 -fmodules -fcxx-modules "-fmodules-cache-path=$OUT/modules" platform/macos/native/tests/test_hardware.mm -o "${OUT}/test_hardware"
   /usr/bin/clang -Wall -Wextra -Werror platform/common/tests/test_text_ranges.c -o "${OUT}/test_text_ranges"
+  /usr/bin/clang++ -std=c++17 -Wall -Wextra -Werror platform/windows/native/tests/test_win_web_state.cpp -o "${OUT}/test_win_web_state"
   /usr/bin/clang "${FLAGS[@]}" -I. \
     platform/apple/native/tests/test_apple_shared_smoke.m \
     platform/apple/native/tests/nb_apple_test_stubs.m \
@@ -175,6 +176,7 @@ if [[ "${RUN_TESTS}" -eq 1 ]]; then
   "$OUT/test_notify"
   "${OUT}/test_hardware"
   "${OUT}/test_text_ranges"
+  "${OUT}/test_win_web_state"
   "${OUT}/test_apple_shared_smoke"
   "${OUT}/test_f3_key_norm"
   "${OUT}/test_quit"

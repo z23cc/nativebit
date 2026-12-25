@@ -109,6 +109,8 @@ jobs:
           "$RUNNER_TEMP/packet"
           g++ -std=c++17 -Wall -Wextra -Werror platform/windows/native/tests/test_win_damage.cpp -o "$RUNNER_TEMP/damage"
           "$RUNNER_TEMP/damage"
+          g++ -std=c++17 -Wall -Wextra -Werror platform/windows/native/tests/test_win_web_state.cpp -o "$RUNNER_TEMP/web_state"
+          "$RUNNER_TEMP/web_state"
 
       - name: Test Linux desktop host on Mesa
         if: matrix.os == 'ubuntu-24.04'
@@ -621,6 +623,23 @@ jobs:
             _build/windows/type.bmp
             _build/windows/labels.png
             _build/windows/fonts.png
+          if-no-files-found: error
+
+      - name: Open WebView2 profiles with and without the loader
+        timeout-minutes: 5
+        run: python -u scripts/test_web_loader.py
+
+      - name: Check WebPage against real WebView2 pages on loopback and WARP
+        timeout-minutes: 12
+        env:
+          NB_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: python -u scripts/test_win_web_page.py
+
+      - name: Upload the WebView2 pictures
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-web-page
+          path: _build/windows/page-*.bmp
           if-no-files-found: error
 
       - name: Exchange messages, close and reopen Win32 peers on WARP

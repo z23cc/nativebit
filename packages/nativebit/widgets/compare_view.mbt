@@ -162,15 +162,16 @@ pub fn Ui::compare_view(
     .with_h(Pt(if mode() is Overlay { 2 } else { 0 }))
     .with_absolute(start=Pt(0), end=Pt(0), bottom=Pt(9))
   })
-  let anchor = self.add_box(sc, root, 0UL)
-  anchor.bind_layout(() => {
-    base.with_w(Pt(0)).with_absolute(start=Pct(100 * fraction()), top=Pt(0))
-  })
-  let handle = self.add_box(sc, anchor, part_key(key, 0x48444C45UL))
+  let handle = self.add_box(sc, root, part_key(key, 0x48444C45UL))
   handle.bind_layout(() => {
     let h : @engine.Dim = if mode() is Overlay { Pt(20) } else { Pct(100) }
     {
-      ..base.with_w(Pt(20)).with_h(h).with_absolute(left=Pt(-10), bottom=Pt(0)),
+      ..base
+      .with_w(Pt(20))
+      .with_h(h)
+      .with_absolute(start=Pct(100 * fraction()), bottom=Pt(0)),
+      margin_l: -10,
+      margin_r: -10,
       align_items: Center,
       justify_content: Center,
     }

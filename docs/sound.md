@@ -142,17 +142,21 @@ let result = speech.speak(text, rate=1.0, pitch=1.0, volume=0.8, on_word=word =>
 
 Web 使用 `OfflineAudioContext`，整段解码到 48 kHz 后分块交付。输入最多 16 MiB，解码后超过十分钟返回 `Limit`。浏览器在检查时长前已经分配整段内存，取消只能丢弃结果。
 
-每收到一块，用下列函数在已有画布上画一列峰值，然后把横坐标增加一点。这里取第一声道。
+## 波形
+
+`@sound.Peaks::new(scope)` 保存每 128 帧的最低和最高采样，所有声道合并，并逐级按四块合一，共十级。48 kHz 时每秒约占 3 KB。数据有三种来源：
+
+- `peaks.read(job)` 从上面的解码任务取一块，每帧调用，返回 `Ok(false)` 时已到结尾。
+- `peaks.push(samples, channels~, rate~)` 追加交错的 `Float` 采样，适合边录边画。首次调用确定采样率，之后换采样率返回 `Invalid`。NaN 和无穷大按静音处理。
+- `peaks.build(scope, driver, samples, channels~, rate~)` 分多轮处理很长的缓冲区，每轮 262,144 帧，窗口隐藏时暂停。处理完之前不要改动缓冲区。
+
+`peaks.range(from, to)` 返回两个时刻（秒）之间的最低和最高值，没有数据时为 `None`。`peaks.seconds()` 是已有数据的时长，可订阅。
 
 ```moonbit
-fn peak(canvas : @vector.Canvas, block : @sound.Pcm, x : Double) -> Unit {
-  let mut peak = 0
-  for i in 0..<block.frames {
-    peak = peak.max(block.sample(i, 0).unwrap().abs())
-  }
-  let h = peak.to_double() * 32.0 / 32768.0
-  let bar = @vector.Path::new()
-  bar.rect({ x, y: 32.0 - h, w: 1.0, h: 2.0 * h })
-  canvas.fill(bar, Solid(@nb.Color::rgb(47, 112, 191)))
-}
+ui.waveform(scope, parent, 1UL, "语音备忘",
+  () => peaks.seconds(), (from, to) => peaks.range(from, to),
+  () => player.state().time, t => ignore(player.seek(t)),
+  selection=() => range.get(), on_select=r => range.set(r))
 ```
+
+`Ui::waveform` 只画可见部分，每个设备像素列一条。`view` 返回可见的起止时刻，缩放和滚动由应用决定，省略时显示全部。单击定位。传 `on_select` 后拖动为选择，否则拖动连续定位。方向键移动可见长度的百分之一，Page Up 和 Page Down 移动十分之一，Home 和 End 到两端，加 Shift 时扩展选区，Esc 取消选区。读屏按滑块朗读位置和选区，文字由 `format_value` 决定。从右到左的界面里时间也从右向左。

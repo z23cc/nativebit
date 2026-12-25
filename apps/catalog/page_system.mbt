@@ -235,6 +235,37 @@ fn system_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
       "\{elapsed} / 12 s · \{sound}"
     })
   })
+  d.section(
+    sc,
+    page,
+    "Waveform",
+    "Click to move, drag to select, use the arrow keys with or without Shift.",
+    body => {
+      let peaks = @sound.Peaks::new(sc)
+      let samples = Array::makei(48000, i => {
+        let t = i.to_double() / 4000
+        let word = @math.sin(t * 0.7).abs()
+        let loud = word * (0.35 + 0.65 * @math.sin(t * 5.3).abs())
+        Float::from_double(@math.sin(t * 700) * loud)
+      })
+      ignore(peaks.push(samples, channels=1, rate=4000))
+      let at = sc.signal(4.2)
+      let range = sc.signal(Some((6.0, 8.5)))
+      d.ui.waveform(
+        sc,
+        body,
+        31315UL,
+        "Voice memo",
+        () => peaks.seconds(),
+        (from, to) => peaks.range(from, to),
+        () => at.get(),
+        t => at.set(t),
+        selection=() => range.get(),
+        on_select=r => range.set(r),
+      )
+      |> ignore
+    },
+  )
   system_color(d, sc, page)
   let insets = @insets.Source::new(@insets.Snapshot::zero())
   let page_insets = insets.watch(sc)

@@ -899,6 +899,7 @@ test "only application text remains in Latin script across the catalog" {
       #|#2786da
       #|Seconds
       #|Open URL
+      #|Waveform
       #|Move dial
       #|Next word
       #|Open file
@@ -956,6 +957,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Simulation only. Review the destination before continuing.
       #|Simulated receipt. Close the write side and read the reply.
       #|Simulated here; a phone reports the real safe area and keyboard.
+      #|Click to move, drag to select, use the arrow keys with or without Shift.
       #|== fonts ==
       #|Lilex
       #|Default

@@ -179,6 +179,14 @@ pub fn PcmJob::poll(Self) -> Result[Pcm?, Failure]
 type PcmSource
 pub fn PcmSource::new((Int32) -> Int64, (Int32) -> Bytes) -> Self
 
+type Peaks
+pub fn Peaks::build(Self, @signal.Scope, @signal.SceneDriver, ArrayView[Float], channels~ : Int32, rate~ : Int32) -> Result[Unit, Failure]
+pub fn Peaks::new(@signal.Scope) -> Self
+pub fn Peaks::push(Self, ArrayView[Float], channels~ : Int32, rate~ : Int32) -> Result[Unit, Failure]
+pub fn Peaks::range(Self, Double, Double) -> (Float, Float)?
+pub fn Peaks::read(Self, PcmJob) -> Result[Bool, Failure]
+pub fn Peaks::seconds(Self) -> Double
+
 #derive(Eq, @debug.Debug)
 pub(all) enum Permission {
   Unknown

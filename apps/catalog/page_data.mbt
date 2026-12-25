@@ -4,6 +4,9 @@ fn data_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
   if d.open == "rtl" {
     ui.driver.bind_direction(sc, () => Rtl, root=page)
   }
+  if d.open == "sort" {
+    return sort_demo(d, sc, page)
+  }
   if d.open == "board" {
     return board_demo(d, sc, page)
   }
@@ -311,61 +314,7 @@ fn data_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
       |> ignore
     },
   )
-  let items = sc.signal([
-    "Review changes", "Run tests", "Build release", "Publish notes", "Archive build",
-    "Notify team",
-  ])
-  d.section(
-    sc,
-    page,
-    "Sortable · " + items.peek().length().to_string() + " steps",
-    "Drag a step, or press Space and use the arrow keys. Escape cancels.",
-    body => {
-      let area = ui.scroll_area(
-        sc,
-        body,
-        1401UL,
-        height=158.0,
-        label="Release steps",
-        auto_hide=() => false,
-      )
-      let group = @widgets.SortGroup::new(sc, (a, b) => {
-        let order = items.peek().copy()
-        let item = order.remove(a.index)
-        order.insert(b.index, item)
-        items.set(order)
-      })
-      for i in 0..<items.peek().length() {
-        let slot = ui.surface(sc, area.viewport, layout={
-          ..@engine.LayoutStyle::default().with_h(Pt(37.0)),
-          direction: Row,
-          align_items: Center,
-          flex_shrink: 0.0,
-          pad_l: 10.0,
-          margin_b: 3.0,
-          gap: 12.0,
-        })
-        let name = () => items.get()[i]
-        ui.text(
-          sc,
-          slot,
-          () => "≡   " + (i + 1).to_string(),
-          size=14.0,
-          layout=@engine.LayoutStyle::default().with_w(Pt(32.0)),
-          color=p => p.text_muted,
-        )
-        |> ignore
-        ui.text(sc, slot, name, size=14.0, color=p => p.text_primary) |> ignore
-        ui.sortable(
-          slot,
-          group,
-          () => { list: 1UL, index: i, },
-          name,
-          scroll=area.scroll,
-        )
-      }
-    },
-  )
+  sort_demo(d, sc, page)
   d.section(sc, page, "Table", "Build artifacts by platform.", body => {
     let rows = [
       ["macOS", "Universal", "18 MB"],
@@ -762,4 +711,84 @@ fn wide_sheet_demo(
   if d.open == "wide" || d.open == "wide-scrolled" {
     ui.driver.scene().set_scroll_offset_d(page.id(), 0, 99999) |> ignore
   }
+}
+
+///|
+fn sort_demo(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
+  let ui = d.ui
+  let items = sc.signal([
+    "Review changes", "Run tests", "Build release", "Publish notes", "Archive build",
+    "Notify team",
+  ])
+  d.section(
+    sc,
+    page,
+    "Sortable · " + items.peek().length().to_string() + " steps",
+    "The two marked steps move together. Drag or use Space and arrows.",
+    body => {
+      let area = ui.scroll_area(
+        sc,
+        body,
+        1401UL,
+        height=158.0,
+        label="Release steps",
+        auto_hide=() => false,
+      )
+      let marked = (name : String) => {
+        name == "Review changes" || name == "Build release"
+      }
+      let group = @widgets.SortGroup::multi(
+        sc,
+        p => marked(items.peek()[p.index]),
+        (sources, b) => {
+          let before = items.peek()
+          let moving = sources.map(p => before[p.index])
+          let order = before.filter(name => !moving.contains(name))
+          let at = b.index -
+            sources.filter(p => p.index < b.index).length() +
+            (if sources[0].index < b.index { 1 } else { 0 })
+          for i, item in moving {
+            order.insert(at + i, item)
+          }
+          items.set(order)
+        },
+      )
+      for i in 0..<items.peek().length() {
+        let slot = ui.surface(sc, area.viewport, layout={
+          ..@engine.LayoutStyle::default().with_h(Pt(37.0)),
+          direction: Row,
+          align_items: Center,
+          flex_shrink: 0.0,
+          pad_l: 10.0,
+          margin_b: 3.0,
+          gap: 12.0,
+        })
+        let name = () => items.get()[i]
+        ui.text(
+          sc,
+          slot,
+          () => "≡   " + (i + 1).to_string(),
+          size=14.0,
+          layout=@engine.LayoutStyle::default().with_w(Pt(32.0)),
+          color=p => p.text_muted,
+        )
+        |> ignore
+        ui.text(
+          sc,
+          slot,
+          () => if marked(name()) { "• " + name() } else { name() },
+          size=14.0,
+          color=p => p.text_primary,
+        )
+        |> ignore
+        ui.sortable(
+          slot,
+          group,
+          () => { list: 1UL, index: i, },
+          name,
+          scroll=area.scroll,
+        )
+      }
+    },
+  )
 }

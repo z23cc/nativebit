@@ -69,3 +69,59 @@ test "space checks independently of selection on both tree mounts" {
     assert_true(keys.contains(2UL))
   }
 }
+
+///|
+test "nonadjacent sort captures sources in list order and ignores a selected target" {
+  let f = fx()
+  let moves = []
+  let group = @widgets.SortGroup::multi(f.scope, p => p.index != 1, (a, b) => {
+    moves.push((a.map(p => p.index), b.list, b.index))
+  })
+  for i in 0..<3 {
+    f.ui.sortable(
+      p33_slot(f, 10UL + i.to_uint64()),
+      group,
+      () => { list: 1UL, index: i, },
+      () => "step",
+    )
+  }
+  f.ui.sortable_empty(p33_slot(f, 20UL), group, 2UL)
+  f.frame()
+  p33_drag_to(f, 12UL, 10UL)
+  p33_release(f, 10UL)
+  assert_true(moves.is_empty())
+  p33_drag_to(f, 12UL, 20UL)
+  p33_release(f, 20UL)
+  assert_eq(moves, [([0, 2], 2UL, 0)])
+  f.click_key(10UL)
+  f.frame()
+  f.step_key(@engine.vk_space)
+  f.step_key(@engine.vk_down)
+  f.step_key(@engine.vk_space)
+  assert_eq(moves.last(), Some(([0, 2], 1UL, 1)))
+}
+
+///|
+test "losing a secondary source cancels the whole drag" {
+  let f = fx()
+  let group = @widgets.SortGroup::multi(f.scope, _ => true, (_, _) => {
+    abort("unexpected drop")
+  })
+  let child = f.scope.child()
+  let other = f.ui.surface(
+    child,
+    f.root,
+    key=30UL,
+    layout=@engine.LayoutStyle::default().with_h(Pt(30.0)),
+  )
+  f.ui.sortable(other, group, () => { list: 1UL, index: 1, }, () => "other")
+  f.ui.sortable(p33_slot(f, 10UL), group, () => { list: 1UL, index: 0, }, () => {
+    "source"
+  })
+  f.ui.sortable_empty(p33_slot(f, 20UL), group, 2UL)
+  f.frame()
+  p33_drag_to(f, 10UL, 20UL)
+  child.dispose()
+  f.frame()
+  p33_release(f, 20UL)
+}

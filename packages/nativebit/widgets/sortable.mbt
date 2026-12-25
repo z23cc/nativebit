@@ -225,7 +225,9 @@ struct SortGroup {
   slots : Array[SortSlot]
   from : @signal.Signal[@engine.StableId?]
   target : @signal.Signal[@engine.StableId?]
-  drop : (SortPosition, SortPosition) -> Unit
+  drop : (Array[SortPosition], SortPosition) -> Unit
+  selected : (SortPosition) -> Bool
+  mut sources : Array[(SortSlot, SortPosition)]
 }
 
 ///|
@@ -233,7 +235,19 @@ pub fn SortGroup::new(
   sc : @signal.Scope,
   drop : (SortPosition, SortPosition) -> Unit,
 ) -> SortGroup {
+  SortGroup::multi(sc, _ => false, (sources, to) => drop(sources[0], to))
+}
+
+///|
+/// Snapshot selected slots of the initiating list. Targets use pre-removal indices.
+pub fn SortGroup::multi(
+  sc : @signal.Scope,
+  selected : (SortPosition) -> Bool,
+  drop : (Array[SortPosition], SortPosition) -> Unit,
+) -> SortGroup {
   {
+    selected,
+    sources: [],
     stop: () => (),
     slots: [],
     from: sc.signal(None),
@@ -253,22 +267,21 @@ fn SortGroup::find(self : SortGroup, id : @engine.StableId?) -> SortSlot? {
 
 ///|
 fn SortGroup::finish(self : SortGroup, commit : Bool) -> Unit {
-  let start = self.find(self.from.peek())
+  let sources = self.sources
+  self.sources = []
   let end = self.find(self.target.peek())
   (self.stop)()
   self.stop = () => ()
   self.from.set(None)
   self.target.set(None)
-  if commit &&
-    start is Some(a) &&
-    end is Some(b) &&
-    (a.enabled)() &&
-    (b.enabled)() {
-    let from = (a.pos)()
+  if commit && end is Some(b) && (b.enabled)() && !sources.is_empty() {
     let to = (b.pos)()
-    if from != to {
-      (self.drop)(from, to)
+    for (slot, pos) in sources {
+      if !(slot.enabled)() || (slot.pos)() != pos || pos == to {
+        return
+      }
     }
+    (self.drop)(sources.map(x => x.1), to)
   }
 }
 
@@ -279,7 +292,8 @@ fn SortGroup::register(self : SortGroup, slot : SortSlot) -> Unit {
   .scope()
   .on_cleanup(() => {
     let id = Some(slot.node.id())
-    if self.from.peek() == id || self.target.peek() == id {
+    if self.sources.any(x => physical_equal(x.0, slot)) ||
+      self.target.peek() == id {
       self.finish(false)
     }
     if self.slots.search_by(z => physical_equal(z, slot)) is Some(i) {
@@ -350,6 +364,20 @@ pub fn Ui::sortable(
     if group.from.peek() is Some(_) {
       group.finish(false)
     }
+    let origin = pos()
+    group.sources = [(zone, origin)]
+    if (group.selected)(origin) {
+      for z in group.slots {
+        let p = (z.pos)()
+        if p.list == origin.list &&
+          p != origin &&
+          (z.enabled)() &&
+          (group.selected)(p) {
+          group.sources.push((z, p))
+        }
+      }
+      group.sources.sort_by((a, b) => a.1.index.compare(b.1.index))
+    }
     group.stop = stop
     group.from.set(Some(key))
     group.target.set(Some(key))
@@ -395,6 +423,11 @@ pub fn Ui::sortable(
       group.find(group.target.get()) is Some(dest) {
       let to = (dest.pos)()
       label() +
+      (if group.sources.length() > 1 {
+        " × " + group.sources.length().to_string()
+      } else {
+        ""
+      }) +
       " · " +
       (to.index + 1).to_string() +
       " / " +
@@ -411,7 +444,8 @@ pub fn Ui::sortable(
       ..@engine.PaintStyle::default(),
       bg: if group.target.get() == Some(key) {
         p.accent
-      } else if group.from.get() == Some(key) {
+      } else if group.from.get() is Some(_) &&
+        group.sources.any(x => physical_equal(x.0, zone)) {
         p.bg_active
       } else {
         p.bg_elevated
@@ -457,8 +491,10 @@ pub fn Ui::sortable(
     |> ignore
   }
   self.driver.bind_cursor(grip, grab_cursor) |> ignore
+  let mut armed = false
   self.driver.on_drag(grip, e => {
     if e.phase is Down {
+      armed = enabled()
       if group.from.peek() is Some(_) {
         group.finish(false)
       }
@@ -470,7 +506,8 @@ pub fn Ui::sortable(
       }
       return
     }
-    if !here() && drag_started(e) {
+    if armed && !here() && drag_started(e) {
+      armed = false
       self.driver.claim_drag() |> ignore
       begin()
     }

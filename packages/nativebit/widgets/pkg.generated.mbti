@@ -1254,6 +1254,7 @@ pub(all) enum SoftPicture {
 }
 
 type SortGroup
+pub fn SortGroup::multi(@signal.Scope, (SortPosition) -> Bool, (Array[SortPosition], SortPosition) -> Unit) -> Self
 pub fn SortGroup::new(@signal.Scope, (SortPosition, SortPosition) -> Unit) -> Self
 
 #derive(Eq, @debug.Debug)

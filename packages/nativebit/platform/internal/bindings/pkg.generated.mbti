@@ -4,6 +4,7 @@ package "z23cc/nativebit/platform/internal/bindings"
 import {
   "z23cc/nativebit",
   "z23cc/nativebit/engine",
+  "z23cc/nativebit/host",
 }
 
 // Values
@@ -12,6 +13,8 @@ pub fn clipboard_get_text() -> String
 pub fn clipboard_set_text(String) -> Bool
 
 pub fn create_target(Int64, Int32, Int32) -> Int64
+
+pub fn decode_events(Int64, FixedArray[Byte], Int32) -> Array[@engine.HostEvent]?
 
 pub fn decode_utf16_le_bytes(FixedArray[Byte], Int32) -> String
 
@@ -29,8 +32,6 @@ pub fn read_pasteboard_utf16((FixedArray[Byte], Int32) -> Int32) -> String
 
 pub fn read_pixel(Int64, Int32, Int32) -> @nativebit.Color
 
-pub fn resolve_ime_spill(Int64, UInt64) -> @engine.KeyInterp?
-
 pub fn save_png(Int64, Bytes) -> Bool
 
 pub fn submit_packet(Int64, FixedArray[Byte]) -> @engine.SubmitResult
@@ -44,6 +45,12 @@ pub fn sync_ime_model(Int64, Bool, UInt32, UInt64, String, Int32, Int32, Int32, 
 // Errors
 
 // Types and methods
+pub(all) struct DispatchBuffers {
+  mut events : FixedArray[Byte]
+  mut cmd_str_buf : FixedArray[Byte]
+  mut pending_poll_error : Bool
+}
+pub fn DispatchBuffers::drain(Self, Int64, FixedArray[UInt64], Int32, toolbar~ : Bool, nb_host_dialog_read~ : (Int64, UInt64, FixedArray[UInt32], FixedArray[UInt32], FixedArray[Byte], Int32, FixedArray[Int32]) -> Int32, nb_host_dialog_release~ : (Int64, UInt64) -> Unit, nb_host_take_ax_action~ : (Int64, UInt64, FixedArray[UInt32], FixedArray[UInt64], FixedArray[Byte], Int32, FixedArray[Int32]) -> Int32) -> @host.DispatchBatch?
 
 // Type aliases
 

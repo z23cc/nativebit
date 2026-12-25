@@ -174,7 +174,7 @@ pub fn decode_utf16_le_bytes(buf : FixedArray[Byte], count : Int32) -> String {
 }
 
 ///|
-pub fn resolve_ime_spill(
+fn resolve_ime_spill(
   app_handle : Int64,
   spill_id : UInt64,
 ) -> @engine.KeyInterp? {

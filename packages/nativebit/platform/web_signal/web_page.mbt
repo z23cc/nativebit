@@ -67,7 +67,7 @@ pub fn WebPages::web_port(
     command: cmd => {
       guard owner is Some(page) else { return false }
       let (kind, text) = match cmd {
-        Load(url) => (1, url)
+        Load(url) => (if (page.switches() & 4) != 0 { 4 } else { 1 }, url)
         Inline(html) => (2, html)
         Stop => (3, "")
         Refused(reason, _) => {
@@ -89,7 +89,7 @@ pub fn WebPages::web_port(
       let ok = page_command(key, kind, serial, text) != 0
       pending = if !ok || kind == 3 {
         None
-      } else if kind == 1 {
+      } else if kind != 2 {
         Some(text)
       } else {
         Some("")

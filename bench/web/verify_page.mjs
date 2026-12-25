@@ -109,6 +109,11 @@ for (const engine of engines) {
     }).filter(x => x[1] > 1000));
     console.log(engine.name(), "inline inputs", inputs.length, "violations", bad.flatMap(x => x[0]).length, "in", bad.length, "live", live.length, "changed", changed.length, "slow", slow.length);
     assert.deepEqual({ bad: bad.slice(0, 5), live: live.slice(0, 5), changed, slow }, { bad: [], live: [], changed: [], slow: [] });
+    assert.equal(await page.evaluate(u => app.load_still(u), base + "/script?web"), 1);
+    await page.waitForFunction(() => !app.loading_still());
+    const still = page.locator("iframe[src*='script']");
+    assert.equal(await still.getAttribute("sandbox"), "allow-same-origin allow-forms");
+    assert.equal(await page.frames().find(f => f.url().endsWith("/script?web")).title(), "Before");
     assert.equal(await page.evaluate(() => {app.close();return document.querySelectorAll("iframe").length;}), 0);
     console.log(engine.name(), "iframe grant, sandbox, static page and teardown PASS");
   } finally { await browser.close(); }

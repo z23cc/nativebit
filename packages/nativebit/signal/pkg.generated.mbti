@@ -1495,6 +1495,8 @@ pub(all) struct WebCapabilities {
   document_messages : Bool
   history : Bool
   private_mode : Bool
+  scripts_off : Bool
+  history_swipe : Bool
 }
 pub fn WebCapabilities::browser() -> Self
 pub fn WebCapabilities::desktop() -> Self
@@ -1542,14 +1544,14 @@ pub fn WebPage::factory(Self) -> HostViewFactory
 pub fn WebPage::forward(Self) -> Bool
 pub fn WebPage::inline_html(Self, String) -> Bool
 pub fn WebPage::load(Self, String) -> Bool
-pub fn WebPage::new(Scope, WebPort, allow? : (String, WebNavigation) -> Bool, messages? : Bool, private_mode? : Bool) -> Result[Self, WebError]
-pub fn WebPage::options(Self) -> (Bool, Bool)
+pub fn WebPage::new(Scope, WebPort, allow? : (String, WebNavigation) -> Bool, messages? : Bool, private_mode? : Bool, scripts? : Bool, swipe? : Bool) -> Result[Self, WebError]
 pub fn WebPage::publish(Self, Int32, String, String, String?, WebError?, Bool, Bool) -> Unit
 pub fn WebPage::receive(Self, Int32, String, Bool, String) -> Bool
 pub fn WebPage::reload(Self) -> Bool
 pub fn WebPage::send(Self, String) -> Bool
 pub fn WebPage::state(Self) -> WebState
 pub fn WebPage::stop(Self) -> Unit
+pub fn WebPage::switches(Self) -> Int32
 pub fn WebPage::take_message(Self) -> String?
 pub fn WebPage::terminate(Self) -> Unit
 

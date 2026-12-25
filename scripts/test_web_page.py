@@ -75,6 +75,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/child":
             data = b"""<body onclick="top.location='/state/frame?wait=400';setTimeout(()=>top.location='nbprobe-x:blocked',130)">
                 <script>webkit.messageHandlers.gesture.postMessage('ready')</script></body>"""
+        if path.startswith("/script?"):
+            on = path[8:]
+            data = f"""<title>Before</title><body onload="fetch('/beacon/load?{on}')">
+                <script>document.title='Changed';fetch('/beacon/head?{on}')</script>
+                <iframe srcdoc="<script>fetch('/beacon/frame?{on}')</script>"></iframe>
+                <iframe src="/beacon-frame?{on}"></iframe>""".encode()
+        if path.startswith("/beacon-frame?"):
+            data = b"<script>fetch('/beacon/child'+location.search)</script>"
         if path == "/picture":
             data = b"<title>Picture</title><img src=/image>"
         if self.command == "POST":
@@ -195,6 +203,9 @@ def main():
             )
             # Both sites count here: only the page the application speaks to hears it.
             assert "/heard?open" in hits and "/heard?secret" not in hits, hits
+            for part in ["head", "load", "frame", "child"]:
+                assert f"/beacon/{part}?true" in hits and f"/beacon/{part}?false" not in hits, hits
+            assert "/beacon-frame?false" in hits, hits
             if args.state_only:
                 return
         subprocess.run(
@@ -237,6 +248,7 @@ def main():
                 {"/denied", "/file", "/closed", "/expired"}
             ), seen
         assert not any(x.startswith(("/leak", "/popup")) for x in hits), hits
+        assert not any(x.startswith("/beacon/") and x.endswith("?web") for x in hits), hits
 
 
 if __name__ == "__main__":

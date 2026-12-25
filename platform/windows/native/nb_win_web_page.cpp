@@ -144,7 +144,12 @@ void NbWeb::publish() {
   ax_changed();
 }
 HRESULT NbWeb::policy() {
-  WV_TRY(web->get_Settings(&settings));
+  ComPtr<ICoreWebView2Settings> base;
+  WV_TRY(web->get_Settings(&base));
+  WV_TRY(base.As(&settings));
+  // A swipe is on by default. It is a navigation of the page and is asked as one.
+  WV_TRY(settings->put_IsSwipeNavigationEnabled((options&8)!=0));
+  WV_TRY(settings->put_IsScriptEnabled(!(options&4)));
   WV_TRY(settings->put_IsWebMessageEnabled(FALSE));
   WV_TRY(settings->put_AreHostObjectsAllowed(FALSE));
   WV_TRY(settings->put_AreDefaultContextMenusEnabled(FALSE));
@@ -170,7 +175,7 @@ HRESULT NbWeb::policy() {
     int todo=p->NbWebState::start(id,u,k==COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD ? History :
       k==COREWEBVIEW2_NAVIGATION_KIND_RELOAD ? Again : Fresh,redirected!=FALSE,GetTickCount64());
     if (!(todo&Cancel) && p->pending.id==id &&
-        (FAILED(p->settings->put_IsScriptEnabled(p->local!=id)) || !p->arm())) todo|=p->end(5)|Cancel;
+        (FAILED(p->settings->put_IsScriptEnabled(p->local!=id && !(p->options&4))) || !p->arm())) todo|=p->end(5)|Cancel;
     p->act(todo);
     if (todo&Cancel) return a->put_Cancel(TRUE);
   );

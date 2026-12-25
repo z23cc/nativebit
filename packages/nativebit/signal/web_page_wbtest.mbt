@@ -61,6 +61,33 @@ test "web grant is an exact normalized URL and never implicit" {
 }
 
 ///|
+test "scripts and swipes are off where nothing can carry them" {
+  let sc = Scope::root(Graph::new())
+  defer sc.dispose()
+  let port = mock_page(sc).port
+  assert_eq(WebPage::new(sc, port).unwrap().switches(), 0)
+  let page = WebPage::new(
+    sc,
+    port,
+    private_mode=true,
+    scripts=false,
+    swipe=true,
+  ).unwrap()
+  assert_eq(page.switches(), 2 | 4 | 8)
+  assert_true(
+    WebPage::new(sc, port, messages=true, scripts=false) is Err(Unsupported),
+  )
+  let web = { ..port, capabilities: WebCapabilities::browser(), }
+  assert_true(WebPage::new(sc, web, scripts=false) is Ok(_))
+  assert_true(WebPage::new(sc, web, swipe=true) is Err(Unsupported))
+  let old = {
+    ..port,
+    capabilities: { ..WebCapabilities::desktop(), scripts_off: false, },
+  }
+  assert_true(WebPage::new(sc, old, scripts=false) is Err(Unsupported))
+}
+
+///|
 test "web stale decisions, reentrance and queued messages are generation scoped" {
   let sc = Scope::root(Graph::new())
   defer sc.dispose()

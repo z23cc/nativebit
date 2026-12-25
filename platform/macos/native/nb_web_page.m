@@ -88,7 +88,7 @@ static BOOL fragment(NSString *from, NSString *to) {
 @property WKNavigation *blank, *inlinePage, *started;
 @property End reason;
 @property int serial, loads;
-@property BOOL dirty, closed, terminated, focused;
+@property BOOL dirty, closed, terminated, focused, scripts;
 @end
 
 @implementation NbWebPage
@@ -125,17 +125,21 @@ static BOOL fragment(NSString *from, NSString *to) {
     "if(typeof s==='string'&&s.length<=16384)dispatchEvent(new CustomEvent('nbmessage',{detail:s}))}}"
     world:[NSClassFromString(@"WKContentWorld") pageWorld]];
 }
-- (BOOL)configure:(BOOL)messages ephemeral:(BOOL)ephemeral {
+// The bits of WebPage::switches.
+- (BOOL)configure:(int)options {
   static dispatch_once_t once;
   dispatch_once(&once, ^{ dlopen("/System/Library/Frameworks/WebKit.framework/WebKit", RTLD_NOW | RTLD_LOCAL); });
   WKWebViewConfiguration *config = [NSClassFromString(@"WKWebViewConfiguration") new];
   if (!config || _web || _closed) return NO;
-  if (ephemeral) config.websiteDataStore = [NSClassFromString(@"WKWebsiteDataStore") nonPersistentDataStore];
+  if (options & 2) config.websiteDataStore = [NSClassFromString(@"WKWebsiteDataStore") nonPersistentDataStore];
+  _scripts = !(options & 4);
+  config.defaultWebpagePreferences.allowsContentJavaScript = _scripts;
   _web = [(WKWebView *)[NSClassFromString(@"WKWebView") alloc] initWithFrame:self.bounds configuration:config];
   if (!_web) return NO;
+  _web.allowsBackForwardNavigationGestures = (options & 8) != 0;
   // For `send`. Before any script of the page, which can answer or stop the event.
   [self install:@"addEventListener('popstate',e=>{if(e.isTrusted)globalThis.nbAt=location.href},true)" world:channel()];
-  if (messages) [self installChannel];
+  if (options & 1) [self installChannel];
   _allowed = [NSMutableOrderedSet new];
   _web.navigationDelegate = self;
   _web.UIDelegate = self;
@@ -357,7 +361,7 @@ static BOOL fragment(NSString *from, NSString *to) {
     prefs.allowsContentJavaScript = NO;
     return decide(YES);
   }
-  prefs.allowsContentJavaScript = YES;
+  prefs.allowsContentJavaScript = _scripts;
   NbLoad *load = [self waiting] ? _pending : _ended;
   BOOL own = [self load:load owns:action get:get];
   if (own) load.open--;
@@ -494,7 +498,7 @@ static BOOL fragment(NSString *from, NSString *to) {
 int64_t nb_web_attach(int64_t window, uint64_t instance, int options) {
   @autoreleasepool {
     NbWebPage *page = (id)nb_views_content(window, instance);
-    if (![page isKindOfClass:NbWebPage.class] || ![page configure:options & 1 ephemeral:(options & 2) != 0]) return 0;
+    if (![page isKindOfClass:NbWebPage.class] || ![page configure:options]) return 0;
     return (int64_t)CFBridgingRetain(page);
   }
 }

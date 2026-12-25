@@ -54,30 +54,39 @@ fn check() -> Unit raise {
   let port = win.web_port(sc)
   assert_true(@signal.WebPage::new(sc, port, messages=true) is Err(Unsupported))
   let calls = Ref(0)
-  let page = @signal.WebPage::new(sc, port, private_mode=true, allow=(url, kind) => {
-    println("ALLOW \{url} \{@debug.to_string(kind)}")
-    calls.val += 1
-    if mode == "timeout" || mode == "allow" || mode == "refuse" {
-      if url.has_suffix("/worker") {
-        guard pixel() == 0xe0e0e0 else {
-          abort("worker not hidden during decision")
+  let kinds : Array[@signal.WebNavigation] = []
+  let page = @signal.WebPage::new(
+    sc,
+    port,
+    private_mode=true,
+    scripts=mode != "still",
+    swipe=mode == "swipe",
+    allow=(url, kind) => {
+      println("ALLOW \{url} \{@debug.to_string(kind)}")
+      calls.val += 1
+      kinds.push(kind)
+      if mode == "timeout" || mode == "allow" || mode == "refuse" {
+        if url.has_suffix("/worker") {
+          guard pixel() == 0xe0e0e0 else {
+            abort("worker not hidden during decision")
+          }
         }
       }
-    }
-    if mode == "timeout" && url.has_suffix("/worker") {
-      let start = @win.host_now_ns()
-      while @win.host_now_ns() - start < 10100000000UL {
-        ()
+      if mode == "timeout" && url.has_suffix("/worker") {
+        let start = @win.host_now_ns()
+        while @win.host_now_ns() - start < 10100000000UL {
+          ()
+        }
       }
-    }
-    let yes = !url.contains("NO") &&
-      !url.has_suffix("/deny") &&
-      !(mode == "refuse" && url.has_suffix("/worker"))
-    if !yes || (mode == "timeout" && url.has_suffix("/worker")) {
-      page_eval("", 0, 5) |> ignore
-    }
-    yes
-  }).unwrap()
+      let yes = !url.contains("NO") &&
+        !url.has_suffix("/deny") &&
+        !(mode == "refuse" && url.has_suffix("/worker"))
+      if !yes || (mode == "timeout" && url.has_suffix("/worker")) {
+        page_eval("", 0, 5) |> ignore
+      }
+      yes
+    },
+  ).unwrap()
   // The picture has the page in a rounded box that scrolls, below a translucent menu.
   let guide = mode == "picture"
   let clip = if guide {
@@ -701,8 +710,35 @@ fn check() -> Unit raise {
       assert_eq(page.state().title, "controlled")
       println("TLS_CONTROLLED")
     }
+  } else if mode == "scripts" || mode == "still" {
+    let on = mode == "scripts"
+    let address = base + "/script?" + mode
+    go(address)
+    pump(300)
+    assert_eq(page.state().title, if on { "Changed" } else { "Before" })
+    // The setting holds after an inline page and after another document too.
+    assert_true(page.inline_html(html))
+    wait("inline", () => pixel() == 0x483c98)
+    go(other + "/a")
+    go(address)
+    pump(300)
+    assert_eq(page.state().title, if on { "Changed" } else { "Before" })
+    assert_eq(page_count(4), if on { 0 } else { 1 })
+  } else if mode == "swipe" {
+    go(other + "/first")
+    go(base + "/second")
+    assert_eq(page_count(5), 1)
+    let count = calls.val
+    eval_page("history.back()")
+    wait("back", () => {
+      page.state().url == other + "/first" && !page.state().loading
+    })
+    truth("back")
+    assert_eq(calls.val, count + 1)
+    assert_true(kinds.last() is Some(History))
   } else if mode == "replace" {
     wait("ready", () => views.state(id.unwrap()) is Some(Ready))
+    assert_eq(page_count(5), 0)
     assert_true(page.inline_html(html))
     assert_true(page.load(base + "/home"))
     wait("replace", () => shown("/home", "HOME", 0x125476))

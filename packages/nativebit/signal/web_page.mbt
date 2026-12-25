@@ -5,6 +5,8 @@ pub(all) struct WebCapabilities {
   document_messages : Bool
   history : Bool
   private_mode : Bool
+  scripts_off : Bool
+  history_swipe : Bool
 }
 
 ///|
@@ -15,6 +17,8 @@ pub fn WebCapabilities::desktop() -> WebCapabilities {
     document_messages: true,
     history: true,
     private_mode: true,
+    scripts_off: true,
+    history_swipe: true,
   }
 }
 
@@ -26,6 +30,8 @@ pub fn WebCapabilities::browser() -> WebCapabilities {
     document_messages: false,
     history: false,
     private_mode: false,
+    scripts_off: true,
+    history_swipe: false,
   }
 }
 
@@ -98,6 +104,8 @@ struct WebPage {
   report : Signal[WebState]
   messages : Bool
   private_mode : Bool
+  scripts : Bool
+  swipe : Bool
   queue : Array[String]
   mut generation : Int32
   mut live : Bool
@@ -371,10 +379,16 @@ pub fn WebPage::new(
   allow~ : (String, WebNavigation) -> Bool = (_, _) => false,
   messages~ : Bool = false,
   private_mode~ : Bool = false,
+  scripts~ : Bool = true,
+  swipe~ : Bool = false,
 ) -> Result[WebPage, WebError] {
+  let can = port.capabilities
+  // Without scripts there is nobody to talk to.
   if sc.is_disposed() ||
-    (messages && !port.capabilities.document_messages) ||
-    (private_mode && !port.capabilities.private_mode) {
+    (messages && !(can.document_messages && scripts)) ||
+    (private_mode && !can.private_mode) ||
+    (!scripts && !can.scripts_off) ||
+    (swipe && !can.history_swipe) {
     return Err(Unsupported)
   }
   let p : WebPage = {
@@ -382,6 +396,8 @@ pub fn WebPage::new(
     allow,
     messages,
     private_mode,
+    scripts,
+    swipe,
     report: sc.signal({
       url: "",
       pending: None,
@@ -404,8 +420,12 @@ pub fn WebPage::new(
 }
 
 ///|
-pub fn WebPage::options(self : WebPage) -> (Bool, Bool) {
-  (self.messages, self.private_mode)
+/// All options as bits for a host: 1 messages, 2 private, 4 scripts off, 8 swipe.
+pub fn WebPage::switches(self : WebPage) -> Int32 {
+  self.messages.to_int() +
+  2 * self.private_mode.to_int() +
+  4 * (!self.scripts).to_int() +
+  8 * self.swipe.to_int()
 }
 
 ///|

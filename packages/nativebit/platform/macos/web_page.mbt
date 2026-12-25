@@ -143,12 +143,7 @@ pub fn NativeWindow::web_port(
       guard self.views is Some(v) && self.handle != 0L && native.handle == 0L else {
         return false
       }
-      let (messages, ephemeral) = page.options()
-      native.handle = nb_web_attach(
-        self.handle,
-        id.instance,
-        messages.to_int() + 2 * ephemeral.to_int(),
-      )
+      native.handle = nb_web_attach(self.handle, id.instance, page.switches())
       if native.handle == 0L {
         return false
       }

@@ -1,7 +1,9 @@
 #include "nb_win_web.h"
 #include <windowsx.h>
 
-void NbWeb::start(bool ephemeral) {
+void NbWeb::start(int switches) {
+  options=switches;
+  const bool ephemeral=(options&2)!=0;
   auto self=shared_from_this();
   status=nb_web_open(ephemeral,[self,ephemeral](NbWebStatus s,NbEnvironment* environment) {
     if (self->closing) return false;
@@ -159,10 +161,10 @@ void NbWeb::update() {
   }
 }
 
-extern "C" int64_t nb_web_attach(int64_t h,uint64_t id,uint64_t packed,int priv) {
+extern "C" int64_t nb_web_attach(int64_t h,uint64_t id,uint64_t packed,int options) {
   auto p=std::make_shared<NbWeb>(reinterpret_cast<NbWinWindowContext*>(h));
   nb_views_insert(h,id,packed,p);
-  p->start(priv!=0);
+  p->start(options);
   return reinterpret_cast<int64_t>(new std::shared_ptr<NbWeb>(p));
 }
 extern "C" void nb_web_close(int64_t h) {

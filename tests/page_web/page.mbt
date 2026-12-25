@@ -42,6 +42,37 @@ let page : @signal.WebPage = {
 }
 
 ///|
+/// A page of its own that runs no script.
+let still : @signal.WebPage = {
+  let p = @signal.WebPage::new(sc, pages.web_port(sc), scripts=false, allow=(
+    _,
+    _,
+  ) => true).unwrap()
+  views.host_view(
+    sc,
+    root,
+    3UL,
+    p.factory(),
+    label="Still",
+    layout=@engine.LayoutStyle::default().with_w(Pt(320)).with_h(Pt(10)),
+  )
+  |> ignore
+  p
+}
+
+///|
+#export_name("load_still")
+pub fn load_still(url : String) -> Int32 {
+  still.load(url).to_int()
+}
+
+///|
+#export_name("loading_still")
+pub fn loading_still() -> Int32 {
+  still.state().loading.to_int()
+}
+
+///|
 #export_name("load")
 pub fn load(url : String) -> Int32 {
   page.load(url).to_int()
@@ -61,6 +92,7 @@ pub fn unsupported() -> Int32 {
   (!caps.controls_navigation &&
   !caps.reports_blocked_actions &&
   !caps.document_messages &&
+  @signal.WebPage::new(sc, port, swipe=true) is Err(Unsupported) &&
   @signal.WebPage::new(sc, port, messages=true) is Err(Unsupported)).to_int()
 }
 

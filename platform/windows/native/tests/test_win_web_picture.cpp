@@ -136,6 +136,13 @@ extern "C" int page_rush(const wchar_t* text,int len,int op,int ms) {
 }
 extern "C" int page_count(int kind) {
   auto p=observed.lock();
+  BOOL on=FALSE;
+  // What the real view says: 4 its scripts are off, 5 a swipe navigates.
+  if (kind>3) {
+    if (!p || !p->settings || FAILED(kind==4 ? p->settings->get_IsScriptEnabled(&on) :
+                                     p->settings->get_IsSwipeNavigationEnabled(&on))) return -1;
+    return kind==4 ? !on : on;
+  }
   return kind==0 ? wrong : kind==1 ? gaps : kind==2 ? judged : p && p->owed();
 }
 // Private pages that close before WebView2 has answered. Counts the folders they leave behind.
@@ -144,7 +151,7 @@ extern "C" int page_private(int count) {
   if (!p) return -1;
   for (int i=0;i<count;++i) {
     auto page=std::make_shared<NbWeb>(p->win);
-    page->start(true);
+    page->start(2);
     page->close();
   }
   LPWSTR raw=nullptr;

@@ -73,6 +73,9 @@ padding:8px 18px;border-radius:18px;font-weight:bold}</style>
 <button>Read more</button></section>""",
             "/home": "<title>HOME</title><style>html{background:#125476}</style>",
             "/a": "<title>A</title>",
+            "/script": """<title>Before</title><body onload="fetch('/beacon/load'+location.search)">
+<script>document.title='Changed';fetch('/beacon/head'+location.search)</script>
+<iframe srcdoc="<script>fetch('/beacon/frame'+parent.location.search)</script>"></iframe>""",
             "/ok": "<title>OK</title><style>html{background:#966028}</style>",
             "/link": "<a href='/ok'>Next</a><script>setTimeout(()=>document.links[0].click(),200)</script>",
             "/setup": """<style>html{background:#32745c}</style><script>
@@ -83,7 +86,7 @@ if (navigator.serviceWorker.controller) go(); else navigator.serviceWorker.oncon
             "/sw.js": """self.addEventListener('activate',e=>e.waitUntil(clients.claim()));
 self.addEventListener('fetch',e=>{if(new URL(e.request.url).pathname==='/worker')
 e.respondWith(new Response('<title>WORKER</title><style>html{background:#694481}</style>',{headers:{'Content-Type':'text/html'}}))})""",
-        }.get(self.path,"<title>POST</title>" if self.command=="POST" else "<body>page").encode()
+        }.get(self.path if not self.path.startswith("/script?") else "/script","<title>POST</title>" if self.command=="POST" else "<body>page").encode()
         if status!=200:
             body=b""
         self.send_response(status)
@@ -218,11 +221,13 @@ def main():
         with nullcontext() if flags else trust_fixture(cert):
             if not flags:
                 assert b"TLS_CONTROLLED" in check("pin") and "/sw.js" in hits
-            for mode in ["picture","replace","basic","nothing","forms","close","stop","held","history","inline","commit","start","body","reset","same","frame","allow","refuse","timeout","unmount",*os.environ.get("NB_PAGE_SEEDS","1 6 10 13 14 23 25 27").split()]:
+            for mode in ["picture","replace","basic","nothing","forms","close","stop","held","history","inline","commit","start","body","reset","same","frame","allow","refuse","timeout","unmount","scripts","still","swipe",*os.environ.get("NB_PAGE_SEEDS","1 6 10 13 14 23 25 27").split()]:
                 if not check(mode,flags):
                     failures.append(mode)
         assert not failures,failures
         assert not {"/NO-reset","/deny","/worker","/close","/stop","/held"}.intersection(hits),hits
+        for part in ("head","load","frame"):
+            assert f"/beacon/{part}?scripts" in hits and f"/beacon/{part}?still" not in hits,hits
         assert ("/body",b"x=body") in posts and "/posted" in hits,posts
 
 if __name__=="__main__":

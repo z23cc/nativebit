@@ -189,6 +189,11 @@ struct ICoreWebView2ProcessFailedEventHandler;
 struct ICoreWebView2ScreenCaptureStartingEventArgs;
 struct ICoreWebView2ScreenCaptureStartingEventHandler;
 struct ICoreWebView2Settings;
+struct ICoreWebView2Settings2;
+struct ICoreWebView2Settings3;
+struct ICoreWebView2Settings4;
+struct ICoreWebView2Settings5;
+struct ICoreWebView2Settings6;
 struct ICoreWebView2SourceChangedEventArgs;
 struct ICoreWebView2SourceChangedEventHandler;
 struct ICoreWebView2TrySuspendCompletedHandler;
@@ -1004,7 +1009,7 @@ MIDL_INTERFACE("892c03fd-aee3-5eba-a1fa-6fd2f6484b2b") ICoreWebView2ScreenCaptur
 __CRT_UUID_DECL(ICoreWebView2ScreenCaptureStartingEventArgs, 0x892c03fd, 0xaee3, 0x5eba, 0xa1, 0xfa, 0x6f, 0xd2, 0xf6, 0x48, 0x4b, 0x2b)
 #endif
 MIDL_INTERFACE("e562e4f0-d7fa-43ac-8d71-c05150499f00") ICoreWebView2Settings : public IUnknown {
-  virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2Settings_0() = 0;
+  virtual HRESULT STDMETHODCALLTYPE get_IsScriptEnabled(BOOL *isScriptEnabled) = 0;
   virtual HRESULT STDMETHODCALLTYPE put_IsScriptEnabled(BOOL isScriptEnabled) = 0;
   virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2Settings_2() = 0;
   virtual HRESULT STDMETHODCALLTYPE put_IsWebMessageEnabled(BOOL isWebMessageEnabled) = 0;
@@ -1025,6 +1030,43 @@ MIDL_INTERFACE("e562e4f0-d7fa-43ac-8d71-c05150499f00") ICoreWebView2Settings : p
 };
 #ifdef __MINGW32__
 __CRT_UUID_DECL(ICoreWebView2Settings, 0xe562e4f0, 0xd7fa, 0x43ac, 0x8d, 0x71, 0xc0, 0x51, 0x50, 0x49, 0x9f, 0x00)
+#endif
+MIDL_INTERFACE("ee9a0f68-f46c-4e32-ac23-ef8cac224d2a") ICoreWebView2Settings2 : public ICoreWebView2Settings {
+  virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2Settings2_0() = 0;
+  virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2Settings2_1() = 0;
+};
+#ifdef __MINGW32__
+__CRT_UUID_DECL(ICoreWebView2Settings2, 0xee9a0f68, 0xf46c, 0x4e32, 0xac, 0x23, 0xef, 0x8c, 0xac, 0x22, 0x4d, 0x2a)
+#endif
+MIDL_INTERFACE("fdb5ab74-af33-4854-84f0-0a631deb5eba") ICoreWebView2Settings3 : public ICoreWebView2Settings2 {
+  virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2Settings3_0() = 0;
+  virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2Settings3_1() = 0;
+};
+#ifdef __MINGW32__
+__CRT_UUID_DECL(ICoreWebView2Settings3, 0xfdb5ab74, 0xaf33, 0x4854, 0x84, 0xf0, 0x0a, 0x63, 0x1d, 0xeb, 0x5e, 0xba)
+#endif
+MIDL_INTERFACE("cb56846c-4168-4d53-b04f-03b6d6796ff2") ICoreWebView2Settings4 : public ICoreWebView2Settings3 {
+  virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2Settings4_0() = 0;
+  virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2Settings4_1() = 0;
+  virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2Settings4_2() = 0;
+  virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2Settings4_3() = 0;
+};
+#ifdef __MINGW32__
+__CRT_UUID_DECL(ICoreWebView2Settings4, 0xcb56846c, 0x4168, 0x4d53, 0xb0, 0x4f, 0x03, 0xb6, 0xd6, 0x79, 0x6f, 0xf2)
+#endif
+MIDL_INTERFACE("183e7052-1d03-43a0-ab99-98e043b66b39") ICoreWebView2Settings5 : public ICoreWebView2Settings4 {
+  virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2Settings5_0() = 0;
+  virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2Settings5_1() = 0;
+};
+#ifdef __MINGW32__
+__CRT_UUID_DECL(ICoreWebView2Settings5, 0x183e7052, 0x1d03, 0x43a0, 0xab, 0x99, 0x98, 0xe0, 0x43, 0xb6, 0x6b, 0x39)
+#endif
+MIDL_INTERFACE("11cb3acd-9bc8-43b8-83bf-f40753714f87") ICoreWebView2Settings6 : public ICoreWebView2Settings5 {
+  virtual HRESULT STDMETHODCALLTYPE get_IsSwipeNavigationEnabled(BOOL *value) = 0;
+  virtual HRESULT STDMETHODCALLTYPE put_IsSwipeNavigationEnabled(BOOL value) = 0;
+};
+#ifdef __MINGW32__
+__CRT_UUID_DECL(ICoreWebView2Settings6, 0x11cb3acd, 0x9bc8, 0x43b8, 0x83, 0xbf, 0xf4, 0x07, 0x53, 0x71, 0x4f, 0x87)
 #endif
 MIDL_INTERFACE("31e0e545-1dba-4266-8914-f63848a1f7d7") ICoreWebView2SourceChangedEventArgs : public IUnknown {
   virtual HRESULT STDMETHODCALLTYPE get_IsNewDocument(BOOL *value) = 0;

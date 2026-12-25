@@ -37,12 +37,12 @@ export function connectWebPages(context, custom = new Map(), commands = []) {
       const frame = doc.createElement("iframe");
       frame.style.cssText = "width:100%;height:100%;display:block;border:0";
       frame.referrerPolicy = "no-referrer";
-      if (kind === 1) {
+      if (kind === 1 || kind === 4) {
         let url;
         try { url = new URL(text); } catch { return 0; }
         if (url.protocol !== "https:" || url.href !== text || url.origin === host.location.origin ||
             url.username || url.password) return 0;
-        frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms");
+        frame.setAttribute("sandbox", (kind === 1 ? "allow-scripts " : "") + "allow-same-origin allow-forms");
         frame.src = url.href;
       } else if (kind === 2) {
         frame.setAttribute("sandbox", "");

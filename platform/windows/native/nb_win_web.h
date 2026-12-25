@@ -51,7 +51,8 @@ struct NbWeb final : NbViewContent, NbWebState, std::enable_shared_from_this<NbW
   ComPtr<ICoreWebView2CompositionController2> visual;
   ComPtr<ICoreWebView2Controller> ctl;
   ComPtr<ICoreWebView2_27> web;
-  ComPtr<ICoreWebView2Settings> settings;
+  ComPtr<ICoreWebView2Settings6> settings;
+  int options=0; // The bits of WebPage::switches.
   NbWebStatus status=Starting;
   bool closing=false, asleep=true, dirty=false, ended=false;
   int tab=0, readiness=-1, open=0;
@@ -59,7 +60,7 @@ struct NbWeb final : NbViewContent, NbWebState, std::enable_shared_from_this<NbW
   explicit NbWeb(NbWinWindowContext* w) : win(w) {}
   void wake() { if (!closing) nb_win_window_notify_surface_changed(win->app); }
   void changed() { dirty=true; wake(); }
-  void start(bool ephemeral);
+  void start(int);
   HRESULT install();
   HRESULT policy();
   HRESULT bind(IUnknown* v) override { return visual ? visual->put_RootVisualTarget(v) : S_OK; }

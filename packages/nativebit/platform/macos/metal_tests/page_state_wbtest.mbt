@@ -70,7 +70,12 @@ fn Judge::go(j : Judge, address : String) -> Unit raise {
 }
 
 ///|
-fn judge(body : (Judge) -> Unit raise, messages~ : Bool = true) -> Unit raise {
+fn judge(
+  body : (Judge) -> Unit raise,
+  messages~ : Bool = true,
+  scripts~ : Bool = true,
+  swipe~ : Bool = false,
+) -> Unit raise {
   let port = nb_page_test_port()
   if port == 0 {
     return
@@ -93,6 +98,8 @@ fn judge(body : (Judge) -> Unit raise, messages~ : Bool = true) -> Unit raise {
     win.web_port(sc),
     private_mode=true,
     messages~,
+    scripts~,
+    swipe~,
     allow=(url, kind) => {
       asked.push(url)
       kinds.push(kind)
@@ -719,6 +726,7 @@ test "60 every visible document agrees with the application after each step" {
         }
       },
       messages=number % 2 == 0,
+      swipe=number % 2 == 0,
     ) catch {
       err => {
         println("FAILED seed \{number} \{err}")
@@ -727,6 +735,96 @@ test "60 every visible document agrees with the application after each step" {
     }
   }
   assert_eq(errors.length(), 0)
+}
+
+///|
+/// The server heard what the page did: scripts/test_web_page.py looks.
+test "a page with its scripts off runs none and the application still reads it" {
+  for scripts in [true, false] {
+    judge(
+      j => {
+        let address = j.a + "/script?\{scripts}"
+        j.go(address)
+        j.pump(300)
+        assert_eq(
+          j.page.state().title,
+          if scripts {
+            "Changed"
+          } else {
+            "Before"
+          },
+        )
+        assert_true(j.page.load(address + "#there"))
+        j.until("fragment", () => j.page.state().url == address + "#there")
+        j.truth("fragment")
+        assert_true(j.page.back())
+        j.until("back", () => {
+          j.page.state().url == address && !j.page.state().loading
+        })
+        j.go(j.b + "/script?\{scripts}")
+        assert_true(j.page.back())
+        j.until("other site", () => {
+          j.page.state().url == address && !j.page.state().loading
+        })
+        j.truth("other site")
+      },
+      messages=false,
+      scripts~,
+    )
+  }
+}
+
+///|
+/// A swipe is a Back of the page: the application is asked with History, and its
+/// own request counts for more.
+test "a swipe back is asked about like the page's own Back" {
+  judge(j => {
+    j.go(j.a + "/base")
+    assert_eq(nb_page_probe(14), 0)
+  })
+  judge(
+    j => {
+      j.go(j.b + "/first")
+      j.go(j.a + "/base")
+      assert_eq(nb_page_probe(14), 1)
+      let swipe = fn() raise {
+        assert_eq(nb_page_probe(15), 1)
+        j.pump(20)
+        assert_eq(nb_page_probe(16), 1)
+      }
+      for by_page in [true, false] {
+        let count = j.asked.length()
+        if by_page {
+          eval_page("history.back()")
+        } else {
+          swipe()
+        }
+        j.until("back", () => {
+          j.page.state().url == j.b + "/first" && !j.page.state().loading
+        })
+        j.truth("back")
+        assert_eq(j.asked[count:].to_owned(), [j.b + "/first"])
+        assert_eq(j.kinds.last(), Some(History))
+        assert_true(j.page.forward())
+        j.until("forward", () => {
+          j.page.state().url == j.a + "/base" && !j.page.state().loading
+        })
+      }
+      // A load of the application that has not started is not the swipe's to end.
+      let count = j.kinds.length()
+      assert_eq(nb_page_probe(15), 1)
+      j.pump(20)
+      assert_true(j.page.load(j.b + "/next"))
+      assert_eq(nb_page_probe(16), 1)
+      j.until("load", () => !j.page.state().loading)
+      j.pump(100)
+      j.truth("load")
+      assert_eq(j.page.state().url, j.b + "/next")
+      assert_true(j.page.state().error is None)
+      assert_eq(j.kinds[count:].to_owned(), [Initial])
+    },
+    swipe=true,
+  )
 }
 
 ///|

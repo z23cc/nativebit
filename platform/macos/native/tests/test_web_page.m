@@ -106,6 +106,10 @@ int32_t nb_page_probe(int32_t op) {
       // Blocks, and leaves the run loop alone.
       case 13: return [NSData dataWithContentsOfURL:[NSURL URLWithString:
         [NSString stringWithFormat:@"%s?%@", getenv("NB_PAGE_RELEASE"), held]]] != nil;
+      case 14: return probe.allowsBackForwardNavigationGestures;
+      // The gesture itself, without a trackpad.
+      case 15: return [[probe valueForKey:@"_beginBackSwipeForTesting"] boolValue];
+      case 16: return [[probe valueForKey:@"_completeBackSwipeForTesting"] boolValue];
     }
     return 0;
   }

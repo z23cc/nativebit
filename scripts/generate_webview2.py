@@ -18,7 +18,8 @@ source = "\n".join(p.read_text() for p in sorted(root.glob("nb_win_web*.*")))
 for event in re.findall(r"^  ON\((\w+),", source, re.M):
     source += f" ->add_{event} ICoreWebView2{event}EventHandler"
 used = set(re.findall(r"\bICoreWebView2\w*", source))
-methods = set(re.findall(r"->(\w+)", source)) | {"Invoke", "ExecuteScript", "get_IsMuted", "get_IsVisible"}
+methods = set(re.findall(r"->(\w+)", source)) | {"Invoke", "ExecuteScript", "get_IsMuted", "get_IsVisible",
+                                                    "get_IsScriptEnabled", "get_IsSwipeNavigationEnabled"}
 needed = set()
 definitions = {}
 while used:

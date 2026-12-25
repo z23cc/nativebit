@@ -336,6 +336,22 @@ let diagram_text : String =
   #|  Edge --> store
   #|```
   #|
+  #|```mermaid
+  #|requirementDiagram
+  #|  direction LR
+  #|  requirement "Fast checkout" {
+  #|    id: REQ-1
+  #|    text: "Confirm payment in two seconds"
+  #|    risk: medium
+  #|    verifymethod: test
+  #|  }
+  #|  element "Checkout suite" {
+  #|    type: simulation
+  #|    docref: tests/checkout
+  #|  }
+  #|  "Checkout suite" - verifies -> "Fast checkout"
+  #|```
+  #|
   #|What it cannot draw stays as it was written:
   #|
   #|```mermaid

@@ -232,9 +232,12 @@ fn Tip::draw(
     Dot => out.push(line(base, base, 7).round_ends())
     // Only level lines have it.
     Open => {
+      let (dx, dy) = (end.0 - base.0, end.1 - base.1)
+      let norm = (dx * dx + dy * dy).sqrt().max(0.01)
+      let (px, py) = (-dy / norm * 5, dx / norm * 5)
       out.push(line(base, end, 1.2))
-      out.push(line((base.0, base.1 - 5), end, 1.2))
-      out.push(line((base.0, base.1 + 5), end, 1.2))
+      out.push(line((base.0 + px, base.1 + py), end, 1.2))
+      out.push(line((base.0 - px, base.1 - py), end, 1.2))
     }
     _ => {
       let (x, y) = base
@@ -317,13 +320,17 @@ fn Graph::diagram(
   let said : Array[Array[NodeLink]] = nodes.map(_ => [])
   for edge in shown {
     let { from, to, label, start, end, .. } = edge
-    if kind != "" {
+    if kind is ("er" | "class") {
       let tip = fn(t : Tip) { if t is Relation(mark) { mark } else { "" } }
       let line = if edge.pen is Dotted { ".." } else { "--" }
       let relation = [tip(start), line, tip(end), label]
         .filter(t => t != "")
         .join(" ")
       said[from].push({ node: names[to], label: relation, way: Plain, })
+      continue
+    }
+    if kind == "req" {
+      said[from].push({ node: names[to], label, way: To, })
       continue
     }
     let way = edge.way()
@@ -537,6 +544,8 @@ fn Graph::diagram(
     say(Entities(self.tables.length(), edges.length()))
   } else if kind == "class" {
     say(Classes(self.tables.length(), edges.length()))
+  } else if kind == "req" {
+    say(Requirements(items=nodes.length(), relations=edges.length()))
   } else if states {
     let states = nodes.iter().filter(n => !(n.shape is Mark(_))).count()
     say(States(states~, transitions=edges.length()))

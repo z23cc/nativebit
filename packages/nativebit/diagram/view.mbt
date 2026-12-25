@@ -42,6 +42,8 @@ pub(all) enum Said {
   Sankey(nodes~ : Int32, links~ : Int32)
   /// A whole block diagram.
   Blocks(blocks~ : Int32, links~ : Int32)
+  /// A whole requirement diagram.
+  Requirements(items~ : Int32, relations~ : Int32)
   /// A task or a point in time of a Gantt chart, from one day to another, or on one day when
   /// the second day is "".
   Dated(String, String, String)
@@ -121,6 +123,8 @@ fn in_english(said : Said) -> String {
     Xy(series~, points~) => "XY chart, \{series} rows, \{points} points"
     Sankey(nodes~, links~) => "Sankey diagram, \{nodes} nodes, \{links} links"
     Blocks(blocks~, links~) => "Block diagram, \{blocks} blocks, \{links} links"
+    Requirements(items~, relations~) =>
+      "Requirement diagram, \{items} items, \{relations} relations"
     Dated(name, from, to) =>
       if to == "" {
         "\{name}, \{from}"
@@ -210,6 +214,10 @@ pub fn markdown(
         let b = read_block(reader)
         styles = b.styles
         b.diagram(say)
+      } else if is_req_header(reader) {
+        let g = read_requirements(reader)
+        styles = g.styles
+        g.diagram(say, kind="req")
       } else {
         let g = read_flowchart(reader)
         styles = g.styles

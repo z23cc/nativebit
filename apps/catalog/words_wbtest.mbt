@@ -1342,6 +1342,7 @@ test "only application text remains in Latin script across the catalog" {
       #|of all n
       #|of all ￼
       #|Collected
+      #|ID: REQ-1
       #|Inventory
       #|Losses 40
       #|Orders DB
@@ -1375,11 +1376,13 @@ test "only application text remains in Latin script across the catalog" {
       #|Order report
       #|Rarely asked
       #|Release plan
+      #|Risk: Medium
       #|Shop history
       #|What changed
       #|promo active
       #|+String aisle
       #|A working day
+      #|Fast checkout
       #|Group → Check
       #|Long document
       #|Session cache
@@ -1390,6 +1393,7 @@ test "only application text remains in Latin script across the catalog" {
       #|start on main
       #|Address valid?
       #|Ask for laptop
+      #|Checkout suite
       #|Clearer errors
       #|Find in report
       #|Pack the order
@@ -1415,6 +1419,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Review address ↗
       #|Ship, 2025-01-20
       #|Streaming report
+      #|Type: simulation
       #|West: 278, 9.59%
       #|待付款 → choice: 付款
       #|2024: Second shop
@@ -1430,6 +1435,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Find in a document
       #|Links report here.
       #|South: 986, 34.01%
+      #|Verification: Test
       #|West : 278 (9.59%)
       #|2. Create the order
       #|Cards and transfers
@@ -1457,6 +1463,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Shop → Goods, → People
       #|Web shop → 访客: 5. 显示结果
       #|访客 → Web shop: 1. 提交订单
+      #|Doc Ref: tests/checkout
       #|Goods → Fresh, → Packed
       #|Orders: 40, 70, 95, 110
       #|Target: 30, 55, 80, 100
@@ -1501,6 +1508,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Note, Orders: Packed within a day
       #|ER diagram, 2 entities, 1 relation
       #|Class diagram, 2 classes, 1 relation
+      #|Text: Confirm payment in two seconds
       #|\frac{1}{n} \sum_i (x_i - \bar{x})^2
       #|An order, from the page to the parcel
       #|State diagram, 3 states, 3 transitions
@@ -1512,6 +1520,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Stock → Pack the order, → Weekly report
       #|Orders per week, highest in the last one
       #|Paid? → Stock: yes, → Send a reminder: no
+      #|Requirement diagram, 2 items, 1 relations
       #|A line of text with e^{i\pi} + 1 = 0 in it
       #|Choose Review address to see its link here.
       #|Who tells what to whom, and in which order:
@@ -1537,6 +1546,8 @@ test "only application text remains in Latin script across the catalog" {
       #|The mean moves with the sample, and its error shrinks with the root of ￼:
       #|Shelf<T>, +String aisle, +take(int count) T – Parcel: o -- 1 → 0..*
       #|stores
+      #|Checkout suite, Type: simulation, Doc Ref: tests/checkout → 
+      #|Fast checkout:
       #|Text that grows at its end. Finished blocks and the selection in them stay.
       #|中文里的公式，例如 \sigma^2，与正文对齐；设样本量为n，均值为\bar{x}。\text{转化率} = \frac{a}{b} 里的中文用界面字体。
       #|Notes are numbered in the order they are read, and details open where they stand.
@@ -1545,6 +1556,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Wallets, which now ask for the name of the account holder only when the bank needs it
       #|Mermaid diagrams. A diagram is one character to the selection, and copies as its source.
       #|TeX between dollar signs. A formula is one character to the selection, and copies as its TeX.
+      #|Fast checkout, ID: REQ-1, Text: Confirm payment in two seconds, Risk: Medium, Verification: Test
       #|In a quote or a list, too. One that is wider than the view gets smaller, down to 80 %, and scrolls sideways below that:
       #|\text{转化率} = \frac{\text{下单人数}}{\text{访问人数}} \times 100\%, \qquad f(x) = \begin{cases} 1 & \text{如果 } x > 0 \\ 0 & \text{否则} \end{cases}
       #|Orders grew 12% over last week, mostly from the new checkout flow. See the full dashboard or ask in #sales #growth. 中文段落同样可用：涨幅：5%，详见 https://example.com/report。

@@ -505,3 +505,27 @@ test "block-beta renders grid, dispatches click links by keyboard, and refuses 1
   let bad = page(Markdown("```mermaid\n" + hostile + "\n```"))
   assert_true(bad.text(hostile) is Some(_))
 }
+
+///|
+test "requirementDiagram renders boxes and relationships and speaks item summaries" {
+  let code = "requirementDiagram\nrequirement Login {\nid: R-1\nrisk: high\nverifymethod: test\n}\nelement Auth {\ntype: service\n}\nAuth - satisfies -> Login"
+  let p = page(Markdown("```mermaid\n" + code + "\n```"))
+  for
+    label in [
+      "«Requirement»\nLogin", "ID: R-1", "Risk: High", "«satisfies»",
+    ] {
+    assert_true(p.text(label) is Some(_), msg=label)
+  }
+  let names = p.names()
+  assert_true(names.contains("Requirement diagram, 2 items, 1 relations"))
+  assert_true(
+    names.any(s => {
+      s.contains("Auth") &&
+      s.contains("Type: service") &&
+      s.contains("«satisfies»")
+    }),
+  )
+  let invalid = "requirementDiagram\na - unknown -> b"
+  let bad = page(Markdown("```mermaid\n" + invalid + "\n```"))
+  assert_true(bad.text(invalid) is Some(_))
+}

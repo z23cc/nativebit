@@ -268,6 +268,16 @@ Git 图按方向长：`LR` 向右、`TB` 向下、`RL`、`BT` 反着来。每个
 
 列数或跨度超过 100、块超过 500 个、连线超过 500 条、嵌套超过 8 层或 `block` 未闭合时显示源码。公开的 `Said` 增加了 `Blocks`，穷举匹配需补上这一分支。
 
+## 需求图
+
+| 类别 | 写法 |
+|---|---|
+| 开头与方向 | `requirementDiagram`，可写 `direction TB`、`BT`、`LR`、`RL` |
+| 需求与元素 | `requirement`、`functionalRequirement`、`interfaceRequirement`、`performanceRequirement`、`physicalRequirement`、`designConstraint`（含 `id`、`text`、`risk`、`verifymethod`）和 `element`（含 `type`、`docref`），名称可加双引号 |
+| 关系与配色 | `甲 - satisfies -> 乙` 或 `乙 <- copies - 甲`，关系有 `contains`、`copies`、`derives`、`satisfies`、`verifies`、`refines`、`traces`；可用 `:::`、`classDef`、`class` 和 `style` 配色 |
+
+`risk` 取 `low`、`medium`、`high`，`verifymethod` 取 `analysis`、`demonstration`、`inspection`、`test`（大小写不限）；`contains` 画带十字圆圈的实线，其余关系画虚线箭头。沿用流程图上限，字段总数上限 1,000 行。公开的 `Said` 增加了 `Requirements`，穷举匹配需补上这一分支。
+
 ## 尺寸、选择与无障碍
 
 - 图比视图宽时先缩小，最多缩到 80%，仍然放不下就横向滚动，操作方式与宽表格相同。
@@ -318,6 +328,8 @@ fence=@diagram.markdown(say=said => {
     Xy(series~, points~) => "XY 图，\{series} 行数据，\{points} 个点"
     Sankey(nodes~, links~) => "桑基图，\{nodes} 个结点，\{links} 条流向"
     Blocks(blocks~, links~) => "块图，\{blocks} 个块，\{links} 条连线"
+    Requirements(items~, relations~) =>
+      "需求图，\{items} 个条目，\{relations} 条关系"
   }
 })
 ```

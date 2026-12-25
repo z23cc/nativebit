@@ -153,10 +153,12 @@ pub fn EditorAssist::previous_diagnostic(self : EditorAssist) -> Bool {
 
 ///|
 /// Overlay diagnostics on sorted disjoint syntax/search spans. Earlier
-/// diagnostics take precedence in overlaps. The input is never modified.
+/// diagnostics take precedence in overlaps. The input is never modified. The colours suit a dark
+/// field. With `paper`, the colour of the field, they can be read on it, see `display_spans`.
 pub fn EditorAssist::decorate(
   self : EditorAssist,
   spans : Array[@engine.TextRun],
+  paper? : @nb.Color,
 ) -> Array[@engine.TextRun] {
   let issues = self.issues()
   guard !issues.is_empty() else { return spans }
@@ -184,6 +186,7 @@ pub fn EditorAssist::decorate(
       Warning => @nb.Color::rgb(255, 200, 96)
       Info => @nb.Color::rgb(124, 193, 255)
     }
+    let color = paper.map_or(color, bg => readable(color, bg))
     result.push(
       @engine.TextRun::colored(item.start.max(covered), item.end, color),
     )

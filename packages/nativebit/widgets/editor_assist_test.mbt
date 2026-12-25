@@ -149,6 +149,10 @@ test "diagnostics survive caret movement, wrap and decorate only their ranges" {
   let colors = runs.map(s => s.color())
   assert_true(colors[0] == Some(color) && colors[2] == Some(color))
   assert_true(colors[1] != Some(color) && colors[3] != Some(color))
+  let paper = @nb.Color::rgb(255, 255, 255)
+  for run in assist.decorate([], paper~) {
+    assert_true(@nb.contrast_ratio(run.color().unwrap(), paper) >= 4.5)
+  }
 }
 
 ///|

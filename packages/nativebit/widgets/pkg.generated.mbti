@@ -624,7 +624,7 @@ pub fn EditorAssist::complete_local(Self, CompletionRequest) -> Bool
 pub fn EditorAssist::completion_index(Self) -> Int32
 pub fn EditorAssist::completion_pending(Self, CompletionRequest) -> Bool
 pub fn EditorAssist::completions(Self) -> Array[String]
-pub fn EditorAssist::decorate(Self, Array[@engine.TextRun]) -> Array[@engine.TextRun]
+pub fn EditorAssist::decorate(Self, Array[@engine.TextRun], paper? : @nativebit.Color) -> Array[@engine.TextRun]
 pub fn EditorAssist::diagnose(Self, ui? : Ui) -> Bool
 pub fn EditorAssist::diagnostic_at_caret(Self) -> EditorDiagnostic?
 pub fn EditorAssist::diagnostics(Self) -> Array[EditorDiagnostic]

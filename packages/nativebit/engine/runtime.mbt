@@ -973,13 +973,6 @@ pub fn Scene::apply_scroll(
 }
 
 ///|
-fn Scene::stop_inertia(self : Scene) -> Unit {
-  self.inertia_vx = 0.0
-  self.inertia_vy = 0.0
-  self.inertia_target = StableId::invalid()
-}
-
-///|
 /// Names the one owner a scroll event leaves, if any, and settles every other container. `moved` says
 /// whether the event moved what it scrolled, by the distances in the points of that. A cancelled
 /// scroll settles as momentum does at its end.
@@ -1001,15 +994,15 @@ fn Scene::settle_scroll(
   let last_slot = self.last_scrolled_slot
   let owner_slot = match momentum_phase {
     Began | Changed => {
-      self.stop_inertia()
+      self.inertia_target = StableId::invalid()
       last_slot
     }
     Ended => {
-      self.stop_inertia()
+      self.inertia_target = StableId::invalid()
       -1
     }
     None if precise => {
-      self.stop_inertia()
+      self.inertia_target = StableId::invalid()
       if phase is (Began | Changed) {
         // Active trackpad finger drag (will terminate with Ended or Cancelled)
         last_slot
@@ -1041,7 +1034,7 @@ fn Scene::settle_scroll(
           self.inertia_last_ns = now_ns
           last_slot
         } else {
-          self.stop_inertia()
+          self.inertia_target = StableId::invalid()
           -1
         }
       } else if self.has_active_scroll_inertia() {
@@ -1102,7 +1095,7 @@ pub fn Scene::tick_scroll_inertia(self : Scene, now_ns : UInt64) -> Bool {
     }
   }
   if !self.has_active_scroll_inertia() {
-    self.stop_inertia()
+    self.inertia_target = StableId::invalid()
     return false
   }
   let dt_ns = if now_ns > self.inertia_last_ns {
@@ -1126,7 +1119,7 @@ pub fn Scene::tick_scroll_inertia(self : Scene, now_ns : UInt64) -> Bool {
   self.inertia_vx = self.inertia_vx * damp
   self.inertia_vy = self.inertia_vy * damp
   if !moved || !self.has_active_scroll_inertia() {
-    self.stop_inertia()
+    self.inertia_target = StableId::invalid()
     self.flush_scroll_settled(target_slot)
     let _ = self.refresh_hover()
     false
@@ -1294,7 +1287,7 @@ pub fn Scene::apply_scroll_request(
   let new_y = sanitize_double(target_y_pt).clamp(min=0.0, max=max_sy)
   // Interrupt inertia & pending settle on this container
   if self.inertia_target == id {
-    self.stop_inertia()
+    self.inertia_target = StableId::invalid()
   }
   if self.precise_settle_slot == slot {
     self.precise_settle_slot = -1

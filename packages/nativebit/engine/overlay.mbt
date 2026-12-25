@@ -568,9 +568,6 @@ fn Scene::apply_layer_decls(
   if self.is_valid(self.inertia_target) &&
     !self.is_node_interactive_in_stack(self.inertia_target) {
     self.inertia_target = StableId::invalid()
-    self.inertia_vx = 0.0
-    self.inertia_vy = 0.0
-    self.inertia_last_ns = 0UL
   }
   if self.precise_settle_slot >= 0 &&
     !self.is_slot_interactive_in_stack(self.precise_settle_slot) {

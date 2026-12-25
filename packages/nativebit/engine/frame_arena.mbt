@@ -533,6 +533,7 @@ struct Scene {
   mut captured_seq_id : UInt32
   /// `captured_pointer` in the frame the press was in, with no action when it has only a look for one.
   mut captured_hit : AcceptedHitEntry?
+  // Invalid while nothing coasts, whatever the speeds below say.
   mut inertia_target : StableId
   mut inertia_vx : Float
   mut inertia_vy : Float

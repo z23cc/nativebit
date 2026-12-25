@@ -1054,6 +1054,10 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects, wide
     return accepted;
   }
 
+  // The window shows a place without its picture until the app has made it again.
+  const hasPixels = surface => surface?.canvas.width > 0 && surface.canvas.height > 0
+    && !(surface.owned && !surface.linear && isLost(surface.canvas.getContext("2d")));
+
   // Draws a frame of its own size beside the window's and hands it to `read`, or answers null. The
   // next frame of the window is drawn whole.
   function capture(basePacked, baseLength, extPacked, extLength, read) {
@@ -1063,7 +1067,7 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects, wide
       const { width, height, clear } = frame, entries = ext?.entries ?? [];
       const blurs = readBlurs(entries, width, height, clear);
       if (validateExtensions(frame, ext) !== accepted || preflight(frame, ext, new Set(), new Set()) !== accepted
-        || !blurs) return null;
+        || !blurs || entries.some(({ kind, p }) => kind === surfaceQuad && !hasPixels(surfaceFor(p[0], p[1])))) return null;
       previousPaint = null;
       if (scratchIsLost()) makeScratch();
       render(frame, entries, { x: 0, y: 0, w: width, h: height }, null, null, blurs, reuseBlurs(blurs, noBlurs));

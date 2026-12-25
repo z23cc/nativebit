@@ -134,6 +134,43 @@ async function pictures({ turned, alpha, webp, heic }, hasWorker) {
   check(app.read_size() === -2, "read for nobody");
   check(app.answers(first) === 0 && app.answers(second) === 0, "one given up answered");
   check(workers.length > 0 && wakes > 0, "no worker, or the window sleeps");
+  // On the page a decode cannot be stopped: the next one waits for its end.
+  const decode = createImageBitmap, held = [];
+  globalThis.createImageBitmap = async (...args) => {
+    await new Promise(resolve => held.push(resolve));
+    return decode(...args);
+  };
+  let faults = [];
+  // A worker that breaks as told, and says so twice.
+  globalThis.Worker = class {
+    postMessage() {
+      if (faults[0] === "throws") throw new Error("no copy");
+      queueMicrotask(() => {
+        if (faults[0] === "late") this.onmessage({ data: 0 });
+        this.onmessageerror?.({});
+        this.onerror?.({});
+      });
+    }
+    terminate() {}
+  };
+  for (const fault of ["at once", "throws"]) {
+    faults = [fault];
+    const count = held.length, given = start(turned, 16, 85);
+    await until("a decode on the page", () => held.length > count);
+    app.stop(given);
+    const next = start(turned, 16, 85);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    check(held.length === count + 1, "two decodes at once: " + fault);
+    held[count]();
+    await until("the next decode", () => held.length > count + 1);
+    held[count + 1]();
+    await until("the next picture", () => app.answers(next));
+    check(app.answers(next) === 1 && app.told(next) === "16 by 8" && app.answers(given) === 0, "after a worker that broke: " + fault);
+  }
+  faults = ["late"];
+  check((await shrink(turned, 16)).told === "other" && held.length === 4, "a worker that broke at work");
+  globalThis.createImageBitmap = decode;
+  globalThis.Worker = real;
   const last = start(large, 400, 85);
   await new Promise(resolve => setTimeout(resolve, 10));
   adapter.dispose();
@@ -183,6 +220,22 @@ async function exports(hasEffects) {
   check(app.step(false) === 0, "no second frame after the export");
   check(windowPixels().every((v, i) => v === before[i]), "the window after two changes");
   check(renderer.capture("", 0, "", 0, () => 1) === null, "a packet without a frame");
+  // No memory for the copy, and a picture of 12 by 12 whose pixels the browser took away.
+  const canvases = OffscreenCanvas.prototype, getContext = canvases.getContext;
+  canvases.getContext = function (kind, options) {
+    return options?.willReadFrequently ? null : getContext.call(this, kind, options);
+  };
+  check(app.export(1) === "ReadFailed", "a copy without a context");
+  canvases.getContext = getContext;
+  const contexts = [CanvasRenderingContext2D, OffscreenCanvasRenderingContext2D].map(type => type.prototype);
+  const lost = contexts.map(type => Object.getOwnPropertyDescriptor(type, "isContextLost"));
+  for (const type of contexts) type.isContextLost = function () { return this.canvas.width === 12; };
+  check(app.export(1) === "ReadFailed", "a picture without its pixels");
+  for (const [i, type] of contexts.entries()) {
+    delete type.isContextLost;
+    if (lost[i]) Object.defineProperty(type, "isContextLost", lost[i]);
+  }
+  check(exported(1).every((v, i) => v === one[i]), "the export after two that failed");
   // Straight colors for a file, on the grounds an app may have.
   const urls = [];
   for (const ground of [null, "#fff", "#16181d"]) {

@@ -6,8 +6,10 @@ import { packBytesU16 } from "./js/nb_wire.mjs";
 // draws on this one.
 function read(drawn) {
   const copy = new OffscreenCanvas(drawn.width, drawn.height).getContext("2d", { willReadFrequently: true });
+  if (!copy) return null;
   copy.drawImage(drawn, 0, 0);
-  return copy.getImageData(0, 0, drawn.width, drawn.height).data;
+  const { data } = copy.getImageData(0, 0, drawn.width, drawn.height);
+  return copy.isContextLost?.() ? null : data;
 }
 
 export function connectNodeReader({ renderer }) {

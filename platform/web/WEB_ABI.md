@@ -456,7 +456,7 @@ needs `connectShrink` from `./js/shrink.mjs`, in the same way as the image decod
 | Import | Contract |
 |---|---|
 | `nb_shrink_start(file_u16: String, len: Int32, mime: String, max_side: Int32, quality: Int32, done) -> Int32` | Encode the first frame as a JPEG, or as a PNG for quality 0, and return an id. `done(id, code, file_u16)` comes once and later: minus the length of the file, `2` corrupt, `3` unsupported, `4` out of memory, `6` no `OffscreenCanvas`. |
-| `nb_shrink_cancel(id: Int32) -> Unit` | Stop the worker. `done` still comes, with code `2`. |
+| `nb_shrink_cancel(id: Int32) -> Unit` | Stop the worker. `done` still comes, with code `2`, or when a decode on the page has ended. |
 | `nb_shrink_read(key: String, max_bytes: Int32, done) -> Int32` | Take the `File` of a key through the `takeFile` option. `done(id, len, file_u16)` comes once and later, with length -1 when there is none. |
 
 ### Node export

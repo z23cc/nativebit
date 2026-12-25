@@ -60,9 +60,13 @@ export function connectShrink({ wake, takeFile = () => null }) {
   }
 
   function begin(id, job, request) {
-    const here = () => shrink(request).then(({ code, file }) => finish(id, code, file));
+    const here = () => shrink(request).catch(() => ({ code: outOfMemory }))
+      .then(({ code, file }) => finish(id, code, file));
     const source = URL.createObjectURL(new Blob(
-      [`onmessage = async ({ data }) => { postMessage(0); postMessage(await (${shrink})(data)); }`],
+      [`onmessage = async ({ data }) => {
+        postMessage(0);
+        try { postMessage(await (${shrink})(data)); } catch { postMessage({ code: ${outOfMemory} }); }
+      }`],
       { type: "text/javascript" }));
     try {
       job.worker = new Worker(source);
@@ -76,13 +80,19 @@ export function connectShrink({ wake, takeFile = () => null }) {
       if (data) finish(id, data.code, data.file);
       else started = true;
     };
-    job.worker.onerror = () => {
+    const fail = () => {
+      if (!job.worker || !jobs.has(id)) return;
       job.worker.terminate();
       job.worker = null;
       if (started) finish(id, outOfMemory);
       else here();
     };
-    job.worker.postMessage(request);
+    job.worker.onerror = job.worker.onmessageerror = fail;
+    try {
+      job.worker.postMessage(request);
+    } catch {
+      fail();
+    }
   }
 
   return {
@@ -107,7 +117,8 @@ export function connectShrink({ wake, takeFile = () => null }) {
           });
         return id;
       },
-      nb_shrink_cancel(id) { queueMicrotask(() => finish(id, corrupt)); },
+      // On the page a decode goes on to its end, and the next one waits for it.
+      nb_shrink_cancel(id) { queueMicrotask(() => { if (jobs.get(id)?.worker) finish(id, corrupt); }); },
     },
     dispose() {
       open = false;

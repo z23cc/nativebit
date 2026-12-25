@@ -245,7 +245,7 @@ struct Decode {
     }
     result.wh[0]=w;
     result.wh[1]=h;
-    if ( int64_t(w)*h>67108864) return NB_IMAGE_CORRUPT;
+    if (int64_t(w)*h>67108864) return NB_IMAGE_CORRUPT;
     result.pixels.resize(size_t(w)*h*4);
     auto dst=result.pixels.data();
     int channels=gdk_pixbuf_get_n_channels(upright);

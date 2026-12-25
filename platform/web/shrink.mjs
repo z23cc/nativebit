@@ -63,7 +63,8 @@ export function connectShrink({ wake, takeFile = () => null }) {
     const here = () => shrink(request).catch(() => ({ code: outOfMemory }))
       .then(({ code, file }) => finish(id, code, file));
     const source = URL.createObjectURL(new Blob(
-      [`onmessage = async ({ data }) => {
+      [`onmessageerror = () => postMessage({ code: ${outOfMemory} });
+      onmessage = async ({ data }) => {
         postMessage(0);
         try { postMessage(await (${shrink})(data)); } catch { postMessage({ code: ${outOfMemory} }); }
       }`],

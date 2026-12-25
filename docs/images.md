@@ -205,10 +205,10 @@ const handle = await startApp(canvas, mirror, wasmURL, {
 
 - `encoding` 默认 `Jpeg(85)`，质量从 1 到 100，透明处变白。`Png` 保留透明度。结果 `Picture` 含 `bytes`、`width_px` 和 `height_px`。
 - 解码、缩放和编码在后台线程进行，Web 上用 Worker。内容安全策略不允许 `blob:` 的 Worker 时改在页面里进行。一个 `Port` 一次处理一张，其余排队，所以整个应用共用一个。
-- 返回的函数用于取消，取消或 `scope` 释放后不再回调。系统的一次解码不能中断，下一张要等它结束。Web 会直接停掉 Worker，在页面里解码时同样要等。窗口关闭时，进行中和排队的请求都以 `Unavailable` 结束。
+- 返回的函数用于取消，取消或 `scope` 释放后不再回调。系统的一次解码不能中断，下一张要等它结束。Web 会直接停掉 Worker，在页面里解码时同样要等。桌面窗口关闭时，进行中和排队的请求都以 `Unavailable` 结束。Web 页面释放应用后不再回调。
 - 像素数超过 `max_pixels`（默认 67,108,864）的图片在分配像素内存之前以 `TooLarge` 拒绝。其他错误与[显示图片](#格式与错误)相同，回调可能在调用当时就到。
 - 动图只取第一帧。SVG 返回 `Unsupported(Svg)`。
-- 结果按 sRGB 保存。Linux 不换算内嵌的颜色配置，广色域照片会略微偏淡。
+- 结果按 sRGB 保存。Linux 不换算内嵌的颜色配置，广色域照片会略微偏淡。带 EXIF 方向的 APNG 在 Linux 上也不会转正。
 
 HEIC 照片在 macOS 上可读，其他系统取决于解码器：Windows 需要安装 HEIF 和 HEVC 扩展，Linux 需要 GdkPixbuf 的 HEIF 加载器，浏览器中只有 Safari 可读。读不了时返回 `UnknownFormat`。TIFF 和 BMP 由桌面系统读取，Web 不接受，因为浏览器在解码之前说不出它们的尺寸。
 

@@ -37,6 +37,21 @@ priv struct Shape {
   path : @vector.Path
   ink : @nb.Color
   width : Double
+  reveal : Reveal
+  anchor : Double
+  anchor2 : Double
+}
+
+///|
+/// How one shape draws in: whole at once, revealed along x, grown from a
+/// base on one axis, swept around a centre, or grown from a centre.
+priv enum Reveal {
+  Whole
+  AlongX
+  FromBaseX
+  FromBaseY
+  Sweep
+  GrowCenter
 }
 
 ///|
@@ -60,19 +75,82 @@ fn Frame::shape(
   ink : @nb.Color,
   width~ : Double = 0,
   even~ : Bool = false,
+  reveal~ : Reveal = Whole,
+  anchor~ : Double = 0,
+  anchor2~ : Double = 0,
 ) -> Unit {
-  self.shapes.push({ path, ink, width, even, })
+  self.shapes.push({ path, ink, width, even, reveal, anchor, anchor2, })
 }
 
 ///|
 pub fn Frame::draw(self : Frame, c : @vector.Canvas) -> Unit {
+  self.draw_at(c, 1.0)
+}
+
+///|
+/// Draw with every mark part-way in, at one progress `t` for the whole
+/// frame: lines and areas are revealed from the start, bars grow out of
+/// their base, slices sweep around the centre and radar shapes grow from
+/// it. No per-mark timing exists. `t` is clamped; NaN draws the whole
+/// frame, and 1 is exactly `draw`.
+pub fn Frame::draw_at(self : Frame, c : @vector.Canvas, t : Double) -> Unit {
+  let t = if t.is_nan() || t >= 1.0 {
+    1.0
+  } else if t <= 0.0 {
+    0.0
+  } else {
+    t
+  }
   if self.clip {
     c.save()
     let rect = @vector.Path::new()
     rect.rect(self.box)
     c.clip_path(rect)
   }
+  let b = self.box
   for shape in self.shapes {
+    if t < 1.0 {
+      c.save()
+      match shape.reveal {
+        Whole => ()
+        AlongX => {
+          let clip = @vector.Path::new()
+          clip.rect({ x: b.x, y: b.y, w: b.w * t, h: b.h, })
+          c.clip_path(clip)
+        }
+        FromBaseX =>
+          c.transform(
+            @vector.Affine::translate(shape.anchor * (1.0 - t), 0.0)
+              .multiply(@vector.Affine::scale(t, 1.0)),
+          )
+        FromBaseY =>
+          c.transform(
+            @vector.Affine::translate(0.0, shape.anchor * (1.0 - t))
+              .multiply(@vector.Affine::scale(1.0, t)),
+          )
+        Sweep => {
+          let clip = @vector.Path::new()
+          let r = b.w.max(b.h)
+          clip.move_to(shape.anchor, shape.anchor2)
+          clip.arc(
+            shape.anchor,
+            shape.anchor2,
+            r,
+            -@math.PI / 2.0,
+            -@math.PI / 2.0 + t * 2.0 * @math.PI,
+          )
+          clip.close()
+          c.clip_path(clip)
+        }
+        GrowCenter =>
+          c.transform(
+            @vector.Affine::translate(
+              shape.anchor * (1.0 - t),
+              shape.anchor2 * (1.0 - t),
+            ).multiply(@vector.Affine::scale(t, t)),
+          )
+      }
+    }
     if shape.width > 0 {
       c.stroke(
         shape.path,
@@ -85,6 +163,9 @@ pub fn Frame::draw(self : Frame, c : @vector.Canvas) -> Unit {
         Solid(shape.ink),
         rule=if shape.even { EvenOdd } else { NonZero },
       )
+    }
+    if t < 1.0 {
+      c.restore()
     }
   }
   if self.clip {
@@ -570,7 +651,15 @@ pub fn Plot::frame(
             v.r,
             v.r,
           )
-          f.shape(rect, color)
+          if m.kind is Bar {
+            if across {
+              f.shape(rect, color, reveal=FromBaseX, anchor=base)
+            } else {
+              f.shape(rect, color, reveal=FromBaseY, anchor=base)
+            }
+          } else {
+            f.shape(rect, color)
+          }
         }
         _ => ()
       }
@@ -614,14 +703,14 @@ pub fn Plot::frame(
       if m.kind is Area {
         draw(lower.rev(), true)
         path.close()
-        f.shape(path, stroke.with_opacity(if dark { 0.14 } else { 0.28 }))
+        f.shape(path, stroke.with_opacity(if dark { 0.14 } else { 0.28 }), reveal=AlongX)
       } else if m.width <= 0 {
         continue
       } else if top.length() == 1 {
         path.circle(top[0].x, top[0].y, 2)
-        f.shape(path, stroke)
+        f.shape(path, stroke, reveal=AlongX)
       } else {
-        f.shape(path, stroke, width=m.width)
+        f.shape(path, stroke, width=m.width, reveal=AlongX)
       }
     }
   }

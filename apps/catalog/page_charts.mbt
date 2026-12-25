@@ -47,6 +47,8 @@ fn charts_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
         alt="Visits peaked Saturday at 96",
         key=3021UL,
         height=192,
+        motion=ui.driver.surface_ext(),
+        appear_key="visits-week",
       )
       |> ignore
       let row = d.line(sc, body)

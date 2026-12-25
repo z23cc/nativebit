@@ -64,7 +64,7 @@ fn Frame::radial(
     }
     path.close()
     let color = m.ink(i, dark)
-    self.shape(path, color)
+    self.shape(path, color, reveal=Sweep, anchor=cx, anchor2=cy)
     let mid = point_at((start + end) / 2, (inner + r) / 2)
     if p.label is Some(label) {
       let text = label(i)
@@ -187,9 +187,9 @@ fn Frame::radial(
       trace_path(path, pts, m.curve)
       if pts.length() >= 3 {
         path.close()
-        self.shape(path, color.with_opacity(if dark { 0.09 } else { 0.18 }))
+        self.shape(path, color.with_opacity(if dark { 0.09 } else { 0.18 }), reveal=GrowCenter, anchor=cx, anchor2=cy)
       }
-      self.shape(path, color, width=m.width)
+      self.shape(path, color, width=m.width, reveal=GrowCenter, anchor=cx, anchor2=cy)
     }
     _ => ()
   }

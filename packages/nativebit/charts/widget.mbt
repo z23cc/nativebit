@@ -407,33 +407,71 @@ fn interaction(
 }
 
 ///|
-/// Animate only the node opacity. Timer ownership follows the chart's scope.
+/// Keys of charts that have drawn in during this run of the app. A chart
+/// that a list mounts again with the same `appear_key` does not play again.
+let drawn_in : Map[String, Bool] = Map([])
+
+///|
+/// Whether a chart with this appear key has already drawn in.
+pub fn chart_drawn_in(key : String) -> Bool {
+  drawn_in.get(key) == Some(true)
+}
+
+///|
+/// Forget that a chart with this appear key drew in, so the next mount
+/// with `motion` plays again.
+pub fn chart_replay(key : String) -> Unit {
+  drawn_in.remove(key) |> ignore
+}
+
+///|
+/// The draw-in progress after `elapsed_ms`: linear over 600 ms, done at
+/// once under reduced motion. Negative and NaN elapsed count as zero.
+pub fn appear_progress(elapsed_ms : Int32, reduced_motion : Bool) -> Double {
+  if reduced_motion || elapsed_ms >= 600 {
+    1.0
+  } else if elapsed_ms <= 0 {
+    0.0
+  } else {
+    elapsed_ms.to_double() / 600.0
+  }
+}
+
+///|
+/// One appear timing for the whole chart: the timer only advances the
+/// shared progress that `Frame::draw_at` reads. Reduced motion, and a key
+/// that already played, finish at once without a timer.
 fn appear(
   ui : @widgets.Ui,
   sc : @signal.Scope,
-  node : @signal.NodeHandle,
+  progress : @signal.Signal[Double],
   motion : @signal.WorkbenchExt,
+  appear_key : String?,
 ) -> Unit {
-  if motion.reduced_motion() {
+  let played = appear_key is Some(k) && chart_drawn_in(k)
+  if played || motion.reduced_motion() {
+    progress.set(1.0)
+    if appear_key is Some(k) {
+      drawn_in[k] = true
+    }
     return
   }
-  let progress = sc.signal(0.0F)
+  let elapsed = sc.signal(0)
   let mut timer : @signal.Timer? = None
   let t = ui.driver.timer(sc, () => {
-    let v = if motion.reduced_motion() {
-      1.0F
-    } else {
-      (progress.peek() + 0.1).min(1)
-    }
+    let next = elapsed.peek() + 16
+    elapsed.set(next)
+    let v = appear_progress(next, motion.reduced_motion())
     progress.set(v)
-    if v < 1 && timer is Some(next) {
-      next.start(16)
+    if v >= 1.0 {
+      if appear_key is Some(k) {
+        drawn_in[k] = true
+      }
+    } else if timer is Some(more) {
+      more.start(16)
     }
   })
   timer = Some(t)
-  node.bind_paint(() => {
-    Some({ ..@engine.PaintStyle::default(), opacity: progress.get(), })
-  })
   t.start(16)
 }
 
@@ -454,16 +492,24 @@ pub fn chart(
   interactive~ : Bool = true,
   on_hover~ : (Selection?) -> Unit = _ => (),
   motion? : @signal.WorkbenchExt,
+  appear_key? : String,
   on_frame? : (Frame?) -> Unit,
   domain? : () -> (Double, Double)?,
   on_domain? : ((Double, Double)?) -> Unit,
 ) -> @signal.NodeHandle {
   let model : @signal.Signal[(Plot, Frame)?] = sc.signal(None)
+  let progress : @signal.Signal[Double] = sc.signal(
+    if motion is Some(_) { 0.0 } else { 1.0 },
+  )
   let node = @graphics.drawing(
     ui,
     sc,
     parent,
-    (c, _, _) => if model.get() is Some((_, f)) { f.draw(c) },
+    (c, _, _) => {
+      if model.get() is Some((_, f)) {
+        f.draw_at(c, progress.get())
+      }
+    },
     alt~,
     key~,
     layout={
@@ -573,7 +619,7 @@ pub fn chart(
     interaction(ui, sc, node, model, enabled, on_hover, on_domain)
   }
   if motion is Some(ext) {
-    appear(ui, sc, node, ext)
+    appear(ui, sc, progress, ext, appear_key)
   }
   node
 }

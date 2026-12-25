@@ -38,7 +38,7 @@ static void cadence() {
   }
 }
 
-static COLORREF left = RGB(255, 0, 0);
+static COLORREF tint = RGB(255, 0, 0);
 static int marker = 0;
 
 static LRESULT CALLBACK paint(HWND window, UINT msg, WPARAM w, LPARAM l) {
@@ -51,7 +51,7 @@ static LRESULT CALLBACK paint(HWND window, UINT msg, WPARAM w, LPARAM l) {
   SetDCBrushColor(dc, RGB(0, 0, 255));
   FillRect(dc, &rect, brush);
   rect.right /= 2;
-  SetDCBrushColor(dc, left);
+  SetDCBrushColor(dc, tint);
   FillRect(dc, &rect, brush);
   RECT stripe{marker, 120, marker + 4, 140};
   SetDCBrushColor(dc, RGB(255, 255, 255));
@@ -61,7 +61,7 @@ static LRESULT CALLBACK paint(HWND window, UINT msg, WPARAM w, LPARAM l) {
 }
 
 static void repaint(HWND window, COLORREF color) {
-  left = color;
+  tint = color;
   marker = (marker + 7) % 500;
   CHECK(RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW));
   GdiFlush();

@@ -209,24 +209,28 @@ pub fn Ui::number_input(
   max? : Double,
   step~ : Double = 1.0,
   precision? : Int32,
+  scrub~ : Bool = false,
   enabled~ : () -> Bool = always,
   error~ : () -> String = no_error,
   invalid_message? : String,
   show_label~ : Bool = true,
   width~ : Float = 200.0,
 ) -> @signal.NodeHandle {
-  self.number_field(
+  let spec = NumberSpec::new(
+    precision.map(n => n.max(0).min(10)),
+    step,
+    min,
+    max,
+  )
+  self.value_field(
     sc,
     parent,
     key,
     label,
-    () => Some(value()),
-    v => if v is Some(n) { on_change(n) },
-    false,
-    min?,
-    max?,
-    step~,
-    precision?,
+    value,
+    on_change,
+    double_ops(spec, () => Some(value())),
+    scrub~,
     enabled~,
     error~,
     invalid_message?,
@@ -250,46 +254,7 @@ pub fn Ui::optional_number_input(
   max? : Double,
   step~ : Double = 1.0,
   precision? : Int32,
-  enabled~ : () -> Bool = always,
-  error~ : () -> String = no_error,
-  invalid_message? : String,
-  show_label~ : Bool = true,
-  width~ : Float = 200.0,
-) -> @signal.NodeHandle {
-  self.number_field(
-    sc,
-    parent,
-    key,
-    label,
-    value,
-    on_change,
-    true,
-    min?,
-    max?,
-    step~,
-    precision?,
-    enabled~,
-    error~,
-    invalid_message?,
-    show_label~,
-    width~,
-  )
-}
-
-///|
-fn Ui::number_field(
-  self : Ui,
-  sc : @signal.Scope,
-  parent : @signal.NodeHandle,
-  key : UInt64,
-  label : String,
-  value : () -> Double?,
-  on_change : (Double?) -> Unit,
-  optional : Bool,
-  min? : Double,
-  max? : Double,
-  step~ : Double = 1.0,
-  precision? : Int32,
+  scrub~ : Bool = false,
   enabled~ : () -> Bool = always,
   error~ : () -> String = no_error,
   invalid_message? : String,
@@ -302,60 +267,186 @@ fn Ui::number_field(
     min,
     max,
   )
-  let graph = sc.graph()
-  let (buffer, draft, refused, reset) = self.formatted_draft(sc, l => {
-    guard value() is Some(n) else { return "" }
-    let raw = spec.show(n)
-    l.map(f => f.group(raw)).unwrap_or(raw)
-  })
-  let parse = () => {
-    match draft.val {
-      Some(f) => f.decimal(buffer.text())
-      None => number_parse(buffer.text())
-    }
+  let base = double_ops(spec, value)
+  let ops : FieldOps[Double?] = {
+    display: base.display,
+    show: v => match v {
+      Some(n) => spec.show(n)
+      None => ""
+    },
+    read: (text, locale) => {
+      if text.trim().is_empty() {
+        Some(None)
+      } else {
+        (base.read)(text, locale).map(n => Some(n))
+      }
+    },
+    step_value: (v, n) => Some((base.step_value)(v.unwrap_or(0.0), n)),
+    ax_range: v => match v {
+      Some(n) => (base.ax_range)(n)
+      None => None
+    },
+    at_lo: v => v is Some(n) && (base.at_lo)(n),
+    at_hi: v => v is Some(n) && (base.at_hi)(n),
+    empty: Some(None),
+    blank_start: Some(None),
+    lo_value: (base.lo_value).map(n => Some(n)),
+    hi_value: (base.hi_value).map(n => Some(n)),
   }
+  self.value_field(
+    sc,
+    parent,
+    key,
+    label,
+    value,
+    on_change,
+    ops,
+    scrub~,
+    enabled~,
+    error~,
+    invalid_message?,
+    show_label~,
+    width~,
+  )
+}
 
-  // The number a step starts from: what is typed, else the caller's value.
+///|
+/// The operations of one number type for `value_field`: how its value is
+/// shown in the editing locale, read back, stepped, and described to
+/// assistive technology. `empty` is what a blank commit sends, if a blank
+/// is a value at all; `blank_start` is where a step from blank begins.
+priv struct FieldOps[T] {
+  display : (Locale?) -> String
+  show : (T) -> String
+  read : (String, Locale?) -> T?
+  step_value : (T, Int64) -> T?
+  ax_range : (T) -> @signal.AxRange?
+  at_lo : (T) -> Bool
+  at_hi : (T) -> Bool
+  empty : T?
+  blank_start : T?
+  lo_value : T?
+  hi_value : T?
+}
+
+///|
+/// The `Double` operations: decimal stepping and settling, grouped display.
+fn double_ops(
+  spec : NumberSpec,
+  value : () -> Double?,
+) -> FieldOps[Double] {
+  let settled_limit = (d : Decimal?) => d.bind(x => spec.settle(x))
+  {
+    display: locale => {
+      guard value() is Some(n) else { return "" }
+      let raw = spec.show(n)
+      locale.map(f => f.group(raw)).unwrap_or(raw)
+    },
+    show: v => spec.show(v),
+    read: (text, locale) => {
+      let parsed = match locale {
+        Some(f) => f.decimal(text)
+        None => number_parse(text)
+      }
+      parsed.bind(d => spec.settle(d))
+    },
+    step_value: (v, n) => {
+      match Decimal::of(v) {
+        Some(d) => spec.settle(d.plus(n.to_int(), spec.step))
+        None => None
+      }
+    },
+    ax_range: v => {
+      let lo = spec.min.bind(d => d.to_double())
+      let hi = spec.max
+        .bind(d => d.to_double())
+        .map(h => h.max(lo.unwrap_or(h)))
+      let bounded = v.max(lo.unwrap_or(v))
+      @signal.AxRange::optional(
+        bounded.min(hi.unwrap_or(bounded)),
+        lo,
+        hi,
+        spec.step.to_double().unwrap_or(1.0),
+      )
+    },
+    at_lo: v =>
+      spec.min is Some(lo) && Decimal::of(v) is Some(d) && d <= lo,
+    at_hi: v =>
+      spec.max is Some(hi) && Decimal::of(v) is Some(d) && d >= hi,
+    empty: None,
+    blank_start: None,
+    lo_value: settled_limit(spec.min),
+    hi_value: settled_limit(spec.max),
+  }
+}
+
+///|
+/// One number field for every number type, on `FieldOps`. With `scrub`, a
+/// pointer-only handle beside the field drags the value: Shift moves ten
+/// times faster, Alt ten times finer. The handle is no Tab stop and is
+/// hidden from assistive technology; the field keeps the keyboard path.
+fn[T : Eq] Ui::value_field(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+  label : String,
+  value : () -> T,
+  on_change : (T) -> Unit,
+  ops : FieldOps[T],
+  scrub~ : Bool = false,
+  enabled~ : () -> Bool = always,
+  error~ : () -> String = no_error,
+  invalid_message? : String,
+  show_label~ : Bool = true,
+  width~ : Float = 200.0,
+) -> @signal.NodeHandle {
+  let graph = sc.graph()
+  let (buffer, draft, refused, reset) = self.formatted_draft(
+    sc,
+    locale => (ops.display)(locale),
+  )
+  let parse = () => (ops.read)(buffer.text(), draft.val)
   let current = () => {
     buffer.display() |> ignore
-    let own = value()
     if buffer.is_dirty() {
       parse()
     } else {
-      own.bind(v => Decimal::of(v))
+      Some(value())
     }
   }
   let refuse = () => refused.set_if_changed(true) |> ignore
-  let send = (v : Double?) => {
+  let send = (v : T) => {
     if v != graph.untrack(value) {
       on_change(v)
     }
     reset()
   }
-  let blank = () => optional && buffer.text().trim().is_empty()
+  let blank = () =>
+    ops.empty is Some(_) && buffer.text().trim().is_empty()
   let commit = () => {
     if buffer.is_dirty() && !buffer.is_composing() {
-      if blank() {
-        send(None)
+      if blank() && ops.empty is Some(v) {
+        send(v)
         return
       }
-      match parse().bind(v => spec.settle(v)) {
-        Some(v) => send(Some(v))
+      match parse() {
+        Some(v) => send(v)
         None => refuse()
       }
     }
   }
-  let move_by = (steps : Int32) => {
+  let move_by = (steps : Int64) => {
     if !buffer.is_composing() {
       let start = if blank() {
-        Decimal::of(0.0)
+        ops.blank_start
       } else {
         graph.untrack(current)
       }
       match start {
         Some(v) =>
-          if spec.settle(v.plus(steps, spec.step)) is Some(next) {
-            send(Some(next))
+          if (ops.step_value)(v, steps) is Some(next) {
+            send(next)
           }
         None => refuse()
       }
@@ -372,9 +463,11 @@ fn Ui::number_field(
     }
     error()
   }
-  // Text that is no number leaves both buttons on, to say so when pressed.
-  let at_min = () => spec.min is Some(lo) && current() is Some(v) && v <= lo
-  let at_max = () => spec.max is Some(hi) && current() is Some(v) && v >= hi
+  let at_min = () =>
+    current() is Some(v) && (ops.at_lo)(v)
+  let at_max = () =>
+    current() is Some(v) && (ops.at_hi)(v)
+  let drag_start : Ref[T?] = Ref(None)
   let field = self.text_input_with(
     sc,
     parent,
@@ -390,13 +483,75 @@ fn Ui::number_field(
     self.metrics.peek().control_h(),
     identity_layout,
     row => {
+      if scrub {
+        let handle = self.add_box(sc, row, part_key(key, 0x53435242UL))
+        handle.bind_layout(() => {
+          let h = self.metrics.get().control_h()
+          {
+            ..@engine.LayoutStyle::default()
+              .with_w(Pt(h))
+              .with_h(Pt(h)),
+            direction: Row,
+            align_items: Center,
+            justify_content: Center,
+            flex_shrink: 0.0,
+            border_width: 1.0,
+          }
+        })
+        handle.bind_paint(() => {
+          Some(
+            self.palette
+              .get()
+              .control_style(Outline, disabled=!enabled())
+              .paint(self.metrics.get().radius(Md)),
+          )
+        })
+        handle.bind_control_flags(() => {
+          control_flags(enabled(), 0U, focusable=false)
+        })
+        let glyph = self.add_text(
+          sc,
+          handle,
+          0UL,
+          () => "↔",
+          size=m => m.font_size_pt,
+          color=p => p.text_muted,
+        )
+        self.driver.set_ax_hidden(glyph, true) |> ignore
+        self.driver.set_ax_hidden(handle, true) |> ignore
+        self.driver.on_drag(handle, ev => {
+          guard enabled() && !buffer.is_composing() else { return }
+          match ev.phase {
+            Down => drag_start.val = graph.untrack(current)
+            Move =>
+              if drag_start.val is Some(v0) {
+                let steps = scrub_steps(
+                  (ev.x - ev.start_x).to_double(),
+                  shift=(ev.mods & @engine.mod_shift) != 0U,
+                  alt=(ev.mods & @engine.mod_alt) != 0U,
+                )
+                let next = (ops.step_value)(v0, steps)
+                if next is Some(next) && next != graph.untrack(value) {
+                  on_change(next)
+                }
+                // Show what the app holds, accepted or refused.
+                buffer.set_text(
+                  (ops.show)(graph.untrack(value)),
+                )
+                |> ignore
+              }
+            Up | Cancel => drag_start.val = None
+          }
+        })
+        |> ignore
+      }
       self.hold_button(
         sc,
         row,
         part_key(key, 0x44454352UL),
         "−",
         () => self.word(Decrease(label), "Decrease \{label}"),
-        () => move_by(-1),
+        () => move_by(-1L),
         () => enabled() && !at_min(),
       )
       self.hold_button(
@@ -405,38 +560,25 @@ fn Ui::number_field(
         part_key(key, 0x494E4352UL),
         "+",
         () => self.word(Increase(label), "Increase \{label}"),
-        () => move_by(1),
+        () => move_by(1L),
         () => enabled() && !at_max(),
       )
     },
   )
-  self.driver.on_ax_step(field, move_by) |> ignore
+  self.driver.on_ax_step(field, n => move_by(n.to_int64())) |> ignore
   sc.effect(() => {
-    let lo = spec.min.bind(d => d.to_double())
-    let hi = spec.max.bind(d => d.to_double()).map(h => h.max(lo.unwrap_or(h)))
-    let number = current().bind(d => spec.settle(d))
-    let shown = if number is None { value() } else { number }
-    guard !blank() && shown is Some(v) else {
-      self.driver.set_ax_role(field, Some(TextField)) |> ignore
-      return
-    }
-    let bounded = v.max(lo.unwrap_or(v))
-    let range = @signal.AxRange::optional(
-      bounded.min(hi.unwrap_or(bounded)),
-      lo,
-      hi,
-      spec.step.to_double().unwrap_or(1.0),
-    )
-    self.driver.set_ax_role(
-      field,
-      Some(
-        match range {
+    let role : @signal.AxRole = match current() {
+      Some(v) =>
+        match (ops.ax_range)(v) {
           Some(r) => SpinButton(r)
           None => TextField
-        },
-      ),
-    )
-    |> ignore
+        }
+      None => TextField
+    }
+    self.driver.set_ax_role(field, Some(role)) |> ignore
+    if current() is Some(v) {
+      self.driver.set_ax_value(field, (ops.show)(v)) |> ignore
+    }
   })
   self.on_leave(sc, field, enabled, commit)
   self.driver.on_keys(
@@ -446,21 +588,18 @@ fn Ui::number_field(
       let shift = @engine.mod_shift
       let keys = [
         (return_chord(), commit),
-        (@engine.chord_key(0U, @engine.vk_up), () => move_by(1)),
-        (@engine.chord_key(0U, @engine.vk_down), () => move_by(-1)),
-        (@engine.chord_key(shift, @engine.vk_up), () => move_by(10)),
-        (@engine.chord_key(shift, @engine.vk_down), () => move_by(-10)),
-        (@engine.chord_key(0U, @engine.vk_page_up), () => move_by(10)),
-        (@engine.chord_key(0U, @engine.vk_page_down), () => move_by(-10)),
+        (@engine.chord_key(0U, @engine.vk_up), () => move_by(1L)),
+        (@engine.chord_key(0U, @engine.vk_down), () => move_by(-1L)),
+        (@engine.chord_key(shift, @engine.vk_up), () => move_by(10L)),
+        (@engine.chord_key(shift, @engine.vk_down), () => move_by(-10L)),
+        (@engine.chord_key(0U, @engine.vk_page_up), () => move_by(10L)),
+        (@engine.chord_key(0U, @engine.vk_page_down), () => move_by(-10L)),
       ]
       if buffer.is_dirty() {
         keys.push((@engine.chord_key(0U, @engine.vk_escape), reset))
-      } else if spec.min is Some(lo) && spec.max is Some(hi) {
-        let go = (limit : Decimal) => {
-          () => if spec.settle(limit) is Some(v) { send(Some(v)) }
-        }
-        keys.push((@engine.chord_key(0U, @engine.vk_home), go(lo)))
-        keys.push((@engine.chord_key(0U, @engine.vk_end), go(hi)))
+      } else if ops.lo_value is Some(lo) && ops.hi_value is Some(hi) {
+        keys.push((@engine.chord_key(0U, @engine.vk_home), () => send(lo)))
+        keys.push((@engine.chord_key(0U, @engine.vk_end), () => send(hi)))
       }
       keys
     },

@@ -75,8 +75,6 @@ pub fn inspector_status(@engine.InspectorSnapshot?) -> (String, String)
 
 pub fn inspector_tree_label(@engine.InspectorNode) -> String
 
-pub fn int64_stepped(Int64, Int64, Int64, min? : Int64, max? : Int64) -> Int64
-
 pub fn match_entries(Array[RichEntry], String) -> Array[RichEntry]
 
 pub fn max_length(Int32, String) -> (String) -> String
@@ -117,10 +115,6 @@ pub fn pagination_items(Int32, Int32, siblings? : Int32) -> Array[PageItem]
 
 pub fn parse_color(String) -> @nativebit.Color?
 
-pub fn parse_int64_exact(String) -> Int64?
-
-pub fn parse_uint64_exact(String) -> UInt64?
-
 pub fn part_key(UInt64, UInt64) -> UInt64
 
 pub fn pattern(String, String) -> (String) -> String
@@ -143,8 +137,6 @@ pub fn roving_horizontal(@signal.NodeHandle) -> Bool
 
 pub fn roving_vertical(@signal.NodeHandle) -> Bool
 
-pub fn scrub_steps(Double, shift~ : Bool, alt~ : Bool) -> Int64
-
 pub fn search_text(String, String, Int32) -> Array[SearchHit]
 
 pub fn select_update(SelectModel, SelectEvent, Array[SelectOption], UInt64, visible_rows? : Int32) -> (SelectModel, SelectOutcome)
@@ -164,8 +156,6 @@ pub fn tab_drop_index(Array[(Float, Float)], Int32, Float) -> Int32
 pub fn tree_toggle_checks(Array[TreeItem], (UInt64) -> TreeCheck, UInt64) -> Map[UInt64, TreeCheck]
 
 pub fn tree_update(TreeModel, TreeEvent, Array[TreeItem], UInt64) -> (TreeModel, TreeOutcome)
-
-pub fn uint64_stepped(UInt64, Int64, UInt64, min? : UInt64, max? : UInt64) -> UInt64
 
 pub fn words_for_language(() -> String) -> (WidgetText, String) -> String
 
@@ -1680,6 +1670,9 @@ pub fn Ui::next_key(Self) -> UInt64
 pub fn Ui::number_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Double, (Double) -> Unit, min? : Double, max? : Double, step? : Double, precision? : Int32, enabled? : () -> Bool, error? : () -> String, invalid_message? : String, show_label? : Bool, width? : Float) -> @signal.NodeHandle
 pub fn Ui::number_pad(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> String, (String) -> Unit, spec? : NumberPadSpec, on_submit? : () -> Unit, enabled? : () -> Bool, allow_digit? : (Int32) -> Bool, secret? : Bool, width? : Float) -> @signal.NodeHandle
 pub fn Ui::optional_number_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Double?, (Double?) -> Unit, min? : Double, max? : Double, step? : Double, precision? : Int32, enabled? : () -> Bool, error? : () -> String, invalid_message? : String, show_label? : Bool, width? : Float) -> @signal.NodeHandle
+pub fn Ui::number_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Double, (Double) -> Unit, min? : Double, max? : Double, step? : Double, precision? : Int32, scrub? : Bool, enabled? : () -> Bool, error? : () -> String, invalid_message? : String, show_label? : Bool, width? : Float) -> @signal.NodeHandle
+pub fn Ui::number_pad(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> String, (String) -> Unit, spec? : NumberPadSpec, on_submit? : () -> Unit, enabled? : () -> Bool, secret? : Bool, width? : Float) -> @signal.NodeHandle
+pub fn Ui::optional_number_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Double?, (Double?) -> Unit, min? : Double, max? : Double, step? : Double, precision? : Int32, scrub? : Bool, enabled? : () -> Bool, error? : () -> String, invalid_message? : String, show_label? : Bool, width? : Float) -> @signal.NodeHandle
 pub fn Ui::otp_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> String, (String) -> Unit, on_complete? : (String) -> Unit, length? : Int32, kind? : OtpKind, masked? : Bool, groups? : Array[Int32], enabled? : () -> Bool, error? : () -> String, show_label? : Bool, cell_pt? : Float) -> @signal.NodeHandle
 pub fn Ui::pagination(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Int32, () -> Int32, (Int32) -> Unit, siblings? : Int32, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::panels(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Array[Panel], (Array[Panel]) -> Unit, (@signal.Scope, @signal.NodeHandle, Int32) -> Unit, on_commit? : (Array[Panel]) -> Unit, vertical? : Bool, enabled? : () -> Bool, label? : String, handle_pt? : Float, step_pt? : Float, page_pt? : Float, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle

@@ -103,11 +103,14 @@ struct Stream {
   mut paused : Bool
   mut finished : Bool
   mut closed : Bool
+  /// Ends with the stream, so that a closed one leaves nothing behind.
+  scope : @signal.Scope
 }
 
 ///|
 /// Opens a stream of `rate` frames a second, 8,000 to 96,000, that holds
-/// `seconds` of sound, 0.05 to 10. It plays what `write` gives it, on the
+/// `seconds` of sound, 0.1 to 10. Write less for less delay; the output takes
+/// about 60 ms ahead. It plays what `write` gives it, on the
 /// output of the system and on the next one when that changes. `Music` or
 /// `Effects` and `mute` set its loudness too; muted it goes on without a sound.
 /// Recording and replay leave streams out.
@@ -127,7 +130,7 @@ pub fn Audio::stream(
   guard rate >= 8000 &&
     rate <= 96000 &&
     channels is (1 | 2) &&
-    seconds >= 0.05 &&
+    seconds >= 0.1 &&
     seconds <= 10 &&
     volume >= 0 &&
     volume <= 1 else {
@@ -154,9 +157,10 @@ pub fn Audio::stream(
     paused: false,
     finished: false,
     closed: false,
+    scope: sc.child(),
   }
   self.streams.push(stream)
-  sc.on_cleanup(() => stream.close())
+  stream.scope.on_cleanup(() => stream.close())
   (host.run)(true)
   Ok(stream)
 }
@@ -281,5 +285,6 @@ pub fn Stream::close(self : Stream) -> Unit {
     self.closed = true
     (self.host.close)()
     self.audio.streams.retain(s => !physical_equal(s, self))
+    self.scope.dispose()
   }
 }

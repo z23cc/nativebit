@@ -41,15 +41,15 @@ test "a stream takes whole frames that fit and cleans them" {
   let scope = @signal.Scope::root(@signal.Graph::new())
   let audio = @sound.Audio::new(scope, port=@sound.Port::new(() => Ok(())))
   let fake = FakeStream::new()
-  let s = audio.stream(scope, fake.port(), rate=8000, seconds=0.05).unwrap()
-  assert_eq(s.room(), 400)
+  let s = audio.stream(scope, fake.port(), rate=8000, seconds=0.1).unwrap()
+  assert_eq(s.room(), 800)
   let nan = Float::from_double(0.0 / 0.0)
   let inf = Float::from_double(1.0 / 0.0)
   assert_eq(s.write([nan, inf, -inf, 0.5, 0.25]), 2)
   assert_eq(fake.heard, [0, 1, -1, 0.5])
   assert_eq(s.write([]), 0)
   assert_eq(s.write([1]), 0)
-  assert_eq(s.write(Array::make(2000, Float::from_int(0))), 398)
+  assert_eq(s.write(Array::make(2000, Float::from_int(0))), 798)
   assert_eq((s.room(), s.write([1, 1]), s.underruns()), (0, 0, 3))
   assert_eq(s.played(), 0)
   fake.free = 80
@@ -91,6 +91,17 @@ test "a stream follows its volume, its group, mute, pause and its scope" {
 }
 
 ///|
+test "closed streams leave nothing in their scope" {
+  let scope = @signal.Scope::root(@signal.Graph::new())
+  let audio = @sound.Audio::new(scope, port=@sound.Port::new(() => Ok(())))
+  let before = scope.cleanup_count()
+  for _ in 0..<100 {
+    audio.stream(scope, FakeStream::new().port(), rate=8000).unwrap().close()
+  }
+  assert_eq(scope.cleanup_count(), before)
+}
+
+///|
 test "a stream refuses formats out of range, a closed scope and a host without one" {
   let scope = @signal.Scope::root(@signal.Graph::new())
   let audio = @sound.Audio::new(scope, port=@sound.Port::new(() => Ok(())))
@@ -105,7 +116,7 @@ test "a stream refuses formats out of range, a closed scope and a host without o
       audio.stream(scope, none, rate=48000, channels~) is Err(Invalid),
     )
   }
-  for seconds in [nan, 0, 11] {
+  for seconds in [nan, 0, 0.09, 11] {
     assert_true(audio.stream(scope, none, rate=48000, seconds~) is Err(Invalid))
   }
   assert_true(audio.stream(scope, none, rate=48000, volume=nan) is Err(Invalid))

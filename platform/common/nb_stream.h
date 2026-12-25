@@ -49,17 +49,19 @@ static inline void stream_write(StreamRing *r, const float *data, int n) {
     r->written = pos + n;
 }
 
-// Pausing and new gains fade over 5 ms. A stream is done 200 ms after its last
-// frame was pulled, when the output has played it too.
+// Pausing and new gains fade over 5 ms, once there was a frame to fade. A
+// stream is done 200 ms after its last frame was pulled, when the output has
+// played it too, also in a pause.
 static inline void stream_pull(StreamRing *r, float *left, float *right, int stride, int n) {
     int last = r->finished, paused = r->paused;
     uint64_t pos = r->read, end = r->written;
     float want = r->gain, step = 200.f / r->rate;
     if (paused) want = 0;
+    if (!pos) r->level = want;
     for (int i = 0; i < n; i++) {
         r->level += fminf(step, fmaxf(-step, want - r->level));
         float a = 0, b = 0;
-        if (paused && r->level == 0) {
+        if (paused && r->level == 0 && pos < end) {
         } else if (pos < end) {
             const float *p = r->pcm + pos++ % r->frames * r->channels;
             a = p[0] * r->level;

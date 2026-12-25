@@ -39,7 +39,29 @@ static void test_stream_ring(void) {
     float mix[800];
     stream_pull(r, mix, mix + 1, 2, 400 - room); // Interleaved.
     assert(mix[2 * (400 - room) - 1] == 1 && stream_cmd(r, 0, 0) == 400 && !stream_cmd(r, 3, 0));
+    stream_cmd(r, 4, 1); // The end comes in a pause too.
     for (int i = 0; i < 4; i++) stream_pull(r, a, NULL, 1, 400);
     assert(stream_cmd(r, 3, 0) && stream_cmd(r, 1, 0) == 1);
+    stream_free(r);
+
+    // Muted or paused before its first frame, a stream makes no sound.
+    r = stream_new(8000, 1, 800, 1);
+    stream_write(r, ones, 400);
+    stream_cmd(r, 4, 1);
+    stream_pull(r, a, NULL, 1, 100);
+    assert(!a[0] && stream_cmd(r, 0, 0) == 400);
+    stream_cmd(r, 4, 0);
+    r->gain = 0;
+    stream_pull(r, a, NULL, 1, 100);
+    assert(!a[0] && stream_cmd(r, 0, 0) == 500);
+    stream_free(r);
+
+    // A full buffer of 0.1 s lasts while Windows takes three blocks ahead.
+    r = stream_new(8000, 1, 800, 1);
+    for (int turn = 0; turn < 20; turn++) {
+        stream_write(r, ones, stream_cmd(r, 0, 0));
+        for (int i = 0; i < 3; i++) stream_pull(r, a, NULL, 1, 160);
+    }
+    assert(!stream_cmd(r, 1, 0));
     stream_free(r);
 }

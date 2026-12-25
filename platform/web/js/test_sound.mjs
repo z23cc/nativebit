@@ -116,6 +116,87 @@ test("prewarm alone has no timer, track holds the graph, two overlapping starts 
   f.dispose();
 });
 
+// The real processor on a graph that renders when it is told to.
+function streaming() {
+  let click, processor, refuse = true, sent = [];
+  class Context {
+    async resume() { this.state = "running"; this.onstatechange?.(); }
+    async close() {}
+    audioWorklet = { addModule: async url => {
+      const code = await (await fetch(url)).text();
+      if (refuse) throw Error("policy");
+      const Processor = class { port = { postMessage: m => processor.node.port.onmessage({ data: m }) }; };
+      new Function("AudioWorkletProcessor", "registerProcessor", "sampleRate", code)(
+        Processor, (_, type) => { processor = type; }, 8000);
+    } };
+  }
+  const win = {
+    navigator: {}, setTimeout: () => 0, clearTimeout() {}, AudioContext: Context,
+    AudioWorkletNode: class {
+      port = { postMessage: data => { sent.push(data); processor.port.onmessage({ data }); } };
+      constructor(_ctx, _name, options) { processor = new processor(options); processor.node = this; }
+      connect() {}
+    },
+  };
+  const host = connectSound({ wake() {}, canvas: { ownerDocument: { defaultView: win,
+    addEventListener(type, f) { if (type === "click") click = f; }, removeEventListener() {} } } });
+  const api = host.imports, id = api.stream_open(8000, 1, 800, 1);
+  api.sound_cmd(id, 1, 0);
+  return { sent, dispose: host.dispose,
+    cmd: (op, arg) => api.stream_cmd(id, op, arg), state: () => api.sound_cmd(id, 0),
+    write(n) { if (n) api.stream_write(id, String.fromCharCode(...new Uint16Array(new Float32Array(n).fill(1).buffer))); },
+    async click(ok) {
+      refuse = !ok;
+      click({ isTrusted: true });
+      const during = api.sound_cmd(id, 0);
+      await new Promise(r => setTimeout(r, 20));
+      return during;
+    },
+    render(blocks) {
+      const all = [];
+      for (let i = 0; i < blocks; i++) {
+        const out = new Float32Array(128);
+        processor.process([], [[out]]);
+        all.push(...out);
+      }
+      return all;
+    } };
+}
+
+test("a stream is ready with its processor, and keeps only the last gain until then", async () => {
+  const f = streaming();
+  assert.equal(await f.click(false), 1);
+  assert.equal(f.state(), 4);
+  for (let i = 0; i < 1000; i++) f.cmd(5, i % 2);
+  f.cmd(5, 0);
+  f.cmd(4, 1);
+  f.write(400);
+  assert.equal(await f.click(true), 1);
+  assert.equal(f.state(), 2);
+  assert.equal(f.sent.length, 1);
+  // Paused, then muted before the first frame.
+  assert.ok(f.render(4).every(v => v === 0) && f.cmd(0) === 400);
+  f.cmd(4, 0);
+  assert.ok(f.render(4).every(v => v === 0) && f.cmd(0) === 800);
+  f.dispose();
+});
+
+test("the smallest buffer lasts when it is filled up each turn, and ends in a pause", async () => {
+  const f = streaming();
+  await f.click(true);
+  for (let i = 0; i < 100; i++) {
+    f.write(f.cmd(0));
+    assert.ok(f.render(1).every(v => v === 1));
+  }
+  assert.equal(f.cmd(1), 0);
+  f.cmd(2);
+  f.render(7);
+  f.cmd(4, 1);
+  f.render(13);
+  assert.equal(f.cmd(3), 1);
+  f.dispose();
+});
+
 test("denial is observable, endpoint change drops voices and restores ready without an app call", async () => {
   const f = fixture();
   f.deny(true);

@@ -181,7 +181,8 @@ struct Voice final : IXAudio2VoiceCallback {
   void STDMETHODCALLTYPE OnBufferEnd(void *context) override {
     auto expected = reinterpret_cast<uintptr_t>(context);
     if (ring) {
-      if (feeding) feed(expected);
+      // Without the refill no buffer ends any more.
+      if (feeding && !feed(expected)) events->fault();
       return;
     }
     if (ticket.compare_exchange_strong(expected, 0)) SetEvent(events->wake);

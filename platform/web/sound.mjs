@@ -72,13 +72,12 @@ export function connectSound(context) {
     try {
       const s = a.stream;
       const ctx = a.ctx ??= new win.AudioContext(s && { sampleRate: s.rate });
-      if (s && !s.loading) s.loading = attach(a, ctx, s).catch(() => {
-        a.turn++;
+      if (s) s.loading ??= attach(a, ctx, s).catch(error => {
         s.loading = null;
-        publish(a, NoDevice);
+        throw error;
       });
       ctx.onstatechange = () => {
-        if (a.ctx !== ctx || a.state === Resting || a.state === Warming) return;
+        if (a.ctx !== ctx || a.state === Resting || a.state === Warming || (s && !s.node)) return;
         if (ctx.state === "running") {
           publish(a, Ready);
           idle(a);
@@ -89,7 +88,7 @@ export function connectSound(context) {
       };
       // Keep Resting visible through resume so simultaneous clicks get distinct sources.
       if (!restarting) publish(a, Warming);
-      ctx.resume().then(() => {
+      (s ? Promise.all([ctx.resume(), s.loading]) : ctx.resume()).then(() => {
         if (turn !== a.turn) return;
         publish(a, ctx.state === "running" ? Ready : NoDevice);
         idle(a);
@@ -106,8 +105,8 @@ export function connectSound(context) {
   async function attach(a, ctx, s) {
     await addWorklet(ctx, streamWorklet);
     if (a.ctx !== ctx) return;
-    const node = new win.AudioWorkletNode(ctx, "nb-stream", {
-      numberOfInputs: 0, outputChannelCount: [s.channels], processorOptions: { gain: s.gain },
+    const node = s.node = new win.AudioWorkletNode(ctx, "nb-stream", {
+      numberOfInputs: 0, outputChannelCount: [s.channels], processorOptions: { gain: s.gain, paused: s.paused },
     });
     node.port.onmessage = ({ data }) => {
       Object.assign(s, data);
@@ -211,8 +210,9 @@ export function connectSound(context) {
           case 1: return s.underruns;
           case 2: s.queue.push({ finished: true }); break;
           case 3: return +s.done;
-          case 4: s.queue.push({ paused: !!arg }); break;
-          case 5: s.queue.push({ gain: arg }); break;
+          // Before there is a processor only the last one of each counts.
+          case 4: s.paused = !!arg; s.node?.port.postMessage({ paused: s.paused }); break;
+          case 5: s.gain = arg; s.node?.port.postMessage({ gain: arg }); break;
         }
         return 0;
       },
@@ -346,9 +346,9 @@ async function addWorklet(ctx, code) {
 // Runs on the audio thread, with the rules of nb_stream.h.
 function streamWorklet() {
   class Stream extends AudioWorkletProcessor {
-    constructor({ processorOptions: { gain } }) {
+    constructor({ processorOptions: { gain, paused } }) {
       super();
-      Object.assign(this, { gain, level: gain, blocks: [], at: 0, read: 0, underruns: 0, tail: 0, turn: 0 });
+      Object.assign(this, { gain, paused, level: gain,blocks: [], at: 0, read: 0, underruns: 0, tail: 0, turn: 0 });
       this.port.onmessage = ({ data }) => {
         if (data instanceof Float32Array) this.blocks.push(data);
         else Object.assign(this, data);
@@ -357,11 +357,12 @@ function streamWorklet() {
     process(_, [out]) {
       const c = out.length, step = 200 / sampleRate;
       const { read, underruns } = this;
+      if (!read) this.level = this.paused ? 0 : this.gain;
       for (let i = 0; i < out[0].length; i++) {
         const move = (this.paused ? 0 : this.gain) - this.level;
         this.level += Math.min(step, Math.max(-step, move));
-        if (this.paused && !this.level) continue;
         const block = this.blocks[0];
+        if (block && this.paused && !this.level) continue;
         if (block) {
           for (let k = 0; k < c; k++) out[k][i] = block[this.at++] * this.level;
           this.read++;

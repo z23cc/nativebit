@@ -896,11 +896,13 @@ void test_shrink(int64_t app) {
   uint8_t light[8]{};
   CHECK(nb_host_image_read(app, white, light, 8) == 1 && light[5] > 0x50);
   nb_host_image_close(app, white);
-  // A BMP of 20000 by 20000 without pixels.
-  std::vector<uint8_t> bmp = {'B', 'M', 70, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0, 40,
-                              0, 0, 0, 0x20, 0x4e, 0, 0, 0x20, 0x4e, 0, 0, 1, 0, 24};
-  bmp.resize(70);
-  CHECK(shrink_image(bmp, 64, 85, made, info) == NB_IMAGE_TOO_LARGE);
+  // A PNG that says 20000 by 20000 and holds the pixels of 2 by 1. WIC refuses such a BMP itself.
+  auto liar = kAlphaPng;
+  liar[18] = liar[22] = 0x4e;
+  liar[19] = liar[23] = 0x20;
+  const uint8_t sum[4] = {0xe3, 0x70, 0x46, 0x39};
+  std::memcpy(&liar[29], sum, 4);
+  CHECK(shrink_image(liar, 64, 85, made, info) == NB_IMAGE_TOO_LARGE);
   CHECK(info[1] == 20000 && info[2] == 20000);
   CHECK(shrink_image(kTurnedJpeg, 64, 85, made, info, 511) == NB_IMAGE_TOO_LARGE);
   // WIC does not tell a file of no kind from a broken one; the shared port does.

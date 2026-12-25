@@ -953,18 +953,6 @@ fn Scene::flush_scroll_settled(self : Scene, slot : Int32) -> Unit {
 }
 
 ///|
-/// Flush every slot with `scroll_pending_settle[s] == true` except `keep_slot` (pass `-1` to flush all).
-/// Enforces the single-owner invariant so no pending scroll container can ever be stranded across
-/// target switches, zero-delta events, or OS momentum transitions.
-fn Scene::flush_other_scroll_settled(self : Scene, keep_slot : Int32) -> Unit {
-  for s = 0; s < self.scroll_pending_settle.length(); s = s + 1 {
-    if s != keep_slot && self.scroll_pending_settle[s] {
-      self.flush_scroll_settled(s)
-    }
-  }
-}
-
-///|
 /// Apply a scroll event with the double-inertia guard (`docs/phase1-spec.md` §2.4) and
 /// strict single-owner `on_scroll_settled` invariant:
 /// - `ScrollPhase::Cancelled`: stops inertia without integrating `dx/dy` and flushes all pending settles.
@@ -1073,7 +1061,13 @@ fn Scene::settle_scroll(
         -1
       }
   }
-  self.flush_other_scroll_settled(owner_slot)
+  // No other container may be stranded by a change of target, an event without a distance or the end
+  // of momentum.
+  for s = 0; s < self.scroll_pending_settle.length(); s = s + 1 {
+    if s != owner_slot {
+      self.flush_scroll_settled(s)
+    }
+  }
 }
 
 ///|

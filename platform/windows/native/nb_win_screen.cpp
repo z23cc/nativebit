@@ -1,7 +1,7 @@
 #define _WIN32_WINNT 0x0A00
 #include "nb_win_render_internal.h"
 #include "../../common/nb_frames.h"
-#include <d3d10.h>
+#include <dxgi1_2.h>
 #include <d2d1_1.h>
 #include <shobjidl.h>
 #include <windows.graphics.directx.direct3d11.interop.h>
@@ -16,8 +16,6 @@
 #pragma comment(lib, "windowsapp.lib")
 #pragma comment(lib, "d2d1.lib")
 #pragma comment(lib, "d3d11.lib")
-
-bool nb_win_screen_frame(int64_t, uint64_t, ID3D11Texture2D *);
 
 namespace screen {
 using namespace winrt::Windows::Graphics::Capture;
@@ -47,7 +45,6 @@ struct Session {
   bool changed = false;
   int64_t writer = 0;
   uint64_t seq = 0;
-  ComPtr<ID3D11Texture2D> pending;
   void report(int status) {
     state = status;
     changed = true;
@@ -56,7 +53,6 @@ struct Session {
   void detach() {
     if (writer) nb_frames_release(writer);
     writer = 0;
-    pending.Reset();
   }
   void stop(int status) {
     if (run) run->signal();
@@ -64,31 +60,68 @@ struct Session {
     detach();
     report(status);
   }
-  void send() {
-    if (writer && pending) {
-      if (!nb_win_screen_frame(writer, ++seq, pending.Get())) stop(10);
-      pending.Reset();
-    }
-  }
 };
 using Handle = std::shared_ptr<Session>;
 Session &get(int64_t h) { return **reinterpret_cast<Handle *>(h); }
 
-// Keep the frame pool independent of the UI thread. Only owned textures
-// cross into the existing latest-frame queue, even on a static desktop.
+using Span = winrt::Windows::Foundation::TimeSpan;
+struct Pacer {
+  Span step, due{};
+  Span wait(Span now) const { return now + step/2 < due ? due - now : Span{}; }
+  void advance(Span now) {
+    if (now > due + step/2) due = now; // Restart after an idle gap, never catch up in bursts.
+    due += step;
+  }
+};
+
+struct Slot {
+  ComPtr<ID3D11Texture2D> image;
+  ComPtr<IDXGIKeyedMutex> mutex;
+  winrt::handle handle;
+  bool acquire(ID3D11Device *gpu, SizeInt32 size) {
+    D3D11_TEXTURE2D_DESC desc{};
+    if (image) image->GetDesc(&desc);
+    if (desc.Width != UINT(size.Width) || desc.Height != UINT(size.Height)) {
+      desc.Width = UINT(size.Width); desc.Height = UINT(size.Height);
+      desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+      desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+      desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+      desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED_NTHANDLE | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
+      check_hresult(gpu->CreateTexture2D(&desc, nullptr, image.ReleaseAndGetAddressOf()));
+      ComPtr<IDXGIResource1> resource;
+      check_hresult(image.As(&resource));
+      check_hresult(image.As(&mutex));
+      check_hresult(resource->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE,
+                                                 nullptr, handle.put()));
+    }
+    HRESULT hr = mutex->AcquireSync(0, 0);
+    if (hr == WAIT_TIMEOUT) return false;
+    if (hr != S_OK) throw winrt::hresult_error(E_FAIL);
+    return true;
+  }
+};
+
+// All immediate-context work stays on the capture device. Only keyed NT
+// handles cross to the renderer, which owns key 1 until finish_frame.
 struct Copier {
   ComPtr<ID3D11Device> gpu;
   ComPtr<ID3D11DeviceContext> context;
   ComPtr<ID2D1DeviceContext> draw;
   IDirect3DDevice device{nullptr};
 
+  Slot slots[3];
+  unsigned index = 0;
   explicit Copier(int64_t app) {
-    gpu = nb_win_surface_device(app);
-    if (!gpu) throw winrt::hresult_error(E_FAIL);
-    ComPtr<ID3D10Multithread> guard;
-    check_hresult(gpu.As(&guard));
-    guard->SetMultithreadProtected(TRUE);
-    gpu->GetImmediateContext(&context);
+    ComPtr<IDXGIAdapter> adapter;
+    if (!nb_host_app_is_warp(app)) {
+      ComPtr<IDXGIDevice> renderer;
+      auto host = nb_win_surface_device(app);
+      if (!host) throw winrt::hresult_error(E_FAIL);
+      check_hresult(host.As(&renderer));
+      check_hresult(renderer->GetAdapter(&adapter));
+    }
+    check_hresult(D3D11CreateDevice(adapter.Get(), adapter ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_WARP,
+        nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, &gpu, nullptr, &context));
     ComPtr<IDXGIDevice> dxgi;
     check_hresult(gpu.As(&dxgi));
     winrt::com_ptr<::IInspectable> wrapper;
@@ -98,16 +131,17 @@ struct Copier {
     check_hresult(D2D1CreateDevice(dxgi.Get(), nullptr, &d2d));
     check_hresult(d2d->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &draw));
   }
-  ComPtr<ID3D11Texture2D> copy(Direct3D11CaptureFrame const &frame, SizeInt32 size) {
+  Slot *copy(Direct3D11CaptureFrame const &frame, SizeInt32 size) {
     auto access = frame.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
-    ComPtr<ID3D11Texture2D> source, result;
+    ComPtr<ID3D11Texture2D> source;
     check_hresult(access->GetInterface(IID_PPV_ARGS(source.GetAddressOf())));
-    D3D11_TEXTURE2D_DESC desc{};
-    desc.Width = UINT(size.Width); desc.Height = UINT(size.Height);
-    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
-    desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-    check_hresult(gpu->CreateTexture2D(&desc, nullptr, &result));
+    Slot *slot = nullptr;
+    for (int i = 0; i < 3; ++i) {
+      auto &candidate = slots[index++ % 3];
+      if (candidate.acquire(gpu.Get(), size)) { slot = &candidate; break; }
+    }
+    if (!slot) return nullptr;
+    auto &result = slot->image;
     if (size.Width == frame.ContentSize().Width && size.Height == frame.ContentSize().Height) {
       context->CopyResource(result.Get(), source.Get());
     } else {
@@ -116,7 +150,7 @@ struct Copier {
       check_hresult(result.As(&dst));
       ComPtr<ID2D1Bitmap1> image, target;
       auto props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE,
-          D2D1::PixelFormat(desc.Format, D2D1_ALPHA_MODE_IGNORE), 96.0f, 96.0f);
+          D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE), 96.0f, 96.0f);
       check_hresult(draw->CreateBitmapFromDxgiSurface(src.Get(), &props, &image));
       props.bitmapOptions = D2D1_BITMAP_OPTIONS_TARGET;
       check_hresult(draw->CreateBitmapFromDxgiSurface(dst.Get(), &props, &target));
@@ -128,7 +162,8 @@ struct Copier {
       draw->SetTarget(nullptr);
       check_hresult(hr);
     }
-    return result;
+    check_hresult(slot->mutex->ReleaseSync(1));
+    return slot;
   }
 };
 
@@ -160,45 +195,72 @@ winrt::fire_and_forget capture(Handle c, std::shared_ptr<Run> run, GraphicsCaptu
       run->ended = true;
       run->signal();
     });
-    pool = Direct3D11CaptureFramePool::CreateFreeThreaded(copier->device, format, 2, size);
+    pool = Direct3D11CaptureFramePool::CreateFreeThreaded(copier->device, format, 3, size);
     session = pool.CreateCaptureSession(item);
     session.IsCursorCaptureEnabled(cursor);
     pool.FrameArrived([run](auto const &, auto const &) { run->signal(); });
     session.StartCapture();
-    ULONGLONG next = 0;
+    Pacer pace{Span{10000000 / fps}};
+    Span delay = std::chrono::seconds(10);
+    Direct3D11CaptureFrame frame{nullptr};
     for (;;) {
-      bool ready = co_await winrt::resume_on_signal(run->wake.get(), std::chrono::seconds(10));
+      bool ready = co_await winrt::resume_on_signal(run->wake.get(), delay);
+      delay = std::chrono::seconds(10);
       {
         std::lock_guard guard(c->lock);
         if (c->run != run || run->ended) break;
         if (!ready && c->state == 2) { status = 11; break; }
       }
-      auto frame = pool.TryGetNextFrame();
+      // Coalesced events may cover several images. Keep the newest until
+      // its deadline, even if the compositor never sends another event.
+      for (int i = 0; i < 3; ++i) {
+        auto latest = pool.TryGetNextFrame();
+        if (!latest) break;
+        if (frame) frame.Close();
+        frame = std::move(latest);
+      }
       if (!frame) continue;
       auto actual = frame.ContentSize();
-      if (actual.Width <= 0 || actual.Height <= 0) continue;
+      if (actual.Width <= 0 || actual.Height <= 0) { frame.Close(); frame = nullptr; continue; }
       if (actual.Width != size.Width || actual.Height != size.Height) {
         frame.Close();
+        frame = nullptr;
         size = actual;
-        pool.Recreate(copier->device, format, 2, size);
-        next = 0;
+        pool.Recreate(copier->device, format, 3, size);
+        pace.due = {};
         continue;
       }
-      auto now = GetTickCount64();
-      if (now < next) continue;
-      next = now + ULONGLONG(1000 / fps);
       auto output = fit(actual, side);
-      auto image = copier->copy(frame, output);
-      frame.Close();
+      {
+        std::lock_guard guard(c->lock);
+        if (c->run != run) break;
+        if (c->state != 3 || c->w != output.Width || c->h != output.Height) {
+          c->detach();
+          c->w = output.Width; c->h = output.Height;
+          c->report(3);
+        }
+        if (!c->writer) continue;
+      }
+      // MSVC steady_clock uses QueryPerformanceCounter.
+      auto now = std::chrono::duration_cast<Span>(std::chrono::steady_clock::now().time_since_epoch());
+      if (auto wait = pace.wait(now); wait.count() > 0) { delay = wait; continue; }
+      auto slot = copier->copy(frame, output);
+      if (!slot) { delay = std::chrono::milliseconds(1); continue; }
       std::lock_guard guard(c->lock);
       if (c->run != run) break;
-      if (c->state != 3 || c->w != output.Width || c->h != output.Height) {
-        c->detach();
-        c->w = output.Width; c->h = output.Height;
-        c->report(3);
+      int result = nb_frames_offer(c->writer, ++c->seq, NB_FRAME_D3D, slot->handle.get(),
+                                   [](void *, int32_t){}, nullptr);
+      if (result == NB_FRAME_BUSY || result == NB_FRAME_CLOSED) {
+        // An unaccepted offer has no consumer to release key 0.
+        slot->image.Reset();
+        if (result == NB_FRAME_CLOSED) c->detach();
+        else delay = std::chrono::milliseconds(1);
+        continue;
       }
-      c->pending = std::move(image);
-      c->send();
+      if (result != NB_FRAME_OK) { status = 10; break; }
+      pace.advance(now);
+      frame.Close();
+      frame = nullptr;
     }
   } catch (...) { status = failure(); }
   try { if (session) session.Close(); } catch (...) {}
@@ -257,7 +319,7 @@ extern "C" void nb_screen_attach(int64_t h, int64_t f) {
   if (c.writer) nb_frames_release(c.writer);
   nb_frames_retain(f);
   c.writer = f;
-  c.send();
+  c.run->signal();
 }
 extern "C" void nb_screen_stop(int64_t h) {
   auto &c = screen::get(h);

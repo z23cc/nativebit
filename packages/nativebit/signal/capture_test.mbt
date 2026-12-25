@@ -31,3 +31,22 @@ test "export rejects unsupported, disposed, detached or oversized nodes without 
   assert_true(root.capture(reader~) is Err(Unmounted))
   assert_eq(count.val, 1)
 }
+
+///|
+test "a reader with straight alpha gives the same premultiplied pixels" {
+  let d = @signal.SceneDriver::new(@signal.Graph::new())
+  let layout = @engine.LayoutStyle::default().with_w(Pt(3)).with_h(Pt(1))
+  let root = d.mount_root(1UL, layout~).unwrap()
+  d.frame(@engine.DeterministicMetricsShaper::new(), viewport_w=3, viewport_h=1)
+  |> ignore
+  let reader = @engine.NodeReader::straight(0U, (_, _, _, _) => {
+    Some([
+      b'\x64', b'\x32', b'\xc8', b'\xff', b'\x64', b'\x32', b'\xc8', b'\x80', b'\x09',
+      b'\x09', b'\x09', b'\x00',
+    ])
+  })
+  guard root.capture(reader~) is Ok(p) else { fail("capture") }
+  assert_eq(p.pixels[:8].to_owned(), [
+    b'\xc8', b'\x32', b'\x64', b'\xff', b'\x64', b'\x19', b'\x32', b'\x80',
+  ])
+}

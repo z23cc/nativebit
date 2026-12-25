@@ -15,7 +15,7 @@ async function shrink({ file, mime, side, quality }) {
     picture = await createImageBitmap(new Blob([file], { type: mime }), { imageOrientation: "from-image" });
   } catch {
     const known = globalThis.ImageDecoder?.isTypeSupported;
-    return { code: known && !await ImageDecoder.isTypeSupported(mime) ? 3 : 2 };
+    return { code: (known ? await ImageDecoder.isTypeSupported(mime) : mime !== "image/heic") ? 2 : 3 };
   }
   try {
     const { width, height } = picture, longest = Math.max(width, height);

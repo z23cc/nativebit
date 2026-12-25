@@ -1,6 +1,6 @@
 ///|
-/// Export after layout, on the UI thread. Without a reader (including on
-/// Web) this returns Unsupported. The target clips to the node's own size.
+/// Export after layout, on the UI thread. Without a reader this returns
+/// Unsupported. The target clips to the node's own size.
 pub fn NodeHandle::capture(
   self : NodeHandle,
   reader? : @engine.NodeReader,

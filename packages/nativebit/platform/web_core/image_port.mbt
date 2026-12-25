@@ -90,13 +90,7 @@ pub impl @engine.ImagePort for WebImagePort with fn poll(self, ticket) {
 
 ///|
 pub impl @engine.ImagePort for WebImagePort with fn pixels(_, ticket) {
-  let packed = host_image_pixels(ticket)
-  let pixels = FixedArray::make(packed.length() * 2, b'\x00')
-  for i in 0..<packed.length() {
-    let unit = packed[i].to_int()
-    pixels[2 * i] = unit.to_byte()
-    pixels[2 * i + 1] = (unit >> 8).to_byte()
-  }
+  let pixels = unpack_u16(host_image_pixels(ticket))
   let w = host_image_w(ticket)
   @engine.PixelBuffer::from_pixels(w, host_image_h(ticket), w * 4, pixels)
 }

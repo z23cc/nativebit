@@ -104,6 +104,7 @@ REQUIRED = {
     *(f"packages/nativebit/{p}/shrink/{f}" for p in ("services", "platform/services", "platform/web_services")
       for f in ("moon.pkg", "shrink.mbt")),
     "packages/nativebit/platform/services/shrink/work.c", "platform/web/shrink.mjs",
+    "platform/web/node_reader.mjs", "packages/nativebit/platform/web_core/node_reader.mbt",
     "platform/web/gamepad.mjs", "platform/web/insets.mjs", "platform/web/history.mjs",
     *(f"packages/nativebit/{p}/insets/{f}" for p in ("services", "platform/web_services")
       for f in ("moon.pkg", "insets.mbt")),

@@ -1,4 +1,7 @@
 import {
+  "moonbitlang/core/debug",
+  "z23cc/nativebit" @nb,
+  "z23cc/nativebit/engine",
   "z23cc/nativebit/platform/web_core",
   "z23cc/nativebit/platform/web_services/shrink" @web_shrink,
   "z23cc/nativebit/services/shrink",

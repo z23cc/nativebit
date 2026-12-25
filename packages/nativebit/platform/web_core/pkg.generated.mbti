@@ -20,6 +20,8 @@ pub fn host_clipboard_write(String, String) -> Unit
 
 pub fn key_selector(UInt32, UInt32) -> UInt32
 
+pub fn node_reader(caps? : UInt32) -> @engine.NodeReader
+
 pub fn pack_bytes_u16(FixedArray[Byte]) -> String
 
 pub fn pack_bytes_view_u16(BytesView) -> String

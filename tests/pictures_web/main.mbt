@@ -1,5 +1,6 @@
 ///|
-/// `bench/web/verify_pictures.mjs` makes pictures smaller with the real `shrink.mjs`.
+/// `bench/web/verify_pictures.mjs` makes pictures smaller with the real `shrink.mjs` and exports
+/// a card with the real `node_reader.mjs`.
 let port : @shrink.Port = @web_shrink.open()
 
 ///|

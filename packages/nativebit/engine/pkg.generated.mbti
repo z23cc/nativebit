@@ -1402,6 +1402,7 @@ pub fn NodeMap::within(Self, Self) -> Self
 
 type NodeReader
 pub fn NodeReader::new(UInt32, (Int32, Int32, FixedArray[Byte], FixedArray[Byte]) -> FixedArray[Byte]?) -> Self
+pub fn NodeReader::straight(UInt32, (Int32, Int32, FixedArray[Byte], FixedArray[Byte]) -> FixedArray[Byte]?) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum OutsideClickResult {

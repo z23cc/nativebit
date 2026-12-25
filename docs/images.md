@@ -589,4 +589,17 @@ Web 须接入下节的 wide 模块才能调色，优先使用 WebGL 2，缺少�
 
 桌面应用在窗口创建时保存 `let reader = app.node_reader(window=win)`。同一窗口完成布局后，在 UI 线程调用 `card.capture(reader~, scale=2)`，成功得到 `Ok(@engine.PixelBuffer)`，像素是预乘透明度的 BGRA8。只在使用应用默认资源的离屏场景中省略 window。读回会等待 GPU，适合按需导出。
 
-从该节点开始重画，透明底，按它的布局宽高裁切。保留自己的变换和子节点，不带父级的填充、裁切、遮挡物或其他窗口。系统原生视图不在绘制包内。每边最多 8192 像素，总计最多 16777216 像素。节点已卸载、大小不合法、编码或读回失败都有对应错误。Web 未提供离屏读回器，`card.capture()` 返回 `Err(Unsupported)`。
+从该节点开始重画，透明底，按它的布局宽高裁切。保留自己的变换和子节点，不带父级的填充、裁切、遮挡物或其他窗口。系统原生视图不在绘制包内。每边最多 8192 像素，总计最多 16777216 像素。节点已卸载、大小不合法、编码或读回失败都有对应错误。不传 `reader` 时返回 `Err(Unsupported)`。
+
+Web 在导出时用 `@web_core.node_reader(caps=driver.surface_ext().effective_caps())` 取得 `reader`，这样浏览器不支持的效果与窗口里一样省去。结果和参数相同，`startApp` 的 `setup` 加上 `./js/node_reader.mjs` 的 `connectNodeReader`：
+
+```js
+await startApp(canvas, mirror, wasmURL, {
+  setup: ctx => {
+    const images = connectImages(ctx);
+    return { ...images, imports: { ...images.imports, ...connectNodeReader(ctx).imports } };
+  },
+});
+```
+
+它包含文字、图标、图片、阴影和圆角裁剪，不包含 `Ui::web_image`、网页和视频等 DOM 视图。应用自己登记的画布若含未开放跨域读取的内容，返回 `Err(ReadFailed)`。

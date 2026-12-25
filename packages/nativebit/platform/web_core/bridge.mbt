@@ -39,6 +39,17 @@ pub fn pack_bytes_view_u16(bytes : BytesView) -> String {
 }
 
 ///|
+fn unpack_u16(packed : String) -> FixedArray[Byte] {
+  let bytes = FixedArray::make(packed.length() * 2, b'\x00')
+  for i in 0..<packed.length() {
+    let unit = packed[i].to_int()
+    bytes[2 * i] = unit.to_byte()
+    bytes[2 * i + 1] = (unit >> 8).to_byte()
+  }
+  bytes
+}
+
+///|
 fn packed_u32(s : String, byte_offset : Int32) -> UInt32 {
   let i = byte_offset / 2
   s.code_unit_at(i).to_uint() | (s.code_unit_at(i + 1).to_uint() << 16)

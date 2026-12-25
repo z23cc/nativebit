@@ -13,6 +13,7 @@ pub enum CaptureError {
 /// domain. Return packed RGBA8 in the same format as read_all_rgba.
 struct NodeReader {
   caps : UInt32
+  straight : Bool
   read : (Int32, Int32, FixedArray[Byte], FixedArray[Byte]) -> FixedArray[Byte]?
 }
 
@@ -21,7 +22,16 @@ pub fn NodeReader::new(
   caps : UInt32,
   read : (Int32, Int32, FixedArray[Byte], FixedArray[Byte]) -> FixedArray[Byte]?,
 ) -> NodeReader {
-  { caps, read, }
+  { caps, straight: false, read, }
+}
+
+///|
+/// A target that hands back straight alpha, as a browser does.
+pub fn NodeReader::straight(
+  caps : UInt32,
+  read : (Int32, Int32, FixedArray[Byte], FixedArray[Byte]) -> FixedArray[Byte]?,
+) -> NodeReader {
+  { caps, straight: true, read, }
 }
 
 ///|
@@ -103,6 +113,9 @@ pub fn Scene::capture_node(
       bytes[i + 2] = red
     } else if alpha != 0 {
       let channel = (c : Byte) => {
+        if host.straight {
+          return ((c.to_int() * alpha + 127) / 255).to_byte()
+        }
         let linear = srgb_unit_to_linear(c.to_int().to_double() / 255) *
           255 /
           alpha.to_double()

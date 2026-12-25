@@ -1054,6 +1054,27 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects, wide
     return accepted;
   }
 
+  // Draws a frame of its own size beside the window's and hands it to `read`, or answers null. The
+  // next frame of the window is drawn whole.
+  function capture(basePacked, baseLength, extPacked, extLength, read) {
+    try {
+      const frame = decodeFrame(unpackU16Bytes(basePacked, baseLength));
+      const ext = extLength ? decodeExt(unpackU16Bytes(extPacked, extLength), effects, frame) : null;
+      const { width, height, clear } = frame, entries = ext?.entries ?? [];
+      const blurs = readBlurs(entries, width, height, clear);
+      if (validateExtensions(frame, ext) !== accepted || preflight(frame, ext, new Set(), new Set()) !== accepted
+        || !blurs) return null;
+      previousPaint = null;
+      if (scratchIsLost()) makeScratch();
+      render(frame, entries, { x: 0, y: 0, w: width, h: height }, null, null, blurs, reuseBlurs(blurs, noBlurs));
+      return isLost(main) || scratchIsLost() ? null : read(staging);
+    } catch (error) {
+      ctx = main;
+      if (!(error instanceof DOMException || error instanceof RangeError)) throw error;
+      return null;
+    }
+  }
+
   // Each renderer owns its listeners, even when a replacement uses the same canvas.
   function invalidateCanvas() {
     if (canvasOwners.get(canvas) === owner) canvasOwners.delete(canvas);
@@ -1096,7 +1117,7 @@ export function createRenderer(canvas, shaper, wake = () => {}, boxEffects, wide
     },
     setHostViews(port) { views = port; previousPaint = null; },
     registerSurface,
-    writeSurface, boxEffects: effects,
+    writeSurface, capture, boxEffects: effects,
     p95() {
       if (timingCount === 0) return 0;
       return timings.slice(0, timingCount).sort()[Math.ceil(timingCount * 0.95) - 1];

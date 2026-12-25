@@ -459,6 +459,14 @@ needs `connectShrink` from `./js/shrink.mjs`, in the same way as the image decod
 | `nb_shrink_cancel(id: Int32) -> Unit` | Stop the worker. `done` still comes, with code `2`. |
 | `nb_shrink_read(key: String, max_bytes: Int32, done) -> Int32` | Take the `File` of a key through the `takeFile` option. `done(id, len, file_u16)` comes once and later, with length -1 when there is none. |
 
+### Node export
+
+An entry that links `node_reader` needs `connectNodeReader` from `./js/node_reader.mjs`.
+
+| Import | Contract |
+|---|---|
+| `nb_capture(base_u16: String, base_len: Int32, ext_u16: String, ext_len: Int32) -> String` | Draw a packet with the resources of the window, beside it, and return straight RGBA8, two code units to a pixel. Empty when it cannot be drawn or read. |
+
 ## 12. Box fills
 
 A box with `PaintStyle.fill` sends one NBEX v1 entry of kind `4` and its colour

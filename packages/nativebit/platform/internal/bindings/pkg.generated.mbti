@@ -52,6 +52,13 @@ pub(all) struct DispatchBuffers {
 }
 pub fn DispatchBuffers::drain(Self, Int64, FixedArray[UInt64], Int32, toolbar~ : Bool, nb_host_dialog_read~ : (Int64, UInt64, FixedArray[UInt32], FixedArray[UInt32], FixedArray[Byte], Int32, FixedArray[Int32]) -> Int32, nb_host_dialog_release~ : (Int64, UInt64) -> Unit, nb_host_take_ax_action~ : (Int64, UInt64, FixedArray[UInt32], FixedArray[UInt64], FixedArray[Byte], Int32, FixedArray[Int32]) -> Int32) -> @host.DispatchBatch?
 
+type TextShaper
+pub fn TextShaper::caret_x_for_utf16(Self, UInt32, Int32, Int32) -> Float?
+pub fn TextShaper::glyph_utf16_for_x(Self, UInt32, Int32, Float) -> Int32?
+pub fn TextShaper::new(() -> Int64) -> Self
+pub fn TextShaper::utf16_for_x(Self, UInt32, Int32, Float) -> Int32?
+pub impl @engine.TextLayoutPort for TextShaper
+
 // Type aliases
 
 // Traits

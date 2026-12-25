@@ -350,6 +350,110 @@ int32_t nb_host_effect_draw(int64_t app_handle, uint32_t id, uint32_t surface_id
                             uint32_t surface_gen, const float *block, int32_t floats);
 void nb_host_effect_close(int64_t app_handle, uint32_t id);
 
+// Controlled host offscreen surface 3-slot ring (`NBEX` kind=3)
+int32_t nb_host_surface_create(
+    int64_t app_handle,
+    int32_t width_px,
+    int32_t height_px,
+    uint32_t storage_mode,
+    uint32_t *out_ref2);
+void nb_host_surface_destroy(int64_t app_handle, uint32_t surface_id, uint32_t surface_gen);
+int32_t nb_host_surface_is_alive(int64_t app_handle, uint32_t surface_id, uint32_t surface_gen);
+int32_t nb_host_surface_size_px(
+    int64_t app_handle,
+    uint32_t surface_id,
+    uint32_t surface_gen,
+    int32_t *out_wh2);
+uint64_t nb_host_surface_revision(int64_t app_handle, uint32_t surface_id, uint32_t surface_gen);
+int32_t nb_host_surface_resize(
+    int64_t app_handle,
+    uint32_t surface_id,
+    uint32_t surface_gen,
+    int32_t new_width_px,
+    int32_t new_height_px);
+int32_t nb_host_surface_upload_bgra8(
+    int64_t app_handle,
+    uint32_t surface_id,
+    uint32_t surface_gen,
+    const uint8_t *bgra_bytes,
+    int32_t byte_len,
+    int32_t src_w_px,
+    int32_t src_h_px,
+    int32_t src_bytes_per_row);
+// Replaces one rectangle with sRGB BGRA8 rows premultiplied as encoded (CoreGraphics, WIC),
+// from byte `offset` on, and keeps the rest of the picture. The surface then holds straight
+// alpha: draw it with p3 bit 8 set.
+int32_t nb_host_surface_upload_pixels(
+    int64_t app_handle,
+    uint32_t surface_id,
+    uint32_t surface_gen,
+    const uint8_t *bytes,
+    int32_t byte_len,
+    int32_t offset,
+    int32_t stride,
+    int32_t x,
+    int32_t y,
+    int32_t w,
+    int32_t h);
+int32_t nb_host_surface_gpu_fill_rgba(
+    int64_t app_handle,
+    uint32_t surface_id,
+    uint32_t surface_gen,
+    uint32_t rgba8);
+int32_t nb_host_surface_debug_state(
+    int64_t app_handle,
+    uint32_t surface_id,
+    uint32_t surface_gen,
+    int32_t *out_stats6);
+
+uint64_t nb_host_thread_cpu_ns(void);
+
+// Desktop shells only. Menu support depends on the host capabilities.
+void nb_host_window_set_drag_rects(
+    int64_t window_handle,
+    uint32_t metrics_gen,
+    const float *rects_xywh,
+    int32_t rect_count);
+// out_insets: height, safe left, safe right (three floats).
+int32_t nb_host_window_get_titlebar_insets(int64_t window_handle, float *out_insets);
+void nb_host_window_set_unified_titlebar(int64_t window_handle, int32_t enabled);
+int32_t nb_host_app_confirm_quit(int64_t app_handle, uint64_t quit_token);
+int32_t nb_host_app_cancel_quit(int64_t app_handle, uint64_t quit_token);
+
+// Menu bar, context popup and non-blocking file dialogs.
+int32_t nb_host_menu_set(
+    int64_t window_handle,
+    const uint8_t *menu_bytes,
+    int32_t menu_len);
+int32_t nb_host_menu_popup(
+    int64_t window_handle,
+    const uint8_t *menu_bytes,
+    int32_t menu_len,
+    float x_pt,
+    float y_pt,
+    uint32_t trigger_seq_id);
+uint64_t nb_host_dialog_begin(
+    int64_t app_handle,
+    int64_t window_handle,
+    uint32_t kind,
+    const uint8_t *spec_bytes,
+    int32_t spec_len);
+int32_t nb_host_dialog_cancel(int64_t app_handle, uint64_t req_id);
+int32_t nb_host_dialog_read(
+    int64_t app_handle,
+    uint64_t req_id,
+    uint32_t *out_status,
+    uint32_t *out_count,
+    uint8_t *out_str_buf,
+    int32_t str_cap,
+    int32_t *out_str_bytes);
+void nb_host_dialog_release(int64_t app_handle, uint64_t req_id);
+// Opt-in file URL drops, delivered as NB_HOST_CMD_FILES_DROPPED for this window only.
+int32_t nb_host_window_set_file_drop(int64_t window_handle, int32_t enabled);
+typedef int32_t (*NbFileHover)(int64_t, float, float, int64_t, int32_t);
+void nb_host_file_hover(int64_t window, NbFileHover cb);
+void nb_host_hover_bytes(int64_t ptr, uint8_t *out, int32_t count);
+
 #ifdef __cplusplus
 }
 #endif

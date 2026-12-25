@@ -2,8 +2,6 @@
 #define NATIVEBIT_HOST_MACOS_H
 
 // macOS-specific host extensions (`docs/phase4-spec.md` §2.2).
-// Keeps AppKit window/menu/dialog shell APIs out of `platform/common/nb_host_core.h`; Metal/surface/
-// telemetry APIs shared with iOS live in `platform/apple/native/nb_host_apple.h`.
 
 #include "../../apple/native/nb_host_apple.h"
 
@@ -18,20 +16,12 @@ int64_t nb_host_panel_create_isolated(
     int32_t title_len,
     int32_t width_pt,
     int32_t height_pt);
-void nb_host_window_set_drag_rects(
-    int64_t window_handle,
-    uint32_t metrics_gen,
-    const float *rects_xywh,
-    int32_t rect_count);
 void nb_host_window_set_resize_rects(
     int64_t window_handle,
     uint32_t metrics_gen,
     const float *xywh_edge,
     int32_t count);
-// out_insets: height, safe left, safe right (three floats).
-int32_t nb_host_window_get_titlebar_insets(int64_t window_handle, float *out_insets);
 int32_t nb_macos_window_action(int64_t window_handle, int32_t action);
-void nb_host_window_set_unified_titlebar(int64_t window_handle, int32_t enabled);
 
 // Before show, install 1..32 [label, SF Symbol, optional placement] entries as UTF-8 JSON.
 // Placement: 0 ordinary, 1 navigation, 2 start a new command group.
@@ -47,46 +37,10 @@ void nb_host_set_live_resize_callback(int64_t app_handle, NbLiveResizeCallback c
 void nb_host_clear_live_resize_callback(int64_t app_handle);
 
 // Non-modal one-shot quit-token handshake & ProMotion CADisplayLink introspection
-int32_t nb_host_app_confirm_quit(int64_t app_handle, uint64_t quit_token);
 int32_t nb_host_app_accept_quit(int64_t app_handle, uint64_t quit_token);
-int32_t nb_host_app_cancel_quit(int64_t app_handle, uint64_t quit_token);
 int32_t nb_host_window_max_fps(int64_t window_handle);
 uint64_t nb_host_window_display_tick_serial(int64_t window_handle);
 int32_t nb_host_app_active_display_links(int64_t app_handle);
-
-// Native NSMenu (app menu bar + context popup) & non-blocking NSOpenPanel/NSSavePanel
-int32_t nb_host_menu_set(
-    int64_t window_handle,
-    const uint8_t *menu_bytes,
-    int32_t menu_len);
-int32_t nb_host_menu_popup(
-    int64_t window_handle,
-    const uint8_t *menu_bytes,
-    int32_t menu_len,
-    float x_pt,
-    float y_pt,
-    uint32_t trigger_seq_id);
-uint64_t nb_host_dialog_begin(
-    int64_t app_handle,
-    int64_t window_handle,
-    uint32_t kind,
-    const uint8_t *spec_bytes,
-    int32_t spec_len);
-int32_t nb_host_dialog_cancel(int64_t app_handle, uint64_t req_id);
-int32_t nb_host_dialog_read(
-    int64_t app_handle,
-    uint64_t req_id,
-    uint32_t *out_status,
-    uint32_t *out_count,
-    uint8_t *out_str_buf,
-    int32_t str_cap,
-    int32_t *out_str_bytes);
-void nb_host_dialog_release(int64_t app_handle, uint64_t req_id);
-// Opt-in file URL drops, delivered as NB_HOST_CMD_FILES_DROPPED for this window only.
-int32_t nb_host_window_set_file_drop(int64_t window_handle, int32_t enabled);
-typedef int32_t (*NbFileHover)(int64_t, float, float, int64_t, int32_t);
-void nb_host_file_hover(int64_t window, NbFileHover cb);
-void nb_host_hover_bytes(int64_t ptr, uint8_t *out, int32_t count);
 
 // Window present-timing instrumentation (Opt-3)
 int32_t nb_host_window_present_timestamps(

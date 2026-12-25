@@ -151,8 +151,9 @@ static void pictures(int64_t app) {
     const ULONGLONG since = GetTickCount64();
     nb_stills_ask(h, t);
     for (int i = 0; i < 1000 && (error = nb_stills_poll(h, out)) < 0; ++i) Sleep(10);
-    fprintf(stderr, "still at %.2f: error %d, %.0fx%.0f at %.4f of %.3f, %d seeks in %llu ms, end %.3f\n", t, error, out[0],
-            out[1], out[2], out[3], stills(h)->player->request - first + 1, GetTickCount64() - since, stills(h)->end);
+    fprintf(stderr, "still at %.2f: error %d, %.0fx%.0f at %.4f of %.3f, %d seeks in %llu ms, last %.4f\n", t, error, out[0],
+            out[1], out[2], out[3], stills(h)->player->request - first + 1, GetTickCount64() - since,
+            stills(h)->ending ? stills(h)->ending->time : -2);
     if (error) diagnose(reinterpret_cast<int64_t>(stills(h)->player.get()));
     return error;
   };
@@ -190,6 +191,10 @@ static void pictures(int64_t app) {
     CHECK(!take(h, 0.5) && std::abs(out[2] - 0.5) < 0.05);
     nb_stills_copy(h, dot);
     CHECK(dot[2] < 80);
+    // Between the last picture and the end of the file, with another picture in hand.
+    CHECK(!take(h, 1.05));
+    nb_stills_copy(h, dot);
+    CHECK(dot[2] > 180);
     nb_stills_close(h);
   }
   h = nb_stills_open(app, path, int32_t(m), 8192, 0);

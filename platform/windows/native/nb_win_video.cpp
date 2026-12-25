@@ -6,12 +6,14 @@
 #include <mferror.h>
 #include <mfidl.h>
 #include <mfmediaengine.h>
+#include <mfreadwrite.h>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -92,6 +94,7 @@ class Notifications final : public IMFMediaEngineNotify {
 
 struct Player {
   Platform *platform = nullptr;
+  std::wstring url;
   int64_t app = 0;
   ComPtr<Notifications> events;
   ComPtr<IMFMediaEngine> engine;
@@ -156,6 +159,7 @@ static int64_t open_media(int64_t app, const wchar_t *src, int32_t length, bool 
   if (FAILED(api.start(MF_VERSION, MFSTARTUP_FULL))) return 0;
   v->remote = url.compare(0, 8, L"https://") == 0;
   v->platform = &api;
+  v->url = url;
   v->app = app;
   v->events.Attach(new Notifications());
   v->audio = audio;
@@ -411,6 +415,54 @@ extern "C" int32_t nb_video_place(int64_t h, uint32_t sid, uint32_t gen) {
 extern "C" void nb_video_close(int64_t h) { delete video(h); }
 
 namespace {
+// The pictures can end before the sound does. For a later time the Media Engine keeps the picture
+// that it had and does not say so. The file tells when its last picture starts.
+struct Ending {
+  std::atomic<bool> known{false};
+  double time = -1;
+};
+
+void find_ending(std::shared_ptr<Ending> out, std::wstring url, Platform *platform) {
+  const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+  HMODULE library = LoadLibraryExW(L"mfreadwrite.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  auto open = library ? resolve<decltype(&MFCreateSourceReaderFromURL)>(library, "MFCreateSourceReaderFromURL") : nullptr;
+  if (open && SUCCEEDED(platform->start(MF_VERSION, MFSTARTUP_FULL))) {
+    constexpr DWORD all = static_cast<DWORD>(MF_SOURCE_READER_ALL_STREAMS);
+    constexpr DWORD pictures = static_cast<DWORD>(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
+    constexpr DWORD whole = static_cast<DWORD>(MF_SOURCE_READER_MEDIASOURCE);
+    ComPtr<IMFSourceReader> reader;
+    PROPVARIANT length{};
+    if (SUCCEEDED(open(url.c_str(), nullptr, &reader)) && SUCCEEDED(reader->SetStreamSelection(all, FALSE)) &&
+        SUCCEEDED(reader->SetStreamSelection(pictures, TRUE)) &&
+        SUCCEEDED(reader->GetPresentationAttribute(whole, MF_PD_DURATION, &length)) && length.vt == VT_UI8) {
+      // Compressed samples from the key frame before `at` to the end, further back while there are none.
+      LONGLONG last = -1, back = 10000000;
+      PROPVARIANT at{};
+      at.vt = VT_I8;
+      at.hVal.QuadPart = static_cast<LONGLONG>(length.uhVal.QuadPart);
+      while (SUCCEEDED(reader->SetCurrentPosition(GUID{}, at))) {
+        for (;;) {
+          DWORD flags = 0;
+          LONGLONG time = 0;
+          ComPtr<IMFSample> sample;
+          if (FAILED(reader->ReadSample(pictures, 0, nullptr, &flags, &time, &sample)) ||
+              flags & (MF_SOURCE_READERF_ENDOFSTREAM | MF_SOURCE_READERF_ERROR)) break;
+          if (sample) last = (std::max)(last, time);
+        }
+        if (last >= 0 || !at.hVal.QuadPart) break;
+        at.hVal.QuadPart = (std::max)(0LL, at.hVal.QuadPart - back);
+        back *= 4;
+      }
+      // A little after its start, or rounding would name the picture before it.
+      if (last >= 0) out->time = double(last) / 1e7 + 0.0005;
+    }
+    reader.Reset();
+    platform->stop();
+  }
+  if (SUCCEEDED(com)) CoUninitialize();
+  out->known = true;
+}
+
 // Pictures without a player on the screen: a silent engine that never plays and one exact seek for
 // each time. The engine turns and scales while it draws into a texture of the wanted size.
 struct Stills {
@@ -418,43 +470,14 @@ struct Stills {
   UINT side = 0;
   ULONGLONG since = 0;
   UINT w = 0, h = 0;
-  // The pictures can end before the sound does. From there on the engine jumps to the end and has
-  // no new picture, so the first such time looks for the last one between lo and hi.
-  double lo = 0, hi = 0, step = 0, end = -1;
+  std::shared_ptr<Ending> ending;
+  std::vector<BYTE> rows;
 
   void seek(double t) {
     since = 0;
+    if (ending && ending->known && ending->time >= 0) t = (std::min)(t, ending->time);
     nb_video_seek(reinterpret_cast<int64_t>(player.get()), player->request + 1, t);
   }
-  // Whether another time has to be tried first.
-  bool search(double now, double duration) {
-    auto *v = player.get();
-    const double at = v->seeking_to, shown = double(v->pts) / 1e7;
-    if (end >= 0 || duration <= 0) return false;
-    const bool behind = v->engine->IsEnded() || now > at + 0.001 || at >= duration - 0.001;
-    if (hi > 0) {
-      (behind ? hi : lo) = at;
-    } else if (!behind) {
-      return false;
-    } else if (v->frame && at - shown < 0.15) {
-      end = shown;
-      return false;
-    } else {
-      lo = 0;
-      hi = at;
-      step = 0.04;
-    }
-    if (hi - lo < 0.005) {
-      end = lo;
-      hi = 0;
-      seek(end);
-    } else {
-      seek((std::max)(hi - step, (lo + hi) / 2));
-      step *= 4;
-    }
-    return true;
-  }
-  std::vector<BYTE> rows;
 
   int draw() {
     auto device = nb_win_surface_device(player->app);
@@ -496,9 +519,7 @@ extern "C" int64_t nb_stills_open(int64_t app, const wchar_t *src, int32_t lengt
 }
 
 extern "C" void nb_stills_ask(int64_t h, double t) {
-  auto *s = stills(h);
-  s->hi = 0;
-  s->seek(s->end >= 0 && t > s->end ? s->end : t);
+  stills(h)->seek(t);
 }
 
 extern "C" int32_t nb_stills_poll(int64_t h, double *out) {
@@ -513,13 +534,22 @@ extern "C" int32_t nb_stills_poll(int64_t h, double *out) {
     // The engine has no new picture for a time inside the last one or behind the end.
     if (v->in_flight != v->request || !v->events->seeked || v->engine->IsSeeking()) return -1;
     if (!s->since) s->since = GetTickCount64();
-    const bool jumped = s->hi > 0 && now[2] > v->seeking_to + 0.001;
-    if (!jumped && GetTickCount64() - s->since < 500) return -1;
+    if (GetTickCount64() - s->since < 500) return -1;
     v->completed = v->request;
     v->in_flight = 0;
   }
   if (!(now[0] > 0 && now[1] > 0)) return 5;
-  if (s->search(now[2], now[3])) return -1;
+  if (!v->frame) {
+    if (!s->ending) {
+      s->ending = std::make_shared<Ending>();
+      std::thread(find_ending, s->ending, v->url, v->platform).detach();
+    }
+    if (!s->ending->known) return -1;
+    if (s->ending->time >= 0 && v->seeking_to > s->ending->time) {
+      s->seek(s->ending->time);
+      return -1;
+    }
+  }
   const double scale = (std::min)(1.0, s->side / (std::max)(now[0], now[1]));
   s->w = (std::max)(1u, static_cast<UINT>(std::lround(now[0] * scale)));
   s->h = (std::max)(1u, static_cast<UINT>(std::lround(now[1] * scale)));

@@ -5,6 +5,7 @@ import {
   "z23cc/nativebit",
   "z23cc/nativebit/engine",
   "z23cc/nativebit/host",
+  "z23cc/nativebit/signal",
 }
 
 // Values
@@ -33,6 +34,8 @@ pub fn read_pasteboard_utf16((FixedArray[Byte], Int32) -> Int32) -> String
 pub fn read_pixel(Int64, Int32, Int32) -> @nativebit.Color
 
 pub fn save_png(Int64, Bytes) -> Bool
+
+pub fn stage_views(Int64, @signal.HostViews) -> Bool
 
 pub fn submit_packet(Int64, FixedArray[Byte]) -> @engine.SubmitResult
 

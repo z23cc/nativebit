@@ -115,7 +115,10 @@ fn Ui::color_track(
   })
   self.driver.bind_canvas(node, size => {
     let base = fixed.get()
-    color_pixels(size, (fx, fy) => {
+    color_pixels(size, slider?=if area { None } else { Some(vertical) }, (
+      fx,
+      fy,
+    ) => {
       let v = base.at(ch, if vertical { fy } else { fx })
       (if area { v.at(y, fy) } else { v }).to_color()
     })

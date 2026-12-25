@@ -2,16 +2,39 @@
 /// Composite straight bytes onto opaque checks before storing BGRA.
 fn color_pixels(
   size : @signal.CanvasSize,
+  slider? : Bool,
   sample : (Double, Double) -> @nb.Color,
 ) -> @engine.PixelBuffer {
-  let out = size.buffer()
+  paint_colors(size.buffer(), size.scale(), slider?, sample)
+}
+
+///|
+fn paint_colors(
+  out : @engine.PixelBuffer,
+  scale : Float,
+  slider? : Bool,
+  sample : (Double, Double) -> @nb.Color,
+) -> @engine.PixelBuffer {
   let w = out.width_px
   let h = out.height_px
-  let tile = (size.scale() * 5).round().to_int().max(1)
+  let tile = (scale * 5).round().to_int().max(1)
+  // Cache straight colours only. The checks still depend on both coordinates.
+  let line = match slider {
+    Some(true) =>
+      Array::makei(h, y => {
+        sample(0, 1.0 - y.to_double() / (h - 1).max(1).to_double())
+      })
+    Some(false) =>
+      Array::makei(w, x => sample(x.to_double() / (w - 1).max(1).to_double(), 1))
+    None => []
+  }
   for y = 0; y < h; y = y + 1 {
     let fy = 1.0 - y.to_double() / (h - 1).max(1).to_double()
     for x = 0; x < w; x = x + 1 {
-      let c = sample(x.to_double() / (w - 1).max(1).to_double(), fy)
+      let c = match slider {
+        Some(vertical) => line[if vertical { y } else { x }]
+        None => sample(x.to_double() / (w - 1).max(1).to_double(), fy)
+      }
       let a = c.a()
       let base = if (x / tile + y / tile) % 2 == 0 { 246 } else { 185 }
       let bg = base * (255 - a) + 127

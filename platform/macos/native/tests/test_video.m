@@ -93,7 +93,86 @@ static int still(int64_t h, double t) {
   return error;
 }
 
+static int64_t openStills(NSString *name, int32_t side, int32_t exact) {
+  unichar raw[1024];
+  NSString *path = [NSURL fileURLWithPath:name].path;
+  CHECK(path.length <= 1000);
+  [path getCharacters:raw range:NSMakeRange(0, path.length)];
+  const int64_t h = nb_stills_open(0, raw, (int32_t)path.length, side, exact);
+  CHECK(h);
+  return h;
+}
+
+// Stands in for the asset and the generator of a reader.
+@interface LateVideo : NSObject
+@property(nonatomic, copy) void (^loaded)(void);
+@property(nonatomic) int generated;
+@end
+@implementation LateVideo
+- (void)loadValuesAsynchronouslyForKeys:(NSArray *)keys completionHandler:(void (^)(void))done {
+  (void)keys;
+  self.loaded = done;
+}
+- (AVKeyValueStatus)statusOfValueForKey:(NSString *)key error:(NSError **)error {
+  (void)key; (void)error;
+  return AVKeyValueStatusLoaded;
+}
+- (NSArray *)tracks { return @[self]; }
+- (NSString *)mediaType { return @"vide"; }
+- (CMTimeRange)timeRange { return CMTimeRangeMake(kCMTimeZero, CMTimeMake(1, 1)); }
+- (CMTime)duration { return CMTimeMake(1, 1); }
+- (CGSize)naturalSize { return CGSizeMake(8, 8); }
+- (CGAffineTransform)preferredTransform { return CGAffineTransformIdentity; }
+- (void)cancelLoading {}
+- (void)cancelAllCGImageGeneration {}
+- (void)setMaximumSize:(CGSize)size { (void)size; }
+- (void)setRequestedTimeToleranceBefore:(CMTime)t { (void)t; }
+- (void)setRequestedTimeToleranceAfter:(CMTime)t { (void)t; }
+- (void)generateCGImagesAsynchronouslyForTimes:(NSArray *)times completionHandler:(id)done {
+  (void)times; (void)done;
+  self.generated++;
+}
+@end
+
+// The clip is on its side, has pixels twice as wide as high and only its last picture is red. Its
+// sound is a second longer.
+static void stillEdges(void) {
+  uint8_t dot[4 * 4 * 4];
+  for (int32_t exact = 0; exact < 2; exact++) {
+    for (int32_t side = 1; side < 3; side++) {
+      int64_t h = openStills(@"tests/video/end.mp4", side, exact);
+      for (int i = 0; i < 4; i++) {
+        CHECK(!still(h, (double[]){1, 1.5, 99, 0}[i]) && out[0] == 1 && out[1] == side && out[3] > 1.9);
+        nb_stills_copy(h, dot);
+        CHECK(dot[i < 3 ? 2 : 0] > 200 && dot[i < 3 ? 0 : 2] < 60 && dot[3] == 255);
+      }
+      nb_stills_close(h);
+      h = openStills(@"apps/catalog/sunrise.mp4", side, exact);
+      CHECK(!still(h, 99) && out[0] == side && out[1] == 1 && out[2] > 3.9);
+      nb_stills_close(h);
+    }
+  }
+  // Half of a red on black.
+  int64_t h = openStills(@"tests/video/clear.mov", 2, 1);
+  CHECK(!still(h, 0));
+  nb_stills_copy(h, dot);
+  CHECK(dot[2] > 80 && dot[2] < 200 && dot[0] < 40 && dot[3] == 255);
+  nb_stills_close(h);
+  for (int closed = 0; closed < 2; closed++) {
+    h = openStills(@"tests/video/end.mp4", 2, 1);
+    LateVideo *late = [LateVideo new];
+    [(__bridge id)(void *)(uintptr_t)h setValue:late forKey:@"asset"];
+    [(__bridge id)(void *)(uintptr_t)h setValue:late forKey:@"maker"];
+    nb_stills_ask(h, 0);
+    if (closed) nb_stills_close(h);
+    late.loaded();
+    CHECK(late.generated == !closed);
+    if (!closed) nb_stills_close(h);
+  }
+}
+
 static void stills(NSString *path) {
+  stillEdges();
   unichar raw[1024];
   CHECK(path.length <= 1000);
   [path getCharacters:raw range:NSMakeRange(0, path.length)];

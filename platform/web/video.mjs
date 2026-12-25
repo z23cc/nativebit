@@ -96,10 +96,10 @@ export function connectVideo(context) {
 
   // Pictures without a player: a silent element outside the page and one seek for each time.
   const stills = new Map();
-  function stills_open(src, side, exact) {
+  function stills_open(src, side) {
     const url = address(src, false), el = doc.createElement("video");
     if (!url || !el.canPlayType) return 0;
-    const s = { el, side, exact, want: 0, sent: false, settled: false, error: 0 };
+    const s = { el, side, want: 0, sent: false, settled: false, error: 0 };
     el.crossOrigin = "anonymous";
     el.muted = el.playsInline = true;
     el.preload = "auto";
@@ -116,9 +116,8 @@ export function connectVideo(context) {
     if (!s.sent) {
       s.sent = true;
       s.settled = false;
-      const to = Math.min(s.want, el.duration || s.want);
-      if (s.exact || !el.fastSeek) el.currentTime = to;
-      else el.fastSeek(to);
+      // Not fastSeek, which takes a key frame where the sound outlasts the pictures.
+      el.currentTime = Math.min(s.want, el.duration || s.want);
       return -1;
     }
     if (!s.settled || el.readyState < 2) return -1;
@@ -128,7 +127,7 @@ export function connectVideo(context) {
     const canvas = doc.createElement("canvas");
     s.width = canvas.width = Math.max(1, Math.round(w * scale));
     s.height = canvas.height = Math.max(1, Math.round(h * scale));
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    const ctx = canvas.getContext("2d", { alpha: false, willReadFrequently: true });
     try {
       ctx.drawImage(el, 0, 0, s.width, s.height);
       s.data = ctx.getImageData(0, 0, s.width, s.height).data;

@@ -160,6 +160,9 @@ priv struct PictureBoard {
   pictures : Array[Picture]
   works : Array[PictureWork]
   sizes : Array[SizeWatch]
+  /// The videos open for `video_stills`, and what waits for one to close.
+  mut stills : Int32
+  still_queue : Array[() -> Unit]
   /// The images of an app that shares no `ImageCache` between its windows.
   mut cache : ImageCache?
   mut effects : EffectTable?
@@ -185,6 +188,8 @@ fn SceneDriver::picture_board(self : SceneDriver) -> PictureBoard {
     pictures: [],
     works: [],
     sizes: [],
+    stills: 0,
+    still_queue: [],
     cache: None,
     effects: None,
     installed: d => d.adopt_pictures(),

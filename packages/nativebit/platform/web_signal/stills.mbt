@@ -1,5 +1,5 @@
 ///|
-fn stills_open(src : String, side : Int32, exact : Int32) -> Int32 = "host" "stills_open"
+fn stills_open(src : String, side : Int32) -> Int32 = "host" "stills_open"
 
 ///|
 fn stills_ask(h : Int32, t : Double) = "host" "stills_ask"
@@ -22,8 +22,8 @@ fn stills_close(h : Int32) = "host" "stills_close"
 pub fn web_stills() -> @signal.StillPort {
   {
     base: Page,
-    open: (_, src, side, exact) => {
-      let h = stills_open(src, side, if exact { 1 } else { 0 })
+    open: (_, src, side, _) => {
+      let h = stills_open(src, side)
       guard h != 0 else { return None }
       Some({
         ask: t => stills_ask(h, t),

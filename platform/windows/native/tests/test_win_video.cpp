@@ -164,7 +164,27 @@ static void pictures(int64_t app) {
   nb_stills_close(h);
   h = nb_stills_open(app, path, int32_t(n), 100, 0);
   CHECK(!take(h, 2) && out[0] == 100 && out[1] == 56);
+  // A seek the engine refuses costs one answer.
+  auto *player = stills(h)->player.get();
+  player->request++;
+  player->completed = player->request - 1;
+  player->target = std::nan("");
+  double sample[8]{};
+  const int refused = nb_video_sample(reinterpret_cast<int64_t>(player), sample);
+  CHECK(!refused || (player->completed == player->request && !player->in_flight));
+  if (refused) CHECK(!take(h, 1));
   nb_stills_close(h);
+  // The clip is on its side, has pixels twice as wide as high and only its last picture is red. Its
+  // sound is a second longer.
+  const DWORD m = GetFullPathNameW(L"tests/video/end.mp4", 32768, path, nullptr);
+  for (int side = 1; side < 3; ++side) {
+    h = nb_stills_open(app, path, int32_t(m), side, 0);
+    CHECK(h && !take(h, 1.5) && !take(h, 99) && out[0] == 1 && out[1] == side);
+    uint8_t dot[8]{};
+    nb_stills_copy(h, dot);
+    CHECK(dot[2] > 180 && dot[0] < 80 && dot[3] == 255);
+    nb_stills_close(h);
+  }
 }
 
 // A paused seek on a silent mono file must settle without any video ticks.

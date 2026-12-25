@@ -298,7 +298,11 @@ extern "C" int32_t nb_video_sample(int64_t h, double *out) {
     } else {
       v->frame = false;
       v->in_flight = v->request;
-      if (FAILED(e->SetCurrentTime(v->seeking_to))) return 1;
+      if (FAILED(e->SetCurrentTime(v->seeking_to))) {
+        v->completed = v->request;
+        v->in_flight = 0;
+        return 1;
+      }
     }
   }
   out[0] = w;
@@ -486,7 +490,8 @@ extern "C" int32_t nb_stills_poll(int64_t h, double *out) {
   v->frame = false;
   out[0] = s->w;
   out[1] = s->h;
-  out[2] = now[2];
+  // The time of the picture itself, which can be an older one.
+  out[2] = v->pts < 0 ? now[2] : double(v->pts) / 1e7;
   out[3] = now[3];
   return 0;
 }

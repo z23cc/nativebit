@@ -178,6 +178,29 @@ static void stills(){
   h=open("apps/catalog/sunrise.mp4",100,0);
   assert(!take(h,2)&&a[0]==100&&a[1]==56);
   nb_stills_close(h);
+  // The clip is on its side, has pixels twice as wide as high and only its last
+  // picture is red. Its sound is a second longer.
+  uint8_t dot[16];
+  auto color=[&](int red,int blue){
+    nb_stills_copy(h,dot);
+    fprintf(stderr,"still %gx%g at %g: %d %d %d %d\n",a[0],a[1],a[2],dot[0],dot[1],dot[2],dot[3]);
+    assert(abs(dot[2]-red)<60&&abs(dot[0]-blue)<60&&dot[3]==255);
+  };
+  for(int exact:{0,1})for(int side:{1,2}){
+    h=open("tests/video/end.mp4",side,exact);
+    for(double t:{1.,1.5,99.,0.}){
+      assert(!take(h,t)&&a[0]==1&&a[1]==side&&fabs(a[3]-2)<.1);
+      color(t?255:0,t?0:255);
+    }
+    nb_stills_close(h);
+    h=open("apps/catalog/sunrise.mp4",side,exact);
+    assert(!take(h,99)&&a[0]==side&&a[1]==1&&a[2]>3.9);
+    nb_stills_close(h);
+  }
+  // Half of a red on black.
+  h=open("tests/video/clear.mov",2,1);
+  assert(!take(h,0));color(127,0);
+  nb_stills_close(h);
   h=open("scripts/test_linux_media.sh",100,0);
   assert(take(h,0)==5);
   nb_stills_close(h);

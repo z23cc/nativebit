@@ -135,6 +135,83 @@ test "cancelling, the end of the scope and a host that never answers close the v
 }
 
 ///|
+test "at most four videos are open, and a waiting one starts its own time" {
+  let (d, root) = watch_fx()
+  let log = []
+  let ready : Array[String] = []
+  let port : @signal.StillPort = {
+    base: Page,
+    open: (_, src, _, _) => {
+      log.push("+" + src)
+      Some({
+        ask: _ => (),
+        poll: () => if ready.contains(src) { Some(still(0)) } else { None },
+        close: () => log.push("-" + src),
+      })
+    },
+  }
+  let got = []
+  let mut now = 0UL
+  let step = () => {
+    for _ in 0..<5 {
+      now += 20
+      watch_frame(d, now)
+    }
+  }
+  let cancels = ["1", "2", "3", "4", "5", "6", "7"].map(src => {
+    d.video_stills(root.scope(), port, src, [0], (_, s) => {
+      got.push(src + " " + seen(s))
+    })
+  })
+  step()
+  assert_eq(log, ["+1", "+2", "+3", "+4"])
+  now += 20000
+  // One that is cancelled while it waits takes no turn.
+  cancels[4]()
+  ready.push("2")
+  step()
+  step()
+  assert_eq(log[4:], ["-2", "+6"])
+  now += 15000
+  step()
+  step()
+  let late = "Media unavailable"
+  assert_eq(got, ["2 0", "1 \{late}", "3 \{late}", "4 \{late}"])
+  assert_eq(log[6:], ["-1", "-3", "-4", "+7"])
+  root.scope().dispose()
+  assert_eq(log[10:], ["-7", "-6"])
+}
+
+///|
+test "a port that ends the scope while it opens leaves nothing open" {
+  let (d, root) = watch_fx()
+  let log = []
+  let part = root.scope().child()
+  d.video_stills(
+    part,
+    {
+      base: Page,
+      open: (_, _, _, _) => {
+        part.dispose()
+        Some({
+          ask: _ => log.push("ask"),
+          poll: () => Some(still(0)),
+          close: () => log.push("close"),
+        })
+      },
+    },
+    "a.mp4",
+    [0],
+    (_, _) => log.push("answer"),
+  )
+  |> ignore
+  for i in 1..<6 {
+    watch_frame(d, i.to_uint64() * 20)
+  }
+  assert_eq(log, ["close"])
+}
+
+///|
 test "stills of a refused address and of no times" {
   let (d, root) = watch_fx()
   let video : FakeVideo = { log: [], answer: None, }

@@ -108,11 +108,12 @@ let cancel = driver.video_stills(
 )
 ```
 
-- 每个时间恰好回答一次，按传入的顺序逐张返回，函数返回之前不会回调。一次只解码一张，可以一次传很多时间。调用返回的函数或结束作用域即取消，之后不再回调。窗口隐藏时暂停，重新显示后继续。
-- `still.picture` 是不透明、已按拍摄方向转正、像素为正方形的 `@engine.PixelBuffer`，与[画布](images.md)、PDF 和截图使用同一类型。显示时在 `driver.canvas` 的回调里返回它，保存时用 `@vector.Bitmap::from_bytes(p.width_px, p.height_px, p.pixels).png()`。`longest_side` 限制长边，小视频不放大，上限为 8192。
-- `still.time` 是系统报告的画面时间，`still.duration` 是视频总长，未知时为 0。先取时间 0 即可得到总长，再计算其余的时间。
-- 默认允许返回附近的关键帧，长视频中更快。`exact=true` 返回该时刻的画面。Windows 总是返回准确画面，Chromium 也是，其他平台由系统选择附近的关键帧。
-- 负数按 0 处理，超过结尾返回最后一张。NaN 和无穷只让这一项返回 `LoadFailed`。
+- 每个时间恰好回答一次，按传入的顺序逐张返回，函数返回之前不会回调。一次只解码一张，可以一次传很多时间。每个窗口最多同时打开四个视频，其余的排队，30 秒的时限从各自第一次提问开始。调用返回的函数或结束作用域即取消，之后不再回调。窗口隐藏时暂停，重新显示后继续。
+- `still.picture` 是不透明、已按拍摄方向转正、像素为正方形的 `@engine.PixelBuffer`，与[画布](images.md)、PDF 和截图使用同一类型。显示时在 `driver.canvas` 的回调里返回它，保存时用 `@vector.Bitmap::from_bytes(p.width_px, p.height_px, p.pixels).png()`。`longest_side` 限制长边，短边按比例取整且至少为 1，小视频不放大，上限为 8192。带透明度的视频画在黑色上。
+- `still.time` 是系统报告的画面时间，Windows 偶尔没有新画面时返回上一张，时间也是那一张的。
+- `still.duration` 是视频总长，未知时为 0。先取时间 0 即可得到总长，再计算其余的时间。
+- 默认允许返回附近的关键帧，长视频中更快。`exact=true` 返回该时刻的画面。Windows 和 Web 总是返回准确画面，macOS 和 Linux 由系统选择附近的关键帧。
+- 负数按 0 处理。画面结束时或之后的时间都返回最后一张，声音更长时也一样。NaN 和无穷只让这一项返回 `LoadFailed`。
 - 每一项各自报告 `MediaError`。只有声音的文件报告 `UnsupportedFormat` 或 `LoadFailed`。连续 30 秒没有回答时，这一项和剩下的都报告 `Network`。Web 跨域地址未允许匿名 CORS 时报告 `LoadFailed`。
 
 macOS 使用 AVAssetImageGenerator。Linux 使用不含声音的暂停 playbin，缺少 videoflip 插件时不转正。Windows 使用静音的 Media Engine，在界面线程读回一张缩好的画面。三个桌面宿主和两种浏览器引擎的测试使用同一段视频，未验证远程地址。

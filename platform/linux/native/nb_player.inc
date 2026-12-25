@@ -58,7 +58,8 @@ struct Picture {
     g_object_ref_sink(sink);
     std::string want="video/x-raw,format=BGRA,pixel-aspect-ratio=1/1";
     if(side){
-      auto range="=[1,"+std::to_string(side)+"]";
+      // A very small picture would lose its shape here, so the copy scales that one.
+      auto range="=[1,"+std::to_string(std::max(side,64))+"]";
       want+=",width"+range+",height"+range;
       if(auto turn=gst().gst_element_factory_make("videoflip",nullptr)){
         g_object_set(turn,"video-direction",8,nullptr);
@@ -129,7 +130,8 @@ struct Player {
       auto ns=int64_t(std::min(9e9,target)*1e9);
       picture.drop();
       seeking=next?next:-1; next=0;target=-1;ended=false;
-      if(!gst().gst_element_seek(player,rate,3,flags,1,ns,0,-1)){failure=5;wake();}
+      bool back=rate<0;
+      if(!gst().gst_element_seek(player,rate,3,flags,1,back?0:ns,back,back?ns:-1)){failure=5;wake();}
     }
   }
   // With a longest side the pictures are upright and no sound is decoded.
@@ -235,52 +237,70 @@ namespace media {
 // Pictures without a player: a paused pipeline and one seek for each time.
 struct Stills {
   Player p{0};
-  double at=0,back=0,duration=0;
-  int n=0;
-  void seek(double t){at=t;p.target=t;p.next=++n;p.apply();}
+  double at=0,duration=0,end=0; // The pictures can end before the sound does.
+  int n=0,side=0,w=0,h=0,stride=0;
+  bool exact=false,asked=false,last=false;
+  // The first picture of a backward seek is the last one there is.
+  void seek(double t,bool back){
+    p.rate=back?-1:1;p.flags=back||exact?3:1|4|32|64; // Else the key unit nearest to the time.
+    last=back;p.target=t;p.next=++n;p.apply();
+    // A file that cannot go backward keeps its other times.
+    if(back&&p.failure){p.failure=p.seeking=0;p.completed=n;}
+  }
   int poll(){
     if(p.failure)return p.failure;
     if(!p.prepared||p.completed!=n)return -1;
     int64_t ns=0;
-    if(!back){
+    if(asked){
+      asked=false;
       if(gst().gst_element_query_duration(p.player,3,&ns)&&ns>0)duration=ns/1e9;
-      back=.05;
-      seek(duration>0?std::min(at,duration):at);
+      bool back=duration>0&&at>0&&(!end||at>=end);
+      seek(back?duration:at,back);
       return -1;
     }
     if(!p.picture.pull())return 5;
-    if(p.picture.sample)return 0;
-    // The end has no picture of its own, nor has sound that goes on alone.
-    if(at<=0)return 1;
-    seek(std::max(0.,at-back));back*=2;
-    return -1;
+    if(last&&!end){
+      end=p.picture.sample&&gst().gst_element_query_position(p.player,3,&ns)&&ns>0?ns/1e9:duration;
+      if(at<end){seek(at,false);return -1;}
+    }
+    return p.picture.sample?0:last||duration<=0?5:(seek(duration,true),-1);
   }
 };
 static Stills *stills(int64_t h){return reinterpret_cast<Stills*>(h);}
 }
 extern "C" int64_t nb_stills_open(int64_t,const uint16_t *s,int n,int side,int exact){
   auto v=new media::Stills;
-  // Flush, then the key unit nearest to the time.
-  if(!exact)v->p.flags=1|4|32|64;
+  v->side=side;v->exact=exact;
   v->p.open(utf8(s,n),true,side);
   return int64_t(v);
 }
 extern "C" void nb_stills_ask(int64_t h,double t){
-  auto v=media::stills(h);v->at=t;v->back=0;
+  auto v=media::stills(h);v->at=t;v->asked=true;
 }
 extern "C" int nb_stills_poll(int64_t h,double *out){
   auto v=media::stills(h);
-  int error=v->poll(),stride=0;
-  if(error)return error;
-  if(!v->p.picture.rows(stride))return 5;
+  if(int error=v->poll())return error;
+  auto &f=v->p.picture;
+  if(!f.rows(v->stride))return 5;
   int64_t ns=0;
   media::gst().gst_element_query_position(v->p.player,3,&ns);
-  out[0]=v->p.picture.w;out[1]=v->p.picture.h;out[2]=ns/1e9;out[3]=v->duration;
+  double scale=std::min(1.,double(v->side)/std::max(f.w,f.h));
+  out[0]=v->w=std::max(1l,lround(f.w*scale));out[1]=v->h=std::max(1l,lround(f.h*scale));
+  out[2]=ns/1e9;out[3]=v->duration;
   return 0;
 }
+// Each pixel is the mean of what it covers, on black.
 extern "C" void nb_stills_copy(int64_t h,uint8_t *out){
-  auto &f=media::stills(h)->p.picture;
-  size_t stride=f.h>1?(f.pixels.size()-f.w*4)/(f.h-1):0;
-  for(int y=0;y<f.h;++y)memcpy(out+size_t(y)*f.w*4,f.pixels.data()+y*stride,f.w*4);
+  auto &v=*media::stills(h);
+  auto &f=v.p.picture;
+  for(int64_t y=0;y<v.h;++y)for(int64_t x=0;x<v.w;++x,out+=4){
+    unsigned sum[3]{},n=0;
+    for(auto j=y*f.h/v.h;j<(y+1)*f.h/v.h;++j)for(auto i=x*f.w/v.w;i<(x+1)*f.w/v.w;++i,++n){
+      auto from=&f.pixels[size_t(j)*v.stride+i*4];
+      for(int c=0;c<3;++c)sum[c]+=from[c]*from[3]/255;
+    }
+    for(int c=0;c<3;++c)out[c]=uint8_t(sum[c]/n);
+    out[3]=255;
+  }
 }
 extern "C" void nb_stills_close(int64_t h){delete media::stills(h);}

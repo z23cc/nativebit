@@ -10,7 +10,10 @@ const root = new URL("../../", import.meta.url);
 execFileSync("moon", ["build", "--target", "wasm-gc", "--release", "--strip", "tests/video_web"],
   { cwd: fileURLToPath(root), stdio: "inherit" });
 const wasm = await readFile(new URL("_build/wasm-gc/release/build/z23cc/nativebit_tests/video_web/video_web.wasm", root));
-const clip = await readFile(new URL("apps/catalog/sunrise.mp4", root));
+const clips = new Map();
+for (const path of ["apps/catalog/sunrise.mp4", "tests/video/end.mp4", "tests/video/clear.webm"]) {
+  clips.set(path.slice(path.lastIndexOf("/")), await readFile(new URL(path, root)));
+}
 const modules = new Map();
 // Every module of the renderer, so that one it imports later is not missing here.
 const renderer = (await readdir(new URL("platform/web/js/", root))).filter(name => /^nb_.*\.mjs$/.test(name));
@@ -26,14 +29,15 @@ function serve(req, res) {
   if (modules.has(path)) return res.writeHead(200, { "Content-Type": "text/javascript" }).end(modules.get(path));
   // Redirect to a second loopback port. The adapter rejects direct foreign HTTP URLs.
   if (path === "/deny") return res.writeHead(302, { Location: origin(other) + "/sunrise.mp4" }).end();
-  if (path !== "/sunrise.mp4") return res.writeHead(404).end();
+  const clip = clips.get(path);
+  if (!clip) return res.writeHead(404).end();
   if (req.socket.localPort === other.address().port) denied++;
   const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? "");
   const start = range ? Number(range[1]) : 0;
   const end = Math.min(clip.length - 1, Number(range?.[2] || clip.length - 1));
   if (start > end) return res.writeHead(416, { "Content-Range": "bytes */" + clip.length }).end();
   if (range) res.setHeader("Content-Range", `bytes ${start}-${end}/${clip.length}`);
-  res.writeHead(range ? 206 : 200, { "Accept-Ranges": "bytes", "Content-Type": "video/mp4",
+  res.writeHead(range ? 206 : 200, { "Accept-Ranges": "bytes", "Content-Type": "video/" + path.split(".")[1],
     "Content-Length": end - start + 1, "Cache-Control": "no-store" }).end(clip.subarray(start, end + 1));
 }
 const origin = server => "http://127.0.0.1:" + server.address().port;
@@ -151,6 +155,19 @@ async function run(type) {
         app.take("/sunrise.mp4", 100);
         await until("small stills", () => app.taken() === 3);
         check(app.still(0, 0) === 100 && app.still(0, 1) === 56, "small still size");
+        // On its side, pixels twice as wide as high, only the last picture red, a second more sound.
+        for (const side of [1, 2]) {
+          app.take("/end.mp4", side);
+          await until("the last still", () => app.taken() === 3);
+          check([0, 1, 2].every(i => app.still(i, 0) === 1 && app.still(i, 1) === side), "a tiny still");
+          check([1, 2].every(i => color(i, 0, 0)[0] > 200 && color(i, 0, 0)[2] < 60), "last still " + color(2, 0, 0));
+        }
+        if (document.createElement("video").canPlayType("video/webm; codecs=vp9")) {
+          app.take("/clear.webm", 64);
+          await until("transparent stills", () => app.taken() === 3);
+          const [r, g, b, a] = color(0, 160, 90);
+          check(app.still(0, 0) === 64 && r > 80 && g < 40 && b < 40 && a === 255, "transparent " + [r, g, b, a]);
+        }
         app.take("/deny", 100);
         await until("foreign stills", () => app.taken() === 3, true);
         check(app.still(0, 0) === -1 && app.still(2, 0) === -1, "a foreign still");

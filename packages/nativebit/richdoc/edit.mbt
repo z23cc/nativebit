@@ -419,7 +419,8 @@ priv struct Blocks {
   /// some edits for the others.
   index : Map[UInt64, Int32]
   mut numbered : Int32
-  outlines : Map[Int32, Array[OutlineLevel]]
+  /// The levels before every 64th block that a read went over, until the next edit.
+  mut outlines : Map[Int32, Array[OutlineLevel]]
   /// The table of each cell, with its row and its column there.
   cells : Map[UInt64, (UInt64, Int32, Int32)]
 }
@@ -936,7 +937,10 @@ fn Blocks::splice(
   come : Array[Block],
 ) -> Unit {
   let list = self.list
-  self.outlines.clear()
+  // `clear` would go over all the room of a large map again with each edit.
+  if !self.outlines.is_empty() {
+    self.outlines = Map([])
+  }
   let grow = come.length() - gone.length()
   for block in gone {
     self.index.remove(block.id)

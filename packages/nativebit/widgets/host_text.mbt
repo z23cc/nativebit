@@ -69,12 +69,14 @@ fn HostLog::carry(
   guard at < self.end() else { return runs }
   let lost : Map[Int32, Map[UInt64, Unit]] = Map([])
   let changes : Map[UInt64, Array[Int32]] = Map([])
+  // Only a run of a selection over blocks can be a tied one, now or after a step.
+  let is_over = runs.any(run => run.over)
   for i in (at - self.start)..<self.steps.length() {
     let (edit, kept) = self.steps[i]
     // A tied run disappears with its cell. Finding a neighbouring cell
     // separately for every such run would scan the whole table each time.
     for block in edit.removed.blocks {
-      guard block.body is Table(table) else { continue }
+      guard is_over && block.body is Table(table) else { continue }
       let cells = lost.get_or_init(i, () => Map([]))
       for r, _ in table.rows {
         for c, _ in table.columns {

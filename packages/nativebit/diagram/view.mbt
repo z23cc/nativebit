@@ -123,12 +123,14 @@ fn in_english(said : Said) -> String {
       "Git graph, \{commits} commits, \{branches} branches"
     Quadrant(points~) => "Quadrant chart, \{points} points"
     Xy(series~, points~) => "XY chart, \{series} rows, \{points} points"
-    Sankey(nodes~, links~) => "Sankey diagram, \{nodes} nodes, \{links} links"
-    Blocks(blocks~, links~) => "Block diagram, \{blocks} blocks, \{links} links"
+    Sankey(nodes~, links~) =>
+      "Sankey diagram, \{count(nodes, "node", "nodes")}, \{count(links, "link", "links")}"
+    Blocks(blocks~, links~) =>
+      "Block diagram, \{count(blocks, "block", "blocks")}, \{count(links, "link", "links")}"
     Requirements(items~, relations~) =>
-      "Requirement diagram, \{items} items, \{relations} relations"
+      "Requirement diagram, \{count(items, "item", "items")}, \{count(relations, "relation", "relations")}"
     C4(elements~, relations~) =>
-      "C4 diagram, \{elements} elements, \{relations} relations"
+      "C4 diagram, \{count(elements, "element", "elements")}, \{count(relations, "relation", "relations")}"
     Dated(name, from, to) =>
       if to == "" {
         "\{name}, \{from}"

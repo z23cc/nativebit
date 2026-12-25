@@ -62,6 +62,8 @@ priv struct Edge {
 ///|
 priv struct Graph {
   mut flow : Flow
+  mut title : String
+  c4_names : Array[(String, String)]
   styles : Styles
   tables : Map[Int32, Table]
   nodes : Array[Node]
@@ -79,6 +81,8 @@ fn Graph::new() -> Graph {
     styles: Styles::new(),
     tables: Map([]),
     flow: Down,
+    title: "",
+    c4_names: [],
     nodes: [],
     edges: [],
     index: Map([]),

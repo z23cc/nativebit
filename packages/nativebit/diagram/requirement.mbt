@@ -257,6 +257,7 @@ fn read_requirements(r : Reader) -> Graph raise Refused {
       r.blanks()
       let t = bare(r.statement())
       guard t.length() <= max_label else { raise Refused }
+      g.title = t
       continue
     }
     if low == "direction" && is_blank(r.peek()) {

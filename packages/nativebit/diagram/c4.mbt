@@ -207,6 +207,32 @@ fn c4_apply_ink(
 }
 
 ///|
+fn c4_one_line(s : String) -> String {
+  s.split("\n").map(p => p.trim().to_owned()).filter(p => p != "").join(" ")
+}
+
+///|
+fn c4_set_spoken(
+  g : Graph,
+  idx : Int32,
+  label : String,
+  extra : String,
+  descr : String,
+) -> Unit {
+  let short = c4_one_line(label)
+  let head = if extra != "" {
+    "\{short} [\{c4_one_line(extra)}]"
+  } else {
+    short
+  }
+  let full = if descr != "" { "\{head}, \{c4_one_line(descr)}" } else { head }
+  while g.c4_names.length() <= idx {
+    g.c4_names.push(("", ""))
+  }
+  g.c4_names[idx] = (short, full)
+}
+
+///|
 fn read_c4(r : Reader) -> Graph raise Refused {
   guard c4_header_of(r) is Some(header) else { raise Refused }
   r.at += header.length()
@@ -237,6 +263,9 @@ fn read_c4(r : Reader) -> Graph raise Refused {
       r.blanks()
       let text = bare(r.statement())
       guard text.length() <= max_label else { raise Refused }
+      if word == "title" {
+        g.title = text
+      }
       continue
     }
     if word == "direction" && is_blank(r.peek()) {
@@ -278,6 +307,7 @@ fn read_c4(r : Reader) -> Graph raise Refused {
       let idx = g.mention(bound_id)
       g.nodes[idx].group = true
       g.nodes[idx].label = title
+      c4_set_spoken(g, idx, label, ty, descr)
       if named.get("link") is Some(url) &&
         c4_parse_link(url, label) is Some(lnk) {
         g.styles.urls[bound_id] = lnk
@@ -322,6 +352,7 @@ fn read_c4(r : Reader) -> Graph raise Refused {
       let idx = g.mention(elem_id)
       guard !g.nodes[idx].group else { raise Refused }
       g.nodes[idx].label = card_text
+      c4_set_spoken(g, idx, label, techn, descr)
       let explicit_shape = match named.get("shape") {
         Some(s) => Some(s)
         None => named.get("sprite")

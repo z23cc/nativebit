@@ -489,7 +489,7 @@ test "block-beta renders grid, dispatches click links by keyboard, and refuses 1
     assert_true(p.text(label) is Some(_), msg=label)
   }
   let names = p.names()
-  assert_true(names.contains("Block diagram, 4 blocks, 1 links"))
+  assert_true(names.contains("Block diagram, 4 blocks, 1 link"))
   assert_true(names.contains("Portal → Backend"))
   let ids = p.link_ids()
   assert_eq(ids.length(), 1)
@@ -517,7 +517,7 @@ test "requirementDiagram renders boxes and relationships and speaks item summari
     assert_true(p.text(label) is Some(_), msg=label)
   }
   let names = p.names()
-  assert_true(names.contains("Requirement diagram, 2 items, 1 relations"))
+  assert_true(names.contains("Requirement diagram, 2 items, 1 relation"))
   assert_true(
     names.any(s => {
       s.contains("Auth") &&
@@ -531,15 +531,22 @@ test "requirementDiagram renders boxes and relationships and speaks item summari
 }
 
 ///|
-test "C4 renders boundaries, dispatches $link by keyboard, and speaks element counts" {
-  let code = "C4Container\nSystem_Boundary(s, \"Shop\") {\nContainer(web, \"Storefront\", \"MoonBit\", \"Catalog\", $link=\"https://example.org/shop\")\nContainerDb(db, \"Orders\", \"SQLite\")\n}\nPerson_Ext(u, \"Guest\")\nRel(u, web, \"Browses\", \"HTTPS\")\nRel(web, db, \"Queries\", \"SQL\")"
+test "C4 renders title and boundaries, dispatches $link by keyboard, and speaks concise element names" {
+  let code = "C4Container\ntitle Online shop architecture\nSystem_Boundary(s, \"Shop\") {\nContainer(web, \"Storefront\", \"MoonBit\", \"Catalog\", $link=\"https://example.org/shop\")\nContainerDb(db, \"Orders\", \"SQLite\")\n}\nPerson_Ext(u, \"Guest\", \"Browses<br/>items\")\nRel(u, web, \"Browses\", \"HTTPS\")\nRel(web, db, \"Queries\", \"SQL\")"
   let sent = []
   let fence = Some(@diagram.markdown(on_link=l => sent.push(l)))
   let p = page(Markdown("```mermaid\n" + code + "\n```"), fence~)
+  assert_true(p.text("Online shop architecture") is Some(_))
   assert_true(p.text("Shop [System]") is Some(_))
   assert_true(p.text("Browses\n[HTTPS]") is Some(_))
   let names = p.names()
   assert_true(names.contains("C4 diagram, 3 elements, 2 relations"))
+  assert_true(
+    names.contains("Guest, Browses items → Storefront: Browses [HTTPS]"),
+  )
+  assert_true(
+    names.contains("Storefront [MoonBit], Catalog → Orders: Queries [SQL]"),
+  )
   let ids = p.link_ids()
   assert_eq(ids.length(), 1)
   let id = p

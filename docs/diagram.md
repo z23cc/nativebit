@@ -272,7 +272,7 @@ Git 图按方向长：`LR` 向右、`TB` 向下、`RL`、`BT` 反着来。每个
 
 | 类别 | 写法 |
 |---|---|
-| 开头与方向 | `requirementDiagram`，可写 `direction TB`、`BT`、`LR`、`RL` |
+| 开头与方向 | `requirementDiagram`，可写 `title 标题` 与 `direction TB`、`BT`、`LR`、`RL` |
 | 需求与元素 | `requirement`、`functionalRequirement`、`interfaceRequirement`、`performanceRequirement`、`physicalRequirement`、`designConstraint`（含 `id`、`text`、`risk`、`verifymethod`）和 `element`（含 `type`、`docref`），名称可加双引号 |
 | 关系与配色 | `甲 - satisfies -> 乙` 或 `乙 <- copies - 甲`，关系有 `contains`、`copies`、`derives`、`satisfies`、`verifies`、`refines`、`traces`；可用 `:::`、`classDef`、`class` 和 `style` 配色 |
 
@@ -282,7 +282,7 @@ Git 图按方向长：`LR` 向右、`TB` 向下、`RL`、`BT` 反着来。每个
 
 | 类别 | 写法 |
 |---|---|
-| 开头 | `C4Context`、`C4Container`、`C4Component`、`C4Dynamic`、`C4Deployment` |
+| 开头 | `C4Context`、`C4Container`、`C4Component`、`C4Dynamic`、`C4Deployment`，可写 `title 标题` |
 | 角色与元素 | `Person`、`System`、`Container`、`Component`，以及 `Db`（圆柱）、`Queue`（横置队列）和 `_Ext`（外部虚线框）组合；支持位置参数与 `$techn`、`$descr`、`$shape`、`$link` 等具名参数 |
 | 边界与部署 | `Enterprise_Boundary`、`System_Boundary`、`Container_Boundary`、`Boundary`、`Deployment_Node`、`Node`、`Node_L`、`Node_R`，以 `{ … }` 嵌套 |
 | 关系与样式 | `Rel`、`BiRel`、`Rel_Back`、`Rel_U`、`Rel_D`、`Rel_L`、`Rel_R`、`Rel_Neighbor`、`RelIndex`；`C4Dynamic` 自动为关系按序编号；`UpdateElementStyle`、`UpdateRelStyle` 可指定配色，`UpdateLayoutConfig` 读过不用 |

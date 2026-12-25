@@ -183,3 +183,134 @@ test "block-beta refuses 10000 columns, 1 MB source, and malformed structures" {
   assert_false(block_refused(ok_nodes))
   assert_true(block_refused(ok_nodes + " n500"))
 }
+
+///|
+fn check_block_routes_clean(source : String) -> Unit raise {
+  let b = block_of(source) catch { _ => fail("refused: " + source) }
+  let d = b.diagram(in_english)
+  let sizes = d.texts.map(guess_size)
+  let placed = (d.place)(sizes) catch { _ => fail("place refused: " + source) }
+  // Map drawn box slot k -> block index in b.blocks.
+  let layers : Array[(Int32, Int32)] = []
+  for i in 1..<b.blocks.length() {
+    let blk = b.blocks[i]
+    guard !(blk.kind is Space) else { continue }
+    let depth = if blk.kind is Composite(_, _) {
+      let mut dep = 0
+      let mut at = blk.parent
+      while at > 0 {
+        dep += 1
+        at = b.blocks[at].parent
+      }
+      dep
+    } else {
+      max_depth + 1
+    }
+    layers.push((depth, i))
+  }
+  layers.sort()
+  // Check edge labels (those after layers.length()) do not meet any leaf block.
+  for t in layers.length()..<placed.middles.length() {
+    let (lw, lh) = sizes[t]
+    guard lw > 0.0 && lh > 0.0 else { continue }
+    let (mx, my) = placed.middles[t]
+    let lbox = Box::{ x: mx - lw / 2.0, y: my - lh / 2.0, w: lw, h: lh, }
+    for k, pair in layers {
+      if !(b.blocks[pair.1].kind is Composite(_, _)) {
+        assert_false(
+          lbox.meets(placed.boxes[k]),
+          msg="edge label '\{d.texts[t].text}' meets leaf block '\{b.blocks[pair.1].id}' in:\n" +
+            source,
+        )
+      }
+    }
+  }
+  let palette = @widgets.Palette::light()
+  let saved = b.edges.copy()
+  let mut pills = 0
+  let mut t_cursor = layers.length()
+  for e in saved {
+    if !(e.pen is Hidden) && e.label != "" {
+      if sizes[t_cursor].0 > 0.0 {
+        pills += 1
+      }
+      t_cursor += 1
+    }
+  }
+  for j in 0..<b.edges.length() {
+    b.edges[j] = { ..saved[j], pen: Hidden, }
+  }
+  let base_strokes = (placed.strokes)(palette)
+  let outlines_len = base_strokes.length() - pills
+  for ei, e in saved {
+    guard !(e.pen is Hidden) else { continue }
+    for j in 0..<b.edges.length() {
+      b.edges[j] = if j == ei { saved[j] } else { { ..saved[j], pen: Hidden, } }
+    }
+    let all_s = (placed.strokes)(palette)
+    let edge_s = all_s[outlines_len:all_s.length() - pills]
+    for stroke in edge_s {
+      let steps = (stroke.length() / 2.0).to_int().max(1)
+      for s in 0..<=steps {
+        let (px, py) = stroke.point_at(s.to_double() / steps.to_double())
+        assert_true(
+          px >= -0.5 &&
+          py >= -0.5 &&
+          px <= placed.width + 0.5 &&
+          py <= placed.height + 0.5,
+          msg="route point (\{px}, \{py}) outside \{placed.width}x\{placed.height} in:\n" +
+            source,
+        )
+        for k, pair in layers {
+          let m = pair.1
+          guard m != e.from &&
+            m != e.to &&
+            !b.is_within(e.from, m) &&
+            !b.is_within(e.to, m) &&
+            !b.is_within(m, e.from) &&
+            !b.is_within(m, e.to) else {
+            continue
+          }
+          let bx = placed.boxes[k]
+          if bx.w > 2.0 && bx.h > 2.0 {
+            assert_false(
+              px > bx.x + 1.0 &&
+              px < bx.x + bx.w - 1.0 &&
+              py > bx.y + 1.0 &&
+              py < bx.y + bx.h - 1.0,
+              msg="link \{b.blocks[e.from].id} -> \{b.blocks[e.to].id} hits block '\{b.blocks[m].id}' at (\{px}, \{py}) in:\n" +
+                source,
+            )
+          }
+        }
+      }
+    }
+  }
+  for j in 0..<b.edges.length() {
+    b.edges[j] = saved[j]
+  }
+}
+
+///|
+test "block links avoid other blocks and edge labels avoid leaf blocks" {
+  let extra = [
+    "block-beta\n  columns 3\n  Left Mid Right\n  Left -- \"jump\" --> Right", "block-beta\n  columns 3\n  space A((\"a\")) space\n  M[\"A wide one in the middle of the row\"]:3\n  space B((\"b\")) space\n  A --> B",
+    "block-beta\n  columns 3\n  A B C\n  D E F\n  A -- \"diag\" --> F",
+  ]
+  for i, code in block_real_examples {
+    check_block_routes_clean(code) catch {
+      err => fail("example \{i + 1} failed: \{err}")
+    }
+  }
+  for code in extra {
+    check_block_routes_clean(code)
+  }
+}
+
+///|
+test "later label colons or class suffixes preserve earlier block span" {
+  let placed = check_block_layout(
+    "block-beta\n  columns 3\n  a:2 b\n  a[\"x: y\"]:::hot --> b\n  classDef hot fill:#fee",
+  )
+  assert_true(placed.boxes[0].w > placed.boxes[1].w * 1.9)
+}

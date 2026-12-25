@@ -309,9 +309,13 @@ fn Graph::diagram(
   kind~ : String = "",
 ) -> Diagram {
   let { nodes, edges, notes, .. } = self
-  let names = nodes.map(node => {
+  let names = nodes.mapi((i, node) => {
     if node.shape is Mark(word) {
       say(Mark(word))
+    } else if kind == "c4" &&
+      i < self.c4_names.length() &&
+      self.c4_names[i].0 != "" {
+      self.c4_names[i].0
     } else {
       node.label
     }
@@ -333,9 +337,10 @@ fn Graph::diagram(
       said[from].push({ node: names[to], label, way: To, })
       continue
     }
+    let spoken_label = if kind == "c4" { c4_one_line(label) } else { label }
     let way = edge.way()
     let add = (at : Int32, other : Int32) => {
-      said[at].push({ node: names[other], label, way, })
+      said[at].push({ node: names[other], label: spoken_label, way, })
     }
     if !(way is To && end is Plain) {
       add(from, to)
@@ -345,7 +350,13 @@ fn Graph::diagram(
     }
   }
   let texts : Array[Label] = nodes.mapi((i, node) => {
-    let name = self.tables.get(i).map_or(names[i], t => t.describe(names[i]))
+    let name = if kind == "c4" &&
+      i < self.c4_names.length() &&
+      self.c4_names[i].1 != "" {
+      self.c4_names[i].1
+    } else {
+      self.tables.get(i).map_or(names[i], t => t.describe(names[i]))
+    }
     let said = say(Node(name, said[i]))
     if node.group {
       {
@@ -396,6 +407,12 @@ fn Graph::diagram(
     }
   }
   let grids = self.cells(texts)
+  let title_at = if self.title != "" {
+    texts.push(chart_title(self.title))
+    texts.length() - 1
+  } else {
+    -1
+  }
   let place = (sizes : Array[(Double, Double)]) => {
     let items : Array[Item] = nodes.mapi((i, node) => {
       let { parent, group, flow, shape, .. } = node
@@ -435,11 +452,35 @@ fn Graph::diagram(
       let side = if left { -1 } else { 1 }
       links.push({ from: i, to: i, side, width: w + 16, height: h + 10, })
     }
-    let { width, height, boxes, routes, } = lay_out(
+    let { width: raw_w, height: raw_h, boxes, routes, } = lay_out(
       items,
       links,
       flow=self.flow,
     )
+    let (width, height) = if title_at >= 0 {
+      let (tw, th) = sizes[title_at]
+      let w = raw_w.max(tw + 8.0)
+      let dy = th + 12.0
+      let dx = (w - raw_w) / 2.0
+      for i, b in boxes {
+        boxes[i] = { ..b, x: b.x + dx, y: b.y + dy, }
+      }
+      for i, r in routes {
+        let (lx, ly) = r.label
+        routes[i] = {
+          label: (lx + dx, ly + dy),
+          curves: r.curves.map(c => {
+            a: (c.a.0 + dx, c.a.1 + dy),
+            b: (c.b.0 + dx, c.b.1 + dy),
+            c: (c.c.0 + dx, c.c.1 + dy),
+            d: (c.d.0 + dx, c.d.1 + dy),
+          }),
+        }
+      }
+      (w, raw_h + dy)
+    } else {
+      (raw_w, raw_h)
+    }
     let middles = boxes.mapi((i, b) => {
       let y = if nodes[i].group {
         b.y + title_top + sizes[i].1 / 2
@@ -469,6 +510,9 @@ fn Graph::diagram(
       let b = boxes[i]
       middles[i] = (b.x + b.w / 2, b.y + 7 + sizes[i].1 / 2)
       grid.place(b, sizes, middles, rules)
+    }
+    if title_at >= 0 {
+      middles.push((width / 2.0, 2.0 + sizes[title_at].1 / 2.0))
     }
     let strokes = (p : @widgets.Palette) => {
       let out = rules.map(c => c.stroke(1, p.border))

@@ -1498,6 +1498,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Docs, 2025-01-21 to 2025-01-28
       #|Go upstairs: score 3 (Me, Cat)
       #|Orders → Web shop: 3. Accepted
+      #|Block diagram, 5 blocks, 1 link
       #|Card network
       #|Authorizes charges
       #|Check → Approve, → Clean: fails
@@ -1505,7 +1506,7 @@ test "only application text remains in Latin script across the catalog" {
       #|packet-beta
       #|0-15: "Source Port"
       #|the color of its link a^2 + b^2
-      #|Block diagram, 5 blocks, 1 links
+      #|Card network, Authorizes charges
       #|Design, 2025-01-06 to 2025-01-10
       #|Gantt chart, 2 sections, 4 tasks
       #|Git graph, 3 commits, 2 branches
@@ -1526,6 +1527,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Text: Confirm payment in two seconds
       #|\frac{1}{n} \sum_i (x_i - \bar{x})^2
       #|An order, from the page to the parcel
+      #|Ledger [PostgreSQL], Orders and stock
       #|Storefront
       #|[MoonBit]
       #|Catalog and cart
@@ -1537,8 +1539,8 @@ test "only application text remains in Latin script across the catalog" {
       #|SCAN, int parcel_id FK, date scanned_at
       #|Stock → Pack the order, → Weekly report
       #|Orders per week, highest in the last one
+      #|Requirement diagram, 2 items, 1 relation
       #|Paid? → Stock: yes, → Send a reminder: no
-      #|Requirement diagram, 2 items, 1 relations
       #|A line of text with e^{i\pi} + 1 = 0 in it
       #|Choose Review address to see its link here.
       #|Who tells what to whom, and in which order:
@@ -1558,6 +1560,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Press Enter for the next match. Select a task to update it.
       #|What it cannot set stays as it was written: $$\unknown{x}$$
       #|In a list, one that is wider than the view scrolls sideways:
+      #|Shopper, Browses and places orders → Storefront: Visits [HTTPS]
       #|The campaign started here on Monday, two days before the others
       #|When things happened, how a day feels, and how ideas hang together:
       #|The mean moves with the sample, and its error shrinks with the root of n:
@@ -1573,26 +1576,11 @@ test "only application text remains in Latin script across the catalog" {
       #|p(\mathbf{x}) = \frac{1}{1 + e^{-(\beta_0 + \boldsymbol{\beta}^{\top} \mathbf{x})}}
       #|Wallets, which now ask for the name of the account holder only when the bank needs it
       #|Mermaid diagrams. A diagram is one character to the selection, and copies as its source.
-      #|Shopper
-      #|Browses and places orders → 
-      #|Storefront
-      #|[MoonBit]
-      #|Catalog and cart: Visits
-      #|[HTTPS]
       #|TeX between dollar signs. A formula is one character to the selection, and copies as its TeX.
       #|Fast checkout, ID: REQ-1, Text: Confirm payment in two seconds, Risk: Medium, Verification: Test
+      #|Storefront [MoonBit], Catalog and cart → Ledger: Reads and writes [SQL], → Card network: Authorizes [TLS]
       #|In a quote or a list, too. One that is wider than the view gets smaller, down to 80 %, and scrolls sideways below that:
       #|\text{转化率} = \frac{\text{下单人数}}{\text{访问人数}} \times 100\%, \qquad f(x) = \begin{cases} 1 & \text{如果 } x > 0 \\ 0 & \text{否则} \end{cases}
-      #|Storefront
-      #|[MoonBit]
-      #|Catalog and cart → 
-      #|Ledger
-      #|[PostgreSQL]
-      #|Orders and stock: Reads and writes
-      #|[SQL], → 
-      #|Card network
-      #|Authorizes charges: Authorizes
-      #|[TLS]
       #|Orders grew 12% over last week, mostly from the new checkout flow. See the full dashboard or ask in #sales #growth. 中文段落同样可用：涨幅：5%，详见 https://example.com/report。
       #|fn growth(now : Double, before : Double) -> Double {
       #|  // Both numbers are for a whole week, and "before" is never zero in this report.

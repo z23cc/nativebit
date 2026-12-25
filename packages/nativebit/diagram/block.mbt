@@ -23,7 +23,7 @@ priv struct BlockItem {
   id : String
   label : String?
   kind : BlockKind?
-  span : Int32
+  span : Int32?
 }
 
 ///|
@@ -135,13 +135,11 @@ fn BlockDiagram::read_item(
     label = Some(text)
     kind = Some(Item(tmp.shape))
   }
-  let mut span = 1
-  let mut saw_span = false
+  let mut span : Int32? = None
   for _ in 0..<2 {
-    if !saw_span && r.peek() == ':' && r.peek(ahead=1).is_ascii_digit() {
+    if span is None && r.peek() == ':' && r.peek(ahead=1).is_ascii_digit() {
       r.at += 1
-      span = r.block_int()
-      saw_span = true
+      span = Some(r.block_int())
     } else if r.has(":::") {
       self.styles.suffix(id, r)
     }
@@ -190,7 +188,6 @@ fn BlockDiagram::group_count(self : BlockDiagram) -> Int32 {
 fn BlockDiagram::place_or_find(
   self : BlockDiagram,
   it : BlockItem,
-  has_span~ : Bool,
 ) -> Int32 raise Refused {
   if self.index.get(it.id) is Some(i) {
     let b = self.blocks[i]
@@ -200,8 +197,8 @@ fn BlockDiagram::place_or_find(
     if it.kind is Some(k) && !(b.kind is Composite(_, _)) {
       b.kind = k
     }
-    if has_span {
-      b.span = it.span
+    if it.span is Some(s) {
+      b.span = s
     }
     return i
   }
@@ -213,7 +210,7 @@ fn BlockDiagram::place_or_find(
     id: it.id,
     label: it.label.unwrap_or(flow_label(it.id)),
     kind: it.kind.unwrap_or(Item(Rect)),
-    span: it.span,
+    span: it.span.unwrap_or(1),
     parent,
   })
   self.add_child(parent, i)
@@ -313,12 +310,12 @@ fn read_block(r : Reader) -> BlockDiagram raise Refused {
               r.at = p0
               let it = d.read_item(r)
               guard it.kind is (None | Some(Item(Rect))) else { raise Refused }
-              (it.id, it.label.unwrap_or(""), it.span)
+              (it.id, it.label.unwrap_or(""), it.span.unwrap_or(1))
             }
           } else {
             let it = d.read_item(r)
             guard it.kind is (None | Some(Item(Rect))) else { raise Refused }
-            (it.id, it.label.unwrap_or(""), it.span)
+            (it.id, it.label.unwrap_or(""), it.span.unwrap_or(1))
           }
         } else {
           ("", "", 1)
@@ -336,18 +333,15 @@ fn read_block(r : Reader) -> BlockDiagram raise Refused {
       _ => ()
     }
     r.at = start
-    let first_start = r.at
     let first = d.read_item(r)
-    let first_has_span = r.since(first_start).contains(":")
     if r.link() is Some(first_link) {
-      let mut from = d.place_or_find(first, has_span=first_has_span)
+      let mut from = d.place_or_find(first)
       let mut cur_link : Edge? = Some(first_link)
       while cur_link is Some(link) {
         guard link.label.length() <= max_label else { raise Refused }
         r.run(c => is_blank(c) || c == '\n') |> ignore
-        let t0 = r.at
         let target = d.read_item(r)
-        let to = d.place_or_find(target, has_span=r.since(t0).contains(":"))
+        let to = d.place_or_find(target)
         guard from != to &&
           !d.is_within(from, to) &&
           !d.is_within(to, from) &&
@@ -359,7 +353,7 @@ fn read_block(r : Reader) -> BlockDiagram raise Refused {
         cur_link = r.link()
       }
     } else {
-      d.place_or_find(first, has_span=first_has_span) |> ignore
+      d.place_or_find(first) |> ignore
     }
   }
   guard d.open.length() == 1 && d.blocks.length() > 1 else { raise Refused }
@@ -484,6 +478,119 @@ fn box_overlaps(a : Box, b : Box) -> Bool {
   b.x + 0.01 < a.x + a.w &&
   a.y + 0.01 < b.y + b.h &&
   b.y + 0.01 < a.y + a.h
+}
+
+///|
+fn segment_enters_shrunk(
+  p0 : (Double, Double),
+  p1 : (Double, Double),
+  b : Box,
+) -> Bool {
+  guard b.w > 2.0 && b.h > 2.0 else { return false }
+  let (x0, y0, x1, y1) = (
+    b.x + 1.0,
+    b.y + 1.0,
+    b.x + b.w - 1.0,
+    b.y + b.h - 1.0,
+  )
+  let (dx, dy) = (p1.0 - p0.0, p1.1 - p0.1)
+  let mut t0 = 0.0
+  let mut t1 = 1.0
+  for
+    pq in [(-dx, p0.0 - x0), (dx, x1 - p0.0), (-dy, p0.1 - y0), (dy, y1 - p0.1)] {
+    let (p, q) = pq
+    if p.abs() < 1.0e-9 {
+      if q <= 0.0 {
+        return false
+      }
+    } else {
+      let r = q / p
+      if p < 0.0 {
+        t0 = t0.max(r)
+      } else {
+        t1 = t1.min(r)
+      }
+      if t0 >= t1 {
+        return false
+      }
+    }
+  }
+  t0 < t1
+}
+
+///|
+fn dedup_route_pts(raw : Array[(Double, Double)]) -> Array[(Double, Double)] {
+  let out : Array[(Double, Double)] = []
+  for pt in raw {
+    if out.last() is Some(prev) &&
+      (prev.0 - pt.0).abs() + (prev.1 - pt.1).abs() < 0.01 {
+      continue
+    }
+    out.push(pt)
+  }
+  out
+}
+
+///|
+fn route_hits(
+  pts : Array[(Double, Double)],
+  obstacles : Array[Box],
+) -> Array[Box] {
+  let hit : Array[Box] = []
+  for b in obstacles {
+    for j in 0..<(pts.length() - 1) {
+      if segment_enters_shrunk(pts[j], pts[j + 1], b) {
+        hit.push(b)
+        break
+      }
+    }
+  }
+  hit
+}
+
+///|
+fn route_length(pts : Array[(Double, Double)]) -> Double {
+  let mut total = 0.0
+  for j in 0..<(pts.length() - 1) {
+    let (dx, dy) = (pts[j + 1].0 - pts[j].0, pts[j + 1].1 - pts[j].1)
+    total += (dx * dx + dy * dy).sqrt()
+  }
+  total
+}
+
+///|
+fn lane_pts(
+  ba : Box,
+  bb : Box,
+  lane : Double,
+  vert : Bool,
+) -> Array[(Double, Double)] {
+  let tr = (b : Box) => if vert { b } else { box(b.y, b.x, b.h, b.w) }
+  let flip = (p : (Double, Double)) => if vert { p } else { (p.1, p.0) }
+  let (a, b) = (tr(ba), tr(bb))
+  let (ca, cb) = (
+    (a.x + a.w / 2.0, a.y + a.h / 2.0),
+    (b.x + b.w / 2.0, b.y + b.h / 2.0),
+  )
+  let raw : Array[(Double, Double)] = []
+  if lane >= a.x + 2.0 &&
+    lane <= a.x + a.w - 2.0 &&
+    (cb.1 >= a.y + a.h || cb.1 <= a.y) {
+    raw.push((lane, if cb.1 >= ca.1 { a.y + a.h } else { a.y }))
+  } else {
+    raw.push((if lane < a.x { a.x } else { a.x + a.w }, ca.1))
+    raw.push((lane, ca.1))
+  }
+  let py = raw.last().unwrap().1
+  if lane >= b.x + 2.0 &&
+    lane <= b.x + b.w - 2.0 &&
+    (py <= b.y || py >= b.y + b.h) {
+    raw.push((lane, if py <= b.y { b.y } else { b.y + b.h }))
+  } else {
+    raw.push((lane, cb.1))
+    raw.push((if lane < b.x { b.x } else { b.x + b.w }, cb.1))
+  }
+  dedup_route_pts(raw.map(flip))
 }
 
 ///|
@@ -821,6 +928,12 @@ fn BlockDiagram::diagram(
         _ => (b.x + b.w / 2.0, b.y + b.h / 2.0)
       }
     })
+    let leaf_boxes : Array[Box] = []
+    for k, pair in layers {
+      if !(d.blocks[pair.1].kind is Composite(_, _)) {
+        leaf_boxes.push(boxes[k])
+      }
+    }
     let taken_labels : Array[Box] = []
     for k in 0..<layers.length() {
       let (w, h) = sizes[k]
@@ -842,67 +955,101 @@ fn BlockDiagram::diagram(
       let bb = frame(e.to)
       let ca = (ba.x + ba.w / 2.0, ba.y + ba.h / 2.0)
       let cb = (bb.x + bb.w / 2.0, bb.y + bb.h / 2.0)
-      // Check if another leaf/sibling block lies directly between `ba` and `bb`.
-      let mut detour = (0.0, 0.0)
+      let obstacles : Array[Box] = []
       for k, pair in layers {
         let m = pair.1
-        guard m != e.from &&
+        if m != e.from &&
           m != e.to &&
           !d.is_within(e.from, m) &&
           !d.is_within(e.to, m) &&
           !d.is_within(m, e.from) &&
-          !d.is_within(m, e.to) else {
-          continue
-        }
-        let bm = boxes[k]
-        if (ca.0 - cb.0).abs() < 4.0 &&
-          ca.0 >= bm.x &&
-          ca.0 <= bm.x + bm.w &&
-          bm.y + bm.h > ba.y.min(bb.y) + 2.0 &&
-          bm.y < (ba.y + ba.h).max(bb.y + bb.h) - 2.0 {
-          detour = (bm.w / 2.0 + 18.0, 0.0)
-          width = width.max(bm.x + bm.w + 26.0)
-          break
-        }
-        if (ca.1 - cb.1).abs() < 4.0 &&
-          ca.1 >= bm.y &&
-          ca.1 <= bm.y + bm.h &&
-          bm.x + bm.w > ba.x.min(bb.x) + 2.0 &&
-          bm.x < (ba.x + ba.w).max(bb.x + bb.w) - 2.0 {
-          detour = (0.0, -(bm.h / 2.0 + 16.0))
-          break
+          !d.is_within(m, e.to) {
+          obstacles.push(boxes[k])
         }
       }
-      let (pa, pb, path) = if detour.0 != 0.0 {
-        let rx = (ba.x + ba.w).max(bb.x + bb.w)
-        let a = (ba.x + ba.w, ca.1)
-        let b = (bb.x + bb.w, cb.1)
-        let cx = rx + 22.0
-        width = width.max(cx + 8.0)
-        (a, b, [Curve::{ a, b: (cx, a.1), c: (cx, b.1), d: b, }])
-      } else if detour.1 != 0.0 {
-        let ty = ba.y.min(bb.y)
-        let a = (ca.0, ba.y)
-        let b = (cb.0, bb.y)
-        let cy = (ty - 16.0).max(2.0)
-        (a, b, [Curve::{ a, b: (a.0, cy), c: (b.0, cy), d: b, }])
-      } else {
-        let pa = clip_box_border(ba, cb)
-        let pb = clip_box_border(bb, ca)
-        (pa, pb, [straight(pa, pb)])
+      let (ew, eh) = if named[ei] >= 0 { sizes[named[ei]] } else { (0.0, 0.0) }
+      let direct = dedup_route_pts([
+        clip_box_border(ba, cb),
+        clip_box_border(bb, ca),
+      ])
+      let first_hits = route_hits(direct, obstacles)
+      let mut best_pts = direct
+      if !first_hits.is_empty() {
+        let mut best_hits = first_hits.length()
+        let mut best_len = route_length(direct)
+        let (ux0, uy0, ux1, uy1) = first_hits[1:].fold(
+          init=(
+            first_hits[0].x,
+            first_hits[0].y,
+            first_hits[0].x + first_hits[0].w,
+            first_hits[0].y + first_hits[0].h,
+          ),
+          (u, hb) => {
+            (
+              u.0.min(hb.x),
+              u.1.min(hb.y),
+              u.2.max(hb.x + hb.w),
+              u.3.max(hb.y + hb.h),
+            )
+          },
+        )
+        let hx = (col_gap / 2.0).max(
+          if named[ei] >= 0 {
+            ew / 2.0 + 8.0
+          } else {
+            0.0
+          },
+        )
+        let hy = (row_gap / 2.0).max(
+          if named[ei] >= 0 {
+            eh / 2.0 + 8.0
+          } else {
+            0.0
+          },
+        )
+        for
+          spec in [
+            (ux0 - hx, true),
+            (ux1 + hx, true),
+            (uy0 - hy, false),
+            (uy1 + hy, false),
+          ] {
+          if spec.0 >= 2.0 {
+            let pts = lane_pts(ba, bb, spec.0, spec.1)
+            if pts.length() >= 2 {
+              let (hc, len) = (
+                route_hits(pts, obstacles).length(),
+                route_length(pts),
+              )
+              if hc < best_hits || (hc == best_hits && len < best_len) {
+                best_pts = pts
+                best_hits = hc
+                best_len = len
+              }
+            }
+          }
+        }
+      }
+      let path : Array[Curve] = []
+      for pt in best_pts {
+        width = width.max(pt.0 + 6.0)
+        height = height.max(pt.1 + 6.0)
+      }
+      for j in 0..<(best_pts.length() - 1) {
+        path.push(straight(best_pts[j], best_pts[j + 1]))
       }
       routes.push(path)
       if named[ei] >= 0 {
-        let t_idx = named[ei]
-        let (ew, eh) = sizes[t_idx]
-        let mid = if detour.0 != 0.0 {
-          let c = path[0]
-          (
-            0.125 * (c.a.0 + c.d.0) + 0.375 * (c.b.0 + c.c.0),
-            (pa.1 + pb.1) / 2.0,
-          )
-        } else {
-          ((pa.0 + pb.0) / 2.0, (pa.1 + pb.1) / 2.0)
+        let mut mid = (ca.0, ca.1)
+        let mut best_seg = -1.0
+        for j in 0..<(best_pts.length() - 1) {
+          let (p0, p1) = (best_pts[j], best_pts[j + 1])
+          let seg_len = ((p1.0 - p0.0) * (p1.0 - p0.0) +
+          (p1.1 - p0.1) * (p1.1 - p0.1)).sqrt()
+          if seg_len > best_seg {
+            best_seg = seg_len
+            mid = ((p0.0 + p1.0) / 2.0, (p0.1 + p1.1) / 2.0)
+          }
         }
         let candidates = [
           mid,
@@ -913,14 +1060,24 @@ fn BlockDiagram::diagram(
           (mid.0, mid.1 - 2.0 * eh - 10.0),
           (mid.0, mid.1 + 2.0 * eh + 10.0),
         ]
-        let mut chosen = mid
-        for cand in candidates {
-          let cx = cand.0.max(ew / 2.0 + 2.0)
-          let cy = cand.1.max(eh / 2.0 + 2.0)
-          let cb_box = box(cx - ew / 2.0, cy - eh / 2.0, ew, eh)
-          if !taken_labels.any(prev => box_overlaps(prev, cb_box)) {
-            chosen = (cx, cy)
+        let mut chosen = (mid.0.max(ew / 2.0 + 2.0), mid.1.max(eh / 2.0 + 2.0))
+        let mut placed_ok = false
+        for avoid_leaves in [true, false] {
+          if placed_ok {
             break
+          }
+          for cand in candidates {
+            let cx = cand.0.max(ew / 2.0 + 2.0)
+            let cy = cand.1.max(eh / 2.0 + 2.0)
+            let cb_box = box(cx - ew / 2.0, cy - eh / 2.0, ew, eh)
+            let hits_leaf = avoid_leaves &&
+              leaf_boxes.any(lb => box_overlaps(lb, cb_box))
+            if !hits_leaf &&
+              !taken_labels.any(prev => box_overlaps(prev, cb_box)) {
+              chosen = (cx, cy)
+              placed_ok = true
+              break
+            }
           }
         }
         taken_labels.push(box(chosen.0 - ew / 2.0, chosen.1 - eh / 2.0, ew, eh))

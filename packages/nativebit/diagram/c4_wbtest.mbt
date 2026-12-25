@@ -111,6 +111,16 @@ test "C4 numbers dynamic steps, formats stereotypes and boundaries, and skips un
   assert_true(g.edges[1].start is Arrow && g.edges[1].end is Plain)
   let d = g.diagram(in_english, kind="c4")
   assert_eq(d.said, "C4 diagram, 2 elements, 2 relations")
+  assert_eq(d.texts[1].said, "API [MoonBit], Orders → DB: 1: Reads [SQL]")
+  assert_eq(d.texts[2].said, "DB [SQLite] → API: 2: Rows")
+  let titled = c4_of(
+    "C4Context\n  title Banking overview\n  Person(u, \"Customer\", \"Uses app\")\n  System(s, \"Bank\", \"Core\")\n  Rel(u, s, \"Uses\")",
+  )
+  let td = titled.diagram(in_english, kind="c4")
+  assert_eq(td.said, "C4 diagram, 2 elements, 1 relation")
+  assert_eq(td.texts.last().unwrap().text, "Banking overview")
+  let placed = (td.place)(td.texts.map(guess_size))
+  assert_true(placed.middles.last().unwrap().1 < placed.boxes[0].y)
 }
 
 ///|

@@ -508,6 +508,9 @@ pub enum WidgetText {
   Minute
   Second
   Period
+  Year
+  Month
+  Day
   Morning
   Afternoon
   Time

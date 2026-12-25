@@ -1597,6 +1597,7 @@ pub fn Ui::date_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, (
 pub fn Ui::date_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> CalendarDate, (CalendarDate) -> Unit, min? : CalendarDate, max? : CalendarDate, selectable? : (CalendarDate) -> Bool, week_start? : WeekStart, today? : () -> CalendarDate?, enabled? : () -> Bool, presets? : Array[(String, CalendarDate)], empty? : () -> Bool, on_clear? : () -> Unit, open? : @signal.Signal[Bool], width? : Float, day? : CalendarDay) -> @signal.NodeHandle
 pub fn Ui::date_range_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> DateRange?, (DateRange?) -> Unit, presets? : Array[(String, DateRange)], min? : CalendarDate, max? : CalendarDate, selectable? : (CalendarDate) -> Bool, week_start? : WeekStart, today? : () -> CalendarDate?, enabled? : () -> Bool, open? : @signal.Signal[Bool], width? : Float, day? : CalendarDay) -> @signal.NodeHandle
 pub fn Ui::date_time_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> CalendarDateTime?, (CalendarDateTime?) -> Unit, min? : CalendarDateTime, max? : CalendarDateTime, seconds? : Bool, hour12? : Bool, selectable? : (CalendarDate) -> Bool, week_start? : WeekStart, today? : () -> CalendarDate?, enabled? : () -> Bool, open? : @signal.Signal[Bool], width? : Float) -> @signal.NodeHandle
+pub fn Ui::date_wheel(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> CalendarDate, (CalendarDate) -> Unit, min? : CalendarDate, max? : CalendarDate, selectable? : (CalendarDate) -> Bool, rows? : Int32, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::description_list(Self, @signal.Scope, @signal.NodeHandle, Array[(String, () -> String)], label_w_pt? : Float, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::dialog(Self, @signal.Scope, UInt64, () -> Bool, String, (@signal.Scope, @signal.NodeHandle) -> Unit, (@signal.DismissReason) -> Unit, width? : () -> Float, dismiss_on_outside? : Bool) -> Bool
 pub fn Ui::diff_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> DiffInput, viewport_h~ : Double, row_h_pt? : Double, layout? : () -> DiffLayout, name? : String, context_lines? : Int32, ignore_whitespace? : Bool, soft_wrap? : () -> Bool, overview? : Bool, highlight? : (DiffLine) -> Array[@engine.TextRun], on_change? : (String, String) -> Unit, actions? : (@signal.Scope, @signal.NodeHandle, HunkActions) -> Unit, open_lines? : (DiffRange) -> Unit, comments? : () -> Array[DiffComment], comment? : (@signal.Scope, @signal.NodeHandle, UInt64) -> Unit) -> DiffView
@@ -1707,6 +1708,7 @@ pub fn Ui::text_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Text
 pub fn Ui::theme(Self) -> Theme
 pub fn Ui::tiled(Self, @signal.Scope, @signal.NodeHandle, (Palette) -> @engine.PixelBuffer, radius? : Float, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::time_field(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> TimeOfDay, (TimeOfDay) -> Unit, min? : TimeOfDay, max? : TimeOfDay, seconds? : Bool, hour12? : Bool, enabled? : () -> Bool, error? : () -> String, show_label? : Bool) -> @signal.NodeHandle
+pub fn Ui::time_wheel(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> TimeOfDay, (TimeOfDay) -> Unit, min? : TimeOfDay, max? : TimeOfDay, seconds? : Bool, hour12? : Bool, carry? : Bool, rows? : Int32, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::title_bar(Self, @signal.Scope, @signal.NodeHandle, UInt64, (BarSlots) -> Unit, label? : String, inset_start? : Float, inset_end? : Float) -> @signal.NodeHandle
 pub fn Ui::toast(Self, @signal.Scope, () -> UInt64, () -> String, width? : Float) -> Unit
 pub fn Ui::toast_stack(Self, @signal.Scope, UInt64, Toasts, folded? : Bool, place? : ToastPlace, width? : Float, motion? : @signal.WorkbenchExt) -> Bool
@@ -1965,6 +1967,9 @@ pub enum WidgetText {
   Minute
   Second
   Period
+  Year
+  Month
+  Day
   Morning
   Afternoon
   Time

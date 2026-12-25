@@ -738,56 +738,59 @@ fn caption(key : WidgetText) -> Int32 {
     Minute => 150
     Second => 151
     Period => 152
-    Morning => 153
-    Afternoon => 154
-    Time => 155
-    SelectDate => 156
-    Red => 157
-    Green => 158
-    Blue => 159
-    Hue => 160
-    Saturation => 161
-    Brightness => 162
-    Lightness => 163
-    Chroma => 164
-    Alpha => 165
-    Color => 166
-    CssColor => 167
-    Presets => 168
-    PickFromScreen => 169
-    Emoji => 170
-    Recent => 171
-    NoEmoji => 172
-    SkinTone => 173
-    SearchEmoji => 174
-    ToneDefault => 175
-    ToneLight => 176
-    ToneMediumLight => 177
-    ToneMedium => 178
-    ToneMediumDark => 179
-    ToneDark => 180
-    UnexpectedClosingDelimiter => 181
-    UnclosedDelimiter => 182
-    MenuServices => 183
-    MenuEdit => 184
-    MenuWindow => 185
-    HideOthers => 186
-    ShowAll => 187
-    Cut => 188
-    Paste => 189
-    BringAllToFront => 190
-    Shortcuts => 191
-    RecordKey => 192
-    ResetKey => 193
-    ReservedKey => 194
-    PdfPages => 195
-    PdfOutline => 196
-    PdfPrepare => 197
-    PdfPrint => 198
-    LookUp => 199
-    BoardBack => 200
-    BoardRemoved => 201
-    Details => 202
+    Year => 153
+    Month => 154
+    Day => 155
+    Morning => 156
+    Afternoon => 157
+    Time => 158
+    SelectDate => 159
+    Red => 160
+    Green => 161
+    Blue => 162
+    Hue => 163
+    Saturation => 164
+    Brightness => 165
+    Lightness => 166
+    Chroma => 167
+    Alpha => 168
+    Color => 169
+    CssColor => 170
+    Presets => 171
+    PickFromScreen => 172
+    Emoji => 173
+    Recent => 174
+    NoEmoji => 175
+    SkinTone => 176
+    SearchEmoji => 177
+    ToneDefault => 178
+    ToneLight => 179
+    ToneMediumLight => 180
+    ToneMedium => 181
+    ToneMediumDark => 182
+    ToneDark => 183
+    UnexpectedClosingDelimiter => 184
+    UnclosedDelimiter => 185
+    MenuServices => 186
+    MenuEdit => 187
+    MenuWindow => 188
+    HideOthers => 189
+    ShowAll => 190
+    Cut => 191
+    Paste => 192
+    BringAllToFront => 193
+    Shortcuts => 194
+    RecordKey => 195
+    ResetKey => 196
+    ReservedKey => 197
+    PdfPages => 198
+    PdfOutline => 199
+    PdfPrepare => 200
+    PdfPrint => 201
+    LookUp => 202
+    BoardBack => 203
+    BoardRemoved => 204
+    Details => 205
     _ => abort("not a caption")
   }
 }
@@ -818,15 +821,15 @@ let captions_zh_hans : Array[String] = [
     "正文\u001f标题 1\u001f标题 2\u001f标题 3\u001f项目符号列表\u001f编号列表",
     "待办清单\u001f引用\u001f代码块\u001f分隔线\u001f上一年\u001f下一年",
     "向前 12 年\u001f向后 12 年\u001f下个月\u001f上个月\u001f一\u001f二",
-    "三\u001f四\u001f五\u001f六\u001f日\u001f小时", "分钟\u001f秒\u001f上午或下午\u001f上午\u001f下午\u001f时间",
-    "选择日期\u001f红色\u001f绿色\u001f蓝色\u001f色相\u001f饱和度",
-    "亮度\u001f明度\u001f彩度\u001f不透明度\u001f颜色\u001fCSS 颜色",
-    "预设\u001f从屏幕取色\u001f表情符号\u001f最近使用\u001f未找到表情符号\u001f肤色",
-    "搜索表情符号\u001f默认\u001f浅色\u001f中等偏浅\u001f中等\u001f中等偏深",
-    "深色\u001f多余的右括号\u001f括号未闭合\u001f服务\u001f编辑\u001f窗口",
-    "隐藏其他\u001f全部显示\u001f剪切\u001f粘贴\u001f全部置于顶层\u001f键盘快捷键",
-    "录制\u001f重置\u001f系统保留的快捷键\u001f页面\u001f目录\u001f准备打印本页",
-    "打印本页\u001f查询\u001f已放回原位。\u001f卡片已移除。\u001f折叠块",
+    "三\u001f四\u001f五\u001f六\u001f日\u001f小时", "分钟\u001f秒\u001f上午或下午\u001f年\u001f月\u001f日",
+    "上午\u001f下午\u001f时间\u001f选择日期\u001f红色\u001f绿色", "蓝色\u001f色相\u001f饱和度\u001f亮度\u001f明度\u001f彩度",
+    "不透明度\u001f颜色\u001fCSS 颜色\u001f预设\u001f从屏幕取色\u001f表情符号",
+    "最近使用\u001f未找到表情符号\u001f肤色\u001f搜索表情符号\u001f默认\u001f浅色",
+    "中等偏浅\u001f中等\u001f中等偏深\u001f深色\u001f多余的右括号\u001f括号未闭合",
+    "服务\u001f编辑\u001f窗口\u001f隐藏其他\u001f全部显示\u001f剪切",
+    "粘贴\u001f全部置于顶层\u001f键盘快捷键\u001f录制\u001f重置\u001f系统保留的快捷键",
+    "页面\u001f目录\u001f准备打印本页\u001f打印本页\u001f查询\u001f已放回原位。",
+    "卡片已移除。\u001f折叠块",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -859,15 +862,15 @@ let captions_zh_hant : Array[String] = [
     "內文\u001f標題 1\u001f標題 2\u001f標題 3\u001f項目符號清單\u001f編號清單",
     "待辦清單\u001f引用\u001f程式碼區塊\u001f分隔線\u001f上一年\u001f下一年",
     "往前 12 年\u001f往後 12 年\u001f下個月\u001f上個月\u001f一\u001f二",
-    "三\u001f四\u001f五\u001f六\u001f日\u001f小時", "分鐘\u001f秒\u001f上午或下午\u001f上午\u001f下午\u001f時間",
-    "選取日期\u001f紅色\u001f綠色\u001f藍色\u001f色相\u001f飽和度",
-    "亮度\u001f明度\u001f彩度\u001f不透明度\u001f顏色\u001fCSS 顏色",
-    "預設集\u001f從螢幕取色\u001f表情符號\u001f最近使用\u001f找不到表情符號\u001f膚色",
-    "搜尋表情符號\u001f預設\u001f淺色\u001f中等偏淺\u001f中等\u001f中等偏深",
-    "深色\u001f多餘的右括號\u001f括號未閉合\u001f服務\u001f編輯\u001f視窗",
-    "隱藏其他\u001f顯示全部\u001f剪下\u001f貼上\u001f將此程式所有視窗移至最前\u001f鍵盤快速鍵",
-    "錄製\u001f重設\u001f系統保留的快速鍵\u001f頁面\u001f目錄\u001f準備列印本頁",
-    "列印本頁\u001f查詢\u001f已放回原位。\u001f卡片已移除。\u001f摺疊區塊",
+    "三\u001f四\u001f五\u001f六\u001f日\u001f小時", "分鐘\u001f秒\u001f上午或下午\u001f年\u001f月\u001f日",
+    "上午\u001f下午\u001f時間\u001f選取日期\u001f紅色\u001f綠色", "藍色\u001f色相\u001f飽和度\u001f亮度\u001f明度\u001f彩度",
+    "不透明度\u001f顏色\u001fCSS 顏色\u001f預設集\u001f從螢幕取色\u001f表情符號",
+    "最近使用\u001f找不到表情符號\u001f膚色\u001f搜尋表情符號\u001f預設\u001f淺色",
+    "中等偏淺\u001f中等\u001f中等偏深\u001f深色\u001f多餘的右括號\u001f括號未閉合",
+    "服務\u001f編輯\u001f視窗\u001f隱藏其他\u001f顯示全部\u001f剪下",
+    "貼上\u001f將此程式所有視窗移至最前\u001f鍵盤快速鍵\u001f錄製\u001f重設\u001f系統保留的快速鍵",
+    "頁面\u001f目錄\u001f準備列印本頁\u001f列印本頁\u001f查詢\u001f已放回原位。",
+    "卡片已移除。\u001f摺疊區塊",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -900,14 +903,14 @@ let captions_ja : Array[String] = [
     "本文\u001f見出し 1\u001f見出し 2\u001f見出し 3\u001f箇条書き\u001f番号付きリスト",
     "タスクリスト\u001f引用\u001fコードブロック\u001f区切り線\u001f前年\u001f翌年",
     "12 年前\u001f12 年後\u001f翌月\u001f前月\u001f月\u001f火", "水\u001f木\u001f金\u001f土\u001f日\u001f時",
-    "分\u001f秒\u001f午前・午後\u001f午前\u001f午後\u001f時刻", "日付を選択\u001f赤\u001f緑\u001f青\u001f色相\u001f彩度",
-    "明るさ\u001f明度\u001fクロマ\u001f不透明度\u001f色\u001fCSS カラー",
-    "プリセット\u001f画面から色を取得\u001f絵文字\u001f最近使った項目\u001f絵文字が見つかりません\u001f肌の色",
-    "絵文字を検索\u001fデフォルト\u001f明るい肌色\u001fやや明るい肌色\u001f中間の肌色\u001fやや濃い肌色",
-    "濃い肌色\u001f予期しない閉じ括弧\u001f閉じ括弧がありません\u001fサービス\u001f編集\u001fウインドウ",
-    "ほかを非表示\u001fすべてを表示\u001fカット\u001fペースト\u001fすべてを手前に移動\u001fキーボードショートカット",
-    "記録\u001fリセット\u001f予約済みのキー\u001fページ\u001f目次\u001fページの印刷を準備",
-    "ページを印刷\u001f調べる\u001f元に戻しました。\u001fカードが削除されました。\u001f折りたたみ",
+    "分\u001f秒\u001f午前・午後\u001f年\u001f月\u001f日", "午前\u001f午後\u001f時刻\u001f日付を選択\u001f赤\u001f緑",
+    "青\u001f色相\u001f彩度\u001f明るさ\u001f明度\u001fクロマ", "不透明度\u001f色\u001fCSS カラー\u001fプリセット\u001f画面から色を取得\u001f絵文字",
+    "最近使った項目\u001f絵文字が見つかりません\u001f肌の色\u001f絵文字を検索\u001fデフォルト\u001f明るい肌色",
+    "やや明るい肌色\u001f中間の肌色\u001fやや濃い肌色\u001f濃い肌色\u001f予期しない閉じ括弧\u001f閉じ括弧がありません",
+    "サービス\u001f編集\u001fウインドウ\u001fほかを非表示\u001fすべてを表示\u001fカット",
+    "ペースト\u001fすべてを手前に移動\u001fキーボードショートカット\u001f記録\u001fリセット\u001f予約済みのキー",
+    "ページ\u001f目次\u001fページの印刷を準備\u001fページを印刷\u001f調べる\u001f元に戻しました。",
+    "カードが削除されました。\u001f折りたたみ",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -940,14 +943,15 @@ let captions_de : Array[String] = [
     "Text\u001fÜberschrift 1\u001fÜberschrift 2\u001fÜberschrift 3\u001fAufzählung\u001fNummerierte Liste",
     "Aufgabenliste\u001fZitat\u001fCodeblock\u001fTrennlinie\u001fVorheriges Jahr\u001fNächstes Jahr",
     "12 Jahre zurück\u001f12 Jahre weiter\u001fNächster Monat\u001fVorheriger Monat\u001fMo\u001fDi",
-    "Mi\u001fDo\u001fFr\u001fSa\u001fSo\u001fStunde", "Minute\u001fSekunde\u001fVormittag oder Nachmittag\u001fAM\u001fPM\u001fUhrzeit",
-    "Datum wählen\u001fRot\u001fGrün\u001fBlau\u001fFarbton\u001fSättigung", "Helligkeit\u001fHelligkeit\u001fBuntheit\u001fDeckkraft\u001fFarbe\u001fCSS-Farbe",
-    "Vorgaben\u001fFarbe vom Bildschirm aufnehmen\u001fEmoji\u001fZuletzt verwendet\u001fKeine Emoji gefunden\u001fHautton",
-    "Emoji suchen\u001fStandard\u001fhell\u001fmittelhell\u001fmittel\u001fmitteldunkel",
-    "dunkel\u001fUnerwartete schließende Klammer\u001fNicht geschlossene Klammer\u001fDienste\u001fBearbeiten\u001fFenster",
-    "Andere ausblenden\u001fAlle einblenden\u001fAusschneiden\u001fEinsetzen\u001fAlle nach vorne bringen\u001fTastenkürzel",
-    "Aufnehmen\u001fZurücksetzen\u001fReserviertes Kürzel\u001fSeiten\u001fInhalt\u001fDruck vorbereiten",
-    "Seite drucken\u001fNachschlagen\u001fZurückgelegt.\u001fDie Karte wurde entfernt.\u001fDetails",
+    "Mi\u001fDo\u001fFr\u001fSa\u001fSo\u001fStunde", "Minute\u001fSekunde\u001fVormittag oder Nachmittag\u001fJahr\u001fMonat\u001fTag",
+    "AM\u001fPM\u001fUhrzeit\u001fDatum wählen\u001fRot\u001fGrün", "Blau\u001fFarbton\u001fSättigung\u001fHelligkeit\u001fHelligkeit\u001fBuntheit",
+    "Deckkraft\u001fFarbe\u001fCSS-Farbe\u001fVorgaben\u001fFarbe vom Bildschirm aufnehmen\u001fEmoji",
+    "Zuletzt verwendet\u001fKeine Emoji gefunden\u001fHautton\u001fEmoji suchen\u001fStandard\u001fhell",
+    "mittelhell\u001fmittel\u001fmitteldunkel\u001fdunkel\u001fUnerwartete schließende Klammer\u001fNicht geschlossene Klammer",
+    "Dienste\u001fBearbeiten\u001fFenster\u001fAndere ausblenden\u001fAlle einblenden\u001fAusschneiden",
+    "Einsetzen\u001fAlle nach vorne bringen\u001fTastenkürzel\u001fAufnehmen\u001fZurücksetzen\u001fReserviertes Kürzel",
+    "Seiten\u001fInhalt\u001fDruck vorbereiten\u001fSeite drucken\u001fNachschlagen\u001fZurückgelegt.",
+    "Die Karte wurde entfernt.\u001fDetails",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -981,15 +985,16 @@ let captions_ar : Array[String] = [
     "قائمة مهام\u001fاقتباس\u001fكتلة شفرة\u001fفاصل\u001fالسنة السابقة\u001fالسنة التالية",
     "قبل 12 سنة\u001fبعد 12 سنة\u001fالشهر التالي\u001fالشهر السابق\u001fالاثنين\u001fالثلاثاء",
     "الأربعاء\u001fالخميس\u001fالجمعة\u001fالسبت\u001fالأحد\u001fالساعة",
-    "الدقيقة\u001fالثانية\u001fصباحًا أو مساءً\u001fص\u001fم\u001fالوقت",
-    "اختيار تاريخ\u001fأحمر\u001fأخضر\u001fأزرق\u001fدرجة اللون\u001fالتشبع",
-    "السطوع\u001fالإضاءة\u001fكثافة اللون\u001fالعتامة\u001fاللون\u001fلون CSS",
-    "إعدادات مسبقة\u001fالتقاط لون من الشاشة\u001fرموز تعبيرية\u001fالمستخدمة مؤخرًا\u001fلا توجد رموز تعبيرية\u001fلون البشرة",
-    "البحث عن رمز تعبيري\u001fافتراضي\u001fفاتح\u001fمتوسط فاتح\u001fمتوسط\u001fمتوسط داكن",
-    "داكن\u001fعلامة إغلاق غير متوقعة\u001fعلامة فتح غير مغلقة\u001fالخدمات\u001fتحرير\u001fنافذة",
-    "إخفاء البقية\u001fإظهار الكل\u001fقص\u001fلصق\u001fإحضار الكل إلى المقدمة\u001fاختصارات لوحة المفاتيح",
-    "تسجيل\u001fإعادة تعيين\u001fاختصار محجوز\u001fالصفحات\u001fالفهرس\u001fتجهيز الصفحة للطباعة",
-    "طباعة الصفحة\u001fبحث في القاموس\u001fأُعيدت البطاقة.\u001fأُزيلت البطاقة.\u001fتفاصيل",
+    "الدقيقة\u001fالثانية\u001fصباحًا أو مساءً\u001fسنة\u001fشهر\u001fيوم",
+    "ص\u001fم\u001fالوقت\u001fاختيار تاريخ\u001fأحمر\u001fأخضر",
+    "أزرق\u001fدرجة اللون\u001fالتشبع\u001fالسطوع\u001fالإضاءة\u001fكثافة اللون",
+    "العتامة\u001fاللون\u001fلون CSS\u001fإعدادات مسبقة\u001fالتقاط لون من الشاشة\u001fرموز تعبيرية",
+    "المستخدمة مؤخرًا\u001fلا توجد رموز تعبيرية\u001fلون البشرة\u001fالبحث عن رمز تعبيري\u001fافتراضي\u001fفاتح",
+    "متوسط فاتح\u001fمتوسط\u001fمتوسط داكن\u001fداكن\u001fعلامة إغلاق غير متوقعة\u001fعلامة فتح غير مغلقة",
+    "الخدمات\u001fتحرير\u001fنافذة\u001fإخفاء البقية\u001fإظهار الكل\u001fقص",
+    "لصق\u001fإحضار الكل إلى المقدمة\u001fاختصارات لوحة المفاتيح\u001fتسجيل\u001fإعادة تعيين\u001fاختصار محجوز",
+    "الصفحات\u001fالفهرس\u001fتجهيز الصفحة للطباعة\u001fطباعة الصفحة\u001fبحث في القاموس\u001fأُعيدت البطاقة.",
+    "أُزيلت البطاقة.\u001fتفاصيل",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -1022,15 +1027,16 @@ let captions_he : Array[String] = [
     "טקסט\u001fכותרת 1\u001fכותרת 2\u001fכותרת 3\u001fרשימת תבליטים\u001fרשימה ממוספרת",
     "רשימת משימות\u001fציטוט\u001fבלוק קוד\u001fקו מפריד\u001fהשנה הקודמת\u001fהשנה הבאה",
     "12 שנים אחורה\u001f12 שנים קדימה\u001fהחודש הבא\u001fהחודש הקודם\u001fב׳\u001fג׳",
-    "ד׳\u001fה׳\u001fו׳\u001fש׳\u001fא׳\u001fשעה", "דקה\u001fשנייה\u001fלפני או אחרי הצהריים\u001fלפנה״צ\u001fאחה״צ\u001fשעה",
-    "בחירת תאריך\u001fאדום\u001fירוק\u001fכחול\u001fגוון\u001fרוויה",
-    "בהירות\u001fמידת הבהירות\u001fעוצמת הצבע\u001fאטימות\u001fצבע\u001fצבע CSS",
-    "הגדרות קבועות מראש\u001fבחירת צבע מהמסך\u001fאמוג׳י\u001fבשימוש לאחרונה\u001fלא נמצאו סמלי אמוג׳י\u001fגוון עור",
-    "חיפוש אמוג׳י\u001fברירת מחדל\u001fבהיר\u001fבהיר בינוני\u001fבינוני\u001fכהה בינוני",
-    "כהה\u001fתו סגירה בלתי צפוי\u001fתו פתיחה ללא סגירה\u001fשירותים\u001fעריכה\u001fחלון",
-    "הסתרת האחרים\u001fהצגת הכול\u001fגזירה\u001fהדבקה\u001fהעברת הכול לחזית\u001fקיצורי מקשים",
-    "הקלטה\u001fאיפוס\u001fקיצור שמור\u001fעמודים\u001fתוכן עניינים\u001fהכנה להדפסת העמוד",
-    "הדפסת העמוד\u001fחיפוש במילון\u001fהכרטיס הוחזר.\u001fהכרטיס הוסר.\u001fפרטים",
+    "ד׳\u001fה׳\u001fו׳\u001fש׳\u001fא׳\u001fשעה", "דקה\u001fשנייה\u001fלפני או אחרי הצהריים\u001fשנה\u001fחודש\u001fיום",
+    "לפנה״צ\u001fאחה״צ\u001fשעה\u001fבחירת תאריך\u001fאדום\u001fירוק",
+    "כחול\u001fגוון\u001fרוויה\u001fבהירות\u001fמידת הבהירות\u001fעוצמת הצבע",
+    "אטימות\u001fצבע\u001fצבע CSS\u001fהגדרות קבועות מראש\u001fבחירת צבע מהמסך\u001fאמוג׳י",
+    "בשימוש לאחרונה\u001fלא נמצאו סמלי אמוג׳י\u001fגוון עור\u001fחיפוש אמוג׳י\u001fברירת מחדל\u001fבהיר",
+    "בהיר בינוני\u001fבינוני\u001fכהה בינוני\u001fכהה\u001fתו סגירה בלתי צפוי\u001fתו פתיחה ללא סגירה",
+    "שירותים\u001fעריכה\u001fחלון\u001fהסתרת האחרים\u001fהצגת הכול\u001fגזירה",
+    "הדבקה\u001fהעברת הכול לחזית\u001fקיצורי מקשים\u001fהקלטה\u001fאיפוס\u001fקיצור שמור",
+    "עמודים\u001fתוכן עניינים\u001fהכנה להדפסת העמוד\u001fהדפסת העמוד\u001fחיפוש במילון\u001fהכרטיס הוחזר.",
+    "הכרטיס הוסר.\u001fפרטים",
   ]
   .join("\u001f")
   .split("\u001f")
@@ -1062,14 +1068,15 @@ let caption_keys : FixedArray[String] = [
   "NumberedList", "ToDoList", "Quote", "CodeBlock", "Divider", "PreviousYear", "NextYear",
   "PreviousYears", "NextYears", "NextMonth", "PreviousMonth", "Monday", "Tuesday",
   "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "Hour", "Minute", "Second",
-  "Period", "Morning", "Afternoon", "Time", "SelectDate", "Red", "Green", "Blue",
-  "Hue", "Saturation", "Brightness", "Lightness", "Chroma", "Alpha", "Color", "CssColor",
-  "Presets", "PickFromScreen", "Emoji", "Recent", "NoEmoji", "SkinTone", "SearchEmoji",
-  "ToneDefault", "ToneLight", "ToneMediumLight", "ToneMedium", "ToneMediumDark",
-  "ToneDark", "UnexpectedClosingDelimiter", "UnclosedDelimiter", "MenuServices",
-  "MenuEdit", "MenuWindow", "HideOthers", "ShowAll", "Cut", "Paste", "BringAllToFront",
-  "Shortcuts", "RecordKey", "ResetKey", "ReservedKey", "PdfPages", "PdfOutline",
-  "PdfPrepare", "PdfPrint", "LookUp", "BoardBack", "BoardRemoved", "Details",
+  "Period", "Year", "Month", "Day", "Morning", "Afternoon", "Time", "SelectDate",
+  "Red", "Green", "Blue", "Hue", "Saturation", "Brightness", "Lightness", "Chroma",
+  "Alpha", "Color", "CssColor", "Presets", "PickFromScreen", "Emoji", "Recent", "NoEmoji",
+  "SkinTone", "SearchEmoji", "ToneDefault", "ToneLight", "ToneMediumLight", "ToneMedium",
+  "ToneMediumDark", "ToneDark", "UnexpectedClosingDelimiter", "UnclosedDelimiter",
+  "MenuServices", "MenuEdit", "MenuWindow", "HideOthers", "ShowAll", "Cut", "Paste",
+  "BringAllToFront", "Shortcuts", "RecordKey", "ResetKey", "ReservedKey", "PdfPages",
+  "PdfOutline", "PdfPrepare", "PdfPrint", "LookUp", "BoardBack", "BoardRemoved",
+  "Details",
 ]
 
 ///|

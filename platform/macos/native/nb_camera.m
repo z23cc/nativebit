@@ -1,4 +1,4 @@
-#import "nb_internal.h"
+#import "nb_capture.h"
 @import AVFoundation;
 @import AppKit;
 #include <dlfcn.h>
@@ -7,24 +7,19 @@
 // The packer checks this section before strip. Only camera users pull in this object.
 __attribute__((used, section("__DATA,__nbcamera"))) static const char cameraUsage = 1;
 
-@interface NbCamera : NSObject <AVCaptureVideoDataOutputSampleBufferDelegate>
-@property(nonatomic,weak) NbAppContext *app;
+@interface NbCamera : NbCapture <AVCaptureVideoDataOutputSampleBufferDelegate>
 @property(nonatomic,weak) NSWindow *window;
 @property(nonatomic) NSArray<AVCaptureDevice *> *devices;
 @property(nonatomic) AVCaptureSession *session;
 @property(nonatomic) AVCaptureVideoDataOutput *output;
 @property(nonatomic) NSTimer *timer;
 @property(nonatomic) dispatch_queue_t queue;
-@property(nonatomic) BOOL changed, hide;
-@property(nonatomic) int status, width, height, fps;
+@property(nonatomic) BOOL hide;
 @property(atomic) uint64_t turn;
-@property(nonatomic) uint64_t seq;
-@property(nonatomic) int64_t writer;
 @property(nonatomic) NSString *selected;
 @end
 
 static NbCamera *camera(int64_t c) { return (__bridge NbCamera *)(void *)(uintptr_t)c; }
-static void unpin(void *ctx, int32_t status) { (void)ctx; (void)status; }
 static int camera_error(NSError *error) {
   if (![error.domain isEqualToString:AVFoundationErrorDomain]) return 12;
   if (error.code == AVErrorDeviceInUseByAnotherApplication) return 8;
@@ -32,11 +27,6 @@ static int camera_error(NSError *error) {
 }
 
 @implementation NbCamera
-- (void)report:(int)status {
-  self.status = status;
-  self.changed = YES;
-  nb_apple_notify_surface_changed(self.app);
-}
 - (void)end:(int)status {
   self.turn += 1;
   [_timer invalidate];
@@ -45,9 +35,8 @@ static int camera_error(NSError *error) {
   _session = nil;
   _output = nil;
   _selected = nil;
-  if (_writer) { nb_frames_release(_writer); _writer = 0; }
   if (session) dispatch_async(_queue, ^{ [session stopRunning]; });
-  [self report:status];
+  [super end:status];
 }
 - (BOOL)isHidden {
   NSWindow *w = _window;
@@ -64,7 +53,7 @@ static int camera_error(NSError *error) {
   self.devices = [AVCaptureDeviceDiscoverySession discoverySessionWithDeviceTypes:types
       mediaType:AVMediaTypeVideo position:AVCaptureDevicePositionUnspecified].devices;
   if (_selected && ![[_devices valueForKey:@"uniqueID"] containsObject:_selected]) [self end:7];
-  else [self report:_status];
+  else [self report:self.status];
 }
 - (void)changedDevice:(NSNotification *)note {
   (void)note;
@@ -79,20 +68,7 @@ static int camera_error(NSError *error) {
        fromConnection:(AVCaptureConnection *)connection {
   (void)connection;
   if (output != _output) return;
-  CVPixelBufferRef px = CMSampleBufferGetImageBuffer(sample);
-  if (!px || !CVPixelBufferGetIOSurface(px) || CVPixelBufferGetPixelFormatType(px) != kCVPixelFormatType_32BGRA) {
-    [self end:9]; return;
-  }
-  int w = (int)CVPixelBufferGetWidth(px), h = (int)CVPixelBufferGetHeight(px);
-  if (_status != 3 || w != _width || h != _height) {
-    if (_writer) { nb_frames_release(_writer); _writer = 0; }
-    _width = w; _height = h;
-    [self report:3];
-  }
-  if (_writer) {
-    int result = nb_frames_offer(_writer, ++_seq, NB_FRAME_CV, px, unpin, NULL);
-    if (result == NB_FRAME_FORMAT || result == NB_FRAME_SIZE) [self end:9];
-  }
+  [self accept:CMSampleBufferGetImageBuffer(sample)];
 }
 - (void)start:(NSString *)uid width:(int)w height:(int)h rate:(int)rate {
   [self refresh];
@@ -207,10 +183,7 @@ void nb_camera_open(int64_t handle, const unichar *id16, int len, int w, int h, 
 
 int nb_camera_read(int64_t h, int i) {
   NbCamera *c = camera(h);
-  if (i < 0) return c.changed;
-  if (!i) c.changed = NO;
-  int fields[] = {c.status, c.width, c.height, c.fps, (int)c.devices.count};
-  return fields[i];
+  return i == 4 ? (int)c.devices.count : [c read:i];
 }
 int nb_camera_text(int64_t h, int i, void *buf, int cap) {
   AVCaptureDevice *d = camera(h).devices[i/2];
@@ -219,10 +192,7 @@ int nb_camera_text(int64_t h, int i, void *buf, int cap) {
   return (int)data.length;
 }
 void nb_camera_attach(int64_t h, int64_t f) {
-  NbCamera *c = camera(h);
-  if (c.writer) nb_frames_release(c.writer);
-  nb_frames_retain(f);
-  c.writer = f;
+  [camera(h) attach:f];
 }
 void nb_camera_stop(int64_t h) { [camera(h) end:4]; }
 void nb_camera_close(int64_t h) {

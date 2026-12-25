@@ -59,6 +59,8 @@ MACOS_SRCS=(
   platform/macos/native/nb_window_macos.m
   platform/macos/native/nb_video_macos.m
   platform/macos/native/nb_camera.m
+  platform/macos/native/nb_capture.m
+  platform/macos/native/nb_screen.m
   platform/macos/native/nb_sound.m
   platform/macos/native/nb_playing.m
   platform/macos/native/nb_speech.m
@@ -133,6 +135,7 @@ rm -f "${OUT}/libnb_apple_shared_macos.a" "${OUT}/libnb_host_macos.a"
 if [[ "${BUILD_TESTS}" -eq 1 ]]; then
   /usr/bin/clang++ -std=c++17 -Wall -Wextra -Werror platform/common/tests/test_pdf.cpp "$OUT/nb_pdf.o" -framework Quartz -framework AppKit -framework CoreFoundation -framework CoreGraphics -o "$OUT/test_pdf"
   /usr/bin/clang "${FLAGS[@]}" -fmodules "-fmodules-cache-path=$OUT/modules" platform/macos/native/tests/test_sound.m "${FRAMEWORKS[@]}" -o "${OUT}/test_sound"
+  /usr/bin/clang "${FLAGS[@]}" -fmodules "-fmodules-cache-path=$OUT/modules" platform/macos/native/tests/test_screen.m "$OUT/nb_capture.o" "${FRAMEWORKS[@]}" -o "$OUT/test_screen"
   /usr/bin/clang++ "${FLAGS[@]}" -std=c++17 -fmodules -fcxx-modules "-fmodules-cache-path=$OUT/modules" platform/macos/native/tests/test_hardware.mm -o "${OUT}/test_hardware"
   /usr/bin/clang -Wall -Wextra -Werror platform/common/tests/test_text_ranges.c -o "${OUT}/test_text_ranges"
   /usr/bin/clang++ -std=c++17 -Wall -Wextra -Werror platform/windows/native/tests/test_win_web_state.cpp -o "${OUT}/test_win_web_state"
@@ -175,6 +178,7 @@ if [[ "${RUN_TESTS}" -eq 1 ]]; then
   fi
   "$OUT/test_pdf"
   "${OUT}/test_sound"
+  "$OUT/test_screen"
   "$OUT/test_notify"
   "$OUT/test_web_file"
   "${OUT}/test_hardware"

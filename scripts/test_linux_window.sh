@@ -31,5 +31,6 @@ dbus-run-session -- xvfb-run -a timeout 30 sh -ec '
   GDK_BACKEND=wayland WAYLAND_DISPLAY=nested NB_WAYLAND_CAPTURE=1 "$1/window"
 ' sh "$out"
 WAYLAND_DISPLAY=wayland-nb python3 -B scripts/test_linux_examples.py "$out/host.o"
+WAYLAND_DISPLAY=wayland-nb python3 -B scripts/test_linux_update_app.py "$out/host.o" x11 wayland
 sh scripts/test_linux_access.sh "$out"
 sh scripts/test_linux_services.sh "$out"

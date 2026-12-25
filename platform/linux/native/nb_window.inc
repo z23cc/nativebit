@@ -32,6 +32,10 @@ void main() {
 }
 )glsl";
 
+} // namespace
+// The optional updater replaces this with its confirmation of a new version.
+extern "C" __attribute__((weak,noinline)) void nb_update_presented(void) {}
+namespace {
 struct Paste;
 struct Window;
 static void hints(Window *);
@@ -96,6 +100,12 @@ struct Presenter {
 #endif
     glBindTexture(GL_TEXTURE_2D,0);
     win->signal();
+    static bool shown=false;
+    if (!shown) {
+      shown=true;
+      // GTK swaps the buffers in this same paint, before the next main loop turn.
+      g_timeout_add(0,[](void *)->gboolean { nb_update_presented(); return G_SOURCE_REMOVE; },nullptr);
+    }
     return TRUE;
   }
 

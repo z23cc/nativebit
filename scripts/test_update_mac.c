@@ -40,8 +40,8 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (argc>1 && !strcmp(argv[1],"floor")) {
-        record_rollback("2.10.3");
-        record_rollback("2.2.1");
+        record_rollback("","2.10.3");
+        record_rollback("","2.2.1");
         assert(nb_update_previous(floor)==6 && !strcmp((char *)floor,"2.10.3"));
         return 0;
     }

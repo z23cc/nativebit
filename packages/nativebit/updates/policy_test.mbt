@@ -85,6 +85,19 @@ test "numeric versions and rollback suppression allow the next release" {
 }
 
 ///|
+test "a packaged Linux app is accepted for the one supported processor" {
+  let read = (target : String) => {
+    @updates.Package::read(
+      @utf8.encode(
+        "{\"identifier\":\"dev.app\",\"version\":\"2.9.0\",\"feed\":\"https://app.test/latest.json\",\"target\":\"\{target}\",\"publicKey\":\"04\{"0".repeat(128)}\"}",
+      ),
+    )
+  }
+  assert_true(read("linux-x64") is Ok(_))
+  assert_true(read("linux-arm64") is Err(_))
+}
+
+///|
 test "expiry is optional but binding and ambiguous metadata is rejected" {
   let add = (item : String) => {
     valid_manifest.replace(old="}", new="," + item + "}")

@@ -75,6 +75,7 @@ REQUIRED = {
     "packages/nativebit/platform/updates/verify.c", "packages/nativebit/platform/updates/verify.mbt",
     "packages/nativebit/platform/updates/moon.pkg", "packages/nativebit/platform/updates/stage.c",
     "packages/nativebit/platform/updates/install_macos.h", "packages/nativebit/platform/updates/install_windows.h",
+    "packages/nativebit/platform/updates/install_posix.h", "packages/nativebit/platform/updates/install_linux.h",
     "packages/nativebit/platform/updates/client.mbt", "packages/nativebit/updates/client.mbt",
     "scripts/generate_texts.py",
     "docs/language.md",

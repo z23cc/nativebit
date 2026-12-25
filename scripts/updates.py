@@ -13,6 +13,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
 import zipfile
 
 PASS = "NATIVEBIT_UPDATE_PASSPHRASE"
@@ -90,6 +92,11 @@ def embed(output, name, target, settings, *, folder=None):
         if target == "macos":
             (output / f"{name}.app/Contents/Resources" / META).write_bytes(meta)
             return
+        if target == "linux":
+            if arch != "x64":
+                raise ValueError("unsupported update architecture")
+            (output / META).write_bytes(meta)
+            return
         resources[10, 30002] = meta
     if target == "windows":
         if "icon" in settings:
@@ -101,7 +108,36 @@ def embed(output, name, target, settings, *, folder=None):
         windows_resource(output / f"{name}.exe", resources)
 
 
+def linux_files(app):
+    data = json.loads((app / META).read_bytes())
+    key = data["identifier"]
+    info = (app / "nativebit.info").read_bytes().decode("utf-16-le").split("\0")
+    if len(info) != 4 or (info[1], info[3]) != (data["version"], key):
+        raise ValueError("inconsistent app information")
+    names = [app.name, META, "nativebit.info", "install.sh", "uninstall.sh"]
+    names.extend(n for n in (key + s for s in (".desktop", "-url.desktop", "-file.desktop", ".xml", ".png"))
+                 if (app / n).exists())
+    if (app / "assets").exists():
+        names.extend("assets/" + n for n, _ in bundle.files(app / "assets"))
+    allowed = {app / n for n in names}
+    if any(p.is_symlink() or (not p.is_dir() and p not in allowed) for p in app.rglob("*")):
+        raise ValueError("unexpected files in the archive")
+    # A fixed folder name, whatever the user calls the one on disk.
+    return [("app/" + n, app / n) for n in names]
+
+
 def archive(app, out):
+    if app.name.endswith("-linux-x64.tar.gz"):
+        with tempfile.TemporaryDirectory() as tmp:
+            with tarfile.open(app) as package:
+                if sum(i.size for i in package) > LIMIT:
+                    raise ValueError("expected at most 256 MiB")
+                try:
+                    package.extractall(tmp, filter="data")
+                except tarfile.TarError as exc:
+                    raise ValueError("unexpected files in the archive") from exc
+            store(linux_files(Path(tmp) / app.name.removesuffix("-linux-x64.tar.gz")), out)
+        return
     if app.is_symlink() or not re.fullmatch(NAME, app.stem):
         raise ValueError("expected packaged application")
     if app.suffix == ".app" and sys.platform == "darwin":
@@ -141,13 +177,17 @@ def archive(app, out):
         elif len(fields) != 4:
             raise ValueError("invalid app information")
     else:
-        raise ValueError("archive the packaged .app or .exe on its native platform")
+        raise ValueError("archive the packaged .app or .exe on its native platform, or a -linux-x64.tar.gz")
+    store(entries, out, meta if app.suffix == ".exe" else None)
+
+
+def store(entries, out, meta=None):
     if any(not p.is_file() for _, p in entries):
         raise ValueError("expected regular package files")
     if not re.fullmatch(NAME + r"\.zip", out.name) or sum(p.stat().st_size for _, p in entries) > LIMIT:
         raise ValueError("expected safe .zip name and at most 256 MiB")
     with zipfile.ZipFile(out, "x", allowZip64=False) as z:
-        if app.suffix == ".exe":
+        if meta:
             z.writestr(META, meta)
         for name, path in entries:
             z.write(path, name)
@@ -218,7 +258,7 @@ def key_command(args):
         if not re.fullmatch(NAME + r"\.zip", source.name) or not 0 < source.stat().st_size <= LIMIT:
             raise ValueError("invalid update archive name or size")
         with zipfile.ZipFile(source) as z:
-            entries = [i for i in z.infolist() if i.filename in (META, "Contents/Resources/" + META)]
+            entries = [i for i in z.infolist() if i.filename in (META, "app/" + META, "Contents/Resources/" + META)]
             if len(entries) != 1 or entries[0].file_size > 16384 or any(
                 i.compress_type or stat.S_ISLNK(i.external_attr >> 16) for i in z.infolist()
             ):

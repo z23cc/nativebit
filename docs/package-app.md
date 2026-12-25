@@ -192,7 +192,7 @@ A macOS app needs a bundle identifier. Windows desktop toasts require a separate
 
 ## 桌面应用的签名更新
 
-此阶段可以发布、检查、下载和解包更新，尚未接入安装和回退。没有配置更新的应用仍按原方式打包。使用 OpenSSL 生成密钥，路径必须在 Git 工作树和项目以外。用交互提示输入口令，或在 CI 中通过秘密变量 `NATIVEBIT_UPDATE_PASSPHRASE` 提供。备份加密的 PKCS#8 私钥和口令，分开保管。
+macOS、Windows 和 Linux 的应用可以检查、下载、安装更新，失败时回退。没有配置更新的应用仍按原方式打包。使用 OpenSSL 生成密钥，路径必须在 Git 工作树和项目以外。用交互提示输入口令，或在 CI 中通过秘密变量 `NATIVEBIT_UPDATE_PASSPHRASE` 提供。备份加密的 PKCS#8 私钥和口令，分开保管。
 
 ```sh
 python3 -B scripts/nativebit.py update-keygen "$HOME/update.pem"
@@ -200,7 +200,7 @@ python3 -B scripts/nativebit.py update-keygen "$HOME/update.pem"
 
 把输出的公钥填入项目 `nativebit.json` 的 `updates.publicKey`。同级 `updates.feed` 是对应平台与架构的 HTTPS 清单直链，例如 `https://example.org/mac/arm64/latest.json`。保持 `app.identifier` 不变。在 `moon.mod` 中递增三段数字版本。重新打包初始版和新版。Windows 将应用信息和更新配置嵌入 EXE，macOS 采用包内资源。应用的代码签名独立于清单签名。macOS 发行前须用 Developer ID 签名并公证，临时签名无法发布更新。
 
-在各自的系统上打包整个应用。下例在 macOS 上运行，Windows 改用对应的 EXE。生成清单可在单独的签名机上进行，输出路径须为空。
+在各自的系统上打包整个应用。下例在 macOS 上运行，Windows 改用对应的 EXE，Linux 改用打包生成的 `*-linux-x64.tar.gz`。生成清单可在单独的签名机上进行，输出路径须为空。
 
 ```sh
 python3 -B scripts/nativebit.py update-archive dist/counter.app counter-1.2.3.zip
@@ -211,7 +211,7 @@ python3 -B scripts/nativebit.py update-manifest counter-1.2.3.zip --key "$HOME/u
 
 `platform/updates` 的 `current()` 从本应用读取配置。`updates.Package::check` 接收整个清单文件的字节、验证函数 `platform/updates.verify` 和当前 UTC 秒。先用 P-256 和 SHA-256 验证原始字节，再检查应用、平台、版本和期限。没有新版本或已回退的版本返回 `Ok(None)`，不支持的平台使用 `updates.unsupported`。
 
-应用可用 `platform/updates.desktop(driver, scope, send)` 创建客户端。`send` 来自桌面 HTTP 端口的 `bind`。macOS 和 Windows 自动记录回退过的最高三段版本号。`rollback=` 只能进一步提高门槛。创建后不联网。先调用 `client.check()`，界面通过 `client.state()` 读取状态。测试和目录示例可用 `updates.fake(scope)` 模拟一个可下载版本，不访问网络或磁盘。需要自定义传输、时钟和存储的测试用 `updates.connect(scope, source)`。
+应用可用 `platform/updates.desktop(driver, scope, send)` 创建客户端。`send` 来自桌面 HTTP 端口的 `bind`。三个桌面端自动记录回退过的最高三段版本号。`rollback=` 只能进一步提高门槛。创建后不联网。先调用 `client.check()`，界面通过 `client.state()` 读取状态。测试和目录示例可用 `updates.fake(scope)` 模拟一个可下载版本，不访问网络或磁盘。需要自定义传输、时钟和存储的测试用 `updates.connect(scope, source)`。
 
 - `Nothing` 表示空闲或没有新版。`Checking` 成功后，`Available(offer)` 提供版本和大小。只有此时调用 `client.download()` 才会开始下载。
 - 两次请求均禁止重定向，要求服务器直接返回 200 且不带 Content-Encoding。清单上限 16 KiB。压缩包从同目录获取，按块写入应用旁的随机暂存目录。`Downloading(received, total)` 按已写入的字节计数。
@@ -229,6 +229,15 @@ python3 -B scripts/nativebit.py update-manifest counter-1.2.3.zip --key "$HOME/u
 如果登录时只进入托盘，或锁屏、窗口被遮挡时可能收不到首帧通知，请在应用完成初始化、可以正常使用后调用 `platform/updates.confirm()`。它与首次显示画面的确认效果相同，重复调用无影响。不要在初始化前确认。重启时若更新已过期或交换失败，会重新打开未改动的应用。
 
 新版由旧进程启动。macOS 是否会把麦克风、文件访问等权限归到新版应用，尚未用 Developer ID 签名的发行版验证。
+
+### Linux 安装与回退
+
+退出表决、60 秒重启监护、`confirm()` 和两次未确认后的回退与 macOS 相同，X11 和 Wayland 都以首次显示的画面为准。新版在应用目录旁的 `.nb-update-XXXXXX/` 中解开，再用一次改名整体交换两个目录，任何时刻断电，原位置都是完整的旧版或新版。用户给目录起的名字和指向它的符号链接保持不变。
+
+- 应用目录须归当前用户所有，且只含打包器放入的文件。有其他文件、挂载点、`/usr`、`/opt`、AppImage 和 Flatpak 会在下载前返回 `NotWritable`。用户数据请放到[应用目录](linux.md#桌面能力与验证范围)以外。
+- 验签用系统的 `libgnutls.so.30`，GTK 4 的常见发行版都已安装，缺少时返回 `Unsupported`。目前只支持 x86-64。各版本的可执行文件名必须一致。
+- 更新只替换应用目录，不刷新桌面入口、图标和文件类型。这些内容有变化时，请让用户先卸载，再用新版归档安装。
+- 另一个实例仍在运行时，它的旧文件会保留到退出以后。
 
 ### Windows 安装与回退
 

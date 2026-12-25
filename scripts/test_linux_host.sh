@@ -3,6 +3,7 @@ set -eu
 out=${1:-_build/linux}
 mkdir -p "$out"
 dbus-run-session -- python3 -B scripts/test_linux_install.py
+python3 -B scripts/test_updates.py
 src=platform/linux/native
 cxx=${CXX:-g++}
 flags="-Wall -Wextra -Werror -DNB_LINUX_TEST -std=c++17 -O2"

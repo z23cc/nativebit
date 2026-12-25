@@ -60,6 +60,8 @@ def linux_entries(folder: Path, name: str, config: dict) -> None:
         xml.ElementTree(root).write(folder / f"{key}.xml", encoding="utf-8")
 
     manifest = [name, "nativebit.info"]
+    if (folder / "nativebit.update").is_file():
+        manifest.append("nativebit.update")
     assets = folder / "assets"
     paths = sorted(assets.rglob("*"))
     manifest.extend(p.relative_to(folder).as_posix() for p in paths if p.is_file())
@@ -496,6 +498,9 @@ def _package(project, target, output, locked, first_frame, identity, dmg, creden
                 nativebit.write_info(stage, config["app"])
                 if "assets" in config:
                     bundle.copy_assets(config["assets"], stage)
+                if "updates" in config:
+                    import updates
+                    updates.embed(stage, name, target, config)
                 linux_entries(stage, name, config)
                 linux_archive(stage, output / f"{name}-linux-x64.tar.gz")
             elif target == "windows":

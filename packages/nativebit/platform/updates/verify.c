@@ -1,3 +1,9 @@
+#if defined(__linux__) && !defined(__ANDROID__)
+#define LINUX_APP
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -64,7 +70,43 @@ int32_t nb_update_verify(uint8_t *key, uint8_t *data, int32_t len, uint8_t *sig)
 #endif
 #endif
 
-#if !defined(_WIN32) && (!defined(__APPLE__) || !TARGET_OS_OSX)
+#ifdef LINUX_APP
+#include <dlfcn.h>
+#include <unistd.h>
+// GnuTLS comes with glib-networking, which HTTPS needs anyway. It is loaded
+// by name, so an app without updates has no new library to link or ship.
+typedef struct { unsigned char *data; unsigned size; } Datum;
+enum { SHA256=6, ECDSA_SHA256=14, SECP256R1=2 };
+
+static void *tls(const char *name) {
+    void *lib=dlopen("libgnutls.so.30",RTLD_NOW|RTLD_LOCAL);
+    return lib ? dlsym(lib,name) : NULL;
+}
+
+int nb_update_sha256(const void *data, size_t size, uint8_t *out) {
+    int (*hash)(int,const void *,size_t,void *)=tls("gnutls_hash_fast");
+    return hash && hash(SHA256,data,size,out)==0;
+}
+
+int32_t nb_update_verify(uint8_t *key, uint8_t *data, int32_t len, uint8_t *sig) {
+    int (*init)(void **)=tls("gnutls_pubkey_init");
+    void (*deinit)(void *)=tls("gnutls_pubkey_deinit");
+    int (*import)(void *,int,const Datum *,const Datum *)=tls("gnutls_pubkey_import_ecc_raw");
+    int (*encode)(Datum *,const Datum *,const Datum *)=tls("gnutls_encode_rs_value");
+    int (*verify)(void *,int,unsigned,const Datum *,const Datum *)=tls("gnutls_pubkey_verify_data2");
+    void (**release)(void *)=tls("gnutls_free");
+    void *pub=NULL;
+    if (!init || !deinit || !import || !encode || !verify || !release || init(&pub)) return -1;
+    Datum x={key+1,32}, y={key+33,32}, r={sig,32}, s={sig+32,32}, bytes={data,(unsigned)len}, der={0};
+    int ok=!import(pub,SECP256R1,&x,&y) && !encode(&der,&r,&s) &&
+        verify(pub,ECDSA_SHA256,0,&bytes,&der)>=0;
+    if (der.data) (*release)(der.data);
+    deinit(pub);
+    return ok;
+}
+#endif
+
+#if !defined(_WIN32) && !defined(LINUX_APP) && (!defined(__APPLE__) || !TARGET_OS_OSX)
 int32_t nb_update_verify(uint8_t *key, uint8_t *data, int32_t len, uint8_t *sig) {
     return -1;
 }
@@ -92,6 +134,18 @@ int32_t nb_update_read(uint8_t *out) {
     if (!f) return 0;
     size_t n = fread(out, 1, 16384, f);
     int ok = fgetc(f) == EOF && !ferror(f);
+    fclose(f);
+    return ok ? (int32_t)n : 0;
+#elif defined(LINUX_APP)
+    char path[4096];
+    ssize_t end=readlink("/proc/self/exe",path,sizeof path-32);
+    if (end<=0 || end>=(ssize_t)sizeof path-32) return 0;
+    path[end]=0;
+    strcpy(strrchr(path,'/'),"/nativebit.update");
+    FILE *f=fopen(path,"rbe");
+    if (!f) return 0;
+    size_t n=fread(out,1,16384,f);
+    int ok=fgetc(f)==EOF && !ferror(f);
     fclose(f);
     return ok ? (int32_t)n : 0;
 #else

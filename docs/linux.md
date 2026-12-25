@@ -38,7 +38,7 @@ tar -xzf ../examples.tar.gz -C ..
 
 ## 启动与关联
 
-在解压的应用目录运行 `sh install.sh`，卸载时在同一目录运行 `sh uninstall.sh`。保留这份归档以供卸载。两个脚本均可重复运行，只操作当前用户的文件，无需管理员权限或网络。程序、`nativebit.info` 和 `assets/` 安装到 `$XDG_DATA_HOME/nativebit/<应用标识>/`，默认使用 `~/.local/share`。命令链接放在 `~/.local/bin`。
+在解压的应用目录运行 `sh install.sh`，卸载时在同一目录运行 `sh uninstall.sh`。保留这份归档以供卸载。自动更新会把新版的两个脚本放进应用目录，此后也可在该目录运行 `sh uninstall.sh`。两个脚本均可重复运行，只操作当前用户的文件，无需管理员权限或网络。程序、`nativebit.info` 和 `assets/` 安装到 `$XDG_DATA_HOME/nativebit/<应用标识>/`，默认使用 `~/.local/share`。命令链接放在 `~/.local/bin`。
 
 脚本安装桌面入口、配置的图标和文件类型。有 `update-mime-database` 和 `update-desktop-database` 时刷新索引，否则可能需要桌面自行刷新。脚本不指定默认处理程序。URL 入口接收单个 URL。文件入口用 `%U` 接收一批本地路径或文件 URI。程序可更新主入口的一级启动任务。
 
@@ -53,7 +53,7 @@ tar -xzf ../examples.tar.gz -C ..
 - X11 只在窗口管理器声明 KDE 模糊区域协议时请求背景模糊，不和透明穿透共用。Wayland 和不支持协议的桌面使用应用的实色回退。未在实际 KWin 会话验证模糊效果。
 - 提示框使用 GTK，提示音由桌面决定。分享通过 Email 门户打开邮件草稿，仅支持正文、链接或本地普通文件，需要用户自行发送。打印把已准备的 PDF 交给 GTK 4.14 打印对话框。无系统取色器和快速预览。
 - 拼写检查按需加载 Enchant 2，缺少库或词典时不标错。英语词典示例为 Ubuntu 的 `libenchant-2-2 hunspell-en-us`、Fedora 的 `enchant2 hunspell-en-US` 和 Arch 的 `enchant hunspell-en_us`。
-- [原生视图](host-views.md#在-linux-接入一个文本框)可嵌入 GTK 控件，不能与透明穿透或系统模糊共用。[媒体运行库](sound.md#linux-运行库)按需加载。暂不支持自动更新。
+- [原生视图](host-views.md#在-linux-接入一个文本框)可嵌入 GTK 控件，不能与透明穿透或系统模糊共用。[媒体运行库](sound.md#linux-运行库)按需加载。[自动更新](package-app.md#linux-安装与回退)限当前用户可写的应用目录。
 - GdkPixbuf 在线程池中解码 PNG、JPEG、GIF 和系统支持的 WebP，按 JPEG 的 EXIF 方向旋转。Ubuntu 的 WebP 加载器是 `webp-pixbuf-loader`。GIF 由系统合成。APNG、动态 WebP 共用 Windows 的分帧代码，在工作线程合成并缓存局部帧。AVIF 只解第一帧，需要可选的 `libavif-gdk-pixbuf` 加载器。符号图标从当前 GTK 主题读取，缺失时沿用矢量回退。可安装 Adwaita 主题和 SVG 加载器。
 - `Ui::effect` 在共享的 EGL 上下文中后台编译，失败时保留填充。像素图支持最近邻放大。
 - 触控板捏合通过 GTK 传递，Ctrl 加滚轮使用共享的缩放逻辑。X11 指针锁用鼠标抓取和重新居中，位移受桌面加速设置影响。Wayland 要求合成器同时支持 pointer constraints 和 relative pointer，可能需要点击授权，1.5 秒未授权会报告拒绝。CI 用嵌套 Weston 验证锁定，未在实体触控板验证。

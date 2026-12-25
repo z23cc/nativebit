@@ -1,24 +1,16 @@
 // Included only by the optional updater stub.
 #include <Security/Security.h>
 #include <sys/xattr.h>
-#include <sys/wait.h>
 #include <spawn.h>
-#include <signal.h>
 #include <fcntl.h>
 #include <removefile.h>
 #include <crt_externs.h>
 __asm__(".linker_option \"-framework\", \"Security\"\n"
         ".linker_option \"-framework\", \"CoreFoundation\"");
-// CLI-only clients may have no launch service linked.
-__attribute__((weak,noinline)) void nb_launch_close(void) {}
-
 #define MARK "org.nativebit.update"
+#define CANDIDATE "candidate.app"
+#define remove_all(p) removefile(p,NULL,REMOVEFILE_RECURSIVE)
 #define FLOOR CFSTR("NativeBitHighestRollback")
-typedef struct {
-    char live[CAP], dir[CAP], other[CAP], journal[CAP], version[32];
-    int fd, supervisor;
-} Swap;
-
 static int live_path(char *path) {
     CFBundleRef app=CFBundleGetMainBundle();
     CFURLRef url=app ? CFBundleCopyBundleURL(app) : NULL;
@@ -26,11 +18,6 @@ static int live_path(char *path) {
     int ok=CFURLGetFileSystemRepresentation(url,true,(UInt8 *)path,CAP-64);
     CFRelease(url);
     return ok && strrchr(path,'/');
-}
-
-static void paths(Swap *t) {
-    snprintf(t->journal,CAP,"%s/unconfirmed",t->dir);
-    snprintf(t->other,CAP,"%s/candidate.app",t->dir);
 }
 
 static int signed_info(SecStaticCodeRef code, CFDictionaryRef *info) {
@@ -67,11 +54,11 @@ static int check_app(Stage *s) {
     char contents[CAP];
     path(s,"Contents");
     strcpy(contents,s->path);
-    path(s,"candidate.app");
+    path(s,CANDIDATE);
     if (mkdir1(s->path)) return -3;
-    path(s,"candidate.app/Contents");
+    path(s,CANDIDATE "/Contents");
     if (rename(contents,s->path)) return -3;
-    path(s,"candidate.app");
+    path(s,CANDIDATE);
     CFURLRef url=CFURLCreateFromFileSystemRepresentation(NULL,(UInt8 *)s->path,strlen(s->path),true);
     SecCodeRef me=NULL;
     SecStaticCodeRef running=NULL;
@@ -98,7 +85,8 @@ int32_t nb_update_previous(uint8_t *out) {
     return ok ? (int)strlen((char *)out) : -1;
 }
 
-static void record_rollback(const char *version) {
+static void record_rollback(const char *live, const char *version) {
+    (void)live;
     CFStringRef old=previous(), v=CFStringCreateWithCString(NULL,version,kCFStringEncodingASCII);
     if (v && (!old || CFStringCompare(v,old,kCFCompareNumerically)==kCFCompareGreaterThan)) {
         CFPreferencesSetAppValue(FLOOR,v,kCFPreferencesCurrentApplication);
@@ -138,106 +126,31 @@ static pid_t launch_app(const char *live) {
     return child;
 }
 
-static int exchange(Swap *t) {
-    return renameatx_np(AT_FDCWD,t->live,AT_FDCWD,t->other,RENAME_SWAP)==0;
+static int exchange(const char *live, const char *other) {
+    return renameatx_np(AT_FDCWD,live,AT_FDCWD,other,RENAME_SWAP)==0;
 }
 
-static int restore(Swap *t) {
-    if (!exchange(t)) { perror("NativeBit rollback"); return 0; }
-    record_rollback(t->version);
-    removefile(t->dir,NULL,REMOVEFILE_RECURSIVE);
-    if (launch_app(t->live)>0) return 1;
-    fprintf(stderr,"NativeBit: reopen restored app manually\n");
-    return 0;
+static int still_live(char *live, const char *dir) { (void)live; (void)dir; return 1; }
+static int in_use(const char *dir) { (void)dir; return 0; }
+
+static int open_journal(const char *file) {
+    return open(file,O_RDWR|O_CLOEXEC|O_NOFOLLOW|O_EXLOCK|O_NONBLOCK);
 }
 
-static void retire(Swap *t) {
-    removexattr(t->live,MARK,0);
-    removefile(t->dir,NULL,REMOVEFILE_RECURSIVE);
+// The mark stays on the bundle, so it moves with the exchange.
+static int read_mark(const char *live, char *base, size_t n) {
+    ssize_t size=getxattr(live,MARK,base,n,0,0);
+    return size>=0 ? (int)size : errno==ENOATTR ? 0 : -1;
 }
 
-static int confirmed(int fd) {
-    char state;
-    return pread(fd,&state,1,0)==1 && state=='Y';
+static int set_mark(const char *app, const char *base) {
+    return setxattr(app,MARK,base,strlen(base),0,XATTR_CREATE)==0;
 }
 
-static void supervise(Swap *t, int seconds) {
-    pid_t pid=launch_app(t->live);
-    if (pid>0) {
-        uint64_t until=clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)+(uint64_t)seconds*1000000000;
-        while (!confirmed(t->fd)) {
-            pid_t ended=waitpid(pid,NULL,WNOHANG);
-            if (ended==pid || (ended<0 && errno==ECHILD)) break;
-            if (clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)>=until) {
-                kill(pid,SIGKILL);
-                while (waitpid(pid,NULL,0)<0 && errno==EINTR) {}
-                break;
-            }
-            usleep(50000);
-        }
-    }
-    if (confirmed(t->fd)) retire(t);
-    else restore(t);
-}
+static void clear_mark(const char *live) { removexattr(live,MARK,0); }
+static int settle(const char *live, const char *dir) { (void)live; (void)dir; return 1; }
 
-static int try_swap(Swap *t, int restart, int64_t expires) {
-    paths(t);
-    // A second reservation cannot replace an unconfirmed update.
-    if (getxattr(t->live,MARK,NULL,0,0,0)>=0 || errno!=ENOATTR) return 0;
-    t->fd=open(t->journal,O_RDWR|O_CREAT|O_EXCL|O_CLOEXEC,0600);
-    if (t->fd<0) return 0;
-    const char *base=strrchr(t->dir,'/')+1;
-    return dprintf(t->fd,"0 %d %s\n",restart ? getpid() : 0,t->version)>0 &&
-        !fsync(t->fd) && !setxattr(t->other,MARK,base,strlen(base),0,XATTR_CREATE) &&
-        (!expires || nb_update_now()<expires) && exchange(t);
-}
-
-static int install(Swap *t, int restart, int64_t expires, int timeout) {
-    t->fd=-1;
-    int ok=try_swap(t,restart,expires);
-    if (restart) {
-        nb_launch_close();
-        if (ok) supervise(t,timeout);
-        else if (launch_app(t->live)<0) fprintf(stderr,"NativeBit: reopen unchanged app manually\n");
-    }
-    if (t->fd>=0) close(t->fd);
-    return ok;
-}
-
-static Swap pending;
-static atomic_bool waiting;
-
-// Only the new bundle carries the sibling's basename. Before the first swap
-// the live bundle therefore cannot discover a half-written journal.
-__attribute__((constructor)) static void recover_update(void) {
-    Swap *t=&pending;
-    char base[32]={0};
-    if (!live_path(t->live) || getxattr(t->live,MARK,base,sizeof base,0,0)!=17 ||
-        strncmp(base,".nb-update-",11) || strchr(base,'/') || strlen(base)!=17) return;
-    strcpy(t->dir,t->live);
-    strcpy(strrchr(t->dir,'/')+1,base);
-    struct stat st;
-    if (lstat(t->dir,&st) || !S_ISDIR(st.st_mode) || st.st_uid!=geteuid() || (st.st_mode&077)) return;
-    paths(t);
-    t->fd=open(t->journal,O_RDWR|O_CLOEXEC|O_NOFOLLOW|O_EXLOCK|O_NONBLOCK);
-    if (t->fd<0) return;
-    char line[64]={0};
-    if (pread(t->fd,line,sizeof line-1,0)<=0 ||
-        sscanf(line+1,"%d %31[0-9.]",&t->supervisor,t->version)!=2) { close(t->fd); return; }
-    if (line[0]=='Y') { retire(t); close(t->fd); return; }
-    if (line[0]=='2') {
-        if (restore(t)) _exit(0);
-        close(t->fd);
-        return;
-    }
-    char starts=line[0]+1;
-    if (pwrite(t->fd,&starts,1,0)!=1 || fsync(t->fd)) { close(t->fd); return; }
-    atomic_store(&waiting,true);
-}
-
-void nb_update_presented(void) {
-    if (!atomic_exchange(&waiting,false)) return;
-    Swap *t=&pending;
-    if (pwrite(t->fd,"Y",1,0)==1 && !fsync(t->fd) && getppid()!=t->supervisor) retire(t);
-    close(t->fd);
+static int may_replace(const char *live) {
+    if (strstr(live,"/AppTranslocation/")) return -1;
+    return access(live,W_OK)==0;
 }

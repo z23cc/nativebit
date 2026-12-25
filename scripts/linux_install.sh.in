@@ -14,8 +14,18 @@ owned=$base/.install
 fail() { printf 'Refusing to replace %s\n' "$1" >&2; exit 1; }
 exists() { [ -e "$1" ] || [ -L "$1" ]; }
 [ ! -L "$base" ] || fail "$base"
+updated=no
+inside=no
 if exists "$owned"; then
-  [ -f "$owned" ] && [ ! -L "$owned" ] && cmp -s "$owned" install.sh || fail "$base"
+  [ -f "$owned" ] && [ ! -L "$owned" ] || fail "$base"
+  if [ "$(pwd -P)" = "$(cd -P "$base" && pwd)" ]; then inside=yes; fi
+  # An app that updated itself brought its own inventory.
+  if [ "${1:-}" = --remove ] && [ "$inside" = no ] && [ -f "$base/install.sh" ] &&
+     [ ! -L "$base/install.sh" ] && cmp -s "$owned" "$base/install.sh"; then
+    updated=yes
+  else
+    cmp -s "$owned" install.sh || fail "$base"
+  fi
   installed=yes
 else
   installed=no
@@ -66,6 +76,8 @@ file() {
 files() {
 @FILES@
 }
+mime=no
+if [ -f "$id.xml" ]; then mime=yes; fi
 if [ "$phase" = check ]; then
   if exists "$bin"; then
     [ "$installed" = yes ] && [ -L "$bin" ] && [ "$(readlink "$bin")" = "$exe" ] || fail "$bin"
@@ -81,11 +93,16 @@ if [ "$phase" = check ]; then
 else
   if [ -L "$bin" ] && [ "$(readlink "$bin")" = "$exe" ]; then rm "$bin"; fi
   files
+  if [ "$updated" = yes ]; then exec sh "$base/install.sh" --remove; fi
   rm "$owned"
+  rm -f "$base/.nb-rollback"
+  if [ "$inside" = yes ]; then
+    rm -f install.sh uninstall.sh "$id.desktop" "$id-url.desktop" "$id-file.desktop" "$id.xml" "$id.png"
+  fi
 @RMDIRS@
   rmdir "$base" 2>/dev/null || :
 fi
-if [ -f "$id.xml" ] && command -v update-mime-database >/dev/null; then
+if [ "$mime" = yes ] && command -v update-mime-database >/dev/null; then
   update-mime-database "$data/mime"
 fi
 if command -v update-desktop-database >/dev/null; then

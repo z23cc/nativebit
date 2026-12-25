@@ -298,6 +298,299 @@ int main(void) {
 
 
 
+@unittest.skipUnless(sys.platform == "linux", "Linux folder exchange")
+class LinuxUpdates(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        work = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(work.cleanup)
+        cls.binary = Path(work.name) / "sample"
+        stub = Path(work.name) / "close.c"
+        stub.write_text('#include <stdio.h>\nvoid nb_launch_close(void) { FILE *f=fopen("events","a"); fputs("closed\\n",f); fclose(f); }')
+        subprocess.run(["cc", "-Wall", "-Wextra", "-Wno-unused-parameter", "-Werror", "-O2",
+                        CLI.with_name("test_update_linux.c"), stub,
+                        CLI.parents[1] / "packages/nativebit/platform/updates/verify.c",
+                        "-o", cls.binary], check=True)
+
+    def setUp(self):
+        import shutil
+        work = tempfile.TemporaryDirectory(prefix="nb update ")
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name).resolve()
+        self.apps = self.root / "apps"
+        self.apps.mkdir()
+        self.events = self.root / "events"
+        first = self.package("1.0.0")
+        shutil.copytree(first.parent / "sample", self.apps / "My App 中")
+        self.live = self.apps / "My App 中"
+        self.next = self.package("2.10.0")
+        self.data = self.release(self.next)
+        # Root ignores the permissions that these tests are about.
+        self.user = {}
+        if os.geteuid() == 0:
+            self.user = dict(user=65534, group=65534, extra_groups=[])
+            subprocess.run(["chown", "-R", "65534:65534", self.root], check=True)
+
+    def package(self, version):
+        import nativebit, package_app, shutil, updates
+        stage = self.root / ("build-" + version) / "sample"
+        (stage / "assets/icons").mkdir(parents=True)
+        (stage / "assets/icons/star.txt").write_text(version[0])
+        shutil.copy2(self.binary, stage / "sample")
+        app = dict(name="Sample", version=version, build="1", identifier="dev.nativebit.sample")
+        nativebit.write_info(stage, app)
+        updates.embed(stage, "sample", "linux", dict(app=app, updates=dict(
+            feed="https://example.org/feed", publicKey="04"+"00"*64)))
+        package_app.linux_entries(stage, "sample", dict(app=app))
+        archive = stage.parent / "sample-linux-x64.tar.gz"
+        package_app.linux_archive(stage, archive)
+        return archive
+
+    def release(self, archive):
+        import updates
+        out = archive.with_name("release.zip")
+        out.unlink(missing_ok=True)
+        updates.archive(archive, out)
+        return out.read_bytes()
+
+    def start(self, *args, status=0, app=None, **env):
+        run = subprocess.run([(app or self.live) / "sample", *args], cwd=self.root, timeout=20, capture_output=True,
+                             input=hashlib.sha256(self.data).digest()+self.data if args else None,
+                             env=dict(os.environ, **env), **self.user)
+        if status is not None:
+            self.assertEqual(run.returncode, status, run.stderr)
+        return run
+
+    def seen(self, *lines):
+        # Nobody waits for an app that is opened again.
+        import time
+        text = "".join(x+"\n" for x in lines)
+        for _ in range(200):
+            found = self.events.read_text() if self.events.exists() else ""
+            if found == text:
+                return
+            time.sleep(.01)
+        self.assertEqual(found, text)
+
+    def stages(self):
+        return list(self.apps.glob(".nb-update-*"))
+
+    def version(self, app=None):
+        return (app or self.live).joinpath("assets/icons/star.txt").read_text()
+
+    def test_restart(self):
+        (self.root / "confirm").touch()
+        (self.live / "assets/icons/old.txt").touch()
+        self.live.chmod(0o750)
+        self.start("restart")
+        self.seen("closed", "new")
+        self.assertEqual(self.stages(), [])
+        self.assertEqual(self.version(), "2")
+        self.assertFalse((self.live / "assets/icons/old.txt").exists())
+        self.assertFalse((self.live / ".nb-update").exists())
+        self.assertEqual(self.live.stat().st_mode & 0o777, 0o750)
+        self.start()
+
+    def test_failures_go_back(self):
+        for file, version in (("hang", "2.10.0"), (None, "2.10.0")):
+            if file:
+                (self.root / file).touch()
+            self.start("restart")
+            self.seen("closed", "new", version)
+            self.assertEqual((self.stages(), self.version()), ([], "1"))
+            self.events.unlink()
+            if file:
+                (self.root / file).unlink()
+        (self.live / ".nb-rollback").write_text("2.11.0")
+        self.start("restart")
+        self.seen("closed", "new", "2.11.0")
+
+    def test_quit_and_third_start(self):
+        self.start("quit")
+        self.seen()
+        self.start(status=17)
+        self.start(status=17)
+        self.start()
+        self.seen("new", "new", "2.10.0")
+        self.assertEqual((self.stages(), self.version()), ([], "1"))
+
+    def test_quit_and_confirm(self):
+        self.start("quit")
+        (self.root / "confirm").touch()
+        self.start()
+        self.seen("new")
+        self.assertEqual((self.stages(), self.version()), ([], "2"))
+
+    def test_expired_and_refused(self):
+        self.start("expired")
+        self.seen("closed", "old")
+        self.events.unlink()
+        # The folder has moved away from the stage beside it.
+        other = self.root / "elsewhere"
+        other.mkdir()
+        os.chown(other, self.root.stat().st_uid, -1)
+        self.start("restart", RENAME_TO=str(other / "App"), REFUSED="1")
+        self.seen("closed", *([] if self.emulated() else ["old"]))
+        self.assertEqual((self.stages(), self.version(other / "App")), ([], "1"))
+
+    def emulated(self):
+        # Rosetta in Docker answers /proc/self/exe with the name at the start.
+        import shutil
+        app = self.root / "before"
+        app.mkdir()
+        shutil.copy2(self.binary, app / "sample")
+        return subprocess.run([app / "sample", "where", self.root / "after"]).returncode != 0
+
+    def test_renamed_between_download_and_install(self):
+        (self.root / "confirm").touch()
+        renamed = self.apps / "Renamed"
+        if self.emulated():
+            self.start("restart", RENAME_TO=str(renamed), REFUSED="1")
+            self.assertEqual((self.stages(), self.version(renamed)), ([], "1"))
+            return
+        self.start("restart", RENAME_TO=str(renamed))
+        self.seen("closed", "new")
+        self.assertEqual((self.stages(), self.version(renamed)), ([], "2"))
+
+    def test_link_to_the_folder(self):
+        (self.root / "confirm").touch()
+        link = self.root / "current"
+        link.symlink_to(self.live)
+        self.start("restart", app=link)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(self.version(link), "2")
+
+    def test_not_writable_before_the_download(self):
+        self.addCleanup(self.apps.chmod, 0o755)
+        for path in (self.apps, self.live):
+            path.chmod(0o555)
+            self.start("restart", status=3)
+            path.chmod(0o755)
+        self.start("restart", status=3, APPIMAGE="/x.AppImage", APPDIR=str(self.live))
+        # Never replace a folder that holds more than the app.
+        foreign = self.live / "letter.txt"
+        foreign.write_text("mine")
+        self.start("restart", status=3)
+        self.assertEqual(foreign.read_text(), "mine")
+        foreign.unlink()
+        self.start("quit", APPDIR="/other")
+        # The unconfirmed version cannot be replaced by a third one.
+        self.start("restart", status=3)
+        self.assertEqual(len(self.stages()), 1)
+
+    def test_running_second_copy(self):
+        self.start("quit")
+        (self.root / "confirm").touch()
+        old, = self.stages()
+        held = subprocess.Popen([old / "app/sample", "hold"], cwd=self.root, stdout=subprocess.PIPE, **self.user)
+        self.addCleanup(held.stdout.close)
+        self.assertEqual(held.stdout.readline(), b"holding\n")
+        # It cannot install over the version that replaced it either.
+        self.start("restart", status=3, app=old / "app")
+        self.start()
+        self.assertEqual(self.stages(), [old])
+        (self.root / "release").touch()
+        self.assertEqual(held.wait(5), 0)
+        self.start()
+        self.assertEqual(self.stages(), [])
+
+    def test_archive_contents(self):
+        import io
+        with zipfile.ZipFile(io.BytesIO(self.data)) as z:
+            files = [(n, z.read(n)) for n in z.namelist()]
+        def broken(change):
+            out = io.BytesIO()
+            with zipfile.ZipFile(out, "w") as z:
+                for name, data in change(files):
+                    z.writestr(name, data)
+            self.data = out.getvalue()
+            self.start("bad")
+            self.assertEqual(self.stages(), [])
+        broken(lambda f: [x for x in f if x[0] != "app/sample"])
+        broken(lambda f: [(n, b"#!/bin/sh" if n == "app/sample" else d) for n, d in f])
+        broken(lambda f: f + [("app/letter.txt", b"x")])
+        broken(lambda f: f + [("other/a", b"x")])
+        broken(lambda f: f + [("app/../../a", b"x")])
+        other = "Sample\0" "2.10.0\0" "1\0" "dev.nativebit.other"
+        broken(lambda f: [(n, other.encode("utf-16-le") if n == "app/nativebit.info" else d) for n, d in f])
+        broken(lambda f: [(n, d.replace(b"2\x00.\x001\x000", b"2\x00.\x002\x000") if n == "app/nativebit.info" else d)
+                          for n, d in f])
+
+    def test_author_refuses_foreign_files(self):
+        import package_app, updates
+        stage = self.next.parent / "sample"
+        for change in (lambda: (stage / "secret").touch(),
+                       lambda: (stage / "assets/link").symlink_to("/etc/passwd")):
+            change()
+            self.next.unlink()
+            package_app.linux_archive(stage, self.next)
+            with self.assertRaises(ValueError):
+                updates.archive(self.next, self.root / "x.zip")
+            (stage / "secret").unlink(missing_ok=True)
+
+    def test_power_loss_at_each_step(self):
+        import shutil
+        kept = self.root / "kept"
+        shutil.copytree(self.apps, kept, copy_function=shutil.copy2)
+        for mode in ("quit", "restart"):
+            for confirm in (True, False):
+                (self.root / "confirm").unlink(missing_ok=True)
+                if confirm:
+                    (self.root / "confirm").touch()
+                for step in range(1, 200):
+                    with self.subTest(mode=mode, confirm=confirm, step=step):
+                        shutil.rmtree(self.apps)
+                        shutil.copytree(kept, self.apps, copy_function=shutil.copy2)
+                        if self.user:
+                            subprocess.run(["chown", "-R", "65534:65534", self.apps], check=True)
+                        for name in ("armed", "events"):
+                            (self.root / name).unlink(missing_ok=True)
+                        first = self.start(mode, status=None, STOP_AT=str(step))
+                        # One whole version is in place at every moment.
+                        self.assertIn(self.version(), "12")
+                        self.assertEqual((self.live / "sample").read_bytes(), self.binary.read_bytes())
+                        for _ in range(4):
+                            self.start(status=None, STOP_AT=str(step))
+                        for _ in range(4):
+                            self.start(status=None)
+                        # An unconfirmed version has gone back by now, a confirmed one has cleaned up.
+                        self.assertFalse((self.live / ".nb-update").exists())
+                        if self.version() == "1":
+                            self.start(status=0)
+                        for path in self.stages():
+                            os.utime(path, (1, 1))
+                        # The next download removes what is left over.
+                        (self.root / "armed").unlink()
+                        data, self.data = self.data, b"damaged"
+                        self.start("bad")
+                        self.assertEqual(self.stages(), [])
+                        self.data = data
+                    if first.returncode == 0:
+                        break
+                self.assertGreater(step, 5)
+                self.assertLess(step, 199)
+
+    def test_installed_app(self):
+        data = self.root / "data"
+        env = dict(os.environ, HOME=str(self.root), XDG_DATA_HOME=str(data), PATH="/usr/bin:/bin")
+        def script(folder, name):
+            subprocess.run(["sh", folder / name], env=env, check=True, capture_output=True, **self.user)
+        first = self.root / "build-1.0.0/sample"
+        link = self.root / ".local/bin/sample"
+        base = data / "nativebit/dev.nativebit.sample"
+        (self.root / "confirm").touch()
+        for remover in (first, base):
+            script(first, "install.sh")
+            self.assertTrue((base / "nativebit.update").exists())
+            self.start("restart", app=link.parent)
+            self.assertEqual(self.version(base), "2")
+            self.assertEqual((base / ".install").read_bytes(), (base / "install.sh").read_bytes())
+            script(remover, "uninstall.sh")
+            self.assertFalse(link.is_symlink())
+            self.assertEqual(list(base.parent.glob("**/*")), [])
+            self.assertEqual(list((data / "applications").glob("*.desktop")), [])
+
+
 @unittest.skipUnless(sys.platform == "darwin", "macOS app exchange")
 class MacUpdates(unittest.TestCase):
     def setUp(self):

@@ -1,4 +1,10 @@
 #define _CRT_SECURE_NO_WARNINGS
+#if defined(__linux__) && !defined(__ANDROID__)
+#define LINUX_APP
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#endif
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -10,7 +16,7 @@
 #endif
 
 int64_t nb_update_now(void) { return (int64_t)time(NULL); }
-#if defined(_WIN32) || (defined(__APPLE__) && TARGET_OS_OSX)
+#if defined(_WIN32) || defined(LINUX_APP) || (defined(__APPLE__) && TARGET_OS_OSX)
 #ifdef _WIN32
 #include <windows.h>
 #include <bcrypt.h>
@@ -27,8 +33,16 @@ typedef LONG Atomic;
 #define add(a,n) InterlockedExchangeAdd(&(a),n)
 #define publish(a,n) InterlockedExchange(&(a),n)
 #else
+#ifdef LINUX_APP
+#include <strings.h>
+int nb_update_sha256(const void *data, size_t size, uint8_t *out);
+#define mkdir1(p) mkdir(p,0777)
+#else
 #include <CoreFoundation/CoreFoundation.h>
 #include <CommonCrypto/CommonDigest.h>
+#define nb_update_sha256(p,n,out) (CC_SHA256(p,(CC_LONG)(n),out)!=NULL)
+#define mkdir1(p) mkdir(p,0700)
+#endif
 #include <unistd.h>
 #include <pthread.h>
 #include <sys/mman.h>
@@ -36,7 +50,6 @@ typedef LONG Atomic;
 #include <stdatomic.h>
 typedef char Ch;
 #define open_file fopen
-#define mkdir1(p) mkdir(p,0700)
 #define remove_dir rmdir
 #define remove_file unlink
 #define ci strncasecmp
@@ -57,6 +70,9 @@ typedef struct {
     Ch assets[24],exe[CAP];
     int reuse;
 #endif
+#ifdef LINUX_APP
+    int lock;
+#endif
     int installed;
     Atomic refs, result;
     uint8_t digest[32], meta[16384];
@@ -70,10 +86,15 @@ static void path(Stage *s, const char *name) {
     s->path[i] = 0;
 }
 
-#ifndef _WIN32
-#include "install_macos.h"
-#else
+#ifdef _WIN32
 #include "install_windows.h"
+#else
+#ifdef LINUX_APP
+#include "install_linux.h"
+#else
+#include "install_macos.h"
+#endif
+#include "install_posix.h"
 #endif
 
 static int create(Stage *s) {
@@ -89,13 +110,21 @@ static int create(Stage *s) {
     return !mkdir1(s->path);
 #else
     if (!live_path(s->live)) return 0;
-    if (strstr(s->live,"/AppTranslocation/")) return -1;
-    if (access(s->live,W_OK)) return 0;
+#ifdef LINUX_APP
+    finish_confirmed();
+    sweep(s->live);
+#endif
+    int ready=may_replace(s->live);
+    if (ready<=0) return ready;
     strcpy(s->path,s->live);
     char *base=strrchr(s->path,'/');
     strcpy(base,"/.nb-update-XXXXXX");
     s->root = (int)strlen(s->path);
-    return mkdtemp(s->path) != NULL;
+    if (!mkdtemp(s->path)) return 0;
+#ifdef LINUX_APP
+    if ((s->lock=begin_stage(s->path))<0) { remove_all(s->path); return 0; }
+#endif
+    return 1;
 #endif
 }
 
@@ -106,7 +135,10 @@ void nb_stage_drop(int64_t handle) {
 #ifndef _WIN32
     for (int i=0; i<s->count; ++i) free(s->entries[i].name);
     s->path[s->root]=0;
-    if (!s->installed) removefile(s->path,NULL,REMOVEFILE_RECURSIVE);
+    if (!s->installed) remove_all(s->path);
+#ifdef LINUX_APP
+    close(s->lock);
+#endif
 #else
     path(s,"payload.zip"); remove_file(s->path);
     for (int i=0; i<s->count; ++i) {
@@ -174,6 +206,8 @@ static int extract(Stage *s, const uint8_t *buf, unsigned len) {
 #ifdef _WIN32
     const char *fixed[]={"nativebit.update"};
     char folder[25]={0};
+#elif defined(LINUX_APP)
+    const char *fixed[]={CANDIDATE "/nativebit.update",CANDIDATE "/nativebit.info"};
 #else
     const char *fixed[]={"Contents/Resources/nativebit.update","Contents/Info.plist",
         "Contents/Resources/nativebit.info","Contents/_CodeSignature/CodeResources",
@@ -215,6 +249,12 @@ static int extract(Stage *s, const uint8_t *buf, unsigned len) {
                  strspn(name+7,"0123456789abcdef")==16 && (!folder[0] || !strncmp(folder,name,24))) {
             memcpy(folder,name,24); assets++;
         } else return -2;
+#elif defined(LINUX_APP)
+        if (strncmp(name,CANDIDATE "/",sizeof CANDIDATE)) return -2;
+        const char *file=name+sizeof CANDIDATE;
+        if (!strcmp(file,leaf)) mask|=64;
+        else if (!strncmp(file,"assets/",7)) assets++;
+        else if (strchr(file,'/') || !beside(file)) return -2;
 #else
         if (!strncmp(name,"Contents/MacOS/",15) && !strchr(name+15,'/') && !(mask&64)) mask|=64;
         else if (!strncmp(name,"Contents/Resources/assets/",26)) assets++;
@@ -223,6 +263,8 @@ static int extract(Stage *s, const uint8_t *buf, unsigned len) {
     }
 #ifdef _WIN32
     if (mask!=65) return -2;
+#elif defined(LINUX_APP)
+    if (mask!=67) return -2;
 #else
     if ((mask&79)!=79) return -2;
 #endif
@@ -247,7 +289,9 @@ static int extract(Stage *s, const uint8_t *buf, unsigned len) {
         if (!out) return -3;
         int ok=fwrite(e->data,1,e->length,out)==e->length;
         if (fclose(out) || !ok) return -3;
-#ifndef _WIN32
+#ifdef LINUX_APP
+        if (runs(e->name+sizeof CANDIDATE) && chmod(s->path,0755)) return -3;
+#elif !defined(_WIN32)
         if (!strncmp(e->name,"Contents/MacOS/",15) && chmod(s->path,0755)) return -3;
 #endif
     }
@@ -275,8 +319,8 @@ static worker verify_stage(void *ctx) {
 #else
         uint8_t *data=mmap(NULL,n,PROT_READ,MAP_PRIVATE,fileno(s->file),0);
         if (data!=MAP_FAILED) {
-            CC_SHA256(data,(CC_LONG)n,hash);
-            result=memcmp(hash,s->digest,32)?-1:extract(s,data,(unsigned)n);
+            if (nb_update_sha256(data,n,hash))
+                result=memcmp(hash,s->digest,32)?-1:extract(s,data,(unsigned)n);
             munmap(data,n);
             if (result>0) {
                 int error=check_app(s);
@@ -318,7 +362,7 @@ int32_t nb_stage_poll(int64_t h,uint8_t *out) { return -3; }
 void nb_stage_drop(int64_t h) {}
 #endif
 
-#if defined(_WIN32) || (defined(__APPLE__) && TARGET_OS_OSX)
+#if defined(_WIN32) || defined(LINUX_APP) || (defined(__APPLE__) && TARGET_OS_OSX)
 void nb_update_retain(int64_t h) {
     Stage *s=(Stage *)(intptr_t)h;
     add(s->refs,1);
@@ -349,7 +393,7 @@ void nb_update_install(int64_t h,int32_t restart,int64_t expires) {
 #endif
 
 void nb_update_confirm(void) {
-#if defined(_WIN32) || (defined(__APPLE__) && TARGET_OS_OSX)
+#if defined(_WIN32) || defined(LINUX_APP) || (defined(__APPLE__) && TARGET_OS_OSX)
     nb_update_presented();
 #endif
 }

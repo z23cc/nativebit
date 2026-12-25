@@ -86,7 +86,7 @@ pub fn Package::read(data : Bytes) -> Result[Package, Failure] {
     m.get("version") is Some(String(v)) &&
     version(v) is Some(_) &&
     m.get("target") is Some(String(target)) &&
-    target is ("macos-x64" | "macos-arm64" | "windows-x64") &&
+    target is ("macos-x64" | "macos-arm64" | "windows-x64" | "linux-x64") &&
     m.get("feed") is Some(String(feed)) &&
     feed.has_prefix("https://") &&
     m.get("publicKey") is Some(String(key)) &&

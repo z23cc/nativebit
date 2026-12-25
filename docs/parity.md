@@ -264,7 +264,7 @@ moon run --target native apps/catalog_mac
 | 串口和 HID | 部分 | [串口与 HID](hardware.md)，Linux 暂无 hidraw。USB 批量传输需要接口认领和驱动权限，本机动态插件需要单独的签名与隔离机制，两者均未开放 |
 | MIDI | 有 | [端口、热插拔、定时发送和系统专用消息](hardware.md)，Linux 使用 ALSA 序列器，未接实体设备验证 |
 | 朗读 | 有 | [三端语音合成、选声、暂停和词边界](sound.md#朗读)，边界取决于声音 |
-| 应用更新 | 部分 | 可[发布、检查、下载、校验和解包更新](package-app.md)，支持进度和取消。macOS 和 Windows 支持安装、重启和失败回退 |
+| 应用更新 | 部分 | 可[发布、检查、下载、校验和解包更新](package-app.md)，支持进度和取消。三个桌面端支持安装、重启和失败回退，Linux 限当前用户可写的应用目录 |
 | 摘要与随机数 | 有 | [SHA-256、SHA-384、SHA-512、HMAC、等长比较、系统随机数与 UUID](phase7.md#摘要与随机数) |
 | HTTP 手动重定向 | 有 | [`Call::manual`](phase7.md#71-http) 在第一次响应停下。桌面读取原始目标，Web 的 `Part` 新增 `OpaqueRedirect` |
 | 桌面 TCP | 有 | [读写、半关闭、保活、超时与 TLS 升级](phase7.md#桌面-tcp) |

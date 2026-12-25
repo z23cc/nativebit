@@ -9,6 +9,7 @@ import {
   "z23cc/nativebit/effect",
   "z23cc/nativebit/engine",
   "z23cc/nativebit/grammars",
+  "z23cc/nativebit/graphemes",
   "z23cc/nativebit/host",
   "z23cc/nativebit/markdown",
   "z23cc/nativebit/pdf",
@@ -1090,7 +1091,7 @@ pub fn RichEditor::characters(Self, utf16? : Bool) -> Int32
 pub fn RichEditor::document(Self) -> @richdoc.Document
 pub fn RichEditor::is_composing(Self) -> Bool
 pub fn RichEditor::limit(Self, Int32?) -> Unit
-pub fn RichEditor::new(@signal.SceneDriver, @signal.Scope, @richdoc.Document, site? : UInt32, input_rules? : Bool, smart_quotes? : @signal.SmartQuotes, allow? : (@richdoc.Claim) -> Bool) -> Self
+pub fn RichEditor::new(@signal.SceneDriver, @signal.Scope, @richdoc.Document, site? : UInt32, input_rules? : Bool, smart_quotes? : @graphemes.SmartQuotes, allow? : (@richdoc.Claim) -> Bool) -> Self
 pub fn RichEditor::on_copy_picture(Self, (@richdoc.Picture) -> Bytes?, (@signal.CopyResult) -> Unit) -> Unit
 pub fn RichEditor::on_edits(Self, (Array[@richdoc.Edit]) -> Unit) -> Unit
 pub fn RichEditor::redo(Self) -> Bool

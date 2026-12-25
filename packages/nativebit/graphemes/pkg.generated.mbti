@@ -1,14 +1,29 @@
 // Generated file, DON'T EDIT IT
 package "z23cc/nativebit/graphemes"
 
+import {
+  "moonbitlang/core/debug",
+}
+
 // Values
 pub fn next_boundary(String, Int32) -> Int32
 
 pub fn prev_boundary(String, Int32) -> Int32
 
+pub fn smart_punctuate(String, String, SmartQuotes) -> (Int32, String)?
+
 // Errors
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct SmartQuotes {
+  double_open : String
+  double_close : String
+  single_open : String
+  single_close : String
+}
+pub fn SmartQuotes::english() -> Self
+pub fn SmartQuotes::new(String, String, String, String) -> Self
 
 // Type aliases
 

@@ -1,51 +1,9 @@
 ///|
-/// Parse a whole `Int64` from decimal text: an optional sign, then digits.
-/// Nothing else is admitted, and a value outside the range is `None`, so
-/// 9007199254740993 and the extremes keep every digit (no `Double` is
-/// involved). Surrounding spaces are ignored.
-fn parse_int64_exact(text : String) -> Int64? {
-  let text = text.trim()
-  guard !text.is_empty() else { return None }
-  let negative = text.has_prefix("-")
-  let digits = if negative || text.has_prefix("+") { text[1:] } else { text }
+/// Digits only, up to `limit`; anything else or above it is `None`.
+fn parse_unsigned(digits : String, limit : UInt64) -> UInt64? {
   guard !digits.is_empty() && digits.iter().all(c => c >= '0' && c <= '9') else {
     return None
   }
-  let limit : UInt64 = if negative {
-    9223372036854775808UL
-  } else {
-    9223372036854775807UL
-  }
-  let mut acc : UInt64 = 0UL
-  for c in digits {
-    let d = (c.to_int() - 48).to_uint64()
-    if acc > (limit - d) / 10UL {
-      return None
-    }
-    acc = acc * 10UL + d
-  }
-  if negative {
-    if acc == 9223372036854775808UL {
-      Some(-9223372036854775807L - 1L)
-    } else {
-      Some(-acc.reinterpret_as_int64())
-    }
-  } else {
-    Some(acc.reinterpret_as_int64())
-  }
-}
-
-///|
-/// Parse a whole `UInt64` from decimal text: an optional `+`, then digits.
-/// A minus, anything else, or a value above the maximum is `None`.
-fn parse_uint64_exact(text : String) -> UInt64? {
-  let text = text.trim()
-  guard !text.is_empty() else { return None }
-  let digits = if text.has_prefix("+") { text[1:] } else { text }
-  guard !digits.is_empty() && digits.iter().all(c => c >= '0' && c <= '9') else {
-    return None
-  }
-  let limit = 18446744073709551615UL
   let mut acc : UInt64 = 0UL
   for c in digits {
     let d = (c.to_int() - 48).to_uint64()
@@ -55,6 +13,44 @@ fn parse_uint64_exact(text : String) -> UInt64? {
     acc = acc * 10UL + d
   }
   Some(acc)
+}
+
+///|
+/// Parse a whole `Int64` from decimal text: an optional sign, then digits.
+/// Nothing else is admitted, and a value outside the range is `None`, so
+/// 9007199254740993 and the extremes keep every digit (no `Double` is
+/// involved). Surrounding spaces are ignored.
+fn parse_int64_exact(text : String) -> Int64? {
+  let text = text.trim()
+  let negative = text.has_prefix("-")
+  let digits = if negative || text.has_prefix("+") { text[1:] } else { text }
+  let limit : UInt64 = if negative {
+    9223372036854775808UL
+  } else {
+    9223372036854775807UL
+  }
+  match parse_unsigned(digits.to_owned(), limit) {
+    None => None
+    Some(acc) =>
+      if negative {
+        if acc == 9223372036854775808UL {
+          Some(-9223372036854775807L - 1L)
+        } else {
+          Some(-acc.reinterpret_as_int64())
+        }
+      } else {
+        Some(acc.reinterpret_as_int64())
+      }
+  }
+}
+
+///|
+/// Parse a whole `UInt64` from decimal text: an optional `+`, then digits.
+/// A minus, anything else, or a value above the maximum is `None`.
+fn parse_uint64_exact(text : String) -> UInt64? {
+  let text = text.trim()
+  let digits = if text.has_prefix("+") { text[1:] } else { text }
+  parse_unsigned(digits.to_owned(), 18446744073709551615UL)
 }
 
 ///|

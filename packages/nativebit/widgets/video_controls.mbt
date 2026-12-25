@@ -73,8 +73,9 @@ fn video_controls_shown(
 }
 
 ///|
-/// A seek track with the slider's look: arrows move 5 s, page keys a tenth
-/// of the length, Home and End the ends, at any length.
+/// The seek track: the ordinary slider in fraction space, with its keys
+/// and assistive steps replaced by seconds - arrows move 5 s, page keys
+/// a tenth of the length, at any length.
 fn Ui::seek_bar(
   self : Ui,
   sc : @signal.Scope,
@@ -98,68 +99,22 @@ fn Ui::seek_bar(
     }
   }
   let seek_by = (delta : Double) => seek_to(media.state().time + delta)
-  let fraction = () => media_fraction(media.state().time, duration())
-  let node = self.add_box(sc, parent, key)
-  node.bind_layout(() => {
-    ..@engine.LayoutStyle::default().with_h(Pt(self.metrics.get().control_h())),
-    direction: Row,
-    align_items: Center,
-    flex_grow: 1.0,
-    flex_shrink: 1.0,
-  })
-  node.bind_control_flags(() => control_flags(enabled() && duration() > 0.0, 0U))
-  self.bind_focus_ring(node)
-  let track = self.slider_track(sc, node, false)
-  track(p => if enabled() { p.accent } else { p.text_disabled }, () => {
-    Float::from_double(fraction())
-  })
-  let thumb = self.add_box(sc, node, 0UL)
-  thumb.bind_layout(() => {
-    ..@engine.LayoutStyle::default()
-    .with_w(Pt(slider_thumb_pt))
-    .with_h(Pt(slider_thumb_pt)),
-    flex_shrink: 0.0,
-    border_width: 2.0,
-  })
-  thumb.bind_paint(() => {
-    let p = self.palette.get()
-    Some({
-      ..@engine.PaintStyle::default(),
-      bg: if enabled() {
-        p.bg_surface
-      } else {
-        p.bg_input
-      },
-      border_color: if enabled() {
-        p.accent
-      } else {
-        p.border
-      },
-      radius: @nb.Corners::all(slider_thumb_pt / 2.0),
-    })
-  })
-  track(p => p.border, () => 1.0 - Float::from_double(fraction()))
-  sc.effect(() => {
-    self.driver.set_ax_label(node, label()) |> ignore
-    self.driver.set_ax_role(node, Some(Slider(Float::from_double(fraction()))))
-    |> ignore
-    self.driver.set_ax_value(
-      node,
-      format_media_time(media.state().time) +
-      " / " +
-      format_media_time(duration()),
-    )
-    |> ignore
-  })
-  self.driver.on_ax_step(
-    node,
-    n => seek_by(5.0 * n.to_double()),
-    small=0.05,
-    large=0.1,
+  let node = self.slider(
+    sc,
+    parent,
+    key,
+    label(),
+    () => media_fraction(media.state().time, duration()),
+    f => seek_to(f * duration()),
+    min=0.0,
+    max=1.0,
+    step=0.001,
+    enabled=() => enabled() && duration() > 0.0,
+    width_pt=120.0,
+    format_value=f => {
+      format_media_time(f * duration()) + " / " + format_media_time(duration())
+    },
   )
-  |> ignore
-  self.driver.on_ax_set_range(node, pos => seek_to(pos.to_double() * duration()))
-  |> ignore
   self.driver.on_keys(node, () => {
     if enabled() && duration() > 0.0 {
       [
@@ -187,17 +142,14 @@ fn Ui::seek_bar(
     }
   })
   |> ignore
-  self.driver.on_drag(node, ev => {
-    guard enabled() && duration() > 0.0 else { return }
-    match ev.phase {
-      Down | Move | Up => {
-        let f = slider_fraction(ev, false)
-        let f = if self.driver.direction(sc) is Rtl { 1.0 - f } else { f }
-        seek_to(f * duration())
-      }
-      Cancel => ()
-    }
-  })
+  self.driver.on_ax_step(
+    node,
+    n => seek_by(5.0 * n.to_double()),
+    small=0.05,
+    large=0.1,
+  )
+  |> ignore
+  self.driver.on_ax_set_range(node, pos => seek_to(pos.to_double() * duration()))
   |> ignore
   node
 }

@@ -447,7 +447,7 @@ class LinuxUpdates(unittest.TestCase):
         if self.emulated():
             self.start("restart", RENAME_TO=str(renamed), REFUSED="1")
             self.assertEqual((self.stages(), self.version(renamed)), ([], "1"))
-            return
+            self.skipTest("only a native run follows a renamed folder")
         self.start("restart", RENAME_TO=str(renamed))
         self.seen("closed", "new")
         self.assertEqual((self.stages(), self.version(renamed)), ([], "2"))

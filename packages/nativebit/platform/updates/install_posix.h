@@ -106,8 +106,10 @@ static int try_swap(Swap *t, int restart, int64_t expires) {
 
 static int install(Swap *t, int restart, int64_t expires, int timeout) {
     t->fd=-1;
-    // Two copies that quit together must not both find the folder unmarked.
-    int held=open_folder(t->live,0);
+    // The user may have moved the folder since the download. Learn where it is before it is
+    // locked or the app is opened again. Two copies that quit together must not both find
+    // the folder unmarked, so try_swap asks once more under the lock.
+    int held=still_live(t->live,t->dir) ? open_folder(t->live,0) : -1;
     int ok=held>=0 && try_swap(t,restart,expires);
     if (held>=0) close(held);
     if (restart) {

@@ -101,10 +101,10 @@ Release measurements of 25 December 2026, with every component of the [parity ta
 
 | Signal release build | Measured | CI limit |
 |---|---:|---:|
-| Preview Wasm, uncompressed | 97,802 B | 98,200 B |
-| Preview defined functions / imports | 481 / 0 | 484 / 0 |
-| Workbench Wasm, JS and HTML | 574,531 B | 600,000 B |
-| Workbench assets, gzip | 236,482 B | 240,000 B |
+| Preview Wasm, uncompressed | 97,563 B | 98,200 B |
+| Preview defined functions / imports | 483 / 0 | 484 / 0 |
+| Workbench Wasm, JS and HTML | 572,266 B | 600,000 B |
+| Workbench assets, gzip | 235,969 B | 240,000 B |
 
 The workbench build runs the MoonBit toolchain's `moon-wasm-opt --closed-world` after linking and bundles its JavaScript with the esbuild version pinned in [bench/web](../bench/web/package.json). The browser tests, benchmark and local server use the optimized `_build/dist/web_workbench.wasm` and `_build/dist/app.mjs`. Moon's intermediate Wasm stays in its build cache. Keep both `moon` and `moon-wasm-opt` on PATH.
 

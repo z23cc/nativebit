@@ -96,7 +96,6 @@ struct NbWeb final : NbViewContent, NbWebState, std::enable_shared_from_this<NbW
   bool command_file(int,int,bool,const W&);
   int next_file(int*,char*);
   std::vector<std::pair<int,std::string>> answers; // The number of a question and what came of it.
-  size_t passed=0; // Bytes of the first answer that are on their way.
   std::vector<std::pair<uint64_t,int>> clocks; // When a question has waited long enough.
   void ask(int,int,const W&);
   void reply(int,const W&);

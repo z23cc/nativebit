@@ -28,21 +28,18 @@ pub fn header_reserved(key : String, value : String) -> Bool {
 }
 
 ///|
-/// `load` with request headers, for example a token. They go out with this
-/// request and with redirects to the same scheme, host and port. The first
-/// redirect elsewhere drops them for good. Neither the parts of the page nor
-/// `reload`, `back` and `forward` send them.
-///
-/// `Unsupported` stands for a host that cannot do it, a header that belongs to
-/// the browser, more than 32 KiB of them, and an address that differs from the
-/// document only in its fragment, which makes no request. Other errors are those
-/// of the address. After an error there was no request.
+/// `load` with request headers, for example a token. They go with this request
+/// and its redirects until one leaves the origin, and with nothing else.
+/// `Unsupported` also stands for a header that belongs to the browser, more than
+/// 32 KiB of them, and an address that only moves within the document. After an
+/// error there was no request.
 pub fn WebPage::load_with_headers(
   self : WebPage,
   raw : String,
   headers : Array[(String, String)],
 ) -> Result[Unit, WebError] {
-  let seen : Map[String, Unit] = Map([])
+  let seen = []
+  let lines = StringBuilder()
   let mut left = 32768
   for header in headers {
     let (name, value) = header
@@ -55,10 +52,11 @@ pub fn WebPage::load_with_headers(
       value.iter().all(c => c is (' '..<='~')) else {
       return Err(Unsupported)
     }
-    seen[key] = ()
+    seen.push(key)
+    lines.write_string("\n" + name + ":" + value)
   }
   guard self.port.capabilities.controls_navigation && self.fragment(raw) is None else {
     return Err(Unsupported)
   }
-  self.open(raw, url => LoadWith(url, headers.copy()))
+  self.open(raw, url => LoadWith(url, lines.to_string()))
 }

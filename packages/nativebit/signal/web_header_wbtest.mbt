@@ -47,7 +47,7 @@ test "headers that belong to the browser stop a load before its request" {
   let good = [("Authorization", "Bearer ~ x"), ("X-A", ""), ("Accept", "a/b")]
   assert_eq(page.load_with_headers(to, good), Ok(()))
   assert_eq(page.load_with_headers(to, [("A", long)]), Ok(()))
-  assert_eq(sent[0], (to, good))
+  assert_eq(sent[0], (to, "\nAuthorization:Bearer ~ x\nX-A:\nAccept:a/b"))
   // The document moves without a request, which could not take them along.
   show(to, page, 1)
   assert_eq(page.load_with_headers(to + "#a", good), Err(Unsupported))

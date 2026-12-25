@@ -21,9 +21,7 @@ extern NSView *nb_views_content(int64_t, uint64_t);
 @property Action kind;
 @property NSString *approved, *html;
 @property NSDictionary<NSString *, NSString *> *headers;
-// The exact address to ask for, when it came from WebKit. It would not survive
-// a way through text.
-@property NSURL *target;
+@property NSURL *target; // An address of WebKit's own, which text could change.
 @property BOOL plain; // A reload as a load of the same address, see `carries:`.
 @property WKBackForwardListItem *item;
 @property BOOL started, queued, asked, repeats;
@@ -89,11 +87,8 @@ static BOOL fragment(NSString *from, NSString *to) {
 @property NbLoad *pending, *ended;
 @property NSMutableArray<NSString *> *messages;
 @property NSMutableOrderedSet<NSString *> *allowed;
-// The names of all headers the application has loaded with.
-@property NSMutableSet<NSString *> *names;
-// What scripts of the application gave: the number of the question and UTF-8.
-@property NSMutableArray<NSArray *> *answers;
-@property NSUInteger passed; // Bytes of the first answer that are on their way.
+@property NSMutableSet<NSString *> *names; // Of all headers the application has loaded with.
+@property NSMutableArray<NSArray *> *answers; // The number of a question and UTF-8.
 @property NbQuestion *question;
 @property NbFiles *files; // Only for an application that takes downloads.
 // `web.URL` is the address of `started`. A request of the application takes that
@@ -320,15 +315,13 @@ static BOOL fragment(NSString *from, NSString *to) {
   NbLoad *load = [self request:Initial url:s];
   load.approved = s;
   load.repeats = YES;
-  if (lines.count > 1) {
-    NSMutableDictionary *headers = [NSMutableDictionary new];
-    for (NSUInteger i = 1; i < lines.count; i++) {
-      NSUInteger at = [lines[i] rangeOfString:@":"].location;
-      headers[[lines[i] substringToIndex:at]] = [lines[i] substringFromIndex:at + 1];
-    }
-    load.headers = headers;
-    [_names addObjectsFromArray:headers.allKeys];
+  NSMutableDictionary *headers = [NSMutableDictionary new];
+  for (NSUInteger i = 1; i < lines.count; i++) {
+    NSUInteger at = [lines[i] rangeOfString:@":"].location;
+    headers[[lines[i] substringToIndex:at]] = [lines[i] substringFromIndex:at + 1];
   }
+  load.headers = headers;
+  [_names addObjectsFromArray:headers.allKeys];
   [self grant:s];
   return YES;
 }
@@ -377,9 +370,8 @@ static BOOL fragment(NSString *from, NSString *to) {
   if (load.kind == Reload && !load.plain) return again || type == WKNavigationTypeReload;
   return get && type == WKNavigationTypeOther && [load.url isEqual:action.request.URL.absoluteString];
 }
-// WebKit repeats the headers of a load with a redirect to another origin, and with
-// every reload, even after Back from its cache. It does not let anyone change such a
-// request, only refuse it. So another one without them takes its place.
+// WebKit repeats the headers of a load with a redirect to another origin and with
+// every reload, even after Back. Such a request cannot be changed, only replaced.
 - (BOOL)carries:(NSURLRequest *)request {
   for (NSString *name in _names) if ([request valueForHTTPHeaderField:name]) return YES;
   return NO;
@@ -442,7 +434,7 @@ static BOOL fragment(NSString *from, NSString *to) {
     action.navigationType == WKNavigationTypeReload && (_document.approved || [_document.url isEqual:url]) ? Reload :
     _pending.navigation && [web.URL.absoluteString isEqual:url] ? Redirect : Link;
   NbLoad *sent = _pending;
-  if (!sent.headers || !sent.started || ![self carries:action.request] ||
+  if (!sent.headers.count || !sent.started || ![self carries:action.request] ||
       sameOrigin([NSURL URLWithString:sent.approved], action.request.URL)) return [self ask:kind url:url resolve:decide];
   [self ask:kind url:url resolve:^(BOOL ok) {
     if (ok && self.pending == sent) {
@@ -557,11 +549,10 @@ static BOOL fragment(NSString *from, NSString *to) {
 }
 - (void)reply:(int)question text:(NSString *)text {
   if (_closed) return;
-  [_answers addObject:@[@(question), [text dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:YES]]];
+  [_answers addObject:@[@(question), [[text dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:YES] mutableCopy]]];
   [self wake];
 }
-// A question of the application, see WebPage::ask. It runs beside the page's own
-// scripts and beside the channel, so neither can change what it uses.
+// A question of the application, in a world apart from the page and the channel.
 - (void)run:(NSString *)script question:(int)question {
   // WebKit forgets a world that nobody holds, and with it all that it keeps.
   static WKContentWorld *world;
@@ -571,23 +562,23 @@ static BOOL fragment(NSString *from, NSString *to) {
     completionHandler:^(id value, NSError *error) {
       NSString *why = error.userInfo[@"WKJavaScriptExceptionMessage"];
       if ([value isKindOfClass:NSString.class]) [weak reply:question text:value];
-      // The script catches the rest. Any other error means that its document is gone,
-      // which is reported on its own, or that its promise can never settle.
+      // The script catches the rest. Otherwise its document is gone, which is reported
+      // on its own, or its promise can never settle.
       else if ([why hasPrefix:@"SyntaxError"]) [weak reply:question text:[@"e" stringByAppendingString:why]];
     }];
 }
 - (int)passAnswer:(int32_t *)meta out:(uint8_t *)out {
   NSArray *answer = _answers.firstObject;
   if (!answer) return 0;
-  NSData *data = answer[1];
-  NSUInteger count = MIN(data.length - _passed, 196608);
-  memcpy(out, (const uint8_t *)data.bytes + _passed, count);
-  _passed += count;
+  NSMutableData *data = answer[1];
+  const NSUInteger count = MIN(data.length, 196608);
+  [data getBytes:out length:count];
+  [data replaceBytesInRange:NSMakeRange(0, count) withBytes:NULL length:0];
   meta[0] = [answer[0] intValue];
-  meta[1] = _passed < data.length;
+  meta[1] = data.length > 0;
   meta[3] = 0;
   meta[4] = (int)count;
-  if (!meta[1]) { _passed = 0; [_answers removeObjectAtIndex:0]; }
+  if (!data.length) [_answers removeObjectAtIndex:0];
   return 16;
 }
 - (void)userContentController:(WKUserContentController *)c didReceiveScriptMessage:(WKScriptMessage *)m

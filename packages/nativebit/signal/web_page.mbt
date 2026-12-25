@@ -79,10 +79,9 @@ pub struct WebState {
 ///|
 pub(all) enum WebCommand {
   Load(String)
-  /// A load with headers of the application, which no redirect to another origin,
-  /// no reload and no step in the history repeats. A host that cannot keep that
-  /// answers false.
-  LoadWith(String, Array[(String, String)])
+  /// The second text has a line break, a name, a colon and a value for each header.
+  /// No redirect to another origin, no reload and no step in the history repeats them.
+  LoadWith(String, String)
   Fragment(String)
   Inline(String)
   Refused(WebError, String)
@@ -95,10 +94,9 @@ pub(all) enum WebCommand {
   Save(Int32, String, Bool)
   /// Give a download up. True only if its file is in its place already.
   Drop(Int32)
-  /// Run an expression for a question in the document of a generation. The first
-  /// number names the question. The third is how many milliseconds until the host
-  /// answers it with `t`, or 0 if that clock runs already. False only if this host
-  /// cannot do it: a document that has changed since then gives no answer.
+  /// The number of a question, the generation of its document, the milliseconds until
+  /// the host answers `t` (0 if that clock runs already) and a JavaScript expression.
+  /// False only if this host runs none. A document that has changed gives no answer.
   Evaluate(Int32, Int32, Int32, String)
 }
 
@@ -548,29 +546,25 @@ pub fn WebPage::decide(
 ///|
 fn WebPage::navigate(self : WebPage, cmd : WebCommand) -> Bool {
   self.decision.val = false
-  self.live && (self.port.command)(cmd)
-}
-
-///|
-/// The application wants another document, so nobody waits for this one.
-fn WebPage::replace(self : WebPage, cmd : WebCommand) -> Bool {
-  guard self.navigate(cmd) else { return false }
-  self.leave(-1)
+  guard self.live && (self.port.command)(cmd) else { return false }
+  // The application wants another document, so nobody waits for this one.
+  if cmd is (Load(_) | LoadWith(_) | Inline(_)) {
+    self.leave(-1)
+  }
   true
 }
 
 ///|
 /// The address, if it differs from the document only in its fragment.
 fn WebPage::fragment(self : WebPage, raw : String) -> String? {
-  if self.port.capabilities.controls_navigation &&
+  guard self.port.capabilities.controls_navigation &&
     raw.contains("#") &&
     web_address(raw) is Some((url, _)) &&
     url.split("#").to_array()[0] ==
-    self.report.peek().url.split("#").to_array()[0] {
-    Some(url)
-  } else {
-    None
+    self.report.peek().url.split("#").to_array()[0] else {
+    return None
   }
+  Some(url)
 }
 
 ///|
@@ -588,20 +582,15 @@ fn WebPage::open(
   command : (String) -> WebCommand,
 ) -> Result[Unit, WebError] {
   match self.decide(Initial, raw) {
-    Ok(url) =>
-      if self.replace(command(url)) {
-        Ok(())
-      } else {
-        Err(Unsupported)
-      }
+    Ok(url) if self.navigate(command(url)) => Ok(())
+    Ok(_) => Err(Unsupported)
+    Err(Cancelled) => Err(Cancelled)
     Err(reason) => {
-      if !(reason is Cancelled) {
-        let address = match web_address(raw) {
-          Some((url, _)) => url
-          None => ""
-        }
-        self.navigate(Refused(reason, address)) |> ignore
+      let address = match web_address(raw) {
+        Some((url, _)) => url
+        None => ""
       }
+      self.navigate(Refused(reason, address)) |> ignore
       Err(reason)
     }
   }
@@ -611,7 +600,7 @@ fn WebPage::open(
 pub fn WebPage::inline_html(self : WebPage, text : String) -> Bool {
   self.live &&
   text.length() <= 524288 &&
-  self.replace(Inline(web_static_html(text)))
+  self.navigate(Inline(web_static_html(text)))
 }
 
 ///|

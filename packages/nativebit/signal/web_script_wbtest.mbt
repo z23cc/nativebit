@@ -53,9 +53,7 @@ fn note(
 
 ///|
 /// Stands for the JSON parser of an adapter, which `signal` does not import.
-fn text_only(s : String) -> Json? {
-  Some(Json::string(s))
-}
+let text_only : (String) -> Json raise = s => Json::string(s)
 
 ///|
 test "a script has one answer of each kind" {

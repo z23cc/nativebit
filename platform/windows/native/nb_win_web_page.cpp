@@ -105,12 +105,11 @@ bool NbWeb::arm() {
 void NbWeb::timer() {
   if (closing || (!due() && clocks.empty())) return;
   const uint64_t now=GetTickCount64();
-  const size_t before=clocks.size();
-  for (size_t i=before; i--;) if (now>=clocks[i].first) {
+  for (size_t i=clocks.size(); i--;) if (now>=clocks[i].first) {
     reply(clocks[i].second,L"t");
     clocks.erase(clocks.begin()+ptrdiff_t(i));
+    if (clocks.empty()) update();
   }
-  if (before && clocks.empty()) update();
   if (due() && now>=due()) act(expire());
   else arm();
 }
@@ -121,8 +120,7 @@ void NbWeb::reply(int id,const W& s) {
   answers.emplace_back(id,std::move(bytes));
   wake();
 }
-// One step of a question: the name of a DevTools method, a line break, its parameters. The adapter
-// reads the answer and takes the next step. An empty one means that the document is gone.
+// One step of a question: a DevTools method, a line break, its parameters. The adapter goes on.
 void NbWeb::ask(int id,int n,const W& text) {
   const size_t cut=text.find(L'\n');
   if (asleep) web->Resume();
@@ -348,20 +346,16 @@ bool NbWeb::run(int op,int n,int token,const W& text) {
   if (op==10) { wake(); return true; }
   ++orders;
   if (op==7) { act(stop(n ? n : 6)); return true; }
-  // A load has the address, and a line for each header.
   const size_t cut=op==Load ? text.find(L'\n') : W::npos;
-  std::vector<std::pair<W,W>> headers;
-  for (size_t at=cut; at!=W::npos;) {
-    const size_t next_line=text.find(L'\n',at+1), colon=text.find(L':',at);
-    headers.emplace_back(text.substr(at+1,colon-at-1),
-                         text.substr(colon+1,next_line==W::npos ? next_line : next_line-colon-1));
-    at=next_line;
-  }
   W target=op!=Inline ? text.substr(0,cut) : text.size()<1048576 ? inline_uri(text) : W{};
   if (op==Inline && target.empty()) { error=5; changed(); return false; }
   // The last command waits for the next dispatch boundary.
   order(op,target);
-  command.headers=std::move(headers);
+  for (size_t at=cut,to; at!=W::npos; at=to) { // A line for each header follows the address.
+    to=text.find(L'\n',at+1);
+    const W line=text.substr(at+1,to-at-1);
+    command.headers.emplace_back(line.substr(0,line.find(L':')),line.substr(line.find(L':')+1));
+  }
   changed();
   return true;
 }
@@ -401,12 +395,12 @@ int NbWeb::next(int* m,char* buf) {
   }
   if (int file=next_file(m,buf)) return file;
   if (!answers.empty()) {
-    const auto& [id,bytes]=answers.front();
-    const size_t n=std::min<size_t>(bytes.size()-passed,196608);
-    memcpy(buf,bytes.data()+passed,n);
-    passed+=n;
-    m[0]=id; m[1]=passed<bytes.size(); m[3]=0; m[4]=int(n);
-    if (!m[1]) { passed=0; answers.erase(answers.begin()); }
+    auto& [id,bytes]=answers.front();
+    m[0]=id; m[3]=0; m[4]=int(std::min<size_t>(bytes.size(),196608));
+    memcpy(buf,bytes.data(),size_t(m[4]));
+    bytes.erase(0,size_t(m[4]));
+    m[1]=!bytes.empty();
+    if (!m[1]) answers.erase(answers.begin());
     return 16;
   }
   if (!pending.id || pending.asked || pending.allowed) return 0;

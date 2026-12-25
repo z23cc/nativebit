@@ -1509,7 +1509,7 @@ pub fn WebCapabilities::desktop() -> Self
 
 pub(all) enum WebCommand {
   Load(String)
-  LoadWith(String, Array[(String, String)])
+  LoadWith(String, String)
   Fragment(String)
   Inline(String)
   Refused(WebError, String)
@@ -1566,7 +1566,7 @@ pub(all) enum WebNavigation {
 
 type WebPage
 pub fn WebPage::advance(Self, Int32, WebDownloadState) -> Unit
-pub fn WebPage::answer(Self, Int32, String, (String) -> @json.Json?) -> Unit
+pub fn WebPage::answer(Self, Int32, String, (String) -> @json.Json raise) -> Unit
 pub fn WebPage::back(Self) -> Bool
 pub fn WebPage::close(Self) -> Unit
 pub fn WebPage::decide(Self, WebNavigation, String) -> Result[String, WebError]

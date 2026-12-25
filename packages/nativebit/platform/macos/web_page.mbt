@@ -166,18 +166,11 @@ fn WebHandle::drain(
         if serial == 0 {
           let text = @utf8.decode_lossy(self.part)
           self.part = b""
-          page.answer(n, text, web_json)
+          page.answer(n, text, s => @json.parse(s))
         }
       }
       _ => ()
     }
-  }
-}
-
-///|
-fn web_json(text : String) -> Json? {
-  Some(@json.parse(text)) catch {
-    _ => None
   }
 }
 
@@ -219,13 +212,7 @@ pub fn NativeWindow::web_port(
     command: cmd => {
       let ok = match cmd {
         Load(text) => native.send(1, text~)
-        LoadWith(url, headers) =>
-          native.send(
-            1,
-            text=headers.fold(init=url, (text, header) => {
-              text + "\n" + header.0 + ":" + header.1
-            }),
-          )
+        LoadWith(url, lines) => native.send(1, text=url + lines)
         Fragment(text) => native.send(10, text~)
         Inline(text) => native.send(2, text~)
         Refused(reason, text) =>

@@ -195,67 +195,41 @@ fn WebHandle::drain(
 }
 
 ///|
-fn web_json(text : String) -> Json? {
-  Some(@json.parse(text)) catch {
-    _ => None
-  }
-}
-
-///|
-/// A DevTools method gives a script a world of its own and waits for a promise,
-/// ExecuteScript does neither. It needs the frame, then the world, then the
-/// script. Only the answer says which step it is of. An error has no text: then
-/// the document is gone, which is reported on its own.
+/// Unlike ExecuteScript, a DevTools method gives a script its own world and waits
+/// for a promise. It needs the frame, then the world, then the script, and each
+/// answer tells its step. After an empty one only the clock is left.
 fn WebHandle::step(
   self : WebHandle,
   page : @signal.WebPage,
   id : Int32,
   text : String,
 ) -> Unit {
-  guard text != "t" else {
+  guard self.scripts.get(id) is Some((n, script)) else { return }
+  let ask = (name : String, params : Json) => {
+    self.send(14, n~, serial=id, text=name + "\n" + params.stringify())
+    |> ignore
+  }
+  let end = (text : String) => {
     self.scripts.remove(id)
-    page.answer(id, text, web_json)
-    return
+    page.answer(id, text, s => @json.parse(s))
   }
-  let ask = fn(name : String, params : Json) {
-    if self.scripts.get(id) is Some((n, _)) {
-      self.send(14, n~, serial=id, text=name + "\n" + params.stringify())
-      |> ignore
-    }
-  }
-  match web_json(text) {
-    Some({ "frameTree": { "frame": { "id": frame, .. }, .. }, .. }) =>
-      ask("Page.createIsolatedWorld", {
-        "frameId": frame,
-        "worldName": "NativeBit",
+  match (@json.parse(text) catch { _ => Json::null() }) {
+    { "frameTree": { "frame": { "id": f, .. }, .. }, .. } =>
+      ask("Page.createIsolatedWorld", { "frameId": f, "worldName": "NativeBit" })
+    { "executionContextId": world, .. } =>
+      ask("Runtime.evaluate", {
+        "contextId": world,
+        "expression": script,
+        "awaitPromise": true,
+        "returnByValue": true,
       })
-    Some({ "executionContextId": world, .. }) =>
-      if self.scripts.get(id) is Some((_, script)) {
-        ask("Runtime.evaluate", {
-          "contextId": world,
-          "expression": script,
-          "awaitPromise": true,
-          "returnByValue": true,
-        })
+    // The script catches what it throws, so this is its syntax.
+    { "exceptionDetails": { "exception": e, .. }, .. } =>
+      if e is { "description": String(why), .. } {
+        end("e" + why)
       }
-    answer => {
-      self.scripts.remove(id)
-      match answer {
-        // The script catches what it throws, so this is its syntax.
-        Some(
-          {
-            "exceptionDetails": {
-              "exception": { "description": String(why), .. },
-              ..
-            },
-            ..
-          },
-        ) => page.answer(id, "e" + why, web_json)
-        Some({ "result": { "value": String(value), .. }, .. }) =>
-          page.answer(id, value, web_json)
-        _ => ()
-      }
-    }
+    { "result": { "value": String(value), .. }, .. } => end(value)
+    _ => if text == "t" { end(text) }
   }
 }
 
@@ -323,13 +297,7 @@ pub fn NativeWindow::web_port(
     command: cmd => {
       let ok = match cmd {
         Load(text) => native.send(1, text~)
-        LoadWith(url, headers) =>
-          native.send(
-            1,
-            text=headers.fold(init=url, (text, header) => {
-              text + "\n" + header.0 + ":" + header.1
-            }),
-          )
+        LoadWith(url, lines) => native.send(1, text=url + lines)
         Fragment(text) => native.send(10, text~)
         Inline(text) => native.send(2, text~)
         Refused(reason, text) =>

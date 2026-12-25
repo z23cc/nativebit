@@ -315,33 +315,7 @@ fn Scene::accept_presented(self : Scene, vw : Float, vh : Float) -> Unit {
   // presentation transforms and clip chains that `dirty_hit` does not track, so those keep
   // republishing unconditionally exactly as before.
   let gated = !scold.has_layer_stack && st_opt is None && scold.ext is None
-  let rebuild = !gated ||
-    self.accepted_frame_id == 0U ||
-    (self.dirty & dirty_hit) != 0U ||
-    self.accepted_viewport_w_pt != vw ||
-    self.accepted_viewport_h_pt != vh
-  if rebuild {
-    self.accepted_hits.clear()
-    self.accepted_hits_rebuilds = self.accepted_hits_rebuilds + 1U
-  }
-  self.dirty = self.dirty & dirty_hit.lnot()
-  self.accepted_frame_id = self.frame_id
-  self.accepted_viewport_w_pt = vw
-  self.accepted_viewport_h_pt = vh
-  self.mutated_since_accept = false
-  for i = 0; i < self.scroll_pending_settle.length(); i = i + 1 {
-    if self.scroll_pending_settle[i] {
-      if self.alive[i] {
-        self.scroll_pending_scope[i] = self.action_scope[i]
-        self.scroll_pending_slot[i] = self.action_slot[i]
-      } else {
-        self.scroll_pending_settle[i] = false
-        self.scroll_pending_scope[i] = -1
-        self.scroll_pending_slot[i] = -1
-      }
-    }
-  }
-
+  let rebuild = self.promote_frame(vw, vh, gated)
   if st_opt is Some(st) {
     st.accepted_extra.clear()
   }

@@ -453,9 +453,6 @@ pub fn Scene::apply_key(
 }
 
 ///|
-/// Publish a completely self-contained, frozen flat paint-order hit-test list.
-/// Called ONLY when `SubmitResult::Accepted` is returned (spec §2.4).
-/// Subsequent `reconcile` mutations during `Retry` CANNOT corrupt hit-testing.
 let precise_settle_grace_ns : UInt64 = 32_000_000UL
 
 ///|
@@ -466,6 +463,9 @@ priv enum HitProbe {
 }
 
 ///|
+/// Publish a completely self-contained, frozen flat paint-order hit-test list.
+/// Called ONLY when `SubmitResult::Accepted` is returned (spec §2.4).
+/// Subsequent `reconcile` mutations during `Retry` CANNOT corrupt hit-testing.
 pub fn Scene::publish_accepted_snapshot(
   self : Scene,
   viewport_w_pt : Float,
@@ -477,12 +477,32 @@ pub fn Scene::publish_accepted_snapshot(
     accept(self, vw, vh)
     return
   }
+  let rebuild = self.promote_frame(vw, vh, true)
+  guard rebuild && self.is_valid(self.root) else { return }
+  self.publish_node_snapshot(
+    self.root.idx,
+    0.0,
+    0.0,
+    @nb.Rect::new(0.0, 0.0, vw, vh),
+  )
+}
+
+///|
+/// Makes the frame drawn last the accepted one, and says whether its hit entries have to be made
+/// again: where `gated`, only when something they hold can have changed.
+fn Scene::promote_frame(
+  self : Scene,
+  vw : Float,
+  vh : Float,
+  gated : Bool,
+) -> Bool {
   // ADR-1: nothing frozen inside `AcceptedHitEntry` can have moved unless `dirty_hit` was
   // set or the viewport resized, so the existing snapshot is still exact. The accepted
   // generation, viewport and pending scroll-action table are promoted either way; only the
   // paint-order walk is skipped. A `Retry` frame never reaches here, so `dirty_hit` survives
   // it and the next `Accepted` frame republishes.
-  let rebuild = self.accepted_frame_id == 0U ||
+  let rebuild = !gated ||
+    self.accepted_frame_id == 0U ||
     (self.dirty & dirty_hit) != 0U ||
     self.accepted_viewport_w_pt != vw ||
     self.accepted_viewport_h_pt != vh
@@ -509,13 +529,7 @@ pub fn Scene::publish_accepted_snapshot(
       }
     }
   }
-  guard rebuild && self.is_valid(self.root) else { return }
-  self.publish_node_snapshot(
-    self.root.idx,
-    0.0,
-    0.0,
-    @nb.Rect::new(0.0, 0.0, vw, vh),
-  )
+  rebuild
 }
 
 ///|

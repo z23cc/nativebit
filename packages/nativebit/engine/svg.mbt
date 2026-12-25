@@ -262,71 +262,19 @@ fn write_quad_svg(q : NbQuad, qi : Int32, buf : StringBuilder) -> Unit {
     write_quad_svg_style(q, buf)
     buf.write_string("/>")
   } else {
-    // Frozen clockwise absolute command template (`docs/phase2-batch2-spec.md` §1.3)
-    let w_pos = if q.w > 0.0 { q.w } else { (0.0 : Float) }
-    let h_pos = if q.h > 0.0 { q.h } else { (0.0 : Float) }
-    let half_min = (if w_pos < h_pos { w_pos } else { h_pos }) * (0.5 : Float)
-    let r0 = clamp_radius(q.r_tl, half_min)
-    let r1 = clamp_radius(q.r_tr, half_min)
-    let r2 = clamp_radius(q.r_br, half_min)
-    let r3 = clamp_radius(q.r_bl, half_min)
-    let x0 = q.x
-    let y0 = q.y
-    let x1 = x0 + w_pos
-    let y1 = y0 + h_pos
-    buf.write_string("<path data-q=\"\{qi}\" d=\"M ")
-    write_f32_px_fixed(x0 + r0, buf)
-    buf.write_char(',')
-    write_f32_px_fixed(y0, buf)
-    buf.write_string(" L ")
-    write_f32_px_fixed(x1 - r1, buf)
-    buf.write_char(',')
-    write_f32_px_fixed(y0, buf)
-    buf.write_string(" A ")
-    write_f32_px_fixed(r1, buf)
-    buf.write_char(',')
-    write_f32_px_fixed(r1, buf)
-    buf.write_string(" 0 0 1 ")
-    write_f32_px_fixed(x1, buf)
-    buf.write_char(',')
-    write_f32_px_fixed(y0 + r1, buf)
-    buf.write_string(" L ")
-    write_f32_px_fixed(x1, buf)
-    buf.write_char(',')
-    write_f32_px_fixed(y1 - r2, buf)
-    buf.write_string(" A ")
-    write_f32_px_fixed(r2, buf)
-    buf.write_char(',')
-    write_f32_px_fixed(r2, buf)
-    buf.write_string(" 0 0 1 ")
-    write_f32_px_fixed(x1 - r2, buf)
-    buf.write_char(',')
-    write_f32_px_fixed(y1, buf)
-    buf.write_string(" L ")
-    write_f32_px_fixed(x0 + r3, buf)
-    buf.write_char(',')
-    write_f32_px_fixed(y1, buf)
-    buf.write_string(" A ")
-    write_f32_px_fixed(r3, buf)
-    buf.write_char(',')
-    write_f32_px_fixed(r3, buf)
-    buf.write_string(" 0 0 1 ")
-    write_f32_px_fixed(x0, buf)
-    buf.write_char(',')
-    write_f32_px_fixed(y1 - r3, buf)
-    buf.write_string(" L ")
-    write_f32_px_fixed(x0, buf)
-    buf.write_char(',')
-    write_f32_px_fixed(y0 + r0, buf)
-    buf.write_string(" A ")
-    write_f32_px_fixed(r0, buf)
-    buf.write_char(',')
-    write_f32_px_fixed(r0, buf)
-    buf.write_string(" 0 0 1 ")
-    write_f32_px_fixed(x0 + r0, buf)
-    buf.write_char(',')
-    write_f32_px_fixed(y0, buf)
-    buf.write_string(" Z\"")
+    buf.write_string("<path data-q=\"\{qi}\" d=\"")
+    write_round_rect_path_d(
+      q.x,
+      q.y,
+      q.w,
+      q.h,
+      q.r_tl,
+      q.r_tr,
+      q.r_br,
+      q.r_bl,
+      buf,
+    )
+    buf.write_char('"')
     write_quad_svg_style(q, buf)
     buf.write_string("/>")
   }
@@ -426,7 +374,8 @@ pub fn fnv1a_64_hex(s : String) -> String {
 }
 
 ///|
-fn write_rounded_clip_path_d(
+/// Frozen clockwise absolute command template (`docs/phase2-batch2-spec.md` §1.3)
+fn write_round_rect_path_d(
   x : Float,
   y : Float,
   w : Float,
@@ -568,7 +517,7 @@ pub fn nbfp_to_svg_ext(
       match entry_by_ord.get(ci) {
         Some(RoundedClip(_, rx, ry, rw, rh, rtl, rtr, rbr, rbl)) => {
           buf.write_string("<clipPath id=\"c\{di}\"><path d=\"")
-          write_rounded_clip_path_d(rx, ry, rw, rh, rtl, rtr, rbr, rbl, buf)
+          write_round_rect_path_d(rx, ry, rw, rh, rtl, rtr, rbr, rbl, buf)
           buf.write_string("\"/></clipPath>")
         }
         _ => {

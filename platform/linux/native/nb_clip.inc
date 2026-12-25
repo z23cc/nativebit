@@ -188,7 +188,8 @@ static int startDrag(Window *w,GdkContentProvider *provider) {
 
 static void stopDrag(Window *w) {
   g_signal_handlers_disconnect_by_data(w->dragging,w);
-  gdk_drag_drop_done(w->dragging,FALSE);
+  // GDK ends the drag in its own handler. gdk_drag_drop_done alone keeps the pointer grab on X11.
+  g_signal_emit_by_name(w->dragging,"cancel",GDK_DRAG_CANCEL_USER_CANCELLED);
   g_clear_object(&w->dragging);
   w->dragResult=-1;
 }

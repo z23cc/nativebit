@@ -158,6 +158,7 @@ struct Offer : std::enable_shared_from_this<Offer> {
   }
 
   void drop() {
+    if (result) return;
     dropped=true;
     if (!waiting.empty()) wake();
     // A target that never asks must not keep the app waiting.
@@ -342,6 +343,7 @@ struct Promise : std::enable_shared_from_this<Promise> {
     copy->from=path.get();
     if (!copy->folder.make("nb-drop-XXXXXX","0-"+name)) return end(-1);
     copyLater(copy,[self=shared_from_this()](int code) {
+      if (self->state) return;
       if (code==1 && self->size>=0 && self->copy->bytes!=uint64_t(self->size)) code=-1;
       self->end(code);
     });

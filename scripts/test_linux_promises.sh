@@ -42,7 +42,7 @@ place() {
   fi
 }
 glide() { for x in $1; do xdotool mousemove "$x" 350; sleep .1; done; }
-for mode in ok foreign plain hostile limit refuse abandon cancel; do
+for mode in ok foreign plain hostile limit refuse abandon cancel withdraw; do
   : >send
   : >recv
   "$check" sender "$mode" "$work/file" >send 2>&1 &
@@ -66,13 +66,28 @@ for mode in ok foreign plain hostile limit refuse abandon cancel; do
       glide '500 760 800'
       ;;
     cancel) glide '500 400' ;;
+    withdraw)
+      await ENTERED recv "$r"
+      : >withdraw
+      await WITHDRAWN send "$s"
+      sleep .3
+      xdotool mouseup 1
+      sleep .3
+      xdotool mousemove 300 350
+      sleep .3
+      xdotool mousedown 1
+      ;;
   esac
   sleep .3
   if grep WANTED send; then echo "$mode: asked before the drop"; exit 1; fi
   if [ "$mode" = cancel ]; then xdotool key Escape; sleep .2; fi
   xdotool mouseup 1
   wait "$s" || { cat send recv; exit 1; }
-  if [ "$mode" = cancel ]; then kill "$r"; wait "$r" || :; else wait "$r" || { cat send recv; exit 1; }; fi
+  if [ "$mode" = cancel ] || [ "$mode" = withdraw ]; then
+    if grep DROPPED recv; then echo "$mode: dropped"; exit 1; fi
+    kill "$r"
+    wait "$r" || :
+  else wait "$r" || { cat send recv; exit 1; }; fi
   s= r=
   # Nothing stays behind once both have ended.
   if [ -n "$(ls -A "$TMPDIR")" ]; then ls -lR "$TMPDIR"; echo "$mode: files left"; exit 1; fi

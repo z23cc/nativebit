@@ -54,6 +54,7 @@ static int hover(int64_t,float x,float y,int64_t key,int n) {
   }
   if (!entered++) puts("ENTERED");
   if (n==-2) {
+    puts("DROPPED");
     assert(!claimed && nb_promise(key,4,0,limit,nullptr,nullptr)==1);
     claimed=key;
   }
@@ -182,6 +183,18 @@ static int send(int64_t app,int64_t window,GtkWindow *top,const char *path) {
   auto key=nb_offer(app,2,wid,name,8,type,15,7);
   assert(key && !nb_offer(app,2,wid,name,8,type,15,7));
   puts("DRAG");
+  if (mode=="withdraw") {
+    // The script makes this file while the pointer is over the other window.
+    wait_for([] { return !access("withdraw",F_OK); });
+    assert(!nb_offer(key,0,0,nullptr,0,nullptr,0,-1));
+    nb_offer(key,-1,0,nullptr,0,nullptr,0,-1);
+    puts("WITHDRAWN");
+    press(app);
+    key=nb_offer(app,2,wid,name,8,type,15,7);
+    assert(key);
+    nb_offer(key,-1,0,nullptr,0,nullptr,0,-1);
+    return 0;
+  }
   int state=0;
   wait_for([&] { return (state=nb_offer(key,0,0,nullptr,0,nullptr,0,-1))!=0; });
   if (mode=="cancel") {

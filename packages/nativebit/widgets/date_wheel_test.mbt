@@ -86,6 +86,34 @@ test "time_wheel carries the hour across minute wrap only when carry is enabled"
 }
 
 ///|
+test "time_wheel carries the hour over a page that passes 59 or 0" {
+  for hour12 in [false, true] {
+    let f = fx()
+    let time = f.scope.signal(@widgets.TimeOfDay::new(11, 44).unwrap())
+    let _ = f.ui.time_wheel(
+      f.scope,
+      f.root,
+      72UL,
+      "Alarm",
+      () => time.get(),
+      t => time.set(t),
+      hour12~,
+      carry=true,
+      rows=17,
+    )
+    f.frame()
+    assert_true(focus_wheel_col(f, "minute"))
+    f.step_key(@engine.vk_page_up)
+    assert_eq(time.peek().iso(), "11:27:00")
+    f.step_key(@engine.vk_page_down)
+    f.step_key(@engine.vk_page_down)
+    assert_eq(time.peek().iso(), "12:01:00")
+    f.step_key(@engine.vk_page_up)
+    assert_eq(time.peek().iso(), "11:44:00")
+  }
+}
+
+///|
 test "time_wheel follows 12/24-hour clock and period column order from locale" {
   for
     (tag, expected) in [

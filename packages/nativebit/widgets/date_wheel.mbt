@@ -186,17 +186,18 @@ pub fn Ui::date_wheel(
 
 ///|
 /// Apply a minute wheel change to `cur`, carrying the hour forward or backward when `carry` is
-/// set and the minute crosses the 0/59 boundary.
+/// set and the wheel, which turns the shorter way, passes between 59 and 0.
 fn time_wheel_minute(
   cur : TimeOfDay,
   next_min : Int32,
   carry : Bool,
 ) -> TimeOfDay {
+  let by = next_min - cur.minute
   let hour_delta = if !carry {
     0
-  } else if cur.minute >= 45 && next_min <= 15 {
+  } else if by < -30 {
     1
-  } else if cur.minute <= 15 && next_min >= 45 {
+  } else if by > 30 {
     -1
   } else {
     0

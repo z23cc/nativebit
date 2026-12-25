@@ -347,7 +347,10 @@ pub fn RichFind::find_previous(self : RichFind) -> Bool {
 /// Reactive.
 fn RichFind::can_write(self : RichFind) -> Bool {
   let is_settled = self.is_settled()
-  !(self.editor.is_read_only)() && is_settled
+  // Rich text reserves U+FFFC for atoms and would silently strip it from a replacement.
+  !(self.editor.is_read_only)() &&
+  is_settled &&
+  !self.replacement.text().contains("\u{FFFC}")
 }
 
 ///|

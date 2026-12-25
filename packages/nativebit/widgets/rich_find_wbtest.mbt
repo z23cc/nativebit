@@ -469,3 +469,13 @@ test "the current match comes into sight while the focus is in the bar" {
   assert_true(y > 40.0 && y < 440.0)
   assert_true(page.driver.scene().focused_id() != page.field.id())
 }
+
+///|
+test "an atom placeholder in the replacement cannot delete a match" {
+  let (editor, find) = found_in("a a", "a")
+  assert_true(find.find_next())
+  assert_true(find.replacement.set_text("\u{FFFC}"))
+  assert_false(find.replace_current())
+  assert_false(find.replace_all())
+  assert_eq(editor.draw(), "‹a› a")
+}

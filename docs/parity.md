@@ -91,7 +91,7 @@
 | 网页历史与离开确认 | 有 | [History](system.md#站内历史与离开确认) 支持深链接、前进后退、子目录部署和脏状态提示。原生窗口共用内存历史接口和关闭确认绑定 |
 | Nav stack、Master detail | 有 | `Ui::nav_stack`、`Ui::master_detail`，返回时恢复页面状态和焦点。嵌套两层可做三栏，见[分栏布局](headless.md#分栏布局) |
 | Carousel | 有 | `Ui::carousel`，支持多张同显（`visible`）、按单张或按页步进（`by_page`）、邻页露边（`peek`），所有已挂载页可键盘到达并以范围播报；自动播放默认关闭 |
-| Tab strip | 有 | `Ui::tab_strip`，可滚动、可关闭、可重排的标签条 |
+| Tab strip | 有 | `Ui::tab_strip`，可滚动、可关闭、可重排的标签条。`groups=TabGroups::new(...)` 要求同组相邻、组键与标签键不重复。方向键到组头，空格折叠，拖动或 Alt+Shift 加方向键移动整组或单项。组回调替代 `on_move`，给出有序标签键、移除后插入位置、目标组。溢出菜单含组名 |
 
 ## 列表、表格与布局
 

@@ -125,3 +125,87 @@ test "losing a secondary source cancels the whole drag" {
   f.frame()
   p33_release(f, 20UL)
 }
+
+///|
+test "tab headers fold and move the block, tab crossings carry the new owner" {
+  let f = layered_fx(w=770.0)
+  let folded = f.scope.signal(false)
+  let selected = f.scope.signal(1UL)
+  let moves = []
+  let groups = @widgets.TabGroups::new(
+    k => if k == 2UL || k == 3UL { Some(80UL) } else { None },
+    _ => ("Tools", folded.get()),
+    _ => folded.update(v => !v),
+    (keys, at, g) => moves.push((keys, at, g)),
+  )
+  f.ui.tab_strip(
+    f.scope,
+    f.root,
+    60UL,
+    "Files",
+    () => live_tabs(4),
+    () => selected.get(),
+    k => selected.set(k),
+    groups~,
+  )
+  |> ignore
+  f.settle_layout()
+  assert_true(f.ax().any(r => r.label.contains("Tools · file2")))
+  f.step_key(@engine.vk_tab)
+  let shift = (code : UInt32) => {
+    f.press(code, mods=@engine.mod_alt | @engine.mod_shift) |> ignore
+  }
+  shift(@engine.vk_right)
+  assert_eq(moves.last(), Some(([1UL], 0, Some(80UL))))
+  f.step_key(@engine.vk_right)
+  f.settle_layout()
+  assert_true(f.on(strip_button(80UL)))
+  shift(@engine.vk_right)
+  assert_eq(moves.last(), Some(([2UL, 3UL], 2, Some(80UL))))
+  f.step_key(@engine.vk_space)
+  f.settle_layout()
+  assert_true(folded.peek())
+  assert_false(f.ax().any(r => r.label.contains("file2")))
+  f.click_key(strip_button(80UL))
+  f.settle_layout()
+  assert_false(folded.peek())
+  f.step_key(@engine.vk_right)
+  f.settle_layout()
+  assert_eq(selected.peek(), 2UL)
+  shift(@engine.vk_left)
+  assert_eq(moves.last(), Some(([2UL], 1, None)))
+  let start = f.key_rect(strip_button(80UL))
+  let end = f.key_rect(strip_button(1UL))
+  f.p33_pointer(start.x + 5.0, start.y + 8.0, Down)
+  f.p33_pointer(end.x + 5.0, end.y + 8.0, Move)
+  f.p33_pointer(end.x + 5.0, end.y + 8.0, Up)
+  assert_eq(moves.last(), Some(([2UL, 3UL], 0, Some(80UL))))
+}
+
+///|
+test "overflow exposes group names and a folding action" {
+  let f = layered_fx(w=290.0)
+  let folded = f.scope.signal(false)
+  let groups = @widgets.TabGroups::new(
+    k => if k >= 6UL { Some(80UL) } else { None },
+    _ => ("Tools", folded.get()),
+    _ => folded.set(true),
+    (_, _, _) => (),
+  )
+  f.ui.tab_strip(
+    f.scope,
+    f.root,
+    60UL,
+    "Files",
+    () => live_tabs(8),
+    () => 1UL,
+    _ => (),
+    groups~,
+  )
+  |> ignore
+  f.settle_layout()
+  f.click_key(@widgets.part_key(60UL, 0x54534D42UL))
+  f.settle_layout()
+  assert_true(f.menu_rows().any(r => r.label == "▾ Tools"))
+  assert_true(f.menu_rows().any(r => r.label == "Tools · file8.mbt"))
+}

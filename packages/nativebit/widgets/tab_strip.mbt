@@ -90,9 +90,39 @@ pub fn Ui::tab_strip(
   on_move? : (UInt64, Int32) -> Unit,
   enabled~ : () -> Bool = always,
   more_label? : String,
+  groups? : TabGroups,
 ) -> @signal.NodeHandle {
   let scene = self.scene()
-  let list = sc.memo(tabs)
+  let raw = sc.memo(tabs)
+  let list = match groups {
+    None => raw
+    Some(g) =>
+      sc.memo(() => g.project(raw.get(), self.driver.direction(sc) is Rtl))
+  }
+  let header = (k : UInt64) => {
+    groups is Some(_) && !raw.get().any(t => t.key == k)
+  }
+  let cursor : @signal.Signal[UInt64?] = sc.signal(None)
+  let choose = (k : UInt64, activate : Bool) => {
+    if groups is Some(g) && header(k) {
+      cursor.set(Some(k))
+      if activate {
+        (g.toggle)(k)
+      }
+    } else {
+      cursor.set(None)
+      on_select(k)
+    }
+  }
+  let name = (tab : StripTab) => {
+    let label = self.strip_tab_name(tab)
+    if groups is Some(g) && !header(tab.key) && (g.owner)(tab.key) is Some(id) {
+      (g.header)(id).0 + " · " + label
+    } else {
+      label
+    }
+  }
+  let movable = on_move is Some(_) || groups is Some(_)
   let cell_keys = part_key(key, 0x54534345UL)
   let index_of = (tab_key : UInt64) => {
     list.peek().search_by(tab => tab.key == tab_key)
@@ -101,6 +131,15 @@ pub fn Ui::tab_strip(
   let stop = sc.memo(() => {
     let all = list.get()
     let on = selected()
+    if cursor.get() is Some(h) && all.any(t => t.key == h) {
+      return h
+    }
+    if groups is Some(g) &&
+      raw.get().any(t => t.key == on) &&
+      (g.owner)(on) is Some(id) &&
+      (g.header)(id).1 {
+      return id
+    }
     if all.iter().any(tab => tab.key == on && !tab.disabled) {
       on
     } else {
@@ -171,7 +210,7 @@ pub fn Ui::tab_strip(
     let mut i = to
     while i >= 0 && i < all.length() {
       if !all[i].disabled {
-        on_select(all[i].key)
+        choose(all[i].key, false)
         return
       }
       i = i + by
@@ -186,6 +225,10 @@ pub fn Ui::tab_strip(
     }
   }
   let move_to = (tab_key : UInt64, to : Int32) => {
+    if groups is Some(g) && index_of(tab_key) is Some(i) {
+      g.move_to(raw.peek(), list.peek(), i, to)
+      return
+    }
     if on_move is Some(f) &&
       index_of(tab_key) is Some(from) &&
       to != from &&
@@ -229,12 +272,13 @@ pub fn Ui::tab_strip(
         () => selected() == tab_key,
         () => stop.get() == tab_key,
         enabled,
-        () => on_select(tab_key),
+        () => choose(tab_key, true),
         if on_close is Some(_) {
           Some(() => close(tab_key))
         } else {
           None
         },
+        ax_name=() => name(tab.get()),
         keys=() => {
           let at = index_of(tab_key).unwrap_or(0)
           let plain = (code : UInt32) => @engine.chord_key(0U, code)
@@ -251,7 +295,7 @@ pub fn Ui::tab_strip(
             out.push((plain(@engine.vk_backspace), () => close(tab_key)))
             out.push((plain(@engine.vk_forward_delete), () => close(tab_key)))
           }
-          if on_move is Some(_) {
+          if movable {
             out.push(
               (
                 moving(self.inline_arrow(sc, false, false)),
@@ -280,7 +324,8 @@ pub fn Ui::tab_strip(
           mounted.update(n => n + 1)
         }
       })
-      if on_move is Some(_) {
+      if movable {
+        let mut pending = -1
         let mut origin = -1
         let mut asked = false
         let mut before : Array[UInt64] = []
@@ -299,8 +344,11 @@ pub fn Ui::tab_strip(
           match event.phase {
             Down => {
               before = order()
+              pending = -1
               asked = false
-              origin = if enabled() && !on_close_button(event) {
+              origin = if enabled() &&
+                !tab.peek().disabled &&
+                !on_close_button(event) {
                 index_of(tab_key).unwrap_or(-1)
               } else {
                 -1
@@ -333,17 +381,35 @@ pub fn Ui::tab_strip(
                     tab_drop_index(spans, from, event.x)
                   }
                   asked = asked || to != from
-                  move_to(tab_key, to)
+                  if groups is Some(g) {
+                    pending = if header(tab_key) &&
+                      !header(list.peek()[to].key) &&
+                      (g.owner)(list.peek()[to].key) == Some(tab_key) {
+                      -1
+                    } else {
+                      to
+                    }
+                  } else {
+                    move_to(tab_key, to)
+                  }
                 }
               }
-            Up => origin = -1
+            Up => {
+              if origin >= 0 && pending >= 0 && enabled() && before == order() {
+                move_to(tab_key, pending)
+              }
+              origin = -1
+            }
             Cancel => {
               // Only the moves of this drag are undone. Where the app refused them there are none,
               // and an order it changed otherwise since the press is its own.
               let others = (keys : Array[UInt64]) => {
                 keys.filter(k => k != tab_key)
               }
-              if origin >= 0 && asked && others(order()) == others(before) {
+              if groups is None &&
+                origin >= 0 &&
+                asked &&
+                others(order()) == others(before) {
                 move_to(tab_key, origin)
               }
               origin = -1
@@ -379,7 +445,7 @@ pub fn Ui::tab_strip(
   // position alone otherwise.
   sc.effect(() => {
     mounted.get() |> ignore
-    reveal(selected())
+    reveal(if groups is Some(_) { stop.get() } else { selected() })
   })
   let within = self.driver.watch_focus(row)
   let mut last_stop = stop.peek()
@@ -411,7 +477,7 @@ pub fn Ui::tab_strip(
           out.push(
             menu_action(
               tab.key,
-              self.strip_tab_name(tab),
+              name(tab),
               i.reinterpret_as_uint(),
               disabled=tab.disabled,
             ),
@@ -424,7 +490,7 @@ pub fn Ui::tab_strip(
       if away.peek().get(i.reinterpret_as_int()) is Some(tab_key) &&
         index_of(tab_key) is Some(at) &&
         !list.peek()[at].disabled {
-        on_select(tab_key)
+        choose(tab_key, true)
         self.focus_soon(cells.get(tab_key).map(c => c.node).unwrap_or(row))
       }
     },
@@ -438,6 +504,9 @@ pub fn Ui::tab_strip(
         list
         .peek()
         .filter(tab => {
+          if header(tab.key) {
+            return true
+          }
           match cells.get(tab.key) {
             Some({ rect, .. }) => {
               let r = rect()
@@ -479,6 +548,7 @@ fn Ui::strip_tab(
   enabled : () -> Bool,
   on_press : () -> Unit,
   on_close : (() -> Unit)?,
+  ax_name~ : () -> String,
   keys~ : () -> Array[(UInt32, () -> Unit)],
 ) -> () -> Float {
   let on = () => enabled() && !tab().disabled
@@ -587,7 +657,7 @@ fn Ui::strip_tab(
     )
     |> ignore
   })
-  self.bind_ax_label(sc, node, () => self.strip_tab_name(tab()))
+  self.bind_ax_label(sc, node, ax_name)
   let mark_box = {
     ..@engine.LayoutStyle::default()
     .with_w(Pt(strip_mark_pt))

@@ -4,6 +4,9 @@ fn navigation_page(
   sc : @signal.Scope,
   page : @signal.NodeHandle,
 ) -> Unit {
+  if d.open == "groups" {
+    return strip_section(d, sc, page)
+  }
   d.section(
     sc,
     page,
@@ -445,6 +448,8 @@ fn strip_section(
         })
       }
       let tabs = sc.signal(all())
+      let members = sc.signal([2UL, 3UL, 4UL])
+      let folded = sc.signal(false)
       let on = sc.signal(2UL)
       let pane = d.pane(sc, body)
       ui.tab_strip(
@@ -466,19 +471,28 @@ fn strip_section(
             on.set(after[i.min(after.length() - 1)].key)
           }
         },
-        on_move=(key, to) => {
-          let before = tabs.peek()
-          guard before.search_by(tab => tab.key == key) is Some(i) else {
-            return
-          }
-          let after = before.filter(tab => tab.key != key)
-          after.insert(to, before[i])
-          tabs.set(after)
-        },
+        groups=@widgets.TabGroups::new(
+          k => if members.get().contains(k) { Some(80UL) } else { None },
+          _ => ("Controls", folded.get()),
+          _ => folded.update(v => !v),
+          (keys, to, group) => {
+            let before = tabs.peek()
+            let moving = before.filter(t => keys.contains(t.key))
+            let after = before.filter(t => !keys.contains(t.key))
+            for i, t in moving {
+              after.insert(to + i, t)
+            }
+            let keep = members.peek().filter(k => !keys.contains(k))
+            members.set(if group is Some(_) { keep + keys } else { keep })
+            tabs.set(after)
+          },
+        ),
       )
       |> ignore
       let row = d.line(sc, body)
       ui.button(sc, row, 4301UL, () => "Open them all again", () => {
+        members.set([2UL, 3UL, 4UL])
+        folded.set(false)
         tabs.set(all())
       })
       |> ignore

@@ -46,12 +46,15 @@ bool NbWebFile::save(const W& text,bool replace) {
   if (phase!=Asking || target.empty()) return false;
   const DWORD kind=GetFileAttributesW(target.c_str());
   if (kind!=INVALID_FILE_ATTRIBUTES && (!replace || (kind&FILE_ATTRIBUTE_DIRECTORY))) return false;
-  // WebView2 makes its own file and numbers the name if that one is taken. So this one only
-  // tells whether there can be a file, and is gone at once.
-  const W part=target+L".nbpart";
+  // WebView2 makes this file itself, and at the end it replaces whatever has the name by then.
+  // So the name must be one that no other file can have. Ours only tells whether there can be one.
+  GUID guid{};
+  wchar_t own[40];
+  if (FAILED(CoCreateGuid(&guid)) || !StringFromGUID2(guid,own,40)) return false;
+  const W part=target+L"."+W(own+1,8)+W(own+10,4)+L".nbpart";
   HANDLE file=CreateFileW(part.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_FLAG_DELETE_ON_CLOSE,nullptr);
-  if (file!=INVALID_HANDLE_VALUE) CloseHandle(file);
-  else if (GetLastError()!=ERROR_FILE_EXISTS) return false;
+  if (file==INVALID_HANDLE_VALUE) return false;
+  CloseHandle(file);
   if (FAILED(args->put_ResultFilePath(part.c_str())) || FAILED(token->Complete())) return false;
   token.Reset(); args.Reset();
   path=target;

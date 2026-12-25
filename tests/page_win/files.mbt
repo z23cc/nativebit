@@ -234,7 +234,10 @@ fn files(f : Files, mode : String) -> Unit raise {
     "file-places" => {
       page_file(3, folder + "\\old") |> ignore
       page_file(4, folder + "\\folder") |> ignore
-      page_file(3, folder + "\\late.nbpart") |> ignore
+      // Files of somebody else, one beside a download that ends well and one beside one that fails.
+      for name in ["old.nbpart", "late.nbpart"] {
+        page_file(3, "\{folder}\\\{name}") |> ignore
+      }
       let file = f.fetch("/d/name?0")
       for
         bad in [
@@ -273,7 +276,10 @@ fn files(f : Files, mode : String) -> Unit raise {
       step("late")
       f.ends("late", file, Failed(LoadFailed))
       f.same("late text", page_file(1, folder + "\\late"), "old")
-      f.same("list", f.list(), "folder\nlate\nlate.nbpart\nold")
+      f.same("list", f.list(), "folder\nlate\nlate.nbpart\nold\nold.nbpart")
+      for name in ["old.nbpart", "late.nbpart"] {
+        f.same(name, page_file(1, "\{folder}\\\{name}"), "old")
+      }
     }
     "file-four" => {
       let files = Array::makei(4, i => f.fetch("/d/name?0&\{i}"))

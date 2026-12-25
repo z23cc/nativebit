@@ -118,6 +118,7 @@ pub fn Ui::range_slider(
   logarithmic~ : Bool = false,
   width_pt~ : Float = 220.0,
   format_value~ : (Double) -> String = slider_default_format,
+  thumb? : (@signal.Scope, @signal.NodeHandle, Int32) -> Unit,
 ) -> @signal.NodeHandle {
   let scale = slider_scale(min, max, step, logarithmic)
   let enabled = () => scale.valid && enabled()
@@ -187,7 +188,7 @@ pub fn Ui::range_slider(
   self.driver.set_ax_role(node, Some(Group)) |> ignore
   self.driver.set_ax_label(node, label) |> ignore
   let track = self.slider_track(sc, node, vertical)
-  let thumb = (high : Bool) => {
+  let make_thumb = (high : Bool) => {
     let of_pair = (p : (Double, Double)) => if high { p.1 } else { p.0 }
     let t = self.add_box(
       sc,
@@ -198,6 +199,9 @@ pub fn Ui::range_slider(
       ..@engine.LayoutStyle::default()
       .with_w(Pt(slider_thumb_pt))
       .with_h(Pt(slider_thumb_pt)),
+      direction: Row,
+      align_items: Center,
+      justify_content: Center,
       flex_shrink: 0.0,
       border_width: if drag.get() is Some(d) && d.high == high && enabled() {
         3.0
@@ -223,6 +227,16 @@ pub fn Ui::range_slider(
         radius: @nb.Corners::all(slider_thumb_pt / 2.0),
       })
     })
+    if thumb is Some(build) {
+      let slot = self.add_box(sc, t, 0UL, layout={
+        ..@engine.LayoutStyle::default().with_w(Pct(100.0)).with_h(Pct(100.0)),
+        direction: Row,
+        align_items: Center,
+        justify_content: Center,
+      })
+      self.driver.set_ax_hidden(slot, true) |> ignore
+      build(sc, slot, if high { 1 } else { 0 })
+    }
     t.bind_control_flags(() => control_flags(enabled(), 0U))
     t.bind_style_deltas(() => {
       if enabled() {
@@ -303,12 +317,12 @@ pub fn Ui::range_slider(
   let first = () => fraction(pair().0)
   let last : () -> Float = () => 1.0 - fraction(pair().1)
   track(p => p.border, if vertical { last } else { first })
-  let start_thumb = thumb(vertical)
+  let start_thumb = make_thumb(vertical)
   track(p => if enabled() { p.accent } else { p.text_disabled }, () => {
     let (a, b) = pair()
     fraction(b) - fraction(a)
   })
-  let end_thumb = thumb(!vertical)
+  let end_thumb = make_thumb(!vertical)
   let (low_thumb, high_thumb) = if vertical {
     (end_thumb, start_thumb)
   } else {

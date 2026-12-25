@@ -326,6 +326,7 @@ pub fn Ui::slider(
   logarithmic~ : Bool = false,
   width_pt~ : Float = 160.0,
   format_value~ : (Double) -> String = slider_default_format,
+  thumb? : (@signal.Scope, @signal.NodeHandle, Int32) -> Unit,
 ) -> @signal.NodeHandle {
   let scale = slider_scale(min, max, step, logarithmic)
   let (min, max, step) = (scale.min, scale.max, scale.step)
@@ -402,11 +403,14 @@ pub fn Ui::slider(
   } else {
     filled()
   }
-  let thumb = self.add_box(sc, node, 0UL)
-  thumb.bind_layout(() => {
+  let thumb_node = self.add_box(sc, node, 0UL)
+  thumb_node.bind_layout(() => {
     ..@engine.LayoutStyle::default()
     .with_w(Pt(slider_thumb_pt))
     .with_h(Pt(slider_thumb_pt)),
+    direction: Row,
+    align_items: Center,
+    justify_content: Center,
     flex_shrink: 0.0,
     border_width: if dragging() {
       3.0
@@ -414,7 +418,7 @@ pub fn Ui::slider(
       2.0
     },
   })
-  thumb.bind_paint(() => {
+  thumb_node.bind_paint(() => {
     let p = self.palette.get()
     let on = enabled()
     Some({
@@ -432,6 +436,16 @@ pub fn Ui::slider(
       radius: @nb.Corners::all(slider_thumb_pt / 2.0),
     })
   })
+  if thumb is Some(build) {
+    let slot = self.add_box(sc, thumb_node, 0UL, layout={
+      ..@engine.LayoutStyle::default().with_w(Pct(100.0)).with_h(Pct(100.0)),
+      direction: Row,
+      align_items: Center,
+      justify_content: Center,
+    })
+    self.driver.set_ax_hidden(slot, true) |> ignore
+    build(sc, slot, 0)
+  }
   if vertical {
     filled()
   } else {

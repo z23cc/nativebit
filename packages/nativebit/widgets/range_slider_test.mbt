@@ -307,3 +307,35 @@ test "log range keeps the untouched end bit exact over 1000 changes" {
   f.step_key(@engine.vk_end)
   assert_eq(v.get(), (10.0, 80.0))
 }
+
+///|
+test "range slider thumb builder receives thumb index 0 and 1 and moves with each thumb" {
+  let f = fx()
+  let v = f.scope.signal((0.2, 0.8))
+  let indices = []
+  f.ui.range_slider(
+    f.scope,
+    f.root,
+    25UL,
+    "Price",
+    () => v.get(),
+    x => v.set(x),
+    thumb=(s, parent, idx) => {
+      indices.push(idx)
+      let dot = f.ui.row(s, parent, key=250UL + idx.to_uint64())
+      dot.bind_layout(() => {
+        @engine.LayoutStyle::default().with_w(Pt(8.0)).with_h(Pt(8.0))
+      })
+    },
+  )
+  |> ignore
+  f.frame()
+  assert_eq(indices, [0, 1])
+  let lo1 = f.key_rect(250UL).x
+  let hi1 = f.key_rect(251UL).x
+  assert_true(hi1 > lo1 + 50.0)
+  v.set((0.4, 0.6))
+  f.frame()
+  assert_true(f.key_rect(250UL).x > lo1 + 20.0)
+  assert_true(f.key_rect(251UL).x < hi1 - 20.0)
+}

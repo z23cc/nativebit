@@ -457,3 +457,42 @@ test "haptics are opt in and only fire at new drag stops" {
   f.driver.push_pointer(r.x + 120, y, Up)
   assert_true(pulses == [LevelChange, LevelChange])
 }
+
+///|
+test "slider thumb content moves with the thumb and stays hidden from AX" {
+  let f = fx()
+  let v = f.scope.signal(0.25)
+  let indices = []
+  let bubble = Ref(None)
+  let node = f.ui.slider(
+    f.scope,
+    f.root,
+    35UL,
+    "Level",
+    () => v.get(),
+    x => v.set(x),
+    thumb=(s, parent, idx) => {
+      indices.push(idx)
+      let tag = f.ui.row(s, parent, key=351UL)
+      tag.bind_layout(() => {
+        @engine.LayoutStyle::default()
+        .with_w(Pt(24.0))
+        .with_h(Pt(16.0))
+        .with_absolute(top=Pt(-20.0))
+      })
+      f.ui.text(s, tag, () => "\{v.get()}", size=10.0, color=p => p.text_primary)
+      |> ignore
+      bubble.val = Some(tag)
+    },
+  )
+  f.frame()
+  assert_eq(indices, [0])
+  let x1 = f.key_rect(351UL).x
+  v.set(0.75)
+  f.frame()
+  let x2 = f.key_rect(351UL).x
+  assert_true(x2 > x1 + 40.0)
+  // Decorative thumb content does not add extra AX nodes.
+  assert_eq(f.ax().filter(a => a.role == 28U).length(), 1)
+  assert_eq(f.ax_of(node).value, "0.75")
+}

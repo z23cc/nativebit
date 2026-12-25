@@ -430,6 +430,7 @@ REQUIRED = {
     "packages/nativebit/platform/internal/bindings/host_images.mbt",
     "packages/nativebit/platform/internal/bindings/host_surfaces.mbt",
     "packages/nativebit/platform/internal/bindings/host_views.mbt",
+    "packages/nativebit/platform/internal/bindings/fonts.mbt",
     "packages/nativebit/platform/outline/moon.pkg",
     "packages/nativebit/platform/outline/outline.mbt",
     "platform/common/nb_pixels.h",

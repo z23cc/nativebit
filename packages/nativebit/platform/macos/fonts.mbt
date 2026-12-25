@@ -1,14 +1,4 @@
 ///|
-extern "C" fn choose_font(app : Int64, slot : UInt32) = "nb_default_font"
-
-///|
-extern "C" fn missing_font(
-  app : Int64,
-  window : UInt32,
-  shape : UInt32,
-) -> Bool = "nb_missing_font"
-
-///|
 #borrow(bytes, name, settings)
 extern "C" fn stage_font(
   handle : Int64,
@@ -44,25 +34,7 @@ extern "C" fn app_outline(
 
 ///|
 pub fn AppContext::outlines(self : AppContext) -> @signal.Outlines {
-  (text, names, spans, rtl) => {
-    if !self.is_alive() {
-      return []
-    }
-    @outline.read_outlines((out, cap) => {
-      app_outline(
-        self.handle,
-        text,
-        text.length(),
-        names,
-        names.length(),
-        spans,
-        spans.length(),
-        rtl,
-        out,
-        cap,
-      )
-    })
-  }
+  @bindings.outlines(() => self.handle, app_outline)
 }
 
 ///|
@@ -101,11 +73,7 @@ pub fn AppContext::fonts(self : AppContext) -> @signal.FontHost {
     },
     publish=() => publish_fonts(self.handle),
   )
-  let host = @signal.FontHost::new(
-    book,
-    choose=slot => if self.is_alive() { choose_font(self.handle, slot) },
-    missing=(win, id) => self.is_alive() && missing_font(self.handle, win, id),
-  )
+  let host = @bindings.font_host(() => self.handle, book)
   self.fonts = Some(host)
   host
 }

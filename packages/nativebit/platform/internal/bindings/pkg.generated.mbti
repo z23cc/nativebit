@@ -23,9 +23,13 @@ pub fn destroy_target(Int64) -> Unit
 
 pub fn discard_ime(Int64, UInt32) -> Unit
 
+pub fn font_host(() -> Int64, @engine.FontBook) -> @signal.FontHost
+
 pub fn ime_edit_seq(Int64) -> UInt64
 
 pub fn node_reader(UInt32, () -> Int64) -> @engine.NodeReader
+
+pub fn outlines(() -> Int64, (Int64, String, Int32, String, Int32, FixedArray[Double], Int32, Bool, FixedArray[Double], Int32) -> Int32) -> (String, String, FixedArray[Double], Bool) -> FixedArray[Double]
 
 pub fn read_all_rgba(Int64, Int32, Int32) -> FixedArray[Byte]
 

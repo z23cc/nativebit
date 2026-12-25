@@ -250,7 +250,7 @@ pub(all) struct CalendarDateTime {
 pub fn CalendarDateTime::iso(Self) -> String
 
 type CalendarDay
-pub fn CalendarDay::new((@signal.Scope, @signal.NodeHandle, CalendarDate) -> Unit, height? : Float, label? : (CalendarDate) -> String) -> Self
+pub fn CalendarDay::new((@signal.Scope, @signal.NodeHandle, CalendarDate, () -> @nativebit.Color) -> Unit, height? : Float, label? : (CalendarDate) -> String) -> Self
 
 #derive(Eq, @debug.Debug)
 pub struct Choice {

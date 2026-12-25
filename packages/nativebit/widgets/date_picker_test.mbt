@@ -259,9 +259,9 @@ test "date picker passes custom day content and AX notes to its popup calendar" 
   let f = layered_fx()
   let date = f.scope.signal(@widgets.CalendarDate::new(2024, 3, 10).unwrap())
   let day = @widgets.CalendarDay::new(
-    (s, parent, d) => {
+    (s, parent, d, foreground) => {
       if d.day == 12 {
-        f.ui.text(s, parent, () => "•", size=10.0, color=p => p.accent)
+        f.ui.text(s, parent, () => "•", size=10.0, color=_ => foreground())
         |> ignore
       }
     },

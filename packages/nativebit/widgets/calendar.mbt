@@ -169,16 +169,17 @@ priv enum DayMark {
 
 ///|
 /// App-drawn content placed below the day number in a calendar or date picker, with a taller row
-/// height when needed and extra words read by the screen reader after the date.
+/// height when needed and extra words read by the screen reader after the date. `draw` also gets the
+/// colour of the day number, which stays readable when the day is picked or disabled.
 struct CalendarDay {
-  draw : (@signal.Scope, @signal.NodeHandle, CalendarDate) -> Unit
+  draw : (@signal.Scope, @signal.NodeHandle, CalendarDate, () -> @nb.Color) -> Unit
   height : Float?
   label : (CalendarDate) -> String
 }
 
 ///|
 pub fn CalendarDay::new(
-  draw : (@signal.Scope, @signal.NodeHandle, CalendarDate) -> Unit,
+  draw : (@signal.Scope, @signal.NodeHandle, CalendarDate, () -> @nb.Color) -> Unit,
   height? : Float,
   label~ : (CalendarDate) -> String = _ => "",
 ) -> CalendarDay {
@@ -841,6 +842,17 @@ fn Ui::calendar_month(
         let cell = self.add_box(s, row, 0UL, layout={
           ..center,
           direction: Column,
+          // Numbers share one line whether or not a day has content of its own.
+          justify_content: if spec.day is None {
+            Center
+          } else {
+            Start
+          },
+          pad_t: if spec.day is None {
+            0.0
+          } else {
+            4.0
+          },
           border_width: 1.0,
         })
         if day >= 1 && day <= last {
@@ -960,7 +972,7 @@ fn Ui::calendar_day(
       margin_t: 2.0,
     })
     self.driver.set_ax_hidden(slot, true) |> ignore
-    (extra.draw)(sc, slot, date)
+    (extra.draw)(sc, slot, date, () => ink(self.palette.get()))
   }
   sc.effect(() => {
     let formatted = self.short_date(date)

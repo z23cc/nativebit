@@ -470,9 +470,9 @@ fn inputs_page(
       selectable=d => d.weekday() < 5,
       today=() => Some(demo_day(9)),
       day=@widgets.CalendarDay::new(
-        (s, parent, date) => {
+        (s, parent, date, foreground) => {
           if date.day == 12 || date.day == 17 {
-            ui.text(s, parent, () => "•", size=10.0, color=p => p.accent)
+            ui.text(s, parent, () => "•", size=10.0, color=_ => foreground())
             |> ignore
           }
         },

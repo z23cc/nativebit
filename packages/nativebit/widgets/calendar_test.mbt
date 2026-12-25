@@ -234,12 +234,14 @@ test "calendar custom day content sets row height, draws inside cell and appends
   let picked = f.scope.signal(cal_day(10))
   let price = f.scope.signal(99)
   let drawn = []
+  let ink : Map[Int32, () -> @nb.Color] = Map([])
   let day = @widgets.CalendarDay::new(
-    (s, parent, date) => {
+    (s, parent, date, foreground) => {
+      ink[date.day] = foreground
       if date.day == 15 {
         drawn.push(date.day)
-        f.ui.text(s, parent, () => "$\{price.get()}", size=10.0, color=p => {
-          p.text_muted
+        f.ui.text(s, parent, () => "$\{price.get()}", size=10.0, color=_ => {
+          foreground()
         })
         |> ignore
       }
@@ -281,13 +283,27 @@ test "calendar custom day content sets row height, draws inside cell and appends
   // Non-annotated day has plain ISO label.
   let tenth = days.iter().find_first(n => n.label == "2024-01-10")
   assert_true(tenth is Some(_))
+  // Content moves no number, and its colour follows the fill of the picked day.
+  let scene = f.scene()
+  let tops = ["2024-01-15", "2024-01-16"].map(name => {
+    let cell = f.ax().iter().find_first(n => n.label.has_prefix(name)).unwrap()
+    let number = scene.children_ids({
+        idx: cell.packed.to_int(),
+        gen: (cell.packed >> 32).to_uint(),
+      })[0]
+    scene.abs_rect(number).unwrap().y
+  })
+  assert_eq(tops[0], tops[1])
+  assert_true(ink[10]() != ink[16]())
+  picked.set(cal_day(16))
+  assert_true(ink[10]() != ink[16]())
 }
 
 ///|
 test "calendar custom day ignores hostile heights" {
   for bad in ([0.0, -20.0, 0.0 / 0.0, 1.0 / 0.0] : Array[Float]) {
     let f = fx()
-    let day = @widgets.CalendarDay::new((_, _, _) => (), height=bad)
+    let day = @widgets.CalendarDay::new((_, _, _, _) => (), height=bad)
     f.ui.calendar(
       f.scope,
       f.root,

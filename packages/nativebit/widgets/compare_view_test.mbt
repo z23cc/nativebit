@@ -121,26 +121,23 @@ test "compare divider mirrors in right-to-left" {
   let f = fx()
   f.driver.bind_direction(f.scope, () => @engine.Rtl)
   let pos = f.scope.signal(0.25)
+  let picture = (k : UInt64) => {
+    (s : @signal.Scope, n : @signal.NodeHandle) => {
+      f.ui.surface(
+        s,
+        n,
+        key=k,
+        layout=@engine.LayoutStyle::default().with_w(Pct(100)).with_h(Pct(100)),
+      )
+      |> ignore
+    }
+  }
   f.ui.compare_view(
     f.scope,
     f.root,
     78009UL,
-    (s, n) => {
-      f.ui.surface(
-        s,
-        n,
-        layout=@engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(80.0)),
-      )
-      |> ignore
-    },
-    (s, n) => {
-      f.ui.surface(
-        s,
-        n,
-        layout=@engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(80.0)),
-      )
-      |> ignore
-    },
+    picture(101UL),
+    picture(102UL),
     () => pos.get(),
     v => pos.set(v),
     mode=() => @widgets.Wipe,
@@ -149,6 +146,33 @@ test "compare divider mirrors in right-to-left" {
   |> ignore
   f.frame()
   let handle = f.key_rect(@widgets.part_key(78009UL, 0x48444C45UL))
+  let a = f.key_rect(101UL)
+  let b = f.key_rect(102UL)
+  assert_eq((a.x, a.w), (b.x, b.w))
   // Position 0.25 measured from the right: the line sits at x = 150 - 10.
   assert_true((handle.x + 10.0F - 430.0F).abs() < 0.1F)
+}
+
+///|
+test "comparison stretches inside an auto-sized card on the first frame" {
+  let f = fx(w=390)
+  let pane = (s : @signal.Scope, n : @signal.NodeHandle) => {
+    f.ui.surface(
+      s,
+      n,
+      layout=@engine.LayoutStyle::default().with_w(Pct(100)).with_h(Pct(100)),
+    )
+    |> ignore
+  }
+  f.ui.card(f.scope, f.root, body => {
+    f.ui.compare_view(f.scope, body, 78UL, pane, pane, () => 0.5, _ => (), mode=() => {
+      @widgets.Wipe
+    })
+    |> ignore
+  })
+  |> ignore
+  f.frame()
+  let root = f.key_rect(78UL)
+  assert_true(root.w > 300)
+  assert_eq(f.key_rect(@widgets.part_key(78UL, 0x5345434EUL)).w, root.w / 2)
 }

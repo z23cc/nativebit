@@ -121,16 +121,29 @@ pub fn Ui::compare_view(
       },
     })
   })
-  // Anchor both edges to the same end. In wipe mode undo the clip's
-  // percentage on the inner box so its picture stays registered.
+  // RTL scroll containers start at the right edge. Keep the clip in
+  // physical coordinates and restore the reading direction for its content.
+  let clip_scope = self.driver.physical_scope(sc, right)
   let inner = self.add_box(sc, right, 0UL)
+  if !physical_equal(clip_scope, sc) {
+    self.driver.bind_direction(
+      clip_scope.child(),
+      () => self.driver.direction(sc),
+      root=inner,
+    )
+  }
   inner.bind_layout(() => {
     let width = if mode() is Wipe && remaining() > 0 {
       100.0F / remaining()
     } else {
       100.0F
     }
-    base.with_w(Pct(width)).with_absolute(end=Pt(0), top=Pt(0))
+    let l = base.with_w(Pct(width))
+    if rtl() {
+      l.with_absolute(left=Pt(0), top=Pt(0))
+    } else {
+      l.with_absolute(right=Pt(0), top=Pt(0))
+    }
   })
   second(sc, inner)
   let line = (parent : @signal.NodeHandle, layout : () -> @engine.LayoutStyle) => {

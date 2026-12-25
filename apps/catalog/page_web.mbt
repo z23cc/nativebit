@@ -30,7 +30,7 @@ fn web_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
     }
   })
   let layout : @engine.LayoutStyle = {
-    ..@engine.LayoutStyle::default().with_w(Pct(100)).with_h(Pt(182)),
+    ..@engine.LayoutStyle::default().with_h(Pt(182)),
     align_self: Stretch,
   }
   d.section(
@@ -72,7 +72,7 @@ fn web_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
           fit=Cover,
           radius=12,
           key=31001UL,
-          layout=layout.with_w(Auto).with_max_w(Pct(100)),
+          layout=layout.with_max_w(Pct(100)),
         )
         |> ignore
         ui.text(sc, card, () => scene().name, size=22, color=p => p.text_primary)

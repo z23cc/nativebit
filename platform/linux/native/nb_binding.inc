@@ -97,11 +97,6 @@ void nb_host_window_set_drag_rects(int64_t handle,uint32_t gen,const float *rs,i
   if (w->generation==gen && rs && n>0) w->drag.assign(rs,rs+4*n);
 }
 
-// There is no web page view on Linux. A page that is mounted there fails as unsupported.
-int64_t nb_web_attach(int64_t,uint64_t,uint64_t,int) { return 0; }
-void nb_web_close(int64_t) {}
-int nb_web_next(int64_t,int *,uint8_t *) { return 0; }
-int nb_web_command(int64_t,int,int,int,const uint16_t *,int) { return 0; }
 int nb_host_window_ax_stage_value_chunk(int64_t handle,uint32_t rev,uint64_t id,uint32_t offset,
                                          const uint16_t *text,uint32_t n,uint32_t total) {
   try { return handle && window(handle)->ax.stage(rev,id,offset,text,n,total); }

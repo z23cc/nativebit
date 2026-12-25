@@ -43,6 +43,13 @@ fn run() -> Unit raise {
           |> ignore
       }
     },
+    on_window=(ctx, win, req) => {
+      if app is Some(a) &&
+        physical_equal(req.host, host) &&
+        win.install_host_views(ctx, host.driver(), session=1UL) is Some(views) {
+        a.set_web_pages(views, sc => win.web_port(sc))
+      }
+    },
     on_turn?=if smoke {
       Some(m => {
         if host.driver().accepted_frames() > 0 {

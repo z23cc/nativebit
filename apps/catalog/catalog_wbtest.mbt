@@ -479,3 +479,43 @@ test "the web report picture fills its card on desktop and stays inside on phone
     app.host().close() |> ignore
   }
 }
+
+///|
+test "the live web report has a placement even when the card measures its own width" {
+  for width in ([390.0, 960.0] : Array[Float]) {
+    let app = Catalog::load(platform="test", page="310", width~)
+    let host = app.host()
+    let ext = @signal.WorkbenchExt::new(
+      host.driver(),
+      host_caps=@engine.host_cap_all,
+    )
+    let views = ext.install_host_views(session=1UL, window=1UL).unwrap()
+    app.set_web_pages(views, _ => {
+      capabilities: @signal.WebCapabilities::desktop(),
+      origin: "",
+      factory: {
+        create: _ => Ready(true),
+        suspend: (_, _) => (),
+        enter: (_, _) => (),
+        destroy: _ => (),
+        give_up: _ => (),
+      },
+      mount: (_, _) => true,
+      command: _ => true,
+      close: () => (),
+    })
+    assert_eq(host.mount(), 0)
+    host.dispatch_pending() |> ignore
+    host.flush_ext(
+      @engine.DeterministicMetricsShaper::new(),
+      viewport_w=width,
+      viewport_h=900,
+    )
+    |> ignore
+    let placements = views.accepted().unwrap().placements
+    assert_eq(placements.length(), 1)
+    let rect = placements[0].box.bounds
+    assert_true(rect.w > width * 0.65 && rect.x + rect.w <= width - 30)
+    host.close() |> ignore
+  }
+}

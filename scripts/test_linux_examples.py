@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory() as tmp:
         bundle.extractall(root, filter="data")
     apps = root / "nativebit"
     links = subprocess.check_output(["readelf", "-d", apps / "counter"])
-    for library in (b"libsoup", b"libpulse", b"libsndfile", b"libgst", b"libspeechd", b"libasound"):
+    for library in (b"libwebkitgtk", b"libsoup", b"libpulse", b"libsndfile", b"libgst", b"libspeechd", b"libasound"):
         assert library not in links, links
     probe = subprocess.check_output([apps / "counter", "--probe"], text=True)
     assert "NATIVEBIT_PROBE_OK count=1" in probe

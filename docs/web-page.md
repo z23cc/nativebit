@@ -2,11 +2,11 @@
 
 [文档目录](README.md) · [宿主视图](host-views.md) · [组件对照表](parity.md)
 
-`@signal.WebPage` 把一个主文档交给 macOS 的 WKWebView、Windows 的 WebView2 或浏览器的沙箱 iframe。目录第 310 页（`web-page`）展示带图片的离线天气报告。macOS 交互模式使用 WKWebView，离屏快照用相同的图片和数据绘制，不启动网页进程。
+`@signal.WebPage` 把一个主文档交给 macOS 的 WKWebView、Windows 的 WebView2、Linux 的 WebKitGTK 或浏览器的沙箱 iframe。目录第 310 页（`web-page`）展示带图片的离线天气报告。macOS 交互模式使用 WKWebView，离屏快照用相同的图片和数据绘制，不启动网页进程。
 
 ## 先选能力，再创建视图
 
-先按[宿主视图](host-views.md)的步骤在窗口安装 `views`。为每个叶节点单独创建作用域和适配器。macOS 和 Windows 可在挂载时这样做。
+先按[宿主视图](host-views.md)的步骤在窗口安装 `views`。为每个叶节点单独创建作用域和适配器。macOS、Windows 和 Linux 可在挂载时这样做。
 
 ```moonbit
 let sc = root.scope().child()
@@ -24,18 +24,18 @@ views.host_view(
 page.load("https://example.org/help") |> ignore
 ```
 
-创建前可读 `port.capabilities`。应用要求控制后续导航时，应先检查 `controls_navigation`。要求消息或临时会话而宿主不支持时，`new` 会返回 `Err(Unsupported)`，不会退回到权限不同的页面。Linux 没有网页视图，挂载后 `views.state(id)` 为 `Failed(Unsupported)`，页面保留占位。macOS 只在需要时加载 WebKit。默认使用应用的网站数据，`private_mode=true` 使用单独的非持久会话。
+创建前可读 `port.capabilities`。应用要求控制后续导航时，应先检查 `controls_navigation`。要求消息或临时会话而宿主不支持时，`new` 会返回 `Err(Unsupported)`，不会退回到权限不同的页面。Linux 缺少 WebKitGTK 6.0 时，挂载后 `views.state(id)` 为 `Failed(Unsupported)`，页面保留占位。macOS 只在需要时加载 WebKit。默认使用应用的网站数据，`private_mode=true` 使用单独的非持久会话。
 
-| 能力 | macOS | Windows | Web |
-| --- | --- | --- | --- |
-| `controls_navigation` | 提交前检查主文档 | 逐跳询问，未获许可的提交不展示 | 只检查应用指定的首地址 |
-| `reports_blocked_actions` | 报告被拒的弹窗、下载和外部协议 | 同 macOS | 无法收到页内拒绝通知 |
-| `document_messages` | 可显式开启 | 不支持 | 不支持 |
-| `history` | 可后退和前进 | 同 macOS | 不支持 |
-| `private_mode` | 可使用临时会话 | 独立的 InPrivate 会话 | 不支持 |
-| `scripts_off` | `scripts=false` 时页面不运行脚本 | 同 macOS | 同 macOS |
-| `history_swipe` | `swipe=true` 时可轻扫后退和前进 | 同 macOS | 不支持 |
-| `downloads` | 用 `on_download` 接收下载 | 同 macOS | 不支持，沙箱拦下所有下载 |
+| 能力 | macOS | Windows | Linux | Web |
+| --- | --- | --- | --- | --- |
+| `controls_navigation` | 提交前检查主文档 | 逐跳询问，未获许可的提交不展示 | 逐跳询问，核对响应和提交 | 只检查应用指定的首地址 |
+| `reports_blocked_actions` | 报告被拒的弹窗、下载和外部协议 | 同 macOS | 同 macOS | 无法收到页内拒绝通知 |
+| `document_messages` | 可显式开启 | 不支持 | 不支持 | 不支持 |
+| `history` | 可后退和前进 | 同 macOS | 同 macOS | 不支持 |
+| `private_mode` | 可使用临时会话 | 独立的 InPrivate 会话 | 独立的临时会话 | 不支持 |
+| `scripts_off` | `scripts=false` 时页面不运行脚本 | 同 macOS | 同 macOS | 同 macOS |
+| `history_swipe` | `swipe=true` 时可轻扫后退和前进 | 同 macOS | 同 macOS | 不支持 |
+| `downloads` | 用 `on_download` 接收下载 | 同 macOS | 只存为新文件 | 不支持，沙箱拦下所有下载 |
 
 - `scripts=false` 只关闭网页和子框架自己的脚本，地址核对、遮挡和读屏照常工作。没有脚本就没有消息通道，所以不能与 `messages=true` 同时使用。
 - 自己实现 `WebPort` 或穷尽匹配的应用要跟着改：`WebPage::options` 改为 `switches`，`WebCommand` 新增 `Save`、`Drop`、`Evaluate` 和 `LoadWith`（文件已在正式位置时 `Drop` 才返回 `true`，不支持的命令一律返回 `false`），`WebCapabilities` 新增表中最后三个字段。
@@ -136,6 +136,14 @@ let page = @signal.WebPage::new(
 ## 离线报告
 
 `page.inline_html("<h2>水位</h2><p>2.48 m</p>")` 最多接受 524,288 个 UTF-16 单元。内联文档没有应用指定的基址、脚本和消息通道，也不进入历史记录：它盖住当前网页，`back()` 回到当前网页的前一页。Windows 上，在它之后不能再前进。按白名单重建段落、标题、表格、列表、常用文字格式、`style` 和 `img`。保留 `style`、`class`、`colspan`、`rowspan`、`width`、`height`、`align` 和 `alt`。建议用双引号包围属性值，图片使用 `src="data:image/png;base64,…"`。`<style>` 的内容到真正的结束标签为止原样保留，属性值里的 `<` 和 `>` 写成字符引用。标签、引号和注释的结束位置与浏览器一致。链接只保留文字，移除表单、事件属性和文档提供的元数据。生成的内容安全策略为 `default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'`，阻止样式和图片发出网络请求。
+
+## Linux 接入和限制
+
+- 先[安装宿主视图](host-views.md#在-linux-接入一个文本框)，再调用 `win.web_port(sc)`。使用系统 WebKitGTK 6.0，运行包见 [Linux 桌面](linux.md)。默认会话使用 WebKit 的网站数据，`private_mode=true` 单独创建临时会话。网页权限请求、弹窗、认证和文件选择都拒绝，脚本对话框自动取消。
+- WebKitGTK 在响应时才标明主框架。匿名子框架的导航也会询问 `allow`，因此回调可能多于主文档请求。应用应逐个判断地址。只有主文档提交才更新显示地址。网页不会得到消息通道。
+- 下载在应用指定绝对路径前暂停。确认后在同一目录下的私有子目录接收，再通过硬链接发布。即使传入 `overwrite=true` 也不会替换已有文件，目标文件系统必须支持硬链接。
+- 读屏通过 GTK 的 AT-SPI 桥接。网页控件提供已提交的标题，页内控件取决于系统的 WebKitGTK 和 GTK 版本。Ubuntu 24.04 容器中只读到网页控件，未读到页内按钮。
+- `sh scripts/test_linux_host.sh` 包含 Xvfb 和 Weston 测试。测试为回环 HTTPS 生成临时证书，只交给测试视图的临时会话，退出即删除。
 
 ## Windows 打包与限制
 

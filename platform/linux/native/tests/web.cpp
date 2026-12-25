@@ -1,0 +1,317 @@
+#include "../nb_linux.h"
+#include <gtk/gtk.h>
+#include <dlfcn.h>
+#include <atspi/atspi.h>
+#include <gdk/x11/gdkx.h>
+#include <cassert>
+#include <cstdio>
+#include <fstream>
+#include <string>
+#include <vector>
+using std::string;
+
+extern "C" {
+int nb_views_enable(int64_t);
+void nb_views_disable(int64_t);
+void nb_views_action(int64_t,uint64_t,int);
+uint64_t nb_views_focused(int64_t);
+void nb_views_begin(int64_t,uint32_t,uint32_t,float);
+int nb_views_place(int64_t,uint64_t,uint64_t,uint32_t,int,const float *,int);
+int64_t nb_web_attach(int64_t,uint64_t,uint64_t,int);
+void nb_web_close(int64_t);
+int nb_web_next(int64_t,int*,uint8_t*);
+int nb_web_command(int64_t,int,int,int,const uint16_t*,int);
+}
+void nb_test_web_timeout(int64_t);
+void nb_test_web_revoke(int64_t);
+template<typename F> F api(const char *name) {
+  static auto library=dlopen("libwebkitgtk-6.0.so.4",RTLD_NOW);
+  auto p=dlsym(library,name);
+  assert(p);
+  return reinterpret_cast<F>(p);
+}
+
+// GTK 4.14 exposes WebKit as an AT-SPI text object. Newer bridges can
+// export the document's own controls below that widget.
+static bool accessible(AtspiAccessible *a,int depth=0) {
+  if (!a || depth>14) return false;
+  g_autofree char *name=atspi_accessible_get_name(a,nullptr);
+  if (name && (!strcmp(name,"/first") || !strcmp(name,"NativeBit WebKit"))) return true;
+  for (int i=0;i<atspi_accessible_get_child_count(a,nullptr);++i) {
+    auto child=atspi_accessible_get_child_at_index(a,i,nullptr);
+    if (!child) continue;
+    bool found=accessible(child,depth+1);
+    g_object_unref(child);
+    if (found) return true;
+  }
+  return false;
+}
+
+struct Test {
+  int64_t app=nb_host_app_create(),window=nb_host_window_create(app,nullptr,0,420,264),page=0;
+  GtkWindow *top=GTK_WINDOW(g_list_model_get_item(gtk_window_get_toplevels(),0));
+  GtkWidget *view=nullptr,*overlay=nullptr;
+  string url,title,pending,base,cert;
+  int gen=0,error=0,flags=0,question=0,file=0,status=0;
+  bool hold=false,ended=false;
+  std::vector<int> reasons;
+  Test(char **argv):base(argv[1]),cert(argv[2]) {
+    assert(nb_views_enable(window));
+    assert(!nb_web_attach(window,1,7,1));
+    mount(2|8|16);
+    nb_host_window_show(window);
+  }
+  ~Test() {
+    close();
+    nb_views_disable(window);
+    nb_host_window_destroy(window);
+    g_object_unref(top);
+    nb_host_app_destroy(app);
+  }
+  void close() {
+    nb_web_close(page);
+    nb_views_action(window,1,0);
+    page=0;
+  }
+  void mount(int options) {
+    gen=error=flags=question=file=status=0;
+    ended=false;
+    reasons.clear();
+    page=nb_web_attach(window,1,7,options);
+    assert(page);
+    overlay=gtk_window_get_child(top);
+    auto layer=gtk_overlay_get_child(GTK_OVERLAY(overlay));
+    view=gtk_widget_get_first_child(gtk_widget_get_first_child(layer));
+    assert(view && !gtk_widget_get_visible(view));
+    auto session=api<void*(*)(void*)>("webkit_web_view_get_network_session")(view);
+    assert(api<int(*)(void*)>("webkit_network_session_is_ephemeral")(session));
+    auto tls=g_tls_certificate_new_from_file(cert.c_str(),nullptr);
+    assert(tls);
+    api<void(*)(void*,void*,const char*)>("webkit_network_session_allow_tls_certificate_for_host")(session,tls,"127.0.0.1");
+    g_object_unref(tls);
+    gboolean swipe=false;
+    auto settings=api<void*(*)(void*)>("webkit_web_view_get_settings")(view);
+    g_object_get(settings,"enable-back-forward-navigation-gestures",&swipe,nullptr);
+    assert(swipe==!!(options&8));
+  }
+  bool send(int op,const string &s="",int n=0,int token=0) {
+    std::u16string text(s.begin(),s.end());
+    return nb_web_command(page,op,n,token,reinterpret_cast<const uint16_t*>(text.data()),text.size());
+  }
+  void pump() {
+    g_main_context_iteration(nullptr,FALSE);
+    int m[6]{};
+    uint8_t data[196608];
+    while (auto k=nb_web_next(page,m,data)) {
+      string a(reinterpret_cast<char*>(data),m[3]),b(reinterpret_cast<char*>(data+m[3]),m[4]);
+      if (k==1) ended=true;
+      if (k==9) {
+        gen=m[0]; error=m[1]; flags=m[2]; url=a; title=b;
+        pending=string(reinterpret_cast<char*>(data+m[3]+m[4]),m[5]);
+      } else if (k>=2 && k<=5) {
+        reasons.push_back(k);
+        question=m[1];
+        fprintf(stderr,"ask %d %s\n",k,a.c_str());
+        if (!hold) assert(send(8,"",a.find("forbidden")!=string::npos,question));
+      } else if (k==13) send(11,"",m[0],1);
+      else if (k==14) { file=m[0]; status=-2; assert(!b.empty()); }
+      else if (k==15) status=m[5];
+    }
+    g_usleep(1000);
+  }
+  template<class F> void wait(int line,F condition) {
+    auto until=g_get_monotonic_time()+8000000;
+    do {
+      pump();
+      if (condition()) return;
+    } while (g_get_monotonic_time()<until);
+    fprintf(stderr,"timeout at %d, gen=%d %s title=%s pending=%s flags=%d error=%d file=%d status=%d\n",
+      line,gen,url.c_str(),title.c_str(),pending.c_str(),flags,error,file,status);
+    abort();
+  }
+#define WAIT(expr) wait(__LINE__,[&]{return (expr);})
+  void place(int y=20) {
+    int px[2]; float s;
+    auto wanted=g_getenv("SCALE");
+    WAIT(nb_host_window_get_metrics(window,px,&s) && gtk_widget_get_width(overlay)>0 &&
+         (!wanted || gdk_surface_get_scale(gtk_native_get_surface(GTK_NATIVE(top)))==atof(wanted)));
+    struct { NbFrameHeader h; NbCmdWire c[2]; NbQuad q[2]; } frame{};
+    auto &h=frame.h;
+    h.magic=NB_FRAME_MAGIC; h.version=NB_FRAME_VERSION; h.flags=1;
+    h.frame_id=17; h.cmd_count=h.quad_count=2;
+    h.scale_factor=s; h.viewport_w_px=px[0]; h.viewport_h_px=px[1];
+    h.clear_rgba=0xff43200e;
+    h.cmd_offset=sizeof h; h.quad_offset=sizeof h+sizeof frame.c; h.total_bytes=sizeof frame;
+    auto &q=frame.q[0];
+    q.x=32*s; q.y=y*s; q.w=340*s; q.h=210*s;
+    q.fill_rgba=0xffff00ff;
+    auto &over=frame.q[1];
+    over.x=210*s; over.y=40*s; over.w=100*s; over.h=70*s;
+    over.fill_rgba=0xffe7c143;
+    for (int i=0;i<2;++i) {
+      frame.c[i].tag=NB_CMD_DRAW_QUAD_RANGE;
+      frame.c[i].w1=i;
+      frame.c[i].w2=1;
+    }
+    float row[]={q.x,q.y,q.w,q.h,q.x,20*s,q.w,180*s,1,1,q.x,q.y,q.w,q.h,1,
+                 q.x,20*s,q.w,180*s,0,0,0,0,over.x,over.y,over.w,over.h,0};
+    nb_views_begin(window,17,nb_host_window_metrics_gen(window),s);
+    assert(nb_views_place(window,1,7,0,0,row,std::size(row))>0);
+    assert(nb_host_window_submit(window,reinterpret_cast<uint8_t*>(&frame),sizeof frame)==NB_SUBMIT_ACCEPTED);
+    auto display=gdk_surface_get_scale(gtk_native_get_surface(GTK_NATIVE(top)));
+    fprintf(stderr,"placement display %.2f render %.2f y %d\n",display,s,y);
+  }
+  void eval(const string &js) {
+    api<void(*)(void*,const char*,gssize,const char*,const char*,void*,GAsyncReadyCallback,void*)>
+      ("webkit_web_view_evaluate_javascript")(view,js.c_str(),-1,nullptr,nullptr,nullptr,nullptr,nullptr);
+  }
+  void go(const string &path) {
+    int old=gen;
+    assert(send(1,base+path));
+    WAIT(gen>old && title==path && url==base+path && !(flags&1));
+    assert(!error && gtk_widget_get_visible(view));
+  }
+  void run() {
+    place();
+    assert(send(2,"<title>Local</title><p>inline</p>"));
+    WAIT(title=="Local" && url.empty() && !(flags&1));
+    go("/first");
+    WAIT(gtk_widget_get_mapped(view) && gtk_widget_get_width(view)>0);
+    if (GDK_IS_X11_DISPLAY(gdk_display_get_default())) {
+      auto client=g_subprocess_new(G_SUBPROCESS_FLAGS_NONE,nullptr,"/proc/self/exe","--access",nullptr);
+      int result=0;
+      g_subprocess_wait_check_async(client,nullptr,[](GObject *child,GAsyncResult *r,void *data) {
+        *static_cast<int*>(data)=g_subprocess_wait_check_finish(G_SUBPROCESS(child),r,nullptr)?1:-1;
+      },&result);
+      WAIT(result);
+      assert(result==1);
+      g_object_unref(client);
+    }
+    place(-10);
+    auto pick=[&](int x,int y){return gtk_widget_pick(overlay,x,y,GTK_PICK_DEFAULT);};
+    WAIT(pick(60,60)==view || gtk_widget_is_ancestor(pick(60,60),view));
+    assert(GTK_IS_GL_AREA(pick(230,60)) && GTK_IS_GL_AREA(pick(60,10)));
+    if (GDK_IS_X11_DISPLAY(gdk_display_get_default())) {
+      auto d=gdk_x11_display_get_xdisplay(gdk_display_get_default());
+      auto xid=gdk_x11_surface_get_xid(gtk_native_get_surface(GTK_NATIVE(top)));
+      auto scale=gtk_widget_get_scale_factor(overlay);
+      auto color=[&](int x,int y) {
+        auto pixel=XGetImage(d,xid,x*scale,y*scale,1,1,AllPlanes,ZPixmap);
+        auto rgb=XGetPixel(pixel,0,0)&0xffffff;
+        XDestroyImage(pixel);
+        return rgb;
+      };
+      WAIT(color(60,100)==0x68b89c);
+      assert(color(230,60)!=0x68b89c && color(60,10)!=0x68b89c);
+    }
+    for (int dir:{4,5}) {
+      nb_views_action(window,1,dir);
+      assert(nb_views_focused(window)==1);
+      nb_views_action(window,0,7);
+      assert(!nb_views_focused(window));
+    }
+    assert(reasons.empty());
+    assert(send(2,"<title>Report</title>"));
+    WAIT(title=="Report" && url.empty() && !(flags&1));
+    assert(!(flags&6));
+    assert(send(1,base+"/hop"));
+    WAIT(url==base+"/arrive" && title=="/arrive");
+    assert((reasons==std::vector<int>{5,5}));
+    assert(send(4));
+    WAIT(url==base+"/first" && (flags&4));
+    assert(reasons.back()==3);
+    assert(send(5));
+    WAIT(url==base+"/arrive");
+    assert(reasons.back()==3);
+    int old=gen;
+    assert(send(6));
+    WAIT(gen>old && !(flags&1));
+    assert(reasons.back()==4);
+    auto count=reasons.size();
+    eval("history.pushState({},'', '/push'); location.hash='anchor'");
+    WAIT(url==base+"/push#anchor");
+    assert(reasons.size()==count);
+    eval("document.querySelector('a').click()");
+    WAIT(url==base+"/link");
+    assert(reasons.back()==2);
+    eval("location='/forbidden'");
+    WAIT(error==1);
+    assert(url==base+"/link" && gtk_widget_get_visible(view));
+    count=reasons.size();
+    eval("const f=document.createElement('form');f.method='POST';f.action='#';document.body.append(f);f.submit()");
+    WAIT(reasons.size()>count && !(flags&1));
+    assert(reasons.back()==2);
+    go("/link");
+    hold=true; question=0;
+    eval("location='/late'");
+    WAIT(question);
+    nb_test_web_timeout(page);
+    WAIT(error==8);
+    send(8,"",0,question);
+    hold=false;
+    assert(send(1,base+"/slow"));
+    WAIT(flags&1);
+    assert(send(7));
+    WAIT(error==6 && !(flags&1));
+    assert(url==base+"/link");
+    assert(send(1,base+"/empty"));
+    WAIT(error==7);
+    eval("alert('x'); confirm('x'); prompt('x'); window.open('/popup')");
+    WAIT(error==2);
+    assert(url==base+"/link");
+    string path=string(g_get_home_dir())+"/saved";
+    std::ofstream(path)<<"old";
+    assert(send(1,base+"/d/name?0"));
+    WAIT(file && error==3);
+    assert(!send(12,path,file,1) && !send(12,"relative",file));
+    assert(send(12,path+"1",file));
+    WAIT(status==0);
+    string data;
+    assert(std::ifstream(path+"1")>>data && data=="new");
+    assert(std::ifstream(path)>>data && data=="old");
+    file=0;
+    assert(send(1,base+"/d/type?"));
+    WAIT(file);
+    assert(!send(13,"",file));
+    file=0;
+    assert(send(1,base+"/d/name?3"));
+    WAIT(file);
+    assert(send(12,path+"2",file));
+    std::ofstream(path+"2")<<"race";
+    WAIT(status==5);
+    assert(std::ifstream(path+"2")>>data && data=="race");
+    go("/frame");
+    WAIT(error==1);
+    assert(url==base+"/frame");
+    go("/final");
+    nb_test_web_revoke(page);
+    WAIT(error==1 && url.empty());
+    assert(!gtk_widget_get_visible(view));
+    api<void(*)(void*)>("webkit_web_view_terminate_web_process")(view);
+    WAIT(ended);
+    close();
+    mount(2|4);
+    place();
+    go("/static");
+    assert(send(10,base+"/static#anchor"));
+    WAIT(url==base+"/static#anchor" && !(flags&1));
+    assert(send(1,base+"/d/name?1"));
+    WAIT(error==3);
+    assert(title=="/static");
+    puts("LINUX_WEB_PASS");
+  }
+};
+int main(int argc,char **argv) {
+  if (argc==2 && !strcmp(argv[1],"--access")) {
+    assert(!atspi_init());
+    auto desktop=atspi_get_desktop(0);
+    for (int i=0;i<12;i++) {
+      while (g_main_context_iteration(nullptr,FALSE)) {}
+      if (accessible(desktop)) return 0;
+      g_usleep(100000);
+    }
+    return 1;
+  }
+  assert(argc==3);
+  Test(argv).run();
+}

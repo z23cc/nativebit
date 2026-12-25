@@ -62,6 +62,7 @@ REQUIRED = {
     *(f"platform/linux/native/nb_{name}.inc" for name in ("audio", "speech", "playing", "player", "camera", "gamepad", "midi")),
     "platform/linux/native/nb_launch.inc", "platform/linux/native/nb_launcher.inc",
     "platform/common/nb_view_frame.h",
+    "platform/linux/native/nb_web.inc", "platform/linux/native/nb_web_files.inc",
     "platform/linux/native/nb_views.inc", "platform/linux/native/nb_linux.h",
     "platform/linux/native/nb_controls.inc",
     "platform/linux/native/nb_session.inc", "platform/linux/native/nb_machine.inc", "platform/linux/native/nb_tcp.cpp",

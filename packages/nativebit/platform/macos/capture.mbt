@@ -5,17 +5,10 @@ pub fn AppContext::node_reader(
   self : AppContext,
   window? : NativeWindow,
 ) -> @engine.NodeReader {
-  @engine.NodeReader::new(self.caps(), (w, h, base, side) => {
-    let target = try {
-      match window {
-        Some(win) => OffscreenTarget::new_for_window(win, w, h)
-        None => OffscreenTarget::new(self, w, h)
-      }
-    } catch {
-      _ => return None
+  @bindings.node_reader(self.caps(), () => {
+    match window {
+      Some(win) => win.resource_domain_handle()
+      None => self.handle
     }
-    defer target.destroy()
-    guard target.submit_packet_ext(base, side) is Accepted else { return None }
-    Some(target.read_all_rgba())
   })
 }

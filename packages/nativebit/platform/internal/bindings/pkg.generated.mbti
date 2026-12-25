@@ -11,6 +11,8 @@ pub fn create_target(Int64, Int32, Int32) -> Int64
 
 pub fn destroy_target(Int64) -> Unit
 
+pub fn node_reader(UInt32, () -> Int64) -> @engine.NodeReader
+
 pub fn read_all_rgba(Int64, Int32, Int32) -> FixedArray[Byte]
 
 pub fn read_pixel(Int64, Int32, Int32) -> @nativebit.Color

@@ -423,6 +423,7 @@ REQUIRED = {
     "platform/common/nb_outline.h",
     "packages/nativebit/platform/internal/bindings/moon.pkg",
     "packages/nativebit/platform/internal/bindings/host_offscreen.mbt",
+    "packages/nativebit/platform/internal/bindings/capture.mbt",
     "packages/nativebit/platform/outline/moon.pkg",
     "packages/nativebit/platform/outline/outline.mbt",
     "platform/common/nb_pixels.h",

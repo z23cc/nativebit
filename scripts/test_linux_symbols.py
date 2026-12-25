@@ -15,7 +15,7 @@ WINDOWS_DIAGNOSTICS = {
 
 root = Path("packages/nativebit/platform")
 symbols = set()
-for package in ("linux", "windows/core"):
+for package in ("linux", "windows/core", "internal/bindings"):
     for source in (root / package).glob("*.mbt"):
         symbols.update(re.findall(r'=\s*"(nb_\w+)"', source.read_text(encoding="utf-8")))
 assert WINDOWS_DIAGNOSTICS < symbols and "nb_host_offscreen_save_png" in symbols

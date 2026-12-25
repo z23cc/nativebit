@@ -97,7 +97,7 @@
 
 | 组件 | 状态 | 说明 |
 |---|---|---|
-| List、Tree | 有 | `list`、`tree`、`tree_view`，均支持虚拟化，树按输入前缀定位可见层级中的可用项，自动滚入视口 |
+| List、Tree | 有 | `list`、`tree`、`tree_view`，均支持虚拟化，树按输入前缀定位可见层级中的可用项，自动滚入视口。两种树的 `TreeOptions` 可自绘内容（按槽读取键、选中、焦点、可用状态），并用 `checks` 独立受控三态。空格默认选行，开启后切换勾选，回车仍选行。`tree_toggle_checks` 包括折叠子树，禁用项保留并参与汇总 |
 | 虚拟网格列表 | 有 | [`Ui::lazy_grid`](lists.md) 按宽度分列，只挂载可见行，支持四向导航和输入前缀查找 |
 | Lazy list | 有 | [虚拟列表](lists.md)支持固定行高、实测行高、分组吸顶、共用页面滚动和定宽横排。滚动停止后可按固定间距或整页对齐 |
 | Split view、Resizable、Dock | 有 | `split_pane` 横向两栏，`panels` 纵横多栏，[Dock](dock.md) 支持四向分组、三边停靠、整组放大、锁定、窄屏抽屉和 v1 布局迁移。拖出窗口的屏幕坐标由宿主随 `WindowMoved` 给出（Web 无） |

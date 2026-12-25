@@ -119,6 +119,11 @@ fn inputs_page(
       })
       let rows = options.map(o => @widgets.TreeItem::new(o.key, o.label))
       let city = sc.signal(3UL)
+      let checks : @signal.Signal[Map[UInt64, @widgets.TreeCheck]] = sc.signal({
+        1UL: On,
+        2UL: Mixed,
+      })
+      let read = (k : UInt64) => checks.get().get(k).unwrap_or(Off)
       ui.select(
         sc,
         body,
@@ -138,6 +143,35 @@ fn inputs_page(
         () => rows,
         () => city.get(),
         on_select=k => city.set(k),
+        options=@widgets.TreeOptions::new(
+          checks=(
+            read,
+            k => checks.set(@widgets.tree_toggle_checks(rows, read, k)),
+          ),
+          content=(scope, parent, key, selected, _, enabled) => {
+            ui.text(
+              scope,
+              parent,
+              () => {
+                if key() == 0UL {
+                  ""
+                } else {
+                  cities[key().to_int() - 1] +
+                  (if selected() { "  •" } else { "" })
+                }
+              },
+              size=14.0,
+              color=p => {
+                if enabled() {
+                  p.text_primary
+                } else {
+                  p.text_disabled
+                }
+              },
+            )
+            |> ignore
+          },
+        ),
         viewport_h=90.0,
       )
       |> ignore

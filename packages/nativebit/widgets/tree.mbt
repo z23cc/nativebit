@@ -423,6 +423,7 @@ pub fn Ui::tree(
   enabled~ : () -> Bool = always,
   width_pt~ : Float = 240.0,
   indent_pt~ : Float = 16.0,
+  options~ : TreeOptions = TreeOptions::new(),
   initial_active~ : UInt64 = 0UL,
 ) -> @signal.NodeHandle {
   let active : @signal.Signal[UInt64] = sc.signal(initial_active)
@@ -505,7 +506,22 @@ pub fn Ui::tree(
             @engine.chord_key(0U, self.inline_arrow(sc, true, false)),
             () => dispatch(Right),
           ),
-          (@engine.chord_key(0U, @engine.vk_space), () => dispatch(Confirm)),
+          (
+            @engine.chord_key(0U, @engine.vk_space),
+            () => {
+              if options.checks is Some(_) {
+                if current.get() >= 0 {
+                  options.toggle(
+                    items(),
+                    layout.get(),
+                    items()[current.get()].key,
+                  )
+                }
+              } else {
+                dispatch(Confirm)
+              }
+            },
+          ),
         ]
       } else {
         []
@@ -550,6 +566,7 @@ pub fn Ui::tree(
     selected,
     enabled,
     indent_pt,
+    options,
     dispatch,
   }
   @signal.for_each_in(sc, root, visible_keys, (row_scope, k) => {
@@ -590,6 +607,7 @@ pub fn Ui::tree_view(
   on_collapse~ : (UInt64) -> Unit = ignore_key,
   enabled~ : () -> Bool = always,
   indent_pt~ : Float = 16.0,
+  options~ : TreeOptions = TreeOptions::new(),
   initial_active~ : UInt64 = 0UL,
   overscan~ : Int32 = 8,
   stride~ : Int32 = 4,
@@ -693,6 +711,7 @@ pub fn Ui::tree_view(
     selected,
     enabled,
     indent_pt,
+    options,
     dispatch,
   }
   let list = @signal.mount_virtual_list(
@@ -731,7 +750,7 @@ pub fn Ui::tree_view(
     list.node(),
     () => {
       if enabled() {
-        [
+        let keys = [
           (@engine.chord_key(0U, @engine.vk_home), () => dispatch(Edge(false))),
           (@engine.chord_key(0U, @engine.vk_end), () => dispatch(Edge(true))),
           (
@@ -743,11 +762,28 @@ pub fn Ui::tree_view(
             () => dispatch(Right),
           ),
         ]
+        if options.checks is Some(_) {
+          keys.push(
+            (
+              @engine.chord_key(0U, @engine.vk_space),
+              () => {
+                if enabled() && current.get() >= 0 {
+                  options.toggle(
+                    items(),
+                    layout.get(),
+                    items()[current.get()].key,
+                  )
+                }
+              },
+            ),
+          )
+        }
+        keys
       } else {
         []
       }
     },
-    repeat=_ => true,
+    repeat=c => c != @engine.chord_key(0U, @engine.vk_space),
   )
   |> ignore
   self.tree_typing(
@@ -807,6 +843,7 @@ priv struct TreeRows {
   selected : () -> UInt64
   enabled : () -> Bool
   indent_pt : Float
+  options : TreeOptions
   dispatch : (TreeEvent) -> Unit
 }
 
@@ -822,7 +859,16 @@ fn Ui::bind_tree_row(
   disclosure_key : UInt64,
   fixed_h? : Float,
 ) -> Unit {
-  let { items, layout, current, selected, enabled, indent_pt, dispatch, } = rows
+  let {
+    items,
+    layout,
+    current,
+    selected,
+    enabled,
+    indent_pt,
+    options,
+    dispatch,
+  } = rows
   let row_item = () => {
     let i = item_index()
     let its = items()
@@ -1010,26 +1056,77 @@ fn Ui::bind_tree_row(
   })
   |> ignore
   self.driver.set_ax_hidden(disc, true) |> ignore
-  let text = self.new_text(
-    row_scope,
-    0UL,
-    () => {
-      match row_item() {
-        Some((_, _, it)) => it.label
-        None => ""
-      }
-    },
-    size=m => m.font_size_pt,
-    color=fg,
-    layout={
+  let k = () => record_key().unwrap_or(0UL)
+  if options.checks is Some((read, _)) {
+    let state = () => if k() == 0UL { Off } else { read(k()) }
+    let id = part_key(row.id().idx.to_uint64(), 0x54524545424f58UL)
+    let box = self.add_box(row_scope, row, id, layout={
       ..@engine.LayoutStyle::default(),
-      flex_grow: 1.0,
-      flex_shrink: 1.0,
-      overflow: Clip,
-    },
-  )
-  row.append(text) |> ignore
-  self.driver.set_ax_hidden(text, true) |> ignore
+      flex_shrink: 0.0,
+    })
+    self.indicator(
+      row_scope,
+      box,
+      part_key(id, 1UL),
+      () => state() != Off,
+      on,
+      false,
+      mixed=() => state() == Mixed,
+    )
+    box.bind_control_flags(() => if on() { 0U } else { @engine.ctrl_disabled })
+    self.driver.bind_record_key(box, record_key) |> ignore
+    self.driver.on_action(box, () => {
+      if enabled() {
+        options.toggle(items(), layout.get(), pressed_key())
+      }
+    })
+    |> ignore
+    row_scope.effect(() => {
+      self.driver.set_ax_role(
+        box,
+        Some(
+          if state() == Mixed {
+            MixedCheckBox
+          } else {
+            CheckBox(state() == On)
+          },
+        ),
+      )
+      |> ignore
+      self.driver.set_ax_label(
+        box,
+        match row_item() {
+          Some((_, _, it)) => it.label
+          None => ""
+        },
+      )
+      |> ignore
+    })
+  }
+  if options.content is Some(build) {
+    build(row_scope, row, k, is_selected, is_active, on)
+  } else {
+    let text = self.new_text(
+      row_scope,
+      0UL,
+      () => {
+        match row_item() {
+          Some((_, _, it)) => it.label
+          None => ""
+        }
+      },
+      size=m => m.font_size_pt,
+      color=fg,
+      layout={
+        ..@engine.LayoutStyle::default(),
+        flex_grow: 1.0,
+        flex_shrink: 1.0,
+        overflow: Clip,
+      },
+    )
+    row.append(text) |> ignore
+    self.driver.set_ax_hidden(text, true) |> ignore
+  }
   self.driver.on_action(row, () => {
     let k = pressed_key()
     if k != 0UL {

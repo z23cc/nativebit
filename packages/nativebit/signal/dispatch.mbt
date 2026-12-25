@@ -1580,6 +1580,10 @@ fn SceneDriver::apply_key_inner(
       ev.selector == @engine.sel_insert_newline
     ) &&
     ev.mods == 0U
+  // A focused binding (e.g. a tree checkbox) takes Space before default activation.
+  if space && self.native is Some(h) && (h.keys_focused)(ev) {
+    return L3
+  }
   if space || enter {
     match self.focused_list() {
       Some(list) => {
@@ -1602,11 +1606,6 @@ fn SceneDriver::apply_key_inner(
         if space {
           let focus = self.input_focus()
           if self.native is Some(h) {
-            // A native key binding on Space on the focused node itself (a select confirming its
-            // active option) takes it before the node's click does.
-            if (h.keys_focused)(ev) {
-              return L3
-            }
             if (h.can_click)(focus) {
               if !ev.repeat {
                 (h.run_click)(focus, None) |> ignore

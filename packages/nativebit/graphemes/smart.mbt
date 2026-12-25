@@ -35,8 +35,9 @@ pub fn SmartQuotes::english() -> SmartQuotes {
 /// characters of `before` plus the typed character with `text`, `None`
 /// keeps the typed character as it is.
 ///
-/// - a straight quote opens after nothing, a space or an opening mark,
-///   and closes otherwise; a single quote between letters is an apostrophe;
+/// - a straight quote opens after nothing, a space or an opening mark, and
+///   after a character of Chinese or Japanese unless one is open; otherwise
+///   it closes, and a single quote between letters is an apostrophe;
 /// - a second `-` makes an en dash, a third an em dash;
 /// - a third `.` makes an ellipsis;
 /// - a second space after a word makes `". "`.
@@ -76,7 +77,8 @@ pub fn smart_punctuate(
           | '\u{202F}',
         ] => true
         [.., c] if c >= '\u{2E80}' && !open.is_empty() && !close.is_empty() =>
-          before.split(open).count() == before.split(close).count()
+          // An apostrophe is a closing mark that nothing opened.
+          before.split(open).count() <= before.split(close).count()
         _ => false
       }
       Some((0, if opens { open } else { close }))

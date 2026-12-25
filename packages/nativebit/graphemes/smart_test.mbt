@@ -31,6 +31,7 @@ test "quotes balance in CJK and double spaces end only words" {
   assert_eq(type_one("他说“你好", "\""), Some((0, "”")))
   assert_eq(type_one("中", "'"), Some((0, "‘")))
   assert_eq(type_one("中‘文", "'"), Some((0, "’")))
+  assert_eq(type_one("Don’t 说", "'"), Some((0, "‘")))
   for c in "“‘«‹„‚\u{202F}" {
     assert_eq(type_one(c.to_string(), "'"), Some((0, "‘")))
   }

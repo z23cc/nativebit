@@ -1735,7 +1735,6 @@ test "only application text remains in Latin script across the catalog" {
       #|Scroll up to pause following. Filter by a word such as PASS.
       #|Type at the prompt to echo text. Ctrl+Tab leaves the terminal.
       #|
-
     ),
   )
 }

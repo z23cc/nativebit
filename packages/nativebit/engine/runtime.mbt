@@ -989,7 +989,7 @@ pub fn Scene::apply_scroll(
 ) -> Bool {
   if phase is Cancelled {
     self.settle_scroll(now_ns, phase, Ended, precise, false, 0.0, 0.0)
-    let _ = self.refresh_hover()
+    let _ = self.hover_last_point(0U)
     return false
   }
 
@@ -998,7 +998,7 @@ pub fn Scene::apply_scroll(
   self.settle_scroll(
     now_ns, phase, momentum_phase, precise, moved, dx_pt, dy_pt,
   )
-  let _ = self.refresh_hover()
+  let _ = self.hover_last_point(0U)
   moved
 }
 
@@ -1157,7 +1157,7 @@ pub fn Scene::tick_scroll_inertia(self : Scene, now_ns : UInt64) -> Bool {
   if !moved || !self.has_active_scroll_inertia() {
     self.inertia_target = StableId::invalid()
     self.flush_scroll_settled(target_slot)
-    let _ = self.refresh_hover()
+    let _ = self.hover_last_point(0U)
     false
   } else {
     true
@@ -1183,7 +1183,7 @@ pub fn Scene::on_submit_result(
     Accepted => {
       self.clear_dirty(dirty_paint | dirty_scroll)
       self.publish_accepted_snapshot(viewport_w_pt, viewport_h_pt)
-      let _ = self.refresh_hover()
+      let _ = self.hover_last_point(0U)
     }
     Retry => self.mark_dirty(dirty_paint)
     NeedFull =>

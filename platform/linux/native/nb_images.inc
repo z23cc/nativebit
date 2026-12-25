@@ -45,6 +45,31 @@ struct Decode {
   unsigned revision;
   int frame,side;
   Picture result;
+  // Only of `nb_host_image_shrink`: the pixel limit, and the picture instead of `result.pixels`.
+  int64_t most=0;
+  GdkPixbuf *made=nullptr;
+  bool large=false;
+
+  // The turn in the eXIf chunk of a PNG, which GdkPixbuf leaves out: 0 for none.
+  static int turn(const FileBytes &b) {
+    if (b.size()<33 || memcmp(b.data(),"\x89PNG",4)) return 0;
+    for (size_t at=33;b.size()-at>=12;) {
+      size_t n=chunks::be(&b[at]);
+      if (n>b.size()-at-12) return 0;
+      auto p=&b[at+8];
+      if (!memcmp(p-4,"eXIf",4) && n>=8) {
+        bool big=*p=='M';
+        auto two=[&](size_t i) { return i+2>n ? 0U : big ? p[i]*256U+p[i+1] : p[i+1]*256U+p[i]; };
+        if (two(big ? 4 : 6)) return 0;
+        size_t dir=two(big ? 6 : 4),count=two(dir);
+        for (size_t i=0;i<count && dir+14<=n;++i,dir+=12)
+          if (two(dir+2)==0x112) return two(dir+10);
+        return 0;
+      }
+      at+=n+12;
+    }
+    return 0;
+  }
 
   int parse(Sequence &seq) {
     auto &bytes=*result.file;
@@ -53,18 +78,25 @@ struct Decode {
       !memcmp(b,"\x89PNG",4) ? "png" : b[0]==0xff && b[1]==0xd8 ? "jpeg" :
       !memcmp(b,"GIF8",4) ? "gif" : !memcmp(b,"RIFF",4) ? "webp" :
       bytes.size()>=12 && !memcmp(b+4,"ftyp",4) ? "avif" : nullptr;
-    if (!type) return NB_IMAGE_UNSUPPORTED;
+    if (!type && !most) return NB_IMAGE_UNSUPPORTED;
+    // A BMP, a TIFF or a HEIC too.
+    if (most && type && *type=='a') type=nullptr;
     g_autoptr(GError) error=nullptr;
-    g_autoptr(GdkPixbufLoader) loader=gdk_pixbuf_loader_new_with_type(type,&error);
+    g_autoptr(GdkPixbufLoader) loader=type ? gdk_pixbuf_loader_new_with_type(type,&error) : gdk_pixbuf_loader_new();
     if (!loader) return NB_IMAGE_UNSUPPORTED;
     g_signal_connect(loader,"size-prepared",G_CALLBACK(+[](GdkPixbufLoader *loader,int w,int h,void *data) {
       auto &job=*static_cast<Decode *>(data);
-      if (w<=0 || h<=0 || int64_t(w)*h>67108864) {
-        gdk_pixbuf_loader_set_size(loader,1,1);
+      job.large=int64_t(w)*h>(job.most ? job.most : 67108864);
+      bool bad=w<=0 || h<=0 || (job.large && !job.most);
+      if (!bad) {
+        job.result.wh[2]=w;
+        job.result.wh[3]=h;
+      }
+      if (bad || job.large) {
+        // Some loaders take the whole memory whatever they are told, but none for a size of 0.
+        gdk_pixbuf_loader_set_size(loader,!job.most,!job.most);
         return;
       }
-      job.result.wh[2]=w;
-      job.result.wh[3]=h;
       auto scale=[&](int n) {
         int m=std::max(w,h);
         return m<=job.side ? n : std::max(1,int((int64_t(n)*job.side+m/2)/m));
@@ -72,7 +104,10 @@ struct Decode {
       gdk_pixbuf_loader_set_size(loader,scale(w),scale(h));
     }),this);
     bool ok=gdk_pixbuf_loader_write(loader,b,bytes.size(),&error);
-    if (!gdk_pixbuf_loader_close(loader,ok ? &error : nullptr) || !ok || !result.wh[2])
+    ok=gdk_pixbuf_loader_close(loader,ok ? &error : nullptr) && ok;
+    if (most && large) return NB_IMAGE_TOO_LARGE;
+    if (g_error_matches(error,GDK_PIXBUF_ERROR,GDK_PIXBUF_ERROR_UNKNOWN_TYPE)) return NB_IMAGE_UNSUPPORTED;
+    if (!ok || !result.wh[2])
       return g_error_matches(error,GDK_PIXBUF_ERROR,GDK_PIXBUF_ERROR_INSUFFICIENT_MEMORY) ?
         NB_IMAGE_OUT_OF_MEMORY : NB_IMAGE_CORRUPT;
     auto anim=gdk_pixbuf_loader_get_animation(loader);
@@ -90,6 +125,9 @@ struct Decode {
   int compose(Sequence &seq) {
     auto &a=seq.index;
     if (size_t(frame)>=a.frames.size()) return NB_IMAGE_CORRUPT;
+    result.wh[2]=a.w;
+    result.wh[3]=a.h;
+    if (most && int64_t(a.w)*a.h>most) return NB_IMAGE_TOO_LARGE;
     unsigned first=frame;
     while (first && first!=seq.drawn) {
       auto &p=a.frames[first];
@@ -143,13 +181,7 @@ struct Decode {
     }
     result.kept=gdk_pixbuf_get_byte_length(canvas)+(seq.undo ? gdk_pixbuf_get_byte_length(seq.undo) : 0)
       +a.shared.capacity()+a.frames.capacity()*sizeof(chunks::Part);
-    result.wh[2]=a.w;
-    result.wh[3]=a.h;
-    int longest=std::max(a.w,a.h);
-    if (longest<=side) return convert(canvas);
-    auto fit=[&](int x) { return std::max(1,int((int64_t(x)*side+longest/2)/longest)); };
-    g_autoptr(GdkPixbuf) small=gdk_pixbuf_scale_simple(canvas,fit(a.w),fit(a.h),GDK_INTERP_BILINEAR);
-    return convert(small);
+    return convert(canvas);
   }
 
   int load() {
@@ -188,6 +220,7 @@ struct Decode {
     }
     auto raw=gdk_pixbuf_animation_iter_get_pixbuf(iter);
     if (!raw) return NB_IMAGE_CORRUPT;
+    if (int n=turn(*result.file)) gdk_pixbuf_set_option(raw,"orientation",std::to_string(n).c_str());
     auto orientation=gdk_pixbuf_get_option(raw,"orientation");
     if (orientation && *orientation>='5' && *orientation<='8') std::swap(result.wh[2],result.wh[3]);
     g_autoptr(GdkPixbuf) upright=gdk_pixbuf_apply_embedded_orientation(raw);
@@ -199,8 +232,20 @@ struct Decode {
 
   int convert(GdkPixbuf *upright) {
     if (!upright) return NB_IMAGE_OUT_OF_MEMORY;
-    int w=result.wh[0]=gdk_pixbuf_get_width(upright), h=result.wh[1]=gdk_pixbuf_get_height(upright);
-    if (std::max(w,h)>side || int64_t(w)*h>67108864) return NB_IMAGE_CORRUPT;
+    int w=gdk_pixbuf_get_width(upright), h=gdk_pixbuf_get_height(upright), longest=std::max(w,h);
+    // Also after a loader that does not heed the size it was given.
+    if (longest>side) {
+      auto fit=[&](int x) { return std::max(1,int((int64_t(x)*side+longest/2)/longest)); };
+      g_autoptr(GdkPixbuf) small=gdk_pixbuf_scale_simple(upright,fit(w),fit(h),GDK_INTERP_BILINEAR);
+      return convert(small);
+    }
+    if (most) {
+      made=GDK_PIXBUF(g_object_ref(upright));
+      return NB_IMAGE_READY;
+    }
+    result.wh[0]=w;
+    result.wh[1]=h;
+    if ( int64_t(w)*h>67108864) return NB_IMAGE_CORRUPT;
     result.pixels.resize(size_t(w)*h*4);
     auto dst=result.pixels.data();
     int channels=gdk_pixbuf_get_n_channels(upright);
@@ -293,50 +338,20 @@ extern "C" int64_t nb_win_image_kept(int64_t h,int ticket) {
 
 int32_t nb_host_image_shrink(const uint8_t *bytes,int32_t len,int32_t side,int32_t quality,int64_t most,
                              uint8_t **out,int32_t *info) {
-  struct Limit { int side; int64_t most; int w=0,h=0; bool big=false; } limit{side,most};
-  auto fit=[](int n,int w,int h,int side) {
-    int m=std::max(w,h);
-    return m<=side ? n : std::max(1,int((int64_t(n)*side+m/2)/m));
-  };
-  g_autoptr(GError) error=nullptr;
-  g_autoptr(GdkPixbufLoader) loader=gdk_pixbuf_loader_new();
-  struct Call { Limit *limit; decltype(fit) *scale; } call{&limit,&fit};
-  g_signal_connect(loader,"size-prepared",G_CALLBACK(+[](GdkPixbufLoader *loader,int w,int h,void *data) {
-    auto &call=*static_cast<Call *>(data);
-    auto &limit=*call.limit;
-    limit.w=w;
-    limit.h=h;
-    limit.big=int64_t(w)*h>limit.most;
-    // A loader takes no memory for a picture without a size, and stops.
-    if (limit.big) gdk_pixbuf_loader_set_size(loader,0,0);
-    else gdk_pixbuf_loader_set_size(loader,(*call.scale)(w,w,h,limit.side),(*call.scale)(h,w,h,limit.side));
-  }),&call);
-  bool ok=gdk_pixbuf_loader_write(loader,bytes,len,&error);
-  ok=gdk_pixbuf_loader_close(loader,ok ? &error : nullptr) && ok;
-  if (limit.big) {
-    info[1]=limit.w;
-    info[2]=limit.h;
-    return NB_IMAGE_TOO_LARGE;
-  }
-  if (!ok) {
-    if (g_error_matches(error,GDK_PIXBUF_ERROR,GDK_PIXBUF_ERROR_UNKNOWN_TYPE)) return NB_IMAGE_UNSUPPORTED;
-    return g_error_matches(error,GDK_PIXBUF_ERROR,GDK_PIXBUF_ERROR_INSUFFICIENT_MEMORY) ?
-      NB_IMAGE_OUT_OF_MEMORY : NB_IMAGE_CORRUPT;
-  }
-  auto raw=gdk_pixbuf_loader_get_pixbuf(loader);
-  if (!raw) return NB_IMAGE_CORRUPT;
-  g_autoptr(GdkPixbuf) picture=gdk_pixbuf_apply_embedded_orientation(raw);
-  auto width=[&] { return gdk_pixbuf_get_width(picture); };
-  auto height=[&] { return gdk_pixbuf_get_height(picture); };
-  // Not every loader heeds the size it was given.
-  if (picture && std::max(width(),height())>side) {
-    auto small=gdk_pixbuf_scale_simple(picture,fit(width(),width(),height(),side),
-      fit(height(),width(),height(),side),GDK_INTERP_BILINEAR);
-    g_object_unref(picture);
-    picture=small;
-  }
-  if (picture && quality && gdk_pixbuf_get_has_alpha(picture)) {
-    auto white=gdk_pixbuf_composite_color_simple(picture,width(),height(),GDK_INTERP_NEAREST,255,8,
+  g_autoptr(GdkPixbuf) picture=nullptr;
+  try {
+    Decode job{{},nullptr,0,0,side,{}};
+    job.most=std::max<int64_t>(1,most);
+    job.result.sequence=std::make_shared<Sequence>();
+    job.result.file=std::make_shared<FileBytes>(bytes,bytes+len);
+    int code=job.load();
+    picture=job.made;
+    std::copy_n(job.result.wh+2,2,info+1);
+    if (code!=NB_IMAGE_READY) return code;
+  } catch (const std::bad_alloc &) { return NB_IMAGE_OUT_OF_MEMORY; }
+  if (quality && gdk_pixbuf_get_has_alpha(picture)) {
+    auto white=gdk_pixbuf_composite_color_simple(picture,gdk_pixbuf_get_width(picture),
+      gdk_pixbuf_get_height(picture),GDK_INTERP_NEAREST,255,8,
       0xffffff,0xffffff);
     g_object_unref(picture);
     picture=white;
@@ -345,7 +360,7 @@ int32_t nb_host_image_shrink(const uint8_t *bytes,int32_t len,int32_t side,int32
   char *file=nullptr;
   gsize size=0;
   auto number=std::to_string(quality);
-  ok=quality ? gdk_pixbuf_save_to_buffer(picture,&file,&size,"jpeg",nullptr,"quality",number.c_str(),nullptr)
+  bool ok=quality ? gdk_pixbuf_save_to_buffer(picture,&file,&size,"jpeg",nullptr,"quality",number.c_str(),nullptr)
              : gdk_pixbuf_save_to_buffer(picture,&file,&size,"png",nullptr,nullptr);
   if (!ok || size>INT32_MAX) {
     g_free(file);

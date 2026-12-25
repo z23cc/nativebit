@@ -160,6 +160,68 @@ int main() {
   uint8_t light[8];
   assert(nb_host_image_read(app,white,light,8) && light[5]>0x50);
   nb_host_image_close(app,white);
+  // An APNG, whose poster is no frame here: the first frame is blue on the left, the poster is red.
+  auto look=[&](const std::vector<uint8_t> &file,int side,int w,int h) {
+    auto [code,made]=shrink(file,side,0);
+    assert(code==NB_IMAGE_READY);
+    int id=open(made);
+    assert(decode(id)==NB_IMAGE_READY && wh[0]==w && wh[1]==h);
+    return id;
+  };
+  int first=look(kApng,500,6,2);
+  pixel(first,0,0,255,0,0);
+  nb_host_image_close(app,first);
+  auto chunk=[](const char *tag,std::vector<uint8_t> data) {
+    std::vector<uint8_t> out{0,0,uint8_t(data.size()>>8),uint8_t(data.size())};
+    out.insert(out.end(),tag,tag+4);
+    out.insert(out.end(),data.begin(),data.end());
+    uint32_t crc=~0u;
+    for (size_t i=4;i<out.size();i++) {
+      crc^=out[i];
+      for (int k=0;k<8;k++) crc=crc>>1^(crc&1 ? 0xedb88320u : 0);
+    }
+    for (int s=24;s>=0;s-=8) out.push_back(uint8_t(~crc>>s));
+    return out;
+  };
+  auto join=[](std::vector<std::vector<uint8_t>> parts) {
+    std::vector<uint8_t> all;
+    for (auto &p:parts) all.insert(all.end(),p.begin(),p.end());
+    return all;
+  };
+  auto stored=[](std::vector<uint8_t> raw) {
+    uint32_t a=1,b=0;
+    for (auto c:raw) { a=(a+c)%65521; b=(b+a)%65521; }
+    uint8_t n=uint8_t(raw.size());
+    std::vector<uint8_t> out{0x78,1,1,n,0,uint8_t(~n),255};
+    out.insert(out.end(),raw.begin(),raw.end());
+    for (auto v:{b>>8,b,a>>8,a}) out.push_back(uint8_t(v));
+    return out;
+  };
+  // 2 by 1, all red as a poster, then a frame of blue.
+  std::vector<uint8_t> sign(kAlphaPng.begin(),kAlphaPng.begin()+8);
+  auto header=chunk("IHDR",{0,0,0,2,0,0,0,1,8,2,0,0,0}), end=chunk("IEND",{});
+  auto poster=join({sign,header,chunk("acTL",{0,0,0,1,0,0,0,0}),chunk("IDAT",stored({0,255,0,0,255,0,0})),
+    chunk("fcTL",{0,0,0,0,0,0,0,2,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,10,0,0}),
+    chunk("fdAT",join({{0,0,0,1},stored({0,0,0,255,0,0,255})})),end});
+  int frame=look(poster,500,2,1);
+  pixel(frame,0,0,255,0,0);
+  nb_host_image_close(app,frame);
+  // Blue left, red right, and an EXIF note that says to turn it by a quarter: blue is above.
+  for (bool big:{true,false}) {
+    std::vector<uint8_t> tiff=big ?
+      std::vector<uint8_t>{'M','M',0,42,0,0,0,8,0,1,1,0x12,0,3,0,0,0,1,0,6,0,0,0,0,0,0} :
+      std::vector<uint8_t>{'I','I',42,0,8,0,0,0,1,0,0x12,1,3,0,1,0,0,0,6,0,0,0,0,0,0,0};
+    auto noted=join({sign,header,chunk("eXIf",tiff),chunk("IDAT",stored({0,0,0,255,255,0,0})),end});
+    int turned=look(noted,500,1,2);
+    pixel(turned,0,0,255,0,0);
+    pixel(turned,0,1,0,0,255);
+    nb_host_image_close(app,turned);
+    int shown=open(noted);
+    assert(decode(shown)==NB_IMAGE_READY && wh[0]==1 && wh[1]==2 && wh[2]==1 && wh[3]==2);
+    nb_host_image_close(app,shown);
+    noted.resize(53);
+    assert(shrink(noted,500,0).first!=NB_IMAGE_READY);
+  }
   // A BMP of 30000 by 30000 without pixels.
   std::vector<uint8_t> bmp(70);
   const uint8_t head[]={'B','M',70,0,0,0,0,0,0,0,54,0,0,0,40,0,0,0,0x30,0x75,0,0,0x30,0x75,0,0,1,0,24};

@@ -91,6 +91,7 @@
   "PagePosition": "עמוד {index} מתוך {count}",
   "Slide": "שקופית {count}",
   "SlidePosition": "{name}, שקופית {index} מתוך {count}",
+  "SlideRange": "{first} עד {last} מתוך {count}",
   "CurrentSlide": "{name}, השקופית הנוכחית",
   "Zoom": "שינוי מרחק תצוגה",
   "ZoomOut": "הקטנה",

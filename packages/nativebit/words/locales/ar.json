@@ -97,6 +97,7 @@
   "PagePosition": "الصفحة {index} من {count}",
   "Slide": "الشريحة {count}",
   "SlidePosition": "{name}، الشريحة {index} من {count}",
+  "SlideRange": "من {first} إلى {last} من أصل {count}",
   "CurrentSlide": "{name}، الشريحة الحالية",
   "Zoom": "تكبير وتصغير",
   "ZoomOut": "تصغير",

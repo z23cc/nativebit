@@ -87,6 +87,7 @@
   "PagePosition": "第 {index} 页，共 {count} 页",
   "Slide": "幻灯片 {count}",
   "SlidePosition": "{name}，第 {index} 张，共 {count} 张",
+  "SlideRange": "第 {first} 至 {last} 张，共 {count} 张",
   "CurrentSlide": "{name}，当前幻灯片",
   "Zoom": "缩放",
   "ZoomOut": "缩小",

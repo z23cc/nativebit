@@ -52,6 +52,8 @@ pub fn words_for_language(
         Slide(count) => "幻灯片 \{count}"
         SlidePosition(name, index, count) =>
           "\{name}，第 \{index} 张，共 \{count} 张"
+        SlideRange(first, last, count) =>
+          "第 \{first} 至 \{last} 张，共 \{count} 张"
         CurrentSlide(name) => "\{name}，当前幻灯片"
         ZoomReset(name) => "缩放 \{name}，按 100% 显示"
         EditCell(name) => "编辑\{name}"
@@ -126,6 +128,8 @@ pub fn words_for_language(
         Slide(count) => "投影片 \{count}"
         SlidePosition(name, index, count) =>
           "\{name}，第 \{index} 張，共 \{count} 張"
+        SlideRange(first, last, count) =>
+          "第 \{first} 至 \{last} 張，共 \{count} 張"
         CurrentSlide(name) => "\{name}，目前投影片"
         ZoomReset(name) => "縮放 \{name}，以 100% 顯示"
         EditCell(name) => "編輯\{name}"
@@ -194,6 +198,8 @@ pub fn words_for_language(
         Slide(count) => "スライド \{count}"
         SlidePosition(name, index, count) =>
           "\{name}、全 \{count} 枚中 \{index} 枚目"
+        SlideRange(first, last, count) =>
+          "全 \{count} 枚中 \{first}〜\{last} 枚目"
         CurrentSlide(name) => "\{name}、現在のスライド"
         ZoomReset(name) => "ズーム \{name}、100% で表示"
         EditCell(name) => "\{name}を編集"
@@ -273,6 +279,7 @@ pub fn words_for_language(
         ErrorStep(name) => "\{name}, Fehler"
         Slide(count) => "Folie \{count}"
         SlidePosition(name, index, count) => "\{name}, \{index} von \{count}"
+        SlideRange(first, last, count) => "\{first} bis \{last} von \{count}"
         CurrentSlide(name) => "\{name}, aktuelle Folie"
         ZoomReset(name) => "Zoom \{name}, mit 100 % anzeigen"
         EditCell(name) => "\{name} bearbeiten"
@@ -385,6 +392,8 @@ pub fn words_for_language(
         Slide(count) => "الشريحة \{count}"
         SlidePosition(name, index, count) =>
           "\{name}، الشريحة \{index} من \{count}"
+        SlideRange(first, last, count) =>
+          "من \{first} إلى \{last} من أصل \{count}"
         CurrentSlide(name) => "\{name}، الشريحة الحالية"
         ZoomReset(name) => "تكبير \{name}، عرض بنسبة 100٪"
         EditCell(name) => "تحرير \{name}"
@@ -509,6 +518,8 @@ pub fn words_for_language(
         Slide(count) => "שקופית \{count}"
         SlidePosition(name, index, count) =>
           "\{name}, שקופית \{index} מתוך \{count}"
+        SlideRange(first, last, count) =>
+          "\{first} עד \{last} מתוך \{count}"
         CurrentSlide(name) => "\{name}, השקופית הנוכחית"
         ZoomReset(name) => "תצוגת \{name} ב־100%"
         EditCell(name) => "עריכת \{name}"
@@ -1103,6 +1114,12 @@ fn Translations::widget(self : Translations, key : WidgetText) -> String? {
     Slide(count) => self.lookup("Slide", [count.to_string()])
     SlidePosition(name, index, count) =>
       self.lookup("SlidePosition", [name, index.to_string(), count.to_string()])
+    SlideRange(first, last, count) =>
+      self.lookup("SlideRange", [
+        first.to_string(),
+        last.to_string(),
+        count.to_string(),
+      ])
     CurrentSlide(name) => self.lookup("CurrentSlide", [name])
     ZoomReset(name) => self.lookup("ZoomReset", [name])
     EditCell(name) => self.lookup("EditCell", [name])
@@ -1154,6 +1171,7 @@ fn widget_messages() -> Array[(String, String, Bool)] {
     ("ShortcutLabel BoardMoving BoardDropped", "name value", false),
     ("PagePosition StepPosition PicturePosition", "index count", false),
     ("SlidePosition BoardPlace BoardColumn", "name index count", false),
+    ("SlideRange", "first last count", false),
     ("ResizeColumn", "name count", false),
   ]
 }

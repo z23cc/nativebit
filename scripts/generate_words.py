@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1] / "packages/nativebit"
 WORDS = ROOT / "words"
 ARGS = {"": "", "String": "name", "String, String": "name value", "Int32": "count",
         "String, Int32": "name count", "Int32, Int32": "index count",
+        "Int32, Int32, Int32": "first last count",
         "String, Int32, Int32": "name index count"}
 PLURAL = set("Results More UnchangedLines Comments Matches Cursors IssueCount DiffChanges".split())
 

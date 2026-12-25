@@ -89,6 +89,7 @@
   "PagePosition": "Seite {index} von {count}",
   "Slide": "Folie {count}",
   "SlidePosition": "{name}, {index} von {count}",
+  "SlideRange": "{first} bis {last} von {count}",
   "CurrentSlide": "{name}, aktuelle Folie",
   "Zoom": "Zoom",
   "ZoomOut": "Verkleinern",

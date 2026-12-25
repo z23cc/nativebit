@@ -401,6 +401,7 @@ pub enum WidgetText {
   ErrorStep(String)
   Slide(Int32)
   SlidePosition(String, Int32, Int32)
+  SlideRange(Int32, Int32, Int32)
   CurrentSlide(String)
   Zoom
   ZoomOut

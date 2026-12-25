@@ -87,6 +87,7 @@
   "PagePosition": "第 {index} 頁，共 {count} 頁",
   "Slide": "投影片 {count}",
   "SlidePosition": "{name}，第 {index} 張，共 {count} 張",
+  "SlideRange": "第 {first} 至 {last} 張，共 {count} 張",
   "CurrentSlide": "{name}，目前投影片",
   "Zoom": "縮放",
   "ZoomOut": "縮小",

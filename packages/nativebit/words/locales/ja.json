@@ -87,6 +87,7 @@
   "PagePosition": "全 {count} ページ中 {index} ページ目",
   "Slide": "スライド {count}",
   "SlidePosition": "{name}、全 {count} 枚中 {index} 枚目",
+  "SlideRange": "全 {count} 枚中 {first}〜{last} 枚目",
   "CurrentSlide": "{name}、現在のスライド",
   "Zoom": "ズーム",
   "ZoomOut": "縮小",

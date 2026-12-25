@@ -138,3 +138,92 @@ test "a carousel reserves horizontal drags and advances one slide on release" {
   f.drag((x, y), (x - 2, y + 45))
   assert_eq(index.peek(), 1)
 }
+
+///|
+test "multi-slide carousel announces range, steps by one or page and keeps mounted slides reachable by keyboard" {
+  let f = layered_fx()
+  let index = f.scope.signal(2)
+  let pressed = []
+  let root = f.ui.carousel(
+    f.scope,
+    f.root,
+    95UL,
+    "Cards",
+    () => 9,
+    () => index.get(),
+    i => index.set(i),
+    (s, slide, i) => {
+      f.ui.button(s, slide, 200UL + i.to_uint64(), () => "Card \{i + 1}", () => {
+        pressed.push(i)
+      })
+      |> ignore
+    },
+    visible=3,
+    peek=24.0,
+  )
+  f.frame()
+  assert_eq(f.ax_of(root).value, "3 to 5 of 9")
+  // All three visible slides and both peeking neighbours are mounted.
+  assert_true(f.key_rect(202UL).w > 50.0)
+  assert_true(f.key_rect(203UL).w > 50.0)
+  assert_true(f.key_rect(204UL).w > 50.0)
+  // Keyboard Tab reaches the peeking neighbour and all three visible slides.
+  f.step_key(@engine.vk_tab)
+  assert_true(f.on(201UL))
+  f.step_key(@engine.vk_tab)
+  assert_true(f.on(202UL))
+  f.step_key(@engine.vk_return)
+  assert_eq(pressed, [2])
+  // Right arrow steps by 1 when by_page is false.
+  f.step_key(@engine.vk_right)
+  assert_eq(index.peek(), 3)
+  assert_eq(f.ax_of(root).value, "4 to 6 of 9")
+  // End jumps to the last valid start (9 - 3 = 6 -> "7 to 9 of 9").
+  f.step_key(@engine.vk_end)
+  assert_eq(index.peek(), 6)
+  assert_eq(f.ax_of(root).value, "7 to 9 of 9")
+  // Home jumps back to 0 ("1 to 3 of 9").
+  f.step_key(@engine.vk_home)
+  assert_eq(index.peek(), 0)
+  assert_eq(f.ax_of(root).value, "1 to 3 of 9")
+}
+
+///|
+test "carousel with by_page steps by the visible count and handles hostile visible/peek values" {
+  let f = layered_fx()
+  let index = f.scope.signal(0)
+  let root = f.ui.carousel(
+    f.scope,
+    f.root,
+    96UL,
+    "Pages",
+    () => 9,
+    () => index.get(),
+    i => index.set(i),
+    (s, slide, i) => {
+      f.ui.button(s, slide, 300UL + i.to_uint64(), () => "S\{i}", () => ())
+      |> ignore
+    },
+    visible=3,
+    by_page=true,
+    peek=0.0 / 0.0,
+  )
+  f.frame()
+  assert_eq(f.ax_of(root).value, "1 to 3 of 9")
+  // Tab through all three mounted slides' buttons.
+  f.step_key(@engine.vk_tab)
+  assert_true(f.on(300UL))
+  f.step_key(@engine.vk_tab)
+  assert_true(f.on(301UL))
+  f.step_key(@engine.vk_tab)
+  assert_true(f.on(302UL))
+  // Right arrow advances by a full page (3).
+  f.step_key(@engine.vk_right)
+  assert_eq(index.peek(), 3)
+  assert_eq(f.ax_of(root).value, "4 to 6 of 9")
+  f.step_key(@engine.vk_right)
+  assert_eq(index.peek(), 6)
+  assert_eq(f.ax_of(root).value, "7 to 9 of 9")
+  f.step_key(@engine.vk_left)
+  assert_eq(index.peek(), 3)
+}

@@ -6,7 +6,7 @@ if [ "$1" != --seat ]; then
   out=$(cd "$1" && pwd)
   "${CXX:-g++}" -std=c++17 -O2 -Wall -Wextra -Werror -DNB_LINUX_TEST platform/linux/native/tests/promises.cpp \
     "$out/host.o" $(pkg-config --cflags --libs gtk4 pangofc libsecret-1) -lEGL -lGLESv2 -o "$out/promises" \
-    -Wl,--wrap=gdk_drop_finish,--wrap=g_timeout_add_seconds,--wrap=g_input_stream_read_all_async
+    -Wl,--wrap=gdk_drag_begin,--wrap=gdk_drop_finish,--wrap=g_timeout_add_seconds,--wrap=g_input_stream_read_all_async
   exec dbus-run-session -- xvfb-run -a -s '-screen 0 1280x800x24' timeout 150 sh "$0" --seat "$out/promises" "$2"
 fi
 check=$2 kind=$3
@@ -41,14 +41,16 @@ place() {
     xdotool search --sync --name '^sender$' windowmove --sync 100 200
     xdotool search --sync --name '^receiver$' windowmove --sync 700 200
   else
+    until [ "$(swaymsg -t get_tree | grep -cE '"name": "(sender|receiver)"')" = 2 ]; do sleep .05; done
     swaymsg -q '[title="^sender$"] move left'
   fi
-  sleep .1
+  sleep .2
 }
 glide() { for x in $1; do xdotool mousemove "$x" 350; sleep .04; done; }
+# Not where the drag began: GDK moves its own small window back to there first.
 again() {
   sleep .2
-  xdotool mousemove 300 350
+  xdotool mousemove 320 400
   sleep .1
   xdotool mousedown 1
 }
@@ -111,7 +113,7 @@ for mode in ok foreign plain hostile limit refuse abandon cancel withdraw \
   xdotool mouseup 1
   if [ "$mode" = cancel ] || [ "$mode" = withdraw ] || [ "$mode" = quit ]; then
     if [ "$mode" != quit ] && grep DROPPED recv; then echo "$mode: dropped"; exit 1; fi
-    kill "$r"
+    kill "$r" 2>/dev/null || :  # It may have seen the end and be gone.
     wait "$r" || :
   else wait "$r" || { cat send recv; exit 1; }; fi
   s= r=

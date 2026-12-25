@@ -35,6 +35,26 @@ extern "C" void __wrap_gdk_drop_finish(GdkDrop *drop,GdkDragAction action) {
   ++finished;
   __real_gdk_drop_finish(drop,action);
 }
+// GDK stops asking once a drag is cancelled, so the test asks the content of the drag itself.
+static GdkContentProvider *content=nullptr;
+extern "C" GdkDrag *__real_gdk_drag_begin(GdkSurface *,GdkDevice *,GdkContentProvider *,GdkDragAction,double,double);
+extern "C" GdkDrag *__wrap_gdk_drag_begin(GdkSurface *s,GdkDevice *d,GdkContentProvider *c,GdkDragAction a,double x,double y) {
+  if (mode=="stuck" && !content) content=GDK_CONTENT_PROVIDER(g_object_ref(c));
+  return __real_gdk_drag_begin(s,d,c,a,x,y);
+}
+static void ask_late() {
+  static bool done=false,served=false;
+  auto out=g_memory_output_stream_new_resizable();
+  gdk_content_provider_write_mime_type_async(content,"text/uri-list",out,G_PRIORITY_DEFAULT,nullptr,
+    [](GObject *c,GAsyncResult *r,void *) {
+      served=gdk_content_provider_write_mime_type_finish(GDK_CONTENT_PROVIDER(c),r,nullptr);
+      done=true;
+    },nullptr);
+  wait_for([] { return done; });
+  assert(!served && !g_memory_output_stream_get_data_size(G_MEMORY_OUTPUT_STREAM(out)));
+  g_object_unref(out);
+  g_object_unref(content);
+}
 // A minute is a second where the other side never answers.
 extern "C" guint __real_g_timeout_add_seconds(guint,GSourceFunc,gpointer);
 extern "C" guint __wrap_g_timeout_add_seconds(guint seconds,GSourceFunc f,gpointer data) {
@@ -324,6 +344,7 @@ static int send(int64_t app,int64_t window,GtkWindow *top,const char *path) {
     }
   }
   if (mode=="late") return 0;
+  if (mode=="stuck") ask_late();
   nb_offer(key,-1,0,nullptr,0,nullptr,0,-1);
   if (is("stuck ignore")) {
     puts("ENDED");

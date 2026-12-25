@@ -157,7 +157,7 @@ pub fn AppContext::poll_events(
         for i = 0; i < interps.length(); i = i + 1 {
           match interps[i] {
             SpillRef(spill_id) =>
-              match resolve_ime_spill(self.handle, spill_id) {
+              match @bindings.resolve_ime_spill(self.handle, spill_id) {
                 Some(resolved) => interps[i] = resolved
                 None => raise EventPollFailed
               }
@@ -342,7 +342,7 @@ pub fn AppContext::poll_dispatch(
               for j = 0; j < interps.length(); j = j + 1 {
                 match interps[j] {
                   SpillRef(spill_id) =>
-                    match resolve_ime_spill(self.handle, spill_id) {
+                    match @bindings.resolve_ime_spill(self.handle, spill_id) {
                       Some(resolved) => interps[j] = resolved
                       None => {
                         spill_ok = false
@@ -366,7 +366,7 @@ pub fn AppContext::poll_dispatch(
                 for j = 0; j < interps.length(); j = j + 1 {
                   match interps[j] {
                     SpillRef(rem_sid) => {
-                      let _ = resolve_ime_spill(self.handle, rem_sid)
+                      let _ = @bindings.resolve_ime_spill(self.handle, rem_sid)
                     }
                     _ => ()
                   }

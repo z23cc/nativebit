@@ -7,21 +7,39 @@ import {
 }
 
 // Values
+pub fn clipboard_get_text() -> String
+
+pub fn clipboard_set_text(String) -> Bool
+
 pub fn create_target(Int64, Int32, Int32) -> Int64
 
+pub fn decode_utf16_le_bytes(FixedArray[Byte], Int32) -> String
+
 pub fn destroy_target(Int64) -> Unit
+
+pub fn discard_ime(Int64, UInt32) -> Unit
+
+pub fn ime_edit_seq(Int64) -> UInt64
 
 pub fn node_reader(UInt32, () -> Int64) -> @engine.NodeReader
 
 pub fn read_all_rgba(Int64, Int32, Int32) -> FixedArray[Byte]
 
+pub fn read_pasteboard_utf16((FixedArray[Byte], Int32) -> Int32) -> String
+
 pub fn read_pixel(Int64, Int32, Int32) -> @nativebit.Color
+
+pub fn resolve_ime_spill(Int64, UInt64) -> @engine.KeyInterp?
 
 pub fn save_png(Int64, Bytes) -> Bool
 
 pub fn submit_packet(Int64, FixedArray[Byte]) -> @engine.SubmitResult
 
 pub fn submit_packet_ext(Int64, FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult
+
+pub fn sync_ime_geometry(Int64, UInt32, Int32, @nativebit.Rect, invalidate_coords? : Bool) -> Unit
+
+pub fn sync_ime_model(Int64, Bool, UInt32, UInt64, String, Int32, Int32, Int32, Int32) -> Unit
 
 // Errors
 

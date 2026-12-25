@@ -99,7 +99,7 @@ pub fn test_clipboard_set_text(text : String) -> Bool {
 ///|
 /// Test-only pasteboard reader backed by a private named `NSPasteboard` (never touches user clipboard).
 pub fn test_clipboard_get_text() -> String {
-  read_pasteboard_utf16(fn(buf, cap) {
+  @bindings.read_pasteboard_utf16(fn(buf, cap) {
     nb_host_test_clipboard_get_utf16(buf, cap)
   })
 }
@@ -119,7 +119,7 @@ pub fn test_clipboard_get_rich() -> (String, String) {
     nb_host_test_clipboard_get_rich(buf, cap, max)
   })
   (
-    decode_utf16_le_bytes(text.to_fixedarray(), text.length() / 2),
+    @bindings.decode_utf16_le_bytes(text.to_fixedarray(), text.length() / 2),
     @clip_codec.read_public_html(html),
   )
 }

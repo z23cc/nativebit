@@ -2,6 +2,20 @@
 /// Turns Markdown that was typed right before the caret into what it says, if there is any.
 fn Editor::apply_rules(self : Editor, at_ms : UInt64) -> Unit {
   guard self.input_rules else { return }
+  if self.smart is Some(_) {
+    ignore(
+      self.step(Rule, at_ms, () => {
+        guard self.caret() is Some((i, at)) && at > 0 else { raise Refused }
+        match self.blocks.list[i].body {
+          Paragraph(text) | Heading(_, text) =>
+            if !self.smart_rule(i, text, at) {
+              raise Refused
+            }
+          _ => raise Refused
+        }
+      }),
+    )
+  }
   ignore(
     self.step(Rule, at_ms, () => {
       guard self.caret() is Some((i, at)) && at > 0 else { raise Refused }
@@ -281,4 +295,155 @@ fn is_space(unit : Int32) -> Bool {
 /// Whether it is a letter or a digit of a script that parts words with spaces.
 fn is_word(unit : Int32) -> Bool {
   unit is ('0'..<='9' | 'A'..<='Z' | 'a'..<='z' | 0xC0..<0x530)
+}
+
+///|
+/// What typing one character should become under smart punctuation, as
+/// in plain text fields: `Some((back, text))` replaces the last `back`
+/// characters before the caret plus the typed character with `text`.
+fn smart_match(
+  before : String,
+  typed : String,
+  quotes : (String, String, String, String),
+) -> (Int32, String)? {
+  guard typed.length() == 1 else { return None }
+  let (double_open, double_close, single_open, single_close) = quotes
+  let n = before.length()
+  let last_is = (want : String) => {
+    n >= want.length() &&
+    before.unsafe_substring(start=n - want.length(), end=n) == want
+  }
+  let last_char = () => {
+    if n == 0 {
+      ""
+    } else {
+      before.unsafe_substring(start=n - 1, end=n)
+    }
+  }
+  let opens = () => {
+    let c = last_char()
+    n == 0 ||
+    c == " " ||
+    c == "\t" ||
+    c == "\n" ||
+    c == "(" ||
+    c == "[" ||
+    c == "{" ||
+    c == "<" ||
+    c == "—" ||
+    c == "–"
+  }
+  match typed {
+    "\"" =>
+      Some((
+        0,
+        if opens() { double_open } else { double_close },
+      ))
+    "'" => {
+      let c = last_char()
+      let letter = n > 0 &&
+        c.iter().all(
+          ch =>
+            ch.is_ascii_alphabetic() ||
+            ch.is_ascii_digit() ||
+            ch.to_int() > 127,
+        )
+      Some((
+        0,
+        if letter {
+          single_close
+        } else if opens() {
+          single_open
+        } else {
+          single_close
+        },
+      ))
+    }
+    "-" =>
+      if last_is("–") {
+        Some((1, "—"))
+      } else if last_is("-") {
+        Some((1, "–"))
+      } else {
+        None
+      }
+    "." =>
+      if last_is("..") {
+        Some((2, "…"))
+      } else {
+        None
+      }
+    " " =>
+      if n >= 2 && last_is(" ") {
+        let prev = before.unsafe_substring(start=n - 2, end=n - 1)
+        let word = prev.iter().all(
+          ch =>
+            ch.is_ascii_alphabetic() ||
+            ch.is_ascii_digit() ||
+            (ch.to_int() > 127 && ch.to_int() != 0x2026),
+        )
+        if word ||
+          prev == ")" ||
+          prev == "]" ||
+          prev == "}" ||
+          prev == "”" ||
+          prev == "’" ||
+          prev == "»" ||
+          prev == "›" {
+          Some((1, ". "))
+        } else {
+          None
+        }
+      } else {
+        None
+      }
+    _ => None
+  }
+}
+
+///|
+/// Smart punctuation for the character just typed, in a paragraph or a
+/// heading, outside inline code. Code blocks never reach this (their
+/// body is not a paragraph), and "---" stays the divider's.
+fn Editor::smart_rule(
+  self : Editor,
+  i : Int32,
+  text : Inlines,
+  at : Int32,
+) -> Bool raise Stop {
+  guard self.smart is Some(quotes) else { return false }
+  if text.style_at(at - 1) is Some({ code: true, .. }) {
+    return false
+  }
+  let plain = text.text
+  guard at >= 1 && at <= plain.length() else { return false }
+  if plain[:at] == "---" {
+    return false
+  }
+  // Inside an unclosed backtick the text is inline code that is not
+  // styled yet.
+  let mut ticks = 0
+  for c in plain[:at] {
+    if c == '`' {
+      ticks += 1
+    }
+  }
+  if ticks % 2 == 1 {
+    return false
+  }
+  let typed = plain[at - 1:at].to_owned()
+  let before = plain[:at - 1].to_owned()
+  guard smart_match(before, typed, quotes) is Some((back, replacement)) else {
+    return false
+  }
+  let from = at - 1 - back
+  let id = self.blocks.list[i].id
+  self.delete_text(i, from, at)
+  self.edit(
+    At({ text: id, offset: from, }),
+    At({ text: id, offset: from, }),
+    Slice::text(Inlines::new(replacement, style=self.typing_style())),
+  )
+  self.set_caret(id, from + replacement.length())
+  true
 }

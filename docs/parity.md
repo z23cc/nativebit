@@ -51,7 +51,7 @@
 | Form | 有 | `FormField` 与校验。内置规则有必填 `required`、正则 `pattern`（与查找栏同一引擎，无回溯）和最短、最长长度 `min_length`、`max_length`，每条规则一条本地化消息；空值只由必填拦截 |
 | Calendar | 有 | `calendar`、`range_calendar` 按实测宽度并排显示整月，支持 `CalendarDay` 自绘日期格内容、行高与读屏附注。点击标题或按 Alt+↑ 逐级选择月份和年份 |
 | Number input | 有 | `number_input` 和可留空的 `optional_number_input`，支持步进、范围、精度与按住连发 |
-| 智能标点 | 有 | 纯函数 `smart_punctuate` 按光标前文把直引号、两三个连字符、三点和双空格换成地区引号与标点；`smart_text_input` 与 `enable_smart_punctuation` 接到文本缓冲，撤销先退替换，组字、代码和密码字段不启用。富文本编辑器不走 `TextBuffer`，暂未接入 |
+| 智能标点 | 有 | 纯函数 `smart_punctuate` 按光标前文把直引号、两三个连字符、三点和双空格换成地区引号与标点（双空格只在词、数字、闭括号或闭引号后）；经 `TextBuffer` 已有的替换钩子接入文本框，受字段过滤和长度上限约束，撤销先退替换，组字、代码和密码字段不启用；富文本编辑器经 `RichEditor::new(smart_quotes=...)` 在段落和标题中同样替换，代码块与行内代码除外 |
 | 精确整数输入 | 有 | `int64_input`、`uint64_input` 全程不用 `Double`（9007199254740993 不丢位），支持范围、步进和可选拖动手柄（Shift 加速、Alt 精细）；读屏范围仍是协议的 Double 近似，字段文本精确 |
 | OTP input | 有 | `otp_input`，分格输入、整段粘贴、可遮盖 |
 | Time field | 有 | `time_field`，时、分、秒与上下午分段编辑 |

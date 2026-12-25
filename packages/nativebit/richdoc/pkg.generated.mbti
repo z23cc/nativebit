@@ -179,7 +179,7 @@ pub fn Editor::is_composing(Self) -> Bool
 pub fn Editor::limit(Self, Int32?) -> Unit
 pub fn Editor::lock(Self, Bool) -> Unit
 pub fn Editor::lost(Self, Iter[UInt64]) -> Array[UInt64]
-pub fn Editor::new(Document, site? : UInt32, input_rules? : Bool) -> Self
+pub fn Editor::new(Document, site? : UInt32, input_rules? : Bool, smart_quotes? : (String, String, String, String)) -> Self
 pub fn Editor::outline(Self, Int32, Int32) -> Array[Array[OutlineLevel]]
 pub fn Editor::redo(Self) -> Update?
 pub fn Editor::replace(Self, Array[(Pos, Pos)], String, compose? : (Int32, Int32), at_ms~ : UInt64) -> Update?

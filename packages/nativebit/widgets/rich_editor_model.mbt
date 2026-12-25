@@ -49,9 +49,17 @@ pub fn RichEditor::new(
   document : @richdoc.Document,
   site~ : UInt32 = 0U,
   input_rules~ : Bool = true,
+  smart_quotes? : @signal.SmartQuotes,
   allow~ : (@richdoc.Claim) -> Bool = _ => false,
 ) -> RichEditor {
-  let doc = @richdoc.Editor::new(document, site~, input_rules~)
+  let doc = @richdoc.Editor::new(
+    document,
+    site~,
+    input_rules~,
+    smart_quotes?=smart_quotes.map(q => {
+      (q.double_open, q.double_close, q.single_open, q.single_close)
+    }),
+  )
   let start = doc.selection().focus()
   {
     driver,

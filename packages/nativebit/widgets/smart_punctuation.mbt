@@ -4,7 +4,7 @@
 fn Locale::smart_quotes(self : Locale) -> @signal.SmartQuotes {
   match self.language {
     "de" => @signal.SmartQuotes::new("„", "“", "‚", "‘")
-    "fr" => @signal.SmartQuotes::new("«", "»", "‹", "›")
+    "fr" => @signal.SmartQuotes::new("«\u{202F}", "\u{202F}»", "‹\u{202F}", "\u{202F}›")
     _ => @signal.SmartQuotes::english()
   }
 }
@@ -24,40 +24,4 @@ pub fn Ui::enable_smart_punctuation(
     None => @signal.SmartQuotes::english()
   }
   buffer.set_smart_punctuation(Some(quotes))
-}
-
-///|
-/// `Ui::text_input` with smart punctuation in this Ui's locale.
-pub fn Ui::smart_text_input(
-  self : Ui,
-  sc : @signal.Scope,
-  parent : @signal.NodeHandle,
-  key : UInt64,
-  buffer : @signal.TextBuffer,
-  label~ : String = "",
-  show_label~ : Bool = true,
-  error~ : () -> String = no_error,
-  enabled~ : () -> Bool = always,
-  on_submit? : (String) -> Unit,
-  show_clear~ : Bool = false,
-  width~ : Float = 260.0,
-  input_h~ : Float = 34.0,
-  layout~ : (@engine.LayoutStyle) -> @engine.LayoutStyle = identity_layout,
-) -> @signal.NodeHandle {
-  self.enable_smart_punctuation(buffer)
-  self.text_input(
-    sc,
-    parent,
-    key,
-    buffer,
-    label~,
-    show_label~,
-    error~,
-    enabled~,
-    on_submit?,
-    show_clear~,
-    width~,
-    input_h~,
-    layout~,
-  )
 }

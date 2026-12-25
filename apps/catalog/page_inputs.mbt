@@ -222,7 +222,8 @@ fn inputs_page(
       })
       |> ignore
       let quote = @signal.TextBuffer::new(sc)
-      ui.smart_text_input(
+      ui.enable_smart_punctuation(quote)
+      ui.text_input(
         sc,
         body,
         1506UL,

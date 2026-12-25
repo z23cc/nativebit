@@ -102,8 +102,24 @@ pub fn smart_punctuate(
     "." => if last_is("..") { Some((2, "…")) } else { None }
     " " =>
       if n >= 2 && last_is(" ") {
+        // Only after a letter, a digit, a closing bracket or a closing
+        // quote: "Hello! " and "Wait… " keep their two spaces.
         let prev = before.unsafe_substring(start=n - 2, end=n - 1)
-        if prev != " " && prev != "." && prev != "。" {
+        let word = prev.iter().all(
+          ch =>
+            ch.is_ascii_alphabetic() ||
+            ch.is_ascii_digit() ||
+            (ch.to_int() > 127 && ch.to_int() != 0x2026),
+        )
+        if word ||
+          prev == ")" ||
+          prev == "]" ||
+          prev == "}" ||
+          prev == "”" ||
+          prev == "’" ||
+          prev == "»" ||
+          prev == "›" {
+
           Some((1, ". "))
         } else {
           None
@@ -117,17 +133,43 @@ pub fn smart_punctuate(
 
 ///|
 /// Turn smart punctuation on for this buffer with `quotes`, or off with
-/// `None`. It applies to typed characters only: not during a composition,
-/// not to pasted or programmatic text, and the buffer keeps its history so
-/// that the first undo takes back the replacement and shows the character
-/// as typed. Callers do not enable it for code or secret fields (secret
-/// fields use `SecretBuffer`, which never sees this).
+/// `None`, through the same hook as `TextBuffer::set_replacements` (the
+/// two share one slot, so the last call wins). It applies to typed
+/// characters only: not during a composition, not to pasted or
+/// programmatic text, and only when the field's filter and length limit
+/// admit the replacement. The replacement is one history step of its
+/// own, so an undo takes it back first. Callers do not enable it for
+/// code or secret fields (secret fields use `SecretBuffer`, which never
+/// sees this).
 pub fn TextBuffer::set_smart_punctuation(
   self : TextBuffer,
   quotes : SmartQuotes?,
 ) -> Unit {
-  self.smart = quotes
-  if quotes is Some(_) {
-    self.keep_history()
+  guard quotes is Some(quotes) else {
+    self.shortcut = None
+    return
   }
+  self.keep_history()
+  self.shortcut = Some((field, end, typed) => {
+    guard typed.length() == 1 else { return None }
+    let source = field.state.text
+    guard end <= source.length() else { return None }
+    let before = source.unsafe_substring(start=0, end=end)
+    guard smart_punctuate(before, typed, quotes) is Some((back, replacement)) else {
+      return None
+    }
+    let from = end - back
+    if !field.multiline &&
+      @engine.sanitize_single_line(replacement) != replacement {
+      return None
+    }
+    let plan = field.plan(from, end, replacement, false)
+    if plan.kept != replacement {
+      return None
+    }
+    if field.history is Some(h) {
+      h.stack = h.stack.checkpoint()
+    }
+    Some((from, plan))
+  })
 }

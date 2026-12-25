@@ -958,106 +958,101 @@ pub fn Scene::apply_scroll(
   dy_pt : Float,
 ) -> Bool {
   if phase is Cancelled {
-    self.precise_settle_slot = -1
-    self.precise_settle_deadline_ns = 0UL
-    self.os_momentum_active = false
-    self.inertia_vx = 0.0
-    self.inertia_vy = 0.0
-    self.inertia_target = StableId::invalid()
-    self.flush_other_scroll_settled(-1)
+    self.settle_scroll(now_ns, phase, Ended, precise, false, 0.0, 0.0)
     let _ = self.refresh_hover()
     return false
   }
 
   let slot = self.wheel_target(x_pt, y_pt, dx_pt, dy_pt)
   let moved = self.scroll_by_wheel(slot, dx_pt, dy_pt)
+  self.settle_scroll(
+    now_ns, phase, momentum_phase, precise, moved, dx_pt, dy_pt,
+  )
+  let _ = self.refresh_hover()
+  moved
+}
 
-  // Determine the single active owner (if any) responsible for settling after this event.
-  // Every other slot with `scroll_pending_settle == true` is flushed immediately at exit.
+///|
+fn Scene::stop_inertia(self : Scene) -> Unit {
+  self.inertia_vx = 0.0
+  self.inertia_vy = 0.0
+  self.inertia_target = StableId::invalid()
+}
+
+///|
+/// Names the one owner a scroll event leaves, if any, and settles every other container. `moved` says
+/// whether the event moved what it scrolled, by the distances in the points of that. A cancelled
+/// scroll settles as momentum does at its end.
+fn Scene::settle_scroll(
+  self : Scene,
+  now_ns : UInt64,
+  phase : ScrollPhase,
+  momentum_phase : MomentumPhase,
+  precise : Bool,
+  moved : Bool,
+  dx_pt : Float,
+  dy_pt : Float,
+) -> Unit {
+  self.precise_settle_slot = -1
+  self.precise_settle_deadline_ns = 0UL
+  self.os_momentum_active = momentum_phase is (Began | Changed)
   // A gesture belongs to what it scrolled last: an event that ends it has no direction, so what is
   // under the pointer does not say.
   let last_slot = self.last_scrolled_slot
-  let mut owner_slot = -1
-  match momentum_phase {
+  let owner_slot = match momentum_phase {
     Began | Changed => {
-      self.precise_settle_slot = -1
-      self.precise_settle_deadline_ns = 0UL
-      self.os_momentum_active = true
-      self.inertia_vx = 0.0
-      self.inertia_vy = 0.0
-      self.inertia_target = StableId::invalid()
-      owner_slot = last_slot
+      self.stop_inertia()
+      last_slot
     }
     Ended => {
-      self.precise_settle_slot = -1
-      self.precise_settle_deadline_ns = 0UL
-      self.os_momentum_active = false
-      self.inertia_vx = 0.0
-      self.inertia_vy = 0.0
-      self.inertia_target = StableId::invalid()
-      owner_slot = -1 // Momentum ended: flush all pending containers immediately
+      self.stop_inertia()
+      -1
     }
-    None => {
-      self.os_momentum_active = false
-      if precise {
-        self.inertia_vx = 0.0
-        self.inertia_vy = 0.0
-        self.inertia_target = StableId::invalid()
-        if phase is Began || phase is Changed {
-          // Active trackpad finger drag (will terminate with Ended or Cancelled)
-          self.precise_settle_slot = -1
-          self.precise_settle_deadline_ns = 0UL
-          owner_slot = last_slot
-          // Either trackpad finger-lift (`Ended`) OR phaseless pixel-unit mouse wheel (`None`,
-          // e.g. kCGScrollEventUnitPixel with no trailing Ended): arm/renew the 32ms grace timer
-          // so flick momentum cancels it cleanly and phaseless pixel scrolling settles once idle.
-        } else if last_slot >= 0 &&
-          last_slot < self.scroll_pending_settle.length() &&
-          self.scroll_pending_settle[last_slot] {
-          self.precise_settle_slot = last_slot
-          self.precise_settle_deadline_ns = now_ns + precise_settle_grace_ns
-          owner_slot = last_slot
-        } else {
-          self.precise_settle_slot = -1
-          self.precise_settle_deadline_ns = 0UL
-          owner_slot = -1
-        }
+    None if precise => {
+      self.stop_inertia()
+      if phase is (Began | Changed) {
+        // Active trackpad finger drag (will terminate with Ended or Cancelled)
+        last_slot
+      } else if last_slot >= 0 &&
+        last_slot < self.scroll_pending_settle.length() &&
+        self.scroll_pending_settle[last_slot] {
+        // Either trackpad finger-lift (`Ended`) OR phaseless pixel-unit mouse wheel (`None`,
+        // e.g. kCGScrollEventUnitPixel with no trailing Ended): arm/renew the 32ms grace timer
+        // so flick momentum cancels it cleanly and phaseless pixel scrolling settles once idle.
+        self.precise_settle_slot = last_slot
+        self.precise_settle_deadline_ns = now_ns + precise_settle_grace_ns
+        last_slot
       } else {
-        // Discrete mouse wheel (never an OS trackpad momentum continuation)
-        self.precise_settle_slot = -1
-        self.precise_settle_deadline_ns = 0UL
-        if moved {
-          let vx = @nb.sanitize_float(dx_pt) * (8.0 : Float)
-          let vy = @nb.sanitize_float(dy_pt) * (8.0 : Float)
-          if vx.abs() >= (0.5 : Float) || vy.abs() >= (0.5 : Float) {
-            self.inertia_target = {
-              idx: last_slot,
-              gen: self.slot_gen[last_slot],
-            }
-            self.inertia_vx = vx
-            self.inertia_vy = vy
-            self.inertia_last_ns = now_ns
-            owner_slot = last_slot
-          } else {
-            self.inertia_vx = 0.0
-            self.inertia_vy = 0.0
-            self.inertia_target = StableId::invalid()
-            owner_slot = -1
-          }
-        } else if self.has_active_scroll_inertia() {
-          owner_slot = self.inertia_target.idx
-        } else {
-          // Zero-delta discrete wheel (e.g. already at scroll boundary) with no active inertia:
-          // do not strand any previously pending container — flush immediately!
-          owner_slot = -1
-        }
+        -1
       }
     }
+    // Discrete mouse wheel (never an OS trackpad momentum continuation)
+    None =>
+      if moved {
+        let vx = @nb.sanitize_float(dx_pt) * (8.0 : Float)
+        let vy = @nb.sanitize_float(dy_pt) * (8.0 : Float)
+        if vx.abs() >= (0.5 : Float) || vy.abs() >= (0.5 : Float) {
+          self.inertia_target = {
+            idx: last_slot,
+            gen: self.slot_gen[last_slot],
+          }
+          self.inertia_vx = vx
+          self.inertia_vy = vy
+          self.inertia_last_ns = now_ns
+          last_slot
+        } else {
+          self.stop_inertia()
+          -1
+        }
+      } else if self.has_active_scroll_inertia() {
+        self.inertia_target.idx
+      } else {
+        // Zero-delta discrete wheel (e.g. already at scroll boundary) with no active inertia:
+        // do not strand any previously pending container — flush immediately!
+        -1
+      }
   }
-
   self.flush_other_scroll_settled(owner_slot)
-  let _ = self.refresh_hover()
-  moved
 }
 
 ///|
@@ -1107,9 +1102,7 @@ pub fn Scene::tick_scroll_inertia(self : Scene, now_ns : UInt64) -> Bool {
     }
   }
   if !self.has_active_scroll_inertia() {
-    self.inertia_vx = 0.0
-    self.inertia_vy = 0.0
-    self.inertia_target = StableId::invalid()
+    self.stop_inertia()
     return false
   }
   let dt_ns = if now_ns > self.inertia_last_ns {
@@ -1133,9 +1126,7 @@ pub fn Scene::tick_scroll_inertia(self : Scene, now_ns : UInt64) -> Bool {
   self.inertia_vx = self.inertia_vx * damp
   self.inertia_vy = self.inertia_vy * damp
   if !moved || !self.has_active_scroll_inertia() {
-    self.inertia_vx = 0.0
-    self.inertia_vy = 0.0
-    self.inertia_target = StableId::invalid()
+    self.stop_inertia()
     self.flush_scroll_settled(target_slot)
     let _ = self.refresh_hover()
     false
@@ -1303,9 +1294,7 @@ pub fn Scene::apply_scroll_request(
   let new_y = sanitize_double(target_y_pt).clamp(min=0.0, max=max_sy)
   // Interrupt inertia & pending settle on this container
   if self.inertia_target == id {
-    self.inertia_vx = 0.0
-    self.inertia_vy = 0.0
-    self.inertia_target = StableId::invalid()
+    self.stop_inertia()
   }
   if self.precise_settle_slot == slot {
     self.precise_settle_slot = -1

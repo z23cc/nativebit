@@ -116,13 +116,7 @@ pub fn Scene::apply_scroll_ext(
   target? : StableId,
 ) -> Bool {
   if phase is Cancelled {
-    self.precise_settle_slot = -1
-    self.precise_settle_deadline_ns = 0UL
-    self.os_momentum_active = false
-    self.inertia_vx = 0.0
-    self.inertia_vy = 0.0
-    self.inertia_target = StableId::invalid()
-    self.flush_other_scroll_settled(-1)
+    self.settle_scroll(now_ns, phase, Ended, precise, false, 0.0, 0.0)
     let _ = self.refresh_hover_ext()
     return false
   }
@@ -144,80 +138,9 @@ pub fn Scene::apply_scroll_ext(
     None => (dx_pt, dy_pt)
   }
   let moved = self.scroll_by_wheel(slot, dx_pt, dy_pt)
-
-  let last_slot = self.last_scrolled_slot
-  let mut owner_slot = -1
-  match momentum_phase {
-    Began | Changed => {
-      self.precise_settle_slot = -1
-      self.precise_settle_deadline_ns = 0UL
-      self.os_momentum_active = true
-      self.inertia_vx = 0.0
-      self.inertia_vy = 0.0
-      self.inertia_target = StableId::invalid()
-      owner_slot = last_slot
-    }
-    Ended => {
-      self.precise_settle_slot = -1
-      self.precise_settle_deadline_ns = 0UL
-      self.os_momentum_active = false
-      self.inertia_vx = 0.0
-      self.inertia_vy = 0.0
-      self.inertia_target = StableId::invalid()
-      owner_slot = -1
-    }
-    None => {
-      self.os_momentum_active = false
-      if precise {
-        self.inertia_vx = 0.0
-        self.inertia_vy = 0.0
-        self.inertia_target = StableId::invalid()
-        if phase is Began || phase is Changed {
-          self.precise_settle_slot = -1
-          self.precise_settle_deadline_ns = 0UL
-          owner_slot = last_slot
-        } else if last_slot >= 0 &&
-          last_slot < self.scroll_pending_settle.length() &&
-          self.scroll_pending_settle[last_slot] {
-          self.precise_settle_slot = last_slot
-          self.precise_settle_deadline_ns = now_ns + precise_settle_grace_ns
-          owner_slot = last_slot
-        } else {
-          self.precise_settle_slot = -1
-          self.precise_settle_deadline_ns = 0UL
-          owner_slot = -1
-        }
-      } else {
-        self.precise_settle_slot = -1
-        self.precise_settle_deadline_ns = 0UL
-        if moved {
-          let vx = @nb.sanitize_float(dx_pt) * (8.0 : Float)
-          let vy = @nb.sanitize_float(dy_pt) * (8.0 : Float)
-          if vx.abs() >= (0.5 : Float) || vy.abs() >= (0.5 : Float) {
-            self.inertia_target = {
-              idx: last_slot,
-              gen: self.slot_gen[last_slot],
-            }
-            self.inertia_vx = vx
-            self.inertia_vy = vy
-            self.inertia_last_ns = now_ns
-            owner_slot = last_slot
-          } else {
-            self.inertia_vx = 0.0
-            self.inertia_vy = 0.0
-            self.inertia_target = StableId::invalid()
-            owner_slot = -1
-          }
-        } else if self.has_active_scroll_inertia() {
-          owner_slot = self.inertia_target.idx
-        } else {
-          owner_slot = -1
-        }
-      }
-    }
-  }
-
-  self.flush_other_scroll_settled(owner_slot)
+  self.settle_scroll(
+    now_ns, phase, momentum_phase, precise, moved, dx_pt, dy_pt,
+  )
   let _ = self.refresh_hover_ext()
   moved
 }

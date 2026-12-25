@@ -219,6 +219,129 @@ test "a document that is read starts with closed details, which open" {
 }
 
 ///|
+test "each way to close details shows the caret that moves to the summary" {
+  for way in 0..<3 {
+    let page = RichPage(
+      "<details>\n\n\{grid_text(2, 8)}\n\nbody\n\n</details>\n\ntail",
+    )
+    let { editor, driver, .. } = page
+    page.click((16, 1))
+    let (x, y) = page.point((0, 0))
+    ignore(driver.push_scroll(x + 5.0, y, 360.0, 0.0))
+    page.frame()
+    assert_true(page.lefts(0)[0].1 < -200.0)
+    match way {
+      0 => page.host_key(@engine.vk_return, driver.primary_mod())
+      1 => {
+        driver.push_pointer(x - 25.0, y, Down)
+        driver.push_pointer(x - 25.0, y, Up)
+      }
+      _ => {
+        assert_true(driver.encode_ax_publish_packet_v7(1U) is Some(_))
+        driver.ax_published()
+        let arrow = driver
+          .scene()
+          .hit_test_accepted(x - 25.0, y, require_action=true)
+        let packed = (arrow.gen.to_uint64() << 32) | arrow.idx.to_uint64()
+        assert_true(driver.push_ax_action_packed(1, packed))
+      }
+    }
+    page.frame()
+    page.frame()
+    guard editor.doc.block(0).unwrap().levels[0] is Fold(id) else {
+      fail("no details")
+    }
+    assert_true(editor.layer.is_closed(id), msg="way \{way}")
+    assert_eq(editor.spot(), "0,0|4")
+    let x = page.caret_x()
+    assert_true(x >= 16.0 && x <= 464.0, msg="way \{way}: \{x}")
+  }
+  // A caret elsewhere stays, and so does what is in sight.
+  let page = RichPage(details_text + "\n\nmore".repeat(60), height=200.0)
+  page.editor.pick((64, 1), (64, 1))
+  page.frame()
+  page.arrow(1)
+  page.frame()
+  assert_eq(page.editor.spot(), "#64|1")
+  assert_true(page.seen().has_prefix("ab ▸sum cd more"))
+}
+
+///|
+test "details that nothing brings back are forgotten" {
+  let page = RichPage(
+    "alpha\n\nbeta\n\n<details><summary>s</summary>in</details>\n\n| c |\n|---|",
+  )
+  let { editor, .. } = page
+  let layer = editor.layer
+  let make = () => {
+    editor.pick((0, 0), (1, 4))
+    assert_true(editor.run(ToggleDetails))
+    editor.turn(editor.details_here().unwrap())
+  }
+  let mut most = 0
+  for _ in 0..<50 {
+    make()
+    most = most.max(layer.turned.length())
+    assert_true(editor.undo())
+  }
+  assert_true(most <= 2, msg="\{most}")
+  // Another step, and the last ones cannot come back. Text in a cell does not pay for finding out.
+  guard editor.doc.block(4) is Some({ body: Table(table), .. }) else {
+    fail("no table")
+  }
+  let cell : @richdoc.Pos = { text: table.cell(0, 0), offset: 1, }
+  editor.doc.select(cell, cell)
+  editor.change(doc => doc.insert("x", at_ms=0UL)) |> ignore
+  assert_eq(layer.turned.length(), most)
+  // After the next change of blocks nothing is looked for any more.
+  editor.pick((0, 0), (0, 0))
+  assert_true(editor.run(Enter))
+  assert_true(!layer.may_hide())
+  // With others that stay closed.
+  guard editor.doc.block(3).unwrap().levels[0] is Fold(id) else {
+    fail("no details")
+  }
+  editor.turn(id)
+  for _ in 0..<50 {
+    make()
+    assert_true(editor.undo())
+  }
+  assert_true(layer.turned.length() <= 3 && layer.is_closed(id))
+  // Those that an undo brings back are as they were.
+  let page = RichPage("a\n\n\{details_text}")
+  page.arrow(2)
+  page.editor.pick((0, 0), (5, 1))
+  page.type_text("x")
+  assert_eq(page.seen(), "xd")
+  assert_true(page.editor.run(Enter))
+  assert_true(page.editor.undo() && page.editor.undo())
+  page.frame()
+  assert_eq(page.seen(), "a ab ▸sum cd")
+}
+
+///|
+test "text behind details that are pasted into it shows when they close" {
+  let source = rich("<details><summary>Title</summary>Body</details>")
+  source.pick((0, 0), (1, 4))
+  let slice = source.doc.copy()
+  for by_html in [false, true] {
+    let page = RichPage("abcd")
+    let { editor, .. } = page
+    page.click((0, 2))
+    if by_html {
+      let html = @richdoc.write_html(slice)
+      editor.paste({ text: "Title\nBody", html, }, false)
+    } else {
+      assert_true(editor.run(Paste(slice)))
+    }
+    page.frame()
+    assert_eq(page.seen(), "ab ▾Title  Body cd")
+    page.arrow(1)
+    assert_eq(page.seen(), "ab ▸Title cd")
+  }
+}
+
+///|
 test "a screen reader has a button that says whether details are open" {
   let page = RichPage("\{details_text}\n\n<details>\n\n---\n\n</details>")
   let { driver, .. } = page

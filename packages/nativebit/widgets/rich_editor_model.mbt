@@ -294,6 +294,7 @@ fn RichEditor::turn(self : RichEditor, id : UInt64) -> Unit {
   guard !self.is_held() else { return }
   let { doc, layer, .. } = self
   let ends = self.end_blocks()
+  let was = doc.selection()
   layer.turn(id)
   if layer.is_closed(id) {
     for run in doc.hidden(one => one == id) {
@@ -310,6 +311,9 @@ fn RichEditor::turn(self : RichEditor, id : UInt64) -> Unit {
     }
   }
   self.show(None, self.host.follow([]))
+  if doc.selection() != was {
+    self.reveal()
+  }
 }
 
 ///|

@@ -100,8 +100,11 @@ fn TextView::fragment(self : TextView) -> @richdoc.Slice? {
   let folds : Map[Int32, @richdoc.Level] = Map([])
   for r in rows.locate(first).0..<=rows.locate(last).0 {
     let row = rows.rows[r]
-    around = rows.levels_for(r, around)
     let start = rows.starts[r]
+    if row.body is Disclosure(_, _, _) && start == last && b == 0 {
+      break
+    }
+    around = rows.levels_for(r, around)
     let depth = row.folds.length()
     if row.body is Disclosure(_, _, _) &&
       (start > first || (a == 0 && start < last)) {

@@ -41,13 +41,20 @@ fn RichLayer::RichLayer(doc : @richdoc.Editor) -> RichLayer {
 }
 
 ///|
-/// Finds all spans.
-fn RichLayer::scan(self : RichLayer) -> Unit {
+/// Finds all spans. `forgets` also looks through what undo and redo have, which may be long.
+fn RichLayer::scan(self : RichLayer, forgets~ : Bool = false) -> Unit {
   let { doc, .. } = self
+  let mut stands = false
   let hidden = if self.may_hide() {
-    doc.hidden(id => self.is_closed(id))
+    doc.hidden(id => {
+      stands = stands || self.turned.contains(id)
+      self.is_closed(id)
+    })
   } else {
     []
+  }
+  if forgets && !stands {
+    self.forget()
   }
   self.spans = []
   let mut row = 0
@@ -87,11 +94,22 @@ fn RichLayer::is_closed(self : RichLayer, id : UInt64) -> Bool {
 }
 
 ///|
+/// Drops the details that no undo and no redo can bring back.
+fn RichLayer::forget(self : RichLayer) -> Unit {
+  if !self.turned.is_empty() {
+    for id in self.doc.lost(self.turned.keys()) {
+      self.turned.remove(id)
+    }
+  }
+}
+
+///|
 /// Opens or closes details. The rows are as before until `follow`.
 fn RichLayer::turn(self : RichLayer, id : UInt64) -> Unit {
   if !self.may_hide() {
     self.names = self.all_names()
   }
+  self.forget()
   if self.turned.contains(id) {
     self.turned.remove(id)
   } else {
@@ -298,9 +316,9 @@ fn RichLayer::follow(
   }
   guard update is Some(update) else { return [] }
   if self.may_hide() {
+    let is_text = update.splices.is_empty() && update.context is None
     // Text in a block that stays what it is moves nothing.
-    let is_quiet = update.splices.is_empty() &&
-      update.context is None &&
+    let is_quiet = is_text &&
       update.changed
       .iter()
       .all(id => {
@@ -308,7 +326,7 @@ fn RichLayer::follow(
         !(doc.block(i) is Some({ body: Table(_), .. })) &&
         !(self.last(span => span.at <= i) is Some(span) && span.at == i)
       })
-    return if is_quiet { [] } else { self.follow_all() }
+    return if is_quiet { [] } else { self.follow_all(forgets=!is_text) }
   }
   // The blocks that are tables or came: as many rows as they have here.
   let mut marks : Array[(Int32, @richdoc.Table?)] = self.spans.map(span => {
@@ -362,9 +380,12 @@ fn RichLayer::follow(
 
 ///|
 /// Finds all spans again. One splice, from the first row that is another one to the last.
-fn RichLayer::follow_all(self : RichLayer) -> Array[(Int32, Int32, Int32)] {
+fn RichLayer::follow_all(
+  self : RichLayer,
+  forgets~ : Bool = false,
+) -> Array[(Int32, Int32, Int32)] {
   let was = self.names
-  self.scan()
+  self.scan(forgets~)
   let now = self.all_names()
   self.names = if self.may_hide() { now } else { [] }
   self.is_stale = false

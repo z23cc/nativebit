@@ -850,6 +850,11 @@ test "export keeps the details whose summary is selected" {
   // It ends in a summary.
   select(3, 0, 4, 2)
   assert_eq(shape(), "-:Body -0:In")
+  // Nothing of a summary that it stops before.
+  select(2, 0, 4, 0)
+  assert_eq(shape(), "-0:Outer -0:Body")
+  select(5, 0, 7, 0)
+  assert_eq(shape(), "->:Deep -:Behind")
   // A summary alone is text.
   select(4, 0, 4, 5)
   assert_eq(shape(), "-:Inner")

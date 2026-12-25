@@ -863,7 +863,7 @@ fn[H : HostPass] Scene::encode_node_ext(
   } else {
     None
   }
-  if outline is Some({ quad, inside: false, }) {
+  if outline is Some(quad) && rp.outline_reach() > 0 {
     let start = enc.begin_curve(curve)
     enc.push_clipped_quad(quad, eff_opacity, clip)
     enc.end_curve(sidecar, start, curve)
@@ -1049,7 +1049,7 @@ fn[H : HostPass] Scene::encode_node_ext(
       )
     }
   }
-  if outline is Some({ quad, inside: true, }) {
+  if outline is Some(quad) && rp.outline_reach() <= 0 {
     let start = enc.begin_curve(curve)
     enc.push_clipped_quad(quad, eff_opacity, child_clip)
     enc.end_curve(sidecar, start, curve)

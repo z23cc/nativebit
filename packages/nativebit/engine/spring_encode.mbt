@@ -99,10 +99,11 @@ pub fn Scene::encode_presented(
 }
 
 ///|
-/// The outline of a node, drawn before what is in the node, or over that when it is `inside`.
-priv struct OutlineBox {
-  quad : NbQuad
-  inside : Bool
+/// How far the outer edge of the outline is from the box, in points. An outline that does not reach
+/// out of the box is drawn over what is in the node, any other before that.
+fn PaintProps::outline_reach(self : PaintProps) -> Float {
+  @nb.sanitize_float(self.outline_offset_pt) +
+  max_f(0.0, @nb.sanitize_float(self.outline_width_pt))
 }
 
 ///|
@@ -115,12 +116,12 @@ fn PaintProps::outline_box(
   w : Double,
   h : Double,
   scale : Float,
-) -> OutlineBox? {
+) -> NbQuad? {
   let width = max_f(0.0, @nb.sanitize_float(self.outline_width_pt))
   guard width > 0.0 && self.outline_color.a() > 0 && w > 0.0 && h > 0.0 else {
     return None
   }
-  let grow = @nb.sanitize_float(self.outline_offset_pt) + width
+  let grow = self.outline_reach()
   let d = grow.to_double()
   let (x, y, w, h) = m.map_rect_d(x - d, y - d, w + d * 2.0, h + d * 2.0)
   let scale_d = scale.to_double()
@@ -138,24 +139,21 @@ fn PaintProps::outline_box(
     }
   }
   Some({
-    quad: {
-      x: Float::from_double(x0.to_double()),
-      y: Float::from_double(y0.to_double()),
-      w: Float::from_double((if x1 > x0 { x1 - x0 } else { 0L }).to_double()),
-      h: Float::from_double((if y1 > y0 { y1 - y0 } else { 0L }).to_double()),
-      r_tl: corner(self.radius.tl),
-      r_tr: corner(self.radius.tr),
-      r_br: corner(self.radius.br),
-      r_bl: corner(self.radius.bl),
-      fill: @nb.Color::transparent(),
-      border: self.outline_color,
-      border_width: width * zoom * scale,
-      shadow_blur: 0.0,
-      shadow: @nb.Color::transparent(),
-      shadow_offset_y: 0.0,
-      shadow_offset_x: 0.0,
-    },
-    inside: grow <= 0,
+    x: Float::from_double(x0.to_double()),
+    y: Float::from_double(y0.to_double()),
+    w: Float::from_double((if x1 > x0 { x1 - x0 } else { 0L }).to_double()),
+    h: Float::from_double((if y1 > y0 { y1 - y0 } else { 0L }).to_double()),
+    r_tl: corner(self.radius.tl),
+    r_tr: corner(self.radius.tr),
+    r_br: corner(self.radius.br),
+    r_bl: corner(self.radius.bl),
+    fill: @nb.Color::transparent(),
+    border: self.outline_color,
+    border_width: width * zoom * scale,
+    shadow_blur: 0.0,
+    shadow: @nb.Color::transparent(),
+    shadow_offset_y: 0.0,
+    shadow_offset_x: 0.0,
   })
 }
 
@@ -323,7 +321,7 @@ fn Scene::encode_node_presented(
   } else {
     None
   }
-  if outline is Some({ quad, inside: false, }) {
+  if outline is Some(quad) && rp.outline_reach() > 0 {
     enc.push_clipped_quad(quad, eff_opacity, clip)
   }
 
@@ -407,7 +405,7 @@ fn Scene::encode_node_presented(
     }
   }
 
-  if outline is Some({ quad, inside: true, }) {
+  if outline is Some(quad) && rp.outline_reach() <= 0 {
     enc.push_clipped_quad(quad, eff_opacity, child_clip)
   }
   if clipped {

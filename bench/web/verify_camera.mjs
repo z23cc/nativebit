@@ -15,7 +15,8 @@ try {
   for (const type of engines) {
     if (type.name() !== "chromium") continue;
     const browser = await type.launch({headless:true,args:[
-      "--use-fake-device-for-media-stream","--use-fake-ui-for-media-stream"
+      "--use-fake-device-for-media-stream","--use-fake-ui-for-media-stream",
+      "--auto-select-desktop-capture-source=Entire screen"
     ]});
     try {
       const page = await browser.newPage();
@@ -72,12 +73,54 @@ try {
         await until(()=>video.imports.frames_poll(writer));
         check(video.imports.frames_place(writer,1,1));
         check(canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data.some((v,i)=>i%4!==3 && v>50));
+        // Screen-only hosts must never enumerate cameras or call getUserMedia.
+        let display, constraints;
+        const screen = connectCamera(context,video,{
+          async getDisplayMedia(options) {
+            constraints=options;
+            display=await navigator.mediaDevices.getDisplayMedia(options);
+            return display;
+          }
+        });
+        const share=screen.imports, session=share.screen_watch();
+        check(session && !constraints && !share.camera_read(session,0));
+        share.screen_pick(session,320,15,0);
+        await until(()=>share.camera_read(session,0)>=3);
+        const state=share.camera_read(session,0);
+        if (state!==3) throw Error("screen state "+state);
+        check(!constraints.audio && constraints.video.cursor==="never" && constraints.video.frameRate.max===15);
+        const w=share.camera_read(session,1), h=share.camera_read(session,2);
+        check(w>0 && h>0 && w<=320 && h<=320);
+        const target=video.imports.frames_new(w,h);
+        share.camera_attach(session,target);
+        await until(()=>video.imports.frames_poll(target));
+        check(video.imports.frames_place(target,1,1));
+        const track=display.getVideoTracks()[0];
+        track.dispatchEvent(new Event("ended"));
+        check(share.camera_read(session,0)===4 && track.readyState==="ended");
+        check(!video.imports.frames_poll(target));
+        video.imports.frames_close(target);
+        screen.dispose();
+        let pending;
+        const denied=connectCamera(context,video,{
+          getDisplayMedia:()=>new Promise((ok,no)=>pending={ok,no})
+        }).imports, sid=denied.screen_watch();
+        denied.screen_pick(sid,160,15,1);
+        pending.no(new DOMException("denied","NotAllowedError"));
+        await until(()=>denied.camera_read(sid,0)===6);
+        denied.screen_pick(sid,160,15,1);
+        denied.camera_stop(sid);
+        pending.ok({getTracks:()=>[{stop(){closes++}}]});
+        await until(()=>closes===2);
+        check(denied.camera_read(sid,0)===4);
+        denied.camera_close(sid);
         Object.defineProperty(document,"hidden",{value:true});
         document.dispatchEvent(new Event("visibilitychange"));
         check(api.camera_read(c,0)===5);
         camera.dispose();
         video.dispose();
       });
+      console.log("CHROMIUM_SCREEN_PASS");
       console.log("CHROMIUM_FAKE_CAMERA_PASS");
     } finally { await browser.close(); }
   }

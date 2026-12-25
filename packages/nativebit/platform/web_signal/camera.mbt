@@ -55,3 +55,35 @@ pub fn web_camera() -> @signal.CameraPort {
     },
   }
 }
+
+///|
+fn screen_watch() -> Int32 = "host" "screen_watch"
+
+///|
+fn screen_pick(id : Int32, side : Int32, rate : Int32, cursor : Int32) = "host" "screen_pick"
+
+///|
+pub fn web_screen() -> @signal.ScreenPort {
+  {
+    watch: (_, _) => {
+      let c = screen_watch()
+      guard c != 0 else { return None }
+      let live = Ref(true)
+      Some({
+        pick: (side, rate, cursor) => {
+          screen_pick(c, side, rate, if cursor { 1 } else { 0 })
+        },
+        changed: () => camera_changed(c) != 0,
+        read: i => camera_read(c, i),
+        source: (w, h) => {
+          web_frames(w, h, f => if live.val { camera_attach(c, f) })
+        },
+        stop: () => camera_stop(c),
+        close: () => {
+          live.val = false
+          camera_close(c)
+        },
+      })
+    },
+  }
+}

@@ -1,4 +1,4 @@
-// Installed explicitly by camera apps. No device or permission request at setup.
+// Installed explicitly by camera and screen apps. No device or permission request at setup.
 export function connectCamera(context, video, media = navigator.mediaDevices) {
   const doc = context.canvas.ownerDocument;
   const sessions = new Map();
@@ -35,21 +35,25 @@ export function connectCamera(context, video, media = navigator.mediaDevices) {
     s.writer = 0;
     notify(s, status);
   }
-  async function open(id, device, width, height, frameRate, hide) {
+  async function open(id, device, width, height, frameRate, hide, cursor) {
     const s = sessions.get(id);
     stop(s, 1);
     s.hide = hide;
     if (hide && doc.hidden) return stop(s, 5);
     const turn = s.turn;
     try {
-      const stream = await media.getUserMedia({video:{
+      const stream = s.screen ? await media.getDisplayMedia({
+        video: { cursor: cursor ? "always" : "never", frameRate: { max: frameRate },
+          width: { max: width }, height: { max: height } }, audio: false,
+      }) : await media.getUserMedia({video:{
         deviceId: device ? {exact:device} : undefined, width, height, frameRate
       }, audio:false});
       if (turn !== s.turn) return stream.getTracks().forEach(t => t.stop());
       s.stream = stream;
       const track = stream.getVideoTracks()[0];
-      track.onended = () => { if (s.turn === turn) stop(s, 7); };
-      refresh(s);
+      track.onended = () => { if (s.turn === turn) stop(s, s.screen ? 4 : 7); };
+      if (track.readyState === "ended") return stop(s, s.screen ? 4 : 7);
+      if (!s.screen) refresh(s);
       notify(s, 2);
       s.timer = setTimeout(() => { if (s.turn === turn) stop(s, 11); }, 8000);
       const el = s.video = doc.createElement("video");
@@ -59,15 +63,18 @@ export function connectCamera(context, video, media = navigator.mediaDevices) {
       if (s.turn !== turn) return;
       function next() {
         if (s.turn !== turn) return;
-        const w = el.videoWidth, h = el.videoHeight;
+        const scale = s.screen ? Math.min(1, width / el.videoWidth, height / el.videoHeight) : 1;
+        const w = el.videoWidth && Math.max(1, Math.round(el.videoWidth * scale));
+        const h = el.videoHeight && Math.max(1, Math.round(el.videoHeight * scale));
         if (w && h) {
           if (s.state !== 3 || w !== s.w || h !== s.h) {
             clearTimeout(s.timer);
+            if (s.writer) video.capture(s.writer, null);
             s.writer = 0;
             s.w = w; s.h = h; s.rate = Math.round(track.getSettings().frameRate || 0);
             notify(s, 3);
           }
-          if (s.writer) video.capture(s.writer, el);
+          if (s.writer) video.capture(s.writer, el, s.screen);
         }
         if (el.requestVideoFrameCallback) s.callback = el.requestVideoFrameCallback(next);
         else s.callback = requestAnimationFrame(next);
@@ -84,12 +91,20 @@ export function connectCamera(context, video, media = navigator.mediaDevices) {
     stop(s, 4);
     ++s.list;
     clearInterval(s.refreshTimer);
-    media.removeEventListener("devicechange", s.refresh);
-    doc.removeEventListener("visibilitychange", s.visibility);
+    if (!s.screen) media.removeEventListener("devicechange", s.refresh);
+    if (!s.screen) doc.removeEventListener("visibilitychange", s.visibility);
     sessions.delete(id);
   }
   return {
     imports: {
+      screen_watch() {
+        if (!media?.getDisplayMedia) return 0;
+        sessions.set(++serial, {screen:true, state:0, list:0, turn:0, names:[]});
+        return serial;
+      },
+      screen_pick(id, side, rate, cursor) {
+        if (sessions.get(id)?.screen) void open(id, "", side, side, rate, false, cursor);
+      },
       camera_watch() {
         if (!media?.getUserMedia || !media.enumerateDevices) return 0;
         const s = {state:0, list:0, turn:0, names:[]};
@@ -110,7 +125,11 @@ export function connectCamera(context, video, media = navigator.mediaDevices) {
         return [s.state, s.w, s.h, s.rate, s.names.length/2][i] || 0;
       },
       camera_text: (id,i) => sessions.get(id).names[i] ?? "",
-      camera_attach(id, writer) { sessions.get(id).writer = writer; },
+      camera_attach(id, writer) {
+        const s = sessions.get(id);
+        s.writer = writer;
+        if (s.screen && s.state === 3) video.capture(writer, s.video, true);
+      },
       camera_stop(id) { stop(sessions.get(id), 4); },
       camera_close: close,
     },

@@ -118,12 +118,13 @@ export function connectVideo(context) {
     return id;
   }
 
-  function blit(sid, gen, image) {
+  function blit(sid, gen, image, size) {
     return context.renderer.writeSurface(sid, gen, target => {
       target.save();
       try {
         target.globalCompositeOperation = "copy";
-        target.drawImage(image, 0, 0);
+        if (size) target.drawImage(image, 0, 0, size.width, size.height);
+        else target.drawImage(image, 0, 0);
       } finally {
         target.restore();
       }
@@ -152,10 +153,10 @@ export function connectVideo(context) {
   }
   return {
     offer,
-    capture(id, element) {
+    capture(id, element, scale = false) {
       const f = writers.get(id);
       if (f && !element) { f.image = null; return; }
-      if (!f || element.videoWidth !== f.width || element.videoHeight !== f.height) return;
+      if (!f || (!scale && (element.videoWidth !== f.width || element.videoHeight !== f.height))) return;
       if (!f.image) context.wake();
       f.image = element;
     },
@@ -169,7 +170,7 @@ export function connectVideo(context) {
       frames_poll: id => +!!writers.get(id)?.image,
       frames_place(id, sid, gen) {
         const f = writers.get(id);
-        if (!f?.image || !blit(sid, gen, f.image)) return 0;
+        if (!f?.image || !blit(sid, gen, f.image, f)) return 0;
         f.image.close?.();
         f.image = null;
         return 1;

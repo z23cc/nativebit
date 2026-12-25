@@ -33,6 +33,8 @@ pub fn web_frames(Int32, Int32, (Int32) -> Unit) -> @signal.FrameSource
 
 pub fn web_image_factory(@signal.Scope, String, String, String, String, Bool, (Int32, Int32) -> Unit) -> @signal.HostViewFactory
 
+pub fn web_screen() -> @signal.ScreenPort
+
 pub fn web_track() -> @signal.MediaPort
 
 pub fn web_video() -> @signal.MediaPort

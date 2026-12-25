@@ -11,7 +11,7 @@ let peak_levels = 10
 struct Peaks {
   /// Pairs of lowest and highest. The last pair of a level may still grow.
   levels : FixedArray[Array[Float]]
-  frames : @signal.Signal[Int32]
+  frames : @signal.Signal[Int64]
   mut rate : Int32
 }
 
@@ -55,8 +55,10 @@ fn Peaks::add(
   guard count > 0 else { return Ok(()) }
   let start = self.frames.peek()
   let base = self.levels[0]
+  let mut first = (start / peak_block.to_int64()).to_int()
+  let within = (start % peak_block.to_int64()).to_int()
   for i in 0..<count {
-    let at = (start + i) / peak_block * 2
+    let at = (within + i) / peak_block * 2 + first * 2
     for c in 0..<channels {
       let v = sample(i * channels + c)
       let v : Float = if v.is_nan() || v.is_inf() { 0 } else { v }
@@ -70,7 +72,6 @@ fn Peaks::add(
       }
     }
   }
-  let mut first = start / peak_block
   for level in 1..<peak_levels {
     let from = self.levels[level - 1]
     let to = self.levels[level]
@@ -87,7 +88,7 @@ fn Peaks::add(
       to.push(high)
     }
   }
-  self.frames.set(start + count)
+  self.frames.set(start + count.to_int64())
   Ok(())
 }
 
@@ -131,13 +132,16 @@ pub fn Peaks::build(
   }
   let first = next()
   if first is Ok(_) && at < samples.length() {
+    let work = sc.child()
     let timer = Ref(None)
     let step = () => {
       if next() is Ok(_) && at < samples.length() && timer.val is Some(t) {
         (t : @signal.Timer).start(0)
+      } else {
+        work.dispose()
       }
     }
-    let t = driver.timer(sc, step)
+    let t = driver.timer(work, step)
     timer.val = Some(t)
     t.start(0)
   }
@@ -165,7 +169,9 @@ pub fn Peaks::range(
   to : Double,
 ) -> (Float, Float)? {
   let seconds = self.seconds()
-  guard to >= from && to >= 0 && from < seconds else { return None }
+  guard to >= from && to >= 0 && from < seconds && seconds > 0 else {
+    return None
+  }
   let per = self.rate.to_double() / peak_block.to_double()
   let blocks = self.levels[0].length() / 2
   let mut at = (from.max(0) * per).to_int().min(blocks - 1)

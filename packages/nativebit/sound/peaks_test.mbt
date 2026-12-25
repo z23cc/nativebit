@@ -12,6 +12,7 @@ test "peaks of any range are those of its blocks, however the samples came in" {
   let whole = @sound.Peaks::new(scope)
   assert_eq(whole.seconds(), 0)
   assert_eq(whole.range(0, 1), None)
+  assert_eq(whole.range(-0.1, 0.1), None)
   assert_true(whole.push(samples, channels=2, rate=12800) is Ok(_))
   let pieces = @sound.Peaks::new(scope)
   let mut at = 0
@@ -113,4 +114,14 @@ test "a long buffer is added over several turns and stops with its scope" {
   }
   assert_eq(peaks.seconds(), 300)
   assert_eq(left.seconds(), 262.144)
+  let more = Array::makei(3, _ => @sound.Peaks::new(root))
+  let kept = root.cleanup_count()
+  for p in more {
+    p.build(root, driver, samples, channels=1, rate=1000) |> ignore
+  }
+  assert_true(root.cleanup_count() > kept)
+  for _ in 0..<3 {
+    turn()
+  }
+  assert_eq(root.cleanup_count(), kept)
 }

@@ -85,9 +85,7 @@ pub suberror MapError {
 }
 
 // Types and methods
-pub struct AppearScope {
-  seen : Map[String, Bool]
-}
+type AppearScope
 pub fn AppearScope::new() -> Self
 
 pub struct Axis {

@@ -411,7 +411,7 @@ fn interaction(
 /// once and hands to every chart it mounts. A chart that a list mounts
 /// again with the same key in the same scope does not play again; two
 /// windows with two scopes share nothing.
-pub struct AppearScope {
+struct AppearScope {
   seen : Map[String, Bool]
 }
 
@@ -469,10 +469,14 @@ fn appear(
     }
     return
   }
-  let start = motion.now_ns()
+  let mut start : UInt64? = None
   let mut timer : @signal.Timer? = None
   let t = ui.driver.timer(sc, () => {
-    let elapsed = ((motion.now_ns() - start) / 1_000_000UL).to_int()
+    let now = ui.driver.frame_ms()
+    if start is None {
+      start = Some(now)
+    }
+    let elapsed = (now - start.unwrap()).min(600UL).to_int()
     let v = appear_progress(elapsed, motion.reduced_motion())
     progress.set(v)
     if v >= 1.0 {

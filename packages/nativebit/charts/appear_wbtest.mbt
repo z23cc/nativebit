@@ -13,3 +13,22 @@ test "appear progress eases out and an appear scope remembers keys" {
   let other = AppearScope::new()
   assert_eq(other.played("visits"), false)
 }
+
+///|
+test "appear timing begins at the first tick after a slow mount" {
+  let d = @signal.SceneDriver::new(@signal.Graph::new())
+  let root = d.mount_root(1UL).unwrap()
+  let sc = root.scope()
+  let progress = sc.signal(0.0)
+  let ext = @signal.WorkbenchExt::new(d)
+  appear(@widgets.Ui::new(d, sc), sc, progress, ext, None, None)
+  let tick = (ms : UInt64) => {
+    d.set_frame_time_ns(ms * 1_000_000UL)
+    d.frame(@engine.DeterministicMetricsShaper::new()) |> ignore
+    progress.get()
+  }
+  assert_eq(tick(0UL), 0.0)
+  assert_eq(tick(400UL), 0.0)
+  assert_eq(tick(700UL), appear_progress(300, false))
+  assert_eq(tick(1000UL), 1.0)
+}

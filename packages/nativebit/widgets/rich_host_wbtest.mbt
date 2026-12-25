@@ -1343,3 +1343,31 @@ test "a window whose edits come late, twice or from an old session" {
   let unsure = counts.get("unsure").unwrap_or(0)
   assert_true(unsure * 100 < counts["ranged"])
 }
+
+///|
+test "reverse replacements carry one paragraph" {
+  let (e, f) = found_in("cat ".repeat(2000), "cat")
+  assert_true(f.replacement.set_text("z"))
+  e.host.log.work.val = 0
+  assert_true(f.replace_all())
+  assert_true(e.host.log.work.val < 10000)
+}
+
+///|
+test "shifting the suffix preserves the original view for late edits" {
+  for value in ["", "longer", "x"] {
+    let e = rich("catcat cat cat!")
+    let before = e.host.current()
+    let runs = before.runs
+    let at = before.at
+    let text = runs[0].text
+    let places : Array[(@richdoc.Pos, @richdoc.Pos, String)] = [0, 3, 7, 11].map(i => {
+        ({ text, offset: i, }, { text, offset: i + 3, }, value)
+      },
+    )
+    let update = e.doc.replace_each(places, at_ms=0UL).unwrap()
+    let log = e.host.log
+    log.add(update.edits)
+    assert_true(log.carry(runs, at) == log.carry_all(runs, at))
+  }
+}

@@ -97,6 +97,30 @@ fn HostLog::carry(
       changes.get_or_init(text, () => []).push(i)
     }
   }
+  // Replace-all runs backwards. Once a piece lies beyond the remaining
+  // replacements, only their combined change in length can affect it.
+  let shifts : Map[Int32, (Int32, Int32)] = Map([])
+  for text, steps in changes {
+    guard steps.length() > 1 else { continue }
+    let mut end = 0
+    let mut shift = 0
+    for i in steps.rev_iter() {
+      let edit = self.steps[i].0
+      guard edit.from is At(a) &&
+        edit.to is At(b) &&
+        a.text == text &&
+        b.text == text &&
+        a.offset >= end &&
+        a.offset < b.offset &&
+        edit.removed.blocks.is_empty() &&
+        edit.inserted.blocks.is_empty() else {
+        break
+      }
+      end = b.offset
+      shift += edit.inserted.head.length() - (b.offset - a.offset)
+      shifts[i] = (end, shift)
+    }
+  }
   let out = []
   for run in runs {
     // What is left to do of it, the first part on top.
@@ -108,6 +132,10 @@ fn HostLog::carry(
       }
       guard steps.get(next) is Some(i) else {
         add_run(out, run)
+        continue
+      }
+      if shifts.get(i) is Some((end, shift)) && run.from >= end {
+        add_run(out, { ..run, from: run.from + shift, to: run.to + shift, })
         continue
       }
       if run.is_tied() && lost.get(i) is Some(cells) && cells.contains(run.text) {

@@ -50,6 +50,7 @@ pub struct Row {
   depth : Int32
   folder : FolderStatus?
 }
+pub fn Row::covers(Self, String) -> Bool
 
 pub struct Scan {
   path : String
@@ -64,7 +65,7 @@ pub fn Tree::new() -> Self
 pub fn Tree::next_scan(Self) -> Scan?
 pub fn Tree::refresh(Self, String) -> Bool
 pub fn Tree::refresh_subtree(Self, String) -> Unit
-pub fn Tree::rows(Self) -> Array[Row]
+pub fn Tree::rows(Self, compact? : Bool) -> Array[Row]
 pub fn Tree::select(Self, String) -> Bool
 pub fn Tree::selected(Self) -> String?
 pub fn Tree::toggle(Self, String) -> Bool

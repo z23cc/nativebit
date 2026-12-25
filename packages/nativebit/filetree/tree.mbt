@@ -284,8 +284,35 @@ fn Tree::append_rows(
   path : String,
   entry : Entry,
   depth : Int32,
+  compact : Bool,
 ) -> Unit {
   let folder = self.folders.get(path)
+  if compact &&
+    depth > 0 &&
+    folder
+    is Some(
+      {
+        listing: Some(
+          Ok(
+            {
+              entries: [{ kind: Directory, name, }],
+              truncated: false,
+              watch_error: None,
+            },
+          ),
+        ),
+        ..
+      },
+    ) {
+    self.append_rows(
+      out,
+      child_path(path, name),
+      { name: child_path(entry.name, name), kind: Directory, },
+      depth,
+      true,
+    )
+    return
+  }
   let status = folder.map(f => {
     match f.listing {
       Some(Ok({ truncated, watch_error, .. })) =>
@@ -297,15 +324,32 @@ fn Tree::append_rows(
   out.push({ path, name: entry.name, kind: entry.kind, depth, folder: status, })
   if folder is Some({ listing: Some(Ok(listing)), .. }) {
     for child in listing.entries {
-      self.append_rows(out, child_path(path, child.name), child, depth + 1)
+      self.append_rows(
+        out,
+        child_path(path, child.name),
+        child,
+        depth + 1,
+        compact,
+      )
     }
   }
 }
 
 ///|
 /// Depth-first snapshot of the visible rows, including the root.
-pub fn Tree::rows(self : Tree) -> Array[Row] {
+pub fn Tree::rows(self : Tree, compact~ : Bool = false) -> Array[Row] {
   let rows = []
-  self.append_rows(rows, "", { name: "", kind: Directory, }, 0)
+  self.append_rows(rows, "", { name: "", kind: Directory, }, 0, compact)
   rows
+}
+
+///|
+/// Selection and reveal can address any directory represented by this row.
+pub fn Row::covers(self : Row, path : String) -> Bool {
+  self.path == path ||
+  (
+    path.length() > self.path.length() - self.name.length() &&
+    self.path.has_prefix(path + "/") &&
+    !path.has_suffix("/")
+  )
 }

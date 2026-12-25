@@ -58,3 +58,5 @@ Call `poll()` on the UI thread. On `Waiting`, yield to the next turn. Each `Foun
 When combining disk hits with open drafts, check both the path and `opened.same_file(file)`. The latter compares the captured file identities without reading the disk, so a rename or hard link still identifies the open file. Before navigating to a disk hit, reopen the path and compare `version()` to detect stale contents.
 
 Each scan buffers one match. Poll until completion or call `dispose()` when replacing the query or closing the view. Disposal is idempotent and lets an outstanding read finish in the background. Starting a fifth simultaneous worker fails. Each scan can inspect 4,096 entries, attempt 1,024 files, return 256 matching files and descend 12 levels. This traversal does not interpret Git ignore files.
+
+`Tree::rows(compact=true)` 把已扫描、完整且无监听错误的单子目录链显示为一行，根目录单列。用 `row.path` 展开、折叠、重命名或移动末级目录，勿把显示名当作单个文件名。选择或定位中间目录时用 `row.covers(path)` 找到所在行，操作该目录仍传原路径。刷新后重新取行，分叉会自动拆开。

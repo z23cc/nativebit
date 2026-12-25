@@ -325,6 +325,17 @@ let diagram_text : String =
   #|Energy,Losses,40
   #|```
   #|
+  #|```mermaid
+  #|block-beta
+  #|  columns 3
+  #|  Front["Web shop"] Arrow<["HTTPS"]>(right) Edge["Gateway"]
+  #|  block:store["Storage"]:3
+  #|    columns 2
+  #|    Orders[("Orders DB")] Cache[["Session cache"]]
+  #|  end
+  #|  Edge --> store
+  #|```
+  #|
   #|What it cannot draw stays as it was written:
   #|
   #|```mermaid

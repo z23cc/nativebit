@@ -1283,6 +1283,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Go on
       #|Goods
       #|Group
+      #|HTTPS
       #|Later
       #|Leave
       #|North
@@ -1313,6 +1314,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Archive
       #|Collect
       #|Formula
+      #|Gateway
       #|Me, Cat
       #|Morning
       #|Packing
@@ -1321,6 +1323,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Ship it
       #|Shipped
       #|Softmax
+      #|Storage
       #|mermaid
       #|moonbit
       #|Diagrams
@@ -1341,6 +1344,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Collected
       #|Inventory
       #|Losses 40
+      #|Orders DB
       #|Requested
       #|Streaming
       #|Useful 80
@@ -1378,6 +1382,7 @@ test "only application text remains in Latin script across the catalog" {
       #|A working day
       #|Group → Check
       #|Long document
+      #|Session cache
       #|Shipped → end
       #|Weekly report
       #|alt: in stock
@@ -1415,6 +1420,7 @@ test "only application text remains in Latin script across the catalog" {
       #|2024: Second shop
       #|Approve → Publish
       #|East: 431, 14.87%
+      #|Gateway → Storage
       #|Publish → Archive
       #|Timeline, 3 times
       #|Write the summary
@@ -1483,6 +1489,7 @@ test "only application text remains in Latin script across the catalog" {
       #|packet-beta
       #|0-15: "Source Port"
       #|the color of its link a^2 + b^2
+      #|Block diagram, 5 blocks, 1 links
       #|Design, 2025-01-06 to 2025-01-10
       #|Gantt chart, 2 sections, 4 tasks
       #|Git graph, 3 commits, 2 branches

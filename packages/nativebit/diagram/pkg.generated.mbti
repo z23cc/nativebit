@@ -46,6 +46,7 @@ pub(all) enum Said {
   Quadrant(points~ : Int32)
   Xy(series~ : Int32, points~ : Int32)
   Sankey(nodes~ : Int32, links~ : Int32)
+  Blocks(blocks~ : Int32, links~ : Int32)
   Dated(String, String, String)
   Period(String, Array[String])
   Scored(String, Int32, Array[String])

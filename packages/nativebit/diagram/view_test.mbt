@@ -478,3 +478,30 @@ test "sankey fence renders in light and dark, speaks flows, and falls back on cy
   let bad = page(Markdown("```mermaid\n" + cyclic + "\n```"))
   assert_true(bad.text(cyclic) is Some(_))
 }
+
+///|
+test "block-beta renders grid, dispatches click links by keyboard, and refuses 10000 columns" {
+  let code = "block-beta\ncolumns 2\nA[\"Portal\"] B<[\"Go\"]>(right)\nblock:g[\"Backend\"]:2\nC D\nend\nA --> g\nclick A href \"https://example.org/portal\" \"Portal\""
+  let sent = []
+  let fence = Some(@diagram.markdown(on_link=l => sent.push(l)))
+  let p = page(Markdown("```mermaid\n" + code + "\n```"), fence~)
+  for label in ["Portal", "Go", "Backend", "C", "D"] {
+    assert_true(p.text(label) is Some(_), msg=label)
+  }
+  let names = p.names()
+  assert_true(names.contains("Block diagram, 4 blocks, 1 links"))
+  assert_true(names.contains("Portal → Backend"))
+  let ids = p.link_ids()
+  assert_eq(ids.length(), 1)
+  let id = p
+    .nodes()
+    .iter()
+    .find_first(n => ((n.gen.to_uint64() << 32) | n.idx.to_uint64()) == ids[0])
+    .unwrap()
+  assert_true(p.ui.driver.focus_id(id))
+  p.ui.driver.push_key(@signal.KeyInput::key(@engine.vk_return)) |> ignore
+  assert_eq(sent.length(), 1)
+  let hostile = "block-beta\ncolumns 10000\na b"
+  let bad = page(Markdown("```mermaid\n" + hostile + "\n```"))
+  assert_true(bad.text(hostile) is Some(_))
+}

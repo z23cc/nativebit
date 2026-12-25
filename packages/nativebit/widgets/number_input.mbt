@@ -270,9 +270,11 @@ pub fn Ui::optional_number_input(
   let base = double_ops(spec, value)
   let ops : FieldOps[Double?] = {
     display: base.display,
-    show: v => match v {
-      Some(n) => spec.show(n)
-      None => ""
+    show: v => {
+      match v {
+        Some(n) => spec.show(n)
+        None => ""
+      }
     },
     read: (text, locale) => {
       if text.trim().is_empty() {
@@ -282,16 +284,18 @@ pub fn Ui::optional_number_input(
       }
     },
     step_value: (v, n) => Some((base.step_value)(v.unwrap_or(0.0), n)),
-    ax_range: v => match v {
-      Some(n) => (base.ax_range)(n)
-      None => None
+    ax_range: v => {
+      match v {
+        Some(n) => (base.ax_range)(n)
+        None => None
+      }
     },
     at_lo: v => v is Some(n) && (base.at_lo)(n),
     at_hi: v => v is Some(n) && (base.at_hi)(n),
     empty: Some(None),
     blank_start: Some(None),
-    lo_value: (base.lo_value).map(n => Some(n)),
-    hi_value: (base.hi_value).map(n => Some(n)),
+    lo_value: base.lo_value.map(n => Some(n)),
+    hi_value: base.hi_value.map(n => Some(n)),
   }
   self.value_field(
     sc,
@@ -331,10 +335,7 @@ priv struct FieldOps[T] {
 
 ///|
 /// The `Double` operations: decimal stepping and settling, grouped display.
-fn double_ops(
-  spec : NumberSpec,
-  value : () -> Double?,
-) -> FieldOps[Double] {
+fn double_ops(spec : NumberSpec, value : () -> Double?) -> FieldOps[Double] {
   let settled_limit = (d : Decimal?) => d.bind(x => spec.settle(x))
   {
     display: locale => {
@@ -369,10 +370,8 @@ fn double_ops(
         spec.step.to_double().unwrap_or(1.0),
       )
     },
-    at_lo: v =>
-      spec.min is Some(lo) && Decimal::of(v) is Some(d) && d <= lo,
-    at_hi: v =>
-      spec.max is Some(hi) && Decimal::of(v) is Some(d) && d >= hi,
+    at_lo: v => spec.min is Some(lo) && Decimal::of(v) is Some(d) && d <= lo,
+    at_hi: v => spec.max is Some(hi) && Decimal::of(v) is Some(d) && d >= hi,
     empty: None,
     blank_start: None,
     lo_value: settled_limit(spec.min),
@@ -402,10 +401,9 @@ fn[T : Eq] Ui::value_field(
   width~ : Float = 200.0,
 ) -> @signal.NodeHandle {
   let graph = sc.graph()
-  let (buffer, draft, refused, reset) = self.formatted_draft(
-    sc,
-    locale => (ops.display)(locale),
-  )
+  let (buffer, draft, refused, reset) = self.formatted_draft(sc, locale => {
+    (ops.display)(locale)
+  })
   let parse = () => (ops.read)(buffer.text(), draft.val)
   let current = () => {
     buffer.display() |> ignore
@@ -422,8 +420,7 @@ fn[T : Eq] Ui::value_field(
     }
     reset()
   }
-  let blank = () =>
-    ops.empty is Some(_) && buffer.text().trim().is_empty()
+  let blank = () => ops.empty is Some(_) && buffer.text().trim().is_empty()
   let commit = () => {
     if buffer.is_dirty() && !buffer.is_composing() {
       if blank() && ops.empty is Some(v) {
@@ -438,16 +435,9 @@ fn[T : Eq] Ui::value_field(
   }
   let move_by = (steps : Int64) => {
     if !buffer.is_composing() {
-      let start = if blank() {
-        ops.blank_start
-      } else {
-        graph.untrack(current)
-      }
+      let start = if blank() { ops.blank_start } else { graph.untrack(current) }
       match start {
-        Some(v) =>
-          if (ops.step_value)(v, steps) is Some(next) {
-            send(next)
-          }
+        Some(v) => if (ops.step_value)(v, steps) is Some(next) { send(next) }
         None => refuse()
       }
     }
@@ -463,10 +453,8 @@ fn[T : Eq] Ui::value_field(
     }
     error()
   }
-  let at_min = () =>
-    current() is Some(v) && (ops.at_lo)(v)
-  let at_max = () =>
-    current() is Some(v) && (ops.at_hi)(v)
+  let at_min = () => current() is Some(v) && (ops.at_lo)(v)
+  let at_max = () => current() is Some(v) && (ops.at_hi)(v)
   let drag_start : Ref[T?] = Ref(None)
   let field = self.text_input_with(
     sc,
@@ -488,9 +476,7 @@ fn[T : Eq] Ui::value_field(
         handle.bind_layout(() => {
           let h = self.metrics.get().control_h()
           {
-            ..@engine.LayoutStyle::default()
-              .with_w(Pt(h))
-              .with_h(Pt(h)),
+            ..@engine.LayoutStyle::default().with_w(Pt(h)).with_h(Pt(h)),
             direction: Row,
             align_items: Center,
             justify_content: Center,
@@ -501,9 +487,9 @@ fn[T : Eq] Ui::value_field(
         handle.bind_paint(() => {
           Some(
             self.palette
-              .get()
-              .control_style(Outline, disabled=!enabled())
-              .paint(self.metrics.get().radius(Md)),
+            .get()
+            .control_style(Outline, disabled=!enabled())
+            .paint(self.metrics.get().radius(Md)),
           )
         })
         handle.bind_control_flags(() => {
@@ -535,10 +521,7 @@ fn[T : Eq] Ui::value_field(
                   on_change(next)
                 }
                 // Show what the app holds, accepted or refused.
-                buffer.set_text(
-                  (ops.show)(graph.untrack(value)),
-                )
-                |> ignore
+                buffer.set_text((ops.show)(graph.untrack(value))) |> ignore
               }
             Up | Cancel => drag_start.val = None
           }

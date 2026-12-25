@@ -23,10 +23,12 @@ fn format_media_time(seconds : Double) -> String {
   let hours = total / 3600L
   let minutes = total % 3600L / 60L
   let secs = total % 60L
-  let pad = (v : Int64) => if v < 10L {
-    "0" + v.to_string()
-  } else {
-    v.to_string()
+  let pad = (v : Int64) => {
+    if v < 10L {
+      "0" + v.to_string()
+    } else {
+      v.to_string()
+    }
   }
   if hours > 0L {
     hours.to_string() + ":" + pad(minutes) + ":" + pad(secs)
@@ -84,7 +86,11 @@ fn Ui::seek_bar(
 ) -> @signal.NodeHandle {
   let duration = () => {
     let d = media.state().duration
-    if d.is_finite() && d > 0.0 { d } else { 0.0 }
+    if d.is_finite() && d > 0.0 {
+      d
+    } else {
+      0.0
+    }
   }
   let seek_to = (t : Double) => {
     if enabled() && duration() > 0.0 {
@@ -95,47 +101,47 @@ fn Ui::seek_bar(
   let fraction = () => media_fraction(media.state().time, duration())
   let node = self.add_box(sc, parent, key)
   node.bind_layout(() => {
-    {
-      ..@engine.LayoutStyle::default().with_h(Pt(self.metrics.get().control_h())),
-      direction: Row,
-      align_items: Center,
-      flex_grow: 1.0,
-      flex_shrink: 1.0,
-    }
+    ..@engine.LayoutStyle::default().with_h(Pt(self.metrics.get().control_h())),
+    direction: Row,
+    align_items: Center,
+    flex_grow: 1.0,
+    flex_shrink: 1.0,
   })
   node.bind_control_flags(() => control_flags(enabled() && duration() > 0.0, 0U))
   self.bind_focus_ring(node)
   let track = self.slider_track(sc, node, false)
-  track(
-    p => if enabled() { p.accent } else { p.text_disabled },
-    () => Float::from_double(fraction()),
-  )
+  track(p => if enabled() { p.accent } else { p.text_disabled }, () => {
+    Float::from_double(fraction())
+  })
   let thumb = self.add_box(sc, node, 0UL)
   thumb.bind_layout(() => {
-    {
-      ..@engine.LayoutStyle::default()
-        .with_w(Pt(slider_thumb_pt))
-        .with_h(Pt(slider_thumb_pt)),
-      flex_shrink: 0.0,
-      border_width: 2.0,
-    }
+    ..@engine.LayoutStyle::default()
+    .with_w(Pt(slider_thumb_pt))
+    .with_h(Pt(slider_thumb_pt)),
+    flex_shrink: 0.0,
+    border_width: 2.0,
   })
   thumb.bind_paint(() => {
     let p = self.palette.get()
     Some({
       ..@engine.PaintStyle::default(),
-      bg: if enabled() { p.bg_surface } else { p.bg_input },
-      border_color: if enabled() { p.accent } else { p.border },
+      bg: if enabled() {
+        p.bg_surface
+      } else {
+        p.bg_input
+      },
+      border_color: if enabled() {
+        p.accent
+      } else {
+        p.border
+      },
       radius: @nb.Corners::all(slider_thumb_pt / 2.0),
     })
   })
   track(p => p.border, () => 1.0 - Float::from_double(fraction()))
   sc.effect(() => {
     self.driver.set_ax_label(node, label()) |> ignore
-    self.driver.set_ax_role(
-      node,
-      Some(Slider(Float::from_double(fraction()))),
-    )
+    self.driver.set_ax_role(node, Some(Slider(Float::from_double(fraction()))))
     |> ignore
     self.driver.set_ax_value(
       node,
@@ -152,9 +158,7 @@ fn Ui::seek_bar(
     large=0.1,
   )
   |> ignore
-  self.driver.on_ax_set_range(node, pos => {
-    seek_to(pos.to_double() * duration())
-  })
+  self.driver.on_ax_set_range(node, pos => seek_to(pos.to_double() * duration()))
   |> ignore
   self.driver.on_keys(node, () => {
     if enabled() && duration() > 0.0 {
@@ -243,13 +247,17 @@ pub fn Ui::video_controls(
   fullscreen_label~ : String = "",
 ) -> @signal.NodeHandle {
   let root = self.add_box(sc, parent, key, layout={
-    ..@engine.LayoutStyle::default()
-      .with_h(Pt(self.metrics.peek().control_h())),
+    ..@engine.LayoutStyle::default().with_h(Pt(self.metrics.peek().control_h())),
     direction: Row,
     align_items: Center,
     gap: 6.0,
     flex_shrink: 0.0,
   })
+  let laid_out = self.driver.watch_layout(root)
+  let narrow = () => {
+    let w = laid_out().w
+    w > 0.0 && w < 560.0
+  }
   let hover_bar = self.driver.watch_hover(root)
   let hover_video = match video {
     Some(node) => self.driver.watch_hover(node)
@@ -291,7 +299,11 @@ pub fn Ui::video_controls(
   root.bind_paint(() => {
     Some({
       ..@engine.PaintStyle::default(),
-      opacity: if shown.get() { 1.0 } else { 0.0 },
+      opacity: if shown.get() {
+        1.0
+      } else {
+        0.0
+      },
     })
   })
   let paused = () => wish().paused || media.state().ended
@@ -317,20 +329,28 @@ pub fn Ui::video_controls(
     enabled~,
   )
   |> ignore
-  self.add_text(
+  let clock = self.add_text(
     sc,
     root,
     part_key(key, 0x54494D45UL),
     () => {
       let state = media.state()
-      format_media_time(state.time) +
-      " / " +
-      format_media_time(state.duration)
+      format_media_time(state.time) + " / " + format_media_time(state.duration)
     },
     size=m => m.label_size_pt,
     color=p => p.text_muted,
   )
-  |> ignore
+  clock.bind_layout(() => {
+    if narrow() {
+      {
+        ..@engine.LayoutStyle::default().with_w(Pt(0.0)),
+        overflow: Clip,
+        flex_shrink: 1.0,
+      }
+    } else {
+      { ..@engine.LayoutStyle::default(), flex_shrink: 1.0, }
+    }
+  })
   let seek_area = self.add_box(sc, root, part_key(key, 0x41524541UL), layout={
     ..@engine.LayoutStyle::default(),
     direction: Column,
@@ -346,13 +366,11 @@ pub fn Ui::video_controls(
     })
     let fill = self.add_box(sc, track, 0UL)
     fill.bind_layout(() => {
-      {
-        ..@engine.LayoutStyle::default().with_h(Pt(3.0)),
-        flex_grow: Float::from_double(
-          media_fraction(read_buffered(), media.state().duration),
-        ),
-        flex_shrink: 1.0,
-      }
+      ..@engine.LayoutStyle::default().with_h(Pt(3.0)),
+      flex_grow: Float::from_double(
+        media_fraction(read_buffered(), media.state().duration),
+      ),
+      flex_shrink: 1.0,
     })
     fill.bind_paint(() => {
       Some({
@@ -363,13 +381,11 @@ pub fn Ui::video_controls(
     })
     let rest = self.add_box(sc, track, 0UL)
     rest.bind_layout(() => {
-      {
-        ..@engine.LayoutStyle::default().with_h(Pt(3.0)),
-        flex_grow: Float::from_double(
-          1.0 - media_fraction(read_buffered(), media.state().duration),
-        ),
-        flex_shrink: 1.0,
-      }
+      ..@engine.LayoutStyle::default().with_h(Pt(3.0)),
+      flex_grow: Float::from_double(
+        1.0 - media_fraction(read_buffered(), media.state().duration),
+      ),
+      flex_shrink: 1.0,
     })
     rest.bind_paint(() => {
       Some({
@@ -420,7 +436,7 @@ pub fn Ui::video_controls(
     max=1.0,
     step=0.05,
     enabled~,
-    width_pt=64.0,
+    width_pt=48.0,
     format_value=v => (v * 100.0).round().to_int().to_string() + "%",
   )
   |> ignore

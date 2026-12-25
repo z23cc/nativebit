@@ -165,8 +165,57 @@ fn Scenery::source(self : Scenery, w : Int32, h : Int32) -> @signal.ImageSource 
 
 ///|
 fn media_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
+  if d.open == "rtl" {
+    d.ui.driver.bind_direction(sc, () => Rtl, root=page)
+  }
   sampling_section(d, sc, page)
   avatar_pictures_section(d, sc, page)
+  d.section(
+    sc,
+    page,
+    "Compare",
+    "Drag the line, or focus it and use the arrow keys. The second picture is clipped to the end side.",
+    body => {
+      let pos = sc.signal(0.5)
+      d.ui.compare_view(
+        sc,
+        body,
+        304790UL,
+        (s, n) => {
+          d.ui.image(
+            s,
+            n,
+            () => sceneries[0].source(640, 200),
+            alt="Harbour at dawn",
+            layout=@engine.LayoutStyle::default()
+              .with_w(Pt(640.0))
+              .with_h(Pt(200.0)),
+          )
+          |> ignore
+        },
+        (s, n) => {
+          d.ui.image(
+            s,
+            n,
+            () => sceneries[4].source(640, 200),
+            alt="Night ridge",
+            layout=@engine.LayoutStyle::default()
+              .with_w(Pt(640.0))
+              .with_h(Pt(200.0)),
+          )
+          |> ignore
+        },
+        () => pos.get(),
+        v => pos.set(v),
+        mode=() => @widgets.Wipe,
+        label="Compare pictures",
+        layout=@engine.LayoutStyle::default()
+          .with_w(Pt(640.0))
+          .with_h(Pt(200.0)),
+      )
+      |> ignore
+    },
+  )
   media_viewer_section(d, sc, page)
   zoom_section(d, sc, page)
   pdf_example(d, sc, page)
@@ -216,52 +265,6 @@ fn media_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
         () => index.get(),
         i => index.set(i),
         _ => open.set(false),
-      )
-      |> ignore
-    },
-  )
-  d.section(
-    sc,
-    page,
-    "Compare",
-    "Drag the line, or focus it and use the arrow keys. The second picture is clipped to the end side.",
-    body => {
-      let pos = sc.signal(0.5)
-      d.ui.compare_view(
-        sc,
-        body,
-        304790UL,
-        (s, n) => {
-          d.ui.image(
-            s,
-            n,
-            () => sceneries[0].source(640, 200),
-            alt="Harbour at dawn",
-            layout=@engine.LayoutStyle::default()
-              .with_w(Pt(640.0))
-              .with_h(Pt(200.0)),
-          )
-          |> ignore
-        },
-        (s, n) => {
-          d.ui.image(
-            s,
-            n,
-            () => sceneries[4].source(640, 200),
-            alt="Night ridge",
-            layout=@engine.LayoutStyle::default()
-              .with_w(Pt(640.0))
-              .with_h(Pt(200.0)),
-          )
-          |> ignore
-        },
-        () => pos.get(),
-        v => pos.set(v),
-        mode=() => @widgets.Wipe,
-        label="Compare pictures",
-        layout=@engine.LayoutStyle::default()
-          .with_w(Pt(640.0))
-          .with_h(Pt(200.0)),
       )
       |> ignore
     },

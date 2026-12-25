@@ -1,9 +1,6 @@
 ///|
 fn smart_editor() -> Editor {
-  Editor::new(
-    Document::new([]),
-    smart_quotes=("“", "”", "‘", "’"),
-  )
+  Editor::new(Document::new([]), smart_quotes=("“", "”", "‘", "’"))
 }
 
 ///|

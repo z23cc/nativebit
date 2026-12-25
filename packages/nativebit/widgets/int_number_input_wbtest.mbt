@@ -1,7 +1,10 @@
 ///|
 test "exact integer parsing keeps every digit and refuses overflow" {
   assert_eq(parse_int64_exact("9007199254740993"), Some(9007199254740993L))
-  assert_eq(parse_int64_exact("9223372036854775807"), Some(9223372036854775807L))
+  assert_eq(
+    parse_int64_exact("9223372036854775807"),
+    Some(9223372036854775807L),
+  )
   assert_eq(
     parse_int64_exact("-9223372036854775808"),
     Some(-9223372036854775807L - 1L),
@@ -24,10 +27,7 @@ test "exact integer parsing keeps every digit and refuses overflow" {
 ///|
 test "exact integer stepping saturates in constant time and scrub scales" {
   assert_eq(int64_stepped(9007199254740993L, 1L, 1L), 9007199254740994L)
-  assert_eq(
-    int64_stepped(0L, 9223372036854775807L, 1L),
-    9223372036854775807L,
-  )
+  assert_eq(int64_stepped(0L, 9223372036854775807L, 1L), 9223372036854775807L)
   assert_eq(
     int64_stepped(9223372036854775807L, -9223372036854775807L - 1L, 1L),
     -1L,

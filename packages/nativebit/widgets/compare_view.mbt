@@ -31,7 +31,11 @@ fn compare_clamp(position : Double) -> Double {
 fn compare_divider_x(position : Double, width : Double, rtl~ : Bool) -> Double {
   let w = if width.is_finite() && width > 0.0 { width } else { 0.0 }
   let at = compare_clamp(position) * w
-  if rtl { w - at } else { at }
+  if rtl {
+    w - at
+  } else {
+    at
+  }
 }
 
 ///|
@@ -49,7 +53,11 @@ fn compare_position_at(x : Double, width : Double, rtl~ : Bool) -> Double {
 ///|
 /// Move a position by `steps` keyboard steps: one step is a hundredth,
 /// a page step a tenth. The result stays in `0.0..=1.0`.
-fn compare_step(position : Double, steps : Int32, page~ : Bool = false) -> Double {
+fn compare_step(
+  position : Double,
+  steps : Int32,
+  page~ : Bool = false,
+) -> Double {
   let unit = if page { 0.1 } else { 0.01 }
   let next = compare_clamp(position) + steps.to_double() * unit
   compare_clamp((next * 1000000000.0).round() / 1000000000.0)
@@ -130,9 +138,7 @@ pub fn Ui::compare_view(
     inner.bind_layout(() => {
       let (_, _, _, h, inner_w, shift) = geometry()
       {
-        ..@engine.LayoutStyle::default()
-          .with_w(Pt(inner_w))
-          .with_h(Pt(h)),
+        ..@engine.LayoutStyle::default().with_w(Pt(inner_w)).with_h(Pt(h)),
         flex_shrink: 0.0,
         margin_l: shift,
         overflow: Clip,
@@ -204,19 +210,15 @@ pub fn Ui::compare_view(
   })
   let before_grip = self.add_box(sc, grip, 0UL)
   before_grip.bind_layout(() => {
-    {
-      ..@engine.LayoutStyle::default().with_h(Pt(1.0)),
-      flex_grow: Float::from_double(compare_clamp(position())),
-      flex_shrink: 1.0,
-    }
+    ..@engine.LayoutStyle::default().with_h(Pt(1.0)),
+    flex_grow: Float::from_double(compare_clamp(position())),
+    flex_shrink: 1.0,
   })
   let handle = self.add_box(sc, grip, part_key(key, 0x48444C45UL))
   handle.bind_layout(() => {
     let (_, h) = size()
     {
-      ..@engine.LayoutStyle::default()
-        .with_w(Pt(12.0))
-        .with_h(Pt(h)),
+      ..@engine.LayoutStyle::default().with_w(Pt(12.0)).with_h(Pt(h)),
       flex_shrink: 0.0,
       direction: Row,
       align_items: Center,
@@ -225,11 +227,9 @@ pub fn Ui::compare_view(
   })
   let after_grip = self.add_box(sc, grip, 0UL)
   after_grip.bind_layout(() => {
-    {
-      ..@engine.LayoutStyle::default().with_h(Pt(1.0)),
-      flex_grow: Float::from_double(1.0 - compare_clamp(position())),
-      flex_shrink: 1.0,
-    }
+    ..@engine.LayoutStyle::default().with_h(Pt(1.0)),
+    flex_grow: Float::from_double(1.0 - compare_clamp(position())),
+    flex_shrink: 1.0,
   })
   handle.bind_paint(() => {
     Some({
@@ -240,11 +240,7 @@ pub fn Ui::compare_view(
   })
   handle.bind_control_flags(() => control_flags(enabled(), 0U))
   self.bind_focus_ring(handle)
-  let set = (next : Double) => {
-    if enabled() {
-      on_position(compare_clamp(next))
-    }
-  }
+  let set = (next : Double) => if enabled() { on_position(compare_clamp(next)) }
   self.bind_ax_slider(
     sc,
     handle,

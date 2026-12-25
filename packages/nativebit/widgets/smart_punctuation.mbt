@@ -4,7 +4,10 @@
 fn Locale::smart_quotes(self : Locale) -> @signal.SmartQuotes {
   match self.language {
     "de" => @signal.SmartQuotes::new("„", "“", "‚", "‘")
-    "fr" => @signal.SmartQuotes::new("«\u{202F}", "\u{202F}»", "‹\u{202F}", "\u{202F}›")
+    "fr" =>
+      @signal.SmartQuotes::new(
+        "«\u{202F}", "\u{202F}»", "‹\u{202F}", "\u{202F}›",
+      )
     _ => @signal.SmartQuotes::english()
   }
 }

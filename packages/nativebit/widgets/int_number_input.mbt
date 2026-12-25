@@ -180,14 +180,20 @@ pub fn Ui::int64_input(
     {
       display: _ => value().to_string(),
       show: v => v.to_string(),
-      read: (text, _) => parse_int64_exact(text).map(v => int64_stepped(v, 0L, step, min?=lo, max?=hi)),
+      read: (text, _) => {
+        parse_int64_exact(text).map(v => {
+          int64_stepped(v, 0L, step, min?=lo, max?=hi)
+        })
+      },
       step_value: (v, n) => Some(int64_stepped(v, n, step, min?=lo, max?=hi)),
-      ax_range: v => @signal.AxRange::optional(
-        v.to_double(),
-        lo.map(x => x.to_double()),
-        hi.map(x => x.to_double()),
-        step.to_double(),
-      ),
+      ax_range: v => {
+        @signal.AxRange::optional(
+          v.to_double(),
+          lo.map(x => x.to_double()),
+          hi.map(x => x.to_double()),
+          step.to_double(),
+        )
+      },
       at_lo: v => lo is Some(l) && v <= l,
       at_hi: v => hi is Some(h) && v >= h,
       empty: None,
@@ -237,14 +243,20 @@ pub fn Ui::uint64_input(
     {
       display: _ => value().to_string(),
       show: v => v.to_string(),
-      read: (text, _) => parse_uint64_exact(text).map(v => uint64_stepped(v, 0L, step, min?=lo, max?=hi)),
+      read: (text, _) => {
+        parse_uint64_exact(text).map(v => {
+          uint64_stepped(v, 0L, step, min?=lo, max?=hi)
+        })
+      },
       step_value: (v, n) => Some(uint64_stepped(v, n, step, min?=lo, max?=hi)),
-      ax_range: v => @signal.AxRange::optional(
-        v.to_double(),
-        lo.map(x => x.to_double()),
-        hi.map(x => x.to_double()),
-        step.to_double(),
-      ),
+      ax_range: v => {
+        @signal.AxRange::optional(
+          v.to_double(),
+          lo.map(x => x.to_double()),
+          hi.map(x => x.to_double()),
+          step.to_double(),
+        )
+      },
       at_lo: v => lo is Some(l) && v <= l,
       at_hi: v => hi is Some(h) && v >= h,
       empty: None,

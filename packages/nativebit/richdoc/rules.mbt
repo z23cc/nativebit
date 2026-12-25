@@ -334,30 +334,27 @@ fn smart_match(
     c == "–"
   }
   match typed {
-    "\"" =>
-      Some((
-        0,
-        if opens() { double_open } else { double_close },
-      ))
+    "\"" => Some((0, if opens() { double_open } else { double_close }))
     "'" => {
       let c = last_char()
       let letter = n > 0 &&
-        c.iter().all(
-          ch =>
-            ch.is_ascii_alphabetic() ||
-            ch.is_ascii_digit() ||
-            ch.to_int() > 127,
-        )
-      Some((
-        0,
-        if letter {
-          single_close
-        } else if opens() {
-          single_open
-        } else {
-          single_close
-        },
-      ))
+        c
+        .iter()
+        .all(ch => {
+          ch.is_ascii_alphabetic() || ch.is_ascii_digit() || ch.to_int() > 127
+        })
+      Some(
+        (
+          0,
+          if letter {
+            single_close
+          } else if opens() {
+            single_open
+          } else {
+            single_close
+          },
+        ),
+      )
     }
     "-" =>
       if last_is("–") {
@@ -367,21 +364,17 @@ fn smart_match(
       } else {
         None
       }
-    "." =>
-      if last_is("..") {
-        Some((2, "…"))
-      } else {
-        None
-      }
+    "." => if last_is("..") { Some((2, "…")) } else { None }
     " " =>
       if n >= 2 && last_is(" ") {
         let prev = before.unsafe_substring(start=n - 2, end=n - 1)
-        let word = prev.iter().all(
-          ch =>
+        let word = prev
+          .iter()
+          .all(ch => {
             ch.is_ascii_alphabetic() ||
             ch.is_ascii_digit() ||
-            (ch.to_int() > 127 && ch.to_int() != 0x2026),
-        )
+            (ch.to_int() > 127 && ch.to_int() != 0x2026)
+          })
         if word ||
           prev == ")" ||
           prev == "]" ||

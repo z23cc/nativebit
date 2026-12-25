@@ -1,7 +1,13 @@
 ///|
 fn compare_fx(
   mode0 : @widgets.CompareMode,
-) -> (Fx, @signal.Signal[@widgets.CompareMode], @signal.Signal[Double], UInt64, UInt64) raise {
+) -> (
+  Fx,
+  @signal.Signal[@widgets.CompareMode],
+  @signal.Signal[Double],
+  UInt64,
+  UInt64,
+) raise {
   let f = fx()
   let mode = f.scope.signal(mode0)
   let pos = f.scope.signal(0.5)
@@ -13,14 +19,9 @@ fn compare_fx(
         n,
         key=@widgets.part_key(view_key, salt),
         layout={
-          ..@engine.LayoutStyle::default()
-            .with_w(Pct(100.0))
-            .with_h(Pct(100.0)),
+          ..@engine.LayoutStyle::default().with_w(Pct(100.0)).with_h(Pct(100.0)),
         },
-        paint=p => {
-          ..@engine.PaintStyle::default(),
-          bg: p.accent,
-        },
+        paint=p => { ..@engine.PaintStyle::default(), bg: p.accent, },
       )
       |> ignore
     }
@@ -34,13 +35,17 @@ fn compare_fx(
     () => pos.get(),
     v => pos.set(v),
     mode=() => mode.get(),
-    layout=@engine.LayoutStyle::default()
-      .with_w(Pt(200.0))
-      .with_h(Pt(80.0)),
+    layout=@engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(80.0)),
   )
   |> ignore
   f.frame()
-  (f, mode, pos, @widgets.part_key(view_key, 0xC001UL), @widgets.part_key(view_key, 0xC002UL))
+  (
+    f,
+    mode,
+    pos,
+    @widgets.part_key(view_key, 0xC001UL),
+    @widgets.part_key(view_key, 0xC002UL),
+  )
 }
 
 ///|
@@ -60,9 +65,9 @@ test "compare modes place and clip both contents differently" {
   pos.set(0.3)
   f.frame()
   assert_eq((rect(second_key).x, rect(second_key).w), (0.0F, 200.0F))
-  let outer = f.scene().find_unique_by_key(
-    @widgets.part_key(78001UL, 0x5345434EUL),
-  )
+  let outer = f
+    .scene()
+    .find_unique_by_key(@widgets.part_key(78001UL, 0x5345434EUL))
   assert_eq(f.scene().resolved_paint(outer).unwrap().opacity, 0.3F)
 }
 
@@ -94,19 +99,25 @@ test "compare divider mirrors in right-to-left" {
     f.root,
     78009UL,
     (s, n) => {
-      f.ui.surface(s, n, layout=@engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(80.0)))
+      f.ui.surface(
+        s,
+        n,
+        layout=@engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(80.0)),
+      )
       |> ignore
     },
     (s, n) => {
-      f.ui.surface(s, n, layout=@engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(80.0)))
+      f.ui.surface(
+        s,
+        n,
+        layout=@engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(80.0)),
+      )
       |> ignore
     },
     () => pos.get(),
     v => pos.set(v),
     mode=() => @widgets.Wipe,
-    layout=@engine.LayoutStyle::default()
-      .with_w(Pt(200.0))
-      .with_h(Pt(80.0)),
+    layout=@engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(80.0)),
   )
   |> ignore
   f.frame()

@@ -31,14 +31,9 @@ test "video controls name their buttons from the words of the language" {
   let ui = f.ui.with_words(@widgets.words_for_language(() => "zh-Hans"))
   let wish = f.scope.signal(@signal.MediaWish::new("/clip.mp4"))
   let media = @signal.Media::new(f.scope)
-  ui.video_controls(
-    f.scope,
-    f.root,
-    77002UL,
-    media,
-    () => wish.get(),
-    w => wish.set(w),
-  )
+  ui.video_controls(f.scope, f.root, 77002UL, media, () => wish.get(), w => {
+    wish.set(w)
+  })
   |> ignore
   assert_eq(
     f.ax_by_key(@widgets.part_key(77002UL, 0x504C4159UL)).label,

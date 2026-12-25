@@ -54,14 +54,11 @@ test "smart punctuation types, undoes the replacement first, and skips compositi
 test "smart punctuation respects the field filter and length limit" {
   let graph = @signal.Graph::new()
   let scope = @signal.Scope::root(graph)
-  let digits = @signal.TextBuffer::new(
-    scope,
-    filter={
-      max_utf16_len: 1024,
-      allow: AsciiDigitsAndDot,
-      drop_rejected: true,
-    },
-  )
+  let digits = @signal.TextBuffer::new(scope, filter={
+    max_utf16_len: 1024,
+    allow: AsciiDigitsAndDot,
+    drop_rejected: true,
+  })
   digits.set_smart_punctuation(Some(@signal.SmartQuotes::english()))
   for c in "12..." {
     digits.insert_text(c.to_string()) |> ignore
@@ -70,14 +67,11 @@ test "smart punctuation respects the field filter and length limit" {
   assert_eq(digits.text(), "12...")
   // French opening quotes grow the text (quote plus narrow space), so a
   // length limit that the typed character fits refuses the replacement.
-  let short = @signal.TextBuffer::new(
-    scope,
-    filter={
-      max_utf16_len: 3,
-      allow: NoControl,
-      drop_rejected: true,
-    },
-  )
+  let short = @signal.TextBuffer::new(scope, filter={
+    max_utf16_len: 3,
+    allow: NoControl,
+    drop_rejected: true,
+  })
   short.set_smart_punctuation(
     Some(@signal.SmartQuotes::new("«\u{202F}", "\u{202F}»", "‹", "›")),
   )

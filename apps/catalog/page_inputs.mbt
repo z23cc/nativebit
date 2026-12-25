@@ -114,6 +114,40 @@ fn inputs_page(
   demo.section(
     sc,
     page,
+    "Exact numbers and smart punctuation",
+    "Exact integers never pass through a double. Drag the handle of the first, Shift fast, Alt fine. Type quotes in the last.",
+    body => {
+      let exact = sc.signal(9007199254740993L)
+      ui.int64_input(
+        sc,
+        body,
+        1504UL,
+        "Exact count (drag the handle, Shift fast, Alt fine)",
+        () => exact.get(),
+        v => exact.set(v),
+        scrub=true,
+      )
+      |> ignore
+      let big = sc.signal(18446744073709551615UL)
+      ui.uint64_input(sc, body, 1505UL, "Exact unsigned", () => big.get(), v => {
+        big.set(v)
+      })
+      |> ignore
+      let quote = @signal.TextBuffer::new(sc)
+      ui.enable_smart_punctuation(quote)
+      ui.text_input(
+        sc,
+        body,
+        1506UL,
+        quote,
+        label="Smart punctuation (type \"quotes\" -- wait... )",
+      )
+      |> ignore
+    },
+  )
+  demo.section(
+    sc,
+    page,
     "Logarithmic sliders",
     "Each step doubles the value. Use Up and Down.",
     body => {
@@ -203,32 +237,6 @@ fn inputs_page(
         () => 12.0,
         _ => (),
         enabled=off,
-      )
-      |> ignore
-      let exact = sc.signal(9007199254740993L)
-      ui.int64_input(
-        sc,
-        body,
-        1504UL,
-        "Exact count (drag the handle, Shift fast, Alt fine)",
-        () => exact.get(),
-        v => exact.set(v),
-        scrub=true,
-      )
-      |> ignore
-      let big = sc.signal(18446744073709551615UL)
-      ui.uint64_input(sc, body, 1505UL, "Exact unsigned", () => big.get(), v => {
-        big.set(v)
-      })
-      |> ignore
-      let quote = @signal.TextBuffer::new(sc)
-      ui.enable_smart_punctuation(quote)
-      ui.text_input(
-        sc,
-        body,
-        1506UL,
-        quote,
-        label="Smart punctuation (type \"quotes\" -- wait... )",
       )
       |> ignore
     },

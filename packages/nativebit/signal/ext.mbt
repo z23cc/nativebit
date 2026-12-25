@@ -125,6 +125,7 @@ pub fn WorkbenchExt::now_ns(self : WorkbenchExt) -> UInt64 {
   (self.clock)()
 }
 
+///|
 pub fn WorkbenchExt::driver(self : WorkbenchExt) -> SceneDriver {
   self.driver
 }

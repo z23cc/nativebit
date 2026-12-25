@@ -105,12 +105,13 @@ pub fn smart_punctuate(
         // Only after a letter, a digit, a closing bracket or a closing
         // quote: "Hello! " and "Wait… " keep their two spaces.
         let prev = before.unsafe_substring(start=n - 2, end=n - 1)
-        let word = prev.iter().all(
-          ch =>
+        let word = prev
+          .iter()
+          .all(ch => {
             ch.is_ascii_alphabetic() ||
             ch.is_ascii_digit() ||
-            (ch.to_int() > 127 && ch.to_int() != 0x2026),
-        )
+            (ch.to_int() > 127 && ch.to_int() != 0x2026)
+          })
         if word ||
           prev == ")" ||
           prev == "]" ||
@@ -119,7 +120,6 @@ pub fn smart_punctuate(
           prev == "’" ||
           prev == "»" ||
           prev == "›" {
-
           Some((1, ". "))
         } else {
           None
@@ -154,7 +154,7 @@ pub fn TextBuffer::set_smart_punctuation(
     guard typed.length() == 1 else { return None }
     let source = field.state.text
     guard end <= source.length() else { return None }
-    let before = source.unsafe_substring(start=0, end=end)
+    let before = source.unsafe_substring(start=0, end~)
     guard smart_punctuate(before, typed, quotes) is Some((back, replacement)) else {
       return None
     }

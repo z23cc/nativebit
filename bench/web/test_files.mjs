@@ -89,6 +89,7 @@ async function scenario(page) {
       if (JSON.stringify(actual)!==JSON.stringify(expected)) throw new Error(JSON.stringify({actual,expected}));
     };
     const ok = [0,""];
+    check(await call("link","data"),[-10,""]);
     const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
     const timed = p => Promise.race([p,delay(6000).then(() => { throw Error("watch timed out"); })]);
     const src="data/nested", dest="tmp/final";

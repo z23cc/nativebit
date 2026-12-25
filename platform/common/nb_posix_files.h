@@ -1,4 +1,11 @@
 static Path absolute_path(Text s) { return Path(s); }
+static int link_target(const Path &p, Text &out) {
+  std::error_code e;
+  auto target = fs::read_symlink(p, e);
+  if (e) return e == std::errc::invalid_argument ? -1 : failure(e);
+  out = target.u16string();
+  return 0;
+}
 static void replace(const Path &p, const std::string &data) {
   struct stat s;
   bool exists = !lstat(p.c_str(), &s);

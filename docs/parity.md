@@ -301,7 +301,7 @@ moon run --target native apps/catalog_mac
 | PDF | 有 | [多页矢量文档、文字子集和链接](pdf.md) |
 | PDF 阅读器 | 部分 | [pdf_viewer](pdf.md#阅读-pdf) 支持翻页、缩放、缩略图和单页位图打印。macOS 和带 Poppler 的 Linux 还提供分层目录、查找、单页选择复制和链接。Windows 部分支持，仅提供页面图像。Web 由应用提供文档端口 |
 | 打印 | 有 | [系统打印面板](pdf.md#系统打印)，macOS、Windows 和支持内置 PDF 查看器的 Web 浏览器 |
-| 文件 | 有 | [异步读写、分页目录、应用目录与监听](files.md)。Web 支持 OPFS 改名与递归监听，缺少原生观察器时轮询 |
+| 文件 | 有 | [异步读写、分页目录、链接目标、应用目录与监听](files.md)。Web 支持 OPFS 改名与递归监听，缺少原生观察器时轮询 |
 | 子进程 | 有 | [参数、管道、退出码与进程树清理](system.md#子进程)。Web 不支持 |
 | 打开文件或文件夹 | 有 | `Links.open`，桌面 |
 | 剪贴板扩展 | 部分 | [应用格式、变化通知和定时清除](system.md#剪贴板的应用格式)。Web 依赖浏览器自定义格式和变化事件，不提供定时清除 |

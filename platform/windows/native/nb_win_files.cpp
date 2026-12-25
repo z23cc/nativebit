@@ -1,6 +1,8 @@
 #define NOMINMAX
 #include <windows.h>
 #include <shlobj.h>
+#include <winioctl.h>
+#include <vector>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -42,6 +44,35 @@ static Path absolute_path(Text s) {
   win(n > 0 && n < 32768);
   full.resize(n);
   return full.compare(0,2,L"\\\\") == 0 ? L"\\\\?\\UNC\\" + full.substr(2) : L"\\\\?\\" + full;
+}
+// REPARSE_DATA_BUFFER is a driver header. Both kinds start with four 16-bit
+// fields at 8, and a symbolic link has 4 bytes of flags before the names.
+static int link_target(const Path &p, Text &out) {
+  HANDLE f = CreateFileW(p.c_str(),FILE_READ_ATTRIBUTES,7,nullptr,OPEN_EXISTING,
+                         FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+  win(f != INVALID_HANDLE_VALUE);
+  std::vector<BYTE> data(MAXIMUM_REPARSE_DATA_BUFFER_SIZE);
+  DWORD n = 0;
+  bool ok = DeviceIoControl(f,FSCTL_GET_REPARSE_POINT,nullptr,0,data.data(),DWORD(data.size()),&n,nullptr) != 0;
+  DWORD error = ok ? 0 : GetLastError();
+  CloseHandle(f);
+  if (error == ERROR_NOT_A_REPARSE_POINT) return -1;
+  if (error) throw std::system_error(int(error),std::system_category());
+  DWORD tag = 0;
+  WORD field[4] = {};
+  if (n < 16) return -11;
+  memcpy(&tag,data.data(),sizeof tag);
+  memcpy(field,data.data()+8,sizeof field);
+  // Placeholders of cloud folders and app aliases are reparse points too.
+  if (tag != IO_REPARSE_TAG_SYMLINK && tag != IO_REPARSE_TAG_MOUNT_POINT) return -1;
+  const size_t names = tag == IO_REPARSE_TAG_SYMLINK ? 20 : 16;
+  const bool print = field[3] != 0;
+  const size_t at = names + field[print ? 2 : 0], size = field[print ? 3 : 1];
+  if (at + size > n) return -11;
+  out.resize(size/2);
+  memcpy(out.data(),data.data()+at,out.size()*2);
+  if (!print && out.compare(0,4,u"\\??\\") == 0) out.erase(0,4);
+  return 0;
 }
 static void replace(const Path &p, const std::string &data) {
   Path target = p;

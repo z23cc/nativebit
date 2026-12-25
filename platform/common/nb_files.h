@@ -23,6 +23,8 @@ static void serial(std::function<void()> task);
 static void start_watch(Held job);
 static void stop_watch(Held job);
 static void replace(const Path &path, const std::string &data);
+// The stored text of the link itself, -1 when p is no link.
+static int link_target(const Path &p, Text &out);
 static void check(bool ok) { if (!ok) throw std::system_error(errno, std::generic_category()); }
 static char16_t kind(fs::file_status s) {
   return fs::is_symlink(s) ? 'l' : fs::is_directory(s) ? 'd' : fs::is_regular_file(s) ? 'f' : '?';
@@ -78,6 +80,7 @@ struct Job {
     }
     auto p = absolute_path(name);
     if (op == u"list") return list(p);
+    if (op == u"link") return link_target(p, text);
     if (op == u"read" || op == u"range" || op == u"copy") {
       auto status = fs::status(p);
       if (!fs::is_regular_file(status)) return fs::exists(status) ? -1 : -2;

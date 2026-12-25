@@ -127,6 +127,32 @@ static void verify(const P &root) {
   Request read(u"read",p);
   assert(read.pull(bus)==0 && read.result()=="old");
   assert(std::distance(fs::directory_iterator(root),fs::directory_iterator{})==1);
+  // The text of a link, also when nothing is there, and never what it points to.
+  assert(Request(u"link",p).pull(bus)==-1 && Request(u"link",root).pull(bus)==-1);
+  assert(Request(u"link",root/"absent").pull(bus)==-2);
+  auto broken = root/"broken";
+#ifdef _WIN32
+  if (linked) {
+    assert(CreateSymbolicLinkW(broken.c_str(),L"..\\gone\\\u6587",2) || CreateSymbolicLinkW(broken.c_str(),L"..\\gone\\\u6587",0));
+    Request text(u"link",broken);
+    assert(text.pull(bus)==0 && text.text()==u"..\\gone\\\u6587");
+    assert(Request(u"remove",broken).pull(bus)==0);
+  }
+  auto place = root/"place";
+  assert(fs::create_directory(place));
+  auto absolute = fs::absolute(place).wstring();
+  auto line = L"cmd /c mklink /J \"" + fs::absolute(broken).wstring() + L"\" \"" + absolute + L"\" >nul";
+  assert(!_wsystem(line.c_str()));
+  Request junction(u"link",broken);
+  assert(junction.pull(bus)==0 && junction.text()==S(absolute.begin(),absolute.end()));
+  assert(Request(u"remove",broken).pull(bus)==0);
+  assert(fs::is_directory(place) && Request(u"remove",place).pull(bus)==0);
+#else
+  fs::create_symlink(u"../gone/\u6587",broken);
+  Request text(u"link",broken);
+  assert(text.pull(bus)==0 && text.text()==u"../gone/\u6587");
+  assert(Request(u"remove",broken).pull(bus)==0);
+#endif
   auto copy = root/"copy", target = root/"renamed";
   assert(Request(u"copy",p,copy,{},2).pull(bus)==-7 && !fs::exists(copy));
   assert(Request(u"copy",p,copy).pull(bus)==0);

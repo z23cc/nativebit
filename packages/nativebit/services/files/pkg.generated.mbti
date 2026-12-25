@@ -59,6 +59,7 @@ type Port
 pub fn Port::copy(Self, @signal.Scope, String, String, (Result[Unit, Failure]) -> Unit, max_bytes~ : Int32) -> () -> Unit
 pub fn Port::folder(Self, @signal.Scope, Folder, (Result[String, Failure]) -> Unit) -> () -> Unit
 pub fn Port::info(Self, @signal.Scope, String, (Result[Info, Failure]) -> Unit) -> () -> Unit
+pub fn Port::link_target(Self, @signal.Scope, String, (Result[String, Failure]) -> Unit) -> () -> Unit
 pub fn Port::list(Self, @signal.Scope, String, (Result[Page, Failure]) -> Unit, count~ : Int32, max_bytes~ : Int32, below? : String) -> () -> Unit
 pub fn Port::mkdir(Self, @signal.Scope, String, (Result[Unit, Failure]) -> Unit) -> () -> Unit
 pub fn Port::read(Self, @signal.Scope, String, (Result[Bytes, Failure]) -> Unit, max_bytes~ : Int32, offset? : Int64, length? : Int32) -> () -> Unit

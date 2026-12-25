@@ -231,6 +231,19 @@ pub fn Port::info(
 }
 
 ///|
+/// The text stored in a symbolic link or a Windows junction. It is not
+/// followed, checked or made absolute. Any other entry answers Invalid, and
+/// the Web, which has no links, Unsupported.
+pub fn Port::link_target(
+  self : Port,
+  scope : @signal.Scope,
+  path : String,
+  done : (Result[String, Failure]) -> Unit,
+) -> () -> Unit {
+  self.run(scope, request("link", path), done, (_, text, _) => text)
+}
+
+///|
 pub fn Port::list(
   self : Port,
   scope : @signal.Scope,

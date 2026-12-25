@@ -151,7 +151,7 @@ export function connectFiles({canvas, wake}, app) {
   async function run(j) {
     if (j.closed) return;
     const {op, path, other, limit, count, offset} = j;
-    if (!storage?.getDirectory) throw -10;
+    if (op === "link" || !storage?.getDirectory) throw -10;
     if (!app || !/^[A-Za-z0-9_.-]+$/.test(app)) throw -1;
     const names = parts(path), dst = other && parts(other);
     const root = await (await storage.getDirectory()).getDirectoryHandle(storeKey(app), {create:true});

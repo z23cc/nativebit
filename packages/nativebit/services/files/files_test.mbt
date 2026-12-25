@@ -127,6 +127,29 @@ test "listing keeps one ticket, pages pull once, late pages cannot revive a clos
 }
 
 ///|
+test "a link answers with its own text and an ordinary file with Invalid" {
+  let sc = @signal.Scope::root(@signal.Graph::new())
+  let port = @files.fake((id, q, send) => {
+    assert_eq(q.action, "link") catch {
+      _ => abort("wrong request")
+    }
+    send(
+      if id == 1 {
+        Ok((b"", "../gone/文档", false))
+      } else {
+        Err(@files.failure(-1))
+      },
+    )
+  })
+  let seen = []
+  port.link_target(sc, "a", r => seen.push(r)) |> ignore
+  port.link_target(sc, "b", r => seen.push(r)) |> ignore
+  port.link_target(sc, "", r => seen.push(r)) |> ignore
+  assert_eq(seen, [Ok("../gone/文档"), Err(Invalid), Err(Invalid)])
+  assert_eq(sc.child_count(), 0)
+}
+
+///|
 test "watch rearms after delivery and cancellation in the callback wins" {
   let sc = @signal.Scope::root(@signal.Graph::new())
   let sends = []

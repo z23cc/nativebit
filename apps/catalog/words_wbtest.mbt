@@ -97,12 +97,14 @@ test "only application text remains in Latin script across the catalog" {
       #|Ghost
       #|Solid
       #|Button
+      #|Custom
       #|Danger
       #|Italic
       #|Toggle
       #|★ Star
       #|Neutral
       #|Outline
+      #|Starred
       #|Success
       #|Warning
       #|Disabled
@@ -327,6 +329,8 @@ test "only application text remains in Latin script across the catalog" {
       #|Shortcut input
       #|Copy attachment
       #|Find by initial
+      #|2026-12-12, Event
+      #|2026-12-17, Event
       #|All notifications
       #|At least 10 apart.
       #|Gain  8×
@@ -401,8 +405,10 @@ test "only application text remains in Latin script across the catalog" {
       #|Swipe row
       #|zany face
       #|Activities
+      #|Date wheel
       #|Leo Martin
       #|Mon, 09:30
+      #|Time wheel
       #|thumbs up,
       #|Appointment
       #|Destination

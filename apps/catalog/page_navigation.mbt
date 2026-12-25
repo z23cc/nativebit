@@ -648,6 +648,8 @@ fn carousel_section(
         name=i => names[i],
         height=156.0,
         wrap=true,
+        visible=2,
+        peek=20.0,
         auto_ms=() => if auto.get() { 3000 } else { 0 },
       )
       |> ignore

@@ -418,6 +418,35 @@ fn wheel_section(
       d.note(sc, body, () => {
         "\{days[day.get()]}, \{two(hour.get())}:\{two(minute.get())}"
       })
+      let wheel_date = sc.signal(
+        @widgets.CalendarDate::new(2026, 3, 15).unwrap(),
+      )
+      let wheel_time = sc.signal(@widgets.TimeOfDay::new(9, 45).unwrap())
+      let wheels = d.line(sc, body)
+      ui.date_wheel(
+        sc,
+        wheels,
+        5203UL,
+        "Date wheel",
+        () => wheel_date.get(),
+        v => wheel_date.set(v),
+        min=@widgets.CalendarDate::new(2024, 1, 1).unwrap(),
+        max=@widgets.CalendarDate::new(2028, 12, 31).unwrap(),
+      )
+      |> ignore
+      ui.time_wheel(
+        sc,
+        wheels,
+        5204UL,
+        "Time wheel",
+        () => wheel_time.get(),
+        v => wheel_time.set(v),
+        carry=true,
+      )
+      |> ignore
+      d.note(sc, body, () => {
+        "\{wheel_date.get().iso()} \{wheel_time.get().iso()}"
+      })
     },
   )
 }

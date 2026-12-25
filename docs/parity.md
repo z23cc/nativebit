@@ -24,7 +24,7 @@
 
 | 组件 | 状态 | 说明 |
 |---|---|---|
-| Button | 有 | `Ui::button`，四种表面和六种色调。`busy_button` 忙时保留宽度和焦点，忽略重复操作，读屏名称附加 `busy_text` |
+| Button | 有 | `Ui::button`，四种表面和六种色调。`custom_button` 允许应用自绘内容并通过 `ButtonState` 读取前景色与悬停、按下、焦点和禁用状态，须提供读屏名称。`busy_button` 忙时保留宽度和焦点，忽略重复操作，读屏名称附加 `busy_text` |
 | Toggle、Toggle group | 有 | `Ui::toggle`、`Ui::toggle_group` |
 | Link | 有 | `Ui::link`，段落里的链接用 `Ui::rich_text` |
 | Copy button | 有 | `Ui::copy_button`，按宿主回执显示结果 |
@@ -46,10 +46,10 @@
 | 游戏手柄 | 有 | [标准布局、焦点和振动](system.md#游戏手柄)，仅前台订阅时读取 |
 | 查词 | 有 | macOS [查询选区或指针下的词](system.md#查词)，密码框除外 |
 | 系统搜索 | 有 | macOS [Core Spotlight](system.md#系统搜索)，支持冷启动和按账号清除 |
-| Slider | 有 | `slider` 和 `range_slider` 支持 `vertical=true`（从下往上，`width_pt` 为轨道长度）、`logarithmic=true`（需 0 < min < max，非法范围禁用）。对数模式 step 是轨道比例，如 1–100 设 0.5 得 1、10、100。回调、读屏文本和最小间距均为实际值 |
-| Date picker | 有 | `date_picker`、`date_range_picker`、`date_time_picker` 均可清空。单日和区间支持应用提供的预设，日期时间按本地钟面值比较，不带时区 |
+| Slider | 有 | `slider` 和 `range_slider` 支持 `vertical=true`（从下往上，`width_pt` 为轨道长度）、`logarithmic=true`（需 0 < min < max，非法范围禁用）及 `thumb` 回调在滑块手柄上自绘随动内容（如数值气泡或图标，附手柄序号）。对数模式 step 是轨道比例，如 1–100 设 0.5 得 1、10、100。回调、读屏文本和最小间距均为实际值 |
+| Date picker | 有 | `date_picker`、`date_range_picker`、`date_time_picker` 均可清空。单日和区间支持应用提供的预设与 `CalendarDay` 自定义日期格内容和读屏附注，日期时间按本地钟面值比较，不带时区 |
 | Form | 有 | `FormField` 与校验。内置规则有必填 `required`、正则 `pattern`（与查找栏同一引擎，无回溯）和最短、最长长度 `min_length`、`max_length`，每条规则一条本地化消息；空值只由必填拦截 |
-| Calendar | 有 | `calendar`、`range_calendar` 按实测宽度并排显示整月。点击标题或按 Alt+↑ 逐级选择月份和年份 |
+| Calendar | 有 | `calendar`、`range_calendar` 按实测宽度并排显示整月，支持 `CalendarDay` 自绘日期格内容、行高与读屏附注。点击标题或按 Alt+↑ 逐级选择月份和年份 |
 | Number input | 有 | `number_input` 和可留空的 `optional_number_input`，支持步进、范围、精度与按住连发 |
 | OTP input | 有 | `otp_input`，分格输入、整段粘贴、可遮盖 |
 | Time field | 有 | `time_field`，时、分、秒与上下午分段编辑 |
@@ -61,8 +61,8 @@
 | Range slider | 有 | `range_slider`，双滑块不交叉，可设最小间距 |
 | Color picker | 有 | [拾色器](color.md) `color_picker`、`color_button`，可单独组合面板、滑条、色样和输入框。屏幕取色由应用提供回调 |
 | Emoji picker | 有 | `Ui::emoji_picker`，分组、按名称和关键词检索、肤色、最近使用（由调用方保存）。数据在单独的 `emoji` 包，由 `scripts/generate_emoji.py` 生成，不引用就不会链接；默认只列到 Emoji 16，更新的要用 `newest` 打开 |
-| Wheel picker | 有 | `Ui::wheel_picker`，一列或多列，停下时对齐到行，可首尾相接，可禁用某些行 |
-| Number pad | 有 | `Ui::number_pad`，数字、小数点、退格（按住清空），可加自定义键，也接收实体键盘输入；`secret` 让输入记录不写下按了哪个键 |
+| Wheel picker | 有 | `Ui::wheel_picker`，一列或多列，停下时对齐到行，可首尾相接，可禁用某些行；另有 `Ui::date_wheel`（按地区排布年月日列，月末自动修正日期，支持范围与禁用日）与 `Ui::time_wheel`（按地区决定 12/24 小时制与上下午位置，可选分钟越界进位小时） |
+| Number pad | 有 | `Ui::number_pad`，数字、小数点、退格（按住清空），可加自定义键，也接收实体键盘输入；`allow_digit` 按当前状态动态禁用单个数字；`secret` 让输入记录不写下按了哪个键 |
 
 直接使用 `TextBuffer` 时调用 `keep_history()` 开启历史。连续输入合为一步，停顿超过 750 毫秒、移动光标、粘贴或删除会分步，输入法一次提交算一步。最多保留 100 步、256 KiB，应用调用 `set_text` 会清空历史。用 Cmd/Ctrl+Z 撤销，Shift+Cmd/Ctrl+Z 或 Ctrl+Y 重做。`select_all_on_focus()` 只在 Tab 或 `focus_id` 切入时全选，点击仍定位光标。密码框允许 Cmd/Ctrl+A 全选替换，禁止复制和剪切，不留历史。
 
@@ -74,7 +74,7 @@
 |---|---|---|
 | Accordion、Collapsible | 有 | `Ui::accordion`、`Ui::collapsible` |
 | Tabs、Nav list | 有 | `tabs` 支持 `vertical=true`，上下键切换、Home/End 跳转。另有 `Ui::nav_list` |
-| Dialog、Alert dialog | 有 | `dialog`、`Ui::alert_dialog` |
+| Dialog、Alert dialog | 有 | `dialog`、`Ui::alert_dialog`（默认点击外部不关闭，传 `on_dismiss` 后点外部或按 Escape 均回调关闭而不选动作） |
 | Popover、Tooltip、Menu、Context menu | 有 | `popover`、`tooltip`、`menu`、`context_menu` |
 | 独立弹窗 | 有 | [弹层与菜单](headless.md#弹层与菜单)在 macOS 和 Windows 使用不抢焦点的子窗口，按锚点所在屏幕的工作区布局。Linux 使用 [GTK 弹层](linux.md)。Web 仍在窗内绘制 |
 | Command | 有 | `command_palette` 支持分组、隐藏关键词、禁用与勾选、应用搜索和保留旧结果。注册表用 `CommandRegistry::palette`，见[命令](actions.md) |
@@ -90,7 +90,7 @@
 | Web 静态首屏 | 有 | [package --first-frame](package-app.md#网页静态首屏) 按宽度和明暗主题生成可读的 HTML，应用交出首帧后移除 |
 | 网页历史与离开确认 | 有 | [History](system.md#站内历史与离开确认) 支持深链接、前进后退、子目录部署和脏状态提示。原生窗口共用内存历史接口和关闭确认绑定 |
 | Nav stack、Master detail | 有 | `Ui::nav_stack`、`Ui::master_detail`，返回时恢复页面状态和焦点。嵌套两层可做三栏，见[分栏布局](headless.md#分栏布局) |
-| Carousel | 有 | `Ui::carousel`，自动播放默认关闭 |
+| Carousel | 有 | `Ui::carousel`，支持多张同显（`visible`）、按单张或按页步进（`by_page`）、邻页露边（`peek`），所有已挂载页可键盘到达并以范围播报；自动播放默认关闭 |
 | Tab strip | 有 | `Ui::tab_strip`，可滚动、可关闭、可重排的标签条 |
 
 ## 列表、表格与布局

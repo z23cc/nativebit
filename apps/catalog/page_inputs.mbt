@@ -426,6 +426,21 @@ fn inputs_page(
       max=100.0,
       step=5.0,
       min_distance=10.0,
+      thumb=(s, parent, idx) => {
+        let label = ui.text(
+          s,
+          parent,
+          () => {
+            let (lo, hi) = price.get()
+            (if idx == 0 { lo } else { hi }).to_int().to_string()
+          },
+          size=9.0,
+          color=p => p.text_primary,
+        )
+        label.bind_layout(() => {
+          @engine.LayoutStyle::default().with_absolute(top=Pt(-16.0))
+        })
+      },
     )
     |> ignore
     demo.note(sc, body, () => {
@@ -454,6 +469,22 @@ fn inputs_page(
       d => day.set(Some(d)),
       selectable=d => d.weekday() < 5,
       today=() => Some(demo_day(9)),
+      day=@widgets.CalendarDay::new(
+        (s, parent, date) => {
+          if date.day == 12 || date.day == 17 {
+            ui.text(s, parent, () => "•", size=10.0, color=p => p.accent)
+            |> ignore
+          }
+        },
+        height=38.0,
+        label=date => {
+          if date.day == 12 || date.day == 17 {
+            "Event"
+          } else {
+            ""
+          }
+        },
+      ),
     )
     |> ignore
   })

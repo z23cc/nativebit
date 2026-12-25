@@ -23,6 +23,24 @@ fn buttons_page(
       false
     })
     |> ignore
+    ui.custom_button(
+      sc,
+      row,
+      1006UL,
+      () => "Starred",
+      say("Custom"),
+      (s, parent, st) => {
+        ui.text(s, parent, () => "★", size=14.0, color=_ => (st.foreground)())
+        |> ignore
+        ui.text(s, parent, () => "Custom", size=14.0, color=_ => {
+          (st.foreground)()
+        })
+        |> ignore
+      },
+      variant=Soft,
+      tone=Warning,
+    )
+    |> ignore
     let row = d.line(sc, body)
     let tones : Array[(UInt64, String, @widgets.Tone)] = [
       (1011UL, "Success", Success),

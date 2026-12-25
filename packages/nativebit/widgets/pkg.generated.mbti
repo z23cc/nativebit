@@ -85,6 +85,8 @@ pub fn inspector_status(@engine.InspectorSnapshot?) -> (String, String)
 
 pub fn inspector_tree_label(@engine.InspectorNode) -> String
 
+pub fn int64_stepped(Int64, Int64, Int64, min? : Int64, max? : Int64) -> Int64
+
 pub fn match_entries(Array[RichEntry], String) -> Array[RichEntry]
 
 pub fn max_length(Int32, String) -> (String) -> String
@@ -129,6 +131,10 @@ pub fn pagination_items(Int32, Int32, siblings? : Int32) -> Array[PageItem]
 
 pub fn parse_color(String) -> @nativebit.Color?
 
+pub fn parse_int64_exact(String) -> Int64?
+
+pub fn parse_uint64_exact(String) -> UInt64?
+
 pub fn part_key(UInt64, UInt64) -> UInt64
 
 pub fn pattern(String, String) -> (String) -> String
@@ -151,6 +157,8 @@ pub fn roving_horizontal(@signal.NodeHandle) -> Bool
 
 pub fn roving_vertical(@signal.NodeHandle) -> Bool
 
+pub fn scrub_steps(Double, shift~ : Bool, alt~ : Bool) -> Int64
+
 pub fn search_text(String, String, Int32) -> Array[SearchHit]
 
 pub fn select_update(SelectModel, SelectEvent, Array[SelectOption], UInt64, visible_rows? : Int32) -> (SelectModel, SelectOutcome)
@@ -170,6 +178,8 @@ pub fn tab_drop_index(Array[(Float, Float)], Int32, Float) -> Int32
 pub fn tree_toggle_checks(Array[TreeItem], (UInt64) -> TreeCheck, UInt64) -> Map[UInt64, TreeCheck]
 
 pub fn tree_update(TreeModel, TreeEvent, Array[TreeItem], UInt64) -> (TreeModel, TreeOutcome)
+
+pub fn uint64_stepped(UInt64, Int64, UInt64, min? : UInt64, max? : UInt64) -> UInt64
 
 pub fn video_controls_shown(Bool, Bool, Bool, Bool, Int32, hide_after_ms? : Int32) -> Bool
 
@@ -1660,6 +1670,7 @@ pub fn Ui::image(Self, @signal.Scope, @signal.NodeHandle, () -> @signal.ImageSou
 pub fn Ui::inline_control(Self, @signal.Scope, @signal.NodeHandle, () -> Int32) -> @signal.NodeHandle
 pub fn Ui::inspector_geometry(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> @engine.InspectorSnapshot?, selected~ : @signal.Signal[Int32]) -> @signal.NodeHandle
 pub fn Ui::inspector_panel(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> @engine.InspectorSnapshot?, selected~ : @signal.Signal[Int32], height? : () -> Double, focusable? : Bool, pinned? : () -> Bool, issues? : () -> Array[@engine.AuditIssue], trace? : () -> Array[@signal.TraceEvent], on_trace? : (@signal.TraceEvent) -> Bool) -> @signal.NodeHandle
+pub fn Ui::int64_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Int64, (Int64) -> Unit, min? : Int64, max? : Int64, step? : Int64, scrub? : Bool, enabled? : () -> Bool, error? : () -> String, invalid_message? : String, show_label? : Bool, width? : Float) -> @signal.NodeHandle
 pub fn Ui::is_compact(Self, Float) -> Bool
 pub fn Ui::kbd(Self, @signal.Scope, @signal.NodeHandle, () -> String, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::lazy_grid(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Int32, item_pt~ : Double, viewport_h? : Double, page? : @signal.Scroll, min_cell_width~ : Float, item_label~ : (Int32) -> String, active~ : @signal.Signal[Int32], selected~ : @signal.Signal[Int32], (@signal.Scope, @signal.NodeHandle, Int32, RowState) -> Unit, on_activate? : (Int32) -> Unit, row_key? : (Int32) -> UInt64, index_of? : (UInt64) -> Int32?, enabled? : () -> Bool, label? : String) -> @signal.LazyListHandle
@@ -1763,6 +1774,7 @@ pub fn Ui::transition(Self, @signal.NodeHandle, @signal.WorkbenchExt, Array[@eng
 pub fn Ui::tree(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[TreeItem], () -> UInt64, on_select? : (UInt64) -> Unit, on_expand? : (UInt64) -> Unit, on_collapse? : (UInt64) -> Unit, enabled? : () -> Bool, width_pt? : Float, indent_pt? : Float, options? : TreeOptions, initial_active? : UInt64) -> @signal.NodeHandle
 pub fn Ui::tree_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[TreeItem], () -> UInt64, viewport_h~ : Double, on_select? : (UInt64) -> Unit, on_expand? : (UInt64) -> Unit, on_collapse? : (UInt64) -> Unit, enabled? : () -> Bool, indent_pt? : Float, options? : TreeOptions, initial_active? : UInt64, overscan? : Int32, stride? : Int32) -> @signal.VirtualListHandle
 pub fn Ui::turn(Self, @signal.NodeHandle, () -> Float, skew? : () -> Float, pivot? : (Float, Float), spring? : @engine.SpringConfig) -> Unit
+pub fn Ui::uint64_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> UInt64, (UInt64) -> Unit, min? : UInt64, max? : UInt64, step? : UInt64, scrub? : Bool, enabled? : () -> Bool, error? : () -> String, invalid_message? : String, show_label? : Bool, width? : Float) -> @signal.NodeHandle
 pub fn Ui::video(Self, @signal.Scope, @signal.NodeHandle, @signal.MediaPort, () -> @signal.MediaWish, alt~ : String, layout~ : @engine.LayoutStyle, key? : UInt64, fit? : ImageFit, radius? : Float, poster? : () -> @signal.ImageSource) -> (@signal.NodeHandle, @signal.Media)
 pub fn Ui::video_controls(Self, @signal.Scope, @signal.NodeHandle, UInt64, @signal.Media, () -> @signal.MediaWish, (@signal.MediaWish) -> Unit, buffered? : () -> Double, on_fullscreen? : () -> Unit, motion? : @signal.WorkbenchExt, enabled? : () -> Bool, play_label? : String, pause_label? : String, seek_label? : String, volume_label? : String, mute_label? : String, unmute_label? : String, rate_label? : String, fullscreen_label? : String) -> @signal.NodeHandle
 pub fn Ui::web_image(Self, @signal.Scope, @signal.NodeHandle, WebImages, String, alt~ : String, fit? : ImageFit, radius? : Float, referrer_policy? : String, lazy_load? : Bool, placeholder? : (@signal.Scope, @signal.ImageStatus) -> @signal.NodeHandle, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle

@@ -205,6 +205,27 @@ fn inputs_page(
         enabled=off,
       )
       |> ignore
+      let exact = sc.signal(9007199254740993L)
+      ui.int64_input(
+        sc,
+        body,
+        1504UL,
+        "Exact count (drag the handle, Shift fast, Alt fine)",
+        () => exact.get(),
+        v => exact.set(v),
+        scrub=true,
+      )
+      |> ignore
+      let big = sc.signal(18446744073709551615UL)
+      ui.uint64_input(
+        sc,
+        body,
+        1505UL,
+        "Exact unsigned",
+        () => big.get(),
+        v => big.set(v),
+      )
+      |> ignore
     },
   )
   demo.section(sc, page, "One-time code", "Paste 123-456 into any cell.", body => {

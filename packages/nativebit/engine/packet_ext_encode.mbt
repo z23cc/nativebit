@@ -137,6 +137,308 @@ fn Scene::cull_xforms_idle(self : Scene, st_opt : SpringState?) -> Bool {
 }
 
 ///|
+/// Draws the pictures of a crossfade over each other in one box, laid out at `(abs_x, abs_y)`.
+fn[H : HostPass] Scene::encode_faces(
+  self : Scene,
+  stack : PictureStack,
+  draw : Map[Int32, Projection],
+  abs_x : Double,
+  abs_y : Double,
+  w_d : Double,
+  h_d : Double,
+  parent_m : Affine2D,
+  parent_opacity : Float,
+  st_opt : SpringState?,
+  ext : SceneExtState,
+  effective_caps : UInt32,
+  scale : Float,
+  clip : PixelClip,
+  active_rclips : Array[Float],
+  turn : Turn?,
+  enc : PacketEncoder,
+  pass : H,
+) -> Unit raise PacketError {
+  let sidecar = pass.sidecar()
+  let (x, y, w, h) = parent_m.map_rect_d(abs_x, abs_y, w_d, h_d)
+  guard w > 0 && h > 0 else { return }
+  let depth = active_rclips.length()
+  let inner = if stack.clip {
+    let k = scale.to_double()
+    let l = snap_edge_px_i64_d(x, k)
+    let t = snap_edge_px_i64_d(y, k)
+    let r = snap_edge_px_i64_d(x + w, k)
+    let b = snap_edge_px_i64_d(y + h, k)
+    let next = enc.push_clip_in(turn, clip, l, t, r, b)
+    if !next.is_empty() &&
+      (effective_caps & host_cap_rounded_clip) != 0U &&
+      round_depth(turn, active_rclips) < max_rounded_clip_depth {
+      let factor = Float::from_double(parent_m.sx.min(parent_m.sy)) * scale
+      let radius = stack.radius
+      let width = Float::from_double((r - l).to_double())
+      let height = Float::from_double((b - t).to_double())
+      let corner = (f : Float) => {
+        (f * factor).clamp(min=0, max=width.min(height) / 2)
+      }
+      let rounded = [
+        Float::from_double(l.to_double()),
+        Float::from_double(t.to_double()),
+        width,
+        height,
+        corner(radius.tl),
+        corner(radius.tr),
+        corner(radius.br),
+        corner(radius.bl),
+      ]
+      if rounded[4] + rounded[5] + rounded[6] + rounded[7] > 0 {
+        sidecar.push_rounded_clip(
+          (enc.current_cmd_count() - 1).reinterpret_as_uint(),
+          rounded[0],
+          rounded[1],
+          width,
+          height,
+          rounded[4],
+          rounded[5],
+          rounded[6],
+          rounded[7],
+        )
+        for x in rounded {
+          active_rclips.push(x / scale)
+        }
+        active_rclips.push(0)
+      }
+    }
+    next
+  } else {
+    clip
+  }
+  // Keep accepted weights independent of draw order. For opaque roots,
+  // source-over needs each weight relative to the prefix it covers.
+  let solid = stack.faces.all(face => {
+    let root = self.candidate_paint_for(st_opt, face.id.idx)
+    root.has_quad && root.bg.a() == 255 && root.opacity == 1
+  })
+  let mut weight = 0.0F
+  for face in stack.faces {
+    let i = face.id.idx
+    let rw = face.rect.w.to_double()
+    let rh = face.rect.h.to_double()
+    guard rw > 0 && rh > 0 && !inner.is_empty() else { continue }
+    let factor = match stack.mode {
+      Fit => (w_d / rw).min(h_d / rh)
+      Cover => (w_d / rw).max(h_d / rh)
+      Unscaled => 1.0
+    }
+    let sx = parent_m.sx * factor
+    let sy = parent_m.sy * factor
+    let map = Affine2D::{
+      tx: x + (w - rw * sx) / 2,
+      ty: y + (h - rh * sy) / 2,
+      sx,
+      sy,
+      text: parent_m.text * factor,
+    }
+    // Reuse the subtree encoder at its natural size. Clear the stack on
+    // this root during recursion, then restore its own projection.
+    let old = draw.get(i)
+    let r = stack.radius
+    let f = Float::from_double(factor)
+    let corners = @nb.Corners::{
+      tl: r.tl / f,
+      tr: r.tr / f,
+      br: r.br / f,
+      bl: r.bl / f,
+    }
+    weight += face.alpha
+    let divisor = if solid && weight > 0 { weight } else { 1.0F }
+    draw[i] = {
+      rect: { ..face.rect, x: 0, y: 0, },
+      alpha: face.alpha / divisor,
+      clip: false,
+      stack: None,
+      corners: Some(corners),
+    }
+    self.encode_node_ext(
+      i, 0, 0, map, parent_opacity, st_opt, ext, effective_caps, scale, inner, active_rclips,
+      turn, enc, pass,
+    )
+    if old is Some(p) {
+      draw[i] = p
+    } else {
+      draw.remove(i)
+    }
+  }
+  while active_rclips.length() > depth {
+    active_rclips.pop() |> ignore
+  }
+  if stack.clip {
+    enc.pop_clip()
+  }
+}
+
+///|
+/// A corner of radius `r_pt` at `k * scale` pixels a point, `inset` pixels inside its box.
+fn corner_d(
+  r_pt : Float,
+  k : Double,
+  scale : Double,
+  inset : Double,
+  half : Double,
+) -> Double {
+  clamp_d_ext(max_d(0.0, r_pt.to_double() * k * scale - inset), 0.0, half)
+}
+
+///|
+/// Keeps the rounded shapes a point has to be in to hit the node: those around it, and its own
+/// where `own` has its corners.
+fn SceneExtState::record_rounds(
+  self : SceneExtState,
+  pk : UInt64,
+  own : @nb.Corners?,
+  x : Int64,
+  y : Int64,
+  w : Int64,
+  h : Int64,
+  k : Double,
+  scale : Double,
+  curve : Float,
+  around : Array[Float],
+) -> Unit {
+  let shapes = self.candidate_rounds.shapes
+  let first = shapes.length() / RoundStride
+  for f in around {
+    shapes.push(f)
+  }
+  if own is Some(r) {
+    let w = w.to_double() / scale
+    let h = h.to_double() / scale
+    let half = (if w < h { w } else { h }) * 0.5
+    let tl = corner_d(r.tl, k, 1.0, 0.0, half)
+    let tr = corner_d(r.tr, k, 1.0, 0.0, half)
+    let br = corner_d(r.br, k, 1.0, 0.0, half)
+    let bl = corner_d(r.bl, k, 1.0, 0.0, half)
+    if tl > 0.0 || tr > 0.0 || br > 0.0 || bl > 0.0 {
+      shapes.push(Float::from_double(x.to_double() / scale))
+      shapes.push(Float::from_double(y.to_double() / scale))
+      shapes.push(Float::from_double(w))
+      shapes.push(Float::from_double(h))
+      shapes.push(Float::from_double(tl))
+      shapes.push(Float::from_double(tr))
+      shapes.push(Float::from_double(br))
+      shapes.push(Float::from_double(bl))
+      shapes.push(curve)
+    }
+  }
+  let count = shapes.length() / RoundStride - first
+  if count > 0 {
+    self.candidate_rounds.of[pk] = (first.reinterpret_as_uint() << 4) |
+      (count.reinterpret_as_uint() & 0xFU)
+  }
+}
+
+///|
+/// `push_content_clip` for a node that also rounds what it clips, in the box `(px0, py0, pw, ph)` of
+/// whole pixels. Corners that are drawn are added to `active_rclips`.
+fn Scene::push_round_content_clip(
+  self : Scene,
+  slot : Int32,
+  pk : UInt64,
+  r : @nb.Corners,
+  abs_y : Double,
+  px0 : Int64,
+  py0 : Int64,
+  pw : Int64,
+  ph : Int64,
+  border : Double,
+  m : Affine2D,
+  scale_d : Double,
+  turn : Turn?,
+  clip : PixelClip,
+  curve : Float,
+  can_round : Bool,
+  active_rclips : Array[Float],
+  ext : SceneExtState,
+  enc : PacketEncoder,
+  sidecar : SidecarEncoder,
+) -> PixelClip raise PacketError {
+  let k = if m.sx <= m.sy { m.sx } else { m.sy }
+  let bw_px = max_d(0.0, border * k * scale_d)
+  let ix = px0.to_double() + bw_px
+  let iy = py0.to_double() + bw_px
+  let iw = pw.to_double() - 2.0 * bw_px
+  let ih = ph.to_double() - 2.0 * bw_px
+  // Collapsed-axis empty clip guard (`docs/phase2-p211-inspector-spec.md` §3.1.2)
+  if iw <= 0.0 || ih <= 0.0 {
+    enc.push_clip(0, 0, 0, 0)
+    ext.candidate_rounds.inner[pk] = @nb.Rect::zero()
+    return { x0: 0, y0: 0, x1: 0, y1: 0, }
+  }
+  let bottom = self.clip_bottom(
+    slot,
+    abs_y,
+    (iy + ih) / scale_d,
+    border,
+    m,
+    scale_d,
+    (iy + ih).ceil().to_int64(),
+  )
+  let inner = enc.push_clip_in(
+    turn,
+    clip,
+    ix.floor().to_int64(),
+    iy.floor().to_int64(),
+    (ix + iw).ceil().to_int64(),
+    bottom,
+  )
+  if inner.is_empty() {
+    ext.candidate_rounds.inner[pk] = @nb.Rect::zero()
+    return inner
+  }
+  // Freeze the actual intersected hardware scissor for descendants (preserving self e.clip = inherited_clip).
+  let scissor = inner.points(scale_d)
+  ext.candidate_rounds.inner[pk] = if desktop_popups() &&
+    self.cold is Some(cold) &&
+    cold.popups() is Some({ drawing: Some(b), .. }) {
+    { ..scissor, x: scissor.x + b.x, y: scissor.y + b.y, }
+  } else {
+    scissor
+  }
+  let half = (if iw < ih { iw } else { ih }) * 0.5
+  let tl = corner_d(r.tl, k, scale_d, bw_px, half)
+  let tr = corner_d(r.tr, k, scale_d, bw_px, half)
+  let br = corner_d(r.br, k, scale_d, bw_px, half)
+  let bl = corner_d(r.bl, k, scale_d, bw_px, half)
+  if can_round &&
+    (tl > 0.0 || tr > 0.0 || br > 0.0 || bl > 0.0) &&
+    round_depth(turn, active_rclips) < max_rounded_clip_depth {
+    let ord = enc.current_cmd_count() - 1
+    sidecar.push_rounded_clip(
+      ord.reinterpret_as_uint(),
+      Float::from_double(ix),
+      Float::from_double(iy),
+      Float::from_double(iw),
+      Float::from_double(ih),
+      Float::from_double(tl),
+      Float::from_double(tr),
+      Float::from_double(br),
+      Float::from_double(bl),
+    )
+    active_rclips.push(Float::from_double(ix / scale_d))
+    active_rclips.push(Float::from_double(iy / scale_d))
+    active_rclips.push(Float::from_double(iw / scale_d))
+    active_rclips.push(Float::from_double(ih / scale_d))
+    active_rclips.push(Float::from_double(tl / scale_d))
+    active_rclips.push(Float::from_double(tr / scale_d))
+    active_rclips.push(Float::from_double(br / scale_d))
+    active_rclips.push(Float::from_double(bl / scale_d))
+    active_rclips.push(curve)
+    if curve > 0 {
+      sidecar.visual_param(ord, curve)
+    }
+  }
+  inner
+}
+
+///|
 fn[H : HostPass] Scene::encode_node_ext(
   self : Scene,
   slot : Int32,
@@ -169,120 +471,10 @@ fn[H : HostPass] Scene::encode_node_ext(
   let w_d = r.w.to_double()
   let h_d = r.h.to_double()
   if glide is Some({ stack: Some(stack), .. }) && projections is Some(draw) {
-    let (x, y, w, h) = parent_m.map_rect_d(abs_x, abs_y, w_d, h_d)
-    guard w > 0 && h > 0 else { return }
-    let depth = active_rclips.length()
-    let inner = if stack.clip {
-      let k = scale.to_double()
-      let l = snap_edge_px_i64_d(x, k)
-      let t = snap_edge_px_i64_d(y, k)
-      let r = snap_edge_px_i64_d(x + w, k)
-      let b = snap_edge_px_i64_d(y + h, k)
-      let next = enc.push_clip_in(turn, clip, l, t, r, b)
-      if !next.is_empty() &&
-        (effective_caps & host_cap_rounded_clip) != 0U &&
-        round_depth(turn, active_rclips) < max_rounded_clip_depth {
-        let factor = Float::from_double(parent_m.sx.min(parent_m.sy)) * scale
-        let radius = stack.radius
-        let width = Float::from_double((r - l).to_double())
-        let height = Float::from_double((b - t).to_double())
-        let corner = (f : Float) => {
-          (f * factor).clamp(min=0, max=width.min(height) / 2)
-        }
-        let rounded = [
-          Float::from_double(l.to_double()),
-          Float::from_double(t.to_double()),
-          width,
-          height,
-          corner(radius.tl),
-          corner(radius.tr),
-          corner(radius.br),
-          corner(radius.bl),
-        ]
-        if rounded[4] + rounded[5] + rounded[6] + rounded[7] > 0 {
-          sidecar.push_rounded_clip(
-            (enc.current_cmd_count() - 1).reinterpret_as_uint(),
-            rounded[0],
-            rounded[1],
-            width,
-            height,
-            rounded[4],
-            rounded[5],
-            rounded[6],
-            rounded[7],
-          )
-          for x in rounded {
-            active_rclips.push(x / scale)
-          }
-          active_rclips.push(0)
-        }
-      }
-      next
-    } else {
-      clip
-    }
-    // Keep accepted weights independent of draw order. For opaque roots,
-    // source-over needs each weight relative to the prefix it covers.
-    let solid = stack.faces.all(face => {
-      let root = self.candidate_paint_for(st_opt, face.id.idx)
-      root.has_quad && root.bg.a() == 255 && root.opacity == 1
-    })
-    let mut weight = 0.0F
-    for face in stack.faces {
-      let i = face.id.idx
-      let rw = face.rect.w.to_double()
-      let rh = face.rect.h.to_double()
-      guard rw > 0 && rh > 0 && !inner.is_empty() else { continue }
-      let factor = match stack.mode {
-        Fit => (w_d / rw).min(h_d / rh)
-        Cover => (w_d / rw).max(h_d / rh)
-        Unscaled => 1.0
-      }
-      let sx = parent_m.sx * factor
-      let sy = parent_m.sy * factor
-      let map = Affine2D::{
-        tx: x + (w - rw * sx) / 2,
-        ty: y + (h - rh * sy) / 2,
-        sx,
-        sy,
-        text: parent_m.text * factor,
-      }
-      // Reuse the subtree encoder at its natural size. Clear the stack on
-      // this root during recursion, then restore its own projection.
-      let old = draw.get(i)
-      let r = stack.radius
-      let f = Float::from_double(factor)
-      let corners = @nb.Corners::{
-        tl: r.tl / f,
-        tr: r.tr / f,
-        br: r.br / f,
-        bl: r.bl / f,
-      }
-      weight += face.alpha
-      let divisor = if solid && weight > 0 { weight } else { 1.0F }
-      draw[i] = {
-        rect: { ..face.rect, x: 0, y: 0, },
-        alpha: face.alpha / divisor,
-        clip: false,
-        stack: None,
-        corners: Some(corners),
-      }
-      self.encode_node_ext(
-        i, 0, 0, map, parent_opacity, st_opt, ext, effective_caps, scale, inner,
-        active_rclips, turn, enc, pass,
-      )
-      if old is Some(p) {
-        draw[i] = p
-      } else {
-        draw.remove(i)
-      }
-    }
-    while active_rclips.length() > depth {
-      active_rclips.pop() |> ignore
-    }
-    if stack.clip {
-      enc.pop_clip()
-    }
+    self.encode_faces(
+      stack, draw, abs_x, abs_y, w_d, h_d, parent_m, parent_opacity, st_opt, ext,
+      effective_caps, scale, clip, active_rclips, turn, enc, pass,
+    )
     return
   }
   let xforms_opt = match st_opt {
@@ -449,73 +641,15 @@ fn[H : HostPass] Scene::encode_node_ext(
   let cap_rclip_on = (effective_caps & host_cap_rounded_clip) != 0U
   let is_opt_in_rounded = (flags & ctrl_clip_rounded) != 0U
 
-  // Record node's own rounded-clip hit chain: active ancestor inner shapes (<= 8) + optional own outer shape.
-  let anc_count = active_rclips.length() / RoundStride
-  let mut has_own_outer = false
-  let mut own_x : Float = 0.0
-  let mut own_y : Float = 0.0
-  let mut own_w : Float = 0.0
-  let mut own_h : Float = 0.0
-  let mut own_rtl : Float = 0.0
-  let mut own_rtr : Float = 0.0
-  let mut own_rbr : Float = 0.0
-  let mut own_rbl : Float = 0.0
-  if cap_rclip_on && is_opt_in_rounded && pw > 0L && ph > 0L {
-    let ow_l = pw.to_double() / scale_d
-    let oh_l = ph.to_double() / scale_d
-    let half_min_l = (if ow_l < oh_l { ow_l } else { oh_l }) * 0.5
-    let rtl_l = clamp_d_ext(
-      max_d(0.0, rp.radius.tl.to_double() * min_ms_d),
-      0.0,
-      half_min_l,
-    )
-    let rtr_l = clamp_d_ext(
-      max_d(0.0, rp.radius.tr.to_double() * min_ms_d),
-      0.0,
-      half_min_l,
-    )
-    let rbr_l = clamp_d_ext(
-      max_d(0.0, rp.radius.br.to_double() * min_ms_d),
-      0.0,
-      half_min_l,
-    )
-    let rbl_l = clamp_d_ext(
-      max_d(0.0, rp.radius.bl.to_double() * min_ms_d),
-      0.0,
-      half_min_l,
-    )
-    if rtl_l > 0.0 || rtr_l > 0.0 || rbr_l > 0.0 || rbl_l > 0.0 {
-      has_own_outer = true
-      own_x = Float::from_double(px0.to_double() / scale_d)
-      own_y = Float::from_double(py0.to_double() / scale_d)
-      own_w = Float::from_double(ow_l)
-      own_h = Float::from_double(oh_l)
-      own_rtl = Float::from_double(rtl_l)
-      own_rtr = Float::from_double(rtr_l)
-      own_rbr = Float::from_double(rbr_l)
-      own_rbl = Float::from_double(rbl_l)
-    }
+  let own_round = if cap_rclip_on && is_opt_in_rounded && pw > 0L && ph > 0L {
+    Some(rp.radius)
+  } else {
+    None
   }
-  let total_rclips = anc_count + (if has_own_outer { 1 } else { 0 })
-  if total_rclips > 0 {
-    let shapes = ext.candidate_rounds.shapes
-    let start_shape = shapes.length() / RoundStride
-    for f in active_rclips {
-      shapes.push(f)
-    }
-    if has_own_outer {
-      shapes.push(own_x)
-      shapes.push(own_y)
-      shapes.push(own_w)
-      shapes.push(own_h)
-      shapes.push(own_rtl)
-      shapes.push(own_rtr)
-      shapes.push(own_rbr)
-      shapes.push(own_rbl)
-      shapes.push(curve)
-    }
-    ext.candidate_rounds.of[pk] = (start_shape.reinterpret_as_uint() << 4) |
-      (total_rclips.reinterpret_as_uint() & 0xFU)
+  if own_round is Some(_) || !active_rclips.is_empty() {
+    ext.record_rounds(
+      pk, own_round, px0, py0, pw, ph, min_ms_d, scale_d, curve, active_rclips,
+    )
   }
 
   let capture = pass.capture()
@@ -746,116 +880,42 @@ fn[H : HostPass] Scene::encode_node_ext(
     }
     return
   }
-  let mut child_clip = clip
-  let mut pushed_rclip = false
-
-  if clipped {
-    if is_opt_in_rounded {
-      let ox0_d = px0.to_double()
-      let oy0_d = py0.to_double()
-      let ow_px_d = pw.to_double()
-      let oh_px_d = ph.to_double()
-      let bw_px = max_d(0.0, bw_d * min_ms_d * scale_d)
-      let ix = ox0_d + bw_px
-      let iy = oy0_d + bw_px
-      let iw = ow_px_d - 2.0 * bw_px
-      let ih = oh_px_d - 2.0 * bw_px
-      // Collapsed-axis empty clip guard (`docs/phase2-p211-inspector-spec.md` §3.1.2)
-      if iw <= 0.0 || ih <= 0.0 {
-        enc.push_clip(0, 0, 0, 0)
-        ext.candidate_rounds.inner[pk] = @nb.Rect::zero()
-        enc.pop_clip()
-        return
-      }
-      let raw_cx0 = ix.floor().to_int64()
-      let raw_cy0 = iy.floor().to_int64()
-      let raw_cx1 = (ix + iw).ceil().to_int64()
-      let raw_cy1 = self.clip_bottom(
+  let depth_outside = active_rclips.length()
+  let child_clip = if clipped {
+    let inner = if is_opt_in_rounded {
+      self.push_round_content_clip(
         slot,
+        pk,
+        rp.radius,
         abs_y,
-        (iy + ih) / scale_d,
+        px0,
+        py0,
+        pw,
+        ph,
         bw_d,
         m,
         scale_d,
-        (iy + ih).ceil().to_int64(),
+        turn,
+        clip,
+        curve,
+        cap_rclip_on,
+        active_rclips,
+        ext,
+        enc,
+        sidecar,
       )
-      child_clip = enc.push_clip_in(
-        turn, clip, raw_cx0, raw_cy0, raw_cx1, raw_cy1,
-      )
-      if child_clip.is_empty() {
-        ext.candidate_rounds.inner[pk] = @nb.Rect::zero()
-        enc.pop_clip()
-        return
-      }
-      // Freeze the actual intersected hardware scissor for descendants (preserving self e.clip = inherited_clip).
-      let scissor = child_clip.points(scale_d)
-      ext.candidate_rounds.inner[pk] = if desktop_popups() &&
-        self.cold is Some(cold) &&
-        cold.popups() is Some({ drawing: Some(b), .. }) {
-        { ..scissor, x: scissor.x + b.x, y: scissor.y + b.y, }
-      } else {
-        scissor
-      }
-      let half_min_px = (if iw < ih { iw } else { ih }) * 0.5
-      let ir_tl = clamp_d_ext(
-        max_d(0.0, rp.radius.tl.to_double() * min_ms_d * scale_d - bw_px),
-        0.0,
-        half_min_px,
-      )
-      let ir_tr = clamp_d_ext(
-        max_d(0.0, rp.radius.tr.to_double() * min_ms_d * scale_d - bw_px),
-        0.0,
-        half_min_px,
-      )
-      let ir_br = clamp_d_ext(
-        max_d(0.0, rp.radius.br.to_double() * min_ms_d * scale_d - bw_px),
-        0.0,
-        half_min_px,
-      )
-      let ir_bl = clamp_d_ext(
-        max_d(0.0, rp.radius.bl.to_double() * min_ms_d * scale_d - bw_px),
-        0.0,
-        half_min_px,
-      )
-      let cur_rdepth = round_depth(turn, active_rclips)
-      if cap_rclip_on &&
-        (ir_tl > 0.0 || ir_tr > 0.0 || ir_br > 0.0 || ir_bl > 0.0) &&
-        cur_rdepth < max_rounded_clip_depth {
-        let clip_ord = (enc.current_cmd_count() - 1).reinterpret_as_uint()
-        sidecar.push_rounded_clip(
-          clip_ord,
-          Float::from_double(ix),
-          Float::from_double(iy),
-          Float::from_double(iw),
-          Float::from_double(ih),
-          Float::from_double(ir_tl),
-          Float::from_double(ir_tr),
-          Float::from_double(ir_br),
-          Float::from_double(ir_bl),
-        )
-        active_rclips.push(Float::from_double(ix / scale_d))
-        active_rclips.push(Float::from_double(iy / scale_d))
-        active_rclips.push(Float::from_double(iw / scale_d))
-        active_rclips.push(Float::from_double(ih / scale_d))
-        active_rclips.push(Float::from_double(ir_tl / scale_d))
-        active_rclips.push(Float::from_double(ir_tr / scale_d))
-        active_rclips.push(Float::from_double(ir_br / scale_d))
-        active_rclips.push(Float::from_double(ir_bl / scale_d))
-        active_rclips.push(curve)
-        if curve > 0 {
-          sidecar.visual_param(clip_ord.reinterpret_as_int(), curve)
-        }
-        pushed_rclip = true
-      }
     } else {
-      child_clip = self.push_content_clip(
+      self.push_content_clip(
         slot, abs_x, abs_y, w_d, h_d, bw_d, m, scale_d, turn, clip, enc,
       )
-      if child_clip.is_empty() {
-        enc.pop_clip()
-        return
-      }
     }
+    if inner.is_empty() {
+      enc.pop_clip()
+      return
+    }
+    inner
+  } else {
+    clip
   }
 
   if ext.strokes is Some(sets) && sets.get(pk) is Some(set) {
@@ -994,10 +1054,8 @@ fn[H : HostPass] Scene::encode_node_ext(
     enc.push_clipped_quad(quad, eff_opacity, child_clip)
     enc.end_curve(sidecar, start, curve)
   }
-  if pushed_rclip {
-    for _i = 0; _i < RoundStride; _i = _i + 1 {
-      let _ = active_rclips.pop()
-    }
+  while active_rclips.length() > depth_outside {
+    active_rclips.pop() |> ignore
   }
   if clipped {
     enc.pop_clip()

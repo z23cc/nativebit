@@ -37,6 +37,144 @@ pub fn Texts::preferred(tags : Array[String]) -> String {
 }
 
 ///|
+pub fn Texts::compare_hint(self : Texts) -> String {
+  let _lang = (self.0)().to_lower().replace_all(old="_", new="-")
+  if _lang == "zh-hans" ||
+    _lang.has_prefix("zh-hans-") ||
+    _lang == "zh-cn" ||
+    _lang.has_prefix("zh-cn-") ||
+    _lang == "zh-sg" ||
+    _lang.has_prefix("zh-sg-") ||
+    _lang == "zh-my" ||
+    _lang.has_prefix("zh-my-") ||
+    _lang == "zh" {
+    return "拖动分隔线，或聚焦后按方向键调整。"
+  }
+  if _lang == "ar" || _lang.has_prefix("ar-") {
+    return "اسحب الفاصل أو حدّده واستخدم مفاتيح الأسهم."
+  }
+  if _lang == "de" || _lang.has_prefix("de-") {
+    return "Ziehe die Trennlinie oder wähle sie aus und verwende die Pfeiltasten."
+  }
+  "Drag the divider or focus it and use the arrow keys."
+}
+
+///|
+pub fn Texts::compare_pictures(self : Texts) -> String {
+  let _lang = (self.0)().to_lower().replace_all(old="_", new="-")
+  if _lang == "zh-hans" ||
+    _lang.has_prefix("zh-hans-") ||
+    _lang == "zh-cn" ||
+    _lang.has_prefix("zh-cn-") ||
+    _lang == "zh-sg" ||
+    _lang.has_prefix("zh-sg-") ||
+    _lang == "zh-my" ||
+    _lang.has_prefix("zh-my-") ||
+    _lang == "zh" {
+    return "图片对比"
+  }
+  if _lang == "ar" || _lang.has_prefix("ar-") {
+    return "مقارنة الصور"
+  }
+  if _lang == "de" || _lang.has_prefix("de-") {
+    return "Bilder vergleichen"
+  }
+  "Compare pictures"
+}
+
+///|
+pub fn Texts::exact_count(self : Texts) -> String {
+  let _lang = (self.0)().to_lower().replace_all(old="_", new="-")
+  if _lang == "zh-hans" ||
+    _lang.has_prefix("zh-hans-") ||
+    _lang == "zh-cn" ||
+    _lang.has_prefix("zh-cn-") ||
+    _lang == "zh-sg" ||
+    _lang.has_prefix("zh-sg-") ||
+    _lang == "zh-my" ||
+    _lang.has_prefix("zh-my-") ||
+    _lang == "zh" {
+    return "有符号整数"
+  }
+  if _lang == "ar" || _lang.has_prefix("ar-") {
+    return "عدد صحيح بإشارة"
+  }
+  if _lang == "de" || _lang.has_prefix("de-") {
+    return "Ganze Zahl mit Vorzeichen"
+  }
+  "Signed integer"
+}
+
+///|
+pub fn Texts::exact_hint(self : Texts) -> String {
+  let _lang = (self.0)().to_lower().replace_all(old="_", new="-")
+  if _lang == "zh-hans" ||
+    _lang.has_prefix("zh-hans-") ||
+    _lang == "zh-cn" ||
+    _lang.has_prefix("zh-cn-") ||
+    _lang == "zh-sg" ||
+    _lang.has_prefix("zh-sg-") ||
+    _lang == "zh-my" ||
+    _lang.has_prefix("zh-my-") ||
+    _lang == "zh" {
+    return "拖动手柄可调整数值，按住 Shift 加速，按住 Alt 微调。在最后一栏试试输入直引号。"
+  }
+  if _lang == "ar" || _lang.has_prefix("ar-") {
+    return "اسحب المقبض. اضغط Shift لخطوات أكبر أو Alt لخطوات أدق. جرّب علامات الاقتباس المستقيمة في الحقل الأخير."
+  }
+  if _lang == "de" || _lang.has_prefix("de-") {
+    return "Ziehe den Griff. Umschalt vergrößert die Schritte, Alt verkleinert sie. Gib unten gerade Anführungszeichen ein."
+  }
+  "Drag the handle. Hold Shift for larger steps or Alt for finer ones. Try straight quotes in the last field."
+}
+
+///|
+pub fn Texts::exact_numbers(self : Texts) -> String {
+  let _lang = (self.0)().to_lower().replace_all(old="_", new="-")
+  if _lang == "zh-hans" ||
+    _lang.has_prefix("zh-hans-") ||
+    _lang == "zh-cn" ||
+    _lang.has_prefix("zh-cn-") ||
+    _lang == "zh-sg" ||
+    _lang.has_prefix("zh-sg-") ||
+    _lang == "zh-my" ||
+    _lang.has_prefix("zh-my-") ||
+    _lang == "zh" {
+    return "精确整数与标点"
+  }
+  if _lang == "ar" || _lang.has_prefix("ar-") {
+    return "الأعداد الصحيحة وعلامات الترقيم"
+  }
+  if _lang == "de" || _lang.has_prefix("de-") {
+    return "Ganze Zahlen und Satzzeichen"
+  }
+  "Exact integers and punctuation"
+}
+
+///|
+pub fn Texts::exact_unsigned(self : Texts) -> String {
+  let _lang = (self.0)().to_lower().replace_all(old="_", new="-")
+  if _lang == "zh-hans" ||
+    _lang.has_prefix("zh-hans-") ||
+    _lang == "zh-cn" ||
+    _lang.has_prefix("zh-cn-") ||
+    _lang == "zh-sg" ||
+    _lang.has_prefix("zh-sg-") ||
+    _lang == "zh-my" ||
+    _lang.has_prefix("zh-my-") ||
+    _lang == "zh" {
+    return "无符号整数"
+  }
+  if _lang == "ar" || _lang.has_prefix("ar-") {
+    return "عدد صحيح بلا إشارة"
+  }
+  if _lang == "de" || _lang.has_prefix("de-") {
+    return "Ganze Zahl ohne Vorzeichen"
+  }
+  "Unsigned integer"
+}
+
+///|
 pub fn Texts::files(self : Texts, count~ : Int32) -> String {
   let _lang = (self.0)().to_lower().replace_all(old="_", new="-")
   if _lang == "zh-hans" ||
@@ -96,6 +234,75 @@ pub fn Texts::greeting(self : Texts, name~ : String) -> String {
 }
 
 ///|
+pub fn Texts::harbour_dawn(self : Texts) -> String {
+  let _lang = (self.0)().to_lower().replace_all(old="_", new="-")
+  if _lang == "zh-hans" ||
+    _lang.has_prefix("zh-hans-") ||
+    _lang == "zh-cn" ||
+    _lang.has_prefix("zh-cn-") ||
+    _lang == "zh-sg" ||
+    _lang.has_prefix("zh-sg-") ||
+    _lang == "zh-my" ||
+    _lang.has_prefix("zh-my-") ||
+    _lang == "zh" {
+    return "晨曦中的港口"
+  }
+  if _lang == "ar" || _lang.has_prefix("ar-") {
+    return "الميناء عند الفجر"
+  }
+  if _lang == "de" || _lang.has_prefix("de-") {
+    return "Hafen im Morgengrauen"
+  }
+  "Harbour at dawn"
+}
+
+///|
+pub fn Texts::night_ridge(self : Texts) -> String {
+  let _lang = (self.0)().to_lower().replace_all(old="_", new="-")
+  if _lang == "zh-hans" ||
+    _lang.has_prefix("zh-hans-") ||
+    _lang == "zh-cn" ||
+    _lang.has_prefix("zh-cn-") ||
+    _lang == "zh-sg" ||
+    _lang.has_prefix("zh-sg-") ||
+    _lang == "zh-my" ||
+    _lang.has_prefix("zh-my-") ||
+    _lang == "zh" {
+    return "夜色中的山脊"
+  }
+  if _lang == "ar" || _lang.has_prefix("ar-") {
+    return "التلال ليلًا"
+  }
+  if _lang == "de" || _lang.has_prefix("de-") {
+    return "Bergkamm bei Nacht"
+  }
+  "Night ridge"
+}
+
+///|
+pub fn Texts::smart_marks(self : Texts) -> String {
+  let _lang = (self.0)().to_lower().replace_all(old="_", new="-")
+  if _lang == "zh-hans" ||
+    _lang.has_prefix("zh-hans-") ||
+    _lang == "zh-cn" ||
+    _lang.has_prefix("zh-cn-") ||
+    _lang == "zh-sg" ||
+    _lang.has_prefix("zh-sg-") ||
+    _lang == "zh-my" ||
+    _lang.has_prefix("zh-my-") ||
+    _lang == "zh" {
+    return "智能标点"
+  }
+  if _lang == "ar" || _lang.has_prefix("ar-") {
+    return "ترقيم ذكي"
+  }
+  if _lang == "de" || _lang.has_prefix("de-") {
+    return "Intelligente Satzzeichen"
+  }
+  "Smart punctuation"
+}
+
+///|
 pub struct LiveTexts {
   packs : @widgets.Translations
   priv built : Texts
@@ -106,9 +313,66 @@ pub fn LiveTexts::new(sc : @signal.Scope, language : () -> String) -> LiveTexts 
   {
     built: Texts::new(language),
     packs: @widgets.Translations::new(sc, language, messages=[
+      ("compare_hint", "", false),
+      ("compare_pictures", "", false),
+      ("exact_count", "", false),
+      ("exact_hint", "", false),
+      ("exact_numbers", "", false),
+      ("exact_unsigned", "", false),
       ("files", "count", true),
       ("greeting", "name", false),
+      ("harbour_dawn", "", false),
+      ("night_ridge", "", false),
+      ("smart_marks", "", false),
     ]),
+  }
+}
+
+///|
+pub fn LiveTexts::compare_hint(self : LiveTexts) -> String {
+  match self.packs.lookup("compare_hint", []) {
+    Some(value) => value
+    None => self.built.compare_hint()
+  }
+}
+
+///|
+pub fn LiveTexts::compare_pictures(self : LiveTexts) -> String {
+  match self.packs.lookup("compare_pictures", []) {
+    Some(value) => value
+    None => self.built.compare_pictures()
+  }
+}
+
+///|
+pub fn LiveTexts::exact_count(self : LiveTexts) -> String {
+  match self.packs.lookup("exact_count", []) {
+    Some(value) => value
+    None => self.built.exact_count()
+  }
+}
+
+///|
+pub fn LiveTexts::exact_hint(self : LiveTexts) -> String {
+  match self.packs.lookup("exact_hint", []) {
+    Some(value) => value
+    None => self.built.exact_hint()
+  }
+}
+
+///|
+pub fn LiveTexts::exact_numbers(self : LiveTexts) -> String {
+  match self.packs.lookup("exact_numbers", []) {
+    Some(value) => value
+    None => self.built.exact_numbers()
+  }
+}
+
+///|
+pub fn LiveTexts::exact_unsigned(self : LiveTexts) -> String {
+  match self.packs.lookup("exact_unsigned", []) {
+    Some(value) => value
+    None => self.built.exact_unsigned()
   }
 }
 
@@ -125,6 +389,30 @@ pub fn LiveTexts::greeting(self : LiveTexts, name~ : String) -> String {
   match self.packs.lookup("greeting", [name]) {
     Some(value) => value
     None => self.built.greeting(name~)
+  }
+}
+
+///|
+pub fn LiveTexts::harbour_dawn(self : LiveTexts) -> String {
+  match self.packs.lookup("harbour_dawn", []) {
+    Some(value) => value
+    None => self.built.harbour_dawn()
+  }
+}
+
+///|
+pub fn LiveTexts::night_ridge(self : LiveTexts) -> String {
+  match self.packs.lookup("night_ridge", []) {
+    Some(value) => value
+    None => self.built.night_ridge()
+  }
+}
+
+///|
+pub fn LiveTexts::smart_marks(self : LiveTexts) -> String {
+  match self.packs.lookup("smart_marks", []) {
+    Some(value) => value
+    None => self.built.smart_marks()
   }
 }
 

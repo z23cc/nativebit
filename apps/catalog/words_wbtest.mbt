@@ -356,6 +356,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Partial selection. Press to select all.
       #|Hold a button to repeat. Shift steps by ten.
       #|Each step doubles the value. Use Up and Down.
+      #|拖动手柄可调整数值，按住 Shift 加速，按住 Alt 微调。在最后一栏试试输入直引号。
       #|Combine folders with a single child directory.
       #|Picked options are tags. Backspace removes the last.
       #|Press B twice in the tree. Space checks a city. Enter selects it.
@@ -1051,9 +1052,7 @@ test "only application text remains in Latin script across the catalog" {
       #|06:15   •   12 °C   •   Wind SE 4 kn
       #|An offline HTML report with a picture embedded in the document.
       #|== video ==
-      #|Play
       #|Repeat
-      #|Seconds
       #|First light
       #|Sunrise over three ridges
       #|A four-second silent clip. Scrub while paused to inspect a frame.
@@ -1736,6 +1735,7 @@ test "only application text remains in Latin script across the catalog" {
       #|Scroll up to pause following. Filter by a word such as PASS.
       #|Type at the prompt to echo text. Ctrl+Tab leaves the terminal.
       #|
+
     ),
   )
 }

@@ -26,15 +26,33 @@ pub struct LiveTexts {
   packs : @widgets.Translations
   // private fields
 }
+pub fn LiveTexts::compare_hint(Self) -> String
+pub fn LiveTexts::compare_pictures(Self) -> String
+pub fn LiveTexts::exact_count(Self) -> String
+pub fn LiveTexts::exact_hint(Self) -> String
+pub fn LiveTexts::exact_numbers(Self) -> String
+pub fn LiveTexts::exact_unsigned(Self) -> String
 pub fn LiveTexts::files(Self, count~ : Int32) -> String
 pub fn LiveTexts::greeting(Self, name~ : String) -> String
+pub fn LiveTexts::harbour_dawn(Self) -> String
 pub fn LiveTexts::new(@signal.Scope, () -> String) -> Self
+pub fn LiveTexts::night_ridge(Self) -> String
+pub fn LiveTexts::smart_marks(Self) -> String
 
 type Texts
+pub fn Texts::compare_hint(Self) -> String
+pub fn Texts::compare_pictures(Self) -> String
+pub fn Texts::exact_count(Self) -> String
+pub fn Texts::exact_hint(Self) -> String
+pub fn Texts::exact_numbers(Self) -> String
+pub fn Texts::exact_unsigned(Self) -> String
 pub fn Texts::files(Self, count~ : Int32) -> String
 pub fn Texts::greeting(Self, name~ : String) -> String
+pub fn Texts::harbour_dawn(Self) -> String
 pub fn Texts::new(() -> String) -> Self
+pub fn Texts::night_ridge(Self) -> String
 pub fn Texts::preferred(Array[String]) -> String
+pub fn Texts::smart_marks(Self) -> String
 
 // Type aliases
 

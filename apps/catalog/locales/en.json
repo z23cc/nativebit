@@ -1,4 +1,13 @@
 {
   "greeting": "Welcome, {name}",
-  "files": {"one": "{count} file ready", "other": "{count} files ready"}
+  "files": {"one": "{count} file ready", "other": "{count} files ready"},
+  "exact_numbers": "Exact integers and punctuation",
+  "exact_hint": "Drag the handle. Hold Shift for larger steps or Alt for finer ones. Try straight quotes in the last field.",
+  "exact_count": "Signed integer",
+  "exact_unsigned": "Unsigned integer",
+  "smart_marks": "Smart punctuation",
+  "compare_pictures": "Compare pictures",
+  "compare_hint": "Drag the divider or focus it and use the arrow keys.",
+  "harbour_dawn": "Harbour at dawn",
+  "night_ridge": "Night ridge"
 }

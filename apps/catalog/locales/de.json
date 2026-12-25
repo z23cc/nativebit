@@ -1,4 +1,13 @@
 {
   "greeting": "Hallo, {name}",
-  "files": {"one": "{count} Datei bereit", "other": "{count} Dateien bereit"}
+  "files": {"one": "{count} Datei bereit", "other": "{count} Dateien bereit"},
+  "exact_numbers": "Ganze Zahlen und Satzzeichen",
+  "exact_hint": "Ziehe den Griff. Umschalt vergrößert die Schritte, Alt verkleinert sie. Gib unten gerade Anführungszeichen ein.",
+  "exact_count": "Ganze Zahl mit Vorzeichen",
+  "exact_unsigned": "Ganze Zahl ohne Vorzeichen",
+  "smart_marks": "Intelligente Satzzeichen",
+  "compare_pictures": "Bilder vergleichen",
+  "compare_hint": "Ziehe die Trennlinie oder wähle sie aus und verwende die Pfeiltasten.",
+  "harbour_dawn": "Hafen im Morgengrauen",
+  "night_ridge": "Bergkamm bei Nacht"
 }

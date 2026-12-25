@@ -1,4 +1,13 @@
 {
   "greeting": "你好，{name}",
-  "files": {"other": "{count} 个文件已就绪"}
+  "files": {"other": "{count} 个文件已就绪"},
+  "exact_numbers": "精确整数与标点",
+  "exact_hint": "拖动手柄可调整数值，按住 Shift 加速，按住 Alt 微调。在最后一栏试试输入直引号。",
+  "exact_count": "有符号整数",
+  "exact_unsigned": "无符号整数",
+  "smart_marks": "智能标点",
+  "compare_pictures": "图片对比",
+  "compare_hint": "拖动分隔线，或聚焦后按方向键调整。",
+  "harbour_dawn": "晨曦中的港口",
+  "night_ridge": "夜色中的山脊"
 }

@@ -425,6 +425,15 @@ pub enum WidgetText {
   TerminalOutput
   Following
   Paused
+  Play
+  Pause
+  Seek
+  Volume
+  Mute
+  Unmute
+  PlaybackRate
+  FullScreen
+  Compare
   JumpToLatest
   After
   Modified

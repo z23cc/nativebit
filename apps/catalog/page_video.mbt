@@ -8,7 +8,7 @@ fn video_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
     "First light",
     "A four-second silent clip. Scrub while paused to inspect a frame.",
     card => {
-      let (_, player) = ui.video(
+      let (frame, player) = ui.video(
         sc,
         card,
         d.video,
@@ -76,6 +76,7 @@ fn video_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
         player,
         () => wish.get(),
         w => wish.set(w),
+        video=frame,
         buffered=() => player.state().time,
         on_fullscreen=() => (),
       )

@@ -376,6 +376,7 @@ REQUIRED = {
     "packages/nativebit/platform/web_signal/video.mbt",
     "platform/web/video.mjs",
     "platform/web/camera.mjs", "packages/nativebit/signal/camera.mbt",
+    "packages/nativebit/signal/screen.mbt", "packages/nativebit/platform/video/screen.mbt",
     "packages/nativebit/platform/video/camera.mbt", "packages/nativebit/platform/web_signal/camera.mbt",
     "platform/macos/native/nb_camera.m", "platform/windows/native/nb_win_camera.cpp",
     "packages/nativebit/platform/web_sound/moon.pkg",

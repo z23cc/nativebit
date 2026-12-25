@@ -75,6 +75,18 @@ pub fn Camera::open(
   fps~ : Int32 = 30,
   stop_when_hidden~ : Bool = true,
 ) -> Unit {
+  c.request(id, width, height, fps, stop_when_hidden)
+}
+
+///|
+fn Camera::request(
+  c : Camera,
+  id : String,
+  width : Int32,
+  height : Int32,
+  fps : Int32,
+  flag : Bool,
+) -> Unit {
   guard c.live else { return }
   if c.session is None {
     c.session = (c.connect)()
@@ -97,7 +109,7 @@ pub fn Camera::open(
   }
   c.picture.set(None)
   c.status.set(Requesting)
-  (s.open)(id, width, height, fps, stop_when_hidden)
+  (s.open)(id, width, height, fps, flag)
 }
 
 ///|

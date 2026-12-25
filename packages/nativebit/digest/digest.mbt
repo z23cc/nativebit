@@ -6,7 +6,7 @@ pub(all) enum Algorithm {
 
 ///|
 pub fn Algorithm::hash(self : Algorithm, data : BytesView) -> Bytes {
-  sha(self, b"", data)
+  sha(self is Sha256, iv, b"", data)
 }
 
 ///|
@@ -16,13 +16,41 @@ pub fn Algorithm::hmac(
   key : BytesView,
   data : BytesView,
 ) -> Bytes {
-  let block = if self is Sha256 { 64 } else { 128 }
-  let k = if key.length() > block { self.hash(key)[:] } else { key }
+  let short = self is Sha256
+  mac(if short { 64 } else { 128 }, key, data, (prefix, data) => {
+    sha(short, iv, prefix, data)
+  })
+}
+
+///|
+/// SHA-512 from its own starting state, cut to 48 bytes.
+pub fn sha384(data : BytesView) -> Bytes {
+  half(b"", data)
+}
+
+///|
+pub fn hmac_sha384(key : BytesView, data : BytesView) -> Bytes {
+  mac(128, key, data, half)
+}
+
+///|
+fn half(prefix : BytesView, data : BytesView) -> Bytes {
+  sha(false, iv384, prefix, data)[:48].to_owned()
+}
+
+///|
+fn mac(
+  block : Int32,
+  key : BytesView,
+  data : BytesView,
+  hash : (BytesView, BytesView) -> Bytes,
+) -> Bytes {
+  let k = if key.length() > block { hash(b"", key)[:] } else { key }
   fn pad(c : Byte) -> Bytes {
     Bytes::makei(block, i => if i < k.length() { k[i] ^ c } else { c })
   }
-  let inner = sha(self, pad(0x36), data)
-  sha(self, pad(0x5c), inner)
+  let inner = hash(pad(0x36), data)
+  hash(pad(0x5c), inner)
 }
 
 ///|
@@ -39,8 +67,12 @@ pub fn constant_time_equal(a : BytesView, b : BytesView) -> Bool {
 ///|
 /// FIPS 180-4 §§ 5–6. SHA-256 uses the upper halves of the SHA-512 IV and K.
 /// A prefix, if present, must be exactly one block.
-fn sha(alg : Algorithm, prefix : BytesView, data : BytesView) -> Bytes {
-  let short = alg is Sha256
+fn sha(
+  short : Bool,
+  iv : FixedArray[UInt64],
+  prefix : BytesView,
+  data : BytesView,
+) -> Bytes {
   let size = if short { 4 } else { 8 }
   let width = size * 8
   let block = 16 * size
@@ -134,6 +166,12 @@ fn sha(alg : Algorithm, prefix : BytesView, data : BytesView) -> Bytes {
 let iv : FixedArray[UInt64] = [
   0x6a09e667f3bcc908UL, 0xbb67ae8584caa73bUL, 0x3c6ef372fe94f82bUL, 0xa54ff53a5f1d36f1UL,
   0x510e527fade682d1UL, 0x9b05688c2b3e6c1fUL, 0x1f83d9abfb41bd6bUL, 0x5be0cd19137e2179UL,
+]
+
+///|
+let iv384 : FixedArray[UInt64] = [
+  0xcbbb9d5dc1059ed8UL, 0x629a292a367cd507UL, 0x9159015a3070dd17UL, 0x152fecd8f70e5939UL,
+  0x67332667ffc00b31UL, 0x8eb44a8768581511UL, 0xdb0c2e0d64f98fa7UL, 0x47b5481dbefa4fa4UL,
 ]
 
 ///|

@@ -88,3 +88,48 @@ test "SHA padding boundaries and non-zero view offset against Python hashlib" {
     assert_eq(@hex.encode(@digest.Sha512.hash(data[1:n + 1])), t)
   }
 }
+
+///|
+test "SHA-384: FIPS 180-4 abc, RFC 4231 cases 1 and 6, padding boundaries" {
+  assert_eq(
+    @hex.encode(@digest.sha384(b"abc")),
+    "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7",
+  )
+  assert_eq(
+    @hex.encode(@digest.hmac_sha384(Bytes::make(20, 0x0b), b"Hi There")),
+    "afd03944d84895626b0825f4ab46907f15f9dadbe4101ec682aa034c7cebc59cfaea9ea9076ede7f4af152e8b2fa9cb6",
+  )
+  assert_eq(
+    @hex.encode(
+      @digest.hmac_sha384(
+        Bytes::make(131, 0xaa),
+        b"Test Using Larger Than Block-Size Key - Hash Key First",
+      ),
+    ),
+    "4ece084485813e9088d2c63a041bc5b44f9ef1012a2b588f3cd11f05033ac4c60c2ef6ab4030fe8296248df163f44952",
+  )
+  let data = Bytes::makei(132, i => i.to_byte())
+  for
+    (n, expected) in [
+      (
+        0, "38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b",
+      ),
+      (
+        111, "bb32e8f47087ef51b75c33cf6b49bfc43720d0425d691d1455e12393603a64c106401de479d32d20777cb43396d26f03",
+      ),
+      (
+        112, "9fc093c2b984e328cdc4737bc88f7d28a7a239822a31621ea668878272e9fc08a209de1d67bcc73f9f469b6bb7fa3ca6",
+      ),
+      (
+        127, "0fc1025c9960115d2c1178eccef1a9e65abf04e1fe92cfb0272046394459e2a309e14536b63f9ab52556dc47fd949ff0",
+      ),
+      (
+        128, "a9108b7b4ee1cd8ae45e1cb0b75780806f203c668c3a2b692bb4f92f88157b16ba66587ae04e3bf2ff7fa876cb5c0f7e",
+      ),
+      (
+        129, "d828f7ecb02c2e88936ec00ccd3e11b0c2c36368b6a8b4d4fd0da79c3da3250442c17b89a9ca8b0b11e1c83ffd387727",
+      ),
+    ] {
+    assert_eq(@hex.encode(@digest.sha384(data[1:n + 1])), expected)
+  }
+}

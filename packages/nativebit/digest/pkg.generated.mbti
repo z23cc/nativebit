@@ -4,6 +4,10 @@ package "z23cc/nativebit/digest"
 // Values
 pub fn constant_time_equal(BytesView, BytesView) -> Bool
 
+pub fn hmac_sha384(BytesView, BytesView) -> Bytes
+
+pub fn sha384(BytesView) -> Bytes
+
 // Errors
 
 // Types and methods

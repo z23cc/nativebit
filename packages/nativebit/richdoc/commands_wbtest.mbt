@@ -573,6 +573,44 @@ test "text behind whole blocks that are pasted into it stays where it was" {
 }
 
 ///|
+test "text behind details that are pasted into it is never in them" {
+  let details = "<details><summary>T</summary><p>B</p></details>"
+  let cases = [
+    ("abcd", details, "ab⏎▾ T⏎  B|⏎cd"),
+    ("- abcd", details, "- ab⏎  ▾ T⏎    B|⏎  cd"),
+    ("> abcd", details, "> ab⏎> ▾ T⏎>   B|⏎> cd"),
+    ("abcd", "<p>x</p>\{details}", "abx⏎▾ T⏎  B|⏎cd"),
+    // The details are not in the item that came before them.
+    (
+      "- abcd",
+      "<ul><li>x</li></ul>\{details}",
+      "- ab⏎- x⏎▾ T⏎  B|⏎cd",
+    ),
+    (
+      "abcd",
+      "<ul><li>x\{details}</li></ul>",
+      "ab⏎- x⏎  ▾ T⏎    B|⏎cd",
+    ),
+    // A summary shows, and so does what goes on in it. Lists and quotes hide nothing.
+    (
+      "abcd", "<p>x</p><details><summary>T</summary></details>", "abx⏎▾ T|cd",
+    ),
+    ("abcd", "<ul><li>x</li><li>y</li></ul>", "ab⏎- x⏎- y|cd"),
+    ("abcd", "<blockquote><p>x</p><p>y</p></blockquote>", "ab⏎> x⏎> y|cd"),
+  ]
+  for case in cases {
+    let (keys, html, drawn) = case
+    let editor = played(keys)
+    editor.pick((0, 2), (0, 2))
+    assert_true(editor.now(Paste(read_html(html).to_slice())))
+    assert_eq(
+      (html, editor.draw().replace_all(old="\n", new="⏎")),
+      (html, drawn),
+    )
+  }
+}
+
+///|
 test "a container is lost when neither the document nor the history has it" {
   let editor = played("a⏎b")
   editor.pick((0, 0), (1, 1))
@@ -619,9 +657,24 @@ test "a paste at a caret loses nothing of the document" {
     blocks.push(to.blocks.list[i].part(0, at.offset))
     let before = contents({ blocks: ReadOnlyArray::from_array(blocks), })
     let drawn = to.draw()
+    let had = to.blocks.list[i]
+    let behind = to.count() - 1 - i
     assert_true(to.now(Paste(slice)))
     let now = contents(to.document())
     let after = was.length() - before.length()
+    // Nor does a fold that came hide the rest of the text.
+    let k = to.count() - 1 - behind
+    if at.offset < had.extent() &&
+      to.blocks.list[k].levels
+      .iter()
+      .mapi((d, level) => {
+        level is Fold(_) &&
+        !had.levels.iter().contains(level) &&
+        to.blocks.head_of(k, d) < k
+      })
+      .any(hides => hides) {
+      fail("\n\{write_html(slice)}\ninto\n\{drawn}\nhides\n\{to.draw()}")
+    }
     if now.length() < was.length() ||
       now[:before.length()].to_owned() != before ||
       now[now.length() - after:].to_owned() != was[before.length():].to_owned() {

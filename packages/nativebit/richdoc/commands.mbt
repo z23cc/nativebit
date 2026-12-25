@@ -1037,8 +1037,16 @@ fn Editor::paste(self : Editor, slice : Slice) -> Unit raise Stop {
   }
   let come = self.renewed(slice.blocks, block.levels[:around])
   let end = come[come.length() - 1]
+  let mut fold = around
+  while end.levels.get(fold) is Some(level) && !(level is Fold(_)) {
+    fold += 1
+  }
+  // Details that came would hide the text behind them, but not what goes on in their summary.
+  let is_hidden = come.get(come.length() - 2) is Some(before) &&
+    shared(before, end) > fold
   // Code would lose the atoms, links and styles of the text behind it, which then stays a block.
   let joins = !slice.closed &&
+    !is_hidden &&
     end.body.is_text() &&
     !(end.body is Code(_, _) &&
     block.body.inlines() is Some(text) &&
@@ -1061,13 +1069,17 @@ fn Editor::paste(self : Editor, slice : Slice) -> Unit raise Stop {
   } else {
     if !joins && at < block.extent() {
       // Whole blocks end before it. Of what came it is at most in the item beside its own.
-      let levels = if slice.closed || !end.body.is_text() {
-        let most = block.levels.length().min(end.levels.length())
-        ReadOnlyArray::from_iter(end.levels[:most].iter())
+      let most = if slice.closed || is_hidden || !end.body.is_text() {
+        fold.min(block.levels.length())
       } else {
-        end.levels
+        fold
       }
-      come.push({ ..block.mark(), id: self.fresh_id(), levels, })
+      let levels = end.levels[:most.min(end.levels.length())]
+      come.push({
+        ..block.mark(),
+        id: self.fresh_id(),
+        levels: ReadOnlyArray::from_iter(levels.iter()),
+      })
     }
     self.edit(At(start), At(start), {
       ..no_slice,

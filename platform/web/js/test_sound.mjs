@@ -384,24 +384,31 @@ test("a refused output, one on its way and an old list leave the last choice in 
   assert.deepEqual([calls[0].id, resumed], ["a", 1]);
   await settle();
   assert.equal(sound_cmd(id, 0, 0), 1);
+  // A choice while the start waits is waited for as well.
+  sound_choose("b");
   await end(0, "ok");
+  assert.equal(sound_cmd(id, 0, 0), 1);
+  sound_choose("a");
+  await end(1, "ok");
+  assert.equal(sound_cmd(id, 0, 0), 1);
+  await end(2, "ok");
   assert.equal(sound_cmd(id, 0, 0), 2);
   // A plays, B is refused, so the system's output is a change.
   sound_choose("b");
-  await end(1, "refuse");
+  await end(3, "refuse");
   sound_choose("");
-  assert.equal(calls[2].id, "");
-  await end(2, "ok");
+  assert.equal(calls[4].id, "");
+  await end(4, "ok");
   // The refusal of A comes after the choice of B.
   sound_choose("a");
   sound_choose("b");
-  await end(3, "refuse");
+  await end(5, "refuse");
   sound_choose("b");
-  assert.equal(calls.length, 5);
-  await end(4, "ok");
+  assert.equal(calls.length, 7);
+  await end(6, "ok");
   assert.equal(context.sinkId, "b");
   sound_choose("");
-  assert.equal(calls[5].id, "");
+  assert.equal(calls[7].id, "");
 });
 
 test("a refused output still lets the sound start", async () => {

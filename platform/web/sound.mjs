@@ -116,12 +116,13 @@ export function connectSound(context) {
       };
       // Keep Resting visible through resume so simultaneous clicks get distinct sources.
       if (!restarting) publish(a, Warming);
-      const others = [s?.loading, ctx.wish?.done].filter(Boolean), resumed = ctx.resume();
-      (others.length ? Promise.all([resumed, ...others]) : resumed).then(() => {
+      const ready = () => {
         if (turn !== a.turn) return;
+        if (ctx.wish) return ctx.wish.done.then(ready);
         publish(a, ctx.state === "running" ? Ready : NoDevice);
         idle(a);
-      }, error => {
+      };
+      (s ? Promise.all([ctx.resume(), s.loading]) : ctx.resume()).then(ready, error => {
         if (turn !== a.turn) return;
         stopAll(a);
         publish(a, error.name === "NotAllowedError" ? Locked : NoDevice);

@@ -38,6 +38,26 @@ pub fn submit_packet(Int64, FixedArray[Byte]) -> @engine.SubmitResult
 
 pub fn submit_packet_ext(Int64, FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult
 
+pub fn surface_create(Int64, FixedArray[UInt32], Int32, Int32, UInt32) -> @engine.SurfaceRef
+
+pub fn surface_debug_state(Int64, FixedArray[Int32], @engine.SurfaceRef) -> (Int32, Int32, Int32, Int32, Int32, Int32)?
+
+pub fn surface_gpu_fill_rgba(Int64, @engine.SurfaceRef, @nativebit.Color) -> Bool
+
+pub fn surface_is_alive(Int64, @engine.SurfaceRef) -> Bool
+
+pub fn surface_release(Int64, @engine.SurfaceRef) -> Unit
+
+pub fn surface_resize(Int64, @engine.SurfaceRef, Int32, Int32) -> Bool
+
+pub fn surface_revision(Int64, @engine.SurfaceRef) -> UInt64
+
+pub fn surface_size_px(Int64, FixedArray[Int32], @engine.SurfaceRef) -> (Int32, Int32)?
+
+pub fn surface_upload(Int64, @engine.SurfaceRef, @engine.PixelRect, FixedArray[Byte], offset~ : Int32, stride~ : Int32) -> Bool
+
+pub fn surface_upload_bgra8(Int64, @engine.SurfaceRef, FixedArray[Byte], Int32, Int32, Int32) -> Bool
+
 pub fn sync_ime_geometry(Int64, UInt32, Int32, @nativebit.Rect, invalidate_coords? : Bool) -> Unit
 
 pub fn sync_ime_model(Int64, Bool, UInt32, UInt64, String, Int32, Int32, Int32, Int32) -> Unit

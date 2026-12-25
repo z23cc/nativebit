@@ -150,6 +150,14 @@ test "tab headers fold and move the block, tab crossings carry the new owner" {
   )
   |> ignore
   f.settle_layout()
+  let line = (k : UInt64) => {
+    f.key_rect(@widgets.part_key(strip_button(k), 0x475250UL))
+  }
+  let h = line(80UL)
+  assert_eq(h.h, 2.0)
+  assert_eq(h.x + h.w, line(2UL).x)
+  assert_eq(line(2UL).x + line(2UL).w, line(3UL).x)
+  assert_true(line(3UL).x + line(3UL).w < line(4UL).x)
   assert_true(f.ax().any(r => r.label.contains("Tools · file2")))
   f.step_key(@engine.vk_tab)
   let shift = (code : UInt32) => {
@@ -165,6 +173,7 @@ test "tab headers fold and move the block, tab crossings carry the new owner" {
   f.step_key(@engine.vk_space)
   f.settle_layout()
   assert_true(folded.peek())
+  assert_eq(line(80UL).w, h.w)
   assert_false(f.ax().any(r => r.label.contains("file2")))
   f.click_key(strip_button(80UL))
   f.settle_layout()
@@ -208,4 +217,48 @@ test "overflow exposes group names and a folding action" {
   f.settle_layout()
   assert_true(f.menu_rows().any(r => r.label == "▾ Tools"))
   assert_true(f.menu_rows().any(r => r.label == "Tools · file8.mbt"))
+}
+
+///|
+test "parent toggle follows enabled leaves even under a mixed child" {
+  for fixed in [@widgets.TreeCheck::Off, On] {
+    for deep in [false, true] {
+      let items = [@widgets.TreeItem::new(1UL, "root", branch=Expanded)]
+      if deep {
+        items.push(
+          @widgets.TreeItem::new(4UL, "middle", branch=Collapsed, depth=1),
+        )
+      }
+      let depth = if deep { 2 } else { 1 }
+      items.push(@widgets.TreeItem::new(2UL, "a", depth~))
+      items.push(@widgets.TreeItem::new(3UL, "b", depth~, disabled=true))
+      let first = @widgets.tree_toggle_checks(
+        items,
+        k => if k == 3UL { fixed } else { Off },
+        1UL,
+      )
+      assert_eq(first[2UL], On)
+      assert_eq(first[1UL], if fixed == On { On } else { Mixed })
+      let second = @widgets.tree_toggle_checks(items, k => first[k], 1UL)
+      assert_eq(second[2UL], Off)
+      assert_eq(second[3UL], fixed)
+      assert_eq(second[1UL], if fixed == On { Mixed } else { Off })
+      assert_eq(
+        @widgets.tree_toggle_checks(items, k => second[k], 2UL)[2UL],
+        On,
+      )
+      items.remove(items.length() - 2) |> ignore
+      assert_eq(
+        @widgets.tree_toggle_checks(items, k => second[k], 1UL)[1UL],
+        second[1UL],
+      )
+    }
+  }
+}
+
+///|
+test "custom tree content contrasts with the selected fill" {
+  for p in [@widgets.Palette::light(), @widgets.Palette::dark()] {
+    assert_contrast(p.text_selected(), p.bg_selected, "London")
+  }
 }

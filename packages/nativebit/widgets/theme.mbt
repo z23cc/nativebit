@@ -149,7 +149,7 @@ pub fn mix_color(a : @nb.Color, b : @nb.Color, t_256 : Int32) -> @nb.Color {
 /// The text colour for a row filled with `bg_selected`. A theme may set that to a pale tint, to a
 /// strong colour or to a translucent one, which the row shows over `under`, so this is the primary
 /// text or the surface, whichever stands out more from what is seen.
-fn Palette::text_selected(
+pub fn Palette::text_selected(
   self : Palette,
   under~ : @nb.Color = self.bg_surface,
 ) -> @nb.Color {

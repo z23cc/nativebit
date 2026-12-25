@@ -257,6 +257,33 @@ pub fn Ui::tab_strip(
       })
       let cell = self.new_box(s, k)
       let tab_node = part_key(k, 0x54414220UL)
+      if groups is Some(g) {
+        let line = self.add_box(s, cell, part_key(tab_node, 0x475250UL))
+        let is_member = () => !header(tab_key) && (g.owner)(tab_key) is Some(_)
+        // Each member bridges the gap to its header or the preceding member.
+        line.bind_layout(() => {
+          let style = {
+            ..@engine.LayoutStyle::default().with_h(Pt(2.0)),
+            margin_b: -2.0,
+            flex_shrink: 0.0,
+          }
+          style.with_inline(
+            self.driver.direction(s),
+            margin_start=if is_member() { -tab_gap_pt } else { 0.0 },
+          )
+        })
+        line.bind_paint(() => {
+          if header(tab_key) || is_member() {
+            Some({
+              ..@engine.PaintStyle::default(),
+              bg: self.palette.get().text_disabled,
+            })
+          } else {
+            None
+          }
+        })
+        self.driver.set_ax_hidden(line, true) |> ignore
+      }
       let full = self.strip_tab(
         s,
         cell,

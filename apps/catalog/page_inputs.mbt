@@ -584,7 +584,7 @@ fn tree_examples(
               size=14.0,
               color=p => {
                 if selected() {
-                  p.control_style(Solid).foreground
+                  p.text_selected()
                 } else if enabled() {
                   p.text_primary
                 } else {

@@ -20,6 +20,7 @@ struct TreeOptions {
 }
 
 ///|
+/// Use `Palette::text_selected` for text on the selected row.
 /// Content follows the mounted slot. Read key, selected, active and enabled inside bindings.
 pub fn TreeOptions::new(
   checks? : ((UInt64) -> TreeCheck, (UInt64) -> Unit),
@@ -49,7 +50,7 @@ pub fn tree_toggle_checks(
     out[it.key] = state(it.key)
   }
   guard at >= 0 && tree_enabled(items, at) else { return out }
-  let next : TreeCheck = if out[key] == On { Off } else { On }
+  let leaves : Array[UInt64] = []
   let parents = Array::make(items.length(), -1)
   let stack = Array::make(items.length(), -1)
   let mut inside = false
@@ -60,9 +61,16 @@ pub fn tree_toggle_checks(
     }
     stack[d] = i
     inside = i == at || (inside && d > layout.depths[at])
-    if inside && tree_enabled(items, i) {
-      out[it.key] = next
+    if inside &&
+      tree_enabled(items, i) &&
+      (i + 1 == items.length() || layout.depths[i + 1] <= d) {
+      leaves.push(it.key)
     }
+  }
+  guard !leaves.is_empty() else { return out }
+  let next : TreeCheck = if leaves.all(k => out[k] == On) { Off } else { On }
+  for k in leaves {
+    out[k] = next
   }
   let children : Array[TreeCheck?] = Array::make(items.length(), None)
   for i = items.length() - 1; i >= 0; i = i - 1 {

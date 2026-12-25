@@ -983,6 +983,7 @@ pub fn Palette::dark() -> Self
 pub fn Palette::input_style(Self, disabled? : Bool, invalid? : Bool) -> ControlStyle
 pub fn Palette::light() -> Self
 pub fn Palette::selection(Self) -> @nativebit.Color
+pub fn Palette::text_selected(Self, under? : @nativebit.Color) -> @nativebit.Color
 pub fn Palette::tone(Self, Tone) -> @nativebit.Color
 pub fn Palette::tone_soft(Self, Tone) -> @nativebit.Color
 pub fn Palette::tone_text(Self, Tone) -> @nativebit.Color

@@ -44,6 +44,8 @@ pub(all) enum Said {
   Blocks(blocks~ : Int32, links~ : Int32)
   /// A whole requirement diagram.
   Requirements(items~ : Int32, relations~ : Int32)
+  /// A whole C4 diagram.
+  C4(elements~ : Int32, relations~ : Int32)
   /// A task or a point in time of a Gantt chart, from one day to another, or on one day when
   /// the second day is "".
   Dated(String, String, String)
@@ -125,6 +127,8 @@ fn in_english(said : Said) -> String {
     Blocks(blocks~, links~) => "Block diagram, \{blocks} blocks, \{links} links"
     Requirements(items~, relations~) =>
       "Requirement diagram, \{items} items, \{relations} relations"
+    C4(elements~, relations~) =>
+      "C4 diagram, \{elements} elements, \{relations} relations"
     Dated(name, from, to) =>
       if to == "" {
         "\{name}, \{from}"
@@ -218,6 +222,10 @@ pub fn markdown(
         let g = read_requirements(reader)
         styles = g.styles
         g.diagram(say, kind="req")
+      } else if c4_header_of(reader) is Some(_) {
+        let g = read_c4(reader)
+        styles = g.styles
+        g.diagram(say, kind="c4")
       } else {
         let g = read_flowchart(reader)
         styles = g.styles

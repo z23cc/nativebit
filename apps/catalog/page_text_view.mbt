@@ -352,6 +352,19 @@ let diagram_text : String =
   #|  "Checkout suite" - verifies -> "Fast checkout"
   #|```
   #|
+  #|```mermaid
+  #|C4Context
+  #|  Person(buyer, "Shopper", "Browses and places orders")
+  #|  System_Boundary(shop, "Online shop") {
+  #|    Container(web, "Storefront", "MoonBit", "Catalog and cart")
+  #|    ContainerDb(db, "Ledger", "PostgreSQL", "Orders and stock")
+  #|  }
+  #|  System_Ext(pay, "Card network", "Authorizes charges")
+  #|  Rel(buyer, web, "Visits", "HTTPS")
+  #|  Rel(web, db, "Reads and writes", "SQL")
+  #|  Rel(web, pay, "Authorizes", "TLS")
+  #|```
+  #|
   #|What it cannot draw stays as it was written:
   #|
   #|```mermaid

@@ -546,6 +546,9 @@ fn Graph::diagram(
     say(Classes(self.tables.length(), edges.length()))
   } else if kind == "req" {
     say(Requirements(items=nodes.length(), relations=edges.length()))
+  } else if kind == "c4" {
+    let elements = nodes.iter().filter(n => !n.group).count()
+    say(C4(elements~, relations=shown.length()))
   } else if states {
     let states = nodes.iter().filter(n => !(n.shape is Mark(_))).count()
     say(States(states~, transitions=edges.length()))

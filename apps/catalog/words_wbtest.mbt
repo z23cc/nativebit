@@ -1398,6 +1398,8 @@ test "only application text remains in Latin script across the catalog" {
       #|Find in report
       #|Pack the order
       #|Parcel records
+      #|Visits
+      #|[HTTPS]
       #|Web shop opens
       #|alt [in stock]
       #|else: sold out
@@ -1410,6 +1412,8 @@ test "only application text remains in Latin script across the catalog" {
       #|Send a reminder
       #|else [sold out]
       #|start → Packing
+      #|Authorizes
+      #|[TLS]
       #|Collect the data
       #|Mindmap, 7 nodes
       #|Orders by region
@@ -1449,6 +1453,7 @@ test "only application text remains in Latin script across the catalog" {
       #|A delivery exception
       #|Budget → Energy: 120
       #|Collected → Refunded
+      #|Online shop [System]
       #|South : 986 (34.01%)
       #|Being fulfilled → end
       #|Ends after 30 minutes
@@ -1459,6 +1464,8 @@ test "only application text remains in Latin script across the catalog" {
       #|User journey, 4 tasks
       #|Make tea: score 5 (Me)
       #|Quoted inside a quote.
+      #|Reads and writes
+      #|[SQL]
       #|Send a reminder → Cart
       #|Shop → Goods, → People
       #|Web shop → 访客: 5. 显示结果
@@ -1491,6 +1498,8 @@ test "only application text remains in Latin script across the catalog" {
       #|Docs, 2025-01-21 to 2025-01-28
       #|Go upstairs: score 3 (Me, Cat)
       #|Orders → Web shop: 3. Accepted
+      #|Card network
+      #|Authorizes charges
       #|Check → Approve, → Clean: fails
       #|Small steps are easier to undo.
       #|packet-beta
@@ -1506,11 +1515,20 @@ test "only application text remains in Latin script across the catalog" {
       #|Select across blocks, then copy.
       #|Energy → Useful: 80, → Losses: 40
       #|Note, Orders: Packed within a day
+      #|Shopper
+      #|Browses and places orders
       #|ER diagram, 2 entities, 1 relation
+      #|C4 diagram, 4 elements, 3 relations
       #|Class diagram, 2 classes, 1 relation
+      #|Ledger
+      #|[PostgreSQL]
+      #|Orders and stock
       #|Text: Confirm payment in two seconds
       #|\frac{1}{n} \sum_i (x_i - \bar{x})^2
       #|An order, from the page to the parcel
+      #|Storefront
+      #|[MoonBit]
+      #|Catalog and cart
       #|State diagram, 3 states, 3 transitions
       #|State diagram, 4 states, 8 transitions
       #|Web shop → Orders: 2. Create the order
@@ -1555,10 +1573,26 @@ test "only application text remains in Latin script across the catalog" {
       #|p(\mathbf{x}) = \frac{1}{1 + e^{-(\beta_0 + \boldsymbol{\beta}^{\top} \mathbf{x})}}
       #|Wallets, which now ask for the name of the account holder only when the bank needs it
       #|Mermaid diagrams. A diagram is one character to the selection, and copies as its source.
+      #|Shopper
+      #|Browses and places orders → 
+      #|Storefront
+      #|[MoonBit]
+      #|Catalog and cart: Visits
+      #|[HTTPS]
       #|TeX between dollar signs. A formula is one character to the selection, and copies as its TeX.
       #|Fast checkout, ID: REQ-1, Text: Confirm payment in two seconds, Risk: Medium, Verification: Test
       #|In a quote or a list, too. One that is wider than the view gets smaller, down to 80 %, and scrolls sideways below that:
       #|\text{转化率} = \frac{\text{下单人数}}{\text{访问人数}} \times 100\%, \qquad f(x) = \begin{cases} 1 & \text{如果 } x > 0 \\ 0 & \text{否则} \end{cases}
+      #|Storefront
+      #|[MoonBit]
+      #|Catalog and cart → 
+      #|Ledger
+      #|[PostgreSQL]
+      #|Orders and stock: Reads and writes
+      #|[SQL], → 
+      #|Card network
+      #|Authorizes charges: Authorizes
+      #|[TLS]
       #|Orders grew 12% over last week, mostly from the new checkout flow. See the full dashboard or ask in #sales #growth. 中文段落同样可用：涨幅：5%，详见 https://example.com/report。
       #|fn growth(now : Double, before : Double) -> Double {
       #|  // Both numbers are for a whole week, and "before" is never zero in this report.

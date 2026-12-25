@@ -278,6 +278,17 @@ Git 图按方向长：`LR` 向右、`TB` 向下、`RL`、`BT` 反着来。每个
 
 `risk` 取 `low`、`medium`、`high`，`verifymethod` 取 `analysis`、`demonstration`、`inspection`、`test`（大小写不限）；`contains` 画带十字圆圈的实线，其余关系画虚线箭头。沿用流程图上限，字段总数上限 1,000 行。公开的 `Said` 增加了 `Requirements`，穷举匹配需补上这一分支。
 
+## C4 图
+
+| 类别 | 写法 |
+|---|---|
+| 开头 | `C4Context`、`C4Container`、`C4Component`、`C4Dynamic`、`C4Deployment` |
+| 角色与元素 | `Person`、`System`、`Container`、`Component`，以及 `Db`（圆柱）、`Queue`（横置队列）和 `_Ext`（外部虚线框）组合；支持位置参数与 `$techn`、`$descr`、`$shape`、`$link` 等具名参数 |
+| 边界与部署 | `Enterprise_Boundary`、`System_Boundary`、`Container_Boundary`、`Boundary`、`Deployment_Node`、`Node`、`Node_L`、`Node_R`，以 `{ … }` 嵌套 |
+| 关系与样式 | `Rel`、`BiRel`、`Rel_Back`、`Rel_U`、`Rel_D`、`Rel_L`、`Rel_R`、`Rel_Neighbor`、`RelIndex`；`C4Dynamic` 自动为关系按序编号；`UpdateElementStyle`、`UpdateRelStyle` 可指定配色，`UpdateLayoutConfig` 读过不用 |
+
+沿用流程图上限（500 个元素、500 条关系、200 个边界、嵌套 8 层）。公开的 `Said` 增加了 `C4`（本轮共增加 `Sankey`、`Blocks`、`Requirements`、`C4` 四项），穷举匹配需补上这些分支。
+
 ## 尺寸、选择与无障碍
 
 - 图比视图宽时先缩小，最多缩到 80%，仍然放不下就横向滚动，操作方式与宽表格相同。
@@ -330,6 +341,8 @@ fence=@diagram.markdown(say=said => {
     Blocks(blocks~, links~) => "块图，\{blocks} 个块，\{links} 条连线"
     Requirements(items~, relations~) =>
       "需求图，\{items} 个条目，\{relations} 条关系"
+    C4(elements~, relations~) =>
+      "C4 图，\{elements} 个元素，\{relations} 条关系"
   }
 })
 ```

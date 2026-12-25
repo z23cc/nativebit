@@ -529,3 +529,28 @@ test "requirementDiagram renders boxes and relationships and speaks item summari
   let bad = page(Markdown("```mermaid\n" + invalid + "\n```"))
   assert_true(bad.text(invalid) is Some(_))
 }
+
+///|
+test "C4 renders boundaries, dispatches $link by keyboard, and speaks element counts" {
+  let code = "C4Container\nSystem_Boundary(s, \"Shop\") {\nContainer(web, \"Storefront\", \"MoonBit\", \"Catalog\", $link=\"https://example.org/shop\")\nContainerDb(db, \"Orders\", \"SQLite\")\n}\nPerson_Ext(u, \"Guest\")\nRel(u, web, \"Browses\", \"HTTPS\")\nRel(web, db, \"Queries\", \"SQL\")"
+  let sent = []
+  let fence = Some(@diagram.markdown(on_link=l => sent.push(l)))
+  let p = page(Markdown("```mermaid\n" + code + "\n```"), fence~)
+  assert_true(p.text("Shop [System]") is Some(_))
+  assert_true(p.text("Browses\n[HTTPS]") is Some(_))
+  let names = p.names()
+  assert_true(names.contains("C4 diagram, 3 elements, 2 relations"))
+  let ids = p.link_ids()
+  assert_eq(ids.length(), 1)
+  let id = p
+    .nodes()
+    .iter()
+    .find_first(n => ((n.gen.to_uint64() << 32) | n.idx.to_uint64()) == ids[0])
+    .unwrap()
+  assert_true(p.ui.driver.focus_id(id))
+  p.ui.driver.push_key(@signal.KeyInput::key(@engine.vk_space)) |> ignore
+  assert_eq(sent.length(), 1)
+  let bad_c4 = "C4Context\nUnknownMacro(a, \"A\")"
+  let bad = page(Markdown("```mermaid\n" + bad_c4 + "\n```"))
+  assert_true(bad.text(bad_c4) is Some(_))
+}

@@ -48,6 +48,7 @@ pub(all) enum Said {
   Sankey(nodes~ : Int32, links~ : Int32)
   Blocks(blocks~ : Int32, links~ : Int32)
   Requirements(items~ : Int32, relations~ : Int32)
+  C4(elements~ : Int32, relations~ : Int32)
   Dated(String, String, String)
   Period(String, Array[String])
   Scored(String, Int32, Array[String])

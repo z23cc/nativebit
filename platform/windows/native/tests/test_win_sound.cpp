@@ -34,8 +34,10 @@ static void test_devices() {
   assert(parts.size() % 3 == 1 && nb_sound_devices(text.data(), 1) == std::min(n, 1));
   auto h = nb_sound_new();
   auto *d = reinterpret_cast<Device *>(h);
+  outputs().engines.emplace_back(); // One that has ended.
   nb_sound_cmd(h, 5, 1);
   drain(d);
+  assert(outputs().engines.size() == 1 && !outputs().engines[0].expired());
   int found = 0;
   for (size_t i = 0; i + 3 < parts.size(); i += 3) {
     if (parts[i] != "o" && parts[i] != "O") continue;

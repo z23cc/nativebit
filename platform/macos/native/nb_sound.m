@@ -126,11 +126,16 @@ static UInt32 chosen_device(void) {
     if (!state) return;
     // A clip that is about to end the rest keeps its voice.
     if (state != 3) for (int i = 0; i < 16; i++) voices[i].ticket = 0;
+    [self drop];
+    if (state != 3) [self start];
+}
+
+- (void)drop {
     if (change) [NSNotificationCenter.defaultCenter removeObserver:change];
     change = nil;
     [graph stop];
     graph = nil;
-    if (state != 3) [self start];
+    picked = 0;
 }
 
 - (void)outputsChanged {
@@ -178,12 +183,20 @@ static UInt32 chosen_device(void) {
     if (closed) return;
     [self watch];
     idle = 0;
+    [self startOn:chosen_device()];
+    if (state == 4 && picked) {
+        [self drop];
+        [self startOn:0];
+    }
+    [self tick];
+}
+
+- (void)startOn:(UInt32)output {
     @try {
         if (!graph) {
             dlopen("/System/Library/Frameworks/AVFoundation.framework/AVFoundation", RTLD_LAZY);
             graph = [NSClassFromString(@"AVAudioEngine") new];
-            picked = chosen_device();
-            if (picked) [graph.outputNode.AUAudioUnit setDeviceID:picked error:NULL];
+            picked = output && [graph.outputNode.AUAudioUnit setDeviceID:output error:NULL] ? output : 0;
             StreamRing *r = ring;
             AVAudioFormat *fmt = [[NSClassFromString(@"AVAudioFormat") alloc]
                 initStandardFormatWithSampleRate:r ? r->rate : 48000 channels:r ? r->channels : 2];
@@ -217,7 +230,6 @@ static UInt32 chosen_device(void) {
         }
         state = graph.running || [graph startAndReturnError:NULL] ? 2 : 4;
     } @catch (NSException *exception) { state = 4; }
-    [self tick];
 }
 
 - (void)dealloc { stream_free(ring); }

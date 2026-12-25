@@ -140,6 +140,23 @@ static void outputs(){
   choose(u"nb_second");loud(false);
   choose(u"");loud(true);
   choose(u"nobody");loud(true);
+  // PulseAudio takes what plays on the old default along to the new one, also what chose it.
+  choose(u"nb_null");loud(true);
+  auto s=nb_stream_open(48000,1,48000,.5);
+  nb_sound_cmd(s,1,0);
+  auto both=[](const char *sink){
+    return !system(("test 2 = \"$(pactl list short sink-inputs | awk -v s=\"$(pactl list short sinks | awk '$2==\""+
+      std::string(sink)+"\"{print $1}')\" '$2==s' | wc -l)\"").c_str());
+  };
+  wait([&]{return both("nb_null");});
+  auto system_is=[&](const char *sink){assert(!system(("pactl set-default-sink "+std::string(sink)).c_str()));};
+  system_is("nb_second");
+  wait([&]{return has("O"+end+"nb_second"+end);});
+  g_usleep(300000);
+  // The microphone went along to the second.
+  wait([&]{return both("nb_null");});
+  system_is("nb_null");wait([&]{return has(first);});loud(true);
+  nb_sound_cmd(s,6,0);
   choose(u"nb_second");loud(false);
   assert(!system(("pactl unload-module "+std::to_string(module)).c_str()));
   wait([&]{return !has(second);});loud(true);

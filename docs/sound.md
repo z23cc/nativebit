@@ -120,7 +120,9 @@ match devices.choose(Some(id)) {
 | Chromium | 允许使用麦克风之前浏览器不给标识和名称，列表为空。录音获准后自动更新 |
 | Safari、Firefox | 只有列表，`choose` 返回 `Unsupported`。Firefox 不标出默认设备 |
 
-测试传 `@sound.device_port(list, watch, choose)`。
+选择对整个应用只有一个：任何一个 `Devices` 更换后，其他的 `chosen()` 随之更新，之后新建的也读到它。每个页面可以各建一个 `Devices`，随作用域结束，同一个 `bus` 只占用一个等待名额。
+
+测试传 `@sound.device_port(list, choose)`，列表变化后调用它的 `changed()`。
 
 ## 麦克风
 

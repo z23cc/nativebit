@@ -52,15 +52,10 @@ struct Outputs {
   }
   void follow() {
     std::lock_guard<std::mutex> guard(lock);
-    auto end = std::remove_if(engines.begin(), engines.end(), [](auto &weak) {
-      auto e = weak.lock();
-      if (e) {
-        e->outputs = true;
-        SetEvent(e->wake);
-      }
-      return !e;
-    });
-    engines.erase(end, engines.end());
+    for (auto &weak : engines) if (auto e = weak.lock()) {
+      e->outputs = true;
+      SetEvent(e->wake);
+    }
   }
   void changed() {
     std::vector<std::pair<int64_t, int32_t>> all;
@@ -302,7 +297,9 @@ struct Device final : IXAudio2EngineCallback {
     endpoints->RegisterEndpointNotificationCallback(watch.Get());
     {
       std::lock_guard<std::mutex> guard(outputs().lock);
-      outputs().engines.push_back(events);
+      auto &all = outputs().engines;
+      all.erase(std::remove_if(all.begin(), all.end(), [](auto &e) { return e.expired(); }), all.end());
+      all.push_back(events);
     }
     headphones = personal();
   }
@@ -312,7 +309,9 @@ struct Device final : IXAudio2EngineCallback {
     const auto to = [&](LPCWSTR id) {
       return SUCCEEDED(engine->CreateMasteringVoice(&master, 0, 0, 0, id, nullptr, AudioCategory_GameEffects));
     };
-    return (!picked.empty() && to(picked.c_str())) || to(nullptr);
+    if (!picked.empty() && to(picked.c_str())) return true;
+    picked.clear();
+    return to(nullptr);
   }
 
   bool make(Voice &v) {

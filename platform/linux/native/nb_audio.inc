@@ -67,7 +67,7 @@ struct Devices:Library {
   std::atomic<int> turn{0}; // Counts the changes of the output.
   bool started=false;
   // Only the thread uses these.
-  std::string next,sink,source;
+  std::string next,sink,source,system;
   bool stale=false,busy=false;
   void follow(){
     const std::string end(1,'\0');
@@ -82,6 +82,8 @@ struct Devices:Library {
       busy=false;
       if(next==text)return;
       text=next;follow();all.swap(waiting);
+      // PulseAudio takes what plays on the old default along, also what was opened there by name.
+      if(system!=sink){system=sink;if(!output.empty())++turn;}
     }
     for(auto &w:all)nb_services_done(w.first,w.second,0);
   }

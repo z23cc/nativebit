@@ -10,22 +10,34 @@ pub(all) struct Device {
 }
 
 ///|
+/// The one place an app has its devices and its choice in. Every `Devices` on
+/// it hears of both.
 struct DevicePort {
   list : () -> Array[Device]
-  watch : (() -> Unit) -> () -> Unit
   choose : (String) -> Bool
+  mut chosen : String?
+  listeners : Array[(Array[Device]) -> Unit]
 }
 
 ///|
-/// `watch` calls back on each change until its answer is called. `choose` gets
-/// the id of an output, or "" for that of the system, and answers false where
-/// there is no choice. Supply a fake here in tests.
+/// `choose` gets the id of an output, or "" for that of the system, and answers
+/// false where there is no choice. The host calls `changed`. Supply a fake here
+/// in tests.
 pub fn device_port(
   list : () -> Array[Device],
-  watch : (() -> Unit) -> () -> Unit,
   choose : (String) -> Bool,
 ) -> DevicePort {
-  { list, watch, choose, }
+  { list, choose, chosen: None, listeners: [], }
+}
+
+///|
+/// Reads the list again and tells every `Devices`.
+pub fn DevicePort::changed(self : DevicePort) -> Unit {
+  guard !self.listeners.is_empty() else { return }
+  let list = (self.list)()
+  for tell in self.listeners.copy() {
+    tell(list)
+  }
 }
 
 ///|
@@ -57,15 +69,19 @@ struct Devices {
 
 ///|
 /// Follows the devices until `scope` ends. It opens none and asks for nothing.
+/// Any number of them can share a port.
 pub fn Devices::new(scope : @signal.Scope, port : DevicePort) -> Devices {
   let list = scope.signal((port.list)())
-  let stop = (port.watch)(() => {
+  let choice = scope.signal(port.chosen)
+  let tell = all => {
     if !scope.is_disposed() {
-      list.set_if_changed((port.list)()) |> ignore
+      list.set_if_changed(all) |> ignore
+      choice.set_if_changed(port.chosen) |> ignore
     }
-  })
-  scope.on_cleanup(stop)
-  { scope, port, list, choice: scope.signal(None), }
+  }
+  port.listeners.push(tell)
+  scope.on_cleanup(() => port.listeners.retain(f => !physical_equal(f, tell)))
+  { scope, port, list, choice, }
 }
 
 ///|
@@ -99,12 +115,13 @@ pub fn Devices::choose(self : Devices, id : String?) -> Result[Unit, Failure] {
     return Err(NoDevice)
   }
   guard (self.port.choose)(id.unwrap_or("")) else { return Err(Unsupported) }
-  self.choice.set(id)
+  self.port.chosen = id
+  self.port.changed()
   Ok(())
 }
 
 ///|
-/// The last choice, also while that device is gone. Tracked.
+/// The app's last choice, also while that device is gone. Tracked.
 pub fn Devices::chosen(self : Devices) -> String? {
   if self.scope.is_disposed() {
     None

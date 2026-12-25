@@ -11,6 +11,8 @@ import {
 import {
   "moonbitlang/core/encoding/utf8",
   "z23cc/nativebit/platform/services" @desktop,
+  "z23cc/nativebit/sound",
+  "z23cc/nativebit/platform/sound" @device,
   "z23cc/nativebit/platform/desktop_fonts",
   "z23cc/nativebit/platform/services/pdf" @reader,
   "z23cc/nativebit/pdf",

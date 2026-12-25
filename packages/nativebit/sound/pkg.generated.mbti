@@ -11,7 +11,7 @@ import {
 // Values
 pub fn clip_metadata(Int32, Int32) -> Result[(Int32, Int32, Int32), Failure]
 
-pub fn device_port(() -> Array[Device], (() -> Unit) -> () -> Unit, (String) -> Bool) -> DevicePort
+pub fn device_port(() -> Array[Device], (String) -> Bool) -> DevicePort
 
 pub fn input_port(() -> Permission, (Int32) -> Capture) -> InputPort
 
@@ -95,6 +95,7 @@ pub(all) struct Device {
 }
 
 type DevicePort
+pub fn DevicePort::changed(Self) -> Unit
 
 type Devices
 pub fn Devices::choose(Self, String?) -> Result[Unit, Failure]

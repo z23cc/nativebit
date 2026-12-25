@@ -312,7 +312,8 @@ test("the list of devices follows the browser, and so does a chosen output", asy
   class AudioContext {
     async resume() { this.state = "running"; }
     async close() {}
-    async setSinkId(id) { sinks.push(id); }
+    sinkId = "";
+    async setSinkId(id) { sinks.push(id); this.sinkId = id; }
   }
   doc.defaultView = { AudioContext, navigator: { mediaDevices: devices }, setTimeout() {}, clearTimeout() {} };
   const host = connectSound({ canvas: { ownerDocument: doc }, wake() {} });
@@ -345,6 +346,86 @@ test("the list of devices follows the browser, and so does a chosen output", asy
   host.dispose();
   await change([a, b]);
   assert.equal(lists.length, count);
+});
+
+test("a refused output, one on its way and an old list leave the last choice in place", async () => {
+  const device = id => ({ kind: "audiooutput", deviceId: id, label: id, groupId: id });
+  const calls = [], reads = [], lists = [], doc = new EventTarget(), devices = new EventTarget();
+  devices.enumerateDevices = () => new Promise(done => reads.push(done));
+  let context, resumed = 0;
+  class AudioContext {
+    constructor() { context = this; }
+    sinkId = "";
+    async resume() { resumed++; this.state = "running"; }
+    async close() {}
+    setSinkId(id) {
+      return new Promise((ok, refuse) => calls.push({ id, ok: () => { this.sinkId = id; ok(); }, refuse }));
+    }
+  }
+  doc.defaultView = { AudioContext, navigator: { mediaDevices: devices }, setTimeout() {}, clearTimeout() {} };
+  const { sound_open, sound_cmd, sound_watch, sound_choose } =
+    connectSound({ canvas: { ownerDocument: doc }, wake() {} }).imports;
+  const settle = () => new Promise(done => setImmediate(done));
+  const end = async (n, how) => { calls[n][how](); await settle(); };
+  sound_watch(text => lists.push(text));
+  // The second list is there before the first.
+  devices.dispatchEvent(new Event("devicechange"));
+  reads[1]([device("a"), device("b")]);
+  await settle();
+  reads[0]([]);
+  await settle();
+  assert.deepEqual(lists, ["o\0a\0a\0o\0b\0b\0"]);
+  const id = sound_open();
+  sound_choose("a");
+  sound_cmd(id, 1, 0);
+  const click = new Event("click");
+  Object.defineProperty(click, "isTrusted", { value: true });
+  doc.dispatchEvent(click);
+  assert.deepEqual([calls[0].id, resumed], ["a", 1]);
+  await settle();
+  assert.equal(sound_cmd(id, 0, 0), 1);
+  await end(0, "ok");
+  assert.equal(sound_cmd(id, 0, 0), 2);
+  // A plays, B is refused, so the system's output is a change.
+  sound_choose("b");
+  await end(1, "refuse");
+  sound_choose("");
+  assert.equal(calls[2].id, "");
+  await end(2, "ok");
+  // The refusal of A comes after the choice of B.
+  sound_choose("a");
+  sound_choose("b");
+  await end(3, "refuse");
+  sound_choose("b");
+  assert.equal(calls.length, 5);
+  await end(4, "ok");
+  assert.equal(context.sinkId, "b");
+  sound_choose("");
+  assert.equal(calls[5].id, "");
+});
+
+test("a refused output still lets the sound start", async () => {
+  const doc = new EventTarget(), devices = new EventTarget();
+  devices.enumerateDevices = async () => [{ kind: "audiooutput", deviceId: "a", label: "", groupId: "" }];
+  class AudioContext {
+    sinkId = "";
+    async resume() { this.state = "running"; }
+    async setSinkId() { throw new DOMException("", "NotAllowedError"); }
+  }
+  doc.defaultView = { AudioContext, navigator: { mediaDevices: devices }, setTimeout() {}, clearTimeout() {} };
+  const { sound_open, sound_cmd, sound_watch, sound_choose } =
+    connectSound({ canvas: { ownerDocument: doc }, wake() {} }).imports;
+  const settle = () => new Promise(done => setImmediate(done));
+  sound_watch(() => {});
+  await settle();
+  const id = sound_open();
+  sound_choose("a");
+  sound_cmd(id, 1, 0);
+  const click = new Event("click");
+  Object.defineProperty(click, "isTrusted", { value: true });
+  doc.dispatchEvent(click);
+  await settle();
+  assert.equal(sound_cmd(id, 0, 0), 2);
 });
 
 test("stop and dispose cancel paused speech before resuming the page queue", () => {

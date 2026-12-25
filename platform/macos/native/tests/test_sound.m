@@ -43,6 +43,13 @@ static atomic_int held, told;
 void nb_services_hold(int64_t bus) { assert(bus == 5); held++; }
 void nb_services_done(int64_t bus, int32_t ticket, int32_t code) { assert(bus == 5 && !code); told = ticket; }
 
+// Only the system's output opens here, and that without a graph.
+@interface RefusingEngine : NBClipEngine
+@end
+@implementation RefusingEngine
+- (void)startOn:(UInt32)output { picked = output; state = output ? 4 : 2; }
+@end
+
 // Reads the list and follows a choice. No device is opened.
 static void testDevices(void) {
     static uint8_t text[65536];
@@ -63,6 +70,11 @@ static void testDevices(void) {
         nb_sound_choose(uid, (int)len);
         UInt32 found = chosen_device();
         assert(found && [device_info(found, kAudioDevicePropertyDeviceUID) isEqual:parts[i + 1]]);
+        RefusingEngine *refusing = [RefusingEngine new];
+        refusing->queue = e->queue;
+        dispatch_sync(e->queue, ^{ [refusing start]; });
+        assert(refusing->state == 2 && !refusing->picked);
+        dispatch_sync(e->queue, ^{ refusing->closed = YES; });
     }
     const unichar gone[] = {'x'};
     nb_sound_choose(gone, 1);

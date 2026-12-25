@@ -17,13 +17,14 @@ export function connectSound(context) {
   }
   const gestures = ["pointerup", "click", "keydown"];
   let serial = 0, activated = false;
-  let listen, chosen = "", known = [];
+  let listen, chosen = "", known = [], surveys = 0;
 
   // Asks for no permission. Until the page has one the browser gives no ids.
   async function survey() {
     if (!listen) return;
+    const turn = ++surveys;
     const all = await devices.enumerateDevices().catch(() => []);
-    if (!listen) return;
+    if (!listen || turn !== surveys) return;
     known = all.filter(d => !["", "default", "communications"].includes(d.deviceId) && d.kind.startsWith("audio"));
     for (const a of apps.values()) route(a.ctx);
     listen(known.map(d => {
@@ -38,9 +39,10 @@ export function connectSound(context) {
   function route(ctx) {
     const id = known.some(d => d.kind === "audiooutput" && d.deviceId === chosen) ? chosen : "";
     // Its own sinkId lags behind while a change is on the way.
-    if (!ctx?.setSinkId || (ctx.wanted ?? "") === id) return;
-    ctx.wanted = id;
-    ctx.setSinkId(id).catch(() => { ctx.wanted = null; });
+    if (!ctx?.setSinkId || (ctx.wish ?? ctx).sinkId === id) return;
+    const wish = ctx.wish = { sinkId: id };
+    const settle = () => { if (ctx.wish === wish) ctx.wish = null; };
+    wish.done = ctx.setSinkId(id).then(settle, settle);
   }
 
   function publish(a, state) {
@@ -114,7 +116,8 @@ export function connectSound(context) {
       };
       // Keep Resting visible through resume so simultaneous clicks get distinct sources.
       if (!restarting) publish(a, Warming);
-      (s ? Promise.all([ctx.resume(), s.loading]) : ctx.resume()).then(() => {
+      const others = [s?.loading, ctx.wish?.done].filter(Boolean), resumed = ctx.resume();
+      (others.length ? Promise.all([resumed, ...others]) : resumed).then(() => {
         if (turn !== a.turn) return;
         publish(a, ctx.state === "running" ? Ready : NoDevice);
         idle(a);

@@ -16,6 +16,9 @@ fn inputs_page(
   page : @signal.NodeHandle,
 ) -> Unit {
   let ui = demo.ui
+  if demo.open == "trees" {
+    return tree_examples(demo, sc, page)
+  }
   let off = () => false
   demo.section(
     sc,
@@ -107,76 +110,7 @@ fn inputs_page(
       |> ignore
     },
   )
-  demo.section(
-    sc,
-    page,
-    "Find by initial",
-    "Open the list or focus the tree. Press B twice.",
-    body => {
-      let cities = ["Berlin", "Bern", "London", "Paris"]
-      let options = cities.mapi((i, name) => {
-        @widgets.SelectOption::new((i + 1).to_uint64(), name)
-      })
-      let rows = options.map(o => @widgets.TreeItem::new(o.key, o.label))
-      let city = sc.signal(3UL)
-      let checks : @signal.Signal[Map[UInt64, @widgets.TreeCheck]] = sc.signal({
-        1UL: On,
-        2UL: Mixed,
-      })
-      let read = (k : UInt64) => checks.get().get(k).unwrap_or(Off)
-      ui.select(
-        sc,
-        body,
-        105910UL,
-        "City",
-        options,
-        () => city.get(),
-        k => city.set(k),
-        sc.signal(@widgets.SelectModel::closed()),
-      )
-      |> ignore
-      ui.tree_view(
-        sc,
-        body,
-        105911UL,
-        "Cities",
-        () => rows,
-        () => city.get(),
-        on_select=k => city.set(k),
-        options=@widgets.TreeOptions::new(
-          checks=(
-            read,
-            k => checks.set(@widgets.tree_toggle_checks(rows, read, k)),
-          ),
-          content=(scope, parent, key, selected, _, enabled) => {
-            ui.text(
-              scope,
-              parent,
-              () => {
-                if key() == 0UL {
-                  ""
-                } else {
-                  cities[key().to_int() - 1] +
-                  (if selected() { "  •" } else { "" })
-                }
-              },
-              size=14.0,
-              color=p => {
-                if enabled() {
-                  p.text_primary
-                } else {
-                  p.text_disabled
-                }
-              },
-            )
-            |> ignore
-          },
-        ),
-        viewport_h=90.0,
-      )
-      |> ignore
-    },
-  )
+  tree_examples(demo, sc, page)
   demo.section(
     sc,
     page,
@@ -585,4 +519,171 @@ let sample_spelling : @widgets.SpellPort = {
     done(if word == "pagge" { ["page", "pages"] } else { ["release"] })
   },
   learn: (_, _) => (),
+}
+
+///|
+fn tree_examples(
+  demo : Demo,
+  sc : @signal.Scope,
+  page : @signal.NodeHandle,
+) -> Unit {
+  let ui = demo.ui
+  demo.section(
+    sc,
+    page,
+    "Find by initial",
+    "Press B twice in the tree. Space checks a city. Enter selects it.",
+    body => {
+      let cities = ["Berlin", "Bern", "London", "Paris"]
+      let options = cities.mapi((i, name) => {
+        @widgets.SelectOption::new((i + 1).to_uint64(), name)
+      })
+      let rows = options.map(o => @widgets.TreeItem::new(o.key, o.label))
+      let city = sc.signal(3UL)
+      let checks : @signal.Signal[Map[UInt64, @widgets.TreeCheck]] = sc.signal({
+        1UL: On,
+        2UL: Mixed,
+      })
+      let read = (k : UInt64) => checks.get().get(k).unwrap_or(Off)
+      ui.select(
+        sc,
+        body,
+        105910UL,
+        "City",
+        options,
+        () => city.get(),
+        k => city.set(k),
+        sc.signal(@widgets.SelectModel::closed()),
+      )
+      |> ignore
+      ui.tree_view(
+        sc,
+        body,
+        105911UL,
+        "Cities",
+        () => rows,
+        () => city.get(),
+        on_select=k => city.set(k),
+        options=@widgets.TreeOptions::new(
+          checks=(
+            read,
+            k => checks.set(@widgets.tree_toggle_checks(rows, read, k)),
+          ),
+          content=(scope, parent, key, selected, _, enabled) => {
+            ui.text(
+              scope,
+              parent,
+              () => {
+                if key() == 0UL {
+                  ""
+                } else {
+                  cities[key().to_int() - 1] +
+                  (if selected() { "  •" } else { "" })
+                }
+              },
+              size=14.0,
+              color=p => {
+                if enabled() {
+                  p.text_primary
+                } else {
+                  p.text_disabled
+                }
+              },
+            )
+            |> ignore
+          },
+        ),
+        viewport_h=90.0,
+      )
+      |> ignore
+    },
+  )
+  demo.section(
+    sc,
+    page,
+    "Compact folders",
+    "Combine folders with a single child directory.",
+    body => {
+      let tree = @filetree.Tree::new()
+      for
+        (path, name) in [
+          ("", "src"),
+          ("src", "main"),
+          ("src/main", "java"),
+          ("src/main/java", "App.java"),
+        ] {
+        if path != "" {
+          tree.toggle(path) |> ignore
+        }
+        if tree.next_scan() is Some(scan) {
+          tree.complete(
+            scan,
+            Ok({
+              entries: [
+                {
+                  name,
+                  kind: if name == "App.java" {
+                    File
+                  } else {
+                    Directory
+                  },
+                },
+              ],
+              truncated: false,
+              watch_error: None,
+            }),
+          )
+          |> ignore
+        }
+      }
+      let compact = sc.signal(true)
+      ui.toggle_switch(
+        sc,
+        body,
+        105912UL,
+        "Compact folders",
+        () => compact.get(),
+        () => compact.update(v => !v),
+      )
+      |> ignore
+      let paths = tree.rows().map(r => r.path)
+      let folded = sc.signal(0UL)
+      let current = sc.signal(4UL)
+      let rows = sc.memo(() => {
+        tree
+        .rows(compact=compact.get())
+        .map(r => {
+          let k = paths.search(r.path).unwrap().to_uint64() + 1UL
+          @widgets.TreeItem::new(
+            k,
+            if r.path == "" {
+              "Project"
+            } else {
+              r.name
+            },
+            depth=r.depth,
+            branch=if r.kind != Directory {
+              Leaf
+            } else if folded.get() == k {
+              Collapsed
+            } else {
+              Expanded
+            },
+          )
+        })
+      })
+      ui.tree(
+        sc,
+        body,
+        105913UL,
+        "Project",
+        () => rows.get(),
+        () => current.get(),
+        on_select=k => current.set(k),
+        on_expand=_ => folded.set(0UL),
+        on_collapse=k => folded.set(k),
+      )
+      |> ignore
+    },
+  )
 }

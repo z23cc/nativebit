@@ -112,11 +112,11 @@ let cancel = driver.video_stills(
 - `still.picture` 是不透明、已按拍摄方向转正、像素为正方形的 `@engine.PixelBuffer`，与[画布](images.md)、PDF 和截图使用同一类型。显示时在 `driver.canvas` 的回调里返回它，保存时用 `@vector.Bitmap::from_bytes(p.width_px, p.height_px, p.pixels).png()`。`longest_side` 限制长边，短边按比例取整且至少为 1，小视频不放大，上限为 8192。带透明度的视频画在黑色上。
 - `still.time` 是系统报告的画面时间，Windows 偶尔没有新画面时返回上一张，时间也是那一张的。Linux 报告画面结束处的时间作为最后一张的时间。
 - `still.duration` 是视频总长，未知时为 0。先取时间 0 即可得到总长，再计算其余的时间。
-- 默认允许返回附近的关键帧，长视频中更快。`exact=true` 返回该时刻的画面。Windows 和 Web 总是返回准确画面，macOS 和 Linux 由系统选择附近的关键帧。
+- 默认允许返回附近的关键帧，长视频中更快。`exact=true` 返回该时刻的画面。Windows 和 Web 没有这种快速方式，总是定位到准确的时间，macOS 和 Linux 由系统选择附近的关键帧。
 - 负数按 0 处理。画面结束时或之后的时间都返回最后一张，声音更长时也一样。NaN 和无穷只让这一项返回 `LoadFailed`。
 - 每一项各自报告 `MediaError`。只有声音的文件报告 `UnsupportedFormat` 或 `LoadFailed`。连续 30 秒没有回答时，这一项和剩下的都报告 `Network`。Web 跨域地址未允许匿名 CORS 时报告 `LoadFailed`。
 
-macOS 使用 AVAssetImageGenerator。Linux 使用不含声音的暂停 playbin，缺少 videoflip 插件时不转正，侧放且像素不是正方形的视频得到的画面较小，比例不变。Linux 第一次取关键帧时会先解码最后一段来确定画面在哪里结束，关键帧间隔很长的 4K 视频可能要几秒。Windows 使用静音的 Media Engine，在界面线程读回一张缩好的画面。三个桌面宿主和两种浏览器引擎的测试使用同一段视频，未验证远程地址。
+macOS 使用 AVAssetImageGenerator。Linux 使用不含声音的暂停 playbin，缺少 videoflip 插件时不转正，侧放且像素不是正方形的视频得到的画面较小，比例不变。Linux 第一次取关键帧时会先解码最后一段来确定画面在哪里结束，关键帧间隔很长的 4K 视频可能要几秒。Windows 使用静音的 Media Engine，在界面线程读回一张缩好的画面。声音比画面长时，第一次取画面结束之后的时间要多次定位，找出最后一张画面。三个桌面宿主和两种浏览器引擎的测试使用同一段视频，未验证远程地址。
 
 ## 宿主和资源
 

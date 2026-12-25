@@ -418,6 +418,42 @@ struct Stills {
   UINT side = 0;
   ULONGLONG since = 0;
   UINT w = 0, h = 0;
+  // The pictures can end before the sound does. From there on the engine jumps to the end and has
+  // no new picture, so the first such time looks for the last one between lo and hi.
+  double lo = 0, hi = 0, step = 0, end = -1;
+
+  void seek(double t) {
+    since = 0;
+    nb_video_seek(reinterpret_cast<int64_t>(player.get()), player->request + 1, t);
+  }
+  // Whether another time has to be tried first.
+  bool search(double now, double duration) {
+    auto *v = player.get();
+    const double at = v->seeking_to, shown = double(v->pts) / 1e7;
+    if (end >= 0 || duration <= 0) return false;
+    const bool behind = v->engine->IsEnded() || now > at + 0.001 || at >= duration - 0.001;
+    if (hi > 0) {
+      (behind ? hi : lo) = at;
+    } else if (!behind) {
+      return false;
+    } else if (v->frame && at - shown < 0.15) {
+      end = shown;
+      return false;
+    } else {
+      lo = 0;
+      hi = at;
+      step = 0.04;
+    }
+    if (hi - lo < 0.005) {
+      end = lo;
+      hi = 0;
+      seek(end);
+    } else {
+      seek((std::max)(hi - step, (lo + hi) / 2));
+      step *= 4;
+    }
+    return true;
+  }
   std::vector<BYTE> rows;
 
   int draw() {
@@ -461,8 +497,8 @@ extern "C" int64_t nb_stills_open(int64_t app, const wchar_t *src, int32_t lengt
 
 extern "C" void nb_stills_ask(int64_t h, double t) {
   auto *s = stills(h);
-  s->since = 0;
-  nb_video_seek(reinterpret_cast<int64_t>(s->player.get()), s->player->request + 1, t);
+  s->hi = 0;
+  s->seek(s->end >= 0 && t > s->end ? s->end : t);
 }
 
 extern "C" int32_t nb_stills_poll(int64_t h, double *out) {
@@ -477,11 +513,13 @@ extern "C" int32_t nb_stills_poll(int64_t h, double *out) {
     // The engine has no new picture for a time inside the last one or behind the end.
     if (v->in_flight != v->request || !v->events->seeked || v->engine->IsSeeking()) return -1;
     if (!s->since) s->since = GetTickCount64();
-    if (GetTickCount64() - s->since < 500) return -1;
+    const bool jumped = s->hi > 0 && now[2] > v->seeking_to + 0.001;
+    if (!jumped && GetTickCount64() - s->since < 500) return -1;
     v->completed = v->request;
     v->in_flight = 0;
   }
   if (!(now[0] > 0 && now[1] > 0)) return 5;
+  if (s->search(now[2], now[3])) return -1;
   const double scale = (std::min)(1.0, s->side / (std::max)(now[0], now[1]));
   s->w = (std::max)(1u, static_cast<UINT>(std::lround(now[0] * scale)));
   s->h = (std::max)(1u, static_cast<UINT>(std::lround(now[1] * scale)));

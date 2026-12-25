@@ -42,14 +42,16 @@ priv struct Job {
   request : Request
   mut live : Bool
   mut cancel : () -> Unit
-  done : Answer
+  mut done : Answer
 }
 
 ///|
 /// One picture at a time: a large photo takes hundreds of megabytes.
 struct Port {
   start : Start
-  queue : Array[Job]
+  /// Made anew for every change: `remove` would keep the last job, and with it
+  /// its file and callback.
+  mut queue : Array[Job]
   mut busy : Bool
 }
 
@@ -59,23 +61,36 @@ pub fn Port::new(start : Start) -> Port {
 }
 
 ///|
+/// Lets go of what the job held.
+fn Job::end(self : Job) -> Unit {
+  self.live = false
+  self.cancel = () => ()
+  self.done = _ => ()
+}
+
+///|
 fn Port::next(self : Port) -> Unit {
   while !self.busy && !self.queue.is_empty() {
-    let job = self.queue.remove(0)
+    let job = self.queue[0]
+    self.queue = self.queue[1:].to_owned()
     if job.live {
       self.busy = true
       let mut open = true
+      let mut started = false
       let cancel = (self.start)(job.request, answer => {
         if open {
           open = false
           self.busy = false
-          if job.live {
-            job.live = false
-            (job.done)(answer)
+          let done = job.done
+          job.end()
+          done(answer)
+          // An answer within `start` leaves the rest to the loop.
+          if started {
+            self.next()
           }
-          self.next()
         }
       })
+      started = true
       if open {
         job.cancel = cancel
       }
@@ -173,8 +188,10 @@ pub fn Port::shrink(
   }
   work.on_cleanup(() => {
     if job.live {
-      job.live = false
-      (job.cancel)()
+      let cancel = job.cancel
+      job.end()
+      self.queue = self.queue.filter(other => other.live)
+      cancel()
     }
   })
   self.queue.push(job)

@@ -171,3 +171,100 @@ test "a file that lies about its size is refused by the host" {
     refused(p34_alpha_png[:30].to_owned(), 1000000L) is Some(@engine.Corrupt),
   )
 }
+
+///|
+priv type ShrinkMarker
+
+///|
+extern "C" fn shrink_marker() -> ShrinkMarker = "nb_test_marker"
+
+///|
+#borrow(marker)
+extern "C" fn shrink_touch(marker : ShrinkMarker) -> Int32 = "nb_test_touch"
+
+///|
+extern "C" fn shrink_markers() -> Int32 = "nb_test_markers"
+
+///|
+test "a closed window ends every request once, and new ones too" {
+  let scope = @signal.Scope::root(@signal.Graph::new())
+  defer scope.dispose()
+  let posted : Array[() -> Unit] = []
+  let bus = @services_host.Desktop::new(f => posted.push(f))
+  let (drain, close) = bus.attach(0L)
+  let port = @shrink_host.open(bus)
+  let said = []
+  let ask = (name : String, owner) => {
+    port.shrink(owner, p34_turned_jpeg, max_side=16, answer => {
+      said.push((name, answer is Err(Unavailable)))
+    })
+    |> ignore
+  }
+  let gone = scope.child()
+  ask("active", scope)
+  ask("gone", gone)
+  ask("queued", scope)
+  gone.dispose()
+  close()
+  assert_eq(said, [("active", true), ("queued", true)])
+  ask("new", scope)
+  p34_usleep(50_000U) |> ignore
+  drain()
+  while posted.pop() is Some(f) {
+    f()
+  }
+  assert_eq(said[2:].to_owned(), [("new", true)])
+}
+
+///|
+fn shrink_and_drop(port : @shrink.Port, scope : @signal.Scope) -> Unit {
+  let marker = shrink_marker()
+  port.shrink(scope, p34_turned_jpeg, max_side=16, _ => {
+    shrink_touch(marker) |> ignore
+  })
+  |> ignore
+}
+
+///|
+fn prefetch_and_drop(pictures : @picture.Pictures) -> Unit {
+  let marker = shrink_marker()
+  pictures.prefetch_then("not an address", _ => shrink_touch(marker) |> ignore)
+  |> ignore
+}
+
+///|
+test "an answered request leaves nothing behind in the port or the loader" {
+  let driver = @signal.SceneDriver::new(
+    @signal.Graph::new(),
+    viewport_w=10.0,
+    viewport_h=10.0,
+  )
+  let scope = driver.mount_root(1UL).unwrap().scope()
+  let answers : Array[@shrink.Answer] = []
+  let port = @shrink.Port::new((_, answer) => {
+    answers.push(answer)
+    () => ()
+  })
+  let before = shrink_markers()
+  for _ in 0..<3 {
+    shrink_and_drop(port, scope)
+  }
+  assert_eq(shrink_markers(), before + 3)
+  for i in 0..<3 {
+    answers[i](Err(Corrupt))
+  }
+  assert_eq(shrink_markers(), before)
+  let work = @signal_work.FrameWork::install(driver).unwrap()
+  let http = @http.fake((_, _, _) => (), cancel=_ => ())
+  let pictures = @picture.Pictures::new(
+    driver,
+    scope,
+    http.bind(work, scope).unwrap(),
+  )
+  prefetch_and_drop(pictures)
+  assert_eq(shrink_markers(), before + 1)
+  scope.dispose()
+  assert_eq(shrink_markers(), before)
+  assert_eq(pictures.progress(""), None)
+  port.shrink(scope, b"", max_side=1, _ => ()) |> ignore
+}

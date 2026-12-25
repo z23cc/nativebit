@@ -201,3 +201,33 @@ test "a picture that cannot be read is refused with the reason" {
   (host.asked[4].1)(Ok(b"nothing"))
   assert_eq(got, Some(UnknownFormat))
 }
+
+///|
+test "a host that ends at once answers every job in order, and new ones too" {
+  let (_, _, scope) = fixture()
+  let said = []
+  let first : Ref[@shrink.Answer?] = Ref(None)
+  let port = @shrink.Port::new((_, answer) => {
+    if first.val is None {
+      first.val = Some(answer)
+    } else {
+      answer(Err(Unavailable))
+    }
+    () => ()
+  })
+  let ask = (name : Int32) => {
+    port.shrink(scope, jpeg([]), max_side=9, answer => {
+      said.push((name, answer is Err(Unavailable)))
+    })
+  }
+  ask(0) |> ignore
+  let quit = ask(1)
+  for i in 2..<5000 {
+    ask(i) |> ignore
+  }
+  quit()
+  first.val.unwrap()(Err(Unavailable))
+  ask(5000) |> ignore
+  assert_eq(said.length(), 5000)
+  assert_eq((said[1], said[4999]), ((2, true), (5000, true)))
+}

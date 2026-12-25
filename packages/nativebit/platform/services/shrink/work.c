@@ -18,7 +18,7 @@ typedef struct {
   volatile long refs, dropped;
   int64_t bus, max_pixels;
   int32_t ticket, size, max_side, quality;
-  // The length of `out`, then the size of a picture that was refused.
+  // The length of `out`, which is taken once, then the size of a picture that was refused.
   int32_t info[3];
   uint8_t *file, *out;
 } Job;
@@ -40,6 +40,8 @@ static worker work(void *arg) {
     code = nb_host_image_shrink(job->file, job->size, job->max_side, job->quality, job->max_pixels,
                                 &job->out, job->info);
   }
+  free(job->file);
+  job->file = NULL;
   nb_services_done(job->bus, job->ticket, code);
   release(job);
   return 0;
@@ -86,6 +88,8 @@ moonbit_bytes_t nb_shrink_result(Job **handle) {
   Job *job = *handle;
   moonbit_bytes_t out = moonbit_make_bytes_raw(job->info[0]);
   memcpy(out, job->out, job->info[0]);
+  nb_host_image_shrink_free(job->out);
+  job->out = NULL;
   return out;
 }
 

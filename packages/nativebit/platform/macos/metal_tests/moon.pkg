@@ -15,6 +15,9 @@ import {
   "z23cc/nativebit/platform/services" @services_host,
   "z23cc/nativebit/platform/services/shrink" @shrink_host,
   "z23cc/nativebit/services/shrink",
+  "z23cc/nativebit/picture",
+  "z23cc/nativebit/http",
+  "z23cc/nativebit/signal_work",
 } for "wbtest"
 
 supported_targets = "-all+native"

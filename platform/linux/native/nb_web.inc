@@ -1,5 +1,6 @@
 // WebKitGTK 6.0 (GTK 4). Keep the loader, the policies and the view on GTK's thread.
 #include <sys/stat.h>
+#include <fcntl.h>
 namespace { namespace web {
 using std::string;
 struct Api : media::Library {
@@ -38,6 +39,8 @@ struct Api : media::Library {
   NB_FN(webkit_policy_decision_use,void,void*);
   NB_FN(webkit_policy_decision_ignore,void,void*);
   NB_FN(webkit_policy_decision_download,void,void*);
+  NB_FN(webkit_script_dialog_get_dialog_type,int,void*);
+  NB_FN(webkit_script_dialog_confirm_set_confirmed,void,void*,int);
   NB_FN(webkit_permission_request_deny,void,void*);
   NB_FN(webkit_authentication_request_cancel,void,void*);
   NB_FN(webkit_file_chooser_request_cancel,void,void*);
@@ -93,9 +96,8 @@ struct Navigation {
   string pending,initial;
   bool loading=false,started=false,inlinePage=false,retried=false;
   int error=0,expected=0,question=0;
-  void *decision=nullptr;
+  bool clearing=false;
   guint timer=0;
-  gint64 deadline=0;
   string stopped;
   bool history=false;
 };
@@ -107,6 +109,17 @@ struct Page {
   Document doc;
   Permissions permits;
   Navigation nav;
+  // Actions have no frame identity. A display state can track one pending
+  // address, but the engine needs a separate reply for every frame.
+  struct Question {
+    Page *page;
+    void *decision;
+    Event event;
+    gint64 deadline;
+    guint timer=0;
+    bool sent=false;
+  };
+  std::map<int,Question> questions;
   std::deque<Event> events;
   std::map<int,std::unique_ptr<File>> files;
   int serial=0;
@@ -130,30 +143,25 @@ struct Page {
     gtk_widget_set_visible(view,visible);
   }
   void reject() {
-    auto p=nav.decision;
-    nav.decision=nullptr;
-    nav.question=0;
-    if (p) { api.webkit_policy_decision_ignore(p); g_object_unref(p); }
+    while (!questions.empty()) answer(questions.begin()->first,6);
   }
   void finish(int error) {
     if (nav.timer) g_source_remove(nav.timer);
-    auto p=nav.decision;
     nav={};
     nav.error=error;
-    if (p) { api.webkit_policy_decision_ignore(p); g_object_unref(p); }
     changed();
   }
   void stop(int error) {
     // A load_uri action can still arrive after stop_loading, before WebKit
     // has sent LOAD_STARTED. Consume that action without asking a second time.
     string stopped=nav.expected==1?nav.initial:"";
+    reject();
     finish(error);
     nav.stopped=std::move(stopped);
     api.webkit_web_view_stop_loading(view);
   }
   void timer(unsigned seconds) {
     if (nav.timer) g_source_remove(nav.timer);
-    nav.deadline=g_get_monotonic_time()+seconds*G_USEC_PER_SEC;
     nav.timer=g_timeout_add(seconds*1000,[](void *data)->gboolean {
       auto page=static_cast<Page*>(data);
       page->nav.timer=0;
@@ -206,7 +214,7 @@ void Page::readLocation() {
           p->doc.read!=read->sequence || !remote(url) || origin(url)!=origin(p->doc.url)) return;
       if (p->doc.url!=url) {
         p->doc.url=url;
-        if (!p->nav.started && !p->nav.decision && (p->nav.expected==3 ||
+        if (!p->nav.started && !p->nav.question && (p->nav.expected==3 ||
             p->nav.expected==10 || (p->nav.history && p->nav.pending==url)))
           p->finish(0);
         p->changed();
@@ -219,14 +227,16 @@ void Page::commit() {
   bool local=nav.inlinePage && url=="about:blank";
   bool expected=local || (nav.loading && key(nav.pending)==key(url));
   doc=Document{doc.generation+1,{},{}};
-  if (!local && url=="about:blank" && !nav.loading) {
+  if (nav.clearing && url=="about:blank") {
+    nav.clearing=false;
     show(false);
     changed();
     return;
   }
   if (!local && !permits.has(url)) {
     show(false);
-    stop(1);
+    stop(remote(url)?1:4);
+    nav.clearing=true;
     nav.expected=2;
     api.webkit_web_view_load_html(view,"",nullptr);
     return;
@@ -238,7 +248,7 @@ void Page::commit() {
 }
 
 void Page::failed(const string &url,GError *error) {
-  if (!nav.loading || nav.decision || (nav.inlinePage ? url!="about:blank" : key(nav.pending)!=key(url))) return;
+  if (!nav.loading || nav.question || (nav.inlinePage ? url!="about:blank" : key(nav.pending)!=key(url))) return;
   bool cancelled=error->code==302 || error->code==102;
   if (cancelled && !nav.initial.empty() && !nav.retried && permits.has(nav.initial)) {
     nav.retried=true;
@@ -273,6 +283,8 @@ void Page::policy(void *p,int type) {
     nav.expected=0;
     return api.webkit_policy_decision_use(p);
   }
+  if (url.rfind("about:",0)==0 || url.rfind("data:",0)==0 || url.rfind("blob:",0)==0)
+    return api.webkit_policy_decision_use(p);
   if (!redirect && nav.expected==1 && url==nav.initial && t==5) {
     nav.expected=0;
     return api.webkit_policy_decision_use(p);
@@ -286,40 +298,51 @@ void Page::policy(void *p,int type) {
     if (nav.expected==10) finish(0);
     return api.webkit_policy_decision_use(p);
   }
-  if (nav.expected==1 || nav.expected==2) return api.webkit_policy_decision_ignore(p);
-  reject();
   if (!remote(url)) {
     finish(4);
     return api.webkit_policy_decision_ignore(p);
   }
+  if (questions.size()>=32) answer(questions.begin()->first,1);
   int reason=redirect?5:t==2?3:t==3?4:2;
-  nav.history=reason==3;
-  if (!redirect) nav.initial.clear();
-  nav.inlinePage=false;
-  nav.expected=0;
+  int token=++serial;
+  auto &q=questions[token];
+  q={this,g_object_ref(p),{reason,0,token,0,url},g_get_monotonic_time()+10*G_USEC_PER_SEC};
+  q.timer=g_timeout_add(10000,[](void *data)->gboolean {
+    auto q=static_cast<Question*>(data);
+    q->timer=0;
+    q->page->answer(q->event.serial,8);
+    return G_SOURCE_REMOVE;
+  },&q);
+  if (!nav.loading || nav.expected==3 || nav.expected==4 || (redirect && !nav.question)) {
+    nav.history=reason==3;
+    if (!redirect) nav.initial.clear();
+    nav.inlinePage=false;
+    nav.expected=0;
+    nav.question=token;
+    pending(url);
+  }
   permits.set(url,false);
-  nav.decision=g_object_ref(p);
-  nav.question=++serial;
-  pending(url);
-  timer(10);
-  post({reason,0,serial,0,url});
+  wake();
 }
 
 void Page::answer(int token,int error) {
-  if (!nav.decision || token!=nav.question) return;
-  if (g_get_monotonic_time()>=nav.deadline) return stop(8);
-  auto p=nav.decision;
-  nav.decision=nullptr;
-  nav.question=0;
-  if (error) {
-    finish(error);
-    api.webkit_policy_decision_ignore(p);
-  } else {
-    permits.set(nav.pending,true);
-    timer(60);
-    api.webkit_policy_decision_use(p);
+  auto it=questions.find(token);
+  if (it==questions.end()) return;
+  auto q=std::move(it->second);
+  questions.erase(it);
+  if (q.timer) g_source_remove(q.timer);
+  if (g_get_monotonic_time()>=q.deadline) error=8;
+  if (nav.question==token) {
+    nav.question=0;
+    if (error) finish(error);
+    else timer(60);
   }
-  g_object_unref(p);
+  if (error) api.webkit_policy_decision_ignore(q.decision);
+  else {
+    permits.set(q.event.a,true);
+    api.webkit_policy_decision_use(q.decision);
+  }
+  g_object_unref(q.decision);
 }
 
 void Page::response(void *p) {
@@ -332,9 +355,16 @@ void Page::response(void *p) {
   auto disposition=headers?api.soup_message_headers_get_one(headers,"Content-Disposition"):nullptr;
   bool file=(disposition && !g_ascii_strncasecmp(disposition,"attachment",10)) ||
             !api.webkit_response_policy_decision_is_mime_type_supported(p);
+  if (main && url=="about:blank" && (nav.inlinePage || nav.clearing))
+    return api.webkit_policy_decision_use(p);
   if (main && !permits.has(url)) {
-    if (current) finish(1);
+    finish(remote(url)?1:4);
     return api.webkit_policy_decision_ignore(p);
+  }
+  if (main && !current) {
+    nav.question=0;
+    pending(url);
+    current=true;
   }
   if (status==204 || status==205 || file) {
     if (current) finish(status==204 || status==205?7:3);
@@ -393,7 +423,11 @@ Page::Page(std::shared_ptr<Views> v,int options):views(v),downloads(options&16) 
     p->api.webkit_file_chooser_request_cancel(r);
     return TRUE;
   }),this);
-  g_signal_connect(view,"script-dialog",G_CALLBACK(+[](void *,void *,Page *)->int { return TRUE; }),this);
+  g_signal_connect(view,"script-dialog",G_CALLBACK(+[](void *,void *d,Page *p)->int {
+    if (p->api.webkit_script_dialog_get_dialog_type(d)==3) // BEFORE_UNLOAD_CONFIRM
+      p->api.webkit_script_dialog_confirm_set_confirmed(d,TRUE);
+    return TRUE;
+  }),this);
   g_signal_connect(view,"context-menu",G_CALLBACK(+[](void *,void *,void *,Page *)->int { return TRUE; }),this);
   g_signal_connect(view,"web-process-terminated",G_CALLBACK(+[](void *,int,Page *p) { p->terminate(); }),this);
   g_signal_connect(view,"load-changed",G_CALLBACK(+[](void *,int step,Page *p) {
@@ -420,6 +454,7 @@ Page::Page(std::shared_ptr<Views> v,int options):views(v),downloads(options&16) 
 void Page::terminate() {
   if (ended) return;
   ended=true;
+  reject();
   doc={};
   permits={};
   show(false);
@@ -454,7 +489,7 @@ int Page::command(int op,int n,int token,const string &text) {
     case 2: break;
     default: return false;
   }
-  if (nav.loading) stop(6);
+  if (nav.loading || !questions.empty()) stop(6);
   nav.error=0;
   if (op==1 && text==nav.stopped) nav.stopped.clear();
   if (op==1 || op==10) {
@@ -487,10 +522,13 @@ int Page::next(int *m,uint8_t *text) {
                             (api.webkit_web_view_can_go_forward(view)?4:0);
     return Event{9,doc.generation,nav.error,flags,doc.url,doc.title,nav.pending}.write(m,text);
   }
+  for (auto &[id,q]:questions) if (!q.sent) {
+    q.sent=true;
+    return q.event.write(m,text);
+  }
   while (!events.empty()) {
     auto e=std::move(events.front());
     events.pop_front();
-    if (e.kind>=2 && e.kind<=5 && nav.question!=e.serial) continue;
     if ((e.kind==13 || e.kind==14) && !files.count(e.id)) continue;
     return e.write(m,text);
   }
@@ -500,7 +538,8 @@ int Page::next(int *m,uint8_t *text) {
 
 #ifdef NB_LINUX_TEST
 void nb_test_web_timeout(int64_t h) {
-  auto timer=reinterpret_cast<web::Page*>(h)->nav.timer;
+  auto p=reinterpret_cast<web::Page*>(h);
+  auto timer=p->questions.empty()?p->nav.timer:p->questions.begin()->second.timer;
   g_source_set_ready_time(g_main_context_find_source_by_id(nullptr,timer),0);
 }
 void nb_test_web_revoke(int64_t h) {

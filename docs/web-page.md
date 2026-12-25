@@ -35,7 +35,7 @@ page.load("https://example.org/help") |> ignore
 | `private_mode` | 可使用临时会话 | 独立的 InPrivate 会话 | 独立的临时会话 | 不支持 |
 | `scripts_off` | `scripts=false` 时页面不运行脚本 | 同 macOS | 同 macOS | 同 macOS |
 | `history_swipe` | `swipe=true` 时可轻扫后退和前进 | 同 macOS | 同 macOS | 不支持 |
-| `downloads` | 用 `on_download` 接收下载 | 同 macOS | 只存为新文件 | 不支持，沙箱拦下所有下载 |
+| `downloads` | 用 `on_download` 接收下载 | 同 macOS | 同 macOS | 不支持，沙箱拦下所有下载 |
 
 - `scripts=false` 只关闭网页和子框架自己的脚本，地址核对、遮挡和读屏照常工作。没有脚本就没有消息通道，所以不能与 `messages=true` 同时使用。
 - 自己实现 `WebPort` 或穷尽匹配的应用要跟着改：`WebPage::options` 改为 `switches`，`WebCommand` 新增 `Save`、`Drop`、`Evaluate` 和 `LoadWith`（文件已在正式位置时 `Drop` 才返回 `true`，不支持的命令一律返回 `false`），`WebCapabilities` 新增表中最后三个字段。
@@ -127,11 +127,11 @@ let page = @signal.WebPage::new(
 - 文件地址和主文档一样要经过 `allow`。带 `download` 属性的链接和子框架里的附件按 `Link` 询问。只支持 HTTPS 地址，网页自己生成的 `blob:` 文件不能下载。Windows 上，WebView2 先发出请求并跟随重定向，再告诉宿主，所以带 `download` 属性的链接只询问最后一个地址，拒绝时请求已经到过服务器。
 - 原来的网页不变。由主文档请求变成的下载仍以 `error = Some(Download)` 结束这次导航，同时回调 `on_download`。
 - `file.name` 只有文件名，已去掉路径、控制字符、开头的点和系统保留名，最长 200 个 UTF-16 单元。`total` 是服务器给出的大小，可能为 `None`。
-- `save` 要求绝对路径。相对路径、文件夹和已存在的文件都返回 `false`，这时可以换个路径再试。保存面板已经问过用户是否替换，所以示例传 `overwrite=true`。
+- `save` 要求绝对路径。相对路径和文件夹都会返回 `false`，这时可以换个路径再试。目标文件已存在时，默认也返回 `false`。保存面板已经问过用户是否替换，所以示例传 `overwrite=true`。
 - `file.state` 依次为 `Asking`、`Running(已收到的字节数)`，最后是 `Done` 或 `Failed(原因)`。内容先写进同一文件夹里以 `.nbpart` 结尾的临时项，收完才改成正式的名字。失败、取消、关闭页面或窗口都会删除它，不会动别人的同名文件。应用崩溃时它可能留下。应用答复之前，WebView2 把已到的内容放在它自己的数据目录里，不碰用户的“下载”文件夹。
 - 每个页面最多同时有 4 个下载，还没答复的也算在内。用不到的文件请调用 `cancel()`，否则会一直占着名额。
 - `cancel()` 或关闭页面时，文件若已放到正式位置就会保留，状态是 `Done`。
-- 保存的文件带有系统的“来自互联网”标记。macOS 同时记下来源地址，私密会话也一样。Windows 的标记由 WebView2 写入，私密会话不记来源地址。不支持这种标记的磁盘上照常保存，但没有标记。
+- macOS 和 Windows 保存的文件带有系统的“来自互联网”标记。macOS 同时记下来源地址，私密会话也一样。Windows 的标记由 WebView2 写入，私密会话不记来源地址。不支持这种标记的磁盘上照常保存，但没有标记。
 
 ## 离线报告
 
@@ -139,9 +139,10 @@ let page = @signal.WebPage::new(
 
 ## Linux 接入和限制
 
-- 先[安装宿主视图](host-views.md#在-linux-接入一个文本框)，再调用 `win.web_port(sc)`。使用系统 WebKitGTK 6.0，运行包见 [Linux 桌面](linux.md)。默认会话使用 WebKit 的网站数据，`private_mode=true` 单独创建临时会话。网页权限请求、弹窗、认证和文件选择都拒绝，脚本对话框自动取消。
-- WebKitGTK 在响应时才标明主框架。匿名子框架的导航也会询问 `allow`，因此回调可能多于主文档请求。应用应逐个判断地址。只有主文档提交才更新显示地址。网页不会得到消息通道。
-- 下载在应用指定绝对路径前暂停。确认后在同一目录下的私有子目录接收，再通过硬链接发布。即使传入 `overwrite=true` 也不会替换已有文件，目标文件系统必须支持硬链接。
+- 先[安装宿主视图](host-views.md#在-linux-接入一个文本框)，再调用 `win.web_port(sc)`。使用系统 WebKitGTK 6.0，运行包见 [Linux 桌面](linux.md)。默认会话使用 WebKit 的网站数据，`private_mode=true` 单独创建临时会话。网页权限请求、弹窗、认证和文件选择都拒绝。离开页面时自动确认 `beforeunload`，其他脚本对话框自动取消。
+- WebKitGTK 在响应时才标明主框架。HTTPS 子框架也会逐个询问 `allow`，最多同时等待 32 个答复，超出时拒绝最早的一项。`about:`、`data:` 和 `blob:` 可用于子框架，主文档导航到这些地址时报告 `External`。只有主文档提交才更新显示地址。网页不会得到消息通道。
+- 带 `download` 属性的链接先询问链接地址。WebKitGTK 随后自行跟随重定向，再询问最终文件地址。中间地址不会逐个询问，拒绝最终地址时请求已经到过服务器。
+- 下载在应用指定绝对路径前暂停。确认后在目标目录下的私有子目录 `.nativebit-XXXXXX` 接收，崩溃后该目录可能留下。默认不覆盖同名文件。传入 `overwrite=true` 时，只有下载完成后才会替换已有的普通文件，不能替换目录。Linux 不写入“来自互联网”标记。
 - 读屏通过 GTK 的 AT-SPI 桥接。网页控件提供已提交的标题，页内控件取决于系统的 WebKitGTK 和 GTK 版本。Ubuntu 24.04 容器中只读到网页控件，未读到页内按钮。
 - `sh scripts/test_linux_host.sh` 包含 Xvfb 和 Weston 测试。测试为回环 HTTPS 生成临时证书，只交给测试视图的临时会话，退出即删除。
 

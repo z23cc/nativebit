@@ -1,12 +1,12 @@
 // WebKit waits in decide-destination. Never fall through to ~/Downloads.
-// A private directory beside the target keeps the final link atomic even
+// A private directory beside the target keeps the final rename atomic even
 // when the app chooses a different filesystem from the system temp folder.
 struct File {
   Page *page;
   void *download;
   int id;
   string url,name,folder,path,target;
-  bool offered=false,done=false;
+  bool offered=false,done=false,overwrite=false;
   guint timeout=0;
 
   File(Page *p,void *d):page(p),download(g_object_ref(d)),id(++p->serial) {}
@@ -52,15 +52,16 @@ struct File {
       },this);
     }
   }
-  bool save(const string &dest) {
+  bool save(const string &dest,bool replace) {
     struct stat st;
-    if (!offered || !target.empty() || dest.empty() || dest.front()!='/' || dest.back()=='/' ||
-        lstat(dest.c_str(),&st)==0 || errno!=ENOENT) return false;
+    if (!offered || !target.empty() || dest.empty() || dest.front()!='/' || dest.back()=='/') return false;
+    if (lstat(dest.c_str(),&st)==0 ? !replace || !S_ISREG(st.st_mode) : errno!=ENOENT) return false;
     auto dir=dest.substr(0,dest.rfind('/')+1)+".nativebit-XXXXXX";
     if (!mkdtemp(dir.data())) return false;
     folder=dir;
     path=dir+"/data.nbpart";
     target=dest;
+    overwrite=replace;
     kit().webkit_download_set_destination(download,path.c_str());
     return true;
   }
@@ -70,15 +71,21 @@ struct File {
     if (!q.empty() && q.back().kind==15 && q.back().id==id) q.pop_back();
     page->post({15,id,int(size),int(size>>32),{},{},{},status});
   }
+  bool publish() {
+    if (path.empty()) return false;
+    if (overwrite) return rename(path.c_str(),target.c_str())==0;
+    if (renameat2(AT_FDCWD,path.c_str(),AT_FDCWD,target.c_str(),RENAME_NOREPLACE)==0) return true;
+    return (errno==EINVAL || errno==ENOSYS) && link(path.c_str(),target.c_str())==0;
+  }
   void finish(bool success) {
     done=true;
-    if (offered) progress(success && !path.empty() && link(path.c_str(),target.c_str())==0?0:5);
+    if (offered) progress(success && publish()?0:5);
     page->files.erase(id);
   }
 };
 
 void Page::download(void *d) {
-  if (!downloads || ended || files.size()>=32) {
+  if (!downloads || ended || files.size()>=4) {
     if (!ended) { nav.error=3; changed(); }
     api.webkit_download_cancel(d);
     return;
@@ -107,7 +114,7 @@ bool Page::fileCommand(int op,int id,const string &text,bool approved) {
     return false;
   }
   auto &f=*it->second;
-  if (op==12) return f.save(text);
+  if (op==12) return f.save(text,approved);
   if (op==11 && !f.offered && approved) f.offer();
   else files.erase(it);
   return false;

@@ -3,6 +3,7 @@
 #include <dlfcn.h>
 #include <atspi/atspi.h>
 #include <gdk/x11/gdkx.h>
+#include <X11/extensions/XTest.h>
 #include <cassert>
 #include <cstdio>
 #include <fstream>
@@ -54,7 +55,8 @@ struct Test {
   string url,title,pending,base,cert;
   int gen=0,error=0,flags=0,question=0,file=0,status=0;
   bool hold=false,ended=false;
-  std::vector<int> reasons;
+  std::vector<int> reasons,tokens;
+  std::vector<string> asked;
   Test(char **argv):base(argv[1]),cert(argv[2]) {
     assert(nb_views_enable(window));
     assert(!nb_web_attach(window,1,7,1));
@@ -107,13 +109,20 @@ struct Test {
       if (k==1) ended=true;
       if (k==9) {
         gen=m[0]; error=m[1]; flags=m[2]; url=a; title=b;
+        assert(url.empty() || url.find(base)==0);
         pending=string(reinterpret_cast<char*>(data+m[3]+m[4]),m[5]);
       } else if (k>=2 && k<=5) {
         reasons.push_back(k);
+        tokens.push_back(m[1]);
+        asked.push_back(a);
         question=m[1];
         fprintf(stderr,"ask %d %s\n",k,a.c_str());
         if (!hold) assert(send(8,"",a.find("forbidden")!=string::npos,question));
-      } else if (k==13) send(11,"",m[0],1);
+      } else if (k==13) {
+        asked.push_back(a);
+        fprintf(stderr,"file ask %s\n",a.c_str());
+        send(11,"",m[0],1);
+      }
       else if (k==14) { file=m[0]; status=-2; assert(!b.empty()); }
       else if (k==15) status=m[5];
     }
@@ -170,6 +179,114 @@ struct Test {
     assert(send(1,base+path));
     WAIT(gen>old && title==path && url==base+path && !(flags&1));
     assert(!error && gtk_widget_get_visible(view));
+  }
+  void replace() {
+    string path=string(g_get_home_dir())+"/replace",data;
+    std::ofstream(path)<<"old";
+    file=0;
+    assert(send(1,base+"/d/pieces?cancel"));
+    WAIT(file);
+    assert(!send(12,g_get_home_dir(),file,1));
+    assert(send(12,path,file,1));
+    WAIT(status==-1);
+    assert(std::ifstream(path)>>data && data=="old");
+    assert(!send(13,"",file));
+    assert(std::ifstream(path)>>data && data=="old");
+    file=0;
+    assert(send(1,base+"/d/name?0&replace"));
+    WAIT(file);
+    assert(send(12,path,file,1));
+    assert(std::ifstream(path)>>data && data=="old");
+    WAIT(status==0);
+    assert(std::ifstream(path)>>data && data=="new");
+  }
+  void limit() {
+    std::vector<int> waiting;
+    for (int i=0;i<4;++i) {
+      file=0;
+      assert(send(1,base+"/d/name?0&"+std::to_string(i)));
+      WAIT(file);
+      waiting.push_back(file);
+    }
+    bool cancelled=false;
+    auto session=api<void*(*)(void*)>("webkit_web_view_get_network_session")(view);
+    auto hook=g_signal_connect_after(session,"download-started",G_CALLBACK(+[](void *,void *d,void *flag){
+      g_signal_connect(d,"failed",G_CALLBACK(+[](void *,GError *,bool *f){ *f=true; }),flag);
+    }),&cancelled);
+    file=0;
+    assert(send(1,base+"/d/name?0&fifth"));
+    WAIT(file || cancelled);
+    assert(!file && cancelled);
+    g_signal_handler_disconnect(session,hook);
+    for (int id:waiting) assert(!send(13,"",id));
+  }
+  void downloadLink() {
+    go("/download");
+    file=0;
+    asked.clear();
+    eval("let a=document.createElement('a');a.download='x';a.href='/download-link';document.body.append(a);a.click()");
+    WAIT(file);
+    assert((asked==std::vector<string>{base+"/download-link",base+"/d/name?0&via"}));
+    assert(!send(13,"",file));
+  }
+  void frames() {
+    go("/frames");
+    hold=true;
+    tokens.clear();
+    eval(R"JS(
+      let count=0;
+      for (let src of ['/one','/two','/three','about:blank','srcdoc','data:text/html,data',
+                      URL.createObjectURL(new Blob(['blob'],{type:'text/html'}))]) {
+        let f=document.createElement('iframe');
+        f.onload=()=>{if(!src.startsWith('/') || f.contentWindow.location.pathname===src)
+                        document.title='loaded '+(++count)};
+        if(src==='srcdoc') f.srcdoc='local'; else f.src=src;
+        document.body.append(f);
+      }
+    )JS");
+    WAIT(tokens.size()==3);
+    hold=false;
+    for (int id:tokens) assert(send(8,"",0,id));
+    WAIT(title=="loaded 7" && !(flags&1));
+    assert(!error && url==base+"/frames");
+
+    hold=true;
+    tokens.clear();
+    eval("location='/next'");
+    WAIT(tokens.size()==1);
+    eval("document.querySelector('iframe').src='/forbidden'");
+    WAIT(tokens.size()==2);
+    assert(pending==base+"/next");
+    assert(send(8,"",1,tokens[1]));
+    assert(send(8,"",0,tokens[0]));
+    hold=false;
+    WAIT(url==base+"/next" && !(flags&1));
+    assert(!error);
+  }
+  void localMain() {
+    for (auto js:{"location='data:text/html,x'","location=URL.createObjectURL(new Blob(['x'],{type:'text/html'}))"}) {
+      go("/main");
+      eval(js);
+      WAIT(error==4 && !(flags&1));
+      assert(!gtk_widget_get_visible(view) || url==base+"/main");
+    }
+  }
+  void unload() {
+    if (!GDK_IS_X11_DISPLAY(gdk_display_get_default())) return;
+    go("/unload");
+    eval("addEventListener('beforeunload',e=>{e.preventDefault();e.returnValue='x'});"
+         "addEventListener('click',e=>{if(e.isTrusted)document.title='clicked'});document.title='armed'");
+    WAIT(title=="armed");
+    auto d=gdk_x11_display_get_xdisplay(gdk_display_get_default());
+    auto xid=gdk_x11_surface_get_xid(gtk_native_get_surface(GTK_NATIVE(top)));
+    int scale=gtk_widget_get_scale_factor(overlay);
+    XSetInputFocus(d,xid,RevertToParent,CurrentTime);
+    XWarpPointer(d,None,xid,0,0,0,0,100*scale,80*scale);
+    XTestFakeButtonEvent(d,1,True,CurrentTime);
+    XTestFakeButtonEvent(d,1,False,CurrentTime);
+    XFlush(d);
+    WAIT(title=="clicked");
+    go("/after");
   }
   void run() {
     place();
@@ -263,7 +380,7 @@ struct Test {
     std::ofstream(path)<<"old";
     assert(send(1,base+"/d/name?0"));
     WAIT(file && error==3);
-    assert(!send(12,path,file,1) && !send(12,"relative",file));
+    assert(!send(12,path,file) && !send(12,"relative",file));
     assert(send(12,path+"1",file));
     WAIT(status==0);
     string data;
@@ -283,6 +400,12 @@ struct Test {
     go("/frame");
     WAIT(error==1);
     assert(url==base+"/frame");
+    replace();
+    limit();
+    downloadLink();
+    frames();
+    localMain();
+    unload();
     go("/final");
     nb_test_web_revoke(page);
     WAIT(error==1 && url.empty());

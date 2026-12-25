@@ -22,6 +22,11 @@ class Server(http.server.BaseHTTPRequestHandler):
         self.do_GET()
 
     def do_GET(self):
+        if self.path == "/download-link":
+            self.send_response(302)
+            self.send_header("Location", "/d/hop?via")
+            self.end_headers()
+            return
         if self.path.startswith("/d/"):
             web_files.send(self, self.path[3:])
             return

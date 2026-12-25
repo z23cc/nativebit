@@ -421,6 +421,8 @@ REQUIRED = {
     "platform/apple/native/nb_apple_outline.m",
     "platform/windows/native/nb_win_outline.cpp",
     "platform/common/nb_outline.h",
+    "packages/nativebit/platform/internal/bindings/moon.pkg",
+    "packages/nativebit/platform/internal/bindings/host_offscreen.mbt",
     "packages/nativebit/platform/outline/moon.pkg",
     "packages/nativebit/platform/outline/outline.mbt",
     "platform/common/nb_pixels.h",

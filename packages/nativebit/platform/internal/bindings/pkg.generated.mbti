@@ -1,0 +1,30 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/platform/internal/bindings"
+
+import {
+  "z23cc/nativebit",
+  "z23cc/nativebit/engine",
+}
+
+// Values
+pub fn create_target(Int64, Int32, Int32) -> Int64
+
+pub fn destroy_target(Int64) -> Unit
+
+pub fn read_all_rgba(Int64, Int32, Int32) -> FixedArray[Byte]
+
+pub fn read_pixel(Int64, Int32, Int32) -> @nativebit.Color
+
+pub fn save_png(Int64, Bytes) -> Bool
+
+pub fn submit_packet(Int64, FixedArray[Byte]) -> @engine.SubmitResult
+
+pub fn submit_packet_ext(Int64, FixedArray[Byte], FixedArray[Byte]) -> @engine.SubmitResult
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

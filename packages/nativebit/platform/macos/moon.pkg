@@ -3,6 +3,7 @@
 // `-fobjc-arc` by `scripts/build_macos_host.sh` into `_build/macos/libnb_host_macos.a` and linked
 // only by executable packages.
 import {
+  "z23cc/nativebit/platform/internal/bindings",
   "z23cc/nativebit/platform/wide" @desktop_wide,
   "z23cc/nativebit/platform/popups",
   "moonbitlang/core/encoding/utf8",

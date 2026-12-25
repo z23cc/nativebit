@@ -16,6 +16,7 @@
 
 - 引擎、Signal、控件和平台绑定共享 SDK 版本。细分功能时优先在 SDK 内建包，保留公开导入路径。包内测试与实现放在一起，涉及示例的回放测试放在 `tests/replay`，避免 SDK 反向依赖示例。
 - [platform](../../platform/) 存放独立编译的原生宿主、浏览器 JavaScript 和共享协议头。MoonBit 绑定及由 `native-stub` 直接编译的 C 文件跟随 [SDK 平台包](../../packages/nativebit/platform/)。
+- 桌面宿主通过 [内部绑定](../../packages/nativebit/platform/internal/bindings/) 共用原生协议的编解码和缓冲区管理。macOS 和 Windows 各自保留公开类型和资源生命周期，Linux 复用 Windows 核心绑定。
 - 完整应用和模板引用的共享界面放在 `apps`。最小使用示例放在 `examples`。设备可行性验证放在 `experiments`，基准程序和测量脚本统一放在 `bench`。
 - [templates](../../templates/) 存放项目生成模板，[scripts](../../scripts/) 是构建、验证和 SDK 命令入口，[tools](../../tools/) 存放独立工具。
 

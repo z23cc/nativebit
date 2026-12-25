@@ -87,6 +87,8 @@ ui.button(sc, parent, 1UL, () => {
 
 ## 视频控制条
 
+四端使用同一套控制条，Web 不显示浏览器自带的播放栏。
+
 把 `ui.video` 返回的画面节点和播放器交给 `ui.video_controls(sc, parent, key, player, () => wish.get(), w => wish.set(w), video=frame, motion=ui.driver.surface_ext())`。两者共用同一个 `MediaWish`。播放、静音、音量和倍速更新它，拖动进度条直接定位。方向键每次移动 5 秒，翻页键移动总时长的十分之一。
 
 有缓冲信息时传 `buffered=() => end_seconds`，已播放和已缓冲的部分共用一条轨道。播放器本身不报告缓冲终点。提供 `on_fullscreen` 才会出现全屏按钮。宽度不足 560 点时收起时钟和音量滑杆，不足 400 点再收起全屏按钮。

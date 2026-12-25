@@ -88,6 +88,15 @@ extern "C" fn nb_host_window_set_drag_rects(
 ) = "nb_host_window_set_drag_rects"
 
 ///|
+#borrow(xywh_edge)
+extern "C" fn nb_host_window_set_resize_rects(
+  window_handle : Int64,
+  metrics_gen : UInt32,
+  xywh_edge : FixedArray[Float],
+  count : Int32,
+) = "nb_host_window_set_resize_rects"
+
+///|
 #borrow(out_insets)
 extern "C" fn nb_host_window_get_titlebar_insets(
   window_handle : Int64,
@@ -340,6 +349,31 @@ pub fn NativeWindow::set_drag_rects(
     flat[i * 4 + 3] = r.h
   }
   nb_host_window_set_drag_rects(self.handle, metrics_gen, flat, n)
+}
+
+///|
+pub fn NativeWindow::set_resize_regions(
+  self : NativeWindow,
+  metrics_gen : UInt32,
+  regions : Array[(Int32, @nb.Rect)],
+) -> Unit {
+  guard self.handle != 0L else { return }
+  let flat = FixedArray::make(regions.length() * 5, 0.0F)
+  for i, pair in regions {
+    let (code, r) = pair
+    let o = i * 5
+    flat[o] = r.x
+    flat[o + 1] = r.y
+    flat[o + 2] = r.w
+    flat[o + 3] = r.h
+    flat[o + 4] = Float::from_int(code)
+  }
+  nb_host_window_set_resize_rects(
+    self.handle,
+    metrics_gen,
+    flat,
+    regions.length(),
+  )
 }
 
 ///|

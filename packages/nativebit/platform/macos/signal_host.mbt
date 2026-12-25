@@ -270,6 +270,19 @@ pub impl SignalWindowPort for NativeWindow with fn set_drag_rects(
 }
 
 ///|
+pub impl SignalWindowPort for NativeWindow with fn set_resize_regions(
+  self,
+  metrics_gen,
+  regions,
+) {
+  NativeWindow::set_resize_regions(
+    self,
+    metrics_gen,
+    regions.map(p => (p.0.code(), p.1)),
+  )
+}
+
+///|
 pub impl SignalWindowPort for NativeWindow with fn set_menu(
   self,
   bytes,

@@ -71,6 +71,7 @@ pub(open) trait SignalWindowPort {
   fn draws_window_controls(Self) -> Bool = _
   fn window_maximized(Self) -> Bool = _
   fn set_window_controls(Self, UInt32, Array[(@signal.WindowControl, @nb.Rect)]) -> Unit = _
+  fn set_resize_regions(Self, UInt32, Array[(@signal.ResizeEdge, @nb.Rect)]) -> Unit = _
   fn titlebar_insets(Self) -> @signal.TitlebarInsets = _
   fn set_unified_titlebar(Self, Bool) -> Unit = _
   /// Publishes versioned titlebar drag rectangles in flipped view `pt`, carrying `metrics_gen`.
@@ -164,6 +165,11 @@ impl SignalWindowPort with fn window_maximized(_) {
 
 ///|
 impl SignalWindowPort with fn set_window_controls(_, _, _) {
+  ()
+}
+
+///|
+impl SignalWindowPort with fn set_resize_regions(_, _, _) {
   ()
 }
 
@@ -277,6 +283,7 @@ struct SignalHost {
   mut shown_cursor : @host.CursorKind?
   unified_titlebar : Bool
   mut published_controls : (UInt32, Array[(@signal.WindowControl, @nb.Rect)])?
+  mut published_resize : (UInt32, Array[(@signal.ResizeEdge, @nb.Rect)])?
   mut published_drag : (UInt32, Array[@nb.Rect])?
   /// Window `metrics_gen` observed on the last same-generation `Accepted` frame.
   mut accepted_metrics_gen : UInt32
@@ -290,8 +297,7 @@ struct SignalHost {
   mut backdrop : ((Float, Float, Bool) -> Unit)?
   /// Staged extended packets go to `submit_ext` (`enable_extended_packets`).
   mut ext_packets : Bool
-  mut content_bounds : (Float, Float)?
-  mut content_size : (Float, Float)?
+  mut viewport_seq : UInt32
 }
 
 ///|
@@ -441,6 +447,7 @@ pub fn SignalHost::new(
     shown_cursor: None,
     unified_titlebar,
     published_controls: None,
+    published_resize: None,
     published_drag: None,
     accepted_metrics_gen: 0U,
     staged_metrics_gen: None,
@@ -450,8 +457,7 @@ pub fn SignalHost::new(
     // Before the first step, which may already show a picture.
     ext_packets: window.supports_ext() &&
     host.driver().surface_host() is Some(_),
-    content_bounds: None,
-    content_size: None,
+    viewport_seq: 0U,
   }
 }
 
@@ -600,21 +606,16 @@ fn SignalHost::submit(
 }
 
 ///|
-/// Sets the cursor the window has where nothing under the pointer asks for one of its own
-/// (`SceneDriver::bind_cursor`, a text field, an inline link).
 pub fn SignalHost::set_content_bounds(
   self : SignalHost,
   bounds : (Float, Float)?,
 ) -> Unit {
-  self.content_bounds = bounds
-  if bounds is None {
-    self.content_size = None
-  }
+  self.host.driver().scene().set_content_cap(bounds)
 }
 
 ///|
 pub fn SignalHost::measured_content(self : SignalHost) -> (Float, Float)? {
-  self.content_size
+  self.host.driver().scene().content_size()
 }
 
 ///|
@@ -623,6 +624,13 @@ pub fn SignalHost::viewport_pt(self : SignalHost) -> (Float, Float) {
 }
 
 ///|
+pub fn SignalHost::viewport_seq(self : SignalHost) -> UInt32 {
+  self.viewport_seq
+}
+
+///|
+/// Sets the cursor the window has where nothing under the pointer asks for one of its own
+/// (`SceneDriver::bind_cursor`, a text field, an inline link).
 pub fn SignalHost::set_cursor(
   self : SignalHost,
   cursor : @host.CursorKind,
@@ -1333,6 +1341,7 @@ fn SignalHost::feed_events(
               self.vw = Float::from_int(w_px) / s
               self.vh = Float::from_int(h_px) / s
               self.scale = s
+              self.viewport_seq = self.viewport_seq + 1U
               self.window_dirty = true
             }
           WindowOccluded => {
@@ -1504,11 +1513,6 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(
     viewport_h=self.vh,
     scale=self.scale,
   )
-  self.content_size = match self.content_bounds {
-    Some((cap_w, cap_h)) =>
-      self.host.driver().scene().measure_content(cap_w, cap_h, shaper)
-    None => None
-  }
   let code = match outcome {
     Frame(frame_res, Some(Accepted)) => {
       self.accepted_frames = self.accepted_frames + 1
@@ -1653,6 +1657,12 @@ fn SignalHost::publish_drag_regions(self : SignalHost, gen : UInt32) -> Unit {
     self.published_controls != Some((gen, controls)) {
     self.window.set_window_controls(gen, controls)
     self.published_controls = Some((gen, controls))
+  }
+  if self.host.driver().window_resize_regions() is Some(edges) &&
+    (!edges.is_empty() || self.published_resize is Some(_)) &&
+    self.published_resize != Some((gen, edges)) {
+    self.window.set_resize_regions(gen, edges)
+    self.published_resize = Some((gen, edges))
   }
   if self.published_drag == Some((gen, rects)) {
     return

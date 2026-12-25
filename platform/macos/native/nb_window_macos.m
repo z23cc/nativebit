@@ -744,6 +744,17 @@ static uint8_t nb_momentum_phase_from_ns(NSEventPhase phase) {
 @property(nonatomic, assign) BOOL swallowingPrimaryGesture;
 @property(nonatomic, assign) uint32_t dragRectsMetricsGen;
 @property(nonatomic, strong) NSMutableArray<NSValue *> *dragRects;
+@property(nonatomic, assign) uint32_t resizeRectsMetricsGen;
+@property(nonatomic, strong) NSData *resizeRectsData;
+@property(nonatomic, assign) int32_t resizingEdge;
+@property(nonatomic, assign) NSPoint resizeStartScreen;
+@property(nonatomic, assign) NSRect resizeStartFrame;
+@property(nonatomic, assign) BOOL hasTrafficLightOrigin;
+@property(nonatomic, assign) NSPoint trafficLightOrigin;
+@property(nonatomic, assign) BOOL hasSavedTrafficLights;
+@property(nonatomic, strong) NSArray<NSValue *> *savedTrafficLights;
+@property(nonatomic, strong) NSMutableArray *trafficLightObservers;
+@property(nonatomic, assign) BOOL applyingTrafficLights;
 // Phase 3 P3.2: Per-Peer cached NSMenu bar, active context popup, late-Up suppression, & sheet dialog.
 @property(nonatomic, assign) uint64_t cachedMenuRevision;
 @property(nonatomic, strong) NSMenu *cachedMainMenu;
@@ -815,6 +826,7 @@ static void nb_ax_flush_deferred_notifications(NbWindowContext *ctx);
     _imeGeometryValid = NO;
     _imeCapturedInterps = [NSMutableArray array];
     _dragRects = [NSMutableArray array];
+    _trafficLightObservers = [NSMutableArray array];
     _observedTitlebarButtons = [NSMutableArray array];
   }
   return self;
@@ -933,6 +945,101 @@ void nb_host_window_toolbar_enable(int64_t window_handle, uint32_t mask) {
 }
 
 static void *kNbTitlebarKVOContext = &kNbTitlebarKVOContext;
+
+static void nb_clear_traffic_light_observers(NbWindowContext *ctx) {
+  for (id tok in ctx.trafficLightObservers) [NSNotificationCenter.defaultCenter removeObserver:tok];
+  [ctx.trafficLightObservers removeAllObjects];
+}
+
+static void nb_apply_traffic_light_position(NbWindowContext *ctx) {
+  if (!ctx || !ctx.nsWindow || !ctx.hasTrafficLightOrigin || ctx.applyingTrafficLights) return;
+  if (ctx.nsWindow.styleMask & NSWindowStyleMaskFullScreen) return;
+  NSWindowButton btns[3] = {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton};
+  NSButton *first = [ctx.nsWindow standardWindowButton:btns[0]];
+  if (!first || !first.superview) return;
+  if (!ctx.hasSavedTrafficLights) {
+    NSMutableArray<NSValue *> *saved = [NSMutableArray arrayWithCapacity:3];
+    for (int i = 0; i < 3; i++) {
+      NSButton *b = [ctx.nsWindow standardWindowButton:btns[i]];
+      [saved addObject:[NSValue valueWithPoint:b ? b.frame.origin : NSZeroPoint]];
+    }
+    ctx.savedTrafficLights = saved;
+    ctx.hasSavedTrafficLights = YES;
+  }
+  if (!ctx.trafficLightObservers.count) {
+    __weak NbWindowContext *weakCtx = ctx;
+    void (^onFrame)(NSNotification *) = ^(NSNotification *n) { (void)n; nb_apply_traffic_light_position(weakCtx); };
+    NSView *views[4] = {first.superview, first, [ctx.nsWindow standardWindowButton:btns[1]], [ctx.nsWindow standardWindowButton:btns[2]]};
+    for (int i = 0; i < 4; i++) {
+      if (!views[i]) continue;
+      views[i].postsFrameChangedNotifications = YES;
+      [ctx.trafficLightObservers addObject:[NSNotificationCenter.defaultCenter
+          addObserverForName:NSViewFrameDidChangeNotification object:views[i] queue:nil usingBlock:onFrame]];
+    }
+  }
+  ctx.applyingTrafficLights = YES;
+  CGFloat baseX = [ctx.savedTrafficLights[0] pointValue].x, sh = NSHeight(first.superview.bounds);
+  CGFloat firstX = ctx.trafficLightOrigin.x;
+  // Right to left, the close button is the last one and the distance counts from the right edge.
+  if ([ctx.savedTrafficLights[1] pointValue].x < baseX)
+    firstX = NSWidth(first.superview.bounds) - firstX - NSWidth(first.frame);
+  for (int i = 0; i < 3; i++) {
+    NSButton *b = [ctx.nsWindow standardWindowButton:btns[i]];
+    if (!b) continue;
+    CGFloat x = firstX + ([ctx.savedTrafficLights[i] pointValue].x - baseX);
+    CGFloat y = first.superview.isFlipped ? ctx.trafficLightOrigin.y : sh - ctx.trafficLightOrigin.y - NSHeight(b.frame);
+    [b setFrameOrigin:NSMakePoint(x, y)];
+  }
+  ctx.applyingTrafficLights = NO;
+}
+
+static int32_t nb_resize_edge_at_point(NbWindowContext *ctx, NSPoint pt) {
+  if (!ctx || !ctx.resizeRectsData || ctx.resizeRectsMetricsGen != ctx.metricsGen) return 0;
+  const float *p = (const float *)ctx.resizeRectsData.bytes;
+  NSUInteger n = ctx.resizeRectsData.length / (5 * sizeof(float));
+  for (NSUInteger i = 0; i < n; i++, p += 5)
+    if (p[2] > 0 && p[3] > 0 && NSPointInRect(pt, NSMakeRect(p[0], p[1], p[2], p[3]))) return (int32_t)p[4];
+  return 0;
+}
+
+static void nb_drag_resize_window(NbWindowContext *ctx, NSPoint sp) {
+  NSWindow *w = ctx.nsWindow;
+  if (!w || !ctx.resizingEdge) return;
+  CGFloat dx = sp.x - ctx.resizeStartScreen.x, dy = sp.y - ctx.resizeStartScreen.y;
+  NSRect f = ctx.resizeStartFrame;
+  int32_t e = ctx.resizingEdge;
+  BOOL l = e == 10 || e == 13 || e == 16, r = e == 11 || e == 14 || e == 17;
+  BOOL t = e == 12 || e == 13 || e == 14, b = e == 15 || e == 16 || e == 17;
+  if (l) { f.origin.x += dx; f.size.width -= dx; }
+  if (r) f.size.width += dx;
+  if (t) f.size.height += dy;
+  if (b) { f.origin.y += dy; f.size.height -= dy; }
+  NSSize mn = [w frameRectForContentRect:NSMakeRect(0, 0, fmax(w.contentMinSize.width, 1), fmax(w.contentMinSize.height, 1))].size;
+  if (f.size.width < mn.width) { if (l) f.origin.x -= mn.width - f.size.width; f.size.width = mn.width; }
+  if (f.size.height < mn.height) { if (b) f.origin.y -= mn.height - f.size.height; f.size.height = mn.height; }
+  if (w.contentMaxSize.width > 0 && w.contentMaxSize.width < 1e7) {
+    CGFloat mxW = [w frameRectForContentRect:NSMakeRect(0, 0, w.contentMaxSize.width, 1)].size.width;
+    if (f.size.width > mxW) { if (l) f.origin.x += f.size.width - mxW; f.size.width = mxW; }
+  }
+  if (w.contentMaxSize.height > 0 && w.contentMaxSize.height < 1e7) {
+    CGFloat mxH = [w frameRectForContentRect:NSMakeRect(0, 0, 1, w.contentMaxSize.height)].size.height;
+    if (f.size.height > mxH) { if (b) f.origin.y += f.size.height - mxH; f.size.height = mxH; }
+  }
+  if (w.contentAspectRatio.width > 0 && w.contentAspectRatio.height > 0) {
+    CGFloat ratio = w.contentAspectRatio.width / w.contentAspectRatio.height;
+    NSRect cr = [w contentRectForFrameRect:f];
+    CGFloat cw0 = f.size.width - cr.size.width, ch0 = f.size.height - cr.size.height;
+    CGFloat loW = fmax(fmax(1.0, ratio), fmax(w.contentMinSize.width, w.contentMinSize.height * ratio));
+    CGFloat hiW = (w.contentMaxSize.width > 0 && w.contentMaxSize.width < 1e7)
+        ? fmin(w.contentMaxSize.width, w.contentMaxSize.height * ratio) : 1e6;
+    CGFloat cw = fmax(loW, fmin(hiW, (e == 12 || e == 15) ? cr.size.height * ratio : cr.size.width));
+    CGFloat nw = cw + cw0, nh = cw / ratio + ch0;
+    if (l) f.origin.x += f.size.width - nw;
+    if (b) f.origin.y += f.size.height - nh;
+    f.size.width = nw; f.size.height = nh;
+  }
+  [w setFrame:f display:YES];
+}
 
 static void nb_measure_titlebar_insets(
     NbWindowContext *ctx, float *out_titlebar_h, float *out_safe_left, float *out_safe_right) {
@@ -1619,6 +1726,15 @@ static void nb_scene_cursor(NbWindowContext *ctx) {
     // H4: Versioned titlebar drag rects — single left click with zero active pointer captures.
     if (ctx.activePointerSeqs.count == 0) {
       NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
+      int32_t edge = nb_resize_edge_at_point(ctx, pt);
+      if (edge != 0 && (self.window.styleMask & NSWindowStyleMaskResizable) &&
+          !(self.window.styleMask & NSWindowStyleMaskFullScreen)) {
+        ctx.swallowingPrimaryGesture = YES;
+        ctx.resizingEdge = edge;
+        ctx.resizeStartScreen = [self.window convertPointToScreen:event.locationInWindow];
+        ctx.resizeStartFrame = self.window.frame;
+        return;
+      }
       if (nb_point_in_valid_drag_rects(ctx, pt)) {
         if (event.clickCount == 2) {
           ctx.swallowingPrimaryGesture = YES;
@@ -1646,6 +1762,10 @@ static void nb_scene_cursor(NbWindowContext *ctx) {
   self.dragEvent = event;
   NbWindowContext *ctx = self.winCtx;
   if (ctx != nil && ctx.swallowingPrimaryGesture) {
+    if (ctx.resizingEdge != 0) {
+      nb_drag_resize_window(ctx, [self.window convertPointToScreen:event.locationInWindow]);
+      return;
+    }
     if ([self hasMarkedText]) {
       [[self inputContext] handleEvent:event];
     }
@@ -1657,6 +1777,7 @@ static void nb_scene_cursor(NbWindowContext *ctx) {
 - (void)mouseUp:(NSEvent *)event {
   NbWindowContext *ctx = self.winCtx;
   if (ctx != nil && ctx.swallowingPrimaryGesture) {
+    ctx.resizingEdge = 0;
     ctx.swallowingPrimaryGesture = NO;
     if ([self hasMarkedText]) {
       [[self inputContext] handleEvent:event];
@@ -2669,6 +2790,7 @@ static void nb_window_emit_origin(NbWindowContext *ctx) {
   (void)notification;
   NbWindowContext *ctx = self.winCtx;
   if (ctx != nil && ctx.metalView != nil) {
+    nb_apply_traffic_light_position(ctx);
     [ctx.metalView syncDrawableMetricsAndEmit:YES];
   }
 }
@@ -3213,6 +3335,7 @@ void nb_host_window_destroy(int64_t window_handle) {
       [ctx.activeContextMenu cancelTracking];
       ctx.activeContextMenu = nil;
     }
+    nb_clear_traffic_light_observers(ctx);
     if (ctx.app != nil) {
       // Cancel ONLY a Pending file dialog sheet on this window; NEVER overwrite finalized Selected!
       nb_dialog_cancel_for_window_destroy(ctx.app, ctx);
@@ -4457,6 +4580,18 @@ void nb_host_window_set_drag_rects(
         [ctx.dragRects addObject:[NSValue valueWithRect:NSMakeRect(x, y, w, h)]];
       }
     }
+  }
+}
+
+void nb_host_window_set_resize_rects(
+    int64_t window_handle, uint32_t metrics_gen, const float *xywh_edge, int32_t count) {
+  if (!window_handle) return;
+  @autoreleasepool {
+    NbWindowContext *ctx = (__bridge NbWindowContext *)(void *)(uintptr_t)window_handle;
+    if (metrics_gen != ctx.metricsGen) return;
+    ctx.resizeRectsMetricsGen = metrics_gen;
+    int32_t n = (xywh_edge && count > 0) ? (count > 64 ? 64 : count) : 0;
+    ctx.resizeRectsData = n ? [NSData dataWithBytes:xywh_edge length:(NSUInteger)n * 5 * sizeof(float)] : nil;
   }
 }
 
@@ -6198,7 +6333,8 @@ int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, double *v,
         w.contentMinSize = NSZeroSize;
         w.contentMaxSize = v[2] ? NSMakeSize(v[2], v[3]) : NSMakeSize(FLT_MAX, FLT_MAX);
         w.contentMinSize = NSMakeSize(v[0], v[1]);
-        w.contentAspectRatio = v[4] ? NSMakeSize(v[4], 1) : NSZeroSize;
+        if (v[4]) w.contentAspectRatio = NSMakeSize(v[4], 1);
+        else w.contentResizeIncrements = NSMakeSize(1, 1);
         break;
       case 7:
         w.styleMask = on ? w.styleMask | NSWindowStyleMaskResizable
@@ -6305,6 +6441,19 @@ int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, double *v,
         [w setFrame:target display:YES];
         break;
       }
+      case 18:
+        ctx.hasTrafficLightOrigin = on;
+        if (on) {
+          ctx.trafficLightOrigin = NSMakePoint(v[1], v[2]);
+          nb_apply_traffic_light_position(ctx);
+        } else {
+          nb_clear_traffic_light_observers(ctx);
+          NSWindowButton btns[3] = {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton};
+          for (NSUInteger i = 0; i < ctx.savedTrafficLights.count && i < 3; i++)
+            [[w standardWindowButton:btns[i]] setFrameOrigin:[ctx.savedTrafficLights[i] pointValue]];
+        }
+        if (ctx.metalView != nil) [ctx.metalView syncDrawableMetricsAndEmit:YES];
+        break;
       default: return 0;
     }
     return 1;

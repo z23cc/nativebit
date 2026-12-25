@@ -222,6 +222,8 @@ struct NbWinWindowContext {
   uint32_t controls_gen = 0;
   struct CaptionControl { NbWinDragRect rect; int hit; };
   std::vector<CaptionControl> controls;
+  uint32_t resize_gen = 0;
+  std::vector<CaptionControl> resize_regions;
 
   struct NbWinViews *views = nullptr;
   NbWinWindowContext *popup_owner = nullptr;

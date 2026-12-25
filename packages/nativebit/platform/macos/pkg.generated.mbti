@@ -196,6 +196,7 @@ pub fn NativeWindow::set_drag_rects(Self, UInt32, Array[@nativebit.Rect]) -> Uni
 pub fn NativeWindow::set_frame_demand(Self, Bool) -> Unit
 pub fn NativeWindow::set_menu(Self, @menu_codec.MenuSnapshot) -> Bool
 pub fn NativeWindow::set_menu_raw(Self, FixedArray[Byte]) -> Bool
+pub fn NativeWindow::set_resize_regions(Self, UInt32, Array[(Int32, @nativebit.Rect)]) -> Unit
 pub fn NativeWindow::set_unified_titlebar(Self, Bool) -> Unit
 pub fn NativeWindow::shape_stats(Self) -> DomainShapeStats
 pub fn NativeWindow::show(Self) -> Unit

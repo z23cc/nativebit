@@ -432,21 +432,55 @@ extern "C" fn nb_win_set_controls(
 ) = "nb_win_set_controls"
 
 ///|
+fn pack_hit_rects(items : Array[(Float, @nb.Rect)]) -> FixedArray[Float] {
+  let flat = FixedArray::make(items.length() * 5, 0.0F)
+  for i, item in items {
+    let (kind, r) = item
+    let o = i * 5
+    flat[o] = r.x
+    flat[o + 1] = r.y
+    flat[o + 2] = r.w
+    flat[o + 3] = r.h
+    flat[o + 4] = kind
+  }
+  flat
+}
+
+///|
 pub fn NativeWindow::set_window_controls(
   self : NativeWindow,
   gen : UInt32,
   controls : Array[(Float, @nb.Rect)],
 ) -> Unit {
-  let flat = FixedArray::make(controls.length() * 5, 0.0F)
-  for i, control in controls {
-    let (kind, r) = control
-    flat[i * 5] = r.x
-    flat[i * 5 + 1] = r.y
-    flat[i * 5 + 2] = r.w
-    flat[i * 5 + 3] = r.h
-    flat[i * 5 + 4] = kind
-  }
-  nb_win_set_controls(self.handle, gen, flat, controls.length())
+  nb_win_set_controls(
+    self.handle,
+    gen,
+    pack_hit_rects(controls),
+    controls.length(),
+  )
+}
+
+///|
+#borrow(data)
+extern "C" fn nb_win_set_resize_regions(
+  handle : Int64,
+  gen : UInt32,
+  data : FixedArray[Float],
+  count : Int32,
+) = "nb_win_set_resize_regions"
+
+///|
+pub fn NativeWindow::set_resize_regions(
+  self : NativeWindow,
+  gen : UInt32,
+  regions : Array[(Float, @nb.Rect)],
+) -> Unit {
+  nb_win_set_resize_regions(
+    self.handle,
+    gen,
+    pack_hit_rects(regions),
+    regions.length(),
+  )
 }
 
 ///|

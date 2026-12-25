@@ -52,6 +52,11 @@ test "settings before show, display removal, signal title and native readback" {
         22 => materials.push((v[0], v[1], v[2], v[3], v[4], v[7]))
         15 => return v[0] == 0
         16 => state[11] = v[0]
+        18 => {
+          state[10] = v[0]
+          state[11] = v[1]
+          state[12] = v[2]
+        }
         _ => return false
       }
       true
@@ -148,6 +153,12 @@ test "settings before show, display removal, signal title and native readback" {
     assert_eq(state[11], 1.0)
     m.configure(id, ExcludeFromCapture(false))
     assert_eq(state[11], 0.0)
+    m.configure(id, TrafficLightPosition(Some((14.0F, 12.0F))))
+    assert_eq(state[10], 1.0)
+    assert_eq(state[11], 14.0)
+    assert_eq(state[12], 12.0)
+    m.configure(id, TrafficLightPosition(None))
+    assert_eq(state[10], 0.0)
     // The second screen is left of the primary. Anchor inside its work area.
     for icon in [@nb.Rect::new(-30, 0, 20, 20), @nb.Rect::new(-30, 780, 20, 20)] {
       let screen = m.displays().filter(d => d.bounds.intersect(icon) is Some(_))[0]
@@ -319,6 +330,8 @@ test "explicit quit and native quit both win over outstanding holds" {
     assert_eq(confirmed, if native { [1UL] } else { [] })
   }
 }
+
+///|
 test "front order comes from the host and quiet show precedes visibility" {
   let backend = @signal_desktop.HeadlessWindows::new()
   let quiet = []
@@ -526,4 +539,332 @@ test "size_to_content fits wrapping text without looping and yields to user resi
     group.step_all()
     assert_eq(resizes.length(), 2)
   })
+}
+
+///|
+test "size_to_content ends wait when OS clamps response, then yields to user resize" {
+  let backend = @signal_desktop.HeadlessWindows::new()
+  let resizes : Array[(Int32, Int32)] = []
+  let state = FixedArray::make(14, 0.0)
+  state[2] = 900
+  state[3] = 600
+  let group = @signal_desktop.SignalWindowGroup::new(
+    create=req => backend.create(req),
+    cancel_quit=_ => (),
+    window_port=(id, op, v, _) => {
+      match op {
+        0 => {
+          if id > 0U {
+            return false
+          }
+          v[2] = 1000
+          v[3] = 800
+          v[6] = 1000
+          v[7] = 760
+          v[8] = 1
+          v[9] = 1
+          v[10] = 1
+        }
+        1 =>
+          for i in 0..<14 {
+            v[i] = state[i]
+          }
+        6 =>
+          for i in 0..<5 {
+            state[i + 4] = v[i]
+          }
+        17 => {
+          resizes.push((v[0].to_int(), v[1].to_int()))
+          state[2] = 100
+          state[3] = 50
+        }
+        _ => return false
+      }
+      true
+    },
+  )
+  defer group.finish()
+  let text_sig : Ref[@signal.Signal[String]?] = Ref(None)
+  let make_host = () => {
+    let driver = @signal.SceneDriver::new(@signal.Graph::new())
+    let s = driver.root_scope().signal("hi")
+    text_sig.val = Some(s)
+    let rt = @runtime_abi.RuntimeHost::new(
+      driver,
+      @runtime_abi.HostConfig::new(contract_version="t@1", platform="test"),
+    )
+    assert_eq(rt.load_static(WrapBundle::{ driver, text: s, }), 0)
+    rt
+  }
+  fn deliver_vp(id : UInt32, w : Int32, h : Int32) -> Unit {
+    group.dispatch(
+      batch([Events(id, [Signal(0U, 0UL, ViewportChanged(w, h, 1.0F))])]),
+      _ => (),
+    )
+  }
+  group.turn(m => {
+    let id = m.open(make_host, settings=[
+      Limits(
+        min=Some(@nb.Size::new(120, 60)),
+        max=Some(@nb.Size::new(240, 300)),
+        aspect=None,
+      ),
+      SizeToContent(true),
+    ])
+    assert_eq(resizes, [(120, 60)])
+    // System answers with a smaller clamped size (100, 50) than requested.
+    deliver_vp(id, 100, 50)
+    group.step_all()
+    assert_eq(resizes.length(), 1)
+    // User then resizes to (320, 180): must end SizeToContent.
+    deliver_vp(id, 320, 180)
+    group.step_all()
+    // Content change after user resize must not move the window.
+    text_sig.val
+    .unwrap()
+    .set(
+      "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi",
+    )
+    group.step_all()
+    assert_eq(resizes.length(), 1)
+  })
+}
+
+///|
+test "size_to_content ends wait when OS refuses to grow (same size), then yields to user resize" {
+  let backend = @signal_desktop.HeadlessWindows::new()
+  let resizes : Array[(Int32, Int32)] = []
+  let state = FixedArray::make(14, 0.0)
+  state[2] = 120
+  state[3] = 60
+  let group = @signal_desktop.SignalWindowGroup::new(
+    create=req => backend.create(req),
+    cancel_quit=_ => (),
+    window_port=(id, op, v, _) => {
+      match op {
+        0 => {
+          if id > 0U {
+            return false
+          }
+          v[2] = 1000
+          v[3] = 800
+          v[6] = 1000
+          v[7] = 760
+          v[8] = 1
+          v[9] = 1
+          v[10] = 1
+        }
+        1 =>
+          for i in 0..<14 {
+            v[i] = state[i]
+          }
+        6 =>
+          for i in 0..<5 {
+            state[i + 4] = v[i]
+          }
+        17 => resizes.push((v[0].to_int(), v[1].to_int()))
+        _ => return false
+      }
+      true
+    },
+  )
+  defer group.finish()
+  let text_sig : Ref[@signal.Signal[String]?] = Ref(None)
+  let make_host = () => {
+    let driver = @signal.SceneDriver::new(@signal.Graph::new())
+    let s = driver.root_scope().signal("hi")
+    text_sig.val = Some(s)
+    let rt = @runtime_abi.RuntimeHost::new(
+      driver,
+      @runtime_abi.HostConfig::new(contract_version="t@1", platform="test"),
+    )
+    assert_eq(rt.load_static(WrapBundle::{ driver, text: s, }), 0)
+    rt
+  }
+  fn deliver_vp(id : UInt32, w : Int32, h : Int32) -> Unit {
+    group.dispatch(
+      batch([Events(id, [Signal(0U, 0UL, ViewportChanged(w, h, 1.0F))])]),
+      _ => (),
+    )
+  }
+  group.turn(m => {
+    let id = m.open(make_host, width=120, height=60, settings=[
+      Limits(
+        min=Some(@nb.Size::new(120, 60)),
+        max=Some(@nb.Size::new(240, 300)),
+        aspect=None,
+      ),
+      SizeToContent(true),
+    ])
+    assert_eq(resizes.length(), 0)
+    // Content grows -> requests larger size, but OS refuses and reports the same (120, 60).
+    text_sig.val
+    .unwrap()
+    .set(
+      "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi",
+    )
+    group.step_all()
+    assert_eq(resizes.length(), 1)
+    deliver_vp(id, 120, 60)
+    group.step_all()
+    assert_eq(resizes.length(), 1)
+    // User then resizes to (320, 180): wait must have ended so user resize wins.
+    deliver_vp(id, 320, 180)
+    group.step_all()
+    text_sig.val.unwrap().set("short")
+    group.step_all()
+    assert_eq(resizes.length(), 1)
+  })
+}
+
+///|
+test "size_to_content survives fullscreen toggle and keeps Pct(50) wrapping text wrapped" {
+  let backend = @signal_desktop.HeadlessWindows::new()
+  let resizes : Array[(Int32, Int32)] = []
+  let state = FixedArray::make(14, 0.0)
+  state[2] = 300
+  state[3] = 200
+  let group = @signal_desktop.SignalWindowGroup::new(
+    create=req => backend.create(req),
+    cancel_quit=_ => (),
+    window_port=(id, op, v, _) => {
+      match op {
+        0 => {
+          if id > 0U {
+            return false
+          }
+          v[2] = 1000
+          v[3] = 800
+          v[6] = 1000
+          v[7] = 760
+          v[8] = 1
+          v[9] = 1
+          v[10] = 1
+        }
+        1 =>
+          for i in 0..<14 {
+            v[i] = state[i]
+          }
+        6 =>
+          for i in 0..<5 {
+            state[i + 4] = v[i]
+          }
+        17 => resizes.push((v[0].to_int(), v[1].to_int()))
+        _ => return false
+      }
+      true
+    },
+  )
+  defer group.finish()
+  let text_sig : Ref[@signal.Signal[String]?] = Ref(None)
+  let text_id : Ref[@engine.StableId?] = Ref(None)
+  let make_host = () => {
+    let driver = @signal.SceneDriver::new(@signal.Graph::new())
+    let s = driver
+      .root_scope()
+      .signal("one two three four five six seven eight nine ten")
+    text_sig.val = Some(s)
+    let rt = @runtime_abi.RuntimeHost::new(
+      driver,
+      @runtime_abi.HostConfig::new(contract_version="t@1", platform="test"),
+    )
+    assert_eq(rt.load_static(PctWrapBundle::{ driver, text: s, text_id, }), 0)
+    rt
+  }
+  fn deliver_vp(id : UInt32, w : Int32, h : Int32) -> Unit {
+    group.dispatch(
+      batch([Events(id, [Signal(0U, 0UL, ViewportChanged(w, h, 1.0F))])]),
+      _ => (),
+    )
+  }
+  group.turn(m => {
+    let id = m.open(make_host, width=300, height=200, settings=[
+      Limits(
+        min=Some(@nb.Size::new(120, 60)),
+        max=Some(@nb.Size::new(1000, 760)),
+        aspect=None,
+      ),
+      SizeToContent(true),
+    ])
+    deliver_vp(id, 300, 200)
+    group.step_all()
+    group.step_all()
+    let scene = m.host(id).unwrap().host().driver().scene()
+    let shaped = scene.shaped_paragraph(text_id.val.unwrap()).unwrap()
+    // Text must stay wrapped across multiple lines (~294.7 x 33.6), not unwrapped (~371.7 x 16.8).
+    assert_true(shaped.width_pt <= 300.0F && shaped.height_pt > 20.0F)
+    // Enter full screen (1000x800) and return to 300x200: must not disable SizeToContent.
+    let before = resizes.length()
+    state[10] = 1
+    deliver_vp(id, 1000, 800)
+    group.step_all()
+    state[10] = 0
+    deliver_vp(id, 300, 200)
+    group.step_all()
+    text_sig.val.unwrap().set("short")
+    group.step_all()
+    assert_true(resizes.length() > before)
+  })
+}
+
+///|
+struct PctWrapBundle {
+  driver : @signal.SceneDriver
+  text : @signal.Signal[String]
+  text_id : Ref[@engine.StableId?]
+}
+
+///|
+impl @runtime_abi.BundlePort for PctWrapBundle with fn load(_, _) {
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for PctWrapBundle with fn mount(self, _, _) {
+  let d = self.driver
+  let st = @engine.LayoutStyle::default()
+  let root = d.mount_root(1UL, layout={ ..st, align_items: Start, }).unwrap()
+  let card = @signal.NodeHandle::box(
+    d.root_scope(),
+    d.scene(),
+    2UL,
+    layout=st.with_w(Pct(50.0)),
+  )
+  let t = @signal.NodeHandle::text(
+    d.root_scope(),
+    d.scene(),
+    3UL,
+    self.text.get(),
+    style={ ..@engine.TextStyle::default(), wrap: true, },
+  )
+  self.text_id.val = Some(t.id())
+  card.append(t) |> ignore
+  root.append(card) |> ignore
+  t.bind_text(() => self.text.get())
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for PctWrapBundle with fn dispatch(_, _, _, _) {
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for PctWrapBundle with fn flush(_) {
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for PctWrapBundle with fn drain(_, _) {
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for PctWrapBundle with fn dispose(_, _) {
+  0
+}
+
+///|
+impl @runtime_abi.BundlePort for PctWrapBundle with fn close(_) {
+  0
 }

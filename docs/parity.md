@@ -85,7 +85,7 @@
 | Menubar、Menu button | 有 | `Ui::menu_bar`、`Ui::menu_button`，菜单栏和菜单支持连续输入定位，F10 或 Windows 左 Alt 单键进入，再按一次或按 Escape 恢复原焦点。`MenuItem` 为此多了 `checked` 字段：用 `menu_action` 等函数构造的不受影响，直接写记录字面量的要补上它 |
 | Toolbar | 有 | `Ui::toolbar`，`vertical=true` 纵排，`separator_before` 在项目之前分隔，放不下的项目收进菜单；macOS 另有 AppKit 工具栏 |
 | Breadcrumb、Pagination | 有 | `Ui::breadcrumb`、`Ui::pagination`，放不下时中间层级收进菜单，页码改为“3 / 20” |
-| Title bar、Status bar | 有 | `Ui::title_bar` 自动标记拖动区，避开系统按钮和交互控件。统一标题栏在 Windows 绘制窗口按钮，macOS 保留系统按钮。`Ui::status_bar` 提供底部状态栏 |
+| Title bar、Status bar | 有 | `Ui::title_bar` 自动标记拖动区，避开系统按钮和交互控件。统一标题栏在 Windows 绘制窗口按钮（最大化按钮支持 Windows 11 贴靠菜单），macOS 保留系统按钮并支持调整红绿灯位置；另可用 `window_resize_region` 标记缩放边角。`Ui::status_bar` 提供底部状态栏 |
 | Web 静态首屏 | 有 | [package --first-frame](package-app.md#网页静态首屏) 按宽度和明暗主题生成可读的 HTML，应用交出首帧后移除 |
 | 网页历史与离开确认 | 有 | [History](system.md#站内历史与离开确认) 支持深链接、前进后退、子目录部署和脏状态提示。原生窗口共用内存历史接口和关闭确认绑定 |
 | Nav stack、Master detail | 有 | `Ui::nav_stack`、`Ui::master_detail`，返回时恢复页面状态和焦点。嵌套两层可做三栏，见[分栏布局](headless.md#分栏布局) |

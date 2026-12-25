@@ -160,6 +160,130 @@ int main(void) {
         windowNumber:pw.windowNumber context:nil eventNumber:0 clickCount:0 pressure:0];
     [view mouseMoved:mv];
     assert(!probe.cursorHiddenWhileTyping);
+    // Traffic light position (op 18): set, keep across documentEdited/title, update safeLeft, restore on clear.
+    probe.nsWindow.contentView = view;
+    probe.metalView = view;
+    NSWindowButton tlBtns[3] = {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton};
+    NSRect origFrames[3];
+    for (int i = 0; i < 3; i++) origFrames[i] = [pw standardWindowButton:tlBtns[i]].frame;
+    CGFloat origDx1 = origFrames[1].origin.x - origFrames[0].origin.x;
+    CGFloat origDx2 = origFrames[2].origin.x - origFrames[0].origin.x;
+    float origSafeLeft = probe.safeLeft;
+    v[0] = 1; v[1] = 20; v[2] = 14;
+    assert(nb_host_window_op(h, 1, 18, v, NULL, 0));
+    NSButton *closeBtn = [pw standardWindowButton:NSWindowCloseButton];
+    NSButton *minBtn = [pw standardWindowButton:NSWindowMiniaturizeButton];
+    NSButton *zoomBtn = [pw standardWindowButton:NSWindowZoomButton];
+    assert(closeBtn != nil && fabs(closeBtn.frame.origin.x - 20.0) < 0.5);
+    assert(fabs((minBtn.frame.origin.x - closeBtn.frame.origin.x) - origDx1) < 0.5);
+    assert(fabs((zoomBtn.frame.origin.x - closeBtn.frame.origin.x) - origDx2) < 0.5);
+    assert(fabsf(probe.safeLeft - origSafeLeft) > 0.5f);
+    // documentEdited on/off (op 3) and title change (op 2) keep custom position and system spacing.
+    v[0] = 1; assert(nb_host_window_op(h, 1, 3, v, NULL, 0));
+    assert(fabs(closeBtn.frame.origin.x - 20.0) < 0.5);
+    v[0] = 0; assert(nb_host_window_op(h, 1, 3, v, NULL, 0));
+    assert(fabs(closeBtn.frame.origin.x - 20.0) < 0.5);
+    const uint16_t title2[] = {'B', 'C'};
+    assert(nb_host_window_op(h, 1, 2, v, title2, 2));
+    assert(fabs(closeBtn.frame.origin.x - 20.0) < 0.5);
+    assert(fabs((minBtn.frame.origin.x - closeBtn.frame.origin.x) - origDx1) < 0.5);
+    // Where the system puts the close button last, the position counts from the right edge.
+    NSArray<NSValue *> *savedLights = probe.savedTrafficLights;
+    CGFloat barWidth = NSWidth(closeBtn.superview.bounds);
+    probe.savedTrafficLights = @[@(NSMakePoint(170, 0)), @(NSMakePoint(147, 0)), @(NSMakePoint(124, 0))];
+    v[0] = 1; v[1] = 20; v[2] = 14;
+    assert(nb_host_window_op(h, 1, 18, v, NULL, 0));
+    assert(fabs(NSMaxX(closeBtn.frame) - (barWidth - 20.0)) < 0.5);
+    assert(fabs(closeBtn.frame.origin.x - minBtn.frame.origin.x - 23.0) < 0.5);
+    probe.savedTrafficLights = savedLights;
+    v[0] = 0;
+    assert(nb_host_window_op(h, 1, 18, v, NULL, 0) && !probe.hasTrafficLightOrigin);
+    for (int i = 0; i < 3; i++) {
+      NSRect now = [pw standardWindowButton:tlBtns[i]].frame;
+      assert(fabs(now.origin.x - origFrames[i].origin.x) < 0.5 &&
+             fabs(now.origin.y - origFrames[i].origin.y) < 0.5);
+    }
+    memset(v, 0, sizeof(v));
+    assert(nb_host_window_op(h, 1, 6, v, NULL, 0));
+    probe.metricsGen = 1;
+    // view is flipped; window-coord (10, 10) is near bottom-left of view (y = height - 10).
+    const float rr[5] = {0, (float)(NSHeight(view.bounds) - 40.0), 40, 40, 17};
+    nb_host_window_set_resize_rects((int64_t)(uintptr_t)(__bridge void *)probe, probe.metricsGen, rr, 1);
+    NSRect before = pw.frame;
+    NSEvent *dn = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+        location:NSMakePoint(10, 10) modifierFlags:0 timestamp:0
+        windowNumber:pw.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1];
+    NSEvent *dg = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged
+        location:NSMakePoint(40, -10) modifierFlags:0 timestamp:0
+        windowNumber:pw.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1];
+    NSEvent *up = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp
+        location:NSMakePoint(40, -10) modifierFlags:0 timestamp:0
+        windowNumber:pw.windowNumber context:nil eventNumber:0 clickCount:1 pressure:0];
+    [view mouseDown:dn];
+    [view mouseDragged:dg];
+    [view mouseUp:up];
+    assert(fabs(pw.frame.size.width - (before.size.width + 30.0)) < 1.0);
+    assert(fabs(pw.frame.size.height - (before.size.height + 20.0)) < 1.0);
+    // Max size clamp on drag resize (also proves op 6 cleared the earlier 16:9 ratio).
+    [pw setFrameOrigin:NSMakePoint(100, 400)];
+    memset(v, 0, sizeof(v));
+    v[0] = 100; v[1] = 100; v[2] = 400; v[3] = 300;
+    assert(nb_host_window_op(h, 1, 6, v, NULL, 0));
+    v[0] = 200; v[1] = 150;
+    assert(nb_host_window_op(h, 1, 17, v, NULL, 0));
+    const float rr2[5] = {0, 0, 200, 150, 17};
+    nb_host_window_set_resize_rects((int64_t)(uintptr_t)(__bridge void *)probe, probe.metricsGen, rr2, 1);
+    NSEvent *dn2 = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+        location:NSMakePoint(10, 10) modifierFlags:0 timestamp:0
+        windowNumber:pw.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1];
+    NSEvent *dg2 = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged
+        location:NSMakePoint(510, -490) modifierFlags:0 timestamp:0
+        windowNumber:pw.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1];
+    NSEvent *up2 = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp
+        location:NSMakePoint(510, -490) modifierFlags:0 timestamp:0
+        windowNumber:pw.windowNumber context:nil eventNumber:0 clickCount:1 pressure:0];
+    [view mouseDown:dn2];
+    [view mouseDragged:dg2];
+    [view mouseUp:up2];
+    NSRect maxCr = [pw contentRectForFrameRect:pw.frame];
+    assert(fabs(maxCr.size.width - 400.0) < 1.0 && fabs(maxCr.size.height - 300.0) < 1.0);
+    // Aspect ratio 2.0 on BottomRight (width leads) and Bottom (height leads).
+    memset(v, 0, sizeof(v));
+    v[0] = 100; v[1] = 50; v[2] = 600; v[3] = 400; v[4] = 2.0;
+    assert(nb_host_window_op(h, 1, 6, v, NULL, 0));
+    v[0] = 200; v[1] = 100;
+    assert(nb_host_window_op(h, 1, 17, v, NULL, 0));
+    const float rrBR[5] = {0, 0, 200, 100, 17};
+    nb_host_window_set_resize_rects((int64_t)(uintptr_t)(__bridge void *)probe, probe.metricsGen, rrBR, 1);
+    [view mouseDown:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:NSMakePoint(10, 10)
+        modifierFlags:0 timestamp:0 windowNumber:pw.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1]];
+    [view mouseDragged:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged location:NSMakePoint(110, -10)
+        modifierFlags:0 timestamp:0 windowNumber:pw.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1]];
+    [view mouseUp:[NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:NSMakePoint(110, -10)
+        modifierFlags:0 timestamp:0 windowNumber:pw.windowNumber context:nil eventNumber:0 clickCount:1 pressure:0]];
+    NSRect ar1 = [pw contentRectForFrameRect:pw.frame];
+    assert(fabs(ar1.size.width - 300.0) < 1.0 && fabs(ar1.size.height - 150.0) < 1.0);
+    const float rrBot[5] = {0, 0, 300, 150, 15};
+    nb_host_window_set_resize_rects((int64_t)(uintptr_t)(__bridge void *)probe, probe.metricsGen, rrBot, 1);
+    [view mouseDown:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:NSMakePoint(10, 10)
+        modifierFlags:0 timestamp:0 windowNumber:pw.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1]];
+    [view mouseDragged:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged location:NSMakePoint(10, -40)
+        modifierFlags:0 timestamp:0 windowNumber:pw.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1]];
+    [view mouseUp:[NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:NSMakePoint(10, -40)
+        modifierFlags:0 timestamp:0 windowNumber:pw.windowNumber context:nil eventNumber:0 clickCount:1 pressure:0]];
+    NSRect ar2 = [pw contentRectForFrameRect:pw.frame];
+    assert(fabs(ar2.size.width - 400.0) < 1.0 && fabs(ar2.size.height - 200.0) < 1.0);
+    // Traffic light observers are removed when the window closes.
+    v[0] = 1; v[1] = 20; v[2] = 14;
+    assert(nb_host_window_op(h, 1, 18, v, NULL, 0));
+    assert(probe.trafficLightObservers.count > 0);
+    NSView *tbSuper = closeBtn.superview;
+    pw.releasedWhenClosed = NO;
+    nb_host_window_destroy((int64_t)(uintptr_t)CFBridgingRetain(probe));
+    assert(probe.trafficLightObservers.count == 0);
+    [closeBtn setFrameOrigin:NSMakePoint(5, 5)];
+    [NSNotificationCenter.defaultCenter postNotificationName:NSViewFrameDidChangeNotification object:tbSuper];
+    assert(fabs(closeBtn.frame.origin.x - 5.0) < 0.5);
     [app.windows removeObjectForKey:@1];
     app.testSuppressTerminateCall = YES;
     Class cls = NSAppleEventManager.class;

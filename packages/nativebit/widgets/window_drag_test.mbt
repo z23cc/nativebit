@@ -193,3 +193,31 @@ test "a region painted after a pointer handler remains draggable" {
   f.win_frame()
   f.check_strip()
 }
+
+///|
+test "window_resize_region reports edge handles unclipped and separate from drag rects" {
+  let f = fx()
+  assert_true(f.driver.window_drag_region(f.root))
+  f.win_frame()
+  assert_eq(f.driver.window_resize_regions(), Some([]))
+  let sub = f.scope.child()
+  let corner = @signal.NodeHandle::box(
+    sub,
+    f.scene(),
+    99UL,
+    layout=@engine.LayoutStyle::default().with_w(Pt(16)).with_h(Pt(16)),
+  )
+  f.root.append(corner) |> ignore
+  assert_true(f.driver.window_resize_region(corner, BottomRight))
+  f.win_frame()
+  assert_eq(
+    f.driver.window_resize_regions(),
+    Some([(BottomRight, @nb.Rect::new(0, 0, 16, 16))]),
+  )
+  f.driver.push_pointer(8.0, 8.0, Move)
+  f.win_frame()
+  assert_eq(f.driver.cursor(), Some(ResizeTopLeftBottomRight))
+  sub.dispose()
+  f.win_frame()
+  assert_eq(f.driver.window_resize_regions(), Some([]))
+}

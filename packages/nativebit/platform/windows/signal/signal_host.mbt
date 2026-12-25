@@ -510,6 +510,18 @@ pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn set_window_co
 }
 
 ///|
+pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn set_resize_regions(
+  self,
+  gen,
+  regions,
+) {
+  self.win.set_resize_regions(
+    gen,
+    regions.map(pair => (Float::from_int(pair.0.code()), pair.1)),
+  )
+}
+
+///|
 pub impl @signal_host.SignalWindowPort for SignalWinWindow with fn window_maximized(
   self,
 ) {

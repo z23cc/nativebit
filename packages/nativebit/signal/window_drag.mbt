@@ -55,9 +55,55 @@ pub(all) enum WindowControl {
 }
 
 ///|
+#derive(Eq, Debug)
+pub(all) enum ResizeEdge {
+  Left
+  Right
+  Top
+  TopLeft
+  TopRight
+  Bottom
+  BottomLeft
+  BottomRight
+}
+
+///|
+pub fn ResizeEdge::code(self : ResizeEdge) -> Int32 {
+  match self {
+    Left => 10
+    Right => 11
+    Top => 12
+    TopLeft => 13
+    TopRight => 14
+    Bottom => 15
+    BottomLeft => 16
+    BottomRight => 17
+  }
+}
+
+///|
 priv enum WindowRegion {
   Drag
   Control(WindowControl)
+  Resize(ResizeEdge)
+}
+
+///|
+/// Marks `node` as an edge or corner that resizes a frameless window, binding the matching resize cursor.
+pub fn SceneDriver::window_resize_region(
+  self : SceneDriver,
+  node : NodeHandle,
+  edge : ResizeEdge,
+) -> Bool {
+  guard self.mark_window_region(node, Resize(edge)) else { return false }
+  let cursor : @host.CursorKind = match edge {
+    Left | Right => ResizeLeftRight
+    Top | Bottom => ResizeUpDown
+    TopLeft | BottomRight => ResizeTopLeftBottomRight
+    TopRight | BottomLeft => ResizeTopRightBottomLeft
+  }
+  self.bind_cursor(node, _ => Some(cursor)) |> ignore
+  true
 }
 
 ///|
@@ -128,9 +174,40 @@ pub fn SceneDriver::window_hit_regions(
     match kind {
       Drag => drag.push(r)
       Control(button) => buttons.push((button, r))
+      Resize(_) => ()
     }
   }
   Some((drag, buttons))
+}
+
+///|
+pub fn SceneDriver::window_resize_regions(
+  self : SceneDriver,
+) -> Array[(ResizeEdge, @nb.Rect)]? {
+  guard self.window_regions is Some(ids) else { return None }
+  let mut has_resize = false
+  for _, v in ids {
+    if v is Resize(_) {
+      has_resize = true
+      break
+    }
+  }
+  if !has_resize {
+    return Some([])
+  }
+  let bounds = @nb.Rect::new(0, 0, self.vw, self.vh)
+  let hits = self.scene.window_regions(
+    bounds,
+    @nb.Rect::new(0, 0, 0, 0),
+    id => {
+      match ids.get(pack_id(id)) {
+        Some(Resize(edge)) => Some(edge)
+        _ => None
+      }
+    },
+    id => self.takes_pointer(id, observers=false),
+  )
+  Some(hits)
 }
 
 ///|

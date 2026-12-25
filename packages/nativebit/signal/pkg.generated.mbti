@@ -852,6 +852,19 @@ pub(all) enum RejectReason {
   InvalidParent
 }
 
+#derive(Eq, @debug.Debug)
+pub(all) enum ResizeEdge {
+  Left
+  Right
+  Top
+  TopLeft
+  TopRight
+  Bottom
+  BottomLeft
+  BottomRight
+}
+pub fn ResizeEdge::code(Self) -> Int32
+
 pub struct RotationEvent {
   phase : @engine.ScrollPhase
   degrees : Float
@@ -1144,6 +1157,8 @@ pub fn SceneDriver::window_drag_region(Self, NodeHandle) -> Bool
 pub fn SceneDriver::window_hit_regions(Self) -> (Array[@nativebit.Rect], Array[(WindowControl, @nativebit.Rect)])?
 pub fn SceneDriver::window_id(Self) -> UInt32
 pub fn SceneDriver::window_maximized(Self) -> Bool
+pub fn SceneDriver::window_resize_region(Self, NodeHandle, ResizeEdge) -> Bool
+pub fn SceneDriver::window_resize_regions(Self) -> Array[(ResizeEdge, @nativebit.Rect)]?
 pub fn SceneDriver::window_serial(Self) -> UInt64
 pub fn SceneDriver::work_wait_ms(Self, UInt64, Int32) -> Int32
 pub fn SceneDriver::wrap_images(Self, (SurfaceHost) -> &@engine.ImagePort) -> Bool

@@ -66,6 +66,7 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(Self, T) -> StepRepor
 pub fn SignalHost::titlebar_insets(Self) -> (Float, Float)
 pub fn SignalHost::unaccepted_submits(Self) -> Int32
 pub fn SignalHost::viewport_pt(Self) -> (Float, Float)
+pub fn SignalHost::viewport_seq(Self) -> UInt32
 pub fn SignalHost::wait_ms(Self) -> Int32
 
 pub(all) struct StepReport {
@@ -108,6 +109,7 @@ pub(open) trait SignalWindowPort {
   fn draws_window_controls(Self) -> Bool = _
   fn window_maximized(Self) -> Bool = _
   fn set_window_controls(Self, UInt32, Array[(@signal.WindowControl, @nativebit.Rect)]) -> Unit = _
+  fn set_resize_regions(Self, UInt32, Array[(@signal.ResizeEdge, @nativebit.Rect)]) -> Unit = _
   fn titlebar_insets(Self) -> @signal.TitlebarInsets = _
   fn set_unified_titlebar(Self, Bool) -> Unit = _
   fn set_drag_rects(Self, UInt32, Array[@nativebit.Rect]) -> Unit = _

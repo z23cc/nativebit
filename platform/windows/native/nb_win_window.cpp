@@ -668,6 +668,14 @@ LRESULT nb_hit_test(NbWinWindowContext *win, HWND hwnd, UINT msg, WPARAM wp, LPA
       return HTTOP;
     }
   }
+  if (win->resize_gen == win->metrics_gen.load() && !nb_is_maximized(hwnd) &&
+      (GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_THICKFRAME)) {
+    const float x = static_cast<float>(pt.x) / s, y = static_cast<float>(pt.y) / s;
+    for (const auto &region : win->resize_regions) {
+      const auto &r = region.rect;
+      if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return region.hit;
+    }
+  }
   if (win->unified_titlebar && win->controls_gen == win->metrics_gen.load()) {
     const float x = static_cast<float>(pt.x) / s;
     const float y = static_cast<float>(pt.y) / s;
@@ -982,7 +990,8 @@ LRESULT CALLBACK nb_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       }
       break;
     case WM_NCHITTEST:
-      if (win->unified_titlebar || !win->drag_rects.empty()) return nb_hit_test(win, hwnd, msg, wp, lp);
+      if (win->unified_titlebar || !win->drag_rects.empty() || !win->resize_regions.empty())
+        return nb_hit_test(win, hwnd, msg, wp, lp);
       break;
     case WM_ERASEBKGND:
       return 1;
@@ -1857,6 +1866,19 @@ int nb_win_test_drag(decltype(&DoDragDrop) run) {
   return state->result.load();
 }
 
+void nb_win_set_typing_cursor_hidden(NbWinWindowContext *win, bool hidden) {
+  if (win == nullptr) return;
+  if (hidden) {
+    BOOL vanish = TRUE;
+    if (SystemParametersInfoW(SPI_GETMOUSEVANISH, 0, &vanish, 0) && !vanish) return;
+  }
+  NbWindowExtra &ex = nb_extra(win);
+  if (ex.cursor_hidden_typing == hidden) return;
+  ex.cursor_hidden_typing = hidden;
+  if (win != nb_locked && win->hwnd != nullptr && ex.pointer_inside && win->is_key) {
+    SetCursor(hidden ? nullptr : nb_cursor_for_kind(ex.cursor_kind));
+  }
+}
 // ---------------------------------------------------------------------------
 // Lane B private helpers exported to ledger / tsf / uia.
 // ---------------------------------------------------------------------------
@@ -2242,16 +2264,6 @@ int32_t nb_host_window_submit(int64_t window_handle, const uint8_t *packet_bytes
   return nb_host_window_submit_ext(window_handle, packet_bytes, packet_len, nullptr, 0);
 }
 
-void nb_win_set_typing_cursor_hidden(NbWinWindowContext *win, bool hidden) {
-  if (win == nullptr) return;
-  NbWindowExtra &ex = nb_extra(win);
-  if (ex.cursor_hidden_typing == hidden) return;
-  ex.cursor_hidden_typing = hidden;
-  if (win->hwnd != nullptr && ex.pointer_inside && win->is_key) {
-    SetCursor(hidden ? nullptr : nb_cursor_for_kind(ex.cursor_kind));
-  }
-}
-
 void nb_host_window_set_cursor(int64_t window_handle, int32_t cursor_kind) {
   NbWinWindowContext *win = nb_win_from_handle(window_handle);
   if (win == nullptr) return;
@@ -2305,6 +2317,19 @@ void nb_win_set_controls(int64_t window_handle, uint32_t gen, const float *xywh_
     const float *p = xywh_kind + static_cast<size_t>(i) * 5U;
     const int hit = p[4] == 1.0f ? HTMINBUTTON : p[4] == 2.0f ? HTMAXBUTTON : HTCLOSE;
     win->controls.push_back({{p[0], p[1], p[2], p[3]}, hit});
+  }
+}
+
+void nb_win_set_resize_regions(int64_t window_handle, uint32_t gen, const float *xywh_edge, int32_t count) {
+  auto *win = nb_win_from_handle(window_handle);
+  if (!win || win->metrics_gen.load() != gen) return;
+  win->resize_gen = gen;
+  win->resize_regions.clear();
+  for (int32_t i = 0; xywh_edge && i < count; ++i) {
+    const float *p = xywh_edge + static_cast<size_t>(i) * 5U;
+    const int hit = static_cast<int>(p[4]);
+    if (hit >= HTLEFT && hit <= HTBOTTOMRIGHT)
+      win->resize_regions.push_back({{p[0], p[1], p[2], p[3]}, hit});
   }
 }
 
@@ -3127,7 +3152,7 @@ extern "C" int32_t nb_host_window_op(int64_t handle, uint32_t id, int32_t op, do
                  h, on ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE) != FALSE;
     }
     case 17: {
-      if (ex.saved_style) return 0;
+      if (ex.saved_style || IsZoomed(h) || IsIconic(h)) return 0;
       if (!(v[0] >= 1 && v[1] >= 1 && v[0] <= 1000000 && v[1] <= 1000000)) return 0;
       const double scale = nb_scale_for_hwnd(h);
       RECT wr{}, cr{};

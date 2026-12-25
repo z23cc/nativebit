@@ -12,7 +12,7 @@
 - [组件目录](../apps/catalog/catalog.mbt) 在窗口顶部使用 `Ui::title_bar`。它会保留系统按钮空间，自动标记空白处可拖动，Windows 统一标题栏还会绘制最小化、最大化或还原、关闭按钮。按钮支持辅助技术，不占 Tab 顺序。双击空白处遵循桌面系统的标题栏行为。
 - 自绘标题栏可向桌面 `run_signal`、`SignalWindowManager::open` 或 `SignalHost::new` 传入 `unified_titlebar=true`。在布局绑定中读取 `let insets = driver.titlebar_insets()`，例如用 `max(insets.height, 36.0)` 保证最小高度。macOS 全屏时系统标题栏高度为 0。仅在系统标题栏高度内为 `safe_left` 和 `safe_right`（单位 pt）留白，系统按钮在右侧时预留右边距。
 - 手写标题栏可读取 `driver.draws_window_controls()` 判断是否需要绘制按钮。Windows 开启统一标题栏后由应用绘制按钮，`safe_right` 为 0。用 `driver.window_control(node, Maximize)` 等标记命中区域（`Minimize`、`Maximize`、`Close`），并在按钮点击时分别调用 `driver.minimize_window()`、`driver.toggle_maximize_window()`、`driver.close_window()`。关闭仍通过正常关闭请求。绑定 `driver.window_maximized()` 可切换还原图标。macOS 上操作对应最小化、缩放和关闭。Web 上操作和最大化状态均返回 `false`。
-- 用 `driver.window_drag_region(node)` 标记拖动区域。宿主按绘制顺序扣除后绘制的交互控件，模态层或点击外部关闭的浮层打开时暂停拖动。Web 的边距均为零，标记不触发窗口操作。`Ui::menu_bar` 自动监听 Windows 左 Alt 单键释放，进入菜单栏后再按 Alt 或 Escape 恢复原焦点。如需自定义，可用 `driver.on_alt_release(scope, handler)` 监听左 Alt 单键释放。重复注册返回 `false`，作用域销毁时自动注销。
+- 用 `driver.window_drag_region(node)` 标记拖动区域，`driver.window_resize_region(node, edge)` 标记无边框窗口的边缘或角落缩放区（`Left`、`Right`、`Top`、`Bottom` 及四角），并自动绑定对应的缩放光标。宿主按绘制顺序扣除后绘制的交互控件，模态层或点击外部关闭的浮层打开时暂停拖动。Web 的边距均为零，标记不触发窗口操作。`Ui::menu_bar` 自动监听 Windows 左 Alt 单键释放，进入菜单栏后再按 Alt 或 Escape 恢复原焦点。如需自定义，可用 `driver.on_alt_release(scope, handler)` 监听左 Alt 单键释放。重复注册返回 `false`，作用域销毁时自动注销。
 - 桌面端使用 `run_signal` 或 `run_signal_windows`。Web 使用 [SignalWebEntry](../packages/nativebit/platform/web_signal/entry.mbt)，与同一 SDK 的 JS 一起发布。宿主要求 NBAX v7。
 - 旧版阶段记录和示例保留历史接口。当前 API 以各包的 `pkg.generated.mbti` 和模板为准。
 
@@ -145,7 +145,7 @@ QuickJS 只链接进选择使用它的可执行文件和该包自己的测试。
 
 macOS 普通窗口可在打开时传 `TabGroup(Some("docs"))`，将相同标识的窗口编入原生标签组；传 `TabGroup(None)` 禁止编组。用 `manager.tab(id, MergeAll)` 合并，也可用 `MoveToNewWindow` 拆出当前标签、`Next` 或 `Previous` 切换。其他平台返回 `Unsupported`。
 
-`ExcludeFromCapture(true)` 在截屏和录屏中隐藏窗口（macOS 使用 `NSWindowSharingNone`，Windows 10 2004 及以上使用 `WDA_EXCLUDEFROMCAPTURE`，更低版本与网页返回 `Unsupported`），可在打开时传入或运行中切换。`SizeToContent(true)` 按根节点固有内容尺寸自动调整窗口大小（在最小、最大尺寸和屏幕工作区范围内，以固定上限测量而不反馈当前视口尺寸，避免折行循环；用户手动缩放后即以用户尺寸为准），网页返回 `Unsupported`。在桌面文本框输入文字时默认隐藏鼠标指针，指针首次移动后恢复。穷举 `WindowSetting` 时需补上新增项。
+`ExcludeFromCapture(true)` 在截屏和录屏中隐藏窗口（macOS 使用 `NSWindowSharingNone`，Windows 10 2004 及以上使用 `WDA_EXCLUDEFROMCAPTURE`，更低版本与网页返回 `Unsupported`），可在打开时传入或运行中切换。该选项只是向系统发出的请求，并非安全防护，较新的 macOS 版本仍允许 ScreenCaptureKit 捕获此类窗口。`SizeToContent(true)` 按根节点固有内容尺寸自动调整窗口大小（在最小、最大尺寸和屏幕工作区范围内，以固定上限测量而不反馈当前视口尺寸，避免折行循环；用户手动缩放后即以用户尺寸为准），网页返回 `Unsupported`。在桌面文本框输入文字时默认隐藏鼠标指针，指针首次移动后恢复；Windows 遵循系统的“打字时隐藏指针”设置。macOS 可用 `TrafficLightPosition(Some((x, y)))` 调整红绿灯按钮起点（从右到左的界面从右边算起，传 `None` 恢复默认），Windows 与网页返回 `Unsupported`。穷举 `WindowSetting` 时需补上新增项。
 
 默认关闭最后一个窗口后退出。服务可用 `let release = manager.hold()` 保持运行，在界面线程调用 `release()` 或交给服务作用域的 `on_cleanup`。重复释放无效，最后一个持有者释放后若没有窗口就退出，确认退出时忽略持有数。需要从 Dock 重开时，在窗口作用域之外订阅[启动事件](system.md)，收到 `Reopen(false)` 后在 `on_turn` 里调用 `manager.open`。
 

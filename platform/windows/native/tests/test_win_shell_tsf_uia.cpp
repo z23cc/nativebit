@@ -2722,6 +2722,15 @@ void test_caption_controls(int64_t app, int64_t window) {
   drain(app);
   const float regions[] = {40, 4, 40, 32, 1, 80, 4, 40, 32, 2, 120, 4, 40, 32, 3};
   nb_win_set_controls(window, win->metrics_gen.load(), regions, 3);
+  const float resize_rr[] = {10, 40, 20, 20, static_cast<float>(HTBOTTOMRIGHT)};
+  nb_win_set_resize_regions(window, win->metrics_gen.load(), resize_rr, 1);
+  {
+    const float scale = win->scale_factor;
+    POINT rpt{static_cast<LONG>(20.0f * scale), static_cast<LONG>(50.0f * scale)};
+    CHECK(ClientToScreen(hwnd, &rpt));
+    CHECK(SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(rpt.x, rpt.y)) == HTBOTTOMRIGHT);
+  }
+  nb_win_set_resize_regions(window, win->metrics_gen.load(), nullptr, 0);
   const int hits[] = {HTMINBUTTON, HTMAXBUTTON, HTCLOSE};
   for (int i = 0; i < 3; ++i) {
     const float scale = win->scale_factor;
@@ -3125,27 +3134,39 @@ void test_physical_peer_windows(int64_t app) {
   CHECK(nb_host_window_op(app, first_id, 17, fit, nullptr, 0));
   RECT fit_cr{};
   CHECK(GetClientRect(first_hwnd, &fit_cr));
-  const double fit_scale = ctx(first)->scale;
+  const double fit_scale = ctx(first)->scale_factor;
   CHECK(std::abs((fit_cr.right - fit_cr.left) - std::lround(420.0 * fit_scale)) <= 2);
   CHECK(std::abs((fit_cr.bottom - fit_cr.top) - std::lround(260.0 * fit_scale)) <= 2);
-  // Pointer hides while typing in an active text field and returns on first real move.
+  // Pointer hides while typing (respecting SPI_GETMOUSEVANISH) and returns on first real move.
+  BOOL vanish = TRUE;
+  (void)SystemParametersInfoW(SPI_GETMOUSEVANISH, 0, &vanish, 0);
   nb_host_window_sync_ime_model(first, 1, 1, 0, nullptr, 0, 0, 0, -1, 0);
   SendMessageW(first_hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(20, 20));
   SendMessageW(first_hwnd, WM_SETCURSOR, reinterpret_cast<WPARAM>(first_hwnd),
                MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
   CHECK(GetCursor() != nullptr);
   const uint16_t ch_a = 'a';
-  CHECK(nb_win_window_inject_key(app, first_id, 'A', 0, 0, 0, &ch_a, 1));
+  CHECK(nb_win_test_enqueue_key(app, first_id, 'A', 0, 0, 0, &ch_a, 1));
   SendMessageW(first_hwnd, WM_SETCURSOR, reinterpret_cast<WPARAM>(first_hwnd),
                MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
-  CHECK(GetCursor() == nullptr);
+  CHECK(vanish ? (GetCursor() == nullptr) : (GetCursor() != nullptr));
   // Duplicate WM_MOUSEMOVE at the same point must not unhide the pointer.
   SendMessageW(first_hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(20, 20));
   SendMessageW(first_hwnd, WM_SETCURSOR, reinterpret_cast<WPARAM>(first_hwnd),
                MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
-  CHECK(GetCursor() == nullptr);
+  CHECK(vanish ? (GetCursor() == nullptr) : (GetCursor() != nullptr));
   // First real move restores the cursor.
   SendMessageW(first_hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(25, 20));
+  SendMessageW(first_hwnd, WM_SETCURSOR, reinterpret_cast<WPARAM>(first_hwnd),
+               MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
+  CHECK(GetCursor() != nullptr);
+  // TSF composition commit (IME text) also hides the pointer and returns on move.
+  const uint16_t ch_zh = 0x4E2D;
+  CHECK(nb_win_test_tsf_compose(first, &ch_zh, 1));
+  SendMessageW(first_hwnd, WM_SETCURSOR, reinterpret_cast<WPARAM>(first_hwnd),
+               MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
+  CHECK(vanish ? (GetCursor() == nullptr) : (GetCursor() != nullptr));
+  SendMessageW(first_hwnd, WM_MOUSEMOVE, 0, MAKELPARAM(30, 20));
   SendMessageW(first_hwnd, WM_SETCURSOR, reinterpret_cast<WPARAM>(first_hwnd),
                MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
   CHECK(GetCursor() != nullptr);

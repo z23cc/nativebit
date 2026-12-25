@@ -26,6 +26,7 @@ pub(all) enum WindowSetting {
   Taskbar(Bool)
   ExcludeFromCapture(Bool)
   SizeToContent(Bool)
+  TrafficLightPosition((Float, Float)?)
 }
 
 ///|
@@ -289,6 +290,20 @@ fn SignalWindowManager::apply(
     Taskbar(b) => flag(15, b)
     ExcludeFromCapture(b) => flag(16, b)
     SizeToContent(_) => return
+    TrafficLightPosition(pos) => {
+      match pos {
+        Some((x, y)) => {
+          guard x == x && y == y && x >= 0 && y >= 0 && x <= 10000 && y <= 10000 else {
+            raise InvalidSetting
+          }
+          v[0] = 1
+          v[1] = x.to_double()
+          v[2] = y.to_double()
+        }
+        None => v[0] = 0
+      }
+      18
+    }
   }
   let text = match option {
     Title(s) | RepresentedFile(Some(s)) | TabGroup(Some(s)) => s

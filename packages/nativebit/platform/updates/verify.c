@@ -79,7 +79,9 @@ typedef struct { unsigned char *data; unsigned size; } Datum;
 enum { SHA256=6, ECDSA_SHA256=14, SECP256R1=2 };
 
 static void *tls(const char *name) {
-    void *lib=dlopen("libgnutls.so.30",RTLD_NOW|RTLD_LOCAL);
+    static _Atomic(void *) kept;
+    void *lib=kept;
+    if (!lib) kept=lib=dlopen("libgnutls.so.30",RTLD_NOW|RTLD_LOCAL);
     return lib ? dlsym(lib,name) : NULL;
 }
 

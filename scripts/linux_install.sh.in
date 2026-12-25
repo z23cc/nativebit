@@ -94,6 +94,19 @@ else
   if [ -L "$bin" ] && [ "$(readlink "$bin")" = "$exe" ]; then rm "$bin"; fi
   files
   if [ "$updated" = yes ]; then exec sh "$base/install.sh" --remove; fi
+  # An update that was never opened keeps the version before it in the folder named here.
+  mark=$base/.nb-update
+  if [ -f "$mark" ] && [ ! -L "$mark" ]; then
+    stage=$(cat "$mark")
+    case "$stage" in
+      *[!A-Za-z0-9.-]*) ;;
+      .nb-update-??????)
+        stage=${base%/*}/$stage
+        if [ -d "$stage" ] && [ ! -L "$stage" ] && [ -O "$stage" ]; then rm -rf "$stage"; fi
+        rm "$mark"
+        ;;
+    esac
+  fi
   rm "$owned"
   rm -f "$base/.nb-rollback"
   if [ "$inside" = yes ]; then

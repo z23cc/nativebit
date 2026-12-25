@@ -9,6 +9,7 @@
 #define FLOOR "/.nb-rollback"
 extern char **environ;
 static char leaf[256];
+static int open_folder(const char *dir, int flags);
 
 static int remove_entry(const char *file, const struct stat *st, int kind, struct FTW *at) {
     (void)st; (void)kind; (void)at;
@@ -121,19 +122,13 @@ static int exchange(const char *live, const char *other) {
     return renameat2(AT_FDCWD,live,AT_FDCWD,other,RENAME_EXCHANGE)==0;
 }
 
-static int open_folder(const char *dir) {
-    int fd=open(dir,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
-    if (fd>=0 && flock(fd,LOCK_EX|LOCK_NB)) { close(fd); return -1; }
-    return fd;
-}
-
 // Hold the folder while it is in use. Also learn before the download whether
 // the file system can exchange two folders in one step.
 static int begin_stage(const char *dir) {
     char app[CAP], probe[CAP];
     snprintf(app,CAP,"%.*s/" CANDIDATE,CAP-32,dir);
     snprintf(probe,CAP,"%.*s/probe",CAP-32,dir);
-    int fd=open_folder(dir);
+    int fd=open_folder(dir,O_NOFOLLOW);
     if (fd<0) return -1;
     if (mkdir(app,0777) || mkdir(probe,0777) ||
         !exchange(app,probe) || rmdir(probe)) { close(fd); return -1; }

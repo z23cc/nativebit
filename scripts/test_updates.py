@@ -494,6 +494,73 @@ class LinuxUpdates(unittest.TestCase):
         self.start()
         self.assertEqual(self.stages(), [])
 
+    def test_two_copies_quit_together(self):
+        env = dict(os.environ, HOLD="1")
+        first = subprocess.Popen([self.live / "sample", "quit"], cwd=self.root, stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, env=env, **self.user)
+        self.addCleanup(first.stdout.close)
+        first.stdin.write(hashlib.sha256(self.data).digest() + self.data)
+        first.stdin.close()
+        self.assertEqual(first.stdout.readline(), b"holding\n")
+        self.start("quit", REFUSED="1")
+        (self.root / "release").touch()
+        self.assertEqual(first.wait(20), 0)
+        self.assertEqual(self.version(), "2")
+        self.start(status=17)
+        self.start(status=17)
+        self.start()
+        self.seen("new", "new", "2.10.0")
+        self.assertEqual((self.stages(), self.version()), ([], "1"))
+
+    def test_file_saved_after_the_download(self):
+        draft = self.live / "draft.txt"
+        self.start("quit", DRAFT=str(draft), REFUSED="1")
+        self.assertTrue(draft.exists())
+        self.assertEqual((self.stages(), self.version()), ([], "1"))
+
+    def test_started_inside_the_folder(self):
+        import package_app
+        inside = "assets/icons"
+        def restart():
+            # Both the app and the events file are found from the working directory.
+            run = subprocess.run([self.live / "sample", "restart"], cwd=self.live / inside, timeout=20,
+                                 input=hashlib.sha256(self.data).digest()+self.data, capture_output=True, **self.user)
+            self.assertEqual(run.returncode, 0, run.stderr)
+        self.events = self.live / inside / "events"
+        restart()
+        self.seen("2.10.0")
+        self.events.unlink()
+        (self.next.parent / "sample" / inside / "confirm").touch()
+        self.next.unlink()
+        package_app.linux_archive(self.next.parent / "sample", self.next)
+        self.data = self.release(self.next)
+        (self.live / ".nb-rollback").unlink()
+        restart()
+        self.seen("closed", "new")
+        self.assertEqual((self.stages(), self.version()), ([], "2"))
+
+    def test_largest_package(self):
+        import package_app
+        stage = self.next.parent / "sample"
+        for script in ("install.sh", "uninstall.sh"):
+            (stage / script).unlink()
+        for i in range(4095):
+            (stage / "assets" / str(i)).touch()
+        icon = self.root / "icon"
+        icon.touch()
+        package_app.linux_entries(stage, "sample", dict(
+            app=dict(name="Sample", identifier="dev.nativebit.sample"), icon=icon, schemes=["sample"], folders=True,
+            types=[dict(mime="application/x-sample", name="Sample", extensions=["sample"])]))
+        self.next.unlink()
+        package_app.linux_archive(stage, self.next)
+        self.data = self.release(self.next)
+        import io
+        self.assertEqual(len(zipfile.ZipFile(io.BytesIO(self.data)).namelist()), 4106)
+        (self.root / "confirm").touch()
+        self.start("restart")
+        self.seen("closed", "new")
+        self.assertEqual((self.stages(), len(list((self.live / "assets").iterdir()))), ([], 4096))
+
     def test_archive_contents(self):
         import io
         with zipfile.ZipFile(io.BytesIO(self.data)) as z:
@@ -579,11 +646,13 @@ class LinuxUpdates(unittest.TestCase):
         link = self.root / ".local/bin/sample"
         base = data / "nativebit/dev.nativebit.sample"
         (self.root / "confirm").touch()
-        for remover in (first, base):
+        for remover, mode in ((first, "restart"), (base, "restart"), (first, "quit"), (base, "quit")):
             script(first, "install.sh")
             self.assertTrue((base / "nativebit.update").exists())
-            self.start("restart", app=link.parent)
+            self.start(mode, app=link.parent)
             self.assertEqual(self.version(base), "2")
+            # The version before it is still there until the new one was opened.
+            self.assertEqual(len(list(base.parent.glob(".nb-update-*"))), int(mode == "quit"))
             self.assertEqual((base / ".install").read_bytes(), (base / "install.sh").read_bytes())
             script(remover, "uninstall.sh")
             self.assertFalse(link.is_symlink())

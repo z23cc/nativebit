@@ -18,6 +18,12 @@ static int fixture_sync(int fd) {
 }
 static int fixture_swap(int a, const char *from, int b, const char *to, unsigned flags) {
     step();
+    // HOLD stops the process at the last moment before the exchange.
+    if (getenv("HOLD") && !access("armed",F_OK)) {
+        puts("holding");
+        fflush(stdout);
+        while (access("release",F_OK)) usleep(10000);
+    }
     int result=renameat2(a,from,b,to,flags);
     step();
     return result;
@@ -78,6 +84,9 @@ int main(int argc, char **argv) {
             Stage *s=(Stage *)(intptr_t)h;
             const char *rename_to=getenv("RENAME_TO");
             if (rename_to) assert(!rename(s->live,rename_to));
+            // What the user does between the download and the end of the app.
+            const char *draft=getenv("DRAFT");
+            if (draft) fclose(fopen(draft,"w"));
             fclose(fopen("armed","w"));
             int expired=!strcmp(argv[1],"expired");
             Swap t={0};

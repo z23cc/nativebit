@@ -1,4 +1,6 @@
 // Exchange, supervision and recovery shared by macOS and Linux.
+#include <fcntl.h>
+#include <sys/file.h>
 #include <sys/wait.h>
 #include <signal.h>
 // CLI-only clients may have no launch service linked.
@@ -14,8 +16,28 @@ static void paths(Swap *t) {
     snprintf(t->other,CAP,"%.*s/" CANDIDATE,CAP-32,t->dir);
 }
 
+// Locked until it is closed. -1 when another process holds it.
+static int open_folder(const char *dir, int flags) {
+    int fd=open(dir,O_RDONLY|O_DIRECTORY|O_CLOEXEC|flags);
+    if (fd>=0 && flock(fd,LOCK_EX|LOCK_NB)) { close(fd); return -1; }
+    return fd;
+}
+
+// The next app is started from here. A process that stands in the app folder
+// would leave with the old one, which is deleted.
+static int turn_over(Swap *t) {
+    char at[CAP], next[2*CAP];
+    if (!exchange(t->live,t->other)) return 0;
+    size_t n=strlen(t->other);
+    if (getcwd(at,CAP) && !strncmp(at,t->other,n) && (!at[n] || at[n]=='/')) {
+        snprintf(next,sizeof next,"%s%s",t->live,at+n);
+        if (chdir(next) && chdir(t->live)) perror("NativeBit folder");
+    }
+    return 1;
+}
+
 static int restore(Swap *t) {
-    if (!exchange(t->live,t->other)) { perror("NativeBit rollback"); return 0; }
+    if (!turn_over(t)) { perror("NativeBit rollback"); return 0; }
     if (pwrite(t->fd,"R",1,0)==1) fsync(t->fd);
     record_rollback(t->live,t->version);
     settle(t->live,t->dir);
@@ -65,7 +87,8 @@ static void supervise(Swap *t, int seconds) {
 
 static int try_swap(Swap *t, int restart, int64_t expires) {
     char old[32];
-    if (!still_live(t->live,t->dir)) return 0;
+    // Also refuse what the user has put into the folder since the download.
+    if (!still_live(t->live,t->dir) || may_replace(t->live)<=0) return 0;
     paths(t);
     // A second reservation cannot replace an unconfirmed update.
     if (read_mark(t->live,old,sizeof old)) return 0;
@@ -76,14 +99,17 @@ static int try_swap(Swap *t, int restart, int64_t expires) {
     if (t->fd<0) return 0;
     if (dprintf(t->fd,"0 %d %s\n",restart ? getpid() : 0,t->version)<=0 || fsync(t->fd) ||
         !settle(t->live,t->dir) || (expires && nb_update_now()>=expires) ||
-        !exchange(t->live,t->other)) return 0;
+        !turn_over(t)) return 0;
     settle(t->live,t->dir);
     return 1;
 }
 
 static int install(Swap *t, int restart, int64_t expires, int timeout) {
     t->fd=-1;
-    int ok=try_swap(t,restart,expires);
+    // Two copies that quit together must not both find the folder unmarked.
+    int held=open_folder(t->live,0);
+    int ok=held>=0 && try_swap(t,restart,expires);
+    if (held>=0) close(held);
     if (restart) {
         nb_launch_close();
         if (ok) supervise(t,timeout);
@@ -170,7 +196,7 @@ static void sweep(const char *live) {
         // A fresh one may not hold its lock yet.
         if (lstat(t.dir,&st) || !S_ISDIR(st.st_mode) || st.st_uid!=geteuid() ||
             st.st_mtime>time(NULL)-60) continue;
-        int lock=open_folder(t.dir);
+        int lock=open_folder(t.dir,O_NOFOLLOW);
         if (lock<0) continue;
         paths(&t);
         int fd=open_journal(t.journal);

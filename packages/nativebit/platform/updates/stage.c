@@ -59,7 +59,8 @@ typedef atomic_int Atomic;
 #define publish(a,n) atomic_store(&(a),n)
 #endif
 
-enum { CAP = 4096, MAX_FILES = 4103 };
+// 4,096 assets and what the largest package, that of Linux, puts beside them.
+enum { CAP = 4096, MAX_FILES = 4106 };
 typedef struct { char *name; const uint8_t *data; unsigned length; } Entry;
 typedef struct {
     Ch path[CAP]; int root, count;

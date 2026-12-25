@@ -225,17 +225,17 @@ python3 -B scripts/nativebit.py update-manifest counter-1.2.3.zip --key "$HOME/u
 ```moonbit
 let window = @prompt.prompt(ui, sc, 900UL, client,
   app="Notes", version="1.0.0",
-  install=restart => if restart { client.install_and_restart(manager) } else { client.install_on_quit(manager) },
+  install=client.installer(manager),
   notes=version => notes.get(),
   skipped=() => skipped.get(),
   on_skip=version => skipped.set(version))
 window.check_quietly()
 ```
 
-- 启动时用 `check_quietly()`，只有发现未跳过的新版才打开。没有新版、检查失败和已跳过的版本都不提示。菜单里的“检查更新”用 `check()`，每种结果都会显示，已跳过的版本也会再次列出。
+- 启动时用 `check_quietly()`，只有发现未跳过的新版才打开。没有新版、检查失败和已跳过的版本都不提示。菜单里的“检查更新”用 `check()`，每种结果都会显示，已跳过的版本也会再次列出。跳过或稍后之后再检查，会重新询问服务器。
 - `notes` 按版本返回 Markdown，由应用提供，清单不含说明。可以读信号，内容到达后自动显示，空字符串不占位置。链接交给 `on_link`，应用检查后再打开。
 - 跳过的版本由应用保存，例如用 `services/store` 按名称写入。不传 `on_skip` 就不显示跳过按钮。
-- `install` 返回假时窗口提示安装没有开始。关闭守卫拒绝退出后更新仍然就绪，再次调用 `check()` 会回到安装这一步。
+- 桌面传入 `client.installer(manager)`。按钮在窗口轮次之外触发，不能直接调用 `install_and_restart`，它会用 `manager.next_turn` 等到下一轮。自定义 `install=(restart, answer) => …` 时须调用一次 `answer`，传入假时窗口提示安装没有开始。关闭守卫拒绝退出后更新仍然就绪，再次调用 `check()` 会回到安装这一步。
 - 焦点先落在不改变任何东西的按钮上。Esc 等于稍后，在检查和下载时等于取消。文字随 [`ui.with_words`](language.md#组件的默认文案) 翻译，穷举匹配 `WidgetText` 的应用需补上 `Cancel` 和 `Update*` 分支。
 
 ### macOS 安装与回退
@@ -254,7 +254,9 @@ window.check_quietly()
 
 退出表决、60 秒重启监护、`confirm()` 和两次未确认后的回退与 macOS 相同，X11 和 Wayland 都以首次显示的画面为准。新版在应用目录旁的 `.nb-update-XXXXXX/` 中解开，再用一次改名整体交换两个目录，任何时刻断电，原位置都是完整的旧版或新版。用户给目录起的名字和指向它的符号链接保持不变。
 
-- 应用目录须归当前用户所有，且只含打包器放入的文件。有其他文件、挂载点、`/usr`、`/opt`、AppImage 和 Flatpak 会在下载前返回 `NotWritable`。用户数据请放到[应用目录](linux.md#桌面能力与验证范围)以外。
+- 应用目录须归当前用户所有，它和上级目录都可写，并在同一文件系统上。不满足时在下载前返回 `NotWritable`，AppImage 和 Flatpak 也一样。检查不看路径，装在 `/usr` 或 `/opt` 的应用通常归 root 所有，所以会被拒绝。
+- 应用目录只能含打包器放入的名称，下载前和替换前各查一次，有其他文件就不更新。`assets` 里的一切，以及以应用标识开头的 `.png`、`.xml`、`.desktop` 都算应用自己的，更新时随旧目录删除。用户数据请放到[应用目录](linux.md#桌面能力与验证范围)以外。
+- 两个实例同时退出时只有一个安装。从应用目录内启动时，新版在新目录的同一位置启动。更新后还没打开过就卸载，会一并删除保留的旧版。
 - 验签用系统的 `libgnutls.so.30`，GTK 4 的常见发行版都已安装，缺少时返回 `Unsupported`。目前只支持 x86-64。各版本的可执行文件名必须一致。
 - 更新只替换应用目录，不刷新桌面入口、图标和文件类型。这些内容有变化时，请让用户先卸载，再用新版归档安装。
 - 另一个实例仍在运行时，它的旧文件会保留到退出以后。

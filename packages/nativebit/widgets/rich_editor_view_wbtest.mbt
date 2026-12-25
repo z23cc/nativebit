@@ -495,8 +495,17 @@ test "a new width has its height in the next frame, whatever is in the document"
     "- \{words}\n\n".repeat(30),
     height=100.0,
     max_height=() => 8000.0,
+    // 400 by 300. Only the header of a PNG counts here.
+    image=_ => {
+      Some(
+        @signal.ImageSource::bytes(
+          b"\x89PNG\x0D\x0A\x1A\x0A\x00\x00\x00\x0DIHDR\x00\x00\x01\x90\x00\x00\x01\x2C\x08\x06\x00\x00\x00\x00\x00\x00\x00",
+        ),
+      )
+    },
   )
   let { driver, around, shaper, .. } = page
+  let picture = () => driver.scene().abs_rect(page.node(10)).unwrap()
   let highs = []
   for width in ([480.0, 300.0, 200.0, 480.0, 300.0] : Array[Float]) {
     around.write_layout({
@@ -517,10 +526,24 @@ test "a new width has its height in the next frame, whatever is in the document"
     let field = driver.scene().abs_rect(page.field.id()).unwrap()
     let left = field.y + field.h - last.y - last.h
     assert_true((left - 17.0).abs() < 0.1, msg="\{left} at \{width}")
+    assert_eq(picture().h, (picture().w * 0.75).min(300.0))
     highs.push(seen[1])
   }
   assert_eq(highs[3], highs[0])
   assert_eq(highs[4], highs[1])
+  // The details close and open.
+  guard page.editor.doc.block(3).unwrap().levels[0] is Fold(id) else {
+    fail("no details")
+  }
+  for want in [false, true] {
+    page.editor.turn(id)
+    let seen = Array::makei(4, _ => {
+      driver.frame_ext(shaper, viewport_w=480.0, viewport_h=640.0) |> ignore
+      page.high()
+    })
+    assert_true(seen[1:].all(high => high == seen[1]))
+    assert_eq(seen[1] == highs[1], want)
+  }
 }
 
 ///|

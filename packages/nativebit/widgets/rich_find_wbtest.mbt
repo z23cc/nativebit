@@ -93,6 +93,30 @@ test "what a search costs is that of the document, whatever was done to it" {
 }
 
 ///|
+test "two blocks that become one cost no more than a new search of that one" {
+  let (editor, find) = found_in(
+    "a".repeat(1000) + "\n\n" + "a".repeat(990),
+    "a",
+  )
+  find.find_options(regex=true)
+  assert_eq(find.match_count(), 1990)
+  editor.pick((1, 0), (1, 0))
+  assert_true(editor.run(Backspace))
+  assert_eq((find.match_count(), find.find_error()), (1990, ""))
+}
+
+///|
+test "a replacement that is the same text goes on, and leaves nothing to undo" {
+  let (editor, find) = found_in("ba ba", "ba")
+  assert_true(find.replacement.set_text("ba"))
+  for want in ["‹ba› ba", "ba ‹ba›", "‹ba› ba"] {
+    assert_true(find.replace_current())
+    assert_eq(editor.draw(), want)
+  }
+  assert_false(find.replace_all() || editor.can_undo())
+}
+
+///|
 test "one is replaced and the next selected, and all in one step with the first style" {
   let (editor, find) = found_in("a **b**a\n\nba b", "ba")
   assert_true(find.replacement.set_text("xyz"))
@@ -215,6 +239,24 @@ fn find_page(markdown : String) -> (RichPage, RichFind) raise {
 fn RichPage::push(self : RichPage, ev : @signal.KeyInput) -> Unit raise {
   self.driver.push_key(ev) |> ignore
   self.frame()
+}
+
+///|
+test "the keys work as a host sends them, with a selector and without" {
+  for plain in [true, false] {
+    let (page, find) = find_page("two\n\none two")
+    let { editor, driver, field, .. } = page
+    let has_focus = () => driver.scene().focused_id() == field.id()
+    page.click((0, 0))
+    page.host_key(70U, driver.primary_mod(), chars="f")
+    assert_true(find.is_open() && find.query.set_text("two"))
+    page.press(@engine.vk_return, @engine.sel_insert_newline, plain)
+    assert_eq(editor.draw(), "‹two›⏎one two")
+    assert_false(has_focus())
+    page.press(@engine.vk_escape, @engine.sel_cancel_operation, plain)
+    assert_true(has_focus() && !find.is_open())
+    assert_eq(editor.draw(), "‹two›⏎one two")
+  }
 }
 
 ///|

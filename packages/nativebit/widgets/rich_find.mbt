@@ -147,7 +147,7 @@ fn RichFind::start(self : RichFind) -> Unit {
   let { doc, .. } = self.editor
   for i in 0..<doc.count() {
     if doc.block(i) is Some(block) {
-      self.look_through(block)
+      each_text(block, id => self.look_at(id))
     }
   }
 }
@@ -162,28 +162,24 @@ fn RichFind::stop(self : RichFind, error : String) -> Unit {
 }
 
 ///|
-fn RichFind::look_through(self : RichFind, block : @richdoc.Block) -> Unit {
+fn each_text(block : @richdoc.Block, f : (UInt64) -> Unit) -> Unit {
   if block.body is Table(table) {
     for row in 0..<table.rows.length() {
       for column in 0..<table.columns.length() {
-        self.look_at(table.cell(row, column))
+        f(table.cell(row, column))
       }
     }
   } else {
-    self.look_at(block.id)
+    f(block.id)
   }
 }
 
 ///|
-/// Finds the matches of one text again.
+/// Finds the matches of a text that has none in `found`.
 fn RichFind::look_at(self : RichFind, id : UInt64) -> Unit {
-  guard self.search is Some(search) else { return }
-  if self.found.get(id) is Some((hits, cost)) {
-    self.count -= hits.length()
-    self.cost -= cost
-    self.found.remove(id)
+  guard self.search is Some(search) && self.editor.doc.text(id) is Some(text) else {
+    return
   }
-  guard self.editor.doc.text(id) is Some(text) else { return }
   let text = text.text()
   let all = []
   let was = self.cost
@@ -222,14 +218,20 @@ fn RichFind::follow(self : RichFind, edits : Array[@richdoc.Edit]) -> Unit {
     for id in edit.kept().changed() {
       changed[id] = ()
     }
+    for block in edit.inserted.blocks {
+      each_text(block, id => changed[id] = ())
+    }
+  }
+  // All of them go first, so that text which moved never counts twice.
+  for id in changed.keys() {
+    if self.found.get(id) is Some((hits, cost)) {
+      self.count -= hits.length()
+      self.cost -= cost
+      self.found.remove(id)
+    }
   }
   for id in changed.keys() {
     self.look_at(id)
-  }
-  for edit in edits {
-    for block in edit.inserted.blocks {
-      self.look_through(block)
-    }
   }
   self.rev.update(n => n + 1)
 }
@@ -362,10 +364,13 @@ pub fn RichFind::replace_current(self : RichFind) -> Bool {
   }
   guard self.current() is Some(hit) else { return self.step(true) }
   let text = self.selected().0.text
-  let length = () => self.editor.doc.text(text).map_or(0, text => text.length())
-  let was = length()
-  guard self.replace([(text, hit)]) else { return false }
-  self.go({ text, offset: hit.end + length() - was, }, true) |> ignore
+  let now = () => self.editor.doc.text(text).map_or("", text => text.text())
+  let was = now()
+  // The same text would be no edit.
+  let is_same = was[hit.start:hit.end] == hit.expand(self.replacement.text())[:]
+  guard is_same || self.replace([(text, hit)]) else { return false }
+  let offset = hit.end + now().length() - was.length()
+  self.go({ text, offset, }, true) |> ignore
   true
 }
 

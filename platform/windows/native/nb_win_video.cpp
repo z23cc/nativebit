@@ -416,7 +416,8 @@ extern "C" void nb_video_close(int64_t h) { delete video(h); }
 
 namespace {
 // The pictures can end before the sound does. For a later time the Media Engine keeps the picture
-// that it had and does not say so. The file tells when its last picture starts.
+// that it had, does not say so and may show no other one after that. The file tells when its last
+// picture starts, before the first seek.
 struct Ending {
   std::atomic<bool> known{false};
   double time = -1;
@@ -470,14 +471,11 @@ struct Stills {
   UINT side = 0;
   ULONGLONG since = 0;
   UINT w = 0, h = 0;
-  std::shared_ptr<Ending> ending;
+  std::shared_ptr<Ending> ending = std::make_shared<Ending>();
+  const ULONGLONG opened = GetTickCount64();
+  double wanted = 0;
+  bool asked = false;
   std::vector<BYTE> rows;
-
-  void seek(double t) {
-    since = 0;
-    if (ending && ending->known && ending->time >= 0) t = (std::min)(t, ending->time);
-    nb_video_seek(reinterpret_cast<int64_t>(player.get()), player->request + 1, t);
-  }
 
   int draw() {
     auto device = nb_win_surface_device(player->app);
@@ -515,23 +513,34 @@ extern "C" int64_t nb_stills_open(int64_t app, const wchar_t *src, int32_t lengt
   auto *s = new Stills;
   s->player.reset(video(h));
   s->side = static_cast<UINT>(side);
+  std::thread(find_ending, s->ending, s->player->url, s->player->platform).detach();
   return reinterpret_cast<int64_t>(s);
 }
 
 extern "C" void nb_stills_ask(int64_t h, double t) {
-  stills(h)->seek(t);
+  auto *s = stills(h);
+  s->wanted = t;
+  s->asked = true;
 }
 
 extern "C" int32_t nb_stills_poll(int64_t h, double *out) {
   auto *s = stills(h);
   auto *v = s->player.get();
+  if (s->asked) {
+    // A slow address may keep its end to itself.
+    if (!s->ending->known && GetTickCount64() - s->opened < 10000) return -1;
+    const bool ends = s->ending->known && s->ending->time >= 0;
+    s->asked = false;
+    s->since = 0;
+    nb_video_seek(reinterpret_cast<int64_t>(v), v->request + 1, ends ? (std::min)(s->wanted, s->ending->time) : s->wanted);
+  }
   double now[8]{};
   const int error = nb_video_sample(reinterpret_cast<int64_t>(v), now);
   if (error) return error;
   if (v->engine->GetReadyState() < MF_MEDIA_ENGINE_READY_HAVE_CURRENT_DATA) return -1;
   if (!v->engine->HasVideo()) return 1;
   // The picture of a seek carries the time that was asked. The one of the key frame before it can
-  // come first, and none comes for a time inside the picture in hand or behind the last one.
+  // come first, and none comes for a time inside the picture in hand.
   const bool arrived = v->pts >= 0 && std::abs(double(v->pts) / 1e7 - v->seeking_to) < 0.1;
   if (v->request != v->completed || !arrived) {
     if (v->request != v->completed &&
@@ -542,17 +551,6 @@ extern "C" int32_t nb_stills_poll(int64_t h, double *out) {
     v->in_flight = 0;
   }
   if (!(now[0] > 0 && now[1] > 0)) return 5;
-  if (!v->frame || !arrived) {
-    if (!s->ending) {
-      s->ending = std::make_shared<Ending>();
-      std::thread(find_ending, s->ending, v->url, v->platform).detach();
-    }
-    if (!s->ending->known) return -1;
-    if (s->ending->time >= 0 && v->seeking_to > s->ending->time) {
-      s->seek(s->ending->time);
-      return -1;
-    }
-  }
   const double scale = (std::min)(1.0, s->side / (std::max)(now[0], now[1]));
   s->w = (std::max)(1u, static_cast<UINT>(std::lround(now[0] * scale)));
   s->h = (std::max)(1u, static_cast<UINT>(std::lround(now[1] * scale)));

@@ -147,7 +147,6 @@ static void pictures(int64_t app) {
   double out[4]{};
   auto take = [&](int64_t h, double t) {
     int error = -1;
-    const int first = stills(h)->player->request + 1;
     const ULONGLONG since = GetTickCount64();
     nb_stills_ask(h, t);
     LONGLONG pts = -1;
@@ -158,14 +157,14 @@ static void pictures(int64_t app) {
       }
       Sleep(10);
     }
-    fprintf(stderr, "still at %.2f: error %d, %.0fx%.0f at %.4f of %.3f, %d seeks in %llu ms, last %.4f\n", t, error, out[0],
-            out[1], out[2], out[3], stills(h)->player->request - first + 1, GetTickCount64() - since,
-            stills(h)->ending ? stills(h)->ending->time : -2);
+    fprintf(stderr, "still at %.2f: error %d, %.0fx%.0f at %.4f of %.3f after %llu ms, last %.4f\n", t, error, out[0],
+            out[1], out[2], out[3], GetTickCount64() - since, stills(h)->ending->time);
     if (error) diagnose(reinterpret_cast<int64_t>(stills(h)->player.get()));
     return error;
   };
   auto h = nb_stills_open(app, path, int32_t(n), 8192, 1);
   CHECK(h && !take(h, 3.25) && std::abs(out[2] - 3.25) < 0.05);
+  CHECK(std::abs(stills(h)->ending->time - 95. / 24) < 0.01);
   CHECK(!take(h, 1) && out[0] == 320 && out[1] == 180 && std::abs(out[2] - 1) < 0.05 && std::abs(out[3] - 4) < 0.05);
   std::vector<uint8_t> bgra(320 * 180 * 4);
   nb_stills_copy(h, bgra.data());

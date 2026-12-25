@@ -118,7 +118,7 @@ let cancel = driver.video_stills(
 - 负数按 0 处理。画面结束时或之后的时间都返回最后一张，声音更长时也一样。NaN 和无穷只让这一项返回 `LoadFailed`。
 - 每一项各自报告 `MediaError`。只有声音的文件报告 `UnsupportedFormat` 或 `LoadFailed`。连续 30 秒没有回答时，这一项和剩下的都报告 `Network`。Web 跨域地址未允许匿名 CORS 时报告 `LoadFailed`。
 
-macOS 使用 AVAssetImageGenerator。Linux 使用不含声音的暂停 playbin，缺少 videoflip 插件时不转正，侧放且像素不是正方形的视频得到的画面较小，比例不变。Linux 第一次取关键帧时会先解码最后一段来确定画面在哪里结束，关键帧间隔很长的 4K 视频可能要几秒。Windows 使用静音的 Media Engine，在界面线程读回一张缩好的画面。第一次取画面结束之后的时间时，会在后台从文件中读出最后一张画面的时间，不解码。三个桌面宿主和两种浏览器引擎的测试使用同一段视频，未验证远程地址。
+macOS 使用 AVAssetImageGenerator。Linux 使用不含声音的暂停 playbin，缺少 videoflip 插件时不转正，侧放且像素不是正方形的视频得到的画面较小，比例不变。Linux 第一次取关键帧时会先解码最后一段来确定画面在哪里结束，关键帧间隔很长的 4K 视频可能要几秒。Windows 使用静音的 Media Engine，在界面线程读回一张缩好的画面。打开时先在后台从文件中读出最后一张画面的时间，不解码，最多等 10 秒。三个桌面宿主和两种浏览器引擎的测试使用同一段视频，未验证远程地址。
 
 ## 宿主和资源
 

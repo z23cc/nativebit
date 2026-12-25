@@ -45,6 +45,9 @@ struct Session {
   bool changed = false;
   int64_t writer = 0;
   uint64_t seq = 0;
+#ifdef NB_SCREEN_TEST
+  std::atomic<unsigned> observed{0};
+#endif
   void report(int status) {
     state = status;
     changed = true;
@@ -169,6 +172,7 @@ struct Copier {
 
 int failure() {
   HRESULT hr = winrt::to_hresult().value;
+  if (hr == RO_E_CLOSED) return 4;
   if (hr == E_ACCESSDENIED || hr == HRESULT_FROM_WIN32(ERROR_CANCELLED)) return 6;
   if (hr == E_NOINTERFACE || hr == REGDB_E_CLASSNOTREG) return 9;
   return 12;
@@ -195,11 +199,21 @@ winrt::fire_and_forget capture(Handle c, std::shared_ptr<Run> run, GraphicsCaptu
       run->ended = true;
       run->signal();
     });
-    pool = Direct3D11CaptureFramePool::CreateFreeThreaded(copier->device, format, 3, size);
-    session = pool.CreateCaptureSession(item);
-    session.IsCursorCaptureEnabled(cursor);
-    pool.FrameArrived([run](auto const &, auto const &) { run->signal(); });
-    session.StartCapture();
+    auto start = [&] {
+      pool = Direct3D11CaptureFramePool::CreateFreeThreaded(copier->device, format, 3, size);
+      session = pool.CreateCaptureSession(item);
+      session.IsCursorCaptureEnabled(cursor);
+      pool.FrameArrived([run](auto const &, auto const &) { run->signal(); });
+      session.StartCapture();
+#ifdef NB_SCREEN_TEST
+      std::fprintf(stderr, "WGC started %dx%d\n", size.Width, size.Height);
+#endif
+    };
+    start();
+    auto timestamp = [] {
+      return std::chrono::duration_cast<Span>(std::chrono::steady_clock::now().time_since_epoch());
+    };
+    Span refresh{};
     Pacer pace{Span{10000000 / fps}};
     Span delay = std::chrono::seconds(10);
     Direct3D11CaptureFrame frame{nullptr};
@@ -209,24 +223,50 @@ winrt::fire_and_forget capture(Handle c, std::shared_ptr<Run> run, GraphicsCaptu
       {
         std::lock_guard guard(c->lock);
         if (c->run != run || run->ended) break;
-        if (!ready && c->state == 2) { status = 11; break; }
+        if (!ready && !refresh.count() && c->state == 2) { status = 11; break; }
       }
       // Coalesced events may cover several images. Keep the newest until
       // its deadline, even if the compositor never sends another event.
       for (int i = 0; i < 3; ++i) {
         auto latest = pool.TryGetNextFrame();
         if (!latest) break;
+#ifdef NB_SCREEN_TEST
+        ++c->observed;
+#endif
         if (frame) frame.Close();
         frame = std::move(latest);
       }
-      if (!frame) continue;
-      auto actual = frame.ContentSize();
-      if (actual.Width <= 0 || actual.Height <= 0) { frame.Close(); frame = nullptr; continue; }
+      auto actual = frame ? frame.ContentSize() : SizeInt32{};
+      if (actual.Width <= 0 || actual.Height <= 0) {
+        if (frame) { frame.Close(); frame = nullptr; }
+        if (!refresh.count()) continue;
+        auto remaining = refresh - timestamp();
+        if (remaining.count() > 0) { delay = remaining; continue; }
+        // Recreate discards queued frames. Request one fresh first frame
+        // from the selected item only if the resize ended in silence.
+        refresh = {};
+        session.Close();
+        session = nullptr;
+        pool.Close();
+        pool = nullptr;
+        {
+          std::lock_guard guard(c->lock);
+          if (c->run != run || run->ended) break;
+        }
+        start();
+        continue;
+      }
+      refresh = {};
       if (actual.Width != size.Width || actual.Height != size.Height) {
         frame.Close();
         frame = nullptr;
         size = actual;
         pool.Recreate(copier->device, format, 3, size);
+#ifdef NB_SCREEN_TEST
+        std::fprintf(stderr, "WGC resized pool %dx%d\n", size.Width, size.Height);
+#endif
+        delay = std::chrono::milliseconds(100);
+        refresh = timestamp() + delay;
         pace.due = {};
         continue;
       }
@@ -242,7 +282,7 @@ winrt::fire_and_forget capture(Handle c, std::shared_ptr<Run> run, GraphicsCaptu
         if (!c->writer) continue;
       }
       // MSVC steady_clock uses QueryPerformanceCounter.
-      auto now = std::chrono::duration_cast<Span>(std::chrono::steady_clock::now().time_since_epoch());
+      auto now = timestamp();
       if (auto wait = pace.wait(now); wait.count() > 0) { delay = wait; continue; }
       auto slot = copier->copy(frame, output);
       if (!slot) { delay = std::chrono::milliseconds(1); continue; }
@@ -266,7 +306,7 @@ winrt::fire_and_forget capture(Handle c, std::shared_ptr<Run> run, GraphicsCaptu
   try { if (session) session.Close(); } catch (...) {}
   try { if (pool) pool.Close(); } catch (...) {}
   std::lock_guard guard(c->lock);
-  if (c->run == run) c->stop(status);
+  if (c->run == run) c->stop(run->ended ? 4 : status);
 }
 
 winrt::fire_and_forget pick(Handle c, std::shared_ptr<Run> run, int side, int fps, bool cursor) {

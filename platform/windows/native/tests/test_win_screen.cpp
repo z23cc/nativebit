@@ -1,16 +1,28 @@
+#include <cstdio>
+#define NB_SCREEN_TEST
 #include "../nb_win_screen.cpp"
 #include <windows.graphics.capture.interop.h>
-#include <cstdio>
 #include "../../../common/tests/video_pixels.h"
 
 #define CHECK(expr) do { if (!(expr)) { \
   fprintf(stderr, "WIN_SCREEN_FAIL line=%d %s\n", __LINE__, #expr); exit(1); \
 } } while (0)
 
-static void wait_for(auto ready) {
-  auto until = GetTickCount64() + 15000;
-  while (!ready()) {
-    CHECK(GetTickCount64() < until);
+using ScreenClock = std::chrono::steady_clock;
+
+static void wait_for(int64_t h, const char *phase, auto ready,
+                     ScreenClock::time_point until = ScreenClock::now() + std::chrono::seconds(15)) {
+  for (;;) {
+    bool done = ready();
+    if (ScreenClock::now() >= until) {
+      auto &c = screen::get(h);
+      std::lock_guard guard(c.lock);
+      fprintf(stderr, "WIN_SCREEN_FAIL %s state=%d size=%dx%d frames=%u offers=%llu writer=%d\n",
+              phase, c.state, c.w, c.h, c.observed.load(), static_cast<unsigned long long>(c.seq),
+              int(c.writer != 0));
+      exit(1);
+    }
+    if (done) return;
     MSG msg{};
     while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
       TranslateMessage(&msg);
@@ -67,7 +79,7 @@ static void repaint(HWND window, COLORREF color) {
   GdiFlush();
 }
 
-static void concurrent_frames(HWND window, int64_t app, int64_t writer) {
+static void concurrent_frames(HWND window, int64_t app, int64_t h, int64_t writer) {
   uint32_t own[2], shared[2];
   CHECK(nb_host_surface_create(app, 320, 180, NB_SURFACE_STORAGE_SHARED, own));
   CHECK(nb_host_surface_create(app, 320, 180, NB_SURFACE_STORAGE_SHARED, shared));
@@ -77,7 +89,7 @@ static void concurrent_frames(HWND window, int64_t app, int64_t writer) {
   CHECK(nb_host_surface_upload_bgra8(app, own[0], own[1], reinterpret_cast<const uint8_t *>(pixels.data()),
                                     320 * 180 * 4, 320, 180, 1280));
   auto place = [&] { return nb_frames_poll(writer) && nb_frames_place(writer, shared[0], shared[1]); };
-  wait_for(place);
+  wait_for(h, "first picture", place);
   const int red[][5] = {{40, 40, 255, 0, 0}, {260, 120, 0, 0, 255}};
   CHECK(check_video_pixels(app, shared, red, 2));
   int received = 0;
@@ -95,11 +107,28 @@ static void concurrent_frames(HWND window, int64_t app, int64_t writer) {
   Sleep(5);
   repaint(window, RGB(0, 255, 0));
   const int green[][5] = {{40, 40, 0, 255, 0}, {260, 120, 0, 0, 255}};
-  wait_for([&] { return place() && check_video_pixels(app, shared, green, 2); });
+  wait_for(h, "quiet picture", [&] { return place() && check_video_pixels(app, shared, green, 2); });
   CHECK(video_pixels(app, own));
   nb_host_surface_destroy(app, shared[0], shared[1]);
   nb_host_surface_destroy(app, own[0], own[1]);
   puts("WIN_SCREEN_SCALE_AND_QUIET_PASS");
+}
+
+static int64_t resized_picture(int64_t app, int64_t h, int64_t previous, int width, int height,
+                               ScreenClock::time_point until) {
+  nb_frames_close(previous);
+  auto writer = nb_frames_new(app, width, height);
+  CHECK(writer);
+  uint32_t shared[2];
+  CHECK(nb_host_surface_create(app, width, height, NB_SURFACE_STORAGE_SHARED, shared));
+  nb_screen_attach(h, writer);
+  wait_for(h, "resized picture", [&] {
+    return nb_frames_poll(writer) && nb_frames_place(writer, shared[0], shared[1]);
+  }, until);
+  const int pixels[][5] = {{40, 40, 0, 255, 0}, {260, 120, 0, 0, 255}};
+  CHECK(check_video_pixels(app, shared, pixels, 2));
+  nb_host_surface_destroy(app, shared[0], shared[1]);
+  return writer;
 }
 
 int main() {
@@ -122,6 +151,7 @@ int main() {
   if (screen::GraphicsCaptureSession::IsSupported()) {
     // Only this test can supply an item. Its only source is its own window.
     WNDCLASSW cls{};
+    cls.style = CS_HREDRAW | CS_VREDRAW;
     cls.lpfnWndProc = paint;
     cls.hInstance = GetModuleHandleW(nullptr);
     cls.lpszClassName = L"NativeBitScreenTest";
@@ -135,18 +165,29 @@ int main() {
     winrt::check_hresult(interop->CreateForWindow(window, winrt::guid_of<GraphicsCaptureItem>(), winrt::put_abi(item)));
     c->run = std::make_shared<screen::Run>();
     screen::capture(c, c->run, item, 320, 10, false);
-    wait_for([&]{ return nb_screen_read(h, 0) != 2; });
+    wait_for(h, "initial size", [&]{ return nb_screen_read(h, 0) != 2; });
     fprintf(stderr, "WGC state=%d\n", nb_screen_read(h, 0));
     CHECK(nb_screen_read(h, 0) == 3 && nb_screen_read(h, 1) == 320);
     auto writer = nb_frames_new(app, 320, nb_screen_read(h, 2));
     CHECK(writer);
     nb_screen_attach(h, writer);
-    concurrent_frames(window, app, writer);
+    concurrent_frames(window, app, h, writer);
+    auto until = ScreenClock::now() + std::chrono::milliseconds(500);
     CHECK(MoveWindow(window, 0, 0, 240, 480, TRUE));
-    wait_for([&]{ return nb_screen_read(h, 0) == 3 && nb_screen_read(h, 2) == 320; });
-    nb_frames_close(writer);
+    wait_for(h, "portrait size", [&] {
+      return nb_screen_read(h, 0) == 3 && nb_screen_read(h, 2) == 320 && nb_screen_read(h, 1) == 160;
+    }, until);
+    writer = resized_picture(app, h, writer, 160, 320, until);
+    until = ScreenClock::now() + std::chrono::milliseconds(500);
+    CHECK(MoveWindow(window, 0, 0, 960, 540, TRUE));
+    wait_for(h, "landscape size", [&] {
+      return nb_screen_read(h, 0) == 3 && nb_screen_read(h, 1) == 320 && nb_screen_read(h, 2) == 180;
+    }, until);
+    writer = resized_picture(app, h, writer, 320, 180, until);
+    puts("WIN_SCREEN_RESIZE_PASS");
     CHECK(DestroyWindow(window));
-    wait_for([&]{ return nb_screen_read(h, 0) == 4; });
+    wait_for(h, "item closed", [&]{ return nb_screen_read(h, 0) == 4; });
+    nb_frames_close(writer);
     puts("WIN_SCREEN_WINDOW_PASS");
   } else {
     puts("GraphicsCaptureSession unsupported on this desktop");

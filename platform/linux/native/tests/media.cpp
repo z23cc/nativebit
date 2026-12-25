@@ -146,9 +146,9 @@ static void panel(){
       if(f.path().filename().string().find("nativebit-cover-")==0)return f.path().string();
     return std::string();
   };
-  auto publish=[](int mode){
+  auto publish=[](int mode,double at=0){
     uint16_t title[]={'t'};uint8_t bytes[]={1,2};
-    return nb_panel_send(0,mode,title,1,title,1,bytes,2,1,0,5,0);
+    return nb_panel_send(0,mode,title,1,title,1,bytes,2,1,at,5,0);
   };
   assert(publish(2)&128);
   auto first=image();struct stat st{};
@@ -156,14 +156,29 @@ static void panel(){
   publish(2);
   assert(!image().empty()&&image()!=first&&access(first.c_str(),F_OK));
   auto *bus=g_bus_get_sync(G_BUS_TYPE_SESSION,nullptr,nullptr);
-  bool done=false;
-  g_dbus_connection_call(bus,g_dbus_connection_get_unique_name(bus),"/org/mpris/MediaPlayer2",
-    "org.mpris.MediaPlayer2.Player","Play",nullptr,nullptr,G_DBUS_CALL_FLAGS_NONE,3000,nullptr,
-    [](GObject *o,GAsyncResult *r,void *d){
-      auto v=g_dbus_connection_call_finish(G_DBUS_CONNECTION(o),r,nullptr);
-      assert(v);g_variant_unref(v);*static_cast<bool*>(d)=true;
-    },&done);
-  wait([&]{return done;});assert(nb_panel_poll()==-1);
+  auto call=[&](const char *iface,const char *method){
+    bool done=false;
+    g_dbus_connection_call(bus,g_dbus_connection_get_unique_name(bus),"/org/mpris/MediaPlayer2",
+      iface,method,nullptr,nullptr,G_DBUS_CALL_FLAGS_NONE,3000,nullptr,
+      [](GObject *o,GAsyncResult *r,void *d){
+        auto v=g_dbus_connection_call_finish(G_DBUS_CONNECTION(o),r,nullptr);
+        assert(v);g_variant_unref(v);*static_cast<bool*>(d)=true;
+      },&done);
+    wait([&]{return done;});
+  };
+  call("org.mpris.MediaPlayer2.Player","Play");assert(nb_panel_poll()==-1);
+  // A player has to have these, and here they do nothing.
+  call("org.mpris.MediaPlayer2","Raise");call("org.mpris.MediaPlayer2","Quit");assert(nb_panel_poll()==-64);
+  std::vector<gint64> jumps;
+  auto heard=g_dbus_connection_signal_subscribe(bus,nullptr,"org.mpris.MediaPlayer2.Player","Seeked",
+    "/org/mpris/MediaPlayer2",nullptr,G_DBUS_SIGNAL_FLAGS_NONE,
+    [](GDBusConnection*,const char*,const char*,const char*,const char*,GVariant *v,void *d){
+      gint64 at;g_variant_get(v,"(x)",&at);static_cast<std::vector<gint64>*>(d)->push_back(at);
+    },&jumps,nullptr);
+  publish(1,0.5);publish(1,3);publish(1,3);publish(1,1);
+  wait([&]{return jumps.size()>=2;});
+  assert((jumps==std::vector<gint64>{3000000,1000000}));
+  g_dbus_connection_signal_unsubscribe(bus,heard);
   publish(0);assert(image().empty());g_object_unref(bus);
 }
 extern "C" void test_devices();

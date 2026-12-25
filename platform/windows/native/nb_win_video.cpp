@@ -530,16 +530,19 @@ extern "C" int32_t nb_stills_poll(int64_t h, double *out) {
   if (error) return error;
   if (v->engine->GetReadyState() < MF_MEDIA_ENGINE_READY_HAVE_CURRENT_DATA) return -1;
   if (!v->engine->HasVideo()) return 1;
-  if (v->request != v->completed) {
-    // The engine has no new picture for a time inside the last one or behind the end.
-    if (v->in_flight != v->request || !v->events->seeked || v->engine->IsSeeking()) return -1;
+  // The picture of a seek carries the time that was asked. The one of the key frame before it can
+  // come first, and none comes for a time inside the picture in hand or behind the last one.
+  const bool arrived = v->pts >= 0 && std::abs(double(v->pts) / 1e7 - v->seeking_to) < 0.1;
+  if (v->request != v->completed || !arrived) {
+    if (v->request != v->completed &&
+        (v->in_flight != v->request || !v->events->seeked || v->engine->IsSeeking())) return -1;
     if (!s->since) s->since = GetTickCount64();
     if (GetTickCount64() - s->since < 500) return -1;
     v->completed = v->request;
     v->in_flight = 0;
   }
   if (!(now[0] > 0 && now[1] > 0)) return 5;
-  if (!v->frame) {
+  if (!v->frame || !arrived) {
     if (!s->ending) {
       s->ending = std::make_shared<Ending>();
       std::thread(find_ending, s->ending, v->url, v->platform).detach();

@@ -150,7 +150,14 @@ static void pictures(int64_t app) {
     const int first = stills(h)->player->request + 1;
     const ULONGLONG since = GetTickCount64();
     nb_stills_ask(h, t);
-    for (int i = 0; i < 1000 && (error = nb_stills_poll(h, out)) < 0; ++i) Sleep(10);
+    LONGLONG pts = -1;
+    for (int i = 0; i < 1000 && (error = nb_stills_poll(h, out)) < 0; ++i) {
+      if (stills(h)->player->pts != pts) {
+        pts = stills(h)->player->pts;
+        fprintf(stderr, "  picture %.4f after %llu ms\n", double(pts) / 1e7, GetTickCount64() - since);
+      }
+      Sleep(10);
+    }
     fprintf(stderr, "still at %.2f: error %d, %.0fx%.0f at %.4f of %.3f, %d seeks in %llu ms, last %.4f\n", t, error, out[0],
             out[1], out[2], out[3], stills(h)->player->request - first + 1, GetTickCount64() - since,
             stills(h)->ending ? stills(h)->ending->time : -2);
@@ -188,13 +195,15 @@ static void pictures(int64_t app) {
     uint8_t dot[8]{};
     nb_stills_copy(h, dot);
     CHECK(dot[2] > 180 && dot[0] < 80 && dot[3] == 255 && std::abs(out[2] - 23. / 24) < 0.01);
-    CHECK(!take(h, 0.5) && std::abs(out[2] - 0.5) < 0.05);
-    nb_stills_copy(h, dot);
-    CHECK(dot[2] < 80);
-    // Between the last picture and the end of the file, with another picture in hand.
-    CHECK(!take(h, 1.05));
-    nb_stills_copy(h, dot);
-    CHECK(dot[2] > 180);
+    // Back and forth, also to a time between the last picture and the end of the file.
+    for (int i = 0; i < 9; ++i) {
+      CHECK(!take(h, i * 0.1) && std::abs(out[2] - i * 0.1) < 0.05);
+      nb_stills_copy(h, dot);
+      CHECK(dot[2] < 80);
+      CHECK(!take(h, 1 + i * 0.1));
+      nb_stills_copy(h, dot);
+      CHECK(dot[2] > 180);
+    }
     nb_stills_close(h);
   }
   h = nb_stills_open(app, path, int32_t(m), 8192, 0);

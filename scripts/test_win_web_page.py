@@ -238,8 +238,14 @@ def main():
                     time.sleep(1)
                     left=sorted(str(p.relative_to(folder)) for p in folder.rglob("*"))
                     print("LEFT",mode,left,"DOWNLOADS",sorted(p.name for p in (Path.home()/"Downloads").glob("*")),flush=True)
-                    if any(("nbpart" in p or "crdownload" in p) and not p.endswith("late.nbpart") for p in left):
+                    # Two files of somebody else, which must stay.
+                    theirs={str(Path("file-places")/name) for name in ("late.nbpart","old.nbpart")}
+                    if any(("nbpart" in p or "crdownload" in p) and p not in theirs for p in left):
                         failures.append(mode+" left a part")
+            # In the profile of the application, where a kept answer would hold for the next run.
+            for i in range(2):
+                if b"PERMISSION 7" not in check("file-again",flags):
+                    failures.append(f"file-again {i}")
         assert not failures,failures
         # The bytes of a link that asks for a download are on their way before WebView2 tells anyone.
         assert not [x for x in hits if x.startswith("/d/NO-page")],hits

@@ -15,7 +15,8 @@ fn mock_page(
       give_up: _ => (),
     },
     mount: (_, _) => true,
-    command: _ => true,
+    // No file of a mock is ever in its place.
+    command: cmd => !(cmd is Drop(_)),
     close: () => (),
   }
   let p = WebPage::new(sc, port, allow~, messages~).unwrap()

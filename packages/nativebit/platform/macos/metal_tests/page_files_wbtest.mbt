@@ -234,6 +234,52 @@ test "a place is taken only when the application says so" {
 }
 
 ///|
+test "a file that has its place is done when the page is told to give it up" {
+  for close in [false, true] {
+    with_files("told \{close}", (j, folder, got) => {
+      let key = "told\{@macos_host.host_now_ns()}"
+      let half = j.fetch(got, "/d/pieces?\{key}")
+      assert_true(half.save(folder + "/half"))
+      j.until("half", () => half.state.peek() is Running(n) && n >= 100000L)
+      let file = j.fetch(got, "/d/name?0")
+      let path = folder + "/old"
+      page_file(3, path) |> ignore
+      assert_true(file.save(path, overwrite=true))
+      for _ in 0..<500 {
+        if page_file(1, path) == "new" {
+          break
+        }
+        nb_page_probe(17) |> ignore
+      }
+      assert_eq(page_file(1, path), "new")
+      // The event of its end has not come yet.
+      assert_true(file.state.peek() is Running(_))
+      if close {
+        j.page.close()
+      } else {
+        file.cancel()
+        half.cancel()
+      }
+      assert_eq(file.state.peek(), Done)
+      assert_eq(half.state.peek(), Failed(Cancelled))
+      j.pump(50)
+      assert_eq(page_file(0, folder), "old")
+      assert_eq(page_file(1, path), "new")
+    })
+  }
+}
+
+///|
+test "a name with the word attachment is still a page" {
+  with_files("inline", (j, _, got) => {
+    // The word may be in capitals and end before a space.
+    j.fetch(got, "/inline-?ATTACHMENT%20").cancel()
+    j.go(j.a + "/inline-attachment")
+    assert_eq(got.length(), 1)
+  })
+}
+
+///|
 test "a page has four downloads at most" {
   with_files("four", (j, folder, got) => {
     let files = Array::makei(4, i => j.fetch(got, "/d/name?0&\{i}"))

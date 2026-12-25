@@ -38,6 +38,7 @@ page.load("https://example.org/help") |> ignore
 | `downloads` | 用 `on_download` 接收下载 | 同 macOS | 不支持，沙箱拦下所有下载 |
 
 - `scripts=false` 只关闭网页和子框架自己的脚本，地址核对、遮挡和读屏照常工作。没有脚本就没有消息通道，所以不能与 `messages=true` 同时使用。
+- 自己实现 `WebPort` 或穷尽匹配的应用要跟着改：`WebPage::options` 改为 `switches`，`WebCommand` 新增 `Save` 和 `Drop`（文件已在正式位置时 `Drop` 才返回 `true`），`WebCapabilities` 新增表中最后三个字段。
 - 轻扫默认关闭。开启后它算页面自己的后退或前进，按 `History` 询问 `allow`，被拒绝时留在原页。应用自己的加载还没开始时，轻扫不会取消它。
 
 ## 开启远程页面前
@@ -90,6 +91,7 @@ let page = @signal.WebPage::new(
 - `save` 要求绝对路径。相对路径、文件夹和已存在的文件都返回 `false`，这时可以换个路径再试。保存面板已经问过用户是否替换，所以示例传 `overwrite=true`。
 - `file.state` 依次为 `Asking`、`Running(已收到的字节数)`，最后是 `Done` 或 `Failed(原因)`。内容先写进同一文件夹里以 `.nbpart` 结尾的临时项，收完才改成正式的名字。失败、取消、关闭页面或窗口都会删除它，不会动别人的同名文件。应用崩溃时它可能留下。应用答复之前，WebView2 把已到的内容放在它自己的数据目录里，不碰用户的“下载”文件夹。
 - 每个页面最多同时有 4 个下载，还没答复的也算在内。用不到的文件请调用 `cancel()`，否则会一直占着名额。
+- `cancel()` 或关闭页面时，文件若已放到正式位置就会保留，状态是 `Done`。
 - 保存的文件带有系统的“来自互联网”标记。macOS 同时记下来源地址，私密会话也一样。Windows 的标记由 WebView2 写入，私密会话不记来源地址。不支持这种标记的磁盘上照常保存，但没有标记。
 
 ## 离线报告

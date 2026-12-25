@@ -100,9 +100,12 @@ void NbWeb::download(ICoreWebView2DownloadStartingEventArgs* a) {
     return;
   }
   // The address of a main document has its permission already.
-  auto known=std::find(reported.begin(),reported.end(),address(file->url));
-  const bool asked=known!=reported.end();
+  const W at=address(file->url);
+  auto known=std::find(reported.begin(),reported.end(),at);
+  bool asked=known!=reported.end();
   if (asked) reported.erase(known);
+  // It ended without a status, and this comes before its answer.
+  if (!asked && !late.empty() && at==late) { asked=true; late.clear(); error=3; changed(); }
   EventRegistrationToken t{};
   auto weak=weak_from_this();
   auto moved=nb_handler<ICoreWebView2BytesReceivedChangedEventHandler>([weak,file](ICoreWebView2DownloadOperation* op,IUnknown*) {
@@ -161,10 +164,11 @@ bool NbWeb::command_file(int op,int n,bool flag,const W& text) {
   auto file=*at;
   if (op==12) return file->save(text,flag);
   if (op==11 && flag && file->phase==NbWebFile::Question) { file->phase=NbWebFile::Offer; file->told=false; return true; }
+  const bool placed=file->phase==NbWebFile::Over && !file->end;
   downloads.erase(at);
   drop(*file);
   if (op==11) { error=1; changed(); }
-  return true;
+  return op==11 || placed;
 }
 int NbWeb::next_file(int* m,char* buf) {
   for (size_t i=0;i<downloads.size();++i) {

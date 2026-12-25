@@ -211,7 +211,8 @@ pub fn NativeWindow::web_port(
         Reload => native.send(6)
         Stop => native.send(7)
         Save(n, text, over) => native.send(12, n~, text~, serial=over.to_int())
-        Drop(n) => native.send(13, n~)
+        // The page can be closing here, and hears nothing more.
+        Drop(n) => return native.send(13, n~)
       }
       if self.views is Some(v) && v.pages.get(instance.val) is Some(drain) {
         drain(false)

@@ -227,10 +227,7 @@ HRESULT NbWeb::policy() {
       // DownloadStarting comes later, up to 125 ms in a trace, and can meet the next page.
       bool file=e==COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED && http/100==2 && http!=204 && http!=205;
       if (match && !http && e==COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED) p->late=address(p->pending.url);
-      if (file) {
-        if (p->reported.size()>7) p->reported.erase(p->reported.begin());
-        p->reported.push_back(address(p->pending.url));
-      }
+      if (file) p->report(address(p->pending.url));
       p->act(p->complete(id,e==COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED ? 6 :
         http==204 || http==205 ? 7 : file ? 3 : 5));
     }
@@ -251,7 +248,10 @@ HRESULT NbWeb::policy() {
         FAILED(a->get_Response(&res)) || FAILED(res->get_StatusCode(&code))) return S_OK;
     if (p->pending.id) { p->pending.http=code; return S_OK; }
     p->late.clear();
-    if (p->error==5 && (code==204 || code==205)) { p->error=7; p->changed(); }
+    if (code/100!=2) return S_OK;
+    const bool none=code==204 || code==205;
+    if (!none) p->report(want);
+    if (p->error==5) { p->error=none ? 7 : 3; p->changed(); }
   );
   ON(SourceChanged,
     BOOL fresh=TRUE; a->get_IsNewDocument(&fresh);
@@ -275,7 +275,10 @@ HRESULT NbWeb::policy() {
     COREWEBVIEW2_PERMISSION_KIND k{};
     a->get_PermissionKind(&k);
     // The second download without a click. The app is asked about each one.
-    const bool ok=(p->options&16) && k==COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS;
+    // The profile must not keep the answer: other pages and later runs share it.
+    ComPtr<ICoreWebView2PermissionRequestedEventArgs3> once;
+    const bool ok=SUCCEEDED(a->QueryInterface(IID_PPV_ARGS(&once))) && SUCCEEDED(once->put_SavesInProfile(FALSE)) &&
+      (p->options&16) && k==COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS;
     a->put_State(ok ? COREWEBVIEW2_PERMISSION_STATE_ALLOW : COREWEBVIEW2_PERMISSION_STATE_DENY);
   );
   ON(ScreenCaptureStarting,a->put_Cancel(TRUE));

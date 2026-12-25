@@ -398,8 +398,9 @@ static BOOL fragment(NSString *from, NSString *to) {
 - (void)webView:(WKWebView *)web decidePolicyForNavigationResponse:(WKNavigationResponse *)response
     decisionHandler:(void (^)(WKNavigationResponsePolicy))handler {
   NSHTTPURLResponse *http = [response.response isKindOfClass:NSHTTPURLResponse.class] ? (id)response.response : nil;
-  NSString *disposition = [http valueForHTTPHeaderField:@"Content-Disposition"];
-  if (_closed || !response.canShowMIMEType || [disposition.lowercaseString containsString:@"attachment"] ||
+  NSString *disposition = [[http valueForHTTPHeaderField:@"Content-Disposition"] componentsSeparatedByString:@";"].firstObject;
+  disposition = [disposition.lowercaseString stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+  if (_closed || !response.canShowMIMEType || [disposition isEqualToString:@"attachment"] ||
       http.statusCode == 204 || http.statusCode == 205) {
     End why = http.statusCode == 204 || http.statusCode == 205 ? NoContent : Download;
     BOOL take = !_closed && why == Download && ![self waiting] && _files.room;

@@ -59,7 +59,7 @@ fn check() -> Unit raise {
   let page = @signal.WebPage::new(
     sc,
     port,
-    private_mode=true,
+    private_mode=mode != "file-again",
     scripts=mode != "still",
     swipe=mode == "swipe",
     // Random steps meet downloads too, with a handler and without one.

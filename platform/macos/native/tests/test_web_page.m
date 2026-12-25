@@ -107,6 +107,8 @@ int32_t nb_page_probe(int32_t op) {
         task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &size);
         return (int32_t)(info.phys_footprint >> 20);
       }
+      // WebKit goes on and the application hears nothing yet.
+      case 17: [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]]; return 0;
       // WebKit slows an offscreen page down, which would hide a flood.
       case 8: probe.configuration.preferences.inactiveSchedulingPolicy = WKInactiveSchedulingPolicyNone; return 0;
       case 9: return falseAddresses;

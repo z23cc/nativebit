@@ -22,6 +22,7 @@ pub struct WebDownload {
   priv now : Signal[WebDownloadState]
   // Ends with the last state and not with the page: a computed value stops with its scope.
   priv scope : Scope
+  priv files : Map[Int32, WebDownload]
   priv command : (WebCommand) -> Bool
 }
 
@@ -44,17 +45,19 @@ pub fn WebDownload::save(
 }
 
 ///|
-/// Before or after `save`. What is written so far is deleted.
+/// Before or after `save`. What is written so far is deleted. A file that has
+/// its place already stays there, and the download is `Done`.
 pub fn WebDownload::cancel(self : WebDownload) -> Unit {
   if self.now.peek() is (Asking | Running(_)) {
-    self.finish(Failed(Cancelled))
-    (self.command)(Drop(self.id)) |> ignore
+    let placed = (self.command)(Drop(self.id))
+    self.finish(if placed { Done } else { Failed(Cancelled) })
   }
 }
 
 ///|
 fn WebDownload::finish(self : WebDownload, state : WebDownloadState) -> Unit {
   guard self.now.peek() is (Asking | Running(_)) else { return }
+  self.files.remove(self.id)
   self.now.set(state)
   self.state.peek() |> ignore
   self.scope.dispose()
@@ -95,6 +98,7 @@ pub fn WebPage::offer(
     id,
     now,
     scope,
+    files: self.files,
     command: self.port.command,
   }
   self.files[id] = file
@@ -110,7 +114,6 @@ pub fn WebPage::advance(
 ) -> Unit {
   guard self.live && self.files.get(id) is Some(file) else { return }
   if state is (Done | Failed(_)) {
-    self.files.remove(id)
     file.finish(state)
   } else if file.now.peek() is Running(_) {
     file.now.set_if_changed(state) |> ignore

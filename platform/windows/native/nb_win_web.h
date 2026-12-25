@@ -87,6 +87,10 @@ struct NbWeb final : NbViewContent, NbWebState, std::enable_shared_from_this<NbW
   int parting=0; // Cancelled downloads that WebView2 has not let go of.
   uint64_t until=0;
   W late; // Ended without a status, which can still come.
+  void report(const W& at) {
+    if (reported.size()>7) reported.erase(reported.begin());
+    reported.push_back(at);
+  }
   void download(ICoreWebView2DownloadStartingEventArgs*);
   void drop(NbWebFile&);
   bool command_file(int,int,bool,const W&);

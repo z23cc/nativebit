@@ -281,6 +281,13 @@ fn files(f : Files, mode : String) -> Unit raise {
         f.same(name, page_file(1, "\{folder}\\\{name}"), "old")
       }
     }
+    // The second download without a click makes WebView2 ask for a permission.
+    "file-again" =>
+      for i in 1..<3 {
+        link("/d/plain?again\{i}")
+        (f.wait)("again \{i}", () => f.got.length() == i)
+        f.got[i - 1].cancel()
+      }
     "file-four" => {
       let files = Array::makei(4, i => f.fetch("/d/name?0&\{i}"))
       (f.go)(f.base + "/one")

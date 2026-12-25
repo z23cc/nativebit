@@ -204,6 +204,8 @@ struct ICoreWebView2NavigationStartingEventHandler;
 struct ICoreWebView2NewWindowRequestedEventArgs;
 struct ICoreWebView2NewWindowRequestedEventHandler;
 struct ICoreWebView2PermissionRequestedEventArgs;
+struct ICoreWebView2PermissionRequestedEventArgs2;
+struct ICoreWebView2PermissionRequestedEventArgs3;
 struct ICoreWebView2PermissionRequestedEventHandler;
 struct ICoreWebView2PointerInfo;
 struct ICoreWebView2ProcessFailedEventArgs;
@@ -989,6 +991,20 @@ MIDL_INTERFACE("973ae2ef-ff18-4894-8fb2-3c758f046810") ICoreWebView2PermissionRe
 };
 #ifdef __MINGW32__
 __CRT_UUID_DECL(ICoreWebView2PermissionRequestedEventArgs, 0x973ae2ef, 0xff18, 0x4894, 0x8f, 0xb2, 0x3c, 0x75, 0x8f, 0x04, 0x68, 0x10)
+#endif
+MIDL_INTERFACE("74d7127f-9de6-4200-8734-42d6fb4ff741") ICoreWebView2PermissionRequestedEventArgs2 : public ICoreWebView2PermissionRequestedEventArgs {
+  virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2PermissionRequestedEventArgs2_0() = 0;
+  virtual HRESULT STDMETHODCALLTYPE put_Handled(BOOL value) = 0;
+};
+#ifdef __MINGW32__
+__CRT_UUID_DECL(ICoreWebView2PermissionRequestedEventArgs2, 0x74d7127f, 0x9de6, 0x4200, 0x87, 0x34, 0x42, 0xd6, 0xfb, 0x4f, 0xf7, 0x41)
+#endif
+MIDL_INTERFACE("e61670bc-3dce-4177-86d2-c629ae3cb6ac") ICoreWebView2PermissionRequestedEventArgs3 : public ICoreWebView2PermissionRequestedEventArgs2 {
+  virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2PermissionRequestedEventArgs3_0() = 0;
+  virtual HRESULT STDMETHODCALLTYPE put_SavesInProfile(BOOL value) = 0;
+};
+#ifdef __MINGW32__
+__CRT_UUID_DECL(ICoreWebView2PermissionRequestedEventArgs3, 0xe61670bc, 0x3dce, 0x4177, 0x86, 0xd2, 0xc6, 0x29, 0xae, 0x3c, 0xb6, 0xac)
 #endif
 MIDL_INTERFACE("e6995887-d10d-4f5d-9359-4ce46e4f96b9") ICoreWebView2PointerInfo : public IUnknown {
   virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2PointerInfo_0() = 0;

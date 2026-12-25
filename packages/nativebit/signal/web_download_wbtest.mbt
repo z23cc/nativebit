@@ -67,7 +67,7 @@ test "a download has one place, one end and none after the page" {
         }
         Drop(id) => {
           sent.push("drop \{id}")
-          true
+          false
         }
         _ => true
       }
@@ -118,7 +118,6 @@ test "a download has one place, one end and none after the page" {
   assert_eq(state.peek(), Done)
   got[1].cancel()
   got[1].cancel()
-  page.advance(2, Done)
   assert_false(got[1].save("/c"))
   assert_eq(got[1].state.peek(), Failed(Cancelled))
   page.advance(3, Failed(LoadFailed))
@@ -132,7 +131,7 @@ test "a download has one place, one end and none after the page" {
   assert_false(got[3].save("/e"))
   page.offer(9, "https://a.example/ok", "a", None)
   assert_eq(got.length(), 4)
-  assert_eq(sent, [])
+  assert_eq(sent, ["drop 4"])
   // The application can keep the download longer than the page.
   sc.dispose()
   assert_eq(got[3].state.peek(), Failed(Cancelled))
@@ -184,4 +183,35 @@ test "a download that is unmounted with its page says so to whoever watches it" 
   assert_eq(got[1].state.peek(), Done)
   assert_eq(seen.last(), Some(Failed(Cancelled)))
   assert_eq(graph.live_scopes, scopes - 2)
+}
+
+///|
+test "a cancelled download is forgotten, and one in its place is done" {
+  let sc = Scope::root(Graph::new())
+  defer sc.dispose()
+  let got : Array[WebDownload] = []
+  // The host has the file in its place, and its event is still on the way.
+  let port = {
+    ..mock_page(sc).port,
+    command: cmd => cmd is (Save(_, _, _) | Drop(1 | 2)),
+  }
+  let page = WebPage::new(sc, port, on_download=d => got.push(d)).unwrap()
+  page.live = true
+  for i in 1..<104 {
+    page.offer(i, "https://a.example/ok", "a", None)
+  }
+  for file in got[:3] {
+    assert_true(file.save("/a"))
+  }
+  got[0].cancel()
+  assert_eq(got[0].state.peek(), Done)
+  for file in got[3:] {
+    file.cancel()
+    assert_eq(file.state.peek(), Failed(Cancelled))
+  }
+  assert_eq(page.files.length(), 2)
+  page.close()
+  assert_eq(got[1].state.peek(), Done)
+  assert_eq(got[2].state.peek(), Failed(Cancelled))
+  assert_eq(page.files.length(), 0)
 }

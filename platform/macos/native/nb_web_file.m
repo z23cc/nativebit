@@ -125,7 +125,12 @@
     (__bridge id)kLSQuarantineDataURLKey: [NSURL URLWithString:_url],
   } forKey:NSURLQuarantinePropertiesKey error:nil];
   int failed = _overwrite ? rename(part, target) : renamex_np(part, target, RENAME_EXCL);
-  if (failed && errno == ENOTSUP && access(target, F_OK)) failed = rename(part, target);
+  if (failed && !_overwrite && errno == ENOTSUP) {
+    // This volume cannot do that in one step. An empty file of our own keeps the name.
+    int own = open(target, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+    if (own >= 0) { close(own); failed = rename(part, target); }
+    if (own >= 0 && failed) unlink(target);
+  }
   _bytes = info.st_size;
   [self finish:failed ? LoadFailed : NoError];
 }
@@ -199,7 +204,7 @@
   if (op == 12) return [file save:path overwrite:flag];
   [file stop];
   [_list removeObjectAtIndex:i];
-  return YES;
+  return file.end == NoError;
 }
 - (void)close {
   NSArray *questions = [_questions copy], *list = [_list copy];

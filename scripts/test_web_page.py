@@ -133,6 +133,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send_error(404)
             data = p.read_bytes()
         self.send_response(200)
+        if path.startswith("/inline-"):
+            kind = path.partition("?")[2].replace("%20", " ") or "inline"
+            self.send_header("Content-Disposition", kind + '; filename="attachment.html"')
         if path == "/attachment":
             self.send_header("Content-Disposition", "attachment")
         if path != "/talk":

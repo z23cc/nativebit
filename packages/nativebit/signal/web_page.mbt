@@ -89,6 +89,7 @@ pub(all) enum WebCommand {
   Stop
   /// Write the download with this number to a path, over a file that is there or not.
   Save(Int32, String, Bool)
+  /// Give a download up. True only if its file is in its place already.
   Drop(Int32)
 }
 
@@ -494,10 +495,9 @@ pub fn WebPage::close(self : WebPage) -> Unit {
     })
   }
   self.queue.clear()
-  for _, file in self.files {
-    file.finish(Failed(Cancelled))
+  for file in self.files.values().to_array() {
+    file.cancel()
   }
-  self.files.clear()
   (self.port.close)()
 }
 

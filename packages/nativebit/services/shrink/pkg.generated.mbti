@@ -1,0 +1,45 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit/services/shrink"
+
+import {
+  "moonbitlang/core/debug",
+  "z23cc/nativebit/engine",
+  "z23cc/nativebit/signal",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum Encoding {
+  Jpeg(Int32)
+  Png
+}
+
+#derive(Eq)
+pub struct Picture {
+  bytes : Bytes
+  width_px : Int32
+  height_px : Int32
+}
+
+type Port
+pub fn Port::new((Request, (Result[Bytes, @engine.ImageError]) -> Unit) -> () -> Unit) -> Self
+pub fn Port::shrink(Self, @signal.Scope, Bytes, (Result[Picture, @engine.ImageError]) -> Unit, max_side~ : Int32, encoding? : Encoding, max_pixels? : Int64) -> () -> Unit
+
+pub struct Request {
+  bytes : Bytes
+  mime : String
+  max_side : Int32
+  quality : Int32
+  max_pixels : Int64
+}
+
+// Type aliases
+pub type Answer = (Result[Bytes, @engine.ImageError]) -> Unit
+
+pub type Start = (Request, (Result[Bytes, @engine.ImageError]) -> Unit) -> () -> Unit
+
+// Traits

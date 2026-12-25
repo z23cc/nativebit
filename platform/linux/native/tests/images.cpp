@@ -127,6 +127,48 @@ int main() {
     nb_host_image_decode(app,pending,0,16);
     if (i%2) nb_host_image_close(app,pending);
   }
+  // The eight ways a camera is held. Stored 16 by 32: red below, blue above.
+  auto shrink=[&](const std::vector<uint8_t> &file,int side,int quality,int64_t most=1000000) {
+    uint8_t *out=nullptr;
+    int info[3]{};
+    int code=nb_host_image_shrink(file.data(),file.size(),side,quality,most,&out,info);
+    std::vector<uint8_t> made(out,out+info[0]);
+    nb_host_image_shrink_free(out);
+    assert((code==NB_IMAGE_READY)==!made.empty());
+    wh[0]=info[1];
+    wh[1]=info[2];
+    return std::pair(code,made);
+  };
+  const int red[8][2]={{4,12},{4,12},{4,3},{4,3},{12,4},{3,4},{3,4},{12,4}};
+  for (int turn=0;turn<8;turn++) {
+    auto file=kTurnedJpeg;
+    file.at(49)=turn+1;
+    auto [code,made]=shrink(file,16,85);
+    assert(code==NB_IMAGE_READY);
+    int id=open(made);
+    assert(decode(id)==NB_IMAGE_READY && wh[0]==(turn<4 ? 8 : 16) && wh[1]==(turn<4 ? 16 : 8));
+    pixel(id,red[turn][0],red[turn][1],0,0,255,255,24);
+    pixel(id,wh[0]-1-red[turn][0],wh[1]-1-red[turn][1],255,0,0,255,24);
+    nb_host_image_close(app,id);
+  }
+  int clear=open(shrink(kAlphaPng,500,0).second);
+  assert(decode(clear)==NB_IMAGE_READY && wh[0]==2 && wh[1]==1);
+  pixel(clear,1,0,0,0,128,128,1);
+  nb_host_image_close(app,clear);
+  int white=open(shrink(kAlphaPng,500,100).second);
+  assert(decode(white)==NB_IMAGE_READY && wh[0]==2 && wh[1]==1);
+  uint8_t light[8];
+  assert(nb_host_image_read(app,white,light,8) && light[5]>0x50);
+  nb_host_image_close(app,white);
+  // A BMP of 30000 by 30000 without pixels.
+  std::vector<uint8_t> bmp(70);
+  const uint8_t head[]={'B','M',70,0,0,0,0,0,0,0,54,0,0,0,40,0,0,0,0x30,0x75,0,0,0x30,0x75,0,0,1,0,24};
+  memcpy(bmp.data(),head,sizeof head);
+  assert(shrink(bmp,64,85).first==NB_IMAGE_TOO_LARGE && wh[0]==30000 && wh[1]==30000);
+  assert(shrink(kTurnedJpeg,64,85,511).first==NB_IMAGE_TOO_LARGE);
+  assert(shrink({'n','o',' ','p','i','c','t','u','r','e',' ','a','t',' ','a','l','l'},64,85).first==NB_IMAGE_UNSUPPORTED);
+  assert(shrink({kAlphaPng.begin(),kAlphaPng.begin()+30},64,85).first==NB_IMAGE_CORRUPT);
+  puts("LINUX_SHRINK_PASS");
   nb_host_app_destroy(app);
   for (int i=0;i<100;++i) {
     while (g_main_context_iteration(nullptr,false)) {}

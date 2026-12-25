@@ -1,0 +1,14 @@
+import {
+  "z23cc/nativebit/platform/web_core",
+  "z23cc/nativebit/platform/web_services/shrink" @web_shrink,
+  "z23cc/nativebit/services/shrink",
+  "z23cc/nativebit/signal",
+}
+
+supported_targets = "wasm-gc"
+
+pkgtype(kind: "foreign_library")
+
+options(
+  link: { "wasm-gc": { "use-js-builtin-string": true } },
+)

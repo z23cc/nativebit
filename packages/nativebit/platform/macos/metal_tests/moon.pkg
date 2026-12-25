@@ -12,6 +12,9 @@ import {
   "z23cc/nativebit/engine",
   "z23cc/nativebit/platform/macos" @macos_host,
   "z23cc/nativebit/platform/outline",
+  "z23cc/nativebit/platform/services" @services_host,
+  "z23cc/nativebit/platform/services/shrink" @shrink_host,
+  "z23cc/nativebit/services/shrink",
 } for "wbtest"
 
 supported_targets = "-all+native"

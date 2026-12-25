@@ -290,6 +290,72 @@ extern "C" int64_t nb_win_image_kept(int64_t h,int ticket) {
   auto image=picture(h,ticket);
   return image ? image->kept : 0;
 }
+
+int32_t nb_host_image_shrink(const uint8_t *bytes,int32_t len,int32_t side,int32_t quality,int64_t most,
+                             uint8_t **out,int32_t *info) {
+  struct Limit { int side; int64_t most; int w=0,h=0; bool big=false; } limit{side,most};
+  auto fit=[](int n,int w,int h,int side) {
+    int m=std::max(w,h);
+    return m<=side ? n : std::max(1,int((int64_t(n)*side+m/2)/m));
+  };
+  g_autoptr(GError) error=nullptr;
+  g_autoptr(GdkPixbufLoader) loader=gdk_pixbuf_loader_new();
+  struct Call { Limit *limit; decltype(fit) *scale; } call{&limit,&fit};
+  g_signal_connect(loader,"size-prepared",G_CALLBACK(+[](GdkPixbufLoader *loader,int w,int h,void *data) {
+    auto &call=*static_cast<Call *>(data);
+    auto &limit=*call.limit;
+    limit.w=w;
+    limit.h=h;
+    limit.big=int64_t(w)*h>limit.most;
+    // A loader takes no memory for a picture without a size, and stops.
+    if (limit.big) gdk_pixbuf_loader_set_size(loader,0,0);
+    else gdk_pixbuf_loader_set_size(loader,(*call.scale)(w,w,h,limit.side),(*call.scale)(h,w,h,limit.side));
+  }),&call);
+  bool ok=gdk_pixbuf_loader_write(loader,bytes,len,&error);
+  ok=gdk_pixbuf_loader_close(loader,ok ? &error : nullptr) && ok;
+  if (limit.big) {
+    info[1]=limit.w;
+    info[2]=limit.h;
+    return NB_IMAGE_TOO_LARGE;
+  }
+  if (!ok) {
+    if (g_error_matches(error,GDK_PIXBUF_ERROR,GDK_PIXBUF_ERROR_UNKNOWN_TYPE)) return NB_IMAGE_UNSUPPORTED;
+    return g_error_matches(error,GDK_PIXBUF_ERROR,GDK_PIXBUF_ERROR_INSUFFICIENT_MEMORY) ?
+      NB_IMAGE_OUT_OF_MEMORY : NB_IMAGE_CORRUPT;
+  }
+  auto raw=gdk_pixbuf_loader_get_pixbuf(loader);
+  if (!raw) return NB_IMAGE_CORRUPT;
+  g_autoptr(GdkPixbuf) picture=gdk_pixbuf_apply_embedded_orientation(raw);
+  auto width=[&] { return gdk_pixbuf_get_width(picture); };
+  auto height=[&] { return gdk_pixbuf_get_height(picture); };
+  // Not every loader heeds the size it was given.
+  if (picture && std::max(width(),height())>side) {
+    auto small=gdk_pixbuf_scale_simple(picture,fit(width(),width(),height(),side),
+      fit(height(),width(),height(),side),GDK_INTERP_BILINEAR);
+    g_object_unref(picture);
+    picture=small;
+  }
+  if (picture && quality && gdk_pixbuf_get_has_alpha(picture)) {
+    auto white=gdk_pixbuf_composite_color_simple(picture,width(),height(),GDK_INTERP_NEAREST,255,8,
+      0xffffff,0xffffff);
+    g_object_unref(picture);
+    picture=white;
+  }
+  if (!picture) return NB_IMAGE_OUT_OF_MEMORY;
+  char *file=nullptr;
+  gsize size=0;
+  auto number=std::to_string(quality);
+  ok=quality ? gdk_pixbuf_save_to_buffer(picture,&file,&size,"jpeg",nullptr,"quality",number.c_str(),nullptr)
+             : gdk_pixbuf_save_to_buffer(picture,&file,&size,"png",nullptr,nullptr);
+  if (!ok || size>INT32_MAX) {
+    g_free(file);
+    return NB_IMAGE_OUT_OF_MEMORY;
+  }
+  *out=reinterpret_cast<uint8_t *>(file);
+  info[0]=int32_t(size);
+  return NB_IMAGE_READY;
+}
+void nb_host_image_shrink_free(uint8_t *out) { g_free(out); }
 #ifdef NB_LINUX_TEST
 int nb_test_image_parses(int64_t h,int ticket) {
   auto image=picture(h,ticket);

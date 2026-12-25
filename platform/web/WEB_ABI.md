@@ -448,6 +448,17 @@ A finished decode requests a frame. `createImageBitmap` decodes still pictures.
 GIF frames after the first need `ImageDecoder`; a browser without it reports them
 as unsupported and shows the first frame.
 
+### Smaller pictures
+
+An entry that links [`web_services/shrink`](../../packages/nativebit/platform/web_services/shrink/shrink.mbt)
+needs `connectShrink` from `./js/shrink.mjs`, in the same way as the image decoder.
+
+| Import | Contract |
+|---|---|
+| `nb_shrink_start(file_u16: String, len: Int32, mime: String, max_side: Int32, quality: Int32, done) -> Int32` | Encode the first frame as a JPEG, or as a PNG for quality 0, and return an id. `done(id, code, file_u16)` comes once and later: minus the length of the file, `2` corrupt, `3` unsupported, `4` out of memory, `6` no `OffscreenCanvas`. |
+| `nb_shrink_cancel(id: Int32) -> Unit` | Stop the worker. `done` still comes, with code `2`. |
+| `nb_shrink_read(key: String, max_bytes: Int32, done) -> Int32` | Take the `File` of a key through the `takeFile` option. `done(id, len, file_u16)` comes once and later, with length -1 when there is none. |
+
 ## 12. Box fills
 
 A box with `PaintStyle.fill` sends one NBEX v1 entry of kind `4` and its colour

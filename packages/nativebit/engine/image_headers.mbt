@@ -211,3 +211,19 @@ fn animation(b : Bytes, header : ImageHeader) -> ImageHeader raise ImageError {
   }
   { ..header, delays_ms: delays, plays, }
 }
+
+///|
+/// The size of a HEIC or HEIF photo as stored, `None` for every other file.
+/// Windows show no such picture themselves, so `ImageFormat` does not name it;
+/// a host with the decoder can still turn one into a JPEG.
+pub fn read_heif_size(bytes : Bytes) -> (Int32, Int32)? {
+  guard has_tag(bytes, 4, b"ftyp") &&
+    !avif_brand(bytes) &&
+    [b"heic", b"heix", b"heim", b"heis", b"hevc", b"mif1", b"msf1"]
+    .iter()
+    .any(brand => has_tag(bytes, 8, brand)) else {
+    return None
+  }
+  let header = boxes(bytes, 0, bytes.length(), 0) catch { _ => return None }
+  Some((header.width_px, header.height_px))
+}

@@ -101,6 +101,9 @@ REQUIRED = {
     "platform/macos/native/nb_search.m", "packages/nativebit/platform/services/search/search.c",
     *(f"packages/nativebit/{p}/search/{f}" for p in ("services", "platform/services")
       for f in ("moon.pkg", "search.mbt")),
+    *(f"packages/nativebit/{p}/shrink/{f}" for p in ("services", "platform/services", "platform/web_services")
+      for f in ("moon.pkg", "shrink.mbt")),
+    "packages/nativebit/platform/services/shrink/work.c", "platform/web/shrink.mjs",
     "platform/web/gamepad.mjs", "platform/web/insets.mjs", "platform/web/history.mjs",
     *(f"packages/nativebit/{p}/insets/{f}" for p in ("services", "platform/web_services")
       for f in ("moon.pkg", "insets.mbt")),

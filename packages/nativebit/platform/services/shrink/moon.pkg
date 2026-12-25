@@ -1,0 +1,10 @@
+import {
+  "z23cc/nativebit/platform/services" @desktop,
+  "z23cc/nativebit/services/shrink" @api,
+}
+
+supported_targets = "-all+native"
+
+options(
+  "native-stub": [ "work.c" ],
+)

@@ -4,6 +4,7 @@
 // Pixel checks and conversions shared by the native surface uploads and image decoders.
 // Zero OS headers; valid C11 and C++17.
 
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -22,6 +23,20 @@ static inline int nb_pixel_rows_fit(NbPixelRect rect, int32_t width, int32_t hei
   return rect.x >= 0 && rect.y >= 0 && rect.w > 0 && rect.h > 0 &&
          (int64_t)rect.x + rect.w <= width && (int64_t)rect.y + rect.h <= height && offset >= 0 &&
          (int64_t)stride >= row && (int64_t)offset + (int64_t)stride * (rect.h - 1) + row <= len;
+}
+
+// Lays premultiplied BGRA8 on white, for a file format without alpha.
+static inline void nb_pixels_on_white(uint8_t *pixels, size_t count) {
+  size_t i;
+  for (i = 0; i < count; ++i, pixels += 4) {
+    const uint8_t rest = (uint8_t)(255 - pixels[3]);
+    if (rest != 0) {
+      pixels[0] = (uint8_t)(pixels[0] + rest);
+      pixels[1] = (uint8_t)(pixels[1] + rest);
+      pixels[2] = (uint8_t)(pixels[2] + rest);
+      pixels[3] = 255;
+    }
+  }
 }
 
 // One row of premultiplied BGRA8 to straight alpha. Surfaces decode sRGB before they blend, so

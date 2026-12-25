@@ -164,6 +164,54 @@ Windows 用 WIC 把内嵌 RGB、灰度、CMYK 的 ICC 配置转换到 sRGB。没
 
 `ui.image(..., pixelated=true)` 在任一方向每个解码像素占用超过一个设备像素时采用最近邻采样。原尺寸和缩小时保留平滑滤波。可以把这张图放进 `zoom_pan`，也可以直接给 `media_viewer` 传 `pixelated=true`。不同视图仍可共用一个解码表面。自定义渲染器读取 `SurfaceQuad`、`PictureQuad` 的标志位 `0x200`（`NB_SURFACE_NEAREST`），布局不变。
 
+## 选照片、缩小、上传
+
+`services/shrink` 把一个图片文件变成另一个较小的文件：方向转正，长边不超过 `max_side`，从不放大，不带位置、相机等任何附加信息。共享代码接收 `@shrink.Port`，由入口提供。
+
+```moonbit
+fn send_photo(photo : Bytes) -> Unit {
+  shrink.shrink(sc, photo, max_side=1600, encoding=Jpeg(80), answer => match answer {
+    Ok(small) => upload(@http.Call::new(
+      @http.Method::post(), url,
+      headers=[("Content-Type", "image/jpeg")],
+      body=small.bytes,
+    ))
+    Err(TooLarge(w, h)) => status.set("照片太大：\{w} × \{h}")
+    Err(_) => status.set("无法读取这张照片")
+  }) |> ignore
+}
+
+let spec = @host.FileDialogSpec::new(allowed_extensions=["jpg", "jpeg", "png", "heic"])
+driver.begin_file_dialog(sc, driver.window_id(), OpenOne, spec, picked => {
+  if picked is Selected([photo, ..]) { read_photo(photo, send_photo) }
+}) |> ignore
+```
+
+| 入口 | `shrink` | `read_photo(photo, then)` |
+|---|---|---|
+| 桌面 | `platform/services/shrink` 的 `open(bus)` | `files.read(sc, photo, max_bytes=…, r => if r is Ok(b) { then(b) })`，见[应用文件](files.md) |
+| Web | `platform/web_services/shrink` 的 `open()` | 同一个包的 `read(sc, photo, file => if file is Some(b) { then(b) })`，默认最多 64 MiB |
+
+Web 入口还要接上适配器。`takeFile` 只有 `read` 需要：
+
+```js
+import { connectShrink } from "./js/shrink.mjs";
+const handle = await startApp(canvas, mirror, wasmURL, {
+  setup: ctx => connectShrink({ ...ctx, takeFile: key => handle.takePasteFile?.(key) }),
+});
+```
+
+- `encoding` 默认 `Jpeg(85)`，质量从 1 到 100，透明处变白。`Png` 保留透明度。结果 `Picture` 含 `bytes`、`width_px` 和 `height_px`。
+- 解码、缩放和编码在后台线程进行，Web 上用 Worker。内容安全策略不允许 `blob:` 的 Worker 时改在页面里进行。一个 `Port` 一次处理一张，其余排队，所以整个应用共用一个。
+- 返回的函数用于取消，取消或 `scope` 释放后不再回调。系统的一次解码不能中断，下一张要等它结束。Web 会直接停掉 Worker。
+- 像素数超过 `max_pixels`（默认 67,108,864）的图片在分配像素内存之前以 `TooLarge` 拒绝。其他错误与[显示图片](#格式与错误)相同，回调可能在调用当时就到。
+- 动图只取第一帧。SVG 返回 `Unsupported(Svg)`。
+- 结果按 sRGB 保存。Linux 不换算内嵌的颜色配置，广色域照片会略微偏淡。
+
+HEIC 照片在 macOS 上可读，其他系统取决于解码器：Windows 需要安装 HEIF 和 HEVC 扩展，Linux 需要 GdkPixbuf 的 HEIF 加载器，浏览器中只有 Safari 可读。读不了时返回 `UnknownFormat`。TIFF 和 BMP 由桌面系统读取，Web 不接受，因为浏览器在解码之前说不出它们的尺寸。
+
+测试中用 `@shrink.Port::new((request, answer) => { answer(Ok(bytes)); () => () })` 代替系统。
+
 ## SVG
 
 SVG 在所有平台上都由 `vector` 包绘制，除文字的字形外画面相同，上限也相同，要在每个窗口里启用一次。不调用就不会链接这部分代码，只显示 PNG 的应用不包含解析器和滤镜。Web 应用启用后约增加 311 KB，gzip 后 132 KB。启用之前已经失败的 SVG 不会自动重试，启用后要用 `ImageCache::reload` 重新加载。

@@ -267,3 +267,70 @@ void nb_host_image_close(int64_t app_handle, int32_t ticket) {
 int32_t nb_host_image_open_count(int64_t app_handle) {
   return (int32_t)nb_image_app(app_handle).imageStore.jobs.count;
 }
+
+int32_t nb_host_image_shrink(const uint8_t *bytes, int32_t len, int32_t max_side, int32_t quality,
+                             int64_t max_pixels, uint8_t **out, int32_t *out_info3) {
+  @autoreleasepool {
+    NbImageJob *job = [[NbImageJob alloc] init];
+    job.file = [NSData dataWithBytesNoCopy:(void *)(uintptr_t)bytes
+                                    length:(NSUInteger)len
+                              freeWhenDone:NO];
+    job->_source = CGImageSourceCreateWithData((__bridge CFDataRef)job.file, NULL);
+    if (job->_source == NULL || CGImageSourceGetType(job->_source) == NULL) {
+      return NB_IMAGE_UNSUPPORTED;
+    }
+    const int32_t frame = (int32_t)CGImageSourceGetPrimaryImageIndex(job->_source);
+    int32_t wh[4] = {0, 0, 0, 0};
+    nb_image_full_size(job->_source, frame, wh);
+    if (wh[0] <= 0) {
+      return NB_IMAGE_CORRUPT;
+    }
+    if ((int64_t)wh[0] * wh[1] > max_pixels) {
+      memcpy(out_info3 + 1, wh, 2 * sizeof(int32_t));
+      return NB_IMAGE_TOO_LARGE;
+    }
+    uint8_t *pixels = NULL;
+    const int32_t state =
+        nb_image_decode_frame(job, frame, MIN(max_side, MAX(wh[0], wh[1])), &pixels, wh);
+    if (state != NB_IMAGE_READY) {
+      return state;
+    }
+    const size_t w = (size_t)wh[0], h = (size_t)wh[1];
+    if (quality > 0) {
+      nb_pixels_on_white(pixels, w * h);
+    }
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef draw = CGBitmapContextCreate(
+        pixels, w, h, 8, w * 4U, space,
+        (uint32_t)(quality > 0 ? kCGImageAlphaNoneSkipFirst : kCGImageAlphaPremultipliedFirst) |
+            (uint32_t)kCGBitmapByteOrder32Little);
+    CGImageRef image = draw == NULL ? NULL : CGBitmapContextCreateImage(draw);
+    NSMutableData *file = [NSMutableData data];
+    CGImageDestinationRef to = CGImageDestinationCreateWithData(
+        (__bridge CFMutableDataRef)file, quality > 0 ? CFSTR("public.jpeg") : CFSTR("public.png"), 1,
+        NULL);
+    int32_t result = NB_IMAGE_OUT_OF_MEMORY;
+    if (image != NULL && to != NULL) {
+      NSDictionary *options = @{
+        (__bridge NSString *)kCGImageDestinationLossyCompressionQuality : @(quality / 100.0)
+      };
+      CGImageDestinationAddImage(to, image, (__bridge CFDictionaryRef)options);
+      if (CGImageDestinationFinalize(to) && file.length <= INT32_MAX &&
+          (*out = malloc(file.length)) != NULL) {
+        memcpy(*out, file.bytes, file.length);
+        out_info3[0] = (int32_t)file.length;
+        result = NB_IMAGE_READY;
+      }
+    }
+    if (to != NULL) {
+      CFRelease(to);
+    }
+    CGImageRelease(image);
+    CGContextRelease(draw);
+    CGColorSpaceRelease(space);
+    free(pixels);
+    return result;
+  }
+}
+
+void nb_host_image_shrink_free(uint8_t *out) { free(out); }

@@ -287,6 +287,8 @@ pub fn quad_paint_bounds_px(NbQuad) -> @nativebit.Rect
 
 pub let quad_stride_bytes : Int32
 
+pub fn read_heif_size(Bytes) -> (Int32, Int32)?
+
 pub fn read_image_header(Bytes, max_pixels? : Int64) -> ImageHeader raise ImageError
 
 pub fn resolve_caret_visual_line(Array[ShapedLine], Int32, CaretAffinity) -> (Int32, CaretAffinity)

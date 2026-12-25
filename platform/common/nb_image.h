@@ -17,6 +17,8 @@ extern "C" {
 #define NB_IMAGE_CORRUPT 2
 #define NB_IMAGE_UNSUPPORTED 3
 #define NB_IMAGE_OUT_OF_MEMORY 4
+// Only of `nb_host_image_shrink`.
+#define NB_IMAGE_TOO_LARGE 5
 
 // A ticket for a copy of the file, 0 when it cannot be taken. The caller has checked the header
 // and its pixel count.
@@ -35,6 +37,14 @@ int32_t nb_host_image_place(
 void nb_host_image_close(int64_t app_handle, int32_t ticket);
 // Tickets open now, for leak checks.
 int32_t nb_host_image_open_count(int64_t app_handle);
+
+// Any thread, no app: the first frame of a file as a JPEG of `quality` 1 to 100, or a PNG for 0.
+// Upright, no side over `max_side`, never enlarged, sRGB; a JPEG is laid on white. Answers a poll
+// code and in `out_info3` the length of `*out`. A picture of more than `max_pixels` is refused with
+// its size in the other two before its pixels take memory. Release `*out` with the call below.
+int32_t nb_host_image_shrink(const uint8_t *bytes, int32_t len, int32_t max_side, int32_t quality,
+                             int64_t max_pixels, uint8_t **out, int32_t *out_info3);
+void nb_host_image_shrink_free(uint8_t *out);
 
 #ifdef __cplusplus
 }

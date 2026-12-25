@@ -4,6 +4,7 @@
 // decode reaches the app only through `Waker`, which `nb_win_image_shutdown` cuts.
 
 #include "nb_win_internal.h"
+#include "../../common/nb_pixels.h"
 
 #include <wincodec.h>
 #include <wrl/client.h>
@@ -611,3 +612,105 @@ extern "C" int64_t nb_win_image_kept(int64_t app_handle, int32_t ticket) {
   NbWinSrwReadGuard guard(&job->lock);
   return job->retained;
 }
+
+namespace {
+
+// The size of the first frame as stored, before any of its pixels are decoded.
+int32_t stored_size(IWICImagingFactory *factory, Data &file, UINT &w, UINT &h) {
+  ComPtr<IWICBitmapDecoder> decoder;
+  ComPtr<IWICBitmapFrameDecode> frame;
+  const int32_t opened = open_decoder(factory, file, decoder);
+  if (opened != NB_IMAGE_READY) return opened;
+  HRESULT hr = decoder->GetFrame(0, frame.GetAddressOf());
+  if (SUCCEEDED(hr)) hr = frame->GetSize(&w, &h);
+  if (SUCCEEDED(hr) && (w == 0 || h == 0)) return NB_IMAGE_CORRUPT;
+  return SUCCEEDED(hr) ? NB_IMAGE_READY : failure(hr);
+}
+
+HRESULT encode(IWICImagingFactory *factory, Picture &picture, int32_t quality, IStream *stream) {
+  const bool jpeg = quality > 0;
+  if (jpeg) nb_pixels_on_white(picture.bytes.data(), size_t{picture.w} * picture.h);
+  ComPtr<IWICBitmap> bitmap;
+  ComPtr<IWICBitmapSource> pixels;
+  ComPtr<IWICBitmapEncoder> encoder;
+  ComPtr<IWICBitmapFrameEncode> frame;
+  ComPtr<IPropertyBag2> options;
+  WICPixelFormatGUID format = jpeg ? GUID_WICPixelFormat24bppBGR : GUID_WICPixelFormat32bppBGRA;
+  HRESULT hr = factory->CreateBitmapFromMemory(
+      picture.w, picture.h, GUID_WICPixelFormat32bppPBGRA, picture.w * 4U,
+      static_cast<UINT>(picture.bytes.size()), picture.bytes.data(), bitmap.GetAddressOf());
+  if (SUCCEEDED(hr)) hr = WICConvertBitmapSource(format, bitmap.Get(), pixels.GetAddressOf());
+  if (SUCCEEDED(hr))
+    hr = factory->CreateEncoder(jpeg ? GUID_ContainerFormatJpeg : GUID_ContainerFormatPng, nullptr,
+                                encoder.GetAddressOf());
+  if (SUCCEEDED(hr)) hr = encoder->Initialize(stream, WICBitmapEncoderNoCache);
+  if (SUCCEEDED(hr)) hr = encoder->CreateNewFrame(frame.GetAddressOf(), options.GetAddressOf());
+  if (SUCCEEDED(hr) && jpeg) {
+    wchar_t name[] = L"ImageQuality";
+    PROPBAG2 option{};
+    option.pstrName = name;
+    VARIANT value{};
+    value.vt = VT_R4;
+    value.fltVal = static_cast<float>(quality) / 100.0F;
+    hr = options->Write(1, &option, &value);
+  }
+  if (SUCCEEDED(hr)) hr = frame->Initialize(options.Get());
+  if (SUCCEEDED(hr)) hr = frame->SetSize(picture.w, picture.h);
+  if (SUCCEEDED(hr)) hr = frame->SetPixelFormat(&format);
+  if (SUCCEEDED(hr)) hr = frame->WriteSource(pixels.Get(), nullptr);
+  if (SUCCEEDED(hr)) hr = frame->Commit();
+  if (SUCCEEDED(hr)) hr = encoder->Commit();
+  return hr;
+}
+
+int32_t shrink(Job &job, uint32_t max_side, int32_t quality, int64_t max_pixels, uint8_t **out,
+               int32_t *info) {
+  const ComApartment apartment;
+  ComPtr<IWICImagingFactory> factory;
+  if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                              IID_PPV_ARGS(factory.GetAddressOf()))))
+    return NB_IMAGE_UNSUPPORTED;
+  UINT w = 0;
+  UINT h = 0;
+  int32_t state = stored_size(factory.Get(), job.file, w, h);
+  if (state != NB_IMAGE_READY) return state;
+  if (static_cast<uint64_t>(w) * h > static_cast<uint64_t>(max_pixels)) {
+    info[1] = static_cast<int32_t>(std::min<UINT>(w, INT32_MAX));
+    info[2] = static_cast<int32_t>(std::min<UINT>(h, INT32_MAX));
+    return NB_IMAGE_TOO_LARGE;
+  }
+  Picture picture;
+  do state = decode(job, 0, max_side, picture);
+  while (state == NB_IMAGE_PENDING);
+  if (state != NB_IMAGE_READY) return state;
+  ComPtr<IStream> stream;
+  STATSTG stat{};
+  HRESULT hr = CreateStreamOnHGlobal(nullptr, TRUE, stream.GetAddressOf());
+  if (SUCCEEDED(hr)) hr = encode(factory.Get(), picture, quality, stream.Get());
+  if (SUCCEEDED(hr)) hr = stream->Stat(&stat, STATFLAG_NONAME);
+  if (SUCCEEDED(hr)) hr = stream->Seek(LARGE_INTEGER{}, STREAM_SEEK_SET, nullptr);
+  if (FAILED(hr) || stat.cbSize.QuadPart > INT32_MAX) return NB_IMAGE_OUT_OF_MEMORY;
+  const auto size = static_cast<ULONG>(stat.cbSize.QuadPart);
+  auto bytes = std::make_unique<uint8_t[]>(size);
+  ULONG read = 0;
+  if (FAILED(stream->Read(bytes.get(), size, &read)) || read != size) return NB_IMAGE_OUT_OF_MEMORY;
+  info[0] = static_cast<int32_t>(size);
+  *out = bytes.release();
+  return NB_IMAGE_READY;
+}
+
+} // namespace
+
+int32_t nb_host_image_shrink(const uint8_t *bytes, int32_t len, int32_t max_side, int32_t quality,
+                             int64_t max_pixels, uint8_t **out, int32_t *out_info3) {
+  if (len <= 0) return NB_IMAGE_CORRUPT;
+  try {
+    Job job;
+    job.file.assign(bytes, bytes + len);
+    return shrink(job, static_cast<uint32_t>(max_side), quality, max_pixels, out, out_info3);
+  } catch (const std::bad_alloc &) {
+    return NB_IMAGE_OUT_OF_MEMORY;
+  }
+}
+
+void nb_host_image_shrink_free(uint8_t *out) { delete[] out; }

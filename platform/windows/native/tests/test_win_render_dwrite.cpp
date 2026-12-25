@@ -855,9 +855,64 @@ void test_more_images(int64_t app) {
   std::puts("IMAGE_SEEK_ICC_PASS");
 }
 
+int32_t shrink_image(const std::vector<uint8_t> &file, int32_t side, int32_t quality,
+                     std::vector<uint8_t> &made, int32_t *info, int64_t most = 1000000) {
+  uint8_t *out = nullptr;
+  const int32_t code = nb_host_image_shrink(file.data(), static_cast<int32_t>(file.size()), side,
+                                            quality, most, &out, info);
+  CHECK((code == NB_IMAGE_READY) == (out != nullptr && info[0] > 0));
+  made.assign(out, out + (out == nullptr ? 0 : info[0]));
+  nb_host_image_shrink_free(out);
+  return code;
+}
+
+void test_shrink(int64_t app) {
+  int32_t wh[4]{};
+  int32_t info[3]{};
+  std::vector<uint8_t> made;
+  // The eight ways a camera is held. Stored 16 by 32: red below, blue above.
+  const int red[8][2] = {{4, 12}, {4, 12}, {4, 3}, {4, 3}, {12, 4}, {3, 4}, {3, 4}, {12, 4}};
+  for (uint8_t turn = 0; turn < 8; ++turn) {
+    auto file = kTurnedJpeg;
+    file.at(49) = static_cast<uint8_t>(turn + 1);
+    CHECK(shrink_image(file, 16, 85, made, info) == NB_IMAGE_READY);
+    const int32_t id = open_image(app, made);
+    CHECK(decode_image(app, id, 0, 2048, wh) == NB_IMAGE_READY);
+    CHECK(wh[0] == (turn < 4 ? 8 : 16) && wh[1] == (turn < 4 ? 16 : 8));
+    const int x = red[turn][0];
+    const int y = red[turn][1];
+    image_pixel(app, id, wh, x, y, {0, 0, 255, 255}, 24);
+    image_pixel(app, id, wh, wh[0] - 1 - x, wh[1] - 1 - y, {255, 0, 0, 255}, 24);
+    nb_host_image_close(app, id);
+  }
+  CHECK(shrink_image(kAlphaPng, 500, 0, made, info) == NB_IMAGE_READY);
+  const int32_t clear = open_image(app, made);
+  CHECK(decode_image(app, clear, 0, 2048, wh) == NB_IMAGE_READY && wh[0] == 2 && wh[1] == 1);
+  image_pixel(app, clear, wh, 1, 0, {0, 0, 128, 128}, 1);
+  nb_host_image_close(app, clear);
+  CHECK(shrink_image(kAlphaPng, 500, 100, made, info) == NB_IMAGE_READY);
+  const int32_t white = open_image(app, made);
+  CHECK(decode_image(app, white, 0, 2048, wh) == NB_IMAGE_READY && wh[0] == 2 && wh[1] == 1);
+  uint8_t light[8]{};
+  CHECK(nb_host_image_read(app, white, light, 8) == 1 && light[5] > 0x50);
+  nb_host_image_close(app, white);
+  // A BMP of 20000 by 20000 without pixels.
+  std::vector<uint8_t> bmp = {'B', 'M', 70, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0, 40,
+                              0, 0, 0, 0x20, 0x4e, 0, 0, 0x20, 0x4e, 0, 0, 1, 0, 24};
+  bmp.resize(70);
+  CHECK(shrink_image(bmp, 64, 85, made, info) == NB_IMAGE_TOO_LARGE);
+  CHECK(info[1] == 20000 && info[2] == 20000);
+  CHECK(shrink_image(kTurnedJpeg, 64, 85, made, info, 511) == NB_IMAGE_TOO_LARGE);
+  CHECK(shrink_image(std::vector<uint8_t>(40, uint8_t{'n'}), 64, 85, made, info) == NB_IMAGE_UNSUPPORTED);
+  CHECK(shrink_image({kAlphaPng.begin(), kAlphaPng.begin() + 30}, 64, 85, made, info) ==
+        NB_IMAGE_CORRUPT);
+  std::puts("IMAGE_SHRINK_PASS");
+}
+
 // Decodes finish on pool threads, which count into `nb_win_test_surface_changes`: this runs last.
 void test_images(int64_t app) {
   test_more_images(app);
+  test_shrink(app);
   int32_t wh[4]{};
   const int32_t jpeg = open_image(app, kTurnedJpeg);
   CHECK(decode_image(app, jpeg, 0, 2048, wh) == NB_IMAGE_READY && wh[0] == 32 && wh[1] == 16);

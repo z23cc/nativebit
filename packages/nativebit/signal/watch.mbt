@@ -42,6 +42,7 @@ struct Timer {
 
 ///|
 priv struct WatchCtl {
+  mut presses : Signal[UInt32]?
   mut visibility : Visibility?
   driver : SceneDriver
   timers : Array[Timer]
@@ -64,6 +65,7 @@ fn SceneDriver::watch_ctl(self : SceneDriver) -> WatchCtl {
     Some(ctl) => ctl
     None => {
       let ctl : WatchCtl = {
+        presses: None,
         visibility: None,
         driver: self,
         timers: [],
@@ -452,4 +454,21 @@ pub fn SceneDriver::watch_pointer(
       None
     }
   })
+}
+
+///|
+/// A reactive counter for pointer presses and keys in this window.
+/// Reading it never takes an event away from its target.
+pub fn SceneDriver::watch_presses(self : SceneDriver) -> () -> UInt32 {
+  let ctl = self.watch_ctl()
+  let count = ctl.presses.unwrap_or_else(() => self.root_scope.signal(0U))
+  ctl.presses = Some(count)
+  () => count.get()
+}
+
+///|
+fn SceneDriver::note_press(self : SceneDriver) -> Unit {
+  if self.watch_ctl is Some({ presses: Some(count), .. }) {
+    count.set(count.peek() + 1U)
+  }
 }

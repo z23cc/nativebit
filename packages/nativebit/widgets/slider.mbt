@@ -307,6 +307,8 @@ fn ignore_value(_ : Double) -> Unit {
 }
 
 ///|
+/// With stretch, take the remaining space along the slider's axis.
+/// buffered gives the end of the secondary track as a fraction of its length.
 pub fn Ui::slider(
   self : Ui,
   sc : @signal.Scope,
@@ -325,6 +327,8 @@ pub fn Ui::slider(
   vertical~ : Bool = false,
   logarithmic~ : Bool = false,
   width_pt~ : Float = 160.0,
+  stretch~ : Bool = false,
+  buffered? : () -> Double,
   format_value~ : (Double) -> String = slider_default_format,
   thumb? : (@signal.Scope, @signal.NodeHandle, Int32) -> Unit,
 ) -> @signal.NodeHandle {
@@ -374,7 +378,20 @@ pub fn Ui::slider(
   }
   let node = self.add_box(sc, parent, key)
   node.bind_layout(() => {
-    slider_layout(vertical, width_pt, self.metrics.get().control_h())
+    let l = slider_layout(
+      vertical,
+      if stretch {
+        0.0F
+      } else {
+        width_pt
+      },
+      self.metrics.get().control_h(),
+    )
+    if stretch {
+      { ..l, flex_grow: 1, }
+    } else {
+      l
+    }
   })
   node.bind_control_flags(() => control_flags(enabled(), 0U))
   node.bind_style_deltas(() => {
@@ -397,7 +414,23 @@ pub fn Ui::slider(
   let filled = () => {
     track(p => if enabled() { p.accent } else { p.text_disabled }, fraction)
   }
-  let empty = () => track(p => p.border, () => 1.0 - fraction())
+  let empty = () => {
+    guard buffered is Some(read) else {
+      track(p => p.border, () => 1.0 - fraction())
+      return
+    }
+    let end = () => {
+      fraction().max(Float::from_double(slider_clamp(read(), 0, 1, 0)))
+    }
+    let rest = () => track(p => p.border, () => 1.0 - end())
+    if vertical {
+      rest()
+    }
+    track(p => p.text_muted, () => end() - fraction())
+    if !vertical {
+      rest()
+    }
+  }
   if vertical {
     empty()
   } else {

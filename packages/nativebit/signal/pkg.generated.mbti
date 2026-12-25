@@ -1151,6 +1151,7 @@ pub fn SceneDriver::watch_hover(Self, NodeHandle) -> () -> Bool
 pub fn SceneDriver::watch_layout(Self, NodeHandle) -> () -> @engine.LayoutRect
 pub fn SceneDriver::watch_node_size(Self, NodeHandle) -> () -> (Float, Float)
 pub fn SceneDriver::watch_pointer(Self, NodeHandle) -> () -> (Float, Float)?
+pub fn SceneDriver::watch_presses(Self) -> () -> UInt32
 pub fn SceneDriver::watch_scroll(Self, NodeHandle, reduced_motion? : () -> Bool) -> Scroll
 pub fn SceneDriver::watch_viewport(Self) -> (Float, Float)
 pub fn SceneDriver::watch_visibility(Self, NodeHandle, ancestor? : NodeHandle, margin? : Float, threshold? : Float, dwell_ms? : Int32) -> () -> (Float, Bool)

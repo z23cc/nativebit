@@ -13,10 +13,4 @@ test "media time, fraction and rate helpers are exact and hostile-safe" {
   assert_eq(next_media_rate(1.0), 1.25)
   assert_eq(next_media_rate(2.0), 0.5)
   assert_eq(next_media_rate(0.0 / 0.0), 1.0)
-  assert_true(video_controls_shown(false, false, false, false, false, 99999))
-  assert_true(video_controls_shown(true, true, false, false, false, 99999))
-  assert_true(video_controls_shown(true, false, true, false, false, 99999))
-  assert_true(video_controls_shown(true, false, false, true, false, 99999))
-  assert_true(video_controls_shown(true, false, false, false, true, 99999))
-  assert_true(!video_controls_shown(true, false, false, false, false, 2500))
 }

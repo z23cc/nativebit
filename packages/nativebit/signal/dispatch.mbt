@@ -886,6 +886,7 @@ fn SceneDriver::apply_pointer(
   }
   if phase is Down {
     self.presses = self.presses + 1U
+    self.note_press()
   }
   // Entry order (input-batch-rules §2.1): the layer stack hook, then outside-press handlers, then
   // focus and press. Any new press first ends the session before it, even one that a layer or
@@ -1278,6 +1279,7 @@ fn SceneDriver::apply_key(
   ev : KeyInput,
   origin~ : KeyOrigin = plain_key,
 ) -> KeyTier {
+  self.note_press()
   self.keys.active = Some(ev)
   let tier = self.apply_key_inner(ev, origin)
   self.keys.active = None

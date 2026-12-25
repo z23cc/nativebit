@@ -51,28 +51,6 @@ fn next_media_rate(current : Double) -> Double {
 }
 
 ///|
-/// Whether the controls bar is on screen. It stays while paused or ended,
-/// while a screen reader runs, while the pointer or the keyboard focus
-/// (which a screen reader follows) is on the bar or the video, and under
-/// reduced motion. Only plain playback lets it hide, after `idle_ms`.
-fn video_controls_shown(
-  playing : Bool,
-  hovered : Bool,
-  focused : Bool,
-  reduced_motion : Bool,
-  screen_reader : Bool,
-  idle_ms : Int32,
-  hide_after_ms~ : Int32 = 2500,
-) -> Bool {
-  !playing ||
-  hovered ||
-  focused ||
-  reduced_motion ||
-  screen_reader ||
-  idle_ms < hide_after_ms.max(0)
-}
-
-///|
 /// The seek track: the ordinary slider in fraction space, with its keys
 /// and assistive steps replaced by seconds - arrows move 5 s, page keys
 /// a tenth of the length, at any length.
@@ -83,6 +61,7 @@ fn Ui::seek_bar(
   key : UInt64,
   label : () -> String,
   media : @signal.Media,
+  buffered : (() -> Double)?,
   enabled : () -> Bool,
 ) -> @signal.NodeHandle {
   let duration = () => {
@@ -110,7 +89,8 @@ fn Ui::seek_bar(
     max=1.0,
     step=0.001,
     enabled=() => enabled() && duration() > 0.0,
-    width_pt=100.0,
+    stretch=true,
+    buffered?=buffered.map(read => () => media_fraction(read(), duration())),
     format_value=f => {
       format_media_time(f * duration()) + " / " + format_media_time(duration())
     },
@@ -157,7 +137,7 @@ fn Ui::seek_bar(
 ///|
 /// A controls bar for `Ui::video`, built from the ordinary controls: a
 /// play/pause button, the clock, a seek track with the buffered part drawn
-/// over it, volume with mute, a rate button that cycles the rates of
+/// inside it, volume with mute, a rate button that cycles the rates of
 /// `next_media_rate`, and a full-screen button only when the app gives
 /// `on_fullscreen`. Pass the node `Ui::video` returned as `video`, so
 /// moving the pointer over the picture shows the bar too.
@@ -168,9 +148,9 @@ fn Ui::seek_bar(
 /// the buffered end in seconds; the player reports no buffered range, so
 /// without it no buffered part is drawn.
 ///
-/// While the video plays the bar fades after 2500 ms without interaction;
+/// While the video plays the bar hides after 2500 ms without interaction;
 /// it never unmounts, so Tab and any focus inside it bring it back, and it
-/// stays while the pointer is over the bar or the video, while focus is
+/// stays while the pointer is over the bar, while focus is
 /// inside it, while paused or ended, under reduced motion (which needs
 /// `motion`), and while a screen reader runs (`screen_reader`, from the
 /// settings window). Names come from `WidgetText`; a non-empty label
@@ -206,50 +186,33 @@ pub fn Ui::video_controls(
     flex_shrink: 0.0,
   })
   let laid_out = self.driver.watch_layout(root)
-  let narrow = () => {
-    let w = laid_out().w
-    w > 0.0 && w < 560.0
-  }
-  let very_narrow = () => {
-    let w = laid_out().w
-    w > 0.0 && w < 400.0
-  }
-  let hover_bar = self.driver.watch_hover(root)
-  let hover_video = match video {
-    Some(node) => self.driver.watch_hover(node)
-    None => () => false
-  }
-  let hover = () => hover_bar() || hover_video()
+  let wide = () => laid_out().w >= 560
+  let hover = self.driver.watch_hover(root)
   let focus = self.driver.watch_focus(root)
+  let point = video.map(node => self.driver.watch_pointer(node))
+  let presses = self.driver.watch_presses()
+  // Clock reports during playback must not restart the idle timeout.
+  let paused = () => {
+    wish().paused || media.state().ended || media.state().error is Some(_)
+  }
   let reduced = () => motion is Some(ext) && ext.reduced_motion()
+  let pinned = sc.memo(() => paused() || hover() || focus() || screen_reader())
   let shown = sc.signal(true)
   let hide = self.driver.timer(sc, () => {
-    let playing = !wish().paused && !media.state().ended
-    if !video_controls_shown(
-        playing,
-        hover(),
-        focus(),
-        reduced(),
-        screen_reader(),
-        2500,
-      ) {
+    if !reduced() && !pinned.get() {
       shown.set(false)
     }
   })
   sc.effect(() => {
-    let playing = !wish().paused && !media.state().ended
-    if !video_controls_shown(
-        playing,
-        hover(),
-        focus(),
-        reduced(),
-        screen_reader(),
-        2500,
-      ) {
-      hide.start(2500)
-    } else {
+    presses() |> ignore
+    if point is Some(read) {
+      read() |> ignore
+    }
+    shown.set_if_changed(true) |> ignore
+    if pinned.get() {
       hide.stop()
-      shown.set(true)
+    } else {
+      hide.start(2500)
     }
   })
   root.bind_paint(() => {
@@ -262,7 +225,6 @@ pub fn Ui::video_controls(
       },
     })
   })
-  let paused = () => wish().paused || media.state().ended
   self.button(
     sc,
     root,
@@ -276,87 +238,38 @@ pub fn Ui::video_controls(
     },
     () => {
       let w = wish()
-      let ended = media.state().ended
-      if ended {
+      let start = paused()
+      if media.state().error is Some(_) {
+        media.retry() |> ignore
+      } else if media.state().ended {
         media.seek(0.0) |> ignore
       }
-      on_wish({ ..w, paused: if ended { false } else { !w.paused }, })
+      on_wish({ ..w, paused: !start, })
     },
     enabled~,
   )
   |> ignore
-  let clock = self.add_text(
-    sc,
-    root,
-    part_key(key, 0x54494D45UL),
-    () => {
-      let state = media.state()
-      format_media_time(state.time) + " / " + format_media_time(state.duration)
-    },
-    size=m => m.label_size_pt,
-    color=p => p.text_muted,
-  )
-  clock.bind_layout(() => {
-    if narrow() {
-      {
-        ..@engine.LayoutStyle::default().with_w(Pt(0.0)),
-        overflow: Clip,
-        flex_shrink: 1.0,
-      }
-    } else {
-      { ..@engine.LayoutStyle::default(), flex_shrink: 1.0, }
-    }
+  @signal.show_in(sc, root, wide, s => {
+    self.new_text(
+      s,
+      part_key(key, 0x54494D45UL),
+      () => {
+        let state = media.state()
+        format_media_time(state.time) +
+        " / " +
+        format_media_time(state.duration)
+      },
+      size=m => m.label_size_pt,
+      color=p => p.text_muted,
+    )
   })
-  let seek_area = self.add_box(sc, root, part_key(key, 0x41524541UL), layout={
-    ..@engine.LayoutStyle::default(),
-    direction: Column,
-    gap: 2.0,
-    flex_grow: 1.0,
-    flex_shrink: 1.0,
-  })
-  if buffered is Some(read_buffered) {
-    let track = self.add_box(sc, seek_area, part_key(key, 0x42554646UL), layout={
-      ..@engine.LayoutStyle::default().with_h(Pt(3.0)).with_w(Pct(100.0)),
-      direction: Row,
-      flex_shrink: 0.0,
-    })
-    let fill = self.add_box(sc, track, 0UL)
-    fill.bind_layout(() => {
-      ..@engine.LayoutStyle::default().with_h(Pt(3.0)),
-      flex_grow: Float::from_double(
-        media_fraction(read_buffered(), media.state().duration),
-      ),
-      flex_shrink: 1.0,
-    })
-    fill.bind_paint(() => {
-      Some({
-        ..@engine.PaintStyle::default(),
-        bg: self.palette.get().text_muted,
-        radius: @nb.Corners::all(1.5),
-      })
-    })
-    let rest = self.add_box(sc, track, 0UL)
-    rest.bind_layout(() => {
-      ..@engine.LayoutStyle::default().with_h(Pt(3.0)),
-      flex_grow: Float::from_double(
-        1.0 - media_fraction(read_buffered(), media.state().duration),
-      ),
-      flex_shrink: 1.0,
-    })
-    rest.bind_paint(() => {
-      Some({
-        ..@engine.PaintStyle::default(),
-        bg: self.palette.get().border,
-        radius: @nb.Corners::all(1.5),
-      })
-    })
-  }
   self.seek_bar(
     sc,
-    seek_area,
+    root,
     part_key(key, 0x5345454BUL),
     () => self.fallback(seek_label, Seek, "Seek"),
     media,
+    buffered,
     enabled,
   )
   |> ignore
@@ -378,36 +291,28 @@ pub fn Ui::video_controls(
     enabled~,
   )
   |> ignore
-  let volume_area = self.add_box(sc, root, part_key(key, 0x564F4152UL))
-  volume_area.bind_layout(() => {
-    if narrow() {
-      {
-        ..@engine.LayoutStyle::default().with_w(Pt(0.0)),
-        overflow: Clip,
-        flex_shrink: 1.0,
-      }
-    } else {
-      { ..@engine.LayoutStyle::default(), direction: Row, flex_shrink: 0.0, }
-    }
+  @signal.show_in(sc, root, wide, s => {
+    let volume_area = self.new_box(s, part_key(key, 0x564F4152UL))
+    self.slider(
+      s,
+      volume_area,
+      part_key(key, 0x564F4C55UL),
+      self.fallback(volume_label, Volume, "Volume"),
+      () => if wish().muted { 0.0 } else { wish().volume },
+      v => {
+        let w = wish()
+        on_wish({ ..w, volume: v, muted: false, })
+      },
+      min=0.0,
+      max=1.0,
+      step=0.05,
+      enabled~,
+      width_pt=48.0,
+      format_value=v => (v * 100.0).round().to_int().to_string() + "%",
+    )
+    |> ignore
+    volume_area
   })
-  self.slider(
-    sc,
-    volume_area,
-    part_key(key, 0x564F4C55UL),
-    self.fallback(volume_label, Volume, "Volume"),
-    () => if wish().muted { 0.0 } else { wish().volume },
-    v => {
-      let w = wish()
-      on_wish({ ..w, volume: v, muted: false, })
-    },
-    min=0.0,
-    max=1.0,
-    step=0.05,
-    enabled~,
-    width_pt=48.0,
-    format_value=v => (v * 100.0).round().to_int().to_string() + "%",
-  )
-  |> ignore
   self.glyph_button(
     sc,
     root,
@@ -430,27 +335,19 @@ pub fn Ui::video_controls(
   )
   |> ignore
   if on_fullscreen is Some(full) {
-    let fs_area = self.add_box(sc, root, part_key(key, 0x46534152UL))
-    fs_area.bind_layout(() => {
-      if very_narrow() {
-        {
-          ..@engine.LayoutStyle::default().with_w(Pt(0.0)),
-          overflow: Clip,
-          flex_shrink: 1.0,
-        }
-      } else {
-        { ..@engine.LayoutStyle::default(), direction: Row, flex_shrink: 0.0, }
-      }
+    @signal.show_in(sc, root, () => laid_out().w >= 400, s => {
+      let fs_area = self.new_box(s, part_key(key, 0x46534152UL))
+      self.button(
+        s,
+        fs_area,
+        part_key(key, 0x46554C4CUL),
+        () => self.fallback(fullscreen_label, FullScreen, "Full screen"),
+        full,
+        enabled~,
+      )
+      |> ignore
+      fs_area
     })
-    self.button(
-      sc,
-      fs_area,
-      part_key(key, 0x46554C4CUL),
-      () => self.fallback(fullscreen_label, FullScreen, "Full screen"),
-      full,
-      enabled~,
-    )
-    |> ignore
   }
   root
 }

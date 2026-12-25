@@ -60,9 +60,11 @@ static LRESULT CALLBACK paint(HWND window, UINT msg, WPARAM w, LPARAM l) {
   RECT rect{};
   GetClientRect(window, &rect);
   auto brush = reinterpret_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+  // Each half once: the system can take a picture between two fills.
+  RECT right = rect;
+  rect.right = right.left = rect.right / 2;
   SetDCBrushColor(dc, RGB(0, 0, 255));
-  FillRect(dc, &rect, brush);
-  rect.right /= 2;
+  FillRect(dc, &right, brush);
   SetDCBrushColor(dc, tint);
   FillRect(dc, &rect, brush);
   RECT stripe{marker, 120, marker + 4, 140};

@@ -99,6 +99,133 @@ pub fn Scene::encode_presented(
 }
 
 ///|
+/// The outline of a node, drawn before what is in the node, or over that when it is `inside`.
+priv struct OutlineBox {
+  quad : NbQuad
+  inside : Bool
+}
+
+///|
+/// The outline around the box `(x, y, w, h)` drawn under `m`.
+fn PaintProps::outline_box(
+  self : PaintProps,
+  m : Affine2D,
+  x : Double,
+  y : Double,
+  w : Double,
+  h : Double,
+  scale : Float,
+) -> OutlineBox? {
+  let width = max_f(0.0, @nb.sanitize_float(self.outline_width_pt))
+  guard width > 0.0 && self.outline_color.a() > 0 && w > 0.0 && h > 0.0 else {
+    return None
+  }
+  let grow = @nb.sanitize_float(self.outline_offset_pt) + width
+  let d = grow.to_double()
+  let (x, y, w, h) = m.map_rect_d(x - d, y - d, w + d * 2.0, h + d * 2.0)
+  let scale_d = scale.to_double()
+  let x0 = snap_edge_px_i64_d(x, scale_d)
+  let y0 = snap_edge_px_i64_d(y, scale_d)
+  let x1 = snap_edge_px_i64_d(x + w, scale_d)
+  let y1 = snap_edge_px_i64_d(y + h, scale_d)
+  let zoom = Float::from_double(if m.sx <= m.sy { m.sx } else { m.sy })
+  let grow_px = max_f(0.0, grow * zoom * scale)
+  let corner = (r : Float) => {
+    if r > 0.0 {
+      r * zoom * scale + grow_px
+    } else {
+      0.0
+    }
+  }
+  Some({
+    quad: {
+      x: Float::from_double(x0.to_double()),
+      y: Float::from_double(y0.to_double()),
+      w: Float::from_double((if x1 > x0 { x1 - x0 } else { 0L }).to_double()),
+      h: Float::from_double((if y1 > y0 { y1 - y0 } else { 0L }).to_double()),
+      r_tl: corner(self.radius.tl),
+      r_tr: corner(self.radius.tr),
+      r_br: corner(self.radius.br),
+      r_bl: corner(self.radius.bl),
+      fill: @nb.Color::transparent(),
+      border: self.outline_color,
+      border_width: width * zoom * scale,
+      shadow_blur: 0.0,
+      shadow: @nb.Color::transparent(),
+      shadow_offset_y: 0.0,
+      shadow_offset_x: 0.0,
+    },
+    inside: grow <= 0,
+  })
+}
+
+///|
+/// Opens the square clip that `slot`, laid out at `(x, y, w, h)`, has inside its border.
+#inline
+fn Scene::push_content_clip(
+  self : Scene,
+  slot : Int32,
+  x : Double,
+  y : Double,
+  w : Double,
+  h : Double,
+  border : Double,
+  m : Affine2D,
+  scale : Double,
+  turn : Turn?,
+  clip : PixelClip,
+  enc : PacketEncoder,
+) -> PixelClip raise PacketError {
+  let (cx, cy, cw, ch) = m.map_rect_d(
+    x + border,
+    y + border,
+    max_d(0.0, w - border * 2.0),
+    max_d(0.0, h - border * 2.0),
+  )
+  let bottom = self.clip_bottom(
+    slot,
+    y,
+    cy + ch,
+    border,
+    m,
+    scale,
+    snap_edge_px_i64_d(cy + ch, scale),
+  )
+  enc.push_clip_in(
+    turn,
+    clip,
+    snap_edge_px_i64_d(cx, scale),
+    snap_edge_px_i64_d(cy, scale),
+    snap_edge_px_i64_d(cx + cw, scale),
+    bottom,
+  )
+}
+
+///|
+/// The whole pixel the text of `slot`, laid out at `(x, y)`, is drawn from. Only this point goes
+/// through `m`: the glyphs keep their offsets from it.
+#inline
+fn Scene::text_anchor_px(
+  self : Scene,
+  slot : Int32,
+  st : LayoutStyle,
+  border : Double,
+  x : Double,
+  y : Double,
+  m : Affine2D,
+  scale : Double,
+) -> (Double, Double) {
+  let left = max_f(0.0, @nb.sanitize_float(st.pad_l)).to_double() + border
+  let top = max_f(0.0, @nb.sanitize_float(st.pad_t)).to_double() + border
+  let (scroll_x, scroll_y) = self.effective_scroll(slot)
+  let (x, y) = m.map_point(x + left - scroll_x, y + top - scroll_y)
+  (
+    snap_edge_px_i64_d(x, scale).to_double(),
+    snap_edge_px_i64_d(y, scale).to_double(),
+  )
+}
+
+///|
 fn Scene::encode_node_presented(
   self : Scene,
   slot : Int32,
@@ -191,71 +318,13 @@ fn Scene::encode_node_presented(
     enc.push_clipped_quad(quad, eff_opacity, clip)
   }
 
-  let mut inset : NbQuad? = None
-  let ow_pt = max_f(0.0, @nb.sanitize_float(rp.outline_width_pt))
-  if ow_pt > 0.0 &&
-    rp.outline_color.a() > 0 &&
-    r.w > 0.0 &&
-    r.h > 0.0 &&
-    own_visible {
-    let ooff_pt = @nb.sanitize_float(rp.outline_offset_pt)
-    let expand_pt = ooff_pt + ow_pt
-    let expand_d = expand_pt.to_double()
-    let (ox0_pt, oy0_pt, ow_pt_m, oh_pt_m) = m.map_rect_d(
-      abs_x - expand_d,
-      abs_y - expand_d,
-      w_d + expand_d * 2.0,
-      h_d + expand_d * 2.0,
-    )
-    let ox0 = snap_edge_px_i64_d(ox0_pt, scale_d)
-    let oy0 = snap_edge_px_i64_d(oy0_pt, scale_d)
-    let ox1 = snap_edge_px_i64_d(ox0_pt + ow_pt_m, scale_d)
-    let oy1 = snap_edge_px_i64_d(oy0_pt + oh_pt_m, scale_d)
-    let ow_px = if ox1 > ox0 { ox1 - ox0 } else { 0L }
-    let oh_px = if oy1 > oy0 { oy1 - oy0 } else { 0L }
-    let expand_px = max_f(0.0, expand_pt * min_ms_f * scale)
-    let or_tl = if rp.radius.tl > 0.0 {
-      rp.radius.tl * min_ms_f * scale + expand_px
-    } else {
-      0.0
-    }
-    let or_tr = if rp.radius.tr > 0.0 {
-      rp.radius.tr * min_ms_f * scale + expand_px
-    } else {
-      0.0
-    }
-    let or_br = if rp.radius.br > 0.0 {
-      rp.radius.br * min_ms_f * scale + expand_px
-    } else {
-      0.0
-    }
-    let or_bl = if rp.radius.bl > 0.0 {
-      rp.radius.bl * min_ms_f * scale + expand_px
-    } else {
-      0.0
-    }
-    let oquad : NbQuad = {
-      x: Float::from_double(ox0.to_double()),
-      y: Float::from_double(oy0.to_double()),
-      w: Float::from_double(ow_px.to_double()),
-      h: Float::from_double(oh_px.to_double()),
-      r_tl: or_tl,
-      r_tr: or_tr,
-      r_br: or_br,
-      r_bl: or_bl,
-      fill: @nb.Color::transparent(),
-      border: rp.outline_color,
-      border_width: ow_pt * min_ms_f * scale,
-      shadow_blur: 0.0,
-      shadow: @nb.Color::transparent(),
-      shadow_offset_y: 0.0,
-      shadow_offset_x: 0.0,
-    }
-    if expand_pt <= 0 {
-      inset = Some(oquad)
-    } else {
-      enc.push_clipped_quad(oquad, eff_opacity, clip)
-    }
+  let outline = if own_visible && rp.outline_width_pt > 0 {
+    rp.outline_box(m, abs_x, abs_y, w_d, h_d, scale)
+  } else {
+    None
+  }
+  if outline is Some({ quad, inside: false, }) {
+    enc.push_clipped_quad(quad, eff_opacity, clip)
   }
 
   let clipped = st.overflow is Clip
@@ -264,25 +333,19 @@ fn Scene::encode_node_presented(
   }
   let mut child_clip = clip
   if clipped {
-    let (icx_pt, icy_pt, icw_pt, ich_pt) = m.map_rect_d(
-      abs_x + bw_d,
-      abs_y + bw_d,
-      max_d(0.0, w_d - bw_d * 2.0),
-      max_d(0.0, h_d - bw_d * 2.0),
-    )
-    let raw_cx0 = snap_edge_px_i64_d(icx_pt, scale_d)
-    let raw_cy0 = snap_edge_px_i64_d(icy_pt, scale_d)
-    let raw_cx1 = snap_edge_px_i64_d(icx_pt + icw_pt, scale_d)
-    let raw_cy1 = self.clip_bottom(
+    child_clip = self.push_content_clip(
       slot,
+      abs_x,
       abs_y,
-      icy_pt + ich_pt,
+      w_d,
+      h_d,
       bw_d,
       m,
       scale_d,
-      snap_edge_px_i64_d(icy_pt + ich_pt, scale_d),
+      None,
+      clip,
+      enc,
     )
-    child_clip = enc.push_clip_edges(raw_cx0, raw_cy0, raw_cx1, raw_cy1)
     if child_clip.is_empty() {
       enc.pop_clip()
       return
@@ -293,18 +356,9 @@ fn Scene::encode_node_presented(
     match self.shaped[slot] {
       Some(sp) =>
         if own_visible && sp.font_epoch == self.font_epoch {
-          let (sx, sy) = self.effective_scroll(slot)
-          let pad_l = max_f(0.0, @nb.sanitize_float(st.pad_l)).to_double() +
-            bw_d
-          let pad_t = max_f(0.0, @nb.sanitize_float(st.pad_t)).to_double() +
-            bw_d
-          // Transform ONLY the text anchor via M; keep glyph-local offsets at 1.0x (NBFP v1 contract).
-          let (tx_pt, ty_pt) = m.map_point(
-            abs_x + pad_l - sx,
-            abs_y + pad_t - sy,
+          let (tx_px_d, ty_px_d) = self.text_anchor_px(
+            slot, st, bw_d, abs_x, abs_y, m, scale_d,
           )
-          let tx_px_d = snap_edge_px_i64_d(tx_pt, scale_d).to_double()
-          let ty_px_d = snap_edge_px_i64_d(ty_pt, scale_d).to_double()
           let color = if rp.has_text_color {
             rp.text_color
           } else {
@@ -353,8 +407,8 @@ fn Scene::encode_node_presented(
     }
   }
 
-  if inset is Some(q) {
-    enc.push_clipped_quad(q, eff_opacity, child_clip)
+  if outline is Some({ quad, inside: true, }) {
+    enc.push_clipped_quad(quad, eff_opacity, child_clip)
   }
   if clipped {
     enc.pop_clip()

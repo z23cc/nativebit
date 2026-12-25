@@ -724,73 +724,15 @@ fn[H : HostPass] Scene::encode_node_ext(
     }
   }
 
-  let mut inset : NbQuad? = None
-  let ow_pt = max_f(0.0, @nb.sanitize_float(rp.outline_width_pt))
-  if ow_pt > 0.0 &&
-    rp.outline_color.a() > 0 &&
-    r.w > 0.0 &&
-    r.h > 0.0 &&
-    own_visible {
-    let ooff_pt = @nb.sanitize_float(rp.outline_offset_pt)
-    let expand_pt = ooff_pt + ow_pt
-    let expand_d = expand_pt.to_double()
-    let (ox0_pt, oy0_pt, ow_pt_m, oh_pt_m) = m.map_rect_d(
-      abs_x - expand_d,
-      abs_y - expand_d,
-      w_d + expand_d * 2.0,
-      h_d + expand_d * 2.0,
-    )
-    let ox0 = snap_edge_px_i64_d(ox0_pt, scale_d)
-    let oy0 = snap_edge_px_i64_d(oy0_pt, scale_d)
-    let ox1 = snap_edge_px_i64_d(ox0_pt + ow_pt_m, scale_d)
-    let oy1 = snap_edge_px_i64_d(oy0_pt + oh_pt_m, scale_d)
-    let ow_px = if ox1 > ox0 { ox1 - ox0 } else { 0L }
-    let oh_px = if oy1 > oy0 { oy1 - oy0 } else { 0L }
-    let expand_px = max_f(0.0, expand_pt * min_ms_f * scale)
-    let or_tl = if rp.radius.tl > 0.0 {
-      rp.radius.tl * min_ms_f * scale + expand_px
-    } else {
-      0.0
-    }
-    let or_tr = if rp.radius.tr > 0.0 {
-      rp.radius.tr * min_ms_f * scale + expand_px
-    } else {
-      0.0
-    }
-    let or_br = if rp.radius.br > 0.0 {
-      rp.radius.br * min_ms_f * scale + expand_px
-    } else {
-      0.0
-    }
-    let or_bl = if rp.radius.bl > 0.0 {
-      rp.radius.bl * min_ms_f * scale + expand_px
-    } else {
-      0.0
-    }
-    let oquad : NbQuad = {
-      x: Float::from_double(ox0.to_double()),
-      y: Float::from_double(oy0.to_double()),
-      w: Float::from_double(ow_px.to_double()),
-      h: Float::from_double(oh_px.to_double()),
-      r_tl: or_tl,
-      r_tr: or_tr,
-      r_br: or_br,
-      r_bl: or_bl,
-      fill: @nb.Color::transparent(),
-      border: rp.outline_color,
-      border_width: ow_pt * min_ms_f * scale,
-      shadow_blur: 0.0,
-      shadow: @nb.Color::transparent(),
-      shadow_offset_y: 0.0,
-      shadow_offset_x: 0.0,
-    }
-    if expand_pt <= 0 {
-      inset = Some(oquad)
-    } else {
-      let first = enc.begin_curve(curve)
-      enc.push_clipped_quad(oquad, eff_opacity, clip)
-      enc.end_curve(sidecar, first, curve)
-    }
+  let outline = if own_visible && rp.outline_width_pt > 0 {
+    rp.outline_box(m, abs_x, abs_y, w_d, h_d, scale)
+  } else {
+    None
+  }
+  if outline is Some({ quad, inside: false, }) {
+    let start = enc.begin_curve(curve)
+    enc.push_clipped_quad(quad, eff_opacity, clip)
+    enc.end_curve(sidecar, start, curve)
   }
 
   let clipped = st.overflow is Clip || glide is Some({ clip: true, .. })
@@ -906,26 +848,8 @@ fn[H : HostPass] Scene::encode_node_ext(
         pushed_rclip = true
       }
     } else {
-      let (icx_pt, icy_pt, icw_pt, ich_pt) = m.map_rect_d(
-        abs_x + bw_d,
-        abs_y + bw_d,
-        max_d(0.0, w_d - bw_d * 2.0),
-        max_d(0.0, h_d - bw_d * 2.0),
-      )
-      let raw_cx0 = snap_edge_px_i64_d(icx_pt, scale_d)
-      let raw_cy0 = snap_edge_px_i64_d(icy_pt, scale_d)
-      let raw_cx1 = snap_edge_px_i64_d(icx_pt + icw_pt, scale_d)
-      let raw_cy1 = self.clip_bottom(
-        slot,
-        abs_y,
-        icy_pt + ich_pt,
-        bw_d,
-        m,
-        scale_d,
-        snap_edge_px_i64_d(icy_pt + ich_pt, scale_d),
-      )
-      child_clip = enc.push_clip_in(
-        turn, clip, raw_cx0, raw_cy0, raw_cx1, raw_cy1,
+      child_clip = self.push_content_clip(
+        slot, abs_x, abs_y, w_d, h_d, bw_d, m, scale_d, turn, clip, enc,
       )
       if child_clip.is_empty() {
         enc.pop_clip()
@@ -945,17 +869,9 @@ fn[H : HostPass] Scene::encode_node_ext(
     match self.shaped[slot] {
       Some(sp) =>
         if own_visible && sp.font_epoch == self.font_epoch {
-          let (sx, sy) = self.effective_scroll(slot)
-          let pad_l = max_f(0.0, @nb.sanitize_float(st.pad_l)).to_double() +
-            bw_d
-          let pad_t = max_f(0.0, @nb.sanitize_float(st.pad_t)).to_double() +
-            bw_d
-          let (tx_pt, ty_pt) = m.map_point(
-            abs_x + pad_l - sx,
-            abs_y + pad_t - sy,
+          let (tx_px_d, ty_px_d) = self.text_anchor_px(
+            slot, st, bw_d, abs_x, abs_y, m, scale_d,
           )
-          let tx_px_d = snap_edge_px_i64_d(tx_pt, scale_d).to_double()
-          let ty_px_d = snap_edge_px_i64_d(ty_pt, scale_d).to_double()
           let color = if rp.has_text_color {
             rp.text_color
           } else {
@@ -1073,9 +989,9 @@ fn[H : HostPass] Scene::encode_node_ext(
       )
     }
   }
-  if inset is Some(q) {
+  if outline is Some({ quad, inside: true, }) {
     let start = enc.begin_curve(curve)
-    enc.push_clipped_quad(q, eff_opacity, child_clip)
+    enc.push_clipped_quad(quad, eff_opacity, child_clip)
     enc.end_curve(sidecar, start, curve)
   }
   if pushed_rclip {

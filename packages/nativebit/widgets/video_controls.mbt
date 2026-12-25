@@ -110,7 +110,7 @@ fn Ui::seek_bar(
     max=1.0,
     step=0.001,
     enabled=() => enabled() && duration() > 0.0,
-    width_pt=120.0,
+    width_pt=100.0,
     format_value=f => {
       format_media_time(f * duration()) + " / " + format_media_time(duration())
     },
@@ -209,6 +209,10 @@ pub fn Ui::video_controls(
   let narrow = () => {
     let w = laid_out().w
     w > 0.0 && w < 560.0
+  }
+  let very_narrow = () => {
+    let w = laid_out().w
+    w > 0.0 && w < 400.0
   }
   let hover_bar = self.driver.watch_hover(root)
   let hover_video = match video {
@@ -374,9 +378,21 @@ pub fn Ui::video_controls(
     enabled~,
   )
   |> ignore
+  let volume_area = self.add_box(sc, root, part_key(key, 0x564F4152UL))
+  volume_area.bind_layout(() => {
+    if narrow() {
+      {
+        ..@engine.LayoutStyle::default().with_w(Pt(0.0)),
+        overflow: Clip,
+        flex_shrink: 1.0,
+      }
+    } else {
+      { ..@engine.LayoutStyle::default(), direction: Row, flex_shrink: 0.0, }
+    }
+  })
   self.slider(
     sc,
-    root,
+    volume_area,
     part_key(key, 0x564F4C55UL),
     self.fallback(volume_label, Volume, "Volume"),
     () => if wish().muted { 0.0 } else { wish().volume },
@@ -414,9 +430,21 @@ pub fn Ui::video_controls(
   )
   |> ignore
   if on_fullscreen is Some(full) {
+    let fs_area = self.add_box(sc, root, part_key(key, 0x46534152UL))
+    fs_area.bind_layout(() => {
+      if very_narrow() {
+        {
+          ..@engine.LayoutStyle::default().with_w(Pt(0.0)),
+          overflow: Clip,
+          flex_shrink: 1.0,
+        }
+      } else {
+        { ..@engine.LayoutStyle::default(), direction: Row, flex_shrink: 0.0, }
+      }
+    })
     self.button(
       sc,
-      root,
+      fs_area,
       part_key(key, 0x46554C4CUL),
       () => self.fallback(fullscreen_label, FullScreen, "Full screen"),
       full,

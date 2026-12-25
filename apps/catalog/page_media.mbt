@@ -188,7 +188,7 @@ fn media_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
             () => sceneries[0].source(640, 200),
             alt="Harbour at dawn",
             layout=@engine.LayoutStyle::default()
-              .with_w(Pt(640.0))
+              .with_w(Pct(100.0))
               .with_h(Pt(200.0)),
           )
           |> ignore
@@ -200,7 +200,7 @@ fn media_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
             () => sceneries[4].source(640, 200),
             alt="Night ridge",
             layout=@engine.LayoutStyle::default()
-              .with_w(Pt(640.0))
+              .with_w(Pct(100.0))
               .with_h(Pt(200.0)),
           )
           |> ignore
@@ -210,7 +210,7 @@ fn media_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
         mode=() => @widgets.Wipe,
         label="Compare pictures",
         layout=@engine.LayoutStyle::default()
-          .with_w(Pt(640.0))
+          .with_w(Pct(100.0))
           .with_h(Pt(200.0)),
       )
       |> ignore

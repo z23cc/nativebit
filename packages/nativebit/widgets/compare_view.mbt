@@ -26,19 +26,6 @@ fn compare_clamp(position : Double) -> Double {
 }
 
 ///|
-/// The divider position in pixels for `position` in a `width` wide view.
-/// In right-to-left the position is measured from the right edge.
-fn compare_divider_x(position : Double, width : Double, rtl~ : Bool) -> Double {
-  let w = if width.is_finite() && width > 0.0 { width } else { 0.0 }
-  let at = compare_clamp(position) * w
-  if rtl {
-    w - at
-  } else {
-    at
-  }
-}
-
-///|
 /// The position for a pointer at `x` in a `width` wide view.
 fn compare_position_at(x : Double, width : Double, rtl~ : Bool) -> Double {
   let w = if width.is_finite() && width > 0.0 { width } else { 0.0 }
@@ -105,138 +92,87 @@ pub fn Ui::compare_view(
     gap: 0.0,
     overflow: Clip,
   })
-  let laid_out = self.driver.watch_layout(root)
   let window_rect = self.driver.watch_window_rect(root)
-  let size = () => {
-    let r = laid_out()
-    (r.w, r.h)
-  }
   let rtl = () => self.driver.direction(sc) is Rtl
-  let at = () => compare_divider_x(position(), size().0.to_double(), rtl=false)
-  let place = (
-    salt : UInt64,
-    build : (@signal.Scope, @signal.NodeHandle) -> Unit,
-    geometry : () -> (Float, Float, Float, Float, Float, Float),
-    opacity : () -> Float,
-  ) => {
-    let outer = self.add_box(sc, root, part_key(key, salt))
-    outer.bind_layout(() => {
-      let (x, y, w, h, _, _) = geometry()
-      {
-        ..@engine.LayoutStyle::default().with_w(Pt(w)).with_h(Pt(h)),
-        flex_shrink: 0.0,
-        margin_l: x,
-        margin_t: y,
-        margin_b: -(y + h),
-        overflow: Clip,
-      }
-    })
-    outer.bind_paint(() => {
-      Some({ ..@engine.PaintStyle::default(), opacity: opacity(), })
-    })
-    let inner = self.add_box(sc, outer, 0UL)
-    inner.bind_layout(() => {
-      let (_, _, _, h, inner_w, shift) = geometry()
-      {
-        ..@engine.LayoutStyle::default().with_w(Pt(inner_w)).with_h(Pt(h)),
-        flex_shrink: 0.0,
-        margin_l: shift,
-        overflow: Clip,
-      }
-    })
-    build(sc, inner)
-    outer
-  }
-  place(
-    0x46495253UL,
-    first,
-    () => {
-      let (w, h) = size()
-      match mode() {
-        SideBySide =>
-          (0.0, 0.0, Float::from_double(at()), h, Float::from_double(at()), 0.0)
-        Wipe | Overlay => (0.0, 0.0, w, h, w, 0.0)
-      }
-    },
-    () => 1.0,
-  )
-  |> ignore
-  place(
-    0x5345434EUL,
-    second,
-    () => {
-      let (w, h) = size()
-      match mode() {
-        SideBySide =>
-          (
-            Float::from_double(at()),
-            0.0,
-            w - Float::from_double(at()),
-            h,
-            w - Float::from_double(at()),
-            0.0,
-          )
-        Wipe =>
-          (
-            Float::from_double(at()),
-            0.0,
-            w - Float::from_double(at()),
-            h,
-            w,
-            -Float::from_double(at()),
-          )
-        Overlay => (0.0, 0.0, w, h, w, 0.0)
-      }
-    },
-    () => {
-      match mode() {
-        Overlay => Float::from_double(compare_clamp(position()))
-        _ => 1.0
-      }
-    },
-  )
-  |> ignore
-  let grip = self.add_box(sc, root, part_key(key, 0x47524950UL))
-  grip.bind_layout(() => {
-    let (w, h) = size()
+  let fraction = () => Float::from_double(compare_clamp(position()))
+  let base = @engine.LayoutStyle::default().with_h(Pct(100))
+  let left = self.add_box(sc, root, part_key(key, 0x46495253UL))
+  left.bind_layout(() => {
+    let width = if mode() is SideBySide { fraction() * 100 } else { 100.0F }
     {
-      ..@engine.LayoutStyle::default().with_w(Pt(w)).with_h(Pt(h)),
-      flex_shrink: 0.0,
-      margin_t: 0.0,
-      margin_b: -h,
-      direction: Row,
-      align_items: Center,
+      ..base.with_w(Pct(width)).with_absolute(start=Pt(0), top=Pt(0)),
+      overflow: Clip,
     }
   })
-  let before_grip = self.add_box(sc, grip, 0UL)
-  before_grip.bind_layout(() => {
-    ..@engine.LayoutStyle::default().with_h(Pt(1.0)),
-    flex_grow: Float::from_double(compare_clamp(position())),
-    flex_shrink: 1.0,
+  first(sc, left)
+  let right = self.add_box(sc, root, part_key(key, 0x5345434EUL))
+  let remaining = () => if mode() is Overlay { 1.0F } else { 1 - fraction() }
+  right.bind_layout(() => {
+    ..base.with_w(Pct(remaining() * 100)).with_absolute(end=Pt(0), top=Pt(0)),
+    overflow: Clip,
   })
-  let handle = self.add_box(sc, grip, part_key(key, 0x48444C45UL))
+  right.bind_paint(() => {
+    Some({
+      ..@engine.PaintStyle::default(),
+      opacity: if mode() is Overlay {
+        fraction()
+      } else {
+        1.0F
+      },
+    })
+  })
+  // Anchor both edges to the same end. In wipe mode undo the clip's
+  // percentage on the inner box so its picture stays registered.
+  let inner = self.add_box(sc, right, 0UL)
+  inner.bind_layout(() => {
+    let width = if mode() is Wipe && remaining() > 0 {
+      100.0F / remaining()
+    } else {
+      100.0F
+    }
+    base.with_w(Pct(width)).with_absolute(end=Pt(0), top=Pt(0))
+  })
+  second(sc, inner)
+  let line = (parent : @signal.NodeHandle, layout : () -> @engine.LayoutStyle) => {
+    let n = self.add_box(sc, parent, 0UL)
+    n.bind_layout(layout)
+    n.bind_paint(() => {
+      Some({
+        ..@engine.PaintStyle::default(),
+        bg: self.palette.get().accent,
+        radius: @nb.Corners::all(5),
+      })
+    })
+  }
+  line(root, () => {
+    @engine.LayoutStyle::default()
+    .with_h(Pt(if mode() is Overlay { 2 } else { 0 }))
+    .with_absolute(start=Pt(0), end=Pt(0), bottom=Pt(9))
+  })
+  let anchor = self.add_box(sc, root, 0UL)
+  anchor.bind_layout(() => {
+    base.with_w(Pt(0)).with_absolute(start=Pct(100 * fraction()), top=Pt(0))
+  })
+  let handle = self.add_box(sc, anchor, part_key(key, 0x48444C45UL))
   handle.bind_layout(() => {
-    let (_, h) = size()
+    let h : @engine.Dim = if mode() is Overlay { Pt(20) } else { Pct(100) }
     {
-      ..@engine.LayoutStyle::default().with_w(Pt(12.0)).with_h(Pt(h)),
-      flex_shrink: 0.0,
-      direction: Row,
+      ..base.with_w(Pt(20)).with_h(h).with_absolute(left=Pt(-10), bottom=Pt(0)),
       align_items: Center,
       justify_content: Center,
     }
   })
-  let after_grip = self.add_box(sc, grip, 0UL)
-  after_grip.bind_layout(() => {
-    ..@engine.LayoutStyle::default().with_h(Pt(1.0)),
-    flex_grow: Float::from_double(1.0 - compare_clamp(position())),
-    flex_shrink: 1.0,
+  line(handle, () => {
+    base
+    .with_w(Pt(if mode() is Overlay { 0 } else { 2 }))
+    .with_absolute(left=Pt(9), top=Pt(0))
   })
-  handle.bind_paint(() => {
-    Some({
-      ..@engine.PaintStyle::default(),
-      bg: self.palette.get().accent,
-      radius: @nb.Corners::all(2.0),
-    })
+  line(handle, () => {
+    if mode() is Overlay {
+      base.with_w(Pt(14)).with_h(Pt(14))
+    } else {
+      base.with_w(Pt(10)).with_h(Pt(28))
+    }
   })
   handle.bind_control_flags(() => control_flags(enabled(), 0U))
   self.bind_focus_ring(handle)
@@ -302,7 +238,7 @@ pub fn Ui::compare_view(
         set(
           compare_position_at(
             ev.x.to_double() - rect.x.to_double(),
-            size().0.to_double(),
+            rect.w.to_double(),
             rtl=rtl(),
           ),
         )

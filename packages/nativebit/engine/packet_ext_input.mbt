@@ -9,7 +9,7 @@ fn Scene::refresh_hover_ext(self : Scene) -> Bool {
       self.last_pointer_y,
     ) {
     Some(e) =>
-      if (e.control_flags & ctrl_disabled) != 0U {
+      if (e.control_flags & ctrl_disabled) != 0U || !self.is_valid(e.id) {
         StableId::invalid()
       } else {
         e.id

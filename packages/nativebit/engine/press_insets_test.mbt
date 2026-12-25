@@ -175,3 +175,32 @@ test "an actionless barrier behind the inset stops the search before a covered b
     inset_in_row(0U, ext, shield=true)
   }
 }
+
+///|
+test "a pointer over a node that is gone hovers nothing" {
+  for ext in [false, true] {
+    let (s, _, left) = direct_ext_scene()
+    s.set_layout(
+      left,
+      @engine.LayoutStyle::default().with_w(Pt(16)).with_h(Pt(16)),
+    )
+    |> ignore
+    s.set_action(left, 1, 1) |> ignore
+    direct_ext_frame(s, 1, Accepted)
+    if !ext {
+      s.publish_accepted_snapshot(300, 200)
+    }
+    let move_to = x => {
+      let _ = if ext {
+        s.apply_pointer_ext(0U, Move, x, 8)
+      } else {
+        s.apply_pointer(0U, Move, x, 8)
+      }
+    }
+    move_to(8)
+    assert_true(s.hovered_id() == left)
+    s.remove_subtree(left) |> ignore
+    move_to(9)
+    assert_false(s.hovered_id().is_present())
+  }
+}

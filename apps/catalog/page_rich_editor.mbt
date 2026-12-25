@@ -78,6 +78,18 @@ let editor_details : String =
   #|</details>
 
 ///|
+let editor_note : String =
+  #|Every **box** leaves with a list of what is in it. Put the list in the b*ox* before you close it.
+  #|
+  #|| Size | Boxes | For |
+  #|| --- | --: | --- |
+  #|| Small box | 40 | Books |
+  #|| Large box | 12 | Lamps |
+  #|
+  #|- [x] Count the boxes
+  #|- [ ] Order more of the large ones
+
+///|
 fn rich_editor_page(
   d : Demo,
   sc : @signal.Scope,
@@ -465,6 +477,41 @@ fn rich_editor_page(
       },
     )
   }
+  let note = () => {
+    d.section(
+      sc,
+      page,
+      "A note",
+      "Grows from four lines to twelve, then scrolls. Ctrl or Cmd + F finds and replaces.",
+      body => {
+        let editor = editor(editor_note)
+        let find = @widgets.RichFind::new(editor, sc)
+        find.find_options(ignore_case=true)
+        find.query_buffer().set_text("box") |> ignore
+        ui.button(sc, d.line(sc, body), 4080UL, () => "Find", () => find.open())
+        |> ignore
+        let slot = ui.column(sc, body)
+        ui.rich_find(sc, slot, 4081UL, find)
+        ui.rich_editor(
+          sc,
+          slot,
+          4082UL,
+          editor,
+          height=() => @widgets.rich_lines(4),
+          max_height=() => @widgets.rich_lines(12),
+          label="A note",
+        )
+        |> ignore
+        if d.open == "find" {
+          find.open()
+          find.find_next() |> ignore
+        }
+      },
+    )
+  }
+  if d.open == "find" {
+    note()
+  }
   let shows_table = d.open is ("cells" | "rtl")
   if shows_table {
     tables()
@@ -508,6 +555,9 @@ fn rich_editor_page(
   }
   if d.open != "details" {
     details()
+  }
+  if d.open != "find" {
+    note()
   }
   d.section(
     sc,

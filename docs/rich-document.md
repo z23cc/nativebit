@@ -83,6 +83,8 @@ editor.run(InsertBlock(Table(Table::new(texts))), at_ms=now) |> ignore
 
 `edits` 是发给协作者的改动，`selection` 是新的选区。
 
+`replace_each(places, at_ms~)` 一次换掉多处文字，每处换成各自的内容，使用该处首字符的样式。全部算作一个撤销步骤，发给协作者时每处是一个改动，所以协作者在它们之间写的字会留下。
+
 输入网址或邮箱后按空格或回车，它变成链接。`Link::of_address(text)` 判断一段文字是否正好是一个地址。
 
 输入文字时，下列 Markdown 写法会立即转换。撤销一次可以恢复成原来的字符。

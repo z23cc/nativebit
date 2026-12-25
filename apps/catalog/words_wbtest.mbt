@@ -1520,9 +1520,11 @@ test "only application text remains in Latin script across the catalog" {
       #|A formula stands on the baseline of its line, and a comma stays with it: f(x), x_1, (y^2). One that is higher than its line, like \sum_{i=1}^{n} \frac{x_i}{n}, makes room for itself. It has the color of its link a^2 + b^2.
       #|\begin{pmatrix} \cos\theta & -\sin\theta \\ \sin\theta & \cos\theta \end{pmatrix} \begin{pmatrix} x \\ y \end{pmatrix} = \begin{pmatrix} x\cos\theta - y\sin\theta \\ x\sin\theta + y\cos\theta \end{pmatrix}, \qquad \left| \frac{\partial (u, v)}{\partial (x,
       #|== rich-editor ==
+      #|Find
       #|Rust
       #|Empty
       #|Notes
+      #|A note
       #|Tables
       #|Add row
       #|Details
@@ -1553,11 +1555,13 @@ test "only application text remains in Latin script across the catalog" {
       #|Alt + drag selects columns. Ctrl or Cmd + / toggles comments.
       #|Choose a sample, then edit it. Each language keeps your changes.
       #|Select text to style or link it. Tab changes the level in a list.
+      #|Grows from four lines to twelve, then scrolls. Ctrl or Cmd + F finds and replaces.
       #|[server]
       #|host = localhost
       #|port = 8080
       #|root	= /var/www/site/public
       #|; Restart to apply
+      #|Every box leaves with a list of what is in it. Put the list in the box before you close it.
       #|Tab goes to the next cell. Drag over cells to select them, or the line after a cell to size its column.
       #|The arrow opens and closes them. They start open where you can edit, and closed where you can only read.
       #|fn sum(xs : Array[Int]) -> Int {

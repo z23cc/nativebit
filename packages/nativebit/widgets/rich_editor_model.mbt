@@ -31,7 +31,8 @@ struct RichEditor {
   mut on_edits : ((Array[@richdoc.Edit]) -> Unit)?
   /// What was typed for a list, see `Ui::rich_menu`.
   asked : @signal.Signal[RichQuestion?]
-  mut find : RichFind?
+  /// The newest last. Each follows every change.
+  finders : Array[RichFind]
   /// See `@richdoc.read_html`.
   allow : (@richdoc.Claim) -> Bool
 }
@@ -70,7 +71,7 @@ pub fn RichEditor::new(
     field: None,
     on_edits: None,
     asked: scope.signal(None),
-    find: None,
+    finders: [],
     allow,
   }
 }
@@ -243,7 +244,7 @@ fn RichEditor::show(
   if self.asked.peek() is Some(asked) {
     self.asked.set_if_changed(self.still_asked(asked, edits, own~)) |> ignore
   }
-  if self.find is Some(find) {
+  for find in self.finders {
     find.follow(edits)
   }
   let changed = self.unsettled || !edits.is_empty()

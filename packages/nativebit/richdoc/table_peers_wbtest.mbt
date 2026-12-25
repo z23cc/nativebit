@@ -292,7 +292,14 @@ fn late_cells(seed : UInt64) -> (Int32, Int32) raise {
       (dice.below(was.rows.length()), dice.below(was.columns.length()))
     }
     late.pick_cells(cell(), cell())
-    let update = match dice.below(4) {
+    let update = match dice.below(5) {
+      4 => {
+        // A late edit of the paragraphs would refuse all of it.
+        let places = random_words(dice, late).filter(place => {
+          late.cell(place.0.text) is Some(_)
+        })
+        late.replace_each(places, at_ms=0UL)
+      }
       0 => late.run(Delete, at_ms=0UL)
       1 => late.insert(dice.word(), at_ms=0UL)
       2 => late.run(Toggle(Bold), at_ms=0UL)
@@ -307,7 +314,8 @@ fn late_cells(seed : UInt64) -> (Int32, Int32) raise {
       ignore(
         pair.go(dice.below(2) == 0, editor => {
           let now = editor.table()
-          match dice.below(6) {
+          match dice.below(7) {
+            6 => editor.replace_each(random_words(dice, editor), at_ms~)
             0 | 1 => {
               editor.go_to(
                 dice.below(now.rows.length()),
@@ -372,6 +380,121 @@ test "late edits of cells leave what they do not touch and lose nothing else" {
     all = (all.0 + one.0, all.1 + one.1)
   }
   assert_true(all.0 > 300 && all.1 > 400)
+}
+
+///|
+test "two who change other words of one cell at once keep what both did" {
+  let html = "<table><tr><td><b>cat</b> dog <i>cat</i> dog</td><td>x</td></tr></table>"
+  // Another one that stands in the cell for each `@` has a name.
+  let cell = (editor : Editor) => editor.table().cell(0, 0)
+  let words = (editor : Editor, word : String, new : String) => {
+    let text = cell(editor)
+    let was = editor.text(text).unwrap().text()
+    let places : Array[(Pos, Pos, String)] = []
+    let mut at = 0
+    while was[at:].find(word) is Some(i) {
+      at += i + word.length()
+      places.push(
+        ({ text, offset: at - word.length(), }, { text, offset: at, }, new),
+      )
+    }
+    editor.replace_each(places, at_ms=0UL)
+  }
+  // Both ways round, with an atom between the words, and with more words than are compared.
+  let long = " cat".repeat(200)
+  for
+    case in [
+      ("", "fox hen fox hen", true),
+      ("@", "fox\u{FFFC} hen fox hen", true),
+      (long, "fox\{" fox".repeat(200)} hen fox hen", false),
+    ] {
+    let (more, expected, is_kept) = case
+    let start = Editor::new(read_html(html).document)
+    let at : Pos = { text: cell(start), offset: 3, }
+    start.select(at, at)
+    if more == "@" {
+      let amy : Atom = Mention({ kind: "user", id: "1", label: "Amy", })
+      assert_true(start.now(InsertAtom(amy)))
+    } else {
+      ignore(start.insert(more, at_ms=0UL))
+    }
+    for cats_first in [true, false] {
+      let document = start.document()
+      let pair = {
+        a: Editor::new(document, site=1U),
+        b: Editor::new(document, site=2U),
+      }
+      let cats = words(pair.a, "cat", "fox").unwrap().edits
+      let dogs = words(pair.b, "dog", "hen").unwrap().edits
+      let other = Editor::new(document, site=3U)
+      let (batches, same) = if cats_first {
+        ([cats, dogs], pair.a)
+      } else {
+        ([dogs, cats], pair.b)
+      }
+      for edits in batches {
+        assert_true(other.apply_remote(edits) is Some(_))
+      }
+      assert_true(pair.a.apply_remote(dogs) is Some(_))
+      assert_true(pair.b.apply_remote(cats) is Some(_))
+      let texts = [other, pair.a, pair.b].map(editor => {
+        editor.text(cell(editor)).unwrap()
+      })
+      if is_kept {
+        assert_eq(texts.map(text => text.text()), Array::make(3, expected))
+        assert_true(texts[0].style_at(0).unwrap().bold)
+      }
+      // Those who get all in one order come to the same in any case.
+      assert_eq(other.document(), same.document())
+    }
+  }
+}
+
+///|
+test "a step for a cell says what became of its words and leads to the new text" {
+  let dice = Dice(5UL)
+  let plain = (ops : Array[Op], of : (Op) -> Piece?) => {
+    Inlines::concat(
+      ops.filter_map(op => {
+        of(op).map(piece => {
+          match piece {
+            Text(text) => text
+            Mark(_) => abort("a mark in a cell")
+          }
+        })
+      }),
+    )
+  }
+  for _ in 0..<2000 {
+    let parts = Array::makei(dice.below(5), _ => dice.inlines())
+    let was = Inlines::concat(parts)
+    let now = Inlines::concat(
+      parts.map(part => {
+        match dice.below(4) {
+          0 => dice.inlines()
+          1 => part.restyled(0, part.length(), _ => dice.style())
+          _ => part
+        }
+      }),
+    )
+    let ops = text_step(1UL, was, now).delta.unwrap().ops
+    assert_eq(plain(ops, op => op.before()), was)
+    assert_eq(plain(ops, op => op.after()), now)
+  }
+  // Another style is no other text.
+  let bold = Inlines::new("b", style={ ..plain_style, bold: true, })
+  let was = Inlines::concat([Inlines::new("a b c b "), bold, Inlines::new(" x")])
+  let step = text_step(1UL, was, Inlines::new("a z c b b y"))
+  let kinds = step.delta.unwrap().ops.map(op => {
+    match op {
+      Keep(_) => "keep"
+      Change(_, _) => "change"
+      Del(_) => "del"
+      Ins(_) => "ins"
+    }
+  })
+  assert_eq(kinds.filter(kind => kind == "change").length(), 1)
+  assert_eq(kinds.filter(kind => kind == "del").length(), 2)
 }
 
 ///|

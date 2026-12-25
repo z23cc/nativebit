@@ -387,7 +387,7 @@ fn find_all(
   }
   match find_in(query, flags) {
     Ok(search) =>
-      match search(text, find_budget) {
+      match search(text, find_budget, (_, _) => true) {
         Some((hits, _)) => (hits, "")
         None => ([], "Search limit")
       }
@@ -396,13 +396,19 @@ fn find_all(
 }
 
 ///|
-/// Takes in a query that is not empty, to search any number of texts for it. Each search has the
-/// matches and what it cost, or `None` when that is more than it was given.
-fn find_in(
-  query : String,
-  flags : Int32,
-) -> Result[(String, Int32) -> (Array[FindHit], Int32)?, String] {
+/// Finds the matches in a text and what that cost, or `None` when it is more than the budget. The
+/// function says whether a match may be from one offset to another. After one that may not, the
+/// next can start within it.
+type TextSearch = (String, Int32, (Int32, Int32) -> Bool) -> (
+  Array[FindHit],
+  Int32,
+)?
+
+///|
+/// Takes in a query that is not empty, to search any number of texts for it.
+fn find_in(query : String, flags : Int32) -> Result[TextSearch, String] {
   fn add(
+    fits : (Int32, Int32) -> Bool,
     hits : Array[FindHit],
     text : String,
     start : Int32,
@@ -414,7 +420,9 @@ fn find_in(
       i < text.length() &&
       (identifier_unit(text[i]) || ascii_digit(text[i]))
     }
-    if start < end && ((flags & 2) == 0 || (!word(start - 1) && !word(end))) {
+    if start < end &&
+      ((flags & 2) == 0 || (!word(start - 1) && !word(end))) &&
+      fits(start, end) {
       hits.push({ start, end, groups, })
       return true
     }
@@ -441,13 +449,13 @@ fn find_in(
     for i in 1..<n {
       borders[i] = advance(borders[i - 1], needle[i])
     }
-    return Ok((text, _) => {
+    return Ok((text, _, fits) => {
       let hits = []
       let mut j = 0
       for i in 0..<text.length() {
         j = advance(j, unit(text[i]))
         if j == n {
-          j = if add(hits, text, i + 1 - n, i + 1, []) {
+          j = if add(fits, hits, text, i + 1 - n, i + 1, []) {
             0
           } else {
             borders[j - 1]
@@ -464,7 +472,7 @@ fn find_in(
   }
   let pattern = if (flags & 1) != 0 { "(?i:\{query})" } else { query }
   let re = @string.Regex(pattern[:]) catch { _ => return Err("Invalid regex") }
-  Ok((text, budget) => {
+  Ok((text, budget, fits) => {
     guard text.length() <= find_max_units else { return None }
     let hits = []
     let mut cost = 0
@@ -475,7 +483,7 @@ fn find_in(
       let at = m.before().length()
       let end = at + m.content().length()
       let groups = Array::makei(10, j => m.group(j).unwrap_or(""))
-      let accepted = add(hits, text, at, end, groups)
+      let accepted = add(fits, hits, text, at, end, groups)
       if at == text.length() {
         break
       }

@@ -568,7 +568,7 @@ fn Step::in_text(self : Step, text : Inlines) -> Inlines? {
 }
 
 ///|
-/// The step that makes `now` of the text `was` with this name.
+/// The step that makes `now` of the text `was` with this name, maybe in several words.
 fn text_step(text : UInt64, was : Inlines, now : Inlines) -> Step {
   let start : Pos = { text, offset: 0, }
   let edit : Edit = {
@@ -580,5 +580,14 @@ fn text_step(text : UInt64, was : Inlines, now : Inlines) -> Step {
     start: Other,
     cell: None,
   }
-  Step(edit, delta=edit.delta())
+  let ops = []
+  for op in edit.delta().ops {
+    if op is Ins(Text(new)) && ops.last() is Some(Del(Text(old))) {
+      ignore(ops.pop())
+      word_ops(ops, old, new)
+    } else {
+      ops.push(op)
+    }
+  }
+  Step(edit, delta={ ops: packed(ops), turn: None, })
 }

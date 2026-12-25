@@ -1051,6 +1051,14 @@ fn Editor::paste(self : Editor, slice : Slice) -> Unit raise Stop {
     !(end.body is Code(_, _) &&
     block.body.inlines() is Some(text) &&
     !text.slice(at, block.extent()).is_plain())
+  // What all that is behind the paste goes on in: never in details that came. Behind whole blocks it
+  // is at most in the item beside its own.
+  let most = if slice.closed || is_hidden || !end.body.is_text() {
+    fold.min(block.levels.length())
+  } else {
+    fold
+  }
+  let around = end.levels[:most.min(end.levels.length())]
   let is_head = depth >= 0 && blocks.head_of(i, depth) == i
   let mut follows = true
   if whole && block.extent() == 0 {
@@ -1068,17 +1076,10 @@ fn Editor::paste(self : Editor, slice : Slice) -> Unit raise Stop {
     })
   } else {
     if !joins && at < block.extent() {
-      // Whole blocks end before it. Of what came it is at most in the item beside its own.
-      let most = if slice.closed || is_hidden || !end.body.is_text() {
-        fold.min(block.levels.length())
-      } else {
-        fold
-      }
-      let levels = end.levels[:most.min(end.levels.length())]
       come.push({
         ..block.mark(),
         id: self.fresh_id(),
-        levels: ReadOnlyArray::from_iter(levels.iter()),
+        levels: ReadOnlyArray::from_iter(around.iter()),
       })
     }
     self.edit(At(start), At(start), {
@@ -1090,7 +1091,7 @@ fn Editor::paste(self : Editor, slice : Slice) -> Unit raise Stop {
   let last = come[come.length() - 1]
   if beside && follows {
     let next = blocks.find(last.id).unwrap_or(0) + 1
-    self.rehome(next, depth, block.levels[depth], last.levels.get(depth))
+    self.rehome(next, depth, block.levels[depth], around.get(depth))
   }
   if end.body.is_text() {
     self.set_caret(end.id, end.extent())

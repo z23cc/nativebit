@@ -54,6 +54,82 @@ test "no match has half of a character" {
   assert_eq(find.match_count(), 1)
   assert_true(find.query.set_text("e\u{301}"))
   assert_eq(find.match_count(), 1)
+  // What starts in one that was not a match can be one.
+  let (editor, find) = found_in("🇺🇸🇸🇸 xe\u{301}", "🇸🇸")
+  assert_eq(find.walk(), ["🇺🇸‹🇸🇸› xe\u{301}"])
+  find.find_options(regex=true)
+  assert_true(find.query.set_text("x.|e."))
+  assert_eq(find.walk(), ["🇺🇸🇸🇸 x‹e\u{301}›"])
+  assert_true(editor.doc.count() == 1)
+}
+
+///|
+test "the ends of a block and of a word are not where an atom is" {
+  let (editor, find) = found_in("aaabbb", "z")
+  editor.pick((0, 3), (0, 3))
+  let amy : @richdoc.Atom = Mention({ kind: "user", id: "1", label: "Amy", })
+  assert_true(editor.run(InsertAtom(amy)))
+  find.find_options(regex=true)
+  for
+    case in [
+      ("^bbb$", 0),
+      ("^bbb", 0),
+      ("aaa$", 0),
+      (".*$", 1),
+      ("bbb$", 1),
+      ("^aaa", 1),
+      (".*", 2),
+      ("[ab]+", 2),
+    ] {
+    let (query, count) = case
+    assert_true(find.query.set_text(query))
+    assert_eq((query, find.match_count()), (query, count))
+  }
+}
+
+///|
+test "the next match is after all that is selected" {
+  let (editor, find) = found_in("intro r\n\n\{grid_text(2, 3)}\n\nend r", "r")
+  let intro : @richdoc.Pos = { text: editor.id(0), offset: 0, }
+  let table = editor.id(1)
+  let first = editor.in_table(0, 0, 0)
+  let right = editor.in_table(0, 2, 0)
+  let left = editor.in_table(1, 0, 0)
+  let all : (@richdoc.Pos, @richdoc.Pos) = (
+    { text: table, offset: 0, },
+    { text: table, offset: 1, },
+  )
+  for
+    ends in [
+      (all, 2, 0),
+      ((intro, left), 2, 2),
+      ((left, intro), 2, 2),
+      ((right, left), 2, 0),
+      ((left, right), 2, 0),
+    ] {
+    let ((anchor, focus), next, before) = ends
+    editor.select(anchor, focus) |> ignore
+    assert_true(find.find_next())
+    assert_eq(find.selected().0.text, editor.id(next))
+    editor.select(anchor, focus) |> ignore
+    assert_true(find.find_previous())
+    assert_eq(find.selected().0.text, editor.id(before))
+  }
+  assert_true(first.text != table)
+}
+
+///|
+test "each finder of an editor keeps up with it" {
+  let (editor, find) = found_in("cat dog", "cat")
+  assert_eq(find.match_count(), 1)
+  assert_true(find.replacement.set_text("Rat"))
+  let other = RichFind::new(editor, editor.driver.root_scope())
+  assert_true(other.query.set_text("dog"))
+  editor.peer((0, 0), peer => peer.insert("Bob ", at_ms=0UL))
+  assert_eq((find.match_count(), other.match_count()), (1, 1))
+  assert_true(find.replace_all())
+  assert_true(other.find_next())
+  assert_eq(editor.draw(), "Bob Rat ‹dog›")
 }
 
 ///|
@@ -114,6 +190,14 @@ test "a replacement that is the same text goes on, and leaves nothing to undo" {
     assert_eq(editor.draw(), want)
   }
   assert_false(find.replace_all() || editor.can_undo())
+  // Nor does it take the link from it when others are replaced.
+  let (editor, find) = found_in("a[b](https://a.b)c ABC", "abc")
+  find.find_options(ignore_case=true)
+  assert_true(find.replacement.set_text("abc"))
+  assert_true(find.replace_all())
+  assert_eq(editor.markdown().trim(), "a[b](https://a.b)c abc")
+  assert_true(editor.undo())
+  assert_false(editor.can_undo())
 }
 
 ///|
@@ -256,6 +340,24 @@ test "the keys work as a host sends them, with a selector and without" {
     page.press(@engine.vk_escape, @engine.sel_cancel_operation, plain)
     assert_true(has_focus() && !find.is_open())
     assert_eq(editor.draw(), "‹two›⏎one two")
+    // Escape in the document closes it too, but not while text composes there.
+    find.open()
+    page.frame()
+    page.click((1, 1))
+    assert_true(has_focus() && find.is_open())
+    editor.host([SetMarkedText(-1, 0, 1, 0, "ㄴ", [])])
+    page.press(@engine.vk_escape, @engine.sel_cancel_operation, plain)
+    assert_true(find.is_open())
+    editor.host([InsertText(-1, 0, "ㄴ")])
+    page.press(@engine.vk_escape, @engine.sel_cancel_operation, plain)
+    assert_true(has_focus() && !find.is_open())
+    assert_eq(editor.draw(), "two⏎oㄴ|ne two")
+    // Nor is a match selected while a field of the bar composes.
+    find.open()
+    page.frame()
+    assert_true(driver.push_ime_marked("x", session=driver.ime_session()))
+    assert_true(find.query.is_composing())
+    assert_false(find.find_next() || find.find_previous())
   }
 }
 

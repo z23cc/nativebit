@@ -154,6 +154,57 @@ fn text_ops(ops : Array[Op], was : Inlines, now : Inlines) -> Unit {
 }
 
 ///|
+/// Keeps the longest row of words that both texts have, unless there are too many to compare. It
+/// goes by the two texts alone, for all peers have to agree.
+fn word_ops(ops : Array[Op], was : Inlines, now : Inlines) -> Unit {
+  let (a, b) = (was.words(), now.words())
+  if a.length() > 16384 / b.length() {
+    return ops.append([Del(Text(was)), Ins(Text(now))])
+  }
+  let (n, m) = (a.length(), b.length())
+  let same = (x : Inlines, y : Inlines) => {
+    x.text == y.text && x.atom_at(0) == y.atom_at(0)
+  }
+  let rest = Array::makei(n + 1, _ => Array::make(m + 1, 0))
+  for i = n - 1; i >= 0; i = i - 1 {
+    for j = m - 1; j >= 0; j = j - 1 {
+      rest[i][j] = if same(a[i], b[j]) {
+        rest[i + 1][j + 1] + 1
+      } else {
+        rest[i + 1][j].max(rest[i][j + 1])
+      }
+    }
+  }
+  for i = 0, j = 0; i < n || j < m; {
+    if i < n && j < m && same(a[i], b[j]) {
+      same_text(ops, a[i], b[j])
+      continue i + 1, j + 1
+    } else if j == m || (i < n && rest[i + 1][j] >= rest[i][j + 1]) {
+      ops.push(Del(Text(a[i])))
+      continue i + 1, j
+    }
+    ops.push(Ins(Text(b[j])))
+    continue i, j + 1
+  }
+}
+
+///|
+/// The words, and each other character as one.
+fn Inlines::words(self : Inlines) -> Array[Inlines] {
+  let out = []
+  let is_word = (at : Int32) => is_word(self.text[at].to_int())
+  for from = 0, at = 0; at < self.length(); {
+    let next = @graphemes.next_boundary(self.text, at)
+    if next == self.length() || !is_word(at) || !is_word(next) {
+      out.push(self.slice(from, next))
+      continue next, next
+    }
+    continue from, next
+  }
+  out
+}
+
+///|
 fn mark_ops(ops : Array[Op], was : Block, now : Block) -> Unit {
   let (was, now) = (was.mark(), now.mark())
   ops.push(

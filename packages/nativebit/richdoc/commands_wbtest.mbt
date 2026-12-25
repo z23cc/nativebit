@@ -658,22 +658,24 @@ test "a paste at a caret loses nothing of the document" {
     let before = contents({ blocks: ReadOnlyArray::from_array(blocks), })
     let drawn = to.draw()
     let had = to.blocks.list[i]
-    let behind = to.count() - 1 - i
+    let rest = to.blocks.list[i:].to_owned()
     assert_true(to.now(Paste(slice)))
     let now = contents(to.document())
     let after = was.length() - before.length()
-    // Nor does a fold that came hide the rest of the text.
-    let k = to.count() - 1 - behind
-    if at.offset < had.extent() &&
-      to.blocks.list[k].levels
-      .iter()
-      .mapi((d, level) => {
-        level is Fold(_) &&
-        !had.levels.iter().contains(level) &&
-        to.blocks.head_of(k, d) < k
-      })
-      .any(hides => hides) {
-      fail("\n\{write_html(slice)}\ninto\n\{drawn}\nhides\n\{to.draw()}")
+    // Nor does a fold that came hide the rest of the text or a block behind it.
+    let k = to.count() - rest.length()
+    for n, block in rest {
+      if (n > 0 || at.offset < had.extent()) &&
+        to.blocks.list[k + n].levels
+        .iter()
+        .mapi((d, level) => {
+          level is Fold(_) &&
+          !block.levels.iter().contains(level) &&
+          (n > 0 || to.blocks.head_of(k, d) < k)
+        })
+        .any(hides => hides) {
+        fail("\n\{write_html(slice)}\ninto\n\{drawn}\nhides\n\{to.draw()}")
+      }
     }
     if now.length() < was.length() ||
       now[:before.length()].to_owned() != before ||
@@ -686,6 +688,13 @@ test "a paste at a caret loses nothing of the document" {
     let editor = Editor::new(read_html(html).document)
     editor.pick((0, 0), (0, 0))
     editor
+  }
+  let html = "<ul><li>x</li></ul><details><summary>S</summary><p>B</p></details>"
+  for at in [(0, 3), (1, 0), (1, 1)] {
+    let item = "<ul><li><p>one</p><p>two</p><p>thr</p></li></ul>"
+    let editor = Editor::new(read_html(item).document)
+    editor.pick(at, at)
+    check(read_html(html).to_slice(), editor)
   }
   let ends = [("a⏎``` ", (1, 0)), ("a⏎``` xy", (1, 1)), ("a⏎", (1, 0))]
   for end in ends {

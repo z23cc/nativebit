@@ -419,6 +419,7 @@ priv struct Blocks {
   /// some edits for the others.
   index : Map[UInt64, Int32]
   mut numbered : Int32
+  outlines : Map[Int32, Array[OutlineLevel]]
   /// The table of each cell, with its row and its column there.
   cells : Map[UInt64, (UInt64, Int32, Int32)]
 }
@@ -427,7 +428,13 @@ priv struct Blocks {
 fn Blocks::Blocks(document : Document) -> Blocks {
   let list = document.blocks.iter().collect()
   let index = Map([], capacity=list.length())
-  let blocks = { list, index, numbered: list.length(), cells: Map([]), }
+  let blocks = {
+    list,
+    index,
+    numbered: list.length(),
+    outlines: Map([]),
+    cells: Map([]),
+  }
   for i, block in list {
     index[block.id] = i
     blocks.add_cells(block)
@@ -929,6 +936,7 @@ fn Blocks::splice(
   come : Array[Block],
 ) -> Unit {
   let list = self.list
+  self.outlines.clear()
   let grow = come.length() - gone.length()
   for block in gone {
     self.index.remove(block.id)

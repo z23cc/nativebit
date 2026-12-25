@@ -24,13 +24,15 @@ fn Blocks::outline(
   if from >= to {
     return out
   }
-  let mut start = from
-  while !self.is_fresh(start) {
-    start -= 1
-  }
-  let mut open : Array[OutlineLevel] = []
+  let start = self.outline_start(from)
+  let saved = self.outlines.get(start)
+  let mut open = saved.unwrap_or([])
   for i in start..<to {
-    open = self.next_levels(open, i, i == start)
+    open = self.next_levels(open, i, i == start && saved is None)
+    // Callers own the returned arrays. Save a separate copy for the next read.
+    if (i + 1) % 64 == 0 && !open.is_empty() {
+      self.outlines[i + 1] = open.copy()
+    }
     if i >= from {
       out.push(open)
     }
@@ -108,4 +110,13 @@ fn Blocks::end_of(self : Blocks, i : Int32, d : Int32) -> Int32 {
 /// The container of block `i` at depth `d`, an item with the marker of its head.
 fn Blocks::level_of(self : Blocks, i : Int32, d : Int32) -> Level {
   self.list[self.head_of(i, d)].levels[d]
+}
+
+///|
+fn Blocks::outline_start(self : Blocks, from : Int32) -> Int32 {
+  let mut start = from
+  while !self.is_fresh(start) && !self.outlines.contains(start) {
+    start -= 1
+  }
+  start
 }

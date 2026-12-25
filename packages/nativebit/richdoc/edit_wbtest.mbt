@@ -594,3 +594,23 @@ test "two stretches of one item are one again when what parts them goes" {
   ignore(blocks.apply(must_fit(blocks, Before(2UL), Before(3UL), no_slice)))
   assert_eq(heads(), [[(true, 1)], [(false, 1)]])
 }
+
+///|
+test "repeated outline reads resume near the selected list item" {
+  let blocks = Blocks(
+    Document::new(
+      Array::makei(4096, i => {
+        paragraph(i.to_uint64() + 1UL, "item", levels=[
+          Item(i.to_uint64() + 5000UL, Ordered(1)),
+        ])
+      }),
+    ),
+  )
+  let first = blocks.outline(4095, 4096)
+  assert_eq(first[0][0].number, 4096)
+  first[0].clear()
+  assert_eq(4096 - blocks.outline_start(4095), 64)
+  assert_eq(blocks.outline(4095, 4096)[0][0].number, 4096)
+  ignore(blocks.apply(must_fit(blocks, Before(1UL), Before(2UL), no_slice)))
+  assert_eq(blocks.outline(4094, 4095)[0][0].number, 4095)
+}

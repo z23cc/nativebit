@@ -68,7 +68,7 @@ fn Slice::to_blocks(self : Slice) -> Blocks {
   if !self.head.is_empty() || list.is_empty() {
     list.insert(0, { id: 0UL, levels: no_levels, body: Paragraph(self.head), })
   }
-  { list, index: Map([]), numbered: 0, cells: Map([]), }
+  { list, index: Map([]), numbered: 0, outlines: Map([]), cells: Map([]), }
 }
 
 ///|

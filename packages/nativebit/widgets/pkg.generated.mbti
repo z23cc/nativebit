@@ -35,6 +35,14 @@ pub fn chord_label(UInt32, UInt32) -> String
 
 pub fn command_palette_update(CommandPaletteModel, CommandPaletteEvent, Array[CommandItem], String, visible_rows? : Int32) -> (CommandPaletteModel, CommandPaletteOutcome)
 
+pub fn compare_clamp(Double) -> Double
+
+pub fn compare_divider_x(Double, Double, rtl~ : Bool) -> Double
+
+pub fn compare_position_at(Double, Double, rtl~ : Bool) -> Double
+
+pub fn compare_step(Double, Int32, page? : Bool) -> Double
+
 pub fn contrast_ratio(@nativebit.Color, @nativebit.Color) -> Double
 
 pub fn data_grid_column_widths(Array[DataGridColumn], Float) -> Array[Float]
@@ -454,6 +462,13 @@ pub fn[A] CommandRegistry::set_shortcut(Self[A], UInt32, UInt32, second? : UInt3
 pub fn[A] CommandRegistry::shortcut_owner(Self[A], UInt32, second? : UInt32) -> CommandKeys?
 pub fn[A] CommandRegistry::shortcut_sheet(Self[A], Ui, @signal.Scope, UInt64, @signal.Signal[Bool]) -> Bool
 pub fn[A] CommandRegistry::shortcuts(Self[A], after? : UInt32) -> Array[CommandKeys]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CompareMode {
+  SideBySide
+  Wipe
+  Overlay
+}
 
 pub struct CompletionRequest {
   source : String
@@ -1612,6 +1627,7 @@ pub fn Ui::color_swatches(Self, @signal.Scope, @signal.NodeHandle, UInt64, Strin
 pub fn Ui::column(Self, @signal.Scope, @signal.NodeHandle, gap? : Float, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::combo_box(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[SelectOption], () -> UInt64, (UInt64) -> Unit, @signal.Signal[SelectModel], parts? : SelectParts, placeholder? : String, search_label? : String, empty_label? : String, enabled? : () -> Bool, visible_rows? : Int32, width? : Float) -> @signal.NodeHandle
 pub fn Ui::command_palette(Self, @signal.Scope, UInt64, @signal.Signal[CommandPaletteModel], () -> Array[CommandItem], (UInt32) -> Unit, title? : () -> String, placeholder? : String, empty_text? : () -> String, options? : CommandOptions, width? : Float, visible_rows? : Int32) -> Bool
+pub fn Ui::compare_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, (@signal.Scope, @signal.NodeHandle) -> Unit, (@signal.Scope, @signal.NodeHandle) -> Unit, () -> Double, (Double) -> Unit, mode? : () -> CompareMode, label? : String, enabled? : () -> Bool, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::context_menu(Self, @signal.Scope, @signal.NodeHandle, UInt64, @signal.Signal[MenuModel], (UInt64) -> Array[MenuItem], (UInt32) -> Unit, width? : Float, on_close? : () -> Unit, on_open? : () -> Unit, accepts? : (Float, Float) -> Bool) -> Bool
 pub fn Ui::copy_button(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, label? : String, done? : String, failed? : String, enabled? : () -> Bool, on_result? : (@signal.ClipboardResult) -> Unit) -> @signal.NodeHandle
 pub fn Ui::custom_button(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, () -> Unit, (@signal.Scope, @signal.NodeHandle, ButtonState) -> Unit, enabled? : () -> Bool, primary? : Bool, focusable? : Bool, variant? : ControlVariant, tone? : Tone, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle

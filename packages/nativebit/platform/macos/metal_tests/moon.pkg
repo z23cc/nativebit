@@ -27,7 +27,7 @@ pkgtype(kind: "executable")
 options(
   link: {
     "native": {
-      "cc-link-flags": "platform/macos/native/tests/nb_view_fixture.m platform/macos/native/tests/test_web_page.m _build/macos/libnb_host_macos.a -framework Foundation -framework AppKit -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers",
+      "cc-link-flags": "platform/macos/native/tests/nb_view_fixture.m platform/macos/native/tests/nb_marker_fixture.c platform/macos/native/tests/test_web_page.m _build/macos/libnb_host_macos.a -framework Foundation -framework AppKit -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers",
     },
   },
 )

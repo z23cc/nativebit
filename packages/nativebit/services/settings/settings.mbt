@@ -19,8 +19,10 @@ fn Snapshot::copy(self : Snapshot) -> Snapshot {
 ///|
 /// One source per host. A test can publish snapshots without an adapter.
 struct Source {
-  reader : Flag
-  bars : Flag
+  reader : Flag[Bool]
+  bars : Flag[Bool]
+  measure : Flag[Measure]
+  temperature : Flag[Temperature]
   mut current : Snapshot
   mut clock : Clock
   clocks : Map[Int32, (Clock) -> Unit]
@@ -33,6 +35,8 @@ pub fn Source::new(initial : Snapshot) -> Source {
   {
     reader: Flag::new(),
     bars: Flag::new(),
+    measure: Flag::new(),
+    temperature: Flag::new(),
     clock: { revision: 0, zone: None, short_date_pattern: None, },
     clocks: {},
     current: initial.copy(),
@@ -86,19 +90,19 @@ pub fn Source::publish_scrollbars(self : Source, overlay : Bool?) -> Unit {
 }
 
 ///|
-/// A system flag that a host may not know.
-priv struct Flag {
-  mut now : Bool?
-  windows : Map[Int32, @signal.Signal[Bool?]]
+/// A system value that a host may not know.
+priv struct Flag[T] {
+  mut now : T?
+  windows : Map[Int32, @signal.Signal[T?]]
 }
 
 ///|
-fn Flag::new() -> Flag {
+fn[T] Flag::new() -> Flag[T] {
   { now: None, windows: {}, }
 }
 
 ///|
-fn Flag::publish(self : Flag, next : Bool?) -> Unit {
+fn[T : Eq] Flag::publish(self : Flag[T], next : T?) -> Unit {
   if self.now == next {
     return
   }
@@ -109,11 +113,11 @@ fn Flag::publish(self : Flag, next : Bool?) -> Unit {
 }
 
 ///|
-fn Flag::watch(
-  self : Flag,
+fn[T : Eq] Flag::watch(
+  self : Flag[T],
   sc : @signal.Scope,
   id : Int32,
-) -> @signal.Memo[Bool?] {
+) -> @signal.Memo[T?] {
   let v = sc.signal(self.now)
   self.windows[id] = v
   sc.on_cleanup(() => self.windows.remove(id))

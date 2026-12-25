@@ -82,6 +82,19 @@ int nb_settings_read(uint16_t *out,int cap) {
   std::copy(result.begin(),result.end(),out);
   return result.size();
 }
+// LC_MEASUREMENT: the measure (1 metric, 2 US, 3 UK) plus 16 times the
+// temperature (1 Celsius, 2 Fahrenheit) that goes with it, 0 in the C locale.
+int nb_settings_units() {
+  std::string name;
+  for (auto key:{"LC_ALL","LC_MEASUREMENT","LANG"})
+    if (auto v=g_getenv(key); name.empty() && v) name=v;
+  if (name.empty() || name=="POSIX" || name=="C" || name.rfind("C.",0)==0) return 0;
+  auto locale=newlocale(LC_MEASUREMENT_MASK,name.c_str(),nullptr);
+  if (!locale) return 0;
+  bool us=*nl_langinfo_l(_NL_MEASUREMENT_MEASUREMENT,locale)==2;
+  freelocale(locale);
+  return us ? 34 : name.find("_GB")!=std::string::npos ? 19 : 17;
+}
 int64_t nb_settings_start(int64_t h) {
   auto s=gtk_settings_get_default();
   if (!s || !h) return 0;

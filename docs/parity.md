@@ -275,6 +275,7 @@ moon run --target native apps/catalog_mac
 | 路由页元数据 | 有 | Web 的 [page_head](system.md) 按页面作用域设置标题、规范网址和搜索信息 |
 | 站点更新 | 有 | Web [等待新版](system.md)，由应用决定何时接管和刷新 |
 | Web 按需拆包 | 暂不支持 | 打包仍是单个 wasm，工具链暂不支持拆分。 |
+| 度量制与温度单位 | 有 | [`source.units(sc)`](system.md#窗口偏好) 随系统变化，系统没有的一项按地区推断，Web 两项都按地区 |
 | 系统文字大小 | 有 | [`prefs.text_scale`](system.md#窗口偏好) 给出相对默认大小的倍数，应用自己决定哪些字号跟随 |
 | 键盘布局 | 有 | [桌面与 Web](system.md#设备状态)的无修饰键位和布局变化，Web 取决于浏览器支持 |
 | 应用级快捷键表 | 有 | [CommandRegistry](actions.md#应用级快捷键表) 按作用域列出命令，支持搜索、录制、冲突查询、用户改绑与导入导出、一至四键序列、超时回退和节点条件。同页说明侧键和大写锁定。[桌面窗口](README.md) 支持按前后顺序查询和首次显示不激活，Wayland 除外 |

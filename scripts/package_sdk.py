@@ -110,6 +110,7 @@ REQUIRED = {
       for f in ("moon.pkg", "insets.mbt")),
     *(f"packages/nativebit/{p}/{n}/{f}" for n in ("tray", "recents", "process")
       for p in ("services", "platform/services") for f in ("moon.pkg", f"{n}.mbt")),
+    "packages/nativebit/services/settings/units.mbt",
     "packages/nativebit/services/machine/controls.mbt", "platform/macos/native/nb_login.h",
     "platform/common/nb_launch.h", "platform/web/launch.mjs", "platform/web/settings.mjs", "platform/web/zones.mjs",
     "docs/system.md", "platform/common/nb_services.h", "platform/common/nb_double_tap.h", "platform/web/links.mjs",

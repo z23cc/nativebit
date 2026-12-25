@@ -72,6 +72,41 @@ test "n16 a reader can start and stop with the same other settings" {
 }
 
 ///|
+test "units follow the region until the system says otherwise" {
+  let at = region => @settings.decode("en\n\{region}\n1\n1\n100\n0\n0").unwrap()
+  let source = @settings.Source::new(at("DE"))
+  let root = @signal.Scope::root(@signal.Graph::new())
+  let sc = root.child()
+  let units = source.units(sc)
+  let now = () => {
+    ignore(root.graph().flush())
+    (units.get().measure, units.get().temperature)
+  }
+  assert_eq(now(), (Metric, Celsius))
+  for
+    (region, measure, temperature) in [
+      ("US", @settings.Measure::Us, @settings.Temperature::Fahrenheit),
+      ("GB", Uk, Celsius),
+      ("PR", Metric, Fahrenheit),
+      ("", Metric, Celsius),
+      ("US", Us, Fahrenheit),
+    ] {
+    source.publish(at(region))
+    assert_eq(now(), (measure, temperature))
+  }
+  source.publish_units(Some(Metric), Some(Celsius))
+  assert_eq(now(), (Metric, Celsius))
+  source.publish_units(None, Some(Celsius))
+  assert_eq(now(), (Us, Celsius))
+  sc.dispose()
+  source.publish_units(None, None)
+  source.publish(at("GB"))
+  let again = source.units(root)
+  ignore(root.graph().flush())
+  assert_eq(again.get().measure, Uk)
+}
+
+///|
 test "g16 windows follow the scroll bar preference, a closed one does not" {
   let source = @settings.Source::new(
     @settings.decode("en-US\nUS\n7\n0\n100\n1\n0").unwrap(),

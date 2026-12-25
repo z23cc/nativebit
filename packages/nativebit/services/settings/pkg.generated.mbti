@@ -21,6 +21,13 @@ pub struct Clock {
 }
 
 #derive(Eq, @debug.Debug)
+pub(all) enum Measure {
+  Metric
+  Us
+  Uk
+}
+
+#derive(Eq, @debug.Debug)
 pub(all) struct Snapshot {
   languages : Array[String]
   region : String
@@ -40,8 +47,22 @@ pub fn Source::publish(Self, Snapshot) -> Unit
 pub fn Source::publish_clock(Self, String, adjusted? : Bool) -> Unit
 pub fn Source::publish_reader(Self, Bool?) -> Unit
 pub fn Source::publish_scrollbars(Self, Bool?) -> Unit
+pub fn Source::publish_units(Self, Measure?, Temperature?) -> Unit
 pub fn Source::snapshot(Self) -> Snapshot
+pub fn Source::units(Self, @signal.Scope) -> @signal.Memo[Units]
 pub fn Source::watch(Self, @signal.Scope) -> Window
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Temperature {
+  Celsius
+  Fahrenheit
+}
+
+#derive(Eq, @debug.Debug)
+pub struct Units {
+  measure : Measure
+  temperature : Temperature
+}
 
 pub struct Window {
   screen_reader : @signal.Memo[Bool?]

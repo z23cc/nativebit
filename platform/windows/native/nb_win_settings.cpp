@@ -43,6 +43,14 @@ extern "C" int32_t nb_settings_read(uint16_t *buf, int32_t cap) {
   return static_cast<int32_t>(text.size());
 }
 
+// The measure (1 metric, 2 US, 3 UK), no temperature: Windows has no setting for
+// it. Its measure has only two values, so metric in the UK is the UK system.
+extern "C" int32_t nb_settings_units() {
+  const auto system = info(LOCALE_IMEASURE);
+  if (system.empty()) return 0;
+  return system == L"1" ? 2 : info(LOCALE_SISO3166CTRYNAME) == L"GB" ? 3 : 1;
+}
+
 extern "C" int64_t nb_settings_start(int64_t handle) {
   auto *app = reinterpret_cast<NbWinAppContext *>(handle);
   if (!app || app->watch_settings) return 0;

@@ -39,6 +39,27 @@ fn snapshot() -> @api.Snapshot? {
 extern "C" fn clock_read(buf : Bytes, cap : Int32) -> Int32 = "nb_settings_clock"
 
 ///|
+extern "C" fn units() -> Int32 = "nb_settings_units"
+
+///|
+fn refresh_units(source : @api.Source) -> Unit {
+  let n = units()
+  source.publish_units(
+    match n % 16 {
+      1 => Some(Metric)
+      2 => Some(Us)
+      3 => Some(Uk)
+      _ => None
+    },
+    match n / 16 {
+      1 => Some(Celsius)
+      2 => Some(Fahrenheit)
+      _ => None
+    },
+  )
+}
+
+///|
 fn refresh_clock(source : @api.Source, adjusted : Bool) -> Unit {
   let buf = Bytes::make(4096, 0)
   let n = clock_read(buf, 2048)
@@ -63,6 +84,7 @@ pub fn Session::new() -> Session? {
   snapshot().map(s => {
     let source = @api.Source::new(s)
     refresh_clock(source, false)
+    refresh_units(source)
     { source, attached: false, }
   })
 }
@@ -79,6 +101,7 @@ pub fn Session::attach(self : Session, app : Int64) -> (() -> Unit, () -> Unit) 
     let change = take(h)
     if change != 0 {
       refresh_clock(self.source, change == 2)
+      refresh_units(self.source)
       self.source.publish_reader(flag(reader(h)))
       self.source.publish_scrollbars(flag(scrollbars(h)))
       if snapshot() is Some(next) {

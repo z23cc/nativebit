@@ -3,6 +3,7 @@ extern "C" {
 int nb_test_clock_fd(int64_t);
 int nb_settings_clock(uint16_t *,int);
 int nb_settings_read(uint16_t *,int);
+int nb_settings_units();
 int64_t nb_settings_start(int64_t);
 int nb_settings_take(int64_t);
 int nb_settings_scrollbars(int64_t);
@@ -59,6 +60,15 @@ static void preferences(int64_t app) {
     g_object_set(settings,"gtk-overlay-scrolling",gboolean(on),nullptr);
     assert(nb_settings_take(watch) && nb_settings_scrollbars(watch)==int(on));
   }
+  assert(nb_settings_units()==0); // the tests run with LC_ALL=C.UTF-8
+  std::string all=g_getenv("LC_ALL");
+  for (auto [name,units]:{std::pair{"en_US.UTF-8",34},{"en_GB.UTF-8",19},{"de_DE.UTF-8",17}}) {
+    auto known=newlocale(LC_MEASUREMENT_MASK,name,nullptr);
+    if (known) freelocale(known);
+    g_setenv("LC_ALL",name,true);
+    assert(nb_settings_units()==(known ? units : 0));
+  }
+  g_setenv("LC_ALL",all.c_str(),true);
   assert(nb_settings_scrollbars(0)==-1);
   nb_settings_stop(watch);
   unlink(path.c_str());

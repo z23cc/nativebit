@@ -25,6 +25,20 @@ int32_t nb_settings_read(uint16_t *buf, int32_t cap) {
   }
 }
 
+// The measure (1 metric, 2 US, 3 UK) plus 16 times the temperature (1 Celsius,
+// 2 Fahrenheit). The formatter is the public way to the user's temperature unit.
+int32_t nb_settings_units(void) {
+  @autoreleasepool {
+    NSString *system = [NSLocale.currentLocale objectForKey:NSLocaleMeasurementSystem];
+    int measure = [system isEqual:@"U.S."] ? 2 : [system isEqual:@"U.K."] ? 3 : system ? 1 : 0;
+    NSMeasurementFormatter *f = [NSMeasurementFormatter new];
+    f.numberFormatter.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    NSString *boiling = [f stringFromMeasurement:
+        [[NSMeasurement alloc] initWithDoubleValue:100 unit:NSUnitTemperature.celsius]];
+    return measure + ([boiling containsString:@"212"] ? 32 : 16);
+  }
+}
+
 int32_t nb_settings_clock(uint16_t *buf, int32_t cap) {
   @autoreleasepool {
     NSDateFormatter *f = [NSDateFormatter new];

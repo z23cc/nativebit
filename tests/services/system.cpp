@@ -36,6 +36,7 @@ extern "C" int nb_indicate(int64_t, uint32_t, int, int);
 
 extern "C" int32_t nb_settings_clock(uint16_t *, int32_t);
 extern "C" int32_t nb_settings_read(uint16_t *, int32_t);
+extern "C" int32_t nb_settings_units();
 extern "C" int64_t nb_settings_start(int64_t);
 extern "C" int32_t nb_settings_reader(int64_t);
 extern "C" int32_t nb_settings_scrollbars(int64_t);
@@ -54,6 +55,13 @@ static void settings(int64_t app) {
   assert(!nb_settings_read(buf, 1));
   int n = nb_settings_read(buf, 32768);
   assert(n > 0 && n <= 32768 && std::count(buf, buf + n, 10) == 6);
+  int units = nb_settings_units(), measure = units % 16, temperature = units / 16;
+  assert(measure >= 1 && measure <= 3);
+#ifdef _WIN32
+  assert(temperature == 0);
+#else
+  assert(temperature == 1 || temperature == 2);
+#endif
   assert(!nb_settings_clock(buf, 1));
   n = nb_settings_clock(buf, 32768);
   assert(n > 1 && n <= 32768);

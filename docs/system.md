@@ -241,6 +241,8 @@ macOS 显示为 VoiceOver 自定操作。Windows 的 [UIA Invoke](https://learn.
 - `first_day` 从周一的 1 到周日的 7。`hour24` 表示使用 24 小时制。
 - `text_scale` 为正文相对默认大小的倍数，不含屏幕像素倍率。`reduced_motion` 和 `increased_contrast` 分别表示减少动态效果和增强对比度。
 
+度量单位另用 `source.units(sc)` 读取，得到一个随系统变化的 `Memo[Units]`：`measure` 是 `Metric`、`Us` 或 `Uk`，`temperature` 是 `Celsius` 或 `Fahrenheit`。macOS 两项都读系统设置。Windows 只有公制和美制，没有温度设置，英国地区的公制报告为 `Uk`。Linux 读 `LC_MEASUREMENT`，温度跟着它走。系统没有给出的一项按地区的习惯（CLDR）推断，Web 两项都是推断。测试用 `source.publish_units(Some(Us), None)`。
+
 另有 `overlay_scrollbars`，表示系统只在滚动时显示滚动条。macOS 读取“显示滚动条”，Windows 读取“自动隐藏滚动条”，Linux 读取 GTK 的 `gtk-overlay-scrolling`。Web 为 `None`。跟随系统时这样写：
 
 ```moonbit

@@ -412,8 +412,10 @@ fn fill_sides(
     }
   }
   cuts.sort()
-  for i in 1..<cuts.length() {
-    let (x, u) = (cuts[i - 1], cuts[i])
+  let spans = Array::makei((cuts.length() - 1).max(0), i => {
+    (cuts[i], cuts[i + 1])
+  })
+  while spans.pop() is Some((x, u)) {
     guard u - x > 0.001 else { continue }
     let mut lo = 1.0e9
     let mut hi = -1.0e9
@@ -431,6 +433,14 @@ fn fill_sides(
     // A tapered stroke is symmetric. When the middle shifts, overlap
     // two, one following each edge. Bleed half a pixel at shared seams.
     let (m, n) = ((lo + hi) / 2, (left + right) / 2)
+    // The two part, or leave the outline, where the middle shifts by more
+    // than half of the thin end: take such a span in halves.
+    if u - x > 1 && (m - n).abs() * 2 > (hi - lo).min(right - left) {
+      let c = (x + u) / 2
+      spans.push((x, c))
+      spans.push((c, u))
+      continue
+    }
     let band = (k : Double, w : Double, h : Double) => {
       let (a, b) = axes(x - 0.4, k)
       let (c, d) = axes(u + 0.4, k)

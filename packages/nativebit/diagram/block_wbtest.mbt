@@ -314,3 +314,57 @@ test "later label colons or class suffixes preserve earlier block span" {
   )
   assert_true(placed.boxes[0].w > placed.boxes[1].w * 1.9)
 }
+
+///|
+test "the fill of a block arrow in any direction ends at its outline" {
+  let b = box(10.0, 20.0, 88.0, 62.0)
+  for dirs in 1..<16 {
+    let (pts, cols) = block_arrow_poly(dirs, b)
+    let sides = pts.mapi((i, p) => (p, pts[(i + 1) % pts.length()]))
+    let color = @widgets.Palette::light().text_muted
+    let bands : Array[@engine.Stroke] = []
+    fill_sides(
+      sides.map(s => {
+        @engine.Stroke::line(s.0.0, s.0.1, s.1.0, s.1.1, width=1.0, color~)
+      }),
+      cols,
+      color,
+      bands,
+    )
+    assert_true(bands.length() <= 40)
+    for i in 0..<48 {
+      for j in 0..<34 {
+        let (x, y) = (8.0 + i.to_double() * 2, 18.0 + j.to_double() * 2)
+        let mut inside = false
+        let mut near = false
+        for s in sides {
+          let ((ax, ay), (bx, by)) = s
+          if (ay > y) != (by > y) && x < ax + (y - ay) * (bx - ax) / (by - ay) {
+            inside = !inside
+          }
+          let (dx, dy) = (bx - ax, by - ay)
+          let t = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy))
+            .max(0)
+            .min(1)
+          let (ex, ey) = (ax + t * dx - x, ay + t * dy - y)
+          near = near || ex * ex + ey * ey < 1.44
+        }
+        if near {
+          continue
+        }
+        let filled = bands.any(s => {
+          let (at, from, to, off) = if cols {
+            (x, s.x0, s.x3, y - s.y0)
+          } else {
+            (y, s.y0, s.y3, x - s.x0)
+          }
+          let t = (at - from) / (to - from)
+          t >= 0 &&
+          t <= 1 &&
+          off.abs() * 2 <= s.width + (s.end_width - s.width) * t
+        })
+        assert_eq((dirs, x, y, filled), (dirs, x, y, inside))
+      }
+    }
+  }
+}

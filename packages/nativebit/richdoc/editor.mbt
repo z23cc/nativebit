@@ -502,6 +502,23 @@ fn Editor::edit(
 }
 
 ///|
+fn Editor::note_cell(
+  self : Editor,
+  table : UInt64,
+  step : Step,
+  id : UInt64,
+  was : Inlines?,
+) -> Unit {
+  self.work.close_rows()
+  self.work.report.edits.push({ ..step.edit, cell: was, })
+  self.work.report.changed[table] = ()
+  self.work.inverses.push(step.inverse())
+  if self.tally is Some({ changed, .. }) {
+    changed[id] = ()
+  }
+}
+
+///|
 /// Makes a step whose edit fits.
 fn Editor::make(self : Editor, step : Step) -> Unit {
   let blocks = self.document_blocks()
@@ -512,14 +529,9 @@ fn Editor::make(self : Editor, step : Step) -> Unit {
   }
   if step.edit.from is At(pos) && blocks.inside(pos.text) is Some(cell) {
     let cell = if self.whole is Some(_) { self.blocks } else { cell }
-    self.work.close_rows()
-    self.work.report.edits.push({ ..step.edit, cell: cell.text(pos.text), })
+    let was = cell.text(pos.text)
     ignore(cell.apply(step.edit))
-    self.work.report.changed[blocks.write(cell)] = ()
-    self.work.inverses.push(step.inverse())
-    if self.tally is Some({ changed, .. }) {
-      changed[pos.text] = ()
-    }
+    self.note_cell(blocks.write(cell), step, pos.text, was)
     follow(step.edit)
     return
   }

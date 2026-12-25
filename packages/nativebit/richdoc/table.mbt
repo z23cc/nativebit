@@ -568,10 +568,9 @@ fn Step::in_text(self : Step, text : Inlines) -> Inlines? {
 }
 
 ///|
-/// The step that makes `now` of the text `was` with this name, maybe in several words.
-fn text_step(text : UInt64, was : Inlines, now : Inlines) -> Step {
+fn whole_text_edit(text : UInt64, was : Inlines, now : Inlines) -> Edit {
   let start : Pos = { text, offset: 0, }
-  let edit : Edit = {
+  {
     from: At(start),
     to: At({ text, offset: was.length(), }),
     removed: Slice::text(was),
@@ -580,6 +579,12 @@ fn text_step(text : UInt64, was : Inlines, now : Inlines) -> Step {
     start: Other,
     cell: None,
   }
+}
+
+///|
+/// The step that makes `now` of the text `was` with this name, maybe in several words.
+fn text_step(text : UInt64, was : Inlines, now : Inlines) -> Step {
+  let edit = whole_text_edit(text, was, now)
   let ops = []
   for op in edit.delta().ops {
     if op is Ins(Text(new)) && ops.last() is Some(Del(Text(old))) {

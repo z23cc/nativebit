@@ -225,15 +225,46 @@ fn Editor::paste_cells(self : Editor, come : Table) -> Unit raise Stop {
     self.set_table(i, Table::of(columns, rows, table.header))
   }
   guard self.blocks.list[i].body is Table(now) else { raise Refused }
-  // New cells get their texts as the others do: see `edit_cells`.
-  let area = { top, left, bottom: bottom - 1, right: right - 1, }
-  self.edit_cells(now, area, _ => no_inlines)
-  for r, row in come.rows {
-    for k, text in row.texts {
-      let at = At({ text: now.cell(top + r, left + k), offset: 0, })
-      self.edit(at, at, Slice::text(text))
+  // Peers see the same clears followed by inserts. The caret is set below,
+  // so no intermediate version of the table is needed.
+  let block = self.blocks.list[i]
+  for clear in [true, false] {
+    for r, row in come.rows {
+      for k, text in row.texts {
+        let was = if clear {
+          now.rows[top + r].texts[left + k]
+        } else {
+          no_inlines
+        }
+        let next = if clear { no_inlines } else { text }
+        if was != next {
+          let id = now.cell(top + r, left + k)
+          self.note_cell(
+            block.id,
+            Step(whole_text_edit(id, was, next)),
+            id,
+            Some(was),
+          )
+        }
+      }
     }
   }
+  let rows = now.rows.iter().collect()
+  for r, row in come.rows {
+    let old = rows[top + r]
+    let texts = if row.texts.length() == now.columns.length() {
+      row.texts
+    } else {
+      let texts = old.texts.iter().collect()
+      for k, text in row.texts {
+        texts[left + k] = text
+      }
+      ReadOnlyArray::from_array(texts)
+    }
+    rows[top + r] = { ..old, texts, }
+  }
+  let filled = { ..now, rows: ReadOnlyArray::from_array(rows), }
+  self.blocks.list[i] = { ..block, body: Table(filled), }
   let last = come.rows[bottom - top - 1].texts[right - left - 1]
   self.set_caret(now.cell(bottom - 1, right - 1), last.length())
   self.state = { ..self.state, pending: None, }

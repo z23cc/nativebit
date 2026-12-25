@@ -247,3 +247,18 @@ test "a new table has the caret in its first cell" {
   editor.play("y")
   assert_eq(editor.draw(), "ab\n(x:y|/:)")
 }
+
+///|
+test "full width paste shares every immutable row of texts" {
+  let pair = table_pair("a:b/c:d")
+  pair.a.go_to(0, 0)
+  let table = table_of("w:x/y:z")
+  let blocks : ReadOnlyArray[Block] = [Block::new(Table(table))]
+  pair.run(true, Paste({ ..no_slice, blocks, }))
+  let now = pair.a.table()
+  for i, row in table.rows {
+    assert_true(physical_equal(now.rows[i].texts, row.texts))
+  }
+  pair.undo()
+  assert_eq(pair.a.lines(), "p\n(a:b/c:d)\nq")
+}

@@ -50,13 +50,22 @@ struct Picture {
   std::vector<uint8_t> pixels;
   void drop(){if(sample)frames().gst_sample_unref(sample);sample=nullptr;}
   ~Picture(){drop();if(sink)g_object_unref(sink);}
-  bool attach(void *player,GCallback notify,void *ctx){
+  bool attach(void *player,GCallback notify,void *ctx,int side){
     auto &a=frames();
     if(!a.ok||!a.video.ok)return false;
     sink=gst().gst_element_factory_make("appsink",nullptr);
     if(!sink)return false;
     g_object_ref_sink(sink);
-    auto caps=a.gst_caps_from_string("video/x-raw,format=BGRA,pixel-aspect-ratio=1/1");
+    std::string want="video/x-raw,format=BGRA,pixel-aspect-ratio=1/1";
+    if(side){
+      auto range="=[1,"+std::to_string(side)+"]";
+      want+=",width"+range+",height"+range;
+      if(auto turn=gst().gst_element_factory_make("videoflip",nullptr)){
+        g_object_set(turn,"video-direction",8,nullptr);
+        g_object_set(player,"video-filter",turn,nullptr);
+      }
+    }
+    auto caps=a.gst_caps_from_string(want.c_str());
     if(!caps)return false;
     g_object_set(sink,"caps",caps,"max-buffers",1u,"drop",TRUE,"emit-signals",TRUE,
                  "enable-last-sample",FALSE,"wait-on-eos",FALSE,nullptr);
@@ -80,20 +89,25 @@ struct Picture {
     auto s=caps?a.gst_caps_get_structure(caps,0):nullptr;
     return s&&a.gst_structure_get_int(s,"width",&w)&&a.gst_structure_get_int(s,"height",&h)&&good_dimensions(w,h);
   }
-  bool place(int64_t app,uint32_t id,uint32_t gen){
+  // The sample's bytes from its first row on.
+  bool rows(int &stride){
     if(!sample||!good_dimensions(w,h))return false;
     auto &a=frames();
     auto b=a.gst_sample_get_buffer(sample);
     if(!b)return false;
     auto meta=a.video.gst_buffer_get_video_meta(b);
-    int stride=meta?meta->stride[0]:w*4;
+    stride=meta?meta->stride[0]:w*4;
     size_t offset=meta?meta->offset[0]:0;
     if(stride<w*4||stride>INT_MAX/h)return false;
     size_t size=size_t(h-1)*stride+w*4;
     if(offset>SIZE_MAX-size)return false;
     try {pixels.resize(size);}catch(const std::bad_alloc &){return false;}
-    if(a.gst_buffer_extract(b,offset,pixels.data(),size)!=size||
-       !nb_host_surface_upload_bgra8(app,id,gen,pixels.data(),size,w,h,stride))return false;
+    return a.gst_buffer_extract(b,offset,pixels.data(),size)==size;
+  }
+  bool place(int64_t app,uint32_t id,uint32_t gen){
+    int stride=0;
+    if(!rows(stride)||
+       !nb_host_surface_upload_bgra8(app,id,gen,pixels.data(),pixels.size(),w,h,stride))return false;
     shown=true;drop();return true;
   }
 };
@@ -104,7 +118,7 @@ struct Player {
   int64_t app;
   void *player=nullptr,*bus=nullptr;
   unsigned timer=0;
-  int failure=0,completed=0,seeking=0,next=0;
+  int failure=0,completed=0,seeking=0,next=0,flags=3;
   double pos=0,duration=0,rate=1,target=-1;
   bool prepared=false,ended=false,waiting=false,playing=false,network=false;
   void wake(){dirty=true;if(app)nb_services_wake(app);}
@@ -115,10 +129,11 @@ struct Player {
       auto ns=int64_t(std::min(9e9,target)*1e9);
       picture.drop();
       seeking=next?next:-1; next=0;target=-1;ended=false;
-      if(!gst().gst_element_seek(player,rate,3,3,1,ns,0,-1)){failure=5;wake();}
+      if(!gst().gst_element_seek(player,rate,3,flags,1,ns,0,-1)){failure=5;wake();}
     }
   }
-  void open(const std::string &src,bool video=false){
+  // With a longest side the pictures are upright and no sound is decoded.
+  void open(const std::string &src,bool video=false,int side=0){
     gchar *scheme=g_uri_parse_scheme(src.c_str());
     network=scheme&&(!g_ascii_strcasecmp(scheme,"https")||!g_ascii_strcasecmp(scheme,"http"));
     g_free(scheme);
@@ -127,7 +142,7 @@ struct Player {
     auto &g=gst();
     if(g.ok)player=g.gst_element_factory_make("playbin",nullptr);
     if(!player){failure=3;g_free(uri);return;}
-    g_object_set(player,"uri",uri,"flags",video?19:18,nullptr);
+    g_object_set(player,"uri",uri,"flags",side?1:video?19:18,nullptr);
     g_free(uri);
     bus=g.gst_element_get_bus(player);
     g.gst_bus_add_signal_watch(bus);
@@ -158,7 +173,7 @@ struct Player {
     // Streaming threads only publish readiness. Pull and upload on the UI thread.
     if(video&&!picture.attach(player,G_CALLBACK(+[](void*,Player *p)->int{
       p->wake();return 0;
-    }),this)){failure=3;return;}
+    }),this,side)){failure=3;return;}
     apply();
   }
   ~Player(){
@@ -215,3 +230,57 @@ extern "C" int nb_video_place(int64_t h,uint32_t id,uint32_t gen){
 extern "C" int64_t nb_video_open(int64_t app,const uint16_t *s,int n){
   auto p=new media::Player{app};p->open(utf8(s,n),true);return int64_t(p);
 }
+
+namespace media {
+// Pictures without a player: a paused pipeline and one seek for each time.
+struct Stills {
+  Player p{0};
+  double at=0,back=0,duration=0;
+  int n=0;
+  void seek(double t){at=t;p.target=t;p.next=++n;p.apply();}
+  int poll(){
+    if(p.failure)return p.failure;
+    if(!p.prepared||p.completed!=n)return -1;
+    int64_t ns=0;
+    if(!back){
+      if(gst().gst_element_query_duration(p.player,3,&ns)&&ns>0)duration=ns/1e9;
+      back=.05;
+      seek(duration>0?std::min(at,duration):at);
+      return -1;
+    }
+    if(!p.picture.pull())return 5;
+    if(p.picture.sample)return 0;
+    // The end has no picture of its own, nor has sound that goes on alone.
+    if(at<=0)return 1;
+    seek(std::max(0.,at-back));back*=2;
+    return -1;
+  }
+};
+static Stills *stills(int64_t h){return reinterpret_cast<Stills*>(h);}
+}
+extern "C" int64_t nb_stills_open(int64_t,const uint16_t *s,int n,int side,int exact){
+  auto v=new media::Stills;
+  // Flush, then the key unit nearest to the time.
+  if(!exact)v->p.flags=1|4|32|64;
+  v->p.open(utf8(s,n),true,side);
+  return int64_t(v);
+}
+extern "C" void nb_stills_ask(int64_t h,double t){
+  auto v=media::stills(h);v->at=t;v->back=0;
+}
+extern "C" int nb_stills_poll(int64_t h,double *out){
+  auto v=media::stills(h);
+  int error=v->poll(),stride=0;
+  if(error)return error;
+  if(!v->p.picture.rows(stride))return 5;
+  int64_t ns=0;
+  media::gst().gst_element_query_position(v->p.player,3,&ns);
+  out[0]=v->p.picture.w;out[1]=v->p.picture.h;out[2]=ns/1e9;out[3]=v->duration;
+  return 0;
+}
+extern "C" void nb_stills_copy(int64_t h,uint8_t *out){
+  auto &f=media::stills(h)->p.picture;
+  size_t stride=f.h>1?(f.pixels.size()-f.w*4)/(f.h-1):0;
+  for(int y=0;y<f.h;++y)memcpy(out+size_t(y)*f.w*4,f.pixels.data()+y*stride,f.w*4);
+}
+extern "C" void nb_stills_close(int64_t h){delete media::stills(h);}

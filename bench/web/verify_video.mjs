@@ -138,6 +138,23 @@ async function run(type) {
         check(ticket !== old && api.video_read(old, 8) === 4 && !api.video_place(old, 1, 1), "old ticket survived");
         check(Math.abs(time - 2) < 0.05 && app.report(1) === 0, "old report survived");
         const saved = pixels(), last = writes;
+        // Three pictures from an element of their own, while the player stays where it is.
+        const color = (i, x, y) => [4, 5, 6, 7].map(field => app.still(i, field, x, y));
+        const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 12);
+        const at = [[30, 30], [130, 94], [60, 175]];
+        app.take("/sunrise.mp4", 320);
+        await until("stills", () => app.taken() === 3);
+        check(app.still(0, 0) === 320 && app.still(0, 1) === 180 && app.still(0, 3) === 4, "still size");
+        check([1, 3.25, 4].every((t, i) => Math.abs(app.still(i, 2) - t) < 0.06), "still times");
+        check(at.every(([x, y], i) => near(color(0, x, y), sample[i])), "still colors " + color(0, 30, 30));
+        check(!near(color(0, 130, 94), color(1, 130, 94)), "a still of the time before");
+        app.take("/sunrise.mp4", 100);
+        await until("small stills", () => app.taken() === 3);
+        check(app.still(0, 0) === 100 && app.still(0, 1) === 56, "small still size");
+        app.take("/deny", 100);
+        await until("foreign stills", () => app.taken() === 3, true);
+        check(app.still(0, 0) === -1 && app.still(2, 0) === -1, "a foreign still");
+        check(app.report(0) === next && JSON.stringify(saved) === JSON.stringify(pixels()), "stills moved the player");
         app.load("/deny");
         app.pause(0);
         await until("CORS", () => app.report(2) && !app.report(3), true);

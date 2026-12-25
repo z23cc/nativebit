@@ -95,6 +95,41 @@ static void monitor(){
   nb_mic_cmd(m,3);nb_sound_cmd(h,6,0);
 }
 extern "C" void test_camera(int64_t);
+extern "C" {
+int64_t nb_stills_open(int64_t,const uint16_t*,int,int,int);
+void nb_stills_ask(int64_t,double);
+int nb_stills_poll(int64_t,double*);
+void nb_stills_copy(int64_t,uint8_t*);
+void nb_stills_close(int64_t);
+}
+static void stills(){
+  auto open=[](const char *s,int side,int exact){
+    auto path=std::filesystem::absolute(s).u16string();
+    return nb_stills_open(0,(const uint16_t*)path.data(),path.size(),side,exact);
+  };
+  double a[4]{};
+  auto take=[&](int64_t h,double t){
+    int error=-1;
+    nb_stills_ask(h,t);
+    wait([&]{return (error=nb_stills_poll(h,a))>=0;});
+    return error;
+  };
+  auto h=open("apps/catalog/sunrise.mp4",8192,1);
+  assert(!take(h,3.25)&&fabs(a[2]-3.25)<.05);
+  assert(!take(h,1)&&a[0]==320&&a[1]==180&&fabs(a[2]-1)<.05&&fabs(a[3]-4)<.05);
+  std::vector<uint8_t> bgra(320*180*4);
+  nb_stills_copy(h,bgra.data());
+  auto sun=&bgra[(94*320+130)*4];
+  assert(sun[0]>180&&sun[1]>230&&sun[2]>240&&sun[3]==255);
+  assert(!take(h,99)&&a[2]>3.9);
+  nb_stills_ask(h,0);nb_stills_close(h);
+  h=open("apps/catalog/sunrise.mp4",100,0);
+  assert(!take(h,2)&&a[0]==100&&a[1]==56);
+  nb_stills_close(h);
+  h=open("scripts/test_linux_media.sh",100,0);
+  assert(take(h,0)==5);
+  nb_stills_close(h);
+}
 static void video(){
   int64_t app=nb_host_app_create();
   assert(app);
@@ -217,5 +252,5 @@ int main(){
     nb_video_close(h);
     puts("LINUX_MISSING_MEDIA_PASS");return 0;
   }
-  test_devices();monitor();track();panel();video();puts("LINUX_MEDIA_PASS");
+  test_devices();monitor();track();panel();video();stills();puts("LINUX_MEDIA_PASS");
 }

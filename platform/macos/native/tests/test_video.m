@@ -80,6 +80,41 @@ static void fixture(int64_t app, NSString *path, double t, int w, int height, co
   nb_video_close(h);
 }
 
+int64_t nb_stills_open(int64_t, const unichar *, int32_t, int32_t, int32_t);
+void nb_stills_ask(int64_t, double);
+int32_t nb_stills_poll(int64_t, double *);
+void nb_stills_copy(int64_t, uint8_t *);
+void nb_stills_close(int64_t);
+
+static int still(int64_t h, double t) {
+  __block int error = -1;
+  nb_stills_ask(h, t);
+  WAIT_FOR((error = nb_stills_poll(h, out)) >= 0);
+  return error;
+}
+
+static void stills(NSString *path) {
+  unichar raw[1024];
+  CHECK(path.length <= 1000);
+  [path getCharacters:raw range:NSMakeRange(0, path.length)];
+  static uint8_t bgra[320 * 180 * 4];
+  int64_t h = nb_stills_open(0, raw, (int32_t)path.length, 8192, 1);
+  CHECK(h && !still(h, 3.25) && fabs(out[2] - 3.25) < 0.05);
+  CHECK(!still(h, 1) && out[0] == 320 && out[1] == 180 && fabs(out[2] - 1) < 0.05 && out[3] == 4);
+  nb_stills_copy(h, bgra);
+  const uint8_t *sun = bgra + (94 * 320 + 130) * 4;
+  CHECK(sun[0] > 180 && sun[1] > 230 && sun[2] > 240 && sun[3] == 255);
+  CHECK(!still(h, 99) && out[2] > 3.9);
+  nb_stills_ask(h, 0);
+  nb_stills_close(h);
+  h = nb_stills_open(0, raw, (int32_t)path.length, 100, 0);
+  CHECK(!still(h, 2) && out[0] == 100 && out[1] == 56);
+  nb_stills_close(h);
+  h = nb_stills_open(0, raw, (int32_t)path.length - 1, 100, 0);
+  CHECK(still(h, 0) == 5);
+  nb_stills_close(h);
+}
+
 @interface CameraWindow : NSObject
 @property BOOL visible, miniaturized;
 @property(nonatomic, weak) id selectedWindow;
@@ -238,6 +273,7 @@ int main(void) {
       fixture(app, [dir stringByAppendingPathComponent:@"anamorphic.mp4"], 0.5, 640, 180, wide);
       fixture(app, [dir stringByAppendingPathComponent:@"hlgc.mp4"], 0.5, 320, 180, hdr);
     }
+    stills(path);
     NSString *missing = [path stringByAppendingPathExtension:@"missing"];
     [missing getCharacters:raw range:NSMakeRange(0, missing.length)];
     h = nb_video_open(app, raw, (int32_t)missing.length);

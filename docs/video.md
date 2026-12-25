@@ -93,6 +93,30 @@ ui.button(sc, parent, 1UL, () => {
 
 播放时，指针停在画面上 2.5 秒后控制条隐藏。移动指针、按下鼠标或按键可再次显示。焦点或指针留在控制条内、暂停、播放结束或出错时保持可见。传入 `motion` 可遵循减少动态效果设置，传入 `screen_reader` 可在读屏时保持可见。
 
+## 从视频取静止画面
+
+时间轴的缩略图、文件列表的封面和导出一帧不需要播放器。桌面传 `@video.native_stills()`，Web 传 `@web_signal.web_stills()`，其页面接入与播放器相同，也用 `connectVideo`。
+
+```moonbit
+let cancel = driver.video_stills(
+  sc, stills, "clip.mp4", [0.0, 12.5, 60.0],
+  (i, result) => match result {
+    Ok(still) => thumbs[i].set(Some(still.picture))
+    Err(error) => notes[i].set(error.message())
+  },
+  longest_side=240,
+)
+```
+
+- 每个时间恰好回答一次，按传入的顺序逐张返回，函数返回之前不会回调。一次只解码一张，可以一次传很多时间。调用返回的函数或结束作用域即取消，之后不再回调。窗口隐藏时暂停，重新显示后继续。
+- `still.picture` 是不透明、已按拍摄方向转正、像素为正方形的 `@engine.PixelBuffer`，与[画布](images.md)、PDF 和截图使用同一类型。显示时在 `driver.canvas` 的回调里返回它，保存时用 `@vector.Bitmap::from_bytes(p.width_px, p.height_px, p.pixels).png()`。`longest_side` 限制长边，小视频不放大，上限为 8192。
+- `still.time` 是系统报告的画面时间，`still.duration` 是视频总长，未知时为 0。先取时间 0 即可得到总长，再计算其余的时间。
+- 默认允许返回附近的关键帧，长视频中更快。`exact=true` 返回该时刻的画面。Windows 总是返回准确画面，Chromium 也是，其他平台由系统选择附近的关键帧。
+- 负数按 0 处理，超过结尾返回最后一张。NaN 和无穷只让这一项返回 `LoadFailed`。
+- 每一项各自报告 `MediaError`。只有声音的文件报告 `UnsupportedFormat` 或 `LoadFailed`。连续 30 秒没有回答时，这一项和剩下的都报告 `Network`。Web 跨域地址未允许匿名 CORS 时报告 `LoadFailed`。
+
+macOS 使用 AVAssetImageGenerator。Linux 使用不含声音的暂停 playbin，缺少 videoflip 插件时不转正。Windows 使用静音的 Media Engine，在界面线程读回一张缩好的画面。三个桌面宿主和两种浏览器引擎的测试使用同一段视频，未验证远程地址。
+
 ## 宿主和资源
 
 macOS 按需加载 AVFoundation，将 HLG、PQ 等输入转换为 BT.709。常规画面直接通过 Metal 复制到表面，旋转或非方形像素的画面先由 Core Image 在 GPU 上校正。Windows 按需加载 Media Foundation，通过 D3D11 写入表面，缺少媒体功能的系统可能无法播放。Windows 的定位与颜色测试使用 WARP 软件渲染，尚未验证硬件显卡。桌面可传本地路径或 HTTPS 地址，不接受 UNC、设备路径和 `file:` 地址。相对路径按创建 `native_video()` 时的进程工作目录解析，发布时需随应用携带资源。各端的编码格式由系统决定。

@@ -374,6 +374,8 @@ REQUIRED = {
     "platform/macos/native/nb_web_file.m",
     "platform/macos/native/nb_web_page.m",
     "packages/nativebit/signal/video.mbt",
+    *(f"packages/nativebit/{p}/stills.mbt" for p in ("signal", "platform/video", "platform/web_signal")),
+    "platform/macos/native/nb_stills.m",
     "packages/nativebit/widgets/video.mbt",
     "packages/nativebit/platform/video/moon.pkg",
     "packages/nativebit/platform/video/player.mbt",

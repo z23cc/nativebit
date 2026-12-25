@@ -181,6 +181,7 @@
 | Video | 有 | [`Ui::video`](video.md) 支持封面、定位、变速、循环和静音，见目录第 309 页。编码格式取决于系统，Web 跨域视频需允许 CORS，Windows 仅在 WARP 上验证 |
 | 图片对比 | 有 | [`compare_view`](images.md#图片对比) 支持并排、拖动分隔线和调节叠加透明度 |
 | 视频控制条 | 有 | [`video_controls`](video.md#视频控制条) 支持播放、定位、缓冲进度、音量、倍速和可选全屏 |
+| 视频静止画面 | 有 | [`driver.video_stills`](video.md#从视频取静止画面) 不用播放器取多个时刻的画面，逐张返回，可取消，可限制长边，可选准确时刻或附近的关键帧 |
 | 外部 GPU 帧 | 有 | [`Ui::frames`](video.md#外部帧) 复用视频表面。macOS 接 IOSurface 或 CVPixelBuffer，Windows 接共享 D3D11 纹理，Web 接 VideoFrame 或 ImageBitmap，Linux 只接同上下文的 GLES 3.1 纹理 |
 | 共享屏幕 | 有 | [`watch_screen`](video.md#共享屏幕) 从系统选择器取得窗口或屏幕，以 `FrameSource` 显示，支持停止、调整尺寸、光标和帧率选项 |
 | 摄像头 | 有 | [`watch_camera`](video.md#摄像头) 列举和监听设备，显式请求权限，视频帧交给 Ui::frames。支持 macOS、Windows、Linux 和 Web |

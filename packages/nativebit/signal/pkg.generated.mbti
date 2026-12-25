@@ -1143,6 +1143,7 @@ pub fn SceneDriver::tracked_virtual_lists(Self) -> Int32
 pub fn SceneDriver::try_navigation(Self, Float, Float, @engine.PointerButton, UInt32, UInt32) -> Bool
 pub fn SceneDriver::unchanged_frames(Self) -> Int32
 pub fn SceneDriver::unlock_pointer(Self) -> Unit
+pub fn SceneDriver::video_stills(Self, Scope, StillPort, String, Array[Double], (Int32, Result[Still, MediaError]) -> Unit, longest_side? : Int32, exact? : Bool) -> () -> Unit
 pub fn SceneDriver::viewport(Self) -> (Float, Float)
 pub fn SceneDriver::waiting_for_key(Self) -> Bool
 pub fn SceneDriver::watch_camera(Self, Scope, CameraPort) -> Camera
@@ -1287,6 +1288,23 @@ pub struct StagedExtPacket {
   metrics_gen : UInt32
 }
 pub fn StagedExtPacket::new(FixedArray[Byte], sidecar? : FixedArray[Byte], required_caps? : UInt32, metrics_gen? : UInt32) -> Self
+
+pub(all) struct Still {
+  picture : @engine.PixelBuffer
+  time : Double
+  duration : Double
+}
+
+pub(all) struct StillPort {
+  base : MediaBase
+  open : (Int64, String, Int32, Bool) -> StillReader?
+}
+
+pub(all) struct StillReader {
+  ask : (Double) -> Unit
+  poll : () -> Result[Still, MediaError]?
+  close : () -> Unit
+}
 
 type StyleRegistry[T]
 pub fn[T] StyleRegistry::get(Self[T], Int32) -> T?

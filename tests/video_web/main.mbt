@@ -78,6 +78,51 @@ pub fn report(i : Int32) -> Int32 {
 }
 
 ///|
+let stills : Array[Result[@signal.Still, @signal.MediaError]] = []
+
+///|
+/// Takes three pictures; `still` reads them once `taken` is 3.
+#export_name("take")
+pub fn take(src : String, side : Int32) -> Unit {
+  stills.clear()
+  driver.video_stills(
+    root.scope(),
+    @web_signal.web_stills(),
+    src,
+    [1.0, 3.25, 99.0],
+    (_, result) => stills.push(result),
+    longest_side=side,
+    exact=true,
+  )
+  |> ignore
+}
+
+///|
+#export_name("taken")
+pub fn taken() -> Int32 {
+  stills.length()
+}
+
+///|
+/// Width, height, time, length, then the red, green, blue and alpha of the point at `x` and `y`
+/// parts of 320 and 180. -1 for an error.
+#export_name("still")
+pub fn still(i : Int32, field : Int32, x : Int32, y : Int32) -> Double {
+  guard stills[i] is Ok(s) else { return -1 }
+  let p = s.picture
+  match field {
+    0 => p.width_px.to_double()
+    1 => p.height_px.to_double()
+    2 => s.time
+    3 => s.duration
+    _ => {
+      let at = y * p.height_px / 180 * p.stride + x * p.width_px / 320 * 4
+      p.pixels[at + [2, 1, 0, 3][field - 4]].to_int().to_double()
+    }
+  }
+}
+
+///|
 #export_name("dispose")
 pub fn dispose() -> Unit {
   driver.set_surface_host(None)

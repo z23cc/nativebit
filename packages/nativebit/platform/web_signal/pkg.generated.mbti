@@ -35,6 +35,8 @@ pub fn web_image_factory(@signal.Scope, String, String, String, String, Bool, (I
 
 pub fn web_screen() -> @signal.ScreenPort
 
+pub fn web_stills() -> @signal.StillPort
+
 pub fn web_track() -> @signal.MediaPort
 
 pub fn web_video() -> @signal.MediaPort

@@ -83,13 +83,78 @@ export function connectVideo(context) {
     el.load();
   }
 
-  function open(src, track) {
-    if (!src) return 0;
+  function address(src, track) {
+    if (!src) return null;
     let url;
-    try { url = new URL(src, doc.baseURI); } catch { return 0; }
+    try { url = new URL(src, doc.baseURI); } catch { return null; }
     if (url.protocol !== "https:" && url.protocol !== "blob:" &&
         (track || !url.href.startsWith("data:video/")) &&
-        !(url.protocol === "http:" && url.origin === doc.location.origin)) return 0;
+        !(url.protocol === "http:" && url.origin === doc.location.origin)) return null;
+    return url.href;
+  }
+  const failure = el => el.error?.code === 2 ? 2 : el.error?.code === 3 ? 1 : 5;
+
+  // Pictures without a player: a silent element outside the page and one seek for each time.
+  const stills = new Map();
+  function stills_open(src, side, exact) {
+    const url = address(src, false), el = doc.createElement("video");
+    if (!url || !el.canPlayType) return 0;
+    const s = { el, side, exact, want: 0, sent: false, settled: false, error: 0 };
+    el.crossOrigin = "anonymous";
+    el.muted = el.playsInline = true;
+    el.preload = "auto";
+    el.onseeked = () => { s.settled = !el.seeking; };
+    el.onerror = () => { s.error = failure(el); };
+    el.src = url;
+    stills.set(++serial, s);
+    return serial;
+  }
+  function stills_poll(id) {
+    const s = stills.get(id), el = s.el;
+    if (s.error) return s.error;
+    if (el.readyState < 1) return -1;
+    if (!s.sent) {
+      s.sent = true;
+      s.settled = false;
+      const to = Math.min(s.want, el.duration || s.want);
+      if (s.exact || !el.fastSeek) el.currentTime = to;
+      else el.fastSeek(to);
+      return -1;
+    }
+    if (!s.settled || el.readyState < 2) return -1;
+    const w = el.videoWidth, h = el.videoHeight;
+    if (!w || !h) return 1;
+    const scale = Math.min(1, s.side / Math.max(w, h));
+    const canvas = doc.createElement("canvas");
+    s.width = canvas.width = Math.max(1, Math.round(w * scale));
+    s.height = canvas.height = Math.max(1, Math.round(h * scale));
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    try {
+      ctx.drawImage(el, 0, 0, s.width, s.height);
+      s.data = ctx.getImageData(0, 0, s.width, s.height).data;
+    } catch { return 5; }
+    return 0;
+  }
+  function stills_pixels(id) {
+    const s = stills.get(id), data = s.data;
+    s.data = null;
+    for (let i = 0; i < data.length; i += 4) [data[i], data[i + 2]] = [data[i + 2], data[i]];
+    const units = new Uint16Array(data.buffer);
+    let packed = "";
+    for (let i = 0; i < units.length; i += 8192) packed += String.fromCharCode(...units.subarray(i, i + 8192));
+    return packed;
+  }
+  function stills_close(id) {
+    const el = stills.get(id)?.el;
+    if (!stills.delete(id)) return;
+    el.onseeked = el.onerror = null;
+    el.removeAttribute("src");
+    el.load();
+  }
+
+  function open(src, track) {
+    const href = address(src, track);
+    if (!href) return 0;
     if (track && !listening) {
       listening = true;
       activated = !!doc.defaultView?.navigator?.userActivation?.hasBeenActive;
@@ -113,8 +178,8 @@ export function connectVideo(context) {
       notify(p);
       p.frame = true;
     };
-    el.onerror = () => { p.error = el.error?.code === 2 ? 2 : el.error?.code === 3 ? 1 : 5; notify(p); };
-    el.src = url.href;
+    el.onerror = () => { p.error = failure(el); notify(p); };
+    el.src = href;
     return id;
   }
 
@@ -175,6 +240,16 @@ export function connectVideo(context) {
         f.image = null;
         return 1;
       },
+      stills_open,
+      stills_ask(id, t) { Object.assign(stills.get(id), { want: t, sent: false }); },
+      stills_poll,
+      stills_read(id, field) {
+        const s = stills.get(id);
+        return field === 0 ? s.width : field === 1 ? s.height : field === 2 ? s.el.currentTime
+          : Number.isFinite(s.el.duration) ? s.el.duration : 0;
+      },
+      stills_pixels,
+      stills_close,
       video_open: src => open(src, false),
       track_open: src => open(src, true),
       video_control(id, playing, volume, rate) {
@@ -255,6 +330,7 @@ export function connectVideo(context) {
     },
     dispose() {
       for (const id of writers.keys()) frames_close(id);
+      for (const id of stills.keys()) stills_close(id);
       if (listening) for (const type of gestures) doc.removeEventListener(type, unlock, true);
       doc.removeEventListener("visibilitychange", visibility);
       for (const id of players.keys()) close(id);

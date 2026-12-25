@@ -140,6 +140,33 @@ static void decode(int64_t app) {
   puts("WARP Media Engine: paused seek, surface colors, 20 reopen cycles and missing file passed");
 }
 
+static void pictures(int64_t app) {
+  if (!system_library(L"mfplat.dll") || !system_library(L"mfmediaengine.dll")) return;
+  wchar_t path[32768];
+  const DWORD n = GetFullPathNameW(L"apps/catalog/sunrise.mp4", 32768, path, nullptr);
+  double out[4]{};
+  auto take = [&](int64_t h, double t) {
+    int error = -1;
+    nb_stills_ask(h, t);
+    for (int i = 0; i < 1000 && (error = nb_stills_poll(h, out)) < 0; ++i) Sleep(10);
+    fprintf(stderr, "still at %.2f: error %d, %.0fx%.0f at %.4f of %.3f\n", t, error, out[0], out[1], out[2], out[3]);
+    return error;
+  };
+  auto h = nb_stills_open(app, path, int32_t(n), 8192, 1);
+  CHECK(h && !take(h, 3.25) && std::abs(out[2] - 3.25) < 0.05);
+  CHECK(!take(h, 1) && out[0] == 320 && out[1] == 180 && std::abs(out[2] - 1) < 0.05 && std::abs(out[3] - 4) < 0.05);
+  std::vector<uint8_t> bgra(320 * 180 * 4);
+  nb_stills_copy(h, bgra.data());
+  const auto *sun = &bgra[(94 * 320 + 130) * 4];
+  CHECK(sun[0] > 180 && sun[1] > 230 && sun[2] > 240 && sun[3] == 255);
+  CHECK(!take(h, 1.01) && !take(h, 99) && out[2] > 3.9);
+  nb_stills_ask(h, 0);
+  nb_stills_close(h);
+  h = nb_stills_open(app, path, int32_t(n), 100, 0);
+  CHECK(!take(h, 2) && out[0] == 100 && out[1] == 56);
+  nb_stills_close(h);
+}
+
 // A paused seek on a silent mono file must settle without any video ticks.
 // Only the Windows host CI binary runs this test.
 static void audio_seek(int64_t app) {
@@ -275,6 +302,7 @@ int main() {
   CHECK(app && nb_host_app_is_warp(app));
   external_frames(app);
   decode(app);
+  pictures(app);
   audio_seek(app);
   nb_host_app_destroy(app);
   CoUninitialize();

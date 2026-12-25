@@ -559,6 +559,17 @@ A positive ticket owns one video element for one source generation.
 | `video_place(ticket: i32, id: u32, gen: u32) -> i32` | Copy the settled frame to a surface. Zero keeps the frame pending. |
 | `video_close(ticket: i32)` | Stop playback, detach callbacks and discard the ticket. |
 
+Entries using `web_stills()` need the same adapter for single pictures.
+
+| Import | Contract |
+|---|---|
+| `stills_open(src: String, side: i32, exact: i32) -> i32` | Open a muted element outside the page, or return zero for a refused address. |
+| `stills_ask(ticket: i32, seconds: f64)` | Ask for one picture. The next one waits for its answer. |
+| `stills_poll(ticket: i32) -> i32` | -1 while busy, 0 with a picture, else an error as in `video_read`. |
+| `stills_read(ticket: i32, field: i32) -> f64` | Fields 0–3 are width, height, seconds and duration. |
+| `stills_pixels(ticket: i32) -> String` | BGRA8 rows, two bytes in each code unit. |
+| `stills_close(ticket: i32)` | Discard the element. |
+
 ## 14. Strokes
 
 A node with strokes (`SceneDriver::bind_strokes`, `Ui::strokes`) sends NBEX v1

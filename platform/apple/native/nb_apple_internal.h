@@ -430,6 +430,9 @@ NbResourceDomain *nb_resolve_domain(int64_t handle);
 void nb_apple_cleanup_app_on_destroy(NbAppContext *app);
 void nb_apple_notify_surface_changed(NbAppContext *app);
 
+// The image as premultiplied sRGB BGRA8 rows of `width * 4` bytes, or NULL. The caller frees them.
+uint8_t *nb_apple_image_rows(CGImageRef image);
+
 // SF Symbol natural size in logical pt for (name, point size, weight index 0..3 =
 // regular/medium/semibold/bold). Returns NO when the symbol does not exist on this OS.
 BOOL nb_apple_measure_sf_symbol(

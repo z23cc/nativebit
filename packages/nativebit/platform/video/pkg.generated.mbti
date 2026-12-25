@@ -12,6 +12,8 @@ pub fn native_frames(Int32, Int32, (Int64) -> Unit) -> @signal.FrameSource
 
 pub fn native_screen() -> @signal.ScreenPort
 
+pub fn native_stills() -> @signal.StillPort
+
 pub fn native_track() -> @signal.MediaPort
 
 pub fn native_video() -> @signal.MediaPort

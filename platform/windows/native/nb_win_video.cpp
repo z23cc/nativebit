@@ -6,11 +6,13 @@
 #include <mferror.h>
 #include <mfidl.h>
 #include <mfmediaengine.h>
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <vector>
 
 namespace {
 using Microsoft::WRL::ComPtr;
@@ -141,7 +143,7 @@ static ComPtr<ID3D11Device> media_device(int64_t app) {
   return device;
 }
 
-static int64_t open_media(int64_t app, const wchar_t *src, int32_t length, bool audio) {
+static int64_t open_media(int64_t app, const wchar_t *src, int32_t length, bool audio, bool silent = false) {
   static Platform api;
   if (!app || !src || length <= 0 || !api.start || !api.stop || !api.attributes) return 0;
   std::wstring url(src, static_cast<size_t>(length));
@@ -171,7 +173,8 @@ static int64_t open_media(int64_t app, const wchar_t *src, int32_t length, bool 
         FAILED(attrs->SetUINT32(MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM))) return 0;
   }
   ComPtr<IMFMediaEngineClassFactory> factory;
-  const DWORD flags = audio ? static_cast<DWORD>(MF_MEDIA_ENGINE_AUDIOONLY) : 0u;
+  const DWORD flags = audio ? static_cast<DWORD>(MF_MEDIA_ENGINE_AUDIOONLY)
+                    : silent ? static_cast<DWORD>(MF_MEDIA_ENGINE_FORCEMUTE) : 0u;
   if (FAILED(CoCreateInstance(CLSID_MFMediaEngineClassFactory, nullptr, CLSCTX_INPROC_SERVER,
                               IID_PPV_ARGS(&factory))) ||
       FAILED(factory->CreateInstance(flags, attrs.Get(), &v->engine))) return 0;
@@ -402,3 +405,95 @@ extern "C" int32_t nb_video_place(int64_t h, uint32_t sid, uint32_t gen) {
 }
 
 extern "C" void nb_video_close(int64_t h) { delete video(h); }
+
+namespace {
+// Pictures without a player on the screen: a silent engine that never plays and one exact seek for
+// each time. The engine turns and scales while it draws into a texture of the wanted size.
+struct Stills {
+  std::unique_ptr<Player> player;
+  UINT side = 0;
+  ULONGLONG since = 0;
+  UINT w = 0, h = 0;
+  std::vector<BYTE> rows;
+
+  int draw() {
+    auto device = nb_win_surface_device(player->app);
+    ComPtr<ID3D11DeviceContext> context;
+    ComPtr<ID3D11Texture2D> target, copy;
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = w;
+    desc.Height = h;
+    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+    if (!device || FAILED(device->CreateTexture2D(&desc, nullptr, &target))) return 5;
+    desc.BindFlags = 0;
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (FAILED(device->CreateTexture2D(&desc, nullptr, &copy)) || !transfer(player.get(), target.Get(), nullptr)) return 5;
+    device->GetImmediateContext(&context);
+    context->CopyResource(copy.Get(), target.Get());
+    D3D11_MAPPED_SUBRESOURCE map{};
+    if (FAILED(context->Map(copy.Get(), 0, D3D11_MAP_READ, 0, &map))) return 5;
+    rows.resize(size_t(w) * h * 4);
+    for (UINT y = 0; y < h; ++y)
+      std::memcpy(rows.data() + size_t(y) * w * 4, static_cast<const BYTE *>(map.pData) + size_t(y) * map.RowPitch, size_t(w) * 4);
+    context->Unmap(copy.Get(), 0);
+    for (size_t i = 3; i < rows.size(); i += 4) rows[i] = 255;
+    return 0;
+  }
+};
+Stills *stills(int64_t h) { return reinterpret_cast<Stills *>(h); }
+} // namespace
+
+extern "C" int64_t nb_stills_open(int64_t app, const wchar_t *src, int32_t length, int32_t side, int32_t) {
+  const auto h = open_media(app, src, length, false, true);
+  if (!h) return 0;
+  auto *s = new Stills;
+  s->player.reset(video(h));
+  s->side = static_cast<UINT>(side);
+  return reinterpret_cast<int64_t>(s);
+}
+
+extern "C" void nb_stills_ask(int64_t h, double t) {
+  auto *s = stills(h);
+  s->since = 0;
+  nb_video_seek(reinterpret_cast<int64_t>(s->player.get()), s->player->request + 1, t);
+}
+
+extern "C" int32_t nb_stills_poll(int64_t h, double *out) {
+  auto *s = stills(h);
+  auto *v = s->player.get();
+  double now[8]{};
+  const int error = nb_video_sample(reinterpret_cast<int64_t>(v), now);
+  if (error) return error;
+  if (v->engine->GetReadyState() < MF_MEDIA_ENGINE_READY_HAVE_CURRENT_DATA) return -1;
+  if (!v->engine->HasVideo()) return 1;
+  if (v->request != v->completed) {
+    // The engine has no new picture for a time inside the last one or behind the end.
+    if (v->in_flight != v->request || !v->events->seeked || v->engine->IsSeeking()) return -1;
+    if (!s->since) s->since = GetTickCount64();
+    if (GetTickCount64() - s->since < 500) return -1;
+    v->completed = v->request;
+    v->in_flight = 0;
+  }
+  if (!(now[0] > 0 && now[1] > 0)) return 5;
+  const double scale = std::min(1.0, s->side / std::max(now[0], now[1]));
+  s->w = std::max(1u, static_cast<UINT>(std::lround(now[0] * scale)));
+  s->h = std::max(1u, static_cast<UINT>(std::lround(now[1] * scale)));
+  if (const int failed = s->draw()) return failed;
+  v->shown = v->pts;
+  v->frame = false;
+  out[0] = s->w;
+  out[1] = s->h;
+  out[2] = now[2];
+  out[3] = now[3];
+  return 0;
+}
+
+extern "C" void nb_stills_copy(int64_t h, uint8_t *out) {
+  const auto &rows = stills(h)->rows;
+  std::memcpy(out, rows.data(), rows.size());
+}
+
+extern "C" void nb_stills_close(int64_t h) { delete stills(h); }

@@ -64,6 +64,28 @@ static void nb_image_full_size(CGImageSourceRef source, int32_t frame, int32_t *
   }
 }
 
+uint8_t *nb_apple_image_rows(CGImageRef image) {
+  const size_t w = CGImageGetWidth(image);
+  const size_t h = CGImageGetHeight(image);
+  uint8_t *pixels = calloc(h, w * 4U);
+  if (pixels == NULL) {
+    return NULL;
+  }
+  CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGContextRef draw = CGBitmapContextCreate(pixels, w, h, 8, w * 4U, space,
+                                            (uint32_t)kCGImageAlphaPremultipliedFirst |
+                                                (uint32_t)kCGBitmapByteOrder32Little);
+  CGColorSpaceRelease(space);
+  if (draw == NULL) {
+    free(pixels);
+    return NULL;
+  }
+  CGContextSetBlendMode(draw, kCGBlendModeCopy);
+  CGContextDrawImage(draw, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h), image);
+  CGContextRelease(draw);
+  return pixels;
+}
+
 // The upright frame no wider or higher than `max_side`, as premultiplied sRGB BGRA8 rows of
 // `width * 4` bytes, and in `out_wh4` what `nb_host_image_poll` answers. Answers a poll code; the
 // caller frees `*out`.
@@ -92,27 +114,13 @@ static int32_t nb_image_decode_frame(NbImageJob *job, int32_t frame, int32_t max
   const size_t h = CGImageGetHeight(image);
   int32_t state = NB_IMAGE_OUT_OF_MEMORY;
   if (w > 0 && h > 0 && w <= (size_t)max_side && h <= (size_t)max_side) {
-    uint8_t *pixels = calloc(h, w * 4U);
-    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGContextRef draw =
-        pixels == NULL
-            ? NULL
-            : CGBitmapContextCreate(pixels, w, h, 8, w * 4U, space,
-                                    (uint32_t)kCGImageAlphaPremultipliedFirst |
-                                        (uint32_t)kCGBitmapByteOrder32Little);
-    if (draw != NULL) {
-      CGContextSetBlendMode(draw, kCGBlendModeCopy);
-      CGContextDrawImage(draw, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h), image);
-      CGContextRelease(draw);
-      *out = pixels;
+    *out = nb_apple_image_rows(image);
+    if (*out != NULL) {
       out_wh4[0] = out_wh4[2] = (int32_t)w;
       out_wh4[1] = out_wh4[3] = (int32_t)h;
       nb_image_full_size(job->_source, frame, out_wh4 + 2);
       state = NB_IMAGE_READY;
-    } else {
-      free(pixels);
     }
-    CGColorSpaceRelease(space);
   }
   CGImageRelease(image);
   return state;

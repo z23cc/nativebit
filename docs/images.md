@@ -98,13 +98,13 @@ ui.progress(
 
 - 服务器接受请求后才有值。排队、等待应答、两次重试之间、从内存或磁盘读取时都是 `None`，收完或取消后立刻变回 `None`。重试从 0 开始计。
 - 服务器没有给出长度，或响应经过压缩时，`total` 是 `None`。
-- 数值最多每 100 毫秒通知一次。同一网址的所有节点读到同一个值。一个窗口用一个加载器，另一个加载器的下载不计入。
+- 数值最多每 100 毫秒通知一次。同一网址的所有节点读到同一个值。一个窗口用一个加载器，另一个加载器的下载不计入。两个加载器共用一个请求时，后加入的 `prefetch_then` 会提前收到 `Ready`。
 
 ### 提前加载下一页
 
 `pictures.prefetch(url)` 返回 `Some(cancel)`，按需调用 `cancel()` 放弃这次预取。只取文件字节，显示时才解码。与 `pictures.source(url)` 共用内存、磁盘和同一请求，可见节点优先。已缓存时取消无效果，多个调用方中只有最后一个离开才会取消下载。窗口作用域销毁时一并停止。
 
-要知道结果时改用 `pictures.prefetch_then(url, done)`。`done` 只调用一次，不在调用当时，而在窗口之后的一轮里，收到以下之一：
+要知道结果时改用 `pictures.prefetch_then(url, done)`。`done` 只调用一次，在窗口之后的一轮里收到以下之一。只有窗口已经关闭时，调用当场就收到 `GivenUp`：
 
 | 结果 | 含义 |
 |---|---|
@@ -192,18 +192,20 @@ driver.begin_file_dialog(sc, driver.window_id(), OpenOne, spec, picked => {
 | 桌面 | `platform/services/shrink` 的 `open(bus)` | `files.read(sc, photo, max_bytes=…, r => if r is Ok(b) { then(b) })`，见[应用文件](files.md) |
 | Web | `platform/web_services/shrink` 的 `open()` | 同一个包的 `read(sc, photo, file => if file is Some(b) { then(b) })`，默认最多 64 MiB |
 
-Web 入口还要接上适配器。`takeFile` 只有 `read` 需要：
+Web 入口还要接上适配器。`takeFile` 只有 `read` 需要，`takePasteFile` 则来自 `pastePng` 选项：
 
 ```js
+import { startApp, pastePng } from "./js/nb_web_host.mjs";
 import { connectShrink } from "./js/shrink.mjs";
 const handle = await startApp(canvas, mirror, wasmURL, {
+  pastePng,
   setup: ctx => connectShrink({ ...ctx, takeFile: key => handle.takePasteFile?.(key) }),
 });
 ```
 
 - `encoding` 默认 `Jpeg(85)`，质量从 1 到 100，透明处变白。`Png` 保留透明度。结果 `Picture` 含 `bytes`、`width_px` 和 `height_px`。
 - 解码、缩放和编码在后台线程进行，Web 上用 Worker。内容安全策略不允许 `blob:` 的 Worker 时改在页面里进行。一个 `Port` 一次处理一张，其余排队，所以整个应用共用一个。
-- 返回的函数用于取消，取消或 `scope` 释放后不再回调。系统的一次解码不能中断，下一张要等它结束。Web 会直接停掉 Worker。
+- 返回的函数用于取消，取消或 `scope` 释放后不再回调。系统的一次解码不能中断，下一张要等它结束。Web 会直接停掉 Worker，在页面里解码时同样要等。窗口关闭时，进行中和排队的请求都以 `Unavailable` 结束。
 - 像素数超过 `max_pixels`（默认 67,108,864）的图片在分配像素内存之前以 `TooLarge` 拒绝。其他错误与[显示图片](#格式与错误)相同，回调可能在调用当时就到。
 - 动图只取第一帧。SVG 返回 `Unsupported(Svg)`。
 - 结果按 sRGB 保存。Linux 不换算内嵌的颜色配置，广色域照片会略微偏淡。

@@ -111,7 +111,7 @@ pub fn Scene::capture_node(
     if alpha == 255 {
       bytes[i] = bytes[i + 2]
       bytes[i + 2] = red
-    } else if alpha != 0 {
+    } else if alpha != 0 || host.straight {
       let channel = (c : Byte) => {
         if host.straight {
           return ((c.to_int() * alpha + 127) / 255).to_byte()

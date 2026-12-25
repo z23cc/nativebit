@@ -46,7 +46,8 @@ test "a reader with straight alpha gives the same premultiplied pixels" {
     ])
   })
   guard root.capture(reader~) is Ok(p) else { fail("capture") }
-  assert_eq(p.pixels[:8].to_owned(), [
-    b'\xc8', b'\x32', b'\x64', b'\xff', b'\x64', b'\x19', b'\x32', b'\x80',
+  assert_eq(p.pixels, [
+    b'\xc8', b'\x32', b'\x64', b'\xff', b'\x64', b'\x19', b'\x32', b'\x80', b'\x00',
+    b'\x00', b'\x00', b'\x00',
   ])
 }

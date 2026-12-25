@@ -903,7 +903,8 @@ void test_shrink(int64_t app) {
   CHECK(shrink_image(bmp, 64, 85, made, info) == NB_IMAGE_TOO_LARGE);
   CHECK(info[1] == 20000 && info[2] == 20000);
   CHECK(shrink_image(kTurnedJpeg, 64, 85, made, info, 511) == NB_IMAGE_TOO_LARGE);
-  CHECK(shrink_image(std::vector<uint8_t>(40, uint8_t{'n'}), 64, 85, made, info) == NB_IMAGE_UNSUPPORTED);
+  // WIC does not tell a file of no kind from a broken one; the shared port does.
+  CHECK(shrink_image(std::vector<uint8_t>(40, uint8_t{'n'}), 64, 85, made, info) == NB_IMAGE_CORRUPT);
   CHECK(shrink_image({kAlphaPng.begin(), kAlphaPng.begin() + 30}, 64, 85, made, info) ==
         NB_IMAGE_CORRUPT);
   std::puts("IMAGE_SHRINK_PASS");

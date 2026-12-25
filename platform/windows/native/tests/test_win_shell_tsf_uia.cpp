@@ -57,6 +57,16 @@ void check(bool cond, const char *what, int line) {
 }
 #define CHECK(c) check((c), #c, __LINE__)
 
+// Another process, such as the clipboard history, may hold the clipboard for a moment. This only
+// sleeps: a message pumped here could run the expiry of the copy under test.
+bool open_clipboard(HWND owner) {
+  for (int i = 0; i < 100; i++) {
+    if (OpenClipboard(owner)) return true;
+    Sleep(5);
+  }
+  return false;
+}
+
 uint16_t rd16(const uint8_t *p) { return static_cast<uint16_t>(p[0] | (p[1] << 8)); }
 uint32_t rd32(const uint8_t *p) {
   return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
@@ -2458,15 +2468,16 @@ void test_silent_pump(int64_t app) {
   CHECK(nb_clip_offer(ticket,nullptr,0,nullptr,0,clip,3,nullptr,0,30));
   CHECK(IsClipboardFormatAvailable(RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing")));
   // Let Win32 synthesize ANSI text while the original item is still ours.
-  CHECK(OpenClipboard(holder) && GetClipboardData(CF_TEXT) && CloseClipboard());
-  messages();
+  CHECK(open_clipboard(holder) && GetClipboardData(CF_TEXT) && CloseClipboard());
+  // The expiry waits another 100 ms each time it finds the clipboard held.
+  for (int i=0; i<20 && IsClipboardFormatAvailable(CF_UNICODETEXT); i++) messages();
   CHECK(!IsClipboardFormatAvailable(CF_UNICODETEXT));
   CHECK(nb_clip_offer(ticket,nullptr,0,nullptr,0,clip,3,nullptr,0,30));
   CHECK(nb_host_clipboard_set_utf16(clip,3));
   messages();
   CHECK(IsClipboardFormatAvailable(CF_UNICODETEXT));
   CHECK(nb_clip_offer(ticket,nullptr,0,nullptr,0,clip,3,nullptr,0,30));
-  CHECK(OpenClipboard(holder) && EmptyClipboard());
+  CHECK(open_clipboard(holder) && EmptyClipboard());
   HGLOBAL one=GlobalAlloc(GHND,4);
   CHECK(one && SetClipboardData(CF_UNICODETEXT,one) && CloseClipboard());
   messages();
@@ -2474,7 +2485,8 @@ void test_silent_pump(int64_t app) {
   nb_clip_close(ticket);
   CHECK(nb_host_clipboard_set_utf16(clip,3));
   }
-  if (OpenClipboard(holder)) {
+  CHECK(open_clipboard(holder));
+  {
     int32_t written = -1;
     int32_t kept = -1;
     std::thread writer([&] {
@@ -2507,7 +2519,7 @@ void test_silent_pump(int64_t app) {
       CHECK(bytes != nullptr);
       std::memcpy(bytes, src, len);
       GlobalUnlock(payload);
-      CHECK(OpenClipboard(holder) && (!clear || EmptyClipboard()));
+      CHECK(open_clipboard(holder) && (!clear || EmptyClipboard()));
       CHECK(SetClipboardData(format, payload) && CloseClipboard());
     };
     uint8_t out[4096]{};

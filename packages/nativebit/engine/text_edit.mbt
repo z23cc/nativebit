@@ -900,6 +900,46 @@ fn[T : TextLayoutPort] Scene::caret_x_in_box(
 }
 
 ///|
+/// The line of `lines` at `y`: the first above them all, the last below.
+fn visual_line_at(lines : Array[ShapedLine], y : Float) -> Int32 {
+  let last = lines.length() - 1
+  for i = 0; i < last; i = i + 1 {
+    let (top, bot) = visual_line_band(lines, i)
+    if y < bot || (i == 0 && y < top) {
+      return i
+    }
+  }
+  last
+}
+
+///|
+/// The offset at `x_pt` on a visual line, and the side of a soft wrap it is on.
+fn[T : TextLayoutPort] offset_on_visual_line(
+  shaper : T,
+  text : String,
+  sp : ShapedParagraph,
+  lines : Array[ShapedLine],
+  line : Int32,
+  x_pt : Float,
+) -> (Int32, CaretAffinity)? {
+  let ln = lines[line]
+  let at = if line >= sp.lines.length() {
+    ln.utf16_start
+  } else {
+    guard shaper.utf16_for_x(sp.shape_id, line, x_pt - ln.x_pt) is Some(at) else {
+      return None
+    }
+    at
+  }
+  let at = align_utf16_down(text, at)
+  if at == ln.utf16_start + ln.utf16_len && is_soft_wrap_boundary(lines, line) {
+    Some((at, Upstream))
+  } else {
+    Some((at, Downstream))
+  }
+}
+
+///|
 /// Maps text-local `(local_x_pt, local_y_pt)` to `(abs_utf16, CaretAffinity)` via the shaped lines.
 pub fn[T : TextLayoutPort] hit_test_visual_text(
   shaper : T,
@@ -915,42 +955,13 @@ pub fn[T : TextLayoutPort] hit_test_visual_text(
     return Some((0, Downstream))
   }
   let y = @nb.sanitize_float(local_y_pt)
-  let mut target_line = n - 1
-  for i = 0; i < n; i = i + 1 {
-    let (top, bot) = visual_line_band(lines, i)
-    if i == 0 && y < top {
-      target_line = 0
-      break
-    }
-    if y < bot || i == n - 1 {
-      target_line = i
-      break
-    }
-  }
+  let target_line = visual_line_at(lines, y)
   let ln = lines[target_line]
   if shaper.visual_hit(sp, text, target_line, local_x_pt - ln.x_pt)
     is Some(found) {
     return Some(found)
   }
-  let raw_off = if target_line >= sp.lines.length() {
-    Some(ln.utf16_start)
-  } else {
-    shaper.utf16_for_x(sp.shape_id, target_line, local_x_pt - ln.x_pt)
-  }
-  match raw_off {
-    None => None
-    Some(off) => {
-      let aligned = align_utf16_down(text, off)
-      let hi = ln.utf16_start + ln.utf16_len
-      let aff : CaretAffinity = if aligned == hi &&
-        is_soft_wrap_boundary(lines, target_line) {
-        Upstream
-      } else {
-        Downstream
-      }
-      Some((aligned, aff))
-    }
-  }
+  offset_on_visual_line(shaper, text, sp, lines, target_line, local_x_pt)
 }
 
 ///|
@@ -972,18 +983,7 @@ pub fn[T : TextLayoutPort] hit_test_glyph_visual_text(
   }
   let y = @nb.sanitize_float(local_y_pt)
   let x = @nb.sanitize_float(local_x_pt)
-  let mut target_line = n - 1
-  for i = 0; i < n; i = i + 1 {
-    let (top, bot) = visual_line_band(lines, i)
-    if i == 0 && y < top {
-      target_line = 0
-      break
-    }
-    if y < bot || i == n - 1 {
-      target_line = i
-      break
-    }
-  }
+  let target_line = visual_line_at(lines, y)
   let ln = lines[target_line]
   let lo = ln.utf16_start
   let hi = lo + ln.utf16_len
@@ -1039,6 +1039,73 @@ fn TextEditState::delete_range(
     marked_start: -1,
     marked_len: 0,
     marked_clauses: [],
+  }
+}
+
+///|
+/// Moves the caret by visual lines at the x it had when it left its first one. Out of the first or
+/// the last line it goes to the start or the end of the text.
+fn[T : TextLayoutPort] TextEditState::move_by_lines(
+  self : TextEditState,
+  shaper : T,
+  sp : ShapedParagraph,
+  lines : Array[ShapedLine],
+  cur_line : Int32,
+  by : Int32,
+  expand : Bool,
+) -> TextEditState {
+  let x = if self.goal_x_pt >= 0.0 && !self.goal_x_pt.is_inf() {
+    self.goal_x_pt
+  } else {
+    let cur = align_utf16_down(self.text, self.focus)
+    caret_x_on_visual_line(shaper, sp, lines, cur_line, cur).unwrap_or(0.0)
+  }
+  let last = lines.length() - 1
+  if by < 0 && cur_line <= 0 {
+    return self.move_caret_to(0, expand, Downstream, x)
+  }
+  if by > 0 && cur_line >= last {
+    return self.move_caret_to(self.text.length(), expand, Downstream, x)
+  }
+  let line = clamp_i32(cur_line + by, 0, last)
+  let (at, side) = offset_on_visual_line(shaper, self.text, sp, lines, line, x).unwrap_or(
+    (lines[line].utf16_start, Downstream),
+  )
+  self.move_caret_to(at, expand, side, x)
+}
+
+///|
+priv enum LineMove {
+  Up
+  Down
+  LineStart
+  LineEnd
+  DeleteToLineStart
+}
+
+///|
+/// What a selector does that depends on the lines, and whether it extends the selection.
+fn line_move(sel : UInt32) -> (LineMove, Bool)? {
+  if sel == sel_move_up {
+    Some((Up, false))
+  } else if sel == sel_move_up_and_modify_selection {
+    Some((Up, true))
+  } else if sel == sel_move_down {
+    Some((Down, false))
+  } else if sel == sel_move_down_and_modify_selection {
+    Some((Down, true))
+  } else if sel == sel_move_to_beginning_of_line {
+    Some((LineStart, false))
+  } else if sel == sel_move_to_beginning_of_line_and_modify_selection {
+    Some((LineStart, true))
+  } else if sel == sel_move_to_end_of_line {
+    Some((LineEnd, false))
+  } else if sel == sel_move_to_end_of_line_and_modify_selection {
+    Some((LineEnd, true))
+  } else if sel == sel_delete_to_beginning_of_line {
+    Some((DeleteToLineStart, false))
+  } else {
+    None
   }
 }
 
@@ -1126,70 +1193,33 @@ pub fn TextEditState::apply_unshaped_selector(
     return (self, false)
   }
 
-  // Visual line operations (Up/Down, Line Start/End, DeleteToBeginningOfLine)
-  let is_up = selector_id == sel_move_up ||
-    selector_id == sel_move_up_and_modify_selection
-  let is_down = selector_id == sel_move_down ||
-    selector_id == sel_move_down_and_modify_selection
-  let is_bol = selector_id == sel_move_to_beginning_of_line ||
-    selector_id == sel_move_to_beginning_of_line_and_modify_selection
-  let is_eol = selector_id == sel_move_to_end_of_line ||
-    selector_id == sel_move_to_end_of_line_and_modify_selection
-  let is_del_bol = selector_id == sel_delete_to_beginning_of_line
-
-  if is_up || is_down || is_bol || is_eol || is_del_bol {
-    let expand = selector_id == sel_move_up_and_modify_selection ||
-      selector_id == sel_move_down_and_modify_selection ||
-      selector_id == sel_move_to_beginning_of_line_and_modify_selection ||
-      selector_id == sel_move_to_end_of_line_and_modify_selection
-    // Without a layout the lines are the hard lines: a soft wrap is not
-    // known, and the whole text is never taken for one line.
-    let bol = find_hard_line_start(self.text, cur)
-    let eol = find_hard_line_end(self.text, cur)
-    let gx = self.goal_x_pt
-    if is_bol {
-      return (self.move_caret_to(bol, expand, Downstream, gx), true)
-    }
-    if is_eol {
-      return (self.move_caret_to(eol, expand, Downstream, gx), true)
-    }
-    if is_del_bol {
-      return (
-        if has_sel {
-          self.delete_range(sel_s, sel_e)
-        } else {
-          self.delete_range(bol, cur)
-        },
-        true,
-      )
-    }
-    // Up and Down keep the UTF-16 column, clamped to the target line.
-    let col = cur - bol
-    if is_up {
-      if bol == 0 {
-        return (self.move_caret_to(0, expand, Downstream, gx), true)
-      }
+  guard line_move(selector_id) is Some((step, expand)) else {
+    return (self, false)
+  }
+  // Without a layout the lines are the hard lines: a soft wrap is not
+  // known, and the whole text is never taken for one line.
+  let bol = find_hard_line_start(self.text, cur)
+  let eol = find_hard_line_end(self.text, cur)
+  // Up and Down keep the UTF-16 column, clamped to the target line.
+  let col = cur - bol
+  let target = match step {
+    DeleteToLineStart if has_sel =>
+      return (self.delete_range(sel_s, sel_e), true)
+    DeleteToLineStart => return (self.delete_range(bol, cur), true)
+    LineStart => bol
+    LineEnd => eol
+    Up if bol == 0 => 0
+    Up => {
       let start = find_hard_line_start(self.text, bol - 1)
-      let target = align_utf16_down(
-        self.text,
-        clamp_i32(start + col, start, bol - 1),
-      )
-      return (self.move_caret_to(target, expand, Downstream, gx), true)
+      clamp_i32(start + col, start, bol - 1)
     }
-    if is_down {
-      if eol == len {
-        return (self.move_caret_to(len, expand, Downstream, gx), true)
-      }
+    Down if eol == len => len
+    Down => {
       let start = eol + 1
-      let end = find_hard_line_end(self.text, start)
-      let target = align_utf16_down(
-        self.text,
-        clamp_i32(start + col, start, end),
-      )
-      return (self.move_caret_to(target, expand, Downstream, gx), true)
+      clamp_i32(start + col, start, find_hard_line_end(self.text, start))
     }
   }
-  (self, false)
+  (self.move_caret_to(target, expand, Downstream, self.goal_x_pt), true)
 }
 
 ///|
@@ -1204,125 +1234,35 @@ pub fn[T : TextLayoutPort] TextEditState::apply_selector(
   font_size_pt : Float,
   multiline~ : Bool = false,
 ) -> (TextEditState, Bool) {
-  guard is_visual_line_selector(selector_id) && sp_opt is Some(sp) else {
+  guard line_move(selector_id) is Some((step, expand)) && sp_opt is Some(sp) else {
     return self.apply_unshaped_selector(selector_id, multiline~)
   }
-  let (sel_s, sel_e) = self.selection_range()
-  let has_sel = sel_s < sel_e
   let cur = align_utf16_down(self.text, self.focus)
-  let len = self.text.length()
-  let is_up = selector_id == sel_move_up ||
-    selector_id == sel_move_up_and_modify_selection
-  let is_down = selector_id == sel_move_down ||
-    selector_id == sel_move_down_and_modify_selection
-  let is_bol = selector_id == sel_move_to_beginning_of_line ||
-    selector_id == sel_move_to_beginning_of_line_and_modify_selection
-  let is_eol = selector_id == sel_move_to_end_of_line ||
-    selector_id == sel_move_to_end_of_line_and_modify_selection
-  let is_del_bol = selector_id == sel_delete_to_beginning_of_line
-
-  if is_up || is_down || is_bol || is_eol || is_del_bol {
-    let expand = selector_id == sel_move_up_and_modify_selection ||
-      selector_id == sel_move_down_and_modify_selection ||
-      selector_id == sel_move_to_beginning_of_line_and_modify_selection ||
-      selector_id == sel_move_to_end_of_line_and_modify_selection
-    let lines = editable_visual_lines(self.text, sp, font_size_pt)
-    let n = lines.length()
-    let (cur_line, _) = resolve_caret_visual_line(lines, cur, self.affinity)
-    if is_bol {
-      let target = lines[cur_line].utf16_start
-      return (self.move_caret_to(target, expand, Downstream, -1.0), true)
-    }
-    if is_eol {
-      let ln = lines[cur_line]
-      let target = ln.utf16_start + ln.utf16_len
-      let aff : CaretAffinity = if is_soft_wrap_boundary(lines, cur_line) {
+  let lines = editable_visual_lines(self.text, sp, font_size_pt)
+  let (cur_line, _) = resolve_caret_visual_line(lines, cur, self.affinity)
+  let ln = lines[cur_line]
+  let next = match step {
+    Up => self.move_by_lines(shaper, sp, lines, cur_line, -1, expand)
+    Down => self.move_by_lines(shaper, sp, lines, cur_line, 1, expand)
+    LineStart => self.move_caret_to(ln.utf16_start, expand, Downstream, -1.0)
+    LineEnd => {
+      let side : CaretAffinity = if is_soft_wrap_boundary(lines, cur_line) {
         Upstream
       } else {
         Downstream
       }
-      return (self.move_caret_to(target, expand, aff, -1.0), true)
+      self.move_caret_to(ln.utf16_start + ln.utf16_len, expand, side, -1.0)
     }
-    if is_del_bol {
-      if has_sel {
-        return (self.delete_range(sel_s, sel_e), true)
-      }
-      let target = lines[cur_line].utf16_start
-      return (self.delete_range(target, cur), true)
-    }
-    // Up / Down with sticky goal_x_pt
-    let gx : Float = if self.goal_x_pt >= 0.0 &&
-      !self.goal_x_pt.is_nan() &&
-      !self.goal_x_pt.is_inf() {
-      self.goal_x_pt
-    } else {
-      match caret_x_on_visual_line(shaper, sp, lines, cur_line, cur) {
-        Some(x) => x
-        None => 0.0
-      }
-    }
-    if is_up {
-      if cur_line <= 0 {
-        return (self.move_caret_to(0, expand, Downstream, gx), true)
-      }
-      let dst_line = cur_line - 1
-      let dst_ln = lines[dst_line]
-      let raw_off = if dst_line >= sp.lines.length() {
-        Some(dst_ln.utf16_start)
+    DeleteToLineStart => {
+      let (sel_s, sel_e) = self.selection_range()
+      if sel_s < sel_e {
+        self.delete_range(sel_s, sel_e)
       } else {
-        shaper.utf16_for_x(sp.shape_id, dst_line, gx - dst_ln.x_pt)
-      }
-      match raw_off {
-        Some(off) => {
-          let aligned = align_utf16_down(self.text, off)
-          let hi = dst_ln.utf16_start + dst_ln.utf16_len
-          let aff : CaretAffinity = if aligned == hi &&
-            is_soft_wrap_boundary(lines, dst_line) {
-            Upstream
-          } else {
-            Downstream
-          }
-          return (self.move_caret_to(aligned, expand, aff, gx), true)
-        }
-        None =>
-          return (
-            self.move_caret_to(dst_ln.utf16_start, expand, Downstream, gx),
-            true,
-          )
-      }
-    }
-    if is_down {
-      if cur_line + 1 >= n {
-        return (self.move_caret_to(len, expand, Downstream, gx), true)
-      }
-      let dst_line = cur_line + 1
-      let dst_ln = lines[dst_line]
-      let raw_off = if dst_line >= sp.lines.length() {
-        Some(dst_ln.utf16_start)
-      } else {
-        shaper.utf16_for_x(sp.shape_id, dst_line, gx - dst_ln.x_pt)
-      }
-      match raw_off {
-        Some(off) => {
-          let aligned = align_utf16_down(self.text, off)
-          let hi = dst_ln.utf16_start + dst_ln.utf16_len
-          let aff : CaretAffinity = if aligned == hi &&
-            is_soft_wrap_boundary(lines, dst_line) {
-            Upstream
-          } else {
-            Downstream
-          }
-          return (self.move_caret_to(aligned, expand, aff, gx), true)
-        }
-        None =>
-          return (
-            self.move_caret_to(dst_ln.utf16_start, expand, Downstream, gx),
-            true,
-          )
+        self.delete_range(ln.utf16_start, cur)
       }
     }
   }
-  (self, false)
+  (next, true)
 }
 
 ///|
@@ -1367,15 +1307,7 @@ pub fn[T : TextLayoutPort] TextEditState::apply_key_interp(
 ///|
 /// Selectors whose result depends on visual line layout.
 pub fn is_visual_line_selector(sel : UInt32) -> Bool {
-  sel == sel_move_up ||
-  sel == sel_move_down ||
-  sel == sel_move_up_and_modify_selection ||
-  sel == sel_move_down_and_modify_selection ||
-  sel == sel_move_to_beginning_of_line ||
-  sel == sel_move_to_beginning_of_line_and_modify_selection ||
-  sel == sel_move_to_end_of_line ||
-  sel == sel_move_to_end_of_line_and_modify_selection ||
-  sel == sel_delete_to_beginning_of_line
+  line_move(sel) is Some(_)
 }
 
 ///|
@@ -1520,16 +1452,6 @@ pub fn[T : TextLayoutPort] TextEditState::apply_page_move(
     cur,
     self.affinity,
   )
-  let gx : Float = if self.goal_x_pt >= 0.0 &&
-    !self.goal_x_pt.is_nan() &&
-    !self.goal_x_pt.is_inf() {
-    self.goal_x_pt
-  } else {
-    match caret_x_on_visual_line(shaper, sp, lines, cur_line, cur) {
-      Some(x) => x
-      None => 0.0
-    }
-  }
   let (band_top, band_bot) = visual_line_band(lines, cur_line)
   let line_h = if band_bot > band_top {
     band_bot - band_top
@@ -1547,57 +1469,8 @@ pub fn[T : TextLayoutPort] TextEditState::apply_page_move(
   }
   let raw_step = (safe_vh / line_h).to_int() - 1
   let step = if raw_step >= 1 { raw_step } else { 1 }
-  if direction < 0 {
-    if cur_line <= 0 {
-      return self.move_caret_to(0, expand, Downstream, gx)
-    }
-    let dst_line = if cur_line > step { cur_line - step } else { 0 }
-    let dst_ln = lines[dst_line]
-    let raw_off = if dst_line >= sp.lines.length() {
-      Some(dst_ln.utf16_start)
-    } else {
-      shaper.utf16_for_x(sp.shape_id, dst_line, gx - dst_ln.x_pt)
-    }
-    match raw_off {
-      Some(off) => {
-        let aligned = align_utf16_down(self.text, off)
-        let hi = dst_ln.utf16_start + dst_ln.utf16_len
-        let aff : CaretAffinity = if aligned == hi &&
-          is_soft_wrap_boundary(lines, dst_line) {
-          Upstream
-        } else {
-          Downstream
-        }
-        self.move_caret_to(aligned, expand, aff, gx)
-      }
-      None => self.move_caret_to(dst_ln.utf16_start, expand, Downstream, gx)
-    }
-  } else {
-    if cur_line + 1 >= n {
-      return self.move_caret_to(len, expand, Downstream, gx)
-    }
-    let dst_line = if cur_line + step < n { cur_line + step } else { n - 1 }
-    let dst_ln = lines[dst_line]
-    let raw_off = if dst_line >= sp.lines.length() {
-      Some(dst_ln.utf16_start)
-    } else {
-      shaper.utf16_for_x(sp.shape_id, dst_line, gx - dst_ln.x_pt)
-    }
-    match raw_off {
-      Some(off) => {
-        let aligned = align_utf16_down(self.text, off)
-        let hi = dst_ln.utf16_start + dst_ln.utf16_len
-        let aff : CaretAffinity = if aligned == hi &&
-          is_soft_wrap_boundary(lines, dst_line) {
-          Upstream
-        } else {
-          Downstream
-        }
-        self.move_caret_to(aligned, expand, aff, gx)
-      }
-      None => self.move_caret_to(dst_ln.utf16_start, expand, Downstream, gx)
-    }
-  }
+  let by = if direction < 0 { -step } else { step }
+  self.move_by_lines(shaper, sp, lines, cur_line, by, expand)
 }
 
 ///|

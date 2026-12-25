@@ -245,7 +245,15 @@ fn shell_text(
     x.pending = Some(Here(s[i + 1:i + 2].to_owned() + "@", ""))
     return x.take(i + 2, Some(Literal))
   }
-  if shift && x.has("<<") && !x.has("<<<") && (i == 0 || s[i - 1] != 60) {
+  if hash_in_word && x.has("$((") {
+    x.stack.push(Paren(1))
+    return x.take(i + 3, None)
+  }
+  if shift &&
+    !(x.stack.last() is Some(Paren(_))) &&
+    x.has("<<") &&
+    !x.has("<<<") &&
+    (i == 0 || s[i - 1] != 60) {
     let mut a = space(s, i + 2)
     if at(s, a) is (45 | 126) {
       a = space(s, a + 1)

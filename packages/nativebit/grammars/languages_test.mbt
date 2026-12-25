@@ -152,3 +152,17 @@ test "nested comments and escaped delimiters preserve following code" {
     expect_ink(lang, "\"# % hello\"", "hello", Some(Literal))
   }
 }
+
+///|
+test "shell arithmetic shifts leave subsequent lines in code" {
+  for lang in [@grammars.bash, @grammars.dockerfile] {
+    expect_ink(lang, "echo $((x << n))\n# note", "note", Some(Comment))
+    expect_ink(lang, "echo $(((x + y)\n << n))\n# note", "note", Some(Comment))
+    expect_ink(
+      lang,
+      "cat $((x << n)) <<EOF\n# body\nEOF",
+      "body",
+      Some(Literal),
+    )
+  }
+}

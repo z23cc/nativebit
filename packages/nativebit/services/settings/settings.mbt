@@ -19,8 +19,8 @@ fn Snapshot::copy(self : Snapshot) -> Snapshot {
 ///|
 /// One source per host. A test can publish snapshots without an adapter.
 struct Source {
-  mut reader : Bool?
-  readers : Map[Int32, @signal.Signal[Bool?]]
+  reader : Flag
+  bars : Flag
   mut current : Snapshot
   mut clock : Clock
   clocks : Map[Int32, (Clock) -> Unit]
@@ -31,8 +31,8 @@ struct Source {
 ///|
 pub fn Source::new(initial : Snapshot) -> Source {
   {
-    reader: None,
-    readers: {},
+    reader: Flag::new(),
+    bars: Flag::new(),
     clock: { revision: 0, zone: None, short_date_pattern: None, },
     clocks: {},
     current: initial.copy(),
@@ -77,19 +77,55 @@ pub fn Source::publish(self : Source, next : Snapshot) -> Unit {
 
 ///|
 pub fn Source::publish_reader(self : Source, active : Bool?) -> Unit {
-  if self.reader == active {
+  self.reader.publish(active)
+}
+
+///|
+pub fn Source::publish_scrollbars(self : Source, overlay : Bool?) -> Unit {
+  self.bars.publish(overlay)
+}
+
+///|
+/// A system flag that a host may not know.
+priv struct Flag {
+  mut now : Bool?
+  windows : Map[Int32, @signal.Signal[Bool?]]
+}
+
+///|
+fn Flag::new() -> Flag {
+  { now: None, windows: {}, }
+}
+
+///|
+fn Flag::publish(self : Flag, next : Bool?) -> Unit {
+  if self.now == next {
     return
   }
-  self.reader = active
-  for _, v in self.readers {
-    v.set(active)
+  self.now = next
+  for _, v in self.windows {
+    v.set(next)
   }
+}
+
+///|
+fn Flag::watch(
+  self : Flag,
+  sc : @signal.Scope,
+  id : Int32,
+) -> @signal.Memo[Bool?] {
+  let v = sc.signal(self.now)
+  self.windows[id] = v
+  sc.on_cleanup(() => self.windows.remove(id))
+  sc.memo(() => v.get())
 }
 
 ///|
 pub struct Window {
   /// None when the desktop has no screen-reader status (including the Web).
   screen_reader : @signal.Memo[Bool?]
+  /// Whether the system shows scroll bars only while one scrolls. None on the Web.
+  overlay_scrollbars : @signal.Memo[Bool?]
   languages : @signal.Memo[Array[String]]
   region : @signal.Memo[String]
   first_day : @signal.Memo[Int32]
@@ -103,13 +139,11 @@ pub struct Window {
 /// Each window observes one atomic snapshot and owns its subscription.
 pub fn Source::watch(self : Source, sc : @signal.Scope) -> Window {
   let v = sc.signal(self.snapshot())
-  let screen_reader = sc.signal(self.reader)
-  let id = self.serial
-  self.readers[id] = screen_reader
-  sc.on_cleanup(() => self.readers.remove(id))
   sc.on_cleanup((self.changes().listen)(s => v.set(s)))
+  let id = self.serial
   {
-    screen_reader: sc.memo(() => screen_reader.get()),
+    screen_reader: self.reader.watch(sc, id),
+    overlay_scrollbars: self.bars.watch(sc, id),
     languages: sc.memo(() => v.get().languages),
     region: sc.memo(() => v.get().region),
     first_day: sc.memo(() => v.get().first_day),

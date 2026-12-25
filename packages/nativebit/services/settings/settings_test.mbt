@@ -70,3 +70,25 @@ test "n16 a reader can start and stop with the same other settings" {
     assert_eq(w.screen_reader.get(), value)
   }
 }
+
+///|
+test "g16 windows follow the scroll bar preference, a closed one does not" {
+  let source = @settings.Source::new(
+    @settings.decode("en-US\nUS\n7\n0\n100\n1\n0").unwrap(),
+  )
+  let root = @signal.Scope::root(@signal.Graph::new())
+  source.publish_scrollbars(Some(true))
+  let a = source.watch(root)
+  let sc = root.child()
+  let b = source.watch(sc)
+  assert_eq(a.overlay_scrollbars.get(), Some(true))
+  source.publish_scrollbars(Some(false))
+  ignore(root.graph().flush())
+  assert_eq(a.overlay_scrollbars.get(), Some(false))
+  assert_eq(b.overlay_scrollbars.get(), Some(false))
+  assert_eq(a.screen_reader.get(), None)
+  sc.dispose()
+  source.publish_scrollbars(None)
+  ignore(root.graph().flush())
+  assert_eq(a.overlay_scrollbars.get(), None)
+}

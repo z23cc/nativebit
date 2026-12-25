@@ -72,7 +72,7 @@ int64_t nb_settings_start(int64_t handle) {
     [NSWorkspace.sharedWorkspace addObserver:s forKeyPath:@"voiceOverEnabled" options:0 context:NULL];
     for (NSString *name in @[NSSystemClockDidChangeNotification, NSSystemTimeZoneDidChangeNotification,
                             NSCurrentLocaleDidChangeNotification, NSApplicationDidBecomeActiveNotification,
-                            NSUserDefaultsDidChangeNotification]) {
+                            NSUserDefaultsDidChangeNotification, NSPreferredScrollerStyleDidChangeNotification]) {
       [NSNotificationCenter.defaultCenter addObserver:s selector:@selector(changed:) name:name object:nil];
     }
     [NSWorkspace.sharedWorkspace.notificationCenter addObserver:s selector:@selector(changed:)
@@ -83,6 +83,10 @@ int64_t nb_settings_start(int64_t handle) {
 
 int32_t nb_settings_reader(int64_t handle) {
   return handle ? NSWorkspace.sharedWorkspace.isVoiceOverEnabled : -1;
+}
+
+int32_t nb_settings_scrollbars(int64_t handle) {
+  return handle ? NSScroller.preferredScrollerStyle == NSScrollerStyleOverlay : -1;
 }
 
 int32_t nb_settings_take(int64_t handle) {

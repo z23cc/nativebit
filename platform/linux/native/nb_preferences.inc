@@ -106,7 +106,8 @@ int64_t nb_settings_start(int64_t h) {
     watch->pending=true;
     watch->app->ledger.frame=true;
   };
-  for (auto name:{"notify::gtk-theme-name","notify::gtk-enable-animations","notify::gtk-xft-dpi"})
+  for (auto name:{"notify::gtk-theme-name","notify::gtk-enable-animations","notify::gtk-xft-dpi",
+                  "notify::gtk-overlay-scrolling"})
     g_signal_connect(s,name,G_CALLBACK(changed),w);
   g_object_set_data(G_OBJECT(w->cancel),"watch",w);
   g_dbus_proxy_new_for_bus(G_BUS_TYPE_SESSION,G_DBUS_PROXY_FLAGS_DO_NOT_AUTO_START,nullptr,"org.a11y.Bus",
@@ -132,6 +133,13 @@ int nb_settings_reader(int64_t h) {
   int state=v && g_variant_is_of_type(v,G_VARIANT_TYPE_BOOLEAN) ? int(g_variant_get_boolean(v)) : -1;
   if (v) g_variant_unref(v);
   return state;
+}
+int nb_settings_scrollbars(int64_t h) {
+  auto w=reinterpret_cast<SettingsWatch *>(h);
+  if (!w) return -1;
+  gboolean on=TRUE;
+  g_object_get(w->settings,"gtk-overlay-scrolling",&on,nullptr);
+  return on ? 1 : 0;
 }
 int nb_settings_take(int64_t h) {
   auto w=reinterpret_cast<SettingsWatch *>(h);

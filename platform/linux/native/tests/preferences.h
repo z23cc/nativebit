@@ -5,6 +5,7 @@ int nb_settings_clock(uint16_t *,int);
 int nb_settings_read(uint16_t *,int);
 int64_t nb_settings_start(int64_t);
 int nb_settings_take(int64_t);
+int nb_settings_scrollbars(int64_t);
 void nb_settings_stop(int64_t);
 int nb_secret(int,const uint16_t *,int,const uint8_t *,int,uint8_t *);
 int64_t nb_tray_put(int64_t,int64_t,const uint8_t *,int,int,int,const uint16_t *,int,
@@ -53,6 +54,12 @@ static void preferences(int64_t app) {
   int n=nb_settings_read(buf,4096);
   assert(n>=10 && buf[n-3]==(initial ? '1' : '0'));
   g_object_set(settings,"gtk-enable-animations",initial,nullptr);
+  for(bool on:{false,true}) {
+    nb_settings_take(watch);
+    g_object_set(settings,"gtk-overlay-scrolling",gboolean(on),nullptr);
+    assert(nb_settings_take(watch) && nb_settings_scrollbars(watch)==int(on));
+  }
+  assert(nb_settings_scrollbars(0)==-1);
   nb_settings_stop(watch);
   unlink(path.c_str());
   g_unsetenv("NB_TEST_LOCALTIME");

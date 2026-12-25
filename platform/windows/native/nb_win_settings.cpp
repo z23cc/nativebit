@@ -53,6 +53,14 @@ extern "C" int32_t nb_settings_reader(int64_t) {
   BOOL on = FALSE;
   return SystemParametersInfoW(SPI_GETSCREENREADER, 0, &on, 0) ? (on ? 1 : 0) : -1;
 }
+// Windows 10 keeps no value until the user turns off "Automatically hide scroll bars".
+extern "C" int32_t nb_settings_scrollbars(int64_t) {
+  DWORD on = 1, bytes = sizeof(on);
+  const auto result = RegGetValueW(HKEY_CURRENT_USER, L"Control Panel\\Accessibility", L"DynamicScrollbars",
+                                   RRF_RT_REG_DWORD, nullptr, &on, &bytes);
+  if (result == ERROR_FILE_NOT_FOUND) return 1;
+  return result == ERROR_SUCCESS ? on != 0 : -1;
+}
 extern "C" int32_t nb_settings_take(int64_t handle) {
   auto *app = reinterpret_cast<NbWinAppContext *>(handle);
   int changed = app->clock_dirty ? 2 : app->settings_dirty;

@@ -162,13 +162,9 @@ test "P33 Space during a pointer sort cannot strand a ghost or autoscroll timer"
   let f = layered_fx()
   let moves = []
   let group = @widgets.SortGroup::new(f.scope, (a, b) => moves.push((a, b)))
-  let area = f.ui.scroll_area(
-    f.scope,
-    f.root,
-    20UL,
-    height=100.0,
-    auto_hide=false,
-  )
+  let area = f.ui.scroll_area(f.scope, f.root, 20UL, height=100.0, auto_hide=() => {
+    false
+  })
   p33_slots(f, area, 100UL, 10, group)
   f.driver.set_frame_time_ns(1_000_000_000UL)
   f.frame()

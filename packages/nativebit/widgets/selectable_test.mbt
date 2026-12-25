@@ -371,13 +371,9 @@ test "Escape clears a focused selection before dismissing the dialog" {
 test "a drag past the viewport scrolls on the timer until release or the last row" {
   for release in [true, false] {
     let f = layered_fx()
-    let scroll = f.ui.scroll_area(
-      f.scope,
-      f.root,
-      10UL,
-      height=40.0,
-      auto_hide=false,
-    )
+    let scroll = f.ui.scroll_area(f.scope, f.root, 10UL, height=40.0, auto_hide=() => {
+      false
+    })
     let area = f.ui.selectable(f.scope, scroll.viewport, 11UL)
     for row in ["a", "b", "c", "d", "e", "f", "g", "h"] {
       f.selection_line(area.node, row) |> ignore

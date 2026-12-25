@@ -108,13 +108,9 @@ test "a sorted row scrolls its turned list at the list's own edge" {
     let f = turning_fx()
     let (page, at) = turned_box(f, rotate)
     let group = @widgets.SortGroup::new(f.scope, (_, _) => ())
-    let area = f.ui.scroll_area(
-      f.scope,
-      page,
-      20UL,
-      height=100.0,
-      auto_hide=false,
-    )
+    let area = f.ui.scroll_area(f.scope, page, 20UL, height=100.0, auto_hide=() => {
+      false
+    })
     p33_slots(f, area, 100UL, 10, group)
     f.picture_frames()
     let push = (y : Float, phase : @engine.PointerPhase) => {

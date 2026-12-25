@@ -39,11 +39,13 @@ pub fn Source::new(Snapshot) -> Self
 pub fn Source::publish(Self, Snapshot) -> Unit
 pub fn Source::publish_clock(Self, String, adjusted? : Bool) -> Unit
 pub fn Source::publish_reader(Self, Bool?) -> Unit
+pub fn Source::publish_scrollbars(Self, Bool?) -> Unit
 pub fn Source::snapshot(Self) -> Snapshot
 pub fn Source::watch(Self, @signal.Scope) -> Window
 
 pub struct Window {
   screen_reader : @signal.Memo[Bool?]
+  overlay_scrollbars : @signal.Memo[Bool?]
   languages : @signal.Memo[Array[String]]
   region : @signal.Memo[String]
   first_day : @signal.Memo[Int32]

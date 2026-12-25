@@ -235,11 +235,20 @@ macOS 显示为 VoiceOver 自定操作。Windows 的 [UIA Invoke](https://learn.
 
 ## 窗口偏好
 
-导入 `z23cc/nativebit/services/settings`。每个宿主提供一个 `Source`，用 `source.snapshot()` 读取当前值，`source.changes()` 只发送变化后的完整快照。每个窗口挂载时调用一次 `let prefs = source.watch(sc)`，作用域销毁时自动退订。七个只读信号同时更新，应用自己决定哪些跟随系统。
+导入 `z23cc/nativebit/services/settings`。每个宿主提供一个 `Source`，用 `source.snapshot()` 读取当前值，`source.changes()` 只发送变化后的完整快照。每个窗口挂载时调用一次 `let prefs = source.watch(sc)`，作用域销毁时自动退订。下列七个只读信号同时更新，应用自己决定哪些跟随系统。
 
 - `languages` 按偏好顺序排列的语言标签，`region` 是地区代码，未知时为空。可将语言列表交给 [Texts::preferred](language.md)。
 - `first_day` 从周一的 1 到周日的 7。`hour24` 表示使用 24 小时制。
 - `text_scale` 为正文相对默认大小的倍数，不含屏幕像素倍率。`reduced_motion` 和 `increased_contrast` 分别表示减少动态效果和增强对比度。
+
+另有 `overlay_scrollbars`，表示系统只在滚动时显示滚动条。macOS 读取“显示滚动条”，Windows 读取“自动隐藏滚动条”，Linux 读取 GTK 的 `gtk-overlay-scrolling`。Web 为 `None`。跟随系统时这样写：
+
+```moonbit
+ui.scroll_area(sc, parent, 20UL, height=240.0,
+  auto_hide=() => prefs.overlay_scrollbars.get().unwrap_or(true)) |> ignore
+```
+
+`Ui::scrollbar` 的 `auto_hide` 用法相同。测试用 `source.publish_scrollbars(Some(false))`。
 
 桌面入口导入 `z23cc/nativebit/platform/services/settings` 为 `@native_settings`。主线程上用 `@native_settings.Session::new()` 读取偏好，成功时传 `services=h => session.attach(h)` 给 `run_signal` 或 `run_signal_windows`，窗口使用 `session.source`。宿主收到设置通知或重回前台时再读。macOS 按系统正文字号估算文字比例，Windows 读取文字缩放设置。
 

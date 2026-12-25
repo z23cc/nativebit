@@ -49,13 +49,9 @@ test "a sorted row scrolls its list at the edge the frame shows" {
   for zoomed in [false, true] {
     let (f, _) = picture_fx()
     let group = @widgets.SortGroup::new(f.scope, (_, _) => ())
-    let area = f.ui.scroll_area(
-      f.scope,
-      f.root,
-      20UL,
-      height=100.0,
-      auto_hide=false,
-    )
+    let area = f.ui.scroll_area(f.scope, f.root, 20UL, height=100.0, auto_hide=() => {
+      false
+    })
     p33_slots(f, area, 100UL, 10, group)
     f.picture_frames()
     let r = f.key_rect(100UL)

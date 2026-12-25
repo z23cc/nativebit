@@ -6,6 +6,18 @@ extern "C" fn read(buf : Bytes, cap : Int32) -> Int32 = "nb_settings_read"
 extern "C" fn reader(handle : Int64) -> Int32 = "nb_settings_reader"
 
 ///|
+extern "C" fn scrollbars(handle : Int64) -> Int32 = "nb_settings_scrollbars"
+
+///|
+fn flag(value : Int32) -> Bool? {
+  match value {
+    0 => Some(false)
+    1 => Some(true)
+    _ => None
+  }
+}
+
+///|
 extern "C" fn start(app : Int64) -> Int64 = "nb_settings_start"
 
 ///|
@@ -67,13 +79,8 @@ pub fn Session::attach(self : Session, app : Int64) -> (() -> Unit, () -> Unit) 
     let change = take(h)
     if change != 0 {
       refresh_clock(self.source, change == 2)
-      self.source.publish_reader(
-        match reader(h) {
-          0 => Some(false)
-          1 => Some(true)
-          _ => None
-        },
-      )
+      self.source.publish_reader(flag(reader(h)))
+      self.source.publish_scrollbars(flag(scrollbars(h)))
       if snapshot() is Some(next) {
         self.source.publish(next)
       }

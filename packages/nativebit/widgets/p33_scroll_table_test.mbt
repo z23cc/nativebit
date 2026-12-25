@@ -54,7 +54,7 @@ test "P33 keyboard scroll and thumb drag agree on position, edges and AX value" 
     f.root,
     20UL,
     height=100.0,
-    auto_hide=false,
+    auto_hide=() => false,
     enabled=() => enabled.get(),
   )
   f.ui.surface(f.scope, area.viewport, layout={
@@ -246,4 +246,38 @@ test "P33 static table aligns fixed, content and shared columns and invokes the 
   f.step_key(@engine.vk_tab)
   f.step_key(@engine.vk_space)
   assert_eq(actions, [1])
+}
+
+///|
+test "a scroll bar that hides stays once the system wants its bars shown" {
+  let f = fx(w=240.0)
+  let hides = f.scope.signal(true)
+  let area = f.ui.scroll_area(f.scope, f.root, 20UL, height=100.0, auto_hide=() => {
+    hides.get()
+  })
+  f.ui.surface(f.scope, area.viewport, layout={
+    ..@engine.LayoutStyle::default().with_h(Pt(400.0)),
+    flex_shrink: 0.0,
+  })
+  |> ignore
+  f.driver.set_frame_time(1000UL)
+  f.frame()
+  let track = f.scene().children_ids(area.root.id())[1]
+  let thumb = f.scene().children_ids(track)[0]
+  let opacity = () => f.scene().resolved_paint(thumb).unwrap().opacity
+  let bg = () => f.scene().resolved_paint(thumb).unwrap().bg
+  f.frame()
+  assert_true(opacity() < 1.0)
+  let shown = bg()
+  f.driver.set_frame_time(3000UL)
+  f.frame()
+  f.frame()
+  assert_true(bg() != shown)
+  hides.set(false)
+  f.frame()
+  assert_true(bg() == shown)
+  f.driver.set_frame_time(6000UL)
+  f.frame()
+  f.frame()
+  assert_true(bg() == shown)
 }

@@ -78,13 +78,9 @@ fn turned_in_scroller(
     margin_l: 100.0,
     margin_t: 100.0,
   })
-  let area = f.ui.scroll_area(
-    f.scope,
-    place,
-    20UL,
-    height=100.0,
-    auto_hide=false,
-  )
+  let area = f.ui.scroll_area(f.scope, place, 20UL, height=100.0, auto_hide=() => {
+    false
+  })
   let page = f.ui.surface(area.viewport.scope(), area.viewport, layout={
     ..zoom_box_layout(200.0, 400.0),
     direction: Column,

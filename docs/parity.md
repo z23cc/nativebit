@@ -108,7 +108,7 @@
 | Data table | 有 | [`Ui::data_grid`](lists.md#数据表格与多级表头) 横纵双向虚拟化（上万列按可见窗口挂载，行高固定为 `row_h_pt` 与挂载列无关）。`GridFeatures` 支持两侧固定列、隐藏、拖动与 Alt + 左右键调序、多级分组表头（`header_groups`，组标题横向吸顶、按单侧固定区连续段归并、`pin_group` 整组固定）、过滤行（`filters`）、多列排序、行分组与汇总、范围复制及行内编辑；双击列宽分隔线或按回车自适应列宽（默认量已挂载行与表头，或由 `fit_width` 给出全表宽度） |
 | Table | 有 | `Ui::table` 支持固定、按比例和按内容分配列宽，支持条纹、汇总和行操作 |
 | 列表焦点与可见性 | 有 | [虚拟列表](lists.md)支持保留焦点行、底部起排、可见比例和连续停留时间。按子节点边缘或中心吸附，下拉刷新限 macOS 触控板和 Web 触摸 |
-| Scroll area、Scrollbar | 有 | `Ui::scroll_area`、`Ui::scrollbar` 支持双轴滚动条和键盘翻页，`SceneDriver::watch_scroll` 读取位置、尺寸和边界，支持平滑定位 |
+| Scroll area、Scrollbar | 有 | `Ui::scroll_area`、`Ui::scrollbar` 支持双轴滚动条和键盘翻页，`SceneDriver::watch_scroll` 读取位置、尺寸和边界，支持平滑定位。`auto_hide` 可[跟随系统设置](system.md#窗口偏好) |
 | Drag and drop、Sortable | 有 | `Ui::draggable`、`Ui::drop_target` 用同一个 `DragGroup` 在桌面应用的多个窗口间传递类型化数据，Web 限同一页面内的同一实例。拖出窗口时，`external` 可提供 `Text`、`Url` 或 `Data(Png/Files)`，`on_end` 收到 `Copied`、`Cancelled` 或 `Unsupported`。桌面拖出只允许复制，文件须已存在。如需移交文件，应用可在收到 `Copied` 后自行删除原件。Web 画布捕获指针后无法补发可信的 `dragstart`，返回 `Unsupported`，仍可拖回窗口。`Ui::sortable` 支持列表、网格和同组跨列表拖动，空格拾取和放下，方向键移动，Esc 取消。 |
 | Cursor styles | 有 | `SceneDriver::bind_cursor` 按节点和位置指定 16 种光标，见[鼠标光标](headless.md#鼠标光标)。Windows 没有抓取手形 |
 | Swipe row | 有 | `Ui::swipe_row`，两侧操作，`full_swipe` 打开后滑到底直接执行，每个列表只开一行；行尾“…”菜单给键盘和 AX 同样的操作。鼠标拖动或 Web 单指横滑，触控板横向轻扫还不支持 |

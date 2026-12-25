@@ -125,14 +125,9 @@ fn data_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
         },
       )
       |> ignore
-      let area = ui.scroll_area(
-        sc,
-        body,
-        1450UL,
-        height=192,
-        label="History",
-        auto_hide=false,
-      )
+      let area = ui.scroll_area(sc, body, 1450UL, height=192, label="History", auto_hide=() => {
+        false
+      })
       ui.driver
       .surface_ext()
       .bind_group(area.viewport, () => {
@@ -332,7 +327,7 @@ fn data_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
         1401UL,
         height=158.0,
         label="Release steps",
-        auto_hide=false,
+        auto_hide=() => false,
       )
       let group = @widgets.SortGroup::new(sc, (a, b) => {
         let order = items.peek().copy()
@@ -532,7 +527,7 @@ fn data_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
         ui.driver.watch_scroll(grid.root),
         horizontal=true,
         reserve_height=true,
-        auto_hide=false,
+        auto_hide=() => false,
       )
       |> ignore
       let hidden = sc.signal(false)
@@ -759,7 +754,7 @@ fn wide_sheet_demo(
       features=gf,
     )
     let sb = ui.driver.watch_scroll(grid.root)
-    let _ = ui.scrollbar(sc, wrap, sb, horizontal=true, auto_hide=false)
+    let _ = ui.scrollbar(sc, wrap, sb, horizontal=true, auto_hide=() => false)
     if d.open == "wide-scrolled" {
       ui.driver.scene().set_scroll_offset_d(grid.root.id(), 220, 0) |> ignore
     }

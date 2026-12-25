@@ -40,6 +40,7 @@ fn scroll_keys(
 /// Append directly after the viewport in a gapless Column. Set reserve_height
 /// to put a horizontal bar below the viewport only while it overflows.
 /// AX exposes the track as a slider with a percentage value.
+/// auto_hide may follow the system, see `Window::overlay_scrollbars` in services/settings.
 pub fn Ui::scrollbar(
   self : Ui,
   sc : @signal.Scope,
@@ -47,7 +48,7 @@ pub fn Ui::scrollbar(
   s : @signal.Scroll,
   horizontal~ : Bool = false,
   enabled~ : () -> Bool = always,
-  auto_hide~ : Bool = true,
+  auto_hide~ : () -> Bool = always,
   min_thumb~ : Float = 22.0,
   reserve_height~ : Bool = false,
 ) -> @signal.NodeHandle {
@@ -75,7 +76,7 @@ pub fn Ui::scrollbar(
     |> ignore
     self.driver.set_ax_value(track, (ratio * 100.0).to_int().to_string() + "%")
     |> ignore
-    if auto_hide && span > 0.0 && enabled() {
+    if auto_hide() && span > 0.0 && enabled() {
       visible.set_if_changed(true) |> ignore
       hide.start(900)
     }
@@ -133,7 +134,7 @@ pub fn Ui::scrollbar(
   })
   thumb.bind_paint(() => {
     let active = hover() || focus() || drag.get() is Some(_)
-    if active || visible.get() || !auto_hide {
+    if active || visible.get() || !auto_hide() {
       Some({
         ..@engine.PaintStyle::default(),
         bg: self.palette.get().text_muted,
@@ -227,7 +228,7 @@ pub fn Ui::scroll_area(
   horizontal~ : Bool = false,
   vertical~ : Bool = true,
   enabled~ : () -> Bool = always,
-  auto_hide~ : Bool = true,
+  auto_hide~ : () -> Bool = always,
   reduced_motion~ : () -> Bool = () => false,
 ) -> ScrollArea {
   let base = {

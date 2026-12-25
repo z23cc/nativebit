@@ -453,7 +453,7 @@ test "wheel over a scrollbar scrolls its own viewport and leaves the surrounding
     f.ui.surface(f.scope, viewport, layout=zoom_box_layout(240.0, 500.0))
     |> ignore
     let scroll = f.driver.watch_scroll(viewport)
-    let track = f.ui.scrollbar(f.scope, box, scroll, auto_hide=false)
+    let track = f.ui.scrollbar(f.scope, box, scroll, auto_hide=() => false)
     f.ui.surface(f.scope, page.viewport, layout=zoom_box_layout(300.0, 1000.0))
     |> ignore
     f.publish_wheel_page()

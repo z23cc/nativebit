@@ -9,7 +9,7 @@ test "RTL scrollbar uses the same start for keys, dragging and AX" {
     height=100,
     horizontal=true,
     vertical=false,
-    auto_hide=false,
+    auto_hide=() => false,
   )
   f.ui.surface(
     f.scope,

@@ -327,7 +327,26 @@ bool nb_win_camera_frame(int64_t writer, uint64_t seq, const BYTE *data, int w, 
   return result == NB_FRAME_OK || result == NB_FRAME_CLOSED;
 }
 
+// A WGC frame is copied on the renderer's device before returning it to the pool.
+static constexpr int screen_bgra = -2;
+bool nb_win_screen_frame(int64_t writer, uint64_t seq, ID3D11Texture2D *image) {
+  int result = nb_frames_offer(writer,seq,screen_bgra,image,[](void *, int32_t){},nullptr);
+  return result == NB_FRAME_OK || result == NB_FRAME_CLOSED;
+}
+
 static int import_frame(NbFrames *f, int kind, void *object, void **out) {
+  if (kind == screen_bgra) {
+    auto image = static_cast<ID3D11Texture2D *>(object);
+    ComPtr<ID3D11Device> owner;
+    image->GetDevice(&owner);
+    if (owner.Get() != f->gpu) return NB_FRAME_LOST;
+    D3D11_TEXTURE2D_DESC desc{};
+    image->GetDesc(&desc);
+    if (desc.Width != UINT(f->w) || desc.Height != UINT(f->h)) return NB_FRAME_SIZE;
+    image->AddRef();
+    *out = image;
+    return NB_FRAME_OK;
+  }
   if (kind != NB_FRAME_D3D && kind != camera_bgra) return NB_FRAME_FORMAT;
   auto *gpu = f->gpu;
   ComPtr<ID3D11Device1> device;

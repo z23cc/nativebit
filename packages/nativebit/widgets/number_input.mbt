@@ -99,19 +99,14 @@ fn Ui::on_leave(
 }
 
 ///|
-/// A small square button that fires on press and, while held, again and again: after
-/// `hold_delay_ms`, then every `hold_every_ms`. It pauses while the pointer is off the button and
-/// stops on release, on a cancel, when it is disabled and with its scope.
-fn Ui::hold_button(
+fn Ui::number_button(
   self : Ui,
   sc : @signal.Scope,
   parent : @signal.NodeHandle,
   key : UInt64,
   glyph : String,
-  label : () -> String,
-  fire : () -> Unit,
   enabled : () -> Bool,
-) -> Unit {
+) -> @signal.NodeHandle {
   let node = self.add_box(sc, parent, key)
   node.bind_layout(() => {
     let h = self.metrics.get().control_h()
@@ -140,6 +135,24 @@ fn Ui::hold_button(
     color=p => p.control_style(Outline, disabled=!enabled()).foreground,
   )
   self.driver.set_ax_hidden(text, true) |> ignore
+  node
+}
+
+///|
+/// A small square button that fires on press and, while held, again and again: after
+/// `hold_delay_ms`, then every `hold_every_ms`. It pauses while the pointer is off the button and
+/// stops on release, on a cancel, when it is disabled and with its scope.
+fn Ui::hold_button(
+  self : Ui,
+  sc : @signal.Scope,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+  glyph : String,
+  label : () -> String,
+  fire : () -> Unit,
+  enabled : () -> Bool,
+) -> Unit {
+  let node = self.number_button(sc, parent, key, glyph, enabled)
   self.driver.set_ax_role(node, Some(Button)) |> ignore
   self.bind_ax_label(sc, node, label)
   let again : Ref[@signal.Timer?] = Ref(None)
@@ -270,12 +283,6 @@ pub fn Ui::optional_number_input(
   let base = double_ops(spec, value)
   let ops : FieldOps[Double?] = {
     display: base.display,
-    show: v => {
-      match v {
-        Some(n) => spec.show(n)
-        None => ""
-      }
-    },
     read: (text, locale) => {
       if text.trim().is_empty() {
         Some(None)
@@ -292,8 +299,6 @@ pub fn Ui::optional_number_input(
     },
     at_lo: v => v is Some(n) && (base.at_lo)(n),
     at_hi: v => v is Some(n) && (base.at_hi)(n),
-    empty: Some(None),
-    blank_start: Some(None),
     lo_value: base.lo_value.map(n => Some(n)),
     hi_value: base.hi_value.map(n => Some(n)),
   }
@@ -317,18 +322,14 @@ pub fn Ui::optional_number_input(
 ///|
 /// The operations of one number type for `value_field`: how its value is
 /// shown in the editing locale, read back, stepped, and described to
-/// assistive technology. `empty` is what a blank commit sends, if a blank
-/// is a value at all; `blank_start` is where a step from blank begins.
+/// assistive technology.
 priv struct FieldOps[T] {
   display : (Locale?) -> String
-  show : (T) -> String
   read : (String, Locale?) -> T?
   step_value : (T, Int64) -> T?
   ax_range : (T) -> @signal.AxRange?
   at_lo : (T) -> Bool
   at_hi : (T) -> Bool
-  empty : T?
-  blank_start : T?
   lo_value : T?
   hi_value : T?
 }
@@ -343,7 +344,6 @@ fn double_ops(spec : NumberSpec, value : () -> Double?) -> FieldOps[Double] {
       let raw = spec.show(n)
       locale.map(f => f.group(raw)).unwrap_or(raw)
     },
-    show: v => spec.show(v),
     read: (text, locale) => {
       let parsed = match locale {
         Some(f) => f.decimal(text)
@@ -372,8 +372,6 @@ fn double_ops(spec : NumberSpec, value : () -> Double?) -> FieldOps[Double] {
     },
     at_lo: v => spec.min is Some(lo) && Decimal::of(v) is Some(d) && d <= lo,
     at_hi: v => spec.max is Some(hi) && Decimal::of(v) is Some(d) && d >= hi,
-    empty: None,
-    blank_start: None,
     lo_value: settled_limit(spec.min),
     hi_value: settled_limit(spec.max),
   }
@@ -420,13 +418,8 @@ fn[T : Eq] Ui::value_field(
     }
     reset()
   }
-  let blank = () => ops.empty is Some(_) && buffer.text().trim().is_empty()
   let commit = () => {
     if buffer.is_dirty() && !buffer.is_composing() {
-      if blank() && ops.empty is Some(v) {
-        send(v)
-        return
-      }
       match parse() {
         Some(v) => send(v)
         None => refuse()
@@ -435,8 +428,7 @@ fn[T : Eq] Ui::value_field(
   }
   let move_by = (steps : Int64) => {
     if !buffer.is_composing() {
-      let start = if blank() { ops.blank_start } else { graph.untrack(current) }
-      match start {
+      match graph.untrack(current) {
         Some(v) => if (ops.step_value)(v, steps) is Some(next) { send(next) }
         None => refuse()
       }
@@ -445,7 +437,7 @@ fn[T : Eq] Ui::value_field(
   let message = () => {
     if refused.get() {
       buffer.display() |> ignore
-      if !blank() && parse() is None {
+      if parse() is None {
         return invalid_message.unwrap_or_else(() => {
           self.word(InvalidNumber, "Enter a number")
         })
@@ -472,38 +464,13 @@ fn[T : Eq] Ui::value_field(
     identity_layout,
     row => {
       if scrub {
-        let handle = self.add_box(sc, row, part_key(key, 0x53435242UL))
-        handle.bind_layout(() => {
-          let h = self.metrics.get().control_h()
-          {
-            ..@engine.LayoutStyle::default().with_w(Pt(h)).with_h(Pt(h)),
-            direction: Row,
-            align_items: Center,
-            justify_content: Center,
-            flex_shrink: 0.0,
-            border_width: 1.0,
-          }
-        })
-        handle.bind_paint(() => {
-          Some(
-            self.palette
-            .get()
-            .control_style(Outline, disabled=!enabled())
-            .paint(self.metrics.get().radius(Md)),
-          )
-        })
-        handle.bind_control_flags(() => {
-          control_flags(enabled(), 0U, focusable=false)
-        })
-        let glyph = self.add_text(
+        let handle = self.number_button(
           sc,
-          handle,
-          0UL,
-          () => "↔",
-          size=m => m.font_size_pt,
-          color=p => p.text_muted,
+          row,
+          part_key(key, 0x53435242UL),
+          "↔",
+          enabled,
         )
-        self.driver.set_ax_hidden(glyph, true) |> ignore
         self.driver.set_ax_hidden(handle, true) |> ignore
         self.driver.on_drag(handle, ev => {
           guard enabled() && !buffer.is_composing() else { return }
@@ -516,12 +483,9 @@ fn[T : Eq] Ui::value_field(
                   shift=(ev.mods & @engine.mod_shift) != 0U,
                   alt=(ev.mods & @engine.mod_alt) != 0U,
                 )
-                let next = (ops.step_value)(v0, steps)
-                if next is Some(next) && next != graph.untrack(value) {
-                  on_change(next)
+                if (ops.step_value)(v0, steps) is Some(next) {
+                  send(next)
                 }
-                // Show what the app holds, accepted or refused.
-                buffer.set_text((ops.show)(graph.untrack(value))) |> ignore
               }
             Up | Cancel => drag_start.val = None
           }
@@ -550,18 +514,12 @@ fn[T : Eq] Ui::value_field(
   )
   self.driver.on_ax_step(field, n => move_by(n.to_int64())) |> ignore
   sc.effect(() => {
-    let role : @signal.AxRole = match current() {
-      Some(v) =>
-        match (ops.ax_range)(v) {
-          Some(r) => SpinButton(r)
-          None => TextField
-        }
+    let role : @signal.AxRole = match
+      (ops.ax_range)(current().unwrap_or_else(value)) {
+      Some(r) => SpinButton(r)
       None => TextField
     }
     self.driver.set_ax_role(field, Some(role)) |> ignore
-    if current() is Some(v) {
-      self.driver.set_ax_value(field, (ops.show)(v)) |> ignore
-    }
   })
   self.on_leave(sc, field, enabled, commit)
   self.driver.on_keys(

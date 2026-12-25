@@ -70,29 +70,15 @@ fn int64_stepped(
   let back = (u : UInt64) => (u ^ flip).reinterpret_as_int64()
   let lo = min.unwrap_or(-9223372036854775807L - 1L)
   let hi = max.unwrap_or(9223372036854775807L).max(lo)
-  let step = if step > 0L { step } else { 1L }
-  let step_u = step.reinterpret_as_uint64()
-  let v = ordered(value.clamp(min=lo, max=hi))
-  if steps == 0L {
-    return back(v)
-  }
-  if steps > 0L {
-    let room = ordered(hi) - v
-    let count = steps.reinterpret_as_uint64()
-    if count > room / step_u {
-      hi
-    } else {
-      back(v + count * step_u)
-    }
-  } else {
-    let room = v - ordered(lo)
-    let count = 0UL - steps.reinterpret_as_uint64()
-    if count > room / step_u {
-      lo
-    } else {
-      back(v - count * step_u)
-    }
-  }
+  back(
+    uint64_stepped(
+      ordered(value),
+      steps,
+      step.max(1L).reinterpret_as_uint64(),
+      min=ordered(lo),
+      max=ordered(hi),
+    ),
+  )
 }
 
 ///|
@@ -162,7 +148,7 @@ pub fn Ui::int64_input(
   error~ : () -> String = no_error,
   invalid_message? : String,
   show_label~ : Bool = true,
-  width~ : Float = 200.0,
+  width~ : Float = 320.0,
 ) -> @signal.NodeHandle {
   let lo = min
   let hi = max
@@ -175,7 +161,6 @@ pub fn Ui::int64_input(
     on_change,
     {
       display: _ => value().to_string(),
-      show: v => v.to_string(),
       read: (text, _) => {
         parse_int64_exact(text).map(v => {
           int64_stepped(v, 0L, step, min?=lo, max?=hi)
@@ -192,8 +177,6 @@ pub fn Ui::int64_input(
       },
       at_lo: v => lo is Some(l) && v <= l,
       at_hi: v => hi is Some(h) && v >= h,
-      empty: None,
-      blank_start: None,
       lo_value: lo,
       hi_value: hi,
     },
@@ -225,7 +208,7 @@ pub fn Ui::uint64_input(
   error~ : () -> String = no_error,
   invalid_message? : String,
   show_label~ : Bool = true,
-  width~ : Float = 200.0,
+  width~ : Float = 320.0,
 ) -> @signal.NodeHandle {
   let lo = min
   let hi = max
@@ -238,7 +221,6 @@ pub fn Ui::uint64_input(
     on_change,
     {
       display: _ => value().to_string(),
-      show: v => v.to_string(),
       read: (text, _) => {
         parse_uint64_exact(text).map(v => {
           uint64_stepped(v, 0L, step, min?=lo, max?=hi)
@@ -255,8 +237,6 @@ pub fn Ui::uint64_input(
       },
       at_lo: v => lo is Some(l) && v <= l,
       at_hi: v => hi is Some(h) && v >= h,
-      empty: None,
-      blank_start: None,
       lo_value: lo,
       hi_value: hi,
     },

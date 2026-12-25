@@ -214,8 +214,11 @@ priv struct ComboMany {
   is_selected : (UInt64) -> Bool
   /// Fills the row between the field and the options, given the matching options.
   header : (@signal.Scope, @signal.NodeHandle, () -> Array[SelectOption]) -> Unit
-  /// Backspace in an empty field.
-  erase : () -> Unit
+  /// The keys that go to the tags while the field is empty.
+  keys : () -> Array[(UInt32, () -> Unit)]
+  /// Names the tag those keys have marked, or nothing.
+  marked : () -> String
+  unmark : () -> Unit
 }
 
 ///|
@@ -455,7 +458,10 @@ fn Ui::combo_popup(
     layout=l => { ..l.with_w(Pt(0.0)), flex_grow: 1.0, },
   )
   self.bind_ax_label(sc, field, () => {
-    search_label.unwrap_or_else(() => self.word(Search, "Search"))
+    match many {
+      Some(m) if !(m.marked)().is_empty() => (m.marked)()
+      _ => search_label.unwrap_or_else(() => self.word(Search, "Search"))
+    }
   })
   @signal.show_in(sc, search, () => source.get().length() > fit.get(), buttons => {
     let pair = self.new_box(buttons, 0UL, layout={
@@ -494,18 +500,24 @@ fn Ui::combo_popup(
         (entry.0, () => dispatch(ev))
       })
       if many is Some(m) && buffer.display().is_empty() {
-        keys.push((@engine.chord_key(0U, @engine.vk_backspace), m.erase))
+        keys.append((m.keys)())
       }
       keys
     },
     repeat=chord => {
       combo_chords().any(entry => {
         entry.0 == chord && entry.1 is (Step(_) | Page(_))
-      })
+      }) ||
+      (many is Some(_) && arrow_repeats(chord))
     },
   )
   |> ignore
   if many is Some(m) {
+    sc.effect(() => {
+      if !buffer.display().is_empty() {
+        sc.graph().untrack(m.unmark)
+      }
+    })
     let header = self.add_box(sc, panel, 0UL, layout={
       ..@engine.LayoutStyle::default().with_h(Pt(combo_header_pt)),
       direction: Row,

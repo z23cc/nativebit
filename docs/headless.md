@@ -36,7 +36,7 @@ ui.transition(panel, ext, [
 
 给三种选择器传入 `SelectParts::new(row_height=52, row=..., header=..., tag=...)` 可绘制双行联系人等内容。行高按 pt 计算，全列表统一，非有限值或不足 1 pt 时沿用主题。内联的 `select` 用 `visible_rows` 控制页长，浮层还会按窗口空间缩短每页。
 
-`row(scope, parent, key, active, selected)` 在键挂载时构建一次。在颜色或文本绑定中调用 `active()`、`selected()`，禁用状态按键从选项读。分组标题 `header(scope, parent, name)` 用 `name()` 读组名，高 22 pt。多选的 `tag(scope, parent, key)` 只画标签内容，删除按钮和退格键由控件处理。只放图文，行内按钮无法获得焦点。搜索、前缀定位和读屏仍使用原标签。
+`row(scope, parent, key, active, selected)` 在键挂载时构建一次。在颜色或文本绑定中调用 `active()`、`selected()`，禁用状态按键从选项读。分组标题 `header(scope, parent, name)` 用 `name()` 读组名，高 22 pt。多选的 `tag(scope, parent, key)` 只画标签内容，删除按钮、方向键和退格键由控件处理。只放图文，行内按钮无法获得焦点。搜索、前缀定位和读屏仍使用原标签。
 
 [Ui::select](../packages/nativebit/widgets/select.mbt) 通过稳定键读取和提交选项。命令搜索使用[命令面板](actions.md)，过滤和高亮行为可对照[测试](../packages/nativebit/widgets/command_palette_test.mbt)。
 

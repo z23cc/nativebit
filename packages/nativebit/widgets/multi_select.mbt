@@ -12,6 +12,7 @@ fn Ui::tag_box(
   enabled : () -> Bool,
   focusable : Bool,
   drawing? : (@signal.Scope, @signal.NodeHandle) -> Unit,
+  marked? : () -> Bool,
 ) -> @signal.NodeHandle {
   let node = self.new_box(sc, key)
   node.bind_layout(() => {
@@ -34,6 +35,18 @@ fn Ui::tag_box(
   node.bind_paint(() => {
     Some(style(self.palette.get()).paint(self.metrics.get().radius(Sm)))
   })
+  let ring = (mask : @engine.StateMask, offset : Float) => {
+    [
+      @engine.StateDelta::{
+        mask,
+        patch: @engine.patch().outline(
+          2.0,
+          self.palette.get().focus_ring,
+          offset_pt=offset,
+        ),
+      },
+    ]
+  }
   let text = if drawing is Some(draw) {
     let box = self.add_box(sc, node, 0UL)
     self.driver.set_ax_hidden(box, true) |> ignore
@@ -63,16 +76,7 @@ fn Ui::tag_box(
       node.bind_control_flags(() => control_flags(enabled(), 0U))
       node.bind_style_deltas(() => {
         if enabled() {
-          [
-            {
-              mask: @engine.StateMask::focus_visible(),
-              patch: @engine.patch().outline(
-                2.0,
-                self.palette.get().focus_ring,
-                offset_pt=0.0,
-              ),
-            },
-          ]
+          ring(@engine.StateMask::focus_visible(), 0.0)
         } else {
           []
         }
@@ -92,6 +96,16 @@ fn Ui::tag_box(
       self.driver.set_ax_role(node, Some(Group)) |> ignore
       self.bind_ax_label(sc, node, label)
     }
+  }
+  if marked is Some(on) {
+    node.bind_style_deltas(() => {
+      if on() {
+        // Inside the tag: the box around the tags clips.
+        ring(@engine.StateMask::none(), -2.0)
+      } else {
+        []
+      }
+    })
   }
   node
 }
@@ -372,6 +386,9 @@ pub fn Ui::tag_group(
 /// - The trigger shows the selected options as tags, each with a ×: the first `max_tags`, then
 ///   "+N". The tags wrap by the trigger width and the field grows; with `max_lines` above
 ///   zero, tags past that many lines join the "+N" count.
+/// - While the search field is empty, Left walks from its start back over the tags and Right
+///   returns; Home and End go to the first and the last tag. Backspace and Delete remove the
+///   marked tag, Backspace without one the last. Left and Right are mirrored in RTL.
 /// - It opens as `combo_box` does and closes with Escape, Tab or a press outside. Return or a
 ///   click on an option adds or removes it and the popup stays open, keeping its query.
 /// - "Select all" adds every enabled option that matches the query, "Clear" empties the selection.
@@ -442,6 +459,60 @@ pub fn Ui::multi_select(
       drop_key(k)
     }
   }
+  // The tag that the arrow keys of the empty search field have reached. The field keeps focus.
+  let mark : @signal.Signal[UInt64?] = sc.signal(None)
+  let tags : Ref[() -> Array[UInt64]] = Ref(() => [])
+  let marked_at = () => {
+    mark.peek().bind(k => (tags.val)().search_by(x => x == k))
+  }
+  let walk = (to : (Int32) -> Int32) => {
+    () => {
+      let all = (tags.val)()
+      let at = marked_at().unwrap_or(all.length())
+      mark.set_if_changed(all.get(to(at))) |> ignore
+    }
+  }
+  let take = () => {
+    guard mark.peek() is Some(k) else { return erase() }
+    let all = (tags.val)()
+    let near = marked_at().bind(at => {
+      match all.get(at + 1) {
+        Some(next) => Some(next)
+        None => all.get(at - 1)
+      }
+    })
+    drop_key(k)
+    if !held().contains(k) {
+      mark.set_if_changed(near) |> ignore
+    }
+  }
+  let tag_keys = () => {
+    let (back, on) = if self.driver.direction(sc) is Rtl {
+      (@engine.vk_right, @engine.vk_left)
+    } else {
+      (@engine.vk_left, @engine.vk_right)
+    }
+    let chord = (code : UInt32) => @engine.chord_key(0U, code)
+    let keys = [
+      (chord(back), walk(at => (at - 1).max(0))),
+      (chord(@engine.vk_backspace), take),
+    ]
+    if mark.get() is Some(_) {
+      keys.push((chord(on), walk(at => at + 1)))
+      keys.push((chord(@engine.vk_home), walk(_ => 0)))
+      keys.push((chord(@engine.vk_end), walk(_ => (tags.val)().length() - 1)))
+      keys.push((chord(@engine.vk_forward_delete), take))
+    }
+    keys
+  }
+  let marked_name = () => {
+    let k = mark.get().filter(k => selected().contains(k))
+    match k.bind(option) {
+      Some({ disabled: true, label, .. }) => label
+      Some({ label, .. }) => self.word(Remove(label), "Remove \{label}")
+      None => ""
+    }
+  }
   let clear = () => send(held().filter(k => !removable(k)))
   let select_all = (shown : Array[SelectOption]) => {
     let next = held().copy()
@@ -454,6 +525,7 @@ pub fn Ui::multi_select(
   }
   let trigger = self.add_box(sc, parent, key)
   let update = (ev : SelectEvent, shown : Array[SelectOption], count : Int32) => {
+    mark.set_if_changed(None) |> ignore
     let before = model.peek()
     let (next, outcome) = select_update(
       before,
@@ -526,7 +598,13 @@ pub fn Ui::multi_select(
     width,
     parts,
     enabled,
-    Some({ is_selected: k => selected().contains(k), header, erase, }),
+    Some({
+      is_selected: k => selected().contains(k),
+      header,
+      keys: tag_keys,
+      marked: marked_name,
+      unmark: () => mark.set_if_changed(None) |> ignore,
+    }),
   )
   let enabled = () => layered && enabled()
   let open = () => model.get().open && enabled()
@@ -587,6 +665,7 @@ pub fn Ui::multi_select(
     let n = wrapped_chip_count(ws, strip_room().w, 4.0, max_lines, 40.0)
     all.iter().take(n).to_array()
   })
+  tags.val = () => shown_chips.peek()
   sc.effect(() => drop_stale_widths(chip_widths, named.get()))
   @signal.show_in(sc, strip, () => named.get().is_empty(), child => {
     let text = self.new_text(
@@ -617,6 +696,7 @@ pub fn Ui::multi_select(
       enabled,
       false,
       drawing?=parts.tag.map(draw => (s, p) => draw(s, p, k)),
+      marked=() => mark.get() == Some(k),
     )
     self.track_width(chip_widths, chip_slots, k, node)
     node

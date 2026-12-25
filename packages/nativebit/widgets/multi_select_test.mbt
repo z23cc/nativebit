@@ -696,3 +696,74 @@ test "Backspace edits the search query before removing a selected option" {
   assert_eq(t.selected.get(), [1UL])
   assert_true(t.model.get().open && f.on(combo_field))
 }
+
+///|
+test "arrows of the empty search field walk the tags and take the marked one out" {
+  for rtl in [false, true] {
+    let t = multi_fixture([1UL, 2UL])
+    let f = t.f
+    let (back, on) = if rtl {
+      f.driver.bind_direction(f.scope, () => Rtl)
+      (@engine.vk_right, @engine.vk_left)
+    } else {
+      (@engine.vk_left, @engine.vk_right)
+    }
+    f.click_key(50UL)
+    f.frame()
+    let name = () => f.ax_by_key(combo_field).label
+    let search = name()
+    let first = "Remove Lime"
+    let last = "Remove Apple"
+    f.step_key(back)
+    assert_eq(name(), last)
+    f.step_key(back)
+    f.step_key(back)
+    assert_eq(name(), first)
+    f.step_key(@engine.vk_end)
+    assert_eq(name(), last)
+    f.step_key(on)
+    assert_eq(name(), search)
+    // Typing and moving over the options leave the tags.
+    f.step_key(back)
+    f.driver.push_key(@signal.KeyInput::text("a")) |> ignore
+    f.frame()
+    assert_eq(name(), search)
+    f.driver.push_key({
+      ..@signal.KeyInput::selector(@engine.sel_delete_backward),
+      key_code: @engine.vk_backspace,
+    })
+    |> ignore
+    f.frame()
+    f.step_key(back)
+    assert_eq(name(), last)
+    f.step_key(@engine.vk_down)
+    assert_eq(name(), search)
+    // The marked tag goes, not the last one, and its neighbour is marked.
+    f.step_key(back)
+    f.step_key(@engine.vk_home)
+    f.step_key(@engine.vk_backspace)
+    assert_eq(t.selected.get(), [2UL])
+    assert_eq(name(), last)
+    f.step_key(@engine.vk_forward_delete)
+    assert_eq(t.selected.get(), [])
+    assert_eq(name(), search)
+    assert_true(t.model.get().open && f.on(combo_field))
+  }
+}
+
+///|
+test "a tag that cannot go stays marked, and its neighbours still go" {
+  let options = multi_options()
+  options[1] = { ..options[1], disabled: true, }
+  let t = multi_fixture([1UL, 2UL], options~)
+  let f = t.f
+  f.click_key(50UL)
+  f.frame()
+  f.step_key(@engine.vk_left)
+  assert_eq(f.ax_by_key(combo_field).label, "Apple")
+  f.step_key(@engine.vk_backspace)
+  assert_eq(t.selected.get(), [1UL, 2UL])
+  f.step_key(@engine.vk_left)
+  f.step_key(@engine.vk_backspace)
+  assert_eq(t.selected.get(), [2UL])
+}

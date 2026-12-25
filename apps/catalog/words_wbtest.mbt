@@ -309,13 +309,16 @@ test "only application text remains in Latin script across the catalog" {
       #|MoonBit
       #|New tab
       #|Opacity
+      #|Project
       #|Success
       #|20 to 65
+      #|App.java
       #|Calendar
       #|Checkbox
       #|Disabled
       #|Due date
       #|Languages
+      #|London  •
       #|Not ready
       #|Form rules
       #|Time field
@@ -325,8 +328,10 @@ test "only application text remains in Latin script across the catalog" {
       #|Open palette
       #|Range slider
       #|One-time code
+      #|src/main/java
       #|Range calendar
       #|Shortcut input
+      #|Compact folders
       #|Copy attachment
       #|Find by initial
       #|2026-12-12, Event
@@ -351,8 +356,9 @@ test "only application text remains in Latin script across the catalog" {
       #|Partial selection. Press to select all.
       #|Hold a button to repeat. Shift steps by ten.
       #|Each step doubles the value. Use Up and Down.
-      #|Open the list or focus the tree. Press B twice.
+      #|Combine folders with a single child directory.
       #|Picked options are tags. Backspace removes the last.
+      #|Press B twice in the tree. Space checks a city. Enter selects it.
       #|A four digit code: pattern, length and required rules report on blur.
       #|Right-click an underlined word for suggestions. Tab back to select all.
       #|== pickers ==
@@ -555,9 +561,11 @@ test "only application text remains in Latin script across the catalog" {
       #|Underline
       #|Zoom work
       #|sheet.mbt
+      #|Controls ·
       #|Navigation
       #|Open files
       #|Start tour
+      #|▾ Controls
       #|Close Notes
       #|Close Tasks
       #|Few results
@@ -588,7 +596,9 @@ test "only application text remains in Latin script across the catalog" {
       #|Go back to the end
       #|Nothing pressed yet
       #|Open them all again
+      #|Controls · toolbar.mbt
       #|Left dock pane divider
+      #|Controls · menu_bar.mbt
       #|Title bar and status bar
       #|Breadcrumb and pagination
       #|Outline.md
@@ -737,13 +747,15 @@ test "only application text remains in Latin script across the catalog" {
       #|Review changes
       #|In progress · 2
       #|Release history
+      #|• Build release
       #|Simulate failure
+      #|• Review changes
       #|Sortable · 6 steps
       #|Build artifacts by platform.
       #|Scroll sideways to snap to a build.
       #|Drag a card, or use Space and the arrow keys.
       #|Scroll through 5,000 builds by month, or use the arrow keys.
-      #|Drag a step, or press Space and use the arrow keys. Escape cancels.
+      #|The two marked steps move together. Drag or use Space and arrows.
       #|Double-click a cell or press F2 to edit its formula. Enter saves it.
       #|Refresh the build report in one second. The last result stays visible.
       #|10,000 columns and 100,000 rows. Drag a quarter or double-click a divider.

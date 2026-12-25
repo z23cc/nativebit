@@ -119,6 +119,8 @@ int32_t nb_page_probe(int32_t op) {
       case 13: return [NSData dataWithContentsOfURL:[NSURL URLWithString:
         [NSString stringWithFormat:@"%s?%@", getenv("NB_PAGE_RELEASE"), held]]] != nil;
       case 14: return probe.allowsBackForwardNavigationGestures;
+      // The Reload of the page's own menu.
+      case 18: return [probe reload] != nil;
       // The gesture itself, without a trackpad.
       case 15: return [[probe valueForKey:@"_beginBackSwipeForTesting"] boolValue];
       case 16: return [[probe valueForKey:@"_completeBackSwipeForTesting"] boolValue];

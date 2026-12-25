@@ -719,7 +719,7 @@ fn check() -> Unit raise {
       assert_eq(page.state().title, "controlled")
       println("TLS_CONTROLLED")
     }
-  } else if mode.has_prefix("file-") || mode == "evaluate" {
+  } else if mode.has_prefix("file-") || mode is ("evaluate" | "headers") {
     go(base + "/one")
     asked.clear()
     let folder = "\{page_file(6, "")}\\\{mode}"
@@ -739,6 +739,8 @@ fn check() -> Unit raise {
     }
     if mode == "evaluate" {
       scripts(f)
+    } else if mode == "headers" {
+      headers(f, other)
     } else {
       files(f, mode)
     }

@@ -297,6 +297,49 @@ static void rules() {
     CHECK(b.s.hidden==(way>0) && b.blanked==(way>0) && b.s.error==(way==2 ? 8 : way));
   }
 
+  // The headers of a load go with its own requests, and no longer once it has left the origin.
+  const W deep=L"https://a.test/deep?x";
+  struct Hop { W url; bool stamped; };
+  for (bool retried : {false,true}) for (const auto& way : std::vector<std::vector<Hop>>{
+      {{deep,true}},{{P,false},{U,false}},{{deep,true},{L"https://a.test:444/app",false},{deep,false}}}) {
+    scene="headers";
+    S s;
+    uint64_t id=1;
+    s.grant(U);
+    s.order(S::Load,U);
+    s.command.headers={{L"X",L"1"}};
+    s.send(1);
+    s.start(id,U,S::Fresh,false,1);
+    if (retried) {
+      s.start(id,P,S::Fresh,true,1);
+      CHECK(s.request(P,true,1)==S::Hold && s.command.away);
+      s.pending.id=0;
+      s.complete(id,6);
+      CHECK(s.owed());
+      s.send(1);
+      s.start(++id,U,S::Fresh,false,1);
+    }
+    CHECK(s.request(U,true,1)==S::Stamp);
+    CHECK(s.request(U,true,1)==0); // A frame with the same address.
+    CHECK(!(s.request(L"https://a.test/frame",true,1)&S::Stamp));
+    for (const auto& hop : way) {
+      s.start(id,hop.url,S::Fresh,true,1);
+      CHECK(s.request(hop.url,true,1)==(hop.stamped ? S::Hold|S::Stamp : S::Hold));
+      s.answer(0,1);
+    }
+    s.commit(id,way.back().url,false);
+    CHECK(s.command.headers.empty() && !s.hidden);
+    // The page's own request for the same address, and its form.
+    s.start(++id,U,S::Again,false,1);
+    CHECK(s.request(U,true,1)==S::Hold);
+    s.order(S::Load,deep);
+    s.command.headers={{L"X",L"1"}};
+    s.send(1);
+    s.grant(deep);
+    s.start(++id,deep,S::Fresh,false,1);
+    CHECK(s.request(deep,false,1)==S::Hold);
+  }
+
   scene="commands without a start";
   S s;
   s.grant(U);

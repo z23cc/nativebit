@@ -1,9 +1,14 @@
-"""Downloads for the web page tests of both desktops. /d/<mode>?<key> is one file."""
+"""Downloads and request headers for the web page tests of both desktops.
 
+/d/<mode>?<key> is one file. /h/<part>?<key> is noted with the headers it came with.
+"""
+
+import json
 import ssl
 import threading
 
 steps = {}
+seen = {}
 BIG = 300_000
 NAMES = ['../../x', 'CON.txt', 'y' * 5000 + '.pdf', '.hidden', '..', 'a<b>:c.txt. ']
 
@@ -57,3 +62,31 @@ def send(self, path):
             self.wfile.flush()
     except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
         self.close_connection = True
+
+
+def note(self, path):
+    """/h/hop?key@host@host goes to the first host, and from there to the next."""
+    part, _, rest = path.partition("?")
+    key, *hosts = rest.split("@")
+    log = seen.setdefault(key, [])
+    kind, data = "text/html", b"x"
+    if part == "seen":
+        kind, data = "application/json", json.dumps(log).encode()
+    else:
+        log.append(f"{self.headers['Host']} {part} {self.headers.get('X-Probe')} {self.headers.get('Authorization')}")
+    if part == "hop":
+        self.send_response(302)
+        self.send_header("Location", f"https://{hosts[0]}/h/" + (f"hop?{key}@{hosts[1]}" if hosts[1:] else f"page?{key}"))
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return
+    if part == "page":
+        data = f"""<title>Headers</title><img src="/h/image?{key}"><iframe src="/h/frame?{key}"></iframe>
+        <script>fetch('/h/script?{key}').then(()=>document.title='Loaded')</script>""".encode()
+    self.send_response(200)
+    self.send_header("Content-Type", kind)
+    # A page that may be kept: a reload has to ask again all the same.
+    self.send_header("Cache-Control", "max-age=600" if part == "page" else "no-store")
+    self.send_header("Content-Length", str(len(data)))
+    self.end_headers()
+    self.wfile.write(data)

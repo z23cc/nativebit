@@ -79,6 +79,10 @@ pub struct WebState {
 ///|
 pub(all) enum WebCommand {
   Load(String)
+  /// A load with headers of the application, which no redirect to another origin,
+  /// no reload and no step in the history repeats. A host that cannot keep that
+  /// answers false.
+  LoadWith(String, Array[(String, String)])
   Fragment(String)
   Inline(String)
   Refused(WebError, String)
@@ -556,24 +560,49 @@ fn WebPage::replace(self : WebPage, cmd : WebCommand) -> Bool {
 }
 
 ///|
-pub fn WebPage::load(self : WebPage, raw : String) -> Bool {
+/// The address, if it differs from the document only in its fragment.
+fn WebPage::fragment(self : WebPage, raw : String) -> String? {
   if self.port.capabilities.controls_navigation &&
     raw.contains("#") &&
     web_address(raw) is Some((url, _)) &&
     url.split("#").to_array()[0] ==
     self.report.peek().url.split("#").to_array()[0] {
+    Some(url)
+  } else {
+    None
+  }
+}
+
+///|
+pub fn WebPage::load(self : WebPage, raw : String) -> Bool {
+  if self.fragment(raw) is Some(url) {
     return self.navigate(Fragment(url))
   }
+  self.open(raw, url => Load(url)) is Ok(_)
+}
+
+///|
+fn WebPage::open(
+  self : WebPage,
+  raw : String,
+  command : (String) -> WebCommand,
+) -> Result[Unit, WebError] {
   match self.decide(Initial, raw) {
-    Ok(url) => self.replace(Load(url))
-    Err(Cancelled) => false
-    Err(reason) => {
-      let address = match web_address(raw) {
-        Some((url, _)) => url
-        None => ""
+    Ok(url) =>
+      if self.replace(command(url)) {
+        Ok(())
+      } else {
+        Err(Unsupported)
       }
-      self.navigate(Refused(reason, address)) |> ignore
-      false
+    Err(reason) => {
+      if !(reason is Cancelled) {
+        let address = match web_address(raw) {
+          Some((url, _)) => url
+          None => ""
+        }
+        self.navigate(Refused(reason, address)) |> ignore
+      }
+      Err(reason)
     }
   }
 }

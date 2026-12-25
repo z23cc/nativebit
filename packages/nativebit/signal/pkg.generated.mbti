@@ -17,6 +17,10 @@ pub fn decode_font_names(String) -> Result[Array[(String, String)], FontAccessEr
 
 pub fn for_each_in(Scope, NodeHandle, () -> Array[UInt64], (Scope, UInt64) -> NodeHandle) -> Unit
 
+pub fn header_name(StringView) -> Bool
+
+pub fn header_reserved(String, String) -> Bool
+
 pub let host_edit_bits : Int32
 
 pub let image_default_side : Int32
@@ -1505,6 +1509,7 @@ pub fn WebCapabilities::desktop() -> Self
 
 pub(all) enum WebCommand {
   Load(String)
+  LoadWith(String, Array[(String, String)])
   Fragment(String)
   Inline(String)
   Refused(WebError, String)
@@ -1570,6 +1575,7 @@ pub fn WebPage::factory(Self) -> HostViewFactory
 pub fn WebPage::forward(Self) -> Bool
 pub fn WebPage::inline_html(Self, String) -> Bool
 pub fn WebPage::load(Self, String) -> Bool
+pub fn WebPage::load_with_headers(Self, String, Array[(String, String)]) -> Result[Unit, WebError]
 pub fn WebPage::new(Scope, WebPort, allow? : (String, WebNavigation) -> Bool, messages? : Bool, private_mode? : Bool, scripts? : Bool, swipe? : Bool, on_download? : (WebDownload) -> Unit) -> Result[Self, WebError]
 pub fn WebPage::offer(Self, Int32, String, String, Int64?) -> Unit
 pub fn WebPage::permits(Self, WebNavigation, String) -> Bool

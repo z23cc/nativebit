@@ -323,6 +323,13 @@ pub fn NativeWindow::web_port(
     command: cmd => {
       let ok = match cmd {
         Load(text) => native.send(1, text~)
+        LoadWith(url, headers) =>
+          native.send(
+            1,
+            text=headers.fold(init=url, (text, header) => {
+              text + "\n" + header.0 + ":" + header.1
+            }),
+          )
         Fragment(text) => native.send(10, text~)
         Inline(text) => native.send(2, text~)
         Refused(reason, text) =>

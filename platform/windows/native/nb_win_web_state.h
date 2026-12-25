@@ -4,6 +4,7 @@
 #include <string>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 // What the page may load and show, in plain values. WebView2 reports events for several
 // navigations in any order, so test_win_web_state.cpp plays them on every host.
@@ -11,13 +12,15 @@ struct NbWebState {
   using W=std::wstring;
   enum Op { Load=1, Inline, Back=4, Forward, Reload };
   enum Start { Fresh, Again, History };
-  enum Do { Cancel=1, Refuse=2, Release=4, Halt=8, Blank=16, Show=32, Hold=64 };
+  enum Do { Cancel=1, Refuse=2, Release=4, Halt=8, Blank=16, Show=32, Hold=64, Stamp=128 };
   // The app's command. Only its own navigation, the next command, a stop or a close ends it.
   struct Command {
     int op=0;
     W url;
     uint64_t id=0, deadline=0;
     bool sent=false, retried=false;
+    std::vector<std::pair<W,W>> headers{};
+    bool away=false; // A redirect has left the origin. The headers do not come back.
   } command;
   struct Pending {
     uint64_t id=0;
@@ -129,7 +132,12 @@ struct NbWebState {
       pending.deadline=now+10000;
       ++serial;
     }
-    return pending.allowed ? 0 : Hold;
+    int todo=pending.allowed ? 0 : Hold;
+    if (first && pending.id==command.id && !command.headers.empty()) {
+      command.away=command.away || origin(u)!=origin(command.url);
+      if (!command.away) todo|=Stamp;
+    }
+    return todo;
   }
   // The document changes whatever the app has said, also when it comes late.
   int commit(uint64_t id,const W& url,bool bad) {
@@ -160,7 +168,7 @@ struct NbWebState {
     bool match=id==pending.id, mine=id==command.id;
     if (!id || (!match && !mine) || id==doc.id) return 0;
     if (mine && reason==6 && command.op==Load && !command.retried) {
-      command={Load,command.url,0,0,false,true};
+      command={Load,command.url,0,0,false,true,std::move(command.headers)};
       return match ? drop(0) : 0;
     }
     if (match) return end(reason);

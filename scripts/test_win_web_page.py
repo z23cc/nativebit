@@ -41,6 +41,8 @@ class Site(http.server.BaseHTTPRequestHandler):
         web_files.step(self.path)
         if self.path.startswith("/d/"):
             return web_files.send(self, self.path[3:])
+        if self.path.startswith("/h/"):
+            return web_files.note(self, self.path[3:])
         delay=int(self.path.partition("?wait=")[2] or 0)/1000 if self.path.startswith("/state/") else 0
         if self.path.startswith(("/state/c/", "/state/pending", "/state/third", "/state/stop")):
             time.sleep(delay)
@@ -230,7 +232,7 @@ def main():
         with nullcontext() if flags else trust_fixture(cert):
             if not flags:
                 assert b"TLS_CONTROLLED" in check("pin") and "/sw.js" in hits
-            for mode in ["picture","replace","basic","nothing","forms","close","stop","held","history","inline","commit","start","body","reset","same","frame","allow","refuse","timeout","unmount","scripts","still","evaluate","swipe",*FILES,*os.environ.get("NB_PAGE_SEEDS","1 6 10 13 14 23 25 27").split()]:
+            for mode in ["picture","replace","basic","nothing","forms","close","stop","held","history","inline","commit","start","body","reset","same","frame","allow","refuse","timeout","unmount","scripts","still","evaluate","headers","swipe",*FILES,*os.environ.get("NB_PAGE_SEEDS","1 6 10 13 14 23 25 27").split()]:
                 if not check(mode,flags):
                     failures.append(mode)
                 if mode in FILES:

@@ -221,3 +221,141 @@ test "a page without scripts answers none" {
     scripts=false,
   )
 }
+
+///|
+let secret : Array[(String, String)] = [
+  ("X-Probe", "secret"),
+  ("Authorization", "Bearer t"),
+]
+
+///|
+/// The requests for documents that the server has seen, as "host headers".
+fn Judge::seen(j : Judge, key : String) -> Array[String] raise {
+  let answer = j.eval("return (await fetch('/h/seen?\{key}')).json()")
+  guard answer is Ok(Array(items)) else { fail(@debug.to_string(answer)) }
+  let out = []
+  for item in items {
+    guard item is String(line) else { fail("line") }
+    if line.contains(" page ") || line.contains(" hop ") {
+      out.push(
+        line
+        .replace(old=j.a[8:], new="a")
+        .replace(old=j.b[8:], new="b")
+        .replace(old=" page ", new=" ")
+        .replace(old=" hop ", new=" "),
+      )
+    } else {
+      // Pictures, frames and scripts are no business of the application.
+      assert_true(line.has_suffix(" None None"))
+    }
+  }
+  out
+}
+
+///|
+fn Judge::whole(j : Judge, address : String) -> Unit raise {
+  j.until("whole " + address, () => {
+    let state = j.page.state()
+    state.url == address && state.title == "Loaded" && !state.loading
+  })
+  j.truth(address)
+}
+
+///|
+test "headers go with the first request and with nothing after it" {
+  judge(j => {
+    let page = j.a + "/h/page?one"
+    assert_eq(j.page.load_with_headers(page, secret), Ok(()))
+    j.whole(page)
+    assert_eq(j.seen("one"), ["a secret Bearer t"])
+    let steps : Array[(String, () -> Unit raise)] = [
+      ("reload", () => assert_true(j.page.reload())),
+      ("menu", () => assert_eq(nb_page_probe(18), 1)),
+      ("script", () => eval_page("location.reload()")),
+      (
+        "after back",
+        () => {
+          j.go(j.b + "/base")
+          assert_true(j.page.back())
+          // WebKit has kept it, title and headers.
+          j.until("kept", () => {
+            j.page.state().title == "Old" && !j.page.state().loading
+          })
+          assert_true(j.page.reload())
+        },
+      ),
+    ]
+    for i, step in steps {
+      let asked = j.asked.length()
+      eval_page("document.title='Old'")
+      j.until(step.0, () => j.page.state().title == "Old")
+      (step.1)()
+      j.until(step.0, () => j.asked.length() > asked)
+      j.whole(page)
+      assert_eq(j.kinds.last(), Some(Reload))
+      let seen = j.seen("one")
+      if seen.length() < i + 2 || seen[1:].iter().any(x => x != "a None None") {
+        fail("\{step.0} \{@debug.to_string(seen)}")
+      }
+    }
+    // The fragment is part of what a reload keeps.
+    assert_eq(j.page.load_with_headers(page + "#f", secret), Err(Unsupported))
+    assert_true(j.page.load(page + "#f"))
+    j.until("fragment", () => j.page.state().url == page + "#f")
+    eval_page("document.title='Old'")
+    j.until("old", () => j.page.state().title == "Old")
+    assert_true(j.page.reload())
+    j.whole(page + "#f")
+    assert_eq(j.seen("one").filter(x => x.contains("secret")).length(), 1)
+  })
+}
+
+///|
+test "a redirect to another origin takes no headers along" {
+  judge(j => {
+    let (a, b) = (j.a[8:], j.b[8:])
+    for
+      hops in [
+        ("same", a.to_owned(), j.a, ["a secret Bearer t", "a secret Bearer t"]),
+        ("cross", b.to_owned(), j.b, ["a secret Bearer t", "b None None"]),
+        // Back home they stay away.
+        (
+          "home",
+          "\{b}@\{a}",
+          j.a,
+          ["a secret Bearer t", "b None None", "a None None"],
+        ),
+      ] {
+      let (key, to, end, want) = hops
+      j.go(j.a + "/base")
+      j.kinds.clear()
+      assert_eq(
+        j.page.load_with_headers(j.a + "/h/hop?\{key}@\{to}", secret),
+        Ok(()),
+      )
+      j.whole(end + "/h/page?" + key)
+      assert_eq(j.seen(key), want)
+      // Each address was asked about once.
+      assert_eq(
+        j.kinds,
+        [
+          Initial,
+          ..Array::make(want.length() - 1, @signal.WebNavigation::Redirect),
+        ],
+      )
+      assert_true(j.page.back())
+      j.until("back", () => j.page.state().url == j.a + "/base")
+    }
+    // A no ends the load, and the other site hears nothing.
+    j.go(j.a + "/base")
+    assert_eq(
+      j.page.load_with_headers(j.a + "/h/hop?no@127.0.0.2:8443", secret),
+      Ok(()),
+    )
+    j.until("denied", () => j.page.state().error == Some(Denied))
+    assert_eq(j.kinds.last(), Some(Redirect))
+    j.truth("denied")
+    assert_eq(j.seen("no"), ["a secret Bearer t"])
+    assert_eq(j.page.load_with_headers(j.a + "/NO", secret), Err(Denied))
+  })
+}

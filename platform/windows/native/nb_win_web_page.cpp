@@ -228,6 +228,13 @@ HRESULT NbWeb::policy() {
     W u=nb_string(raw);
     req->get_Method(&verb);
     int todo=p->request(u,nb_string(verb)==L"GET",GetTickCount64());
+    // A redirect brings along what was set before, so every other request loses it.
+    ComPtr<ICoreWebView2HttpRequestHeaders> head;
+    if (!p->command.headers.empty() && FAILED(req->get_Headers(&head))) { deny(*p,a); return S_OK; }
+    for (const auto& [name,value] : p->command.headers) {
+      if (todo&Stamp) head->SetHeader(name.c_str(),value.c_str());
+      else head->RemoveHeader(name.c_str());
+    }
     if (todo&Hold) {
       Held h;
       h.request=a;
@@ -341,10 +348,20 @@ bool NbWeb::run(int op,int n,int token,const W& text) {
   if (op==10) { wake(); return true; }
   ++orders;
   if (op==7) { act(stop(n ? n : 6)); return true; }
-  W target=op!=Inline ? text : text.size()<1048576 ? inline_uri(text) : W{};
+  // A load has the address, and a line for each header.
+  const size_t cut=op==Load ? text.find(L'\n') : W::npos;
+  std::vector<std::pair<W,W>> headers;
+  for (size_t at=cut; at!=W::npos;) {
+    const size_t next_line=text.find(L'\n',at+1), colon=text.find(L':',at);
+    headers.emplace_back(text.substr(at+1,colon-at-1),
+                         text.substr(colon+1,next_line==W::npos ? next_line : next_line-colon-1));
+    at=next_line;
+  }
+  W target=op!=Inline ? text.substr(0,cut) : text.size()<1048576 ? inline_uri(text) : W{};
   if (op==Inline && target.empty()) { error=5; changed(); return false; }
   // The last command waits for the next dispatch boundary.
   order(op,target);
+  command.headers=std::move(headers);
   changed();
   return true;
 }

@@ -20,6 +20,11 @@ extern NSView *nb_views_content(int64_t, uint64_t);
 // said yes to. `item` is the target of Back and Forward.
 @property Action kind;
 @property NSString *approved, *html;
+@property NSDictionary<NSString *, NSString *> *headers;
+// The exact address to ask for, when it came from WebKit. It would not survive
+// a way through text.
+@property NSURL *target;
+@property BOOL plain; // A reload as a load of the same address, see `carries:`.
 @property WKBackForwardListItem *item;
 @property BOOL started, queued, asked, repeats;
 @property int open; // Sent, but WebKit has not asked yet.
@@ -84,6 +89,8 @@ static BOOL fragment(NSString *from, NSString *to) {
 @property NbLoad *pending, *ended;
 @property NSMutableArray<NSString *> *messages;
 @property NSMutableOrderedSet<NSString *> *allowed;
+// The names of all headers the application has loaded with.
+@property NSMutableSet<NSString *> *names;
 // What scripts of the application gave: the number of the question and UTF-8.
 @property NSMutableArray<NSArray *> *answers;
 @property NSUInteger passed; // Bytes of the first answer that are on their way.
@@ -157,6 +164,7 @@ static BOOL fragment(NSString *from, NSString *to) {
   }
   _allowed = [NSMutableOrderedSet new];
   _answers = [NSMutableArray new];
+  _names = [NSMutableSet new];
   _web.navigationDelegate = self;
   _web.UIDelegate = self;
   _web.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -238,8 +246,11 @@ static BOOL fragment(NSString *from, NSString *to) {
       @"if(globalThis.nbLoad!==%d){nbLoad=%d;nbAt=''}", load.number, load.number]
       inFrame:nil inContentWorld:channel() completionHandler:nil];
     if (load.html) self.inlinePage = [web loadHTMLString:load.html baseURL:nil];
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:load.target ?: [NSURL URLWithString:load.url]];
+    if (load.headers) request.allHTTPHeaderFields = load.headers;
+    if (load.plain) request.cachePolicy = NSURLRequestReloadRevalidatingCacheData;
     load.navigation = load.html ? self.inlinePage : load.item ? [web goToBackForwardListItem:load.item] :
-      load.kind == Reload ? [web reload] : [web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:load.url]]];
+      load.kind == Reload && !load.plain ? [web reload] : [web loadRequest:request];
     if (!load.navigation) [self finish:LoadFailed];
   };
   if (!load.item || !load.navigation) return dispatch_async(dispatch_get_main_queue(), go);
@@ -300,12 +311,24 @@ static BOOL fragment(NSString *from, NSString *to) {
   [self send];
   return load;
 }
-- (BOOL)load:(NSString *)s {
+// The address, and a line for each header.
+- (BOOL)load:(NSString *)text {
+  NSArray<NSString *> *lines = [text componentsSeparatedByString:@"\n"];
+  NSString *s = lines[0];
   NSURL *url = [NSURL URLWithString:s];
   if (![url.scheme isEqual:@"https"] || ![url.absoluteString isEqual:s]) { [self finish:External]; return NO; }
   NbLoad *load = [self request:Initial url:s];
   load.approved = s;
   load.repeats = YES;
+  if (lines.count > 1) {
+    NSMutableDictionary *headers = [NSMutableDictionary new];
+    for (NSUInteger i = 1; i < lines.count; i++) {
+      NSUInteger at = [lines[i] rangeOfString:@":"].location;
+      headers[[lines[i] substringToIndex:at]] = [lines[i] substringFromIndex:at + 1];
+    }
+    load.headers = headers;
+    [_names addObjectsFromArray:headers.allKeys];
+  }
   [self grant:s];
   return YES;
 }
@@ -351,8 +374,22 @@ static BOOL fragment(NSString *from, NSString *to) {
   if (!load.open) return NO;
   if (load.kind == History) return (again || type == WKNavigationTypeBackForward) &&
     (_web.backForwardList.currentItem == load.item || [load.item.URL isEqual:action.request.URL]);
-  if (load.kind == Reload) return again || type == WKNavigationTypeReload;
+  if (load.kind == Reload && !load.plain) return again || type == WKNavigationTypeReload;
   return get && type == WKNavigationTypeOther && [load.url isEqual:action.request.URL.absoluteString];
+}
+// WebKit repeats the headers of a load with a redirect to another origin, and with
+// every reload, even after Back from its cache. It does not let anyone change such a
+// request, only refuse it. So another one without them takes its place.
+- (BOOL)carries:(NSURLRequest *)request {
+  for (NSString *name in _names) if ([request valueForHTTPHeaderField:name]) return YES;
+  return NO;
+}
+- (void)resend:(NSURL *)url {
+  _pending.target = url;
+  _pending.url = url.absoluteString;
+  _pending.navigation = nil;
+  _pending.started = NO;
+  [self send];
 }
 - (void)webView:(WKWebView *)web decidePolicyForNavigationAction:(WKNavigationAction *)action
     preferences:(WKWebpagePreferences *)prefs
@@ -386,6 +423,13 @@ static BOOL fragment(NSString *from, NSString *to) {
   NbLoad *load = [self waiting] ? _pending : _ended;
   BOOL own = [self load:load owns:action get:get];
   if (own) load.open--;
+  if (action.navigationType == WKNavigationTypeReload && own == [self waiting] && [self carries:action.request]) {
+    // Not the application's own: the menu of the page has a Reload too.
+    if (!own) { [self dropQuestion]; [self request:Reload url:url]; }
+    _pending.plain = YES;
+    [self resend:action.request.URL];
+    return decide(NO);
+  }
   if ([self waiting]) {
     if (!own || load.asked) { [self send]; return decide(NO); }
     load.asked = YES;
@@ -397,7 +441,17 @@ static BOOL fragment(NSString *from, NSString *to) {
   Action kind = [self waiting] ? _pending.kind : action.navigationType == WKNavigationTypeBackForward ? History :
     action.navigationType == WKNavigationTypeReload && (_document.approved || [_document.url isEqual:url]) ? Reload :
     _pending.navigation && [web.URL.absoluteString isEqual:url] ? Redirect : Link;
-  [self ask:kind url:url resolve:decide];
+  NbLoad *sent = _pending;
+  if (!sent.headers || !sent.started || ![self carries:action.request] ||
+      sameOrigin([NSURL URLWithString:sent.approved], action.request.URL)) return [self ask:kind url:url resolve:decide];
+  [self ask:kind url:url resolve:^(BOOL ok) {
+    if (ok && self.pending == sent) {
+      sent.headers = nil;
+      sent.approved = url;
+      [self resend:action.request.URL];
+    }
+    decide(NO);
+  }];
 }
 - (void)webView:(WKWebView *)web decidePolicyForNavigationResponse:(WKNavigationResponse *)response
     decisionHandler:(void (^)(WKNavigationResponsePolicy))handler {

@@ -45,6 +45,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         web_files.step(path)
         if path.startswith("/d/"):
             return web_files.send(self, path[3:])
+        if path.startswith("/h/"):
+            return web_files.note(self, path[3:])
         delay = int(path.partition("?wait=")[2] or 0) / 1000 if path.startswith("/state/") else 0
         if path.startswith("/state/c/") or path.startswith(("/state/third", "/state/pending", "/state/stop")):
             time.sleep(delay)

@@ -163,3 +163,114 @@ fn scripts(f : Files) -> Unit raise {
   end("closed", out, "Ended")
   assert_eq(f.wrong, [])
 }
+
+///|
+/// The requests that the server has seen, one in a line, without the parts of
+/// the page. Those must have come without a header.
+fn Files::seen(f : Files, key : String, other : String) -> String raise {
+  let out = []
+  f.page.evaluate("return (await fetch('/h/seen?\{key}')).json()", r => {
+    out.push(
+      match r {
+        Ok(Array(items)) => {
+          let lines = []
+          for item in items {
+            guard item is String(line) else { continue }
+            if line.contains(" page ") || line.contains(" hop ") {
+              lines.push(
+                line
+                .replace(old=f.base[8:], new="a")
+                .replace(old=other[8:], new="b")
+                .replace(old=" page ", new=" ")
+                .replace(old=" hop ", new=" "),
+              )
+            } else if !line.has_suffix(" None None") {
+              lines.push("PART " + line)
+            }
+          }
+          lines.join(", ")
+        }
+        r => @debug.to_string(r)
+      },
+    )
+  })
+  |> ignore
+  (f.wait)("seen " + key, () => out.length() > 0)
+  out[0]
+}
+
+///|
+fn headers(f : Files, other : String) -> Unit raise {
+  let secret = [("X-Probe", "secret"), ("Authorization", "Bearer t")]
+  let whole = fn(address : String) raise {
+    (f.wait)("whole " + address, () => {
+      let state = f.page.state()
+      state.url == address && state.title == "Loaded" && !state.loading
+    })
+    (f.truth)(address)
+  }
+  let load = fn(address : String) {
+    f.same(
+      "load " + address,
+      @debug.to_string(f.page.load_with_headers(address, secret)),
+      "Ok(())",
+    )
+  }
+  let page = f.base + "/h/page?one"
+  let mut want = "a secret Bearer t"
+  load(page)
+  whole(page)
+  f.same("first", f.seen("one", other), want)
+  let steps : Array[(String, () -> Unit raise)] = [
+    ("reload", () => f.page.reload() |> ignore),
+    ("script", () => eval_page("location.reload()")),
+    (
+      "after back",
+      () => {
+        (f.go)(other + "/one")
+        f.page.back() |> ignore
+        (f.wait)("back", () => {
+          f.page.state().url == page && !f.page.state().loading
+        })
+        f.page.reload() |> ignore
+      },
+    ),
+  ]
+  for step in steps {
+    eval_page("document.title='Old'")
+    (f.wait)(step.0, () => f.page.state().title == "Old")
+    let asked = f.asked.length()
+    (step.1)()
+    (f.wait)(step.0, () => f.asked.length() > asked)
+    (f.pump)(200)
+    whole(page)
+    want = f.seen("one", other)
+    println("SEEN \{step.0}: \{want}")
+    f.same(
+      step.0,
+      (want.has_prefix("a secret Bearer t, a None None") &&
+      !want[2:].contains("secret, ") &&
+      want.split("secret").to_array().length() == 2 &&
+      !want.contains("PART")).to_string(),
+      "true",
+    )
+  }
+  let (a, b) = (f.base[8:].to_owned(), other[8:].to_owned())
+  for
+    way in [
+      ("same", a, f.base, "a secret Bearer t, a secret Bearer t"),
+      ("cross", b, other, "a secret Bearer t, b None None"),
+      (
+        "home",
+        b + "@" + a,
+        f.base,
+        "a secret Bearer t, b None None, a None None",
+      ),
+    ] {
+    (f.go)(f.base + "/one")
+    load("\{f.base}/h/hop?\{way.0}@\{way.1}")
+    whole(way.2 + "/h/page?" + way.0)
+    f.same(way.0, f.seen(way.0, other), way.3)
+  }
+  assert_eq(f.wrong, [])
+}

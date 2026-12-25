@@ -115,8 +115,8 @@ fn Call::validate(self : Call) -> Result[Unit, Failure] {
       return Err(Limit)
     }
     let cursor = self.event_stream && name == "Last-Event-ID"
-    guard valid_name(name[:]) &&
-      !managed(name.to_lower(), value) &&
+    guard @signal.header_name(name[:]) &&
+      !@signal.header_reserved(name.to_lower(), value) &&
       value.iter().all(c => c >= ' ' && c != '\u007f' && (cursor || c <= '~')) else {
       return Err(Invalid)
     }
@@ -469,7 +469,7 @@ fn Job::check_head(self : Job, status : Int32, headers : Headers) -> Failure? {
     guard name.length() <= left && value.length() <= left - name.length() else {
       return Some(Limit)
     }
-    guard valid_name(name[:]) &&
+    guard @signal.header_name(name[:]) &&
       name.to_lower() != "set-cookie" &&
       !value.iter().any(c => (c < ' ' && c != '\t') || c == '\u007f') else {
       return Some(Protocol)

@@ -162,7 +162,9 @@ pub fn connect(
   }
   let seen : Map[String, Unit] = Map([])
   for p in protocols {
-    guard valid_name(p[:]) && !seen.contains(p) else { return Err(Invalid) }
+    guard @signal.header_name(p[:]) && !seen.contains(p) else {
+      return Err(Invalid)
+    }
     seen[p] = ()
   }
   let target = "http" + url[2:].to_owned()

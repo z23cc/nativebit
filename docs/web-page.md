@@ -38,7 +38,7 @@ page.load("https://example.org/help") |> ignore
 | `downloads` | 用 `on_download` 接收下载 | 同 macOS | 不支持，沙箱拦下所有下载 |
 
 - `scripts=false` 只关闭网页和子框架自己的脚本，地址核对、遮挡和读屏照常工作。没有脚本就没有消息通道，所以不能与 `messages=true` 同时使用。
-- 自己实现 `WebPort` 或穷尽匹配的应用要跟着改：`WebPage::options` 改为 `switches`，`WebCommand` 新增 `Save`、`Drop` 和 `Evaluate`（文件已在正式位置时 `Drop` 才返回 `true`，不支持的命令一律返回 `false`），`WebCapabilities` 新增表中最后三个字段。
+- 自己实现 `WebPort` 或穷尽匹配的应用要跟着改：`WebPage::options` 改为 `switches`，`WebCommand` 新增 `Save`、`Drop`、`Evaluate` 和 `LoadWith`（文件已在正式位置时 `Drop` 才返回 `true`，不支持的命令一律返回 `false`），`WebCapabilities` 新增表中最后三个字段。
 - 轻扫默认关闭。开启后它算页面自己的后退或前进，按 `History` 询问 `allow`，被拒绝时留在原页。应用自己的加载还没开始时，轻扫不会取消它。
 
 ## 开启远程页面前
@@ -57,6 +57,22 @@ page.load("https://example.org/help") |> ignore
 - 提交前的取消、拒绝、下载、无内容和加载失败分别报告 `Cancelled`、`Denied`、`Download`、`NoContent` 和 `LoadFailed`。加载失败时，macOS 保留原页，Windows 在 WebView2 提交错误页后改为显示占位，其余情况都保留旧文档。应用可再次调用 `page.load(url)` 重试。若浏览器已经提交未经许可的地址，桌面端会立即遮住页面、暂停媒体并换成空文档。`url` 为空，`Denied` 保留到下一次导航。若另一个请求仍在进行，页面只被遮住，由该请求的文档替换。该请求失败时才换成空文档，`error` 是它自己的原因。macOS 上只有应用自己的请求会继续，页面发起的请求随之停止。Windows 上，已经在进行的页面请求也会继续，但被遮住的页面不能再发起新的主文档请求。弹窗和外部协议分别报告 `Popup`、`External`。授权等待超过 10 秒或加载超过 60 秒会返回 `TimedOut`。迟到的决定无效。进程终止后状态为 `ProcessEnded`，显示占位。需要重试时卸载旧节点并新建页面。
 - `messages=true` 仅限 macOS，只为获准的 HTTPS 主文档开启消息。首段脚本即可调用 `window.nativebit.postMessage("ready")`，无需等待事件。应用读取 `page.take_message()`，用 `page.send("ok")` 发送，页面监听 `message` 的 `data`。同源子框架也能通过父页面的对象发送消息。
 - 仅传字符串，每条至多 16,384 个 UTF-16 单元，页面的隔离环境和应用各自最多缓存 32 条，满时丢弃新消息。隔离环境在转发前检查类型和长度，每次只转发一条，收到宿主的答复后再转发下一条。页面发得更快时，多出的消息在页面进程里丢弃，不占用应用内存。宿主核对主框架、来源和文档代次。只有提交新文档才替换旧通道。卸载、关闭窗口和进程终止时取消未决请求、清空消息。
+
+## 加载时带上请求头
+
+`load_with_headers` 和 `load` 一样要经过 `allow`，另外让这一次请求带上应用自己的请求头。支持 macOS 和 Windows，浏览器和 Linux 返回 `Err(Unsupported)`，不会改成不带头的加载。
+
+```moonbit
+page.load_with_headers("https://example.org/report", [
+  ("Authorization", "Bearer " + token),
+]) |> ignore
+```
+
+- 请求头只跟着这次加载，以及去往同一协议、主机和端口的重定向。第一次离开这个来源后就不再带上，绕回来也一样。页面里的图片、脚本和子框架，之后的 `reload()`、页面自己的刷新、`back()` 和 `forward()` 都不带。加载在开始前后被页面打断、由宿主重新发出时会再带一次。
+- 刷新带头加载的页面时服务器收不到这些头，所以需要凭据的页面请再调用一次 `load_with_headers`。
+- 头名和取值按 [`@http` 的规则](phase7.md)检查：禁止 `Cookie`、`Host`、`Origin`、`Referer`、`Sec-*`、`Proxy-*` 等由浏览器管理的字段，取值限可打印 ASCII，同名的头只能有一个，合计 32 KiB。不合规则时返回 `Err(Unsupported)`，不发请求。
+- 只比当前文档多一个片段的地址不会发出请求，所以也返回 `Err(Unsupported)`，请改用 `load`。
+- macOS 上，跨来源重定向获准后由宿主另发一次不带头的请求，新站点看到的是一次直接访问。
 
 ## 在页面里运行脚本
 

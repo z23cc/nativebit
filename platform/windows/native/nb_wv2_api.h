@@ -899,8 +899,8 @@ MIDL_INTERFACE("e86cac0e-5523-465c-b536-8fb9fc8c8c60") ICoreWebView2HttpRequestH
   virtual HRESULT STDMETHODCALLTYPE GetHeader(LPCWSTR name, LPWSTR *value) = 0;
   virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2HttpRequestHeaders_1() = 0;
   virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2HttpRequestHeaders_2() = 0;
-  virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2HttpRequestHeaders_3() = 0;
-  virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2HttpRequestHeaders_4() = 0;
+  virtual HRESULT STDMETHODCALLTYPE SetHeader(LPCWSTR name, LPCWSTR value) = 0;
+  virtual HRESULT STDMETHODCALLTYPE RemoveHeader(LPCWSTR name) = 0;
   virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2HttpRequestHeaders_5() = 0;
 };
 #ifdef __MINGW32__

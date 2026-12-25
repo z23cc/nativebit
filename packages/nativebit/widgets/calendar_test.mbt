@@ -227,3 +227,86 @@ test "calendar positions belong to the displayed month of each list box" {
     }
   }
 }
+
+///|
+test "calendar custom day content sets row height, draws inside cell and appends AX note" {
+  let f = fx()
+  let picked = f.scope.signal(cal_day(10))
+  let price = f.scope.signal(99)
+  let drawn = []
+  let day = @widgets.CalendarDay::new(
+    (s, parent, date) => {
+      if date.day == 15 {
+        drawn.push(date.day)
+        f.ui.text(s, parent, () => "$\{price.get()}", size=10.0, color=p => {
+          p.text_muted
+        })
+        |> ignore
+      }
+    },
+    height=46.0,
+    label=date => if date.day == 15 { "$\{price.get()}" } else { "" },
+  )
+  f.ui.calendar(
+    f.scope,
+    f.root,
+    90UL,
+    "Booking",
+    () => Some(picked.get()),
+    d => picked.set(d),
+    today=() => Some(cal_day(15)),
+    day~,
+  )
+  |> ignore
+  f.frame()
+  assert_eq(drawn, [15])
+  let days = f.ax().filter(n => n.role == 20U)
+  let fifteenth = days.iter().find_first(n => n.label.has_prefix("2024-01-15"))
+  assert_true(fifteenth is Some(_))
+  let node = fifteenth.unwrap()
+  assert_eq(node.label, "2024-01-15, today, $99")
+  let rect = f
+    .scene()
+    .abs_rect({ idx: node.packed.to_int(), gen: (node.packed >> 32).to_uint(), })
+    .unwrap()
+  assert_eq(rect.h, 46.0)
+  // Reactive AX note update.
+  price.set(120)
+  let updated = f
+    .ax()
+    .iter()
+    .find_first(n => n.role == 20U && n.label.has_prefix("2024-01-15"))
+    .unwrap()
+  assert_eq(updated.label, "2024-01-15, today, $120")
+  // Non-annotated day has plain ISO label.
+  let tenth = days.iter().find_first(n => n.label == "2024-01-10")
+  assert_true(tenth is Some(_))
+}
+
+///|
+test "calendar custom day ignores hostile heights" {
+  for bad in ([0.0, -20.0, 0.0 / 0.0, 1.0 / 0.0] : Array[Float]) {
+    let f = fx()
+    let day = @widgets.CalendarDay::new((_, _, _) => (), height=bad)
+    f.ui.calendar(
+      f.scope,
+      f.root,
+      91UL,
+      "Hostile",
+      () => Some(cal_day(1)),
+      _ => (),
+      day~,
+    )
+    |> ignore
+    f.frame()
+    let first = f.ax().iter().find_first(n => n.role == 20U).unwrap()
+    let rect = f
+      .scene()
+      .abs_rect({
+        idx: first.packed.to_int(),
+        gen: (first.packed >> 32).to_uint(),
+      })
+      .unwrap()
+    assert_eq(rect.h, 28.0)
+  }
+}

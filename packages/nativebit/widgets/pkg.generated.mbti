@@ -241,6 +241,9 @@ pub(all) struct CalendarDateTime {
 }
 pub fn CalendarDateTime::iso(Self) -> String
 
+type CalendarDay
+pub fn CalendarDay::new((@signal.Scope, @signal.NodeHandle, CalendarDate) -> Unit, height? : Float, label? : (CalendarDate) -> String) -> Self
+
 #derive(Eq, @debug.Debug)
 pub struct Choice {
   key : UInt64
@@ -1557,7 +1560,7 @@ pub fn Ui::bordered(Self, @signal.Scope, @signal.NodeHandle, (Palette) -> Border
 pub fn Ui::breadcrumb(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> Array[Choice], (UInt64) -> Unit, label? : String, limit? : Int32, enabled? : () -> Bool, more_label? : String) -> @signal.NodeHandle
 pub fn Ui::busy_button(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, () -> Bool, () -> Unit, enabled? : () -> Bool, primary? : Bool, focusable? : Bool, variant? : ControlVariant, tone? : Tone, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle, busy_text? : String, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
 pub fn Ui::button(Self, @signal.Scope, @signal.NodeHandle, UInt64, () -> String, () -> Unit, enabled? : () -> Bool, primary? : Bool, focusable? : Bool, variant? : ControlVariant, tone? : Tone, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
-pub fn Ui::calendar(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> CalendarDate?, (CalendarDate) -> Unit, min? : CalendarDate, max? : CalendarDate, selectable? : (CalendarDate) -> Bool, week_start? : WeekStart, today? : () -> CalendarDate?, enabled? : () -> Bool, months? : Int32, width? : Float) -> @signal.NodeHandle
+pub fn Ui::calendar(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> CalendarDate?, (CalendarDate) -> Unit, min? : CalendarDate, max? : CalendarDate, selectable? : (CalendarDate) -> Bool, week_start? : WeekStart, today? : () -> CalendarDate?, enabled? : () -> Bool, months? : Int32, width? : Float, day? : CalendarDay) -> @signal.NodeHandle
 pub fn Ui::callout(Self, @signal.Scope, @signal.NodeHandle, () -> String, text? : () -> String, tone? : Tone, build? : (@signal.NodeHandle) -> Unit, on_dismiss? : () -> Unit, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::canvas(Self, @signal.Scope, @signal.NodeHandle, (@signal.CanvasSize) -> @engine.PixelBuffer, alt? : String, key? : UInt64, layout? : @engine.LayoutStyle, keep? : Bool) -> @signal.NodeHandle
 pub fn Ui::card(Self, @signal.Scope, @signal.NodeHandle, (@signal.NodeHandle) -> Unit, title? : String, description? : String, key? : UInt64, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle
@@ -1582,8 +1585,8 @@ pub fn Ui::data_grid(Self, @signal.Scope, @signal.NodeHandle, UInt64, Array[Data
 pub fn Ui::data_grid_header(Self, @signal.Scope, @signal.NodeHandle, UInt64, DataGridLayout, () -> DataGridSort?, (UInt64) -> Unit, in_grid? : Bool, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::data_grid_text(Self, @signal.Scope, @signal.NodeHandle, () -> String, RowState, muted? : Bool) -> @signal.NodeHandle
 pub fn Ui::date_input(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> CalendarDate, (CalendarDate) -> Unit, enabled? : () -> Bool) -> @signal.NodeHandle
-pub fn Ui::date_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> CalendarDate, (CalendarDate) -> Unit, min? : CalendarDate, max? : CalendarDate, selectable? : (CalendarDate) -> Bool, week_start? : WeekStart, today? : () -> CalendarDate?, enabled? : () -> Bool, presets? : Array[(String, CalendarDate)], empty? : () -> Bool, on_clear? : () -> Unit, open? : @signal.Signal[Bool], width? : Float) -> @signal.NodeHandle
-pub fn Ui::date_range_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> DateRange?, (DateRange?) -> Unit, presets? : Array[(String, DateRange)], min? : CalendarDate, max? : CalendarDate, selectable? : (CalendarDate) -> Bool, week_start? : WeekStart, today? : () -> CalendarDate?, enabled? : () -> Bool, open? : @signal.Signal[Bool], width? : Float) -> @signal.NodeHandle
+pub fn Ui::date_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> CalendarDate, (CalendarDate) -> Unit, min? : CalendarDate, max? : CalendarDate, selectable? : (CalendarDate) -> Bool, week_start? : WeekStart, today? : () -> CalendarDate?, enabled? : () -> Bool, presets? : Array[(String, CalendarDate)], empty? : () -> Bool, on_clear? : () -> Unit, open? : @signal.Signal[Bool], width? : Float, day? : CalendarDay) -> @signal.NodeHandle
+pub fn Ui::date_range_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> DateRange?, (DateRange?) -> Unit, presets? : Array[(String, DateRange)], min? : CalendarDate, max? : CalendarDate, selectable? : (CalendarDate) -> Bool, week_start? : WeekStart, today? : () -> CalendarDate?, enabled? : () -> Bool, open? : @signal.Signal[Bool], width? : Float, day? : CalendarDay) -> @signal.NodeHandle
 pub fn Ui::date_time_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> CalendarDateTime?, (CalendarDateTime?) -> Unit, min? : CalendarDateTime, max? : CalendarDateTime, seconds? : Bool, hour12? : Bool, selectable? : (CalendarDate) -> Bool, week_start? : WeekStart, today? : () -> CalendarDate?, enabled? : () -> Bool, open? : @signal.Signal[Bool], width? : Float) -> @signal.NodeHandle
 pub fn Ui::description_list(Self, @signal.Scope, @signal.NodeHandle, Array[(String, () -> String)], label_w_pt? : Float, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::dialog(Self, @signal.Scope, UInt64, () -> Bool, String, (@signal.Scope, @signal.NodeHandle) -> Unit, (@signal.DismissReason) -> Unit, width? : () -> Float, dismiss_on_outside? : Bool) -> Bool
@@ -1642,7 +1645,7 @@ pub fn Ui::progress(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () 
 pub fn Ui::progress_circle(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Float, size_pt? : Float, text? : () -> String, indeterminate? : () -> Bool, motion? : @signal.WorkbenchExt) -> @signal.NodeHandle
 pub fn Ui::qr_code(Self, @signal.Scope, @signal.NodeHandle, () -> String, label~ : String, fore? : @nativebit.Color, back? : @nativebit.Color, level? : @codes.EcLevel, size_pt? : Float, key? : UInt64) -> @signal.NodeHandle
 pub fn Ui::radio_group(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[Choice], () -> UInt64, (UInt64) -> Unit, enabled? : () -> Bool, direction? : @engine.FlexDirection, gap? : Float) -> @signal.NodeHandle
-pub fn Ui::range_calendar(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> DateRange?, (DateRange) -> Unit, min? : CalendarDate, max? : CalendarDate, selectable? : (CalendarDate) -> Bool, week_start? : WeekStart, today? : () -> CalendarDate?, enabled? : () -> Bool, months? : Int32, width? : Float) -> @signal.NodeHandle
+pub fn Ui::range_calendar(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> DateRange?, (DateRange) -> Unit, min? : CalendarDate, max? : CalendarDate, selectable? : (CalendarDate) -> Bool, week_start? : WeekStart, today? : () -> CalendarDate?, enabled? : () -> Bool, months? : Int32, width? : Float, day? : CalendarDay) -> @signal.NodeHandle
 pub fn Ui::range_slider(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> (Double, Double), ((Double, Double)) -> Unit, on_commit? : ((Double, Double)) -> Unit, min? : Double, max? : Double, step? : Double, min_distance? : Double, page_steps? : Int32, haptics? : Bool, enabled? : () -> Bool, vertical? : Bool, logarithmic? : Bool, width_pt? : Float, format_value? : (Double) -> String) -> @signal.NodeHandle
 pub fn Ui::required(Self) -> (String) -> String
 pub fn Ui::responsive_stack(Self, @signal.Scope, @signal.NodeHandle, breakpoint~ : Float, gap? : Float, key? : UInt64, layout? : (@engine.LayoutStyle) -> @engine.LayoutStyle) -> @signal.NodeHandle

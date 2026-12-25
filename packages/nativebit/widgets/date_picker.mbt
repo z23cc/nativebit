@@ -27,6 +27,7 @@ pub fn Ui::date_picker(
   on_clear? : () -> Unit,
   open~ : @signal.Signal[Bool] = sc.signal(false),
   width~ : Float = 230,
+  day? : CalendarDay,
 ) -> @signal.NodeHandle {
   let read = () => if empty() { None } else { Some(selected()) }
   self.date_shell(
@@ -64,6 +65,7 @@ pub fn Ui::date_picker(
         today~,
         enabled~,
         width=width.max(224),
+        day?,
       )
     },
   )
@@ -89,6 +91,7 @@ pub fn Ui::date_range_picker(
   enabled~ : () -> Bool = always,
   open~ : @signal.Signal[Bool] = sc.signal(false),
   width~ : Float = 260,
+  day? : CalendarDay,
 ) -> @signal.NodeHandle {
   let valid = (r : DateRange) => {
     r.start >= min &&
@@ -125,6 +128,7 @@ pub fn Ui::date_range_picker(
         today~,
         enabled~,
         months=2,
+        day?,
         popup=true,
       )
     },

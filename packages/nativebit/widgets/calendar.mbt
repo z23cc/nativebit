@@ -168,6 +168,24 @@ priv enum DayMark {
 }
 
 ///|
+/// App-drawn content placed below the day number in a calendar or date picker, with a taller row
+/// height when needed and extra words read by the screen reader after the date.
+struct CalendarDay {
+  draw : (@signal.Scope, @signal.NodeHandle, CalendarDate) -> Unit
+  height : Float?
+  label : (CalendarDate) -> String
+}
+
+///|
+pub fn CalendarDay::new(
+  draw : (@signal.Scope, @signal.NodeHandle, CalendarDate) -> Unit,
+  height? : Float,
+  label~ : (CalendarDate) -> String = _ => "",
+) -> CalendarDay {
+  { draw, height, label, }
+}
+
+///|
 /// What a calendar shows and which days it takes.
 priv struct CalendarSpec {
   label : String
@@ -182,6 +200,7 @@ priv struct CalendarSpec {
   week_start : WeekStart?
   today : () -> CalendarDate?
   enabled : () -> Bool
+  day : CalendarDay?
 }
 
 ///|
@@ -233,6 +252,7 @@ pub fn Ui::calendar(
   enabled~ : () -> Bool = always,
   months~ : Int32 = 1,
   width~ : Float = 260 * Float::from_int(months.clamp(min=1, max=12)),
+  day? : CalendarDay,
 ) -> @signal.NodeHandle {
   let start = selected().unwrap_or(today().unwrap_or(first_date))
   let spec : CalendarSpec = {
@@ -248,6 +268,7 @@ pub fn Ui::calendar(
     week_start,
     today,
     enabled: () => min <= max && enabled(),
+    day,
   }
   spec.follow(sc, selected)
   self.calendar_box(sc, parent, key, spec, width)
@@ -311,6 +332,7 @@ pub fn Ui::range_calendar(
   enabled~ : () -> Bool = always,
   months~ : Int32 = 1,
   width~ : Float = 260 * Float::from_int(months.clamp(min=1, max=12)),
+  day? : CalendarDay,
 ) -> @signal.NodeHandle {
   self.range_view(
     sc,
@@ -327,6 +349,7 @@ pub fn Ui::range_calendar(
     enabled~,
     months~,
     width~,
+    day?,
     popup=false,
   )
 }
@@ -349,6 +372,7 @@ fn Ui::range_view(
   enabled~ : () -> Bool = always,
   months~ : Int32 = 1,
   width~ : Float = 260 * Float::from_int(months.clamp(min=1, max=12)),
+  day? : CalendarDay,
 ) -> @signal.NodeHandle {
   let anchor : @signal.Signal[CalendarDate?] = sc.signal(None)
   let start = match selected() {
@@ -395,6 +419,7 @@ fn Ui::range_view(
     week_start,
     today,
     enabled: () => min <= max && enabled(),
+    day,
   }
   spec.follow(sc, () => selected().map(r => r.start))
   let outside = sc.memo(selected)
@@ -803,10 +828,13 @@ fn Ui::calendar_month(
     for week in 0..<6 {
       let row = self.row(s, body)
       row.bind_layout(() => {
-        ..@engine.LayoutStyle::default().with_h(
-          Pt(Float::from_double(self.metrics.get().row_h_pt)),
-        ),
-        direction: Row,
+        let base = Float::from_double(self.metrics.get().row_h_pt)
+        let h = match spec.day {
+          Some({ height: Some(v), .. }) if v.is_finite() && v > 0.0 =>
+            v.max(base)
+          _ => base
+        }
+        { ..@engine.LayoutStyle::default().with_h(Pt(h)), direction: Row, }
       })
       for col in 0..<7 {
         let day = week * 7 + col - first + 1
@@ -922,13 +950,30 @@ fn Ui::calendar_day(
     })
     dot
   })
+  if spec.day is Some(extra) {
+    let slot = self.add_box(sc, cell, 0UL, layout={
+      ..@engine.LayoutStyle::default(),
+      direction: Row,
+      align_items: Center,
+      justify_content: Center,
+      flex_shrink: 0.0,
+      margin_t: 2.0,
+    })
+    self.driver.set_ax_hidden(slot, true) |> ignore
+    (extra.draw)(sc, slot, date)
+  }
   sc.effect(() => {
     let formatted = self.short_date(date)
-    let name = if is_today() {
+    let base = if is_today() {
       self.word(Today(formatted), "\{formatted}, today")
     } else {
       formatted
     }
+    let note = match spec.day {
+      Some(extra) => (extra.label)(date)
+      None => ""
+    }
+    let name = if note.is_empty() { base } else { "\{base}, \{note}" }
     self.driver.set_ax_label(cell, name) |> ignore
     self.driver.set_ax_role(
       cell,

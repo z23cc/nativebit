@@ -253,3 +253,44 @@ test "date picker keeps keyboard navigation after paging by pointer and disposes
   f.frame()
   assert_false(f.ax().any(item => item.role == 20U || item.label == "Date"))
 }
+
+///|
+test "date picker passes custom day content and AX notes to its popup calendar" {
+  let f = layered_fx()
+  let date = f.scope.signal(@widgets.CalendarDate::new(2024, 3, 10).unwrap())
+  let day = @widgets.CalendarDay::new(
+    (s, parent, d) => {
+      if d.day == 12 {
+        f.ui.text(s, parent, () => "•", size=10.0, color=p => p.accent)
+        |> ignore
+      }
+    },
+    height=42.0,
+    label=d => if d.day == 12 { "2 events" } else { "" },
+  )
+  let trigger = f.ui.date_picker(
+    f.scope,
+    f.root,
+    51UL,
+    "Event date",
+    () => date.get(),
+    d => date.set(d),
+    day~,
+  )
+  f.frame()
+  f.click(trigger)
+  f.frame()
+  let twelfth = f
+    .ax()
+    .iter()
+    .find_first(n => n.role == 20U && n.label == "2024-03-12, 2 events")
+  assert_true(twelfth is Some(_))
+  let item = twelfth.unwrap()
+  let rect = f
+    .scene()
+    .abs_rect({ idx: item.packed.to_int(), gen: (item.packed >> 32).to_uint(), })
+    .unwrap()
+  assert_eq(rect.h, 42.0)
+  click_calendar_item(f, "2024-03-12, 2 events")
+  assert_eq(date.get().iso(), "2024-03-12")
+}

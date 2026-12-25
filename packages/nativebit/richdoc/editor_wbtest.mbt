@@ -498,10 +498,15 @@ test "no random step makes an edit under the lock" {
 test "thousands of random commands" {
   let mut refused = 0
   let mut undone = 0
+  let mut refusals = 0
   for seed in 0..<12 {
     let dice = Dice(seed.to_uint64() + 100UL)
     let editor = Editor::new(dice.document(1 + dice.below(5)), site=3U)
     let mirror = Mirror(editor)
+    let limited = seed % 3 == 2
+    if limited {
+      editor.limit(Some(12))
+    }
     // The document and the selection before each step that is in the history.
     let history : Array[(Array[Block], Selection)] = []
     let mut at_ms = 0UL
@@ -515,6 +520,8 @@ test "thousands of random commands" {
       let was = state_of(editor)
       let entries = editor.undos.length()
       let before = (was.0, was.1)
+      let most = editor.counts().characters.max(12)
+      let mut undoes = false
       let update = match dice.below(12) {
         0 | 1 => editor.insert(dice.word(), at_ms~)
         2 => editor.replace_each(random_words(dice, editor), at_ms~)
@@ -523,6 +530,7 @@ test "thousands of random commands" {
           editor.insert(dice.word(), range~, at_ms~)
         }
         4 => {
+          undoes = true
           let update = editor.undo()
           if history.pop() is Some((blocks, selection)) && entries > 0 {
             undone += 1
@@ -547,7 +555,17 @@ test "thousands of random commands" {
           assert_eq(state_of(editor), was)
           let rule = command is Backspace && editor.state.rule
           let update = editor.run(command, at_ms~)
-          assert_eq((command, can), (command, update is Some(_)))
+          if limited && can && update is None {
+            // `can` does not know what the command would add.
+            refusals += 1
+            let free = Editor::new(editor.document(), site=9U)
+            free.state = { ..free.state, selection: was.1, }
+            assert_true(free.run(command, at_ms~) is Some(_))
+            assert_true(free.counts().characters > most)
+          } else {
+            assert_eq((command, can), (command, update is Some(_)))
+          }
+          undoes = rule
           if rule {
             ignore(history.pop())
           }
@@ -557,6 +575,7 @@ test "thousands of random commands" {
       check_blocks(editor.blocks)
       check_selection(editor)
       assert_eq(editor.counts(), counted(editor.document()))
+      assert_true(!limited || undoes || editor.counts().characters <= most)
       match update {
         Some(update) => {
           mirror.follow(editor, update)
@@ -593,4 +612,5 @@ test "thousands of random commands" {
   }
   assert_true(refused > 100)
   assert_true(undone > 100)
+  assert_true(refusals > 10)
 }

@@ -78,6 +78,7 @@ pub fn Editor::run(
   if range is Some((from, to)) {
     self.begin(text=Range(from, to))
     let done = self.step(Other, at_ms, () => {
+      let (from, to) = moved(self.work.report.edits, (from, to))
       guard self.blocks.range(from, to) is (Range(_) as range) else {
         raise Refused
       }
@@ -102,12 +103,13 @@ pub fn Editor::run(
     _ => Other
   }
   // An address is typed to its end with the line.
-  let line = match command {
-    Enter | HardBreak if self.input_rules =>
-      self.caret().map(caret => (self.blocks.list[caret.0].id, caret.1))
-    _ => None
-  }
-  let done = self.step(kind, at_ms, () => self.perform(command))
+  let mut line = None
+  let done = self.step(kind, at_ms, () => {
+    if command is (Enter | HardBreak) && self.input_rules {
+      line = self.caret().map(at => (self.blocks.list[at.0].id, at.1))
+    }
+    self.perform(command)
+  })
   if done &&
     line is Some((id, at)) &&
     self.blocks.find(id) is Some(i) &&
@@ -974,8 +976,10 @@ fn Editor::paste(self : Editor, slice : Slice) -> Unit raise Stop {
   if in_cells && slice.only_table() is Some(table) {
     return self.paste_cells(table)
   }
+  let size = self.size()
   if in_cells || self.whole is Some(_) {
-    ignore(self.put(slice.in_one_text()))
+    self.most.map(_ => self.put(no_inlines)) |> ignore
+    ignore(self.put(self.fit(Slice::text(slice.in_one_text()), size).head))
     self.state = { ..self.state, pending: None, }
     return
   }
@@ -987,9 +991,11 @@ fn Editor::paste(self : Editor, slice : Slice) -> Unit raise Stop {
   self.set_caret(start.text, at)
   self.state = { ..self.state, pending: None, }
   if block.body is Code(_, _) && !(block.extent() == 0 && slice.replaces_code()) {
-    ignore(self.put(from_clean(slice.raw_text(), plain_style)))
+    let text = Slice::text(from_clean(slice.raw_text(), plain_style))
+    ignore(self.put(self.fit(text, size).head))
     return
   }
+  let slice = self.fit(slice, size)
   let slice = if block.extent() > 0 && slice.head.is_empty() {
     slice.without_block()
   } else {

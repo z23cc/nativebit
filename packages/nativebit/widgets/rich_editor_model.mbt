@@ -196,10 +196,23 @@ pub fn RichEditor::select(
 ) -> Bool {
   guard !self.is_held() else { return false }
   let was = self.doc.selection()
-  self.doc.select(anchor, focus)
+  let mut places = (anchor, focus)
+  let _ = self.change(doc => {
+    // A step for no place only ends a composition that is over the limit.
+    let update = doc.replace_each([], at_ms=self.driver.frame_ms())
+    places = @richdoc.moved(update.map_or([], update => update.edits), places)
+    update
+  })
+  self.doc.select(places.0, places.1)
   guard self.doc.selection() != was else { return false }
   self.show(None, self.host.follow([]))
   true
+}
+
+///|
+/// See `@richdoc.Editor::limit`. For a counter, compare it with `characters`.
+pub fn RichEditor::limit(self : RichEditor, most : Int32?) -> Unit {
+  self.doc.limit(most)
 }
 
 ///|
@@ -321,6 +334,7 @@ fn RichEditor::open_ends(self : RichEditor) -> Unit {
 /// Opens or closes details. A selection in those that close goes to their summary.
 fn RichEditor::turn(self : RichEditor, id : UInt64) -> Unit {
   guard !self.is_held() else { return }
+  self.select(self.ends().0, self.ends().1) |> ignore
   let { doc, layer, .. } = self
   let ends = self.end_blocks()
   let was = doc.selection()

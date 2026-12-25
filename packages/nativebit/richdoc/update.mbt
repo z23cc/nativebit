@@ -29,6 +29,13 @@ pub struct Update {
 }
 
 ///|
+/// Where two places are after these edits.
+pub fn moved(edits : Array[Edit], places : (Pos, Pos)) -> (Pos, Pos) {
+  let now = at => edits.fold(init=at, (at, edit) => edit.map(at, after=false))
+  (now(places.0), now(places.1))
+}
+
+///|
 /// What was changed since a command began.
 priv struct Report {
   edits : Array[Edit]

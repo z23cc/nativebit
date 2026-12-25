@@ -17,6 +17,7 @@ struct Editor {
   mut work : Work
   /// Once `counts` was asked for.
   mut tally : Tally?
+  mut most : Int32?
 }
 
 ///|
@@ -44,6 +45,8 @@ priv struct Composing {
   style : Style
   /// `State::pending` before it.
   pending : Style?
+  /// How many characters more there are with it.
+  grown : Int32
   /// What takes it back. The history gets it when the composition ends.
   entry : Entry
 }
@@ -214,6 +217,7 @@ pub fn Editor::new(
     },
     work: Work(),
     tally: None,
+    most: None,
   }
 }
 
@@ -602,13 +606,16 @@ fn Editor::step(
   at_ms : UInt64,
   f : () -> Unit raise Stop,
 ) -> Bool {
+  let trimmed = self.trim_composition()
   let was = self.state
   let before = self.document_blocks().spot(was.selection)
+  let size = self.size()
   guard self.attempt(() => {
     self.state = { ..self.state, compose: None, open: false, rule: false, }
     f()
+    guard self.over(size) <= 0 else { raise Refused }
   }) else {
-    return false
+    return trimmed
   }
   if self.work.probe {
     self.state = was
@@ -906,9 +913,11 @@ pub fn Editor::replace_each(
 ) -> Update? {
   self.begin()
   let done = self.step(Other, at_ms, () => {
+    let trimmed = self.work.report.edits.copy()
     // The last one first, so that the others are where they were.
     for place in places.rev_iter() {
       let (from, to, text) = place
+      let (from, to) = moved(trimmed, (from, to))
       guard from.text == to.text && self.blocks.text(from.text) is Some(was) else {
         raise Refused
       }
@@ -928,7 +937,7 @@ fn Editor::put_in(
 ) -> (Pos, Style) raise Stop {
   let spans : Array[Span] = []
   for place in places {
-    let (from, to) = place
+    let (from, to) = moved(self.work.report.edits, place)
     let selection = self.blocks.range(from, to)
     // It began in the cell of the first place.
     if self.blocks.has_cells(selection) {
@@ -1016,8 +1025,10 @@ fn Editor::compose_text(
   places : Array[(Pos, Pos)]?,
   at_ms : UInt64,
 ) -> Bool {
+  let trimmed = places is Some(_) && self.trim_composition()
   let was = self.state
   let before = self.document_blocks().spot(was.selection)
+  let size = self.size()
   let going = if places is None { was.compose } else { None }
   let caret = (align_down(text, caret.0), align_down(text, caret.1))
   let mut placed : (Pos, Style)? = None
@@ -1039,7 +1050,7 @@ fn Editor::compose_text(
       placed = Some((from, style))
     }) &&
     placed is Some((from, style)) else {
-    return false
+    return trimmed
   }
   let entry = self.entry(before, Compose, at_ms)
   let (entry, pending) = match going {
@@ -1052,10 +1063,11 @@ fn Editor::compose_text(
     }
   }
   let to = { ..from, offset: from.offset + text.length(), }
+  let grown = self.size() - size + going.map_or(0, going => going.grown)
   self.state = {
     ..self.state,
     pending: None,
-    compose: Some({ from, to, text, caret, style, pending, entry, }),
+    compose: Some({ from, to, text, caret, style, pending, grown, entry, }),
     open: false,
     rule: false,
   }
@@ -1111,6 +1123,7 @@ pub fn Editor::commit(
     }
   }
   if done {
+    ignore(self.trim_composition())
     self.end_compose()
     self.apply_rules(at_ms)
   }

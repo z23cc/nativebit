@@ -1548,8 +1548,8 @@ test "only application text remains in Latin script across the catalog" {
       #|Questions to read
       #|releases/current/
       #|Can I change my order?
-      #|178 characters, 41 words
       #|Who does what, and by when:
+      #|178 / 280 characters, 41 words
       #|Grows as you type. / lists blocks and @ lists people.
       #|10,000 blocks, of which only those on screen are built.
       #|Visible blanks, indent guides, column rulers and diff bars.

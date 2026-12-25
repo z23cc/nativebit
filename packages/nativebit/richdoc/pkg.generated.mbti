@@ -10,6 +10,8 @@ pub fn allow_scheme(String) -> Bool
 
 pub fn leaves_out(String, Int32) -> Bool
 
+pub fn moved(Array[Edit], (Pos, Pos)) -> (Pos, Pos)
+
 pub fn read_edits(String, max_units? : Int32, max_blocks? : Int32) -> Array[Edit] raise FormatError
 
 pub fn read_html(String, allow? : (Claim) -> Bool, max_units? : Int32, max_blocks? : Int32) -> Imported
@@ -174,6 +176,7 @@ pub fn Editor::hidden(Self, (UInt64) -> Bool) -> Array[(Int32, Int32)]
 pub fn Editor::index_of(Self, UInt64) -> Int32?
 pub fn Editor::insert(Self, String, range? : (Pos, Pos), at_ms~ : UInt64) -> Update?
 pub fn Editor::is_composing(Self) -> Bool
+pub fn Editor::limit(Self, Int32?) -> Unit
 pub fn Editor::lock(Self, Bool) -> Unit
 pub fn Editor::lost(Self, Iter[UInt64]) -> Array[UInt64]
 pub fn Editor::new(Document, site? : UInt32, input_rules? : Bool) -> Self

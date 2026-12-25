@@ -485,13 +485,15 @@ fn rich_editor_page(
       "Grows from four lines to twelve, then scrolls. Ctrl or Cmd + F finds and replaces.",
       body => {
         let editor = editor(editor_note)
+        let most = 280
+        editor.limit(Some(most))
         let find = @widgets.RichFind::new(editor, sc)
         find.find_options(ignore_case=true)
         find.query_buffer().set_text("box") |> ignore
         let line = d.line(sc, body)
         ui.button(sc, line, 4080UL, () => "Find", () => find.open()) |> ignore
         d.note(sc, line, () => {
-          "\{editor.characters()} characters, \{editor.words()} words"
+          "\{editor.characters()} / \{most} characters, \{editor.words()} words"
         })
         let slot = ui.column(sc, body)
         ui.rich_find(sc, slot, 4081UL, find)

@@ -87,6 +87,8 @@ editor.run(InsertBlock(Table(Table::new(texts))), at_ms=now) |> ignore
 
 `counts()` 返回文档的字符数、字符串长度和词数，[计算规则](rich-editor.md#字数)与编辑器相同。
 
+`limit(Some(n))` 设置字符数上限，规则也与编辑器相同。被拒绝的操作返回 `None`。`can` 不检查上限，它返回 `true` 的命令仍可能因为超过上限而不生效。输入法的文字超过上限时，下一个操作会先截短它，`Update` 里也包含这个改动。操作之前记下的位置，用 `moved(update.edits, places)` 换算成现在的位置。
+
 输入网址或邮箱后按空格或回车，它变成链接。`Link::of_address(text)` 判断一段文字是否正好是一个地址。
 
 输入文字时，下列 Markdown 写法会立即转换。撤销一次可以恢复成原来的字符。

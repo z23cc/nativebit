@@ -130,3 +130,82 @@ test "a pointer barrier with no action keeps a press from the control under it" 
   assert_eq(hit(40.0), scene.find_by_key(13UL))
   assert_eq(hit(10.0), page)
 }
+
+///|
+/// A page that takes hover, focus and the wheel under a barrier that covers it, with the pointer over
+/// both.
+fn covered_page(ext : Bool) -> (Wheel, @engine.StableId) raise {
+  let a = @engine.FrameArena::new()
+  let page = a.push_box(
+    -1,
+    1UL,
+    wheel_box(160.0, 160.0),
+    None,
+    7,
+    1,
+    control_flags=@engine.ctrl_focusable,
+  )
+  a.push_box(
+    page,
+    2UL,
+    wheel_box(160.0, 400.0),
+    None,
+    -1,
+    -1,
+    control_flags=@engine.ctrl_pointer_barrier,
+  )
+  |> ignore
+  a.set_root(page)
+  let w = publish_wheel(a, ext)
+  if ext {
+    w.scene.apply_pointer_ext(0U, Move, 80.0, 80.0) |> ignore
+  } else {
+    w.scene.apply_pointer(0U, Move, 80.0, 80.0) |> ignore
+  }
+  (w, w.inner)
+}
+
+///|
+test "a pointer barrier keeps the hover when a wheel comes to rest" {
+  for ext in [false, true] {
+    let (w, barrier) = covered_page(ext)
+    let s = w.scene
+    assert_eq(s.hovered_id(), barrier)
+    assert_true(w.send(0.0, 20.0, precise=false))
+    assert_false(s.hovered_id().is_present())
+    let mut ms = 1UL
+    while s.has_active_scroll_inertia() {
+      ms += 16UL
+      s.tick_scroll_inertia(ms * 1_000_000UL) |> ignore
+    }
+    assert_eq(s.hovered_id(), barrier)
+  }
+}
+
+///|
+test "a pointer barrier keeps the hover when a scroll is cancelled" {
+  for ext in [false, true] {
+    let (w, barrier) = covered_page(ext)
+    let s = w.scene
+    assert_true(w.send(0.0, 20.0, momentum=Began))
+    assert_false(s.hovered_id().is_present())
+    // Signal ends a scroll this way when the window loses the focus, whatever draws the window.
+    s.apply_scroll(0UL, Cancelled, None, false, 0.0, 0.0, 0.0, 0.0) |> ignore
+    assert_eq(s.hovered_id(), barrier)
+  }
+}
+
+///|
+test "a press on a pointer barrier leaves the focus where it is" {
+  for ext in [false, true] {
+    let (w, _) = covered_page(ext)
+    let s = w.scene
+    let press = if ext {
+      s.apply_pointer_ext(1U, Down, 80.0, 80.0)
+    } else {
+      s.apply_pointer(1U, Down, 80.0, 80.0)
+    }
+    assert_true(press is NoOp)
+    assert_false(s.focused_id().is_present())
+  }
+}

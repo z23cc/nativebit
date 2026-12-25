@@ -292,7 +292,7 @@ pub fn Scene::refresh_hover_presented(self : Scene) -> Bool {
   }
   let st = match st_opt {
     Some(s) => s
-    None => return self.refresh_hover_ext()
+    None => return self.refresh_hover()
   }
   if self.hover_holds(
       st,
@@ -302,7 +302,7 @@ pub fn Scene::refresh_hover_presented(self : Scene) -> Bool {
     ) {
     return false
   }
-  let changed = self.refresh_hover_ext()
+  let changed = self.refresh_hover()
   if self.hovered_node.is_present() &&
     self.is_valid(self.hovered_node) &&
     self.is_slot_or_ancestor_hover_xform_driven(st, self.hovered_node.idx) {

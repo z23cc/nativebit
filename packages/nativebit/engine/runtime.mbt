@@ -260,22 +260,11 @@ fn Scene::set_focused(self : Scene, next : StableId, visible : Bool) -> Bool {
 /// snapshot (suppressing hover during active scroll inertia or OS native momentum).
 /// Never sets `DIRTY_VIEW` or `DIRTY_LAYOUT`; marks `DIRTY_PAINT` only if a visual state flips.
 pub fn Scene::refresh_hover(self : Scene) -> Bool {
-  self.hover_last_point(0U)
-}
-
-///|
-/// `barrier` is the flag of what stops a pointer without taking it: `ctrl_pointer_barrier` for a
-/// runtime, 0 for a host that draws with the plain encoder.
-fn Scene::hover_last_point(self : Scene, barrier : UInt32) -> Bool {
   if self.is_hover_suppressed() || !self.has_pointer_pos {
     return self.set_hovered(StableId::invalid())
   }
   match
-    self.hit_test_interactive_accepted(
-      self.last_pointer_x,
-      self.last_pointer_y,
-      barrier,
-    ) {
+    self.hit_test_interactive_accepted(self.last_pointer_x, self.last_pointer_y) {
     Some(e) =>
       if (e.control_flags & ctrl_disabled) == 0U && self.is_valid(e.id) {
         self.set_hovered(e.id)
@@ -656,8 +645,7 @@ pub fn Scene::hit_test_accepted(
   let y = @nb.sanitize_float(y_pt)
   // Signal asks for an action on both Down and Up. Hover and focus use the actual box.
   if require_action {
-    if self.down_target(x, y, false, ctrl_disabled | ctrl_pointer_barrier)
-      is Hit(e) {
+    if self.down_target(x, y, false) is Hit(e) {
       return e.id
     }
   } else {
@@ -677,7 +665,6 @@ fn Scene::down_target(
   x : Float,
   y : Float,
   focus : Bool,
-  block : UInt32,
 ) -> HitProbe {
   // Keep only the topmost inset hit and continue looking for an actual box.
   let mut fallback = Miss
@@ -689,7 +676,8 @@ fn Scene::down_target(
     if ancestor {
       parent = e.parent
     }
-    let blocked = (e.control_flags & block) != 0U
+    let blocked = (e.control_flags & (ctrl_disabled | ctrl_pointer_barrier)) !=
+      0U
     let target = if focus {
       (e.control_flags & ctrl_focusable) != 0U
     } else {
@@ -723,14 +711,17 @@ fn Scene::hit_test_interactive_accepted(
   self : Scene,
   x_pt : Float,
   y_pt : Float,
-  barrier : UInt32,
 ) -> AcceptedHitEntry? {
   let x = @nb.sanitize_float(x_pt)
   let y = @nb.sanitize_float(y_pt)
   for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
     let e = self.accepted_hits[i]
     let interactive = e.has_action ||
-      (e.control_flags & (ctrl_focusable | ctrl_disabled | barrier)) != 0U ||
+      (
+        e.control_flags &
+        (ctrl_focusable | ctrl_disabled | ctrl_pointer_barrier)
+      ) !=
+      0U ||
       e.has_style_deltas
     if !interactive {
       continue
@@ -754,18 +745,17 @@ pub fn Scene::apply_pointer(
   x_pt : Float,
   y_pt : Float,
 ) -> PointerOutcome {
-  self.route_pointer(seq_id, phase, x_pt, y_pt, 0U, false)
+  self.route_pointer(seq_id, phase, x_pt, y_pt, false)
 }
 
 ///|
-/// `apply_pointer` and `apply_pointer_ext`, with the flag of a barrier as in `hover_last_point`.
+/// `apply_pointer` and `apply_pointer_ext`.
 fn Scene::route_pointer(
   self : Scene,
   seq_id : UInt32,
   phase : PointerPhase,
   x_pt : Float,
   y_pt : Float,
-  barrier : UInt32,
   preserve_focus : Bool,
 ) -> PointerOutcome {
   let x = @nb.sanitize_float(x_pt)
@@ -777,9 +767,9 @@ fn Scene::route_pointer(
   }
   let outcome = match phase {
     Down => {
-      // 1. Focus target (independent of click target; Disabled blocks focus-through)
+      // 1. Focus target (independent of click target; Disabled or a barrier blocks focus-through)
       if !preserve_focus {
-        match self.down_target(x, y, true, ctrl_disabled | barrier) {
+        match self.down_target(x, y, true) {
           Hit(fe) =>
             if self.is_valid(fe.id) {
               let _ = self.set_focused(fe.id, false)
@@ -790,9 +780,8 @@ fn Scene::route_pointer(
           }
         }
       }
-      // 2. Click / capture target (skips style-only / focusable-only children; Disabled blocks)
-      match
-        self.down_target(x, y, false, ctrl_disabled | ctrl_pointer_barrier) {
+      // 2. Click / capture target (skips style-only / focusable-only children; the same two block)
+      match self.down_target(x, y, false) {
         BlockedDisabled => {
           self.clear_pointer_capture()
           let _ = self.set_hovered(StableId::invalid())
@@ -801,7 +790,7 @@ fn Scene::route_pointer(
         Hit(e) => self.capture_hit(e, seq_id, x, y)
         Miss =>
           // No clickable ancestor; allow ctrl_text_input or pure style-delta target to capture
-          match self.hit_test_interactive_accepted(x, y, barrier) {
+          match self.hit_test_interactive_accepted(x, y) {
             Some(se) if (se.control_flags & ctrl_disabled) == 0U &&
               (
                 (se.control_flags & ctrl_text_input) != 0U ||
@@ -830,7 +819,7 @@ fn Scene::route_pointer(
         NoOp
       }
   }
-  self.hover_last_point(barrier) |> ignore
+  self.refresh_hover() |> ignore
   outcome
 }
 
@@ -989,7 +978,7 @@ pub fn Scene::apply_scroll(
 ) -> Bool {
   if phase is Cancelled {
     self.settle_scroll(now_ns, phase, Ended, precise, false, 0.0, 0.0)
-    let _ = self.hover_last_point(0U)
+    let _ = self.refresh_hover()
     return false
   }
 
@@ -998,7 +987,7 @@ pub fn Scene::apply_scroll(
   self.settle_scroll(
     now_ns, phase, momentum_phase, precise, moved, dx_pt, dy_pt,
   )
-  let _ = self.hover_last_point(0U)
+  let _ = self.refresh_hover()
   moved
 }
 
@@ -1157,7 +1146,7 @@ pub fn Scene::tick_scroll_inertia(self : Scene, now_ns : UInt64) -> Bool {
   if !moved || !self.has_active_scroll_inertia() {
     self.inertia_target = StableId::invalid()
     self.flush_scroll_settled(target_slot)
-    let _ = self.hover_last_point(0U)
+    let _ = self.refresh_hover()
     false
   } else {
     true
@@ -1183,7 +1172,7 @@ pub fn Scene::on_submit_result(
     Accepted => {
       self.clear_dirty(dirty_paint | dirty_scroll)
       self.publish_accepted_snapshot(viewport_w_pt, viewport_h_pt)
-      let _ = self.hover_last_point(0U)
+      let _ = self.refresh_hover()
     }
     Retry => self.mark_dirty(dirty_paint)
     NeedFull =>

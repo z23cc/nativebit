@@ -1,9 +1,4 @@
 ///|
-fn Scene::refresh_hover_ext(self : Scene) -> Bool {
-  self.hover_last_point(ctrl_pointer_barrier)
-}
-
-///|
 /// Runtime-only pointer dispatcher. What a press captured stays as the frame of the press showed it
 /// from `Down` to `Up`, even across `Accepted` frames.
 /// Unreachable from `examples/web_preview.wasm`.
@@ -15,9 +10,7 @@ pub fn Scene::apply_pointer_ext(
   y_pt : Float,
   preserve_focus~ : Bool = false,
 ) -> PointerOutcome {
-  self.route_pointer(
-    seq_id, phase, x_pt, y_pt, ctrl_pointer_barrier, preserve_focus,
-  )
+  self.route_pointer(seq_id, phase, x_pt, y_pt, preserve_focus)
 }
 
 ///|
@@ -42,7 +35,7 @@ pub fn Scene::apply_scroll_ext(
 ) -> Bool {
   if phase is Cancelled {
     self.settle_scroll(now_ns, phase, Ended, precise, false, 0.0, 0.0)
-    let _ = self.refresh_hover_ext()
+    let _ = self.refresh_hover()
     return false
   }
 
@@ -66,7 +59,7 @@ pub fn Scene::apply_scroll_ext(
   self.settle_scroll(
     now_ns, phase, momentum_phase, precise, moved, dx_pt, dy_pt,
   )
-  let _ = self.refresh_hover_ext()
+  let _ = self.refresh_hover()
   moved
 }
 

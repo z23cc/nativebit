@@ -13,6 +13,7 @@ priv struct Fixture {
   replies : Map[Int32, @http.Offer]
   stops : Array[Int32]
   mut now : UInt64
+  mut sent : UInt64
 }
 
 ///|
@@ -51,7 +52,7 @@ fn fixture(disk? : @picture.Disk, loopback~ : Bool = false) -> Fixture {
     loopback~,
     limit=64,
   )
-  { driver, root, pictures, calls, replies, stops, now: 0UL, }
+  { driver, root, pictures, calls, replies, stops, now: 0UL, sent: 0UL, }
 }
 
 ///|

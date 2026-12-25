@@ -2,6 +2,8 @@
 package "z23cc/nativebit/picture"
 
 import {
+  "moonbitlang/core/debug",
+  "z23cc/nativebit/engine",
   "z23cc/nativebit/http",
   "z23cc/nativebit/signal",
   "z23cc/nativebit/streams",
@@ -25,10 +27,26 @@ pub(all) struct Entry {
 }
 
 type Pictures
+pub fn Pictures::measure(Self, String, (Result[@signal.ImageInfo, @engine.ImageError]) -> Unit) -> () -> Unit
 pub fn Pictures::new(@signal.SceneDriver, @signal.Scope, (@signal.Scope, @http.Call, (@streams.Update[@http.Part, @http.Progress, @http.Failure]) -> Unit) -> Result[() -> Unit, @http.Failure], disk? : Disk, limit? : Int32, loopback? : Bool, capacity? : Int32) -> Self
 pub fn Pictures::prefetch(Self, String) -> (() -> Unit)?
+pub fn Pictures::prefetch_then(Self, String, (Prefetched) -> Unit) -> () -> Unit
+pub fn Pictures::progress(Self, String) -> Received?
 pub fn Pictures::retry(Self, String) -> Unit
 pub fn Pictures::source(Self, String) -> @signal.ImageSource
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Prefetched {
+  Ready
+  Failed(String)
+  GivenUp
+}
+
+#derive(Eq, @debug.Debug)
+pub struct Received {
+  bytes : Int64
+  total : Int64?
+}
 
 // Type aliases
 

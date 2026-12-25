@@ -30,6 +30,7 @@ struct Pictures {
   loopback : Bool
   queue : Map[String, Job]
   schedule : () -> Unit
+  board : Board
 }
 
 ///|
@@ -65,6 +66,7 @@ pub fn Pictures::new(
     loopback,
     queue,
     schedule: () => if !timer.is_pending() { timer.start(16) },
+    board: Board::new(driver, owner),
   }
 }
 
@@ -96,6 +98,7 @@ pub fn Pictures::source(self : Pictures, url : String) -> @signal.ImageSource {
       return () => ()
     }
     let scope = self.owner.child()
+    let load = self.board.open(url, scope)
     scope.on_cleanup(() => {
       self.queue.remove(url)
       if self.owner.is_disposed() {
@@ -108,6 +111,10 @@ pub fn Pictures::source(self : Pictures, url : String) -> @signal.ImageSource {
     let start = () => {
       let finish = result => {
         if !scope.is_disposed() {
+          load.answer = match result {
+            Ok(_) => Ready
+            Err(message) => Failed(message)
+          }
           scope.dispose()
           done(result)
         }
@@ -117,7 +124,7 @@ pub fn Pictures::source(self : Pictures, url : String) -> @signal.ImageSource {
         if entry is Some(e) && age < max_age(e.control) {
           finish(Ok(e.data))
         } else {
-          self.fetch(scope, url, entry, 0, finish)
+          self.fetch(scope, load, url, entry, 0, finish)
         }
       }
       match self.disk {
@@ -155,6 +162,7 @@ fn max_age(control : String) -> Int32 {
 fn Pictures::fetch(
   self : Pictures,
   scope : @signal.Scope,
+  load : Load,
   url : String,
   cached : Entry?,
   attempt : Int32,
@@ -178,6 +186,7 @@ fn Pictures::fetch(
   )
   let mut status = 0
   let mut wildcard = false
+  let mut total : Int64? = None
   let fields : Map[String, String] = Map([])
   let data = @buffer.Buffer()
   let offer = fn(update : @http.Update) {
@@ -196,13 +205,25 @@ fn Pictures::fetch(
             value
           }
         }
+        if status == 200 {
+          total = if fields.contains("content-encoding") {
+            None
+          } else {
+            fields
+            .get("content-length")
+            .bind(n => Some(@string.parse_int64(n)) catch { _ => None })
+          }
+          self.board.arrived(load, 0, total)
+        }
       }
       Data(_, Chunk(chunk)) =>
         if status == 200 {
           data.write_bytesview(chunk[:])
+          self.board.arrived(load, data.length(), total)
         }
       Progress(_) => ()
       End(result) => {
+        self.board.rest(load)
         if attempt < 2 &&
           (
             status >= 500 ||
@@ -210,7 +231,7 @@ fn Pictures::fetch(
           ) {
           self.driver
           .timer(scope, () => {
-            self.fetch(scope, url, cached, attempt + 1, finish)
+            self.fetch(scope, load, url, cached, attempt + 1, finish)
           })
           .start(250 << attempt)
           return

@@ -80,11 +80,49 @@ let avatar = pictures.source(url)
 - 内存缓存未命中时才读磁盘。缓存位于 macOS 的 `~/Library/Caches`、Windows 的 `%LOCALAPPDATA%` 或 Linux 的 `$XDG_CACHE_HOME`（默认 `~/.cache`）下，子目录名为 `nb-应用标识.pictures`。默认 64 MiB（`budget`），按写入时间先淘汰最旧的文件。读写在后台排队，用地址哈希命名，临时文件写完再替换。校验失败会重新下载。
 - `max-age` 内可复用，`no-cache` 或过期后用 ETag 和 Last-Modified 请求验证，304 复用原图。`no-store` 或带 `Vary: *` 的响应不写入磁盘。加载器使用固定请求头，`Vary: Accept-Encoding` 等具名字段允许缓存。
 
+### 显示下载进度
+
+`pictures.progress(url)` 是响应式读取，返回 `Received?`，其中 `bytes` 是已收字节，`total` 是总字节。
+
+```moonbit
+let got = () => pictures.progress(photo_url)
+ui.progress(
+  sc, parent, 21UL, "下载照片",
+  () => match got() {
+    Some({ bytes, total: Some(total) }) => (bytes.to_double() / total.to_double()).to_float()
+    _ => 0.0
+  },
+  indeterminate=() => !(got() is Some({ total: Some(_), .. })),
+)
+```
+
+- 服务器接受请求后才有值。排队、等待应答、两次重试之间、从内存或磁盘读取时都是 `None`，收完或取消后立刻变回 `None`。重试从 0 开始计。
+- 服务器没有给出长度，或响应经过压缩时，`total` 是 `None`。
+- 数值最多每 100 毫秒通知一次。同一网址的所有节点读到同一个值。一个窗口用一个加载器，另一个加载器的下载不计入。
+
 ### 提前加载下一页
 
 `pictures.prefetch(url)` 返回 `Some(cancel)`，按需调用 `cancel()` 放弃这次预取。只取文件字节，显示时才解码。与 `pictures.source(url)` 共用内存、磁盘和同一请求，可见节点优先。已缓存时取消无效果，多个调用方中只有最后一个离开才会取消下载。窗口作用域销毁时一并停止。
 
-不接受的网址、已销毁的窗口或排队数已达到 32 且需要新排队的请求返回 `None`。可见节点不受这个排队限制。仅适用于普通网址图片，网页的 `ui.web_image` 使用浏览器自己的缓存。
+要知道结果时改用 `pictures.prefetch_then(url, done)`。`done` 只调用一次，不在调用当时，而在窗口之后的一轮里，收到以下之一：
+
+| 结果 | 含义 |
+|---|---|
+| `Ready` | 文件已在缓存里，包括本来就有和加入他人请求的情况 |
+| `Failed(reason)` | 下载失败、网址不被接受、排队已满，或这张图之前已经失败，要先调用 `retry`。`reason` 与 `ImageError::NotLoaded` 的文字相同，如 `HTTP 404` |
+| `GivenUp` | 调用了返回的取消函数，窗口关闭，或图片被 `retry`、`remove` 重新开始 |
+
+下面的规则针对 `prefetch`。不接受的网址、已销毁的窗口或排队数已达到 32 且需要新排队的请求返回 `None`。可见节点不受这个排队限制。仅适用于普通网址图片，网页的 `ui.web_image` 使用浏览器自己的缓存。
+
+### 只要尺寸
+
+`pictures.measure(url, done)` 不显示图片也能得到它转正后的尺寸，回调收到 `Ok(ImageInfo)` 或 `Err(ImageError)`。它与显示用的是同一次请求和同一份缓存，之后显示这张图不会再下载。返回的函数用于取消，取消或窗口关闭后不再回调。
+
+```moonbit
+pictures.measure(photo_url, size => if size is Ok(info) { ratio.set(info.width_px, info.height_px) })
+```
+
+文件会完整下载。只读文件头就停止会让缓存里没有可用的文件，显示时还要重新请求。文件头说不出尺寸的图片（SVG、带 EXIF 的 PNG 和 WebP 等）由解码器给出。
 
 ## 什么时候加载和解码
 

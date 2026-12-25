@@ -291,6 +291,7 @@ REQUIRED = {
     *(f"packages/nativebit/widgets/editor_{name}.mbt" for name in ("model", "view", "highlight", "search",
         "assist", "assist_diagnostics", "assist_moonbit", "fold", "multi", "tools")),
     "packages/nativebit/picture/moon.pkg", "packages/nativebit/picture/picture.mbt",
+    "packages/nativebit/picture/load.mbt",
     "packages/nativebit/platform/desktop_picture/moon.pkg",
     "packages/nativebit/platform/desktop_picture/disk.mbt",
     "packages/nativebit/platform/desktop_picture/cache.c",

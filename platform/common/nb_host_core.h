@@ -1,8 +1,8 @@
 #ifndef NATIVEBIT_HOST_CORE_H
 #define NATIVEBIT_HOST_CORE_H
 
-// Minimal cross-platform C host boundary (`docs/phase4-spec.md` §2.2).
-// Only declares APIs verified or required across native hosts (macOS, Windows, iOS).
+// C functions that more than one native host has with one signature (`docs/phase4-spec.md` §2.2).
+// The last section is for desktop shells only; iOS has none of it.
 // Borrowed packet/string buffers passed from MoonBit are valid strictly for the duration of the call.
 
 #include "nb_wire.h"
@@ -420,7 +420,8 @@ void nb_host_window_set_unified_titlebar(int64_t window_handle, int32_t enabled)
 int32_t nb_host_app_confirm_quit(int64_t app_handle, uint64_t quit_token);
 int32_t nb_host_app_cancel_quit(int64_t app_handle, uint64_t quit_token);
 
-// Menu bar, context popup and non-blocking file dialogs.
+// Menu bar and context popup of macOS. Windows has no NB_SHELLCAP_NATIVE_MENUBAR and returns 0,
+// Linux leaves them out. There the app draws its own menu.
 int32_t nb_host_menu_set(
     int64_t window_handle,
     const uint8_t *menu_bytes,
@@ -432,6 +433,7 @@ int32_t nb_host_menu_popup(
     float x_pt,
     float y_pt,
     uint32_t trigger_seq_id);
+// File dialogs that do not block, completed by NB_HOST_CMD_DIALOG_COMPLETED.
 uint64_t nb_host_dialog_begin(
     int64_t app_handle,
     int64_t window_handle,

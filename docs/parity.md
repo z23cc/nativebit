@@ -182,6 +182,7 @@
 | 图片对比 | 有 | [`compare_view`](images.md#图片对比) 支持并排、拖动分隔线和调节叠加透明度 |
 | 视频控制条 | 有 | [`video_controls`](video.md#视频控制条) 支持播放、定位、缓冲进度、音量、倍速和可选全屏 |
 | 外部 GPU 帧 | 有 | [`Ui::frames`](video.md#外部帧) 复用视频表面。macOS 接 IOSurface 或 CVPixelBuffer，Windows 接共享 D3D11 纹理，Web 接 VideoFrame 或 ImageBitmap，Linux 只接同上下文的 GLES 3.1 纹理 |
+| 共享屏幕 | 有 | [`watch_screen`](video.md#共享屏幕) 从系统选择器取得窗口或屏幕，以 `FrameSource` 显示，支持停止、调整尺寸、光标和帧率选项 |
 | 摄像头 | 有 | [`watch_camera`](video.md#摄像头) 列举和监听设备，显式请求权限，视频帧交给 Ui::frames。支持 macOS、Windows、Linux 和 Web |
 | Host view | 有 | [HostViews::host_view](host-views.md) 可嵌入 macOS 的 NSView、Windows 10 及以上的分层子窗口、Linux 的 GTK 控件和 Web 的 DOM 元素。菜单和弹层绘制在上方。视图重叠时下层显示占位 |
 | Web view | 有 | [WebPage](web-page.md) 支持 macOS WKWebView、Windows WebView2、Linux WebKitGTK 6.0 和浏览器沙箱 iframe，见目录第 310 页。可关闭页面脚本。三个桌面端都可接收[下载](web-page.md#下载)、轻扫后退、[带请求头加载](web-page.md#加载时带上请求头)，并[在页面里运行脚本](web-page.md#在页面里运行脚本)取回 JSON。浏览器只能批准首地址，消息通道目前仅在 macOS 提供 |

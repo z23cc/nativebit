@@ -10,6 +10,17 @@
 
 调用 `cam.stop()` 或卸载作用域即停止。默认隐藏也停止，恢复后要重新调用 open。macOS 检查窗口不可见、最小化、应用隐藏或切到同组别的标签页，Windows 检查 IsWindowVisible 为假或 IsIconic，Web 检查 document.hidden。遮挡和失焦本身不会停止通话。传 `stop_when_hidden=false` 可在隐藏时继续采集。当前 TransformStyle 将负缩放钳到 0.001，不支持镜像。
 
+## 共享屏幕
+
+桌面端用 `let share = driver.watch_screen(sc, @video.native_screen())`。Web 端与摄像头共用 `connectCamera(context, video)` 和 `connectVideo(context)`，传 `@web.web_screen()`，无需摄像头权限。挂载和快照不请求授权。在用户点击回调中调用 `share.pick(longest_side=1920, fps=30, cursor=true)`（示例为默认值）。每次都由系统选择屏幕或窗口，不保存选择，不采集声音。长边范围 1 到 16384，目标帧率范围 1 到 1000。
+
+用 `ui.frames(sc, parent, () => share.frames(), alt="屏幕共享", layout~)` 显示。`share.state()` 复用 `CameraState`。选择时为 `Requesting`，等待首帧为 `Starting`，`Live(w,h,fps)` 给出输出尺寸和协商或目标帧率。改变尺寸会替换帧源。取消或拒绝为 `Denied`，缺少支持为 `Unsupported`。应用隐藏时仍可共享，调用 `share.stop()`、卸载作用域、系统结束共享或来源关闭均停止出帧。系统停止通常为 `Stopped`，来源丢失也可能为 `DeviceLost`。
+
+- macOS 14 起用 ScreenCaptureKit 的系统选择器。同一时间只支持一个会话，其他请求返回 `Busy`。有 `ExcludeFromCapture(true)` 窗口时只开放单窗口选择并排除这些窗口。共享期间新保护窗口会在下一帧停止共享。
+- Windows 使用 GraphicsCapturePicker 和 Windows.Graphics.Capture，需要支持光标控制的系统，遵循窗口的系统捕获排除设置。
+- Linux 使用 ScreenCast 门户、PipeWire 和 GStreamer 的 pipewiresrc。没有授权不会直接连接设备。
+- Web 使用安全上下文中的 `getDisplayMedia`，浏览器也可能提供标签页。光标选项是否生效由浏览器决定。Linux 和 Web 的窗口设置不支持 `ExcludeFromCapture`。
+
 ## 外部帧
 
 `ui.frames(sc, parent, () => Some(source), alt="预览", layout~, fit=Contain)` 返回节点和状态读取函数。把固定像素尺寸的来源放在作用域里，换尺寸或设备后重建来源。首帧前为 `Empty`，成功后为 `Showing`。尺寸越界、宿主不支持或设备丢失分别为 `InvalidSize`、`Unsupported`、`DeviceLost`。没有新帧时保留上一帧，不轮询。提交只更新绘制。外部帧应为正向、不透明的 sRGB 图像。与播放器共用 GPU 表面，允许 GPU 内复制，NativeBit 不读回像素。

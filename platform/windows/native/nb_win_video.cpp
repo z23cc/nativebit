@@ -482,9 +482,9 @@ extern "C" int32_t nb_stills_poll(int64_t h, double *out) {
     v->in_flight = 0;
   }
   if (!(now[0] > 0 && now[1] > 0)) return 5;
-  const double scale = std::min(1.0, s->side / std::max(now[0], now[1]));
-  s->w = std::max(1u, static_cast<UINT>(std::lround(now[0] * scale)));
-  s->h = std::max(1u, static_cast<UINT>(std::lround(now[1] * scale)));
+  const double scale = (std::min)(1.0, s->side / (std::max)(now[0], now[1]));
+  s->w = (std::max)(1u, static_cast<UINT>(std::lround(now[0] * scale)));
+  s->h = (std::max)(1u, static_cast<UINT>(std::lround(now[1] * scale)));
   if (const int failed = s->draw()) return failed;
   v->shown = v->pts;
   v->frame = false;

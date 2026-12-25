@@ -158,7 +158,7 @@
 | Progress | 有 | `progress` 和 `progress_circle` 用 `indeterminate` 切换未知进度，此时读屏不报百分比。圆环可加居中文字。`spinner` 无名称时仅作装饰。传入 `motion` 才播放动画，减少动态效果时静止 |
 | Plot、Charts | 有 | [图表](charts.md)支持组合图形、双轴、键盘、提示、受控图例、框选、联动缩放、SVG 和 PNG 导出及 GeoJSON 分区地图，见目录第 302 页 |
 | Image、GIF | 有 | `Ui::image` 支持 PNG、JPEG、WebP、GIF、SVG，APNG 和 WebP 可播放动画。AVIF、JPEG XL 按系统能力显示首帧，穷举 `ImageFormat` 时补上 `Avif`、`Jxl`。支持像素画放大，按需解码、按预算缓存，可[调整亮度、对比度和灰度](images.md#图片调色)。网址图片可读[下载进度](images.md#显示下载进度)、预取结果和[尺寸](images.md#只要尺寸)。选出的照片可在上传前[缩小并去掉附加信息](images.md#选照片缩小上传)。`Ui::web_image` 用 img 显示未开放跨域读取的网页图片，桌面走网址加载。Windows 的 WebP 依赖系统解码器，见[图片与画布](images.md) |
-| 图表入场 | 有 | 传 `motion` 后标记按一条 600 ms 计时画入：线从起点展开、柱从基线长出、扇形绕中心扫过；`Frame::draw_at` 用同一进度。减少动态效果时直接完成，`appear_key` 已播过的图再次挂载不重播（`chart_replay` 可重置） |
+| 图表入场 | 有 | 传 `motion` 后标记按一条 600 ms 缓出计时（按帧时钟）画入：线从起点展开、柱从基线长出、点与格从中心长出、扇形绕中心扫过，标签同进度淡入；`Frame::draw_at` 用同一进度。减少动态效果时直接完成；应用以 `AppearScope` 保存已播的 `appear_key`，同一作用域再次挂载不重播 |
 | 广色域与 HDR | 部分 | [wide](images.md#广色域窗口) 提供 P3、线性浮点表面和显示器读数。Mac、Windows 可请求 HDR，Web 只输出 SDR，Linux 只输出 sRGB |
 | OpenEXR | 部分 | [纯 MoonBit 解码](images.md#openexr)支持分片、取消和读取线性像素。[查看器](images.md#在查看器中比较曝光)支持曝光、三条曲线和指针原值，限单部件、非深度、全采样 RGB 或 Y，可带 A |
 | Canvas | 有 | `Ui::canvas` 按设备像素自绘，`graphics.drawing` 按点绘制。支持[文字测量与绘制、描边命中测试](vector.md#画布文字)，文字需要宿主提供轮廓 |

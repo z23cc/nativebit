@@ -11,6 +11,7 @@ fn charts_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
   let integer = (x : Double) => x.to_int().to_string()
   let readout = (i : Int32) => days[i] + " · " + integer(visits[i]) + " visits"
   let show = sc.signal(true)
+  let appear = @charts.AppearScope::new()
   d.section(
     sc,
     page,
@@ -48,6 +49,7 @@ fn charts_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit 
         key=3021UL,
         height=192,
         motion=ui.driver.surface_ext(),
+        appear_scope=appear,
         appear_key="visits-week",
       )
       |> ignore

@@ -407,65 +407,78 @@ fn interaction(
 }
 
 ///|
-/// Keys of charts that have drawn in during this run of the app. A chart
-/// that a list mounts again with the same `appear_key` does not play again.
-let drawn_in : Map[String, Bool] = Map([])
-
-///|
-/// Whether a chart with this appear key has already drawn in.
-pub fn chart_drawn_in(key : String) -> Bool {
-  drawn_in.get(key) == Some(true)
+/// The charts that have drawn in, as one opaque value the app makes
+/// once and hands to every chart it mounts. A chart that a list mounts
+/// again with the same key in the same scope does not play again; two
+/// windows with two scopes share nothing.
+pub struct AppearScope {
+  seen : Map[String, Bool]
 }
 
 ///|
-/// Forget that a chart with this appear key drew in, so the next mount
-/// with `motion` plays again.
-pub fn chart_replay(key : String) -> Unit {
-  drawn_in.remove(key) |> ignore
+pub fn AppearScope::new() -> AppearScope {
+  { seen: Map([]), }
 }
 
 ///|
-/// The draw-in progress after `elapsed_ms`: linear over 600 ms, done at
-/// once under reduced motion. Negative and NaN elapsed count as zero.
-pub fn appear_progress(elapsed_ms : Int32, reduced_motion : Bool) -> Double {
+fn AppearScope::played(self : AppearScope, key : String) -> Bool {
+  self.seen.get(key) == Some(true)
+}
+
+///|
+fn AppearScope::mark(self : AppearScope, key : String) -> Unit {
+  self.seen[key] = true
+}
+
+///|
+/// The draw-in progress after `elapsed_ms`: ease-out over 600 ms, done
+/// at once under reduced motion. Negative elapsed counts as zero.
+fn appear_progress(elapsed_ms : Int32, reduced_motion : Bool) -> Double {
   if reduced_motion || elapsed_ms >= 600 {
     1.0
   } else if elapsed_ms <= 0 {
     0.0
   } else {
-    elapsed_ms.to_double() / 600.0
+    let x = elapsed_ms.to_double() / 600.0
+    1.0 - (1.0 - x) * (1.0 - x) * (1.0 - x)
   }
 }
 
 ///|
 /// One appear timing for the whole chart: the timer only advances the
-/// shared progress that `Frame::draw_at` reads. Reduced motion, and a key
-/// that already played, finish at once without a timer.
+/// shared progress that `Frame::draw_at` reads, by the frame clock, so a
+/// slow frame makes bigger steps, not a longer animation. Reduced
+/// motion, and a key that already played in `scope`, finish at once.
 fn appear(
   ui : @widgets.Ui,
   sc : @signal.Scope,
   progress : @signal.Signal[Double],
   motion : @signal.WorkbenchExt,
-  appear_key : String?,
+  scope : AppearScope?,
+  key : String?,
 ) -> Unit {
-  let played = appear_key is Some(k) && chart_drawn_in(k)
+  let played = match (scope, key) {
+    (Some(s), Some(k)) => s.played(k)
+    _ => false
+  }
   if played || motion.reduced_motion() {
     progress.set(1.0)
-    if appear_key is Some(k) {
-      drawn_in[k] = true
+    match (scope, key) {
+      (Some(s), Some(k)) => s.mark(k)
+      _ => ()
     }
     return
   }
-  let elapsed = sc.signal(0)
+  let start = motion.now_ns()
   let mut timer : @signal.Timer? = None
   let t = ui.driver.timer(sc, () => {
-    let next = elapsed.peek() + 16
-    elapsed.set(next)
-    let v = appear_progress(next, motion.reduced_motion())
+    let elapsed = ((motion.now_ns() - start) / 1_000_000UL).to_int()
+    let v = appear_progress(elapsed, motion.reduced_motion())
     progress.set(v)
     if v >= 1.0 {
-      if appear_key is Some(k) {
-        drawn_in[k] = true
+      match (scope, key) {
+        (Some(s), Some(k)) => s.mark(k)
+        _ => ()
       }
     } else if timer is Some(more) {
       more.start(16)
@@ -492,6 +505,7 @@ pub fn chart(
   interactive~ : Bool = true,
   on_hover~ : (Selection?) -> Unit = _ => (),
   motion? : @signal.WorkbenchExt,
+  appear_scope? : AppearScope,
   appear_key? : String,
   on_frame? : (Frame?) -> Unit,
   domain? : () -> (Double, Double)?,
@@ -556,11 +570,12 @@ pub fn chart(
         () => if entry.get() is Some(c) { c.text } else { "" },
         size=11,
         color=p => {
-          if entry.get() is Some(c) {
+          let ink = if entry.get() is Some(c) {
             c.ink.unwrap_or(p.text_primary)
           } else {
             p.text_primary
           }
+          ink.with_opacity(Float::from_double(progress.get()))
         },
       )
       label.bind_layout(() => {
@@ -619,7 +634,7 @@ pub fn chart(
     interaction(ui, sc, node, model, enabled, on_hover, on_domain)
   }
   if motion is Some(ext) {
-    appear(ui, sc, progress, ext, appear_key)
+    appear(ui, sc, progress, ext, appear_scope, appear_key)
   }
   node
 }

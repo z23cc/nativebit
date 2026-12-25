@@ -12,8 +12,6 @@ import {
 }
 
 // Values
-pub fn appear_progress(Int32, Bool) -> Double
-
 pub fn arc(Double, Double, hole? : Double, color? : (Int32) -> @nativebit.Color) -> Mark
 
 pub fn area((Int32) -> Double?, x? : (Int32) -> Double?, base? : (Int32) -> Double?, color? : (Int32) -> @nativebit.Color, curve? : Curve, secondary? : Bool) -> Mark
@@ -32,11 +30,7 @@ pub fn categorical(Int32, dark? : Bool) -> @nativebit.Color
 
 pub fn cell((Int32) -> Double?, x? : (Int32) -> Double?, color? : (Int32) -> @nativebit.Color, radius? : (Int32) -> Double?) -> Mark
 
-pub fn chart(@widgets.Ui, @signal.Scope, @signal.NodeHandle, () -> Plot, alt~ : String, key? : UInt64, height? : Float, layout? : @engine.LayoutStyle, enabled? : () -> Bool, interactive? : Bool, on_hover? : (Selection?) -> Unit, motion? : @signal.WorkbenchExt, appear_key? : String, on_frame? : (Frame?) -> Unit, domain? : () -> (Double, Double)?, on_domain? : ((Double, Double)?) -> Unit) -> @signal.NodeHandle
-
-pub fn chart_drawn_in(String) -> Bool
-
-pub fn chart_replay(String) -> Unit
+pub fn chart(@widgets.Ui, @signal.Scope, @signal.NodeHandle, () -> Plot, alt~ : String, key? : UInt64, height? : Float, layout? : @engine.LayoutStyle, enabled? : () -> Bool, interactive? : Bool, on_hover? : (Selection?) -> Unit, motion? : @signal.WorkbenchExt, appear_scope? : AppearScope, appear_key? : String, on_frame? : (Frame?) -> Unit, domain? : () -> (Double, Double)?, on_domain? : ((Double, Double)?) -> Unit) -> @signal.NodeHandle
 
 pub fn dot((Int32) -> Double?, x? : (Int32) -> Double?, color? : (Int32) -> @nativebit.Color, radius? : (Int32) -> Double?, secondary? : Bool) -> Mark
 
@@ -91,6 +85,11 @@ pub suberror MapError {
 }
 
 // Types and methods
+pub struct AppearScope {
+  seen : Map[String, Bool]
+}
+pub fn AppearScope::new() -> Self
+
 pub struct Axis {
   scale : Scale
   lo : Double

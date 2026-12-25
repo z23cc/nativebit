@@ -585,7 +585,7 @@ pub fn Plot::frame(
         Dot => {
           let dot = @vector.Path::new()
           dot.circle(x, y, v.r)
-          f.shape(dot, color)
+          f.shape(dot, color, reveal=GrowCenter, anchor=x, anchor2=y)
           hit = { ..hit, target: Nearest, w: v.r * 2, h: v.r * 2, }
         }
         Rule => {
@@ -654,7 +654,7 @@ pub fn Plot::frame(
               f.shape(rect, color, reveal=FromBaseY, anchor=base)
             }
           } else {
-            f.shape(rect, color)
+            f.shape(rect, color, reveal=GrowCenter, anchor=hit.x, anchor2=hit.y)
           }
         }
         _ => ()

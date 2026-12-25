@@ -1680,6 +1680,7 @@ pub fn WorkbenchExt::last_accepted(Self) -> (FixedArray[Byte], FixedArray[Byte]?
 pub fn WorkbenchExt::loop_fill_phase(Self, NodeHandle, from~ : Double, to~ : Double, period_ms~ : UInt64) -> Bool
 pub fn WorkbenchExt::motion_value(Self, Scope, Double) -> MotionValue?
 pub fn WorkbenchExt::new(SceneDriver, host_caps? : UInt32, clock? : () -> UInt64, metrics_gen? : () -> UInt32, icon_port? : &@engine.IconPort) -> Self
+pub fn WorkbenchExt::now_ns(Self) -> UInt64
 pub fn WorkbenchExt::on_missing_glyphs(Self, NodeHandle, (String) -> Unit) -> Result[Unit, @engine.FontError]
 pub fn WorkbenchExt::part_count(Self) -> Int32
 pub fn[S : @engine.SurfacePort] WorkbenchExt::poll_surfaces(Self, S) -> Bool

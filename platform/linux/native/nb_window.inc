@@ -146,7 +146,7 @@ struct Window : Presenter {
   void syncPeers();
   void queueAction(GtkWidget *,uint32_t,const std::string &value={});
   Ime ime{};
-  std::vector<float> drag,controls;
+  std::vector<float> drag,controls,edges;
   GtkWidget *caption[2]{};
   unsigned announced=0;
   uint32_t id, generation = 1;
@@ -161,6 +161,10 @@ struct Window : Presenter {
   double zoom=1;
   void releasePointer();
   float mouseX = 0, mouseY = 0;
+  // Text that comes in hides the pointer until it moves.
+  int cursor = 0;
+  bool typing = false;
+  void hidePointer(bool);
   std::set<guint> pressed;
   void listen();
   void process(const Key &);
@@ -256,6 +260,7 @@ struct Window : Presenter {
       win->resize();
     }),this);
     ime.attach(GTK_WIDGET(area),app->ledger,id);
+    ime.typed=[this]{ hidePointer(true); };
     listen();
     gtk_widget_realize(GTK_WIDGET(shell));
     auto surface = gtk_native_get_surface(GTK_NATIVE(shell));
@@ -283,6 +288,13 @@ Window *window(int64_t handle) { return reinterpret_cast<Window *>(handle); }
 #include "nb_shell.inc"
 #include "nb_views.inc"
 void Window::releasePointer() { if (capture.area==GTK_WIDGET(area)) capture.release(); }
+void Window::hidePointer(bool on) {
+  if (typing==on) return;
+  typing=on;
+  if (!on) nb_host_window_set_cursor(reinterpret_cast<int64_t>(this),cursor);
+  else if (!capture.granted || capture.area!=GTK_WIDGET(area))
+    gtk_widget_set_cursor_from_name(GTK_WIDGET(area),"none");
+}
 
 int64_t nb_host_window_create_ex(int64_t handle, uint32_t role, uint32_t policy, uint32_t owner,
                                  const uint8_t *name, int n, int w, int h) {
@@ -374,8 +386,10 @@ int32_t nb_host_window_submit(int64_t handle, const uint8_t *base, int n) {
 void nb_host_window_set_cursor(int64_t handle, int kind) {
   static const char *names[] = {"default","text","pointer","crosshair","grab","grabbing","ew-resize",
     "ns-resize","nwse-resize","nesw-resize","col-resize","row-resize","not-allowed","copy","alias","context-menu"};
-  if (capture.granted && capture.area==GTK_WIDGET(window(handle)->area)) return;
-  gtk_widget_set_cursor_from_name(GTK_WIDGET(window(handle)->area), names[kind >= 0 && kind < 16 ? kind : 0]);
+  auto w=window(handle);
+  w->cursor=kind;
+  if (w->typing || (capture.granted && capture.area==GTK_WIDGET(w->area))) return;
+  gtk_widget_set_cursor_from_name(GTK_WIDGET(w->area), names[kind >= 0 && kind < 16 ? kind : 0]);
 }
 
 int32_t nb_host_window_op(int64_t handle, uint32_t id, int op, double *v, const uint16_t *name, int n) {
@@ -492,6 +506,21 @@ int32_t nb_host_window_op(int64_t handle, uint32_t id, int op, double *v, const 
       if (!xdisplay(win)) return 0;
       gdk_x11_surface_set_skip_taskbar_hint(native(win),v[0]==0);
       break;
+    case 17: {
+      if (!(v[0]>=1 && v[1]>=1 && v[0]<=1e6 && v[1]<=1e6) || gtk_window_is_fullscreen(shell) ||
+          gtk_window_is_maximized(shell) ||
+          (gdk_toplevel_get_state(GDK_TOPLEVEL(native(win))) & GDK_TOPLEVEL_STATE_MINIMIZED)) return 0;
+      auto area=GTK_WIDGET(win->area);
+      int w=std::ceil(v[0]), h=std::ceil(v[1]);
+      if (win->initial) {
+        gtk_widget_set_size_request(area,std::max(w,win->minW),std::max(h,win->minH));
+        break;
+      }
+      // A title bar that GTK draws is part of the default size.
+      gtk_window_set_default_size(shell,w+gtk_widget_get_width(GTK_WIDGET(shell))-gtk_widget_get_width(area),
+                                  h+gtk_widget_get_height(GTK_WIDGET(shell))-gtk_widget_get_height(area));
+      break;
+    }
     case 22: return material(win,v);
     case 23: return capture.change(win,uint32_t(v[0]),v[1]!=0);
     case 10: (v[0] ? gtk_window_maximize : gtk_window_unmaximize)(shell); break;

@@ -86,6 +86,11 @@ void nb_win_set_controls(int64_t h,uint32_t gen,const float *rs,int n) {
   w->controls.clear();
   if (w->generation==gen && rs && n>0) w->controls.assign(rs,rs+5*n);
 }
+void nb_win_set_resize_regions(int64_t h,uint32_t gen,const float *rs,int n) {
+  auto w=window(h);
+  w->edges.clear();
+  if (w->generation==gen && rs && n>0) w->edges.assign(rs,rs+5*n);
+}
 void nb_host_window_set_drag_rects(int64_t handle,uint32_t gen,const float *rs,int n) {
   auto w=window(handle);
   w->drag.clear();

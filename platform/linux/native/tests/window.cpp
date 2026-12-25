@@ -198,7 +198,18 @@ static void input(int64_t app, int64_t win, GtkWindow *top) {
     assert((words[0]&65535)==3 && words[4]==105 && words[5]==i<<16 && words[7]==0);
   }
   g_object_unref(controllers);
+  auto cursor=[&] {
+    auto c=gtk_widget_get_cursor(area);
+    return std::string(c ? gdk_cursor_get_name(c) : "");
+  };
+  assert(cursor()!="none");
   ime(app,win,keys);
+  nb_host_window_set_cursor(win,1);
+  g_signal_emit_by_name(motion,"motion",16.,18.);
+  assert(cursor()=="none");
+  g_signal_emit_by_name(motion,"motion",17.,18.);
+  assert(cursor()=="text");
+  drain();
   transfers(app,win,keys);
   auto display=gdk_display_get_default();
   if (GDK_IS_X11_DISPLAY(display)) {
@@ -278,6 +289,7 @@ static void input(int64_t app, int64_t win, GtkWindow *top) {
 
 extern "C" void nb_host_window_set_drag_rects(int64_t,uint32_t,const float *,int);
 extern "C" void nb_win_set_controls(int64_t,uint32_t,const float *,int);
+extern "C" void nb_win_set_resize_regions(int64_t,uint32_t,const float *,int);
 
 static void captionClicks() {
   auto app=nb_host_app_create();
@@ -285,8 +297,45 @@ static void captionClicks() {
   auto top=GTK_WINDOW(g_list_model_get_item(gtk_window_get_toplevels(),0));
   auto d=gdk_x11_display_get_xdisplay(gdk_display_get_default());
   nb_host_window_set_unified_titlebar(window,1);
+  double fit[14]={420,260};
+  assert(nb_host_window_op(app,nb_host_window_id(window),17,fit,nullptr,0));
   nb_host_window_show(window);
   until([&]{ return gtk_window_is_active(top) && gtk_widget_get_width(GTK_WIDGET(top))>0; });
+  int px[2];
+  float scale;
+  until([&]{ return nb_host_window_get_metrics(window,px,&scale) && px[0]==840 && px[1]==520; });
+  auto wait=[] {
+    auto end=g_get_monotonic_time()+400000;
+    until([&]{return g_get_monotonic_time()>end;});
+  };
+  auto drag=[&](bool resizable) {
+    int x,y;
+    Window other;
+    XTranslateCoordinates(d,gdk_x11_surface_get_xid(gtk_native_get_surface(GTK_NATIVE(top))),
+                          DefaultRootWindow(d),0,0,&x,&y,&other);
+    nb_host_window_get_metrics(window,px,&scale);
+    float side[]={px[0]/scale-6,0,6,px[1]/scale,11};
+    gtk_window_set_resizable(top,resizable);
+    nb_win_set_resize_regions(window,nb_host_window_metrics_gen(window),side,1);
+    int right=x+px[0]-4;
+    XTestFakeMotionEvent(d,-1,right,y+200,0);
+    XTestFakeButtonEvent(d,1,True,25);
+    XFlush(d);
+    wait();
+    for (int i=1;i<=5;++i) XTestFakeMotionEvent(d,-1,right+12*i,y+200,20);
+    XTestFakeButtonEvent(d,1,False,25);
+    XFlush(d);
+    wait();
+    nb_host_window_get_metrics(window,px,&scale);
+    fprintf(stderr,"edge resizable %d width %d height %d\n",resizable,px[0],px[1]);
+  };
+  drag(true);
+  assert(px[0]>=880 && px[0]<=920 && px[1]==520);
+  int was=px[0];
+  drag(false);
+  assert(px[0]==was && px[1]==520);
+  gtk_window_set_resizable(top,TRUE);
+  nb_win_set_resize_regions(window,nb_host_window_metrics_gen(window),nullptr,0);
   auto settings=gtk_settings_get_default();
   g_object_set(settings,"gtk-titlebar-double-click","toggle-maximize",
     "gtk-titlebar-middle-click","toggle-maximize","gtk-titlebar-right-click","toggle-maximize",nullptr);
@@ -305,8 +354,7 @@ static void captionClicks() {
       XTestFakeButtonEvent(d,button,False,25);
     }
     XFlush(d);
-    auto end=g_get_monotonic_time()+400000;
-    until([&]{return g_get_monotonic_time()>end;});
+    wait();
     fprintf(stderr,"click %d control %d maximized %d\n",button,control,gtk_window_is_maximized(top));
     assert(gtk_window_is_maximized(top)==maximize);
   };
@@ -490,10 +538,13 @@ int main(int argc,char **argv) {
   assert(nb_host_effect_state(app,fx,nullptr,0)==1);
   nb_host_effect_close(app,fx);
   auto gen = nb_host_window_metrics_gen(window);
-  gtk_window_set_default_size(top,420,280);
+  double fit[14]={0,280};
+  assert(!nb_host_window_op(app,id,17,fit,nullptr,0));
+  fit[0]=419.5;
+  assert(nb_host_window_op(app,id,17,fit,nullptr,0));
   until([&]{ return nb_host_window_metrics_gen(window)>gen; });
   assert(submit()==NB_SUBMIT_NEED_FULL);
-  assert(nb_host_window_get_metrics(window,px,&scale));
+  assert(nb_host_window_get_metrics(window,px,&scale) && px[0]==420*scale && px[1]==280*scale);
   h.viewport_w_px=px[0];
   h.viewport_h_px=px[1];
   frame.q.fill_rgba=0xff00ff00;

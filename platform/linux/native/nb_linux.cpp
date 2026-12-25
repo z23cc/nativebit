@@ -25,6 +25,7 @@
 #include <langinfo.h>
 #include <libsecret/secret.h>
 #include <deque>
+#include <functional>
 #include <atomic>
 #include <dlfcn.h>
 #include <mutex>

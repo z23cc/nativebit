@@ -41,6 +41,7 @@ struct Ime {
   int anchor=0, caret=0, mark=-1, length=0;
   std::map<uint64_t,Spill> spills;
   const Key *current = nullptr;
+  std::function<void()> typed;
 
   void reset() {
     resetting=true;
@@ -84,6 +85,7 @@ struct Ime {
 
   void edit(Units value, int cursor=-1, int start=-1, int count=0, Words clauses={}) {
     if (!enabled || resetting) return;
+    if (!value.empty() && typed) typed();
     bool composing = cursor>=0;
     int a = start>=0 ? start : mark>=0 ? mark : anchor;
     int b = start>=0 ? start+count : mark>=0 ? mark+length : caret;

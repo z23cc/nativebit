@@ -139,6 +139,20 @@ void Window::listenPointer(GtkWidget *widget) {
     translate(c,x,y);
     if (down && event) copyInput=true;
     if (down && event && gtk_event_controller_get_widget(c)==GTK_WIDGET(w->area)) {
+      for (size_t i=0;b==1 && i<w->edges.size();i+=5) {
+        auto r=w->edges.data()+i;
+        if (x<r[0] || y<r[1] || x>=r[0]+r[2] || y>=r[1]+r[3] || !gtk_window_get_resizable(w->shell) ||
+            gtk_window_is_maximized(w->shell) || gtk_window_is_fullscreen(w->shell)) continue;
+        // The codes are those of a Windows hit test, from HTLEFT on.
+        static const GdkSurfaceEdge edges[]={GDK_SURFACE_EDGE_WEST,GDK_SURFACE_EDGE_EAST,GDK_SURFACE_EDGE_NORTH,
+          GDK_SURFACE_EDGE_NORTH_WEST,GDK_SURFACE_EDGE_NORTH_EAST,GDK_SURFACE_EDGE_SOUTH,
+          GDK_SURFACE_EDGE_SOUTH_WEST,GDK_SURFACE_EDGE_SOUTH_EAST};
+        int edge=int(r[4])-10;
+        if (edge<0 || edge>7) continue;
+        gdk_toplevel_begin_resize(GDK_TOPLEVEL(native(w)),edges[edge],gdk_event_get_device(event),b,x,y,
+                                  gdk_event_get_time(event));
+        return;
+      }
       for (size_t i=0;i<w->controls.size();i+=5) {
         auto r=w->controls.data()+i;
         if (x>=r[0] && y>=r[1] && x<r[0]+r[2] && y<r[1]+r[3])
@@ -178,6 +192,8 @@ void Window::listenPointer(GtkWidget *widget) {
   g_signal_connect(motion,"motion",G_CALLBACK(+[](GtkEventController *c,double x,double y,Window *w) {
     if (capture.granted && capture.area==GTK_WIDGET(w->area)) return capture.motion(x,y);
     translate(c,x,y);
+    // GTK also sends motion where only what is under the pointer has changed.
+    if (float(x)!=w->mouseX || float(y)!=w->mouseY) w->hidePointer(false);
     w->pointer(c,1,w->active[0] ? 0 : w->active[1] ? 1 : w->active[2] ? 2 : w->active[3] ? 3 : w->active[4] ? 4 : 0,x,y);
   }),this);
   g_signal_connect(motion,"leave",G_CALLBACK(+[](GtkEventController *c,Window *w) {

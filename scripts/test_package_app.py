@@ -244,6 +244,76 @@ class PackageAppTests(unittest.TestCase):
             self.release_cli("windows", [*flags, "--timestamp-url", url], fake, True)
             self.assertEqual(calls, sequence)
 
+    def test_webview2_requires_x64_and_signature(self):
+        self.output.mkdir()
+        dll = self.root / "loader.dll"
+        with self.assertRaisesRegex(ValueError, "WebView2Loader.dll"):
+            package_app.stage_loader(self.output, dll)
+        data = bytearray(128)
+        data[:2] = b"MZ"
+        data[60] = 80
+        data[80:86] = b"PE\0\0\x4c\x01"
+        data[103] = 32
+        dll.write_bytes(data)
+        with self.assertRaisesRegex(ValueError, "x64"):
+            package_app.stage_loader(self.output, dll)
+        data[84:86] = b"\x64\x86"
+        dll.write_bytes(data)
+        with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 1)) as run:
+            with self.assertRaisesRegex(ValueError, "Microsoft"):
+                package_app.stage_loader(self.output, dll)
+        command = run.call_args.args[0][-1]
+        self.assertIn("$PSHOME/Modules/Microsoft.PowerShell.Security/", command)
+        self.assertIn("Get-AuthenticodeSignature -LiteralPath", command)
+
+    def test_an_update_carries_the_webview2_loader(self):
+        import updates
+        import zipfile
+        dll = self.root / "loader.dll"
+        data = bytearray(128)
+        data[:2], data[60], data[80:86], data[103] = b"MZ", 80, b"PE\0\0\x64\x86", 32
+        dll.write_bytes(data)
+        path = self.project / "nativebit.json"
+        config = json.loads(path.read_text(encoding="utf-8"))
+        feed = dict(feed="https://example.org/feed", publicKey="04" + "00"*64)
+        done = lambda cmd, **_: subprocess.CompletedProcess(cmd, 0)
+        found = {}
+
+        def resource(exe, resources=None, *, resource_id=30002):
+            if resources is None:
+                return found[10, resource_id]
+            found.update(resources)
+
+        flags = ["--webview2-loader", str(dll)]
+        with (patch.object(updates, "windows_resource", side_effect=resource),
+              patch.object(updates, "config", side_effect=lambda value, _: value)):
+            for assets in (False, True):
+                config["updates"] = feed
+                if assets:
+                    (self.project / "files").mkdir()
+                    (self.project / "files/star.txt").write_bytes(b"star")
+                    config["assets"] = "files"
+                path.write_text(json.dumps(config), encoding="utf-8")
+                self.release_cli("windows", flags, done, True)
+                folder = found[10, 30001].decode("utf-16-le").split("\0")[4]
+                self.assertRegex(folder, "^assets-[0-9a-f]{16}$")
+                self.assertEqual((self.output / folder / "WebView2Loader.dll").read_bytes(), data)
+                self.assertFalse((self.output / "WebView2Loader.dll").exists())
+                with patch.object(sys, "platform", "win32"):
+                    updates.archive(self.output / "counter.exe", self.root / f"release{assets}.zip")
+                with zipfile.ZipFile(self.root / f"release{assets}.zip") as z:
+                    self.assertEqual(sorted(z.namelist()), sorted(
+                        ["nativebit.update", "counter.exe", folder + "/WebView2Loader.dll"]
+                        + [folder + "/star.txt"]*assets))
+                shutil.rmtree(self.output)
+            (self.project / "files/webview2loader.dll").write_bytes(b"other")
+            self.release_cli("windows", flags, done, False)
+            (self.project / "files/webview2loader.dll").unlink()
+            del config["updates"]
+            path.write_text(json.dumps(config), encoding="utf-8")
+            self.release_cli("windows", flags, done, True)
+            self.assertEqual((self.output / "WebView2Loader.dll").read_bytes(), data)
+
     def test_requires_explicit_target_and_output(self):
         for args in (
             ("--out-dir", str(self.output)),

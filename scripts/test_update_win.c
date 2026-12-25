@@ -19,7 +19,18 @@ static void event(const char *text) {
 
 static void close_launch(void) { event("closed"); }
 
+// Keep the loader of the versioned folder in use, as a page does.
+static void use_loader(void) {
+    Ch assets[24],version[32],name[64],live[CAP],file[CAP];
+    if (!app_info(GetModuleHandleW(NULL),assets,version) || !*assets) return;
+    assert(live_path(live));
+    swprintf(name,64,L"%ls\\WebView2Loader.dll",assets);
+    sibling(file,live,name);
+    assert(LoadLibraryExW(file,NULL,LOAD_LIBRARY_SEARCH_SYSTEM32));
+}
+
 int main(int argc,char **argv) {
+    use_loader();
     if (argc>1 && !strcmp(argv[1],"signer")) {
         Ch python[CAP], live[CAP];
         assert(live_path(live));

@@ -68,16 +68,18 @@ def content_name(entries):
     return "assets-" + digest.hexdigest()[:16]
 
 
-def copy_assets(folder, output, *, versioned=False):
+def copy_assets(folder, output, *, versioned=False, extra=None):
     dest = output / "assets"
-    entries = files(folder)
-    if not entries:
+    entries = files(folder) if folder else []
+    if not entries and not extra:
         return None
     dest.mkdir()
     for name, src in entries:
         path = dest / name
         path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, path)
+    if extra:
+        extra(dest)
     if versioned:
         name = content_name(files(dest))
         dest.rename(output / name)

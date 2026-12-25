@@ -49,6 +49,9 @@ class AWindowsUpdates(unittest.TestCase):
         folder = self.source / "resources"
         (folder / "icons").mkdir(parents=True)
         (folder / "icons/star.txt").write_bytes(b"star")
+        # The program loads this file as an application loads the one of WebView2.
+        self.dll = Path(os.environ["SystemRoot"]) / "System32/version.dll"
+        shutil.copyfile(self.dll,folder / "WebView2Loader.dll")
         self.folder = bundle.content_name(bundle.files(folder))
         folder.rename(self.source / self.folder)
         updates.embed(self.source,"sample","windows",
@@ -87,6 +90,20 @@ class AWindowsUpdates(unittest.TestCase):
         self.start("restart")
         self.wait("closed\nnew\n")
         self.assertEqual(self.live.read_bytes(),self.next.read_bytes())
+
+    def test_old_loader_in_use(self):
+        import updates, bundle, shutil
+        old = self.root / "old"
+        old.mkdir()
+        shutil.copyfile(self.dll,old / "WebView2Loader.dll")
+        name = bundle.content_name(bundle.files(old))
+        old = old.rename(self.root / name)
+        updates.embed(self.root,"sample","windows",dict(app=self.app,updates=self.settings),folder=name)
+        (self.root/"frame").touch()
+        self.start("restart")
+        self.wait("closed\nnew\n")
+        self.assertEqual((self.root/self.folder/"WebView2Loader.dll").read_bytes(),self.dll.read_bytes())
+        self.assertFalse(old.exists())
 
     def test_timeout_and_floor(self):
         (self.root/"hang").touch()

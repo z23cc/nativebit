@@ -377,9 +377,35 @@ def first_frame_options(value: str) -> tuple[str, str, str]:
     return node, chrome, json.dumps(sorted(samples.items()))
 
 
+def stage_loader(output: Path, source: Path) -> None:
+    loader = output / "WebView2Loader.dll"
+    if not source.is_file():
+        raise ValueError(f"missing WebView2Loader.dll at {source}")
+    shutil.copyfile(source, loader)
+    with loader.open("rb") as f:
+        dos = f.read(64)
+        f.seek(int.from_bytes(dos[60:64], "little"))
+        pe = f.read(24)
+    if dos[:2] != b"MZ" or pe[:6] != b"PE\0\0\x64\x86" or len(pe) < 24 or not pe[23] & 0x20:
+        raise ValueError("expected a Windows x64 WebView2Loader.dll")
+    check = """
+    $ErrorActionPreference = 'Stop'
+    Import-Module "$PSHOME/Modules/Microsoft.PowerShell.Security/Microsoft.PowerShell.Security.psd1"
+    $sig = Get-AuthenticodeSignature -LiteralPath $env:NB_LOADER
+    $file = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($env:NB_LOADER)
+    if ($sig.Status -ne 'Valid' -or
+        $sig.SignerCertificate.GetNameInfo('SimpleName',$false) -ne 'Microsoft Corporation' -or
+        $file.OriginalFilename -ne 'WebView2Loader.dll') { exit 1 }
+    """
+    shell = Path(os.environ.get("SystemRoot", "C:/Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    if subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command", check],
+                      env=dict(os.environ, NB_LOADER=str(loader.resolve()))).returncode:
+        raise ValueError("expected WebView2Loader.dll with a valid Microsoft signature")
+
+
 def package(project: Path, target: str, output: Path, *, locked: bool = False,
             first_frame: str | None = None, identity=None, dmg=False, notarize=False,
-            msix=False, publisher=None, timestamp_url=None) -> Path:
+            msix=False, publisher=None, timestamp_url=None, webview2_loader: Path | None = None) -> Path:
     if identity is not None:
         if (target not in ("macos", "windows") or not identity.strip()
                 or identity.startswith("-") or not identity.isprintable() or re.search(r'["\\]', identity)):
@@ -405,15 +431,19 @@ def package(project: Path, target: str, output: Path, *, locked: bool = False,
         credentials = [saved.get(k, "") for k in keys] if notarize else None
         if credentials and not (credentials[0] or all(credentials[1:])):
             raise ValueError("provide a notary keychain profile or App Store Connect credentials")
-        return _package(project, target, output, locked, first_frame, identity, dmg, credentials, publisher, timestamp_url)
+        return _package(project, target, output, locked, first_frame, identity, dmg, credentials, publisher,
+                        timestamp_url, webview2_loader)
     finally:
         os.environ.update(saved)
 
 
-def _package(project, target, output, locked, first_frame, identity, dmg, credentials, publisher, timestamp_url):
+def _package(project, target, output, locked, first_frame, identity, dmg, credentials, publisher, timestamp_url,
+             webview2_loader):
     if first_frame is not None and target != "web":
         raise ValueError("--first-frame requires --target web")
     capture = first_frame_options(first_frame) if first_frame is not None else None
+    if webview2_loader is not None and target != "windows":
+        raise ValueError("--webview2-loader requires --target windows")
     if output.exists() or output.is_symlink():
         raise FileExistsError(f"output path already exists: {output}")
     if not output.parent.is_dir():
@@ -470,10 +500,18 @@ def _package(project, target, output, locked, first_frame, identity, dmg, creden
                 linux_archive(stage, output / f"{name}-linux-x64.tar.gz")
             elif target == "windows":
                 shutil.copy2(binary, output / f"{name}.exe")
-                if "assets" in config:
-                    folder = bundle.copy_assets(config["assets"], output, versioned=True)
+                loader = webview2_loader and (lambda path: stage_loader(path, webview2_loader))
+                # An update replaces the EXE and its versioned folder, nothing else.
+                kept = loader if "updates" in config else None
+                if kept and "assets" in config and any(
+                        n.lower() == "webview2loader.dll" for n, _ in bundle.files(config["assets"])):
+                    raise ValueError("assets already contain a WebView2Loader.dll")
+                if "assets" in config or kept:
+                    folder = bundle.copy_assets(config.get("assets"), output, versioned=True, extra=kept)
                 if not config.keys() & {"updates", "icon", "assets"}:
                     nativebit.write_info(output, config["app"])
+                if loader and not kept:
+                    loader(output)
             else:
                 nativebit.stage_web(output, project, binary)
             if ((target == "macos" and "updates" in config)
@@ -513,13 +551,15 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--msix", action="store_true", help="create a signed Windows package")
     parser.add_argument("--timestamp-url", help="Windows RFC 3161 timestamp server (HTTP or HTTPS)")
     parser.add_argument("--publisher", help="MSIX signing certificate subject")
+    parser.add_argument("--webview2-loader", type=Path, help="path to Microsoft's signed x64 WebView2Loader.dll")
     parser.add_argument("--locked", action="store_true", help="require a matching nativebit.lock")
 
 
 def package_args(args):
     return package(args.project, args.target, args.out_dir, locked=args.locked, first_frame=args.first_frame,
                    identity=args.identity, dmg=args.dmg, notarize=args.notarize, msix=args.msix,
-                   publisher=args.publisher, timestamp_url=args.timestamp_url)
+                   publisher=args.publisher, timestamp_url=args.timestamp_url,
+                   webview2_loader=args.webview2_loader)
 
 
 def main() -> int:

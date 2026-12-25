@@ -12,6 +12,8 @@ pub fn panel() -> @sound.PanelPort
 
 pub fn speech() -> @sound.SpeechPort
 
+pub fn streams() -> @sound.StreamPort
+
 pub fn web_sound() -> @sound.Port
 
 // Errors

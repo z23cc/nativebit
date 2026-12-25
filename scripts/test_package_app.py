@@ -3,6 +3,7 @@
 import os
 import json
 import plistlib
+import re
 import runpy
 import shutil
 import stat
@@ -621,8 +622,10 @@ class PackageAppTests(unittest.TestCase):
         wasm.write_bytes(b"\x00asm")
         entry = self.project / "web/app.mjs"
         web = nativebit.SDK / "platform/web"
-        adapters = {path.name for path in web.glob("*.mjs")} - {"notify.mjs", "notify-worker.mjs"}
-        self.assertIn("http_client.mjs", adapters)
+        sources = {path.name: path for path in (*web.glob("*.mjs"), *web.glob("js/*.mjs"))
+                   if not path.name.startswith(("nb_", "test_", "notify"))}
+        adapters = sources.keys()
+        self.assertLessEqual({"http_client.mjs", "clipboard.mjs", "shrink.mjs"}, adapters)
         for name in sorted(adapters):
             with self.subTest(adapter=name):
                 output = self.root / f"site {name}"
@@ -630,8 +633,12 @@ class PackageAppTests(unittest.TestCase):
                 nativebit.stage_web(output, self.project, wasm)
                 self.assertEqual(
                     (output / "js" / name).read_bytes(),
-                    (web / name).read_bytes(),
+                    sources[name].read_bytes(),
                 )
+                for module in (output / "js").glob("*.mjs"):
+                    text = module.read_text(encoding="utf-8")
+                    for wanted in re.findall(r"(?m)^import\b[^\"']*[\"'](\.[^\"']+)[\"']", text):
+                        self.assertTrue((module.parent / wanted).is_file(), f"{module.name} imports {wanted}")
                 staged = {path.name for path in (output / "js").iterdir()}
                 # Files and stored values share the folder name of an app in the browser's file system.
                 with_it = {

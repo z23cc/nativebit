@@ -1,6 +1,6 @@
 // The browser side of `@web_core.node_reader` (docs/images.md). Pass `startApp` a `setup` that returns
 // `connectNodeReader(context)`, or spreads its imports into those it returns.
-import { packBytesU16 } from "./js/nb_wire.mjs";
+import { packBytesU16 } from "./nb_wire.mjs";
 
 // Read from a copy: a browser may stop using the GPU for a canvas that is read, and the window
 // draws on this one.

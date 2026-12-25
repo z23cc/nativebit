@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {connectClipboard} from "../clipboard.mjs";
+import {connectClipboard} from "./clipboard.mjs";
 
 class Fake extends EventTarget {
   onclipboardchange = null;

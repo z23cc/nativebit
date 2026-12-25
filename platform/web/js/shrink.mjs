@@ -1,7 +1,7 @@
 // The browser side of `web_services/shrink` (docs/images.md). Pass `startApp` a `setup` that
 // returns `connectShrink(context)`, or spreads its hooks into those it returns. `takeFile` finds the
 // File of a key for `read`.
-import { packBytesU16, unpackU16Bytes } from "./js/nb_wire.mjs";
+import { packBytesU16, unpackU16Bytes } from "./nb_wire.mjs";
 
 // The codes of platform/common/nb_image.h. `shrink` also says 6 where the browser has no parts for it.
 const corrupt = 2, outOfMemory = 4;

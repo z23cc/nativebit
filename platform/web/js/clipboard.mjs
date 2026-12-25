@@ -1,4 +1,4 @@
-import {packBytesU16,unpackU16Bytes} from "./js/nb_wire.mjs";
+import {packBytesU16,unpackU16Bytes} from "./nb_wire.mjs";
 
 export function connectClipboard({canvas,wake}) {
   const view = canvas.ownerDocument.defaultView;

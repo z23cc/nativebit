@@ -15,7 +15,7 @@ execFileSync("moon", ["build", "--target", "wasm-gc", "--release", "--strip", "t
 const files = new Map([["/probe.wasm", ["application/wasm",
   await readFile(new URL("_build/wasm-gc/release/build/z23cc/nativebit_tests/pictures_web/pictures_web.wasm", root))]]]);
 const modules = (await readdir(new URL("platform/web/js/", root))).filter(name => /^nb_.*\.mjs$/.test(name));
-for (const path of ["shrink.mjs", "node_reader.mjs", "box_effects.mjs", ...modules.map(name => "js/" + name)]) {
+for (const path of ["box_effects.mjs", ...["shrink.mjs", "node_reader.mjs", ...modules].map(name => "js/" + name)]) {
   files.set("/" + path, ["text/javascript", await readFile(new URL("platform/web/" + path, root))]);
 }
 for (const path of ["/", "/no-worker"]) files.set(path, ["text/html", "<canvas width=100 height=80></canvas>"]);
@@ -34,8 +34,8 @@ fixtures.heic = heic.match(/shrink_heic : Bytes = b"([^"]*)"/)[1].match(/[0-9a-f
 
 async function setUp(hasEffects) {
   const { packBytesU16, unpackU16Bytes } = await import("/js/nb_wire.mjs");
-  const { connectShrink } = await import("/shrink.mjs");
-  const { connectNodeReader } = await import("/node_reader.mjs");
+  const { connectShrink } = await import("/js/shrink.mjs");
+  const { connectNodeReader } = await import("/js/node_reader.mjs");
   const { createRenderer } = await import("/js/nb_canvas_renderer.mjs");
   const { boxEffects } = await import("/box_effects.mjs");
   const { createShaper } = await import("/js/nb_text_shaper.mjs");

@@ -68,7 +68,7 @@ Linux 上任何接收文件的程序都能取走，X11 和 Wayland 相同。内�
 
 ## 剪贴板的应用格式
 
-共享代码使用 `services/clipboard` 的 `Clipboard`。桌面在服务钩子中调用 `platform/services/clipboard` 的 `open(app)`，每个应用一次，返回剪贴板和每轮调用的 `drain`。关闭前调用 `board.close()`。Web 在 `startApp` 的 `setup` 接入 `platform/web/clipboard.mjs` 的 `connectClipboard`，在 MoonBit 调用 `platform/web_services/clipboard` 的 `open()`，读写放在用户手势中。
+共享代码使用 `services/clipboard` 的 `Clipboard`。桌面在服务钩子中调用 `platform/services/clipboard` 的 `open(app)`，每个应用一次，返回剪贴板和每轮调用的 `drain`。关闭前调用 `board.close()`。Web 在 `startApp` 的 `setup` 接入 `./js/clipboard.mjs` 的 `connectClipboard`，在 MoonBit 调用 `platform/web_services/clipboard` 的 `open()`，读写放在用户手势中。
 
 - `board.write("example.editor", bytes, text="ab", html="<b>ab</b>", done)` 一次写入三种表示，HTML 可省略。`board.read("example.editor", done)` 只读附加数据，`Ok(None)` 表示没有该格式，应用可按普通方式粘贴。名称限 1 到 96 个小写英文字母、数字、点或连字符。附加数据最多 16 MiB。名称只用于区分格式，任何程序都能读写，使用前须校验。
 - `board.copy_secret(text, clear_after_ms=30000, done)` 请求历史工具忽略这次复制，不能阻止其他程序读取。macOS 写入 ConcealedType 和 TransientType，Windows 使用 [ExcludeClipboardContentFromMonitorProcessing](https://learn.microsoft.com/en-us/windows/win32/dataxchg/clipboard-formats)，Linux 使用 KDE 的口令提示。到期或关闭时只清除仍由本次复制持有的内容。Web 无法保证，返回 `Absent(Unsupported)`。

@@ -375,8 +375,10 @@ def web_assets(project: Path, sdk: Path) -> list[Path]:
             raise ValueError("missing web/files-worker.mjs required by the Explorer entry point")
     sources = [web / name for name in assets]
     # An adapter is a file in platform/web that the entry imports from ./js. The nb_ modules always ship.
+    # One that imports an nb_ module lies beside it, as it does in the site.
     for name in sorted(set(re.findall(r"\./js/((?!nb_)[\w-]+\.mjs)", entry))):
-        sources.append(sdk / "platform/web" / name)
+        beside = sdk / "platform/web/js" / name
+        sources.append(beside if beside.is_file() else sdk / "platform/web" / name)
     if "./js/files.mjs" in entry and "./js/store.mjs" not in entry:
         sources.append(sdk / "platform/web/store.mjs")
     if re.search(r"\./js/web_(images|page)\.mjs", entry) and "./js/host_views.mjs" not in entry:

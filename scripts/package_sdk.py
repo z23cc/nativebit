@@ -105,8 +105,8 @@ REQUIRED = {
       for f in ("moon.pkg", "search.mbt")),
     *(f"packages/nativebit/{p}/shrink/{f}" for p in ("services", "platform/services", "platform/web_services")
       for f in ("moon.pkg", "shrink.mbt")),
-    "packages/nativebit/platform/services/shrink/work.c", "platform/web/shrink.mjs",
-    "platform/web/node_reader.mjs", "packages/nativebit/platform/web_core/node_reader.mbt",
+    "packages/nativebit/platform/services/shrink/work.c", "platform/web/js/shrink.mjs",
+    "platform/web/js/node_reader.mjs", "packages/nativebit/platform/web_core/node_reader.mbt",
     "platform/web/gamepad.mjs", "platform/web/insets.mjs", "platform/web/history.mjs",
     *(f"packages/nativebit/{p}/insets/{f}" for p in ("services", "platform/web_services")
       for f in ("moon.pkg", "insets.mbt")),
@@ -171,7 +171,7 @@ REQUIRED = {
     "packages/nativebit/platform/macos/files/file_identity.h",
     "packages/nativebit/platform/services/store/folders.h",
     "platform/common/nb_files.h", "platform/web/files.mjs",
-    "platform/web/clipboard.mjs",
+    "platform/web/js/clipboard.mjs",
     "packages/nativebit/platform/macos/files/moon.pkg",
     "packages/nativebit/platform/macos/files/service.mbt",
     "docs/streams.md",

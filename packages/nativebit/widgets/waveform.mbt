@@ -184,20 +184,25 @@ pub fn Ui::waveform(
       f(if from == to { None } else { Some((from.min(to), from.max(to))) })
     }
   }
-  let go = (to : Double, grow : Bool) => {
+  // That end and the one that moves.
+  let ends = () => {
     let here = position()
+    match (selection(), anchor.val) {
+      (None, _) => (here, here)
+      (Some((a, b)), Some(t)) if t == a => (a, b)
+      (Some((a, b)), Some(t)) if t == b => (b, a)
+      (Some((a, b)), _) =>
+        if (here - a).abs() < (here - b).abs() {
+          (b, a)
+        } else {
+          (a, b)
+        }
+    }
+  }
+  let go = (to : Double, grow : Bool) => {
     let to = within(to)
     if grow {
-      let from = match (selection(), anchor.val) {
-        (None, _) => here
-        (Some((a, b)), Some(t)) if t == a || t == b => t
-        (Some((a, b)), _) =>
-          if (here - a).abs() < (here - b).abs() {
-            b
-          } else {
-            a
-          }
-      }
+      let (from, _) = ends()
       anchor.val = Some(from)
       select(from, to)
     }
@@ -205,7 +210,8 @@ pub fn Ui::waveform(
   }
   let by = (parts : Double, grow : Bool) => {
     let (a, b) = view()
-    go(position() + (b - a) * parts / 100, grow)
+    let from = if grow { ends().1 } else { position() }
+    go(from + (b - a) * parts / 100, grow)
   }
   self.driver.on_keys(node, () => {
     guard enabled() else { return [] }
@@ -252,7 +258,8 @@ pub fn Ui::waveform(
         None => at
       }
     },
-    n => if enabled() { by(n.to_double(), false) },
+    // In parts of the whole, as the steps are declared, whatever is visible.
+    n => if enabled() { go(position() + n.to_double() * length() / 100, false) },
     f => if enabled() { go(f.to_double() * length(), false) },
     0,
     1,
@@ -274,18 +281,17 @@ pub fn Ui::waveform(
           on_seek(time(ev.x))
         }
       }
-      (Move, Some((from, held, old, moved))) =>
-        if on_select is None {
-          on_seek(time(ev.x))
-        } else if moved || (ev.x - ev.start_x).abs() > 4 {
+      (Move | Up, Some((from, held, old, moved))) => {
+        let up = ev.phase is Up
+        if on_select is Some(_) && (moved || (ev.x - ev.start_x).abs() > 4) {
           press.val = Some((from, held, old, true))
           anchor.val = Some(from)
           select(from, time(ev.x))
-        }
-      (Up, Some((_, _, _, moved))) => {
-        press.val = None
-        if !moved {
+        } else if on_select is None || up {
           on_seek(time(ev.x))
+        }
+        if up {
+          press.val = None
         }
       }
       (Cancel, Some((_, held, old, moved))) => {

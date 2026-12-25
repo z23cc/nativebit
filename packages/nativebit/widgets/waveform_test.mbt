@@ -140,6 +140,35 @@ test "a click on a waveform seeks and a drag selects or seeks" {
 }
 
 ///|
+test "Shift moves the free end of a dragged selection and the release counts" {
+  let w = wave()
+  w.at.set(5)
+  w.pointer(80, Down)
+  w.pointer(100, Move)
+  w.pointer(120, Up)
+  assert_eq(w.picked.peek(), Some((40, 60)))
+  let shift = @engine.mod_shift
+  w.key(@engine.vk_right, mods=shift)
+  assert_eq(w.picked.peek(), Some((40, 61)))
+  w.picked.set(None)
+  w.at.set(5)
+  w.pointer(30, Down)
+  w.pointer(100, Up)
+  assert_eq((w.at.peek(), w.picked.peek()), (5, Some((15, 50))))
+}
+
+///|
+test "a screen reader steps by the hundredth of the whole it was told" {
+  let w = wave()
+  w.view.set((0, 20))
+  w.f.picture_frames()
+  w.f.driver.encode_ax_publish_packet_v7(1U).unwrap() |> ignore
+  w.f.driver.ax_published()
+  assert_true(w.f.driver.push_ax_action(6, w.node.key()))
+  assert_eq(w.at.peek(), 1)
+}
+
+///|
 test "waveform keys move, select with Shift and follow the writing direction" {
   let w = wave()
   w.key(@engine.vk_right)

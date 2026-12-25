@@ -67,9 +67,32 @@ fn HostLog::carry(
   at : Int32,
 ) -> Array[HostRun] {
   guard at < self.end() else { return runs }
+  let lost : Map[Int32, Map[UInt64, Unit]] = Map([])
   let changes : Map[UInt64, Array[Int32]] = Map([])
   for i in (at - self.start)..<self.steps.length() {
-    for text in self.steps[i].1.changed() {
+    let (edit, kept) = self.steps[i]
+    // A tied run disappears with its cell. Finding a neighbouring cell
+    // separately for every such run would scan the whole table each time.
+    for block in edit.removed.blocks {
+      guard block.body is Table(table) else { continue }
+      let cells = lost.get_or_init(i, () => Map([]))
+      for r, _ in table.rows {
+        for c, _ in table.columns {
+          cells[table.cell(r, c)] = ()
+        }
+      }
+    }
+    if lost.get(i) is Some(cells) {
+      for block in edit.inserted.blocks {
+        guard block.body is Table(table) else { continue }
+        for r, _ in table.rows {
+          for c, _ in table.columns {
+            cells.remove(table.cell(r, c))
+          }
+        }
+      }
+    }
+    for text in kept.changed() {
       self.work.val += 1
       changes.get_or_init(text, () => []).push(i)
     }
@@ -85,6 +108,9 @@ fn HostLog::carry(
       }
       guard steps.get(next) is Some(i) else {
         add_run(out, run)
+        continue
+      }
+      if run.is_tied() && lost.get(i) is Some(cells) && cells.contains(run.text) {
         continue
       }
       self.work.val += 1

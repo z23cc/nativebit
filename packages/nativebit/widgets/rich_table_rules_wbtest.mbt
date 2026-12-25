@@ -361,3 +361,18 @@ test "a drag past the side scrolls the table in whichever row it is" {
     assert_eq(page.lefts(0)[0].1, 30.0)
   }
 }
+
+///|
+test "peer drops selected cells" {
+  let e = rich(grid_text(300, 64))
+  let peer = @richdoc.Editor::new(e.doc.document())
+  let a = e.in_table(0, 0, 0)
+  let b = e.in_table(298, 63, 0)
+  e.select(a, b) |> ignore
+  peer.select(a, b)
+  let u = peer.run(Table(DeleteRows), at_ms=0UL).unwrap()
+  let log = e.host.log
+  log.work.val = 0
+  assert_true(e.apply_remote(u.edits))
+  assert_true(log.work.val <= 299 * 64 + 2)
+}

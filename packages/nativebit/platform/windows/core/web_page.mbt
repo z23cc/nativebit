@@ -35,6 +35,8 @@ priv struct WebHandle {
   buf : FixedArray[Byte]
   /// The parts of an answer so far.
   mut part : Bytes
+  /// A host that can await the expression itself sets bit 3 on its document.
+  mut direct : Bool
   /// The generation and the script of each question until its script runs.
   scripts : Map[Int32, (Int32, String)]
 }
@@ -140,7 +142,8 @@ fn WebHandle::drain(
             code => Failed(web_error(code))
           },
         )
-      9 =>
+      9 => {
+        self.direct = (m[2] & 8) != 0
         page.publish(
           n,
           text,
@@ -158,6 +161,7 @@ fn WebHandle::drain(
           (m[2] & 2) != 0,
           (m[2] & 4) != 0,
         )
+      }
       11 => {
         let next : @signal.HostReadiness = match n {
           0 => Creating
@@ -186,7 +190,11 @@ fn WebHandle::drain(
         if serial == 0 {
           let text = @utf8.decode_lossy(self.part)
           self.part = b""
-          self.step(page, n, text)
+          if self.direct {
+            page.answer(n, text, s => @json.parse(s))
+          } else {
+            self.step(page, n, text)
+          }
         }
       }
       _ => ()
@@ -243,6 +251,7 @@ pub fn NativeWindow::web_port(
     meta: FixedArray::make(6, 0),
     buf: FixedArray::make(196608, b'\x00'),
     part: b"",
+    direct: false,
     scripts: Map([]),
   }
   let instance = Ref(0UL)
@@ -309,11 +318,15 @@ pub fn NativeWindow::web_port(
         Save(n, text, over) => native.send(12, n~, text~, serial=over.to_int())
         Drop(n) => native.send(13, n~)
         Evaluate(id, n, ms, text) => {
-          native.scripts[id] = (n, text)
           if ms > 0 {
             native.send(15, n=ms, serial=id) |> ignore
           }
-          native.send(14, n~, serial=id, text="Page.getFrameTree\n{}")
+          if native.direct {
+            native.send(14, n~, serial=id, text~)
+          } else {
+            native.scripts[id] = (n, text)
+            native.send(14, n~, serial=id, text="Page.getFrameTree\n{}")
+          }
         }
       }
       ok

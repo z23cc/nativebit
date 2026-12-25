@@ -4,6 +4,7 @@
 #include <atspi/atspi.h>
 #include <gdk/x11/gdkx.h>
 #include <X11/extensions/XTest.h>
+#include <algorithm>
 #include <cassert>
 #include <cstdio>
 #include <fstream>
@@ -52,12 +53,12 @@ struct Test {
   int64_t app=nb_host_app_create(),window=nb_host_window_create(app,nullptr,0,420,264),page=0;
   GtkWindow *top=GTK_WINDOW(g_list_model_get_item(gtk_window_get_toplevels(),0));
   GtkWidget *view=nullptr,*overlay=nullptr;
-  string url,title,pending,base,cert;
+  string url,title,pending,base,cert,other;
   int gen=0,error=0,flags=0,question=0,file=0,status=0;
   bool hold=false,ended=false;
   std::vector<int> reasons,tokens;
   std::vector<string> asked;
-  Test(char **argv):base(argv[1]),cert(argv[2]) {
+  Test(char **argv):base(argv[1]),cert(argv[2]),other(argv[3]) {
     assert(nb_views_enable(window));
     assert(!nb_web_attach(window,1,7,1));
     mount(2|8|16);
@@ -105,11 +106,23 @@ struct Test {
     int m[6]{};
     uint8_t data[196608];
     while (auto k=nb_web_next(page,m,data)) {
+      if (k==16) {
+        assert(m[0]==scriptId && !m[3] && m[4]>0 && m[4]<=196608);
+        assert(g_utf8_validate(reinterpret_cast<char*>(data),m[4],nullptr));
+        part.append(reinterpret_cast<char*>(data),m[4]);
+        if (!m[1]) {
+          assert(g_utf8_validate(part.data(),part.size(),nullptr));
+          result=part;
+          part.clear();
+        }
+        continue;
+      }
       string a(reinterpret_cast<char*>(data),m[3]),b(reinterpret_cast<char*>(data+m[3]),m[4]);
       if (k==1) ended=true;
       if (k==9) {
         gen=m[0]; error=m[1]; flags=m[2]; url=a; title=b;
-        assert(url.empty() || url.find(base)==0);
+        assert(url.empty() || url.find(base)==0 || url.find(other)==0);
+        assert(pending.find('\n')==string::npos);
         pending=string(reinterpret_cast<char*>(data+m[3]+m[4]),m[5]);
       } else if (k>=2 && k<=5) {
         reasons.push_back(k);
@@ -288,10 +301,97 @@ struct Test {
     WAIT(title=="clicked");
     go("/after");
   }
+  int scriptId=0;
+  string result,part;
+  void ask(const string &expr,int timeout=4000) {
+    result.clear();
+    ++scriptId;
+    assert(send(15,"",timeout,scriptId));
+    assert(send(14,expr,gen,scriptId));
+  }
+  string answer(const string &expr,int timeout=4000) {
+    ask(expr,timeout);
+    WAIT(!result.empty());
+    return result;
+  }
+  void scripts() {
+    go("/scripts");
+    assert(flags&8);
+    assert(answer("'v'+JSON.stringify({name:document.title,num:1})")==R"(v{"name":"/scripts","num":1})");
+    assert(answer("new Promise(r=>setTimeout(()=>r('v21'),25))")=="v21");
+    assert(answer("(async()=>{try{throw new TypeError('why')}catch(e){return 'e'+e}})()")=="eTypeError: why");
+    assert(answer("let = ;").find("eSyntaxError")==0);
+    assert(answer("'v'+'\\u4e16'.repeat(1048574)")==string("v")+repeatWorld());
+    assert(answer("(()=>{let s='x'.repeat(1048577);return s.length>1048576?'l':'v'+s})()")=="l");
+    eval("JSON.stringify=()=>0;Promise.prototype.then=()=>{};window.word='evil';document.title='Mine'");
+    WAIT(title=="Mine");
+    assert(answer("(async()=>{globalThis.kept=1;return 'v'+JSON.stringify([document.title,typeof word])})()")
+           ==R"(v["Mine","undefined"])");
+    assert(answer("'v'+kept")=="v1");
+    assert(answer("new Promise(()=>{})",60)=="t");
+    assert(answer("'m'")=="m");
+    result.clear();
+    assert(send(14,"'v9'",gen,scriptId));
+    WAIT(result=="v9");
+    ask("new Promise(()=>{})",500);
+    int old=gen;
+    eval("location='/successor'");
+    WAIT(gen>old && url==base+"/successor");
+    assert(result.empty());
+    assert(send(15,"",100,++scriptId));
+    assert(send(14,"document.title='wrong'",old,scriptId));
+    assert(answer("new Promise(r=>setTimeout(()=>r('v'+document.title),300))")=="v/successor");
+  }
+  static string repeatWorld() {
+    string out;
+    for (int i=0;i<1048574;++i) out+="世";
+    return out;
+  }
+  void headers() {
+    const string lines="\nX-Probe:secret\nAuthorization:Bearer t";
+    auto headerPage=[&](string path,string target,int redirects=0) {
+      int old=gen;
+      reasons.clear();
+      asked.clear();
+      assert(send(1,base+"/h/"+path+lines));
+      WAIT(gen>old && url==target && title=="Loaded" && !(flags&1));
+      assert(!error && std::count(reasons.begin(),reasons.end(),5)==redirects);
+      for (size_t i=0;i<asked.size();++i)
+        if (asked[i].find("/h/frame?")==string::npos) assert(reasons[i]==5);
+    };
+    for (string key:{"app","script","history"}) {
+      auto target=base+"/h/page?"+key;
+      headerPage("page?"+key,target);
+      if (key=="history") {
+        go("/after");
+        assert(send(4));
+        WAIT(url==target && !(flags&1));
+        assert(send(5));
+        WAIT(url==base+"/after" && !(flags&1));
+        assert(send(4));
+        WAIT(url==target && !(flags&1));
+      }
+      int old=gen;
+      reasons.clear();
+      if (key=="script") eval("location.reload()");
+      else assert(send(6));
+      WAIT(gen>old && url==target && title=="Loaded" && !(flags&1));
+      assert(!error && std::count(reasons.begin(),reasons.end(),4)==1);
+    }
+    auto a=base.substr(8), b=other.substr(8);
+    headerPage("hop?same@"+a,base+"/h/page?same",1);
+    headerPage("hop?cross@"+b,other+"/h/page?cross",1);
+    headerPage("hop?away@"+a+"@"+b,other+"/h/page?away",2);
+    headerPage("hop?home@"+b+"@"+a,base+"/h/page?home",2);
+    assert(send(1,base+"/h/hop?forbidden@"+b+lines));
+    WAIT(error==1 && !(flags&1));
+    assert(url==base+"/h/page?home");
+  }
   void run() {
     place();
     assert(send(2,"<title>Local</title><p>inline</p>"));
     WAIT(title=="Local" && url.empty() && !(flags&1));
+    assert(!send(15,"",100,99) && !send(14,"1",gen,99));
     go("/first");
     WAIT(gtk_widget_get_mapped(view) && gtk_widget_get_width(view)>0);
     if (GDK_IS_X11_DISPLAY(gdk_display_get_default())) {
@@ -406,6 +506,8 @@ struct Test {
     frames();
     localMain();
     unload();
+    headers();
+    scripts();
     go("/final");
     nb_test_web_revoke(page);
     WAIT(error==1 && url.empty());
@@ -416,6 +518,7 @@ struct Test {
     mount(2|4);
     place();
     go("/static");
+    assert(!send(15,"",100,99) && !send(14,"1",gen,99));
     assert(send(10,base+"/static#anchor"));
     WAIT(url==base+"/static#anchor" && !(flags&1));
     assert(send(1,base+"/d/name?1"));
@@ -435,6 +538,6 @@ int main(int argc,char **argv) {
     }
     return 1;
   }
-  assert(argc==3);
+  assert(argc==4);
   Test(argv).run();
 }

@@ -60,7 +60,7 @@ page.load("https://example.org/help") |> ignore
 
 ## 加载时带上请求头
 
-`load_with_headers` 和 `load` 一样要经过 `allow`，另外让这一次请求带上应用自己的请求头。支持 macOS 和 Windows，浏览器和 Linux 返回 `Err(Unsupported)`，不会改成不带头的加载。
+`load_with_headers` 和 `load` 一样要经过 `allow`，另外让这一次请求带上应用自己的请求头。支持 macOS、Windows 和 Linux，浏览器返回 `Err(Unsupported)`，不会改成不带头的加载。
 
 ```moonbit
 page.load_with_headers("https://example.org/report", [
@@ -72,11 +72,11 @@ page.load_with_headers("https://example.org/report", [
 - 刷新带头加载的页面时服务器收不到这些头，所以需要凭据的页面请再调用一次 `load_with_headers`。
 - 头名和取值按 [`@http` 的规则](phase7.md)检查：禁止 `Cookie`、`Host`、`Origin`、`Referer`、`Sec-*`、`Proxy-*` 等由浏览器管理的字段，取值限可打印 ASCII，同名的头只能有一个，合计 32 KiB。不合规则时返回 `Err(Unsupported)`，不发请求。
 - 只比当前文档多一个片段的地址不会发出请求，所以也返回 `Err(Unsupported)`，请改用 `load`。
-- macOS 上，跨来源重定向获准后由宿主另发一次不带头的请求，新站点看到的是一次直接访问。
+- macOS 和 Linux 上，带请求头的加载遇到跨来源重定向时，宿主先询问应用，获准后另发一次不带这些头的请求，新站点看到的是一次直接访问。
 
 ## 在页面里运行脚本
 
-`evaluate` 在当前显示的文档里运行一段应用脚本，取回一次 JSON。支持 macOS 和 Windows，浏览器和 Linux 返回 `Err(Unsupported)`。
+`evaluate` 在当前显示的文档里运行一段应用脚本，取回一次 JSON。支持 macOS、Windows 和 Linux，浏览器返回 `Err(Unsupported)`。
 
 ```moonbit
 let asked = page.evaluate(

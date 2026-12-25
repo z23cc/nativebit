@@ -121,33 +121,6 @@ pub fn Scene::hit_test_accepted_ext(
 }
 
 ///|
-fn Scene::hit_test_interactive_accepted_ext(
-  self : Scene,
-  x_pt : Float,
-  y_pt : Float,
-) -> AcceptedHitEntry? {
-  let x = @nb.sanitize_float(x_pt)
-  let y = @nb.sanitize_float(y_pt)
-  for i = self.accepted_hits.length() - 1; i >= 0; i = i - 1 {
-    let e = self.accepted_hits[i]
-    let interactive = e.has_action ||
-      (
-        e.control_flags &
-        (ctrl_focusable | ctrl_disabled | ctrl_pointer_barrier)
-      ) !=
-      0U ||
-      e.has_style_deltas
-    if !interactive {
-      continue
-    }
-    if e.contains(x, y) {
-      return Some(e)
-    }
-  }
-  None
-}
-
-///|
 /// Select the single topmost visual `accepted_hits` target at `(x_pt, y_pt)` (respecting
 /// `ShownNode::contains` and overlay interactivity) and bubble strictly along its
 /// ancestor chain within the same layer — never leaking through covered siblings or across

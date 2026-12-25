@@ -1,22 +1,6 @@
 ///|
 fn Scene::refresh_hover_ext(self : Scene) -> Bool {
-  if self.is_hover_suppressed() || !self.has_pointer_pos {
-    return self.set_hovered(StableId::invalid())
-  }
-  let target = match
-    self.hit_test_interactive_accepted_ext(
-      self.last_pointer_x,
-      self.last_pointer_y,
-    ) {
-    Some(e) =>
-      if (e.control_flags & ctrl_disabled) != 0U || !self.is_valid(e.id) {
-        StableId::invalid()
-      } else {
-        e.id
-      }
-    None => StableId::invalid()
-  }
-  self.set_hovered(target)
+  self.hover_last_point(ctrl_pointer_barrier)
 }
 
 ///|
@@ -31,68 +15,9 @@ pub fn Scene::apply_pointer_ext(
   y_pt : Float,
   preserve_focus~ : Bool = false,
 ) -> PointerOutcome {
-  let x = @nb.sanitize_float(x_pt)
-  let y = @nb.sanitize_float(y_pt)
-  if !(phase is Cancel) {
-    self.last_pointer_x = x
-    self.last_pointer_y = y
-    self.has_pointer_pos = true
-  }
-  let outcome = match phase {
-    Down => {
-      if !preserve_focus {
-        match
-          self.down_target(x, y, true, ctrl_disabled | ctrl_pointer_barrier) {
-          Hit(fe) =>
-            if self.is_valid(fe.id) {
-              let _ = self.set_focused(fe.id, false)
-            }
-          BlockedDisabled => ()
-          Miss => {
-            let _ = self.set_focused(StableId::invalid(), false)
-          }
-        }
-      }
-      match
-        self.down_target(x, y, false, ctrl_disabled | ctrl_pointer_barrier) {
-        BlockedDisabled => {
-          self.clear_pointer_capture()
-          let _ = self.set_hovered(StableId::invalid())
-          return NoOp
-        }
-        Hit(e) => self.capture_hit(e, seq_id, x, y)
-        Miss =>
-          match self.hit_test_interactive_accepted_ext(x, y) {
-            Some(se) if (se.control_flags & ctrl_disabled) == 0U &&
-              (
-                (se.control_flags & ctrl_text_input) != 0U ||
-                se.has_style_deltas
-              ) => self.capture_hit(se, seq_id, x, y)
-            _ => {
-              self.clear_pointer_capture()
-              self.captured_seq_id = seq_id
-              NoOp
-            }
-          }
-      }
-    }
-    Move => self.move_captured(x, y)
-    Up =>
-      if seq_id != 0U && seq_id == self.captured_seq_id {
-        self.release_captured(x, y)
-      } else {
-        NoOp
-      }
-    Cancel =>
-      return if seq_id != 0U && seq_id == self.captured_seq_id {
-        self.clear_pointer_capture()
-        Cancelled
-      } else {
-        NoOp
-      }
-  }
-  self.refresh_hover_ext() |> ignore
-  outcome
+  self.route_pointer(
+    seq_id, phase, x_pt, y_pt, ctrl_pointer_barrier, preserve_focus,
+  )
 }
 
 ///|

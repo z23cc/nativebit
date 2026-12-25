@@ -1060,7 +1060,14 @@ fn Editor::paste(self : Editor, slice : Slice) -> Unit raise Stop {
     })
   } else {
     if !joins && at < block.extent() {
-      come.push({ ..block.mark(), id: self.fresh_id(), levels: end.levels, })
+      // Whole blocks end before it. Of what came it is at most in the item beside its own.
+      let levels = if slice.closed || !end.body.is_text() {
+        let most = block.levels.length().min(end.levels.length())
+        ReadOnlyArray::from_iter(end.levels[:most].iter())
+      } else {
+        end.levels
+      }
+      come.push({ ..block.mark(), id: self.fresh_id(), levels, })
     }
     self.edit(At(start), At(start), {
       ..no_slice,

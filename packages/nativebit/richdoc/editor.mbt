@@ -311,6 +311,31 @@ pub fn Editor::hidden(
 }
 
 ///|
+/// Those of these quotes, items and details that are neither in the document nor in what an undo or
+/// a redo here brings back.
+pub fn Editor::lost(self : Editor, ids : Iter[UInt64]) -> Array[UInt64] {
+  let left = Map::from_iter(ids.map(id => (id, ())))
+  let see = (blocks : Iter[Block]) => {
+    for block in blocks {
+      for level in block.levels {
+        left.remove(level.id())
+      }
+    }
+  }
+  see(self.document_blocks().list.iter())
+  // The last steps first, as what was turned lately is most often in them.
+  for stack in [self.redos, self.undos] {
+    for i = stack.length() - 1; i >= 0 && !left.is_empty(); i = i - 1 {
+      for step in stack[i].steps {
+        see(step.edit.removed.blocks.iter())
+        see(step.edit.inserted.blocks.iter())
+      }
+    }
+  }
+  left.keys().collect()
+}
+
+///|
 pub fn Editor::selection(self : Editor) -> Selection {
   self.state.selection
 }

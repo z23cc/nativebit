@@ -516,6 +516,78 @@ test "what is copied and pasted" {
 }
 
 ///|
+test "text behind whole blocks that are pasted into it stays where it was" {
+  let copied = (keys : String, last : Int32, wrap : Command?) => {
+    let editor = played(keys)
+    editor.pick((0, 0), (last, 9))
+    if wrap is Some(command) {
+      assert_true(editor.now(command))
+    }
+    ignore(editor.now(SelectAll))
+    editor.copy()
+  }
+  let details = copied("Title⏎Body", 1, Some(ToggleDetails))
+  let quote = copied("Title⏎Body", 1, Some(ToggleQuote))
+  let items = copied("- one⏎two", 1, None)
+  let in_details = () => {
+    let editor = played("outer⏎abcd")
+    editor.pick((0, 0), (1, 4))
+    assert_true(editor.now(ToggleDetails))
+    editor
+  }
+  let cases : Array[(Slice, () -> Editor raise, Int32, String)] = [
+    (details, () => played("abcd"), 0, "ab⏎▾ Title⏎  Body|⏎cd"),
+    (
+      details,
+      () => played("- abcd"),
+      0,
+      "- ab⏎  ▾ Title⏎    Body|⏎  cd",
+    ),
+    (
+      details,
+      () => played("> abcd"),
+      0,
+      "> ab⏎> ▾ Title⏎>   Body|⏎> cd",
+    ),
+    (
+      details, in_details, 1, "▾ outer⏎  ab⏎  ▾ Title⏎    Body|⏎  cd",
+    ),
+    (quote, () => played("abcd"), 0, "ab⏎> Title⏎> Body|⏎cd"),
+    (items, () => played("abcd"), 0, "ab⏎- one⏎- two|⏎cd"),
+    // Beside its own item it is in the last one.
+    (items, () => played("- abcd"), 0, "- ab⏎- one⏎- two|⏎  cd"),
+  ]
+  for case in cases {
+    let (slice, to, i, drawn) = case
+    assert_true(slice.closed)
+    for slice in [slice, read_html(write_html(slice)).to_slice()] {
+      let editor = to()
+      let was = editor.document()
+      editor.pick((i, 2), (i, 2))
+      assert_true(editor.now(Paste(slice)))
+      assert_eq(editor.draw().replace_all(old="\n", new="⏎"), drawn)
+      ignore(editor.undo())
+      assert_eq(editor.document(), was)
+    }
+  }
+}
+
+///|
+test "a container is lost when neither the document nor the history has it" {
+  let editor = played("a⏎b")
+  editor.pick((0, 0), (1, 1))
+  assert_true(editor.now(ToggleDetails))
+  let id = editor.block(0).unwrap().levels[0].id()
+  let lost = () => editor.lost([id, 999UL].iter())
+  assert_eq(lost(), [999UL])
+  ignore(editor.undo())
+  assert_eq(lost(), [999UL])
+  // Nothing makes it again after another step.
+  editor.play("x")
+  assert_eq(lost(), [id, 999UL])
+}
+
+///|
 /// Each character of a document with its link, and each atom.
 fn contents(document : Document) -> Array[(Body?, Atom?, String, Link?)] {
   let out = []

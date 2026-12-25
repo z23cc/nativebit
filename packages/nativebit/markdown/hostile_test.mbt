@@ -146,6 +146,26 @@ test "inline tags that nothing opened cost no more than their text" {
 }
 
 ///|
+test "many tags of details on one line cost no more than their text" {
+  for n in sizes {
+    for
+      tags in [
+        ("<summary></summary>", ""),
+        ("<details>", ""),
+        ("", "</details>"),
+        ("<details>", "</details>"),
+        ("<details><summary>", ""),
+      ] {
+      let count = n / (tags.0.length() + tags.1.length())
+      let line = "<details>\{tags.0.repeat(count)}z\{tags.1.repeat(count)}"
+      let blocks = @markdown.parse("\{line}</details>\n\nAfter").blocks
+      assert_true(blocks[0] is Details(_, _, _), msg=tags.0)
+      ignore(@markdown.parse("<details>\n\{tags.1.repeat(count)}Tail"))
+    }
+  }
+}
+
+///|
 test "a definition used many times has its hover address worked out once" {
   let host = "https://ex\u{0430}mple.org/"
   for n in sizes {

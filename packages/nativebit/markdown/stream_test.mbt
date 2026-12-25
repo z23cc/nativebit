@@ -50,6 +50,30 @@ test "every prefix agrees with a fresh read, including split CRLF and a late def
 }
 
 ///|
+test "tags of details in any order agree with a fresh read at every prefix" {
+  let parts = [
+    "<details>", "<details open>", "<summary>S</summary>", "</details>", "</details>",
+    "text", " ", "\n", "\n\n", "\n\n", "- ", "> ", "```", "`", "\\", "# ", "    ",
+  ]
+  let mut seed = 7U
+  for _ in 0..<60 {
+    let text = StringBuilder()
+    for _ in 0..<24 {
+      seed = seed * 1664525U + 1013904223U
+      text.write_string(
+        parts[(seed / 65536U % parts.length().reinterpret_as_uint()).reinterpret_as_int()],
+      )
+    }
+    let text = text.to_string()
+    let stream = @markdown.Stream::new()
+    for end in 0..<=text.length() {
+      check_update(stream, text[:end].to_owned(), true)
+    }
+    check_update(stream, text, false)
+  }
+}
+
+///|
 test "variable chunks, replacement and truncation agree with fresh reads" {
   let stream = @markdown.Stream::new()
   let mut seed = 12345U

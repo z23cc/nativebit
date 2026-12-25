@@ -518,6 +518,8 @@ fn Meeting::joints(self : Meeting) -> Array[Joint] {
   // Whether what `mine` puts in here is in the place of what was right before.
   let mut replaces = false
   let mut their_place = false
+  // What `mine` does to the levels of the block that this place is in.
+  let mut last = None
   while i < a.length() || j < b.length() {
     let mine = a.get(i)
     let theirs = b.get(j)
@@ -550,10 +552,19 @@ fn Meeting::joints(self : Meeting) -> Array[Joint] {
       continue
     }
     if theirs is Some(Ins(piece)) {
+      let both = if piece is Mark(block) {
+        let next = a[i:].iter().filter_map(op => op.levels()).next()
+        Piece::Mark({
+          ..block,
+          levels: levels_beside(block.levels, last, next),
+        })
+      } else {
+        piece
+      }
       out.push({
         mine: None,
         theirs: Some(piece),
-        both: Some(piece),
+        both: Some(both),
         at,
         old: false,
       })
@@ -593,6 +604,9 @@ fn Meeting::joints(self : Meeting) -> Array[Joint] {
     if !(joint is (None, None, None)) {
       out.push({ mine: joint.0, theirs: joint.1, both: joint.2, at, old: true, })
     }
+    if was is Mark(_) {
+      last = mine.levels()
+    }
     replaces = mine is Del(_)
     their_place = theirs is Del(_)
     at += n
@@ -611,7 +625,72 @@ fn Meeting::joints(self : Meeting) -> Array[Joint] {
 }
 
 ///|
-/// The same units changed by both: what the peer changed is as the peer has it.
+/// What an edit does to the levels of a block that stays.
+priv struct Relevel {
+  was : ReadOnlyArray[Level]
+  now : ReadOnlyArray[Level]
+}
+
+///|
+fn Op::levels(self : Op) -> Relevel? {
+  match self {
+    Keep(Mark(block)) => Some({ was: block.levels, now: block.levels, })
+    Change(Mark(was), Mark(now)) => Some({ was: was.levels, now: now.levels, })
+    _ => None
+  }
+}
+
+///|
+fn has_level(levels : ReadOnlyArray[Level], level : Level) -> Bool {
+  levels.iter().any(other => other.id() == level.id())
+}
+
+///|
+/// What a peer has as `levels`, after an edit that takes some of them away. An edit that puts others
+/// in their place says nothing about them.
+fn Relevel::take_from(
+  self : Relevel,
+  levels : ReadOnlyArray[Level],
+) -> ReadOnlyArray[Level] {
+  let { was, now, } = self
+  guard now.length() < was.length() &&
+    now.iter().all(level => has_level(was, level)) else {
+    return levels
+  }
+  let stays = level => !has_level(was, level) || has_level(now, level)
+  ReadOnlyArray::from_iter(levels.iter().filter(stays))
+}
+
+///|
+/// The levels of a block that a peer put between two others. It goes with the block before it, which
+/// it was most often a part of, and leaves with the one after it what the first one never had. What
+/// both of them get goes around it as well.
+fn levels_beside(
+  levels : ReadOnlyArray[Level],
+  before : Relevel?,
+  after : Relevel?,
+) -> ReadOnlyArray[Level] {
+  if before is Some({ was, now, }) &&
+    after is Some(after) &&
+    levels == was &&
+    now.iter().all(level => has_level(after.now, level)) {
+    return now
+  }
+  let kept = before.map_or(levels, before => before.take_from(levels))
+  let rest = after.map_or(kept, after => after.take_from(kept))
+  ReadOnlyArray::from_iter(
+    kept
+    .iter()
+    .filter(level => {
+      has_level(rest, level) ||
+      (before is Some(before) && has_level(before.now, level))
+    }),
+  )
+}
+
+///|
+/// The same units changed by both: what the peer changed is as the peer has it, but for levels that
+/// `mine` takes away.
 fn Piece::merged(
   self : Piece,
   mine : Piece,
@@ -622,7 +701,9 @@ fn Piece::merged(
     (Mark(old), Mark(a), Mark(b)) =>
       Mark({
         ..b,
-        levels: newer(old.levels, a.levels, b.levels),
+        levels: ({ was: old.levels, now: a.levels, } : Relevel).take_from(
+          newer(old.levels, a.levels, b.levels),
+        ),
         body: match (old.body, a.body, b.body) {
           (Table(old), Table(mine), Table(theirs)) =>
             Table(Table::merged(old, mine, theirs, cells?))

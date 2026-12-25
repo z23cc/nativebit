@@ -279,6 +279,68 @@ test "the caret of a composition is in the text when an accent after it goes" {
 }
 
 ///|
+test "an undo takes a container away from all that a peer made of its blocks" {
+  // What A wraps, where B is, what B does, and the document after the undo of A.
+  let cases : Array[(Command, (Int32, Int32), Command, String)] = [
+    (ToggleDetails, (1, 1), Enter, "aa⏎b⏎b⏎cc⏎dd"),
+    (ToggleQuote, (1, 1), Enter, "aa⏎b⏎b⏎cc⏎dd"),
+    // Before the first of them, and behind the last.
+    (ToggleQuote, (0, 0), Enter, "⏎aa⏎bb⏎cc⏎dd"),
+    (ToggleDetails, (2, 2), Enter, "aa⏎bb⏎cc⏎⏎dd"),
+    // What B put around a block stays.
+    (ToggleDetails, (1, 1), ToggleQuote, "aa⏎> bb⏎cc⏎dd"),
+    (ToggleDetails, (0, 1), ToggleList(Bullet), "- aa⏎bb⏎cc⏎dd"),
+    (ToggleQuote, (2, 1), ToggleDetails, "aa⏎bb⏎▾ cc⏎dd"),
+    (ToggleList(Bullet), (1, 1), ToggleQuote, "aa⏎> bb⏎cc⏎dd"),
+    // An item that B began is of B.
+    (ToggleList(Bullet), (1, 1), Enter, "aa⏎b⏎- b⏎cc⏎dd"),
+  ]
+  for case in cases {
+    let (wrap, at, does, left) = case
+    let pair = Pair("aa⏎bb⏎cc⏎dd")
+    pair.a.pick((0, 0), (2, 2))
+    pair.run(true, wrap)
+    pair.b.pick(at, at)
+    pair.run(false, does)
+    let both = pair.b.document()
+    pair.undo()
+    assert_eq(pair.b.lines().replace_all(old="\n", new="⏎"), left)
+    ignore(pair.go(true, editor => editor.redo()))
+    assert_eq(pair.b.document(), both)
+    pair.undo()
+    assert_eq(pair.a.lines().replace_all(old="\n", new="⏎"), left)
+    // The step of B is what it was.
+    ignore(pair.go(false, editor => editor.undo()))
+    assert_eq(pair.a.lines(), "aa\nbb\ncc\ndd")
+  }
+}
+
+///|
+test "an undo of a wrap leaves all that a peer wrote, and a redo wraps it" {
+  let pair = Pair("aa⏎bb⏎cc")
+  pair.a.pick((0, 0), (2, 2))
+  pair.run(true, ToggleDetails)
+  pair.b.pick((1, 1), (1, 1))
+  pair.run(false, Enter)
+  pair.typed(false, "peer")
+  pair.run(false, Enter)
+  pair.typed(false, "more")
+  let written = pair.a.document()
+  pair.undo()
+  assert_eq(pair.b.lines(), "aa\nb\npeer\nmoreb\ncc")
+  assert_eq(pair.b.hidden(_ => true), [])
+  ignore(pair.go(true, editor => editor.redo()))
+  assert_eq(pair.b.document(), written)
+  // Written between the undo and the redo.
+  pair.undo()
+  pair.b.pick((1, 1), (1, 1))
+  pair.run(false, Enter)
+  ignore(pair.go(true, editor => editor.redo()))
+  assert_eq(pair.b.lines(), "▾ aa\n  b\n  \n  peer\n  moreb\n  cc")
+  assert_eq(pair.b.hidden(_ => true), [(1, 6)])
+}
+
+///|
 test "no id comes twice, and there is a last one" {
   let ids = (document : Document) => document.blocks.map(block => block.id)
   let document = Document::new([

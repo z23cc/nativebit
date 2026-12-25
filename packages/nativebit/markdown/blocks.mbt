@@ -43,8 +43,8 @@ priv enum Kind {
 ///|
 priv struct Node {
   mut kind : Kind
-  /// The summary line of a details block, without its tags.
-  mut summary : String
+  /// The summary line of a details block, without its tags. There is one at most, also an empty one.
+  mut summary : String?
   /// Where the line begins that the block began on.
   start : Int32
   children : Array[Node]
@@ -61,7 +61,7 @@ priv struct Node {
 fn Node::new(kind : Kind, start : Int32) -> Node {
   {
     kind,
-    summary: "",
+    summary: None,
     start,
     children: [],
     lines: [],
@@ -92,6 +92,11 @@ priv struct Blocks {
   // The next character that is no blank.
   mut next : Int32
   mut next_col : Int32
+  /// How many closing tags of details were taken off the end of the line.
+  mut cut : Int32
+  /// The last line that goes on behind a closing tag. Reading cannot begin with it, as the tag would
+  /// be text then.
+  mut resumed : Int32
   /// The last line, still without its line break, in a text that grows.
   mut partial : Bool
   math : MathSyntax?
@@ -114,6 +119,8 @@ fn Blocks::new(src : String, math : MathSyntax?) -> Blocks {
     tab: 0,
     next: 0,
     next_col: 0,
+    cut: 0,
+    resumed: -1,
     partial: false,
     math,
     formula_end: 0,
@@ -352,14 +359,7 @@ fn Blocks::goes_on(self : Blocks, i : Int32) -> Bool? {
       } else {
         Some(false)
       }
-    Details(_) =>
-      if self.indent() <= 3 &&
-        i == self.open.length() - 1 &&
-        slice(self.src, self.next, self.next + 10) == "</details>" {
-        None
-      } else {
-        Some(true)
-      }
+    Details(_) => Some(true)
     Heading(_) | Rule => Some(false)
   }
 }
@@ -553,6 +553,84 @@ priv enum Begun {
 }
 
 ///|
+/// Whether `text` is at `p` of the line.
+fn Blocks::starts(self : Blocks, p : Int32, text : String) -> Bool {
+  p + text.length() <= self.end &&
+  (0).until(text.length()).all(k => at(self.src, p + k) == at(text, k))
+}
+
+///|
+/// Where `text` first is in the line from `p` on.
+fn Blocks::find(self : Blocks, p : Int32, text : String) -> Int32? {
+  p.until(self.end).find_first(p => self.starts(p, text))
+}
+
+///|
+/// Goes on at `p`, behind a tag. What follows it stands on its own line.
+fn Blocks::after_tag(self : Blocks, p : Int32) -> Begun {
+  if self.only_blanks(p) {
+    return Line
+  }
+  self.col = self.next_col + (p - self.next)
+  self.pos = p
+  self.tab = 0
+  Block
+}
+
+///|
+/// Takes a closing tag off the end of a line that opens details, whose own tag ends at `from`. It
+/// closes the innermost ones once the line is read, so a line closes no more than it opens.
+fn Blocks::cut_close(self : Blocks, from : Int32) -> Unit {
+  let mut end = self.end
+  while end > from && is_blank(at(self.src, end - 1)) {
+    end -= 1
+  }
+  let start = end - details_end.length()
+  let mut p = start
+  while p > from && at(self.src, p - 1) == '\\' {
+    p -= 1
+  }
+  if start >= from && (start - p) % 2 == 0 && self.starts(start, details_end) {
+    self.end = start
+    self.cut += 1
+  }
+}
+
+///|
+/// Closes the innermost details that the first `matched` blocks are in, with everything in them.
+/// Inside of code the tag is code.
+fn Blocks::close_details(self : Blocks, matched : Int32) -> Bool {
+  for i = matched - 1; i > 0; i = i - 1 {
+    match self.open[i].kind {
+      Details(_) => {
+        self.close_to(i)
+        return true
+      }
+      Fenced(_, _, _, _) | Indented => break
+      _ => ()
+    }
+  }
+  false
+}
+
+///|
+/// Closes what `cut_close` took the tags of, as if each stood on a line of its own.
+fn Blocks::close_cut(self : Blocks) -> Unit {
+  for _ in 0..<self.cut {
+    if self.tip().kind is Indented {
+      self.close()
+    }
+    if !self.close_details(self.open.length()) {
+      self.tip().code.write_string("\{details_end}\n")
+    }
+  }
+  self.cut = 0
+}
+
+///|
+let details_end : String = "</details>"
+
+///|
 /// Where `needle` first occurs in `s`, or -1.
 fn find_in(s : String, needle : String) -> Int32 {
   match s.find(needle) {
@@ -641,44 +719,25 @@ fn Blocks::start_block(self : Blocks, matched : Int32) -> Begun {
     self.close()
     return Line
   }
-  if container.kind is Details(_) && container.summary == "" {
-    let text = slice(self.src, self.next, self.end)
-    if text.has_prefix("<summary>") {
-      let rest = slice(text, 9, text.length())
-      let found = find_in(rest, "</summary>")
-      let end = if found >= 0 { found } else { rest.length() }
-      container.summary = slice(rest, 0, end).trim().to_owned()
-      // What follows the closing tag stands on its own line.
-      let after = self.next + 9 + end + 10
-      if found >= 0 && !self.only_blanks(after) {
-        self.pos = after
-        self.col = self.next_col + (after - self.next)
-        return Block
-      }
-      return Line
-    }
+  if container.kind is Details(_) &&
+    container.summary is None &&
+    self.starts(self.next, "<summary>") {
+    let from = self.next + 9
+    let end = self.find(from, "</summary>").unwrap_or(self.end)
+    container.summary = Some(slice(self.src, from, end).trim().to_owned())
+    return self.after_tag(end + 10)
   }
-  if !in_paragraph && self.depth(matched) < max_depth && self.indent() <= 3 {
-    let text = slice(self.src, self.next, self.end)
-    if text.has_prefix("<details") {
-      let after = slice(text, 8, text.length())
-      if after.has_prefix(">") || after.has_prefix(" ") {
-        let found_gt = find_in(after, ">")
-        let gt = if found_gt >= 0 { found_gt } else { after.length() }
-        let tag = slice(after, 0, gt)
-        self.close_to(matched)
-        self.add(Details(tag.contains(" open")), self.line) |> ignore
-        // What follows the tag stands on its own line.
-        let after_tag = self.next + 8 + gt + 1
-        if self.only_blanks(after_tag) {
-          self.next = self.end
-          return Line
-        }
-        self.pos = after_tag
-        self.col = self.next_col + (after_tag - self.next)
-        return Block
-      }
-    }
+  if !in_paragraph &&
+    self.depth(matched) < max_depth &&
+    self.starts(self.next, "<details") &&
+    self.peek(self.next + 8) is ('>' | ' ') {
+    let from = self.next + 8
+    let end = self.find(from, ">").unwrap_or(self.end)
+    let tag = slice(self.src, from, end)
+    self.close_to(matched)
+    self.add(Details(tag.contains(" open")), self.line) |> ignore
+    self.cut_close(end + 1)
+    return self.after_tag(end + 1)
   }
   if self.depth(matched) < max_depth {
     let (pos, col, tab) = (self.pos, self.col, self.tab)
@@ -808,28 +867,17 @@ fn Blocks::read_line(self : Blocks, growing : Bool) -> Unit {
       }
     }
   }
-  // A line that is only a closing tag ends the nearest details that
-  // the containers before it allow, with everything inside it; inside
-  // a fence it is code and stays.
-  if self.indent() <= 3 &&
-    slice(self.src, self.next, self.next + 10) == "</details>" &&
-    self.only_blanks(self.next + 10) {
-    let mut i = matched - 1
-    let mut close_at = -1
-    while i >= 1 {
-      match self.open[i].kind {
-        Details(_) => {
-          close_at = i
-          break
-        }
-        Fenced(_, _, _, _) | Indented => break
-        _ => i -= 1
-      }
-    }
-    if close_at >= 1 {
-      self.close_to(close_at)
+  // A line that begins with a closing tag ends the nearest details that the containers before it
+  // allow.
+  while self.indent() <= 3 &&
+        self.starts(self.next, details_end) &&
+        self.close_details(matched) {
+    if self.after_tag(self.next + details_end.length()) is Line {
       return
     }
+    self.resumed = self.line
+    self.look()
+    matched = self.open.length()
   }
   let unmatched = matched < self.open.length()
   let mut started = false
@@ -1060,6 +1108,7 @@ fn Blocks::read(self : Blocks, growing~ : Bool) -> Int32 {
     }
     let tip = self.tip()
     self.read_line(growing)
+    self.close_cut()
     if self.partial && tip.kind is (Fenced(_, _, _, _) | Indented) {
       // What this line may become still decides whether it ends the code.
       tip.growing = true
@@ -1068,10 +1117,10 @@ fn Blocks::read(self : Blocks, growing~ : Bool) -> Int32 {
     self.line = end +
       (if at(src, end) == '\r' && at(src, end + 1) == '\n' { 2 } else { 1 })
     if whole {
-      settled = if self.open.length() > 1 {
-        self.open[1].start
-      } else {
-        self.line
+      if self.open.length() == 1 {
+        settled = self.line
+      } else if self.open[1].start != self.resumed {
+        settled = self.open[1].start
       }
     }
   }

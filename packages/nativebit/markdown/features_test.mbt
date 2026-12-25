@@ -229,6 +229,70 @@ test "text on the line of the tags is kept" {
 }
 
 ///|
+/// Details in brackets with their summary, and everything else as its text.
+fn folds(blocks : Array[@markdown.Block]) -> String {
+  blocks
+  .map(block => {
+    match block {
+      Details(_, summary, children) =>
+        "[\{@markdown.plain_text(summary)}: \{folds(children)}]"
+      Paragraph(text) => @markdown.plain_text(text)
+      Heading(_, text) => "# \{@markdown.plain_text(text)}"
+      Code(code) => "code(\{code.code.trim()})"
+      Quote(children) => "> \{folds(children)}"
+      List(list) => list.items.map(item => "- \{folds(item.blocks)}").join(" ")
+      _ => "?"
+    }
+  })
+  .join(" | ")
+}
+
+///|
+test "a line that opens details reads as if each tag stood on its own line" {
+  for
+    case in [
+      ("<details><summary>S</summary>B</details>\n\nAfter", "[S: B] | After"),
+      ("<details><summary>S</summary></details>\n\nAfter", "[S: ] | After"),
+      ("<details></details> \nAfter", "[: ] | After"),
+      ("<details><summary>a</summary>A<details>", "[a: A<details>]"),
+      (
+        "<details><summary>a</summary><details><summary>b</summary>B</details> </details>\nAfter",
+        "[a: [b: B]] | After",
+      ),
+      // No more than it opened, from the inside out.
+      (
+        "<details><summary>a</summary><details><summary>b</summary>B</details>\nin a",
+        "[a: [b: B] | in a]",
+      ),
+      ("<details>B</details></details>\nAfter", "[: B</details>] | After"),
+      ("B</details>\nAfter", "B</details> After"),
+      // Another block than a text.
+      ("<details># H</details>\nAfter", "[: # H] | After"),
+      ("<details>- a</details>\nAfter", "[: - a] | After"),
+      ("> <details>B</details>\n\nAfter", "> [: B] | After"),
+      ("- <details>B</details>\n- b", "- [: B] - b"),
+      // Escaped, or in code.
+      ("<details>a\\</details>\nb", "[: a</details> b]"),
+      ("<details>a\\\\</details>\nb", "[: a\\] | b"),
+      ("<details>`</details>`\nb", "[: </details> b]"),
+      ("<details>```x</details>\nb", "[: code(</details>\nb)]"),
+      // One summary, also an empty one.
+      (
+        "<details><summary></summary><summary>S</summary>B</details>\nAfter", "[: <summary>S</summary>B] | After",
+      ),
+      // What stands behind a closing tag is there.
+      ("<details>\n<summary>S</summary>\n\n</details>Tail", "[S: ] | Tail"),
+      ("<details>\n\nB\n</details> Tail\nmore", "[: B] | Tail more"),
+      ("<details>\n<details>\nB\n</details></details># H", "[: [: B]] | # H"),
+      ("</details>Tail", "</details>Tail"),
+      ("<details>\n~~~\n</details>x\n~~~", "[: code(</details>x)]"),
+    ] {
+    let (text, shape) = case
+    assert_eq((text, folds(@markdown.parse(text).blocks)), (text, shape))
+  }
+}
+
+///|
 test "no letter of a tag soup is lost" {
   // A deterministic mix of tags, lists, quotes and paragraphs, each
   // with its own word; every word must survive.

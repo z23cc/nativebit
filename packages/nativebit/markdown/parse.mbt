@@ -286,11 +286,11 @@ fn Blocks::build(self : Blocks, node : Node) -> Block {
     Details(open) =>
       Details(
         open,
-        if node.summary == "" {
+        if node.summary.unwrap_or("") is "" {
           []
         } else {
           read_inlines(
-            node.summary,
+            node.summary.unwrap_or(""),
             self.definitions,
             self.math,
             growing=false,

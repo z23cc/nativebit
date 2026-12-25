@@ -169,6 +169,10 @@ struct Page {
     bool sent=false,plain=false;
   };
   std::map<int,Question> questions;
+  // After a user gesture WebKit asks about a fragment with a synchronous
+  // message, which goes ahead of a pushState that is still queued. The question
+  // waits until the view names its page or that queue is empty.
+  struct { void *decision; string url; guint source; } held{};
   std::deque<Event> events;
   std::map<int,std::unique_ptr<File>> files;
   int serial=0;
@@ -191,7 +195,17 @@ struct Page {
     api.webkit_web_view_set_is_muted(view,!visible);
     gtk_widget_set_visible(view,visible);
   }
+  void settle(bool ask) {
+    auto p=held.decision;
+    if (!p) return;
+    if (held.source) g_source_remove(held.source);
+    held={};
+    if (ask) policy(p,0,true);
+    else api.webkit_policy_decision_ignore(p);
+    g_object_unref(p);
+  }
   void reject() {
+    settle(false);
     while (!questions.empty()) answer(questions.begin()->first,6);
   }
   void finish(int error) {
@@ -228,7 +242,7 @@ struct Page {
   void readLocation();
   void commit();
   void failed(const string &,GError *);
-  void policy(void *,int);
+  void policy(void *,int,bool again=false);
   void response(void *);
   void answer(int,int);
   void terminate();
@@ -374,6 +388,7 @@ void Page::readLocation() {
 }
 
 void Page::commit() {
+  settle(false);
   clearScripts();
   auto url=str(api.webkit_web_view_get_uri(view));
   bool local=nav.inlinePage && url=="about:blank";
@@ -413,7 +428,7 @@ void Page::failed(const string &url,GError *error) {
   finish(cancelled?6:5);
 }
 
-void Page::policy(void *p,int type) {
+void Page::policy(void *p,int type,bool again) {
   if (ended) return api.webkit_policy_decision_ignore(p);
   if (type==2) return response(p);
   if (type!=0) {
@@ -447,9 +462,23 @@ void Page::policy(void *p,int type) {
   auto current=nav.loading?doc.url:str(api.webkit_web_view_get_uri(view));
   // Form submissions (even to '#') and redirects always need a new answer.
   if (!redirect && (t==0 || t==5) && remote(url) && url.find('#')!=string::npos &&
-      doc.visible && origin(doc.url)==origin(url) && key(current)==key(url)) {
-    if (nav.expected==10) finish(0);
-    return api.webkit_policy_decision_use(p);
+      doc.visible && origin(doc.url)==origin(url)) {
+    if (key(current)==key(url)) {
+      if (nav.expected==10) finish(0);
+      return api.webkit_policy_decision_use(p);
+    }
+    if (!again) {
+      settle(true);
+      // Below WebKit's queue at 100, above a redraw at 120.
+      auto source=g_idle_add_full(110,[](void *data)->gboolean {
+        auto page=static_cast<Page*>(data);
+        page->held.source=0;
+        page->settle(true);
+        return G_SOURCE_REMOVE;
+      },this,nullptr);
+      held={g_object_ref(p),key(url),source};
+      return;
+    }
   }
   if (!remote(url)) {
     finish(4);
@@ -610,7 +639,10 @@ Page::Page(std::shared_ptr<Views> v,int options):views(v),downloads(options&16),
     p->failed(str(url),e);
     return TRUE;
   }),this);
-  g_signal_connect(view,"notify::uri",G_CALLBACK(+[](void *,GParamSpec *,Page *p) { p->readLocation(); }),this);
+  g_signal_connect(view,"notify::uri",G_CALLBACK(+[](void *v,GParamSpec *,Page *p) {
+    if (!p->nav.loading && key(str(p->api.webkit_web_view_get_uri(v)))==p->held.url) p->settle(true);
+    p->readLocation();
+  }),this);
   g_signal_connect(view,"notify::title",G_CALLBACK(+[](void *v,GParamSpec *,Page *p) {
     if (p->doc.visible) {
       p->doc.title=str(p->api.webkit_web_view_get_title(v));
@@ -675,6 +707,7 @@ int Page::command(int op,int n,int token,string text) {
     case 2: break;
     default: return false;
   }
+  settle(false);
   if (nav.loading || !questions.empty()) stop(6);
   nav.error=0;
   if (op==1 && text==nav.stopped) nav.stopped.clear();

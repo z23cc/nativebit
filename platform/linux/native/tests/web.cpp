@@ -444,10 +444,20 @@ struct Test {
     assert(send(6));
     WAIT(gen>old && !(flags&1));
     assert(reasons.back()==4);
-    auto count=reasons.size();
-    eval("history.pushState({},'', '/push'); location.hash='anchor'");
-    WAIT(url==base+"/push#anchor");
-    assert(reasons.size()==count);
+    size_t count=0;
+    // Right after a reload WebKit can ask about the fragment before it reports the pushState.
+    for (int i=0;i<10;++i) {
+      if (i) {
+        go("/arrive");
+        old=gen;
+        assert(send(6));
+        WAIT(gen>old && !(flags&1));
+      }
+      count=reasons.size();
+      eval("history.pushState({},'', '/push'); location.hash='anchor'");
+      WAIT(url==base+"/push#anchor");
+      assert(reasons.size()==count && !(flags&1));
+    }
     eval("document.querySelector('a').click()");
     WAIT(url==base+"/link");
     assert(reasons.back()==2);

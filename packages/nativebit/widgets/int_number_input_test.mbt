@@ -98,10 +98,13 @@ test "integer field room includes 20 digits and the sign" {
 test "number input keeps the app spin range for an incomplete draft" {
   let t = number_fixture(initial=12)
   t.replace("1e")
-  let ax = @host.decode_nbax_v7(t.f.driver.encode_ax_packet_v7(1U).unwrap()).unwrap()
-  let field = ax.nodes[ax.focused_idx]
-  assert_true(field.role is SpinButton)
-  assert_true(field.extension is Range(r) && r.value == 12)
+  assert_eq(t.f.ax_of(t.field).role, 45U)
+  // The spin range is the only NBAX extension in this fixture.
+  let packet = t.f.driver.encode_ax_packet_v7(1U).unwrap()
+  let off = 32 + ax_i32(packet, 16) * 72
+  let bits = ax_u32(packet, off).to_uint64() |
+    (ax_u32(packet, off + 4).to_uint64() << 32)
+  assert_eq(bits, 12.0.reinterpret_as_uint64())
 }
 
 ///|

@@ -73,6 +73,14 @@ pub fn rich_keys(primary : UInt32) -> Array[(UInt32, RichAction)] {
 }
 
 ///|
+/// How high the frame of `Ui::rich_editor` is around that many lines of plain text, for its `height`
+/// and `max_height`.
+pub fn rich_lines(lines : Int32, padding~ : Float = 16.0) -> Float {
+  // With the border.
+  Float::from_int(lines) * text_size * 1.7 + 2.0 * padding + 2.0
+}
+
+///|
 /// An editor in a frame that is `height` high and scrolls. It builds only the blocks near the
 /// screen, so a document may have any number of them. It needs a window with a `SurfaceHost`, as
 /// pictures do. An `editor` has one view at a time.

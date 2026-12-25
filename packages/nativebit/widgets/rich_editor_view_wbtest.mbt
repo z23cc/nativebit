@@ -468,6 +468,62 @@ test "a frame that may grow is as high as the document, within its limits" {
 }
 
 ///|
+fn RichPage::high(self : RichPage) -> Float {
+  self.driver.scene().abs_rect(self.field.id()).unwrap().h
+}
+
+///|
+test "a frame can be as high as a number of lines" {
+  let page = RichPage("", height=rich_lines(3), max_height=() => rich_lines(6))
+  page.click((0, 0))
+  for line in 1..<9 {
+    let high = page.high()
+    assert_true(
+      (high - rich_lines(line.max(3).min(6))).abs() < 0.01,
+      msg="\{line} lines are \{high}",
+    )
+    page.keys([@engine.sel_insert_newline], mods=@engine.mod_shift)
+  }
+}
+
+///|
+test "a new width has its height in the next frame, whatever is in the document" {
+  let words = "some words that take more than one line where it is narrow. "
+  let page = RichPage(
+    "\{words.repeat(3)}\n\n\{grid_text(3, 3)}\n\n![dog](x)\n\n" +
+    "<details><summary>\{words}</summary>\n\n\{words.repeat(4)}\n\n</details>\n\n" +
+    "- \{words}\n\n".repeat(30),
+    height=100.0,
+    max_height=() => 8000.0,
+  )
+  let { driver, around, shaper, .. } = page
+  let highs = []
+  for width in ([480.0, 300.0, 200.0, 480.0, 300.0] : Array[Float]) {
+    around.write_layout({
+      ..column_layout().with_h(Pt(640.0)).with_w(Pt(width)),
+      overflow: Clip,
+    })
+    |> ignore
+    let seen = Array::makei(8, _ => {
+      driver.frame_ext(shaper, viewport_w=480.0, viewport_h=640.0) |> ignore
+      page.high()
+    })
+    for high in seen[1:] {
+      assert_eq(high, seen[1], msg="at \{width}")
+    }
+    // Nothing is missing at the end, and there is no room left.
+    let last = page.node(page.editor.layer.text_at(page.editor.doc.count()) - 1)
+    let last = driver.scene().abs_rect(last).unwrap()
+    let field = driver.scene().abs_rect(page.field.id()).unwrap()
+    let left = field.y + field.h - last.y - last.h
+    assert_true((left - 17.0).abs() < 0.1, msg="\{left} at \{width}")
+    highs.push(seen[1])
+  }
+  assert_eq(highs[3], highs[0])
+  assert_eq(highs[4], highs[1])
+}
+
+///|
 test "the view follows the caret, and only as far as it has to" {
   let text = Array::makei(3000, i => "line \{i}").join("\n\n")
   let page = RichPage(text)

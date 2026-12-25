@@ -127,6 +127,8 @@ pub fn rich_entries(ui? : Ui) -> Array[RichEntry]
 
 pub fn rich_keys(UInt32) -> Array[(UInt32, RichAction)]
 
+pub fn rich_lines(Int32, padding? : Float) -> Float
+
 pub fn roving(@signal.NodeHandle, UInt32) -> Bool
 
 pub fn roving_both(@signal.NodeHandle) -> Bool

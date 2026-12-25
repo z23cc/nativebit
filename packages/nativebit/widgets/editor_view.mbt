@@ -279,12 +279,13 @@ fn Ui::find_controls(
   controls.bind_paint(() => {
     Some({ ..@engine.PaintStyle::default(), bg: self.palette.get().bg_surface, })
   })
-  let bar = (salt : UInt64) => {
+  let bar = (salt : UInt64, flex_wrap : Bool) => {
     self.add_box(sc, controls, part_key(key, salt), layout={
       ..@engine.LayoutStyle::default(),
       direction: Row,
       align_items: Center,
       gap: 6.0,
+      flex_wrap,
     })
   }
   let has_matches = () => (on.found)().0 > 0 && (on.is_free)(false)
@@ -313,7 +314,7 @@ fn Ui::find_controls(
   fn title(token : WidgetText, english : String) -> () -> String {
     () => self.word(token, english)
   }
-  let edit_bar = bar(0x45444954UL)
+  let edit_bar = bar(0x45444954UL, false)
   fn action(
     row : @signal.NodeHandle,
     salt : UInt64,
@@ -377,7 +378,7 @@ fn Ui::find_controls(
     self.bind_ax_label(sc, box, label)
     box
   }
-  let find = bar(0x46494E44UL)
+  let find = bar(0x46494E44UL, false)
   let search = title(Find, "Find")
   caption(find, 0x46434150UL, search)
   let next = () => (on.step)(true)
@@ -385,7 +386,7 @@ fn Ui::find_controls(
   let prev = () => (on.step)(false)
   action(find, 0x50524556UL, title(Previous, "Previous"), prev, has_matches)
   action(find, 0x4E455854UL, title(Next, "Next"), next, has_matches)
-  let replace = bar(0x5245504CUL)
+  let replace = bar(0x5245504CUL, false)
   let change = title(Replace, "Replace")
   let one = () => (on.replace)(false)
   caption(replace, 0x52434150UL, change)
@@ -406,7 +407,7 @@ fn Ui::find_controls(
     all,
     can_replace,
   )
-  let flags = bar(0x464c4147UL)
+  let flags = bar(0x464c4147UL, on.history is None)
   for
     i, (token, en) in [
       (WidgetText::IgnoreCase, "Ignore case"),

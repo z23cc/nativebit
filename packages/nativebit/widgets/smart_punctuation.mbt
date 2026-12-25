@@ -1,7 +1,7 @@
 ///|
 /// The smart quotes of a locale: German low-high, French angle, otherwise
 /// curly (Chinese and Japanese included).
-fn Locale::smart_quotes(self : Locale) -> @signal.SmartQuotes {
+pub fn Locale::smart_quotes(self : Locale) -> @signal.SmartQuotes {
   match self.language {
     "de" => @signal.SmartQuotes::new("„", "“", "‚", "‘")
     "fr" =>
@@ -16,8 +16,7 @@ fn Locale::smart_quotes(self : Locale) -> @signal.SmartQuotes {
 /// Turn smart punctuation on for `buffer` in this Ui's locale (English
 /// quotes without one). Typed characters only; see
 /// `TextBuffer::set_smart_punctuation`. Do not call it for code or secret
-/// fields. For the rich editor, call it on the editor's text buffers
-/// where the app keeps them; a `CodeEditor` is code, so leave it off.
+/// fields. Pass smart_quotes=locale.smart_quotes() to RichEditor::new.
 pub fn Ui::enable_smart_punctuation(
   self : Ui,
   buffer : @signal.TextBuffer,

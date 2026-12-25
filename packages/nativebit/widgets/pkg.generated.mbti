@@ -834,6 +834,7 @@ pub fn Locale::percent(Self, Double, precision? : Int32) -> String
 pub fn Locale::range(Self, DateRange, style? : DateStyle) -> String
 pub fn Locale::relative(Self, Int32, RelativeUnit) -> String
 pub fn Locale::select(String, Array[Self], first_day? : Int32, hour24? : Bool) -> Self
+pub fn Locale::smart_quotes(Self) -> @graphemes.SmartQuotes
 pub fn Locale::span(Self, Int32, SpanUnit, numeric? : Bool) -> String
 pub fn Locale::table(String, String) -> Self
 pub fn Locale::time(Self, TimeOfDay, seconds? : Bool, hour12? : Bool) -> String

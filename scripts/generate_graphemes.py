@@ -138,6 +138,18 @@ def generate(source: Path | None) -> dict[str, bytes]:
         ")",
         "",
     ]
+    # Letter categories only. Alphabetic also covers marks and letter numbers.
+    letters = bytearray(0x2E80 // 8)
+    derived = load("DerivedCoreProperties.txt", source).decode()
+    for cp in prop("\n".join(line for line in derived.splitlines() if "# L" in line), "Alphabetic"):
+        if cp < 0x2E80:
+            letters[cp // 8] |= 1 << (cp % 8)
+    code.extend([
+        "///|",
+        "/// Letters below U+2E80 for the double-space shortcut, low bit first.",
+        'let letters : Bytes = b"' + "".join(f"\\x{byte:02x}" for byte in letters) + '"',
+        "",
+    ])
     cases = []
     for line in load("GraphemeBreakTest.txt", source).decode().splitlines():
         case = line.split("#")[0].split()

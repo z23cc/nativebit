@@ -2,26 +2,12 @@
 /// Turns Markdown that was typed right before the caret into what it says, if there is any.
 fn Editor::apply_rules(self : Editor, at_ms : UInt64) -> Unit {
   guard self.input_rules else { return }
-  if self.smart is Some(_) {
-    ignore(
-      self.step(Rule, at_ms, () => {
-        guard self.caret() is Some((i, at)) && at > 0 else { raise Refused }
-        match self.blocks.list[i].body {
-          Paragraph(text) | Heading(_, text) =>
-            if !self.smart_rule(i, text, at) {
-              raise Refused
-            }
-          _ => raise Refused
-        }
-      }),
-    )
-  }
   ignore(
     self.step(Rule, at_ms, () => {
       guard self.caret() is Some((i, at)) && at > 0 else { raise Refused }
       match self.blocks.list[i].body {
         Paragraph(text) | Heading(_, text) =>
-          if self.block_rule(i, text, at) {
+          if self.block_rule(i, text, at) || self.smart_rule(i, text, at) {
             ()
           } else if text.text.code_unit_at(at - 1) == ' ' {
             self.address_rule(i, text, at - 1)
@@ -313,7 +299,8 @@ fn Editor::smart_rule(
   }
   let plain = text.text
   guard at >= 1 && at <= plain.length() else { return false }
-  if plain[:at] == "---" {
+  if self.blocks.list[i].body is Paragraph(_) &&
+    plain[:at].iter().all(c => c == '-') {
     return false
   }
   // Inside an unclosed backtick the text is inline code that is not
@@ -329,11 +316,7 @@ fn Editor::smart_rule(
   }
   let typed = plain[at - 1:at].to_owned()
   let before = plain[:at - 1].to_owned()
-  guard @graphemes.smart_punctuate(
-      before,
-      typed,
-      @graphemes.SmartQuotes::new(quotes.0, quotes.1, quotes.2, quotes.3),
-    )
+  guard @graphemes.smart_punctuate(before, typed, quotes)
     is Some((back, replacement)) else {
     return false
   }

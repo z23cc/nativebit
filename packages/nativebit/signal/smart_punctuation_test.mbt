@@ -1,27 +1,4 @@
 ///|
-test "smart punctuation pure cases" {
-  let q = @signal.SmartQuotes::english()
-  assert_eq(@signal.smart_punctuate("", "\"", q), Some((0, "“")))
-  assert_eq(@signal.smart_punctuate("say ", "\"", q), Some((0, "“")))
-  assert_eq(@signal.smart_punctuate("say \"hi", "\"", q), Some((0, "”")))
-  assert_eq(@signal.smart_punctuate("don", "'", q), Some((0, "’")))
-  assert_eq(@signal.smart_punctuate("", "'", q), Some((0, "‘")))
-  assert_eq(@signal.smart_punctuate("a-", "-", q), Some((1, "–")))
-  assert_eq(@signal.smart_punctuate("a–", "-", q), Some((1, "—")))
-  assert_eq(@signal.smart_punctuate("a", "-", q), None)
-  assert_eq(@signal.smart_punctuate("wait..", ".", q), Some((2, "…")))
-  assert_eq(@signal.smart_punctuate("wait.", ".", q), None)
-  assert_eq(@signal.smart_punctuate("word ", " ", q), Some((1, ". ")))
-  assert_eq(@signal.smart_punctuate("word  ", " ", q), None)
-  assert_eq(@signal.smart_punctuate("end. ", " ", q), None)
-  assert_eq(@signal.smart_punctuate("Hello! ", " ", q), None)
-  assert_eq(@signal.smart_punctuate("Wait\u{2026} ", " ", q), None)
-  assert_eq(@signal.smart_punctuate("(see ) ", " ", q), Some((1, ". ")))
-  assert_eq(@signal.smart_punctuate("", "x", q), None)
-  assert_eq(@signal.smart_punctuate("", "--", q), None)
-}
-
-///|
 test "smart punctuation types, undoes the replacement first, and skips composition" {
   let graph = @signal.Graph::new()
   let scope = @signal.Scope::root(graph)

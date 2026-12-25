@@ -10,7 +10,7 @@ struct Editor {
   /// The document in that time.
   mut whole : Blocks?
   input_rules : Bool
-  smart : (String, String, String, String)?
+  smart : @graphemes.SmartQuotes?
   mut locked : Bool
   undos : Array[Entry]
   redos : Array[Entry]
@@ -198,7 +198,7 @@ pub fn Editor::new(
   document : Document,
   site~ : UInt32 = 0U,
   input_rules~ : Bool = true,
-  smart_quotes? : (String, String, String, String),
+  smart_quotes? : @graphemes.SmartQuotes,
 ) -> Editor {
   let blocks = Blocks(document)
   let ids = Ids(site)

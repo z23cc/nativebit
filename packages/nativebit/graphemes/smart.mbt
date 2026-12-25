@@ -47,79 +47,59 @@ pub fn smart_punctuate(
 ) -> (Int32, String)? {
   guard typed.length() == 1 else { return None }
   let n = before.length()
-  let last_is = (want : String) => {
-    n >= want.length() &&
-    before.unsafe_substring(start=n - want.length(), end=n) == want
-  }
-  let last_char = () => {
-    if n == 0 {
-      ""
-    } else {
-      before.unsafe_substring(start=n - 1, end=n)
-    }
-  }
-  let opens = () => {
-    let c = last_char()
-    n == 0 ||
-    c == " " ||
-    c == "\t" ||
-    c == "\n" ||
-    c == "(" ||
-    c == "[" ||
-    c == "{" ||
-    c == "<" ||
-    c == "—" ||
-    c == "–"
-  }
   match typed {
-    "\"" =>
-      Some((0, if opens() { quotes.double_open } else { quotes.double_close }))
-    "'" => {
-      let c = last_char()
-      let letter = n > 0 &&
-        c.iter().all(ch => ch.is_ascii_alphabetic() || ch.to_int() > 127)
-      Some(
-        (
-          0,
-          if letter {
-            quotes.single_close
-          } else if opens() {
-            quotes.single_open
-          } else {
-            quotes.single_close
-          },
-        ),
-      )
+    "\"" | "'" => {
+      let (open, close) = if typed == "'" {
+        (quotes.single_open, quotes.single_close)
+      } else {
+        (quotes.double_open, quotes.double_close)
+      }
+      let opens = match before[:] {
+        []
+        | [
+          ..,
+          ' '
+          | '\t'
+          | '\n'
+          | '('
+          | '['
+          | '{'
+          | '<'
+          | '—'
+          | '–'
+          | '“'
+          | '‘'
+          | '«'
+          | '‹'
+          | '„'
+          | '‚'
+          | '\u{202F}',
+        ] => true
+        [.., c] if c >= '\u{2E80}' && !open.is_empty() && !close.is_empty() =>
+          before.split(open).count() == before.split(close).count()
+        _ => false
+      }
+      Some((0, if opens { open } else { close }))
     }
     "-" =>
-      if last_is("–") {
+      if before.has_suffix("–") {
         Some((1, "—"))
-      } else if last_is("-") {
+      } else if before.has_suffix("-") {
         Some((1, "–"))
       } else {
         None
       }
-    "." => if last_is("..") { Some((2, "…")) } else { None }
+    "." => if before.has_suffix("..") { Some((2, "…")) } else { None }
     " " =>
-      if n >= 2 && last_is(" ") {
-        // Only after a letter, a digit, a closing bracket or a closing
-        // quote: "Hello! " and "Wait… " keep their two spaces.
-        let prev = before.unsafe_substring(start=n - 2, end=n - 1)
-        let word = prev
-          .iter()
-          .all(ch => {
-            ch.is_ascii_alphabetic() ||
-            ch.is_ascii_digit() ||
-            (ch.to_int() > 127 && ch.to_int() != 0x2026)
-          })
-        if word ||
-          prev == ")" ||
-          prev == "]" ||
-          prev == "}" ||
-          prev == "”" ||
-          prev == "’" ||
-          prev == "»" ||
-          prev == "›" {
+      if n >= 2 && before.has_suffix(" ") {
+        let cp = before.code_unit_at(n - 2).to_int()
+        if cp < 0x2E80 &&
+          (
+            (letters[cp / 8].to_int() & (1 << (cp % 8))) != 0 ||
+            cp is ('0'..<='9' | ')' | ']' | '}' | '”' | '’' | '»' | '›') ||
+            (cp == '“' && quotes.double_close == "“") ||
+            (cp == '‘' && quotes.single_close == "‘")
+          ) {
           Some((1, ". "))
         } else {
           None

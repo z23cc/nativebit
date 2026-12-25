@@ -1,5 +1,5 @@
 ///|
-pub using @graphemes {smart_punctuate, type SmartQuotes}
+pub using @graphemes {type SmartQuotes}
 
 ///|
 /// Turn smart punctuation on for this buffer with `quotes`, or off with
@@ -25,7 +25,8 @@ pub fn TextBuffer::set_smart_punctuation(
     let source = field.state.text
     guard end <= source.length() else { return None }
     let before = source.unsafe_substring(start=0, end~)
-    guard smart_punctuate(before, typed, quotes) is Some((back, replacement)) else {
+    guard @graphemes.smart_punctuate(before, typed, quotes)
+      is Some((back, replacement)) else {
       return None
     }
     let from = end - back

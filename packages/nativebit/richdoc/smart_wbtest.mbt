@@ -1,6 +1,6 @@
 ///|
 fn smart_editor() -> Editor {
-  Editor::new(Document::new([]), smart_quotes=("“", "”", "‘", "’"))
+  Editor::new(Document::new([]), smart_quotes=@graphemes.SmartQuotes::english())
 }
 
 ///|
@@ -20,7 +20,7 @@ test "rich smart punctuation converts and undoes the replacement first" {
 test "rich smart punctuation leaves code and dividers alone" {
   let editor = smart_editor()
   editor.play("---")
-  assert_eq(editor.draw(), "—|")
+  assert_eq(editor.draw(), "---\n|")
   let code = smart_editor()
   code.play("``` ")
   code.play("a--")

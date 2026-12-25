@@ -50,8 +50,6 @@ pub fn set_turn_monitor(((TurnStage) -> TurnStage)?) -> Unit
 
 pub fn show_in(Scope, NodeHandle, () -> Bool, (Scope) -> NodeHandle) -> Unit
 
-pub fn smart_punctuate(String, String, @graphemes.SmartQuotes) -> (Int32, String)?
-
 pub fn turn_stage(TurnStage) -> TurnStage
 
 pub fn virtual_list_row_key(UInt64, Int32) -> UInt64

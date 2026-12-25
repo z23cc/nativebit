@@ -375,7 +375,7 @@ priv struct DiffRows {
   ui : Ui
   state : DiffState
   map : LineMap
-  notes : Map[UInt64, Array[DiffComment]]
+  mut pending : PendingComments
   spots : Array[CommentSpot]
   left : CodeRows
   right : CodeRows?
@@ -578,16 +578,17 @@ fn DiffRows::chunk(
       }
     }
   }
-  let comments = self.comments_in(s, a, b, n)
+  let comments = self.pending.comments_in(s, a, b, n)
   let mut from = 0
-  while comments.get(0) is Some((i, _)) {
+  let mut cursor = 0
+  while comments.get(cursor) is Some((i, _)) {
     run(from, i)
     let row = left.height
     run(i, i + 1)
     let here = []
-    while comments.get(0) is Some((j, c)) && j == i {
+    while comments.get(cursor) is Some((j, c)) && j == i {
       here.push(c)
-      comments.remove(0) |> ignore
+      cursor += 1
     }
     self.place_comments(here, row)
     from = i + 1
@@ -674,7 +675,7 @@ fn DiffRows::gap(
   }
   self.chunk(s, a, b, first, false)
   let tr = self.tr
-  let comments = self
+  let comments = self.pending
     .comments_in(s, a + first, b + first, hidden)
     .map(at => at.1)
   let hides = self.hide_comments(comments)
@@ -1078,7 +1079,7 @@ pub fn Ui::diff_view(
       ui: self,
       state,
       map: LineMap::new(),
-      notes: Map([]),
+      pending: PendingComments([]),
       spots: [],
       left: CodeRows::new(),
       right: if layout == Split {
@@ -1092,20 +1093,21 @@ pub fn Ui::diff_view(
       highlight,
       actions,
     }
+    let notes : Map[UInt64, Array[DiffComment]] = Map([])
     let lost = []
     for c in threads.get() {
       match state.section_of(c.path, c.side, c.line) {
         Some(s) => {
-          let list = rows.notes.get_or_default(s.base, [])
+          let list = notes.get_or_default(s.base, [])
           list.push(c)
-          rows.notes[s.base] = list
+          notes[s.base] = list
         }
         None => lost.push({ comment: c, row: -1, line_row: -1, })
       }
     }
     for file in files {
       for s in file.sections {
-        if rows.notes.get(s.base) is Some(list) {
+        if notes.get(s.base) is Some(list) {
           list.sort_by_key(c => s.order(c))
         }
       }
@@ -1120,7 +1122,7 @@ pub fn Ui::diff_view(
         rows.hide_comments(
           file.sections
           .iter()
-          .flat_map(s => rows.notes.get_or_default(s.base, []).iter())
+          .flat_map(s => notes.get_or_default(s.base, []).iter())
           .collect(),
         )
       }
@@ -1140,6 +1142,7 @@ pub fn Ui::diff_view(
       )
       if open {
         for section in file.sections {
+          rows.pending = PendingComments(notes.get_or_default(section.base, []))
           rows.section(section, state.context)
         }
         if !soft_wrap {

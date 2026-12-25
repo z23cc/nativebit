@@ -47,7 +47,7 @@ test "P1-5 wrap fragments borrow the original line including LF" {
     change: None,
   }
   let rows : DiffRows = {
-    notes: Map([]),
+    pending: PendingComments([]),
     spots: [],
     map: LineMap::new(),
     ui: Ui::new(driver, sc),
@@ -148,4 +148,20 @@ test "the height of a thread is forgotten with the thread" {
   list.set([])
   driver.frame(@engine.DeterministicMetricsShaper::new()) |> ignore
   assert_eq(view.state.comments.rows.length(), 0)
+}
+
+///|
+test "diff chunks consume each thread once" {
+  let s = diff_files(Texts("", "a\n".repeat(5000)), "", false)[0].sections[0]
+  let list : Array[DiffComment] = Array::makei(5000, i => {
+    key: i.to_uint64(),
+    path: "",
+    side: After,
+    line: i + 1,
+  })
+  let pending = PendingComments(list)
+  for i in 0..<5000 {
+    assert_eq(pending.comments_in(s, -1, i, 1).length(), 1)
+    assert_eq(pending.after.length(), 4999 - i)
+  }
 }

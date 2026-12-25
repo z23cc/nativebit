@@ -34,43 +34,78 @@ priv struct DiffComments {
 let unseen_comment_rows : Int32 = 4
 
 ///|
-fn DiffRows::comments_in(
-  self : DiffRows,
+// Each side advances in line order, even when the two sides are interleaved.
+// Keep the section rank to break ties on a shared row.
+priv struct PendingComments {
+  before : Array[(Int32, DiffComment)]
+  after : Array[(Int32, DiffComment)]
+}
+
+///|
+fn PendingComments::PendingComments(
+  list : Array[DiffComment],
+) -> PendingComments {
+  let pending : PendingComments = { before: [], after: [], }
+  for rank, c in list {
+    let side = if c.side is Before { pending.before } else { pending.after }
+    side.push((rank, c))
+  }
+  for side in [pending.before, pending.after] {
+    side.sort_by_key(pair => (-pair.1.line, -pair.0))
+  }
+  pending
+}
+
+///|
+fn PendingComments::comments_in(
+  self : PendingComments,
   s : Section,
   a : Int32,
   b : Int32,
   n : Int32,
 ) -> Array[(Int32, DiffComment)] {
   let out = []
-  for c in self.notes.get_or_default(s.base, []) {
-    let start = if c.side is Before { a } else { b }
-    let i = c.line - 1 - s.at(c.side) - start
-    if start >= 0 && i >= 0 && i < n {
-      out.push((i, c))
+  let take = (side : Array[(Int32, DiffComment)], start : Int32) => {
+    if start >= 0 {
+      while side.last() is Some((rank, c)) {
+        let i = c.line - 1 - s.at(c.side) - start
+        if i >= n {
+          break
+        }
+        side.pop() |> ignore
+        out.push((i, rank, c))
+      }
     }
   }
-  out.sort_by_key(at => at.0)
-  out
+  take(self.before, a)
+  take(self.after, b)
+  out.sort_by_key(at => (at.0, at.1))
+  out.map(at => (at.0, at.2))
 }
 
 ///|
 /// Where a thread comes among those of a closed file: by its place in the new text.
 fn Section::order(self : Section, c : DiffComment) -> Int32 {
-  let mut at = c.line - 1 - self.at(c.side)
-  if c.side is Before {
-    let old = at
-    for h in self.model.hunks {
-      if h.old_start > old {
-        break
-      }
-      at = if old < h.old_end {
-        h.new_start
-      } else {
-        h.new_end + old - h.old_end
-      }
+  let old = c.line - 1 - self.at(c.side)
+  guard c.side is Before else { return old }
+  let hunks = self.model.hunks
+  let mut lo = 0
+  let mut hi = hunks.length()
+  while lo < hi {
+    let mid = (lo + hi) / 2
+    if hunks[mid].old_start <= old {
+      lo = mid + 1
+    } else {
+      hi = mid
     }
   }
-  at
+  guard lo > 0 else { return old }
+  let h = hunks[lo - 1]
+  if old < h.old_end {
+    h.new_start
+  } else {
+    h.new_end + old - h.old_end
+  }
 }
 
 ///|

@@ -55,6 +55,8 @@ pub fn focus_scope(@signal.NodeHandle, trap? : Bool, restore? : Bool, autofocus?
 
 pub fn format_color(@nativebit.Color, format? : ColorFormat, legacy? : Bool) -> String
 
+pub fn format_media_time(Double) -> String
+
 pub fn fuzzy_match_score(String, String) -> Int32?
 
 pub fn grain(amount? : Float, seed? : UInt32) -> @engine.PixelBuffer
@@ -78,6 +80,8 @@ pub fn inspector_tree_label(@engine.InspectorNode) -> String
 pub fn match_entries(Array[RichEntry], String) -> Array[RichEntry]
 
 pub fn max_length(Int32, String) -> (String) -> String
+
+pub fn media_fraction(Double, Double) -> Double
 
 pub fn menu_action(UInt64, String, UInt32, shortcut_label? : String, disabled? : Bool, checked? : MenuMark) -> MenuItem
 
@@ -106,6 +110,8 @@ pub fn nav_pop(Array[UInt64]) -> Array[UInt64]
 pub fn nav_push(Array[UInt64], UInt64) -> Array[UInt64]
 
 pub fn nav_replace(Array[UInt64], UInt64) -> Array[UInt64]
+
+pub fn next_media_rate(Double) -> Double
 
 pub fn overflow_count(Array[Float], Float, Float) -> Int32
 
@@ -156,6 +162,8 @@ pub fn tab_drop_index(Array[(Float, Float)], Int32, Float) -> Int32
 pub fn tree_toggle_checks(Array[TreeItem], (UInt64) -> TreeCheck, UInt64) -> Map[UInt64, TreeCheck]
 
 pub fn tree_update(TreeModel, TreeEvent, Array[TreeItem], UInt64) -> (TreeModel, TreeOutcome)
+
+pub fn video_controls_shown(Bool, Bool, Bool, Bool, Int32, hide_after_ms? : Int32) -> Bool
 
 pub fn words_for_language(() -> String) -> (WidgetText, String) -> String
 
@@ -1740,6 +1748,7 @@ pub fn Ui::tree(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> A
 pub fn Ui::tree_view(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, () -> Array[TreeItem], () -> UInt64, viewport_h~ : Double, on_select? : (UInt64) -> Unit, on_expand? : (UInt64) -> Unit, on_collapse? : (UInt64) -> Unit, enabled? : () -> Bool, indent_pt? : Float, options? : TreeOptions, initial_active? : UInt64, overscan? : Int32, stride? : Int32) -> @signal.VirtualListHandle
 pub fn Ui::turn(Self, @signal.NodeHandle, () -> Float, skew? : () -> Float, pivot? : (Float, Float), spring? : @engine.SpringConfig) -> Unit
 pub fn Ui::video(Self, @signal.Scope, @signal.NodeHandle, @signal.MediaPort, () -> @signal.MediaWish, alt~ : String, layout~ : @engine.LayoutStyle, key? : UInt64, fit? : ImageFit, radius? : Float, poster? : () -> @signal.ImageSource) -> (@signal.NodeHandle, @signal.Media)
+pub fn Ui::video_controls(Self, @signal.Scope, @signal.NodeHandle, UInt64, @signal.Media, () -> @signal.MediaWish, (@signal.MediaWish) -> Unit, buffered? : () -> Double, on_fullscreen? : () -> Unit, motion? : @signal.WorkbenchExt, enabled? : () -> Bool, play_label? : String, pause_label? : String, seek_label? : String, volume_label? : String, mute_label? : String, unmute_label? : String, rate_label? : String, fullscreen_label? : String) -> @signal.NodeHandle
 pub fn Ui::web_image(Self, @signal.Scope, @signal.NodeHandle, WebImages, String, alt~ : String, fit? : ImageFit, radius? : Float, referrer_policy? : String, lazy_load? : Bool, placeholder? : (@signal.Scope, @signal.ImageStatus) -> @signal.NodeHandle, key? : UInt64, layout? : @engine.LayoutStyle) -> @signal.NodeHandle
 pub fn Ui::wheel_picker(Self, @signal.Scope, @signal.NodeHandle, UInt64, String, Array[WheelColumn], rows? : Int32, enabled? : () -> Bool) -> @signal.NodeHandle
 pub fn Ui::with_locale(Self, () -> Locale) -> Self

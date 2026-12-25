@@ -1,8 +1,7 @@
 ///|
 fn video_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
   let ui = d.ui
-  let paused = sc.signal(true)
-  let repeat = sc.signal(false)
+  let wish = sc.signal(@signal.MediaWish::new("apps/catalog/sunrise.mp4"))
   d.section(
     sc,
     page,
@@ -13,13 +12,7 @@ fn video_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
         sc,
         card,
         d.video,
-        () => {
-          @signal.MediaWish::new(
-            "apps/catalog/sunrise.mp4",
-            paused=paused.get(),
-            repeat=repeat.get(),
-          )
-        },
+        () => wish.get(),
         alt="Sunrise over three ridges",
         key=30901UL,
         poster=() => sceneries[0].source(320, 180),
@@ -40,7 +33,7 @@ fn video_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
             "Retry"
           } else if player.state().ended {
             "Replay"
-          } else if paused.get() {
+          } else if wish.get().paused {
             "Play"
           } else {
             "Pause"
@@ -49,19 +42,19 @@ fn video_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
         () => {
           if player.state().error is Some(_) {
             player.retry() |> ignore
-            paused.set(false)
+            wish.set({ ..wish.get(), paused: false })
           } else if player.state().ended {
             player.seek(0.0) |> ignore
-            paused.set(false)
+            wish.set({ ..wish.get(), paused: false })
           } else {
-            paused.set(!paused.get())
+            wish.set({ ..wish.get(), paused: !wish.get().paused })
           }
         },
         primary=true,
       )
       |> ignore
-      ui.toggle_switch(sc, line, 30903UL, "Repeat", () => repeat.get(), () => {
-        repeat.set(!repeat.get())
+      ui.toggle_switch(sc, line, 30903UL, "Repeat", () => wish.get().repeat, () => {
+        wish.set({ ..wish.get(), repeat: !wish.get().repeat })
       })
       |> ignore
       ui.slider(
@@ -74,6 +67,17 @@ fn video_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
         max=4.0,
         step=0.05,
         width_pt=180.0,
+      )
+      |> ignore
+      ui.video_controls(
+        sc,
+        card,
+        30905UL,
+        player,
+        () => wish.get(),
+        w => wish.set(w),
+        buffered=() => player.state().time,
+        on_fullscreen=() => (),
       )
       |> ignore
     },

@@ -176,6 +176,7 @@
 | 单节点导出 | 有 | [透明背景导出](images.md#导出一个节点)支持 macOS、Windows、Linux 和 Web。Web 要接上读取模块，不含 DOM 视图 |
 | QR、条码 | 有 | `codes` 包生成 QR（版本 1 到 40、四档纠错、最短分段）和 Code 128、EAN-13、UPC-A，`Ui::qr_code`、`Ui::bar_code` 按模块绘制，读屏只读应用给的名称，见目录媒体页末尾 |
 | Video | 有 | [`Ui::video`](video.md) 支持封面、定位、变速、循环和静音，见目录第 309 页。编码格式取决于系统，Web 跨域视频需允许 CORS，Windows 仅在 WARP 上验证 |
+| 视频控制条 | 有 | `Ui::video_controls` 用现有控件组装播放、时间、带缓冲段的进度、音量静音、倍速和可选全屏；播放时 2.5 秒后隐藏，指针、焦点或减少动态效果时保留。播放器不提供缓冲范围，未传 `buffered` 时不画缓冲段 |
 | 外部 GPU 帧 | 有 | [`Ui::frames`](video.md#外部帧) 复用视频表面。macOS 接 IOSurface 或 CVPixelBuffer，Windows 接共享 D3D11 纹理，Web 接 VideoFrame 或 ImageBitmap，Linux 只接同上下文的 GLES 3.1 纹理 |
 | 摄像头 | 有 | [`watch_camera`](video.md#摄像头) 列举和监听设备，显式请求权限，视频帧交给 Ui::frames。支持 macOS、Windows、Linux 和 Web |
 | Host view | 有 | [HostViews::host_view](host-views.md) 可嵌入 macOS 的 NSView、Windows 10 及以上的分层子窗口、Linux 的 GTK 控件和 Web 的 DOM 元素。菜单和弹层绘制在上方。视图重叠时下层显示占位 |

@@ -72,14 +72,20 @@ Windows 使用系统 XAudio2。远程桌面没有重定向设备时返回 `NoDev
 
 ```moonbit
 let stream = audio.stream(scope, @device.streams(), rate=44100, channels=1).unwrap()
-let timer = driver.timer(scope, () => {
-  let n = stream.room()
-  stream.write(synth.render(n)) |> ignore
-  timer.start(20)
-})
+let next : Ref[@signal.Timer?] = Ref(None)
+let feed = () => {
+  stream.write(render(stream.room())) |> ignore
+  if next.val is Some(timer) {
+    timer.start(20)
+  }
+}
+next.val = Some(driver.timer(scope, feed))
+feed()
 ```
 
-`rate` 取应用自己的采样率，8,000 到 96,000，由系统换算到设备。`channels` 为 1 或 2，立体声交错排列。`seconds` 是缓冲时长，0.05 到 10 秒，默认 0.25 秒，窗口隐藏时定时器变慢，需要更长的缓冲。
+`render(n)` 返回 n 帧采样。窗口隐藏时 `driver.timer` 停止，缓冲放完声音就会中断，窗口再显示时继续。`seconds` 只能撑过短暂的遮挡。需要在后台一直播放的声音请先存成文件，用应用音轨播放。
+
+`rate` 取应用自己的采样率，8,000 到 96,000，由系统换算到设备。`channels` 为 1 或 2，立体声交错排列。`seconds` 是缓冲时长，0.05 到 10 秒，默认 0.25 秒。
 
 - `room()` 返回还能放入的帧数，`write` 接受放得下的整帧，返回帧数。超出 −1 到 1 的值会截断，NaN 变为静音。
 - `underruns()` 是断流次数，一次中断只算一次。首次写入前、暂停中和结束后不计。

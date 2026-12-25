@@ -162,6 +162,9 @@ async function run(type) {
           check([0, 1, 2].every(i => app.still(i, 0) === 1 && app.still(i, 1) === side), "a tiny still");
           check([1, 2].every(i => color(i, 0, 0)[0] > 200 && color(i, 0, 0)[2] < 60), "last still " + color(2, 0, 0));
         }
+        app.take("/end.mp4", 320);
+        await until("the last still at full size", () => app.taken() === 3);
+        check(app.still(2, 0) === 36 && app.still(2, 1) === 128, "full size " + [app.still(2, 0), app.still(2, 1)]);
         if (document.createElement("video").canPlayType("video/webm; codecs=vp9")) {
           app.take("/clear.webm", 64);
           await until("transparent stills", () => app.taken() === 3);

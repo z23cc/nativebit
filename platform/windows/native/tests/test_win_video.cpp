@@ -185,6 +185,9 @@ static void pictures(int64_t app) {
     CHECK(dot[2] > 180 && dot[0] < 80 && dot[3] == 255);
     nb_stills_close(h);
   }
+  h = nb_stills_open(app, path, int32_t(m), 8192, 0);
+  CHECK(!take(h, 1.5) && std::abs(out[1] / out[0] - 128. / 36) < .01);
+  nb_stills_close(h);
 }
 
 // A paused seek on a silent mono file must settle without any video ticks.

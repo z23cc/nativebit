@@ -210,6 +210,11 @@ static void stills(){
       color(t?255:0,t?0:255);
     }
     nb_stills_close(h);
+    h=open("tests/video/end.mp4",8192,exact);
+    assert(!take(h,1.5));
+    // GStreamer keeps the height when it makes the pixels square.
+    assert(a[0]==18&&a[1]==64&&a[2]>.9&&a[2]<=1);
+    nb_stills_close(h);
     h=open("apps/catalog/sunrise.mp4",side,exact);
     assert(!take(h,99)&&a[0]==side&&a[1]==1&&a[2]>3.9);
     nb_stills_close(h);

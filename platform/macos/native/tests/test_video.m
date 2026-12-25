@@ -147,6 +147,9 @@ static void stillEdges(void) {
         CHECK(dot[i < 3 ? 2 : 0] > 200 && dot[i < 3 ? 0 : 2] < 60 && dot[3] == 255);
       }
       nb_stills_close(h);
+      h = openStills(@"tests/video/end.mp4", 8192, exact);
+      CHECK(!still(h, 1.5) && out[0] == 36 && out[1] == 128);
+      nb_stills_close(h);
       h = openStills(@"apps/catalog/sunrise.mp4", side, exact);
       CHECK(!still(h, 99) && out[0] == side && out[1] == 1 && out[2] > 3.9);
       nb_stills_close(h);

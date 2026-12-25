@@ -130,8 +130,7 @@ struct Player {
       auto ns=int64_t(std::min(9e9,target)*1e9);
       picture.drop();
       seeking=next?next:-1; next=0;target=-1;ended=false;
-      bool back=rate<0;
-      if(!gst().gst_element_seek(player,rate,3,flags,1,back?0:ns,back,back?ns:-1)){failure=5;wake();}
+      if(!gst().gst_element_seek(player,rate,3,flags,1,ns,0,-1)){failure=5;wake();}
     }
   }
   // With a longest side the pictures are upright and no sound is decoded.
@@ -240,12 +239,12 @@ struct Stills {
   double at=0,duration=0,end=0; // The pictures can end before the sound does.
   int n=0,side=0,w=0,h=0,stride=0;
   bool exact=false,asked=false,last=false;
-  // The first picture of a backward seek is the last one there is.
-  void seek(double t,bool back){
-    p.rate=back?-1:1;p.flags=back||exact?3:1|4|32|64; // Else the key unit nearest to the time.
-    last=back;p.target=t;p.next=++n;p.apply();
-    // A file that cannot go backward keeps its other times.
-    if(back&&p.failure){p.failure=p.seeking=0;p.completed=n;}
+  // The last picture there is comes by running from the last key unit to the end. A backward seek
+  // would hold every picture since that key unit in memory.
+  void seek(double t,bool run){
+    p.flags=run?1|4|32:exact?3:1|4|32|64; // Else the key unit nearest to the time.
+    g_object_set(p.picture.sink,"sync",gboolean(!run),nullptr);
+    last=p.playing=run;p.target=t;p.next=++n;p.apply();
   }
   int poll(){
     if(p.failure)return p.failure;
@@ -254,10 +253,12 @@ struct Stills {
     if(asked){
       asked=false;
       if(gst().gst_element_query_duration(p.player,3,&ns)&&ns>0)duration=ns/1e9;
-      bool back=duration>0&&at>0&&(!end||at>=end);
-      seek(back?duration:at,back);
+      // An exact time after the end has no picture, a nearest key unit does not tell.
+      bool run=duration>0&&at>0&&(end?at>=end:!exact||at>=duration);
+      seek(run?duration:at,run);
       return -1;
     }
+    if(last&&!p.ended)return -1;
     if(!p.picture.pull())return 5;
     if(last&&!end){
       end=p.picture.sample&&gst().gst_element_query_position(p.player,3,&ns)&&ns>0?ns/1e9:duration;

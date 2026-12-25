@@ -556,6 +556,7 @@ test "thousands of random commands" {
       }
       check_blocks(editor.blocks)
       check_selection(editor)
+      assert_eq(editor.counts(), counted(editor.document()))
       match update {
         Some(update) => {
           mirror.follow(editor, update)

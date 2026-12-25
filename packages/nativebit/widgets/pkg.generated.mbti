@@ -1065,6 +1065,7 @@ pub fn RichEditor::apply_remote(Self, Array[@richdoc.Edit]) -> Bool
 pub fn RichEditor::can(Self, @richdoc.Command) -> Bool
 pub fn RichEditor::can_redo(Self) -> Bool
 pub fn RichEditor::can_undo(Self) -> Bool
+pub fn RichEditor::characters(Self, utf16? : Bool) -> Int32
 pub fn RichEditor::document(Self) -> @richdoc.Document
 pub fn RichEditor::is_composing(Self) -> Bool
 pub fn RichEditor::new(@signal.SceneDriver, @signal.Scope, @richdoc.Document, site? : UInt32, input_rules? : Bool, allow? : (@richdoc.Claim) -> Bool) -> Self
@@ -1077,6 +1078,7 @@ pub fn RichEditor::select(Self, @richdoc.Pos, @richdoc.Pos) -> Bool
 pub fn RichEditor::selection(Self) -> @richdoc.Selection
 pub fn RichEditor::style(Self) -> @richdoc.Style
 pub fn RichEditor::undo(Self) -> Bool
+pub fn RichEditor::words(Self) -> Int32
 
 pub(all) struct RichEntry {
   key : UInt64

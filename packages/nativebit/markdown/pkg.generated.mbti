@@ -8,6 +8,8 @@ import {
 // Values
 pub fn idn_hover(String) -> String?
 
+pub fn is_punctuation(Int32) -> Bool
+
 pub fn parse(String, math? : MathSyntax) -> Document
 
 pub fn plain_text(Array[Inline]) -> String

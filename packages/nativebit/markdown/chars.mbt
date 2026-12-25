@@ -105,7 +105,7 @@ fn is_cjk(c : Int32) -> Bool {
 
 ///|
 /// Punctuation and symbols: all of ASCII, and the blocks of Unicode that hold little else.
-fn is_punctuation(c : Int32) -> Bool {
+pub fn is_punctuation(c : Int32) -> Bool {
   is_ascii_punctuation(c) ||
   (c >= 0xA1 && c <= 0xBF && c != 0xAA && c != 0xB5 && c != 0xBA) ||
   c == 0xD7 ||

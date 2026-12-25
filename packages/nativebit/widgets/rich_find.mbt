@@ -148,7 +148,7 @@ fn RichFind::start(self : RichFind) -> Unit {
   let { doc, .. } = self.editor
   for i in 0..<doc.count() {
     if doc.block(i) is Some(block) {
-      each_text(block, id => self.look_at(id))
+      block.each_text(id => self.look_at(id))
     }
   }
 }
@@ -160,19 +160,6 @@ fn RichFind::stop(self : RichFind, error : String) -> Unit {
   self.count = 0
   self.cost = 0
   self.error = error
-}
-
-///|
-fn each_text(block : @richdoc.Block, f : (UInt64) -> Unit) -> Unit {
-  if block.body is Table(table) {
-    for row in 0..<table.rows.length() {
-      for column in 0..<table.columns.length() {
-        f(table.cell(row, column))
-      }
-    }
-  } else {
-    f(block.id)
-  }
 }
 
 ///|
@@ -228,7 +215,7 @@ fn RichFind::follow(self : RichFind, edits : Array[@richdoc.Edit]) -> Unit {
       changed[id] = ()
     }
     for block in edit.inserted.blocks {
-      each_text(block, id => changed[id] = ())
+      block.each_text(id => changed[id] = ())
     }
   }
   // All of them go first, so that text which moved never counts twice.

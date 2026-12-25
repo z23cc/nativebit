@@ -91,6 +91,29 @@ pub fn RichEditor::selection(self : RichEditor) -> @richdoc.Selection {
 }
 
 ///|
+/// How many characters the document has, see `@richdoc.Counts`, or how long its texts are as strings
+/// with `utf16`. After the first time only what changes is counted again. Reactive.
+pub fn RichEditor::characters(
+  self : RichEditor,
+  utf16~ : Bool = false,
+) -> Int32 {
+  self.rev.get() |> ignore
+  let { characters, units, .. } = self.doc.counts()
+  if utf16 {
+    units
+  } else {
+    characters
+  }
+}
+
+///|
+/// How many words the document has, see `@richdoc.Counts`. Reactive.
+pub fn RichEditor::words(self : RichEditor) -> Int32 {
+  self.rev.get() |> ignore
+  self.doc.counts().words
+}
+
+///|
 /// Whether text of an input method is not settled yet. It is in the document, but it is better not
 /// to save it. Reactive.
 pub fn RichEditor::is_composing(self : RichEditor) -> Bool {

@@ -15,6 +15,8 @@ struct Editor {
   redos : Array[Entry]
   mut state : State
   mut work : Work
+  /// Once `counts` was asked for.
+  mut tally : Tally?
 }
 
 ///|
@@ -211,6 +213,7 @@ pub fn Editor::new(
       rule: false,
     },
     work: Work(),
+    tally: None,
   }
 }
 
@@ -507,6 +510,9 @@ fn Editor::make(self : Editor, step : Step) -> Unit {
     ignore(cell.apply(step.edit))
     self.work.report.changed[blocks.write(cell)] = ()
     self.work.inverses.push(step.inverse())
+    if self.tally is Some({ changed, .. }) {
+      changed[pos.text] = ()
+    }
     follow(step.edit)
     return
   }
@@ -518,6 +524,8 @@ fn Editor::make(self : Editor, step : Step) -> Unit {
   let splice = blocks.apply(edit)
   self.work.report.add(splice)
   self.work.note(blocks, step, splice)
+  self.recount(splice.gone)
+  self.recount(splice.come)
   follow(edit)
 }
 

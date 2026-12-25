@@ -257,6 +257,7 @@ fn media_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
         },
         () => pos.get(),
         v => pos.set(v),
+        mode=() => @widgets.Wipe,
         label="Compare pictures",
         layout=@engine.LayoutStyle::default()
           .with_w(Pt(640.0))

@@ -1425,6 +1425,97 @@ static void peer_coordinates(int64_t app) {
   nb_host_window_destroy(a);
 }
 
+// Two pages side by side, without WebView2.
+struct PagePicture {
+  NbFrameHeader header{};
+  NbCmdWire commands[2]{{NB_CMD_DRAW_QUAD_RANGE, 0, 1, 0, 0, 0, 0, 0},
+                        {NB_CMD_DRAW_QUAD_RANGE, 1, 1, 0, 0, 0, 0, 0}};
+  NbQuad quads[2]{};
+};
+struct FakePage final : NbViewContent {
+  std::vector<UINT> heard;
+  std::vector<LONG> edges;
+  bool broken = false;
+  FakePage() { blocked = false; }
+  HRESULT bind(IUnknown*) override { return S_OK; }
+  HRESULT bounds(RECT r) override { edges.push_back(r.left); return broken ? E_FAIL : S_OK; }
+  void focus(int) override {}
+  void sleep(bool) override {}
+  void close() override { blocked = true; }
+  void timer() override {}
+  void mouse(UINT msg, WPARAM, POINT, float) override { heard.push_back(msg); }
+};
+static POINTER_INPUT_TYPE fakeType = PT_TOUCH;
+static BOOL WINAPI fakeContact(UINT32, POINTER_INPUT_TYPE* type) { *type = fakeType; return TRUE; }
+static void pages(int64_t app) {
+  auto handle = nb_host_window_create(app, nullptr, 0, 440, 240);
+  auto* win = reinterpret_cast<NbWinWindowContext*>(handle);
+  CHECK(win && nb_views_enable(handle));
+  auto left = std::make_shared<FakePage>(), right = std::make_shared<FakePage>();
+  nb_views_insert(handle, 1, 91, left);
+  nb_views_insert(handle, 2, 92, right);
+  auto stage = [&](uint32_t id, float shift) {
+    // Every page has its own command, which draws the same box.
+    PagePicture p;
+    auto& h = p.header;
+    h.magic = NB_FRAME_MAGIC;
+    h.version = NB_FRAME_VERSION;
+    h.flags = 1;
+    h.frame_id = id;
+    h.clear_rgba = 0xff483326;
+    h.viewport_w_px = win->width_px;
+    h.viewport_h_px = win->height_px;
+    h.scale_factor = win->scale_factor;
+    h.cmd_count = h.quad_count = 2;
+    h.cmd_offset = offsetof(PagePicture, commands);
+    h.quad_offset = offsetof(PagePicture, quads);
+    h.total_bytes = sizeof(p);
+    nb_views_begin(handle, id, win->metrics_gen.load(), h.scale_factor);
+    for (int i = 0; i < 2; ++i) {
+      const float x = 20 + shift + 200 * float(i);
+      const float values[]{x, 32, 180, 132, x, 32, 180, 132, 1, 1, x, 32, 180, 132, 0};
+      p.quads[i] = box(x, 32, 180, 132, 0, 0xff0077ee);
+      CHECK(nb_views_place(handle, uint64_t(i + 1), uint64_t(i + 91), uint32_t(i), 0, values, 15));
+    }
+    return nb_host_window_submit(handle, reinterpret_cast<const uint8_t*>(&p), sizeof(p));
+  };
+  CHECK(stage(1, 0) == NB_SUBMIT_ACCEPTED);
+  win->views->contact = fakeContact;
+  auto send = [&](UINT msg, UINT finger, int x) {
+    POINT at{x, 90};
+    ClientToScreen(win->hwnd, &at);
+    LRESULT result = 0;
+    return win->views->pointer(msg, MAKEWPARAM(finger, 0), MAKELPARAM(at.x, at.y), result);
+  };
+  using List = std::vector<UINT>;
+  // A finger stays with its page, also over the other page and outside both.
+  CHECK(send(WM_POINTERDOWN, 7, 60) && send(WM_POINTERDOWN, 8, 300));
+  CHECK(send(WM_POINTERUPDATE, 7, 300) && send(WM_POINTERUPDATE, 8, 60) && send(WM_POINTERUP, 7, 430));
+  CHECK((left->heard == List{WM_POINTERDOWN, WM_POINTERUPDATE, WM_POINTERUP}));
+  CHECK((right->heard == List{WM_POINTERDOWN, WM_POINTERUPDATE}));
+  LRESULT result = 0;
+  CHECK(win->views->pointer(WM_POINTERCAPTURECHANGED, MAKEWPARAM(8, 0), 0, result));
+  CHECK(right->heard.back() == WM_POINTERLEAVE);
+  CHECK(!send(WM_POINTERUP, 8, 430) && send(WM_POINTERUPDATE, 7, 300) && left->heard.size() == 3);
+  // What is left of a contact does not move on when its page is gone.
+  CHECK(send(WM_POINTERDOWN, 9, 60));
+  left->blocked = true;
+  const auto heard = right->heard.size();
+  CHECK(send(WM_POINTERUPDATE, 9, 300) && right->heard.size() == heard);
+  left->blocked = false;
+  fakeType = PT_TOUCHPAD;
+  CHECK(!send(WM_POINTERUPDATE, 3, 300) && right->heard.size() == heard);
+  fakeType = PT_TOUCH;
+  // One page is closed and stays in the frame. The other cannot be moved.
+  left->close();
+  left->edges.clear();
+  right->edges.clear();
+  right->broken = true;
+  CHECK(stage(2, 10) != NB_SUBMIT_ACCEPTED);
+  CHECK(left->edges.empty() && (right->edges == std::vector<LONG>{230, 220}));
+  nb_host_window_destroy(handle);
+}
+
 int main(int argc, char **argv) {
   if (argc == 2 && std::string(argv[1]) == "--background") return background();
   if (argc == 1) {
@@ -1448,6 +1539,7 @@ int main(int argc, char **argv) {
   CHECK(app);
   if (hosted && argc == 1) popup_windows(app);
   if (hosted && argc == 1) peer_coordinates(app);
+  if (argc == 1) pages(app);
   if (hosted && argc == 2 && std::string(argv[1]) == "--timing") {
     timing(app);
     nb_host_app_destroy(app);

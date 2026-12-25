@@ -12,7 +12,25 @@ struct NbWinAxChild {
   HWND hwnd, parent;
   RECT rect;
   bool focused;
+  // UIA reaches this window from its parent by itself. Only the point query and Parent use the row.
+  bool unlisted = false;
 };
+
+struct NbViewContent {
+  bool focused = false, blocked = true;
+  virtual HRESULT bind(IUnknown*) = 0;
+  virtual HRESULT bounds(RECT) = 0;
+  virtual void focus(int) = 0;
+  virtual void sleep(bool) = 0;
+  virtual void close() = 0;
+  virtual void timer() = 0;
+  // Only a frame or a refresh may search. A hit test from UIA reads the last result.
+  virtual HWND ax_window(bool) { return nullptr; }
+  virtual void mouse(UINT, WPARAM, POINT, float) = 0;
+  virtual ~NbViewContent() = default;
+};
+void nb_views_insert(int64_t, uint64_t, uint64_t, std::shared_ptr<NbViewContent>);
+bool nb_views_shortcut(NbWinWindowContext*, UINT);
 
 struct NbWinHole {
   uint32_t command, alpha;
@@ -22,6 +40,7 @@ struct NbWinHole {
 // The renderer can use these hooks without linking the optional host.
 struct NbWinViews {
   HRESULT(WINAPI* flush)() = nullptr;
+  BOOL(WINAPI* contact)(UINT32, POINTER_INPUT_TYPE*) = GetPointerType;
   virtual HRESULT pace() = 0;
   bool fail_before_commit = false;  // Deterministic retry in the WARP suite.
   std::vector<NbWinHole> holes;

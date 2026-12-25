@@ -37,12 +37,22 @@ struct Slot {
   HWND last = nullptr;
   HFONT font = nullptr;
   UINT dpi = 0;
+  std::shared_ptr<NbViewContent> sink{};
 };
 
 bool isEdit(HWND w) {
   wchar_t name[16]{};
   GetClassNameW(w, name, 16);
   return lstrcmpiW(name, L"EDIT") == 0;
+}
+
+// Our window holds an empty one for the page's window in another process. Undocumented, measured
+// with WebView2 158.0.4370.61: a point query needs the CrossProcess pair to reach the page, and
+// UIA_WindowVisibilityOverridden=2, or UIA finds it below a menu and outside its clip by itself.
+// Walking down the tree works without the parent property, but not without the child one.
+HWND joined(HWND w) {
+  auto page = w ? static_cast<HWND>(GetPropW(w, L"CrossProcessChildHWND")) : nullptr;
+  return page && GetPropW(page, L"CrossProcessParentHWND") == w ? page : nullptr;
 }
 
 bool usable(HWND w) { return (GetWindowLongPtrW(w, GWL_STYLE) & WS_VISIBLE) && IsWindowEnabled(w); }
@@ -120,6 +130,8 @@ struct Plane final : NbWinViews {
   UINT width = 0, height = 0;
 
   std::deque<std::pair<float, float>> presses;
+  uint64_t over = 0, drag = 0;
+  std::unordered_map<UINT32, uint64_t> touches;  // The page of a touch or pen, from down to its end.
   HWND hover = nullptr, lastClick = nullptr;
   UINT button = 0;
   DWORD time = 0;
@@ -170,6 +182,7 @@ struct Plane final : NbWinViews {
     }
     for (auto& pair : slots) {
       auto& s = pair.second;
+      if (s.sink) s.sink->close();
       if (s.hwnd) DestroyWindow(s.hwnd);
       if (s.font) DeleteObject(s.font);
     }
@@ -185,6 +198,9 @@ struct Plane final : NbWinViews {
     return nullptr;
   }
   uint64_t owner(HWND hwnd) {
+    if (hwnd && hwnd == GetFocus())
+      for (auto& item : slots)
+        if (item.second.sink && item.second.sink->focused) return item.first;
     if (hwnd)
       for (auto& item : slots) {
         auto& s = item.second;
@@ -202,6 +218,7 @@ struct Plane final : NbWinViews {
     }
     Slot& s = slots.at(id);
     if (action == 7 && owner(focus) == id) return;
+    if (s.sink) return s.sink->focus(action);
     auto stops = tabStops(s.hwnd);
     if (stops.empty()) return;
     HWND next = action == 5 ? stops.back() : stops.front();
@@ -217,7 +234,7 @@ struct Plane final : NbWinViews {
     return {r.left + LONG(std::floor((float(pt.x) - p.x) * float(r.right - r.left) / p.w)),
             r.top + LONG(std::floor((float(pt.y) - p.y) * float(r.bottom - r.top) / p.h))};
   }
-  HWND hit(POINT& pt, LRESULT& code) {
+  HWND hit(POINT& pt, LRESULT& code, bool ax = false) {
     auto walk = [&](auto& self, HWND w) -> HWND {
       RECT r{};
       if (!usable(w) || !GetWindowRect(w, &r) || !PtInRect(&r, pt)) return nullptr;
@@ -233,16 +250,28 @@ struct Plane final : NbWinViews {
     for (auto& p : accepted.rows) {
       Slot* s = live(p.id);
       if (!s || !contains(p, float(pt.x), float(pt.y))) continue;
+      if (s->sink) {
+        HWND child = ax ? s->sink->ax_window(false) : nullptr, page = joined(child);
+        return page ? page : child;
+      }
       pt = screen(p, pt);
       return walk(walk, s->hwnd);
     }
     return nullptr;
   }
   bool pointer(UINT msg, WPARAM wp, LPARAM lp, LRESULT& result) override {
+    if (msg == WM_TIMER || msg == WM_MOVE) {
+      for (auto& entry : slots)
+        if (auto sink = entry.second.sink) {
+          if (msg == WM_MOVE) sink->mouse(msg, 0, {}, 1);
+          else if (wp == reinterpret_cast<UINT_PTR>(sink.get())) { sink->timer(); return true; }
+        }
+    }
+    if (msg == WM_CAPTURECHANGED) drag = 0;
     if (msg == NB_AX_HIT) {
       POINT pt{LONG(wp), LONG(lp)};
       LRESULT code = 0;
-      result = reinterpret_cast<LRESULT>(hit(pt, code));
+      result = reinterpret_cast<LRESULT>(hit(pt, code, true));
       return true;
     }
     if (msg == NB_AX_REFRESH) {
@@ -261,14 +290,74 @@ struct Plane final : NbWinViews {
     if (msg == WM_MOUSELEAVE) {
       if (hover) SendMessageW(hover, WM_MOUSELEAVE, 0, 0);
       hover = nullptr;
+      if (auto* s = live(over)) s->sink->mouse(msg, wp, {}, 1);
+      over = 0;
       return false;
     }
-    if (!cursor && (msg < WM_MOUSEFIRST || msg > WM_MOUSELAST)) return false;
+    bool pen = msg == WM_POINTERDOWN || msg == WM_POINTERUP || msg == WM_POINTERUPDATE ||
+               msg == WM_POINTERLEAVE || msg == WM_POINTERENTER || msg == WM_POINTERCAPTURECHANGED;
+    if (!pen && !cursor && (msg < WM_MOUSEFIRST || msg > WM_MOUSELAST)) return false;
     HWND parent = win->hwnd;
-    if (GetCapture() == parent || (cursor && LOWORD(lp) != HTCLIENT)) return false;
     POINT point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+    const UINT32 finger = GET_POINTERID_WPARAM(wp);
+    uint64_t held = 0;
+    if (pen) {
+      // Windows turns the gestures of a touchpad into wheel messages by default.
+      POINTER_INPUT_TYPE type = PT_POINTER;
+      if (auto it = touches.find(finger); it != touches.end()) held = it->second;
+      else if (!contact(finger, &type) || (type != PT_TOUCH && type != PT_PEN)) return false;
+      if (msg != WM_POINTERUPDATE && msg != WM_POINTERENTER) touches.erase(finger);
+      if (msg == WM_POINTERCAPTURECHANGED) {
+        if (!held) return false;
+        msg = WM_POINTERLEAVE;
+        POINTER_INFO info{};
+        if (GetPointerInfo(finger, &info)) point = info.ptPixelLocation;
+      }
+    }
+    if ((!drag && !held && GetCapture() == parent) || (cursor && LOWORD(lp) != HTCLIENT)) return false;
     if (cursor) GetCursorPos(&point);
-    if (cursor || wheel) ScreenToClient(parent, &point);
+    if (cursor || wheel || pen) ScreenToClient(parent, &point);
+    Placement* targetRow = pen ? nullptr : interactive(drag);
+    if (held) {
+      for (auto& p : accepted.rows)
+        if (auto* s = live(p.id); s && p.id == held && !s->sink->blocked) targetRow = &p;
+      if (!targetRow) {
+        touches.erase(finger);
+        return true;
+      }
+    }
+    if (!targetRow)
+      for (auto& p : accepted.rows)
+        if (auto* s = live(p.id); s && s->sink && !s->sink->blocked && contains(p, float(point.x), float(point.y))) {
+          targetRow = &p;
+          break;
+        }
+    if (over && msg == WM_MOUSEMOVE && (!targetRow || targetRow->id != over)) {
+      if (auto* s = live(over)) s->sink->mouse(WM_MOUSELEAVE, 0, {}, 1);
+      over = 0;
+    }
+    if (targetRow) {
+      auto& p = *targetRow;
+      auto sink = slots.at(p.id).sink;
+      if (msg == WM_MOUSEMOVE && !over) {
+        TRACKMOUSEEVENT t{sizeof(t), TME_LEAVE, parent, 0};
+        TrackMouseEvent(&t);
+        over = p.id;
+      }
+      if (msg == WM_LBUTTONDOWN || msg == WM_POINTERDOWN) {
+        presses.emplace_back(float(point.x)/accepted.scale, float(point.y)/accepted.scale);
+        nb_win_window_notify_surface_changed(win->app);
+        sink->focus(7);
+        if (pen) touches[finger] = p.id;
+        else { drag = p.id; SetCapture(parent); }
+      }
+      POINT local{std::lround((float(point.x)-p.x)/p.zoom),std::lround((float(point.y)-p.y)/p.zoom)};
+      sink->mouse(msg, wp, local, p.zoom);
+      if (msg == WM_LBUTTONUP && drag) { drag = 0; ReleaseCapture(); }
+      result = cursor ? TRUE : 0;
+      return true;
+    }
+    if (pen) return false;
     POINT pt = point;
     LRESULT code = HTCLIENT;
     HWND w = hit(pt, code);
@@ -402,11 +491,22 @@ struct Plane final : NbWinViews {
     for (auto& p : accepted.rows) {
       Slot* s = live(p.id);
       if (p.inert || !s) continue;
+      RECT visible{LONG(std::floor(p.left)), LONG(std::floor(p.top)), LONG(std::ceil(p.left + p.width)),
+                   LONG(std::ceil(p.top + p.height))};
+      if (s->sink) {
+        if (HWND child = s->sink->ax_window(true)) {
+          HWND page = joined(child);
+          out.push_back({s->packed, p.id, child, nullptr, visible, s->sink->focused});
+          if (page) {
+            SetPropW(child, L"UIA_WindowVisibilityOverridden", reinterpret_cast<HANDLE>(2));
+            out.push_back({s->packed, p.id, page, child, visible, s->sink->focused, true});
+          }
+        }
+        continue;
+      }
       RECT bounds{};
       if (!GetWindowRect(s->hwnd, &bounds) || IsRectEmpty(&bounds)) continue;
       float sx = p.w / float(bounds.right - bounds.left), sy = p.h / float(bounds.bottom - bounds.top);
-      RECT visible{LONG(std::floor(p.left)), LONG(std::floor(p.top)), LONG(std::ceil(p.left + p.width)),
-                   LONG(std::ceil(p.top + p.height))};
       auto visit = [&](auto& self, HWND child, HWND parent, RECT clip) -> void {
         RECT r{};
         // Signal shows a resumed slot after submit. Only descendants own their WS_VISIBLE state.
@@ -464,6 +564,14 @@ struct Plane final : NbWinViews {
   }
 
   HRESULT attach(Slot& s) {
+    if (s.sink) {
+      if (s.visual) return S_OK;
+      ComPtr<IDCompositionVisual> v;
+      TRY(device->CreateVisual(&v));
+      TRY(s.sink->bind(v.Get()));
+      s.visual = v;
+      return S_OK;
+    }
     if (!IsWindow(s.hwnd)) return E_HANDLE;
     if (s.visual) return S_OK;
     ComPtr<IUnknown> content;
@@ -519,6 +627,7 @@ struct Plane final : NbWinViews {
     for (auto& p : staged.rows) {
       auto it = slots.find(p.id);
       if (it == slots.end() || it->second.retired) continue;
+      if (it->second.sink && it->second.sink->blocked) continue;
       if (p.command >= h.cmd_count || (!holes.empty() && p.command <= holes.back().command))
         return E_INVALIDARG;
       NbCmdWire cmd;
@@ -590,6 +699,7 @@ struct Plane final : NbWinViews {
       auto it = slots.find(p.id);
       if (it == slots.end() || it->second.retired) continue;
       auto& s = it->second;
+      if (s.sink && s.sink->blocked) continue;
       auto& v = s.visual;
       auto w = std::max(1L, std::lround(p.w / p.zoom)), h = std::max(1L, std::lround(p.h / p.zoom));
       const float sx = p.w / float(w), sy = p.h / float(h);
@@ -629,9 +739,18 @@ struct Plane final : NbWinViews {
       bool shown;
     };
     std::vector<Saved> saved;
+    std::vector<uint64_t> moved;
     for (auto& p : staged.rows) {
       auto* s = live(p.id);
       if (!s) continue;
+      if (s->sink) {
+        if (s->sink->blocked) continue;
+        moved.push_back(p.id);
+        LONG x=std::lround(p.x), y=std::lround(p.y);
+        hr=s->sink->bounds({x,y,x+std::max(1L,std::lround(p.w/p.zoom)),y+std::max(1L,std::lround(p.h/p.zoom))});
+        if (FAILED(hr)) break;
+        continue;
+      }
       HWND child = s->hwnd;
       RECT r{};
       if (!GetWindowRect(child, &r)) {
@@ -680,6 +799,11 @@ struct Plane final : NbWinViews {
     }
     if (SUCCEEDED(hr)) hr = device->Commit();
     if (FAILED(hr)) {
+      for (auto& p : accepted.rows)
+        if (auto* s=live(p.id); s && std::count(moved.begin(),moved.end(),p.id)) {
+          LONG x=std::lround(p.x), y=std::lround(p.y);
+          s->sink->bounds({x,y,x+std::max(1L,std::lround(p.w/p.zoom)),y+std::max(1L,std::lround(p.h/p.zoom))});
+        }
       for (auto& undo : saved) {
         RECT r = undo.rect;
         SetWindowPos(undo.hwnd, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
@@ -689,6 +813,8 @@ struct Plane final : NbWinViews {
     }
     auto focusId = owner(GetFocus());
     if (focusId) slots.at(focusId).last = GetFocus();
+    for (auto& p : staged.rows)
+      if (auto* s=live(p.id); s && s->sink && !s->sink->blocked) s->sink->sleep(false);
     accepted = std::move(staged);
     if (focusId && !interactive(focusId)) SetFocus(win->hwnd);
     if (interactive(wanted)) reconcile(wanted);
@@ -793,6 +919,7 @@ int32_t nb_views_place(int64_t handle, uint64_t id, uint64_t packed, uint32_t co
   v->staged.rows.push_back({id, command, inert != 0, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
                             a[8], a[9], std::vector<float>(a + 10, a + n)});
   // Suspension is lifted only on acceptance. Preserve the previous tab-stop report until then.
+  if (it->second.sink) return 2;
   if (it->second.retired || !(GetWindowLongPtrW(it->second.hwnd, GWL_STYLE) & WS_VISIBLE)) return 3;
   return tabStops(it->second.hwnd).empty() ? 1 : 2;
 }
@@ -837,6 +964,11 @@ void nb_views_action(int64_t handle, uint64_t id, int32_t action) {
     SetFocus(v->win->hwnd);
   }
   if (action != 3 && v->owner(GetCapture()) == id) ReleaseCapture();
+  if (s.sink) {
+    if (v->drag == id && action != 3) { v->drag=0; ReleaseCapture(); }
+    if (action == 0 || action == 1) s.sink->close();
+    if (action == 2 || action == 3) return s.sink->sleep(action == 2);
+  }
   if (action == 0) {
     if (v->owner(v->hover) == id) v->hover = nullptr;
     if (v->owner(v->lastClick) == id) v->lastClick = nullptr;
@@ -849,4 +981,15 @@ void nb_views_action(int64_t handle, uint64_t id, int32_t action) {
     s.retired = true;
   else if (action == 2 || action == 3)
     ShowWindow(s.hwnd, action == 2 ? SW_HIDE : SW_SHOWNOACTIVATE);
+}
+
+
+void nb_views_insert(int64_t handle,uint64_t id,uint64_t packed,std::shared_ptr<NbViewContent> sink) {
+  auto& s=plane(handle)->slots[id];
+  s.packed=packed;
+  s.sink=std::move(sink);
+}
+bool nb_views_shortcut(NbWinWindowContext* w, UINT key) {
+  return key==VK_ESCAPE || (key<256 && (GetKeyState(VK_CONTROL)&0x8000) &&
+    static_cast<Plane*>(w->views)->reserved[key]);
 }

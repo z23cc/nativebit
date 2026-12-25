@@ -561,7 +561,7 @@ class NbUiaProvider final : public IRawElementProviderSimple,
     if (FAILED(hr) || !snap) return hr;
     NbWinSrwReadGuard g(&sh_->lock);
     for (const auto &c : sh_->children) {
-      if (hwnd == c.hwnd && snap->index.count(c.packed)) {
+      if (hwnd == c.hwnd && !c.unlisted && snap->index.count(c.packed)) {
         *out = new NbUiaProvider(sh_, epoch, c.packed, hwnd, c.instance);
         break;
       }
@@ -784,7 +784,7 @@ class NbUiaProvider final : public IRawElementProviderSimple,
       const NbWinAxChild *next = nullptr;
       bool seen = false;
       for (const auto &c : sh_->children) {
-        if (c.packed != packed_id_ || c.parent != (sibling ? node->parent : child_)) continue;
+        if (c.unlisted || c.packed != packed_id_ || c.parent != (sibling ? node->parent : child_)) continue;
         if (&c == node) {
           if (direction == NavigateDirection_PreviousSibling) break;
           seen = true;

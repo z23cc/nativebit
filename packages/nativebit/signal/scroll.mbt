@@ -15,6 +15,7 @@ let scroll_echo_max : Int32 = 32
 ///|
 priv struct ScrollHook {
   readers : Array[Scroll]
+  groups : Map[(Int32, UInt32), Array[Scroll]]
   /// The frames in a row that nothing but such an effect asked for.
   mut echoes : Int32
   /// Reads the offsets and runs what follows them; whether one had changed.
@@ -92,7 +93,7 @@ pub fn Scroll::user_scrolls(self : Scroll) -> Int32 {
 fn Scroll::peers(self : Scroll) -> Iter[Scroll] {
   let id = self.node.id()
   match self.driver.scroll_hook {
-    Some(h) => h.readers.iter().filter(s => s.node.id() == id)
+    Some(h) => h.groups.get_or_default((id.idx, id.gen), []).iter()
     None => Iter::empty()
   }
 }
@@ -239,13 +240,14 @@ pub fn SceneDriver::watch_scroll(
   }
   let { behind: watched, .. } = self.watch_ctl()
   watched.push(behind)
-  let readers = match self.scroll_hook {
-    Some(h) => h.readers
+  let hook = match self.scroll_hook {
+    Some(h) => h
     None => {
       let readers : Array[Scroll] = []
       let mut hook : ScrollHook? = None
       let made : ScrollHook = {
         readers,
+        groups: Map([]),
         echoes: 0,
         sync: shaper => hook is Some(h) && h.follow(self, shaper),
         wheeled: () => {
@@ -261,13 +263,22 @@ pub fn SceneDriver::watch_scroll(
       }
       hook = Some(made)
       self.scroll_hook = hook
-      readers
+      made
     }
   }
+  let readers = hook.readers
+  let id = node.id()
+  let key = (id.idx, id.gen)
+  let group = hook.groups.get_or_init(key, () => [])
+  group.push(s)
   readers.push(s)
   sc.on_cleanup(() => {
     step.val = () => ()
     forget(readers, s)
+    forget(group, s)
+    if group.is_empty() {
+      hook.groups.remove(key)
+    }
     forget(watched, behind)
     if readers.is_empty() {
       self.scroll_hook = None

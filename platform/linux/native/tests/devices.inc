@@ -99,4 +99,77 @@ extern "C" void test_camera(int64_t app){
   assert(!c->pipeline);
   nb_camera_close(h);
   puts("LINUX_CAMERA_PASS");
+  g_autoptr(GDBusNodeInfo) cast=g_dbus_node_info_new_for_xml(
+    "<node><interface name='org.freedesktop.portal.ScreenCast'>"
+    "<method name='CreateSession'><arg type='a{sv}' direction='in'/><arg type='o' direction='out'/></method>"
+    "<method name='SelectSources'><arg type='o' direction='in'/><arg type='a{sv}' direction='in'/>"
+    "<arg type='o' direction='out'/></method>"
+    "<method name='Start'><arg type='o' direction='in'/><arg type='s' direction='in'/>"
+    "<arg type='a{sv}' direction='in'/><arg type='o' direction='out'/></method>"
+    "<method name='OpenPipeWireRemote'><arg type='o' direction='in'/><arg type='a{sv}' direction='in'/>"
+    "<arg type='h' direction='out'/></method></interface></node>",nullptr);
+  struct Portal {std::string session;int requests=0;bool deny=true;} portal;
+  vtable.method_call=[](GDBusConnection *bus,const char *sender,const char*,const char*,const char *method,
+      GVariant *params,GDBusMethodInvocation *call,void *data){
+    auto &p=*static_cast<Portal*>(data);
+    if(!strcmp(method,"OpenPipeWireRemote")){
+      assert(!p.deny);
+      g_autoptr(GUnixFDList) list=g_unix_fd_list_new();
+      int fd=open("/dev/null",O_RDONLY);assert(fd>=0);
+      int index=g_unix_fd_list_append(list,fd,nullptr);close(fd);assert(index==0);
+      g_dbus_method_invocation_return_value_with_unix_fd_list(call,g_variant_new("(h)",index),list);
+      return;
+    }
+    ++p.requests;
+    g_autoptr(GVariant) opts=g_variant_get_child_value(params,g_variant_n_children(params)-1);
+    const char *token=nullptr;assert(g_variant_lookup(opts,"handle_token","&s",&token));
+    std::string name=sender+1;std::replace(name.begin(),name.end(),'.','_');
+    auto handle=std::string(camera::path)+"/request/"+name+"/"+token;
+    GVariantBuilder result;g_variant_builder_init(&result,G_VARIANT_TYPE_VARDICT);
+    unsigned code=0;
+    if(!strcmp(method,"CreateSession")){
+      const char *key=nullptr;assert(g_variant_lookup(opts,"session_handle_token","&s",&key));
+      p.session=std::string(camera::path)+"/session/"+name+"/"+key;
+      g_variant_builder_add(&result,"{sv}","session_handle",g_variant_new_string(p.session.c_str()));
+    }else{
+      const char *key=nullptr;g_variant_get_child(params,0,"&o",&key);assert(p.session==key);
+      if(!strcmp(method,"SelectSources")){
+        unsigned value=0;
+        assert(g_variant_lookup(opts,"types","u",&value)&&value==3);
+        assert(g_variant_lookup(opts,"cursor_mode","u",&value)&&value==(p.deny?1u:2u));
+      }else{
+        code=p.deny?1:0;
+        GVariantBuilder streams;g_variant_builder_init(&streams,G_VARIANT_TYPE("a(ua{sv})"));
+        g_variant_builder_add(&streams,"(ua{sv})",43u,nullptr);
+        g_variant_builder_add(&result,"{sv}","streams",g_variant_builder_end(&streams));
+      }
+    }
+    g_dbus_method_invocation_return_value(call,g_variant_new("(o)",handle.c_str()));
+    g_dbus_connection_emit_signal(bus,sender,handle.c_str(),"org.freedesktop.portal.Request","Response",
+      g_variant_new("(ua{sv})",code,&result),nullptr);
+  };
+  object=g_dbus_connection_register_object(conn,camera::path,cast->interfaces[0],&vtable,&portal,nullptr,nullptr);
+  assert(object);
+  h=nb_screen_watch(app,0);assert(h&&nb_screen_read(h,0)==0&&!portal.requests);
+  auto screen=camera::get(h);screen->fake=true;
+  nb_screen_pick(h,160,15,0);
+  wait([&]{return nb_screen_read(h,0)==6;});
+  assert(!screen->pipeline&&portal.requests==3);
+  portal.deny=false;
+  nb_screen_pick(h,160,15,1);
+  wait([&]{return nb_screen_read(h,0)==3;});
+  assert(screen->node==43&&screen->fd>=0&&portal.requests==6);
+  assert(screen->w==160&&screen->h==90&&screen->fps==15);
+  f=nb_frames_new(app,160,90);assert(f);nb_screen_attach(h,f);
+  wait([&]{return nb_frames_poll(f);});
+  g_dbus_connection_emit_signal(conn,nullptr,portal.session.c_str(),"org.freedesktop.portal.Session","Closed",
+    g_variant_new("(a{sv})",nullptr),nullptr);
+  wait([&]{return nb_screen_read(h,0)==4;});
+  assert(!screen->pipeline&&screen->fd<0&&!screen->writer);
+  nb_frames_close(f);
+  nb_screen_pick(h,160,15,1);nb_screen_stop(h);
+  nb_screen_close(h);
+  g_dbus_connection_unregister_object(conn,object);
+  puts("LINUX_SCREEN_PORTAL_PASS");
+
 }

@@ -17,7 +17,7 @@ struct Api:media::Library {
 };
 static Api &api(){static Api a;return a;}
 constexpr auto portal="org.freedesktop.portal.Desktop",path="/org/freedesktop/portal/desktop",
-  iface="org.freedesktop.portal.Camera";
+  iface="org.freedesktop.portal.Camera",cast="org.freedesktop.portal.ScreenCast";
 struct Session;
 using Handle=std::shared_ptr<Session>;
 struct Session:std::enable_shared_from_this<Session>{
@@ -27,6 +27,11 @@ struct Session:std::enable_shared_from_this<Session>{
   int state=0,w=0,h=0,fps=0,fd=-1;
   bool changed=true,hide=false,sandbox=false,fake=false;
   gint64 deadline=0;
+  bool screen=false,cursor=false;
+  unsigned closed=0,node=0;
+  guint64 serial=0;
+  int side=0;
+  std::string session;
   std::vector<std::string> devices;
   std::string selected,request;
   void *monitor=nullptr,*events=nullptr,*pipeline=nullptr,*bus=nullptr;
@@ -44,6 +49,13 @@ struct Session:std::enable_shared_from_this<Session>{
       g_dbus_connection_call(connection,portal,request.c_str(),"org.freedesktop.portal.Request","Close",
         nullptr,nullptr,G_DBUS_CALL_FLAGS_NONE,-1,nullptr,nullptr,nullptr);
     }
+    if(closed){g_dbus_connection_signal_unsubscribe(connection,closed);closed=0;}
+    if(!session.empty()){
+      g_dbus_connection_call(connection,portal,session.c_str(),"org.freedesktop.portal.Session","Close",
+        nullptr,nullptr,G_DBUS_CALL_FLAGS_NONE,-1,nullptr,nullptr,nullptr);
+      session.clear();
+    }
+    serial=0;
     g_clear_object(&connection);
     if(bus){
       g_signal_handlers_disconnect_by_data(bus,this);
@@ -104,7 +116,7 @@ struct Session:std::enable_shared_from_this<Session>{
       int n=0,d=1;api().gst_structure_get_fraction(media::frames().gst_caps_get_structure(caps,0),"framerate",&n,&d);
       fps=d?int(double(n)/d+.5):0;report(3);
     }
-    if(!writer){frame.drop();return;}
+    if(!writer){if(!screen)frame.drop();return;}
     struct Lease {int64_t app;uint32_t ref[2];};
     auto done=+[](void *ctx,int){
       auto l=static_cast<Lease*>(ctx);
@@ -128,11 +140,25 @@ struct Session:std::enable_shared_from_this<Session>{
     std::string desc=src+" name=source ! videoconvert ! videoscale ! videorate ! video/x-raw,format=BGRA,pixel-aspect-ratio=1/1,width="+
       std::to_string(w)+",height="+std::to_string(h)+",framerate="+std::to_string(fps)+
       "/1 ! appsink name=preview max-buffers=1 drop=true sync=false enable-last-sample=false";
+    if(screen){
+      auto max=std::to_string(side);
+      auto input=fake?" ! video/x-raw,width=640,height=360,framerate=30/1":"";
+      desc=src+" name=source"+input+" ! videoconvert ! videoscale ! videorate drop-only=true max-rate="+std::to_string(fps)+
+        " ! video/x-raw,format=BGRA,pixel-aspect-ratio=1/1,width=(int)[1,"+max+"],height=(int)[1,"+max+
+        "] ! appsink name=preview max-buffers=1 drop=true sync=false enable-last-sample=false";
+    }
     GError *error=nullptr;
     pipeline=api().gst_parse_launch(desc.c_str(),&error);
     if(error||!pipeline){g_clear_error(&error);end(9);return;}
     auto source=api().gst_bin_get_by_name(pipeline,"source");
-    if(sandbox)g_object_set(source,"fd",fd,nullptr);
+    if(sandbox&&!fake){
+      g_object_set(source,"fd",fd,nullptr);
+      if(screen){
+        if(serial&&g_object_class_find_property(G_OBJECT_GET_CLASS(source),"target-object"))
+          g_object_set(source,"target-object",std::to_string(serial).c_str(),nullptr);
+        else g_object_set(source,"path",std::to_string(node).c_str(),nullptr);
+      }
+    }
     else if(!fake)g_object_set(source,"device",selected.c_str(),nullptr);
     g_object_unref(source);
     frame.sink=api().gst_bin_get_by_name(pipeline,"preview");
@@ -149,11 +175,90 @@ struct Session:std::enable_shared_from_this<Session>{
   struct Ticket {
     std::weak_ptr<Session> session;
     std::weak_ptr<int> generation;
+    std::string path;
   };
-  Ticket *ticket(){return new Ticket{shared_from_this(),turn};}
+  Ticket *ticket(){return new Ticket{shared_from_this(),turn,request};}
   static Handle take(void *ptr){
     std::unique_ptr<Ticket> t(static_cast<Ticket*>(ptr));
-    return t->generation.expired()?nullptr:t->session.lock();
+    auto s=t->session.lock();
+    return !s||t->generation.expired()||t->path!=s->request?nullptr:s;
+  }
+  void remote(){
+    auto params=screen?g_variant_new("(oa{sv})",session.c_str(),nullptr):g_variant_new("(a{sv})",nullptr);
+    g_dbus_connection_call_with_unix_fd_list(connection,portal,path,screen?cast:iface,"OpenPipeWireRemote",
+      params,G_VARIANT_TYPE("(h)"),G_DBUS_CALL_FLAGS_NONE,-1,nullptr,nullptr,
+      [](GObject *obj,GAsyncResult *r,void *ctx){
+        auto s=take(ctx);g_autoptr(GUnixFDList) fds=nullptr;
+        g_autoptr(GVariant) reply=g_dbus_connection_call_with_unix_fd_list_finish(G_DBUS_CONNECTION(obj),&fds,r,nullptr);
+        if(!s)return;
+        if(!reply||!fds){s->end(6);return;}
+        int index;g_variant_get(reply,"(h)",&index);
+        if(index<0||index>=g_unix_fd_list_get_length(fds)||(s->fd=g_unix_fd_list_get(fds,index,nullptr))<0)s->end(12);
+        else s->start();
+      },ticket());
+  }
+  enum Step { Camera,Create,Select,Start } step=Camera;
+  void response(GVariant *reply){
+    g_dbus_connection_signal_unsubscribe(connection,subscription);subscription=0;
+    unsigned code;g_variant_get_child(reply,0,"u",&code);
+    if(code){end(6);return;}
+    g_autoptr(GVariant) result=g_variant_get_child_value(reply,1);
+    if(step==Create){
+      const char *name=nullptr;
+      if(!g_variant_lookup(result,"session_handle","&s",&name)||session!=name){end(12);return;}
+      ask(Select);
+    }else if(step==Select)ask(Start);
+    else{
+      if(step==Start){
+        g_autoptr(GVariant) streams=g_variant_lookup_value(result,"streams",G_VARIANT_TYPE("a(ua{sv})"));
+        if(!streams||g_variant_n_children(streams)!=1){end(7);return;}
+        g_autoptr(GVariant) stream=g_variant_get_child_value(streams,0);
+        g_variant_get_child(stream,0,"u",&node);
+        g_autoptr(GVariant) props=g_variant_get_child_value(stream,1);
+        g_variant_lookup(props,"pipewire-serial","t",&serial);
+      }
+      remote();
+    }
+  }
+  void ask(Step next){
+    step=next;
+    std::string sender=g_dbus_connection_get_unique_name(connection)+1;
+    std::replace(sender.begin(),sender.end(),'.','_');
+    auto token="nb"+std::to_string(g_random_int());
+    request=std::string(path)+"/request/"+sender+"/"+token;
+    auto release=[](void *p){delete static_cast<Ticket*>(p);};
+    subscription=g_dbus_connection_signal_subscribe(connection,portal,"org.freedesktop.portal.Request","Response",
+      request.c_str(),nullptr,G_DBUS_SIGNAL_FLAGS_NONE,
+      [](GDBusConnection*,const char*,const char*,const char*,const char*,GVariant *reply,void *data){
+        auto t=static_cast<Ticket*>(data);auto s=t->session.lock();
+        if(s&&!t->generation.expired()&&s->request==t->path)s->response(reply);
+      },ticket(),release);
+    GVariantBuilder options;g_variant_builder_init(&options,G_VARIANT_TYPE_VARDICT);
+    g_variant_builder_add(&options,"{sv}","handle_token",g_variant_new_string(token.c_str()));
+    if(step==Create){
+      session=std::string(path)+"/session/"+sender+"/"+token;
+      g_variant_builder_add(&options,"{sv}","session_handle_token",g_variant_new_string(token.c_str()));
+      closed=g_dbus_connection_signal_subscribe(connection,portal,"org.freedesktop.portal.Session","Closed",
+        session.c_str(),nullptr,G_DBUS_SIGNAL_FLAGS_NONE,
+        [](GDBusConnection*,const char*,const char*,const char*,const char*,GVariant*,void *data){
+          auto t=static_cast<Ticket*>(data);auto s=t->session.lock();
+          if(s&&!t->generation.expired()){s->session.clear();s->end(4);}
+        },ticket(),release);
+    }else if(step==Select){
+      g_variant_builder_add(&options,"{sv}","types",g_variant_new_uint32(3));
+      g_variant_builder_add(&options,"{sv}","cursor_mode",g_variant_new_uint32(cursor?2:1));
+    }
+    const char *methods[]={"AccessCamera","CreateSession","SelectSources","Start"};
+    auto params=step==Select?g_variant_new("(oa{sv})",session.c_str(),&options):
+      step==Start?g_variant_new("(osa{sv})",session.c_str(),"",&options):g_variant_new("(a{sv})",&options);
+    g_dbus_connection_call(connection,portal,path,screen?cast:iface,methods[step],params,
+      G_VARIANT_TYPE("(o)"),G_DBUS_CALL_FLAGS_NONE,-1,nullptr,[](GObject *obj,GAsyncResult *r,void *ctx){
+        auto s=take(ctx);
+        g_autoptr(GVariant) reply=g_dbus_connection_call_finish(G_DBUS_CONNECTION(obj),r,nullptr);
+        if(!s||!s->subscription)return;
+        const char *handle=nullptr;if(reply)g_variant_get(reply,"(&o)",&handle);
+        if(!handle||s->request!=handle)s->end(9);
+      },ticket());
   }
   void authorize(){
     turn=std::make_shared<int>();
@@ -163,41 +268,11 @@ struct Session:std::enable_shared_from_this<Session>{
       if(!s)return;
       if(!conn){s->end(9);return;}
       s->connection=G_DBUS_CONNECTION(g_object_ref(conn));
-      std::string sender=g_dbus_connection_get_unique_name(conn)+1;
-      std::replace(sender.begin(),sender.end(),'.','_');
-      auto token="nb"+std::to_string(g_random_int());
-      s->request=std::string(path)+"/request/"+sender+"/"+token;
-      s->subscription=g_dbus_connection_signal_subscribe(conn,portal,"org.freedesktop.portal.Request","Response",
-        s->request.c_str(),nullptr,G_DBUS_SIGNAL_FLAGS_NONE,
-        [](GDBusConnection *conn,const char*,const char*,const char*,const char*,GVariant *reply,void *data){
-          auto t=static_cast<Ticket*>(data);
-          auto s=t->session.lock();if(!s||t->generation.expired())return;
-          g_dbus_connection_signal_unsubscribe(conn,s->subscription);s->subscription=0;
-          unsigned code;g_variant_get_child(reply,0,"u",&code);
-          if(code){s->end(6);return;}
-          g_dbus_connection_call_with_unix_fd_list(conn,portal,path,iface,"OpenPipeWireRemote",
-            g_variant_new("(a{sv})",nullptr),G_VARIANT_TYPE("(h)"),G_DBUS_CALL_FLAGS_NONE,-1,nullptr,nullptr,
-            [](GObject *obj,GAsyncResult *r,void *ctx){
-              auto s=take(ctx);g_autoptr(GUnixFDList) fds=nullptr;
-              g_autoptr(GVariant) reply=g_dbus_connection_call_with_unix_fd_list_finish(G_DBUS_CONNECTION(obj),&fds,r,nullptr);
-              if(!s)return;
-              if(!reply||!fds){s->end(6);return;}
-              int index;g_variant_get(reply,"(h)",&index);
-              if(index<0||index>=g_unix_fd_list_get_length(fds)||(s->fd=g_unix_fd_list_get(fds,index,nullptr))<0)s->end(12);
-              else s->start();
-            },s->ticket());
-        },s->ticket(),[](void *p){delete static_cast<Ticket*>(p);});
-      GVariantBuilder options;g_variant_builder_init(&options,G_VARIANT_TYPE_VARDICT);
-      g_variant_builder_add(&options,"{sv}","handle_token",g_variant_new_string(token.c_str()));
-      g_dbus_connection_call(conn,portal,path,iface,"AccessCamera",g_variant_new("(a{sv})",&options),
-        G_VARIANT_TYPE("(o)"),G_DBUS_CALL_FLAGS_NONE,-1,nullptr,[](GObject *obj,GAsyncResult *r,void *ctx){
-          auto s=take(ctx);
-          g_autoptr(GVariant) reply=g_dbus_connection_call_finish(G_DBUS_CONNECTION(obj),r,nullptr);
-          if(!s||!s->subscription)return;
-          const char *handle=nullptr;if(reply)g_variant_get(reply,"(&o)",&handle);
-          if(!handle||s->request!=handle)s->end(9);
-        },s->ticket());
+      s->ask(s->screen?Create:Camera);
     },ticket());
+  }
+  void poll(){
+    timer=g_timeout_add(16,[](void *p)->int{static_cast<Session*>(p)->tick();return G_SOURCE_CONTINUE;},this);
   }
   void open(std::string id,int width,int height,int rate,bool stopHidden){
     end(1);hide=stopHidden;
@@ -207,7 +282,7 @@ struct Session:std::enable_shared_from_this<Session>{
     for(size_t i=0;i<devices.size();i+=2)if(devices[i]==id)found=true;
     if(!found){end(7);return;}
     selected=id;w=width;h=height;fps=rate;
-    timer=g_timeout_add(16,[](void *p)->int{static_cast<Session*>(p)->tick();return G_SOURCE_CONTINUE;},this);
+    poll();
     if(sandbox)authorize();
     else if(!fake&&access(selected.c_str(),R_OK|W_OK)<0)end(errno==EACCES?6:7);
     else start();
@@ -242,4 +317,19 @@ int nb_camera_text(int64_t h,int i,void *buf,int cap){
 void nb_camera_attach(int64_t h,int64_t writer){
   auto c=camera::get(h);c->detach();nb_frames_retain(writer);c->writer=writer;
 }
+int64_t nb_screen_watch(int64_t app,uint32_t window){
+  if(!media::gst().ok||!media::frames().ok||!media::frames().video.ok||!camera::api().ok)return 0;
+  auto c=std::make_shared<camera::Session>(app,window);
+  c->screen=c->sandbox=true;
+  return int64_t(new camera::Handle(c));
+}
+void nb_screen_pick(int64_t h,int side,int rate,int cursor){
+  auto c=camera::get(h);c->end(1);
+  c->side=side;c->fps=rate;c->cursor=cursor!=0;
+  c->poll();c->authorize();
+}
+int nb_screen_read(int64_t h,int i){return nb_camera_read(h,i);}
+void nb_screen_attach(int64_t h,int64_t f){nb_camera_attach(h,f);}
+void nb_screen_stop(int64_t h){nb_camera_stop(h);}
+void nb_screen_close(int64_t h){nb_camera_close(h);}
 }

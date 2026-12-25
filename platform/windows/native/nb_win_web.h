@@ -36,6 +36,9 @@ inline std::wstring nb_string(LPWSTR s) {
   CoTaskMemFree(s);
   return value;
 }
+inline int nb_utf8(const std::wstring& s,char* out) {
+  return WideCharToMultiByte(CP_UTF8,0,s.c_str(),int(s.size()),out,65536,nullptr,nullptr);
+}
 enum NbWebStatus { Starting, Available, LoaderMissing, RuntimeMissing, ApiUnavailable, ProfileFailed, PageFailed };
 using NbEnvironment = ICoreWebView2Environment10;
 using NbCreated = std::function<bool(NbWebStatus,NbEnvironment*)>; // True once a controller is on its way.
@@ -45,6 +48,7 @@ NbWebStatus nb_web_open(bool ephemeral, NbCreated ready);
 
 #include "nb_win_web_state.h"
 #define WV_TRY(expr) do { HRESULT code_=(expr); if (FAILED(code_)) return code_; } while (0)
+struct NbWebFile;
 struct NbWeb final : NbViewContent, NbWebState, std::enable_shared_from_this<NbWeb> {
   NbWinWindowContext* win;
   ComPtr<NbEnvironment> env;
@@ -77,7 +81,16 @@ struct NbWeb final : NbViewContent, NbWebState, std::enable_shared_from_this<NbW
   void finish();
   W fragment; // Moves within the document. The command of the app goes on.
   int orders=0;
-  int files=0; // Reported as a download, but WebView2 has not said so yet.
+  std::vector<W> reported; // Addresses that ended as a download, but WebView2 has not said so yet.
+  std::vector<std::shared_ptr<NbWebFile>> downloads; // Only for an app that takes them.
+  int numbers=0;
+  int parting=0; // Cancelled downloads that WebView2 has not let go of.
+  uint64_t until=0;
+  W late; // Ended without a status, which can still come.
+  void download(ICoreWebView2DownloadStartingEventArgs*);
+  void drop(NbWebFile&);
+  bool command_file(int,int,bool,const W&);
+  int next_file(int*,char*);
   bool skips=false; // The history has entries of the view itself.
   BOOL back=FALSE, forward=FALSE;
   struct Held {

@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 from local_server import LocalServer
+import web_files
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 hits = []
@@ -40,6 +41,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         gate = gates.setdefault(path.partition("?hold=")[2], threading.Event())
         if path.startswith("/release"):
             gate.set()
+        # A download of the page goes on by one piece.
+        web_files.step(path)
+        if path.startswith("/d/"):
+            return web_files.send(self, path[3:])
         delay = int(path.partition("?wait=")[2] or 0) / 1000 if path.startswith("/state/") else 0
         if path.startswith("/state/c/") or path.startswith(("/state/third", "/state/pending", "/state/stop")):
             time.sleep(delay)
@@ -245,7 +250,20 @@ def main():
                 env={**os.environ, "NB_PAGE_TEST_PORT": str(remote.server_port)},
                 check=True,
             )
-            seen = hits[first:]
+            last = len(hits)
+            folder = pathlib.Path(tmp) / "files"
+            folder.mkdir()
+            subprocess.run(
+                ["moon", "test", "--target", "native", "-v",
+                 "packages/nativebit/platform/macos/metal_tests/page_files_wbtest.mbt"],
+                env={**os.environ, "NB_PAGE_TEST_PORT": str(remote.server_port),
+                     "NB_PAGE_FOLDER": str(folder),
+                     "NB_PAGE_RELEASE": f"http://127.0.0.1:{local.server_port}/release"},
+                check=True,
+            )
+            asked = hits[last:]
+            assert not [x for x in asked if "NO" in x or "unwanted" in x], asked
+            seen = hits[first:last]
             assert seen.count("/interrupted") == 2, seen
             assert "/start" in seen and not set(seen).intersection(
                 {"/denied", "/file", "/closed", "/expired"}

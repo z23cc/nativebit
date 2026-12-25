@@ -8,6 +8,11 @@ enum COREWEBVIEW2_CHANNEL_SEARCH_KIND {
   COREWEBVIEW2_CHANNEL_SEARCH_KIND_MOST_STABLE = 0,
   COREWEBVIEW2_CHANNEL_SEARCH_KIND_LEAST_STABLE = ( COREWEBVIEW2_CHANNEL_SEARCH_KIND_MOST_STABLE + 1 )
 };
+enum COREWEBVIEW2_DOWNLOAD_STATE {
+  COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS = 0,
+  COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED = ( COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS + 1 ) ,
+  COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED = ( COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED + 1 )
+};
 enum COREWEBVIEW2_KEY_EVENT_KIND {
   COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN = 0,
   COREWEBVIEW2_KEY_EVENT_KIND_KEY_UP = ( COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN + 1 ) ,
@@ -138,6 +143,7 @@ struct ICoreWebView2AcceleratorKeyPressedEventArgs;
 struct ICoreWebView2AcceleratorKeyPressedEventHandler;
 struct ICoreWebView2BrowserProcessExitedEventArgs;
 struct ICoreWebView2BrowserProcessExitedEventHandler;
+struct ICoreWebView2BytesReceivedChangedEventHandler;
 struct ICoreWebView2CallDevToolsProtocolMethodCompletedHandler;
 struct ICoreWebView2CompositionController;
 struct ICoreWebView2CompositionController2;
@@ -150,6 +156,7 @@ struct ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler;
 struct ICoreWebView2CursorChangedEventHandler;
 struct ICoreWebView2Deferral;
 struct ICoreWebView2DocumentTitleChangedEventHandler;
+struct ICoreWebView2DownloadOperation;
 struct ICoreWebView2DownloadStartingEventArgs;
 struct ICoreWebView2DownloadStartingEventHandler;
 struct ICoreWebView2Environment;
@@ -196,6 +203,7 @@ struct ICoreWebView2Settings5;
 struct ICoreWebView2Settings6;
 struct ICoreWebView2SourceChangedEventArgs;
 struct ICoreWebView2SourceChangedEventHandler;
+struct ICoreWebView2StateChangedEventHandler;
 struct ICoreWebView2TrySuspendCompletedHandler;
 struct ICoreWebView2WebResourceRequest;
 struct ICoreWebView2WebResourceRequestedEventArgs;
@@ -710,12 +718,48 @@ MIDL_INTERFACE("c10e7f7b-b585-46f0-a623-8befbf3e4ee0") ICoreWebView2Deferral : p
 #ifdef __MINGW32__
 __CRT_UUID_DECL(ICoreWebView2Deferral, 0xc10e7f7b, 0xb585, 0x46f0, 0xa6, 0x23, 0x8b, 0xef, 0xbf, 0x3e, 0x4e, 0xe0)
 #endif
+MIDL_INTERFACE("3d6b6cf2-afe1-44c7-a995-c65117714336") ICoreWebView2DownloadOperation : public IUnknown {
+  virtual HRESULT STDMETHODCALLTYPE add_BytesReceivedChanged(ICoreWebView2BytesReceivedChangedEventHandler *eventHandler, EventRegistrationToken *token) = 0;
+  virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2DownloadOperation_1() = 0;
+  virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2DownloadOperation_2() = 0;
+  virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2DownloadOperation_3() = 0;
+  virtual HRESULT STDMETHODCALLTYPE add_StateChanged(ICoreWebView2StateChangedEventHandler *eventHandler, EventRegistrationToken *token) = 0;
+  virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2DownloadOperation_5() = 0;
+  virtual HRESULT STDMETHODCALLTYPE get_Uri(LPWSTR *uri) = 0;
+  virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2DownloadOperation_7() = 0;
+  virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2DownloadOperation_8() = 0;
+  virtual HRESULT STDMETHODCALLTYPE get_TotalBytesToReceive(INT64 *totalBytesToReceive) = 0;
+  virtual HRESULT STDMETHODCALLTYPE get_BytesReceived(INT64 *bytesReceived) = 0;
+  virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2DownloadOperation_11() = 0;
+  virtual HRESULT STDMETHODCALLTYPE get_ResultFilePath(LPWSTR *resultFilePath) = 0;
+  virtual HRESULT STDMETHODCALLTYPE get_State(COREWEBVIEW2_DOWNLOAD_STATE *downloadState) = 0;
+  virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2DownloadOperation_14() = 0;
+  virtual HRESULT STDMETHODCALLTYPE Cancel(void) = 0;
+  virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2DownloadOperation_16() = 0;
+  virtual HRESULT STDMETHODCALLTYPE Resume(void) = 0;
+  virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2DownloadOperation_18() = 0;
+};
+#ifdef __MINGW32__
+__CRT_UUID_DECL(ICoreWebView2DownloadOperation, 0x3d6b6cf2, 0xafe1, 0x44c7, 0xa9, 0x95, 0xc6, 0x51, 0x17, 0x71, 0x43, 0x36)
+#endif
+MIDL_INTERFACE("828e8ab6-d94c-4264-9cef-5217170d6251") ICoreWebView2BytesReceivedChangedEventHandler : public IUnknown {
+  virtual HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2DownloadOperation *sender, IUnknown *args) = 0;
+};
+#ifdef __MINGW32__
+__CRT_UUID_DECL(ICoreWebView2BytesReceivedChangedEventHandler, 0x828e8ab6, 0xd94c, 0x4264, 0x9c, 0xef, 0x52, 0x17, 0x17, 0x0d, 0x62, 0x51)
+#endif
+MIDL_INTERFACE("81336594-7ede-4ba9-bf71-acf0a95b58dd") ICoreWebView2StateChangedEventHandler : public IUnknown {
+  virtual HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2DownloadOperation *sender, IUnknown *args) = 0;
+};
+#ifdef __MINGW32__
+__CRT_UUID_DECL(ICoreWebView2StateChangedEventHandler, 0x81336594, 0x7ede, 0x4ba9, 0xbf, 0x71, 0xac, 0xf0, 0xa9, 0x5b, 0x58, 0xdd)
+#endif
 MIDL_INTERFACE("e99bbe21-43e9-4544-a732-282764eafa60") ICoreWebView2DownloadStartingEventArgs : public IUnknown {
-  virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2DownloadStartingEventArgs_0() = 0;
+  virtual HRESULT STDMETHODCALLTYPE get_DownloadOperation(ICoreWebView2DownloadOperation **downloadOperation) = 0;
   virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2DownloadStartingEventArgs_1() = 0;
   virtual HRESULT STDMETHODCALLTYPE put_Cancel(BOOL cancel) = 0;
-  virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2DownloadStartingEventArgs_3() = 0;
-  virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2DownloadStartingEventArgs_4() = 0;
+  virtual HRESULT STDMETHODCALLTYPE get_ResultFilePath(LPWSTR *resultFilePath) = 0;
+  virtual HRESULT STDMETHODCALLTYPE put_ResultFilePath(LPCWSTR resultFilePath) = 0;
   virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2DownloadStartingEventArgs_5() = 0;
   virtual HRESULT STDMETHODCALLTYPE put_Handled(BOOL handled) = 0;
   virtual HRESULT STDMETHODCALLTYPE GetDeferral(ICoreWebView2Deferral **deferral) = 0;
@@ -923,7 +967,7 @@ MIDL_INTERFACE("973ae2ef-ff18-4894-8fb2-3c758f046810") ICoreWebView2PermissionRe
   virtual HRESULT STDMETHODCALLTYPE get_Uri(LPWSTR *uri) = 0;
   virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2PermissionRequestedEventArgs_1() = 0;
   virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2PermissionRequestedEventArgs_2() = 0;
-  virtual HRESULT STDMETHODCALLTYPE reserved_ICoreWebView2PermissionRequestedEventArgs_3() = 0;
+  virtual HRESULT STDMETHODCALLTYPE get_State(COREWEBVIEW2_PERMISSION_STATE *state) = 0;
   virtual HRESULT STDMETHODCALLTYPE put_State(COREWEBVIEW2_PERMISSION_STATE state) = 0;
   virtual HRESULT STDMETHODCALLTYPE GetDeferral(ICoreWebView2Deferral **deferral) = 0;
 };

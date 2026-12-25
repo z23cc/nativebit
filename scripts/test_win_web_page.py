@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 import threading
 from local_server import LocalServer
+import web_files
 from webview2_fixture import fetch_loader, install_runtime, ROOT
 
 hits = []
@@ -37,6 +38,9 @@ class Site(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         hits.append(self.path)
+        web_files.step(self.path)
+        if self.path.startswith("/d/"):
+            return web_files.send(self, self.path[3:])
         delay=int(self.path.partition("?wait=")[2] or 0)/1000 if self.path.startswith("/state/") else 0
         if self.path.startswith(("/state/c/", "/state/pending", "/state/third", "/state/stop")):
             time.sleep(delay)
@@ -100,6 +104,8 @@ e.respondWith(new Response('<title>WORKER</title><style>html{background:#694481}
             self.wfile.flush()
             time.sleep(delay)
         self.wfile.write(body)
+
+FILES=["file-"+name for name in ("names","pieces","broken","cancel","closed","exit","places","four","links")]
 
 def run(*args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
@@ -184,6 +190,9 @@ def main():
         run("openssl","req","-x509","-newkey","rsa:2048","-nodes","-keyout",key,"-out",cert,
             "-days","1","-subj","/CN=127.0.0.1","-addext","subjectAltName=IP:127.0.0.1,DNS:localhost",
             "-addext","basicConstraints=critical,CA:FALSE","-addext","extendedKeyUsage=serverAuth",stderr=subprocess.DEVNULL)
+        folder=out/"files"
+        folder.mkdir()
+        env["NB_PAGE_FOLDER"]=str(folder)
         env["NB_TEST_ORIGIN"]=f"https://127.0.0.1:{server.server_port}"
         tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         tls.load_cert_chain(cert,key)
@@ -221,10 +230,19 @@ def main():
         with nullcontext() if flags else trust_fixture(cert):
             if not flags:
                 assert b"TLS_CONTROLLED" in check("pin") and "/sw.js" in hits
-            for mode in ["picture","replace","basic","nothing","forms","close","stop","held","history","inline","commit","start","body","reset","same","frame","allow","refuse","timeout","unmount","scripts","still","swipe",*os.environ.get("NB_PAGE_SEEDS","1 6 10 13 14 23 25 27").split()]:
+            for mode in ["picture","replace","basic","nothing","forms","close","stop","held","history","inline","commit","start","body","reset","same","frame","allow","refuse","timeout","unmount","scripts","still","swipe",*FILES,*os.environ.get("NB_PAGE_SEEDS","1 6 10 13 14 23 25 27").split()]:
                 if not check(mode,flags):
                     failures.append(mode)
+                if mode in FILES:
+                    # Nothing may stay behind when the process has gone either.
+                    time.sleep(1)
+                    left=sorted(str(p.relative_to(folder)) for p in folder.rglob("*"))
+                    print("LEFT",mode,left,"DOWNLOADS",sorted(p.name for p in (Path.home()/"Downloads").glob("*")),flush=True)
+                    if any(("nbpart" in p or "crdownload" in p) and not p.endswith("late.nbpart") for p in left):
+                        failures.append(mode+" left a part")
         assert not failures,failures
+        # The bytes of a link that asks for a download are on their way before WebView2 tells anyone.
+        assert not [x for x in hits if x.startswith("/d/NO-page")],hits
         assert not {"/NO-reset","/deny","/worker","/close","/stop","/held"}.intersection(hits),hits
         for part in ("head","load","frame"):
             assert f"/beacon/{part}?scripts" in hits and f"/beacon/{part}?still" not in hits,hits

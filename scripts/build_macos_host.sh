@@ -86,6 +86,7 @@ MACOS_SRCS=(
   platform/macos/native/nb_{sample,preview,share,alert}.m
   platform/macos/native/nb_views_macos.m
   platform/macos/native/nb_web_page.m
+  platform/macos/native/nb_web_file.m
 )
 FRAMEWORKS=(
   -framework Foundation -framework AppKit -framework Metal -framework QuartzCore

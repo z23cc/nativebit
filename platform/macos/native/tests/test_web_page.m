@@ -4,6 +4,7 @@
 #import <objc/runtime.h>
 #include <mach/mach.h>
 #include <signal.h>
+#include <sys/stat.h>
 
 static WKWebView *probe;
 static int launches;
@@ -27,6 +28,13 @@ static void challenge(id self, SEL sel, WKWebView *web, NSURLAuthenticationChall
     [web.configuration.userContentController addScriptMessageHandler:[PageGesture new] name:@"gesture"];
   probe = web;
   if (([c.protectionSpace.host isEqual:@"127.0.0.1"] || [c.protectionSpace.host isEqual:@"localhost"]) && c.protectionSpace.serverTrust)
+    done(NSURLSessionAuthChallengeUseCredential, [NSURLCredential credentialForTrust:c.protectionSpace.serverTrust]);
+  else done(NSURLSessionAuthChallengePerformDefaultHandling, nil);
+}
+static void fileChallenge(id self, SEL sel, WKDownload *file, NSURLAuthenticationChallenge *c,
+                          void (^done)(NSURLSessionAuthChallengeDisposition, NSURLCredential *)) {
+  NSString *host = c.protectionSpace.host;
+  if (([host isEqual:@"127.0.0.1"] || [host isEqual:@"localhost"]) && c.protectionSpace.serverTrust)
     done(NSURLSessionAuthChallengeUseCredential, [NSURLCredential credentialForTrust:c.protectionSpace.serverTrust]);
   else done(NSURLSessionAuthChallengePerformDefaultHandling, nil);
 }
@@ -74,6 +82,8 @@ int32_t nb_page_test_port(void) {
   }
   class_addMethod(NSClassFromString(@"NbWebPage"), @selector(webView:didReceiveAuthenticationChallenge:completionHandler:),
                   (IMP)challenge, "v@:@@@?");
+  class_replaceMethod(NSClassFromString(@"NbFile"), @selector(download:didReceiveAuthenticationChallenge:completionHandler:),
+                      (IMP)fileChallenge, "v@:@@@?");
   method_setImplementation(class_getInstanceMethod(NSWorkspace.class, @selector(openURL:)), (IMP)openURL);
   return atoi(port);
 }
@@ -112,6 +122,32 @@ int32_t nb_page_probe(int32_t op) {
       case 16: return [[probe valueForKey:@"_completeBackSwipeForTesting"] boolValue];
     }
     return 0;
+  }
+}
+
+// 0 lists a folder, 1 reads a file, 2 tells whether it has the mark of the web, 3 makes a file,
+// 4 a folder, 5 lets the server go on, 6 names the folder for the files of the test.
+int32_t nb_page_file(int32_t op, const uint16_t *text, int count, uint16_t *out, int cap) {
+  @autoreleasepool {
+    NSString *path = [NSString stringWithCharacters:text length:count], *answer = @"";
+    NSFileManager *files = NSFileManager.defaultManager;
+    if (op == 0) answer = [[[files contentsOfDirectoryAtPath:path error:nil]
+      sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@"\n"] ?: @"!none";
+    if (op == 1) answer = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] ?: @"!none";
+    if (op == 2) {
+      NSDictionary *mark = nil;
+      [[NSURL fileURLWithPath:path] getResourceValue:&mark forKey:NSURLQuarantinePropertiesKey error:nil];
+      // The system keeps the address to itself.
+      answer = [mark[(__bridge id)kLSQuarantineTypeKey] isEqual:(__bridge id)kLSQuarantineTypeWebDownload] ? @"marked" : @"!none";
+    }
+    if (op == 3) [@"old" writeToFile:path atomically:NO encoding:NSUTF8StringEncoding error:nil];
+    if (op == 4) mkdir(path.fileSystemRepresentation, 0700);
+    if (op == 5) [NSData dataWithContentsOfURL:[NSURL URLWithString:[NSString stringWithFormat:@"%s?step=%@",
+      getenv("NB_PAGE_RELEASE"), path]]];
+    if (op == 6) answer = @(getenv("NB_PAGE_FOLDER") ?: "");
+    int n = (int)MIN(answer.length, (NSUInteger)cap);
+    [answer getCharacters:out range:NSMakeRange(0, n)];
+    return n;
   }
 }
 

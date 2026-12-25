@@ -7,6 +7,7 @@ pub(all) struct WebCapabilities {
   private_mode : Bool
   scripts_off : Bool
   history_swipe : Bool
+  downloads : Bool
 }
 
 ///|
@@ -19,6 +20,7 @@ pub fn WebCapabilities::desktop() -> WebCapabilities {
     private_mode: true,
     scripts_off: true,
     history_swipe: true,
+    downloads: true,
   }
 }
 
@@ -32,6 +34,7 @@ pub fn WebCapabilities::browser() -> WebCapabilities {
     private_mode: false,
     scripts_off: true,
     history_swipe: false,
+    downloads: false,
   }
 }
 
@@ -84,6 +87,9 @@ pub(all) enum WebCommand {
   Forward
   Reload
   Stop
+  /// Write the download with this number to a path, over a file that is there or not.
+  Save(Int32, String, Bool)
+  Drop(Int32)
 }
 
 ///|
@@ -106,6 +112,9 @@ struct WebPage {
   private_mode : Bool
   scripts : Bool
   swipe : Bool
+  on_download : ((WebDownload) -> Unit)?
+  files : Map[Int32, WebDownload]
+  scope : Scope
   queue : Array[String]
   mut generation : Int32
   mut live : Bool
@@ -381,6 +390,7 @@ pub fn WebPage::new(
   private_mode~ : Bool = false,
   scripts~ : Bool = true,
   swipe~ : Bool = false,
+  on_download? : (WebDownload) -> Unit,
 ) -> Result[WebPage, WebError] {
   let can = port.capabilities
   // Without scripts there is nobody to talk to.
@@ -388,7 +398,8 @@ pub fn WebPage::new(
     (messages && !(can.document_messages && scripts)) ||
     (private_mode && !can.private_mode) ||
     (!scripts && !can.scripts_off) ||
-    (swipe && !can.history_swipe) {
+    (swipe && !can.history_swipe) ||
+    (on_download is Some(_) && !can.downloads) {
     return Err(Unsupported)
   }
   let p : WebPage = {
@@ -398,6 +409,9 @@ pub fn WebPage::new(
     private_mode,
     scripts,
     swipe,
+    on_download,
+    files: Map([]),
+    scope: sc,
     report: sc.signal({
       url: "",
       pending: None,
@@ -420,12 +434,14 @@ pub fn WebPage::new(
 }
 
 ///|
-/// All options as bits for a host: 1 messages, 2 private, 4 scripts off, 8 swipe.
+/// All options as bits for a host: 1 messages, 2 private, 4 scripts off, 8 swipe,
+/// 16 downloads.
 pub fn WebPage::switches(self : WebPage) -> Int32 {
   self.messages.to_int() +
   2 * self.private_mode.to_int() +
   4 * (!self.scripts).to_int() +
-  8 * self.swipe.to_int()
+  8 * self.swipe.to_int() +
+  16 * (self.on_download is Some(_)).to_int()
 }
 
 ///|
@@ -478,6 +494,10 @@ pub fn WebPage::close(self : WebPage) -> Unit {
     })
   }
   self.queue.clear()
+  for _, file in self.files {
+    file.now.set(Failed(Cancelled))
+  }
+  self.files.clear()
   (self.port.close)()
 }
 

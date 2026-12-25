@@ -48,6 +48,25 @@ fn WebHandle::send(
 }
 
 ///|
+fn web_error(code : Int32) -> @signal.WebError {
+  match code {
+    1 => Denied
+    2 => Popup
+    3 => Download
+    4 => External
+    6 => Cancelled
+    7 => NoContent
+    8 => TimedOut
+    _ => LoadFailed
+  }
+}
+
+///|
+fn web_size(low : Int32, high : Int32) -> Int64 {
+  (high.to_int64() << 32) | low.reinterpret_as_uint().to_int64()
+}
+
+///|
 fn WebHandle::drain(
   self : WebHandle,
   page : @signal.WebPage,
@@ -87,18 +106,37 @@ fn WebHandle::drain(
         // The delegate rejects a stale reply, including a nested close.
         self.send(8, n=reason, serial~) |> ignore
       }
-      9 => {
-        let reason : @signal.WebError? = match m[1] {
-          0 => None
-          1 => Some(Denied)
-          2 => Some(Popup)
-          3 => Some(Download)
-          4 => Some(External)
-          6 => Some(Cancelled)
-          7 => Some(NoContent)
-          8 => Some(TimedOut)
-          _ => Some(LoadFailed)
+      13 => {
+        let kind : @signal.WebNavigation = if serial == 5 {
+          Redirect
+        } else {
+          Link
         }
+        self.send(11, n~, serial=page.permits(kind, text).to_int()) |> ignore
+      }
+      14 => {
+        let total = web_size(m[1], m[2])
+        page.offer(
+          n,
+          text,
+          read(m[3], m[4]),
+          if total < 0L {
+            None
+          } else {
+            Some(total)
+          },
+        )
+      }
+      15 =>
+        page.advance(
+          n,
+          match m[5] {
+            -1 => Running(web_size(m[1], m[2]))
+            0 => Done
+            code => Failed(web_error(code))
+          },
+        )
+      9 =>
         page.publish(
           n,
           text,
@@ -108,11 +146,14 @@ fn WebHandle::drain(
           } else {
             None
           },
-          reason,
+          if serial == 0 {
+            None
+          } else {
+            Some(web_error(serial))
+          },
           (m[2] & 2) != 0,
           (m[2] & 4) != 0,
         )
-      }
       11 => {
         let next : @signal.HostReadiness = match n {
           0 => Creating
@@ -212,6 +253,8 @@ pub fn NativeWindow::web_port(
         Forward => native.send(5)
         Reload => native.send(6)
         Stop => native.send(7)
+        Save(n, text, over) => native.send(12, n~, text~, serial=over.to_int())
+        Drop(n) => native.send(13, n~)
       }
       ok
     },

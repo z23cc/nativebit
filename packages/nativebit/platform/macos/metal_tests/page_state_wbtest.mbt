@@ -75,6 +75,7 @@ fn judge(
   messages~ : Bool = true,
   scripts~ : Bool = true,
   swipe~ : Bool = false,
+  on_download? : (@signal.WebDownload) -> Unit,
 ) -> Unit raise {
   let port = nb_page_test_port()
   if port == 0 {
@@ -100,6 +101,7 @@ fn judge(
     messages~,
     scripts~,
     swipe~,
+    on_download?,
     allow=(url, kind) => {
       asked.push(url)
       kinds.push(kind)
@@ -727,6 +729,7 @@ test "60 every visible document agrees with the application after each step" {
       },
       messages=number % 2 == 0,
       swipe=number % 2 == 0,
+      on_download?=if number % 3 == 0 { Some(d => d.cancel()) } else { None },
     ) catch {
       err => {
         println("FAILED seed \{number} \{err}")

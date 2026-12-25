@@ -1,13 +1,8 @@
 #import "nb_views_macos.h"
-#import <WebKit/WebKit.h>
+#import "nb_web_file.h"
 #include <dlfcn.h>
 
 extern NSView *nb_views_content(int64_t, uint64_t);
-typedef void (^Choice)(BOOL);
-typedef NS_ENUM(int, End) {
-  NoError, Denied, Popup, Download, External, LoadFailed, Cancelled, NoContent, TimedOut
-};
-typedef NS_ENUM(int, Action) { Initial = 1, Link, History, Reload, Redirect };
 
 @interface NbDocument : NSObject
 @property int generation, outgoing, reading;
@@ -55,6 +50,13 @@ typedef NS_ENUM(int, Action) { Initial = 1, Link, History, Reload, Redirect };
     decisionHandler:(void (^)(WKNavigationResponsePolicy))handler {
   handler(WKNavigationResponsePolicyCancel);
 }
+// A download that was granted right before the page closed.
+- (void)webView:(WKWebView *)web navigationAction:(WKNavigationAction *)action didBecomeDownload:(WKDownload *)download {
+  [download cancel:^(__unused NSData *rest) {}];
+}
+- (void)webView:(WKWebView *)web navigationResponse:(WKNavigationResponse *)response didBecomeDownload:(WKDownload *)download {
+  [download cancel:^(__unused NSData *rest) {}];
+}
 - (void)webView:(WKWebView *)web requestMediaCapturePermissionForOrigin:(WKSecurityOrigin *)origin
     initiatedByFrame:(WKFrameInfo *)frame type:(WKMediaCaptureType)type
     decisionHandler:(void (^)(WKPermissionDecision))handler {
@@ -83,6 +85,7 @@ static BOOL fragment(NSString *from, NSString *to) {
 @property NSMutableArray<NSString *> *messages;
 @property NSMutableOrderedSet<NSString *> *allowed;
 @property NbQuestion *question;
+@property NbFiles *files; // Only for an application that takes downloads.
 // `web.URL` is the address of `started`. A request of the application takes that
 // name as soon as it is sent, so from then on nothing counts as started.
 @property WKNavigation *blank, *inlinePage, *started;
@@ -143,6 +146,12 @@ static BOOL fragment(NSString *from, NSString *to) {
   // For `send`. Before any script of the page, which can answer or stop the event.
   [self install:@"addEventListener('popstate',e=>{if(e.isTrusted)globalThis.nbAt=location.href},true)" world:channel()];
   if (options & 1) [self installChannel];
+  if (options & 16) {
+    __weak NbWebPage *weak = self;
+    _files = [NbFiles new];
+    _files.wake = ^{ [weak wake]; };
+    _files.blocked = ^(End reason) { [weak blocked:reason]; };
+  }
   _allowed = [NSMutableOrderedSet new];
   _web.navigationDelegate = self;
   _web.UIDelegate = self;
@@ -253,6 +262,7 @@ static BOOL fragment(NSString *from, NSString *to) {
   for (NSString *key in @[@"title", @"URL", @"loading", @"canGoBack", @"canGoForward"])
     [_web removeObserver:self forKeyPath:key];
   [self dropQuestion];
+  [_files close];
   [self finish:Cancelled];
   [_web stopLoading];
   [_web removeFromSuperview];
@@ -346,6 +356,10 @@ static BOOL fragment(NSString *from, NSString *to) {
   Choice decide = ^(BOOL ok) {
     handler(ok ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel, prefs);
   };
+  if (action.shouldPerformDownload && !_closed && !_web.hidden && ![self waiting] && _files.room)
+    return [_files ask:Link url:action.request.URL.absoluteString then:^(BOOL ok) {
+      handler(ok ? WKNavigationActionPolicyDownload : WKNavigationActionPolicyCancel, prefs);
+    }];
   if (_closed || !action.targetFrame || action.shouldPerformDownload) {
     [self blocked:action.shouldPerformDownload ? Download : Popup];
     if (action.targetFrame.mainFrame) [self send];
@@ -388,9 +402,17 @@ static BOOL fragment(NSString *from, NSString *to) {
   if (_closed || !response.canShowMIMEType || [disposition.lowercaseString containsString:@"attachment"] ||
       http.statusCode == 204 || http.statusCode == 205) {
     End why = http.statusCode == 204 || http.statusCode == 205 ? NoContent : Download;
+    BOOL take = !_closed && why == Download && ![self waiting] && _files.room;
+    NSString *url = response.response.URL.absoluteString;
+    // The address of a main document has its permission already.
+    if (take && response.forMainFrame) take = !_document.refused && !_document.approved && [_allowed containsObject:key(url)];
+    else if (take && !_web.hidden) return [_files ask:Link url:url then:^(BOOL ok) {
+      handler(ok ? WKNavigationResponsePolicyDownload : WKNavigationResponsePolicyCancel);
+    }];
+    else take = NO;
     if (response.forMainFrame && ![self waiting]) [self finish:why];
     else [self blocked:why];
-    return handler(WKNavigationResponsePolicyCancel);
+    return handler(take ? WKNavigationResponsePolicyDownload : WKNavigationResponsePolicyCancel);
   }
   NSString *url = response.response.URL.absoluteString;
   if (response.forMainFrame) _named = key(url);
@@ -398,6 +420,12 @@ static BOOL fragment(NSString *from, NSString *to) {
     ([url isEqual:@"about:blank"] && (_blank || _inlinePage)) : _document.url.length || _document.approved;
   if (!ok && response.forMainFrame && _pending && ![self waiting]) [self finish:Denied];
   handler(ok ? WKNavigationResponsePolicyAllow : WKNavigationResponsePolicyCancel);
+}
+- (void)webView:(WKWebView *)web navigationAction:(WKNavigationAction *)action didBecomeDownload:(WKDownload *)download {
+  [_files adopt:download];
+}
+- (void)webView:(WKWebView *)web navigationResponse:(WKNavigationResponse *)response didBecomeDownload:(WKDownload *)download {
+  [_files adopt:download];
 }
 - (WKWebView *)webView:(WKWebView *)web createWebViewWithConfiguration:(WKWebViewConfiguration *)config
     forNavigationAction:(WKNavigationAction *)action windowFeatures:(WKWindowFeatures *)features {
@@ -512,12 +540,6 @@ void nb_web_close(int64_t handle) {
     [(NbWebPage *)CFBridgingRelease((void *)handle) nbInvalidate];
   }
 }
-static int copyString(NSString *s, uint8_t *out) {
-  NSData *data = [s dataUsingEncoding:NSUTF8StringEncoding];
-  if (data.length > 65536) return 0;
-  if (data.length) memcpy(out, data.bytes, data.length);
-  return (int)data.length;
-}
 int32_t nb_web_next(int64_t handle, int32_t *meta, uint8_t *out) {
   @autoreleasepool {
     NbWebPage *page = (__bridge NbWebPage *)(void *)handle;
@@ -539,6 +561,8 @@ int32_t nb_web_next(int64_t handle, int32_t *meta, uint8_t *out) {
       page.question.delivered = YES;
       return page.question.kind;
     }
+    int file = [page.files next:meta out:out];
+    if (file) return file;
     if (page.messages.count) {
       meta[3] = copyString(page.messages.firstObject, out);
       [page.messages removeObjectAtIndex:0];
@@ -552,6 +576,7 @@ int32_t nb_web_command(int64_t handle, int op, int n, int serial, const uint16_t
     NbWebPage *page = (__bridge NbWebPage *)(void *)handle;
     if (!page || page.closed) return 0;
     NSString *s = [[NSString alloc] initWithCharacters:text length:count];
+    if (op >= 11) return [page.files command:op file:n flag:serial != 0 path:s];
     WKWebView *web = page.web;
     WKBackForwardListItem *item = op == 4 ? web.backForwardList.backItem : web.backForwardList.forwardItem;
     if ((op == 4 || op == 5) && !item) return 0;

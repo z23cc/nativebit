@@ -2,6 +2,7 @@
 #define nb_web_attach attach_under_test
 #include "../nb_win_web_view.cpp"
 #undef nb_web_attach
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <dwmapi.h>
@@ -161,6 +162,41 @@ extern "C" int page_private(int count) {
   for (auto& entry : std::filesystem::directory_iterator(std::filesystem::path(nb_string(raw))/L"NativeBit"/L"Web",code))
     if (entry.path().filename().wstring()[0]==L'{') ++left;
   return code ? -1 : left;
+}
+// 0 lists a folder, 1 reads a file, 2 its mark of the web, 3 makes a file, 4 a folder,
+// 5 lists what the system's download folder holds, 6 names the folder for the files of the test.
+extern "C" int page_file(int op,const wchar_t* text,int len,wchar_t* out,int cap) {
+  namespace fs=std::filesystem;
+  std::wstring path(text,size_t(len)),answer;
+  std::error_code code;
+  LPWSTR raw=nullptr;
+  if (op==5 && SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Downloads,0,nullptr,&raw))) path=nb_string(raw);
+  if (op==0 || op==5) {
+    std::vector<std::wstring> names;
+    for (auto& entry : fs::directory_iterator(path,code)) names.push_back(entry.path().filename().wstring());
+    std::sort(names.begin(),names.end());
+    for (auto& name : names) answer+=(answer.empty() ? L"" : L"\n")+name;
+  }
+  if (op==1 || op==2) {
+    HANDLE file=CreateFileW((path+(op==2 ? L":Zone.Identifier" : L"")).c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,
+                            OPEN_EXISTING,0,nullptr);
+    std::string data(400000,'\0');
+    DWORD n=0;
+    if (file==INVALID_HANDLE_VALUE) data="!none";
+    else { ReadFile(file,data.data(),DWORD(data.size()),&n,nullptr); CloseHandle(file); data.resize(n); }
+    answer.assign(data.begin(),data.end());
+  }
+  if (op==3) {
+    HANDLE file=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,0,nullptr);
+    DWORD n=0;
+    WriteFile(file,"old",3,&n,nullptr);
+    CloseHandle(file);
+  }
+  if (op==4) CreateDirectoryW(path.c_str(),nullptr);
+  if (op==6) { answer.resize(1000); answer.resize(GetEnvironmentVariableW(L"NB_PAGE_FOLDER",answer.data(),1000)); }
+  const int n=std::min(int(answer.size()),cap);
+  std::copy_n(answer.data(),n,out);
+  return n;
 }
 extern "C" int page_click() {
   auto p=observed.lock();

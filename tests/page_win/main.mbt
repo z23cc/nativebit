@@ -54,17 +54,26 @@ fn check() -> Unit raise {
   let port = win.web_port(sc)
   assert_true(@signal.WebPage::new(sc, port, messages=true) is Err(Unsupported))
   let calls = Ref(0)
-  let kinds : Array[@signal.WebNavigation] = []
+  let asked : Array[(String, @signal.WebNavigation)] = []
+  let got : Array[@signal.WebDownload] = []
   let page = @signal.WebPage::new(
     sc,
     port,
     private_mode=true,
     scripts=mode != "still",
     swipe=mode == "swipe",
+    // Random steps meet downloads too, with a handler and without one.
+    on_download?=if mode.has_prefix("file-") {
+      Some(d => got.push(d))
+    } else if mode is ("6" | "13" | "25") {
+      Some(d => d.cancel())
+    } else {
+      None
+    },
     allow=(url, kind) => {
       println("ALLOW \{url} \{@debug.to_string(kind)}")
       calls.val += 1
-      kinds.push(kind)
+      asked.push((url, kind))
       if mode == "timeout" || mode == "allow" || mode == "refuse" {
         if url.has_suffix("/worker") {
           guard pixel() == 0xe0e0e0 else {
@@ -710,6 +719,27 @@ fn check() -> Unit raise {
       assert_eq(page.state().title, "controlled")
       println("TLS_CONTROLLED")
     }
+  } else if mode.has_prefix("file-") {
+    go(base + "/one")
+    asked.clear()
+    let folder = "\{page_file(6, "")}\\\{mode}"
+    page_file(4, folder) |> ignore
+    files(
+      {
+        page,
+        base,
+        folder,
+        got,
+        asked,
+        wrong: [],
+        pump,
+        wait,
+        truth,
+        go,
+        close: () => sc.dispose(),
+      },
+      mode,
+    )
   } else if mode == "scripts" || mode == "still" {
     let on = mode == "scripts"
     let address = base + "/script?" + mode
@@ -735,7 +765,7 @@ fn check() -> Unit raise {
     })
     truth("back")
     assert_eq(calls.val, count + 1)
-    assert_true(kinds.last() is Some(History))
+    assert_true(asked.last() is Some((_, History)))
   } else if mode == "replace" {
     wait("ready", () => views.state(id.unwrap()) is Some(Ready))
     assert_eq(page_count(5), 0)

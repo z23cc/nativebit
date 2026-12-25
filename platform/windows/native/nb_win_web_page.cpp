@@ -1,4 +1,5 @@
 #include "nb_win_web.h"
+#include <algorithm>
 #include <cassert>
 #include <utility>
 
@@ -42,7 +43,7 @@ void CALLBACK drain(HWND,UINT,UINT_PTR key,DWORD) {
   auto i=draining.find(key);
   if (i==draining.end()) return;
   auto page=i->second;
-  if (page->pending.id && GetTickCount64()<page->pending.deadline) return;
+  if ((page->pending.id || page->parting) && GetTickCount64()<page->until) return;
   KillTimer(nullptr,key);
   draining.erase(i);
   page->finish();
@@ -73,9 +74,10 @@ void NbWeb::close() {
     settle(false);
     web->Stop();
   }
+  for (auto& file : std::exchange(downloads,{})) drop(*file);
   // Complete only queues the answer. Closing now can still release a real GET.
-  if (pending.id) {
-    pending.deadline=GetTickCount64()+2000;
+  if (pending.id || parting) {
+    until=GetTickCount64()+2000;
     if (auto key=SetTimer(nullptr,0,20,drain)) { draining[key]=shared_from_this(); return; }
   }
   finish();
@@ -172,6 +174,7 @@ HRESULT NbWeb::policy() {
     ComPtr<ICoreWebView2NavigationStartingEventArgs3> ex;
     COREWEBVIEW2_NAVIGATION_KIND k=COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT;
     if (SUCCEEDED(a->QueryInterface(IID_PPV_ARGS(&ex)))) ex->get_NavigationKind(&k);
+    p->late.clear();
     int todo=p->NbWebState::start(id,u,k==COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD ? History :
       k==COREWEBVIEW2_NAVIGATION_KIND_RELOAD ? Again : Fresh,redirected!=FALSE,GetTickCount64());
     if (!(todo&Cancel) && p->pending.id==id &&
@@ -217,7 +220,11 @@ HRESULT NbWeb::policy() {
       a->get_WebErrorStatus(&e);
       // DownloadStarting comes later, up to 125 ms in a trace, and can meet the next page.
       bool file=e==COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED && http/100==2 && http!=204 && http!=205;
-      if (file) ++p->files;
+      if (match && !http && e==COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED) p->late=address(p->pending.url);
+      if (file) {
+        if (p->reported.size()>7) p->reported.erase(p->reported.begin());
+        p->reported.push_back(address(p->pending.url));
+      }
       p->act(p->complete(id,e==COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED ? 6 :
         http==204 || http==205 ? 7 : file ? 3 : 5));
     }
@@ -230,10 +237,15 @@ HRESULT NbWeb::policy() {
     ComPtr<ICoreWebView2HttpRequestHeaders> head;
     LPWSTR raw=nullptr;
     LPWSTR dest=nullptr;
-    if (!p->pending.id || FAILED(a->get_Request(&req)) || FAILED(req->get_Uri(&raw))) return S_OK;
-    if (address(nb_string(raw))==address(p->pending.url) && SUCCEEDED(req->get_Headers(&head)) &&
-        SUCCEEDED(head->GetHeader(L"Sec-Fetch-Dest",&dest)) && nb_string(dest)==L"document" &&
-        SUCCEEDED(a->get_Response(&res))) res->get_StatusCode(&p->pending.http);
+    const W want=p->pending.id ? address(p->pending.url) : p->late;
+    int code=0;
+    if (want.empty() || FAILED(a->get_Request(&req)) || FAILED(req->get_Uri(&raw))) return S_OK;
+    if (address(nb_string(raw))!=want || FAILED(req->get_Headers(&head)) ||
+        FAILED(head->GetHeader(L"Sec-Fetch-Dest",&dest)) || nb_string(dest)!=L"document" ||
+        FAILED(a->get_Response(&res)) || FAILED(res->get_StatusCode(&code))) return S_OK;
+    if (p->pending.id) { p->pending.http=code; return S_OK; }
+    p->late.clear();
+    if (p->error==5 && (code==204 || code==205)) { p->error=7; p->changed(); }
   );
   ON(SourceChanged,
     BOOL fresh=TRUE; a->get_IsNewDocument(&fresh);
@@ -250,9 +262,7 @@ HRESULT NbWeb::policy() {
   ON(HistoryChanged,(void)a; if (p->skips && !p->closing) p->history(0); p->changed());
   ON(NewWindowRequested,a->put_Handled(TRUE); p->error=2; p->changed());
   ON(DownloadStarting,
-    a->put_Cancel(TRUE); a->put_Handled(TRUE);
-    if (p->files) --p->files;
-    else { p->error=3; p->changed(); }
+    p->download(a);
   );
   ON(LaunchingExternalUriScheme,a->put_Cancel(TRUE); p->error=4; p->changed());
   ON(PermissionRequested,a->put_State(COREWEBVIEW2_PERMISSION_STATE_DENY));
@@ -268,13 +278,18 @@ HRESULT NbWeb::policy() {
 
 bool NbWeb::run(int op,int n,int token,const W& text) {
   if (closing || ended || status>Available) return false;
+  if (op>=11) return command_file(op,n,token!=0,text);
   if (op==8) {
     timer();
     if (serial!=token || !pending.id || pending.allowed) return false;
     act(answer(n,GetTickCount64()));
     return true;
   }
-  if (op==9) { act(refuse(text,n)); return true; }
+  if (op==9) {
+    reported.erase(std::remove(reported.begin(),reported.end(),address(text)),reported.end());
+    act(refuse(text,n));
+    return true;
+  }
   fragment=op==10 ? text : W{};
   if (op==10) { wake(); return true; }
   ++orders;
@@ -304,7 +319,7 @@ int NbWeb::next(int* m,char* buf) {
   if (phase!=readiness) { m[0]=readiness=phase; return 11; }
   if (tab) { m[0]=std::exchange(tab,0); return 12; }
   auto copy=[&](const W& s) {
-    int len=WideCharToMultiByte(CP_UTF8,0,s.c_str(),int(s.size()),buf,65536,nullptr,nullptr);
+    int len=nb_utf8(s,buf);
     buf+=len;
     return len;
   };
@@ -320,6 +335,7 @@ int NbWeb::next(int* m,char* buf) {
     m[5]=waits && command.op==Load ? copy(command.url) : pending.id==local ? 0 : copy(pending.url);
     return 9;
   }
+  if (int file=next_file(m,buf)) return file;
   if (!pending.id || pending.asked || pending.allowed) return 0;
   pending.asked=true;
   m[1]=serial;

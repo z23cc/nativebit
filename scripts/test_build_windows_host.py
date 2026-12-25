@@ -83,6 +83,7 @@ class BuildWindowsHostTests(unittest.TestCase):
             "nb_win_camera.cpp",
             "nb_win_views.cpp",
             "nb_win_web_page.cpp",
+            "nb_win_web_file.cpp",
             "nb_win_web_view.cpp",
             "nb_win_web_loader.cpp",
             "nb_win_spell.cpp",

@@ -1497,6 +1497,7 @@ pub(all) struct WebCapabilities {
   private_mode : Bool
   scripts_off : Bool
   history_swipe : Bool
+  downloads : Bool
 }
 pub fn WebCapabilities::browser() -> Self
 pub fn WebCapabilities::desktop() -> Self
@@ -1511,6 +1512,26 @@ pub(all) enum WebCommand {
   Forward
   Reload
   Stop
+  Save(Int32, String, Bool)
+  Drop(Int32)
+}
+
+pub struct WebDownload {
+  url : String
+  name : String
+  total : Int64?
+  state : Memo[WebDownloadState]
+  // private fields
+}
+pub fn WebDownload::cancel(Self) -> Unit
+pub fn WebDownload::save(Self, String, overwrite? : Bool) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WebDownloadState {
+  Asking
+  Running(Int64)
+  Done
+  Failed(WebError)
 }
 
 #derive(Eq, @debug.Debug)
@@ -1537,6 +1558,7 @@ pub(all) enum WebNavigation {
 }
 
 type WebPage
+pub fn WebPage::advance(Self, Int32, WebDownloadState) -> Unit
 pub fn WebPage::back(Self) -> Bool
 pub fn WebPage::close(Self) -> Unit
 pub fn WebPage::decide(Self, WebNavigation, String) -> Result[String, WebError]
@@ -1544,7 +1566,9 @@ pub fn WebPage::factory(Self) -> HostViewFactory
 pub fn WebPage::forward(Self) -> Bool
 pub fn WebPage::inline_html(Self, String) -> Bool
 pub fn WebPage::load(Self, String) -> Bool
-pub fn WebPage::new(Scope, WebPort, allow? : (String, WebNavigation) -> Bool, messages? : Bool, private_mode? : Bool, scripts? : Bool, swipe? : Bool) -> Result[Self, WebError]
+pub fn WebPage::new(Scope, WebPort, allow? : (String, WebNavigation) -> Bool, messages? : Bool, private_mode? : Bool, scripts? : Bool, swipe? : Bool, on_download? : (WebDownload) -> Unit) -> Result[Self, WebError]
+pub fn WebPage::offer(Self, Int32, String, String, Int64?) -> Unit
+pub fn WebPage::permits(Self, WebNavigation, String) -> Bool
 pub fn WebPage::publish(Self, Int32, String, String, String?, WebError?, Bool, Bool) -> Unit
 pub fn WebPage::receive(Self, Int32, String, Bool, String) -> Bool
 pub fn WebPage::reload(Self) -> Bool

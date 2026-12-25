@@ -10,6 +10,7 @@ from package_app import stage_loader
 import time
 import ssl
 import subprocess
+import sys
 import tempfile
 import threading
 from local_server import LocalServer
@@ -257,4 +258,6 @@ def main():
         assert ("/body",b"x=body") in posts and "/posted" in hits,posts
 
 if __name__=="__main__":
+    # The console of a Windows runner cannot print every character that a page answers with.
+    sys.stdout.reconfigure(errors="backslashreplace")
     main()

@@ -64,6 +64,41 @@ struct Api : media::Library {
   NB_FN(webkit_download_cancel,void,void*);
 };
 static Api &kit() { static Api api; return api; }
+
+// WebKitGTK 2.52 (WTF/glib/Sandbox.cpp) checks bubblewrap itself only in
+// /run/.containerenv. Elsewhere a denied namespace can abort the UI process.
+static bool sandboxAvailable() {
+  auto disabled=g_getenv("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS");
+  if ((disabled && strcmp(disabled,"0")) ||
+      g_file_test("/.flatpak-info",G_FILE_TEST_EXISTS) ||
+      (g_getenv("SNAP") && g_getenv("SNAP_NAME") && g_getenv("SNAP_REVISION")) ||
+      g_file_test("/run/.containerenv",G_FILE_TEST_EXISTS)) return true;
+
+  // Wait on a private context so mounting cannot dispatch unrelated GTK work.
+  g_autoptr(GMainContext) context=g_main_context_new();
+  g_autoptr(GCancellable) cancel=g_cancellable_new();
+  g_autoptr(GSource) timeout=g_timeout_source_new(200);
+  g_autoptr(GSubprocess) child=g_subprocess_new(G_SUBPROCESS_FLAGS_STDERR_SILENCE,nullptr,
+    "/usr/bin/bwrap","--ro-bind","/","/","--proc","/proc","--dev","/dev",
+    "--unshare-all","/usr/bin/true",nullptr);
+  if (!child) return false;
+  g_source_set_callback(timeout,[](void *data)->gboolean {
+    g_cancellable_cancel(G_CANCELLABLE(data));
+    return G_SOURCE_REMOVE;
+  },cancel,nullptr);
+  g_source_attach(timeout,context);
+  g_main_context_push_thread_default(context);
+  int status=0;
+  g_subprocess_wait_check_async(child,cancel,[](GObject *p,GAsyncResult *r,void *data) {
+    *static_cast<int*>(data)=g_subprocess_wait_check_finish(G_SUBPROCESS(p),r,nullptr)?1:-1;
+  },&status);
+  while (!status) g_main_context_iteration(context,TRUE);
+  g_main_context_pop_thread_default(context);
+  g_source_destroy(timeout);
+  if (g_cancellable_is_cancelled(cancel)) g_subprocess_force_exit(child);
+  return status==1;
+}
+
 static string str(const char *s) { return s?s:""; }
 static string key(const string &url) { return url.substr(0,url.find('#')); }
 static string origin(const string &url) { return url.substr(0,url.find_first_of("/?#",8)); }
@@ -706,6 +741,8 @@ extern "C" {
 int64_t nb_web_attach(int64_t h,uint64_t id,uint64_t packed,int options) {
   auto w=window(h);
   if (!w || !w->views || !id || w->views->slots.count(id) || (options&1) || !web::kit().ok) return 0;
+  static const bool available=web::sandboxAvailable();
+  if (!available) return 0;
   auto v=w->views;
   auto p=new web::Page(v,options);
   gtk_widget_set_visible(p->box,false);

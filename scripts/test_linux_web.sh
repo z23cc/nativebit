@@ -13,5 +13,9 @@ if [ "$out" = --weston ]; then
 fi
 "${CXX:-g++}" -std=c++17 -O2 -Wall -Wextra -Werror -DNB_LINUX_TEST platform/linux/native/tests/web.cpp \
   "$out/host.o" $(pkg-config --cflags --libs gtk4 pangofc libsecret-1 atspi-2 x11 xtst) -lEGL -lGLESv2 -o "$out/web"
+# Containers refuse the namespaces that WebKit's sandbox needs: mounting must decline there, not end the app.
+if ! bwrap --ro-bind / / --unshare-all /usr/bin/true 2>/dev/null; then
+  env -u WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS GDK_BACKEND=x11 dbus-run-session -- xvfb-run -a "$out/web" --sandbox-denied
+fi
 GDK_BACKEND=x11 GDK_SCALE=2 SCALE=2 dbus-run-session -- xvfb-run -a python3 -B scripts/test_linux_web.py "$out/web"
 dbus-run-session -- xvfb-run -a timeout 60 sh "$0" --weston "$out"

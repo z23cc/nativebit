@@ -528,6 +528,26 @@ struct Test {
   }
 };
 int main(int argc,char **argv) {
+  // Run on hosts where the kernel refuses WebKit's bubblewrap namespaces.
+  if (argc==2 && !strcmp(argv[1],"--sandbox-denied")) {
+    assert(!g_getenv("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS") ||
+           !strcmp(g_getenv("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"),"0"));
+    auto app=nb_host_app_create();
+    auto window=nb_host_window_create(app,nullptr,0,420,264);
+    assert(nb_views_enable(window));
+    api<GType(*)()>("webkit_web_view_get_type");
+    for (int i=0;i<2;++i) {
+      auto start=g_get_monotonic_time();
+      assert(!nb_web_attach(window,1,7,2));
+      fprintf(stderr,"unsupported mount %d: %lld us\n",i+1,
+              (long long)(g_get_monotonic_time()-start));
+    }
+    nb_views_disable(window);
+    nb_host_window_destroy(window);
+    nb_host_app_destroy(app);
+    puts("LINUX_WEB_UNSUPPORTED_PASS");
+    return 0;
+  }
   if (argc==2 && !strcmp(argv[1],"--access")) {
     assert(!atspi_init());
     auto desktop=atspi_get_desktop(0);

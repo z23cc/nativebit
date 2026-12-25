@@ -139,6 +139,7 @@ let page = @signal.WebPage::new(
 
 ## Linux 接入和限制
 
+- 如果系统不允许 WebKitGTK 的沙箱创建用户命名空间，挂载会返回 `Failed(Unsupported)`，页面保留占位，应用继续运行。在启用 AppArmor 限制的 Ubuntu 上，安装包可随应用提供包含 `userns,` 的专用 AppArmor 配置。
 - 先[安装宿主视图](host-views.md#在-linux-接入一个文本框)，再调用 `win.web_port(sc)`。使用系统 WebKitGTK 6.0，运行包见 [Linux 桌面](linux.md)。默认会话使用 WebKit 的网站数据，`private_mode=true` 单独创建临时会话。网页权限请求、弹窗、认证和文件选择都拒绝。离开页面时自动确认 `beforeunload`，其他脚本对话框自动取消。
 - WebKitGTK 在响应时才标明主框架。HTTPS 子框架也会逐个询问 `allow`，最多同时等待 32 个答复，超出时拒绝最早的一项。`about:`、`data:` 和 `blob:` 可用于子框架，主文档导航到这些地址时报告 `External`。只有主文档提交才更新显示地址。网页不会得到消息通道。
 - 带 `download` 属性的链接先询问链接地址。WebKitGTK 随后自行跟随重定向，再询问最终文件地址。中间地址不会逐个询问，拒绝最终地址时请求已经到过服务器。

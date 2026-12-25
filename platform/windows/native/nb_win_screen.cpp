@@ -257,7 +257,10 @@ winrt::fire_and_forget capture(Handle c, std::shared_ptr<Run> run, GraphicsCaptu
         continue;
       }
       refresh = {};
-      if (actual.Width != size.Width || actual.Height != size.Height) {
+      // A frame on its way during a resize tells the new size and still has the old buffer.
+      auto buffer = frame.Surface().Description();
+      if (actual.Width != size.Width || actual.Height != size.Height ||
+          buffer.Width != size.Width || buffer.Height != size.Height) {
         frame.Close();
         frame = nullptr;
         size = actual;

@@ -339,6 +339,21 @@ static void rules() {
     s.start(++id,deep,S::Fresh,false,1);
     CHECK(s.request(deep,false,1)==S::Hold);
   }
+  // The app has moved on, but the browser still follows a redirect of the load with headers.
+  for (int next : {int(S::Load),int(S::Back),0}) for (bool sent : {false,true}) {
+    scene="headers of a load that is over";
+    S s;
+    s.grant(U);
+    s.order(S::Load,U);
+    s.command.headers={{L"X",L"1"}};
+    s.send(1);
+    s.start(1,U,S::Fresh,false,1);
+    CHECK(s.request(U,true,1)==S::Stamp);
+    if (next) s.order(next,next==S::Load ? deep : W{});
+    else s.stop(6);
+    if (next && sent) s.send(1);
+    CHECK((s.start(1,P,S::Fresh,true,1)&S::Cancel) && !s.pending.id && s.owed()==(next!=0));
+  }
 
   scene="commands without a start";
   S s;

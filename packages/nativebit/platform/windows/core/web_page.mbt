@@ -195,9 +195,8 @@ fn WebHandle::drain(
 }
 
 ///|
-/// Unlike ExecuteScript, a DevTools method gives a script its own world and waits
-/// for a promise. It needs the frame, then the world, then the script, and each
-/// answer tells its step. After an empty one only the clock is left.
+/// Unlike ExecuteScript, DevTools has a world apart and awaits a promise, in three
+/// steps. Each answer tells its step. After an empty one only the clock is left.
 fn WebHandle::step(
   self : WebHandle,
   page : @signal.WebPage,

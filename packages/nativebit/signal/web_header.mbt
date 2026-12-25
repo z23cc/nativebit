@@ -14,8 +14,7 @@ pub fn header_name(name : StringView) -> Bool {
 }
 
 ///|
-/// Whether a request header, its name in lower case, belongs to the client and
-/// not to the application.
+/// Whether a request header, its name in lower case, is not the application's.
 pub fn header_reserved(key : String, value : String) -> Bool {
   (key == "accept-encoding" && value != "identity") ||
   key.has_prefix("proxy-") ||
@@ -30,9 +29,8 @@ pub fn header_reserved(key : String, value : String) -> Bool {
 ///|
 /// `load` with request headers, for example a token. They go with this request
 /// and its redirects until one leaves the origin, and with nothing else.
-/// `Unsupported` also stands for a header that belongs to the browser, more than
-/// 32 KiB of them, and an address that only moves within the document. After an
-/// error there was no request.
+/// `Unsupported` also stands for a header of the browser's own, more than 32 KiB,
+/// and an address that only moves within the document.
 pub fn WebPage::load_with_headers(
   self : WebPage,
   raw : String,

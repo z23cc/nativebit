@@ -66,10 +66,10 @@ fn WebPage::ask(
     self.report.peek().url.escape() +
     ").href.split('#')[0]===location.href.split('#')[0];" +
     "if(!here())await new Promise(r=>setTimeout(r,50));if(!here())return'm';" +
-    // Half a surrogate pair is written as \udXXX, and no parser takes it.
+    // No parser takes half a surrogate pair, which is \udXXX in JSON.
     "try{const s=(JSON.stringify(await run())??'null').replace(/\\\\(ud...|.)/g,m=>m.length>2?'\\ufffd':m);" +
     "return s.length>1048576?'l':'v'+s}" +
-    "catch(e){let s='Error';try{s=String(e)}catch{}return('e'+s).slice(0,4096)}" +
+    "catch(e){let s='Error';try{s=String(e)}catch{}return('e'+s).slice(0,4096).replace(/\\p{Cs}/gu,'\ufffd')}" +
     "})(async function(){\n" +
     question.script +
     "\n})"

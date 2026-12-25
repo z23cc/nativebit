@@ -37,7 +37,7 @@ struct NbWebState {
     int generation=0;
   } doc;
   std::unordered_set<W> granted,refused;
-  uint64_t local=0, clearing=0;
+  uint64_t local=0, clearing=0, stamped=0; // The last one is the latest with headers.
   int serial=0, error=0;
   bool hidden=false, blank=false, saturated=false;
   bool covered=false; // The document may not show. An empty one follows if no request replaces it.
@@ -94,6 +94,8 @@ struct NbWebState {
   }
   int start(uint64_t id,const W& url,Start kind,bool redirected,uint64_t now) {
     if (blank && url==L"about:blank") { clearing=id; blank=false; return 0; }
+    // Its headers would come along, and the app no longer wants it.
+    if (redirected && id==stamped && id!=command.id) return (id==pending.id ? drop(6) : 0)|Cancel;
     bool mine=!redirected && flying() &&
       (load() ? kind!=History && same(command.url,url) : kind==(command.op==Reload ? Again : History));
     bool text=mine && command.op==Inline, hop=redirected && id==pending.id;
@@ -135,7 +137,7 @@ struct NbWebState {
     int todo=pending.allowed ? 0 : Hold;
     if (first && pending.id==command.id && !command.headers.empty()) {
       command.away=command.away || origin(u)!=origin(command.url);
-      if (!command.away) todo|=Stamp;
+      if (!command.away) { todo|=Stamp; stamped=command.id; }
     }
     return todo;
   }

@@ -549,7 +549,8 @@ static BOOL fragment(NSString *from, NSString *to) {
 }
 - (void)reply:(int)question text:(NSString *)text {
   if (_closed) return;
-  [_answers addObject:@[@(question), [[text dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:YES] mutableCopy]]];
+  NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding] ?: [NSData dataWithBytes:"e" length:1]; // Nil for half a surrogate pair.
+  [_answers addObject:@[@(question), data.mutableCopy]];
   [self wake];
 }
 // A question of the application, in a world apart from the page and the channel.

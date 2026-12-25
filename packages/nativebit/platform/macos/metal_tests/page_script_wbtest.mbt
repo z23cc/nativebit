@@ -60,6 +60,9 @@ test "a script gives JSON, waits for a promise and reports what it throws" {
       assert_eq(j.eval(script), Err(Failed(want)))
     }
     assert_true(j.eval("return 1n") is Err(Failed(_)))
+    assert_eq(j.eval("throw '\\ud800x🌍'"), Err(Failed("\u{fffd}x🌍")))
+    let half = "let x " + (0xd800).unsafe_to_char().to_string()
+    assert_true(j.eval(half) is Err(Failed(s)) && s.has_prefix("SyntaxError"))
     assert_true(j.eval("const a={};a.a=a;return a") is Err(Failed(_)))
     assert_true(
       j.eval("let = ;") is Err(Failed(s)) && s.has_prefix("SyntaxError"),

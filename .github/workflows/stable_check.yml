@@ -34,8 +34,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # From scripts/ci_plan.py. Not ubuntu-latest: gcc 15.2 there miscompiles release builds (IPA-CP passes 0
-        # for `n > 0 ? n : 0` when another call passes 0). gcc 13, gcc 14 and clang are correct.
+        # From scripts/ci_plan.py. Not ubuntu-latest: gcc 15 there miscompiles release builds (IPA-CP passes 0
+        # for `n > 0 ? n : 0` when another call passes 0, gcc PR 128092). gcc 13, gcc 14 and clang are correct.
         os: ${{ fromJSON(needs.plan.outputs.systems) }}
     runs-on: ${{ matrix.os }}
     continue-on-error: false

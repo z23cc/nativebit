@@ -16,7 +16,7 @@ bash scripts/pre_merge_check.sh --test "python3 -B scripts/test_dev_nativebit.py
 
 ### Pure MoonBit Packages
 
-[GitHub Actions](https://github.com/z23cc/nativebit/actions/workflows/stable_check.yml) runs the portable suite on Linux, macOS and Windows, plus desktop host and Web checks. The optional Woodpecker configuration in `.woodpecker.yaml` covers Linux, the wire ABI and Web preview budgets. On Linux, build release binaries with clang or gcc 13 or 14: gcc 15.2 miscompiles them at `-O2`.
+[GitHub Actions](https://github.com/z23cc/nativebit/actions/workflows/stable_check.yml) runs the portable suite on Linux, macOS and Windows, plus desktop host and Web checks. The optional Woodpecker configuration in `.woodpecker.yaml` covers Linux, the wire ABI and Web preview budgets on other branches, not on `main`. On Linux, build release binaries with clang or gcc 13 or 14: gcc 15.1 to 16.2 miscompile them at `-O2` ([PR 128092](https://gcc.gnu.org/bugzilla/show_bug.cgi?id=128092), fixed in gcc 17).
 
 ```sh
 packages=$(mktemp)

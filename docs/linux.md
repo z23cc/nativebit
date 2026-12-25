@@ -8,7 +8,7 @@ x86_64 的 Wayland 和 X11 共用 GTK 4.14 或更高版本、EGL 和 OpenGL ES 3
 | Fedora | `gtk4 libsecret libsoup3 glib-networking libglvnd-egl libglvnd-gles mesa-libEGL mesa-dri-drivers` | `gcc-c++ pkgconf-pkg-config gtk4-devel libsecret-devel libsoup3-devel libglvnd-devel` |
 | Arch | `gtk4 libsecret libsoup3 glib-networking libglvnd mesa` | `base-devel` |
 
-构建需要 Python 3、MoonBit、C++17 和 glibc 2.36 以上版本。支持 Clang、GCC 13/14。GCC 15.2 在 `-O2` 下会误编译 MoonBit 生成的 C，使用 `MOON_CC=clang CXX=clang++` 切换。Ubuntu 24.04、GCC 13 和 llvmpipe 已在容器验证。Fedora、Arch 的包名供安装参考，未在这两个系统运行。
+构建需要 Python 3、MoonBit、C++17 和 glibc 2.36 以上版本。支持 Clang、GCC 13/14。GCC 15.1 至 16.2 在 `-O2` 下会误编译 MoonBit 生成的 C（[PR 128092](https://gcc.gnu.org/bugzilla/show_bug.cgi?id=128092)，GCC 17 已修复），使用 `MOON_CC=clang CXX=clang++` 切换。Ubuntu 24.04、GCC 13 和 llvmpipe 已在容器验证。Fedora、Arch 的包名供安装参考，未在这两个系统运行。
 
 [网页视图](web-page.md#linux-接入和限制)按需加载 WebKitGTK 6.0。Ubuntu 24.04 运行该功能另装 `libwebkitgtk-6.0-4`，无需开发包。未安装时其他控件仍可用。组件目录第 310 页在本地显示离线报告。
 

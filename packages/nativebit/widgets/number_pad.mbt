@@ -160,6 +160,7 @@ pub fn Ui::number_pad(
   spec~ : NumberPadSpec = NumberPadSpec::new(),
   on_submit? : () -> Unit,
   enabled~ : () -> Bool = always,
+  allow_digit~ : (Int32) -> Bool = _ => true,
   secret~ : Bool = false,
   width~ : Float = 240.0,
 ) -> @signal.NodeHandle {
@@ -214,12 +215,27 @@ pub fn Ui::number_pad(
   for extra in spec.extra {
     cells.push(Some(extra))
   }
-  let nodes : Array[@signal.NodeHandle?] = []
-  // The next key above or below, past the empty place beside the zero.
+  let digit_of = (i : Int32) => {
+    if i >= 0 && i < 9 {
+      Some(i + 1)
+    } else if i == 10 {
+      Some(0)
+    } else {
+      None
+    }
+  }
+  let cell_enabled = (i : Int32) => {
+    match digit_of(i) {
+      Some(d) => () => enabled() && allow_digit(d)
+      None => enabled
+    }
+  }
+  let nodes : Array[(@signal.NodeHandle, () -> Bool)?] = []
+  // The next enabled key above or below, past empty places and disallowed digits.
   let step = (from : Int32, by : Int32) => {
     let mut at = from + by
     while at >= 0 && at < nodes.length() {
-      if nodes[at] is Some(node) {
+      if nodes[at] is Some((node, ok)) && graph.untrack(ok) {
         self.driver.focus_id(node.id()) |> ignore
         return
       }
@@ -243,22 +259,27 @@ pub fn Ui::number_pad(
     }
     let node_key = part_key_at(key, 0x5041444BUL, i.to_uint64())
     match cell {
-      Some(pad_key) =>
+      Some(pad_key) => {
+        let ok = cell_enabled(i)
         nodes.push(
           Some(
-            self.pad_button(
-              sc,
-              row,
-              node_key,
-              pad_key,
-              () => act(pad_key.act),
-              () => act(Clear),
-              on_submit,
-              enabled,
-              by => step(i, by),
+            (
+              self.pad_button(
+                sc,
+                row,
+                node_key,
+                pad_key,
+                () => if graph.untrack(ok) { act(pad_key.act) },
+                () => act(Clear),
+                on_submit,
+                ok,
+                by => step(i, by),
+              ),
+              ok,
             ),
           ),
         )
+      }
       None => {
         self.add_box(sc, row, node_key, layout=pad_cell()) |> ignore
         nodes.push(None)
@@ -274,7 +295,7 @@ pub fn Ui::number_pad(
   let digits = Array::makei(10, i => {
     let digit = i.to_string()
     let chord = @engine.chord_char(0U, digit.iter().next().unwrap())
-    (chord, () => act(Insert(digit)))
+    (chord, () => if graph.untrack(() => allow_digit(i)) { act(Insert(digit)) })
   })
   self.driver.on_keys(
     root,

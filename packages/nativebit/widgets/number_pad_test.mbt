@@ -244,3 +244,39 @@ test "the keys share the width and fit a narrow parent" {
   let last = f.key_rect(pad_key_at(2))
   assert_true(last.x + last.w <= 160.0)
 }
+
+///|
+test "allow_digit disables disallowed digits for pointer, keyboard, arrow navigation and AX" {
+  let f = fx()
+  let text = f.scope.signal("")
+  // First digit must be 0..=2 (e.g. 24-hour tens); subsequent digits allow all 0..=9.
+  let _ = f.ui.number_pad(
+    f.scope,
+    f.root,
+    30UL,
+    "Hour",
+    () => text.get(),
+    next => text.set(next),
+    allow_digit=d => !text.get().is_empty() || d <= 2,
+  )
+  f.frame()
+  // Digit 5 (index 4) is disabled initially.
+  assert_false(has(f.ax_by_key(pad_key_at(4)).flags, ax_enabled))
+  assert_true(has(f.ax_by_key(pad_key_at(0)).flags, ax_enabled))
+  assert_true(has(f.ax_by_key(pad_key_at(10)).flags, ax_enabled))
+  f.click_key(pad_key_at(4))
+  assert_eq(text.peek(), "")
+  // Focus enters the pad on digit 1; Down skips disabled 4 and 7 (none below 1 is enabled).
+  f.step_key(@engine.vk_tab)
+  assert_true(f.on(pad_key_at(0)))
+  // Physical keyboard rejects disallowed digit 5 and accepts allowed digit 2.
+  f.type_char('5')
+  assert_eq(text.peek(), "")
+  f.type_char('2')
+  assert_eq(text.peek(), "2")
+  f.frame()
+  // Now all digits are allowed reactively.
+  assert_true(has(f.ax_by_key(pad_key_at(4)).flags, ax_enabled))
+  f.click_key(pad_key_at(4))
+  assert_eq(text.peek(), "25")
+}

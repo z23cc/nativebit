@@ -499,17 +499,17 @@ pub fn chart(
 ) -> @signal.NodeHandle {
   let model : @signal.Signal[(Plot, Frame)?] = sc.signal(None)
   let progress : @signal.Signal[Double] = sc.signal(
-    if motion is Some(_) { 0.0 } else { 1.0 },
+    if motion is Some(_) {
+      0.0
+    } else {
+      1.0
+    },
   )
   let node = @graphics.drawing(
     ui,
     sc,
     parent,
-    (c, _, _) => {
-      if model.get() is Some((_, f)) {
-        f.draw_at(c, progress.get())
-      }
-    },
+    (c, _, _) => if model.get() is Some((_, f)) { f.draw_at(c, progress.get()) },
     alt~,
     key~,
     layout={

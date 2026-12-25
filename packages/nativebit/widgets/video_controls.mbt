@@ -23,7 +23,13 @@ pub fn format_media_time(seconds : Double) -> String {
   let hours = total / 3600L
   let minutes = total % 3600L / 60L
   let secs = total % 60L
-  let pad = (v : Int64) => if v < 10L { "0" + v.to_string() } else { v.to_string() }
+  let pad = (v : Int64) => {
+    if v < 10L {
+      "0" + v.to_string()
+    } else {
+      v.to_string()
+    }
+  }
   if hours > 0L {
     hours.to_string() + ":" + pad(minutes) + ":" + pad(secs)
   } else {
@@ -130,7 +136,9 @@ pub fn Ui::video_controls(
   })
   @signal.show_in(sc, root, () => shown.get(), s => {
     let bar = self.new_box(s, 0UL, layout={
-      ..@engine.LayoutStyle::default().with_h(Pt(self.metrics.peek().control_h())),
+      ..@engine.LayoutStyle::default().with_h(
+        Pt(self.metrics.peek().control_h()),
+      ),
       direction: Row,
       align_items: Center,
       gap: 6.0,
@@ -160,7 +168,9 @@ pub fn Ui::video_controls(
       part_key(key, 0x54494D45UL),
       () => {
         let state = media.state()
-        format_media_time(state.time) + " / " + format_media_time(state.duration)
+        format_media_time(state.time) +
+        " / " +
+        format_media_time(state.duration)
       },
       size=m => m.label_size_pt,
       color=p => p.text_muted,

@@ -28,10 +28,18 @@ pub fn compare_clamp(position : Double) -> Double {
 ///|
 /// The divider position in pixels for `position` in a `width` wide view.
 /// In right-to-left the position is measured from the right edge.
-pub fn compare_divider_x(position : Double, width : Double, rtl~ : Bool) -> Double {
+pub fn compare_divider_x(
+  position : Double,
+  width : Double,
+  rtl~ : Bool,
+) -> Double {
   let w = if width.is_finite() && width > 0.0 { width } else { 0.0 }
   let at = compare_clamp(position) * w
-  if rtl { w - at } else { at }
+  if rtl {
+    w - at
+  } else {
+    at
+  }
 }
 
 ///|
@@ -49,7 +57,11 @@ pub fn compare_position_at(x : Double, width : Double, rtl~ : Bool) -> Double {
 ///|
 /// Move a position by `steps` keyboard steps: one step is a hundredth,
 /// a page step a tenth. The result stays in `0.0..=1.0`.
-pub fn compare_step(position : Double, steps : Int32, page~ : Bool = false) -> Double {
+pub fn compare_step(
+  position : Double,
+  steps : Int32,
+  page~ : Bool = false,
+) -> Double {
   let unit = if page { 0.1 } else { 0.01 }
   let next = compare_clamp(position) + steps.to_double() * unit
   compare_clamp((next * 1000000000.0).round() / 1000000000.0)
@@ -141,13 +153,9 @@ pub fn Ui::compare_view(
     build(sc, inner)
     outer
   }
-  layer(
-    0x46495253UL,
-    first,
-    () => (0.0, 0.0, size().0, size().1),
-    () => 0.0,
-    () => 1.0,
-  )
+  layer(0x46495253UL, first, () => (0.0, 0.0, size().0, size().1), () => 0.0, () => {
+    1.0
+  })
   |> ignore
   layer(
     0x5345434EUL,
@@ -167,8 +175,7 @@ pub fn Ui::compare_view(
     () => {
       match mode() {
         Overlay => 0.0
-        SideBySide | Wipe =>
-          if rtl() { 0.0 } else { -Float::from_double(at()) }
+        SideBySide | Wipe => if rtl() { 0.0 } else { -Float::from_double(at()) }
       }
     },
     () => {
@@ -208,11 +215,7 @@ pub fn Ui::compare_view(
     control_flags(enabled() && !(mode() is Overlay), 0U)
   })
   self.bind_focus_ring(handle)
-  let set = (next : Double) => {
-    if enabled() {
-      on_position(compare_clamp(next))
-    }
-  }
+  let set = (next : Double) => if enabled() { on_position(compare_clamp(next)) }
   self.bind_ax_slider(
     sc,
     handle,
@@ -228,12 +231,36 @@ pub fn Ui::compare_view(
   self.driver.on_keys(handle, () => {
     if enabled() && !(mode() is Overlay) {
       [
-        (@engine.chord_key(0U, self.inline_arrow(sc, false, false)), () => set(compare_step(position(), -1))),
-        (@engine.chord_key(0U, self.inline_arrow(sc, true, false)), () => set(compare_step(position(), 1))),
-        (@engine.chord_key(@engine.mod_shift, self.inline_arrow(sc, false, false)), () => set(compare_step(position(), -10))),
-        (@engine.chord_key(@engine.mod_shift, self.inline_arrow(sc, true, false)), () => set(compare_step(position(), 10))),
-        (@engine.chord_key(0U, @engine.vk_page_down), () => set(compare_step(position(), -1, page=true))),
-        (@engine.chord_key(0U, @engine.vk_page_up), () => set(compare_step(position(), 1, page=true))),
+        (
+          @engine.chord_key(0U, self.inline_arrow(sc, false, false)),
+          () => set(compare_step(position(), -1)),
+        ),
+        (
+          @engine.chord_key(0U, self.inline_arrow(sc, true, false)),
+          () => set(compare_step(position(), 1)),
+        ),
+        (
+          @engine.chord_key(
+            @engine.mod_shift,
+            self.inline_arrow(sc, false, false),
+          ),
+          () => set(compare_step(position(), -10)),
+        ),
+        (
+          @engine.chord_key(
+            @engine.mod_shift,
+            self.inline_arrow(sc, true, false),
+          ),
+          () => set(compare_step(position(), 10)),
+        ),
+        (
+          @engine.chord_key(0U, @engine.vk_page_down),
+          () => set(compare_step(position(), -1, page=true)),
+        ),
+        (
+          @engine.chord_key(0U, @engine.vk_page_up),
+          () => set(compare_step(position(), 1, page=true)),
+        ),
         (@engine.chord_key(0U, @engine.vk_home), () => set(0.0)),
         (@engine.chord_key(0U, @engine.vk_end), () => set(1.0)),
       ]

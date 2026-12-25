@@ -8,11 +8,14 @@ pub fn parse_int64_exact(text : String) -> Int64? {
   guard !text.is_empty() else { return None }
   let negative = text.has_prefix("-")
   let digits = if negative || text.has_prefix("+") { text[1:] } else { text }
-  guard !digits.is_empty() &&
-    digits.iter().all(c => c >= '0' && c <= '9') else {
+  guard !digits.is_empty() && digits.iter().all(c => c >= '0' && c <= '9') else {
     return None
   }
-  let limit : UInt64 = if negative { 9223372036854775808UL } else { 9223372036854775807UL }
+  let limit : UInt64 = if negative {
+    9223372036854775808UL
+  } else {
+    9223372036854775807UL
+  }
   let mut acc : UInt64 = 0UL
   for c in digits {
     let d = (c.to_int() - 48).to_uint64()
@@ -25,7 +28,7 @@ pub fn parse_int64_exact(text : String) -> Int64? {
     if acc == 9223372036854775808UL {
       Some(-9223372036854775807L - 1L)
     } else {
-      Some(-(acc.reinterpret_as_int64()))
+      Some(-acc.reinterpret_as_int64())
     }
   } else {
     Some(acc.reinterpret_as_int64())
@@ -39,8 +42,7 @@ pub fn parse_uint64_exact(text : String) -> UInt64? {
   let text = text.trim()
   guard !text.is_empty() else { return None }
   let digits = if text.has_prefix("+") { text[1:] } else { text }
-  guard !digits.is_empty() &&
-    digits.iter().all(c => c >= '0' && c <= '9') else {
+  guard !digits.is_empty() && digits.iter().all(c => c >= '0' && c <= '9') else {
     return None
   }
   let limit = 18446744073709551615UL
@@ -75,7 +77,7 @@ pub fn int64_stepped(
     return v
   }
   if steps > 0L {
-    let room = (hi.reinterpret_as_uint64() - v.reinterpret_as_uint64())
+    let room = hi.reinterpret_as_uint64() - v.reinterpret_as_uint64()
     // Compare in the unsigned domain only when both share the sign bit area:
     // use the checked path below for the general case.
     let _ = room
@@ -146,13 +148,7 @@ pub fn uint64_stepped(
 /// fractions are dropped, so a fine drag must travel to count.
 pub fn scrub_steps(dx : Double, shift~ : Bool, alt~ : Bool) -> Int64 {
   guard dx.is_finite() else { return 0L }
-  let per_pixel = if shift {
-    5.0
-  } else if alt {
-    0.05
-  } else {
-    0.5
-  }
+  let per_pixel = if shift { 5.0 } else if alt { 0.05 } else { 0.5 }
   (dx * per_pixel).to_int64()
 }
 
@@ -207,12 +203,14 @@ pub fn Ui::int64_input(
       stepped: (v, n) => int64_stepped(v, n, step, min?=lo, max?=hi),
       at_lo: v => lo is Some(l) && v <= l,
       at_hi: v => hi is Some(h) && v >= h,
-      ax_range: v => @signal.AxRange::optional(
-        v.to_double(),
-        lo.map(x => x.to_double()),
-        hi.map(x => x.to_double()),
-        step.to_double(),
-      ),
+      ax_range: v => {
+        @signal.AxRange::optional(
+          v.to_double(),
+          lo.map(x => x.to_double()),
+          hi.map(x => x.to_double()),
+          step.to_double(),
+        )
+      },
     },
     scrub~,
     enabled~,
@@ -259,12 +257,14 @@ pub fn Ui::uint64_input(
       stepped: (v, n) => uint64_stepped(v, n, step, min?=lo, max?=hi),
       at_lo: v => lo is Some(l) && v <= l,
       at_hi: v => hi is Some(h) && v >= h,
-      ax_range: v => @signal.AxRange::optional(
-        v.to_double(),
-        lo.map(x => x.to_double()),
-        hi.map(x => x.to_double()),
-        step.to_double(),
-      ),
+      ax_range: v => {
+        @signal.AxRange::optional(
+          v.to_double(),
+          lo.map(x => x.to_double()),
+          hi.map(x => x.to_double()),
+          step.to_double(),
+        )
+      },
     },
     scrub~,
     enabled~,
@@ -381,9 +381,9 @@ fn[T : Eq] Ui::int_field(
         handle.bind_paint(() => {
           Some(
             self.palette
-              .get()
-              .control_style(Outline, disabled=!enabled())
-              .paint(self.metrics.get().radius(Md)),
+            .get()
+            .control_style(Outline, disabled=!enabled())
+            .paint(self.metrics.get().radius(Md)),
           )
         })
         handle.bind_control_flags(() => control_flags(enabled(), 0U))
@@ -401,8 +401,7 @@ fn[T : Eq] Ui::int_field(
         self.driver.on_drag(handle, ev => {
           guard enabled() && !buffer.is_composing() else { return }
           match ev.phase {
-            Down =>
-              drag_start.val = graph.untrack(current)
+            Down => drag_start.val = graph.untrack(current)
             Move =>
               if drag_start.val is Some(v0) {
                 let steps = scrub_steps(
@@ -429,10 +428,7 @@ fn[T : Eq] Ui::int_field(
         "−",
         () => self.word(Decrease(label), "Decrease \{label}"),
         () => move_by(-1L),
-        () => {
-          enabled() &&
-          !(current() is Some(v) && (ops.at_lo)(v))
-        },
+        () => enabled() && !(current() is Some(v) && (ops.at_lo)(v)),
       )
       self.hold_button(
         sc,
@@ -441,10 +437,7 @@ fn[T : Eq] Ui::int_field(
         "+",
         () => self.word(Increase(label), "Increase \{label}"),
         () => move_by(1L),
-        () => {
-          enabled() &&
-          !(current() is Some(v) && (ops.at_hi)(v))
-        },
+        () => enabled() && !(current() is Some(v) && (ops.at_hi)(v)),
       )
     },
   )

@@ -217,14 +217,9 @@ fn inputs_page(
       )
       |> ignore
       let big = sc.signal(18446744073709551615UL)
-      ui.uint64_input(
-        sc,
-        body,
-        1505UL,
-        "Exact unsigned",
-        () => big.get(),
-        v => big.set(v),
-      )
+      ui.uint64_input(sc, body, 1505UL, "Exact unsigned", () => big.get(), v => {
+        big.set(v)
+      })
       |> ignore
       let quote = @signal.TextBuffer::new(sc)
       ui.smart_text_input(

@@ -187,9 +187,22 @@ fn Frame::radial(
       trace_path(path, pts, m.curve)
       if pts.length() >= 3 {
         path.close()
-        self.shape(path, color.with_opacity(if dark { 0.09 } else { 0.18 }), reveal=GrowCenter, anchor=cx, anchor2=cy)
+        self.shape(
+          path,
+          color.with_opacity(if dark { 0.09 } else { 0.18 }),
+          reveal=GrowCenter,
+          anchor=cx,
+          anchor2=cy,
+        )
       }
-      self.shape(path, color, width=m.width, reveal=GrowCenter, anchor=cx, anchor2=cy)
+      self.shape(
+        path,
+        color,
+        width=m.width,
+        reveal=GrowCenter,
+        anchor=cx,
+        anchor2=cy,
+      )
     }
     _ => ()
   }

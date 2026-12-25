@@ -232,17 +232,35 @@ fn media_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
         body,
         304790UL,
         (s, n) => {
-          d.ui.image(s, n, () => sceneries[0].source(640, 200), alt="Harbour at dawn", layout=@engine.LayoutStyle::default().with_w(Pt(640.0)).with_h(Pt(200.0)))
+          d.ui.image(
+            s,
+            n,
+            () => sceneries[0].source(640, 200),
+            alt="Harbour at dawn",
+            layout=@engine.LayoutStyle::default()
+              .with_w(Pt(640.0))
+              .with_h(Pt(200.0)),
+          )
           |> ignore
         },
         (s, n) => {
-          d.ui.image(s, n, () => sceneries[4].source(640, 200), alt="Night ridge", layout=@engine.LayoutStyle::default().with_w(Pt(640.0)).with_h(Pt(200.0)))
+          d.ui.image(
+            s,
+            n,
+            () => sceneries[4].source(640, 200),
+            alt="Night ridge",
+            layout=@engine.LayoutStyle::default()
+              .with_w(Pt(640.0))
+              .with_h(Pt(200.0)),
+          )
           |> ignore
         },
         () => pos.get(),
         v => pos.set(v),
         label="Compare pictures",
-        layout=@engine.LayoutStyle::default().with_w(Pt(640.0)).with_h(Pt(200.0)),
+        layout=@engine.LayoutStyle::default()
+          .with_w(Pt(640.0))
+          .with_h(Pt(200.0)),
       )
       |> ignore
     },

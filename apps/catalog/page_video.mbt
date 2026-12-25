@@ -42,19 +42,19 @@ fn video_page(d : Demo, sc : @signal.Scope, page : @signal.NodeHandle) -> Unit {
         () => {
           if player.state().error is Some(_) {
             player.retry() |> ignore
-            wish.set({ ..wish.get(), paused: false })
+            wish.set({ ..wish.get(), paused: false, })
           } else if player.state().ended {
             player.seek(0.0) |> ignore
-            wish.set({ ..wish.get(), paused: false })
+            wish.set({ ..wish.get(), paused: false, })
           } else {
-            wish.set({ ..wish.get(), paused: !wish.get().paused })
+            wish.set({ ..wish.get(), paused: !wish.get().paused, })
           }
         },
         primary=true,
       )
       |> ignore
       ui.toggle_switch(sc, line, 30903UL, "Repeat", () => wish.get().repeat, () => {
-        wish.set({ ..wish.get(), repeat: !wish.get().repeat })
+        wish.set({ ..wish.get(), repeat: !wish.get().repeat, })
       })
       |> ignore
       ui.slider(

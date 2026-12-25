@@ -3,10 +3,8 @@
 /// curly (Chinese and Japanese included).
 fn Locale::smart_quotes(self : Locale) -> @signal.SmartQuotes {
   match self.language {
-    "de" =>
-      @signal.SmartQuotes::new("„", "“", "‚", "‘")
-    "fr" =>
-      @signal.SmartQuotes::new("«", "»", "‹", "›")
+    "de" => @signal.SmartQuotes::new("„", "“", "‚", "‘")
+    "fr" => @signal.SmartQuotes::new("«", "»", "‹", "›")
     _ => @signal.SmartQuotes::english()
   }
 }

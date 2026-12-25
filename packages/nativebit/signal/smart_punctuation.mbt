@@ -73,24 +73,23 @@ pub fn smart_punctuate(
   }
   match typed {
     "\"" =>
-      Some((
-        0,
-        if opens() { quotes.double_open } else { quotes.double_close },
-      ))
+      Some((0, if opens() { quotes.double_open } else { quotes.double_close }))
     "'" => {
       let c = last_char()
       let letter = n > 0 &&
         c.iter().all(ch => ch.is_ascii_alphabetic() || ch.to_int() > 127)
-      Some((
-        0,
-        if letter {
-          quotes.single_close
-        } else if opens() {
-          quotes.single_open
-        } else {
-          quotes.single_close
-        },
-      ))
+      Some(
+        (
+          0,
+          if letter {
+            quotes.single_close
+          } else if opens() {
+            quotes.single_open
+          } else {
+            quotes.single_close
+          },
+        ),
+      )
     }
     "-" =>
       if last_is("–") {
@@ -100,12 +99,7 @@ pub fn smart_punctuate(
       } else {
         None
       }
-    "." =>
-      if last_is("..") {
-        Some((2, "…"))
-      } else {
-        None
-      }
+    "." => if last_is("..") { Some((2, "…")) } else { None }
     " " =>
       if n >= 2 && last_is(" ") {
         let prev = before.unsafe_substring(start=n - 2, end=n - 1)

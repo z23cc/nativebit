@@ -533,8 +533,12 @@ fn TextBuffer::edit(
     if smart_punctuate(before, typed, quotes) is Some((back, replacement)) {
       // Install the character as typed first, then the replacement, with a
       // checkpoint between: the first undo shows the character as typed.
-      let literal = @engine.TextEditState::new(text=plan.text)
-        .apply_insert_text(plan.at, 0, plan.kept, multiline=self.multiline)
+      let literal = @engine.TextEditState::new(text=plan.text).apply_insert_text(
+        plan.at,
+        0,
+        plan.kept,
+        multiline=self.multiline,
+      )
       let changed = self.install(literal)
       if self.history is Some(h) {
         h.stack = h.stack.checkpoint()

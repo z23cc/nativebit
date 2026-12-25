@@ -23,17 +23,21 @@ test "compare view divider steps by keyboard and reports a slider" {
     f.root,
     78001UL,
     (s, n) => {
-      f.ui.surface(s, n, layout=@engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(80.0)), paint=p => {
-        ..@engine.PaintStyle::default(),
-        bg: p.accent,
-      })
+      f.ui.surface(
+        s,
+        n,
+        layout=@engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(80.0)),
+        paint=p => { ..@engine.PaintStyle::default(), bg: p.accent, },
+      )
       |> ignore
     },
     (s, n) => {
-      f.ui.surface(s, n, layout=@engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(80.0)), paint=p => {
-        ..@engine.PaintStyle::default(),
-        bg: p.text_muted,
-      })
+      f.ui.surface(
+        s,
+        n,
+        layout=@engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(80.0)),
+        paint=p => { ..@engine.PaintStyle::default(), bg: p.text_muted, },
+      )
       |> ignore
     },
     () => pos.get(),

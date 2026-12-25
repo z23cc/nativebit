@@ -94,13 +94,7 @@ pub fn Frame::draw(self : Frame, c : @vector.Canvas) -> Unit {
 /// it. No per-mark timing exists. `t` is clamped; NaN draws the whole
 /// frame, and 1 is exactly `draw`.
 pub fn Frame::draw_at(self : Frame, c : @vector.Canvas, t : Double) -> Unit {
-  let t = if t.is_nan() || t >= 1.0 {
-    1.0
-  } else if t <= 0.0 {
-    0.0
-  } else {
-    t
-  }
+  let t = if t.is_nan() || t >= 1.0 { 1.0 } else if t <= 0.0 { 0.0 } else { t }
   if self.clip {
     c.save()
     let rect = @vector.Path::new()
@@ -120,13 +114,15 @@ pub fn Frame::draw_at(self : Frame, c : @vector.Canvas, t : Double) -> Unit {
         }
         FromBaseX =>
           c.transform(
-            @vector.Affine::translate(shape.anchor * (1.0 - t), 0.0)
-              .multiply(@vector.Affine::scale(t, 1.0)),
+            @vector.Affine::translate(shape.anchor * (1.0 - t), 0.0).multiply(
+              @vector.Affine::scale(t, 1.0),
+            ),
           )
         FromBaseY =>
           c.transform(
-            @vector.Affine::translate(0.0, shape.anchor * (1.0 - t))
-              .multiply(@vector.Affine::scale(1.0, t)),
+            @vector.Affine::translate(0.0, shape.anchor * (1.0 - t)).multiply(
+              @vector.Affine::scale(1.0, t),
+            ),
           )
         Sweep => {
           let clip = @vector.Path::new()
@@ -703,7 +699,11 @@ pub fn Plot::frame(
       if m.kind is Area {
         draw(lower.rev(), true)
         path.close()
-        f.shape(path, stroke.with_opacity(if dark { 0.14 } else { 0.28 }), reveal=AlongX)
+        f.shape(
+          path,
+          stroke.with_opacity(if dark { 0.14 } else { 0.28 }),
+          reveal=AlongX,
+        )
       } else if m.width <= 0 {
         continue
       } else if top.length() == 1 {

@@ -162,6 +162,37 @@ void Window::readClipboard(uint64_t token) {
   paste->next();
 }
 
+// Takes the provider.
+static int startDrag(Window *w,GdkContentProvider *provider) {
+  auto seat=gdk_display_get_default_seat(gdk_display_get_default());
+  auto surface=gtk_native_get_surface(GTK_NATIVE(w->shell));
+  auto drag=gdk_drag_begin(surface,gdk_seat_get_pointer(seat),provider,GDK_ACTION_COPY,0,0);
+  g_object_unref(provider);
+  if (!drag) return -1;
+  w->dragging=drag;
+  w->dragResult=0;
+  g_signal_connect(drag,"dnd-finished",G_CALLBACK(+[](GdkDrag *d,Window *win) {
+    win->dragResult=gdk_drag_get_selected_action(d)==GDK_ACTION_COPY ? 1 : -1;
+    win->app->ledger.frame=true;
+    g_signal_handlers_disconnect_by_data(win->dragging,win);
+    g_clear_object(&win->dragging);
+  }),w);
+  g_signal_connect(drag,"cancel",G_CALLBACK(+[](GdkDrag *,GdkDragCancelReason,Window *win) {
+    win->dragResult=-1;
+    win->app->ledger.frame=true;
+    g_signal_handlers_disconnect_by_data(win->dragging,win);
+    g_clear_object(&win->dragging);
+  }),w);
+  return 1;
+}
+
+static void stopDrag(Window *w) {
+  g_signal_handlers_disconnect_by_data(w->dragging,w);
+  gdk_drag_drop_done(w->dragging,FALSE);
+  g_clear_object(&w->dragging);
+  w->dragResult=-1;
+}
+
 static int publish(Clip c,Window *w=nullptr,bool url=false,const char *type=nullptr,GBytes *extra=nullptr) {
   GdkContentProvider *providers[5];
   unsigned count=0;
@@ -191,28 +222,7 @@ static int publish(Clip c,Window *w=nullptr,bool url=false,const char *type=null
   add("text/uri-list",uris);
   if (!count) return -2;
   auto provider=gdk_content_provider_new_union(providers,count);
-  if (w) {
-    auto seat=gdk_display_get_default_seat(gdk_display_get_default());
-    auto surface=gtk_native_get_surface(GTK_NATIVE(w->shell));
-    auto drag=gdk_drag_begin(surface,gdk_seat_get_pointer(seat),provider,GDK_ACTION_COPY,0,0);
-    g_object_unref(provider);
-    if (!drag) return -1;
-    w->dragging=drag;
-    w->dragResult=0;
-    g_signal_connect(drag,"dnd-finished",G_CALLBACK(+[](GdkDrag *d,Window *win) {
-      win->dragResult=gdk_drag_get_selected_action(d)==GDK_ACTION_COPY ? 1 : -1;
-      win->app->ledger.frame=true;
-      g_signal_handlers_disconnect_by_data(win->dragging,win);
-      g_clear_object(&win->dragging);
-    }),w);
-    g_signal_connect(drag,"cancel",G_CALLBACK(+[](GdkDrag *,GdkDragCancelReason,Window *win) {
-      win->dragResult=-1;
-      win->app->ledger.frame=true;
-      g_signal_handlers_disconnect_by_data(win->dragging,win);
-      g_clear_object(&win->dragging);
-    }),w);
-    return 1;
-  }
+  if (w) return startDrag(w,provider);
   bool ok=gdk_clipboard_set_content(clipboard(),provider);
   if (ok) clip=std::move(c);
   g_object_unref(provider);

@@ -48,11 +48,13 @@ scope.on_cleanup(cancel)
 
 ### 放下后才生成的文件
 
-桌面在服务钩子中用 `platform/services/promises` 的 `open(app)` 建立一个端口，每轮调用 `port.drain()`，退出前调用 `port.close()`。共享代码导入 `services/promises`。Linux 和 Web（用 `Port::unsupported()`）返回 `Absent(Unsupported)`。
+桌面在服务钩子中用 `platform/services/promises` 的 `open(app)` 建立一个端口，每轮调用 `port.drain()`，退出前调用 `port.close()`。共享代码导入 `services/promises`。Web 用 `Port::unsupported()`，返回 `Absent(Unsupported)`。
 
 `port.receive(driver, node, handler, max_bytes=1073741824L)` 接收邮件附件等。进入时 `Enter(items)` 给出已知信息，未知名称和类型为空，大小未知为 `None`。macOS 放下前只有类型。离开收到 `Leave`，放下收到 `Drop(batch)`，随后每项一次 `File(index, result)`。成功返回临时路径，名称带序号。用完调用 `batch.close()`，节点销毁或窗口关闭也会删除文件。需要保留的文件请先复制。
 
 每次最多 128 项，总量默认 1 GiB。超限返回 `Invalid`，磁盘或来源错误返回 `Os`。连续 60 秒没有新增字节或完成项目时取消未完成项。macOS 由发送方写入暂存目录，限额限制交付量，无法阻止发送方短暂写入更多数据。macOS 上文件夹和 `.pages`、`.app` 等包返回 `Os`。Windows 接收 IStream 或 HGLOBAL，不接收 IStorage。
+
+Linux 没有通用的待生成文件格式。`receive` 只认 NativeBit 应用拖出的文件，每次一个。其他程序放下后才写好的文件走普通的拖入文件，放下前没有名称和大小。不支持 XDS。
 
 同一次拖动同时提供待生成文件和路径或网址时，优先交给指针下的待生成文件区域。区域不接收时，按原规则尝试路径或文本。
 
@@ -61,6 +63,8 @@ scope.on_cleanup(cancel)
 在拖动手势中调用 `port.offer(driver, scope, info, write, done)`，成功时返回取消函数。用 `Info::new("report.pdf", file_type="com.adobe.pdf", size=1234L)` 描述文件。只传文件名，类型和字节数都可省略。macOS 使用 UTI，Windows 按扩展名识别。
 
 目标接受并请求内容后才调用 `write(reply)`。可以异步生成，完成后调用一次 `reply(Ok(本地绝对路径))` 或 `reply(Err(原因))`。文件由应用保管到 `done`，运行中的生成任务没有超时。目标不取内容时不会生成文件，未认领请求最多保留 60 秒。取消或源窗口关闭后迟到的答复无效，`done` 分别收到 `Err(Cancelled)` 或 `Err(Closed)`。仅允许复制。
+
+Linux 上任何接收文件的程序都能取走，X11 和 Wayland 相同。内容先复制到临时目录再交出路径，`done` 后保留 5 分钟，应用退出时删除，因为文件管理器可能稍后才读取。文件名的 UTF-8 编码超过 240 字节时返回 `Refused`。X11 目标取走内容后又放弃，`done` 仍收到 `Ok`。
 
 ## 剪贴板的应用格式
 

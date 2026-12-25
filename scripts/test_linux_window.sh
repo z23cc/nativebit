@@ -22,6 +22,7 @@ for app in "$out/window" "$out/signal/_build/native/debug/build/linux/counter/ma
   NB_CLIP_OWNER="$out/window" GDK_BACKEND=x11 GDK_SCALE=2 dbus-run-session -- xvfb-run -a timeout 30 "$app"
   GDK_BACKEND=wayland WAYLAND_DISPLAY=wayland-nb dbus-run-session -- timeout 30 "$app"
 done
+sh scripts/test_linux_promises.sh "$out" x11
 # A nested Weston seat receives the lock-approval click from XTest.
 dbus-run-session -- xvfb-run -a timeout 30 sh -ec '
   weston -B x11-backend.so --socket=nested --idle-time=0 --width=800 --height=600 > "$1/nested.log" 2>&1 &

@@ -311,8 +311,8 @@ moon run --target native apps/catalog_mac
 | 打开文件或文件夹 | 有 | `Links.open`，桌面 |
 | 剪贴板扩展 | 部分 | [应用格式、变化通知和定时清除](system.md#剪贴板的应用格式)。Web 依赖浏览器自定义格式和变化事件，不提供定时清除 |
 | 选择和保存文件 | 有 | [文件选择器](system.md#文件选择器) 支持桌面和 Web。Web 返回一次性键，保存可回退到下载 |
-| 拖入待生成文件 | 部分 | macOS 和 Windows 用 [`Port::receive`](system.md#放下后才生成的文件) 逐项接收，Linux 和 Web 返回 `Absent(Unsupported)` |
-| 拖出待生成文件 | 部分 | macOS 和 Windows 用 [`Port::offer`](system.md#拖出待生成文件) 按需生成并复制，Linux 和 Web 返回 `Absent(Unsupported)` |
+| 拖入待生成文件 | 部分 | 桌面用 [`Port::receive`](system.md#放下后才生成的文件) 逐项接收，Linux 只认 NativeBit 应用拖出的文件，Web 返回 `Absent(Unsupported)` |
+| 拖出待生成文件 | 部分 | 桌面用 [`Port::offer`](system.md#拖出待生成文件) 按需生成并复制，Web 返回 `Absent(Unsupported)` |
 | 拖入文件和文字 | 有 | 桌面和 Web 的 [`on_file_drag`、`on_text_drag`](system.md#拖入文件) 分别接收文件、纯文本和网址，交给最内层匹配节点。只有文件能回退给窗口 |
 | 定位文件 | 有 | `Links.reveal`，桌面 |
 | 移入废纸篓 | 有 | `Links.trash`，桌面 |

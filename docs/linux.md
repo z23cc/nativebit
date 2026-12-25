@@ -66,7 +66,7 @@ tar -xzf ../examples.tar.gz -C ..
 - HTTP 和 SSE 使用 libsoup 3，在 GTK 主循环中异步收发。程序没有使用 HTTP 时不会链接这个适配器。图片缓存遵循 `XDG_CACHE_HOME`（默认 `~/.cache`），Explorer 偏好保存在 `XDG_CONFIG_HOME`（默认 `~/.config`）下的 `nativebit-explorer`。
 - 对话框使用 GTK 和可用的桌面门户。通知、托盘、无障碍和密钥需要会话 D-Bus 及对应服务。托盘要求 StatusNotifierWatcher，GNOME 可使用 AppIndicator 扩展。密钥使用 libsecret 和 Secret Service（如 GNOME Keyring），同步调用可能等待解锁。没有对应服务时需处理不可用的结果。
 - GTK 通过 AT-SPI 暴露文本、范围、焦点和动作。表格行列数、位置、跨度、排序及当前项也写入可访问描述，兼容未转发这些关系的 GTK 版本。状态更新按序号播报一次，忽略模态框背后的更新。GTK 4.14 可以读取选区。使用 GTK 4.16 以上头文件构建时接入可见文字边界与按坐标定位，4.22 以上支持写入光标与选区。已在私有会话验证 Orca 生成的朗读文本，未验证语音输出。
-- CI 使用 Xvfb（2 倍）和无屏 Weston（1 倍）。嵌套 Sway 已验证跨进程粘贴文本、拖出文件以及 125% 和 150% 缩放。GTK 4.14 的 GtkGLArea 此时按 2 倍分配，宿主直接按同样大小绘制，GTK 最后缩放一次，细线和文字仍可能稍软。尚未在真实 GNOME/KDE 会话验证 IBus 候选窗、桌面门户和面板，未测跨沙箱文件授权。
+- CI 使用 Xvfb（2 倍）和无屏 Weston（1 倍）。嵌套 Sway 已验证跨进程粘贴文本、拖出文件以及 125% 和 150% 缩放。放下后才生成的文件在 X11 和 Sway 的两个进程之间验证，未用真实文件管理器验证。GTK 4.14 的 GtkGLArea 此时按 2 倍分配，宿主直接按同样大小绘制，GTK 最后缩放一次，细线和文字仍可能稍软。尚未在真实 GNOME/KDE 会话验证 IBus 候选窗、桌面门户和面板，未测跨沙箱文件授权。
 
 ## 会话和通知
 

@@ -118,6 +118,7 @@ struct Presenter {
 };
 
 struct Plane;
+struct Promise;
 struct Views;
 struct NbSceneArea { GtkGLArea parent; };
 struct NbSceneAreaClass { GtkGLAreaClass parent; };
@@ -143,6 +144,9 @@ struct Window : Presenter {
   GtkDropTarget *drop=nullptr;
   int (*hover)(int64_t,float,float,int64_t,int)=nullptr;
   GdkDrag *dragging=nullptr;
+  GtkDropTargetAsync *promiseTarget=nullptr;
+  std::shared_ptr<Promise> promise;
+  void leavePromise();
   bool peerTarget=false,peerTracking=false,peerDropped=false;
   uint32_t peerId=0;
   float peerX=0,peerY=0;
@@ -195,6 +199,7 @@ struct Window : Presenter {
     g_clear_object(&status);
     if (clipWatch) g_signal_handler_disconnect(gtk_widget_get_clipboard(GTK_WIDGET(area)),clipWatch);
     cancelPaste();
+    leavePromise();
     if (dragging) {
       g_signal_handlers_disconnect_by_data(dragging,this);
       g_clear_object(&dragging);

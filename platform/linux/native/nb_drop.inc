@@ -1,6 +1,3 @@
-extern "C" int64_t nb_offer(int64_t,int32_t,uint32_t,const uint16_t *,int32_t,const uint16_t *,int32_t,int64_t) { return 0; }
-extern "C" int32_t nb_promise(int64_t,int32_t,int32_t,int64_t,uint8_t *,int64_t *) { return 0; }
-
 namespace {
 // Only GDK carries the pointer across surfaces. Never deserialize a marker
 // offered by another process, even if its MIME type is identical.
@@ -109,12 +106,7 @@ int32_t nb_host_peer_point(int64_t handle,int32_t mode,float,float,uint32_t *id,
     return 2;
   }
   if (!w->peerTracking) return -1;
-  if (mode==3 && w->dragging) {
-    g_signal_handlers_disconnect_by_data(w->dragging,w);
-    gdk_drag_drop_done(w->dragging,FALSE);
-    g_clear_object(&w->dragging);
-    w->dragResult=-1;
-  }
+  if (mode==3 && w->dragging) stopDrag(w);
   *id=w->app->windows.count(w->peerId) ? w->peerId : 0;
   xy[0]=w->peerX;
   xy[1]=w->peerY;
@@ -128,6 +120,7 @@ int nb_host_window_set_file_drop(int64_t handle,int enable) {
   auto w=window(handle);
   if (!enable) {
     w->hover=nullptr;
+    removePromiseTarget(w);
     if (w->drop) gtk_widget_remove_controller(GTK_WIDGET(w->area),GTK_EVENT_CONTROLLER(w->drop));
     w->drop=nullptr;
     return 1;
@@ -162,6 +155,8 @@ int nb_host_window_set_file_drop(int64_t handle,int enable) {
   };
   g_signal_connect(target,"drop",G_CALLBACK(drop),w);
   gtk_widget_add_controller(GTK_WIDGET(w->area),GTK_EVENT_CONTROLLER(target));
+  // GTK asks the controller that was added last first.
+  addPromiseTarget(w);
   return 1;
 }
 

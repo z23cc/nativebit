@@ -120,6 +120,7 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           LC_CTYPE=C.UTF-8 CXX=/usr/lib/ccache/g++ sh scripts/test_linux_host.sh
           sh scripts/test_linux_wayland.sh _build/linux
+          sh scripts/test_linux_promises.sh _build/linux wayland
           python3 -B scripts/test_http_desktop.py
           sh scripts/test_linux_images.sh _build/linux
           moon test --target native --deny-warn packages/nativebit/platform/macos/pty packages/nativebit/platform/zone packages/nativebit/platform/stall packages/nativebit/platform/updates

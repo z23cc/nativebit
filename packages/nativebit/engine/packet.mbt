@@ -930,92 +930,40 @@ pub fn decode_packet(
 /// `PacketEncoder` sanitization, clip intersection, or quad batching.
 /// Preserves exact IEEE-754 float bit patterns including `-0.0`.
 pub fn encode_decoded(pkt : DecodedPacket) -> FixedArray[Byte] {
-  let cmd_count = pkt.cmds.length()
-  let quad_count = pkt.quads.length()
-  let cmd_offset_u64 = frame_header_bytes.to_uint64()
-  let cmd_bytes_u64 = cmd_count.to_uint64() * cmd_stride_bytes.to_uint64()
-  let quad_offset_u64 = (cmd_offset_u64 + cmd_bytes_u64 + 15UL) & 15UL.lnot()
-  let total_bytes_u64 = quad_offset_u64 +
-    quad_count.to_uint64() * quad_stride_bytes.to_uint64()
-  if total_bytes_u64 > 2_147_483_647UL {
+  let { header: h, cmds, quads, } = pkt
+  let total_bytes = frame_header_bytes.to_uint64() +
+    (
+      (cmds.length().to_uint64() * cmd_stride_bytes.to_uint64() + 15UL) &
+      15UL.lnot()
+    ) +
+    quads.length().to_uint64() * quad_stride_bytes.to_uint64()
+  if total_bytes > 2_147_483_647UL {
     abort("encode_decoded: packet size exceeds Int32 allocation limit")
   }
-  let cmd_offset = frame_header_bytes
-  let quad_offset = quad_offset_u64.to_int()
-  let total_bytes = total_bytes_u64.to_int()
-  let buf = FixedArray::make(total_bytes, b'\x00')
-  let h = pkt.header
-
-  buf.unsafe_write_uint32_le(0, frame_magic)
+  let enc : PacketEncoder = {
+    viewport_w_px: h.viewport_w_px,
+    viewport_h_px: h.viewport_h_px,
+    scale_factor: h.scale_factor,
+    frame_id: h.frame_id,
+    clear_color: h.clear_color,
+    cmds: cmds.map(cmd => {
+      match cmd {
+        PushClip(x, y, w, h, clip) => PushClip(x, y, w, h, clip)
+        PopClip => PopClip
+        DrawQuadRange(first, count) => DrawQuadRange(first, count)
+        DrawShape(id, start, count, x, y, color, opacity, zoom) =>
+          DrawShape(id, start, count, x, y, color, opacity, zoom)
+      }
+    }),
+    quads,
+    clip_stack: [],
+    clip_depth: 0,
+    empty_clip_depth: 0,
+    // The commands name every quad already.
+    pending_quad_start: quads.length(),
+  }
+  let buf = try! enc.finish()
   write_u16_le(buf, 4, h.version)
   write_u16_le(buf, 6, h.flags)
-  buf.unsafe_write_uint32_le(8, h.frame_id)
-  buf.unsafe_write_uint32_le(12, h.clear_color.to_uint())
-  buf.unsafe_write_uint32_le(16, h.viewport_w_px.reinterpret_as_uint())
-  buf.unsafe_write_uint32_le(20, h.viewport_h_px.reinterpret_as_uint())
-  buf.unsafe_write_uint32_le(24, h.scale_factor.reinterpret_as_uint())
-  buf.unsafe_write_uint32_le(28, cmd_count.reinterpret_as_uint())
-  buf.unsafe_write_uint32_le(32, quad_count.reinterpret_as_uint())
-  buf.unsafe_write_uint32_le(36, cmd_offset.reinterpret_as_uint())
-  buf.unsafe_write_uint32_le(40, quad_offset.reinterpret_as_uint())
-  buf.unsafe_write_uint32_le(44, total_bytes.reinterpret_as_uint())
-
-  for i = 0; i < cmd_count; i = i + 1 {
-    let off = cmd_offset + i * cmd_stride_bytes
-    match pkt.cmds[i] {
-      PushClip(x, y, w, h_c, clip_idx) => {
-        buf.unsafe_write_uint32_le(off + 0, 0U)
-        buf.unsafe_write_uint32_le(off + 4, x.reinterpret_as_uint())
-        buf.unsafe_write_uint32_le(off + 8, y.reinterpret_as_uint())
-        buf.unsafe_write_uint32_le(off + 12, w.reinterpret_as_uint())
-        buf.unsafe_write_uint32_le(off + 16, h_c.reinterpret_as_uint())
-        buf.unsafe_write_uint32_le(off + 20, clip_idx)
-      }
-      PopClip => buf.unsafe_write_uint32_le(off + 0, 1U)
-      DrawQuadRange(first, count) => {
-        buf.unsafe_write_uint32_le(off + 0, 2U)
-        buf.unsafe_write_uint32_le(off + 4, first)
-        buf.unsafe_write_uint32_le(off + 8, count)
-      }
-      DrawShape(shape_id, line_start, line_count, ox, oy, color, op_u16, zoom) => {
-        buf.unsafe_write_uint32_le(off + 0, 3U)
-        buf.unsafe_write_uint32_le(off + 4, shape_id)
-        buf.unsafe_write_uint32_le(off + 8, line_start)
-        buf.unsafe_write_uint32_le(off + 12, line_count)
-        buf.unsafe_write_uint32_le(off + 16, ox.reinterpret_as_uint())
-        buf.unsafe_write_uint32_le(off + 20, oy.reinterpret_as_uint())
-        buf.unsafe_write_uint32_le(off + 24, color.to_uint())
-        write_u16_le(buf, off + 28, op_u16)
-        write_u16_le(buf, off + 30, zoom)
-      }
-    }
-  }
-
-  for i = 0; i < quad_count; i = i + 1 {
-    let q = pkt.quads[i]
-    let off = quad_offset + i * quad_stride_bytes
-    buf.unsafe_write_uint32_le(off + 0, q.x.reinterpret_as_uint())
-    buf.unsafe_write_uint32_le(off + 4, q.y.reinterpret_as_uint())
-    buf.unsafe_write_uint32_le(off + 8, q.w.reinterpret_as_uint())
-    buf.unsafe_write_uint32_le(off + 12, q.h.reinterpret_as_uint())
-    buf.unsafe_write_uint32_le(off + 16, q.r_tl.reinterpret_as_uint())
-    buf.unsafe_write_uint32_le(off + 20, q.r_tr.reinterpret_as_uint())
-    buf.unsafe_write_uint32_le(off + 24, q.r_br.reinterpret_as_uint())
-    buf.unsafe_write_uint32_le(off + 28, q.r_bl.reinterpret_as_uint())
-    buf.unsafe_write_uint32_le(off + 32, q.fill.to_uint())
-    buf.unsafe_write_uint32_le(off + 36, q.border.to_uint())
-    buf.unsafe_write_uint32_le(off + 40, q.border_width.reinterpret_as_uint())
-    buf.unsafe_write_uint32_le(off + 44, q.shadow_blur.reinterpret_as_uint())
-    buf.unsafe_write_uint32_le(off + 48, q.shadow.to_uint())
-    buf.unsafe_write_uint32_le(
-      off + 52,
-      q.shadow_offset_y.reinterpret_as_uint(),
-    )
-    buf.unsafe_write_uint32_le(
-      off + 56,
-      q.shadow_offset_x.reinterpret_as_uint(),
-    )
-    buf.unsafe_write_uint32_le(off + 60, 0U)
-  }
   buf
 }

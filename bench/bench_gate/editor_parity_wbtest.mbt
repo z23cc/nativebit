@@ -29,12 +29,17 @@ fn exercise_editor_frames(
       let msg = "at sampled frame \{index - warmup}"
       assert_true(signal_result is Some(Accepted), msg~)
       let a = summarize_frame(signal.scene, width~, height~)
-      assert_true(nodes.contains(a.nodes), msg~)
+      let count = application_nodes(signal.scene)
+      assert_true(
+        nodes.contains(count),
+        msg="\{msg}, \{count} application nodes",
+      )
       assert_eq(a.visible_texts, visible, msg~)
       assert_true(!@engine.decode_packet(signal_packet).quads.is_empty(), msg~)
       assert_true(tsx_result is Some(Accepted), msg~)
       let b = summarize_frame(tsx.scene, width~, height~)
       assert_eq(b.nodes, a.nodes, msg~)
+      assert_eq(application_nodes(tsx.scene), count, msg~)
       assert_eq(b.visible_texts, visible, msg~)
       assert_eq(b.text_digest, a.text_digest, msg~)
       assert_eq(

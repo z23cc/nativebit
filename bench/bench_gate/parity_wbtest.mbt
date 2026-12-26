@@ -83,6 +83,16 @@ fn visible_scene_texts(scene : @engine.Scene) -> Array[String] {
 }
 
 ///|
+/// The fixture budgets include main. Only the driver's private stack is outside them.
+fn application_nodes(scene : @engine.Scene) -> Int32 raise {
+  assert_true(scene.has_layer_stack())
+  let main = scene.layer_main_root()
+  assert_true(scene.is_valid(main))
+  assert_eq(scene.children_ids(scene.root_id()), [main])
+  scene.live_node_count() - 1
+}
+
+///|
 fn assert_benchmark_frame(
   signal : BenchFixture,
   workload : Workload,
@@ -95,18 +105,20 @@ fn assert_benchmark_frame(
   let msg = "at input \{index}"
   assert_true((signal.step)(input, now_ns) is Some(Accepted), msg~)
   let reference = summarize_frame(signal.scene)
-  assert_true(reference.nodes > 0, msg~)
+  let nodes = application_nodes(signal.scene)
+  assert_true(nodes > 0, msg~)
   assert_eq(reference.visible_texts, expected_texts.length(), msg~)
   assert_eq(visible_scene_texts(signal.scene), expected_texts, msg~)
   if tsx is Some(tsx) {
     assert_true((tsx.step)(input, now_ns) is Some(Accepted), msg~)
     let summary = summarize_frame(tsx.scene)
     assert_eq(summary.nodes, reference.nodes, msg~)
+    assert_eq(application_nodes(tsx.scene), nodes, msg~)
     assert_eq(summary.visible_texts, expected_texts.length(), msg~)
     assert_eq(visible_scene_texts(tsx.scene), expected_texts, msg~)
     assert_eq(summary.text_digest, reference.text_digest, msg~)
   }
-  reference.nodes
+  nodes
 }
 
 ///|

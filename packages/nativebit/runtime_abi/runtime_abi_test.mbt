@@ -104,6 +104,12 @@ fn fixture(
 }
 
 ///|
+fn main_children(host : @runtime_abi.RuntimeHost) -> Array[@engine.StableId] {
+  let driver = host.driver()
+  driver.scene().children_ids(driver.root().unwrap().id())
+}
+
+///|
 test "load, mount, 100k-row scroll calls no script, and a row click dispatches its key" {
   let (host, bundle) = fixture()
   let mut list_h = 0
@@ -214,7 +220,7 @@ test "style replacement preserves a mounted field's draft and marked input" {
   assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   let scene = driver.scene()
   let title = scene.find_by_key(3UL)
-  let input = scene.children_ids(scene.root_id())[1]
+  let input = main_children(host)[1]
   let bounds = scene.abs_rect(input).unwrap()
   click_at(driver, bounds.x + bounds.w - 1.0, bounds.y + 1.0)
   assert_eq(scene.focused_id(), input)
@@ -227,7 +233,7 @@ test "style replacement preserves a mounted field's draft and marked input" {
   assert_false(host.register_styles([(4, dark), (-1, light)]))
   assert_true(host.register_styles([(4, dark)]))
   assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
-  assert_eq(scene.children_ids(scene.root_id())[1], input)
+  assert_eq(main_children(host)[1], input)
   assert_eq(scene.focused_id(), input)
   assert_eq(driver.ime_session(), session)
   assert_eq(driver.ime_model().unwrap().text, ime.text)

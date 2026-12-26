@@ -68,8 +68,8 @@ test "closing a form wipes its secrets and clears its fields' AX errors" {
   let scene = driver.scene()
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
-  let title = scene.children_ids(scene.root_id())[0]
-  let secret = scene.children_ids(scene.root_id())[1]
+  let title = main_children(host)[0]
+  let secret = main_children(host)[1]
   host.sync_forms()
   assert_eq(ax_flags_of(host, title) & 2048U, 2048U)
   let r = scene.abs_rect(secret).unwrap()
@@ -108,7 +108,7 @@ test "a check box of a closed form keeps its AX checked state in step" {
   let scene = driver.scene()
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
-  let check = scene.children_ids(scene.root_id())[0]
+  let check = main_children(host)[0]
   assert_eq(ax_flags_of(host, check) & 64U, 0U)
   assert_eq(host.nb_rt_close_form(form), 0)
   let r = scene.abs_rect(check).unwrap()

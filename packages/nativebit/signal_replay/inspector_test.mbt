@@ -92,14 +92,15 @@ test "inspector flushes once and both queries reject empty and stale scenes" {
   assert_eq(send("query inspector"), "err no_accepted_frame")
   assert_eq(send("query pick 130 10"), "err no_accepted_frame")
   assert_eq(send("frame 1000 accepted"), "ok")
-  let summary = "ok frame=1 nodes=2 hits=2 layers=0 springs=0 hard=0 warn=0"
+  let scene = replay.signal_host().host().driver().scene()
+  let nodes = scene.live_node_count() + 3 // stack, main and label
+  let summary = "ok frame=1 nodes=\{nodes} hits=2 layers=1 springs=0 hard=0 warn=0"
   assert_eq(send("query inspector"), summary)
   assert_false(cursor.has_open_frame())
   assert_eq(send("query inspector"), summary)
   assert_eq(cursor.executed_frames(), 1)
   assert_eq(replay.submits(), 1)
 
-  let scene = replay.signal_host().host().driver().scene()
   assert_true(scene.set_text(scene.find_unique_by_key(4294967297UL), "changed"))
   assert_eq(send("frame 2000 retry"), "ok")
   assert_eq(send("query pick 130 10"), "err stale_scene")
@@ -114,13 +115,17 @@ test "pick flushes once and returns only identity and presented geometry" {
   let send = line => @signal_replay.eval_agent_line(replay, cursor, line)
   assert_eq(send("frame 1000 accepted"), "ok")
   // This point is outside the label's layout rect, inside its translated rect.
-  let hit = "ok frame=1 pick=1:1 key=4294967297 rect=24.5,8,120,32"
-  assert_eq(send("query pick +1.3e2 100E-1"), hit)
+  let first = send("query pick +1.3e2 100E-1")
+  let driver = replay.signal_host().host().driver()
+  let label = driver.scene().find_unique_by_key(4294967297UL)
+  let main = driver.root().unwrap().id()
+  let hit = "ok frame=1 pick=\{label.idx}:\{label.gen} key=4294967297 rect=24.5,8,120,32"
+  assert_eq(first, hit)
   assert_false(cursor.has_open_frame())
   assert_eq(send("query pick 130 10"), hit)
   assert_eq(
     send("query pick 2 2"),
-    "ok frame=1 pick=0:1 key=99 rect=0,0,320,200",
+    "ok frame=1 pick=\{main.idx}:\{main.gen} key=99 rect=0,0,320,200",
   )
   assert_eq(send("query pick -0.5 10"), "ok frame=1 pick=none")
   assert_eq(cursor.executed_frames(), 1)

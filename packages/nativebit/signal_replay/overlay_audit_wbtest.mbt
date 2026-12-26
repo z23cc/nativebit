@@ -1,7 +1,6 @@
 ///|
 /// A layered root whose main holds a text field (key 0x30), and a modal
-/// (autofocus, exit phase) holding one button. Replay apps mount through
-/// `RuntimeHost`, which has no layered root yet, so these run on the driver.
+/// (autofocus, exit phase) holding one button.
 priv struct OverlayFixture {
   d : @signal.SceneDriver
   field : @signal.NodeHandle
@@ -135,28 +134,38 @@ test "an IME owner below the modal's inert floor is a hard overlay issue" {
 
 ///|
 test "without a layer stack the owner check adds nothing and overlay stays na" {
-  let d = @signal.SceneDriver::new(@signal.Graph::new())
-  let main = d
-    .mount_root(
-      1UL,
-      layout=@engine.LayoutStyle::default().with_w(Pt(400.0)).with_h(Pt(300.0)),
-    )
-    .unwrap()
-  let field = d
-    .mount_text_field(
-      d.root_scope(),
-      main,
-      0x30UL,
-      @signal.TextBuffer::new(d.root_scope()),
-      layout=@engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(30.0)),
-    )
-    .unwrap()
-  let pkt = accept_frame(d)
-  let rep = audit_ime_owner(
-    @engine.audit_scene(d.scene(), pkt),
-    d.scene(),
-    Some(field.id()),
+  // A raw engine scene can still have no layer stack.
+  let scene = @engine.Scene::new()
+  let arena = @engine.FrameArena::new()
+  let root = arena.push_box(
+    -1,
+    1UL,
+    @engine.LayoutStyle::default().with_w(Pt(400.0)).with_h(Pt(300.0)),
+    None,
+    -1,
+    -1,
   )
+  ignore(
+    arena.push_box(
+      root,
+      0x30UL,
+      @engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(30.0)),
+      None,
+      0,
+      0,
+      control_flags=@engine.ctrl_focusable,
+    ),
+  )
+  arena.set_root(root)
+  scene.reconcile(arena)
+  scene.layout(400.0, 300.0, @engine.DeterministicMetricsShaper::new())
+  let pkt = scene.encode(400.0, 300.0, 1.0, @nb.Color::rgb(0, 0, 0))
+  scene.on_submit_result(Accepted, 400.0, 300.0)
+  let field = scene.find_unique_by_key(0x30UL)
+  assert_true(field.is_present())
+  assert_false(scene.has_layer_stack())
+  let rep = audit_ime_owner(@engine.audit_scene(scene, pkt), scene, Some(field))
+  assert_false(rep.stale)
   assert_true(rep.overlay_status is NotApplicable(_))
   assert_eq(rep.hard_count(), 0)
 }

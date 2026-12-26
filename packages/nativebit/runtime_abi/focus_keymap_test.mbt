@@ -194,7 +194,7 @@ test "Mod resolves to Ctrl when binding and composition consumes the same chord"
     is Frame(Staged(Accepted)),
   )
   let scene = driver.scene()
-  let field = scene.children_ids(scene.root_id())[0]
+  let field = main_children(host)[0]
   let bounds = scene.abs_rect(field).unwrap()
   click_at(driver, bounds.x + 1.0, bounds.y + 1.0)
   assert_eq(scene.focused_id(), field)

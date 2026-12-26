@@ -25,7 +25,9 @@ test "trace controls never flush and query trace runs only a pending frame" {
   assert_eq(send("ptr down x=130 y=10"), "ok")
   assert_eq(send("trace on"), "ok trace=on")
   assert_true(cursor.has_open_frame())
-  let reply = "ok trace=on events=1 seq=1 kind=PointerDown frame=1 target=1:1 key=none"
+  let scene = replay.signal_host().host().driver().scene()
+  let label = scene.find_unique_by_key(4294967297UL)
+  let reply = "ok trace=on events=1 seq=1 kind=PointerDown frame=1 target=\{label.idx}:\{label.gen} key=none"
   assert_eq(send("query trace"), reply)
   assert_eq(send("query trace"), reply)
   assert_false(cursor.has_open_frame())
@@ -41,11 +43,8 @@ test "trace records metadata without payloads and clear preserves sequence" {
   assert_eq(send("frame 1000 accepted"), "ok")
   assert_eq(send("commit"), "ok frame=0 result=accepted")
   let driver = replay.signal_host().host().driver()
-  assert_true(
-    driver.register_action(driver.root().unwrap(), 15, payload=() => {
-      "private action"
-    }),
-  )
+  let root = driver.root().unwrap()
+  assert_true(driver.register_action(root, 15, payload=() => "private action"))
   assert_eq(send("frame 2000 accepted"), "ok")
   assert_eq(send("key down code=48"), "ok")
   assert_eq(send("query trace"), "ok trace=off events=0")
@@ -55,12 +54,13 @@ test "trace records metadata without payloads and clear preserves sequence" {
   assert_eq(send("key down code=0 unmod=\"private input\""), "ok")
   assert_eq(send("ptr down x=2 y=2 seq=1"), "ok")
   assert_eq(send("ptr up x=2 y=2 seq=1"), "ok")
+  let main = root.id()
   assert_eq(
     send("query trace"),
     "ok trace=on events=3" +
     " seq=1 kind=Key frame=2 target=none key=none" +
-    " seq=2 kind=PointerDown frame=2 target=0:1 key=99" +
-    " seq=3 kind=PointerUp frame=2 target=0:1 key=99",
+    " seq=2 kind=PointerDown frame=2 target=\{main.idx}:\{main.gen} key=99" +
+    " seq=3 kind=PointerUp frame=2 target=\{main.idx}:\{main.gen} key=99",
   )
   assert_eq(send("trace clear"), "ok trace=cleared")
   assert_eq(send("query trace"), "ok trace=on events=0")

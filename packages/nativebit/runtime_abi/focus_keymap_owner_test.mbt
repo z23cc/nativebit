@@ -180,7 +180,7 @@ test "another keymap's command goes to the platform, not to script" {
   let button = host.nb_rt_create_text(s, host.root_node(), 42, 0, "button", 0)
   assert_true(host.nb_rt_register_action(s, button, "unrelated") > 0)
   let scene = driver.scene()
-  let root = scene.root_id()
+  let root = driver.root().unwrap().id()
   // A native keymap whose command id happens to equal a script action id.
   assert_true(scene.set_action(root, 7, 81))
   assert_true(
@@ -402,7 +402,7 @@ test "a native keymap command goes to the platform whatever its scope" {
   assert_eq(host.mount(), @runtime_abi.OK)
   let driver = host.driver()
   let scene = driver.scene()
-  let root = scene.root_id()
+  let root = driver.root().unwrap().id()
   // Scope `1` was the script keymap scope once; a host may use any but the
   // reserved one.
   assert_true(scene.set_action(root, 1, 81))

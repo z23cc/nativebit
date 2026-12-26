@@ -101,10 +101,10 @@ fn status_obj(
 }
 
 ///|
-/// Clicks the `index`th child of the root.
+/// Clicks the `index`th child of the application root.
 fn click_child(host : @runtime_abi.RuntimeHost, index : Int32) -> Unit {
   let scene = host.driver().scene()
-  let r = scene.abs_rect(scene.children_ids(scene.root_id())[index]).unwrap()
+  let r = scene.abs_rect(main_children(host)[index]).unwrap()
   click_at(host.driver(), r.x + 1.0, r.y + 1.0)
 }
 
@@ -246,7 +246,7 @@ test "identical status reads still reload a changed backend field" {
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   let scene = host.driver().scene()
-  let title = scene.children_ids(scene.root_id())[0]
+  let title = main_children(host)[0]
   assert_eq(scene.text_of(title).unwrap().0, "seed")
   let plain = host.nb_rt_form_status_json(form)
   forms.backend["/title"] = "refreshed"
@@ -285,8 +285,8 @@ test "a clean draft reloads text and check fields from the backend" {
   assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   let driver = host.driver()
   let scene = driver.scene()
-  let title = scene.children_ids(scene.root_id())[0]
-  let done = scene.children_ids(scene.root_id())[1]
+  let title = main_children(host)[0]
+  let done = main_children(host)[1]
   assert_eq(scene.text_of(title).unwrap().0, "seed")
   forms.backend["/title"] = "server"
   forms.backend["/done"] = "true"
@@ -340,10 +340,7 @@ test "reloading a composing field discards the composition and its session" {
   assert_false(driver.push_ime_commit("你", session=s))
   assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   let scene = driver.scene()
-  assert_eq(
-    scene.text_of(scene.children_ids(scene.root_id())[0]).unwrap().0,
-    "server",
-  )
+  assert_eq(scene.text_of(main_children(host)[0]).unwrap().0, "server")
 }
 
 ///|
@@ -379,7 +376,7 @@ test "an action node is focusable and a hidden field drops focus input" {
   assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_space)), L2_5)
   assert_eq(host.dispatch_pending(), 1)
   assert_eq(bundle.dispatched.map(d => d.0), ["save", "save"])
-  let title = scene.children_ids(scene.root_id())[1]
+  let title = main_children(host)[1]
   let rt = scene.abs_rect(title).unwrap()
   click_at(driver, rt.x + 1.0, rt.y + 1.0)
   let s = driver.ime_session()

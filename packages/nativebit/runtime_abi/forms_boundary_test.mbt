@@ -160,7 +160,7 @@ test "write-only form input stays behind the secret boundary" {
   let scene = driver.scene()
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
-  let id = scene.children_ids(scene.root_id())[0]
+  let id = main_children(host)[0]
   let r = scene.abs_rect(id).unwrap()
   click_at(driver, r.x + 1.0, r.y + 1.0)
   assert_eq(scene.focused_id(), id)
@@ -270,7 +270,7 @@ test "form AX checkbox tracks backend refresh on the first accepted frame" {
   forms.done = "true"
   host.sync_forms()
   assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
-  let id = scene.children_ids(scene.root_id())[0]
+  let id = main_children(host)[0]
   assert_eq(scene.text_of(id).unwrap().0, "[x]")
   assert_eq(only_form_field_ax_flags(host) & 64U, 64U)
 }
@@ -307,7 +307,7 @@ test "a multiline field keeps line breaks, moves between lines and takes a style
   let scene = driver.scene()
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
-  let id = scene.children_ids(scene.root_id())[0]
+  let id = main_children(host)[0]
   assert_eq(scene.text_of(id).unwrap(), ("seed", style.text))
   let r = scene.abs_rect(id).unwrap()
   click_at(driver, r.x + r.w - 1.0, r.y + 1.0)
@@ -350,7 +350,7 @@ test "a text field keeps one line and, unbound, moves its caret on Up" {
   let scene = driver.scene()
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
-  let id = scene.children_ids(scene.root_id())[0]
+  let id = main_children(host)[0]
   let r = scene.abs_rect(id).unwrap()
   click_at(driver, r.x + 1.0, r.y + 1.0)
   assert_eq(scene.focused_id(), id)
@@ -398,7 +398,7 @@ test "style 0 applies to a field that asks for it and leaves the others alone" {
     is Frame(Staged(Accepted)),
   )
   let font = (i : Int32) => {
-    let id = scene.children_ids(scene.root_id())[i]
+    let id = main_children(host)[i]
     scene.text_of(id).unwrap().1.font_size_pt
   }
   assert_eq(font(0), @engine.TextStyle::default().font_size_pt)

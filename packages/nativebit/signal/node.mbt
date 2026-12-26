@@ -33,6 +33,7 @@ priv enum ChildOwner {
 struct NodeHandle {
   scene : @engine.Scene
   scope : Scope
+  born : UInt64
   id : @engine.StableId
   key : UInt64
   slots : Array[ChildSlot]
@@ -60,6 +61,7 @@ pub fn NodeHandle::box(
   let h : NodeHandle = {
     scene,
     scope,
+    born: scope.graph().layout_tick,
     id,
     key,
     slots: [],
@@ -85,6 +87,7 @@ pub fn NodeHandle::text(
   let h : NodeHandle = {
     scene,
     scope,
+    born: scope.graph().layout_tick,
     id,
     key,
     slots: [],
@@ -443,6 +446,7 @@ fn SceneDriver::inactive_node(self : SceneDriver) -> NodeHandle {
   {
     scene: self.scene,
     scope: self.root_scope(),
+    born: 0UL,
     id: @engine.StableId::invalid(),
     key: 0UL,
     slots: [],

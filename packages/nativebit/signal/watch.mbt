@@ -52,13 +52,10 @@ priv struct WatchCtl {
   focuses : Array[() -> Bool]
   window_rects : Array[() -> Bool]
   layouts : Array[() -> Bool]
-  /// The layout loop that is going on, or the last one (`sync_layout`): its number, its pass, the
-  /// watched nodes that moved in answer to another one, and in how many passes readers were made.
-  mut loops : Int32
-  mut pass : Int32
+  /// Birth stamps before this one belong to the finite set present at the first pass.
+  mut start : UInt64
   movers : Map[UInt64, Bool]
-  mut batches : Int32
-  mut batch_pass : Int32
+  batches : Map[UInt64, Bool]
   /// The node whose reader changed last.
   mut moved : @engine.StableId
   /// The layout readers never came to rest in this frame. They stay as they are until the next one,
@@ -87,11 +84,9 @@ fn SceneDriver::watch_ctl(self : SceneDriver) -> WatchCtl {
         focuses: [],
         window_rects: [],
         layouts: [],
-        loops: 0,
-        pass: 0,
+        start: 1UL,
         movers: Map([]),
-        batches: 0,
-        batch_pass: -1,
+        batches: Map([]),
         moved: @engine.StableId::invalid(),
         held: false,
         behind: [],
@@ -215,14 +210,22 @@ fn[T : Eq] SceneDriver::watch_node(
   let list = items(ctl)
   let value = node.scope().signal(now(ctl).unwrap_or(gone))
   let key = pack_id(node.id())
-  let (made_in, batch) = ctl.count_batch()
+  let layout = physical_equal(list, ctl.layouts) ||
+    physical_equal(list, ctl.window_rects)
+  let born = node.born
+  if layout && born >= ctl.start && ctl.batches.length() < batches_max {
+    ctl.batches[born] = true
+  }
   let update = () => {
     guard now(ctl) is Some(next) && value.set_if_changed(next) else {
       return false
     }
-    ctl.moved = node.id()
-    if ctl.pass > 0 && (made_in != ctl.loops || batch <= batches_max) {
-      ctl.movers[key] = true
+    if layout {
+      ctl.moved = node.id()
+      if self.graph.layout_tick > ctl.start &&
+        (born < ctl.start || ctl.batches.contains(born)) {
+        ctl.movers[key] = true
+      }
     }
     true
   }
@@ -230,7 +233,10 @@ fn[T : Eq] SceneDriver::watch_node(
   node
   .scope()
   .on_cleanup(() => {
-    ctl.movers.remove(key)
+    // Progress through the initial set cannot be undone by removing earlier nodes.
+    if layout && born >= ctl.start {
+      ctl.movers.remove(key)
+    }
     forget(list, update)
     value.set_if_changed(gone) |> ignore
   })
@@ -398,37 +404,24 @@ fn WatchCtl::read_layout(self : WatchCtl) -> Bool {
 let layout_passes : Int32 = 8
 
 ///|
-/// In how many passes new readers may be made that earn the layout more of them. A mistake that makes
-/// one in every pass would go on for ever.
+/// Limit generations of new boxes, not subscriptions or the number built together.
 let batches_max : Int32 = 64
 
 ///|
-/// Notes that a reader is made. Returns the loop and which of the passes that make some it is.
-fn WatchCtl::count_batch(self : WatchCtl) -> (Int32, Int32) {
-  if self.batch_pass != self.pass {
-    self.batch_pass = self.pass
-    self.batches += 1
-  }
-  (self.loops, self.batches)
-}
-
-///|
-/// Watched nodes that follow each other in a line come to rest one per pass, so a line of any length
-/// has settled after as many passes as nodes have moved in answer to another one, which is any move
-/// past the first pass; a node that has gone meanwhile left the pass that made the next one. What
-/// still moves then moves itself.
+/// A chain can advance by one box per pass. A replacement can also advance without
+/// leaving a live mover, so each eligible birth pass counts once even after teardown.
 impl WatchHooks for WatchCtl with fn sync_layout(self, pass) {
+  let graph = self.driver.graph
+  graph.layout_tick += 1UL
   if pass == 0 {
     self.held = false
     self.moved = @engine.StableId::invalid()
-    self.loops += 1
+    self.start = graph.layout_tick
     self.movers.clear()
-    self.batches = 0
-    self.batch_pass = -1
+    self.batches.clear()
   }
-  self.pass = pass
   guard !self.held && self.read_layout() else { return false }
-  let earned = self.movers.length() + self.batches.min(batches_max)
+  let earned = self.movers.length() + self.batches.length()
   if pass + 1 >= layout_passes + earned {
     self.held = true
     self.driver.graph.report(

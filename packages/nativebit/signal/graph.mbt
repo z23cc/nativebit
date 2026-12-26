@@ -85,6 +85,8 @@ fn Node::new(
 ///|
 struct Graph {
   mut next_id : Int32
+  /// Creation stamp for handles made in the same layout pass.
+  mut layout_tick : UInt64
   mut subscriptions : Int32
   mut live_scopes : Int32
   mut effect_runs : Int32
@@ -127,6 +129,7 @@ fn Graph::tell_texts(self : Graph) -> Unit {
 pub fn Graph::new() -> Graph {
   {
     next_id: 1,
+    layout_tick: 0UL,
     subscriptions: 0,
     live_scopes: 0,
     effect_runs: 0,

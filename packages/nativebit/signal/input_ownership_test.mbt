@@ -219,6 +219,9 @@ test "disposing main still cancels a wait owned by the driver" {
 ///|
 test "replacement from a cancellation may start a fresh wait" {
   let (d, main) = layered()
+  let btn = lbtn(d, main.scope(), main, 44UL, 44)
+  at_frame(d, 1UL)
+  assert_true(d.focus_id(btn.id()))
   let received = []
   d.continue_keys(main.scope(), c => {
     received.push(c)
@@ -227,7 +230,10 @@ test "replacement from a cancellation may start a fresh wait" {
     }
   })
   assert_true(d.mount_root(2UL) is None)
-  at_frame(d, 1UL)
+  at_frame(d, 3UL)
+  assert_true(d.waiting_for_key())
+  d.push_pointer(20.0, 20.0, Move)
+  assert_true(d.waiting_for_key())
   d.push_key(@signal.KeyInput::chord(0U, 'x')) |> ignore
   assert_eq(received, [0U, @engine.chord_char(0U, 'x')])
 }

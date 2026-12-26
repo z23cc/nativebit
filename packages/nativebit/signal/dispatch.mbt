@@ -1084,7 +1084,11 @@ fn SceneDriver::apply_key_to(
     Some(id) if !id.is_present() || self.input_focus() != id => Unhandled
     _ => self.apply_key(ev)
   }
-  if ev.is_tab() && self.check_row_focus() {
+  // Across rows the destination may only exist after the next layout.
+  if ev.is_tab() &&
+    self.focus_hook is Some({ rows: Some(rows), .. }) &&
+    !(rows.crossing)() &&
+    self.check_row_focus() {
     self.settle(true)
   }
   tier

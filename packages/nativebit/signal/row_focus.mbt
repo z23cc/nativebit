@@ -27,6 +27,7 @@ fn parked(i : Int32, first : Int32, end : Int32, count : Int32) -> Int32 {
 
 ///|
 priv struct RowHook {
+  crossing : () -> Bool
   remember : (Bool) -> Unit
   displaced : () -> @engine.StableId?
   tab : (Bool) -> Bool
@@ -36,6 +37,7 @@ priv struct RowHook {
 
 ///|
 priv struct RowRoute {
+  crossing : () -> Bool
   hooks : Map[UInt64, RowHook]
   tab : (Bool) -> Bool
   sync : (Bool) -> Unit
@@ -147,20 +149,26 @@ fn SceneDriver::row_route(self : SceneDriver) -> RowRoute {
     false
   })
   ctl.layouts.push(() => {
-    let mut changed = self.check_row_focus()
-    for key in leaving {
+    sync(false)
+    let mut changed = false
+    let departed = leaving.copy()
+    leaving.clear()
+    for key in departed {
       if !active.contains(key) && hooks.get(key) is Some(h) {
         changed = (h.after)() || changed
       }
     }
-    leaving.clear()
-    for key in active {
+    // A cross-row Tab can move focus here and replace the active path.
+    for key in active.copy() {
       if hooks.get(key) is Some(h) {
         changed = (h.after)() || changed
       }
     }
-    changed
+    self.check_row_focus() || changed
   })
+  let crossing = () => {
+    active.iter().any(key => hooks.get(key) is Some(h) && (h.crossing)())
+  }
   let tab = back => {
     sync(false)
     // Ordinary visible buttons use the scene's immediate, viewport-only Tab order.
@@ -185,7 +193,7 @@ fn SceneDriver::row_route(self : SceneDriver) -> RowRoute {
     }
     false
   }
-  let route : RowRoute = { hooks, tab, sync, displaced, }
+  let route : RowRoute = { hooks, tab, sync, displaced, crossing, }
   focus.rows = Some(route)
   route
 }
@@ -273,7 +281,8 @@ fn SceneDriver::follow_row(
   }
   let hooks = self.row_route().hooks
   let id = engine_pack(list.id())
-  hooks[id] = { tab, reveal, after, remember, displaced, }
+  let crossing = () => pending is Some((old, _, _)) && scene.focused_id() == old
+  hooks[id] = { tab, reveal, after, remember, displaced, crossing, }
   owner.on_cleanup(() => hooks.remove(id))
 }
 

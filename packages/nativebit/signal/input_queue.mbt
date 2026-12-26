@@ -20,7 +20,10 @@ fn SceneDriver::begin_consume(self : SceneDriver, input : PendingInput) -> Bool 
   // The input holds its place before the settle runs: anything the settle's cleanups or
   // reveals push is appended behind it, as it would be on a replay.
   self.consuming = true
-  self.prepare_input(input)
+  guard self.prepare_input(input) else {
+    self.consuming = false
+    return false
+  }
   true
 }
 
@@ -32,13 +35,17 @@ fn KeyInput::is_tab(self : KeyInput) -> Bool {
 }
 
 ///|
-fn SceneDriver::prepare_input(self : SceneDriver, input : PendingInput) -> Unit {
-  self.settle(true)
+fn SceneDriver::prepare_input(self : SceneDriver, input : PendingInput) -> Bool {
   let tab = input is Key(ev, _) && ev.is_tab()
-  if self.check_row_focus(tab~) {
-    // Blur handlers can open a modal or replace the window before this input.
+  // Each blur can select a different editor and then replace its record.
+  for _ in 0..<turn_rounds {
     self.settle(true)
+    if !self.check_row_focus(tab~) {
+      return true
+    }
   }
+  self.stop_turn()
+  false
 }
 
 ///|
@@ -60,8 +67,8 @@ fn SceneDriver::drain_input(self : SceneDriver) -> Unit {
   self.consuming = true
   for _ in 0..<(self.pending_input.length() + turn_rounds) {
     guard !self.pending_input.is_empty() else { break }
-    self.prepare_input(self.pending_input[0])
     let input = self.pending_input.remove(0)
+    guard self.prepare_input(input) else { break }
     self.apply_input(input)
   }
   self.consuming = false

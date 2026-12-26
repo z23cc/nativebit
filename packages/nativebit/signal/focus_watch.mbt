@@ -24,7 +24,10 @@ fn SceneDriver::make_focus_hook(self : SceneDriver) -> FocusHook {
     if cur != last.val {
       let old = last.val
       last.val = cur
-      self.cancel_continuation()
+      // A replacement may have registered a wait since the last observation.
+      if self.focus_hook is Some({ wait: Some(w), .. }) && w.focus != cur {
+        self.end_wait(w, None)
+      }
       if blur.get(pack_id(old)) is Some(f) {
         self.invoke_app(f)
       }
@@ -203,6 +206,7 @@ fn SceneDriver::run_at(
 /// A binding that waits for one more stroke. `lease` holds its timeout.
 priv struct KeyWait {
   place : KeyPlace
+  focus : @engine.StableId
   lease : Scope
   run : (KeyInput?) -> Unit
 }
@@ -296,7 +300,12 @@ fn SceneDriver::wait_key(
   }
   let h = self.focus_hook()
   let old = h.wait
-  let wait : KeyWait = { place, lease: owner.child(), run, }
+  let wait : KeyWait = {
+    place,
+    focus: self.scene.focused_id(),
+    lease: owner.child(),
+    run,
+  }
   let held = () => h.wait is Some(w) && physical_equal(w, wait)
   h.wait = Some(wait)
   wait.lease.on_cleanup(() => if held() { h.wait = None })

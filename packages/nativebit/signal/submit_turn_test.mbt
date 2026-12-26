@@ -107,6 +107,68 @@ test "an extended frame excludes a button first attached in submit" {
 }
 
 ///|
+test "a button disposed in submit still shields the button underneath until shown" {
+  let driver = submit_window(extended=false)
+  let root = driver.mount_root(1UL, layout=canvas_box(300, 200)).unwrap()
+  let scene = driver.scene()
+  let hits = []
+  let add = (key : UInt64, z : Int32) => {
+    let button = @signal.NodeHandle::box(
+      root.scope().child(),
+      scene,
+      key,
+      layout=canvas_box(100, 60).with_absolute(top=Pt(0), left=Pt(0), z~),
+    )
+    try! assert_true(root.append(button))
+    try! assert_true(driver.on_action(button, () => hits.push(key)))
+    button
+  }
+  add(2UL, 0) |> ignore
+  let cover = add(3UL, 1)
+  assert_true(show(driver) is Staged(Accepted))
+  lclick_at(driver, 5, 5)
+  assert_eq(hits, [3UL])
+  scene.mark_dirty(@engine.dirty_paint)
+  let result = show(driver, submit=_ => {
+    lclick_at(driver, 5, 5)
+    cover.scope().dispose()
+    Accepted
+  })
+  assert_true(result is Staged(Accepted))
+  assert_eq(hits, [3UL])
+  lclick_at(driver, 5, 5)
+  assert_eq(hits, [3UL])
+  assert_true(show(driver) is Staged(Accepted))
+  lclick_at(driver, 5, 5)
+  assert_eq(hits, [3UL, 2UL])
+}
+
+///|
+test "replacing a native shortcut in submit changes its handler only when shown" {
+  let driver = submit_window(extended=false)
+  let root = driver.mount_root(1UL).unwrap()
+  let key = @signal.KeyInput::chord(0U, 'k')
+  let hits = []
+  assert_true(driver.on_keys(root, () => [(k_chord(), () => hits.push(42))]))
+  assert_true(show(driver) is Staged(Accepted))
+  driver.scene().mark_dirty(@engine.dirty_paint)
+  let result = show(driver, submit=_ => {
+    try! assert_true(
+      driver.on_keys(root, () => [(k_chord(), () => hits.push(99))]),
+    )
+    driver.push_key(key) |> ignore
+    Accepted
+  })
+  assert_true(result is Staged(Accepted))
+  assert_eq(hits, [42])
+  driver.push_key(key) |> ignore
+  assert_eq(hits, [42, 42])
+  assert_true(show(driver) is Staged(Accepted))
+  driver.push_key(key) |> ignore
+  assert_eq(hits, [42, 42, 99])
+}
+
+///|
 test "a replacement plain root cannot receive a queued native shortcut" {
   let driver = submit_window(extended=false)
   let faults = driver.record_faults()

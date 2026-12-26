@@ -61,7 +61,11 @@ test "an independent write after a cycle reaches a memo reader" {
 ///|
 /// The mirror wakes itself, but each step also supplies a fresh input.
 /// With two levels, the outer memo sees both the mirror and the input.
-fn check_memo_mirror(two_levels~ : Bool, other_reader~ : Bool) -> Unit raise {
+fn check_memo_mirror(
+  two_levels~ : Bool,
+  other_reader~ : Bool,
+  pull_outer~ : Bool = false,
+) -> Unit raise {
   let graph = @signal.Graph::new()
   let driver = @signal.SceneDriver::new(graph)
   let faults = driver.record_faults()
@@ -72,7 +76,10 @@ fn check_memo_mirror(two_levels~ : Bool, other_reader~ : Bool) -> Unit raise {
   let outer = scope.memo(() => (mirror.get(), twice.get()))
   let mut independent = 0
   if other_reader {
-    scope.effect(() => independent = twice.get())
+    // Created first, this reader settles its memo before the mirror runs.
+    scope.effect(() => {
+      independent = if pull_outer { outer.get().1 } else { twice.get() }
+    })
   }
   let mut runs = 0
   scope.effect(() => {
@@ -83,6 +90,9 @@ fn check_memo_mirror(two_levels~ : Bool, other_reader~ : Bool) -> Unit raise {
       (mirror.get(), twice.get())
     }
     if current != value && runs < 5000 {
+      if pull_outer {
+        try! assert_eq(independent, value)
+      }
       mirror.set(value)
     }
   })
@@ -116,6 +126,11 @@ test "a second memo preserves input changes even when another reader pulled them
   for other_reader in [false, true] {
     check_memo_mirror(two_levels=true, other_reader~)
   }
+}
+
+///|
+test "a mirror sees both causes after another reader settles the outer memo" {
+  check_memo_mirror(two_levels=true, other_reader=true, pull_outer=true)
 }
 
 ///|

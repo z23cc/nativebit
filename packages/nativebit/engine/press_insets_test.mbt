@@ -49,6 +49,56 @@ test "actual targets beat adjacent insets and the topmost inset wins between tar
 }
 
 ///|
+test "retired insets still shield the row but never beat a real sibling" {
+  let (s, root, left) = direct_ext_scene()
+  let style = @engine.LayoutStyle::default().with_w(Pt(16)).with_h(Pt(16))
+  let right = s.create_box(3, style.with_press_insets(left=24))
+  s.set_layout(root, {
+    ..style.with_w(Pt(300)).with_h(Pt(200)),
+    direction: Row,
+    gap: 8,
+  })
+  |> ignore
+  s.set_layout(left, style) |> ignore
+  assert_true(s.append_child(root, right))
+  for id in [root, left, right] {
+    assert_true(s.set_action(id, 1, id.idx))
+  }
+  direct_ext_frame(s, 1, Accepted)
+  assert_true(
+    s.apply_pointer(1U, Down, 32, 8) is Captured(id, _, _) && id == right,
+  )
+  assert_true(s.remove_subtree(right))
+  direct_ext_frame(s, 2, Retry)
+  assert_eq(s.apply_pointer(1U, Up, 32, 8), NoOp)
+  assert_eq(s.apply_pointer(2U, Down, 20, 8), NoOp)
+  assert_eq(s.apply_pointer_ext(3U, Down, 32, 8), NoOp)
+  assert_eq(s.hit_test_context_menu_candidates_ext(32, 8), [])
+  assert_true(
+    s.apply_pointer(4U, Down, 12, 8) is Captured(id, _, _) && id == left,
+  )
+  assert_true(
+    s.apply_pointer(4U, Up, 12, 8) is ClickCompleted(id, _, _) && id == left,
+  )
+}
+
+///|
+test "removed text inputs cannot start or continue a selection" {
+  let (s, _, field) = direct_ext_scene()
+  assert_true(
+    s.set_control_flags(field, @engine.ctrl_focusable | @engine.ctrl_text_input),
+  )
+  direct_ext_frame(s, 1, Accepted)
+  assert_true(
+    s.apply_pointer(1U, Down, 4, 4) is TextInputDown(id, _, _) && id == field,
+  )
+  assert_true(s.remove_subtree(field))
+  assert_eq(s.apply_pointer(1U, Move, 5, 5), NoOp)
+  assert_eq(s.apply_pointer(1U, Up, 5, 5), NoOp)
+  assert_eq(s.apply_pointer_ext(2U, Down, 4, 4), NoOp)
+}
+
+///|
 test "a rotated and scaled parent's clip cuts the expanded local press rectangle" {
   let (s, _, parent) = direct_ext_scene()
   let st = @engine.LayoutStyle::default()

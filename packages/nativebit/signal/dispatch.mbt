@@ -789,7 +789,7 @@ fn SceneDriver::accepted_entry(
   self : SceneDriver,
   id : @engine.StableId,
 ) -> ActionEntry? {
-  if !id.is_present() || (self.scene.is_valid(id) && self.control_disabled(id)) {
+  if !self.scene.is_valid(id) || self.control_disabled(id) {
     return None
   }
   self.accepted_actions.get(pack_id(id))
@@ -1557,6 +1557,7 @@ fn SceneDriver::apply_key_inner(
     self.sync_ime_owner() |> ignore
     let target = scene.focused_id()
     if target != focus &&
+      (!self.submit_replay || scene.in_accepted_keymap(target)) &&
       (scene.control_flags_of(target) & @engine.ctrl_roving_choice) != 0U {
       // The selection follows the click the new target has now.
       if self.native is Some(h) && (h.can_click)(target) {
@@ -1592,6 +1593,7 @@ fn SceneDriver::apply_key_inner(
         } else if !ev.repeat &&
           cur >= 0 &&
           list.row_id(cur) is Some(rid) &&
+          scene.in_accepted_keymap(rid) &&
           self.accepted_entry(rid) is Some(e) {
           self.invoke(e, rid)
         }
@@ -1601,13 +1603,16 @@ fn SceneDriver::apply_key_inner(
       None =>
         if space {
           let focus = self.input_focus()
+          // A handler can be registered before its node joins the tree.
+          let action = if scene.in_accepted_keymap(focus) {
+            self.accepted_entry(focus)
+          } else {
+            None
+          }
           // Tab can reach a newly mounted switch before the next frame. A
           // programmatic focus change during submit grants no such activation.
           if self.native is Some(h) &&
-            (
-              self.accepted_entry(focus) is Some(_) ||
-              focus == self.keys.tab_target
-            ) &&
+            (action is Some(_) || focus == self.keys.tab_target) &&
             (h.can_click)(focus) {
             if !ev.repeat {
               (h.run_click)(focus, None) |> ignore
@@ -1616,7 +1621,7 @@ fn SceneDriver::apply_key_inner(
             return L2_5
           }
           // A focused control without an action leaves Space to its keymap.
-          if self.accepted_entry(focus) is Some(e) {
+          if action is Some(e) {
             if !ev.repeat {
               self.invoke(e, focus)
             }

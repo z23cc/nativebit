@@ -14,8 +14,8 @@ pub fn explain(code : @signal.FaultCode) -> Explanation {
     EffectNeverEnds =>
       (
         "An effect keeps triggering itself. It is stopped until something else changes what it reads.",
-        "It writes a signal that it also reads, directly or through another effect or a memo, or it creates its own successor each time it runs.",
-        "Derive the value with `memo` instead of writing it, read with `peek` what must not run the effect again, or write only when the value really differs.",
+        "It writes a signal it reads, depends on memos that keep invalidating each other, or creates its own successor each time it runs.",
+        "Break the circular dependency. Derive values with `memo`, read without subscribing with `peek`, or write only when the value changes.",
       )
     LayoutNeverEnds =>
       (

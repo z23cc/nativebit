@@ -16,7 +16,9 @@
 /// it.
 ///
 /// That holds whichever run is remembered when several caused one, as long as each run counts as
-/// news once for whoever reads what it wrote. The one that is remembered is one that the effect's
+/// news once for whoever reads what it wrote. A validation can schedule more work without writing
+/// anything. The run that actually queued it is a cause too, even when no value is new.
+/// The one that is remembered is one that the effect's
 /// own last run did not lead to, when there is one: a sum that looks at its own result is woken by
 /// itself each time it is woken by a chain, and has to see the end of that chain. All the causes are
 /// known only when the run is over, because its body may bring further memos up to date, so it is
@@ -30,6 +32,10 @@ priv struct Causes {
   mut news : News
   /// The runs whose writes made each waiting effect and each stale memo so.
   woken_by : Map[Int32, Set[Int32]]
+  /// Unlike a value's origin, an enqueue belongs to exactly one waiting turn.
+  queued_by : Map[Int32, Int32]
+  /// The last turn, including validation. The same old value cannot sponsor every retry.
+  last_run : Map[Int32, Int32]
   /// For each memo the runs behind its changes, each with the time of the change.
   changes : Map[Int32, Array[(Int32, Int32)]]
   /// Counts the changes of memos.
@@ -63,6 +69,7 @@ priv struct Run {
   mut births : Int32
   /// Whether it wrote something that is read, so that it can be a cause.
   mut wrote : Bool
+  mut queued_any : Bool
   /// The run that last asked whether this one goes back to it.
   mut asked : Int32
 }
@@ -88,6 +95,8 @@ fn Causes::new(first_new : Int32) -> Causes {
     runs: [],
     news: { runs: Set([]), since: 0, },
     woken_by: Map([]),
+    queued_by: Map([]),
+    last_run: Map([]),
     changes: Map([]),
     time: 0,
     seen: Map([]),
@@ -160,14 +169,25 @@ fn Causes::read(self : Causes, memo : Node) -> Unit {
 }
 
 ///|
-/// The queued effect `node` has its turn.
+fn Causes::queued(self : Causes, node : Node) -> Unit {
+  if self.runs.last() is Some(run) {
+    run.queued_any = true
+    self.queued_by[node.id] = self.now()
+  }
+}
+
+///|
+/// Take the queue edge before validation can enqueue this same effect again.
 fn Causes::begin(self : Causes, node : Node) -> Unit {
+  let by = self.queued_by.get(node.id).unwrap_or(-1)
+  self.queued_by.remove(node.id)
   self.runs.push({
     node: node.id,
-    by: -1,
+    by,
     depth: 1,
     births: self.births.get(node.id).unwrap_or(0),
     wrote: false,
+    queued_any: false,
     asked: -1,
   })
   self.news = { runs: Set([]), since: self.seen.get(node.id).unwrap_or(0), }
@@ -203,6 +223,7 @@ fn Causes::ran(self : Causes, node : Node) -> Unit {
   if !node.disposed {
     self.seen[node.id] = self.time
     self.last[node.id] = self.now()
+    self.last_run[node.id] = self.now()
   }
 }
 
@@ -217,7 +238,7 @@ fn Causes::finish(
   ran~ : Bool,
 ) -> Unit {
   let run = self.runs[self.now()]
-  run.by = self.cause(self.last.get(node.id).unwrap_or(-1))
+  run.by = self.cause(run)
   if run.by >= 0 {
     let by = self.runs[run.by]
     run.depth = by.depth + 1
@@ -225,8 +246,10 @@ fn Causes::finish(
   }
   if ran {
     self.ran(node)
+  } else if !node.disposed {
+    self.last_run[node.id] = self.now()
   }
-  if run.wrote {
+  if run.wrote || run.queued_any {
     self.look_back(run)
   }
   let mut too_many = false
@@ -251,23 +274,27 @@ fn Causes::finish(
 ///|
 /// One of the runs that caused the one that is over, if possible one that its effect's `last` run
 /// did not lead to.
-fn Causes::cause(self : Causes, last : Int32) -> Int32 {
+fn Causes::cause(self : Causes, current : Run) -> Int32 {
   let now = self.now()
-  let runs = self.news.runs
-  // What the run itself wrote is news for the next one.
-  runs.remove(now)
+  let since = self.last_run.get(current.node).unwrap_or(-1)
+  let last = self.last.get(current.node).unwrap_or(-1)
   let mut by = -1
-  for run in runs {
+  for run in self.news.runs {
+    guard run > since && run < now else { continue }
     if by < 0 {
       by = run
     }
-    guard runs.length() > 1 && last >= 0 else { break }
-    if !self.leads_back(run, last) {
-      by = run
-      break
+    if last < 0 ||
+      (run == current.by && self.news.runs.length() == 1) ||
+      !self.leads_back(run, last) {
+      return run
     }
   }
-  by
+  if by < 0 || (current.by >= 0 && !self.leads_back(current.by, last)) {
+    current.by
+  } else {
+    by
+  }
 }
 
 ///|
@@ -329,6 +356,7 @@ fn Causes::wakes(self : Causes, graph : Graph, node : Node) -> Bool {
 /// Puts an effect aside that still has to run. It stays `Dirty`, so nothing else wakes it in this
 /// flush.
 fn Causes::stop(self : Causes, node : Node) -> Unit {
+  self.queued_by.remove(node.id)
   node.state = Dirty
   self.stopped[node.id] = node
   self.woken_by.remove(node.id)
@@ -336,6 +364,8 @@ fn Causes::stop(self : Causes, node : Node) -> Unit {
 
 ///|
 fn Causes::forget(self : Causes, node : Node) -> Unit {
+  self.queued_by.remove(node.id)
+  self.last_run.remove(node.id)
   self.woken_by.remove(node.id)
   self.changes.remove(node.id)
   self.seen.remove(node.id)

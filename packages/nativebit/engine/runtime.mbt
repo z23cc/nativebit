@@ -652,6 +652,21 @@ fn Scene::down_target(
   y : Float,
   focus : Bool,
 ) -> HitProbe {
+  // A retired winner still shields the surface below it. Resolve identity
+  // only after real boxes and expanded press areas have competed.
+  match self.probe_down(x, y, focus) {
+    Hit(e) if !self.is_valid(e.id) => BlockedDisabled
+    result => result
+  }
+}
+
+///|
+fn Scene::probe_down(
+  self : Scene,
+  x : Float,
+  y : Float,
+  focus : Bool,
+) -> HitProbe {
   // Keep only the topmost inset hit and continue looking for an actual box.
   let mut fallback = Miss
   let mut parent = -1
@@ -756,10 +771,7 @@ fn Scene::route_pointer(
       // 1. Focus target (independent of click target; Disabled or a barrier blocks focus-through)
       if !preserve_focus {
         match self.down_target(x, y, true) {
-          Hit(fe) =>
-            if self.is_valid(fe.id) {
-              let _ = self.set_focused(fe.id, false)
-            }
+          Hit(fe) => self.set_focused(fe.id, false) |> ignore
           BlockedDisabled => ()
           Miss => {
             let _ = self.set_focused(StableId::invalid(), false)
@@ -777,7 +789,8 @@ fn Scene::route_pointer(
         Miss =>
           // No clickable ancestor; allow ctrl_text_input or pure style-delta target to capture
           match self.hit_test_interactive_accepted(x, y) {
-            Some(se) if (se.control_flags & ctrl_disabled) == 0U &&
+            Some(se) if self.is_valid(se.id) &&
+              (se.control_flags & ctrl_disabled) == 0U &&
               (
                 (se.control_flags & ctrl_text_input) != 0U ||
                 se.has_style_deltas
@@ -840,6 +853,10 @@ fn Scene::move_captured(self : Scene, x : Float, y : Float) -> PointerOutcome {
   guard self.captured_pointer.is_present() && self.captured_hit is Some(e) else {
     return NoOp
   }
+  guard self.is_valid(e.id) else {
+    self.clear_pointer_capture()
+    return NoOp
+  }
   let inside = e.contains(x, y, press=true)
   if inside != self.pointer_in_captured {
     self.pointer_in_captured = inside
@@ -863,8 +880,8 @@ fn Scene::release_captured(
     hit is Some(e) &&
     e.text is None &&
     e.has_action &&
-    !(self.is_valid(e.id) &&
-    (self.control_flags[e.id.idx] & ctrl_disabled) != 0U) &&
+    self.is_valid(e.id) &&
+    (self.control_flags[e.id.idx] & ctrl_disabled) == 0U &&
     e.contains(x, y, press=true) {
     ClickCompleted(e.id, e.action_scope, e.action_slot)
   } else {

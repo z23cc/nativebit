@@ -365,6 +365,9 @@ fn Graph::enqueue(self : Graph, node : Node) -> Unit {
   }
   node.queued = true
   self.pending.push(node)
+  if self.causes is Some(causes) {
+    causes.queued(node)
+  }
 }
 
 ///|

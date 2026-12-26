@@ -40,8 +40,8 @@ test "adds a todo" {
 
 ```text
 testkit: NB0101 An effect keeps triggering itself. It is stopped until something else changes what it reads.
-  Cause: It writes a signal that it also reads, directly or through another effect or a memo, or it creates its own successor each time it runs.
-  Fix: Derive the value with `memo` instead of writing it, read with `peek` what must not run the effect again, or write only when the value really differs.
+  Cause: It writes a signal it reads, depends on memos that keep invalidating each other, or creates its own successor each time it runs.
+  Fix: Break the circular dependency. Derive values with `memo`, read without subscribing with `peek`, or write only when the value changes.
   More: docs/faults.md#nb0101
 ```
 

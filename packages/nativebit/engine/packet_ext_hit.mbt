@@ -156,21 +156,13 @@ pub fn Scene::hit_test_context_menu_candidates_ext(
     top_entry = Some(e)
     break
   }
-  guard top_entry is Some(hit) else { return out }
+  guard top_entry is Some(hit) && self.is_valid(hit.id) else { return out }
   let top_layer = if has_stack { self.layer_index_of(hit.id) } else { 0 }
   // Build lookup of accepted entries by StableId so ancestor bubbling strictly uses the
   // frozen accepted action slots & flags (never reading unaccepted candidate slots).
   let accepted_by_id : Map[UInt64, AcceptedHitEntry] = Map([])
   for e in self.accepted_hits {
     accepted_by_id[pack_stable_id(e.id)] = e
-  }
-  if !self.is_valid(hit.id) {
-    if hit.action_scope >= 0 &&
-      hit.action_slot >= 0 &&
-      (hit.control_flags & ctrl_disabled) == 0U {
-      out.push((hit.id, hit.action_scope, hit.action_slot))
-    }
-    return out
   }
   let mut cur = hit.id.idx
   let mut guard_steps = 0

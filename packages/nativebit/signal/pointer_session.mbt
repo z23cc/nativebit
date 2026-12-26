@@ -111,24 +111,17 @@ fn ScenePress::new() -> ScenePress {
 }
 
 ///|
-/// The one way of a pointer event into the scene: hover and the pressed look. Focus, clicks and
-/// text are the driver's.
-fn SceneDriver::scene_pointer(
-  self : SceneDriver,
-  seq : UInt32,
-  phase : @engine.PointerPhase,
-  x : Float,
-  y : Float,
-) -> Unit {
+/// A move in the scene: what the pointer is over, and whether it is still over what it pressed.
+fn SceneDriver::scene_move(self : SceneDriver, x : Float, y : Float) -> Unit {
   match self.ext {
-    Some({ pointer: Some(f), .. }) => f(seq, phase, x, y)
-    _ =>
-      self.scene.apply_pointer_ext(seq, phase, x, y, preserve_focus=true)
-      |> ignore
+    Some({ hover: Some(f), .. }) => f(x, y)
+    _ => self.scene.apply_pointer(0U, Move, x, y) |> ignore
   }
 }
 
 ///|
+/// Gives a press to the scene, which draws what is pressed. Focus, clicks and text are the
+/// driver's, and only a move hovers, so that a press out of nowhere opens no tooltip.
 fn SceneDriver::press_scene(
   self : SceneDriver,
   x : Float,
@@ -142,29 +135,32 @@ fn SceneDriver::press_scene(
   }
   press.seq = press.last
   press.host = host
-  self.scene_pointer(press.seq, Down, x, y)
+  self.scene.apply_pointer_ext(
+    press.seq,
+    Down,
+    x,
+    y,
+    preserve_focus=true,
+    hover=false,
+  )
+  |> ignore
   // A layer on its way out is still shown, but takes no press.
   let held = self.scene.captured_pointer()
   if held.is_present() && !self.layer_ok(held) {
-    self.scene_pointer(press.seq, Cancel, x, y)
+    self.scene.apply_pointer_ext(press.seq, Cancel, x, y) |> ignore
   }
 }
 
 ///|
 /// Gives up what the scene holds of the press. Every end of a press comes here before application
-/// code hears of it, so what that code reads or starts finds no old press.
-fn SceneDriver::release_scene(
-  self : SceneDriver,
-  phase : @engine.PointerPhase,
-) -> Unit {
+/// code hears of it, so what that code reads or starts finds no old press. To the scene a release
+/// is a cancel too: the click is the driver's.
+fn SceneDriver::release_scene(self : SceneDriver) -> Unit {
   let seq = self.press.seq
   guard seq != 0U else { return }
   self.press.seq = 0U
   self.press.host = 0U
-  match (phase, self.pointer_at) {
-    (Up, Some((x, y))) => self.scene_pointer(seq, Up, x, y)
-    _ => self.scene_pointer(seq, Cancel, 0.0, 0.0)
-  }
+  self.scene.apply_pointer_ext(seq, Cancel, 0.0, 0.0) |> ignore
 }
 
 ///|
@@ -187,7 +183,7 @@ fn SceneDriver::end_pointer(
   self : SceneDriver,
   phase : @engine.PointerPhase,
 ) -> Bool {
-  self.release_scene(phase)
+  self.release_scene()
   guard self.pointer is Some(s) else { return false }
   self.pointer = None
   if s.drag is Some(ds) && self.drag_hook is Some(h) {
@@ -418,7 +414,7 @@ fn SceneDriver::apply_pointer_inner(
     Move => {
       // A layered root tracks hover in its layer hook. A drag owns the pointer (rule F5).
       if self.layers is None && !self.dragging() {
-        self.scene_pointer(0U, Move, x, y)
+        self.scene_move(x, y)
       }
       if self.pointer is Some({ text: Some(ts), .. }) {
         guard !self.check_pointer() else { return }
@@ -438,11 +434,11 @@ fn SceneDriver::apply_pointer_inner(
     }
     Up => {
       guard self.pointer is Some(s) else {
-        self.release_scene(Up)
+        self.release_scene()
         return
       }
       guard !self.check_pointer() else { return }
-      self.release_scene(Up)
+      self.release_scene()
       if s.text is Some(ts) {
         self.extend_text_selection(ts, x, y)
       }

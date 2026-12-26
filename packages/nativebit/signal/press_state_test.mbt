@@ -52,6 +52,7 @@ test "events of another press neither move nor end the one that is held" {
   for target in [(5.0F, true), (300.0F, false)] {
     let f = press_fixture()
     let d = f.d
+    d.push_pointer(target.0, 5.0, Move)
     // A blank press is numbered like any other.
     d.push_pointer(target.0, 5.0, Down, seq_id=7U)
     assert_eq(d.scene().captured_pointer().is_present(), target.1)

@@ -766,7 +766,7 @@ pub fn Scene::apply_pointer(
   x_pt : Float,
   y_pt : Float,
 ) -> PointerOutcome {
-  self.route_pointer(seq_id, phase, x_pt, y_pt, false)
+  self.route_pointer(seq_id, phase, x_pt, y_pt, false, true)
 }
 
 ///|
@@ -778,10 +778,11 @@ fn Scene::route_pointer(
   x_pt : Float,
   y_pt : Float,
   preserve_focus : Bool,
+  hover : Bool,
 ) -> PointerOutcome {
   let x = @nb.sanitize_float(x_pt)
   let y = @nb.sanitize_float(y_pt)
-  if !(phase is Cancel) {
+  if hover && !(phase is Cancel) {
     self.last_pointer_x = x
     self.last_pointer_y = y
     self.has_pointer_pos = true
@@ -802,7 +803,9 @@ fn Scene::route_pointer(
       match self.down_target(x, y, false) {
         BlockedDisabled => {
           self.clear_pointer_capture()
-          let _ = self.set_hovered(StableId::invalid())
+          if hover {
+            let _ = self.set_hovered(StableId::invalid())
+          }
           return NoOp
         }
         Hit(e) => self.capture_hit(e, seq_id, x, y)
@@ -838,7 +841,9 @@ fn Scene::route_pointer(
         NoOp
       }
   }
-  self.refresh_hover() |> ignore
+  if hover {
+    self.refresh_hover() |> ignore
+  }
   outcome
 }
 

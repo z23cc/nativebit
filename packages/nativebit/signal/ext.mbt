@@ -444,11 +444,11 @@ fn WorkbenchExt::hook(self : WorkbenchExt) -> FrameExtHook {
     stage_accepted=(vw, vh) => d.scene.stage_frame_presented(vw, vh),
     on_submit=res => self.on_submit(res),
     recover_unsupported=() => self.recover_unsupported(),
-    pointer=(seq, phase, x, y) => {
+    hover=(x, y) => {
       let scene = d.scene
       let prev = scene.hovered_id()
-      scene.apply_pointer_ext(seq, phase, x, y, preserve_focus=true) |> ignore
-      scene.sync_hover_latch_after_pointer(phase, x, y, prev)
+      scene.apply_pointer_ext(0U, Move, x, y) |> ignore
+      scene.sync_hover_latch_after_pointer(Move, x, y, prev)
     },
     hit=(x, y, require_action) => {
       d.scene.hit_test_accepted_ext(x, y, require_action~)

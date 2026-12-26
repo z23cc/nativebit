@@ -230,7 +230,7 @@ pub fn SceneDriver::on_drag(
       hook.guards.remove(key)
       // The session on this node ends with it; the owner is gone, so nothing hears it.
       if self.pointer is Some({ drag: Some(ds), .. }) && pack_id(ds.id) == key {
-        self.release_scene(Cancel)
+        self.release_scene()
         self.pointer = None
       }
     })

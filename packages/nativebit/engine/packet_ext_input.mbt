@@ -1,6 +1,8 @@
 ///|
 /// Runtime-only pointer dispatcher. What a press captured stays as the frame of the press showed it
 /// from `Down` to `Up`, even across `Accepted` frames.
+/// Without `hover` the event says nothing of where the pointer rests: a press captures and hovers
+/// nothing that a move did not.
 /// Unreachable from `examples/web_preview.wasm`.
 pub fn Scene::apply_pointer_ext(
   self : Scene,
@@ -9,8 +11,9 @@ pub fn Scene::apply_pointer_ext(
   x_pt : Float,
   y_pt : Float,
   preserve_focus~ : Bool = false,
+  hover~ : Bool = true,
 ) -> PointerOutcome {
-  self.route_pointer(seq_id, phase, x_pt, y_pt, preserve_focus)
+  self.route_pointer(seq_id, phase, x_pt, y_pt, preserve_focus, hover)
 }
 
 ///|

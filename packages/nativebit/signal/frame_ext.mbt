@@ -38,13 +38,13 @@
 ///   the window is not halted and the narrower packet is owed at once. It
 ///   must answer `false` once nothing is left to drop, or the window would
 ///   resend a refused packet forever.
-/// - `pointer`, when set, gives the scene its pointer events (the number of the
-///   press, `0` for a move without one; phase and point) in place of
-///   `Scene::apply_pointer_ext`: a presented (transformed, rounded-clip) scene
-///   hovers what the window shows.
+/// - `hover`, when set, takes the pointer moves a layered root tracks hover
+///   from, in place of the plain logical hit test: a presented (transformed,
+///   rounded-clip) scene hovers what the window shows.
+/// - `hover`, when set, also tracks hover for a root without layers.
 /// - `hit`, when set, answers every pointer hit test of the driver (press,
 ///   release, drag targets, outside presses, the layer of a wheel; point and
-///   `require_action`) so they land where `pointer` does.
+///   `require_action`) so they land where `hover` does.
 /// - `scroll`, when set, takes wheel and trackpad scrolls in place of
 ///   `Scene::apply_scroll`, routed by the presented scene.
 /// - `teardown` only when the hook is replaced or removed (`set_frame_ext`,
@@ -59,7 +59,7 @@ struct FrameExtHook {
   before_accept : () -> Unit
   on_submit : (@engine.SubmitResult) -> Unit
   recover_unsupported : () -> Bool
-  pointer : ((UInt32, @engine.PointerPhase, Float, Float) -> Unit)?
+  hover : ((Float, Float) -> Unit)?
   hit : ((Float, Float, Bool) -> @engine.StableId)?
   scroll : ((
     UInt64,
@@ -86,7 +86,7 @@ pub fn FrameExtHook::new(
   before_accept? : () -> Unit,
   on_submit? : (@engine.SubmitResult) -> Unit,
   recover_unsupported? : () -> Bool,
-  pointer? : (UInt32, @engine.PointerPhase, Float, Float) -> Unit,
+  hover? : (Float, Float) -> Unit,
   hit? : (Float, Float, Bool) -> @engine.StableId,
   scroll? : (
     UInt64,
@@ -110,7 +110,7 @@ pub fn FrameExtHook::new(
     before_accept: before_accept.unwrap_or(() => ()),
     on_submit: on_submit.unwrap_or(_ => ()),
     recover_unsupported: recover_unsupported.unwrap_or(() => false),
-    pointer,
+    hover,
     hit,
     scroll,
     teardown: teardown.unwrap_or(() => ()),

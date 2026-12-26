@@ -390,7 +390,7 @@ pub fn FontSlices::new(SceneDriver, Scope) -> Self
 pub fn FontSlices::runs(Self, String) -> Array[@engine.TextRun]
 
 type FrameExtHook
-pub fn FrameExtHook::new(before_layout? : (&@engine.TextLayoutPort) -> Unit, after_layout? : (&@engine.TextLayoutPort) -> Bool, finish_layout? : (&@engine.TextLayoutPort) -> Unit, needs_frame? : () -> Bool, encode? : (Float, Float, Float, @nativebit.Color) -> StagedExtPacket? raise @engine.PacketError, stage_accepted? : (Float, Float) -> @engine.StagedFrame, before_accept? : () -> Unit, on_submit? : (@engine.SubmitResult) -> Unit, recover_unsupported? : () -> Bool, pointer? : (UInt32, @engine.PointerPhase, Float, Float) -> Unit, hit? : (Float, Float, Bool) -> @engine.StableId, scroll? : (UInt64, @engine.ScrollPhase, @engine.MomentumPhase, Bool, Float, Float, Float, Float) -> Bool, teardown? : () -> Unit) -> Self
+pub fn FrameExtHook::new(before_layout? : (&@engine.TextLayoutPort) -> Unit, after_layout? : (&@engine.TextLayoutPort) -> Bool, finish_layout? : (&@engine.TextLayoutPort) -> Unit, needs_frame? : () -> Bool, encode? : (Float, Float, Float, @nativebit.Color) -> StagedExtPacket? raise @engine.PacketError, stage_accepted? : (Float, Float) -> @engine.StagedFrame, before_accept? : () -> Unit, on_submit? : (@engine.SubmitResult) -> Unit, recover_unsupported? : () -> Bool, hover? : (Float, Float) -> Unit, hit? : (Float, Float, Bool) -> @engine.StableId, scroll? : (UInt64, @engine.ScrollPhase, @engine.MomentumPhase, Bool, Float, Float, Float, Float) -> Bool, teardown? : () -> Unit) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum FrameOutcome {

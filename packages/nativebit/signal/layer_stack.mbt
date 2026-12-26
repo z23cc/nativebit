@@ -1008,7 +1008,7 @@ impl LayerHooks for LayerCtl with fn pointer(self, x, y, phase, button) {
     // A drag owns the pointer: other nodes keep their hover and tooltips (rule F5).
     Move if d.dragging() => false
     Move => {
-      d.scene_pointer(0U, Move, x, y)
+      d.scene_move(x, y)
       LayerHooks::sync_tooltip(self)
       false
     }

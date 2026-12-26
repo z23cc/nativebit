@@ -1640,7 +1640,7 @@ pub fn Scene::apply_key(Self, UInt32, UInt32, KeyPhase, Bool, String) -> Bool
 pub fn Scene::apply_motion_color(Self, StableId, SpringProp, @nativebit.Color) -> Unit
 pub fn Scene::apply_motion_scalar(Self, StableId, SpringProp, Double) -> Unit
 pub fn Scene::apply_pointer(Self, UInt32, PointerPhase, Float, Float) -> PointerOutcome
-pub fn Scene::apply_pointer_ext(Self, UInt32, PointerPhase, Float, Float, preserve_focus? : Bool) -> PointerOutcome
+pub fn Scene::apply_pointer_ext(Self, UInt32, PointerPhase, Float, Float, preserve_focus? : Bool, hover? : Bool) -> PointerOutcome
 pub fn Scene::apply_roving_arrow(Self, UInt32, Float, Float) -> Bool
 pub fn Scene::apply_scroll(Self, UInt64, ScrollPhase, MomentumPhase, Bool, Float, Float, Float, Float) -> Bool
 pub fn Scene::apply_scroll_ext(Self, UInt64, ScrollPhase, MomentumPhase, Bool, Float, Float, Float, Float, target? : StableId) -> Bool
@@ -1882,6 +1882,7 @@ pub fn Scene::virtual_list_restore_ready(Self, StableId) -> Double?
 pub fn Scene::virtual_list_state(Self, StableId) -> (Double, Int32, Int32, Double, Int32, Int32)?
 pub fn Scene::visible_fraction(Self, StableId, @nativebit.Rect, StableId?, Float) -> Float
 pub fn Scene::watch_drawn(Self, StableId, UInt32) -> DrawnWatch
+pub fn Scene::wheel_layer(Self, Float, Float) -> StableId?
 pub fn Scene::window_rect(Self, StableId) -> @nativebit.Rect?
 pub fn[T] Scene::window_regions(Self, @nativebit.Rect, @nativebit.Rect, (StableId) -> T?, (StableId) -> Bool) -> Array[(T, @nativebit.Rect)]
 

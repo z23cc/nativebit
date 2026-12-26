@@ -2,6 +2,7 @@
 """Build the standalone text spike offline, optionally run it on a ready emulator."""
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -14,12 +15,16 @@ import uuid
 import zipfile
 from pathlib import Path
 
+import android_toolchain as android
+from android_toolchain import API, BUILD_TOOLS, NDK_VERSION
+from probe_source import git_commit
+
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "platform/android_text_spike"
 OUT = ROOT / "_build/android_text_spike"
 PACKAGE = "dev.nativebit.textspike"
 LIB_NAME = "libnb_text_spike.so"
-API = 26
+APK_NAME = "NativeBitAndroidTextSpike.apk"
 SCHEMA = 3
 MIXED_KINDS = "TCTCTCT"
 ABIS = {
@@ -106,6 +111,7 @@ def build_native(llvm, temp):
             "-Werror",
             "-Werror=unguarded-availability",
             "-static-libstdc++",
+            f"-Wl,-z,max-page-size={android.PAGE_ALIGN}",
             "-Wl,--no-undefined,--gc-sections,--exclude-libs,ALL,--strip-all,-soname,"
             + LIB_NAME,
             *sources,
@@ -158,10 +164,13 @@ def build_native(llvm, temp):
 
 
 def build(sdk, ndk, java):
+    commit = git_commit(ROOT)
+    android.check_versions(sdk, ndk, java / "bin/javac")
     llvm = toolchain(ndk)
+    android.check_linker(llvm)
     java_bin = java / "bin"
-    build_tools = sdk / "build-tools/35.0.0"
-    android_jar = sdk / "platforms/android-35/android.jar"
+    build_tools = sdk / "build-tools" / BUILD_TOOLS
+    android_jar = sdk / f"platforms/android-{API}/android.jar"
     env = dict(
         os.environ,
         JAVA_HOME=str(java),
@@ -207,6 +216,8 @@ def build(sdk, ndk, java):
             android_jar,
             "--manifest",
             SOURCE / "AndroidManifest.xml",
+            "--min-sdk-version", API,
+            "--target-sdk-version", API,
             "-o",
             unsigned,
         )
@@ -218,7 +229,7 @@ def build(sdk, ndk, java):
             for abi, library in libraries.items():
                 apk.write(library, f"lib/{abi}/{LIB_NAME}")
         aligned = temp / "aligned.apk"
-        command(build_tools / "zipalign", "-f", 4, unsigned, aligned)
+        command(build_tools / "zipalign", "-f", "-P", 16, 4, unsigned, aligned)
         key = OUT / "text-spike-debug.p12"
         if not key.exists():
             new_key = temp / key.name
@@ -245,7 +256,7 @@ def build(sdk, ndk, java):
                 "10000",
             )
             os.replace(new_key, key)
-        apk = temp / "NativeBitAndroidTextSpike.apk"
+        apk = temp / APK_NAME
         signer = build_tools / "apksigner"
         command(
             signer,
@@ -264,12 +275,15 @@ def build(sdk, ndk, java):
             env=env,
         )
         command(signer, "verify", "--verbose", "--min-sdk-version", API, apk, env=env)
-        command(build_tools / "zipalign", "-c", 4, apk)
+        command(build_tools / "zipalign", "-c", "-P", 16, 4, apk)
         badging = output(build_tools / "aapt2", "dump", "badging", apk)
+        android.verify_sdk(badging)
+        hashes = {
+            abi: hashlib.sha256(lib.read_bytes()).hexdigest() for abi, lib in libraries.items()
+        }
+        loads = android.verify_payload(apk, LIB_NAME, hashes)
         for badge in (
             f"name='{PACKAGE}'",
-            f"minSdkVersion:'{API}'",
-            "targetSdkVersion:'34'",
             "native-code: 'arm64-v8a' 'x86_64'",
         ):
             if badge not in badging:
@@ -293,7 +307,14 @@ def build(sdk, ndk, java):
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, destination)
         destination = OUT / apk.name
+        summary = {
+            "commit": commit,
+            "sha256": hashlib.sha256(apk.read_bytes()).hexdigest(),
+            "libraries": hashes,
+            "load_alignments": loads,
+        }
         os.replace(apk, destination)
+        (OUT / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
         print(
             f"ANDROID_TEXT_SPIKE_BUILD_OK {' '.join(sizes)} apk={destination}",
             flush=True,
@@ -447,6 +468,7 @@ def validate_result(result, sdk, path):
 
 
 def run_device(adb, apk, serial, timeout):
+    OUT.mkdir(parents=True, exist_ok=True)
     serial = select_device(adb, serial)
     device = [str(adb), "-s", serial]
     if (
@@ -459,9 +481,19 @@ def run_device(adb, apk, serial, timeout):
     )
     if sdk < API:
         raise RuntimeError(f"{serial} API {sdk} is below the APK minimum {API}")
+    if PACKAGE in output(*device, "shell", "pm", "list", "packages", PACKAGE, timeout=10):
+        raise RuntimeError(f"{PACKAGE} already installed, use a clean test device")
+    digest = hashlib.sha256(apk.read_bytes()).hexdigest()
+    command(*device, "install", apk, timeout=60)
+    try:
+        android.check_installed(adb, serial, PACKAGE, digest)
+        return run_installed(device, serial, sdk, timeout)
+    finally:
+        command(*device, "uninstall", PACKAGE, timeout=60)
+
+
+def run_installed(device, serial, sdk, timeout):
     token = uuid.uuid4().hex
-    command(*device, "install", "-r", apk, timeout=60)
-    command(*device, "shell", "am", "force-stop", PACKAGE, timeout=10)
     launch = output(
         *device,
         "shell",
@@ -493,7 +525,7 @@ def run_device(adb, apk, serial, timeout):
             f"{summary} result={path}",
             flush=True,
         )
-        return
+        return result
     logs = output(
         *device,
         "logcat",
@@ -543,7 +575,7 @@ def main():
         .resolve()
     )
     ndk = (
-        Path(os.environ.get("ANDROID_NDK_HOME", sdk / "ndk/27.2.12479018"))
+        Path(os.environ.get("ANDROID_NDK_HOME", sdk / "ndk" / NDK_VERSION))
         .expanduser()
         .resolve()
     )

@@ -22,11 +22,14 @@ jobs:
       - name: Install MoonBit toolchain
         uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
 
-      - name: Install and select the locked Android NDK and build-tools 35.0.0
+      - name: Install the locked Android 16 toolchain
         run: |
-          ndk_version=$(jq -er '.ndk_version' platform/android_spike/runtime_patch.json)
+          lock=platform/android_spike/android36.json
+          ndk_version=$(jq -er '.ndk_version' "$lock")
+          api=$(jq -er '.api' "$lock")
+          tools=$(jq -er '.build_tools' "$lock")
           yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" \
-            "ndk;${ndk_version}" "platforms;android-35" "build-tools;35.0.0" >/dev/null
+            "ndk;${ndk_version}" "platforms;android-${api}" "build-tools;${tools}" >/dev/null
           echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${ndk_version}" >> "$GITHUB_ENV"
 
       - name: moon update
@@ -39,9 +42,8 @@ jobs:
         run: |
           python3 scripts/test_android_lifecycle.py
           python3 scripts/test_build_android_text_spike.py
+          python3 scripts/test_android_admission.py
+          python3 scripts/test_device_evidence.py
 
-      - name: Build Lane A Android NDK + thin Vulkan 1.1 dual-ABI APK
-        run: python3 scripts/build_android_spike.py --build-only
-
-      - name: Build Lane B Android text route dual-ABI APK
-        run: python3 scripts/build_android_text_spike.py --build-only
+      - name: Build and verify the dual-ABI window and text APKs
+        run: python3 scripts/android_admission.py --bundle _build/android36 build

@@ -18,6 +18,30 @@ python3 scripts/check_device_evidence.py \
 
 任何设备输入均可省略。报告逐项显示路径、状态和原因。未指定或不可读的文件标为 `blocked`，内容无效或探针未通过的文件标为 `failed`。三项移动探针证据全部通过时返回 0，其余返回 1。顶层 `passed` 仅表示这三项探针证据通过。Windows 和 Safari 始终显示 `manual_required`，发布验收按下方手册另行记录。
 
+## Android 16
+
+Android 专项独立判定窗口和文本两个探针。上方移动汇总保留历史窗口规则，不能替代本节验收。两者通过也只说明探针达到对应要求，正式宿主需要重新验收。
+
+按[开发指南](development.md)准备工具链，在同一干净提交上只构建一次。选择新的归档目录，将两次采集指向同一份构建。两台真机都需解锁，保持前台可操作，且没有预装两个探针。运行时会切换方向、回到桌面、重新打开应用，最后卸载测试包。原始记录含序列号、系统指纹和本机路径，留在本地。
+
+```sh
+bundle=_build/android36
+python3 scripts/android_admission.py --bundle "$bundle" build
+python3 scripts/android_admission.py --bundle "$bundle" collect \
+  --serial ADRENO_SERIAL --output "$bundle/adreno.json"
+python3 scripts/android_admission.py --bundle "$bundle" collect \
+  --serial MALI_SERIAL --output "$bundle/mali.json"
+python3 scripts/android_admission.py --bundle "$bundle" check \
+  --expected-commit "$(git rev-parse HEAD)" \
+  --adreno "$bundle/adreno.json" --mali "$bundle/mali.json"
+```
+
+构建先验证双 ABI 最小链接、运行时源码和导出符号，再读回签名包的三项 SDK。逐个核对 APK 内的 SO 与刚检查的二进制，检查所有 PT_LOAD 段和 ZIP 对齐。两包使用压缩 SO，加载段的 16 KiB 对齐与安装时解压是两项独立条件。另用 API 35 检查拒装，用 API 36 的 16 KiB 页镜像检查加载。模拟器不计入实体 GPU 验收。
+
+每台设备安装后从设备端读取两个 APK 的 SHA-256，分别比对窗口与文本产物。每类 GPU 至少完成 10 轮下文的窗口检查，文本需通过混排、字形和 28 个字素中心命中。离线复核需要可信的原始构建目录，含 `build.json`、两个 APK 和两个 CLI。保留该目录和两份报告，复核时指定原始构建的提交号。脚本会重算文件摘要，不能鉴别整份归档的来源。
+
+缺少任一设备时可省略对应参数，返回 1 并保留另一项结论。两台不同的 API 36 及以上 arm64 真机均通过时返回 0。复跑时为报告指定新路径。
+
 ## 采集和归档
 
 工作台与探针按源码提交号、构建工具版本和对应产物摘要归档。复测独立应用时，另附应用提交号、SDK ZIP 的 SHA-256 和项目的 [`nativebit.lock`](phase7.md#校验依据)。保留 `doctor --locked` 输出可追溯所用快照。它不记录设备输入、画面或读屏结果。

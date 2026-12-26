@@ -5,8 +5,6 @@
     android:versionCode="1"
     android:versionName="0.1-spike">
 
-    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35" />
-
     <!-- Vulkan 1.1 (0x00401000); informational for side-loading, a filter for store delivery. -->
     <uses-feature
         android:name="android.hardware.vulkan.version"

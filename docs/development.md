@@ -105,14 +105,16 @@ python3 scripts/test_device_evidence.py
 python3 scripts/build_ios_probe.py --run-sim --require-sim
 ```
 
-For Android on macOS or Linux, set `JAVA_HOME` to JDK 21 and `ANDROID_HOME` to the SDK with platform 35, Build Tools 35.0.0 and [NDK 27.2.12479018](../platform/android_spike/runtime_patch.json) installed. The [Vulkan window](probes/p45-android-vulkan-spike-report.md) and [system text](probes/p45-android-text-route-report.md) probes produce separate debug APKs.
+For Android on macOS or Linux, set `JAVA_HOME` to JDK 21 and `ANDROID_HOME` to the SDK. Match MoonBit and the Android packages to the [Android 16 lock](../platform/android_spike/android36.json). Both debug APKs use API 36 for minimum, target, compile and native linking. The earlier [runtime lock](../platform/android_spike/runtime_patch.json) documents the historical Phase 4 baseline.
 
 ```sh
-export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;30.0.16248370'
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
 python3 scripts/build_android_spike.py --build-only
 python3 scripts/build_android_text_spike.py --build-only
 python3 scripts/test_android_lifecycle.py
 python3 scripts/test_build_android_text_spike.py
+python3 scripts/test_android_admission.py
 ```
 
 On a dedicated, unlocked emulator or test device without the debug probes installed, run the two APKs separately. Add `--serial` with the adb serial if multiple devices are connected.
@@ -122,7 +124,7 @@ python3 scripts/build_android_spike.py --run-emu --lifecycle 100
 python3 scripts/build_android_text_spike.py --run-emu
 ```
 
-For hardware validation, follow the [10-cycle Adreno and Mali procedure](probes/p45-android-vulkan-spike-report.md#8-phase-5-准入验证) with `--require-physical-gpu` and the [signed iOS device procedure](probes/p40c-ios-probe-report.md#74-真机复测入口) on a 120 Hz device.
+For hardware validation, follow the [Android 16 two-device procedure](device-evidence.md#android-16) and the [signed iOS device procedure](probes/p40c-ios-probe-report.md#74-真机复测入口) on a 120 Hz device. The Android verdict is independent of iOS.
 
 ## Package Layout
 

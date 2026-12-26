@@ -8,7 +8,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import build_android_spike as android
-import check_ios_admission as ios
 
 ANDROID_MIN_CYCLES = 10
 
@@ -22,7 +21,7 @@ def captured_at(value: str | None) -> str | None:
     return timestamp.astimezone(timezone.utc).isoformat(timespec="seconds")
 
 
-def android_evidence(path: Path, family: str, check: dict) -> None:
+def android_evidence(path: Path, family: str, check: dict) -> dict:
     summary = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(summary, dict):
         raise TypeError("Android summary must be an object")
@@ -74,9 +73,12 @@ def android_evidence(path: Path, family: str, check: dict) -> None:
         raise ValueError(f"expected {family} GPU, found {gpu.get('family')}")
     if gpu != summary.get("gpu"):
         raise ValueError("Android GPU summary disagrees with window events")
+    return summary
 
 
 def ios_evidence(path: Path, check: dict) -> None:
+    import check_ios_admission as ios
+
     runs = ios.load_jsonl(path)
     verdict = ios.evaluate(runs)
     check["captured_at"] = captured_at(runs[-1].get("captured_at")) if runs else None

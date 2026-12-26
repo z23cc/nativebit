@@ -3,13 +3,13 @@
 
 Builds the MoonBit `experiments/android_spike` foreign library (real `@engine` + `@signal` + `@widgets`
 + `@wb_app`) and the thin Vulkan 1.1 offscreen renderer in `platform/android_spike/native/` with the
-NDK clang only, for arm64-v8a and x86_64 at a minimum API level of 28:
+NDK clang only, for arm64-v8a and x86_64 at a minimum API level of 36:
 
   1. `moon build --target native --release` emits one whole-program C file; moon's own archive
      (host mimalloc + simdutf objects) is never used.
   2. Runtime C: runtime.c + scalar utf.c (no MOONBIT_USE_SIMDUTF) + backtrace.c + env.c, copied to
      _build/android_spike/runtime/ after an exact moon version + SHA-256 lock check
-     (`platform/android_spike/runtime_patch.json`, currently zero replacements). ~/.moon is never
+     (`platform/android_spike/android36.json`, currently zero replacements). ~/.moon is never
      modified.
   3. GLSL 450 -> SPIR-V with NDK glslc at build time, embedded as uint32 arrays.
   4. `_build/android_spike/jniLibs/<abi>/libnb_android_spike.so` (JNI, stripped) and
@@ -48,6 +48,8 @@ import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+import android_toolchain as android
+from android_toolchain import API as MIN_API, BUILD_TOOLS, NDK_VERSION, PAGE_ALIGN
 from probe_source import git_commit
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -55,13 +57,10 @@ OUT = ROOT / "_build" / "android_spike"
 SPIKE_DIR = ROOT / "platform" / "android_spike"
 NATIVE_DIR = SPIKE_DIR / "native"
 APK_DIR = SPIKE_DIR / "apk"
-PATCH_LOCK = SPIKE_DIR / "runtime_patch.json"
+PATCH_LOCK = android.LOCK_FILE
 PACKAGE = "experiments/android_spike"
 PACKAGE_FQN = "z23cc/nativebit_experiments/android_spike"
-NDK_VERSION = "27.2.12479018"
-BUILD_TOOLS = "35.0.0"
-COMPILE_SDK = 35
-MIN_API = 28
+COMPILE_SDK = MIN_API
 APP_ID = "dev.nativebit.androidspike"
 ACTIVITY = f"{APP_ID}/.SpikeActivity"
 LIB_NAME = "libnb_android_spike.so"
@@ -75,7 +74,6 @@ JNI_EXPORTS = ("JNI_OnLoad", "Java_dev_nativebit_androidspike_SpikeActivity_nati
                "Java_dev_nativebit_androidspike_SpikeActivity_nativePresent",
                "Java_dev_nativebit_androidspike_SpikeActivity_nativeRelease")
 ALLOWED_NEEDED = {"libvulkan.so", "libandroid.so", "liblog.so", "libc.so", "libm.so", "libdl.so"}
-PAGE_ALIGN = 0x4000
 
 # moon's own native flags, minus -DMOONBIT_USE_SIMDUTF and the host-only mimalloc allocator.
 MOON_C_FLAGS = ("-fwrapv", "-fno-strict-aliasing", "-ffp-contract=off", "-Wno-unused-value", "-O2",
@@ -171,27 +169,18 @@ def java_tool(name: str) -> str:
         return str(pathlib.Path(home) / "bin" / name)
     found = shutil.which(name)
     if not found:
-        raise SystemExit(f"FAIL: {name} not found (set JAVA_HOME to a JDK 17+)")
+        raise SystemExit(f"FAIL: {name} not found (set JAVA_HOME to JDK 21)")
     return found
 
 
 def check_toolchain(lock: dict) -> tuple[Tools, dict[str, str]]:
     moon = run(["moon", "version"]).stdout.strip().splitlines()[0]
-    if not moon.startswith(lock["moon_version"]):
-        raise SystemExit(f"FAIL: moon version drift: got '{moon}', locked '{lock['moon_version']}'. "
-                         "Re-validate the runtime and update platform/android_spike/runtime_patch.json.")
+    moonc = run([str(moon_home() / "bin/moonc"), "-v"]).stdout.strip()
+    if (moon, moonc) != (lock["moon_version"], lock["moonc_version"]):
+        raise SystemExit(f"FAIL: {moon}, {moonc} do not match {PATCH_LOCK}")
     sdk = find_sdk()
     ndk = pathlib.Path(os.environ.get("ANDROID_NDK_HOME", sdk / "ndk" / NDK_VERSION))
-    props = ndk / "source.properties"
-    if not props.is_file():
-        raise SystemExit(f"FAIL: NDK {NDK_VERSION} not found at {ndk} "
-                         f"(sdkmanager 'ndk;{NDK_VERSION}')")
-    match = re.search(r"Pkg\.Revision\s*=\s*(\S+)", props.read_text())
-    if not match:
-        raise SystemExit(f"FAIL: missing Pkg.Revision in {props}")
-    revision = match.group(1)
-    if revision != NDK_VERSION:
-        raise SystemExit(f"FAIL: NDK revision {revision} != locked {NDK_VERSION}")
+    android.check_versions(sdk, ndk, java_tool("javac"))
     host = {"Darwin": "darwin-x86_64", "Linux": "linux-x86_64"}.get(platform.system())
     if host is None:
         raise SystemExit(f"FAIL: unsupported build host {platform.system()}")
@@ -209,7 +198,8 @@ def check_toolchain(lock: dict) -> tuple[Tools, dict[str, str]]:
             raise SystemExit(f"FAIL: missing {path}")
     info = {
         "moon": moon,
-        "ndk": f"{revision} ({ndk})",
+        "moonc": moonc,
+        "ndk": f"{NDK_VERSION} ({ndk})",
         "clang": run([str(tools.bin / "clang"), "--version"]).stdout.splitlines()[0],
         "glslc": " ".join(run([str(tools.glslc), "--version"]).stdout.splitlines()[0:1]),
         "build_tools": f"{BUILD_TOOLS} ({build_tools})",
@@ -222,7 +212,7 @@ def check_toolchain(lock: dict) -> tuple[Tools, dict[str, str]]:
 
 
 def prepare_runtime(lock: dict) -> dict[str, pathlib.Path]:
-    """Copies the locked runtime sources to _build and applies replacements (none at API 28)."""
+    """Copy the locked runtime sources without modifying the installed compiler."""
     dst_dir = OUT / "runtime"
     dst_dir.mkdir(parents=True, exist_ok=True)
     sources: dict[str, pathlib.Path] = {}
@@ -235,7 +225,7 @@ def prepare_runtime(lock: dict) -> dict[str, pathlib.Path]:
         sources[pathlib.Path(name).name] = src
     for name in RUNTIME_SOURCES:
         if name not in sources:
-            raise SystemExit(f"FAIL: runtime_patch.json does not lock lib/runtime/{name}")
+            raise SystemExit(f"FAIL: {PATCH_LOCK} does not lock lib/runtime/{name}")
     texts = {name: src.read_text(encoding="utf-8") for name, src in sources.items()}
     for r in lock["replacements"]:
         name = pathlib.Path(r["file"]).name
@@ -336,10 +326,7 @@ def verify_elf(tools: Tools, path: pathlib.Path, abi: Abi, exports: tuple[str, .
         raise SystemExit(f"FAIL: {rel(path)} DT_NEEDED outside the Android system allowlist: {bad}")
     if "(TEXTREL)" in dynamic:
         raise SystemExit(f"FAIL: {rel(path)} has text relocations")
-    aligns = [int(a, 16) for a in re.findall(r"^\s*LOAD\s+(?:\S+\s+){6}(0x[0-9a-f]+)\s*$",
-                                             readelf(tools, path, "-lW"), re.MULTILINE)]
-    if not aligns or min(aligns) < PAGE_ALIGN:
-        raise SystemExit(f"FAIL: {rel(path)} LOAD alignment {aligns}, need >= {PAGE_ALIGN:#x}")
+    aligns = android.load_alignments(path.read_bytes(), abi.name)
     dynsyms = readelf(tools, path, "--dyn-syms", "-W")
     defined = set(re.findall(r"^\s*\d+:\s+\S+\s+\S+\s+\S+\s+GLOBAL\s+DEFAULT\s+\d+\s+(\S+)",
                              dynsyms, re.MULTILINE))
@@ -403,6 +390,7 @@ def build_abi(tools: Tools, abi: Abi, generated: pathlib.Path,
         "lib_stripped_sha256": sha256(lib_stripped),
         "lib_elf": lib_elf,
         "cli": rel(exe_stripped),
+        "cli_sha256": sha256(exe_stripped),
         "cli_bytes": exe.stat().st_size,
         "cli_stripped_bytes": exe_stripped.stat().st_size,
         "cli_elf": exe_elf,
@@ -461,8 +449,7 @@ def build_apk(tools: Tools, abis: list[dict]) -> dict:
             info.external_attr = 0o644 << 16
             dst.writestr(info, path.read_bytes())
     aligned = apk_out / "aligned.apk"
-    run([tools.bt("zipalign"), "-f", "-p", "4", str(unaligned), str(aligned)])
-    run([tools.bt("zipalign"), "-c", "-p", "4", str(aligned)])
+    run([tools.bt("zipalign"), "-f", "-P", "16", "4", str(unaligned), str(aligned)])
 
     apk = OUT / APK_NAME
     ks = debug_keystore(tools)
@@ -474,10 +461,12 @@ def build_apk(tools: Tools, abis: list[dict]) -> dict:
     verify = run([tools.bt("apksigner"), "verify", "--verbose", "--print-certs", str(apk)],
                  env=tools.java_env).stdout
     schemes = dict(re.findall(r"Verified using (v\d(?:\.\d)?) scheme \(.*?\): (true|false)", verify))
-    # With --min-sdk-version 28 apksigner emits v3 only (v3 is understood from API 28 on).
+    run([tools.bt("zipalign"), "-c", "-P", "16", "4", str(apk)])
     if not verify.startswith("Verifies") or "true" not in (schemes.get("v2"), schemes.get("v3")):
         raise SystemExit(f"FAIL: apksigner verify:\n{verify}")
     badging = run([tools.bt("aapt2"), "dump", "badging", str(apk)]).stdout
+    android.verify_sdk(badging)
+    loads = android.verify_payload(apk, LIB_NAME, {a["abi"]: a["lib_stripped_sha256"] for a in abis})
     native = re.search(r"native-code: (.+)", badging)
     want = {f"'{a['abi']}'" for a in abis}
     checks = {
@@ -505,6 +494,7 @@ def build_apk(tools: Tools, abis: list[dict]) -> dict:
         "signature_schemes": schemes,
         "signer_sha256": signer.group(1) if signer else None,
         "badging": checks,
+        "load_alignments": loads,
     }
     deflated = {a["abi"]: listing["lib/" + a["abi"] + "/" + LIB_NAME][1] for a in abis}
     print(f"  APK {rel(apk)}: {result['bytes']:,} B (dex {result['dex_bytes']:,} B; "
@@ -535,7 +525,7 @@ def pick_device(adb: str, serial: str | None) -> str:
         return serial
     if not ready:
         raise SystemExit("FAIL: --run-emu: no adb device or emulator in 'device' state. Boot one "
-                         "(e.g. emulator -avd aosp-sandbox-34) and retry; this script never starts "
+                         "with API 36 or later and retry; this script never starts "
                          "or stops emulators.")
     if len(ready) > 1:
         raise SystemExit(f"FAIL: --run-emu: several devices {ready}; pass --serial")
@@ -781,7 +771,10 @@ def run_emu(tools: Tools, abis: list[dict], apk: dict, serial: str | None,
         time.sleep(2)
     props = {k: sh("getprop", k).stdout.strip() for k in
              ("ro.product.model", "ro.build.version.release", "ro.build.version.sdk",
-              "ro.product.cpu.abi", "ro.hardware.vulkan", "ro.kernel.qemu")}
+              "ro.product.cpu.abi", "ro.hardware.vulkan", "ro.kernel.qemu", "ro.build.fingerprint")}
+    page_size = int(sh("getconf", "PAGE_SIZE").stdout)
+    if int(props["ro.build.version.sdk"]) < MIN_API:
+        raise SystemExit(f"FAIL: device below API {MIN_API}")
     print("Device: " + " ".join(f"{k}={v or '?'}" for k, v in props.items()) + f" serial={device}")
     by_abi = {a["abi"]: a for a in abis}
     abi = by_abi.get(props["ro.product.cpu.abi"])
@@ -812,6 +805,7 @@ def run_emu(tools: Tools, abis: list[dict], apk: dict, serial: str | None,
     # 2. APK: install, launch SpikeActivity, wait for the self-test line, check liveness.
     run([adb, "-s", device, "install", str(ROOT / apk["path"])], timeout=300)
     try:
+        android.check_installed(adb, device, APP_ID, apk["sha256"])
         start = sh("am", "start", "-W", "-n", ACTIVITY, timeout=120)
         print("am start: " + " ".join(start.stdout.split()))
         deadline = time.monotonic() + 45
@@ -846,7 +840,7 @@ def run_emu(tools: Tools, abis: list[dict], apk: dict, serial: str | None,
         sh("am", "force-stop", APP_ID, check=False)
         run([adb, "-s", device, "uninstall", APP_ID], check=False, timeout=120)
     return {"device": device, "props": props, "cli": cli_line, "apk": apk_line, "alive": alive,
-            "apk_sha256": apk["sha256"], "lifecycle_cycles": cycles,
+            "apk_sha256": apk["sha256"], "lifecycle_cycles": cycles, "page_size": page_size,
             "require_physical_gpu": require_gpu, "gpu": summarize_gpu(events),
             "window_events": events}
 
@@ -907,6 +901,7 @@ def main() -> int:
     lock = json.loads(PATCH_LOCK.read_text(encoding="utf-8"))
     OUT.mkdir(parents=True, exist_ok=True)
     tools, info = check_toolchain(lock)
+    android.check_linker(tools.bin)
     for k, v in info.items():
         print(f"{k}: {v}")
     commit = git_commit(ROOT)

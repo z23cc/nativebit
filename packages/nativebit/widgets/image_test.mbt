@@ -148,11 +148,14 @@ test "an image without a size has its final one in the first settled frame" {
     alt="",
   )
   let shaper = @engine.DeterministicMetricsShaper::new()
-  while f.driver.frame_ext(shaper, viewport_w=480.0, viewport_h=640.0)
-        is Staged(Accepted) &&
-        f.driver.ext_needs_frame() {
-
+  for _ in 0..<8 {
+    guard f.driver.frame_ext(shaper, viewport_w=480.0, viewport_h=640.0)
+      is Staged(Accepted) &&
+      f.driver.ext_needs_frame() else {
+      break
+    }
   }
+  assert_false(f.driver.ext_needs_frame())
   let scene = f.scene()
   let size = fn(id : @engine.StableId) {
     let r = scene.abs_rect(id).unwrap()

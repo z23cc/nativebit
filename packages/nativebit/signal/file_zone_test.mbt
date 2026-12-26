@@ -2,14 +2,20 @@
 test "a rejected file never replays a released Web key to a new receiver" {
   let (d, _, scope) = native_fixture()
   let log = []
+  let mut installed = false
+  let mut taken = true
   let result = lframe(d, submit=_ => {
-    try! assert_false(
-      d.push_file_drag(5, 5, "a.png\u{0}image/png", paths=["paste:1"]),
-    )
+    // Ahead of the drop in the queue, so the receiver is there when the drop is delivered.
+    d.push_app_input(scope, () => {
+      installed = d.on_files_dropped(scope, files => log.push(files))
+    })
+    |> ignore
+    taken = d.push_file_drag(5, 5, "a.png\u{0}image/png", paths=["paste:1"])
     Retry
   })
   assert_true(result is Staged(Retry))
-  assert_true(d.on_files_dropped(scope, files => log.push(files)))
+  assert_true(installed)
+  assert_false(taken)
   assert_true(lframe(d) is Staged(Accepted))
   assert_true(log.is_empty())
 }

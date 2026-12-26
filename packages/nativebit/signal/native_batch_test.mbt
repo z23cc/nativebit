@@ -64,6 +64,7 @@ test "a host payload that updates cannot be taken over by a native registration"
 ///|
 test "a native handler whose scope is disposed during submit does not run on replay" {
   let (_, driver) = sig_driver()
+  let faults = driver.record_faults()
   let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
   let sc = driver.root_scope().child()
   let node = @signal.NodeHandle::box(
@@ -87,7 +88,8 @@ test "a native handler whose scope is disposed during submit does not run on rep
     Accepted
   })
   // The window took a picture of a button that is gone.
-  assert_true(result is Staged(NeedFull))
+  assert_true(result is Staged(Accepted))
+  assert_eq(faults.map(f => f.code), [ChangedInSubmit])
   assert_eq(hits, 0)
   assert_eq(driver.take_actions(), [])
 }

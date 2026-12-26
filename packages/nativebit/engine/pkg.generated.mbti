@@ -1737,6 +1737,7 @@ pub fn Scene::layout_work(Self) -> (UInt64, UInt64)
 pub fn Scene::live_node_count(Self) -> Int32
 pub fn Scene::mark_dirty(Self, UInt32) -> Unit
 pub fn Scene::mark_exit_done_dispatched(Self, StableId) -> Unit
+pub fn Scene::mark_mutated(Self) -> Unit
 pub fn Scene::materialize_presented_caret(Self, StableId, CaretGeometry?, Float, Float) -> CaretGeometry?
 pub fn Scene::measure_cache_stats(Self) -> (Int32, Int32)
 pub fn Scene::needs_ext_encode(Self) -> Bool

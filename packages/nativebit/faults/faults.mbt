@@ -36,7 +36,7 @@ pub fn explain(code : @signal.FaultCode) -> Explanation {
       )
     ChangedInSubmit =>
       (
-        "The tree was changed while the window was taking a frame. The frame counts as refused and input waits for the next one, because it no longer shows what a click would hit.",
+        "The tree was changed while the window was taking a frame. What it changed is drawn by the next frame. Until then a click or a key may find it in a state the window does not show yet.",
         "`submit` disposed a scope, added a node or a binding, or wrote to a node directly.",
         "Do it after the frame has returned, write a signal, or wrap it in `driver.invoke_app`, which waits for the end of the frame.",
       )

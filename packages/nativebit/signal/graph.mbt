@@ -304,11 +304,10 @@ pub fn Graph::flush(self : Graph) -> Int32 {
   let mut round = 0
   while true {
     if self.pending.is_empty() {
-      guard self.causes is Some(causes) &&
-        causes.stopped.pop() is Some((node, run)) else {
+      guard self.causes is Some(causes) && causes.stopped.pop() is Some(node) else {
         break
       }
-      causes.now = run
+      causes.asking = node.id
       node.rest()
       continue
     }
@@ -319,7 +318,7 @@ pub fn Graph::flush(self : Graph) -> Int32 {
     // A single effect is already ordered. Pop before settling so any write
     // from its body still starts a new round.
     if self.pending.length() <= 1 {
-      if self.pending.pop() is Some(node) && self.run_queued(node) {
+      if self.pending.pop() is Some(node) && node.run_queued() {
         ran = ran + 1
       }
       continue
@@ -328,7 +327,7 @@ pub fn Graph::flush(self : Graph) -> Int32 {
     self.pending.clear()
     batch.sort_by(fn(a, b) { a.id - b.id })
     for node in batch {
-      if self.run_queued(node) {
+      if node.run_queued() {
         ran = ran + 1
       }
     }
@@ -340,15 +339,15 @@ pub fn Graph::flush(self : Graph) -> Int32 {
 }
 
 ///|
-fn Graph::run_queued(self : Graph, node : Node) -> Bool {
-  node.queued = false
-  if self.causes is Some(causes) {
-    causes.start(node)
+fn Node::run_queued(self : Node) -> Bool {
+  self.queued = false
+  if self.graph.causes is Some(causes) {
+    causes.asking = self.id
   }
   // `settle`, not `execute`: an effect woken only because something upstream of a `Memo` changed
   // still has to pull that memo, and skips its body entirely when the memo landed on the same
   // value.
-  node.settle()
+  self.settle()
 }
 
 ///|
@@ -397,7 +396,8 @@ fn SourceCore::link(self : SourceCore, observer : Node) -> Unit {
 ///|
 /// Paints every reader of this source `Dirty`.
 fn SourceCore::notify(self : SourceCore) -> Unit {
-  self.observers.each((_, observer) => observer.mark_dirty())
+  let memo = self.owner is Some(_)
+  self.observers.each((_, observer) => observer.mark_dirty(memo~))
 }
 
 ///|
@@ -416,8 +416,15 @@ fn Node::rest(self : Node) -> Unit {
 }
 
 ///|
-fn Node::mark_dirty(self : Node) -> Unit {
-  if self.disposed || self.state is Dirty {
+/// A signal, or a memo, that `self` reads has changed.
+fn Node::mark_dirty(self : Node, memo~ : Bool) -> Unit {
+  if self.disposed {
+    return
+  }
+  if self.graph.causes is Some(causes) {
+    causes.woken(self, memo~)
+  }
+  if self.state is Dirty {
     return
   }
   // An effect that is just asking its memos runs as soon as one of them has changed. Queued here it
@@ -483,6 +490,19 @@ fn Node::execute(self : Node) -> Unit {
 }
 
 ///|
+/// Runs a body that has become stale.
+fn Node::run_again(self : Node) -> Unit {
+  match self.graph.causes {
+    None => self.execute()
+    Some(causes) if self.is_effect => {
+      causes.start(self)
+      self.execute()
+    }
+    Some(causes) => causes.renew(self)
+  }
+}
+
+///|
 /// Brings `self` up to date, pulling through the memos it reads. Reports
 /// whether the body actually ran.
 ///
@@ -496,7 +516,7 @@ fn Node::settle(self : Node) -> Bool {
   match self.state {
     Clean => false
     Dirty => {
-      self.execute()
+      self.run_again()
       true
     }
     Settling => false
@@ -513,7 +533,7 @@ fn Node::settle(self : Node) -> Bool {
         }
       }
       if self.state is Dirty {
-        self.execute()
+        self.run_again()
         true
       } else {
         self.state = Clean

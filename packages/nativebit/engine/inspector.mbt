@@ -227,16 +227,24 @@ pub fn Scene::is_mutated_since_accept(self : Scene) -> Bool {
 /// Runs `act` and says whether it changed the tree or its keymap. `mark_dirty` alone changes neither.
 /// What `act` reads of the scene is as stale as it was.
 pub fn Scene::changes_in(self : Scene, act : () -> Unit) -> Bool {
+  let before = self.mutated_before
+  let mutated = self.mutated_since_accept
   let keymap_dirty = self.keymap_dirty
-  self.mutated_before = self.is_mutated_since_accept()
+  self.mutated_before = before || mutated
   self.mutated_since_accept = false
   self.keymap_dirty = false
   act()
   let changed = self.mutated_since_accept || self.keymap_dirty
-  self.mutated_since_accept = self.is_mutated_since_accept()
-  self.mutated_before = false
+  self.mutated_before = before
+  self.mutated_since_accept = self.mutated_since_accept || mutated
   self.keymap_dirty = self.keymap_dirty || keymap_dirty
   changed
+}
+
+///|
+/// Says that the tree is ahead of the frame just accepted: it changed while the window took that.
+pub fn Scene::mark_mutated(self : Scene) -> Unit {
+  self.mutated_since_accept = true
 }
 
 ///|

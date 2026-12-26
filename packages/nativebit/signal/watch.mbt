@@ -52,12 +52,13 @@ priv struct WatchCtl {
   focuses : Array[() -> Bool]
   window_rects : Array[() -> Bool]
   layouts : Array[() -> Bool]
-  /// The layout loop that is going on, or the last one (`sync_layout`): its number, its pass, how
-  /// many readers have moved in answer to another one, and how many of them it has made itself.
+  /// The layout loop that is going on, or the last one (`sync_layout`): its number, its pass, the
+  /// watched nodes that moved in answer to another one, and in how many passes readers were made.
   mut loops : Int32
   mut pass : Int32
-  mut movers : Int32
-  mut newcomers : Int32
+  movers : Map[UInt64, Bool]
+  mut batches : Int32
+  mut batch_pass : Int32
   /// The node whose reader changed last.
   mut moved : @engine.StableId
   /// The layout readers never came to rest in this frame. They stay as they are until the next one,
@@ -88,8 +89,9 @@ fn SceneDriver::watch_ctl(self : SceneDriver) -> WatchCtl {
         layouts: [],
         loops: 0,
         pass: 0,
-        movers: 0,
-        newcomers: 0,
+        movers: Map([]),
+        batches: 0,
+        batch_pass: -1,
         moved: @engine.StableId::invalid(),
         held: false,
         behind: [],
@@ -212,16 +214,15 @@ fn[T : Eq] SceneDriver::watch_node(
   let ctl = self.watch_ctl()
   let list = items(ctl)
   let value = node.scope().signal(now(ctl).unwrap_or(gone))
-  let made = ctl.loops
-  let mut counted = 0
+  let key = pack_id(node.id())
+  let (made_in, batch) = ctl.count_batch()
   let update = () => {
     guard now(ctl) is Some(next) && value.set_if_changed(next) else {
       return false
     }
     ctl.moved = node.id()
-    if counted != ctl.loops && ctl.pass > 0 {
-      counted = ctl.loops
-      ctl.count_mover(made == ctl.loops)
+    if ctl.pass > 0 && (made_in != ctl.loops || batch <= batches_max) {
+      ctl.movers[key] = true
     }
     true
   }
@@ -229,6 +230,7 @@ fn[T : Eq] SceneDriver::watch_node(
   node
   .scope()
   .on_cleanup(() => {
+    ctl.movers.remove(key)
     forget(list, update)
     value.set_if_changed(gone) |> ignore
   })
@@ -396,34 +398,38 @@ fn WatchCtl::read_layout(self : WatchCtl) -> Bool {
 let layout_passes : Int32 = 8
 
 ///|
-/// How many readers made while the layout settles may earn it a pass each. A mistake that makes a
-/// new one in every pass would go on for ever.
-let newcomers_max : Int32 = 64
+/// In how many passes new readers may be made that earn the layout more of them. A mistake that makes
+/// one in every pass would go on for ever.
+let batches_max : Int32 = 64
 
 ///|
-fn WatchCtl::count_mover(self : WatchCtl, newcomer : Bool) -> Unit {
-  if newcomer {
-    guard self.newcomers < newcomers_max else { return }
-    self.newcomers += 1
+/// Notes that a reader is made. Returns the loop and which of the passes that make some it is.
+fn WatchCtl::count_batch(self : WatchCtl) -> (Int32, Int32) {
+  if self.batch_pass != self.pass {
+    self.batch_pass = self.pass
+    self.batches += 1
   }
-  self.movers += 1
+  (self.loops, self.batches)
 }
 
 ///|
 /// Watched nodes that follow each other in a line come to rest one per pass, so a line of any length
-/// has settled after as many passes as readers have moved in answer to another one, which is any
-/// move past the first pass. What still moves then moves itself.
+/// has settled after as many passes as nodes have moved in answer to another one, which is any move
+/// past the first pass; a node that has gone meanwhile left the pass that made the next one. What
+/// still moves then moves itself.
 impl WatchHooks for WatchCtl with fn sync_layout(self, pass) {
   if pass == 0 {
     self.held = false
     self.moved = @engine.StableId::invalid()
     self.loops += 1
-    self.movers = 0
-    self.newcomers = 0
+    self.movers.clear()
+    self.batches = 0
+    self.batch_pass = -1
   }
   self.pass = pass
   guard !self.held && self.read_layout() else { return false }
-  if pass + 1 >= layout_passes + self.movers {
+  let earned = self.movers.length() + self.batches.min(batches_max)
+  if pass + 1 >= layout_passes + earned {
     self.held = true
     self.driver.graph.report(
       Fault::new(

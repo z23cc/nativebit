@@ -62,7 +62,7 @@ test "a layout that its own reader moves is NB0102 and names the node" {
       @engine.LayoutStyle::default().with_h(Pt(20.0)).with_w(Pt(wide.get()))
     })
     let place = ui.driver.watch_layout(box)
-    sc.effect(() => if on.get() { wide.set(place().w + 1.0) })
+    sc.effect(() => if on.get() { wide.set(61.0 - place().w) })
     () => on.set(true)
   })
   app.expect_fault(LayoutNeverEnds, () => app.press(Role(Button, "Go")))

@@ -57,14 +57,18 @@ test "Signal entry reports Web stats and settles input on return from submit" {
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_false(web.driver().is_in_frame())
   let mut inside = false
+  let mut handled = false
   assert_true(
     host.flush(shaper, submit=_ => {
-      inside = web.driver().is_in_frame()
+      let driver = web.driver()
+      driver.push_app_input(driver.root_scope(), () => handled = true) |> ignore
+      inside = driver.is_in_frame() && !handled
       Retry
     })
     is Frame(Staged(Retry)),
   )
   assert_true(inside)
+  assert_true(handled)
   assert_false(web.driver().is_in_frame())
   assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   assert_false(web.driver().is_in_frame())

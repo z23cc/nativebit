@@ -10,7 +10,10 @@
 /// Returns `false` with `input` queued.
 fn SceneDriver::begin_consume(self : SceneDriver, input : PendingInput) -> Bool {
   self.wake()
-  guard self.pending_input.is_empty() && self.can_consume() else {
+  guard self.pending_input.is_empty() &&
+    !self.consuming &&
+    !self.in_frame &&
+    !self.graph.is_busy() else {
     self.pending_input.push(input)
     return false
   }
@@ -19,11 +22,6 @@ fn SceneDriver::begin_consume(self : SceneDriver, input : PendingInput) -> Bool 
   self.consuming = true
   self.settle(true)
   true
-}
-
-///|
-fn SceneDriver::can_consume(self : SceneDriver) -> Bool {
-  !self.consuming && !self.in_frame && !self.unmatched && !self.graph.is_busy()
 }
 
 ///|
@@ -39,7 +37,9 @@ fn SceneDriver::end_consume(self : SceneDriver) -> Unit {
 /// `turn_rounds` such items the rest waits for the next step, which the driver asks for
 /// (`needs_frame`).
 fn SceneDriver::drain_input(self : SceneDriver) -> Unit {
-  guard self.can_consume() else { return }
+  guard !self.consuming && !self.in_frame && !self.graph.is_busy() else {
+    return
+  }
   self.consuming = true
   for _ in 0..<(self.pending_input.length() + turn_rounds) {
     guard !self.pending_input.is_empty() else { break }

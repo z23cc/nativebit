@@ -127,3 +127,75 @@ test "effects that make, drop and wake each other always end" {
   }
   assert_true(found > 0)
 }
+
+///|
+/// A chain of 200 whose values a sum adds up, while the sum looks at its own result: straight,
+/// through a memo that says the same all the time, or through another effect.
+test "a sum that looks at its own result gets the end of every chain" {
+  for way in 0..<3 {
+    for sum_first in [false, true] {
+      let graph = @signal.Graph::new()
+      let sc = @signal.Scope::root(graph)
+      let faults = []
+      graph.on_fault(Some(fault => faults.push(fault.code)))
+      let line = Array::makei(201, _ => sc.signal(0))
+      let total = sc.signal(0)
+      let echo = sc.signal(0)
+      let locked = sc.memo(() => total.get() < 0)
+      let add = () => {
+        sc.effect(() => {
+          match way {
+            0 => total.get() |> ignore
+            1 => locked.get() |> ignore
+            _ => echo.get() |> ignore
+          }
+          total.set_if_changed(line.fold(init=0, (sum, s) => sum + s.get()))
+          |> ignore
+        })
+        sc.effect(() => echo.set_if_changed(total.get()) |> ignore)
+      }
+      if sum_first {
+        add()
+      }
+      for i in 0..<200 {
+        sc.effect(() => line[i + 1].set(line[i].get()))
+      }
+      if !sum_first {
+        add()
+      }
+      line[0].set(1)
+      graph.flush() |> ignore
+      assert_eq((total.peek(), echo.peek()), (201, 201))
+      assert_eq(faults, [])
+      assert_eq(graph.pending_effects(), 0)
+    }
+  }
+}
+
+///|
+test "two memos that write what the other one reads come to an end" {
+  let graph = @signal.Graph::new()
+  let sc = @signal.Scope::root(graph)
+  let mut faults = 0
+  graph.on_fault(Some(_ => faults += 1))
+  let a = sc.signal(0)
+  let b = sc.signal(0)
+  let mut runs = 0
+  for pair in [(a, b), (b, a)] {
+    let (from, to) = pair
+    let value = sc.memo(() => {
+      runs += 1
+      let n = from.get()
+      if n > 0 {
+        to.set(n + 1)
+      }
+      n
+    })
+    sc.effect(() => value.get() |> ignore)
+  }
+  a.set(1)
+  graph.flush() |> ignore
+  assert_true(faults > 0)
+  assert_true(runs < 2000)
+  assert_eq(graph.pending_effects(), 0)
+}

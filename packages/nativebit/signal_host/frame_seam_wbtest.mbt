@@ -437,6 +437,46 @@ test "shutdown after Retry drops pending input and runs cleanup and teardown onc
 }
 
 ///|
+test "shutdown drops what still waits, for this window and the next" {
+  let sh = @engine.DeterministicMetricsShaper::new()
+  // Behind the shutdown in one queue.
+  let (mac, _, host) = list_host()
+  let d = host.driver()
+  assert_eq(mac.step(sh), 0)
+  let mut closed = None
+  let mut late = 0
+  d.scene().mark_dirty(@engine.dirty_paint)
+  let result = d.frame_ext(sh, submit=_ => {
+    d.push_app_input(d.root_scope(), () => closed = Some(mac.shutdown()))
+    |> ignore
+    d.push_app_input(d.root_scope(), () => late += 1) |> ignore
+    Retry
+  })
+  assert_true(result is Staged(Retry))
+  assert_eq(closed, Some(0))
+  assert_eq(late, 0)
+  // Left over by a turn that reached its limit.
+  let (mac, _, host) = list_host()
+  let d = host.driver()
+  assert_eq(mac.step(sh), 0)
+  let mut runs = 0
+  letrec again = () => {
+    runs += 1
+    if runs < 5000 {
+      d.push_app_input(d.root_scope(), again) |> ignore
+    }
+  }
+  again()
+  let before = runs
+  assert_true(d.pending_input() > 0)
+  assert_eq(mac.shutdown(), 0)
+  assert_eq(d.pending_input(), 0)
+  let (next, _, _) = reuse_driver_host(d, id=7U)
+  next.step(sh) |> ignore
+  assert_eq(runs, before)
+}
+
+///|
 test "SignalHost narrow API: has_close_guard, quit_ready, prepare_decision, ask_close, unaccepted_submits, last_unaccepted" {
   let shaper = @engine.DeterministicMetricsShaper::new()
 

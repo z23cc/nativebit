@@ -156,7 +156,7 @@ test "a fill loop installed during submit runs from the frame after" {
     try! assert_true(ext.loop_fill_phase(node, from=0, to=1, period_ms=100UL))
     Accepted
   })
-  assert_true(result is Staged(NeedFull))
+  assert_true(result is Staged(Accepted))
   assert_eq(faults.map(f => f.code), [ChangedInSubmit])
   assert_true(driver.needs_frame())
   assert_eq(stripe_shift(driver), 0)

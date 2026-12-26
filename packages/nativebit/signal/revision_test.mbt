@@ -369,6 +369,8 @@ test "a batch inside an effect does not start a nested drain" {
   assert_eq(order, ["owner", "child"])
 
   // A cycle through `batch` stays inside the round budget instead of spinning.
+  let faults = []
+  graph.on_fault(Some(fault => faults.push(fault.code)))
   let ping = owner.signal(0)
   let mut runs = 0
   owner.effect(() => {
@@ -380,6 +382,7 @@ test "a batch inside an effect does not start a nested drain" {
   })
   graph.flush() |> ignore
   assert_true(runs <= 130)
+  assert_eq(faults, [EffectNeverEnds])
   owner.dispose()
   assert_eq(graph.live_subscriptions(), 0)
 }

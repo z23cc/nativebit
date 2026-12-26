@@ -93,20 +93,22 @@ test "disposing an extended session after Retry drops input and tears the extens
   assert_true(ext.last_accepted() is Some(_))
   d.scene().mark_dirty(@engine.dirty_paint)
   let mut queued = 0
+  let mut late = 0
   d.set_frame_time_ns(2_000UL)
   assert_true(
     d.frame_ext(@engine.DeterministicMetricsShaper::new(), submit=_ => {
       d.push_app_input(d.root_scope(), () => ext_session_teardown(d)) |> ignore
       d.push_pointer(10.0, 10.0, Down, now_ns=3_000UL, seq_id=1U)
+      d.push_app_input(d.root_scope(), () => late += 1) |> ignore
       queued = d.pending_input()
       Retry
     })
     is Staged(Retry),
   )
-  assert_eq(queued, 2)
+  assert_eq(queued, 3)
   assert_false(d.is_in_frame())
   assert_true(d.frame_ext_hook() is None)
   assert_true(ext.last_accepted() is None)
-  assert_eq(d.discard_pending_input(), 0)
+  assert_eq(late, 0)
   assert_false(d.needs_frame() && d.ext_needs_frame())
 }

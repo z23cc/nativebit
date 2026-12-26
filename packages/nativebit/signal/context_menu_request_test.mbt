@@ -54,7 +54,11 @@ test "on_context_menu keeps its two-argument form and also records the seq" {
 test "on_context_menu_with_seq can register immediately after a refusal" {
   let (d, main) = layered()
   assert_true(lframe(d, submit=_ => Retry) is Staged(Retry))
-  assert_true(d.on_context_menu_with_seq(main, (_, _, _) => ()))
+  let hits = []
+  assert_true(d.on_context_menu_with_seq(main, (_, _, seq) => hits.push(seq)))
+  assert_true(lframe(d) is Staged(Accepted))
+  d.push_pointer(20.0, 30.0, Down, button=Secondary, seq_id=42U)
+  assert_eq(hits, [42U])
 }
 
 ///|

@@ -34,7 +34,8 @@ def build_wasm():
     (ROOT / output).parent.mkdir(parents=True, exist_ok=True)
     # Closed world: JS sees numbers, strings and functions, never a GC type, so types can be
     # refined and calls resolved. wasm-opt rejects the module if a type does reach the host.
-    run("moon-wasm-opt", linked, "--closed-world", "-Os", "--converge",
+    # GUFA follows values across calls, including the frame hooks reached through GC references.
+    run("moon-wasm-opt", linked, "--closed-world", "-Os", "--gufa", "--converge",
         "--enable-gc", "--enable-reference-types", "--enable-multivalue",
         "--enable-bulk-memory", "--enable-sign-ext", "--enable-nontrapping-float-to-int",
         "-o", output)

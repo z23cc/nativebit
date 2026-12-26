@@ -271,12 +271,12 @@ pub(all) struct Affine2D {
    - **关键提交门禁**：只要存在任一 `Running` 或 `TerminalAwaitingAccept` 通道，必须调用 `self.scene.mark_dirty(@engine.dirty_paint)`（彻底根除第 $k+1$ 帧因 `dirty == 0` 停顿活锁！）。
 5. **空闲早退检查**：`if (dirty & (dirty_paint | dirty_scroll)) == 0U { return None }`。
 6. **只读呈现态 IME 光标物化**：若 `self.ime_owner.is_present()`，重新基于最终存活的 `ime_owner`、其内部 `text_slot`、当前 `shaped`、逻辑文本锚点 `text_anchor` 与字形局部光标 `local_caret`，计算 `M(text_anchor) + local_caret.origin`（保持 `1.0x` 宽高）并按呈现态祖先裁剪重算 `cg.visible`。
-7. **编码与提交**：若 `scene.needs_presented_encode()` 为真则调用 `scene.encode_presented(...)`，否则调用原零改动 `scene.encode(...)` → `submit(pkt)`。
+7. **编码与提交**　若 `scene.needs_presented_encode()` 为真则调用 `scene.encode_presented(...)`，否则调用 `scene.encode(...)`。驱动在调用 `submit(pkt)` 前保存与编码包对应的候选帧，包括命中表、图层、变换和快捷键绑定。
 8. **提交后单次原子结算**：
    - **`Accepted`**：
      1. 提升 `accepted_actions = pending_actions`、`last_accepted_packet = Some(pkt_snapshot)`；
-     2. **先**提交弹簧状态 `scene.commit_springs_accepted()`：无条件将 `candidate_local_xforms` 提升到 `accepted_local_xforms`（即使为空也清空旧变换！），仅退休 `submitted_terminal_keys` 中仍处于 `TerminalAwaitingAccept` 的通道，重建 `accepted_animating_xform_ids`；
-     3. **单次发布命中与悬停**：调用 `scene.on_submit_result_presented(Accepted, ...)`（或无 layer_stack 且无变换/弹簧时走原 `on_submit_result`），确保在最终层过滤 + `accepted_local_xforms` 下**恰好发布 1 次** `accepted_hits`、`accepted_layers` 与 `accepted_keymap`，再经 `refresh_hover_presented()` 执行**恰好 1 次**带准入区锁存的悬停刷新（若产生新悬停目标，仅保留 `dirty_paint` 留待下帧触发弹簧）；
+     2. 驱动调用 `scene.accept_frame(frame)`，以候选帧的变换表替换旧表，即使新表为空也会清空旧变换。只退休本帧 `submitted_terminal_keys` 中仍处于 `TerminalAwaitingAccept` 的通道，并发布本帧的 `accepted_animating_xform_ids`。
+     3. 同一次接受发布编码时准备的命中表、图层和快捷键绑定，随后刷新一次悬停。提交期间产生的改动保留到下一帧。
      4. 发布 `sync_ime_geometry`（比较 `(session, utf16, rect_pt, visible)`，支持仅可见性变化同步）；
      5. **`Exiting` 层 `on_exit_done` 精确一次单帧单派发**：按稳定层序扫描 `accepted_layers` 中带 `layer_flag_exiting` 的层；仅当其物理子树（`is_slot_in_subtree(ch.id.idx, layer.id.idx)`）下剩余 `Running`/`TerminalAwaitingAccept` 通道数为 `0`（逻辑子菜单各层独立判定自身物理子树）、`!exit_done_dispatched[layer_pk]` **且 `accepted_actions.dispatch_overlay_exit_done(scope, slot)` 返回 `Some(msg)`** 时，置 `exit_done_dispatched[layer_pk] = true`、调用 `dispatch_msg(msg)` 并**立即结束本帧退出派发**（若前层回调为 `None` 则跳过继续扫描，绝不饿死后续带回调的退出层；每 `Accepted` 帧至多实际派发 1 条退出完成消息，`dispatch_msg` 保证 `dirty_view` 与下一帧重算，彻底消除跨层脏状态竞态）。
    - **`Retry` / `NeedFull` / `NeedReshape`**：

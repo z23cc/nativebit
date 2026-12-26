@@ -40,8 +40,6 @@ priv struct Studio {
   mut find_open : Bool
   /// The frame work of the mounted window: background polling and post-layout reveals.
   mut work : @signal_work.FrameWork?
-  /// A checkpoint written while the write gate was closed, not shown yet.
-  mut checkpoint_unseen : Bool
   commands : @signal.Signal[@widgets.CommandPaletteModel]
   picker : @signal.Signal[@widgets.CommandPaletteModel]
   /// The document whose editor is mounted, and its document field.
@@ -109,7 +107,6 @@ fn Studio::new(
     focus_editor: false,
     find_open: false,
     work: None,
-    checkpoint_unseen: false,
     commands: owner.signal(@widgets.CommandPaletteModel::closed()),
     picker: owner.signal(@widgets.CommandPaletteModel::closed()),
     mounted: None,

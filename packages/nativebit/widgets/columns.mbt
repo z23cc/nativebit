@@ -149,9 +149,7 @@ pub fn Ui::text_columns(
   )
   let mut last = None
   let after_layout = (shaper : &@engine.TextLayoutPort) => {
-    guard !sc.graph().is_write_gate_closed() &&
-      driver.scene().layout_rect(node.id()) is Some(rect) &&
-      rect.w > 0 else {
+    guard driver.scene().layout_rect(node.id()) is Some(rect) && rect.w > 0 else {
       return false
     }
     let current = (rect.w, shaper.font_epoch())

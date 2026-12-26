@@ -123,9 +123,7 @@ fn SceneDriver::mark_window_region(
   node : NodeHandle,
   region : WindowRegion,
 ) -> Bool {
-  guard self.owns_node(node) &&
-    !node.scope().is_disposed() &&
-    !self.graph.is_write_gate_closed() else {
+  guard self.owns_node(node) && !node.scope().is_disposed() else {
     return false
   }
   let ids = match self.window_regions {

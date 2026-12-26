@@ -261,10 +261,6 @@ fn Smoke::turn(self : Smoke, s : Studio) -> Bool {
     self.check(false, "timed out in phase \{self.phase}") |> ignore
     return true
   }
-  // Program edits are refused while a frame is in flight; try again next turn.
-  if s.driver.graph().is_write_gate_closed() {
-    return false
-  }
   if self.phase == 0 && s.rows.search_by(r => r.path == "demo.mbt") is Some(i) {
     s.send(Files(Activate(i), Some("demo.mbt")))
     guard self.check(s.path == "demo.mbt", "demo.mbt did not open") else {
@@ -343,12 +339,10 @@ fn Studio::background(
     let files_changed = service.pump(s.tree)
     let search_changed = s.pump_search()
     let due = s.recovery.due
-    let flushed = due != 0UL && @host.host_now_ns() >= due
-    if flushed {
+    let checkpoint = due != 0UL && @host.host_now_ns() >= due
+    if checkpoint {
       ignore(s.flush_recovery())
     }
-    let checkpoint = flushed || s.checkpoint_unseen
-    s.checkpoint_unseen = false
     let dirty = shell.poll(s.dock.peek().content_bounds("Terminal", s.bounds())) catch {
       err => {
         shell.status = @debug.to_string(err)
@@ -368,7 +362,6 @@ fn Studio::background(
   let ready = () => {
     self.search.active() ||
     self.recovery.due != 0UL ||
-    self.checkpoint_unseen ||
     service.active() ||
     shell.stream.active() ||
     smoke
@@ -460,7 +453,6 @@ fn run(smoke : Bool) -> Unit raise {
       state.exit_ready
     },
     on_turn=mac => {
-      state.checkpoint_held()
       if state.exit_ready || (smoke && probe.turn(state)) {
         mac.request_exit()
       }

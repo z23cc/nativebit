@@ -111,7 +111,7 @@ pub(all) struct TextCaret {
 
 ///|
 /// Makes a node of this window a field whose text `target` keeps. The field goes with the node.
-/// `false` when the node is gone or of another window, or while a frame is in flight.
+/// `false` when the node is gone or of another window.
 pub fn SceneDriver::adopt_text_target(
   self : SceneDriver,
   node : NodeHandle,
@@ -119,9 +119,7 @@ pub fn SceneDriver::adopt_text_target(
   target : TextTarget,
 ) -> Bool {
   let scene = self.scene
-  guard !self.graph.is_write_gate_closed() && self.owns_node(node) else {
-    return false
-  }
+  guard self.owns_node(node) else { return false }
   scene.set_control_flags(
     node.id(),
     scene.declared_control_flags(node.id()) |

@@ -287,8 +287,6 @@ struct SignalHost {
   mut published_drag : (UInt32, Array[@nb.Rect])?
   /// Window `metrics_gen` observed on the last same-generation `Accepted` frame.
   mut accepted_metrics_gen : UInt32
-  /// Window `metrics_gen` frozen when the current in-flight frame was first staged.
-  mut staged_metrics_gen : UInt32?
   /// Input not applied yet, in arrival order: from the first app decision that waits for the
   /// input ahead of it (`decision_ready`) to the newest item.
   pending : Array[Pending]
@@ -335,9 +333,10 @@ const AX_REFUSAL_BACKOFF_NS : UInt64 = 500_000_000UL
 /// `request_exit`. `on_toolbar_action` gets the item index of a `ToolbarAction` this window sent.
 ///
 /// Both run after every input ahead of them (rule H): the keys and pointer events the driver
-/// applied, and the actions they produced, already dispatched to the bundle. While earlier input
-/// still waits for a frame in flight, the decision and everything after it wait in arrival order;
-/// `step` takes them up once the frame settled. After an accepted close nothing else runs.
+/// applied, and the actions they produced, already dispatched to the bundle. When they arrive inside
+/// a frame or a callback, which a window that runs a message loop of its own can do, the decision
+/// and everything after it wait in arrival order; `step` takes them up at its end. After an
+/// accepted close nothing else runs.
 pub fn SignalHost::new(
   host : @runtime_abi.RuntimeHost,
   window : &SignalWindowPort,
@@ -450,7 +449,6 @@ pub fn SignalHost::new(
     published_resize: None,
     published_drag: None,
     accepted_metrics_gen: 0U,
-    staged_metrics_gen: None,
     pending: [],
     shut_down: false,
     backdrop: None,
@@ -484,12 +482,12 @@ pub fn SignalHost::request_exit(self : SignalHost) -> Unit {
 }
 
 ///|
-/// Whether an app callback may run now, after all input ahead of it: nothing waits for a frame
-/// in flight. Then it brings the bundle up to date with that input first: commands, the actions
-/// the input produced (form edits included) and the platform actions they left.
+/// Whether an app callback may run now, after all input ahead of it: no frame is on the stack and
+/// no input waits. Then it brings the bundle up to date with that input first: commands, the
+/// actions the input produced (form edits included) and the platform actions they left.
 fn SignalHost::decision_ready(self : SignalHost) -> Bool {
   let d = self.host.driver()
-  if d.graph().is_write_gate_closed() || d.pending_input() > 0 {
+  if d.is_in_frame() || d.pending_input() > 0 {
     return false
   }
   self.bring_up_to_date() |> ignore
@@ -521,22 +519,20 @@ pub fn SignalHost::has_close_guard(self : SignalHost) -> Bool {
 }
 
 ///|
-/// Whether an app decision could be made now, with no side effect: no frame in flight, no input
-/// waiting for one, and nothing queued in this host ahead of it.
+/// Whether an app decision could be made now, with no side effect: no frame on the stack, no input
+/// waiting, and nothing queued in this host ahead of it.
 pub fn SignalHost::quit_ready(self : SignalHost) -> Bool {
   let d = self.host.driver()
-  !d.graph().is_write_gate_closed() &&
-  d.pending_input() == 0 &&
-  self.pending.is_empty()
+  !d.is_in_frame() && d.pending_input() == 0 && self.pending.is_empty()
 }
 
 ///|
 /// Brings the bundle up to date before a group asks this window about a quit, as a close
 /// decision does (`SignalHost::new`): commands, the actions input produced (form edits included)
 /// and the platform actions they left. Returns the `dispatch` error, `0` when none, and
-/// `@runtime_abi.ERR_WRITE_GATE_CLOSED` without doing anything unless `quit_ready`.
+/// `@runtime_abi.ERR_REENTRANCY` without doing anything unless `quit_ready`.
 pub fn SignalHost::prepare_decision(self : SignalHost) -> Int32 {
-  guard self.quit_ready() else { return @runtime_abi.ERR_WRITE_GATE_CLOSED }
+  guard self.quit_ready() else { return @runtime_abi.ERR_REENTRANCY }
   self.bring_up_to_date()
 }
 
@@ -577,8 +573,7 @@ pub fn SignalHost::set_backdrop_sync(
 }
 
 ///|
-/// Submits the staged packet. A `Retry` resend sends the same frozen packet: the driver keeps it
-/// until the frame settles.
+/// Submits the staged packet.
 fn SignalHost::submit(
   self : SignalHost,
   bytes : FixedArray[Byte],
@@ -708,8 +703,7 @@ pub fn SignalHost::set_menu(
 }
 
 ///|
-/// Presents a native context popup menu at a safe turn point (outside any frame in flight),
-/// cancelling active pointer capture first. Never assumes a `ContextMenuDismissed` event.
+/// Presents a native context popup menu at a safe turn point (outside any frame), cancelling active pointer capture first. Never assumes a `ContextMenuDismissed` event.
 pub fn SignalHost::popup_context_menu(
   self : SignalHost,
   bytes : FixedArray[Byte],
@@ -717,8 +711,7 @@ pub fn SignalHost::popup_context_menu(
   x_pt : Float,
   y_pt : Float,
 ) -> Bool {
-  guard !self.exit_requested &&
-    !self.host.driver().graph().is_write_gate_closed() else {
+  guard !self.exit_requested && !self.host.driver().is_in_frame() else {
     return false
   }
   self.host.driver().cancel_pointer_capture() |> ignore
@@ -793,7 +786,7 @@ fn SignalHost::allow_close(self : SignalHost) -> Bool {
 }
 
 ///|
-/// Applies queued input in order until a decision has to wait for a frame in flight.
+/// Applies queued input in order until a decision has to wait for a frame to end.
 fn SignalHost::drain_pending(self : SignalHost) -> Unit {
   while !self.pending.is_empty() {
     let waits = match self.pending[0] {
@@ -836,44 +829,10 @@ fn SignalHost::drain_pending(self : SignalHost) -> Unit {
           false
         }
     }
-    if waits && !self.retire_before_queued_hide() {
+    if waits {
       return
     }
   }
-}
-
-///|
-/// The decision at the head of the queue waits for the frame in flight, and a hide queued
-/// behind it would retire that frame (`SceneDriver::set_occluded`): waiting would never end.
-/// When the window is hidden by the last visibility signal queued, the frame is retired now;
-/// the hide itself still applies in its turn, so the decision sees the window as it was.
-fn SignalHost::retire_before_queued_hide(self : SignalHost) -> Bool {
-  let d = self.host.driver()
-  if d.phase() is InFlight && self.hide_queued() && d.retire_in_flight() {
-    self.staged_metrics_gen = None
-    true
-  } else {
-    false
-  }
-}
-
-///|
-/// Whether the last visibility signal queued hides the window.
-fn SignalHost::hide_queued(self : SignalHost) -> Bool {
-  for i = self.pending.length() - 1; i >= 0; i = i - 1 {
-    let events = match self.pending[i] {
-      Item(Events(_, events)) | Rest(events) => events
-      _ => continue
-    }
-    for j = events.length() - 1; j >= 0; j = j - 1 {
-      match events[j] {
-        Signal(_, _, WindowOccluded) => return true
-        Signal(_, _, WindowExposed) => return false
-        _ => ()
-      }
-    }
-  }
-  false
 }
 
 ///|
@@ -1114,8 +1073,8 @@ fn SignalHost::ax_wait_ns(self : SignalHost, now : UInt64) -> UInt64? {
 
 ///|
 /// Hands the window the AX tree of the last accepted frame when it is owed
-/// one (`ax_wait_ns`). A `Retry` or a failed submit keeps the window's tree
-/// as it was. The window is marked in sync only once it took a packet; a
+/// one (`ax_wait_ns`). A submit the window did not accept keeps its tree as it
+/// was. The window is marked in sync only once it took a packet; a
 /// refusal backs off 500 ms and an unencodable tree (a frame on its way)
 /// 100 ms, so neither spins the loop.
 fn SignalHost::sync_ax(self : SignalHost, code : Int32) -> Unit {
@@ -1159,8 +1118,8 @@ fn SignalHost::sync_ax(self : SignalHost, code : Int32) -> Unit {
 ///|
 /// Feeds one dispatch batch through the host in order: window events, the
 /// quit request, toolbar presses and assistive-technology actions, which name
-/// nodes by NBAX `packed_id`. An app decision that has to wait for a frame in
-/// flight keeps itself and everything after it queued (`SignalHost::new`).
+/// nodes by NBAX `packed_id`. An app decision that arrives inside a frame
+/// keeps itself and everything after it queued (`SignalHost::new`).
 /// Returns the barrier serial the caller acknowledges once the batch is
 /// processed.
 ///
@@ -1209,11 +1168,10 @@ fn SignalHost::sync_file_drop(self : SignalHost) -> Unit {
 }
 
 ///|
-/// Ends the run: drops the input no longer delivered and retires a frame in flight, so the
-/// write gate is open and every cleanup of the teardown runs now, even behind a `Retry`. Then
-/// it stops taking drops, closes the window's file session (no file event reaches the app from
-/// it any more, pending dialogs are cancelled and the port is released), removes the frame
-/// extension, gives the surfaces of its pictures back and closes the host. Call it while the window and its context are still alive; the
+/// Ends the run: drops the input no longer delivered, stops taking drops, closes the window's file
+/// session (no file event reaches the app from it any more, pending dialogs are cancelled and the
+/// port is released), removes the frame extension, gives the surfaces of its pictures back and
+/// closes the host. Call it between steps, while the window and its context are still alive; the
 /// driver may then drive a new window. Only the first call does anything; later ones return `0`.
 pub fn SignalHost::shutdown(self : SignalHost) -> Int32 {
   guard !self.shut_down else { return 0 }
@@ -1221,8 +1179,6 @@ pub fn SignalHost::shutdown(self : SignalHost) -> Int32 {
   self.exit_requested = true
   let d = self.host.driver()
   d.discard_pending_input() |> ignore
-  d.retire_in_flight(replay_input=false) |> ignore
-  self.staged_metrics_gen = None
   d.take_context_menu_request() |> ignore
   d.set_frame_ext(None) |> ignore
   d.set_surface_host(None)
@@ -1233,9 +1189,7 @@ pub fn SignalHost::shutdown(self : SignalHost) -> Int32 {
   d.set_data_writer(None)
   d.detach_window(self.files) |> ignore
   d.set_drag_writer(None)
-  let rc = self.host.close()
-  d.graph().drain_deferred() |> ignore
-  rc
+  self.host.close()
 }
 
 ///|
@@ -1258,7 +1212,7 @@ pub fn SignalHost::handle_events(
 
 ///|
 /// Feeds `events` in order; `fresh` starts a new input batch. Stops at a close request that has
-/// to wait for a frame in flight and returns the events from it on.
+/// to wait for a frame to end and returns the events from it on.
 fn SignalHost::feed_events(
   self : SignalHost,
   events : Array[@engine.HostEvent],
@@ -1344,10 +1298,7 @@ fn SignalHost::feed_events(
               self.viewport_seq = self.viewport_seq + 1U
               self.window_dirty = true
             }
-          WindowOccluded => {
-            d.set_occluded(true)
-            self.staged_metrics_gen = None
-          }
+          WindowOccluded => d.set_occluded(true)
           WindowExposed => {
             d.set_occluded(false)
             self.window_dirty = true
@@ -1381,7 +1332,7 @@ fn SignalHost::apply_platform_actions(self : SignalHost) -> Unit {
 
 ///|
 /// A cut or copy reaches the system clipboard before the next batch's paste
-/// reads it, even when it ran behind a frame in flight.
+/// reads it, even when it waited for a frame to end.
 fn SignalHost::write_clipboard(self : SignalHost) -> Unit {
   for clip in self.host.driver().take_clipboard_writes() {
     if clip.html.is_empty() {
@@ -1451,11 +1402,9 @@ pub(all) struct StepReport {
 ///|
 /// One frame step: mount if needed, dispatch the actions resolved from the
 /// last accepted frame, let the bundle drain, sync the IME model, then flush
-/// and submit. While a `Retry` holds the frame in flight, dispatch and drain
-/// wait (the host defers them) and only the packet is resent. Returns the
-/// submit code of the frame (`0` accepted, `1` retry, `2`+ other results),
-/// `-1` when re-entered, `-2` when nothing was staged, or the error of a
-/// failed `mount`.
+/// and submit. Returns the submit code of the frame (`0` accepted, `1` retry,
+/// `2`+ other results), `-1` when re-entered, `-2` when nothing was staged, or
+/// the error of a failed `mount`.
 pub fn[T : @engine.TextLayoutPort] SignalHost::step(
   self : SignalHost,
   shaper : T,
@@ -1465,8 +1414,8 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step(
 
 ///|
 /// `step`, reporting what it did. While the window is hidden the driver
-/// sends nothing, a `Retry` resend included, and still runs commands and
-/// streams (`SceneDriver::is_occluded`).
+/// sends nothing, and still runs commands and streams
+/// (`SceneDriver::is_occluded`).
 pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(
   self : SignalHost,
   shaper : T,
@@ -1514,21 +1463,12 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(
     scale=self.scale,
   )
   let code = match outcome {
-    Frame(frame_res, Some(Accepted)) => {
+    Frame(Staged(Accepted)) => {
       self.accepted_frames = self.accepted_frames + 1
       let gen_after = self.window.metrics_gen()
-      match frame_res {
-        Staged(_) =>
-          if gen_before == gen_after {
-            self.accepted_metrics_gen = gen_after
-          }
-        HeldForRetry =>
-          if self.staged_metrics_gen == Some(gen_after) {
-            self.accepted_metrics_gen = gen_after
-          }
-        _ => ()
+      if gen_before == gen_after {
+        self.accepted_metrics_gen = gen_after
       }
-      self.staged_metrics_gen = None
       if gen_after == self.accepted_metrics_gen {
         self.publish_drag_regions(gen_after)
       }
@@ -1541,29 +1481,15 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(
       }
       0
     }
-    Frame(Staged(_), Some(Retry)) => {
-      self.staged_metrics_gen = Some(gen_before)
-      1
-    }
-    Frame(HeldForRetry, Some(Retry)) => 1
-    Frame(_, Some(Retry)) => 1
-    Frame(_, Some(_)) => {
-      self.staged_metrics_gen = None
-      2
-    }
-    Frame(_, None) => {
-      self.staged_metrics_gen = None
-      -2
-    }
-    Refused(c) => {
-      self.staged_metrics_gen = None
-      c
-    }
+    Frame(Staged(Retry)) => 1
+    Frame(Staged(_)) => 2
+    Frame(_) => -2
+    Refused(c) => c
   }
   if error == 0 {
     error = match outcome {
       Refused(c) => c
-      Frame(EncodeFailed, _) => -2
+      Frame(EncodeFailed) => -2
       _ => 0
     }
   }
@@ -1580,8 +1506,8 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(
   self.in_step = false
   self.drain_context_menu()
   let submitted = match outcome {
-    Frame(_, r) => r
-    Refused(_) => None
+    Frame(Staged(r)) => Some(r)
+    _ => None
   }
   match submitted {
     Some(Accepted) => self.unaccepted = 0

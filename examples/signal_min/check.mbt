@@ -348,8 +348,8 @@ let max_retries : Int32 = 300
 
 ///|
 /// Steps until no frame is wanted. A `Retry` (the window had no drawable yet) is the host's
-/// backpressure, not a failure: as in `run_signal`, the host waits through `idle` and the same
-/// frame is sent again until it is accepted.
+/// backpressure, not a failure: as in `run_signal`, the host waits through `idle` and the frame is
+/// drawn again until one is accepted.
 fn[T : @engine.TextLayoutPort] settle(
   sig : @signal_host.SignalHost,
   shaper : T,

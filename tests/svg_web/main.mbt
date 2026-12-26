@@ -63,16 +63,7 @@ pub fn show(name : String, file : String, side : Int32) -> Unit {
 #export_name("step")
 pub fn step(ms : Int32) -> Int32 {
   driver.set_frame_time(ms.to_uint64())
-  if driver.begin_frame_ext(
-      2000.0,
-      2000.0,
-      1.0,
-      @nb.Color::rgb(0, 0, 0),
-      shaper,
-    )
-    is Staged(_) {
-    driver.on_submit_result_ext(Accepted)
-  }
+  driver.frame_ext(shaper, viewport_w=2000.0, viewport_h=2000.0) |> ignore
   match status() {
     _ if driver.ext_needs_frame() || driver.needs_frame() => 0
     Loading(_) => 0

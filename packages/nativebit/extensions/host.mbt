@@ -33,10 +33,7 @@ pub fn[A] ExtensionHost::install(
   panels~ : Array[@dock.Panel] = [],
   activate~ : (@signal.Scope) -> Unit = _ => (),
 ) -> Bool {
-  guard id != "" &&
-    !self.installed.contains(id) &&
-    !self.owner.is_disposed() &&
-    !self.owner.graph().is_write_gate_closed() else {
+  guard id != "" && !self.installed.contains(id) && !self.owner.is_disposed() else {
     return false
   }
   // A rollback after publishing commands would wake readers of items(),
@@ -63,7 +60,6 @@ pub fn[A] ExtensionHost::uninstall(
   id : String,
 ) -> Bool {
   guard !self.owner.is_disposed() &&
-    !self.owner.graph().is_write_gate_closed() &&
     self.installed.get(id) is Some(sc) &&
     !sc.is_disposed() else {
     return false

@@ -174,8 +174,8 @@ struct ImageCache {
   /// The windows that use the cache now, each by the mark of its desk. Any of
   /// them can create, write and release its surfaces.
   windows : Array[(Ref[Bool], SurfaceHost)]
-  /// Surfaces nothing holds any more. A packet in flight may still name one, so
-  /// they go with the next frame.
+  /// Surfaces nothing holds any more. The packet the window shows may still name
+  /// one, so they go with the next frame.
   trash : Array[HeldSurface]
   mut clock : UInt64
 }
@@ -1443,8 +1443,7 @@ pub fn SceneDriver::bind_image(
     }
     // It reads the status, which holds the view.
     view.size = None
-    // A packet in flight may still name the surface.
-    self.graph.run_or_defer(() => view.leave())
+    view.leave()
     // Without a host no frame comes to let go of the cache.
     if desk.views.is_empty() && self.surface_host() is None {
       desk.settle(self) |> ignore

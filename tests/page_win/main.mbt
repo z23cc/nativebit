@@ -177,21 +177,21 @@ fn check() -> Unit raise {
     if !ack {
       d.scene().mark_dirty(@engine.dirty_paint)
     }
-    if d.begin_frame_ext(
-        Float::from_int(w) / s,
-        Float::from_int(h) / s,
-        s,
-        @nb.Color::rgb(30, 48, 74),
-        shaper,
-      )
-      is Staged(_) {
-      let r = match d.staged_ext_packet() {
-        Some({ base, sidecar: Some(extra), .. }) =>
-          win.submit_packet_ext(base, extra)
-        Some({ base, .. }) => win.submit_packet(base)
-        None => win.submit_packet(d.staged_packet().unwrap())
-      }
-      d.on_submit_result_ext(r)
+    let outcome = d.frame_ext(
+      shaper,
+      viewport_w=Float::from_int(w) / s,
+      viewport_h=Float::from_int(h) / s,
+      scale=s,
+      clear_color=@nb.Color::rgb(30, 48, 74),
+      submit=packet => {
+        match d.staged_ext_packet() {
+          Some({ base, sidecar: Some(extra), .. }) =>
+            win.submit_packet_ext(base, extra)
+          _ => win.submit_packet(packet)
+        }
+      },
+    )
+    if outcome is Staged(r) {
       assert_true(r is Accepted)
     }
   }

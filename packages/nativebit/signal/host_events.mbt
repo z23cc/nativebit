@@ -4,10 +4,8 @@
 /// appearance.
 
 ///|
-/// Rule I: three separate questions, each answered here.
+/// Rule I: two separate questions, each answered here.
 ///
-/// - Writable: the write gate is open, so no `Retry` holds a packet. Callbacks
-///   and stream delivery need it (I1).
 /// - Scheduled: frame tasks and inertia run only while the window is neither
 ///   hidden nor halted (`paused`); commands and streams run either way (I2).
 /// - Owed a packet: something the window shows changed (`restage_mask`), or the

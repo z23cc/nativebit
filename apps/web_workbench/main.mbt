@@ -120,12 +120,6 @@ pub fn nb_wb_needs_frame() -> Int32 {
 }
 
 ///|
-#export_name("nb_wb_input_settled")
-pub fn nb_wb_input_settled() -> Int32 {
-  entry.entry().input_settled()
-}
-
-///|
 #export_name("nb_wb_dispose")
 pub fn nb_wb_dispose() -> Int32 {
   entry.dispose()

@@ -269,7 +269,6 @@ pub fn VirtualListHandle::set_viewport_h(
   self : VirtualListHandle,
   viewport_h : Double,
 ) -> Bool {
-  guard !self.owner.graph().is_write_gate_closed() else { return false }
   guard self.scene.is_valid(self.list.id()) else { return false }
   guard viewport_h > 0.0 && not_nan_inf(viewport_h) else { return false }
   self.viewport_h = viewport_h
@@ -327,6 +326,9 @@ fn VirtualListHandle::apply_bucket(
   bucket : Int32,
 ) -> Bool {
   guard self.scene.is_valid(self.list.id()) else { return false }
+  // A flush asked for by `render_row` could change the rows this commit is about.
+  self.owner.graph().enter()
+  defer self.owner.graph().leave()
   // Normalize the bucket against the CURRENT row count first.
   //
   // `vl_check_spec` rejects a window whose bucket row span does not overlap the
@@ -443,9 +445,6 @@ fn VirtualListHandle::apply_bucket(
 /// stopped covering the viewport, which is why this loops instead of applying
 /// one bucket. It is bounded, and stops as soon as a commit changes nothing.
 pub fn VirtualListHandle::converge(self : VirtualListHandle) -> Int32 {
-  if self.owner.graph().is_write_gate_closed() {
-    return 0
-  }
   let mut passes = 0
   while passes < 4 {
     guard self.scene.virtual_list_needs_bucket(self.list.id()) is Some(target) else {
@@ -469,8 +468,6 @@ pub fn VirtualListHandle::reveal_row(
   self : VirtualListHandle,
   row_index : Int32,
 ) -> Bool {
-  // Scrolling a submitted tree would move rows the host has already encoded.
-  guard !self.owner.graph().is_write_gate_closed() else { return false }
   let moved = self.scene.reveal_virtual_list_row(self.list.id(), row_index)
   self.converge() |> ignore
   moved

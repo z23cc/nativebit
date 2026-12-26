@@ -43,15 +43,11 @@ pub fn WorkbenchExt::loop_fill_phase(
   period_ms~ : UInt64,
 ) -> Bool {
   guard self.can_move_fill(node) else { return false }
-  let scene = self.driver.scene
-  // Accepting a frame in flight would clear the paint dirt this leaves.
-  self.driver.graph.run_or_defer(() => {
-    scene.set_fill_motion(
-      node.id(),
-      Some({ from, to, period_ns: period_ms * 1_000_000UL, }),
-    )
-    |> ignore
-  })
+  self.driver.scene.set_fill_motion(
+    node.id(),
+    Some({ from, to, period_ns: period_ms * 1_000_000UL, }),
+  )
+  |> ignore
   true
 }
 

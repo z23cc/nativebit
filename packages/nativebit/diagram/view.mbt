@@ -476,7 +476,7 @@ fn Diagram::show(
     let shapes = texts.filter_map(text => scene.shaped_of(text.id()))
     guard shapes.length() == texts.length() else { return false }
     let now = shapes.map(s => (s.width_pt.to_double(), s.height_pt.to_double()))
-    if now != sizes && !ui.driver.graph().is_write_gate_closed() {
+    if now != sizes {
       sizes = now
       placed.set((self.place)(now) catch { _ => first })
     }

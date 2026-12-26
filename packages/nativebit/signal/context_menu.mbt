@@ -71,8 +71,8 @@ fn SceneDriver::ensure_context_hook(self : SceneDriver) -> ContextHook {
 /// Calls `handler` with the pointer position when a Secondary press lands on `node` or inside
 /// it and no nearer node takes it. The handler belongs to the node's `Scope` and, given an
 /// `owner`, to that scope too: whichever goes first takes the handler away (rule J2). A new
-/// registration on the node replaces this one. Refuses while a frame is in flight, for a node
-/// that is not alive or not in this scene, and for a disposed owner or one of another graph.
+/// registration on the node replaces this one. Refuses a node that is not alive or not in this
+/// scene, and a disposed owner or one of another graph.
 ///
 /// `accepts` is asked with the same position first. Where it says no, on a control inside that
 /// has its own use for the press say, the press goes on to the nodes around `node`.
@@ -102,9 +102,7 @@ pub fn SceneDriver::on_context_menu_with_seq(
   owner? : Scope,
   accepts? : (Float, Float) -> Bool,
 ) -> Bool {
-  guard !self.graph.is_write_gate_closed() && self.owns_node(node) else {
-    return false
-  }
+  guard self.owns_node(node) else { return false }
   if owner is Some(o) &&
     (o.is_disposed() || !physical_equal(o.graph(), self.graph)) {
     return false
@@ -146,7 +144,7 @@ pub fn SceneDriver::last_context_menu_seq(self : SceneDriver) -> UInt32 {
 
 ///|
 /// Stages an encoded `NBMN` context menu popup for the host to present at the next safe turn
-/// point (outside any frame in flight and after cancelling active pointer capture). When
+/// point (outside any frame and after cancelling active pointer capture). When
 /// `trigger_seq_id` is omitted, inherits `last_context_menu_seq()`. Replaces any earlier
 /// unconsumed request; refuses an empty payload.
 pub fn SceneDriver::request_context_menu(
@@ -167,16 +165,14 @@ pub fn SceneDriver::request_context_menu(
 }
 
 ///|
-/// Takes the pending native context menu popup request at a safe turn point (write gate open
+/// Takes the pending native context menu popup request at a safe turn point (outside a frame
 /// and not inside input consumption), cancelling active pointer capture first so the native
 /// menu tracking loop never leaves a stuck press or drag behind. Never assumes a
 /// `ContextMenuDismissed` event.
 pub fn SceneDriver::take_context_menu_request(
   self : SceneDriver,
 ) -> ContextMenuRequest? {
-  guard !self.graph.is_write_gate_closed() && !self.consuming else {
-    return None
-  }
+  guard !self.in_frame && !self.consuming else { return None }
   guard self.context_hook is Some(hook) && hook.pending_popup is Some(req) else {
     return None
   }
@@ -224,7 +220,7 @@ fn SceneDriver::open_context_menu(
   // The Cancel runs app code (a drag's handler) and the settle after it applies what that code
   // did; the handler runs only if its node, its registration and their fitness all survived.
   self.release_pointer()
-  self.settle(true) |> ignore
+  self.settle(true)
   guard handlers.get(pack_id(at)) is Some(now) &&
     physical_equal(now, b) &&
     scene.is_node_interactive_in_stack(at) &&
@@ -243,8 +239,8 @@ fn SceneDriver::open_context_menu(
 /// Ends the primary pointer's session with `Cancel` and drops hover and the engine's capture,
 /// as a host must before it shows a native popup menu that takes the pointer: the release of
 /// a press held meanwhile clicks nothing, an open drag hears `Cancel`, and a press sequence the
-/// layer stack was swallowing ends. Returns whether a press or drag was open. While a frame is
-/// in flight the same work waits in line with the other input and `false` is returned.
+/// layer stack was swallowing ends. Returns whether a press or drag was open. Inside a frame or a
+/// callback the same work waits in line with the other input and `false` is returned.
 pub fn SceneDriver::cancel_pointer_capture(self : SceneDriver) -> Bool {
   guard self.begin_consume(Deliver(() => self.apply_cancel_capture() |> ignore)) else {
     return false
@@ -260,7 +256,7 @@ fn SceneDriver::apply_cancel_capture(self : SceneDriver) -> Bool {
   let open = self.pointer is Some(_)
   self.release_pointer()
   // Hover moved: the tooltip pick is derived from it (rule A).
-  self.settle(true) |> ignore
+  self.settle(true)
   open
 }
 

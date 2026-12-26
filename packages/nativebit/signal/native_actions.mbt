@@ -402,8 +402,8 @@ fn SceneDriver::claim_for_native(self : SceneDriver, node : NodeHandle) -> Bool 
 /// `Scope` and goes away with it. `keys` adds chord bindings on the same node, `repeat` names the
 /// chords a held key may run again.
 ///
-/// Refuses a node the host has bound (`register_action`, `bind_keymap`), while a frame is in
-/// flight, and a node that is not alive.
+/// Refuses a node the host has bound (`register_action`, `bind_keymap`), and a node that is not
+/// alive.
 pub fn SceneDriver::on_action(
   self : SceneDriver,
   node : NodeHandle,
@@ -411,7 +411,6 @@ pub fn SceneDriver::on_action(
   keys? : () -> Array[(UInt32, () -> Unit)],
   repeat~ : (UInt32) -> Bool = _ => false,
 ) -> Bool {
-  guard !self.graph.is_write_gate_closed() else { return false }
   guard self.claim_for_native(node) else { return false }
   let h = self.native_hook()
   let k = pack_id(node.id())

@@ -129,7 +129,7 @@ test "desktop shared preferences preserve independent changes" {
 }
 
 ///|
-test "closing during Retry saves final input and merges fields restored to their original value" {
+test "closing after a refused frame saves input that arrived during it and merges fields restored to their original value" {
   with_preferences_fixture((_, _) => {
     for restore in [true, false] {
       assert_true(write_preferences(false, 232.0, 14))
@@ -147,19 +147,16 @@ test "closing during Retry saves final input and merges fields restored to their
       }
       key(@engine.vk_right)
       assert_eq(@app.sidebar_width(app.state()), 240.0F)
-      assert_true(
-        d.begin_frame(
-          1100.0,
-          740.0,
-          1.0,
-          @nb.Color::rgb(0, 0, 0),
-          @engine.DeterministicMetricsShaper::new(),
-        )
-        is Staged(_),
+      let refused = d.frame(
+        @engine.DeterministicMetricsShaper::new(),
+        viewport_w=1100.0,
+        viewport_h=740.0,
+        submit=_ => {
+          key(if restore { @engine.vk_left } else { @engine.vk_home })
+          Retry
+        },
       )
-      d.on_submit_result(Retry)
-      key(if restore { @engine.vk_left } else { @engine.vk_home })
-      assert_eq(d.pending_input(), 1)
+      assert_true(refused is Staged(Retry))
       assert_true(write_preferences(true, 290.0, 16))
       assert_true(d.detach_window(d.window_serial()))
       assert_eq(app.host().close(), 0)

@@ -326,7 +326,7 @@ fn Ui::rich_link(
     place(first, head, x, y)
     let mut grew = false
     for i in 1..<rects.length() {
-      if more.length() < i && !graph.is_write_gate_closed() {
+      if more.length() < i {
         let box = stretch()
         first.append(box) |> ignore
         driver.mark_link(box) |> ignore

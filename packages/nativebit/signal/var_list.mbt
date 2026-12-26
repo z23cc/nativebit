@@ -372,9 +372,7 @@ pub fn VarListHandle::set_viewport_h(
   self : VarListHandle,
   viewport_h : Double,
 ) -> Bool {
-  guard !self.owner.graph().is_write_gate_closed() && self.is_live() else {
-    return false
-  }
+  guard self.is_live() else { return false }
   guard viewport_h > 0.0 && not_nan_inf(viewport_h) else { return false }
   // Asked before the bottom moves away from the offset, which would read as the user's scroll.
   let at_bottom = self.anchor_mode is BottomAnchor &&
@@ -403,9 +401,7 @@ pub fn VarListHandle::active_row(self : VarListHandle) -> Int32 {
 /// below. Rows not yet measured are revealed again once they are.
 pub fn VarListHandle::set_active_row(self : VarListHandle, row : Int32) -> Bool {
   let n = self.index.len()
-  guard n > 0 && !self.owner.graph().is_write_gate_closed() else {
-    return false
-  }
+  guard n > 0 else { return false }
   let r = row.clamp(min=0, max=n - 1)
   self.active_row = r
   let sy = self.scroll_y()
@@ -816,6 +812,9 @@ fn VarListHandle::mount_window(
     return false
   }
   let graph = self.owner.graph()
+  // A flush asked for by `render_row` could change the rows this window is about.
+  graph.enter()
+  defer graph.leave()
   let ids : Array[@engine.StableId] = []
   for row = s; row < e; row = row + 1 {
     match self.rows.get(row) {

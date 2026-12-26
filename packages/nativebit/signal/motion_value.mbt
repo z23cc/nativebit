@@ -147,9 +147,6 @@ fn WorkbenchExt::motion_book(self : WorkbenchExt) -> MotionBook {
         }
       },
       on_submit=res => {
-        if res is Retry {
-          return
-        }
         guard res is Accepted else {
           book.wake = true
           return

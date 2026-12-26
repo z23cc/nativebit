@@ -76,8 +76,8 @@ fn[T : @engine.TextLayoutPort] win_frame(
       clear_color~,
     )
   match outcome {
-    Frame(_, r) => r
-    Refused(_) => None
+    Frame(Staged(r)) => Some(r)
+    _ => None
   }
 }
 

@@ -68,8 +68,8 @@ pub fn[T : @engine.TextLayoutPort] wb_ext_frame(
     scale~,
   )
   match out {
-    Frame(_, r) => r
-    Refused(_) => None
+    Frame(Staged(r)) => Some(r)
+    _ => None
   }
 }
 

@@ -208,18 +208,14 @@ pub fn SceneDriver::layer_scope(self : SceneDriver, owner : Scope) -> Scope? {
 ///|
 /// Mounts the layered root: a private stack root whose first child is `main`, which is
 /// returned and becomes `root()`. Layers declared with `show_layer`, `tooltip` and
-/// `dialog` stack above it. Refused while a frame is in flight or once a root exists.
+/// `dialog` stack above it. Refused once a root exists.
 pub fn SceneDriver::mount_layered_root(
   self : SceneDriver,
   key : UInt64,
   layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
   focus_scope_flags~ : UInt32 = 0U,
 ) -> NodeHandle? {
-  guard !self.graph.is_write_gate_closed() &&
-    self.root is None &&
-    self.layer_ctl is None else {
-    return None
-  }
+  guard self.root is None && self.layer_ctl is None else { return None }
   self
   .install_layer_stack(self.root_scope.child(), key, layout, focus_scope_flags)
   .map(ctl => ctl.main)
@@ -229,8 +225,8 @@ pub fn SceneDriver::mount_layered_root(
 /// `mount_layered_root`, but the stack belongs to `owner`, as `mount_root_in`'s root does, and it
 /// replaces whatever root is mounted: what a host that mounts and disposes an application many
 /// times needs. Disposing `owner` takes the stack down by the whole-stack `retire` before any of
-/// its nodes go; a later root is never touched by it. Refused while a frame is in flight, for a
-/// disposed scope or one of another graph, and for a scope inside the stack being replaced.
+/// its nodes go; a later root is never touched by it. Refused for a disposed scope or one of
+/// another graph, and for a scope inside the stack being replaced.
 pub fn SceneDriver::mount_layered_root_in(
   self : SceneDriver,
   owner : Scope,
@@ -238,7 +234,6 @@ pub fn SceneDriver::mount_layered_root_in(
   layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
   focus_scope_flags~ : UInt32 = 0U,
 ) -> NodeHandle? {
-  guard !self.graph.is_write_gate_closed() else { return None }
   guard !owner.is_disposed() && physical_equal(owner.graph(), self.graph) else {
     return None
   }
@@ -329,9 +324,8 @@ fn SceneDriver::install_layer_stack(
 ///|
 /// Declares a layer owned by `owner`: open while `when()` holds, built by `build` into a
 /// content node each time it opens. Returns `false` (and declares nothing) without a
-/// layered root, for a scope this driver does not own, while a frame is in flight, for
-/// key `0`, or for a key another live declaration uses. For an exit phase, supply
-/// `exit_target` to wait only for that node's springs. It is read once after each build.
+/// layered root, for a scope this driver does not own, for key `0`, or for a key another
+/// live declaration uses. For an exit phase, supply `exit_target` to wait only for that node's springs. It is read once after each build.
 /// While `owner` is not shown (`Scope::show_while`) the layer is taken down without an exit or a
 /// callback, and built again when it is, if `when()` still holds.
 pub fn SceneDriver::show_layer(
@@ -385,9 +379,7 @@ fn LayerCtl::add_row(
   exit_target? : () -> @engine.StableId,
 ) -> Bool {
   let d = self.driver
-  guard !d.graph.is_write_gate_closed() && d.owns_scope(owner) else {
-    return false
-  }
+  guard d.owns_scope(owner) else { return false }
   guard spec.key != 0UL &&
     spec.key != self.main.key() &&
     !self.rows.iter().any(r => r.spec.key == spec.key) else {
@@ -601,9 +593,11 @@ fn LayerCtl::commit(self : LayerCtl) -> Bool {
   guard self.dirty else { return false }
   let d = self.driver
   let scene = d.scene
-  guard !d.graph.is_write_gate_closed() else { return false }
   self.dirty = false
   guard self.root.is_alive() && self.main.is_alive() else { return false }
+  // A flush asked for by a layer's `build` could close that layer under it.
+  d.graph.enter()
+  defer d.graph.leave()
   for r in self.rows {
     if r.inst is Some(i) && (!r.want || i.exiting) {
       self.open_handoff()

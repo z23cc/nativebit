@@ -56,7 +56,7 @@ pub fn probe_scroll(frame : Int32) -> Int32 {
       viewport_h=800.0,
       scale=1.0,
     )
-  guard result is Frame(_, Some(Accepted)) else {
+  guard result is Frame(Staged(Accepted)) else {
     abort("expected a fresh Accepted frame")
   }
   let list = d.scene().find_unique_by_key(@wb_app.wb_vl_key)

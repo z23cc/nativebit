@@ -85,8 +85,8 @@ fn[T : @engine.TextLayoutPort] wb_offscreen_frame(
 /// The submit result of a flush, `None` when nothing was sent.
 fn wb_submitted(outcome : @runtime_abi.FlushOutcome) -> @engine.SubmitResult? {
   match outcome {
-    Frame(_, r) => r
-    Refused(_) => None
+    Frame(Staged(r)) => Some(r)
+    _ => None
   }
 }
 

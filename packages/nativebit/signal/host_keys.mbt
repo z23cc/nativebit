@@ -242,7 +242,7 @@ fn SceneDriver::apply_host_key(self : SceneDriver, k : HostKey) -> Unit {
   for i, interp in interps {
     // Each interpretation reads what the one before it wrote.
     if i > 0 {
-      self.settle(true) |> ignore
+      self.settle(true)
       // A session that ended meanwhile (a controlled reload discarded the
       // composition, or focus moved) abandons the rest of the key.
       if self.ime_session != current {

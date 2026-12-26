@@ -1,8 +1,6 @@
 ///|
 /// A document that `Ui::rich_editor` shows and edits. The app keeps it, and every change of the
 /// document goes through it: what is typed, commands, and the edits of peers.
-///
-/// Nothing changes while a frame is in flight. The method says so with `false`.
 struct RichEditor {
   driver : @signal.SceneDriver
   doc : @richdoc.Editor
@@ -195,7 +193,6 @@ pub fn RichEditor::select(
   anchor : @richdoc.Pos,
   focus : @richdoc.Pos,
 ) -> Bool {
-  guard !self.is_held() else { return false }
   let was = self.doc.selection()
   let mut places = (anchor, focus)
   let _ = self.change(doc => {
@@ -226,11 +223,6 @@ pub fn RichEditor::apply_remote(
 }
 
 ///|
-fn RichEditor::is_held(self : RichEditor) -> Bool {
-  self.driver.graph().is_write_gate_closed()
-}
-
-///|
 fn RichEditor::is_locked(self : RichEditor) -> Bool {
   self.driver.graph().untrack(self.is_read_only)
 }
@@ -249,8 +241,7 @@ fn RichEditor::change(
   f : (@richdoc.Editor) -> @richdoc.Update?,
   sends~ : Bool = true,
 ) -> Bool {
-  guard !self.is_held() &&
-    f(self.driver.graph().untrack(() => self.open())) is Some(update) else {
+  guard f(self.driver.graph().untrack(() => self.open())) is Some(update) else {
     return false
   }
   self.show(Some(update), self.host.follow(update.edits), own=sends)
@@ -334,7 +325,6 @@ fn RichEditor::open_ends(self : RichEditor) -> Unit {
 ///|
 /// Opens or closes details. A selection in those that close goes to their summary.
 fn RichEditor::turn(self : RichEditor, id : UInt64) -> Unit {
-  guard !self.is_held() else { return }
   self.select(self.ends().0, self.ends().1) |> ignore
   let { doc, layer, .. } = self
   let ends = self.end_blocks()

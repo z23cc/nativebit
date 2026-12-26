@@ -217,10 +217,9 @@ fn SceneDriver::adopt_pictures(self : SceneDriver) -> Unit {
 }
 
 ///|
-/// Asks for one frame, in which the encoder finds the pictures it draws. The
-/// frame in flight would take the request with it.
+/// Asks for one frame, in which the encoder finds the pictures it draws.
 fn SceneDriver::owe_paint(self : SceneDriver) -> Unit {
-  self.graph.run_or_defer(() => self.scene.mark_dirty(@engine.dirty_paint))
+  self.scene.mark_dirty(@engine.dirty_paint)
 }
 
 ///|
@@ -379,10 +378,6 @@ pub fn SceneDriver::set_surface_host(
   host : SurfaceHost?,
 ) -> Unit {
   guard host is Some(_) || self.pictures is Some(_) else { return }
-  if self.graph.is_write_gate_closed() {
-    self.graph.run_or_defer(() => self.set_surface_host(host))
-    return
-  }
   self.end_exits()
   let board = self.picture_board()
   if board.host is Some(old) {
@@ -469,14 +464,9 @@ pub fn SceneDriver::surface_ext(self : SceneDriver) -> WorkbenchExt {
   if ext.icon_port is None && host.icons is Some(_) {
     ext.set_icon_port(host.icons)
   }
-  // A frame in flight belongs to the hook that staged it, so a first picture
-  // mounted meanwhile waits. Another package's own hook is never replaced.
+  // Another package's own hook is never replaced.
   if self.ext is None {
-    self.graph.run_or_defer(() => {
-      if self.ext is None && board.host is Some(_) {
-        ext.install() |> ignore
-      }
-    })
+    ext.install() |> ignore
   }
   ext
 }
@@ -490,8 +480,7 @@ pub fn SceneDriver::pictures_pending(self : SceneDriver) -> Bool {
 
 ///|
 /// Adds the picture of node `id`, owned by `scope`. It leaves the board with
-/// that scope; a packet in flight may still name its surface, so giving that
-/// back waits for the gate.
+/// that scope, and gives its surface back unless the node is still fading out.
 fn SceneDriver::add_picture(
   self : SceneDriver,
   scope : Scope,
@@ -527,19 +516,17 @@ fn SceneDriver::add_picture(
       }
     }
     let owner = board.host
-    self.graph.run_or_defer(() => {
-      let release = () => {
-        if owner is Some(host) {
-          (picture.drop)(host)
-        }
-        self.forget_surface(picture)
+    let release = () => {
+      if owner is Some(host) {
+        (picture.drop)(host)
       }
-      if self.workbench is Some({ motion: Some({ glides: Some(g), .. }), .. }) &&
-        g.hold(id, release) {
-        return
-      }
-      release()
-    })
+      self.forget_surface(picture)
+    }
+    if self.workbench is Some({ motion: Some({ glides: Some(g), .. }), .. }) &&
+      g.hold(id, release) {
+      return
+    }
+    release()
   })
   self.surface_ext() |> ignore
   self.owe_paint()
@@ -599,16 +586,14 @@ fn SceneDriver::frame_ns_until(self : SceneDriver, due : UInt64) -> UInt64 {
 
 ///|
 /// Bounds a host's wait by the next animation frame of a picture, from the
-/// frame time last set. `current` is negative for no bound. A frame in flight
-/// comes first: until it is settled nothing can be drawn, so nothing is due.
+/// frame time last set. `current` is negative for no bound.
 pub fn SceneDriver::picture_wait_ms(
   self : SceneDriver,
   current : Int32,
 ) -> Int32 {
   guard self.pictures is Some(board) &&
     board.host is Some(host) &&
-    !self.paused() &&
-    !(self.phase is InFlight) else {
+    !self.paused() else {
     return current
   }
   let mut wait = current

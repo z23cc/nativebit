@@ -36,7 +36,7 @@ struct WorkbenchExt {
   mut app_reduced : Bool
   mut motion : MotionBook?
   parts : Array[ExtPart]
-  /// Capabilities the sidecar staged in flight needs, `0` for a base packet.
+  /// Capabilities the sidecar staged last needs, `0` for a base packet.
   mut staged_caps : UInt32
   /// The last accepted packet, by reference: staged bytes are frozen.
   mut accepted_base : FixedArray[Byte]?
@@ -126,8 +126,8 @@ pub fn WorkbenchExt::driver(self : WorkbenchExt) -> SceneDriver {
 }
 
 ///|
-/// Installs the extension as the driver's frame hook. `false` while a frame is
-/// in flight (`SceneDriver::set_frame_ext`).
+/// Installs the extension as the driver's frame hook. `false` while the window
+/// has a packet (`SceneDriver::set_frame_ext`).
 pub fn WorkbenchExt::install(self : WorkbenchExt) -> Bool {
   self.install_hook(self.hook())
 }
@@ -333,7 +333,7 @@ pub fn WorkbenchExt::set_springs(
     // Once per node: a cleared entry stays until the node's scope goes.
     node.scope().on_cleanup(() => self.springs.remove(key))
   }
-  self.driver.graph.run_or_defer(() => self.write_springs(key))
+  self.write_springs(key)
   true
 }
 
@@ -378,16 +378,12 @@ fn WorkbenchExt::sync_motion(self : WorkbenchExt) -> Unit {
   if self.motion is Some(m) {
     m.wake = true
   }
-  // Accepting a frame in flight clears the paint dirt these writes leave, and
-  // with it the frame they need, so they wait for the gate.
-  self.driver.graph.run_or_defer(() => {
-    for key, _ in self.springs {
-      self.write_springs(key)
-    }
-    if self.driver.scene.has_fill_loops() {
-      self.driver.scene.mark_dirty(@engine.dirty_paint)
-    }
-  })
+  for key, _ in self.springs {
+    self.write_springs(key)
+  }
+  if self.driver.scene.has_fill_loops() {
+    self.driver.scene.mark_dirty(@engine.dirty_paint)
+  }
 }
 
 ///|

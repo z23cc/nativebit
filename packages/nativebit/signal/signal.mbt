@@ -101,17 +101,12 @@ struct Memo[T] {
 ///|
 pub fn[T : Eq] Scope::memo(self : Scope, compute : () -> T) -> Memo[T] {
   let out = SourceCore::new(self.graph)
-  let node : Node = {
-    graph: self.graph,
-    id: self.graph.alloc_id(),
-    state: Dirty,
-    sources: [],
-    out: Some(out),
-    run: () => (),
-    is_effect: false,
-    disposed: self.disposed,
-    queued: false,
-  }
+  let node = Node::new(
+    self.graph,
+    is_effect=false,
+    disposed=self.disposed,
+    out~,
+  )
   let m : Memo[T] = { node, out, compute, cached: None, computations: 0, }
   // A memo created on a disposed scope never joins the graph: it stays a plain
   // lazy thunk rather than a node holding subscriptions nobody will release.

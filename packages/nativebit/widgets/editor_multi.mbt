@@ -107,11 +107,7 @@ pub fn CodeEditor::set_selections(
   self : CodeEditor,
   selections : Array[(Int32, Int32)],
 ) -> Bool {
-  guard !selections.is_empty() &&
-    !self.is_composing() &&
-    !self.driver.graph().is_write_gate_closed() else {
-    return false
-  }
+  guard !selections.is_empty() && !self.is_composing() else { return false }
   let ranges = editor_ranges(self.doc.text(), selections)
   guard ranges != self.selections() else { return false }
   let (a, b) = ranges[0]
@@ -142,9 +138,7 @@ pub fn CodeEditor::add_selection(
 ///|
 /// Leaves only the primary selection.
 pub fn CodeEditor::clear_secondary_selections(self : CodeEditor) -> Bool {
-  guard !self.is_composing() && !self.driver.graph().is_write_gate_closed() else {
-    return false
-  }
+  guard !self.is_composing() else { return false }
   self.multi.set_if_changed([])
 }
 
@@ -181,9 +175,7 @@ pub fn CodeEditor::select_next_occurrence(self : CodeEditor) -> Bool {
 ///|
 /// Replaces all active ranges by the same text as one undoable edit.
 pub fn CodeEditor::replace_selections(self : CodeEditor, text : String) -> Bool {
-  guard !self.is_composing() && !self.driver.graph().is_write_gate_closed() else {
-    return false
-  }
+  guard !self.is_composing() else { return false }
   self.resync() |> ignore
   let ranges = self.selections()
   self.apply_ranges(ranges, ranges, text)

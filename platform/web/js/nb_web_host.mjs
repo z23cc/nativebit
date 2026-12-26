@@ -362,8 +362,7 @@ export async function startApp(canvas, mirror, wasmURL, {
       throw new Error("Signal step refused (" + demand + ")");
     }
     hooks.afterStep?.();
-    // A Signal Retry keeps the frame in flight, and with it any focus change.
-    if (wasm.nb_wb_input_settled() === 1) input.frameSettled();
+    input.frameSettled();
     if (demand) wake();
     const wait = wasm.nb_wb_wait_ms?.(now);
     if (typeof wait === "number" && wait >= 0) wakeAfter(wait);
@@ -492,9 +491,6 @@ export async function startApp(canvas, mirror, wasmURL, {
       },
     };
     wasm = (await WebAssembly.instantiate(module, { host })).exports;
-    if (typeof wasm.nb_wb_input_settled !== "function") {
-      throw new Error("missing nb_wb_input_settled");
-    }
     if (typeof wasm.nb_wb_sync_input === "function") {
       input.setFocusSync(() => entered ? 1 : enter(() => wasm.nb_wb_sync_input(view.performance.now())));
     }

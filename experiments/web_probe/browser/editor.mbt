@@ -241,39 +241,47 @@ fn run_step(kind : Int32, text : String, retry : Bool) -> Int32 {
     _ => ()
   }
   d.set_frame_time_ns(probe.now)
-  // A held frame is the packet the host was asked to send again.
-  let packet = match
-    d.begin_frame(640.0, 160.0, 1.0, @nb.Color::rgb(255, 255, 255), probe.port) {
-    Staged(_) | HeldForRetry => d.staged_packet()
-    _ => None
-  }
-  guard packet is Some(packet) else {
-    count_discards()
-    return 0
-  }
-  let decoded = @engine.decode_packet(packet) catch {
-    _ => abort("invalid editor NBFP")
-  }
-  let shape = editor_shape()
-  guard decoded.cmds.any(cmd => {
-    cmd is DrawShape(id, _, _, _, _, _, _, _) && id == shape.shape_id
-  }) else {
-    abort("editor shape missing from NBFP")
-  }
-  visit_candidate(
-    decoded.header.frame_id,
-    shape.shape_id,
-    shape.font_epoch,
-    shape.width_pt,
-  )
-  if retry {
-    d.on_submit_result(Retry)
-    count_discards()
-    2
-  } else {
-    d.on_submit_result(Accepted)
-    publish_accepted()
-    1
+  match
+    d.frame(
+      probe.port,
+      viewport_w=640.0,
+      viewport_h=160.0,
+      clear_color=@nb.Color::rgb(255, 255, 255),
+      submit=packet => {
+        let decoded = @engine.decode_packet(packet) catch {
+          _ => abort("invalid editor NBFP")
+        }
+        let shape = editor_shape()
+        guard decoded.cmds.any(cmd => {
+          cmd is DrawShape(id, _, _, _, _, _, _, _) && id == shape.shape_id
+        }) else {
+          abort("editor shape missing from NBFP")
+        }
+        visit_candidate(
+          decoded.header.frame_id,
+          shape.shape_id,
+          shape.font_epoch,
+          shape.width_pt,
+        )
+        if retry {
+          Retry
+        } else {
+          Accepted
+        }
+      },
+    ) {
+    Staged(Accepted) => {
+      publish_accepted()
+      1
+    }
+    Staged(_) => {
+      count_discards()
+      2
+    }
+    _ => {
+      count_discards()
+      0
+    }
   }
 }
 

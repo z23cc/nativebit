@@ -6,10 +6,10 @@
 /// the slot by composing their closures into one hook.
 ///
 /// A driver with a hook installed is driven only through the `_ext` entries
-/// (`begin_frame_ext`, `on_submit_result_ext`, `frame_ext`, `ext_needs_frame`,
-/// `RuntimeHost::flush_ext`); the plain ones never call the hook, so a driver
-/// entered through them links none of it. `begin_frame` panics while a hook
-/// is installed: a frame never skips the hook it has.
+/// (`frame_ext`, `ext_needs_frame`, `RuntimeHost::flush_ext`); the plain ones
+/// never call the hook, so a driver entered through them links none of it.
+/// `frame` panics while a hook is installed: a frame never skips the hook it
+/// has.
 ///
 /// The frame calls, in order:
 /// - `before_layout` once per staged frame, before the first layout.
@@ -28,12 +28,8 @@
 ///   publishes the presented state once instead of correcting the logical one.
 /// - `on_submit` with the window's answer to the staged packet, after the
 ///   scene applied it and an `Accepted` frame was promoted (`accepted`, the
-///   accepted tables, `publish`), and before the write gate reopens and the
-///   input that waited for it lands.
-/// - A frame taken out of flight without an answer (`retire_in_flight`: a
-///   hidden or closing window) reaches `on_submit` as `NeedFull`, never
-///   `teardown`: nothing was accepted, a whole new frame is owed, and the
-///   hook stays installed.
+///   accepted tables, `publish`), and before the input that arrived meanwhile
+///   lands. After any answer but `Accepted` the packet is gone.
 /// - `recover_unsupported` right after `on_submit` hears `UnsupportedFeature`:
 ///   `true` when the hook narrowed what it encodes (fewer capabilities), so
 ///   the window is not halted and the narrower packet is owed at once. It
@@ -117,8 +113,7 @@ pub fn FrameExtHook::new(
 
 ///|
 /// A staged packet with what an extended submit sends besides the base NBFP
-/// bytes. Frozen when staged: a `Retry` resends exactly these bytes and this
-/// `metrics_gen`.
+/// bytes. Frozen when staged.
 pub struct StagedExtPacket {
   base : FixedArray[Byte]
   sidecar : FixedArray[Byte]?
@@ -138,13 +133,13 @@ pub fn StagedExtPacket::new(
 
 ///|
 /// Installs `hook` in the driver's extension slot, or empties it with `None`.
-/// A hook already there is torn down first. Refused while a frame is in
-/// flight: its answer belongs to the hook that staged it.
+/// A hook already there is torn down first. Refused while the window has a
+/// packet: its answer belongs to the hook that staged it.
 pub fn SceneDriver::set_frame_ext(
   self : SceneDriver,
   hook : FrameExtHook?,
 ) -> Bool {
-  guard self.phase is Idle else { return false }
+  guard !self.submitting else { return false }
   if self.ext is Some(old) {
     (old.teardown)()
   }
@@ -158,17 +153,8 @@ pub fn SceneDriver::frame_ext_hook(self : SceneDriver) -> FrameExtHook? {
 }
 
 ///|
-/// The guard of `begin_frame`, which skips the hook. A bare `panic` because
-/// a message is a string import every plain-entry build would carry.
-fn SceneDriver::refuse_with_ext(self : SceneDriver) -> Unit {
-  if self.ext is Some(_) {
-    panic()
-  }
-}
-
-///|
-/// Where a frame calls out, fixed by the entry it came through: `begin_frame`
-/// is built with `NoExt` and links no extension call, `begin_frame_ext` with
+/// Where a frame calls out, fixed by the entry it came through: `frame` is
+/// built with `NoExt` and links no extension call, `frame_ext` with
 /// `ExtSlot`, which calls the installed hook.
 priv trait FramePoints {
   fn before_layout(Self, SceneDriver, &@engine.TextLayoutPort) -> Unit
@@ -280,38 +266,10 @@ impl FramePoints for ExtSlot with fn encode(_, d, w, h, scale, clear) {
 }
 
 ///|
-/// `begin_frame` for a host that installs a `FrameExtHook`: the same frame,
-/// with the hook called at its points. A host on these entries settles with
-/// `on_submit_result_ext` and asks `ext_needs_frame` besides `needs_frame`.
-pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame_ext(
-  self : SceneDriver,
-  viewport_w : Float,
-  viewport_h : Float,
-  scale : Float,
-  clear_color : @nb.Color,
-  shaper : T,
-) -> FrameOutcome {
-  self.enter_frame(
-    viewport_w,
-    viewport_h,
-    scale,
-    clear_color,
-    shaper as &@engine.TextLayoutPort,
-    ExtSlot,
-  )
-}
-
-///|
-/// `on_submit_result` that first hands the answer to the installed hook.
-pub fn SceneDriver::on_submit_result_ext(
-  self : SceneDriver,
-  res : @engine.SubmitResult,
-) -> Unit {
-  self.settle_submit(res, ExtSlot, true)
-}
-
-///|
-/// `frame` through the extension entries.
+/// `frame` for a host that installs a `FrameExtHook`: the same frame, with the
+/// hook called at its points. `submit` finds what goes with the bytes in
+/// `staged_ext_packet`. A host on this entry asks `ext_needs_frame` besides
+/// `needs_frame`.
 pub fn[T : @engine.TextLayoutPort] SceneDriver::frame_ext(
   self : SceneDriver,
   shaper : T,
@@ -319,18 +277,17 @@ pub fn[T : @engine.TextLayoutPort] SceneDriver::frame_ext(
   viewport_h? : Float,
   scale~ : Float = 1.0,
   clear_color~ : @nb.Color = @nb.Color::rgb(0, 0, 0),
+  submit~ : (FixedArray[Byte]) -> @engine.SubmitResult = _ => Accepted,
 ) -> FrameOutcome {
-  let outcome = self.begin_frame_ext(
+  self.run_frame(
     viewport_w.unwrap_or(self.vw),
     viewport_h.unwrap_or(self.vh),
     scale,
     clear_color,
-    shaper,
+    shaper as &@engine.TextLayoutPort,
+    ExtSlot,
+    submit,
   )
-  if outcome is Staged(_) {
-    self.on_submit_result_ext(Accepted)
-  }
-  outcome
 }
 
 ///|

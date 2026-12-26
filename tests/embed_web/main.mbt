@@ -228,12 +228,6 @@ pub fn nb_wb_protocol_version(index : Int32) -> Int32 {
 }
 
 ///|
-#export_name("nb_wb_input_settled")
-pub fn nb_wb_input_settled() -> Int32 {
-  entry.entry().input_settled()
-}
-
-///|
 #export_name("nb_wb_sync_input")
 pub fn nb_wb_sync_input(now_ms : Double) -> Int32 {
   entry.entry().sync_input(now_ms)

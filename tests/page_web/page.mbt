@@ -117,19 +117,19 @@ pub fn close() -> Unit {
 ///|
 #export_name("step")
 pub fn step() -> Int32 {
-  guard driver.begin_frame_ext(
-      360,
-      240,
-      1,
-      @nb.Color::rgb(227, 238, 247),
+  guard driver.frame_ext(
       @engine.DeterministicMetricsShaper::new(),
+      viewport_w=360,
+      viewport_h=240,
+      clear_color=@nb.Color::rgb(227, 238, 247),
+      submit=_ => {
+        let packet = driver.staged_ext_packet().unwrap()
+        @web_signal.stage_host_views(views)
+        @web_core.submit_frame(packet.base, packet.sidecar.unwrap_or([]))
+      },
     )
-    is Staged(_) else {
+    is Staged(result) else {
     return -1
   }
-  let packet = driver.staged_ext_packet().unwrap()
-  @web_signal.stage_host_views(views)
-  let result = @web_core.submit_frame(packet.base, packet.sidecar.unwrap_or([]))
-  driver.on_submit_result_ext(result)
   @web_core.submit_code(Some(result))
 }

@@ -1011,13 +1011,13 @@ fn Scene::prune_direct_cold(self : Scene, scold : SceneColdState) -> Unit {
 /// The presentation half of a refused submit, for a frontend that settles an
 /// `Accepted` answer with `on_submit_result_presented` and every other one
 /// with `on_submit_result`: drops the springs and extended clips the refused
-/// packet carried. `Retry` keeps them, because the same frozen packet is sent
-/// again and may still be accepted; `Accepted` is not a refusal.
+/// packet carried. The next packet is built anew, after `Retry` too;
+/// `Accepted` is not a refusal.
 pub fn Scene::discard_presented_on_refusal(
   self : Scene,
   res : SubmitResult,
 ) -> Unit {
-  guard !(res is Accepted || res is Retry) else { return }
+  guard !(res is Accepted) else { return }
   self.discard_springs_submitted()
   self.discard_ext_candidates()
 }

@@ -104,20 +104,21 @@ pub fn step(dpr : Float, offset : Float) -> Int32 {
   driver.scene().set_scroll_offset(clip.id(), 0, offset)
   // Simulate a caret blink without moving the host or its blockers.
   driver.scene().mark_dirty(@engine.dirty_paint)
-  guard driver.begin_frame_ext(
-      480,
-      300,
-      dpr,
-      @nb.Color::rgb(227, 238, 247),
+  guard driver.frame_ext(
       @engine.DeterministicMetricsShaper::new(),
+      viewport_w=480,
+      viewport_h=300,
+      scale=dpr,
+      clear_color=@nb.Color::rgb(227, 238, 247),
+      submit=_ => {
+        let packet = driver.staged_ext_packet().unwrap()
+        @web_signal.stage_host_views(views)
+        @web_core.submit_frame(packet.base, packet.sidecar.unwrap_or([]))
+      },
     )
-    is Staged(_) else {
+    is Staged(result) else {
     return -1
   }
-  guard driver.staged_ext_packet() is Some(packet) else { return -1 }
-  @web_signal.stage_host_views(views)
-  let result = @web_core.submit_frame(packet.base, packet.sidecar.unwrap_or([]))
-  driver.on_submit_result_ext(result)
   if result is Accepted && driver.encode_ax_packet_v7(1U) is Some(ax) {
     publish(@web_core.pack_bytes_u16(ax), ax.length())
     driver.ax_published()

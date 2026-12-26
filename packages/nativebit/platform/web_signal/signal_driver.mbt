@@ -648,12 +648,10 @@ fn SignalWebDriver::marked(self : SignalWebDriver) -> Bool {
 }
 
 ///|
-/// Signal resolves focus on push unless a Retry has closed the write gate.
+/// Signal resolves focus on push, so the IME model is current here. `-1` from
+/// inside a step.
 pub fn SignalWebDriver::sync_input(self : SignalWebDriver) -> Int32 {
   guard !self.in_step else { return -1 }
-  if self.driver().phase() is InFlight {
-    return 1
-  }
   self.in_step = true
   self.sync_ime_model()
   self.in_step = false
@@ -661,10 +659,8 @@ pub fn SignalWebDriver::sync_input(self : SignalWebDriver) -> Int32 {
 }
 
 ///|
-/// One frame step. While a `Retry` holds the frame in flight, dispatch and
-/// drain wait and only the packet is resent. Returns `-1` when re-entered,
-/// a negative ABI code when drain or flush refuses the step, `1` when
-/// another step is owed, or `0` when idle.
+/// One frame step. Returns `-1` when re-entered, a negative ABI code when drain
+/// or flush refuses the step, `1` when another step is owed, or `0` when idle.
 pub fn SignalWebDriver::step(
   self : SignalWebDriver,
   vw : Float,
@@ -718,7 +714,7 @@ fn SignalWebDriver::step_frame(
     None => flush_base(self, vw, vh, scale)
   }
   match outcome {
-    Frame(_, Some(res)) => {
+    Frame(Staged(res)) => {
       self.submit_attempts = self.submit_attempts + 1
       self.last_submit = @web.submit_code(Some(res))
       match res {
@@ -742,7 +738,7 @@ fn SignalWebDriver::step_frame(
       }
     }
     Refused(rc) => return rc
-    Frame(_, None) => ()
+    Frame(_) => ()
   }
   // Input replayed by the settle may have produced actions or edits.
   self.apply_platform_actions()
@@ -803,7 +799,6 @@ pub fn SignalWebDriver::dispose(self : SignalWebDriver) -> Int32 {
     self.loan = None
     (loan.end)()
   }
-  self.driver().on_submit_result(UnsupportedFeature)
   if self.end_files is Some(end) {
     end()
   }

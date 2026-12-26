@@ -31,12 +31,10 @@ fn[T : @engine.TextLayoutPort] signal_fixture(
     step: (input, _) => {
       write(input)
       match
-        driver.begin_frame(viewport_w, viewport_h, scale, clear_color, shaper) {
-        Staged(_) => {
-          let result = submit(driver.staged_packet().unwrap(), [])
-          driver.on_submit_result(result)
-          Some(result)
-        }
+        driver.frame(shaper, viewport_w~, viewport_h~, scale~, clear_color~, submit=packet => {
+          submit(packet, [])
+        }) {
+        Staged(result) => Some(result)
         _ => None
       }
     },

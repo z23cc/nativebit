@@ -159,8 +159,7 @@ fn Studio::apply_fix(
     session.problems.preview.peek() is Some(current) &&
     physical_equal(current, preview) &&
     self.documents.get(self.path) is Some(doc) &&
-    physical_equal(doc.buffer, session.editor) &&
-    !self.driver.graph().is_write_gate_closed() else {
+    physical_equal(doc.buffer, session.editor) else {
     return
   }
   session.problems.preview.set(None)

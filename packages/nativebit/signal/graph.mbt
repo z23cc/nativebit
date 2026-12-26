@@ -1,6 +1,6 @@
 ///|
 /// The reactive graph: id allocation, the tracking stack, the effect queue and
-/// the single write gate that the frame driver opens and closes.
+/// the rule for when it runs (`Graph::flush`).
 ///
 /// The graph is an explicit value rather than a package global, so every test
 /// owns its own counters. That is what makes the zero-leak gates meaningful.
@@ -60,7 +60,37 @@ priv struct Node {
   is_effect : Bool
   mut disposed : Bool
   mut queued : Bool
+  /// How often an effect ran in the turn it last ran in (`effect_budget`).
+  mut runs : Int32
+  mut turn : UInt32
 }
+
+///|
+fn Node::new(
+  graph : Graph,
+  is_effect~ : Bool,
+  disposed~ : Bool,
+  out? : SourceCore,
+) -> Node {
+  {
+    graph,
+    id: graph.alloc_id(),
+    state: Dirty,
+    sources: [],
+    out,
+    run: () => (),
+    is_effect,
+    disposed,
+    queued: false,
+    runs: 0,
+    turn: 0U,
+  }
+}
+
+///|
+/// How often one effect may run in one turn. A chain of any length runs each of its links once, so
+/// an effect that reaches this keeps triggering itself.
+let effect_budget : Int32 = 64
 
 ///|
 struct Graph {
@@ -74,25 +104,24 @@ struct Graph {
   /// nothing, no matter how deep the surrounding effect nests.
   trackers : Array[Node?]
   pending : Array[Node]
-  /// Closed by the driver for the whole time a frame is in flight. While it is
-  /// closed no effect body runs, so neither a signal written during a `Retry`
-  /// nor an effect registered during one can touch the `Scene`.
-  mut write_gate_closed : Bool
-  /// Re-entrancy guard. A `batch` inside an effect body would otherwise start a
-  /// second drain: that one runs nodes out of creation order and resets the
-  /// round budget, so a cyclic graph could spin forever.
   mut flushing : Bool
-  /// Teardown that must not touch the `Scene` while a frame is in flight.
-  /// `Scope::dispose` is reachable from application code at any moment, and a
-  /// refused cleanup would leak the node, so it is deferred rather than
-  /// dropped. The driver drains this at the top of the next open frame.
-  mut deferred : Array[() -> Unit]
+  /// Effects, memos and builders on the stack (`enter`), and the window while it answers a packet.
+  /// None of them may run inside itself, so a flush asked for meanwhile is `flush_due` and runs
+  /// when the outermost one ends.
+  mut running : Int32
+  mut flush_due : Bool
+  /// A turn is what belongs together: one flush, or everything the driver settles before an input
+  /// or for a frame. An effect has a budget of runs in each (`effect_budget`).
+  mut turn : UInt32
+  mut turn_depth : Int32
+  /// Hears the faults (`on_fault`).
+  mut faults : ((Fault) -> Unit)?
   /// Which binding source holds each node, per scene and by packed node id: `true` for a native
   /// handler, `false` for a host binding. A node belongs to one source; the other is refused
   /// (`claim_node`). Scenes number their nodes independently, so an id names a node only together
   /// with its scene.
   claims : Array[(@engine.Scene, Map[UInt64, Bool])]
-  /// A `SceneDriver` owns this graph: one window, one write gate.
+  /// A `SceneDriver` owns this graph: one window, one run of turns.
   mut driven : Bool
   /// Hears that a bound text changed, or that a node went or was hidden, for whoever keeps a place
   /// in the text on screen (`text_select.mbt`).
@@ -117,9 +146,12 @@ pub fn Graph::new() -> Graph {
     batch_depth: 0,
     trackers: [],
     pending: [],
-    write_gate_closed: false,
     flushing: false,
-    deferred: [],
+    running: 0,
+    flush_due: false,
+    turn: 0U,
+    turn_depth: 0,
+    faults: None,
     claims: [],
     driven: false,
     texts_changed: None,
@@ -175,7 +207,7 @@ pub fn Graph::live_scopes(self : Graph) -> Int32 {
 }
 
 ///|
-/// Effects waiting for the next open write window.
+/// Effects waiting for the next flush.
 pub fn Graph::pending_effects(self : Graph) -> Int32 {
   self.pending.length()
 }
@@ -189,51 +221,6 @@ pub fn Graph::total_effect_runs(self : Graph) -> Int32 {
 ///|
 pub fn Graph::flushes(self : Graph) -> Int32 {
   self.flushes
-}
-
-///|
-/// True while a frame is in flight: every effect body is queued instead of run,
-/// and every imperative `Scene` mutator refuses.
-pub fn Graph::is_write_gate_closed(self : Graph) -> Bool {
-  self.write_gate_closed
-}
-
-///|
-/// Teardown waiting for the gate to reopen.
-pub fn Graph::deferred_cleanups(self : Graph) -> Int32 {
-  self.deferred.length()
-}
-
-///|
-/// Runs `f` now, or queues it until the gate reopens.
-///
-/// Refusing a cleanup is not an option: `Scope::dispose` is reachable from
-/// application code while a frame is in flight, and a dropped cleanup is a
-/// leaked `Scene` node. Deferring is the only answer that neither tears the
-/// frame nor loses the node.
-fn Graph::run_or_defer(self : Graph, f : () -> Unit) -> Unit {
-  if self.write_gate_closed {
-    self.deferred.push(f)
-  } else {
-    f()
-  }
-}
-
-///|
-/// Runs everything that was deferred while the gate was shut, oldest first.
-/// The driver calls this at the top of the next open frame, before `flush`, so
-/// the frame is staged from a tree with no dead nodes left in it.
-pub fn Graph::drain_deferred(self : Graph) -> Int32 {
-  if self.write_gate_closed || self.deferred.is_empty() {
-    return 0
-  }
-  // Detach this batch so callbacks queued during teardown belong to the next drain.
-  let queued = self.deferred
-  self.deferred = []
-  for f in queued {
-    f()
-  }
-  queued.length()
 }
 
 ///|
@@ -272,8 +259,7 @@ pub fn[T] Graph::untrack(self : Graph, f : () -> T) -> T {
 /// Runs `f` and then settles the graph once, so a group of writes wakes each
 /// dependent effect at most one time.
 ///
-/// Nested `batch` calls settle with the outermost one. While the write gate is
-/// closed the settle is skipped and the queue carries to the next open window.
+/// Nested `batch` calls settle with the outermost one.
 pub fn Graph::batch(self : Graph, f : () -> Unit) -> Unit {
   self.batch_depth = self.batch_depth + 1
   f()
@@ -284,30 +270,75 @@ pub fn Graph::batch(self : Graph, f : () -> Unit) -> Unit {
 }
 
 ///|
-/// Whether a batch or a flush is open: code running now is inside one.
+/// Whether a batch, a flush, an effect, a memo or a builder is open: code running now is inside
+/// one, and what it writes has not reached the tree.
 pub fn Graph::is_busy(self : Graph) -> Bool {
-  self.batch_depth > 0 || self.flushing
+  self.batch_depth > 0 || self.flushing || self.running > 0
+}
+
+///|
+/// Opens a computation: an effect or a memo, or a builder that runs outside of one (a layer, the
+/// rows of a list). Until the `leave` that goes with it no flush runs, so nothing it is in the
+/// middle of building is torn down or built a second time under it.
+fn Graph::enter(self : Graph) -> Unit {
+  self.running += 1
+}
+
+///|
+fn Graph::leave(self : Graph) -> Unit {
+  self.running -= 1
+  if self.running == 0 && self.flush_due {
+    self.flush_due = false
+    self.flush() |> ignore
+  }
+}
+
+///|
+/// Opens a turn, or joins the one that is open.
+fn Graph::begin_turn(self : Graph) -> Unit {
+  if self.turn_depth == 0 {
+    self.turn += 1U
+  }
+  self.turn_depth += 1
+}
+
+///|
+fn Graph::end_turn(self : Graph) -> Unit {
+  self.turn_depth -= 1
+}
+
+///|
+/// A callback the driver delivers from the middle of a turn starts a budget of its own: many of
+/// them may each wake the same effect, and none of them comes a second time.
+fn Graph::next_turn(self : Graph) -> Unit {
+  if self.turn_depth > 0 && self.running == 0 {
+    self.turn += 1U
+  }
 }
 
 ///|
 /// Runs every queued effect, owner first, and reports how many bodies ran.
 ///
-/// Returns `0` without touching the queue while the write gate is closed. Order
-/// is by creation id: a control flow effect always settles before the bind
-/// effects of the subtree it owns, so a branch that is about to be unmounted
-/// never gets to write through a handle its owner is in the middle of freeing.
+/// Asked for inside an effect, a memo or a builder it returns `0` and runs when the outermost of
+/// them ends; inside a batch, when the batch ends. Order is by creation id: a control flow effect
+/// always settles before the bind effects of the subtree it owns, so a branch that is about to be
+/// unmounted never gets to write through a handle its owner is in the middle of freeing.
+///
+/// Every chain runs to its end. An effect that keeps waking itself is stopped alone
+/// (`FaultCode::EffectNeverEnds`), and everything else settles.
 pub fn Graph::flush(self : Graph) -> Int32 {
-  if self.write_gate_closed || self.batch_depth > 0 || self.flushing {
+  if self.running > 0 && !self.flushing {
+    self.flush_due = true
     return 0
   }
+  if self.batch_depth > 0 || self.flushing {
+    return 0
+  }
+  self.begin_turn()
   self.flushing = true
   self.flushes = self.flushes + 1
   let mut ran = 0
-  // An effect may queue another effect. Keep draining, but refuse to spin
-  // forever on a cyclic graph.
-  let mut rounds = 0
-  while self.pending.length() > 0 && rounds < 64 {
-    rounds = rounds + 1
+  while self.pending.length() > 0 {
     // A single effect is already ordered. Pop before settling so any write
     // from its body still starts a new round.
     if self.pending.length() == 1 {
@@ -333,6 +364,7 @@ pub fn Graph::flush(self : Graph) -> Int32 {
   }
   self.effect_runs = self.effect_runs + ran
   self.flushing = false
+  self.end_turn()
   ran
 }
 
@@ -383,8 +415,21 @@ fn SourceCore::notify(self : SourceCore) -> Unit {
 }
 
 ///|
+/// Whether the write that wakes this effect now is one too many (`effect_budget`). It is refused
+/// here and not when the effect would run, so that the fault is found in the write that keeps the
+/// circle going.
+fn Node::is_spent(self : Node) -> Bool {
+  let g = self.graph
+  guard g.turn_depth > 0 && self.turn == g.turn && self.runs >= effect_budget else {
+    return false
+  }
+  g.report(Fault::new(EffectNeverEnds, detail=self.id.to_uint64()))
+  true
+}
+
+///|
 fn Node::mark_dirty(self : Node) -> Unit {
-  if self.disposed || self.state is Dirty {
+  if self.disposed || self.state is Dirty || (self.is_effect && self.is_spent()) {
     return
   }
   self.state = Dirty
@@ -435,11 +480,18 @@ fn Node::execute(self : Node) -> Unit {
   self.unlink()
   self.state = Clean
   let g = self.graph
+  if self.turn != g.turn {
+    self.turn = g.turn
+    self.runs = 0
+  }
+  self.runs += 1
   g.trackers.push(Some(self))
+  g.enter()
   (self.run)()
   // A popped observer would otherwise keep the graph alive via Node.graph.
   g.trackers[g.trackers.length() - 1] = None
   g.trackers.unsafe_pop() |> ignore
+  g.leave()
 }
 
 ///|

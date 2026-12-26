@@ -322,9 +322,7 @@ fn RichFind::go(self : RichFind, at : @richdoc.Pos, forward : Bool) -> Bool {
 ///|
 fn RichFind::step(self : RichFind, forward : Bool) -> Bool {
   let graph = self.editor.driver.graph()
-  guard self.results.peek().0 > 0 &&
-    !self.editor.is_held() &&
-    graph.untrack(() => self.is_settled()) else {
+  guard self.results.peek().0 > 0 && graph.untrack(() => self.is_settled()) else {
     return false
   }
   let (from, to) = self.selected()

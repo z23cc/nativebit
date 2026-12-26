@@ -72,11 +72,14 @@ pub fn[T : @engine.TextLayoutPort] pdf_page(
   )
   guard driver.mount_root(1UL) is Some(root) else { raise InvalidPage }
   build(Ui::new(driver, sc, palette~), sc, root)
-  guard driver.begin_frame_ext(w, h, 4, @nb.Color::rgb(255, 255, 255), shaper)
+  guard driver.frame_ext(
+      shaper,
+      scale=4,
+      clear_color=@nb.Color::rgb(255, 255, 255),
+    )
     is Staged(_) else {
     raise InvalidPage
   }
-  defer driver.on_submit_result_ext(Accepted)
   let (bytes, side, _) = scene.encode_ext(
     w,
     h,

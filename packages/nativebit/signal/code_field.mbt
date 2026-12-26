@@ -462,7 +462,7 @@ pub fn SceneDriver::committed_source(
 ///|
 /// The laid-out paragraph of the focused field `id` showing `buffer`, for an
 /// edit that moves by visual lines: `f` runs with it and says whether anything
-/// changed. Input runs with the write gate open, so a stale layout is redone
+/// changed. Input runs between frames, so a stale layout is redone
 /// here for the live nodes only; the next frame still owns overlays, encoding
 /// and publishing. A font epoch that moves meanwhile consumes the key without
 /// an edit, as a line selector does.
@@ -773,8 +773,7 @@ pub fn SceneDriver::set_double_click_interval_ns(
 ///   composition as one `ImeCommit` (rule L), after the edit is in the buffer;
 /// - `keys` adds chord bindings on the field, such as undo.
 ///
-/// Refused while a frame is in flight, for a single-line buffer, a dead parent
-/// or one of another scene.
+/// Refused for a single-line buffer, a dead parent or one of another scene.
 pub fn SceneDriver::mount_code_field(
   self : SceneDriver,
   scope : Scope,
@@ -790,10 +789,7 @@ pub fn SceneDriver::mount_code_field(
   on_edit_op? : (@engine.EditOp) -> Unit,
   keys? : () -> Array[(UInt32, () -> Unit)],
 ) -> (NodeHandle, NodeHandle)? {
-  guard !self.graph.is_write_gate_closed() && buffer.is_multiline() else {
-    return None
-  }
-  guard self.owns_node(parent) else { return None }
+  guard buffer.is_multiline() && self.owns_node(parent) else { return None }
   let sc = scope.child()
   let outer = NodeHandle::box(
     sc,
@@ -1010,13 +1006,12 @@ pub fn SceneDriver::reveal_selection(
 /// a redo, a found match — as an edit of the program, not of the user: no
 /// `EditOp` and no `TextEdited` follow. A composition over the old text is
 /// discarded on the host first. The draft turns dirty when the committed text
-/// changes. Refused while a frame is in flight.
+/// changes. Returns whether anything did.
 pub fn SceneDriver::set_edit_state(
   self : SceneDriver,
   buffer : TextBuffer,
   state : @engine.TextEditState,
 ) -> Bool {
-  guard !self.graph.is_write_gate_closed() else { return false }
   self.invalidate_composition(buffer)
   let next = state.normalized()
   buffer.install(
@@ -1041,8 +1036,7 @@ pub fn SceneDriver::bind_code_decorations(
   on_hover? : (Int32?) -> Unit,
   definition? : (Int32) -> Unit,
 ) -> Bool {
-  guard !self.graph.is_write_gate_closed() &&
-    self.owns_node(field) &&
+  guard self.owns_node(field) &&
     self.code is Some(hook) &&
     hook.fields.search_by(item => item.id == field.id()) is Some(index) else {
     return false

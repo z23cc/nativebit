@@ -168,11 +168,7 @@ pub fn EditorAssist::insert_completion(
   additional~ : Array[(Int32, Int32, String)] = [],
 ) -> Bool {
   let ed = self.editor
-  guard !self.scope.is_disposed() &&
-    !ed.is_composing() &&
-    !ed.driver.graph().is_write_gate_closed() else {
-    return false
-  }
+  guard !self.scope.is_disposed() && !ed.is_composing() else { return false }
   ed.resync() |> ignore
   let all = additional + [(range.0, range.1, text)]
   all.sort_by((a, b) => a.0.compare(b.0))

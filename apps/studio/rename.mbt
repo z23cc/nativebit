@@ -287,8 +287,7 @@ fn Studio::apply_rename(
     dialog.phase.peek() is Preview(active) &&
     physical_equal(active, plan) &&
     !dialog.input.is_composing() &&
-    dialog.input.text() == plan.name &&
-    !self.driver.graph().is_write_gate_closed() else {
+    dialog.input.text() == plan.name else {
     return
   }
   // Validate the entire snapshot before opening even the first buffer. There

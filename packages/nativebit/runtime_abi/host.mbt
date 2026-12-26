@@ -6,9 +6,7 @@
 /// `Int32` from one `HandleTable`, so a late call with a disposed handle is
 /// answered `ERR_STALE_HANDLE` and never reaches freed state.
 ///
-/// Three guards are enforced on every entry:
-/// - *write gate*: a scene write while a frame is in flight is refused with
-///   `ERR_WRITE_GATE_CLOSED` before anything is touched;
+/// Two guards are enforced on every entry:
 /// - *re-entry*: a lifecycle primitive called from inside another (say
 ///   `flush` from inside `dispatch`), or any call from inside the frame, is
 ///   refused with `ERR_REENTRANCY`;
@@ -29,8 +27,8 @@ pub(all) enum HostState {
 /// What `RuntimeHost::flush` did.
 #derive(Eq, Debug)
 pub(all) enum FlushOutcome {
-  /// The frame outcome, and the host's answer when a packet was submitted.
-  Frame(@signal.FrameOutcome, @engine.SubmitResult?)
+  /// The frame outcome; `Staged` carries the window's answer.
+  Frame(@signal.FrameOutcome)
   /// Nothing ran; the ABI error code says why.
   Refused(Int32)
 }
@@ -366,8 +364,6 @@ fn RuntimeHost::write_guard(self : RuntimeHost) -> Int32 {
     ERR_STALE_HANDLE
   } else if self.in_frame {
     ERR_REENTRANCY
-  } else if self.driver.graph().is_write_gate_closed() {
-    ERR_WRITE_GATE_CLOSED
   } else {
     OK
   }
@@ -1090,9 +1086,6 @@ pub fn RuntimeHost::mount(self : RuntimeHost) -> Int32 {
     return g
   }
   guard self.state is Loaded else { return ERR_INVALID_ARG }
-  guard !self.driver.graph().is_write_gate_closed() else {
-    return ERR_WRITE_GATE_CLOSED
-  }
   let sc = self.driver.root_scope().child()
   let root_rec : ScopeRec = { scope: sc, parent: 0, owned: [], }
   let scope_h = self.table.alloc(ScopeObj(root_rec), 0)
@@ -1115,7 +1108,7 @@ pub fn RuntimeHost::mount(self : RuntimeHost) -> Int32 {
   guard mounted is Some(node) else {
     self.release_handle(scope_h)
     sc.dispose()
-    return ERR_WRITE_GATE_CLOSED
+    return ERR_INVALID_ARG
   }
   let node_h = self.adopt(
     root_rec,
@@ -1178,9 +1171,6 @@ pub fn RuntimeHost::dispatch_activation(
 /// frame and hands script the discrete ones. Returns how many reached the
 /// bundle, the first error a `dispatch` returned, or `ERR_REENTRANCY`.
 ///
-/// While a frame is held in flight nothing is taken: script would only meet a
-/// closed write gate, so the actions wait for the gate to reopen.
-///
 /// An action whose owner was disposed after that frame is dropped here: its
 /// generation is gone. Text edits go to the form backend, toggles are applied
 /// natively, and everything else is left for the platform to take. Forms are
@@ -1189,9 +1179,6 @@ pub fn RuntimeHost::dispatch_pending(self : RuntimeHost) -> Int32 {
   let g = self.lifecycle_guard()
   if g != OK {
     return g
-  }
-  if self.driver.graph().is_write_gate_closed() {
-    return 0
   }
   let actions = self.driver.take_actions()
   if actions.is_empty() {
@@ -1245,122 +1232,72 @@ pub fn RuntimeHost::dispatch_pending(self : RuntimeHost) -> Int32 {
 }
 
 ///|
-/// Primitive 4. Lets the bundle flush its pending writes, then stages, submits
-/// and settles one frame. `submit` hands the packet to the platform; without
-/// it the frame is accepted directly (headless).
+/// Primitive 4. Lets the bundle flush its pending writes, then runs one frame
+/// (`SceneDriver::frame`). `submit` hands the packet's bytes to the platform;
+/// without it the frame is accepted directly (headless).
 ///
-/// A frame a `Retry` left in flight is resent as is, and script is not asked
-/// to flush: its writes would be refused by the closed gate anyway. A hidden
-/// window holds no frame in flight (`SceneDriver::set_occluded`).
-///
-/// `submit` gets the staged packet's base bytes. A driver with a
-/// `FrameExtHook` installed is flushed with `flush_ext`.
+/// A driver with a `FrameExtHook` installed is flushed with `flush_ext`.
 pub fn[T : @engine.TextLayoutPort] RuntimeHost::flush(
   self : RuntimeHost,
   shaper : T,
-  submit? : (FixedArray[Byte]) -> @engine.SubmitResult,
+  submit~ : (FixedArray[Byte]) -> @engine.SubmitResult = _ => Accepted,
   viewport_w? : Float,
   viewport_h? : Float,
   scale~ : Float = 1.0,
   clear_color~ : @nb.Color = @nb.Color::rgb(0, 0, 0),
 ) -> FlushOutcome {
-  self.flush_frame(
-    shaper,
-    viewport_w,
-    viewport_h,
-    scale,
-    clear_color,
-    submit,
-    @signal.SceneDriver::begin_frame,
-    @signal.SceneDriver::on_submit_result,
-  )
+  self.flush_frame(viewport_w, viewport_h, d => {
+    d.frame(shaper, scale~, clear_color~, submit~)
+  })
 }
 
 ///|
-/// `flush` through the driver's extension entries (`begin_frame_ext`,
-/// `on_submit_result_ext`); `flush` itself links none of them. `submit` still
-/// gets the base bytes; a host that sends extended packets reads the same
-/// frozen packet from `SceneDriver::staged_ext_packet`, on a resend too.
+/// `flush` through `SceneDriver::frame_ext`; `flush` itself links none of it.
+/// `submit` still gets the base bytes; a host that sends extended packets reads
+/// what goes with them from `SceneDriver::staged_ext_packet`.
 pub fn[T : @engine.TextLayoutPort] RuntimeHost::flush_ext(
   self : RuntimeHost,
   shaper : T,
-  submit? : (FixedArray[Byte]) -> @engine.SubmitResult,
+  submit~ : (FixedArray[Byte]) -> @engine.SubmitResult = _ => Accepted,
   viewport_w? : Float,
   viewport_h? : Float,
   scale~ : Float = 1.0,
   clear_color~ : @nb.Color = @nb.Color::rgb(0, 0, 0),
 ) -> FlushOutcome {
-  self.flush_frame(
-    shaper,
-    viewport_w,
-    viewport_h,
-    scale,
-    clear_color,
-    submit,
-    @signal.SceneDriver::begin_frame_ext,
-    @signal.SceneDriver::on_submit_result_ext,
-  )
+  self.flush_frame(viewport_w, viewport_h, d => {
+    d.frame_ext(shaper, scale~, clear_color~, submit~)
+  })
 }
 
 ///|
-/// Passing unbound driver methods keeps extension hooks out of the base
-/// build and avoids capturing frame parameters on each call.
-fn[T] RuntimeHost::flush_frame(
+fn RuntimeHost::flush_frame(
   self : RuntimeHost,
-  shaper : T,
   viewport_w : Float?,
   viewport_h : Float?,
-  scale : Float,
-  clear_color : @nb.Color,
-  submit : ((FixedArray[Byte]) -> @engine.SubmitResult)?,
-  begin : (@signal.SceneDriver, Float, Float, Float, @nb.Color, T) -> @signal.FrameOutcome,
-  settle : (@signal.SceneDriver, @engine.SubmitResult) -> Unit,
+  frame : (@signal.SceneDriver) -> @signal.FrameOutcome,
 ) -> FlushOutcome {
   let g = self.lifecycle_guard()
   if g != OK {
     return Refused(g)
   }
   guard self.state is Mounted else { return Refused(ERR_INVALID_ARG) }
-  let retrying = self.driver.phase() is InFlight
-  if !retrying {
-    // A retry keeps both the packet and its original viewport frozen.
-    let (cw, ch) = self.driver.viewport()
-    self.driver.set_viewport(viewport_w.unwrap_or(cw), viewport_h.unwrap_or(ch))
-    let rc = normalize_rc(self.call_bundle(b => b.flush()))
-    if rc != OK {
-      return Refused(rc)
-    }
-    // Include fields bound by the bundle in the frame that first draws them.
-    self.sync_forms()
+  let (cw, ch) = self.driver.viewport()
+  self.driver.set_viewport(viewport_w.unwrap_or(cw), viewport_h.unwrap_or(ch))
+  let rc = normalize_rc(self.call_bundle(b => b.flush()))
+  if rc != OK {
+    return Refused(rc)
   }
+  // Include fields bound by the bundle in the frame that first draws them.
+  self.sync_forms()
   self.in_frame = true
-  defer {
-    self.in_frame = false
-  }
-  let outcome = if retrying {
-    @signal.FrameOutcome::HeldForRetry
-  } else {
-    let (w, h) = self.driver.viewport()
-    let frame = begin(self.driver, w, h, scale, clear_color, shaper)
-    guard frame is Staged(_) else { return Frame(frame, None) }
-    frame
-  }
-  let result = match (submit, self.driver.staged_packet()) {
-    (_, None) if retrying => return Refused(ERR_WRITE_GATE_CLOSED)
-    (Some(send), Some(bytes)) => send(bytes)
-    _ => Accepted
-  }
-  settle(self.driver, result)
-  Frame(outcome, Some(result))
+  let outcome = frame(self.driver)
+  self.in_frame = false
+  Frame(outcome)
 }
 
 ///|
 /// Primitive 5. Lets the bundle settle bounded async work, then brings the
 /// managed forms in line with their backend.
-///
-/// Deferred while a frame is held in flight: settled work would write into a
-/// closed gate and lose the result to `ERR_WRITE_GATE_CLOSED`. It runs on the
-/// first step after the gate reopens.
 pub fn RuntimeHost::drain(self : RuntimeHost, budget_ms : Int32) -> Int32 {
   let g = self.lifecycle_guard()
   if g != OK {
@@ -1368,9 +1305,6 @@ pub fn RuntimeHost::drain(self : RuntimeHost, budget_ms : Int32) -> Int32 {
   }
   guard self.state is (Loaded | Mounted) else { return ERR_INVALID_ARG }
   guard budget_ms >= 0 else { return ERR_INVALID_ARG }
-  if self.driver.graph().is_write_gate_closed() {
-    return OK
-  }
   let rc = normalize_rc(self.call_bundle(b => b.drain(budget_ms)))
   self.sync_forms()
   rc

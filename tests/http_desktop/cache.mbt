@@ -109,16 +109,12 @@ fn check_picture(
     sleep(5000)
     drain()
     driver.set_frame_time((i * 5).to_uint64())
-    if driver.begin_frame_ext(
-        300.0,
-        200.0,
-        1.0,
-        @nb.Color::rgb(0, 0, 0),
-        @engine.DeterministicMetricsShaper::new(),
-      )
-      is Staged(_) {
-      driver.on_submit_result_ext(Accepted)
-    }
+    driver.frame_ext(
+      @engine.DeterministicMetricsShaper::new(),
+      viewport_w=300.0,
+      viewport_h=200.0,
+    )
+    |> ignore
     if status() is Failed(_) {
       abort("picture redirect failed")
     }

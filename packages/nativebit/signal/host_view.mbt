@@ -365,9 +365,6 @@ fn HostViews::encode(
 
 ///|
 fn HostViews::settle(self : HostViews, res : @engine.SubmitResult) -> Unit {
-  if res is Retry {
-    return
-  }
   if res is Accepted {
     self.shown = self.pending
     if self.shown is Some(frame) {
@@ -494,7 +491,7 @@ fn HostViews::interactive(self : HostViews, id : HostViewId) -> Bool {
 }
 
 ///|
-/// Refresh the native tab stop without overwriting an asynchronous failure during Retry.
+/// Refresh the native tab stop without overwriting an asynchronous failure.
 pub fn HostViews::tab_stop(
   self : HostViews,
   id : HostViewId,

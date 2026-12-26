@@ -308,8 +308,8 @@ pub fn nb_android_spike_run_workbench(
         scale~,
         clear_color=@nb.Color::rgb(15, 23, 42),
       ) {
-      Frame(_, r) => r
-      Refused(_) => None
+      Frame(Staged(r)) => Some(r)
+      _ => None
     }
   }
   let first = frame(now_ns)

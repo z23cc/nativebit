@@ -112,7 +112,7 @@ Each Web entry is a `wasm-gc` foreign library. It declares its own `#export_name
 
 Only the workbench uses the two demo surface arguments of `nb_wb_init`, `nb_wb_surface_dirty`, debug kinds `6–8`, `nb_wb_debug_last_clipboard` and `nb_wb_run_script`.
 
-A Signal entry owns one `@web_signal.SignalWebEntry[A]`. Its `nb_wb_input_settled() -> Int32` export identifies the entry and returns `1` unless a `Retry` holds a frame in flight. It reports NBAX `7` at index `4`. If the shell lacks the NBAX v7 capability, `nb_wb_init` returns `4` without disturbing the active session. The key handler `nb_wb_push_key` returns the tier that took the key. Signal reports debug kinds `0–3`, `5`, `11`, `12` and `18–23`. See `templates/counter/web/main.mbt.in`.
+A Signal entry owns one `@web_signal.SignalWebEntry[A]`. It reports NBAX `7` at index `4`. If the shell lacks the NBAX v7 capability, `nb_wb_init` returns `4` without disturbing the active session. The key handler `nb_wb_push_key` returns the tier that took the key. Signal reports debug kinds `0–3`, `5`, `11`, `12` and `18–23`. See `templates/counter/web/main.mbt.in`.
 
 Signal apps that request a copy export `nb_wb_finish_copy`. The Signal Log viewer starts the write during the input event and forwards the result to `driver.finish_copy(...)`. It puts the session in `id_hi` so replies from an earlier session are ignored.
 
@@ -121,7 +121,7 @@ JS loads an entry with `startApp(canvas, mirror, wasmURL, { forceTextarea, initA
 `dispose()` is idempotent. It cancels the pending rAF, the ResizeObserver, the DPR media query and the font listener, calls `nb_wb_dispose`, disposes input and the ARIA mirror, and removes `debugGlobal`. After disposal, late input such as an asynchronous paste is dropped. A failed start disposes before it rejects.
 
 - `nb_wb_protocol_version(idx: Int32) -> Int32` (`idx` `0..5` -> `[NBFP, NBEX, event ring, dispatch ledger, NBAX, wire ABI]`; others `0`).
-  The required values are `[1, 1, 1, 1, 7, 1]`. The JS host rejects a mismatched version or a missing `nb_wb_input_settled` export before initialization.
+  The required values are `[1, 1, 1, 1, 7, 1]`. The JS host rejects a mismatched version before initialization.
 - `nb_wb_init(vw_pt: Float, vh_pt: Float, dpr: Float, primary_mod: Int32, shell_caps: Int32, ...) -> Int32`
   The host sets the NBAX v7 capability bit (16) and passes the viewport, primary keyboard modifier and shell capabilities. A nonzero result fails initialization.
 - `nb_wb_dispose() -> Int32`

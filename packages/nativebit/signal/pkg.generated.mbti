@@ -349,6 +349,23 @@ type ExtPart
 pub fn ExtPart::new(before_layout? : (&@engine.TextLayoutPort) -> Unit, after_layout? : (&@engine.TextLayoutPort) -> Bool, finish_layout? : (&@engine.TextLayoutPort) -> Unit, needs_frame? : () -> Bool, on_submit? : (@engine.SubmitResult) -> Unit, teardown? : () -> Unit) -> Self
 
 #derive(Eq, @debug.Debug)
+pub struct Fault {
+  code : FaultCode
+  node : @engine.StableId?
+  detail : UInt64
+}
+pub fn Fault::new(FaultCode, node? : @engine.StableId, detail? : UInt64) -> Self
+
+#derive(Eq, Hash, @debug.Debug)
+pub(all) enum FaultCode {
+  EffectNeverEnds
+  LayoutNeverEnds
+  TurnNeverEnds
+  FrameInsideFrame
+}
+pub fn FaultCode::number(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
 pub(all) enum FileDrag {
   Enter
   Over(Float, Float)
@@ -376,16 +393,10 @@ pub fn FrameExtHook::new(before_layout? : (&@engine.TextLayoutPort) -> Unit, aft
 
 #derive(Eq, @debug.Debug)
 pub(all) enum FrameOutcome {
-  Staged(Int32)
-  HeldForRetry
+  Staged(@engine.SubmitResult)
   Unchanged
   NoRoot
   EncodeFailed
-}
-
-pub(all) enum FramePhase {
-  Idle
-  InFlight
 }
 
 pub(all) struct FrameSource {
@@ -411,16 +422,15 @@ pub(all) struct FrameWriter {
 
 type Graph
 pub fn Graph::batch(Self, () -> Unit) -> Unit
-pub fn Graph::deferred_cleanups(Self) -> Int32
-pub fn Graph::drain_deferred(Self) -> Int32
 pub fn Graph::flush(Self) -> Int32
 pub fn Graph::flushes(Self) -> Int32
 pub fn Graph::is_busy(Self) -> Bool
-pub fn Graph::is_write_gate_closed(Self) -> Bool
 pub fn Graph::live_scopes(Self) -> Int32
 pub fn Graph::live_subscriptions(Self) -> Int32
 pub fn Graph::new() -> Self
+pub fn Graph::on_fault(Self, ((Fault) -> Unit)?) -> Unit
 pub fn Graph::pending_effects(Self) -> Int32
+pub fn Graph::report(Self, Fault) -> Unit
 pub fn Graph::total_effect_runs(Self) -> Int32
 pub fn[T] Graph::untrack(Self, () -> T) -> T
 
@@ -854,7 +864,6 @@ pub(all) enum RejectReason {
   FocusTrapRequested
   RootClipCancelled
   NodeBudgetExceeded(Int32, Int32)
-  FrameInFlight
   InvalidParent
 }
 
@@ -890,8 +899,6 @@ pub fn SceneDriver::ax_expired(Self) -> Unit
 pub fn SceneDriver::ax_published(Self) -> Unit
 pub fn SceneDriver::ax_revision(Self) -> Int32
 pub fn SceneDriver::begin_file_dialog(Self, Scope, UInt32, @host.FileDialogKind, @host.FileDialogSpec, (@host.DialogResult) -> Unit) -> Result[UInt64, String]
-pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(Self, Float, Float, Float, @nativebit.Color, T) -> FrameOutcome
-pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame_ext(Self, Float, Float, Float, @nativebit.Color, T) -> FrameOutcome
 pub fn SceneDriver::bind_canvas(Self, NodeHandle, (CanvasSize) -> @engine.PixelBuffer, keep? : Bool, loop_ms? : UInt64, moves? : () -> Bool, fit? : @engine.SurfaceFit, own_size? : Bool) -> Unit
 pub fn SceneDriver::bind_code_commands(Self, NodeHandle, handle~ : (UInt32) -> Bool, copy~ : () -> String?, same~ : ((Int32, Int32)) -> Unit, column? : (Int32, Int32) -> Unit) -> Bool
 pub fn SceneDriver::bind_code_decorations(Self, NodeHandle, () -> Array[@engine.CodeDecoration], on_hover? : (Int32?) -> Unit, definition? : (Int32) -> Unit) -> Bool
@@ -955,8 +962,8 @@ pub fn SceneDriver::fit_text(Self, NodeHandle, size~ : Float, min_scale~ : Float
 pub fn SceneDriver::flush_commands(Self) -> Bool
 pub fn SceneDriver::focus_id(Self, @engine.StableId) -> Bool
 pub fn SceneDriver::fonts_ready(Self) -> Bool
-pub fn[T : @engine.TextLayoutPort] SceneDriver::frame(Self, T, viewport_w? : Float, viewport_h? : Float, scale? : Float, clear_color? : @nativebit.Color) -> FrameOutcome
-pub fn[T : @engine.TextLayoutPort] SceneDriver::frame_ext(Self, T, viewport_w? : Float, viewport_h? : Float, scale? : Float, clear_color? : @nativebit.Color) -> FrameOutcome
+pub fn[T : @engine.TextLayoutPort] SceneDriver::frame(Self, T, viewport_w? : Float, viewport_h? : Float, scale? : Float, clear_color? : @nativebit.Color, submit? : (FixedArray[Byte]) -> @engine.SubmitResult) -> FrameOutcome
+pub fn[T : @engine.TextLayoutPort] SceneDriver::frame_ext(Self, T, viewport_w? : Float, viewport_h? : Float, scale? : Float, clear_color? : @nativebit.Color, submit? : (FixedArray[Byte]) -> @engine.SubmitResult) -> FrameOutcome
 pub fn SceneDriver::frame_ext_hook(Self) -> FrameExtHook?
 pub fn SceneDriver::frame_ms(Self) -> UInt64
 pub fn SceneDriver::graph(Self) -> Graph
@@ -964,7 +971,6 @@ pub fn SceneDriver::haptic(Self, Haptic) -> Bool
 pub fn SceneDriver::has_key_meaning(Self, KeyInput) -> Bool
 pub fn SceneDriver::has_pending_action(Self, (HostAction) -> Bool) -> Bool
 pub fn SceneDriver::has_proposal(Self) -> Bool
-pub fn SceneDriver::held_frames(Self) -> Int32
 pub fn SceneDriver::image_cache(Self) -> ImageCache
 pub fn SceneDriver::ime_caret_rect(Self) -> (Int32, @nativebit.Rect)?
 pub fn SceneDriver::ime_model(Self) -> ImeModel?
@@ -976,6 +982,7 @@ pub fn SceneDriver::install_frame_work(Self, &FrameWorkPort) -> Bool
 pub fn SceneDriver::invoke_app(Self, () -> Unit) -> Unit
 pub fn SceneDriver::is_disabled_within(Self, NodeHandle) -> Bool
 pub fn SceneDriver::is_hidden(Self, @engine.StableId) -> Bool
+pub fn SceneDriver::is_in_frame(Self) -> Bool
 pub fn SceneDriver::is_occluded(Self) -> Bool
 pub fn SceneDriver::last_context_menu_seq(Self) -> UInt32
 pub fn SceneDriver::layer_scope(Self, Scope) -> Scope?
@@ -1019,8 +1026,6 @@ pub fn SceneDriver::on_pressure(Self, NodeHandle, (PressureEvent) -> Bool) -> Bo
 pub fn SceneDriver::on_reveal(Self, NodeHandle, (@nativebit.Rect) -> @nativebit.Rect) -> Bool
 pub fn SceneDriver::on_rotate(Self, NodeHandle, (RotationEvent) -> Bool) -> Bool
 pub fn SceneDriver::on_row(Self, VirtualListHandle, (Int32) -> Unit) -> Bool
-pub fn SceneDriver::on_submit_result(Self, @engine.SubmitResult) -> Unit
-pub fn SceneDriver::on_submit_result_ext(Self, @engine.SubmitResult) -> Unit
 pub fn SceneDriver::on_text_drag(Self, NodeHandle, (TextDrag) -> Unit) -> Bool
 pub fn SceneDriver::on_typed(Self, NodeHandle, (String) -> Bool) -> Bool
 pub fn SceneDriver::on_wheel(Self, NodeHandle, (WheelEvent) -> Bool) -> Bool
@@ -1028,7 +1033,6 @@ pub fn SceneDriver::on_window_closing(Self, Scope, () -> Unit) -> Bool
 pub fn SceneDriver::owns_scope(Self, Scope) -> Bool
 pub fn SceneDriver::paragraph_format(Self, @engine.ParagraphFlow, format? : @engine.TextFormat) -> @engine.TextFormat
 pub fn SceneDriver::pending_input(Self) -> Int32
-pub fn SceneDriver::phase(Self) -> FramePhase
 pub fn SceneDriver::physical_scope(Self, Scope, NodeHandle) -> Scope
 pub fn[T] SceneDriver::picture_job(Self, Scope, (Int32) -> T?, (T) -> Unit, () -> Unit) -> Unit
 pub fn SceneDriver::picture_wait_ms(Self, Int32) -> Int32
@@ -1056,6 +1060,7 @@ pub fn SceneDriver::push_png(Self, UInt32, Bytes) -> Unit
 pub fn SceneDriver::push_pointer(Self, Float, Float, @engine.PointerPhase, button? : @engine.PointerButton, now_ns? : UInt64, seq_id? : UInt32, mods? : UInt32) -> Unit
 pub fn SceneDriver::push_scroll(Self, Float, Float, Float, Float, now_ns? : UInt64, phase? : @engine.ScrollPhase, momentum? : @engine.MomentumPhase, precise? : Bool, mods? : UInt32) -> Bool
 pub fn SceneDriver::push_window_focus(Self, Bool) -> Unit
+pub fn SceneDriver::record_faults(Self) -> Array[Fault]
 pub fn SceneDriver::register_action(Self, NodeHandle, Int32, payload? : () -> String) -> Bool
 pub fn SceneDriver::register_font(Self, Array[@engine.FontFace], done~ : (Result[@engine.FontFamily, @engine.FontError]) -> Unit) -> Unit
 pub fn SceneDriver::rejections(Self) -> Array[RejectReason]
@@ -1063,7 +1068,6 @@ pub fn SceneDriver::reload_text(Self, TextBuffer, String) -> Bool
 pub fn SceneDriver::request_context_menu(Self, FixedArray[Byte], Float, Float, trigger_seq_id? : UInt32) -> Bool
 pub fn SceneDriver::request_copy(Self, String, (ClipboardResult) -> Unit) -> Unit
 pub fn SceneDriver::reserve_promises(Self, NodeHandle) -> Scope?
-pub fn SceneDriver::retire_in_flight(Self, replay_input? : Bool) -> Bool
 pub fn SceneDriver::reveal_selection(Self, TextBuffer) -> Bool
 pub fn SceneDriver::reveal_text_range(Self, @engine.StableId, Int32, Int32) -> Unit
 pub fn SceneDriver::revoke_proposal(Self) -> Bool

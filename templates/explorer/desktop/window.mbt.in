@@ -47,12 +47,8 @@ pub fn Launch::bind_window(self : Launch, app : @app.Explorer) -> Bool {
   }
   d.on_files_dropped(owner, paths => self.deliver(Ok(paths))) |> ignore
   d.on_window_closing(owner, () => {
-    // Stop the adapter before retiring a held packet. Keys queued before
-    // close still update the UI model, but cannot launch another file job.
+    // A closing window launches no more file jobs.
     self.window = None
-    if d.phase() is InFlight {
-      d.on_submit_result(NeedFull)
-    }
     self.track(app.state())
   })
   |> ignore

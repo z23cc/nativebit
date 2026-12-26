@@ -20,9 +20,9 @@
 ///    in whichever field holds focus now. `sync_ime_owner` is the only place
 ///    the owner changes.
 ///
-/// Input that arrives while a frame is in flight is queued whole and replayed,
-/// in order, the moment the write gate reopens: scrolling or editing a
-/// submitted tree would change what a `Retry` resends.
+/// Input that arrives inside a frame is queued whole and lands, in order, the
+/// moment the window has answered: scrolling or editing a tree that is being
+/// laid out or handed over would show half of it.
 
 ///|
 /// The action scope every driver-registered action is written with, so the
@@ -162,8 +162,8 @@ fn copy_actions(src : Map[UInt64, ActionEntry]) -> Map[UInt64, ActionEntry] {
 }
 
 ///|
-/// Freezes the live action table into the packet being staged. Called from
-/// `begin_frame` right before the frame goes into flight.
+/// Freezes the live action table into the packet being staged, right before the
+/// window gets it.
 fn SceneDriver::stage_actions(self : SceneDriver) -> Unit {
   if self.staged_actions_rev != self.live_actions_rev {
     self.staged_actions = copy_actions(self.live_actions)
@@ -206,7 +206,7 @@ pub fn SceneDriver::dispatch_log(self : SceneDriver) -> DispatchLog {
 }
 
 ///|
-/// Input events waiting for the write gate to reopen.
+/// Input events waiting for what is in progress to end (`begin_consume`).
 pub fn SceneDriver::pending_input(self : SceneDriver) -> Int32 {
   self.pending_input.length()
 }
@@ -264,26 +264,23 @@ pub fn SceneDriver::take_actions(self : SceneDriver) -> Array[HostAction] {
 }
 
 ///|
-/// Whether the host owes this driver a step: a frame in flight to resend,
-/// input or actions waiting, effects or teardown queued, an action table
-/// newer than the one staged, or a scene with work left.
+/// Whether the host owes this driver a step: input or actions waiting, effects
+/// queued, an action table newer than the one staged, or a scene with work
+/// left, which a packet the window did not take leaves behind.
 pub fn SceneDriver::needs_frame(self : SceneDriver) -> Bool {
   // A hidden window is sent nothing, so only work that runs without a packet is
-  // owed (rule I). It holds no frame in flight, so the gate is open.
+  // owed (rule I).
   if self.occluded {
     return !self.pending_input.is_empty() ||
       !self.outbox.is_empty() ||
-      self.graph.deferred_cleanups() > 0 ||
       (
         self.has_live_root() &&
         (self.frame_work_ready() || self.graph.pending_effects() > 0)
       )
   }
-  self.phase is InFlight ||
   (self.layers is Some(l) && l.pending()) ||
   !self.pending_input.is_empty() ||
   !self.outbox.is_empty() ||
-  self.graph.deferred_cleanups() > 0 ||
   (
     self.has_live_root() &&
     (
@@ -304,15 +301,13 @@ pub fn SceneDriver::needs_frame(self : SceneDriver) -> Bool {
 /// the node's scope, so a payload derived from reactive data follows it, and
 /// the entry leaves the table when the scope is disposed.
 ///
-/// Refuses while a frame is in flight, for a dead node, a node of another
-/// scene, or a negative id.
+/// Refuses a dead node, a node of another scene, and a negative id.
 pub fn SceneDriver::register_action(
   self : SceneDriver,
   node : NodeHandle,
   action_id : Int32,
   payload~ : () -> String = () => "",
 ) -> Bool {
-  guard !self.graph.is_write_gate_closed() else { return false }
   guard self.owns_node(node) else { return false }
   guard action_id >= 0 else { return false }
   // The host holds the node before any slot or effect is written.
@@ -452,7 +447,6 @@ pub fn SceneDriver::mount_text_field(
   layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
   paint? : @engine.PaintStyle,
 ) -> NodeHandle? {
-  guard !self.graph.is_write_gate_closed() else { return None }
   guard self.owns_node(parent) else { return None }
   let sc = scope.child()
   let node = NodeHandle::text(
@@ -481,7 +475,6 @@ pub fn SceneDriver::mount_secret_field(
   layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
   paint? : @engine.PaintStyle,
 ) -> NodeHandle? {
-  guard !self.graph.is_write_gate_closed() else { return None }
   guard self.owns_node(parent) else { return None }
   let sc = scope.child()
   let node = NodeHandle::text(
@@ -501,13 +494,12 @@ pub fn SceneDriver::mount_secret_field(
 /// Hides or shows the subtree under `node` for input: nothing in a hidden
 /// subtree takes focus, keys, IME, clipboard or AX writes, and a field in it
 /// that owned the IME stops owning it at once. Painting is the caller's
-/// business. Refused while a frame is in flight.
+/// business.
 pub fn SceneDriver::set_hidden(
   self : SceneDriver,
   node : NodeHandle,
   hidden : Bool,
 ) -> Bool {
-  guard !self.graph.is_write_gate_closed() else { return false }
   guard self.owns_node(node) else { return false }
   let k = engine_pack(node.id())
   if !self.hidden.contains(k) {
@@ -710,13 +702,12 @@ fn SceneDriver::invalidate_composition(
 ///|
 /// Replaces a field's text from its source of truth (a form reload). The
 /// draft is left clean, and a composition over the old text is discarded on
-/// the host first. Refused while a frame is in flight.
+/// the host first. Returns whether the text changed.
 pub fn SceneDriver::reload_text(
   self : SceneDriver,
   buffer : TextBuffer,
   text : String,
 ) -> Bool {
-  guard !self.graph.is_write_gate_closed() else { return false }
   self.invalidate_composition(buffer)
   buffer.set_text(text)
 }
@@ -923,7 +914,7 @@ fn SceneDriver::apply_pointer(
 /// A wheel or trackpad event. Scrolls the scene and converges every tracked
 /// `VirtualList` in place: rows are reused or built in MoonBit and no
 /// `HostAction` is produced. Returns whether a scroll offset moved; `false`
-/// also when the event was queued behind a frame in flight. A handler bound
+/// also when the event was queued behind other input. A handler bound
 /// with `on_wheel` hears it first.
 pub fn SceneDriver::push_scroll(
   self : SceneDriver,
@@ -1223,8 +1214,8 @@ fn SceneDriver::apply_field_selector(
   let epoch = shaper.font_epoch()
   let mut laid_out = self.scene.laid_out_text_shape(id, text, epoch)
   if self.scene.needs_layout() || laid_out is None {
-    // Input runs with the write gate open. Lay out live nodes only; the next
-    // begin_frame still owns overlays, encoding, and publishing the result.
+    // Input runs between frames. Lay out live nodes only; the next frame still
+    // owns overlays, encoding, and publishing the result.
     if !self.scene.needs_layout() {
       self.scene.mark_dirty(@engine.dirty_layout)
     }

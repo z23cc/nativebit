@@ -391,17 +391,7 @@ fn Canvas::drop(self : Canvas, host : SurfaceHost) -> Unit {
 /// A computation that runs when its owner settles it, never from the effect
 /// queue, and dies with the scope.
 fn Scope::computation(self : Scope) -> Node {
-  let node : Node = {
-    graph: self.graph,
-    id: self.graph.alloc_id(),
-    state: Dirty,
-    sources: [],
-    out: None,
-    run: () => (),
-    is_effect: false,
-    disposed: self.disposed,
-    queued: false,
-  }
+  let node = Node::new(self.graph, is_effect=false, disposed=self.disposed)
   if !self.disposed {
     self.nodes.push(node)
   }

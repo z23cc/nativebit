@@ -268,7 +268,7 @@ fn SceneDriver::ax_offer(
 /// An assistive-technology request on the node with scene key `node_key`:
 /// `1` press, `2` focus, `3` set value, `4` expand, `5` collapse, `6` increment, `7` decrement,
 /// `8` set range, to `position`.
-/// The key is resolved to the node now, so a request that waits for a frame in flight keeps the
+/// The key is resolved to the node now, so a request that waits behind other input keeps the
 /// node it named. Only a node of the tree the window last took may be named, for something that
 /// tree offered, and nothing in a hidden subtree answers. `rev` is the revision of the tree the
 /// client held, `0` for the last one the window took.

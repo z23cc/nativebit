@@ -289,27 +289,24 @@ fn View::stand_in_style(self : View) -> @engine.TextStyle {
 fn View::settle(self : View) -> Bool {
   let scene = self.ui.driver.scene()
   let em = self.em()
-  let graph = self.ui.driver.graph()
   let mut changed = false
-  if !graph.is_write_gate_closed() {
-    for word in self.words {
-      if scene.shaped_of(word.0.id()) is Some(shape) {
-        let width = (shape.width_pt.to_double() / em).min(widest(word.1))
-        if word.2.val != Some(width) {
-          word.2.val = Some(width)
-          changed = true
-        }
-      }
-    }
-    if self.text is Some(text) &&
-      scene.shaped_of(text.id()) is Some(shape) &&
-      scene.text_of(text.id()) is Some((_, style)) {
-      let own = (shape.width_pt - style.format.letter_spacing).max(0.0)
-      if (own - self.own).abs() > 0.01 {
-        self.own = own
-        scene.set_text_style(text.id(), self.stand_in_style()) |> ignore
+  for word in self.words {
+    if scene.shaped_of(word.0.id()) is Some(shape) {
+      let width = (shape.width_pt.to_double() / em).min(widest(word.1))
+      if word.2.val != Some(width) {
+        word.2.val = Some(width)
         changed = true
       }
+    }
+  }
+  if self.text is Some(text) &&
+    scene.shaped_of(text.id()) is Some(shape) &&
+    scene.text_of(text.id()) is Some((_, style)) {
+    let own = (shape.width_pt - style.format.letter_spacing).max(0.0)
+    if (own - self.own).abs() > 0.01 {
+      self.own = own
+      scene.set_text_style(text.id(), self.stand_in_style()) |> ignore
+      changed = true
     }
   }
   if changed && self.words.all(word => word.2.val is Some(_)) {

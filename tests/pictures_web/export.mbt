@@ -137,22 +137,19 @@ let card : @signal.NodeHandle = {
 pub fn step(change : Bool) -> Int32 {
   changed.set(change)
   driver.scene().mark_dirty(@engine.dirty_paint)
-  guard driver.begin_frame_ext(
-      100.0,
-      80.0,
-      1.0,
-      @nb.Color::rgb(255, 255, 255),
+  guard driver.frame_ext(
       shaper,
+      viewport_w=100.0,
+      viewport_h=80.0,
+      clear_color=@nb.Color::rgb(255, 255, 255),
+      submit=packet => {
+        let sidecar = driver.staged_ext_packet().bind(p => p.sidecar)
+        @web_core.submit_frame(packet, sidecar.unwrap_or([]))
+      },
     )
-    is Staged(_) else {
+    is Staged(result) else {
     return -1
   }
-  let result = match driver.staged_ext_packet() {
-    Some({ base, sidecar, .. }) =>
-      @web_core.submit_frame(base, sidecar.unwrap_or([]))
-    None => @web_core.submit_frame(driver.staged_packet().unwrap(), [])
-  }
-  driver.on_submit_result_ext(result)
   if result is Accepted {
     0
   } else {

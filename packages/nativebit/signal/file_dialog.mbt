@@ -306,7 +306,7 @@ pub fn SceneDriver::begin_file_dialog(
 
 ///|
 /// A dialog completion from the host. Unknown, repeated and orphaned ids are dropped.
-/// Arriving while a frame is in flight, it waits in line with the other input; it belongs to
+/// Arriving inside a frame or a callback, it waits in line with the other input; it belongs to
 /// the session it arrived in and is dropped if that session closed meanwhile.
 pub fn SceneDriver::push_dialog_completed(
   self : SceneDriver,

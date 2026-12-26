@@ -52,16 +52,12 @@ pub fn seek(t : Double) -> Int32 {
 #export_name("step")
 pub fn step(ms : Int32) -> Double {
   driver.set_frame_time(ms.to_uint64())
-  if driver.begin_frame_ext(
-      320.0,
-      180.0,
-      1.0,
-      @nb.Color::rgb(0, 0, 0),
-      @engine.DeterministicMetricsShaper::new(),
-    )
-    is Staged(_) {
-    driver.on_submit_result_ext(Accepted)
-  }
+  driver.frame_ext(
+    @engine.DeterministicMetricsShaper::new(),
+    viewport_w=320.0,
+    viewport_h=180.0,
+  )
+  |> ignore
   player.state().time
 }
 

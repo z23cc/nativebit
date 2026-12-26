@@ -348,43 +348,6 @@ fn SignalWindowGroup::process(
 }
 
 ///|
-/// `true` when the last visibility signal for `wid` in `items` hides the window, `false` when it
-/// shows it, `None` when there is none.
-fn last_visibility(items : Array[@host.DispatchItem], wid : UInt32) -> Bool? {
-  for i = items.length() - 1; i >= 0; i = i - 1 {
-    guard items[i] is Events(id, events) && id == wid else { continue }
-    for j = events.length() - 1; j >= 0; j = j - 1 {
-      match events[j] {
-        Signal(_, _, WindowOccluded) => return Some(true)
-        Signal(_, _, WindowExposed) => return Some(false)
-        _ => ()
-      }
-    }
-  }
-  None
-}
-
-///|
-/// A decision of `e` waits for its frame in flight while a hide for it waits behind the decision
-/// in the group: a hidden window never accepts that frame. Retire it now, as `SignalHost` does
-/// for a hide in its own queue, and let the host apply what waited for it. The hide still
-/// applies in its turn.
-fn SignalWindowGroup::unblock_hidden(
-  self : SignalWindowGroup,
-  e : Entry,
-) -> Unit {
-  guard !e.closing else { return }
-  let hidden = match last_visibility(self.queue, e.id) {
-    Some(h) => h
-    None => last_visibility(e.held, e.id).unwrap_or(false)
-  }
-  let d = e.sig.host().driver()
-  if hidden && d.phase() is InFlight && d.retire_in_flight() {
-    self.process(e, None)
-  }
-}
-
-///|
 /// Hands one item to the window, behind anything it holds.
 fn SignalWindowGroup::deliver(
   self : SignalWindowGroup,
@@ -436,10 +399,7 @@ fn SignalWindowGroup::drain_held(self : SignalWindowGroup, e : Entry) -> Unit {
   while !e.held.is_empty() && !e.closing {
     match e.held[0] {
       Command(MenuCommand(menu_wid, rev, item)) => {
-        if !e.sig.quit_ready() {
-          self.unblock_hidden(e)
-        }
-        guard !e.closing && e.sig.quit_ready() else { return }
+        guard e.sig.quit_ready() else { return }
         e.held.remove(0) |> ignore
         self.run_menu(e, menu_wid, rev, item)
       }
@@ -617,8 +577,7 @@ fn ready(e : Entry) -> Bool {
 
 ///|
 /// Whether the pending request would close `x`, an open window. Every such window settles what
-/// arrived before the request (its held commands, its host's queue, its frame in flight) before
-/// the request is decided, guarded or not: closing it must not lose them.
+/// arrived before the request (its held commands, its host's queue) before the request is decided, guarded or not: closing it must not lose them.
 fn SignalWindowGroup::in_scope(self : SignalWindowGroup, x : Entry) -> Bool {
   guard !x.closing else { return false }
   self.scope == 0U ||
@@ -662,9 +621,6 @@ fn SignalWindowGroup::advance_quit(self : SignalWindowGroup) -> Unit {
   for e in self.entries.copy() {
     if self.in_scope(e) && !ready(e) {
       self.drain_held(e)
-      if self.in_scope(e) && !ready(e) {
-        self.unblock_hidden(e)
-      }
     }
   }
   guard self.quit is Pending(t) && t == token else { return }
@@ -1014,7 +970,7 @@ pub fn SignalWindowGroup::clear_frame_demand(self : SignalWindowGroup) -> Unit {
 
 ///|
 /// Tears one window down, in this order: the closing hook, `SignalHost::shutdown` (pending
-/// input dropped, the frame in flight retired, dialogs cancelled, host closed), frame demand
+/// input dropped, dialogs cancelled, host closed), frame demand
 /// off, shapes released, the native window destroyed, then `on_close_done`. A window the app
 /// never got (its open failed) runs neither hook.
 fn SignalWindowGroup::teardown(

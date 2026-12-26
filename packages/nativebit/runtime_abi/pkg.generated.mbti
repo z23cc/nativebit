@@ -22,8 +22,6 @@ pub const ERR_SECRET_BOUNDARY : Int32 = -4
 
 pub const ERR_STALE_HANDLE : Int32 = -1
 
-pub const ERR_WRITE_GATE_CLOSED : Int32 = -2
-
 pub const OK : Int32 = 0
 
 pub const WIDGET_CHECKBOX : Int32 = 4
@@ -59,7 +57,7 @@ pub fn TemplateError::code(Self) -> Int32
 // Types and methods
 #derive(Eq, @debug.Debug)
 pub(all) enum FlushOutcome {
-  Frame(@signal.FrameOutcome, @engine.SubmitResult?)
+  Frame(@signal.FrameOutcome)
   Refused(Int32)
 }
 

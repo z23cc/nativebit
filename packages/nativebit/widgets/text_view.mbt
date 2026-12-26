@@ -125,7 +125,6 @@ pub fn Ui::text_view(
       let graph = sc.graph()
       if driver.scene().layout_rect(node.id()) is Some(rect) &&
         rect.w > 0.0 &&
-        !graph.is_write_gate_closed() &&
         rows.set_width(rect.w - 2.0 * padding) {
         graph.untrack(() => graph.batch(() => rows.update(source())))
       }

@@ -1,10 +1,10 @@
 ///|
 /// Runs `f` as application code in input order, for work a host hands the app
 /// between steps (a browser file reader, restored preferences). It runs now
-/// when no input is queued or in progress and the write gate is open,
-/// otherwise when the queue reaches it, after the input that arrived before
-/// it. It is dropped if `owner` is disposed first. `false` (and nothing
-/// queued) for an owner that is disposed or belongs to another graph.
+/// when no input and no frame is in progress, otherwise when the queue reaches
+/// it, after the input that arrived before it. It is dropped if `owner` is
+/// disposed first. `false` (and nothing queued) for an owner that is disposed
+/// or belongs to another graph.
 pub fn SceneDriver::push_app_input(
   self : SceneDriver,
   owner : Scope,

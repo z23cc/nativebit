@@ -1,13 +1,15 @@
 ///|
 /// The frame driver: one `engine::Scene`, one reactive `Graph`, and the two
-/// rules that keep an untrusted or mid-flight frame from tearing the one on
-/// screen.
+/// rules that keep an untrusted subtree or a refused frame from tearing the
+/// one on screen.
 ///
-/// 1. *Accepted / Retry double buffering.* Effects only ever run while the
-///    write gate is open, and the gate is shut for the whole time a frame is in
-///    flight. A `Retry` keeps it shut, so a signal written during the retry —
-///    or an effect registered during it — stays queued and the packet already
-///    submitted cannot change underneath the host.
+/// 1. *A frame is one step.* `frame` runs the effects, lays out, encodes, hands
+///    the packet to the window and applies the answer before it returns.
+///    Nothing of the application runs between the encode and the answer, so no
+///    state is half shown. A packet the window did not take is gone: the next
+///    frame is staged from the tree as it is then. What input is resolved
+///    against (hits, actions, the keymap, the caret) moves only when a packet
+///    is `Accepted`.
 /// 2. *Structural refusal before the first node.* A proposal arrives as plain
 ///    data, including whatever privileges it would like. `admit_proposal` is
 ///    the only way in, and it answers from the spec alone: a refusal never
@@ -15,24 +17,16 @@
 ///    root `Clip` and node slots of the live scene are untouched.
 
 ///|
-pub(all) enum FramePhase {
-  Idle
-  InFlight
-}
-
-///|
+/// What a frame came to.
 #derive(Eq, Debug)
 pub(all) enum FrameOutcome {
-  /// A fresh frame was staged: effects ran, layout settled and the packet was
-  /// encoded. Carries the cumulative staged-frame count.
-  Staged(Int32)
-  /// The previous frame is still in flight. No effect ran and no `Scene` field
-  /// changed, so the packet in flight is still the one the host holds.
-  HeldForRetry
+  /// Effects ran, layout settled, the packet was encoded and handed over. Carries the window's
+  /// answer: anything but `Accepted` leaves the window as it was and owes a new frame.
+  Staged(@engine.SubmitResult)
   /// Nothing changed: no effect ran, no window moved and the scene owes no
-  /// paint or scroll. Nothing was encoded and no frame is in flight, so the
-  /// packet the host already has is still correct. Also the answer while the
-  /// window is hidden: its commands and streams ran, and nothing was encoded.
+  /// paint or scroll. Nothing was encoded, so the packet the host already has
+  /// is still correct. Also the answer while the window is hidden: its
+  /// commands and streams ran, and nothing was encoded.
   Unchanged
   /// Nothing is mounted yet.
   NoRoot
@@ -50,8 +44,6 @@ pub(all) enum RejectReason {
   RootClipCancelled
   /// `(requested_nodes, budget)`, the container node included.
   NodeBudgetExceeded(Int32, Int32)
-  /// A frame is in flight; admitting now would mutate a submitted scene.
-  FrameInFlight
   /// The parent is dead, belongs to another `Scene`, or is a `VirtualList`
   /// container whose children the window commit owns.
   InvalidParent
@@ -94,7 +86,6 @@ struct SceneDriver {
   root_scope : Scope
   lists : Array[VirtualListHandle]
   rejections : Array[RejectReason]
-  mut phase : FramePhase
   mut root : NodeHandle?
   mut vw : Float
   mut vh : Float
@@ -108,7 +99,6 @@ struct SceneDriver {
   mut staged : Int32
   mut unchanged : Int32
   mut accepted : Int32
-  mut retried : Int32
   mut effect_runs_in_frame : Int32
   mut layout_runs : Int32
   mut staged_packet : FixedArray[Byte]?
@@ -128,7 +118,7 @@ struct SceneDriver {
   mut proposal_slot : Int32
   // Discrete input (`dispatch.mbt`). The action table is triple buffered:
   // `live_actions` is what the tree says now, `staged_actions` is what the
-  // packet in flight was encoded with, and `accepted_actions` is what the host
+  // last packet was encoded with, and `accepted_actions` is what the host
   // last accepted — the only one a click or a key is ever resolved against.
   live_actions : Map[UInt64, ActionEntry]
   mut live_actions_rev : Int32
@@ -212,10 +202,14 @@ struct SceneDriver {
   mut frame_work : &FrameWorkPort?
   /// The single input consumer is delivering (`input_queue.mbt`).
   mut consuming : Bool
-  /// `begin_frame` is building a frame: input waits, callbacks do not settle.
+  /// A frame is on the stack, from its first effect to the window's answer: input waits,
+  /// callbacks do not settle.
   mut in_frame : Bool
+  /// From handing the packet over until its answer is applied: application code waits too
+  /// (`invoke_app`), and the extension slot stays with the hook that staged the packet.
+  mut submitting : Bool
   mut settling : Bool
-  /// The submit path is replaying input: no lifecycle work, whoever settles.
+  /// The input that waited for the answer lands: no lifecycle work, whoever settles.
   mut submit_replay : Bool
   /// The layer stack's hooks, installed by `mount_layered_root` (`layer_stack.mbt`).
   mut layers : &LayerHooks?
@@ -271,8 +265,8 @@ struct SceneDriver {
 }
 
 ///|
-/// A driver for one window. It owns `graph`: the graph's one write gate is
-/// this window's, so a graph that already has a driver aborts.
+/// A driver for one window. It owns `graph`: the graph's effects run in this
+/// window's turns and frames, so a graph that already has a driver aborts.
 pub fn SceneDriver::new(
   graph : Graph,
   viewport_w~ : Float = 900.0,
@@ -290,7 +284,6 @@ pub fn SceneDriver::new(
     root_scope,
     lists: [],
     rejections: [],
-    phase: Idle,
     root: None,
     vw: viewport_w,
     vh: viewport_h,
@@ -304,7 +297,6 @@ pub fn SceneDriver::new(
     staged: 0,
     unchanged: 0,
     accepted: 0,
-    retried: 0,
     effect_runs_in_frame: 0,
     layout_runs: 0,
     staged_packet: None,
@@ -375,6 +367,7 @@ pub fn SceneDriver::new(
     frame_work: None,
     consuming: false,
     in_frame: false,
+    submitting: false,
     settling: false,
     submit_replay: false,
     layers: None,
@@ -428,11 +421,14 @@ pub fn SceneDriver::root_scope(self : SceneDriver) -> Scope {
 }
 
 ///|
-pub fn SceneDriver::phase(self : SceneDriver) -> FramePhase {
-  self.phase
+/// Whether a frame is on the stack: a window procedure that runs inside `submit` asks here before
+/// it does what only makes sense between frames. Input needs no such question, it waits by itself.
+pub fn SceneDriver::is_in_frame(self : SceneDriver) -> Bool {
+  self.in_frame
 }
 
 ///|
+/// Packets encoded and handed over so far, whatever the window answered.
 pub fn SceneDriver::staged_frames(self : SceneDriver) -> Int32 {
   self.staged
 }
@@ -446,11 +442,6 @@ pub fn SceneDriver::accepted_frames(self : SceneDriver) -> Int32 {
 /// Frames that settled to no visible change and were never encoded.
 pub fn SceneDriver::unchanged_frames(self : SceneDriver) -> Int32 {
   self.unchanged
-}
-
-///|
-pub fn SceneDriver::held_frames(self : SceneDriver) -> Int32 {
-  self.retried
 }
 
 ///|
@@ -587,9 +578,6 @@ pub fn SceneDriver::mount_root(
   layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
   focus_scope_flags~ : UInt32 = 0U,
 ) -> NodeHandle? {
-  // `set_root_node` releases the previous root subtree, so mounting during a
-  // frame in flight would delete the tree the host is holding.
-  guard !self.graph.is_write_gate_closed() else { return None }
   self.end_exits()
   self.detach_layers()
   let node = NodeHandle::box(self.root_scope, self.scene, key, layout={
@@ -610,7 +598,7 @@ pub fn SceneDriver::mount_root(
 /// `mount_root`, but the root belongs to `owner` instead of the driver's own
 /// scope: disposing `owner` unmounts the root and leaves nothing behind on the
 /// driver, which is what a host that mounts and disposes an application many
-/// times needs. Until the next mount, `begin_frame` reports `NoRoot`.
+/// times needs. Until the next mount, `frame` reports `NoRoot`.
 pub fn SceneDriver::mount_root_in(
   self : SceneDriver,
   owner : Scope,
@@ -618,7 +606,6 @@ pub fn SceneDriver::mount_root_in(
   layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
   focus_scope_flags~ : UInt32 = 0U,
 ) -> NodeHandle? {
-  guard !self.graph.is_write_gate_closed() else { return None }
   guard !owner.is_disposed() && physical_equal(owner.graph(), self.graph) else {
     return None
   }
@@ -660,7 +647,7 @@ pub fn SceneDriver::root(self : SceneDriver) -> NodeHandle? {
 ///
 /// Registering twice keeps the first record and only takes up a `cursor` given later. The list
 /// unregisters itself, record and all, when its owning scope is disposed — otherwise
-/// `begin_frame` would keep converging a list whose node is long gone.
+/// a frame would keep converging a list whose node is long gone.
 pub fn SceneDriver::track_virtual_list(
   self : SceneDriver,
   list : VirtualListHandle,
@@ -758,37 +745,47 @@ fn SceneDriver::flush_and_layout(
 }
 
 ///|
-/// Stages the next frame.
+/// One frame, whole: waiting input, effects, layout, encode, and the window's answer to the packet.
 ///
-/// While a frame is in flight this returns `HeldForRetry` having run nothing
-/// and written nothing, which is what keeps a `Retry` from tearing it.
+/// `submit` hands the packet to the window and returns its answer; without it the packet is
+/// accepted. Only `Accepted` makes the frame what input is resolved against. After any other answer
+/// the packet is gone and the driver owes a frame (`needs_frame`), staged from the tree as it is
+/// then, except after `UnsupportedFeature`: a window that cannot draw what is there is asked again
+/// once something changes. Input and application code that arrive inside `submit` run when it has
+/// returned.
 ///
-/// Otherwise: drain the effect queue, lay out, converge every tracked
-/// `VirtualList` against the laid-out viewport, settle the focus scopes, and
-/// encode. Convergence runs after layout on purpose —
-/// `virtual_list_needs_bucket` and `reveal_virtual_list_row` both read the
-/// list's measured height, which is zero before the first pass.
-pub fn[T : @engine.TextLayoutPort] SceneDriver::begin_frame(
+/// The frame converges every tracked `VirtualList` after layout on purpose:
+/// `virtual_list_needs_bucket` and `reveal_virtual_list_row` both read the list's measured height,
+/// which is zero before the first pass.
+///
+/// A driver with a `FrameExtHook` is driven with `frame_ext`.
+pub fn[T : @engine.TextLayoutPort] SceneDriver::frame(
   self : SceneDriver,
-  viewport_w : Float,
-  viewport_h : Float,
-  scale : Float,
-  clear_color : @nb.Color,
   shaper : T,
+  viewport_w? : Float,
+  viewport_h? : Float,
+  scale~ : Float = 1.0,
+  clear_color~ : @nb.Color = @nb.Color::rgb(0, 0, 0),
+  submit~ : (FixedArray[Byte]) -> @engine.SubmitResult = _ => Accepted,
 ) -> FrameOutcome {
-  self.refuse_with_ext()
-  self.enter_frame(
-    viewport_w,
-    viewport_h,
+  // A frame never skips the hook it has. A bare `panic`: a message is a string import that every
+  // plain build would carry.
+  if self.ext is Some(_) {
+    panic()
+  }
+  self.run_frame(
+    viewport_w.unwrap_or(self.vw),
+    viewport_h.unwrap_or(self.vh),
     scale,
     clear_color,
     shaper as &@engine.TextLayoutPort,
     NoExt,
+    submit,
   )
 }
 
 ///|
-fn[X : FramePoints] SceneDriver::enter_frame(
+fn[X : FramePoints] SceneDriver::run_frame(
   self : SceneDriver,
   viewport_w : Float,
   viewport_h : Float,
@@ -796,26 +793,123 @@ fn[X : FramePoints] SceneDriver::enter_frame(
   clear_color : @nb.Color,
   shaper : &@engine.TextLayoutPort,
   points : X,
+  submit : (FixedArray[Byte]) -> @engine.SubmitResult,
 ) -> FrameOutcome {
-  if self.phase is InFlight {
-    self.retried = self.retried + 1
-    return HeldForRetry
+  if self.in_frame {
+    self.graph.report(Fault::new(FrameInsideFrame))
+    return Unchanged
   }
   // Frame start is a consumer boundary: input still waiting lands before the frame.
-  self.settle(true) |> ignore
+  self.settle(true)
   self.drain_input()
   self.in_frame = true
-  let outcome = self.stage_frame(
+  let staged = self.stage_frame(
     viewport_w, viewport_h, scale, clear_color, shaper, points,
   )
-  self.in_frame = false
-  // Input pushed while the frame was being built waits for the gate when the frame was
-  // staged, and lands now otherwise.
-  self.drain_input()
-  outcome
+  match staged {
+    Ended(outcome) => {
+      self.in_frame = false
+      self.drain_input()
+      outcome
+    }
+    Packet(bytes) => {
+      let res = self.hand_over(bytes, points, submit)
+      self.in_frame = false
+      self.graph.leave()
+      self.after_answer(res)
+      Staged(res)
+    }
+  }
 }
 
 ///|
+/// How the staging half of a frame ends: with bytes for the window, or before there are any.
+priv enum Staging {
+  Packet(FixedArray[Byte])
+  Ended(FrameOutcome)
+}
+
+///|
+/// Asks the window and applies its answer. What the window shows and what input is resolved against
+/// change together here, or not at all.
+///
+/// The graph stays held until the caller has left the frame: a flush asked for meanwhile would
+/// write a tree the window is just being told about.
+fn[X : FramePoints] SceneDriver::hand_over(
+  self : SceneDriver,
+  bytes : FixedArray[Byte],
+  points : X,
+  submit : (FixedArray[Byte]) -> @engine.SubmitResult,
+) -> @engine.SubmitResult {
+  self.graph.enter()
+  // `Accepted` clears the dirt this packet draws. What a host writes from inside `submit` is not
+  // in the packet, so it is told apart here and keeps asking for a frame.
+  let drawn = self.scene.dirty_flags() & packet_dirt
+  self.scene.clear_dirty(drawn)
+  self.submitting = true
+  let res = submit(bytes)
+  let late = self.scene.dirty_flags() & packet_dirt
+  if !(res is (Accepted | UnsupportedFeature)) {
+    self.scene.mark_dirty(drawn)
+  }
+  match (res, self.layers) {
+    (Accepted, _) if points.settle_accepted(self) => ()
+    (Accepted, Some(l)) => l.accepted(self.vw, self.vh)
+    _ => self.scene.on_submit_result(res, self.vw, self.vh)
+  }
+  self.scene.mark_dirty(late)
+  if res is Accepted {
+    self.scene.publish_accepted_keymap()
+    self.accepted_actions = self.staged_actions
+    self.accepted_caret = self.staged_caret
+    self.accepted = self.accepted + 1
+    if self.publish is Some(p) {
+      (p.promote)()
+    }
+  }
+  points.on_submit(self, res)
+  // A refusal the extension answered by narrowing its packet halts nothing:
+  // the narrower packet is owed now, with no input to wake the window.
+  let halt = res is UnsupportedFeature && !points.recover_unsupported(self)
+  self.halted = halt
+  self.refused_hits = halt
+  self.submitting = false
+  res
+}
+
+///|
+/// The dirt a packet draws.
+let packet_dirt : UInt32 = @engine.dirty_paint | @engine.dirty_scroll
+
+///|
+/// The writes and the teardown of `submit` take effect first; then the input that arrived meanwhile
+/// lands in arrival order against the settled state. Exit completions this answer registered wait
+/// for the next external input or frame start, even when that input runs application code that
+/// settles.
+fn SceneDriver::after_answer(
+  self : SceneDriver,
+  res : @engine.SubmitResult,
+) -> Unit {
+  if res is Accepted && self.watch is Some(w) {
+    w.refresh()
+  }
+  self.submit_replay = true
+  self.settle(false)
+  self.drain_input()
+  self.submit_replay = false
+  // Revealing the dragged caret can scroll the field under a still pointer.
+  // Advance only on the geometry the host just accepted, after any queued Up.
+  if res is Accepted &&
+    self.pointer is Some({ text: Some(ts), .. }) &&
+    ts.edge &&
+    self.pointer_at is Some((x, y)) &&
+    !self.check_pointer() {
+    self.extend_text_selection(ts, x, y)
+  }
+}
+
+///|
+/// The first half of a frame: everything up to the encoded packet.
 fn[X : FramePoints] SceneDriver::stage_frame(
   self : SceneDriver,
   viewport_w : Float,
@@ -824,13 +918,10 @@ fn[X : FramePoints] SceneDriver::stage_frame(
   clear_color : @nb.Color,
   shaper : &@engine.TextLayoutPort,
   points : X,
-) -> FrameOutcome {
+) -> Staging {
   let prior_stage = turn_stage(App)
   defer turn_stage(prior_stage) |> ignore
-  // Teardown that happened while the gate was shut comes first: the frame has
-  // to be staged from a tree with no nodes awaiting removal.
-  self.graph.drain_deferred() |> ignore
-  guard self.has_live_root() else { return NoRoot }
+  guard self.has_live_root() else { return Ended(NoRoot) }
   // Direction is outermost: it asks for the edges of source text, which the projection answers.
   let shaper = self.layout_port(
     match self.project_text {
@@ -845,18 +936,21 @@ fn[X : FramePoints] SceneDriver::stage_frame(
 
   self.set_viewport(viewport_w, viewport_h)
   self.scale = scale
-  guard self.run_frame_work() else { return Unchanged }
+  guard self.run_frame_work() else { return Ended(Unchanged) }
   // A hidden window is drawn nothing (I2): commands and streams ran above, and
   // the view settles so it is current when the window is shown.
   if self.occluded {
     self.graph.flush() |> ignore
-    return Unchanged
+    return Ended(Unchanged)
   }
   if self.watch is Some(w) && !self.halted {
     w.run_timers()
-    guard self.has_live_root() else { return NoRoot }
+    guard self.has_live_root() else { return Ended(NoRoot) }
   }
   self.tick_inertia()
+  // What the frame settles from here on is one turn. The callbacks above each had their own.
+  self.graph.begin_turn()
+  defer self.graph.end_turn()
   self.effect_runs_in_frame = self.graph.flush()
   self.commit_layers_in_frame()
   points.before_layout(self, shaper)
@@ -881,8 +975,7 @@ fn[X : FramePoints] SceneDriver::stage_frame(
       converged = true
     }
     if self.watch is Some(w) {
-      for _ in 0..<3 {
-        guard w.sync_layout() else { break }
+      for pass = 0; w.sync_layout(pass); pass = pass + 1 {
         self.flush_and_layout(shaper)
         converged = true
       }
@@ -895,7 +988,7 @@ fn[X : FramePoints] SceneDriver::stage_frame(
     if converged {
       self.flush_and_layout(shaper)
     }
-    // A cursor set before the list had a height, or while a frame was in flight, scrolls now.
+    // A cursor set before the list had a height scrolls now.
     if self.apply_reveals() {
       self.flush_and_layout(shaper)
     }
@@ -1041,13 +1134,13 @@ fn[X : FramePoints] SceneDriver::stage_frame(
     }
   } nobreak {
     self.scene.mark_dirty(@engine.dirty_layout)
-    return Unchanged
+    return Ended(Unchanged)
   }
   if early is Some(outcome) {
     if outcome is Unchanged {
       self.unchanged = self.unchanged + 1
     }
-    return outcome
+    return Ended(outcome)
   }
   turn_stage(Paint) |> ignore
   let ext_packet = try
@@ -1074,7 +1167,7 @@ fn[X : FramePoints] SceneDriver::stage_frame(
     self.staged_ext = None
     self.staged_packet = None
     self.packet_digest_valid = false
-    return EncodeFailed
+    return Ended(EncodeFailed)
   }
   self.staged_packet = Some(bytes)
   self.packet_digest_valid = false
@@ -1084,129 +1177,13 @@ fn[X : FramePoints] SceneDriver::stage_frame(
   self.last_scale = scale
   self.last_clear = clear_color
   self.stage_actions()
-  self.phase = InFlight
-  self.graph.write_gate_closed = true
   self.staged = self.staged + 1
-  Staged(self.staged)
+  Packet(bytes)
 }
 
 ///|
-/// Settles the frame.
-///
-/// `Accepted` promotes the staged hit and keymap tables and reopens the write
-/// gate.
-///
-/// `Retry` means "send that packet again": the frame deliberately stays in
-/// flight, so the next `begin_frame` reports `HeldForRetry` rather than staging
-/// newer state over a packet the host is still holding. That is the whole
-/// double-buffering guarantee.
-///
-/// Every other result asks for a *different* packet — `NeedFull`,
-/// `NeedReshape` and `NeedIconRefresh` all mark the scene dirty inside
-/// `Scene::on_submit_result`, and `UnsupportedFeature` retires the frame. The
-/// gate therefore reopens so the next `begin_frame` can re-stage, but the
-/// accepted tables are NOT promoted: nothing was accepted.
-pub fn SceneDriver::on_submit_result(
-  self : SceneDriver,
-  res : @engine.SubmitResult,
-) -> Unit {
-  self.settle_submit(res, NoExt, true)
-}
-
-///|
-fn[X : FramePoints] SceneDriver::settle_submit(
-  self : SceneDriver,
-  res : @engine.SubmitResult,
-  points : X,
-  replay : Bool,
-) -> Unit {
-  if self.phase is Idle {
-    return
-  }
-  match (res, self.layers) {
-    (Accepted, _) if points.settle_accepted(self) => ()
-    (Accepted, Some(l)) => l.accepted(self.vw, self.vh)
-    _ => self.scene.on_submit_result(res, self.vw, self.vh)
-  }
-  if res is Accepted {
-    self.scene.publish_accepted_keymap()
-    self.accepted_actions = self.staged_actions
-    self.accepted_caret = self.staged_caret
-    self.accepted = self.accepted + 1
-    if self.publish is Some(p) {
-      (p.promote)()
-    }
-  }
-  // After the answer is applied and before the gate reopens and input lands.
-  points.on_submit(self, res)
-  if !(res is Retry) {
-    // A refusal the extension answered by narrowing its packet halts nothing:
-    // the narrower packet is owed now, with no input to wake the window.
-    let halt = res is UnsupportedFeature && !points.recover_unsupported(self)
-    self.halted = halt
-    self.refused_hits = halt
-    self.phase = Idle
-    self.graph.write_gate_closed = false
-    if res is Accepted && self.watch is Some(w) {
-      w.refresh()
-    }
-    if replay {
-      self.replay_held_input()
-    }
-    // Revealing the dragged caret can scroll the field under a still pointer.
-    // Advance only on the geometry the host just accepted, after any queued Up.
-    if res is Accepted &&
-      self.pointer is Some({ text: Some(ts), .. }) &&
-      ts.edge &&
-      self.pointer_at is Some((x, y)) &&
-      !self.check_pointer() {
-      self.extend_text_selection(ts, x, y)
-    }
-  }
-}
-
-///|
-/// Teardown and writes made while the gate was shut take effect first; then the
-/// input that arrived meanwhile lands in arrival order against the settled state.
-/// Exit completions this result registered wait for the next external input or
-/// frame start, even when replayed input runs application code that settles.
-fn SceneDriver::replay_held_input(self : SceneDriver) -> Unit {
-  self.submit_replay = true
-  self.settle(false) |> ignore
-  self.drain_input()
-  self.submit_replay = false
-}
-
-///|
-/// Takes the frame in flight out of flight without it being accepted: a hidden
-/// window (`set_occluded`) and a closing one (`SignalHost::shutdown`) never
-/// hold one. Nothing is promoted, the packet is dropped and the scene owes a
-/// whole new frame; the write gate reopens and the teardown deferred behind it
-/// runs. Then, with `replay_input`, the writes and input that waited for the
-/// gate land as after any settled frame; a closing window passes `false`, so
-/// no app effect or input runs while it goes. `false` when no frame was in
-/// flight.
-pub fn SceneDriver::retire_in_flight(
-  self : SceneDriver,
-  replay_input~ : Bool = true,
-) -> Bool {
-  guard self.phase is InFlight else { return false }
-  self.staged_packet = None
-  self.staged_ext = None
-  self.packet_digest_valid = false
-  // The settle of a refused packet that asks for a new one, the window halted
-  // or not; the extension hears it as that too.
-  self.settle_submit(NeedFull, ExtSlot, false)
-  self.graph.drain_deferred() |> ignore
-  if replay_input {
-    self.replay_held_input()
-  }
-  true
-}
-
-///|
-/// Drops the input waiting for the write gate, for a window that closes before
-/// it reopens. Returns how many events were dropped.
+/// Drops the input that waits, for a window that closes from inside a callback or a frame. Returns
+/// how many events were dropped.
 pub fn SceneDriver::discard_pending_input(self : SceneDriver) -> Int32 {
   let n = self.pending_input.length()
   self.pending_input.clear()
@@ -1214,32 +1191,10 @@ pub fn SceneDriver::discard_pending_input(self : SceneDriver) -> Int32 {
 }
 
 ///|
-/// The staged NBFP packet, for a host that submits it itself. `None` before
-/// the first staged frame or after an encode failure.
+/// The packet of the last staged frame, whatever the window answered. `None` before the first one
+/// and after an encode failure.
 pub fn SceneDriver::staged_packet(self : SceneDriver) -> FixedArray[Byte]? {
   self.staged_packet
-}
-
-///|
-/// One full `Accepted` frame. Most call sites want this.
-pub fn[T : @engine.TextLayoutPort] SceneDriver::frame(
-  self : SceneDriver,
-  shaper : T,
-  viewport_w? : Float,
-  viewport_h? : Float,
-  scale~ : Float = 1.0,
-  clear_color~ : @nb.Color = @nb.Color::rgb(0, 0, 0),
-) -> FrameOutcome {
-  let w = viewport_w.unwrap_or(self.vw)
-  let h = viewport_h.unwrap_or(self.vh)
-  let outcome = self.begin_frame(w, h, scale, clear_color, shaper)
-  // Only a frame that was actually staged may be settled. Accepting after
-  // `HeldForRetry` would promote the hit and keymap tables of a packet the host
-  // just refused, and silently take the frame out of flight.
-  if outcome is Staged(_) {
-    self.on_submit_result(Accepted)
-  }
-  outcome
 }
 
 ///|
@@ -1265,9 +1220,6 @@ pub fn SceneDriver::admit_proposal(
   spec : ProposalSpec,
 ) -> Array[RejectReason] {
   let reasons : Array[RejectReason] = []
-  if self.phase is InFlight {
-    reasons.push(FrameInFlight)
-  }
   // Checked before anything is released: a refused replacement must leave the
   // proposal already in place untouched.
   if !self.owns_node(parent) || parent.is_virtual_list() {
@@ -1336,17 +1288,15 @@ pub fn SceneDriver::admit_proposal(
 ///|
 /// Whether a proposal is currently mounted.
 ///
-/// The scope itself is deliberately NOT exposed: handing it out let a caller
-/// `dispose()` straight past the write gate and unmount a submitted subtree.
-/// Release goes through `revoke_proposal`, which the gate protects.
+/// The scope itself is deliberately NOT exposed: a caller could `dispose()` it
+/// and leave its slot in the parent. Release goes through `revoke_proposal`.
 pub fn SceneDriver::has_proposal(self : SceneDriver) -> Bool {
   self.proposal_scope is Some(_)
 }
 
 ///|
-/// Unmounts the current proposal, if any. Refuses while a frame is in flight.
+/// Unmounts the current proposal. `false` when there is none.
 pub fn SceneDriver::revoke_proposal(self : SceneDriver) -> Bool {
-  guard !self.graph.is_write_gate_closed() else { return false }
   guard self.proposal_scope is Some(scope) else { return false }
   if self.proposal_parent is Some(p) && self.proposal_slot >= 0 {
     p.write_slot(self.proposal_slot, []) |> ignore

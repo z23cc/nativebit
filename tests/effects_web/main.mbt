@@ -147,20 +147,17 @@ pub fn needs_frame() -> Bool {
 pub fn step(ms : Int32) -> String {
   driver.set_frame_time(ms.to_uint64())
   driver.scene().mark_dirty(@engine.dirty_paint)
-  if driver.begin_frame_ext(
-      100.0,
-      80.0,
-      1.0,
-      @nb.Color::rgb(255, 255, 255),
-      @engine.DeterministicMetricsShaper::new(),
-    )
-    is Staged(_) {
-    let result = match driver.staged_ext_packet() {
-      Some({ base, sidecar, .. }) =>
-        @web_core.submit_frame(base, sidecar.unwrap_or([]))
-      None => @web_core.submit_frame(driver.staged_packet().unwrap(), [])
-    }
-    driver.on_submit_result_ext(result)
+  let outcome = driver.frame_ext(
+    @engine.DeterministicMetricsShaper::new(),
+    viewport_w=100.0,
+    viewport_h=80.0,
+    clear_color=@nb.Color::rgb(255, 255, 255),
+    submit=packet => {
+      let sidecar = driver.staged_ext_packet().bind(p => p.sidecar)
+      @web_core.submit_frame(packet, sidecar.unwrap_or([]))
+    },
+  )
+  if outcome is Staged(result) {
     guard result is Accepted else { return "not accepted" }
   }
   guard driver.surface_ext().last_accepted() is Some((packet, side, _)) else {

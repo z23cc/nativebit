@@ -1649,7 +1649,7 @@ const nbaxCaps = 65536;
 
 async function withWebHostFixture(test, {
   initResult = 0, protocolVersions = webProtocols, initialAx = axSnapshot(), debugStats = {},
-  clipboard = {}, hasFinishCopy = false, needsFrame = true, hasInputSettled = true, inputSync,
+  clipboard = {}, hasFinishCopy = false, needsFrame = true, inputSync,
 } = {}) {
   const canvas = Object.assign(new HostTarget(), { tabIndex: -1, getContext: () => ({}) });
   Object.assign(canvas.style, { touchAction: "pan-y", cursor: "crosshair" });
@@ -1727,7 +1727,7 @@ async function withWebHostFixture(test, {
   WebAssembly.instantiate = async (_module, { host }) => {
     const calls = [];
     const record = name => (...args) => { calls.push([name, ...args]); };
-    const session = { host, calls, initCaps: [], settled: 1 };
+    const session = { host, calls, initCaps: [] };
     sessions.push(session);
     return {
       exports: {
@@ -1740,7 +1740,6 @@ async function withWebHostFixture(test, {
         },
         nb_wb_needs_frame: () => Number(needsFrame),
         nb_wb_step(now) { calls.push(["step", now]); return 0; },
-        ...(hasInputSettled ? { nb_wb_input_settled: () => session.settled } : {}),
         nb_wb_dispose: record("dispose"),
         nb_wb_push_ax_action: record("ax_action"),
         nb_wb_push_key: record("key"),
@@ -2224,21 +2223,18 @@ async function testWebHostSignalInput() {
     assert.equal(calls.at(-1)[5], "1");
     assert.equal(dispatch(canvas, "keydown", { ...chord, code: "Digit2", key: "@" }), true);
 
-    // Tab starts a focus change. Keep typing inline until the frame settles.
+    // Tab starts a focus change. Keep typing inline until the frame ends.
     dispatch(canvas, "keydown", { code: "Tab", key: "Tab" });
-    function stepAndType(now, settled, key, inline) {
-      handle.exports.nb_wb_step = () => {
-        session.settled = settled;
-        return 0;
-      };
-      const [[id, callback]] = frames;
-      frames.delete(id);
-      callback(now);
+    function type(key, inline) {
       assert.equal(dispatch(canvas, "keydown", { code: "Key" + key.toUpperCase(), key }), !inline);
       assert.equal(calls.at(-1)[6], inline ? key : "");
     }
-    stepAndType(16, 0, "a", true);
-    stepAndType(32, 1, "b", false);
+    type("a", true);
+    handle.exports.nb_wb_step = () => 0;
+    const [[id, callback]] = frames;
+    frames.delete(id);
+    callback(16);
+    type("b", false);
   });
 }
 
@@ -3238,7 +3234,6 @@ async function testWebHostCommandCopiesOutOfOrder() {
 
 async function testWebHostStartupFailureCleanup() {
   const failures = [
-    [{ hasInputSettled: false }, { message: "missing nb_wb_input_settled" }],
     [{ initResult: 1 }, { message: "initial submit returned 1" }],
     [{ initResult: -1 }, { message: "initial submit returned -1" }],
     [{ initResult: 4, debugStats: { 15: 1, 16: 1, 17: 1 } }, { message: "initial submit returned 4" }],

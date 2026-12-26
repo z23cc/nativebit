@@ -672,34 +672,31 @@ fn Studio::install_language(
       }
     },
     () => {
-      if !self.owner.graph().is_write_gate_closed() {
-        guard self.language is Some(session) &&
-          self.documents.get(self.path) is Some(doc) &&
-          physical_equal(session.editor, doc.buffer) else {
-          if self.workspace_language is Some(ws) {
-            ws.disconnect()
-            ws.drafts.clear()
-          }
-          return
+      guard self.language is Some(session) &&
+        self.documents.get(self.path) is Some(doc) &&
+        physical_equal(session.editor, doc.buffer) else {
+        if self.workspace_language is Some(ws) {
+          ws.disconnect()
+          ws.drafts.clear()
         }
-        // Autofocus transfers (Find and modal layers) can bypass on_blur.
-        if (session.inbox.pending is Some(_) || session.sent is Some(_)) &&
-          !(self.mounted is Some((key, field)) &&
-          key == doc.key &&
-          self.driver.scene().focused_id() == field.id()) {
-          session.assist.cancel_completion() |> ignore
-        }
-        if session.query is Some(pending) &&
-          pending.rpc_name != "workspace/symbol" &&
-          pending.rpc_name != "textDocument/rename" &&
-          !self.owns_editor(doc.key) {
-          session.cancel_symbol()
-        }
-        session.pump()
-        if session.query is Some(q) && q.answer is Some(answer) {
-          self.window.invoke(() => self.show_symbol(session, q, answer))
-          |> ignore
-        }
+        return
+      }
+      // Autofocus transfers (Find and modal layers) can bypass on_blur.
+      if (session.inbox.pending is Some(_) || session.sent is Some(_)) &&
+        !(self.mounted is Some((key, field)) &&
+        key == doc.key &&
+        self.driver.scene().focused_id() == field.id()) {
+        session.assist.cancel_completion() |> ignore
+      }
+      if session.query is Some(pending) &&
+        pending.rpc_name != "workspace/symbol" &&
+        pending.rpc_name != "textDocument/rename" &&
+        !self.owns_editor(doc.key) {
+        session.cancel_symbol()
+      }
+      session.pump()
+      if session.query is Some(q) && q.answer is Some(answer) {
+        self.window.invoke(() => self.show_symbol(session, q, answer)) |> ignore
       }
     },
     while_hidden=true,

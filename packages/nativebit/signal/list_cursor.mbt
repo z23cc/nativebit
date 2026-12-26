@@ -52,13 +52,9 @@ fn write_cursor(rec : CursorRec, row : Int32) -> Unit {
 }
 
 ///|
-/// Scrolls each waiting cursor row into view once the write gate is open and its list has a
-/// height, reading the row as it is now. Whether any list scrolled. Runs as `settle` step 3.2 and
-/// in `begin_frame` after the first layout.
+/// Scrolls each waiting cursor row into view once its list has a height, reading the row as it is
+/// now. Whether any list scrolled. Runs as `settle` step 3.2 and in a frame after the first layout.
 fn SceneDriver::apply_reveals(self : SceneDriver) -> Bool {
-  if self.graph.is_write_gate_closed() {
-    return false
-  }
   let mut moved = false
   for list in self.lists {
     guard self.cursor_rec(list) is Some(rec) && rec.reveal else { continue }

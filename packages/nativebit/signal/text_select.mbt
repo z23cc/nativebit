@@ -239,8 +239,8 @@ fn SceneDriver::select_hook(self : SceneDriver) -> SelectHook {
 /// Everything else on the node stays: its flags, its action, its role.
 ///
 /// A node has one region: another one on it takes its place. The region goes with the scope of
-/// `node`. It is refused, and does nothing, when it is made while a frame is in flight, or when
-/// `node` or `focus` is not alive or is of another window, or `node` is bound to the host.
+/// `node`. It is refused, and does nothing, when `node` or `focus` is not alive or is of another
+/// window, or `node` is bound to the host.
 pub fn SceneDriver::text_region(
   self : SceneDriver,
   node : NodeHandle,
@@ -268,8 +268,7 @@ pub fn SceneDriver::text_region(
     copied: on_copy,
     hits: None,
   }
-  guard !self.graph.is_write_gate_closed() &&
-    self.owns_node(region.focus) &&
+  guard self.owns_node(region.focus) &&
     self.on_keys(node, () => region.keys(), repeat=select_repeats) else {
     return region
   }

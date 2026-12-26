@@ -3,17 +3,16 @@
 ///
 /// Every discrete input (pointer, wheel, key, IME, paste, AX, dialog completion) either
 /// runs now, as the consumer, or is queued in `pending_input`. It runs now only when
-/// nothing is queued ahead of it and nothing is in progress: no frame in flight, no frame
-/// being built, no consumer already running, no batch or flush open, and the driver
-/// settled. Input pushed from inside any of those — an effect, a callback, a replay, the
-/// settle that precedes this input — is appended, so arrival order is delivery order and
-/// nothing jumps the queue. Returns `false` with `input` queued.
+/// nothing is queued ahead of it and nothing is in progress: no frame, no consumer already
+/// running, no batch or flush open, and the driver settled. Input pushed from inside any of
+/// those — an effect, a callback, the window's `submit`, the settle that precedes this
+/// input — is appended, so arrival order is delivery order and nothing jumps the queue.
+/// Returns `false` with `input` queued.
 fn SceneDriver::begin_consume(self : SceneDriver, input : PendingInput) -> Bool {
   self.wake()
   guard self.pending_input.is_empty() &&
     !self.consuming &&
     !self.in_frame &&
-    !self.graph.is_write_gate_closed() &&
     !self.graph.is_busy() else {
     self.pending_input.push(input)
     return false
@@ -21,11 +20,7 @@ fn SceneDriver::begin_consume(self : SceneDriver, input : PendingInput) -> Bool 
   // The input holds its place before the settle runs: anything the settle's cleanups or
   // reveals push is appended behind it, as it would be on a replay.
   self.consuming = true
-  guard self.settle(true) else {
-    self.pending_input.insert(0, input)
-    self.consuming = false
-    return false
-  }
+  self.settle(true)
   true
 }
 
@@ -37,23 +32,20 @@ fn SceneDriver::end_consume(self : SceneDriver) -> Unit {
 }
 
 ///|
-/// Delivers queued input in arrival order. Each item is preceded by a settle; an item
-/// whose settle still has input-affecting work left stays at the head of the queue, and
-/// the driver asks for another step (`needs_frame`) instead of draining recursively.
+/// Delivers queued input in arrival order, each item after a settle. What the handlers push
+/// meanwhile lands behind it. Handlers that never stop pushing do not hold the window: after
+/// `turn_rounds` such items the rest waits for the next step, which the driver asks for
+/// (`needs_frame`).
 fn SceneDriver::drain_input(self : SceneDriver) -> Unit {
   guard !self.consuming && !self.in_frame && !self.graph.is_busy() else {
     return
   }
   self.consuming = true
-  while !self.pending_input.is_empty() && !self.graph.is_write_gate_closed() {
-    if !self.settle(true) {
-      break
-    }
+  for _ in 0..<(self.pending_input.length() + turn_rounds) {
+    guard !self.pending_input.is_empty() else { break }
+    self.settle(true)
     let input = self.pending_input.remove(0)
     self.apply_input(input)
-    if self.in_frame {
-      break
-    }
   }
   self.consuming = false
 }
@@ -82,17 +74,17 @@ fn SceneDriver::apply_input(self : SceneDriver, input : PendingInput) -> Unit {
 }
 
 ///|
-/// Makes every write so far visible before the next input reads anything: deferred
-/// teardown, effects, then each installed stage (the layer commit and its lifecycle
-/// work, the cursor reveals, the pointer session's check). Returns whether input may be dispatched
-/// now. Without an installed stage, a list cursor or a drag or wheel binding this does nothing, so such a driver behaves exactly as
-/// before.
+/// Makes every write so far visible before the next input reads anything: effects, then each
+/// installed stage (the layer commit and its lifecycle work, the cursor reveals, the pointer
+/// session's check). When it returns the tree is settled and input may be dispatched: a turn
+/// always ends (`effect_budget`, `turn_rounds`). Without an installed stage, a list cursor or a
+/// drag or wheel binding this does nothing, so such a driver behaves exactly as before.
 ///
-/// Returns at once while the gate is shut or a frame is being built: the reopen and the
-/// frame pipeline run their own stages. `lifecycle` is `false` only for the settle right
-/// after a submit result, so exit completions registered by that `Accepted` are consumed
-/// at the next external input or frame start, never inside the commit that found them.
-fn SceneDriver::settle(self : SceneDriver, lifecycle : Bool) -> Bool {
+/// Returns at once inside a frame, which runs stages of its own. `lifecycle` is `false` only
+/// for the settle right after a submit result, so exit completions registered by that
+/// `Accepted` are consumed at the next external input or frame start, never inside the commit
+/// that found them.
+fn SceneDriver::settle(self : SceneDriver, lifecycle : Bool) -> Unit {
   let reveals = !self.cursors.is_empty()
   // A context menu routes by what the node is now: its pending writes land first (rule A).
   guard self.layers is Some(_) ||
@@ -102,17 +94,13 @@ fn SceneDriver::settle(self : SceneDriver, lifecycle : Bool) -> Bool {
     self.wheel_hook is Some(_) ||
     self.watch is Some(_) ||
     self.context_hook is Some(_) else {
-    return true
+    return
   }
-  guard !self.graph.is_write_gate_closed() && !self.in_frame else {
-    return true
-  }
-  guard !self.settling else { return true }
+  guard !self.in_frame && !self.settling else { return }
   let lifecycle = lifecycle && !self.submit_replay
   self.settling = true
-  let mut ready = false
-  for _ in 0..<8 {
-    self.graph.drain_deferred() |> ignore
+  self.graph.begin_turn()
+  for _ in 0..<turn_rounds {
     self.graph.flush() |> ignore
     let more = match self.layers {
       Some(hooks) => hooks.settle_stage(lifecycle)
@@ -127,42 +115,57 @@ fn SceneDriver::settle(self : SceneDriver, lifecycle : Bool) -> Bool {
       w.sync_state() |> ignore
     }
     if !more && !moved && !dropped && self.graph.pending_effects() == 0 {
-      ready = true
       break
     }
+  } nobreak {
+    self.graph.report(Fault::new(TurnNeverEnds))
   }
+  self.graph.end_turn()
   self.settling = false
-  ready
 }
+
+///|
+/// How many rounds a turn may take to come to rest. Each round that is not the last ran an effect
+/// or a callback, and effects have a budget of their own, so only callbacks that keep causing each
+/// other (two fields that hand the focus back and forth) reach it.
+let turn_rounds : Int32 = 256
 
 ///|
 /// Runs application code: a callback the driver delivers, or app work started outside
 /// any input. The whole call is one batch, and the outermost call settles before it
 /// returns, so the next input sees every write and every layer change it made. A call
 /// nested in a batch, a flush, a settle or a frame being built commits nothing early:
-/// whoever is outermost settles.
+/// whoever is outermost settles. While the window answers a packet the whole call waits in
+/// line with the input: the tree must stay the one the answer is about.
 pub fn SceneDriver::invoke_app(self : SceneDriver, f : () -> Unit) -> Unit {
+  if self.submitting {
+    self.pending_input.push(Deliver(() => self.invoke_app(f)))
+    return
+  }
   let prior_stage = turn_stage(App)
   defer turn_stage(prior_stage) |> ignore
+  self.graph.next_turn()
   self.graph.batch(f)
   if !self.graph.is_busy() && !self.settling && !self.in_frame {
-    self.settle(true) |> ignore
+    self.settle(true)
     self.drain_input()
   }
 }
 
 ///|
-/// The layer commit inside `begin_frame`, where `settle` does not run: apply the
+/// The layer commit inside a frame, where `settle` does not run: apply the
 /// controller and the effects its builds queued until both are quiet.
 fn SceneDriver::commit_layers_in_frame(self : SceneDriver) -> Unit {
   guard self.layers is Some(l) else { return }
-  for _ in 0..<8 {
+  for _ in 0..<turn_rounds {
     let committed = l.settle_stage(false)
     let ran = self.graph.flush()
     self.effect_runs_in_frame = self.effect_runs_in_frame + ran
     if !committed && ran == 0 {
       break
     }
+  } nobreak {
+    self.graph.report(Fault::new(TurnNeverEnds))
   }
 }
 
@@ -183,7 +186,7 @@ fn SceneDriver::converge_frame(
   let moved = @engine.dirty_hit | @engine.dirty_scroll | @engine.dirty_view
   let mut budget = 8
   for _ in 0..<9 {
-    for _ in 0..<8 {
+    for _ in 0..<turn_rounds {
       self.commit_layers_in_frame()
       self.run_layout(shaper)
       if self.scene.settle_focus_scopes(self.vw, self.vh) {
@@ -198,6 +201,8 @@ fn SceneDriver::converge_frame(
       if quiet && !moved && self.graph.pending_effects() == 0 {
         break
       }
+    } nobreak {
+      self.graph.report(Fault::new(TurnNeverEnds))
     }
     if (self.scene.dirty_flags() & moved) == 0U {
       break

@@ -190,12 +190,8 @@ pub fn Scope::dispose(self : Scope) -> Unit {
 }
 
 ///|
-/// Registers an effect owned by this scope.
-///
-/// It runs once straight away to collect its dependencies — unless a frame is
-/// in flight, in which case it is queued and runs in the next `begin_frame`
-/// that opens the write window. That is the whole rule that keeps a `Retry`
-/// from seeing a `Scene` write it never encoded.
+/// Registers an effect owned by this scope. It runs once straight away to
+/// collect its dependencies, and again after each change to one of them.
 pub fn Scope::effect(self : Scope, body : () -> Unit) -> Unit {
   // A disposed scope owns nothing, so an effect registered on it must never
   // join the graph: it would take subscriptions with no owner left to release
@@ -203,23 +199,9 @@ pub fn Scope::effect(self : Scope, body : () -> Unit) -> Unit {
   if self.disposed {
     return
   }
-  let node : Node = {
-    graph: self.graph,
-    id: self.graph.alloc_id(),
-    state: Dirty,
-    sources: [],
-    out: None,
-    run: () => (),
-    is_effect: true,
-    disposed: false,
-    queued: false,
-  }
+  let node = Node::new(self.graph, is_effect=true, disposed=false)
   node.run = body
   self.nodes.push(node)
-  if self.graph.write_gate_closed {
-    self.graph.enqueue(node)
-  } else {
-    node.execute()
-    self.graph.effect_runs = self.graph.effect_runs + 1
-  }
+  node.execute()
+  self.graph.effect_runs = self.graph.effect_runs + 1
 }

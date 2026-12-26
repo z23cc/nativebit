@@ -433,12 +433,6 @@ pub fn nb_wb_init(
 }
 
 ///|
-#export_name("nb_wb_input_settled")
-pub fn nb_wb_input_settled() -> Int32 {
-  driver.input_settled()
-}
-
-///|
 #export_name("nb_wb_sync_input")
 pub fn nb_wb_sync_input(now_ms : Double) -> Int32 {
   driver.sync_input(now_ms)

@@ -171,7 +171,7 @@ const frozenCodes = { replay_same_key: 1, reconcile_read: 2, mark_reconciled: 3,
 const widgetCodes = { text: 1, enum: 2, stepper: 3, checkbox: 4, multiline: 5 } as const;
 
 function actionContext() {
-  if (phase !== "action") throw new HostFailure(-2);
+  if (phase !== "action") throw new HostFailure(-6);
   return current();
 }
 

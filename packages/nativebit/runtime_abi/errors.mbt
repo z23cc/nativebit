@@ -8,11 +8,6 @@ pub const OK : Int32 = 0
 pub const ERR_STALE_HANDLE : Int32 = -1
 
 ///|
-/// A frame is in flight, or the write was refused (for example a submit
-/// during `mount`).
-pub const ERR_WRITE_GATE_CLOSED : Int32 = -2
-
-///|
 pub const ERR_INVALID_ARG : Int32 = -3
 
 ///|
@@ -24,7 +19,9 @@ pub const ERR_SECRET_BOUNDARY : Int32 = -4
 pub const ERR_CONTRACT_MISMATCH : Int32 = -5
 
 ///|
-/// Forbidden re-entry into a lifecycle primitive or into the frame.
+/// Not from inside what is running now: a lifecycle primitive or a scene write
+/// inside the frame, a primitive inside another one, a form submit inside
+/// `mount`.
 pub const ERR_REENTRANCY : Int32 = -6
 
 ///|

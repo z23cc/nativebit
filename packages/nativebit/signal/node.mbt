@@ -99,20 +99,16 @@ pub fn NodeHandle::text(
 /// Frees the node on unmount.
 ///
 /// Guarded, because an enclosing `replace_children` may already have released
-/// the whole subtree; and deferred while a frame is in flight, because
-/// `Scope::dispose` is reachable from application code at any moment and
-/// removing a node from a submitted tree would tear it.
+/// the whole subtree.
 fn NodeHandle::register_cleanup(self : NodeHandle) -> Unit {
   let scene = self.scene
   let id = self.id
   let graph = self.scope.graph()
   self.scope.on_cleanup(() => {
-    graph.run_or_defer(() => {
-      if scene.is_valid(id) {
-        scene.remove_subtree(id) |> ignore
-      }
-      graph.tell_texts()
-    })
+    if scene.is_valid(id) {
+      scene.remove_subtree(id) |> ignore
+    }
+    graph.tell_texts()
   })
 }
 
@@ -232,11 +228,9 @@ fn NodeHandle::commit_children(self : NodeHandle) -> Bool {
 ///|
 /// Appends a static child, keeping it ahead of every region reserved later.
 ///
-/// Refuses a child from another `Scene`, a dead node on either end, a
-/// `VirtualList` container, and any attempt to restructure a tree that is
-/// currently in flight.
+/// Refuses a child from another `Scene`, a dead node on either end, and a
+/// `VirtualList` container.
 pub fn NodeHandle::append(self : NodeHandle, child : NodeHandle) -> Bool {
-  guard !self.scope.graph().is_write_gate_closed() else { return false }
   guard physical_equal(self.scene, child.scene) else { return false }
   guard self.is_alive() && child.is_alive() else { return false }
   let slot = self.reserve_slot()
@@ -247,13 +241,12 @@ pub fn NodeHandle::append(self : NodeHandle, child : NodeHandle) -> Bool {
 /// Writes a layout style once, outside any reactive binding.
 /// Refuses on a `VirtualList` container — use
 /// `VirtualListHandle::set_viewport_h`, which recommits the window with the new
-/// height — and while a frame is in flight.
+/// height.
 pub fn NodeHandle::write_layout(
   self : NodeHandle,
   layout : @engine.LayoutStyle,
 ) -> Bool {
   guard !(self.child_owner is ListChildren) else { return false }
-  guard !self.scope.graph().is_write_gate_closed() else { return false }
   guard self.scene.is_valid(self.id) else { return false }
   self.scene.set_layout(self.id, self.enforce_clip(layout))
 }
@@ -427,7 +420,7 @@ pub fn NodeHandle::bind_keymap(
         scene.set_action(id, s, a) |> ignore
       }
       // Same as `bind_focus_scope`: the keymap publishes on `Accepted`, so a
-      // change has to put a frame in flight.
+      // change has to send a packet.
       if scene.set_keymap(id, chords, cmds) {
         scene.mark_dirty(@engine.dirty_paint)
       }

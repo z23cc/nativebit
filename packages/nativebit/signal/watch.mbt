@@ -9,8 +9,9 @@ priv trait WatchHooks {
   fn refresh(Self) -> Unit
   /// Brings the hover and focus readers up to date; whether one changed.
   fn sync_state(Self) -> Bool
-  /// Brings the layout readers up to date; whether one changed.
-  fn sync_layout(Self) -> Bool
+  /// Brings the layout readers up to date after layout number `pass` of a frame, from 0; whether one
+  /// changed and the frame lays out again. It says `false` for good after `layout_passes` changes.
+  fn sync_layout(Self, Int32) -> Bool
   /// A timer waits for its first frame, or is due.
   fn timers_ready(Self) -> Bool
   fn deadline(Self) -> UInt64?
@@ -51,6 +52,11 @@ priv struct WatchCtl {
   focuses : Array[() -> Bool]
   window_rects : Array[() -> Bool]
   layouts : Array[() -> Bool]
+  /// The node whose reader changed last.
+  mut moved : @engine.StableId
+  /// The layout readers never came to rest in this frame. They stay as they are until the next one,
+  /// so that they do not ask for one frame after another.
+  mut held : Bool
   /// Whether a scroll reader is behind the engine and needs a frame to catch up.
   behind : Array[() -> Bool]
   active : Signal[Bool]
@@ -74,6 +80,8 @@ fn SceneDriver::watch_ctl(self : SceneDriver) -> WatchCtl {
         focuses: [],
         window_rects: [],
         layouts: [],
+        moved: @engine.StableId::invalid(),
+        held: false,
         behind: [],
         active: self.root_scope.signal(self.window_focused),
         top: @engine.StableId::invalid(),
@@ -195,11 +203,11 @@ fn[T : Eq] SceneDriver::watch_node(
   let list = items(ctl)
   let value = node.scope().signal(now(ctl).unwrap_or(gone))
   let update = () => {
-    if now(ctl) is Some(next) {
-      value.set_if_changed(next)
-    } else {
-      false
+    guard now(ctl) is Some(next) && value.set_if_changed(next) else {
+      return false
     }
+    ctl.moved = node.id()
+    true
   }
   list.push(update)
   node
@@ -260,7 +268,9 @@ pub fn SceneDriver::watch_focus(
 ///|
 /// The rectangle `node` was laid out at, relative to its parent; a reactive read, zero before the
 /// first layout and once the node is gone. A change reruns its readers and the layout within the
-/// same frame, a few times at most, so what a reader changes must not change what it reads.
+/// same frame. What a reader changes must not change what it reads without end: after 8 layouts that
+/// each changed it, the frame shows the last one, the reader keeps the value before it, and the
+/// mistake is reported (`FaultCode::LayoutNeverEnds`).
 pub fn SceneDriver::watch_layout(
   self : SceneDriver,
   node : NodeHandle,
@@ -347,7 +357,9 @@ impl WatchHooks for WatchCtl with fn refresh(self) {
     self.locate()
   }
   WatchHooks::sync_state(self) |> ignore
-  WatchHooks::sync_layout(self) |> ignore
+  if !self.held {
+    self.read_layout() |> ignore
+  }
 }
 
 ///|
@@ -357,9 +369,32 @@ impl WatchHooks for WatchCtl with fn sync_state(self) {
 }
 
 ///|
-impl WatchHooks for WatchCtl with fn sync_layout(self) {
+fn WatchCtl::read_layout(self : WatchCtl) -> Bool {
   let moved = sync_watches(self.window_rects)
   sync_watches(self.layouts) || moved
+}
+
+///|
+/// How often what follows a layout may change it within one frame.
+let layout_passes : Int32 = 8
+
+///|
+impl WatchHooks for WatchCtl with fn sync_layout(self, pass) {
+  if pass == 0 {
+    self.held = false
+    self.moved = @engine.StableId::invalid()
+  }
+  guard !self.held && self.read_layout() else { return false }
+  if pass + 1 >= layout_passes {
+    self.held = true
+    self.driver.graph.report(
+      Fault::new(
+        LayoutNeverEnds,
+        node?=if self.moved.is_present() { Some(self.moved) } else { None },
+      ),
+    )
+  }
+  true
 }
 
 ///|

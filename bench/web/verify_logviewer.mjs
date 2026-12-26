@@ -88,7 +88,6 @@ async function verify(page, engine, viewport, otherViewport) {
   assert.equal(await page.locator("#failure").textContent(), "");
   // A Signal entry speaks NBAX v7 only.
   assert.equal(await page.evaluate(() => window.__nbWebHost.exports.nb_wb_protocol_version(4)), 7);
-  assert.equal(await page.evaluate(() => typeof window.__nbWebHost.exports.nb_wb_input_settled), "function");
 
   const canvas = page.locator("#app");
   const mirror = page.locator("#mirror");

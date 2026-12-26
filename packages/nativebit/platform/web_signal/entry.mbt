@@ -3,8 +3,8 @@ fn host_monotonic_ms() -> Double = "host" "monotonic_ms"
 
 ///|
 /// A Signal app behind the `nb_wb_*` entry ABI in `platform/web/WEB_ABI.md` §3.
-/// The host requires `nb_wb_input_settled` and NBAX v7. Each accepted frame
-/// publishes its accessibility tree.
+/// The host requires NBAX v7. Each accepted frame publishes its accessibility
+/// tree.
 struct SignalWebEntry[A] {
   host_of : (A) -> @runtime_abi.RuntimeHost
   mut app : A?
@@ -12,9 +12,6 @@ struct SignalWebEntry[A] {
   mut in_init : Bool
   mut ax_rev : UInt32
   mut ax_bytes : Int32
-  /// The scale the in-flight or last staged frame draws at, so a size or
-  /// DPR change a `Retry` resend could not take is owed one more step.
-  mut staged_scale : Float
   /// Runs on each new session's driver before its first frame (`ext_entry.mbt`).
   mut on_session : (SignalWebDriver) -> Unit
 }
@@ -31,7 +28,6 @@ pub fn[A] SignalWebEntry::new(
     in_init: false,
     ax_rev: 0U,
     ax_bytes: 0,
-    staged_scale: 0.0,
     on_session: _ => (),
   }
 }
@@ -108,7 +104,6 @@ pub fn[A] SignalWebEntry::init(
   }
   self.app = Some(app)
   self.web = Some(web)
-  self.staged_scale = @web.dpr_or_one(dpr)
   self.in_init = false
   web.invalidate_ime()
   let rc = web.step(vw, vh, dpr)
@@ -158,7 +153,6 @@ fn[A] SignalWebEntry::release(self : SignalWebEntry[A]) -> Unit {
   self.app = None
   self.ax_rev = 0U
   self.ax_bytes = 0
-  self.staged_scale = 0.0
   if web is Some(web) {
     web.dispose() |> ignore
   }
@@ -191,22 +185,9 @@ pub fn[A] SignalWebEntry::step(
   if !web.in_step {
     web.driver().set_frame_time_ns(@web.frame_time(now_ms))
   }
-  // A frame in flight is resent as staged, so a size or scale change this
-  // step carries cannot land until it settles. The viewport the driver
-  // staged at is the one it still reports; anything newer is owed a step.
-  let in_flight = web.driver().phase() is InFlight
-  let (staged_w, staged_h) = web.driver().viewport()
-  let scale = @web.dpr_or_one(dpr)
   let rc = web.step(vw, vh, dpr)
   guard rc >= 0 else { return rc }
   web.sync_cursor()
-  if in_flight {
-    if vw != staged_w || vh != staged_h || scale != self.staged_scale {
-      return 1
-    }
-  } else {
-    self.staged_scale = scale
-  }
   rc
 }
 
@@ -231,16 +212,6 @@ pub fn[A] SignalWebEntry::needs_frame(self : SignalWebEntry[A]) -> Int32 {
 }
 
 ///|
-/// `1` once the last frame settled, so the page may drop focus it deferred;
-/// `0` while a `Retry` holds it in flight.
-pub fn[A] SignalWebEntry::input_settled(self : SignalWebEntry[A]) -> Int32 {
-  match self.web {
-    Some(web) => (!(web.driver().phase() is InFlight)).to_int()
-    None => 1
-  }
-}
-
-///|
 /// Closes the session. `-1` from inside a step; repeated calls are no-ops.
 pub fn[A] SignalWebEntry::dispose(self : SignalWebEntry[A]) -> Int32 {
   guard !self.busy() else { return -1 }
@@ -251,7 +222,7 @@ pub fn[A] SignalWebEntry::dispose(self : SignalWebEntry[A]) -> Int32 {
 ///|
 /// Runs the commands an input callback queued while the browser event is still being handled,
 /// so a clipboard write keeps its user activation; the desktop `SignalHost` does the same after
-/// each batch. Streams still wait for the next frame, and nothing runs while a frame is in flight.
+/// each batch. Streams still wait for the next frame, and nothing runs inside one.
 fn[A] SignalWebEntry::input_boundary(self : SignalWebEntry[A]) -> Unit {
   if self.web is Some(web) && !web.in_step {
     web.driver().flush_commands() |> ignore

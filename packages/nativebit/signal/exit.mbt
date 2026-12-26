@@ -3,7 +3,7 @@
 fn Scope::depart(self : Scope) -> Unit {
   if self.departure is Some(f) {
     self.departure = None
-    self.graph.run_or_defer(f)
+    f()
   }
 }
 
@@ -62,10 +62,9 @@ fn WorkbenchExt::register_exit(
 }
 
 ///|
-/// Retire even if no subsequent frame can run. Capture the registry before
-/// teardown removes it, but keep slots alive until the packet is released.
+/// Retire even if no subsequent frame can run.
 fn SceneDriver::end_exits(self : SceneDriver) -> Unit {
   if self.workbench is Some({ motion: Some({ glides: Some(g), .. }), .. }) {
-    self.graph.run_or_defer(() => g.finish_exits(true))
+    g.finish_exits(true)
   }
 }

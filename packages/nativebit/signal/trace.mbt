@@ -51,7 +51,7 @@ pub struct TraceEvent {
   seq : UInt64
   kind : TraceKind
   /// The last accepted frame when the event was dispatched, `0` before the first. Input that
-  /// waited for a frame in flight names the frame it was replayed against.
+  /// arrived inside a frame names the frame it was replayed against.
   accepted_frame : UInt32
   /// The topmost node under the pointer (Down, Up, Wheel), the node holding the press (Move,
   /// Cancel), the focus before the event (Key, Paste), the IME owner, or the node an AX request
@@ -326,7 +326,7 @@ pub fn SceneDriver::on_navigation(
 
 ///|
 /// A browser default must be decided in the DOM event. Never navigate later
-/// if a frame in flight prevented the synchronous dispatch.
+/// if a frame prevented the synchronous dispatch.
 pub fn SceneDriver::try_navigation(
   self : SceneDriver,
   x : Float,

@@ -380,10 +380,8 @@ const FLAG_STEPPABLE : UInt32 = 8192U
 
 ///|
 /// The annotation of `node`, created on first use and dropped with the
-/// node's scope. Refused while a frame is in flight, for a dead node or a
-/// node of another scene.
+/// node's scope. Refused for a dead node or a node of another scene.
 fn SceneDriver::ax_note(self : SceneDriver, node : NodeHandle) -> AxNote? {
-  guard !self.graph.is_write_gate_closed() else { return None }
   guard self.owns_node(node) else { return None }
   let k = engine_pack(node.id())
   match self.ax_notes.get(k) {
@@ -600,17 +598,15 @@ fn ax_join_label(acc : String, piece : String) -> String {
 
 ///|
 /// The accessibility tree of the last accepted frame. `None` before the
-/// first accepted frame, while a frame is in flight, or once the scene or
-/// its sources moved on since it was accepted (a field edited by input
-/// replayed on accept, say): only an accepted tree is ever described. `lower`
-/// turns a role into the one the packet's version can carry.
+/// first accepted frame, or once the scene or its sources moved on since it
+/// was accepted (a field edited by input that landed on accept, say): only an
+/// accepted tree is ever described. `lower` turns a role into the one the
+/// packet's version can carry.
 fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
   let scene = self.scene
-  guard self.phase is Idle &&
-    scene.accepted_frame_id() > 0U &&
+  guard scene.accepted_frame_id() > 0U &&
     !scene.is_mutated_since_accept() &&
     self.graph.pending_effects() == 0 &&
-    self.graph.deferred_cleanups() == 0 &&
     self.pending_input.is_empty() else {
     return None
   }
@@ -1146,8 +1142,8 @@ fn AxPool::push(
 ///|
 /// The NBAX v7 packet of the last accepted frame, stamped `rev` (masked to
 /// 30 bits; `0` becomes `1`). `None` when there is no accepted tree to
-/// describe: before the first accepted frame, while a frame is in flight —
-/// a `Retry` included — or once the scene changed since it was accepted.
+/// describe: before the first accepted frame, or once the scene changed since
+/// it was accepted, which a frame the window did not take leaves it at.
 pub fn SceneDriver::encode_ax_packet_v7(
   self : SceneDriver,
   rev : UInt32,

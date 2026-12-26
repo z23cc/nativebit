@@ -1156,8 +1156,8 @@ pub fn Scene::tick_scroll_inertia(self : Scene, now_ns : UInt64) -> Bool {
 ///|
 /// Handle `SubmitResult` state transitions strictly per `docs/phase1-spec.md` §2.4:
 /// - `Accepted`: clears paint/scroll dirty flags and publishes frozen hit-test snapshot.
-/// - `Retry`: keeps dirty flags (`DIRTY_PAINT`), never reruns `view`/`layout`, never publishes snapshot.
-/// - `NeedFull`: marks `DIRTY_LAYOUT | DIRTY_PAINT` iff logical `pt` size changed, else `DIRTY_PAINT` only.
+/// - `Retry`, `NeedFull`: the next frame is encoded again from the scene as it is then. Marks
+///   `DIRTY_LAYOUT | DIRTY_PAINT` iff logical `pt` size changed, else `DIRTY_PAINT` only.
 /// - `NeedReshape`: invalidates all cached `shape_id`s WITHOUT calling `release_shape`,
 ///   clears measure caches, sets `font_epoch = 0` so next `layout()` syncs the host's new epoch,
 ///   and marks `DIRTY_LAYOUT | DIRTY_PAINT` (never `DIRTY_VIEW`).
@@ -1174,8 +1174,7 @@ pub fn Scene::on_submit_result(
       self.publish_accepted_snapshot(viewport_w_pt, viewport_h_pt)
       let _ = self.refresh_hover()
     }
-    Retry => self.mark_dirty(dirty_paint)
-    NeedFull =>
+    Retry | NeedFull =>
       if pt_size_changed {
         self.invalidate_all_measure_caches()
         self.mark_dirty(dirty_layout | dirty_paint)

@@ -244,8 +244,7 @@ pub fn CodeEditor::checkpoint(self : CodeEditor) -> Unit {
 
 ///|
 /// Installs `state` in the document as an edit of the program and scrolls its selection into
-/// view once.
-/// `false`, changing nothing, while a frame is in flight.
+/// view once. `false`, changing nothing, when the document refuses it.
 fn CodeEditor::show(self : CodeEditor, state : @engine.TextEditState) -> Bool {
   // Every program write passes here: a history the document left behind ends first.
   self.resync() |> ignore
@@ -259,8 +258,8 @@ fn CodeEditor::show(self : CodeEditor, state : @engine.TextEditState) -> Bool {
 
 ///|
 /// Undoes the last edit and shows its selection. `false`, changing nothing, with nothing to
-/// undo, while the document composes, after the document changed behind the history's back
-/// (which drops the history) or while a frame is in flight.
+/// undo, while the document composes or after the document changed behind the history's back
+/// (which drops the history).
 pub fn CodeEditor::undo(self : CodeEditor) -> Bool {
   guard self.resync() && self.history.can_undo() && !self.doc.is_composing() else {
     return false
@@ -288,7 +287,7 @@ pub fn CodeEditor::redo(self : CodeEditor) -> Bool {
 }
 
 ///|
-/// Replaces the query, as typing it would. Refused while a frame is in flight.
+/// Replaces the query, as typing it would.
 pub fn CodeEditor::set_query(self : CodeEditor, text : String) -> Bool {
   self.driver.reload_text(self.query, text)
 }

@@ -59,7 +59,6 @@ pub fn SignalWebDriver::publish_ax_bytes(
 /// Only statuses that the bundle has read can drive its status effects.
 /// Comparing them in MoonBit also observes native controls and backend updates.
 fn SignalWebDriver::refresh_form_statuses(self : SignalWebDriver) -> Unit {
-  guard self.driver().phase() is Idle else { return }
   let stale : Array[Int32] = []
   for form, previous in self.form_statuses {
     let current = self.host.nb_rt_form_status_json(form)

@@ -157,7 +157,7 @@ pub(all) enum KeyTier {
   /// Tab traversal inside the active focus scope.
   L4
   Unhandled
-  /// A frame is in flight; the key was queued for the next open write window.
+  /// Something is in progress; the key waits in line for it to end.
   Queued
 }
 

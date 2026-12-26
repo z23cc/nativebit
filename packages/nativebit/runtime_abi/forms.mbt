@@ -494,17 +494,12 @@ fn RuntimeHost::reload_clean_field(
 ///   refresh): every bound readable widget shows the backend value again,
 ///   unless it holds an edit not yet forwarded. A composition over a
 ///   reloaded field is discarded on the host.
-///
-/// Nothing is written while a frame is in flight; the next sync catches up.
 fn RuntimeHost::sync_form(
   self : RuntimeHost,
   form_h : Int32,
   form : FormRec,
 ) -> FormStatus {
   let st = self.forms.status(form.port_id)
-  if self.driver.graph().is_write_gate_closed() {
-    return st
-  }
   if !st.secret_has_value {
     for b in form.secrets {
       if b.has_value() {
@@ -589,7 +584,7 @@ fn RuntimeHost::toggle_check(self : RuntimeHost, node_h : Int32) -> Unit {
 }
 
 ///|
-/// Submits a form. Refused with `ERR_WRITE_GATE_CLOSED` while the bundle is
+/// Submits a form. Refused with `ERR_REENTRANCY` while the bundle is
 /// mounting: setup must not start writes.
 pub fn RuntimeHost::nb_rt_submit_form(
   self : RuntimeHost,
@@ -601,7 +596,7 @@ pub fn RuntimeHost::nb_rt_submit_form(
   }
   guard self.form_rec(form_h) is Some(form) else { return ERR_STALE_HANDLE }
   if self.mounting {
-    return ERR_WRITE_GATE_CLOSED
+    return ERR_REENTRANCY
   }
   let rc = normalize_rc(self.forms.submit_form(form.port_id))
   self.sync_form(form_h, form) |> ignore
@@ -622,7 +617,7 @@ pub fn RuntimeHost::nb_rt_resolve_conflict(
   guard self.form_rec(form_h) is Some(form) else { return ERR_STALE_HANDLE }
   guard action_code >= 1 && action_code <= 3 else { return ERR_INVALID_ARG }
   if self.mounting {
-    return ERR_WRITE_GATE_CLOSED
+    return ERR_REENTRANCY
   }
   let rc = normalize_rc(self.forms.resolve_conflict(form.port_id, action_code))
   self.sync_form(form_h, form) |> ignore
@@ -646,7 +641,7 @@ pub fn RuntimeHost::nb_rt_resolve_frozen(
   }
   guard action_code >= 1 && action_code <= 4 else { return ERR_INVALID_ARG }
   if self.mounting {
-    return ERR_WRITE_GATE_CLOSED
+    return ERR_REENTRANCY
   }
   let rc = normalize_rc(
     self.forms.resolve_frozen(intent.port_intent, action_code),
@@ -786,6 +781,6 @@ pub fn RuntimeHost::bind_field_error_message(
   if self.driver.set_ax_error_message(text.node, owner) {
     OK
   } else {
-    ERR_WRITE_GATE_CLOSED
+    ERR_INVALID_ARG
   }
 }

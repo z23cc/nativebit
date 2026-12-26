@@ -96,12 +96,15 @@ fn[T : @engine.TextLayoutPort] signal_editor_fixture(
         _ => ()
       }
       let result = match
-        driver.begin_frame(width, height, scale, clear_color, shaper) {
-        Staged(_) => {
-          let result = submit(driver.staged_packet().unwrap(), [])
-          driver.on_submit_result(result)
-          Some(result)
-        }
+        driver.frame(
+          shaper,
+          viewport_w=width,
+          viewport_h=height,
+          scale~,
+          clear_color~,
+          submit=packet => submit(packet, []),
+        ) {
+        Staged(result) => Some(result)
         _ => None
       }
       for action in driver.take_actions() {

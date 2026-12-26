@@ -22,8 +22,8 @@ priv struct Published {
 ///|
 /// The frozen targets of rule G, including plain text fields. Each
 /// staged frame records the key of every registered node; `Accepted` promotes that record
-/// to the published one, which `Retry` and the other results leave as it was, like the accepted
-/// hit table it goes with. Input found by the published hits reads its key from here.
+/// to the published one, which every other answer leaves as it was, like the accepted hit table it
+/// goes with. Input found by the published hits reads its key from here.
 priv struct PublishHook {
   keys : Map[UInt64, () -> UInt64?]
   texts : Map[UInt64, Bool]

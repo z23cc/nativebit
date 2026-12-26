@@ -102,6 +102,23 @@ public final class AndroidTextCheck {
             float[] wrapped = shape(text, paragraph, width / 3);
             check(wrapped[4] > 1, "Narrow paragraph did not wrap");
 
+            int styled = (int) text.shape("A\n🌿\nB", 24, WIDE, new int[]{3, 0})[0];
+            int[] top = text.raster(styled, 0, DENSITY);
+            int[] middle = text.raster(styled, 1, DENSITY);
+            int[] bottom = text.raster(styled, 2, DENSITY);
+            check(top[4] == 0 && middle[4] == 1 && bottom[4] == 0
+                    && top[1] < middle[1] && middle[1] < bottom[1], "Line raster isolation");
+            check(text.raster(styled, 0, DENSITY * 2)[2] > top[2], "Raster ignored zoom");
+            check(text.raster(styled, 0, DENSITY)[2] == top[2], "Zoom corrupted raster cache");
+            float[] limited = text.shape("A\nB", 24, WIDE, new int[]{0, 1});
+            check(limited[4] == 1 && limited[7] == 1, "Hidden line cut");
+            try {
+                text.shape(PLAIN, 24, WIDE, new int[]{32, 1});
+                throw new AssertionError("Ignored unsupported ellipsis");
+            } catch (IllegalArgumentException expected) {
+                check(text.epoch() == epoch, "Style rejection changed the epoch");
+            }
+
             int scaled = text.configure(DENSITY, 1.5f);
             check(scaled > epoch && scaled == text.epoch(), "Font scale did not advance epoch");
             float[] larger = shape(text, PLAIN, WIDE);

@@ -1,6 +1,6 @@
 # Android 16 窗口生命周期
 
-A1 负责 Activity、Surface、几何、重绘与运行时的交接。验收用可控的呈现端。A2 才接入 Vulkan 交换链，真实应用仍须接通 MoonBit 的 SignalHost 和文本路径。沿用 [Android 16 双 GPU 验收](device-evidence.md#android-16)，模拟器和可控呈现端都不能代替 Mali 或 Adreno 真机。
+A1 负责 Activity、Surface、几何、重绘与运行时的交接。A2 接入 Vulkan 交换链。A3 用 MoonBit SignalHost、Android StaticLayout 和 Vulkan 绘制示例窗口。沿用 [Android 16 双 GPU 验收](device-evidence.md#android-16)，模拟器和可控呈现端都不能代替 Mali 或 Adreno 真机。
 
 ## 所有权
 
@@ -71,8 +71,61 @@ GPU, commit and device family. Start the probe with
   Start a fresh Activity for each terminal test. Verify visible failure,
   input=false, release and shutdown. Fault commands use a test build define.
 * Uninstall the probe after testing. Keep both the A0.1 evidence check and the A2
-  physical runs mandatory. This APK draws a diagnostic pattern only. DrawShape,
+  physical runs mandatory. This Activity draws a diagnostic pattern only. DrawShape,
   SignalHost, text and actual device loss remain outside this check.
+
+## A3 UI and text
+
+Build with the locked MoonBit runtime, JDK 21 and the Android toolchain above.
+`python3 -B scripts/build_android_host.py` builds the MoonBit foreign library from
+`experiments/android_host`, embeds both SPIR-V stages and checks the signed APK.
+`UiActivity` is the launcher. The Canvas and Vulkan probes remain separate activities.
+The sample uses a key to change the counter. Touch, IME editing, clipboard and accessibility
+are outside this rendering check.
+
+* The process worker initializes MoonBit once. Each retained window owns a SignalHost,
+  SceneDriver and AndroidText cache. On resize the window converts safe insets from
+  pixels to points once. A density or font-scale change advances the text epoch.
+  Old shapes stay live until their matching release.
+* Each step borrows a single JNI context. The MoonBit submit callback validates the
+  packet and copies clipped quads and line rasters before entering Vulkan. The Java
+  callback synchronously submits the current frame. It never passes a pointer as a
+  probe command. Unhandled NBEX features and invalid packets fail the frame.
+* SignalHost receives Accepted, Retry or UnsupportedFeature. WindowHost keeps the
+  actual presenter result, including Deferred, Rebuild and DeviceLost. A paced step
+  uses the display interval in nanoseconds. Idle returns -1. A hidden mounted window
+  drains work without drawing. Exposing it requests a full frame.
+* StaticLayout measures UTF-16 paragraphs and provides line geometry. The cache key
+  includes shape, line and density times zoom. Tintable coverage uses R8. Intrinsic
+  color uses premultiplied BGRA8. Each polled frame slot owns its upload buffer.
+  The shader converts encoded colors to linear light before premultiplied blending
+  into an sRGB target. Ellipsis, custom spacing, app fonts, inline boxes, different
+  run sizes and run colors are unsupported.
+
+### Device checks
+
+Use a fresh install of the same signed APK on each physical Adreno and Mali device.
+Record the commit, installed SHA-256, page size, API and Vulkan GPU. Start
+`adb shell am start -W -n dev.nativebit.lifecycle/.UiActivity`. Filter the app PID
+in logcat for NativeBitUi, NativeBitVk and NativeBit. Send the following key events
+only while UiActivity has focus. Uninstall the test APK after the run.
+
+1. Check AndroidText OK, then ACCEPTED with wait=-1. Check that the foreground has
+   no periodic steps. SPACE increments the counter. T increments and refuses one
+   submission. Expect RETRY then ACCEPTED on the same generation without a second key.
+2. D increments and holds the worker for 900 ms before submission. Send R during
+   the hold. Expect detach, RETRY, release and a new accepted generation that shows
+   the increment exactly once.
+3. Capture P, L, U and V. Verify viewport rotations 0 through 3, the light heading,
+   dark text on white, green leaf, accented Latin and text field. The 128/255 mint
+   strip over the teal panel should read RGB (129, 182, 159) within three levels.
+   Compare app pixels across opposite orientations with matching safe insets.
+4. Go Home. Check for a hidden turn with wait=-1 and no periodic steps. Resume and
+   check the counter. X injects UnsupportedFeature at the submit callback. Expect
+   one visible terminal error and no retry loop. F closes the window once.
+
+An emulator run exercises integration only. Each physical GPU must pass this path
+in addition to A0.1 and A2 before admission.
 
 ## 验证
 

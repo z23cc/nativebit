@@ -491,8 +491,12 @@ Java_dev_nativebit_android_VulkanTarget_poll(JNIEnv *, jclass, jlong handle, jin
 extern "C" JNIEXPORT jint JNICALL
 Java_dev_nativebit_android_VulkanTarget_draw(JNIEnv *, jclass, jlong handle, jlong packet) {
   auto *renderer = reinterpret_cast<nb::Renderer *>(handle);
-  auto result = renderer->draw(packet);
-  return result == nb::Ok && renderer->inspect ? nb::Suboptimal : result;
+  try {
+    auto result = renderer->draw(packet);
+    return result == nb::Ok && renderer->inspect ? nb::Suboptimal : result;
+  } catch (const std::bad_alloc &) {
+    return renderer->error(VK_ERROR_OUT_OF_HOST_MEMORY, "draw");
+  }
 }
 
 extern "C" JNIEXPORT jint JNICALL

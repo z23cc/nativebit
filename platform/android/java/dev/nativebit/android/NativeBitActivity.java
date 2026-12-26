@@ -104,6 +104,12 @@ public abstract class NativeBitActivity extends Activity implements SurfaceHolde
 
     private void showFailure(String message) {
         TextView error = new TextView(this);
+        error.setGravity(android.view.Gravity.CENTER);
+        error.setOnApplyWindowInsetsListener((v, insets) -> {
+            Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            v.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+            return insets;
+        });
         error.setText(message);
         setContentView(error);
     }

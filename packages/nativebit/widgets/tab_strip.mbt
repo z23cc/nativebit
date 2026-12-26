@@ -76,7 +76,7 @@ pub fn tab_drop_index(
 /// The strip is one Tab stop, on the selected tab. Left, Right, Home and End select, past disabled
 /// tabs; Delete and Backspace close; Alt+Shift+Left and Alt+Shift+Right move the tab. The selected
 /// tab scrolls into view when it changes. AX reads a tab list named `label`; the name of a tab says
-/// when it is unsaved. The menu needs a layered root.
+/// when it is unsaved.
 pub fn Ui::tab_strip(
   self : Ui,
   sc : @signal.Scope,

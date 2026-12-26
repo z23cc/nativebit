@@ -1,40 +1,10 @@
 ///|
-/// A host whose root is the layered root, with the owner it was mounted in.
-fn layered_fixture() -> (
-  @runtime_abi.RuntimeHost,
-  MockBundle,
-  Ref[@signal.Scope?],
-) {
-  let owner : Ref[@signal.Scope?] = Ref(None)
-  let driver = @signal.SceneDriver::new(
-    @signal.Graph::new(),
-    viewport_w=400.0,
-    viewport_h=600.0,
-  )
-  let host = @runtime_abi.RuntimeHost::new(
-    driver,
-    @runtime_abi.HostConfig::new(contract_version=contract_v, mount_root=(
-      d,
-      sc,
-      key,
-      layout,
-    ) => {
-      owner.val = Some(sc)
-      d.mount_layered_root_in(sc, key, layout~)
-    }),
-  )
-  let bundle = MockBundle::new()
-  bundle.host = Some(host)
-  (host, bundle, owner)
-}
-
-///|
 test "a layered root mounts and disposes 100 times with a layer open and leaves nothing behind" {
-  let (host, bundle, owner) = layered_fixture()
+  let (host, bundle) = fixture()
   let built = Ref(0)
   let gone = Ref(0)
   bundle.on_mount = (h, _, _) => {
-    let sc = owner.val.unwrap()
+    let sc = h.driver().root().unwrap().scope()
     let ok = h
       .driver()
       .show_layer(sc.child(), () => true, @signal.LayerSpec::new(20UL), (
@@ -79,13 +49,13 @@ test "a layered root mounts and disposes 100 times with a layer open and leaves 
 
 ///|
 test "a failed mount takes its layered root down and the next mount stacks layers again" {
-  let (host, bundle, owner) = layered_fixture()
+  let (host, bundle) = fixture()
   let fail_next = Ref(true)
   bundle.on_mount = (h, _, _) => {
     let ok = h
       .driver()
       .show_layer(
-        owner.val.unwrap().child(),
+        h.driver().root().unwrap().scope().child(),
         () => true,
         @signal.LayerSpec::new(20UL),
         (_, _) => (),
@@ -111,9 +81,9 @@ test "a failed mount takes its layered root down and the next mount stacks layer
 }
 
 ///|
-test "the default host mounts a plain root: no layer can be declared on it" {
+test "the default host accepts layers on the application root" {
   let (host, bundle) = fixture()
-  let declared = Ref(true)
+  let declared = Ref(false)
   bundle.on_mount = (h, _, _) => {
     let sc = h.driver().root().unwrap().scope()
     declared.val = h
@@ -125,6 +95,6 @@ test "the default host mounts a plain root: no layer can be declared on it" {
   }
   assert_eq(host.load(bundle, task_templates), 0)
   assert_eq(host.mount(), 0)
-  assert_false(declared.val)
+  assert_true(declared.val)
   assert_eq(host.close(), 0)
 }

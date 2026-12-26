@@ -154,7 +154,7 @@ test "uninstall and owner disposal release activation scopes and retire old bind
 test "an effect installing a conflicting panel cannot invalidate itself or starve input" {
   let graph = @signal.Graph::new()
   let driver = @signal.SceneDriver::new(graph)
-  driver.mount_layered_root(1UL) |> ignore
+  driver.mount_root(1UL) |> ignore
   let sc = driver.root_scope()
   let host = @extensions.ExtensionHost::new(sc, (_ : String) => ())
   assert_true(

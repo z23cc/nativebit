@@ -153,7 +153,7 @@ fn make_app(
 }
 
 ///|
-/// Opens `build` in a window in memory at the given size and scale, on a layered root with the
+/// Opens `build` in a window in memory at the given size and scale, with the
 /// deterministic shaper, a manual clock and the workbench extension, and runs the first frames
 /// before returning. From here on a mistake of the app (`docs/faults.md`) stops the test at the call
 /// that made it.
@@ -170,12 +170,12 @@ pub fn open(
     viewport_w=width,
     viewport_h=height,
   )
-  guard driver.mount_layered_root(
+  guard driver.mount_root(
       1UL,
       layout=@engine.LayoutStyle::default().with_w(Pt(width)).with_h(Pt(height)),
     )
     is Some(root) else {
-    fail("testkit: could not mount the layered root")
+    fail("testkit: could not mount the window root")
   }
   let scope = root.scope()
   let palette = if dark {

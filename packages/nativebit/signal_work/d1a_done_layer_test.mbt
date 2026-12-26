@@ -2,7 +2,7 @@
 test "帧内换层 (D1c done): a command completion that opens a layer commits, lays out and focuses it in that frame" {
   let driver = @signal.SceneDriver::new(@signal.Graph::new())
   let main = driver
-    .mount_layered_root(
+    .mount_root(
       1UL,
       layout=@engine.LayoutStyle::default().with_w(Pt(400.0)).with_h(Pt(300.0)),
     )

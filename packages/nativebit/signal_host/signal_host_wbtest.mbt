@@ -138,7 +138,7 @@ impl @runtime_abi.BundlePort for ListBundle with fn load(self, _) {
 ///|
 impl @runtime_abi.BundlePort for ListBundle with fn mount(self, scope, root) {
   self.calls = self.calls + 1
-  let h = self.host.unwrap()
+  guard self.host is Some(h) else { return 0 }
   let l = h.nb_rt_mount_vlist(scope, root, 11, 0, "row", 400.0)
   h.nb_rt_vlist_set_synthetic_count(l, 100_000)
 }

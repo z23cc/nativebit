@@ -3,7 +3,7 @@ test "only a failed popup stage moves the menu back inside the owner" {
   for staging_ok in [false, true] {
     let d = @signal.SceneDriver::new(@signal.Graph::new())
     let scene = d.scene()
-    let main = d.mount_layered_root(1UL).unwrap()
+    let main = d.mount_root(1UL).unwrap()
     let sc = d.root_scope()
     let style = @engine.LayoutStyle::default().with_w(Pt(90.0)).with_h(Pt(30.0))
     assert_true(

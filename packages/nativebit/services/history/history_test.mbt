@@ -132,7 +132,7 @@ test "nav_stack goes to the parent of a cold link, preserves the root and can mo
     viewport_h=400,
   )
   let root = d
-    .mount_layered_root(
+    .mount_root(
       1UL,
       layout=@engine.LayoutStyle::default().with_w(Pt(400)).with_h(Pt(400)),
     )

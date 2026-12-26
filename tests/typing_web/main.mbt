@@ -76,12 +76,7 @@ fn choose(d : @signal.SceneDriver, sc : @signal.Scope) -> Unit {
 fn load_app() -> App raise {
   let host = @runtime_abi.RuntimeHost::new(
     @signal.SceneDriver::new(@signal.Graph::new()),
-    @runtime_abi.HostConfig::new(contract_version="typing@1", platform="web", mount_root=(
-      d,
-      owner,
-      key,
-      layout,
-    ) => d.mount_layered_root_in(owner, key, layout~)),
+    @runtime_abi.HostConfig::new(contract_version="typing@1", platform="web"),
   )
   let app = App::{ host, }
   guard host.load_static(app) == 0 else { fail("load failed") }

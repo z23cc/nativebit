@@ -258,7 +258,9 @@ test "A07: after UnsupportedFeature nothing is resubmitted until something chang
   }
   assert_eq(win.submits, refused)
   // Input ends the halt, but one that changes nothing sends nothing (rule I3).
-  mac.handle_events([Pointer(1U, 0UL, 0U, Move, Primary, 0U, 1.0, 1.0)])
+  let before = driver.scene().hovered_id()
+  mac.handle_events([Pointer(1U, 0UL, 0U, Move, Primary, 0U, -1.0, -1.0)])
+  assert_eq(driver.scene().hovered_id(), before)
   assert_false(mac.needs_frame())
   assert_eq(mac.step(shaper), -2)
   assert_eq(win.submits, refused)
@@ -268,6 +270,32 @@ test "A07: after UnsupportedFeature nothing is resubmitted until something chang
   assert_eq(mac.step(shaper), 0)
   assert_eq(win.submits, refused + 1)
   assert_eq(a.text(), "xy")
+}
+
+///|
+test "A07: a hover change resumes a refused frame only once" {
+  let (mac, win, _, first, _) = mac_two_fields()
+  let s = focus_first(mac, win, first)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let scene = mac.host().driver().scene()
+  mac.handle_events([typed(s, 1UL, "x")])
+  win.answer = UnsupportedFeature
+  assert_eq(mac.step(shaper), 2)
+  let refused = win.submits
+  let before = scene.hovered_id()
+  win.answer = Accepted
+  let hover = () => {
+    mac.handle_events([Pointer(1U, 0UL, 0U, Move, Primary, 0U, 1.0, 1.0)])
+  }
+  hover()
+  assert_true(scene.hovered_id() != before)
+  assert_true(mac.needs_frame())
+  assert_eq(mac.step(shaper), 0)
+  assert_eq(win.submits, refused + 1)
+  hover()
+  assert_false(mac.needs_frame())
+  assert_eq(mac.step(shaper), -2)
+  assert_eq(win.submits, refused + 1)
 }
 
 ///|

@@ -144,7 +144,7 @@ test "fake links record what the app asked to open" {
 ///|
 test "two live nodes with one name fail the step with found 2" {
   let driver = @signal.SceneDriver::new(@signal.Graph::new())
-  let root = driver.mount_layered_root(1UL).unwrap()
+  let root = driver.mount_root(1UL).unwrap()
   let sc = root.scope()
   let ui = @widgets.Ui::new(driver, sc)
   let first = ui.button(sc, root, 70UL, () => "First", () => ())
@@ -163,7 +163,7 @@ test "two live nodes with one name fail the step with found 2" {
 ///|
 test "set_dark fails for an app from a driver, with a message" {
   let driver = @signal.SceneDriver::new(@signal.Graph::new())
-  driver.mount_layered_root(1UL).unwrap() |> ignore
+  driver.mount_root(1UL).unwrap() |> ignore
   let app = @testkit.App::from_driver(driver)
   let mut message = ""
   app.set_dark(true) catch {

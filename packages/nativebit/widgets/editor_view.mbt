@@ -114,7 +114,7 @@ fn FindBar::label(self : FindBar, ui : Ui, idle : String) -> String {
 /// leaves the height fixed.
 ///
 /// Pass assistance for this editor to enable the tools bar, secondary cursors,
-/// diagnostics and the two navigators. The navigators require a layered root.
+/// diagnostics and the two navigators.
 /// Returns the document field.
 pub fn Ui::code_editor(
   self : Ui,

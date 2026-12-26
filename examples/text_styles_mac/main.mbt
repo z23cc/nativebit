@@ -19,9 +19,6 @@ fn Page::load() -> Page raise {
     @runtime_abi.HostConfig::new(
       contract_version="text-styles@1",
       platform="macos",
-      mount_root=(d, owner, key, layout) => {
-        d.mount_layered_root_in(owner, key, layout~)
-      },
     ),
   )
   let page : Page = { host, }

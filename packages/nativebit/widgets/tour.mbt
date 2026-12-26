@@ -28,7 +28,7 @@ pub fn TourStep::new(
 /// A step whose target is not mounted — disposed, or hidden with its page — is skipped:
 /// `on_missing` hears its index and the tour moves on, or ends when none is left. With
 /// `locked`, the dim is modal and the target cannot be used while its step is open;
-/// without it the target stays usable through the opening. Needs a layered root;
+/// without it the target stays usable through the opening. Needs a mounted root;
 /// returns `false` without one, or when a target belongs to another scene.
 pub fn Ui::tour(
   self : Ui,

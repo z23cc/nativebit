@@ -18,7 +18,7 @@ fn page(
 ) -> Page raise {
   let d = @signal.SceneDriver::new(@signal.Graph::new())
   let layout = @engine.LayoutStyle::default().with_w(Pt(480)).with_h(Pt(640))
-  let root = d.mount_layered_root(1UL, layout~).unwrap()
+  let root = d.mount_root(1UL, layout~).unwrap()
   let sc = root.scope()
   let pixels = @engine.MockPixelPort::new()
   d.set_surface_host(Some(@signal.SurfaceHost::new(pixels)))

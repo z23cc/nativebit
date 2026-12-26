@@ -2,7 +2,7 @@
 test "static text reflows and keeps its logical selection and accessible reading order" {
   let driver = @signal.SceneDriver::new(@signal.Graph::new())
   let root = driver
-    .mount_layered_root(
+    .mount_root(
       1UL,
       layout=@engine.LayoutStyle::default().with_w(Pt(480)).with_h(Pt(500)),
     )

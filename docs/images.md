@@ -328,7 +328,7 @@ Web 使用 `SignalWebEntry::with_surfaces`。有缩放区域的应用调用 `inp
 
 ## 图片查看器
 
-`Ui::media_viewer` 在模态层里显示一组图片，需要 `mount_layered_root`。`index` 由调用方保存。
+`Ui::media_viewer` 在模态层里显示一组图片。`index` 由调用方保存。
 
 ```moonbit
 ui.media_viewer(

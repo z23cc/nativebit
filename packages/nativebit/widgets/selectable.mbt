@@ -24,7 +24,7 @@ let selection_menu_id : UInt64 = 0x53454C4D454E55UL
 /// `SceneDriver::skip_selection` leaves out more. A window has one selection, and
 /// `@signal.TextRegion` says how long it lasts.
 ///
-/// `menu` opens a menu with Copy and Select all on a secondary press, under a layered root. A press
+/// `menu` opens a menu with Copy and Select all on a secondary press. A press
 /// on a control or a field in the box is its own.
 /// `on_copy` hears whether the host copied.
 pub fn Ui::selectable(

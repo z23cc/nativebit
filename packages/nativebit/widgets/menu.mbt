@@ -43,7 +43,7 @@ pub fn Ui::menu(
   topmost~ : Bool = false,
   on_close? : () -> Unit,
 ) -> Unit {
-  // Bound to the layered root mounted now (rule J1): nothing without one.
+  // Bound to the current window root (rule J1): nothing without one.
   guard self.driver.layer_scope(sc) is Some(sc) else { return }
   self.menu_layers(
     sc,
@@ -65,10 +65,10 @@ pub fn Ui::menu(
 /// `on_open` runs before the menu opens, so focus moved there is where closing returns it.
 /// `accepts` is `SceneDriver::on_context_menu`'s: a press it refuses is for what is around `target`.
 ///
-/// The menu lives no longer than `sc`, `target` and the layered root mounted now (rule J2):
+/// The menu lives no longer than `sc`, `target` and the window root mounted now (rule J2):
 /// when any of them goes, the handler is unregistered and an open menu with its submenus is taken
 /// down without `on_pick` or `on_close`; `model` is left as it is. Returns `false` without a
-/// layered root or when the handler cannot be registered.
+/// mounted root or when the handler cannot be registered.
 pub fn Ui::context_menu(
   self : Ui,
   sc : @signal.Scope,

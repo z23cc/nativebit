@@ -15,8 +15,7 @@
 /// lists the ports to connect to, and Enter goes to the widgets in the node, where Tab stays until
 /// Escape. Several steps of a held key are one to undo with `Edit::merge`.
 ///
-/// The list is a layer, so the driver needs a layered root (`mount_layered_root`), and `key` is one that
-/// no other editor has. Otherwise the function aborts.
+/// Mount the window before opening the port list and give each editor a unique `key`.
 ///
 /// `new_edge` makes the edge between an output and an input, with a key that is not in use. It is asked
 /// once when the edge is made; without it only edges that are there can be changed. `selection` is a
@@ -231,7 +230,7 @@ pub fn node_editor(
     empty_text=() => edit_words.nothing,
   )
   if !listed {
-    abort("node_editor needs a layered root and a key of its own")
+    abort("node_editor needs a mounted root and a key of its own")
   }
   graph
 }

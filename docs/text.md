@@ -106,7 +106,7 @@ ui.rich_text(
 每个片段可以设置 `color`、`background`、`weight`、`italic`、`family`、`letter_spacing`、`scale`、`underline` 和 `strikethrough`。`scale` 是段落字号的倍数，同一行的不同字号共用一条基线。没有设置的属性取自段落的 `format` 和 `color`。
 
 - 链接可以用 Tab 聚焦，按空格或回车触发。跨行的链接只占一个 Tab 位置，焦点框画在它的第一段上。
-- 使用分层根节点（`mount_layered_root`）时，指针移到链接上会显示手形光标。
+- 指针移到链接上会显示手形光标。
 - 无障碍树在段落之外单独列出每个链接，角色为链接。只支持 NBAX v5 的宿主读到按钮。
 - 被 `max_lines` 完全隐藏的链接不接收焦点，也不出现在无障碍树中。
 - `enabled` 返回 `false` 时，链接变成禁用文字的颜色，不接收点击和焦点。`Ui::rich_text` 返回的节点或它外层的节点设置了 `ctrl_disabled` 时，里面的链接同样不接收输入。
@@ -217,7 +217,7 @@ ui.rich_text(sc, area.node, () => body.get(), size=15.0, color=p => p.text_prima
 | Shift+左右键 | 终点移动一个字符。带音标的字母、组合表情和国旗各算一个。加 Alt 按单词移动，主修饰键是 Ctrl 时加 Ctrl 也一样 |
 | Shift+上下键 | 终点移到屏幕上的上一行或下一行，保持横向位置。并排的单元格和分栏互不跳转 |
 | Escape | 清除选区。焦点在弹层内的区域时，先清除选区，再按一次才关闭弹层 |
-| 右键 | 打开“复制”和“全选”菜单，需要分层根节点。`menu=false` 关闭菜单 |
+| 右键 | 打开“复制”和“全选”菜单。`menu=false` 关闭菜单 |
 
 键盘操作要求焦点在区域内，单击文字或按 Tab 都可以移入焦点。
 

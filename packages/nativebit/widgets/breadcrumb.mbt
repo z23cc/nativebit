@@ -31,7 +31,7 @@ pub fn breadcrumb_hidden(
 /// The path to what is shown, outermost first. The last item is the current page and not a link;
 /// the others call `on_open` with their key, which is unique in the path. When the path is wider
 /// than its parent, or has more than `limit` items, the ones after the first go into a menu, as many
-/// as it takes, so the first and the last always stay. The menu needs a layered root.
+/// as it takes, so the first and the last always stay.
 ///
 /// Each link is a Tab stop, as links in text are; Space and Return open it. Focus on a link that
 /// moves into the menu goes to the "more" button. A disabled item is a

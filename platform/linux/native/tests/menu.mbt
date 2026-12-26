@@ -8,7 +8,7 @@ fn menu_test() -> Unit raise {
   for value in ["first", "second"] {
     if value == "second" { assert_true(offer(2)) }
     let driver = @signal.SceneDriver::new(@signal.Graph::new())
-    let root = driver.mount_layered_root(
+    let root = driver.mount_root(
       1UL,
       layout=@engine.LayoutStyle::default().with_w(Pt(480)).with_h(Pt(640)),
     ).unwrap()

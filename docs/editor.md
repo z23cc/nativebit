@@ -27,7 +27,7 @@ Within the document, Tab indents and Ctrl+Tab moves focus out. On macOS, use Cmd
 
 ## Studio editing tools
 
-Use a layered root for the two dialogs. Omit `assist` to keep the original compact editor. The tools operate on UTF-16 offsets in the committed source.
+Omit `assist` to keep the original compact editor. The tools operate on UTF-16 offsets in the committed source.
 
 | Action | Shortcut | Result |
 | --- | --- | --- |

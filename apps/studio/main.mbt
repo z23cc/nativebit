@@ -162,12 +162,7 @@ fn StudioApp::load(
   let host = @runtime_abi.RuntimeHost::new(
     studio.driver,
     // The dialogs and the picker stack above the page.
-    @runtime_abi.HostConfig::new(contract_version~, platform="macos", mount_root=(
-      d,
-      owner,
-      key,
-      layout,
-    ) => d.mount_layered_root_in(owner, key, layout~)),
+    @runtime_abi.HostConfig::new(contract_version~, platform="macos"),
   )
   let app = { studio, host, background, }
   let rc = host.load_static(app)

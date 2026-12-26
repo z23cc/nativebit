@@ -81,9 +81,8 @@ pub(all) struct HostConfig {
   platform : String
   write_only_fields : Array[String]
   root_key : UInt64
-  mount_root : ((@signal.SceneDriver, @signal.Scope, UInt64, @engine.LayoutStyle) -> @signal.NodeHandle?)?
 }
-pub fn HostConfig::new(contract_version~ : String, contract_sha256? : String, platform? : String, write_only_fields? : Array[String], root_key? : UInt64, mount_root? : (@signal.SceneDriver, @signal.Scope, UInt64, @engine.LayoutStyle) -> @signal.NodeHandle?) -> Self
+pub fn HostConfig::new(contract_version~ : String, contract_sha256? : String, platform? : String, write_only_fields? : Array[String], root_key? : UInt64) -> Self
 
 #derive(Eq, @debug.Debug)
 pub(all) enum HostState {

@@ -50,7 +50,7 @@ python3 scripts/nativebit.py run "../Gallery" --target web
 - In **Schedule**, open [**Date**](headless.md#日期选择). Move by day or week with the arrow keys, or by month with Page Up and Page Down. Enter commits the date and Escape cancels.
 - In **Layers**, hover over or focus **Review changes** to see its tooltip. Press Escape to hide the tip, then open the dialog. Tab and Shift+Tab cycle between **Cancel** and **Save**. Escape returns focus to **Review changes**. Save shows a status message. Try **Show toast** twice, then **Dismiss toast**. In a wide window, open **Preview message**. Press Escape to return to the trigger or choose **Sync complete** to announce it.
 
-Use `Ui::segmented_control` for a few short choices, `Ui::radio_group` for longer labels and `Ui::select` for a fixed list. For [searchable choices](headless.md#搜索和选择), `Ui::combo_box` opens a search field in a popup. To anchor custom content to a control, use [`Ui::popover`](headless.md#弹层与菜单). Both popups require a layered root. The [interaction guide](actions.md) shows how to share shortcut labels and handlers across a window, its menus and its command palette.
+Use `Ui::segmented_control` for a few short choices, `Ui::radio_group` for longer labels and `Ui::select` for a fixed list. For [searchable choices](headless.md#搜索和选择), `Ui::combo_box` opens a search field in a popup. To anchor custom content to a control, use [`Ui::popover`](headless.md#弹层与菜单). The [interaction guide](actions.md) shows how to share shortcut labels and handlers across a window, its menus and its command palette.
 
 All four templates use the Signal entry points and publish NBAX v7. Pair the Web build with the JavaScript host from the same SDK.
 

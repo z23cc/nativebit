@@ -4,7 +4,7 @@
 
 纯布局用 `z23cc/nativebit/dock/layout`。Signal 应用可直接导入 `z23cc/nativebit/dock/signal` 并命名为 `@dock`，它也导出布局类型。显式构造时写 `@dock.DockNode::Tabs`、`@dock.SplitAxis::Horizontal` 等限定名。只要两个可调区域时，用 `split_view` 返回的 `start`、`end` 挂内容。
 
-在分层根下调用 `dock_view(ui, sc, parent, key, state, bounds, tab_label, content, ...)`。传入保存 `DockState::new(layout)` 的信号和以逻辑点表示的区域。菜单和抽屉需要分层根。每个窗口调用一次 `@graphics.install_svg(ui.driver)`，让 `Ui::image` 绘制标签栏的 SVG 图标。示例见 [Navigation](../apps/catalog/page_navigation.mbt) 和 [Studio](../apps/studio/view.mbt)。
+在窗口根下调用 `dock_view(ui, sc, parent, key, state, bounds, tab_label, content, ...)`。传入保存 `DockState::new(layout)` 的信号和以逻辑点表示的区域。每个窗口调用一次 `@graphics.install_svg(ui.driver)`，让 `Ui::image` 绘制标签栏的 SVG 图标。示例见 [Navigation](../apps/catalog/page_navigation.mbt) 和 [Studio](../apps/studio/view.mbt)。
 
 **同一面板 ID 在布局里保留多久，首次显示时创建的内容作用域就保留多久。** `content(scope, parent, id)` 用该作用域挂载内容或调用 `PanelRegistry::mount`。切换标签、跨组移动、收起、放大和切换宽窄都保留输入、滚动位置和焦点目标。隐藏时子树脱离场景，不绘制、不接收输入，也不出现在读屏树。关闭面板或销毁 Dock 释放内容。注册表注销会释放该次注册的内容，再注册时重建。
 

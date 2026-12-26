@@ -125,12 +125,7 @@ pub fn Workbench::load(
   }
   let host = @runtime_abi.RuntimeHost::new(
     driver,
-    @runtime_abi.HostConfig::new(contract_version~, platform~, mount_root=(
-      d,
-      owner,
-      key,
-      layout,
-    ) => d.mount_layered_root_in(owner, key, layout~)),
+    @runtime_abi.HostConfig::new(contract_version~, platform~),
   )
   let wb : Workbench = {
     host,

@@ -52,7 +52,7 @@ pub fn SwipeAction::new(
 /// the content. A text field, slider or other drag there keeps a press on it to itself.
 ///
 /// Every action is also in the menu of the "…" button at the end of the row, for the keyboard and
-/// AX, so it needs a layered root. Buttons that a closed row covers are neither Tab stops nor in
+/// AX, so it needs a mounted root. Buttons that a closed row covers are neither Tab stops nor in
 /// AX. AX reads the row as a group named `label()`.
 ///
 /// Pass the installed extension as `motion`. Without it, and under reduced motion, the row opens

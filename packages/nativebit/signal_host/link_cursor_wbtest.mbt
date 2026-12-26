@@ -3,12 +3,7 @@ test "leaving a link or disposing it under the pointer restores the app cursor" 
   let driver = @signal.SceneDriver::new(@signal.Graph::new())
   let host = @runtime_abi.RuntimeHost::new(
     driver,
-    @runtime_abi.HostConfig::new(contract_version="c@1", platform="macos", mount_root=(
-      d,
-      sc,
-      key,
-      layout,
-    ) => d.mount_layered_root_in(sc, key, layout~)),
+    @runtime_abi.HostConfig::new(contract_version="c@1", platform="macos"),
   )
   let bundle : ListBundle = { host: Some(host), calls: 0, dispatched: [], }
   let templates =

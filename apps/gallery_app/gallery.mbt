@@ -332,12 +332,7 @@ pub fn Gallery::load(
       viewport_h=height,
     ),
     // The page's menus, dialog, toast and tooltip stack above the root.
-    @runtime_abi.HostConfig::new(contract_version~, platform~, mount_root=(
-      d,
-      owner,
-      key,
-      layout,
-    ) => d.mount_layered_root_in(owner, key, layout~)),
+    @runtime_abi.HostConfig::new(contract_version~, platform~),
   )
   let app : Gallery = { host, state: None, }
   let rc = host.load_static(app)

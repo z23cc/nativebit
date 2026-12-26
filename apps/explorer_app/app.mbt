@@ -81,12 +81,7 @@ pub fn Explorer::load(
       viewport_h=height,
     ),
     // The context menu stacks above the page.
-    @runtime_abi.HostConfig::new(contract_version~, platform~, mount_root=(
-      d,
-      owner,
-      key,
-      layout,
-    ) => d.mount_layered_root_in(owner, key, layout~)),
+    @runtime_abi.HostConfig::new(contract_version~, platform~),
   )
   let app : Explorer = {
     host,

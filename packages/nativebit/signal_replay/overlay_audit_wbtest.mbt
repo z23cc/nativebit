@@ -12,7 +12,7 @@ priv struct OverlayFixture {
 fn overlay_fixture() -> OverlayFixture {
   let d = @signal.SceneDriver::new(@signal.Graph::new())
   let main = d
-    .mount_layered_root(
+    .mount_root(
       1UL,
       layout=@engine.LayoutStyle::default().with_w(Pt(400.0)).with_h(Pt(300.0)),
     )

@@ -408,7 +408,7 @@ pub fn Ui::tag_group(
 ///   selected key that no option has now: it stays in the value, unseen, and is not counted.
 /// - AX: a combo box named `label` whose value lists the selected options.
 ///
-/// Needs a layered root; without one the trigger is disabled. Returns the trigger.
+/// Needs a mounted root; without one the trigger is disabled. Returns the trigger.
 pub fn Ui::multi_select(
   self : Ui,
   sc : @signal.Scope,

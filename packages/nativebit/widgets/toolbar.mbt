@@ -52,7 +52,7 @@ pub fn overflow_count(
 /// Groups and `separator_before` place lines. With `vertical`, Up and Down move focus. Overflow moves,
 /// last first, into a "more" menu at the end, and come back when there is room. The toolbar is as
 /// wide as the column it is in, or as wide as all its items in a row, and gives way there; what it
-/// shows never changes the width it asks for. The menu needs a layered root.
+/// shows never changes the width it asks for.
 ///
 /// The row is one Tab stop: Left, Right, Home and End move between the buttons, Space and Return
 /// press one, and Tab comes back to the last one used. Focus on a button that moves into the menu

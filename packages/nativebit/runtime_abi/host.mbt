@@ -1107,11 +1107,11 @@ pub fn RuntimeHost::mount(self : RuntimeHost) -> Int32 {
     direction: Column,
     align_items: Stretch,
   }
-  let mounted = match self.config.mount_root {
-    Some(f) => f(self.driver, sc, self.config.root_key, root_layout)
-    None =>
-      self.driver.mount_root_in(sc, self.config.root_key, layout=root_layout)
-  }
+  let mounted = self.driver.mount_root_in(
+    sc,
+    self.config.root_key,
+    layout=root_layout,
+  )
   guard mounted is Some(node) else {
     self.release_handle(scope_h)
     sc.dispose()

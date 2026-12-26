@@ -45,7 +45,7 @@ test "language negotiation, named arguments and Arabic integer forms" {
 test "ready words follow each window, regional tags and German result counts" {
   let driver = @signal.SceneDriver::new(@signal.Graph::new())
   let root = driver
-    .mount_layered_root(
+    .mount_root(
       1UL,
       layout=@engine.LayoutStyle::default().with_w(Pt(800)).with_h(Pt(600)),
     )

@@ -8,7 +8,7 @@ fn app_words(page : Page) -> String raise {
     viewport_h=6000,
   )
   let root = driver
-    .mount_layered_root(
+    .mount_root(
       1UL,
       layout=@engine.LayoutStyle::default().with_w(Pt(960)).with_h(Pt(6000)),
     )

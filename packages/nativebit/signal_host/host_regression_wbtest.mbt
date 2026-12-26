@@ -570,7 +570,7 @@ test "A07: viewport change and re-exposure each resubmit a halted frame" {
 ///|
 test "A07: a layered scene with an open dialog stays idle after UnsupportedFeature" {
   let driver = @signal.SceneDriver::new(@signal.Graph::new())
-  let main = driver.mount_layered_root(500UL).unwrap()
+  let main = driver.mount_root(500UL).unwrap()
   assert_true(
     driver.dialog(
       main.scope(),

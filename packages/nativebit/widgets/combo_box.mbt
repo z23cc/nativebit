@@ -52,7 +52,7 @@ fn combo_chords() -> Array[(UInt32, SelectEvent)] {
 /// AX: the trigger is a combo box named `label` whose value is the selected option; it owns the
 /// popup's list box. The field is named `search_label`.
 ///
-/// Needs a layered root; without one the trigger is disabled. Returns the trigger.
+/// Needs a mounted root; without one the trigger is disabled. Returns the trigger.
 pub fn Ui::combo_box(
   self : Ui,
   sc : @signal.Scope,

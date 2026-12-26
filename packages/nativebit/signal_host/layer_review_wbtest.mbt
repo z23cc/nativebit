@@ -1,6 +1,6 @@
 ///|
-/// D1a review rev-1 R10: a RuntimeHost mount replaces a layered root.
-test "R10: RuntimeHost.mount over a layered root detaches it; dialog refuses" {
+/// D1a review rev-1 R10: a RuntimeHost mount replaces the previous root.
+test "R10: RuntimeHost.mount retires the old root and opens a dialog on the new one" {
   let driver = @signal.SceneDriver::new(@signal.Graph::new())
   let host = @runtime_abi.RuntimeHost::new(
     driver,
@@ -10,7 +10,7 @@ test "R10: RuntimeHost.mount over a layered root detaches it; dialog refuses" {
   let templates =
     #|{"version":1,"contract_version":"c@1","templates":[{"id":"row","row_height_pt":20,"slots":[]}]}
   assert_eq(host.load(bundle, templates), 0)
-  let main = driver.mount_layered_root(500UL).unwrap()
+  let main = driver.mount_root(500UL).unwrap()
   assert_true(driver.scene().has_layer_stack())
   assert_eq(host.mount(), 0)
   assert_false(main.is_alive())
@@ -23,9 +23,11 @@ test "R10: RuntimeHost.mount over a layered root detaches it; dialog refuses" {
     (_, _) => (),
     _ => (),
   )
-  assert_false(ok)
+  assert_true(ok)
   host.flush(@engine.DeterministicMetricsShaper::new()) |> ignore
-  assert_false(driver.scene().find_by_key(501UL).is_present())
+  assert_true(driver.scene().find_by_key(501UL).is_present())
+  assert_true(driver.scene().has_layer_stack())
+  assert_eq(host.close(), 0)
   assert_false(driver.scene().has_layer_stack())
 }
 
@@ -41,7 +43,7 @@ test "N01: RuntimeHost replacing a layered root 100 times keeps subscriptions fl
   let shaper = @engine.DeterministicMetricsShaper::new()
   let mut first = (-1, -1)
   for i in 1..<=100 {
-    assert_true(driver.mount_layered_root(500UL) is Some(_))
+    assert_true(driver.mount_root(500UL) is Some(_))
     assert_true(
       driver.dialog(
         s,

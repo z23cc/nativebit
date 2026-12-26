@@ -173,7 +173,7 @@ pub fn Ui::toast(
   text : () -> String,
   width~ : Float = 256.0,
 ) -> Unit {
-  // Bound to the layered root mounted now (rule J1): nothing without one.
+  // Bound to the current window root (rule J1): nothing without one.
   guard self.driver.layer_scope(sc) is Some(sc) else { return }
   keyed_scopes(
     sc,

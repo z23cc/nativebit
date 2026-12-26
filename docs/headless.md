@@ -8,6 +8,8 @@
 
 ## 行为与宿主要求
 
+每个窗口都支持弹层。`RuntimeHost` 在挂载应用时创建窗口根。直接使用 `SceneDriver` 时，调用 `mount_root` 或 `mount_root_in` 创建主内容节点，可用 `driver.root()` 取回。再次挂载会替换主内容并关闭旧弹层。新根的作用域必须独立于即将释放的旧根和弹层。
+
 同一作用域中的控件要使用不同的键。为文本框设置 `label`，即使 `show_label=false` 也要提供有意义的名称。测试时同时检查鼠标、键盘和无障碍操作。
 
 ## 统一样式
@@ -40,7 +42,7 @@ ui.transition(panel, ext, [
 
 [Ui::select](../packages/nativebit/widgets/select.mbt) 通过稳定键读取和提交选项。命令搜索使用[命令面板](actions.md)，过滤和高亮行为可对照[测试](../packages/nativebit/widgets/command_palette_test.mbt)。
 
-当用户需要输入关键词时，改用 [Ui::combo_box](../packages/nativebit/widgets/combo_box.mbt)。它要求分层根节点。触发器显示已选值，打开后焦点进入浮层中的独立搜索框。输入法组字期间保留当前结果。使用上下键或翻页按钮浏览，回车确认，Escape 或 Tab 取消并返回触发器。只有确认后才会调用 `on_pick`。
+当用户需要输入关键词时，改用 [Ui::combo_box](../packages/nativebit/widgets/combo_box.mbt)。触发器显示已选值，打开后焦点进入浮层中的独立搜索框。输入法组字期间保留当前结果。使用上下键或翻页按钮浏览，回车确认，Escape 或 Tab 取消并返回触发器。只有确认后才会调用 `on_pick`。
 
 ```moonbit
 let city = sc.signal(1UL)

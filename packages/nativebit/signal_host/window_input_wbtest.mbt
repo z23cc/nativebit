@@ -41,31 +41,14 @@ test "a pending external drag keeps stepping, completes once and cancels on shut
 ///|
 fn input_window() -> (SignalHost, CapsWindow, @signal.NodeHandle) raise {
   let driver = @signal.SceneDriver::new(@signal.Graph::new())
-  let bar : Ref[@signal.NodeHandle?] = Ref(None)
   let config = @runtime_abi.HostConfig::new(
     contract_version="c@1",
     platform="windows",
-    mount_root=(d, sc, key, layout) => {
-      let main = d.mount_layered_root_in(sc, key, layout~).unwrap()
-      let strip = @signal.NodeHandle::box(sc, d.scene(), 800UL)
-      strip.bind_layout(() => {
-        ..@engine.LayoutStyle::default()
-        .with_w(Pt(320))
-        .with_h(Pt(d.titlebar_insets().height)),
-        direction: Row,
-        pad_l: 40.0,
-        gap: 8.0,
-      })
-      main.append(strip) |> ignore
-      bar.val = Some(strip)
-      Some(main)
-    },
   )
   let host = @runtime_abi.RuntimeHost::new(driver, config)
-  let bundle : ListBundle = { host: Some(host), calls: 0, dispatched: [], }
-  let templates =
-    #|{"version":1,"contract_version":"c@1","templates":[{"id":"row","row_height_pt":20,"slots":[]}]}
-  assert_eq(host.load(bundle, templates), 0)
+  // The title bar is the first child. No list precedes it.
+  let bundle : ListBundle = { host: None, calls: 0, dispatched: [], }
+  assert_eq(host.load_static(bundle), 0)
   let win = CapsWindow::new()
   win.gen = 7U
   win.insets = (36.0, 24.0)
@@ -78,7 +61,17 @@ fn input_window() -> (SignalHost, CapsWindow, @signal.NodeHandle) raise {
     height_pt=500.0,
   )
   assert_eq(host.mount(), 0)
-  let strip = bar.val.unwrap()
+  let main = driver.root().unwrap()
+  let strip = @signal.NodeHandle::box(main.scope(), driver.scene(), 800UL)
+  strip.bind_layout(() => {
+    ..@engine.LayoutStyle::default()
+    .with_w(Pt(320))
+    .with_h(Pt(driver.titlebar_insets().height)),
+    direction: Row,
+    pad_l: 40.0,
+    gap: 8.0,
+  })
+  assert_true(main.append(strip))
   assert_true(driver.window_drag_region(strip))
   (desktop, win, strip)
 }

@@ -498,6 +498,10 @@ struct Scene {
   mut accepted_hits : Array[AcceptedHitEntry]
   // Cumulative `accepted_hits` rebuilds, so tests can pin the `dirty_hit` skip behaviour.
   mut accepted_hits_rebuilds : UInt32
+  // The nodes whose hit entries were made, and the walks over the tree for an active focus trap or
+  // for what can take focus. Counted where they run, so a frame that says it reused can be checked.
+  mut hit_nodes_made : UInt64
+  mut focus_walks : UInt32
   // Set whenever anything `publish_keymap_dfs` bakes into `AcceptedKeymapSnapshot` changes:
   // bindings, scope flags, `action_*`, `ctrl_disabled`, structure or the layer set. Lives on
   // `Scene` rather than in the cold tables so `reconcile` can raise it without pulling
@@ -610,6 +614,8 @@ pub fn Scene::new() -> Scene {
     blur_count: 0,
     accepted_hits: [],
     accepted_hits_rebuilds: 0U,
+    hit_nodes_made: 0UL,
+    focus_walks: 0U,
     keymap_dirty: true,
     accepted_keymap_rebuilds: 0U,
     cold_index_valid: true,
@@ -1689,6 +1695,13 @@ pub fn Scene::live_node_count(self : Scene) -> Int32 {
 /// Cumulative full-scene layout passes (including virtual-list convergence).
 pub fn Scene::layout_count(self : Scene) -> Int32 {
   self.layout_passes
+}
+
+///|
+/// Cumulative whole-tree work beyond layout: the nodes whose hit entries were made, refused frames
+/// included, and the walks over the tree on behalf of focus.
+pub fn Scene::tree_work(self : Scene) -> (UInt64, UInt32) {
+  (self.hit_nodes_made, self.focus_walks)
 }
 
 ///|

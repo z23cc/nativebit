@@ -255,18 +255,27 @@ test "P1 presented hit gate rebuilds paint-only frames with Overlay, springs or 
       scene.mark_dirty(dirty_hit)
     }
     p1_hit_expect(scene, true, true, "initial presented snapshot")
-    let before = scene.accepted_hits_rebuilds()
     let child_id = scene.children_ids(scene.root_id())[0]
-    assert_true(
-      scene.set_paint(
-        child_id,
-        Some({ ..PaintStyle::default(), bg: @nb.Color::rgb(7, 8, 9), }),
-      ),
-    )
-    p1_hit_settle(scene)
-    assert_eq(scene.dirty_flags() & dirty_hit, 0U)
-    p1_hit_submit(scene, true, Accepted)
-    assert_eq(scene.accepted_hits_rebuilds(), before + 1U)
+    // A round clip is in the entries of the frames that drew it, so these are drawn.
+    for blue in [9, 10] {
+      let before = scene.accepted_hits_rebuilds()
+      assert_true(
+        scene.set_paint(
+          child_id,
+          Some({
+            ..PaintStyle::default(),
+            bg: @nb.Color::rgb(7, 8, blue),
+            radius: @nb.Corners::all(6.0),
+          }),
+        ),
+      )
+      p1_hit_settle(scene)
+      assert_eq(scene.dirty_flags() & dirty_hit, 0U)
+      scene.encode_ext(100.0, 80.0, 1.0, @nb.Color::rgb(0, 0, 0), host_cap_all)
+      |> ignore
+      scene.on_submit_result_presented(Accepted, 100.0, 80.0)
+      assert_eq(scene.accepted_hits_rebuilds(), before + 1U)
+    }
     assert_eq(scene.hit_test_accepted(2.0, 2.0), child_id)
   }
 }

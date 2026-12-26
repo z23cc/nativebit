@@ -90,8 +90,47 @@ pub fn Scene::stage_frame(
       0.0,
       shown.accepted_window(),
     )
+    self.count_hits(shown)
   }
   self.staged(shown, rebuild, _ => (), s => s.refresh_hover() |> ignore)
+}
+
+///|
+/// Whether the accepted frame showed `main` with nothing above it, as the scene has it now. Then its
+/// hit entries, its layer and the modal floor hold as long as no change was marked for them.
+///
+/// The entries of a stack start with those of `main`. Others, as `publish_accepted_snapshot` makes
+/// of the root, are not those of its layers.
+fn Scene::shows_main_alone(self : Scene, live : SceneColdState) -> Bool {
+  live.layers is [main] &&
+  live.accepted_layers is [shown] &&
+  shown.id == main.id &&
+  shown.flags == main.flags &&
+  live.inert_floor == live.accepted_inert_floor &&
+  self.accepted_hits is [first, ..] &&
+  first.id == main.id
+}
+
+///|
+/// Whether neither the accepted frame nor the one encoded last moves, turns or rounds any node, and
+/// none may start to by itself. Hit entries hold what these did to a node, which no dirty bit tracks.
+fn SceneColdState::shows_nodes_flat(self : SceneColdState) -> Bool {
+  (match self.springs {
+    None => true
+    Some(st) =>
+      st.specs.is_empty() &&
+      st.channels.is_empty() &&
+      st.base_xforms.is_empty() &&
+      st.xform_deltas.is_empty() &&
+      st.candidate_local_xforms.is_empty() &&
+      st.accepted_local_xforms.is_empty()
+  }) &&
+  self.turns.is_flat() &&
+  self.accepted_turns.is_flat() &&
+  (match self.ext {
+    None => true
+    Some(ext) => ext.candidate_rounds.is_none() && ext.accepted_rounds.is_none()
+  })
 }
 
 ///|
@@ -111,8 +150,14 @@ pub fn Scene::stage_layer_frame(
       hover: s => s.settle_layer_hover(),
     }
   }
-  let (shown, rebuild) = self.staging(viewport_w_pt, viewport_h_pt, true)
-  shown.accepted_hits = []
+  let (shown, rebuild) = self.staging(
+    viewport_w_pt,
+    viewport_h_pt,
+    self.shows_main_alone(live),
+  )
+  guard rebuild else {
+    return self.staged(shown, false, _ => (), s => s.settle_layer_hover())
+  }
   let cold = {
     ..live,
     accepted_layers: [],
@@ -128,6 +173,7 @@ pub fn Scene::stage_layer_frame(
       ShownNode::upright(@nb.Rect::new(r.x, r.y, r.w, r.h), clip)
     },
   )
+  self.count_hits(shown)
   self.staged(shown, rebuild, _ => (), s => s.settle_layer_hover())
 }
 
@@ -244,10 +290,25 @@ fn Scene::stage_presented(self : Scene, vw : Float, vh : Float) -> StagedFrame {
     }
   })
   let ext = live.ext.map(ext => ext.staged(self.frame_id))
+  // ADR-1 `dirty_hit` skip, for the frames where that bit tracks all the entries are made of.
+  let (shown, rebuild) = self.staging(
+    vw,
+    vh,
+    live.shows_nodes_flat() &&
+    (!live.has_layer_stack || self.shows_main_alone(live)),
+  )
   let cold = {
     ..live,
-    accepted_layers: [],
-    accepted_inert_floor: 0,
+    accepted_layers: if rebuild {
+      []
+    } else {
+      live.accepted_layers
+    },
+    accepted_inert_floor: if rebuild {
+      0
+    } else {
+      live.accepted_inert_floor
+    },
     accepted_turns: if turned {
       live.turns
     } else {
@@ -256,12 +317,6 @@ fn Scene::stage_presented(self : Scene, vw : Float, vh : Float) -> StagedFrame {
     springs,
     ext,
   }
-  // ADR-1 `dirty_hit` skip. Only the plain identity-transform walk is skippable: with an
-  // Overlay stack, springs or ext scissors in play the frozen entries also depend on
-  // presentation transforms and clip chains that `dirty_hit` does not track, so those are
-  // made again for every frame.
-  let gated = !live.has_layer_stack && springs is None && ext is None
-  let (shown, rebuild) = self.staging(vw, vh, gated)
   shown.cold = Some(cold)
   let paths = if ext is Some({ accepted_rounds, .. }) &&
     accepted_rounds.paths is Some(_) {
@@ -281,14 +336,15 @@ fn Scene::stage_presented(self : Scene, vw : Float, vh : Float) -> StagedFrame {
       paths,
     )
   }
-  if self.is_valid(self.root) {
+  if rebuild && self.is_valid(self.root) {
     if live.has_layer_stack {
       shown.publish_layers(cold, walk, (id, clip) => {
         shown.shown_accepted(id, clip)
       })
-    } else if rebuild {
+    } else {
       walk(self.root.idx, shown.accepted_window())
     }
+    self.count_hits(shown)
   }
   // Freeze focused_node presented rect even if clipped outside viewport (for audit #4 & presented_rect).
   if springs is Some(_) && self.is_valid(self.focused_node) {

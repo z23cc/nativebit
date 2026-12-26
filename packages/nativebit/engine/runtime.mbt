@@ -476,7 +476,8 @@ pub fn Scene::publish_accepted_snapshot(
     self.accepted_viewport_w_pt != vw ||
     self.accepted_viewport_h_pt != vh
   if rebuild {
-    self.accepted_hits.clear()
+    // A staged frame may share the entries.
+    self.accepted_hits = []
     self.accepted_hits_rebuilds = self.accepted_hits_rebuilds + 1U
   }
   self.dirty = self.dirty & dirty_hit.lnot()
@@ -505,6 +506,13 @@ pub fn Scene::publish_accepted_snapshot(
     0.0,
     @nb.Rect::new(0.0, 0.0, vw, vh),
   )
+  self.count_hits(self)
+}
+
+///|
+/// Counts the entries just made for the frame `shown`.
+fn Scene::count_hits(self : Scene, shown : Scene) -> Unit {
+  self.hit_nodes_made += shown.accepted_hits.length().to_uint64()
 }
 
 ///|

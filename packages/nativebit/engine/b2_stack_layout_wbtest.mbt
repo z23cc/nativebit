@@ -90,6 +90,13 @@ fn StackFixture::open(
 }
 
 ///|
+fn StackFixture::close(self : StackFixture) -> Unit raise {
+  let (id, _) = self.layers.pop().unwrap()
+  assert_true(self.scene.remove_subtree(id))
+  self.sync()
+}
+
+///|
 fn StackFixture::settle(self : StackFixture, w : Float, h : Float) -> Unit {
   if self.scene.needs_layout() {
     self.scene.layout(w, h, self.shaper)

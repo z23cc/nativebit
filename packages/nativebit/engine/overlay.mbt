@@ -595,12 +595,15 @@ fn Scene::apply_layer_decls(
 ///|
 /// Takes the hit entries of layers that may take no input now. A node that is gone keeps its own: it is
 /// still on screen, and what is under it must not hear a press meant for it.
+///
+/// A frame being staged may share the array: it keeps the whole of it.
 fn Scene::revoke_inert_hits(self : Scene) -> Bool {
-  let before = self.accepted_hits.length()
-  self.accepted_hits.retain(e => {
+  let kept = self.accepted_hits.filter(e => {
     !self.is_valid(e.id) || self.is_node_interactive_in_stack(e.id)
   })
-  self.accepted_hits.length() != before
+  guard kept.length() != self.accepted_hits.length() else { return false }
+  self.accepted_hits = kept
+  true
 }
 
 ///|

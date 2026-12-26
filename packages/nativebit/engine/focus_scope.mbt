@@ -138,6 +138,9 @@ priv struct SceneColdState {
   mut pending_focus : StableId
   mut last_focus : StableId
   mut tab_anchor : Array[AcceptedKeymapNode]?
+  /// What `settle_focus_scopes` last left focused, and whether a scope may have changed since.
+  mut settled_focus : StableId
+  mut scopes_moved : Bool
   mut hidden_focus : Map[UInt64, Bool]?
   pending_restore_targets : Array[StableId]
   // Focus restore chain captured by `begin_layer_handoff` before a layer commit releases
@@ -192,6 +195,8 @@ fn SceneColdState::new() -> SceneColdState {
     pending_focus: StableId::invalid(),
     last_focus: StableId::invalid(),
     tab_anchor: None,
+    settled_focus: StableId::invalid(),
+    scopes_moved: true,
     hidden_focus: None,
     pending_restore_targets: [],
     handoff_chain: [],
@@ -671,6 +676,8 @@ fn Scene::next_keymap(self : Scene) -> AcceptedKeymapSnapshot? {
     return None
   }
   self.keymap_dirty = false
+  // The mark is gone, but the change may be younger than the last look for a focus trap.
+  scold.scopes_moved = true
   let n_slots = self.slot_gen.length()
   let snap : AcceptedKeymapSnapshot = {
     nodes: [],
@@ -1057,6 +1064,7 @@ fn Scene::find_active_trap_slot(self : Scene) -> Int32 {
   if !self.is_valid(self.root) {
     return -1
   }
+  self.focus_walks += 1U
   let last_trap : Ref[Int32] = Ref(-1)
   self.find_last_trap_dfs(self.root.idx, last_trap)
   last_trap.val
@@ -1095,6 +1103,7 @@ fn Scene::collect_visible_focusables_in_subtree(
   } else {
     None
   }
+  self.focus_walks += 1U
   self.collect_focusable_slots(
     self.root.idx,
     0.0,
@@ -1433,6 +1442,10 @@ pub fn Scene::apply_roving_arrow(
 /// Settle deferred `scope_autofocus` / `scope_restore` / `scope_trap` intents AFTER layout
 /// and BEFORE encode (`docs/phase2-batch2-spec.md` §2.2).
 /// Returns `true` if `focused_node` changed (caller must synchronize IME owner).
+///
+/// Looking for the active trap takes a walk over the tree. It is left out only where the last one
+/// still holds: nobody asked for focus and it did not move, and no scope, layer, structure or
+/// geometry changed.
 pub fn Scene::settle_focus_scopes(
   self : Scene,
   viewport_w_pt : Float,
@@ -1446,6 +1459,13 @@ pub fn Scene::settle_focus_scopes(
   let prev_vis = self.focus_visible
   let auto_list = scold.pending_autofocus_scopes.copy()
   let restore_list = scold.pending_restore_targets.copy()
+  let look_for_trap = scold.scopes_moved ||
+    self.keymap_dirty ||
+    (self.dirty & (dirty_layout | dirty_hit)) != 0U ||
+    prev_focus != scold.settled_focus ||
+    scold.pending_focus.is_present() ||
+    !auto_list.is_empty() ||
+    !restore_list.is_empty()
   scold.pending_autofocus_scopes.clear()
   scold.pending_restore_targets.clear()
 
@@ -1510,7 +1530,7 @@ pub fn Scene::settle_focus_scopes(
 
   // 3. Enforce active Trap & modal inert_floor invariant:
   //    focus may never stay outside an active Trap or below `inert_floor` / in an `Exiting` layer.
-  let trap_slot = self.find_active_trap_slot()
+  let trap_slot = if look_for_trap { self.find_active_trap_slot() } else { -1 }
   if trap_slot >= 0 &&
     self.is_valid(self.focused_node) &&
     !self.is_slot_in_subtree(self.focused_node.idx, trap_slot) {
@@ -1530,6 +1550,8 @@ pub fn Scene::settle_focus_scopes(
     !self.is_node_interactive_in_stack(self.focused_node) {
     let _ = self.set_focused(StableId::invalid(), false)
   }
+  scold.scopes_moved = false
+  scold.settled_focus = self.focused_node
 
   self.focused_node != prev_focus
 }

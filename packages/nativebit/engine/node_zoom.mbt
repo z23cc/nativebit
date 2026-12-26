@@ -125,6 +125,12 @@ priv struct FrameRounds {
 }
 
 ///|
+/// Whether the frame cut no node round.
+fn FrameRounds::is_none(self : FrameRounds) -> Bool {
+  self.of.is_empty() && self.inner.is_empty() && self.paths is None
+}
+
+///|
 fn FrameRounds::new() -> FrameRounds {
   {
     paths: None,

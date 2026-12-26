@@ -45,6 +45,12 @@ fn FrameTurns::new(frame : UInt32, scale : Double) -> FrameTurns {
 }
 
 ///|
+/// Whether the frame left every node in the plane of the window.
+fn FrameTurns::is_flat(self : FrameTurns) -> Bool {
+  self.rounds.is_empty() && self.depth is None
+}
+
+///|
 let no_turns : FrameTurns = FrameTurns::new(0, 0.0)
 
 ///|

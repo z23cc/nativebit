@@ -1865,6 +1865,7 @@ pub fn[T : TextLayoutPort] Scene::text_range_rects(Self, T, StableId, Int32, Int
 pub fn Scene::text_runs(Self, StableId) -> Array[TextRun]
 pub fn Scene::text_slot_of(Self, StableId) -> StableId
 pub fn Scene::tick_scroll_inertia(Self, UInt64) -> Bool
+pub fn Scene::tree_work(Self) -> (UInt64, UInt32)
 pub fn Scene::try_restore_focus(Self, StableId, Float, Float, reveal? : Bool) -> Bool
 pub fn Scene::unpublished_modal(Self) -> StableId?
 pub fn Scene::unpublished_modal_dismiss(Self) -> (Int32, Int32)?

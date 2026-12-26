@@ -175,13 +175,21 @@ fn SceneDriver::follow_row(
       show(i)
     }
   }
+  // What had the focus when its row last showed the record the window has.
+  let mut holder = @engine.StableId::invalid()
   let after = () => {
+    let focus = scene.focused_id()
     if self.publish is Some(h) &&
       row(current()) is Some(r) &&
       h.keys.get(pack_id(r)) is Some(read) &&
       (h.key)(r) is Some(k) &&
       read() != Some(k) {
-      self.focus_id(fallback.unwrap_or(list).id()) |> ignore
+      // An editor the user went to since is where they want to be, whatever its row shows.
+      if focus == holder {
+        self.focus_id(fallback.unwrap_or(list).id()) |> ignore
+      }
+    } else {
+      holder = focus
     }
     let changed = place()
     if pending is Some((old, i, back)) {

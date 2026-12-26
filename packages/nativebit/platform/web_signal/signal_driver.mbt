@@ -126,7 +126,7 @@ pub fn SignalWebDriver::push_pointer(
   phase : Int32,
   button : Int32,
 ) -> Unit {
-  self.route_pointer(x, y, phase, button, 0, 0, false)
+  self.route_pointer(x, y, phase, button, 0, 0)
 }
 
 ///|
@@ -138,7 +138,6 @@ fn SignalWebDriver::route_pointer(
   button : Int32,
   mods : Int32,
   seq : Int32,
-  mirror : Bool,
 ) -> Unit {
   let phase : @engine.PointerPhase = match phase {
     0 => Down
@@ -169,48 +168,6 @@ fn SignalWebDriver::route_pointer(
       None => 0UL
     },
   )
-  let d = self.driver()
-  if mirror &&
-    mods != 32768 &&
-    button is Primary &&
-    !d.scene().has_layer_stack() {
-    d.push_app_input(d.root_scope(), () => {
-      self.sync_pointer_state(x, y, phase, seq.reinterpret_as_uint())
-    })
-    |> ignore
-  }
-}
-
-///|
-/// Drives the scene's own pointer state for a forwarded press. The driver
-/// resolves clicks and focus itself, but hover, capture (the active state)
-/// and focus visibility only move when the scene sees the event, so mirror
-/// it there after the driver has taken the press: a mouse press then shows
-/// no keyboard focus ring, and a press on nothing focusable moves focus
-/// away. A focused text field or host view keeps the press it already had (rule P2.7):
-/// a blank press that would blur it hands focus straight back. Layered
-/// scenes drive their own pointer state and are left alone.
-fn SignalWebDriver::sync_pointer_state(
-  self : SignalWebDriver,
-  x : Float,
-  y : Float,
-  phase : @engine.PointerPhase,
-  seq : UInt32,
-) -> Unit {
-  let scene = self.driver().scene()
-  guard !scene.has_layer_stack() else { return }
-  let focused_before = scene.focused_id()
-  let keep_field = phase is Down &&
-    focused_before.is_present() &&
-    (
-      scene.control_flags_of(focused_before) &
-      (@engine.ctrl_text_input | @engine.ctrl_host_view)
-    ) !=
-    0U
-  scene.apply_pointer_ext(seq, phase, x, y) |> ignore
-  if keep_field && !scene.focused_id().is_present() {
-    self.driver().focus_id(focused_before) |> ignore
-  }
 }
 
 ///|

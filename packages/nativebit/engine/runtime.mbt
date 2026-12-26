@@ -127,7 +127,7 @@ fn Scene::compute_slot_state_mask(self : Scene, slot : Int32) -> UInt32 {
 
 ///|
 /// Single O(1) per-slot state resolution entrypoint (`resolve_paint_props`).
-/// Returns `true` iff either `state_mask` or `resolved_paints` changed.
+/// Returns `true` iff the node looks different: its `resolved_paints`, or a transform its state sets.
 fn Scene::sync_slot_state_and_resolve(self : Scene, slot : Int32) -> Bool {
   if slot < 0 || slot >= self.alive.length() || !self.alive[slot] {
     return false
@@ -146,7 +146,14 @@ fn Scene::sync_slot_state_and_resolve(self : Scene, slot : Int32) -> Bool {
   // covers `set_paint`, `set_style_deltas`, theme hotswap and every hover / active /
   // focus-visible outline or shadow that a state mask can switch on.
   self.grow_cull_reach(paint_reach_pt(new_props))
-  new_mask != old_mask || new_props != old_props
+  new_props != old_props ||
+  (
+    new_mask != old_mask &&
+    self.cold is Some({ springs: Some(st), .. }) &&
+    st.xform_deltas.contains(
+      pack_stable_id({ idx: slot, gen: self.slot_gen[slot], }),
+    )
+  )
 }
 
 ///|
@@ -247,6 +254,11 @@ fn Scene::set_focused(self : Scene, next : StableId, visible : Bool) -> Bool {
   }
   if prev != next {
     self.mutated_since_accept = true
+  }
+  // The ring coming, going or moving is a change of the window's own, even where nothing is drawn
+  // for it: the host reads the new focus with the frame.
+  if self.focus_visible || (visible && next.is_present()) {
+    self.mark_dirty(dirty_paint)
   }
   self.focused_node = next
   self.focus_visible = visible && next.is_present()

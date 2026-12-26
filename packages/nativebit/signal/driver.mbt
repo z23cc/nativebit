@@ -162,6 +162,8 @@ struct SceneDriver {
   mut primary_mod : UInt32
   /// The primary pointer's session (rule F1); `None` is Idle.
   mut pointer : PointerSession?
+  /// The primary press as the scene has it.
+  press : ScenePress
   /// The frozen targets of rule G, installed by `on_drag` and `bind_record_key`.
   mut publish : PublishHook?
   /// The record key of the activation running now (`input_record`).
@@ -366,6 +368,7 @@ pub fn SceneDriver::new(
     paste_handlers: None,
     clipboard_writer: None,
     keys: HostKeys::new(),
+    press: ScenePress::new(),
     frame_work: None,
     consuming: false,
     framing: false,

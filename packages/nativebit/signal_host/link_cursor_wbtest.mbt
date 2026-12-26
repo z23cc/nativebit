@@ -31,7 +31,8 @@ test "leaving a link or disposing it under the pointer restores the app cursor" 
     loop_host.handle_events([
       Pointer(win.id, 0UL, 1U, Move, Primary, 0U, x, r.y + 2.0),
     ])
-    assert_eq(loop_host.step(shaper), 0)
+    // The link draws nothing for its hover, so only the cursor changes.
+    assert_eq(loop_host.step(shaper), -2)
   }
   move_pointer(r.x + 2.0)
   assert_true(driver.cursor() is Some(PointingHand))

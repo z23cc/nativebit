@@ -64,6 +64,30 @@ pub fn Scene::apply_scroll_ext(
 }
 
 ///|
+/// Takes the focus away for a press at a window point where nothing takes focus. What is disabled
+/// there, or a layer around the point, keeps it. Returns whether the focus went.
+/// Cold Runtime-only helper — unreachable from `examples/web_preview` (0 B / 0 funcs).
+pub fn Scene::blur_at(self : Scene, x_pt : Float, y_pt : Float) -> Bool {
+  let x = @nb.sanitize_float(x_pt)
+  let y = @nb.sanitize_float(y_pt)
+  guard self.focused_node.is_present() && self.down_target(x, y, true) is Miss else {
+    return false
+  }
+  self.set_focused(StableId::invalid(), false) |> ignore
+  true
+}
+
+///|
+/// The focus stays and stops being drawn as the keyboard's.
+/// Cold Runtime-only helper — unreachable from `examples/web_preview` (0 B / 0 funcs).
+pub fn Scene::hide_focus_ring(self : Scene) -> Unit {
+  if self.focus_visible {
+    self.focus_visible = false
+    self.sync_id_and_mark_paint(self.focused_node) |> ignore
+  }
+}
+
+///|
 /// Atomically cancel any active pointer capture and clear hover / hover-latch state before presenting a synchronous native context menu
 /// (`docs/phase3-spec.md` §2.2.1). Returns the previously captured `seq_id` (or `0U`).
 /// Cold Runtime-only helper — unreachable from `examples/web_preview` (0 B / 0 funcs).

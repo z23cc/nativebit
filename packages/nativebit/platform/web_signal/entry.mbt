@@ -264,7 +264,7 @@ pub fn[A] SignalWebEntry::push_pointer(
   seq : Int32,
 ) -> Unit {
   if self.web is Some(web) {
-    web.route_pointer(x, y, phase, button, mods, seq, true)
+    web.route_pointer(x, y, phase, button, mods, seq)
   }
   self.input_boundary()
 }

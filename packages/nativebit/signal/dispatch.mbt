@@ -755,7 +755,13 @@ fn SceneDriver::focus_node(
   guard id.is_present() && self.scene.is_valid(id) && !self.is_hidden(id) else {
     return false
   }
+  // A press draws no keyboard ring, not on the control that had the focus already either. A field
+  // is marked however it got the focus.
+  let ringless = pointer && !self.keeps_focus(id)
   if self.scene.focused_id() == id {
+    if ringless {
+      self.scene.hide_focus_ring()
+    }
     self.sync_ime_owner() |> ignore
     return true
   }
@@ -768,11 +774,24 @@ fn SceneDriver::focus_node(
     self.scene.focus_id(id, self.vw, self.vh)
   }
   guard ok else { return false }
+  if ringless {
+    self.scene.hide_focus_ring()
+  }
   self.sync_ime_owner() |> ignore
   if !pointer {
     self.select_on_entry()
   }
   true
+}
+
+///|
+/// Whether the node is one that types: a text field or a view of the host.
+fn SceneDriver::keeps_focus(self : SceneDriver, id : @engine.StableId) -> Bool {
+  (
+    self.scene.control_flags_of(id) &
+    (@engine.ctrl_text_input | @engine.ctrl_host_view)
+  ) !=
+  0U
 }
 
 ///|
@@ -827,8 +846,8 @@ fn SceneDriver::invoke(
 /// target and arms the press; `Up` on the same accepted action node fires it
 /// once. `now_ns` is the host's event time, `seq_id` the host's number for the
 /// press sequence (`0`: unnumbered) and `mods` the modifiers held. A primary
-/// `Move`, `Up` or `Cancel` numbered differently from the press that opened the
-/// session is not part of it and is dropped: it neither moves nor ends it.
+/// `Move`, `Up` or `Cancel` numbered differently from the press that is held
+/// is not part of it and is dropped: it neither moves nor ends it.
 pub fn SceneDriver::push_pointer(
   self : SceneDriver,
   x : Float,
@@ -866,9 +885,8 @@ fn SceneDriver::apply_pointer(
   if button is Primary &&
     !(phase is Down) &&
     seq_id != 0U &&
-    self.pointer is Some(s) &&
-    s.seq != 0U &&
-    s.seq != seq_id {
+    self.press.host != 0U &&
+    self.press.host != seq_id {
     return
   }
   if self.trace is Some(t) {

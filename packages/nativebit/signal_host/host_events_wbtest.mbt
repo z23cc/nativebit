@@ -273,29 +273,44 @@ test "A07: after UnsupportedFeature nothing is resubmitted until something chang
 }
 
 ///|
-test "A07: a hover change resumes a refused frame only once" {
-  let (mac, win, _, first, _) = mac_two_fields()
-  let s = focus_first(mac, win, first)
-  let shaper = @engine.DeterministicMetricsShaper::new()
-  let scene = mac.host().driver().scene()
-  mac.handle_events([typed(s, 1UL, "x")])
-  win.answer = UnsupportedFeature
-  assert_eq(mac.step(shaper), 2)
-  let refused = win.submits
-  let before = scene.hovered_id()
-  win.answer = Accepted
-  let hover = () => {
-    mac.handle_events([Pointer(1U, 0UL, 0U, Move, Primary, 0U, 1.0, 1.0)])
+test "A07: a hover after UnsupportedFeature is drawn when it shows, and only then" {
+  for shows in [false, true] {
+    let (mac, win, _, first, _) = mac_two_fields()
+    let shaper = @engine.DeterministicMetricsShaper::new()
+    let driver = mac.host().driver()
+    if shows {
+      first.bind_style_deltas(() => {
+        [
+          {
+            mask: @engine.StateMask::hover(),
+            patch: @engine.patch().opacity(0.5),
+          },
+        ]
+      })
+    }
+    let s = focus_first(mac, win, first)
+    mac.handle_events([Pointer(1U, 0UL, 0U, Move, Primary, 0U, 290.0, 490.0)])
+    mac.step(shaper) |> ignore
+    mac.handle_events([typed(s, 1UL, "x")])
+    win.answer = UnsupportedFeature
+    assert_eq(mac.step(shaper), 2)
+    let refused = win.submits
+    win.answer = Accepted
+    let r = driver.scene().abs_rect(first.id()).unwrap()
+    let hover = () => mac.handle_events([
+      Pointer(1U, 0UL, 0U, Move, Primary, 0U, r.x + 2.0, r.y + 2.0),
+    ])
+    hover()
+    assert_eq(driver.scene().hovered_id(), first.id())
+    assert_eq(mac.needs_frame(), shows)
+    assert_eq(mac.step(shaper), if shows { 0 } else { -2 })
+    let expected = refused + (if shows { 1 } else { 0 })
+    assert_eq(win.submits, expected)
+    hover()
+    assert_false(mac.needs_frame())
+    assert_eq(mac.step(shaper), -2)
+    assert_eq(win.submits, expected)
   }
-  hover()
-  assert_true(scene.hovered_id() != before)
-  assert_true(mac.needs_frame())
-  assert_eq(mac.step(shaper), 0)
-  assert_eq(win.submits, refused + 1)
-  hover()
-  assert_false(mac.needs_frame())
-  assert_eq(mac.step(shaper), -2)
-  assert_eq(win.submits, refused + 1)
 }
 
 ///|

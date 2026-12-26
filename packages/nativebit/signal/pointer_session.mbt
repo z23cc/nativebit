@@ -91,8 +91,80 @@ priv struct PointerSession {
   key : UInt64?
   drag : DragSession?
   text : TextDragSession?
-  /// The host's number for the press sequence, `0` when unnumbered.
-  seq : UInt32
+}
+
+///|
+/// The primary press as the scene has it, from `Down` to whatever ends it. A press that opened no
+/// session, on nothing or on a node that is only drawn pressed, is held here all the same.
+priv struct ScenePress {
+  /// The number the last press got. Each gets its own, never `0`, which the scene takes for none.
+  mut last : UInt32
+  /// The number of the press held now, `0` without one.
+  mut seq : UInt32
+  /// The host's number for it, `0` when unnumbered.
+  mut host : UInt32
+}
+
+///|
+fn ScenePress::new() -> ScenePress {
+  { last: 0U, seq: 0U, host: 0U, }
+}
+
+///|
+/// The one way of a pointer event into the scene: hover and the pressed look. Focus, clicks and
+/// text are the driver's.
+fn SceneDriver::scene_pointer(
+  self : SceneDriver,
+  seq : UInt32,
+  phase : @engine.PointerPhase,
+  x : Float,
+  y : Float,
+) -> Unit {
+  match self.ext {
+    Some({ pointer: Some(f), .. }) => f(seq, phase, x, y)
+    _ =>
+      self.scene.apply_pointer_ext(seq, phase, x, y, preserve_focus=true)
+      |> ignore
+  }
+}
+
+///|
+fn SceneDriver::press_scene(
+  self : SceneDriver,
+  x : Float,
+  y : Float,
+  host : UInt32,
+) -> Unit {
+  let press = self.press
+  press.last += 1U
+  if press.last == 0U {
+    press.last = 1U
+  }
+  press.seq = press.last
+  press.host = host
+  self.scene_pointer(press.seq, Down, x, y)
+  // A layer on its way out is still shown, but takes no press.
+  let held = self.scene.captured_pointer()
+  if held.is_present() && !self.layer_ok(held) {
+    self.scene_pointer(press.seq, Cancel, x, y)
+  }
+}
+
+///|
+/// Gives up what the scene holds of the press. Every end of a press comes here before application
+/// code hears of it, so what that code reads or starts finds no old press.
+fn SceneDriver::release_scene(
+  self : SceneDriver,
+  phase : @engine.PointerPhase,
+) -> Unit {
+  let seq = self.press.seq
+  guard seq != 0U else { return }
+  self.press.seq = 0U
+  self.press.host = 0U
+  match (phase, self.pointer_at) {
+    (Up, Some((x, y))) => self.scene_pointer(seq, Up, x, y)
+    _ => self.scene_pointer(seq, Cancel, 0.0, 0.0)
+  }
 }
 
 ///|
@@ -109,12 +181,13 @@ fn SceneDriver::pointer_ok(self : SceneDriver, id : @engine.StableId) -> Bool {
 }
 
 ///|
-/// Ends the session, if any, with `phase` (`Up` or `Cancel`); an open drag hears it once. Whether
-/// a session was open.
+/// Ends the press and its session, if any, with `phase` (`Up` or `Cancel`); an open drag hears it
+/// once, after the scene let go. Whether a session was open.
 fn SceneDriver::end_pointer(
   self : SceneDriver,
   phase : @engine.PointerPhase,
 ) -> Bool {
+  self.release_scene(phase)
   guard self.pointer is Some(s) else { return false }
   self.pointer = None
   if s.drag is Some(ds) && self.drag_hook is Some(h) {
@@ -282,11 +355,8 @@ fn SceneDriver::apply_pointer_inner(
   }
   match phase {
     Down => {
-      // A press with nothing focusable under it leaves focus, and so the
-      // composition, alone (P2.7: the IME is discarded only when focus leaves
-      // the field). A press that does move focus commits a composing old
-      // owner first, inside `focus_node` (rule L1), before anything here
-      // reads a text value.
+      // A press that moves focus commits a composing old owner first, inside `focus_node`
+      // (rule L1), before anything here reads a text value.
       let top = self.hit_accepted(x, y, false)
       let target = if top.is_present() {
         self.focus_target(top)
@@ -320,6 +390,16 @@ fn SceneDriver::apply_pointer_inner(
         @engine.StableId::invalid()
       }
       let drag = drag_asked
+      // A press on nothing takes the focus from a control, before a drag handler places it anew. A
+      // field keeps it, and with it the composition (P2.7), and so does a view of the host.
+      if !target.is_present() &&
+        !click.is_present() &&
+        drag is None &&
+        !self.keeps_focus(self.scene.focused_id()) &&
+        self.scene.blur_at(x, y) {
+        self.sync_ime_owner() |> ignore
+      }
+      self.press_scene(x, y, seq_id)
       guard click.is_present() || drag is Some(_) || text_sess is Some(_) else {
         return
       }
@@ -329,19 +409,16 @@ fn SceneDriver::apply_pointer_inner(
       }
       // The press is in place before the drag hears Down, so a Cancel its handler causes ends
       // the press too (rule F4).
-      self.pointer = Some({ click, key, drag, text: text_sess, seq: seq_id, })
+      self.pointer = Some({ click, key, drag, text: text_sess, })
       if drag is Some(ds) && self.drag_hook is Some(h) {
         ds.on_control = click.is_present()
         (h.deliver)(ds, Down)
       }
     }
     Move => {
-      // A layered root tracks hover in its layer hook; without layers the
-      // extension's presented hover runs here (a drag owns the pointer).
-      if self.layers is None &&
-        !self.dragging() &&
-        self.ext is Some({ hover: Some(f), .. }) {
-        f(x, y)
+      // A layered root tracks hover in its layer hook. A drag owns the pointer (rule F5).
+      if self.layers is None && !self.dragging() {
+        self.scene_pointer(0U, Move, x, y)
       }
       if self.pointer is Some({ text: Some(ts), .. }) {
         guard !self.check_pointer() else { return }
@@ -360,8 +437,12 @@ fn SceneDriver::apply_pointer_inner(
       (h.deliver)(ds, Move)
     }
     Up => {
-      guard self.pointer is Some(s) else { return }
+      guard self.pointer is Some(s) else {
+        self.release_scene(Up)
+        return
+      }
       guard !self.check_pointer() else { return }
+      self.release_scene(Up)
       if s.text is Some(ts) {
         self.extend_text_selection(ts, x, y)
       }

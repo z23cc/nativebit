@@ -41,15 +41,18 @@ fn zero_alloc_stage(
   t : UInt64,
 ) -> (FixedArray[Byte], FixedArray[Byte]) raise {
   d.set_frame_time_ns(t)
-  let out = d.begin_frame_ext(
-    300.0,
-    200.0,
-    1.0,
-    @nb.Color::rgb(0, 0, 0),
+  let mut packet = None
+  let out = d.frame_ext(
     @engine.DeterministicMetricsShaper::new(),
+    viewport_w=300.0,
+    viewport_h=200.0,
+    submit=_ => {
+      packet = d.staged_ext_packet()
+      Accepted
+    },
   )
-  assert_true(out is Staged(_))
-  let staged = d.staged_ext_packet().unwrap()
+  assert_true(out is Staged(Accepted))
+  let staged = packet.unwrap()
   (staged.base, staged.sidecar.unwrap())
 }
 
@@ -76,7 +79,6 @@ test "inspector_zero_alloc: capture off never freezes snapshots and shares stage
       d,
       (i + 1).to_uint64() * 1_000_000UL,
     )
-    d.on_submit_result_ext(Accepted)
     assert_true(insp.frozen is None)
     let (acc_base, acc_sc, acc_caps) = ext.last_accepted().unwrap()
     assert_true(physical_equal(acc_base, staged_base))
@@ -98,7 +100,6 @@ test "inspector_zero_alloc: turning capture on from clean idle gives snapshot wi
 
   // Accept Frame 1 while capture is off.
   let (staged_b1, staged_sc1) = zero_alloc_stage(d, 1_000_000UL)
-  d.on_submit_result_ext(Accepted)
   let f1 = d.scene().accepted_frame_id()
   assert_true(insp.frozen is None)
   let (acc_b1, acc_sc1, _) = ext.last_accepted().unwrap()
@@ -133,7 +134,6 @@ test "inspector_zero_alloc: turning capture on from clean idle gives snapshot wi
 
   bg.set(@nb.Color::rgb(12, 180, 90))
   let (staged_b2, staged_sc2) = zero_alloc_stage(d, 2_000_000UL)
-  d.on_submit_result_ext(Accepted)
   let f2 = d.scene().accepted_frame_id()
   assert_true(f2 > f1)
   assert_true(insp.frozen is None)

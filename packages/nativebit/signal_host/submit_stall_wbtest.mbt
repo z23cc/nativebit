@@ -13,8 +13,7 @@ fn stall_capture(mac : SignalHost) -> SignalRunError? {
 ///|
 /// Drives `count` consecutive `Retry` submits through the recording window
 /// and checks the stall after each: the count the host reports and no stall
-/// below 120. The frame is held in flight by the first `Retry`, so each step
-/// resubmits it without new input.
+/// below 120. Each refusal leaves another frame due without new input.
 fn stall_retry_rounds(
   mac : SignalHost,
   shaper : @engine.DeterministicMetricsShaper,
@@ -98,8 +97,7 @@ test "SignalHost does not count occluded rounds toward the stall" {
   win.answer = Retry
   stall_retry_rounds(mac, shaper, count=3, base=0)
   let submits = win.submits
-  // Occluded, the held packet is not sent: more rounds than the limit pass
-  // with the count frozen, so `check_stall` stays quiet throughout.
+  // Hidden steps submit nothing and leave the stall count unchanged.
   mac.handle_events([Signal(1U, 0UL, WindowOccluded)])
   for _ in 0..<130 {
     let report = mac.step_report(shaper)
@@ -108,7 +106,7 @@ test "SignalHost does not count occluded rounds toward the stall" {
     assert_eq(win.submits, submits)
   }
   mac.check_stall()
-  // Exposed again, the held packet resumes where the count left off.
+  // Exposure resumes counting with the next submit.
   mac.handle_events([Signal(1U, 0UL, WindowExposed)])
   let report = mac.step_report(shaper)
   assert_eq(report.submitted, Some(Retry))

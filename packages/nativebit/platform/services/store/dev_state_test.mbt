@@ -14,16 +14,13 @@ fn dev_state_run(
   @signal_persist.keep_dev_state(d, () => text.val, s => loaded.val = Some(s))
   for i in 0..<40 {
     d.set_frame_time(1000UL + i.to_uint64() * 50UL)
-    let out = d.begin_frame(
-      400.0,
-      400.0,
-      1.0,
-      @nb.Color::rgb(0, 0, 0),
+    d.frame(
       @engine.DeterministicMetricsShaper::new(),
+      viewport_w=400.0,
+      viewport_h=400.0,
+      clear_color=@nb.Color::rgb(0, 0, 0),
     )
-    if out is Staged(_) {
-      d.on_submit_result(Accepted)
-    }
+    |> ignore
   }
   @signal_persist.provide_dev_state(None)
   d.root_scope().dispose()

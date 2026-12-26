@@ -87,7 +87,7 @@ test "open and teardown run in the fixed native order" {
 }
 
 ///|
-test "a quit waits for a guarded window's frame in flight, then all allow" {
+test "a quit during guarded submit waits and then all guards allow" {
   let backend = @signal_desktop.HeadlessWindows::new()
   let cancelled = []
   let confirmed = []
@@ -109,26 +109,19 @@ test "a quit waits for a guarded window's frame in flight, then all allow" {
     })
     |> ignore
   })
-  let b = backend.window(2U).unwrap()
-  b.set_answer(Retry)
-  group.dispatch(
-    batch([Events(2U, [Signal(2U, 0UL, ViewportChanged(300, 200, 1.0))])]),
-    _ => (),
-  )
-  group.step_all()
-  group.dispatch(
-    batch([Command(AppQuitRequested(7UL)), Command(AppQuitRequested(8UL))]),
-    _ => (),
-  )
-  assert_eq(group.quit_state(), Pending(7UL))
-  assert_eq(cancelled, [8UL])
-  assert_eq(asked, [])
   let a_submits = backend.window(1U).unwrap().submits()
+  during_submit(group, 2U, () => {
+    group.dispatch(
+      batch([Command(AppQuitRequested(7UL)), Command(AppQuitRequested(8UL))]),
+      _ => (),
+    )
+    assert_eq(group.quit_state(), Pending(7UL))
+    assert_eq(cancelled, [8UL])
+    assert_eq(asked, [])
+  })
+  assert_eq(asked, [])
   group.step_all()
-  // The ready window keeps its frame.
   assert_eq(backend.window(1U).unwrap().submits(), a_submits)
-  b.set_answer(Accepted)
-  group.step_all()
   group.advance()
   assert_eq(asked, [1, 2])
   assert_eq(group.quit_state(), Accepted(7UL))
@@ -206,17 +199,17 @@ test "local app quit waits for the frame and asks each guard, including a veto" 
     })
     |> ignore
   })
-  hold_frame(group, backend, 1U)
   let decide = () => {
     events.push("approve")
     true
   }
-  group.turn(m => {
-    assert_true(m.request_guarded_quit(decide))
-    assert_false(m.request_guarded_quit(decide))
+  during_submit(group, 1U, () => {
+    group.turn(m => {
+      assert_true(m.request_guarded_quit(decide))
+      assert_false(m.request_guarded_quit(decide))
+    })
+    assert_eq(events, [])
   })
-  assert_eq(events, [])
-  backend.window(1U).unwrap().set_answer(Accepted)
   group.step_all()
   group.advance()
   assert_eq(events, ["first", "second"])

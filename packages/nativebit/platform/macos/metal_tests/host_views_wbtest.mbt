@@ -26,22 +26,22 @@ test "the real window stages an AppKit field and its covering frame through Sign
   let shaper = @macos_host.MacosTextShaper::for_window(ctx, win)
   let submit = fn() raise {
     assert_true(
-      driver.begin_frame_ext(
-        Float::from_int(w) / s,
-        Float::from_int(h) / s,
-        s,
-        @nb.Color::rgb(1, 2, 3),
+      driver.frame_ext(
         shaper,
+        viewport_w=Float::from_int(w) / s,
+        viewport_h=Float::from_int(h) / s,
+        scale=s,
+        clear_color=@nb.Color::rgb(1, 2, 3),
+        submit=_ => {
+          let packet = driver.staged_ext_packet().unwrap()
+          match packet.sidecar {
+            Some(extra) => win.submit_packet_ext(packet.base, extra)
+            None => win.submit_packet(packet.base)
+          }
+        },
       )
-      is Staged(_),
+      is Staged(Accepted),
     )
-    let p = driver.staged_ext_packet().unwrap()
-    let result = match p.sidecar {
-      Some(extra) => win.submit_packet_ext(p.base, extra)
-      None => win.submit_packet(p.base)
-    }
-    driver.on_submit_result_ext(result)
-    assert_true(result is Accepted)
   }
   submit()
   assert_eq(views.state(id.unwrap()), Some(Ready))

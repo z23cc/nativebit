@@ -1,6 +1,7 @@
 ///|
 /// A window that overrides every optional menu/cursor/titlebar capability and records its calls.
 priv struct CapsWindow {
+  during : Ref[() -> Unit]
   id : UInt32
   mut answer : @engine.SubmitResult
   mut session : UInt32
@@ -29,6 +30,7 @@ priv struct CapsWindow {
 fn CapsWindow::new(id~ : UInt32 = 1U) -> CapsWindow {
   {
     id,
+    during: Ref(() => ()),
     answer: Accepted,
     session: 0U,
     gen: 0U,
@@ -57,6 +59,7 @@ impl SignalWindowPort for CapsWindow with fn window_id(self) {
 
 ///|
 impl SignalWindowPort for CapsWindow with fn submit(self, _) {
+  (self.during.val)()
   if self.bump_gen_in_submit {
     self.bump_gen_in_submit = false
     self.gen = self.gen + 1U
@@ -372,7 +375,7 @@ test "MenuCommand after shutdown does not reach the app" {
 }
 
 ///|
-test "MenuCommand runs in arrival order between earlier and later input with no frame in flight" {
+test "MenuCommand runs in arrival order between input events outside submit" {
   let log = []
   let (mac, win, field, first, _) = caps_host(
     on_menu_command=(buf, _, rev, item) => {
@@ -397,7 +400,7 @@ test "MenuCommand runs in arrival order between earlier and later input with no 
 }
 
 ///|
-test "Retry queues MenuCommand and later input in arrival order until the frame is accepted" {
+test "MenuCommand and later input run in arrival order as soon as submit returns Retry" {
   let log = []
   let (mac, win, field, first, _) = caps_host(
     on_menu_command=(buf, w, rev, item) => {
@@ -409,31 +412,29 @@ test "Retry queues MenuCommand and later input in arrival order until the frame 
   let shaper = @engine.DeterministicMetricsShaper::new()
   win.answer = Retry
   mac.handle_events([Signal(1U, 0UL, ViewportChanged(320, 500, 1.0))])
-  assert_eq(mac.step(shaper), 1)
-  assert_true(mac.host().driver().graph().is_write_gate_closed())
-  mac.process(
-    menu_batch([
-      Events(1U, [typed(s, 1UL, "a")]),
-      Command(MenuCommand(1U, BIG_REV, 5U)),
-    ]),
-  )
-  |> ignore
-  mac.process(
-    menu_batch([
-      Events(1U, [typed(s, 2UL, "b")]),
-      Command(MenuCommand(0U, BIG_REV + 1UL, 6U)),
-      Command(ToolbarAction(1U, 7U)),
-      Events(1U, [typed(s, 3UL, "c")]),
-    ]),
-  )
-  |> ignore
-  // Nothing past the Retry has been applied, and nothing ran out of order.
-  assert_eq(log, [])
-  assert_eq(field.text(), "")
+  retry_with_input(mac, win.during, shaper, () => {
+    assert_true(mac.host().driver().is_in_frame())
+    mac.process(
+      menu_batch([
+        Events(1U, [typed(s, 1UL, "a")]),
+        Command(MenuCommand(1U, BIG_REV, 5U)),
+      ]),
+    )
+    |> ignore
+    mac.process(
+      menu_batch([
+        Events(1U, [typed(s, 2UL, "b")]),
+        Command(MenuCommand(0U, BIG_REV + 1UL, 6U)),
+        Command(ToolbarAction(1U, 7U)),
+        Events(1U, [typed(s, 3UL, "c")]),
+      ]),
+    )
+    |> ignore
+    assert_eq(log, [])
+    assert_eq(field.text(), "")
+  })
+  assert_eq(field.text(), "abc")
   assert_true(mac.needs_frame())
-  assert_eq(mac.step(shaper), 1)
-  assert_eq(log, [])
-  assert_eq(field.text(), "")
   win.answer = Accepted
   assert_eq(mac.step(shaper), 0)
   // The earlier input settles before each command, and the later input after it.
@@ -443,7 +444,7 @@ test "Retry queues MenuCommand and later input in arrival order until the frame 
     ("toolbar", 0U, 0UL, 7U, "ab"),
   ])
   assert_eq(field.text(), "abc")
-  assert_false(mac.host().driver().graph().is_write_gate_closed())
+  assert_false(mac.host().driver().is_in_frame())
   assert_eq(mac.shutdown(), 0)
 }
 
@@ -460,16 +461,19 @@ test "a MenuCommand for another window behind Retry is dropped without blocking 
   let shaper = @engine.DeterministicMetricsShaper::new()
   win.answer = Retry
   mac.handle_events([Signal(3U, 0UL, ViewportChanged(320, 500, 1.0))])
-  assert_eq(mac.step(shaper), 1)
-  mac.process(
-    menu_batch([
-      Command(MenuCommand(9U, 1UL, 1U)),
-      Events(3U, [typed(s, 1UL, "x")]),
-      Command(MenuCommand(3U, 2UL, 2U)),
-    ]),
-  )
-  |> ignore
-  assert_eq(log, [])
+  retry_with_input(mac, win.during, shaper, () => {
+    mac.process(
+      menu_batch([
+        Command(MenuCommand(9U, 1UL, 1U)),
+        Events(3U, [typed(s, 1UL, "x")]),
+        Command(MenuCommand(3U, 2UL, 2U)),
+      ]),
+    )
+    |> ignore
+    assert_eq(log, [])
+  })
+  assert_eq(log, [("menu", 3U, 2U)])
+  assert_eq(field.text(), "x")
   win.answer = Accepted
   assert_eq(mac.step(shaper), 0)
   assert_eq(log, [("menu", 3U, 2U)])
@@ -618,19 +622,20 @@ test "set_menu with revision zero is always forwarded" {
 }
 
 ///|
-test "popup_context_menu refuses while a frame is in flight and does not touch the pointer" {
+test "popup_context_menu refuses during submit without touching the pointer" {
   let (mac, win, _, _, box) = caps_host()
   let phases = []
   let (x, y) = caps_press_box(mac, win, box, phases)
   let shaper = @engine.DeterministicMetricsShaper::new()
   win.answer = Retry
   mac.handle_events([Signal(1U, 0UL, ViewportChanged(320, 500, 1.0))])
-  assert_eq(mac.step(shaper), 1)
-  assert_true(mac.host().driver().graph().is_write_gate_closed())
-  assert_false(mac.popup_context_menu([b'P'], 4U, x, y))
-  assert_eq(win.popups, [])
-  assert_true(mac.host().driver().dragging())
-  assert_eq(phases, [Down])
+  retry_with_input(mac, win.during, shaper, () => {
+    assert_true(mac.host().driver().is_in_frame())
+    assert_false(mac.popup_context_menu([b'P'], 4U, x, y))
+    assert_eq(win.popups, [])
+    assert_true(mac.host().driver().dragging())
+    assert_eq(phases, [Down])
+  })
   win.answer = Accepted
   assert_eq(mac.step(shaper), 0)
   assert_eq(mac.shutdown(), 0)
@@ -738,7 +743,7 @@ test "SceneDriver::request_context_menu is drained by step at the end of the tur
 }
 
 ///|
-test "a request staged behind Retry waits for the frame and is then drained by the Accepted step" {
+test "a menu requested during submit waits for the answer and drains exactly once" {
   let (mac, win, _, _, box) = caps_host()
   let phases = []
   let (x, y) = caps_press_box(mac, win, box, phases)
@@ -746,15 +751,15 @@ test "a request staged behind Retry waits for the frame and is then drained by t
   let shaper = @engine.DeterministicMetricsShaper::new()
   win.answer = Retry
   mac.handle_events([Signal(1U, 0UL, ViewportChanged(320, 500, 1.0))])
-  assert_eq(mac.step(shaper), 1)
-  assert_true(driver.graph().is_write_gate_closed())
-  assert_true(driver.request_context_menu([b'R'], x, y, trigger_seq_id=9U))
-  // Neither process nor a Retry step shows the menu or cancels the press.
-  mac.process(menu_batch([])) |> ignore
-  assert_eq(mac.step(shaper), 1)
-  assert_eq(win.popups, [])
-  assert_true(driver.dragging())
-  assert_eq(phases, [Down])
+  retry_with_input(mac, win.during, shaper, () => {
+    assert_true(driver.is_in_frame())
+    assert_true(driver.request_context_menu([b'R'], x, y, trigger_seq_id=9U))
+    mac.process(menu_batch([])) |> ignore
+    assert_eq(win.popups, [])
+    assert_true(driver.dragging())
+    assert_eq(phases, [Down])
+  })
+  assert_eq(win.popups, [([b'R'], 9U, x, y)])
   win.answer = Accepted
   assert_eq(mac.step(shaper), 0)
   assert_eq(win.popups, [([b'R'], 9U, x, y)])
@@ -780,7 +785,7 @@ test "no request is drained after exit was requested" {
 }
 
 ///|
-test "accepted_metrics_gen is not advanced when metrics_gen moves during Retry resend" {
+test "accepted_metrics_gen tracks the new generation staged after Retry" {
   let (mac, win, _, _, _) = caps_host()
   let shaper = @engine.DeterministicMetricsShaper::new()
   win.gen = 5U
@@ -788,23 +793,23 @@ test "accepted_metrics_gen is not advanced when metrics_gen moves during Retry r
   assert_eq(mac.step(shaper), 0)
   assert_eq(mac.accepted_metrics_gen(), 5U)
 
-  // Next frame is staged under gen=5 and held for Retry.
   win.answer = Retry
   mac.handle_events([Signal(1U, 0UL, ViewportChanged(320, 500, 1.0))])
   assert_eq(mac.step(shaper), 1)
   assert_eq(mac.accepted_metrics_gen(), 5U)
 
-  // Window metrics_gen advances to 6 while the gen=5 frame is still in flight;
-  // accepting the held resend must NOT claim accepted_metrics_gen == 6.
   win.gen = 6U
   win.answer = Accepted
   assert_eq(mac.step(shaper), 0)
-  assert_eq(mac.accepted_metrics_gen(), 5U)
-
-  // A fresh frame staged and accepted under gen=6 advances accepted_metrics_gen to 6.
+  assert_eq(mac.accepted_metrics_gen(), 6U)
+  win.bump_gen_in_submit = true
   mac.handle_events([Signal(1U, 0UL, ViewportChanged(330, 500, 1.0))])
   assert_eq(mac.step(shaper), 0)
   assert_eq(mac.accepted_metrics_gen(), 6U)
+  assert_eq(win.gen, 7U)
+  mac.handle_events([Signal(1U, 0UL, ViewportChanged(340, 500, 1.0))])
+  assert_eq(mac.step(shaper), 0)
+  assert_eq(mac.accepted_metrics_gen(), 7U)
   assert_eq(mac.shutdown(), 0)
 }
 

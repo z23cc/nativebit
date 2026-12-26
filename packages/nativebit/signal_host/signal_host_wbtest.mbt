@@ -1,5 +1,32 @@
 ///|
+/// Run a real host step and propagate assertions from the non-raising window port.
+fn retry_with_input(
+  host : SignalHost,
+  during : Ref[() -> Unit],
+  shaper : @engine.DeterministicMetricsShaper,
+  input : () -> Unit raise,
+) -> Unit raise {
+  let mut ran = false
+  let mut failure = None
+  during.val = () => {
+    ran = true
+    input() catch {
+      e => failure = Some(e)
+    }
+  }
+  let report = host.step_report(shaper)
+  during.val = () => ()
+  if failure is Some(e) {
+    raise e
+  }
+  assert_true(ran)
+  assert_eq(report.submitted, Some(Retry))
+  assert_eq(report.code, 1)
+}
+
+///|
 priv struct RecordingWindow {
+  during : Ref[() -> Unit]
   id : UInt32
   drop_changes : Array[Bool]
   mut submits : Int32
@@ -31,6 +58,7 @@ impl SignalWindowPort for RecordingWindow with fn set_file_drop(self, enabled) {
 ///|
 impl SignalWindowPort for RecordingWindow with fn submit(self, _) {
   self.submits = self.submits + 1
+  (self.during.val)()
   self.answer
 }
 
@@ -177,6 +205,7 @@ test "SignalHost drives wheel and clicks from host events headlessly" {
     now: 0UL,
     tick: 1_000_000_000UL,
     expire: false,
+    during: Ref(() => ()),
   }
   let mac = SignalHost::new(host, win, width_pt=300.0, height_pt=500.0)
   let shaper = @engine.DeterministicMetricsShaper::new()
@@ -202,16 +231,15 @@ test "SignalHost drives wheel and clicks from host events headlessly" {
   ])
   mac.step(shaper) |> ignore
   assert_eq(bundle.dispatched, ["syn-\{row}"])
-  // A Retry holds the frame: the next step resends without re-flushing script.
+  // A refused scroll gets one fresh flush and drain, without a second click.
   win.answer = Retry
   mac.handle_events([Scroll(1U, 0UL, None, None, true, 0U, x, y, 0.0, 40.0)])
   assert_eq(mac.step(shaper), 1)
-  let held = bundle.calls
+  let after_retry = bundle.calls
   win.answer = Accepted
   assert_eq(mac.step(shaper), 0)
-  // Nothing reached the bundle: while the frame is held, dispatch and drain
-  // wait, and the resend skips `flush`.
-  assert_eq(bundle.calls - held, 0)
+  assert_eq(bundle.calls - after_retry, 2)
+  assert_eq(bundle.dispatched, ["syn-\{row}"])
   mac.handle_events([Signal(1U, 0UL, CloseRequested)])
   assert_true(mac.exit_requested())
   assert_eq(mac.stat(1), 0)
@@ -270,6 +298,7 @@ test "SignalHost sends a single window IME discard when focus leaves the composi
     now: 0UL,
     tick: 1_000_000_000UL,
     expire: false,
+    during: Ref(() => ()),
   }
   let mac = SignalHost::new(host, win, width_pt=300.0, height_pt=500.0)
   let shaper = @engine.DeterministicMetricsShaper::new()
@@ -369,6 +398,7 @@ fn mac_two_fields(
     now: 0UL,
     tick: 1_000_000_000UL,
     expire: false,
+    during: Ref(() => ()),
   }
   let mac = SignalHost::new(
     host,
@@ -563,6 +593,7 @@ test "SignalHost idles once settled and does not remount a failed bundle" {
     now: 0UL,
     tick: 1_000_000_000UL,
     expire: false,
+    during: Ref(() => ()),
   }
   let broken = SignalHost::new(host, win)
   broken.check_mount()
@@ -771,6 +802,7 @@ test "SignalHost publishes the accepted AX tree, never a Retry, and never spins 
     now: 0UL,
     tick: 1_000_000_000UL,
     expire: false,
+    during: Ref(() => ()),
   }
   let mac = SignalHost::new(host, win, width_pt=300.0, height_pt=500.0)
   let shaper = @engine.DeterministicMetricsShaper::new()
@@ -807,7 +839,7 @@ test "SignalHost publishes the accepted AX tree, never a Retry, and never spins 
     d.nodes[title].flags & @host.ax_node_flag_invalid,
     @host.ax_node_flag_invalid,
   )
-  // A Retry keeps the window's tree; the accepted resend replaces it.
+  // Only the next accepted frame replaces the window's tree.
   assert_eq(host.nb_rt_set_text(bundle.save, "Saved"), 0)
   win.answer = Retry
   assert_eq(mac.step(shaper), 1)
@@ -822,7 +854,7 @@ test "SignalHost publishes the accepted AX tree, never a Retry, and never spins 
   host.sync_forms()
   assert_true(
     host.flush(shaper, submit=_ => Accepted, viewport_w=300.0, viewport_h=500.0)
-    is Frame(_, Some(Accepted)),
+    is Frame(Staged(Accepted)),
   )
   guard @host.decode_nbax_v7(driver.encode_ax_packet_v7(9U).unwrap()) is Ok(d) else {
     fail("element rejected the packet")
@@ -1072,15 +1104,16 @@ test "SignalHost waits for a new accepted frame after replay changes focus" {
   assert_eq(last_ax(win).focused_idx, -1)
   assert_true(other.set_text("new frame"))
   win.answer = Retry
-  assert_eq(mac.step(shaper), 1)
-  assert_true(driver.push_ax_action(2, field.key()))
-  assert_false(driver.scene().focused_id().is_present())
+  retry_with_input(mac, win.during, shaper, () => {
+    assert_true(driver.push_ax_action(2, field.key()))
+    assert_false(driver.scene().focused_id().is_present())
+    assert_eq(win.ax_packets.length(), 1)
+  })
+  assert_eq(driver.scene().focused_id(), field.id())
   assert_eq(win.ax_packets.length(), 1)
   win.answer = Accepted
   assert_eq(mac.step(shaper), 0)
   assert_eq(driver.scene().focused_id(), field.id())
-  assert_eq(win.ax_packets.length(), 1)
-  assert_eq(mac.step(shaper), 0)
   assert_eq(win.ax_packets.length(), 2)
   let d = last_ax(win)
   assert_true(d.focused_idx >= 0)
@@ -1137,6 +1170,7 @@ fn ax_form_host(
     now: 1_000_000_000UL,
     tick: 0UL,
     expire: false,
+    during: Ref(() => ()),
   }
   let mac = SignalHost::new(
     host,

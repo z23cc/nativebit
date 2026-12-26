@@ -1,6 +1,7 @@
 ///|
 /// A window that keeps every IME model it was sent, as TSF and Cocoa mirror it.
 priv struct ImeWindow {
+  during : Ref[() -> Unit]
   models : Array[(Bool, UInt32, UInt64, String, Int32)]
   mut answer : @engine.SubmitResult
   mut clipboard : String
@@ -8,6 +9,7 @@ priv struct ImeWindow {
 
 ///|
 impl SignalWindowPort for ImeWindow with fn submit(self, _) {
+  (self.during.val)()
   self.answer
 }
 
@@ -105,7 +107,12 @@ fn ime_fixture(
   assert_true(driver.register_action(button, 8))
   driver.scene().set_control_flags(button.id(), @engine.ctrl_focusable)
   |> ignore
-  let win : ImeWindow = { models: [], answer: Accepted, clipboard: "", }
+  let win : ImeWindow = {
+    during: Ref(() => ()),
+    models: [],
+    answer: Accepted,
+    clipboard: "",
+  }
   let sig = SignalHost::new(host, win, width_pt=300.0, height_pt=500.0)
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_eq(sig.step(shaper), 0)
@@ -174,19 +181,20 @@ test "SignalHost confirms the host edits it applied, so the window's mirror foll
 }
 
 ///|
-test "SignalHost confirms a host edit queued behind a retried frame only once it is applied" {
+test "SignalHost confirms a host edit received during submit only once applied" {
   let (sig, win, buffer, _, shaper) = ime_fixture()
   let session = win.models.last().unwrap().1
   sig.handle_events([typed(session, 1UL, "h")])
   settle_ime(sig, shaper)
   assert_eq(win.models.last().unwrap().2, 1UL)
-  // The next frame is held in flight, so the key waits in the driver's queue.
   win.answer = Retry
   sig.handle_events([typed(session, 2UL, "i")])
-  assert_eq(sig.step(shaper), 1)
-  sig.handle_events([typed(session, 3UL, "!")])
-  assert_true(sig.host().driver().pending_input() > 0)
-  sig.step(shaper) |> ignore
+  retry_with_input(sig, win.during, shaper, () => {
+    sig.handle_events([typed(session, 3UL, "!")])
+    assert_true(sig.host().driver().pending_input() > 0)
+    assert_eq(buffer.text(), "hi")
+  })
+  assert_eq(buffer.text(), "hi!")
   for m in win.models {
     // Never ahead of what the driver has applied: the window keeps its own mirror meanwhile.
     assert_true(m.2 <= 2UL || m.3 == "hi!")
@@ -504,7 +512,12 @@ test "an explicit TSF replacement reaches the bound form" {
     let templates =
       #|{"version":1,"contract_version":"c@1","templates":[{"id":"row","row_height_pt":20,"slots":[]}]}
     assert_eq(host.load(bundle, templates), 0)
-    let win : ImeWindow = { models: [], answer: Accepted, clipboard: "", }
+    let win : ImeWindow = {
+      during: Ref(() => ()),
+      models: [],
+      answer: Accepted,
+      clipboard: "",
+    }
     let sig = SignalHost::new(host, win, width_pt=300.0, height_pt=500.0)
     let shaper = @engine.DeterministicMetricsShaper::new()
     assert_eq(sig.step(shaper), 0)

@@ -1,18 +1,12 @@
 ///|
 fn insp_frame(d : @signal.SceneDriver, res : @engine.SubmitResult) -> Bool {
-  let out = d.begin_frame_ext(
-    300.0,
-    200.0,
-    1.0,
-    @nb.Color::rgb(0, 0, 0),
+  d.frame_ext(
     @engine.DeterministicMetricsShaper::new(),
+    viewport_w=300.0,
+    viewport_h=200.0,
+    submit=_ => res,
   )
-  if out is Staged(_) {
-    d.on_submit_result_ext(res)
-    true
-  } else {
-    false
-  }
+  is Staged(_)
 }
 
 ///|

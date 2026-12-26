@@ -50,16 +50,24 @@ test "Signal entry requires the NBAX v7 capability before replacing a session" {
 }
 
 ///|
-test "Signal entry reports Web stats and settles input only after Retry is accepted" {
+test "Signal entry reports Web stats and settles input on return from submit" {
   let entry = mounted_entry()
   let host = entry.app().unwrap()
   let web = entry.web.unwrap()
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_eq(entry.input_settled(), 1)
-  assert_true(host.flush(shaper, submit=_ => Retry) is Frame(_, Some(Retry)))
-  assert_eq(entry.input_settled(), 0)
-  assert_true(host.flush(shaper) is Frame(_, Some(Accepted)))
-  assert_eq(entry.input_settled(), 1)
+  assert_false(web.driver().is_in_frame())
+  let mut inside = false
+  assert_true(
+    host.flush(shaper, submit=_ => {
+      inside = web.driver().is_in_frame()
+      Retry
+    })
+    is Frame(Staged(Retry)),
+  )
+  assert_true(inside)
+  assert_false(web.driver().is_in_frame())
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
+  assert_false(web.driver().is_in_frame())
 
   // Simulate the web driver's accepted count without a page submit import.
   web.accepted_frames = 7
@@ -103,7 +111,7 @@ test "Signal entry translates pointer phases and routes AX by the published id" 
   driver.on_drag(button, e => if e.phase is Down { times.push(e.press.time_ns) })
   |> ignore
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(host.flush(shaper) is Frame(_, Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
 
   entry.push_pointer(50.0, 10.0, 0, 0, 8, 17)
   assert_eq(presses, 0)

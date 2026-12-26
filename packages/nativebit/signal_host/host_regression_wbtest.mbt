@@ -222,30 +222,32 @@ test "A08: Retry replays a marked key before blur and rejects its duplicate host
   let shaper = @engine.DeterministicMetricsShaper::new()
   mac.handle_events([typed(session, 1UL, "a")])
   win.answer = Retry
-  assert_eq(mac.step(shaper), 1)
-  mac.handle_events([
-    Key(1U, 0UL, 45U, 0U, Down, false, false, session, 2UL, "n", [
-      SetMarkedText(-1, 0, 1, 0, "n", []),
-    ]),
-    Signal(1U, 0UL, WindowFocusChanged(false)),
-    Key(
-      1U,
-      0UL,
-      @engine.key_code_synthetic_ime,
-      0U,
-      Down,
-      true,
-      true,
-      session,
-      3UL,
-      "",
-      [InsertText(-1, 0, "n")],
-    ),
-  ])
   let driver = mac.host().driver()
-  assert_eq(driver.ime_session(), session)
-  assert_eq(field.text(), "a")
-  assert_false(field.is_composing())
+  retry_with_input(mac, win.during, shaper, () => {
+    mac.handle_events([
+      Key(1U, 0UL, 45U, 0U, Down, false, false, session, 2UL, "n", [
+        SetMarkedText(-1, 0, 1, 0, "n", []),
+      ]),
+      Signal(1U, 0UL, WindowFocusChanged(false)),
+      Key(
+        1U,
+        0UL,
+        @engine.key_code_synthetic_ime,
+        0U,
+        Down,
+        true,
+        true,
+        session,
+        3UL,
+        "",
+        [InsertText(-1, 0, "n")],
+      ),
+    ])
+    assert_eq(driver.ime_session(), session)
+    assert_eq(field.text(), "a")
+    assert_false(field.is_composing())
+  })
+  assert_eq(field.text(), "an")
   win.answer = Accepted
   assert_eq(mac.step(shaper), 0)
   settle_ime(mac, shaper)
@@ -263,14 +265,15 @@ test "A08: Retry replays blur and refocus before an old stamped key, then allows
   let shaper = @engine.DeterministicMetricsShaper::new()
   mac.handle_events([typed(session, 1UL, "a")])
   win.answer = Retry
-  assert_eq(mac.step(shaper), 1)
-  mac.handle_events([
-    Signal(1U, 0UL, WindowFocusChanged(false)),
-    Signal(1U, 0UL, WindowFocusChanged(true)),
-    typed(session, 2UL, "b"),
-  ])
-  assert_eq(mac.step(shaper), 1)
-  assert_eq(mac.host().driver().ime_session(), session)
+  retry_with_input(mac, win.during, shaper, () => {
+    mac.handle_events([
+      Signal(1U, 0UL, WindowFocusChanged(false)),
+      Signal(1U, 0UL, WindowFocusChanged(true)),
+      typed(session, 2UL, "b"),
+    ])
+    assert_eq(mac.host().driver().ime_session(), session)
+  })
+  assert_eq(mac.host().driver().ime_session(), session + 2U)
   win.answer = Accepted
   assert_eq(mac.step(shaper), 0)
   settle_ime(mac, shaper)
@@ -381,19 +384,21 @@ test "A09/A08: Ctrl chords observe queued appearance in order after Retry withou
   let shaper = @engine.DeterministicMetricsShaper::new()
   win.answer = Retry
   mac.handle_events([typed(s, 1UL, "a")])
-  assert_eq(mac.step(shaper), 1)
-  let layouts = driver.layout_runs()
-  let ctrl_n = mac_key(s, "n", mods=@engine.mod_ctrl)
-  mac.handle_events([ctrl_n, Signal(1U, 0UL, AppearanceChanged(true)), ctrl_n])
-  assert_eq(mac.step(shaper), 1)
-  assert_true(seen.is_empty())
-  assert_false(driver.dark_appearance())
+  let mut layouts = 0
+  retry_with_input(mac, win.during, shaper, () => {
+    layouts = driver.layout_runs()
+    let ctrl_n = mac_key(s, "n", mods=@engine.mod_ctrl)
+    mac.handle_events([ctrl_n, Signal(1U, 0UL, AppearanceChanged(true)), ctrl_n])
+    assert_true(seen.is_empty())
+    assert_false(driver.dark_appearance())
+  })
+  assert_eq(seen, [false, true])
   win.answer = Accepted
   assert_eq(mac.step(shaper), 0)
   assert_eq(seen, [false, true])
   assert_eq(field.text(), "a")
   assert_true(driver.dark_appearance())
-  assert_eq(mac.step(shaper), 0)
+  assert_eq(mac.step(shaper), -2)
   assert_eq(driver.layout_runs(), layouts)
 }
 
@@ -479,26 +484,28 @@ test "A11: a wheel timestamp alone cannot drive inertia without a frame clock" {
 }
 
 ///|
-test "A11: retrying a held wheel packet does not tick until the next staged frame" {
+test "A11: wheel motion advances once per staged frame across Retry" {
   let (mac, win, host) = list_host()
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_eq(mac.step(shaper), 0)
   scroll_list(mac, win)
   win.answer = Retry
   assert_eq(mac.step(shaper), 1)
-  let held = list_offset(host)
-  assert_true(held > 0.0)
+  let first = list_offset(host)
+  assert_true(first > 0.0)
   win.now += 16_000_000UL
   assert_eq(mac.step(shaper), 1)
-  assert_eq(list_offset(host), held)
+  let second = list_offset(host)
+  assert_true(second > first)
   win.now += 16_000_000UL
   win.answer = Accepted
   assert_eq(mac.step(shaper), 0)
-  assert_eq(list_offset(host), held)
+  let third = list_offset(host)
+  assert_true(third > second)
   win.now += 16_000_000UL
   assert_true(mac.needs_frame())
   assert_eq(mac.step(shaper), 0)
-  assert_true(list_offset(host) > held)
+  assert_true(list_offset(host) > third)
 }
 
 ///|
@@ -577,10 +584,11 @@ test "A07: a layered scene with an open dialog stays idle after UnsupportedFeatu
   )
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_true(
-    driver.begin_frame(300.0, 500.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-    is Staged(_),
+    driver.frame(shaper, viewport_w=300.0, viewport_h=500.0, submit=_ => {
+      UnsupportedFeature
+    })
+    is Staged(UnsupportedFeature),
   )
-  driver.on_submit_result(UnsupportedFeature)
   for _ in 0..<3 {
     assert_false(driver.needs_frame())
     assert_true(driver.frame(shaper) is Unchanged)

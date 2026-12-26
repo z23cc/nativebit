@@ -118,7 +118,7 @@ test "load, mount, 100k-row scroll calls no script, and a row click dispatches i
   assert_eq(host.mount(), @runtime_abi.OK)
   assert_true(button_h > 0 && list_h > 0)
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   let driver = host.driver()
   let scene = driver.scene()
   let calls_before = host.bundle_calls()
@@ -161,7 +161,7 @@ test "host viewport resize keeps the virtual list mounted and exposes more rows"
   assert_eq(host.load(bundle, task_templates), @runtime_abi.OK)
   assert_eq(host.mount(), @runtime_abi.OK)
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   let scene = host.driver().scene()
   let node = scene.find_by_key(9UL)
   let bounds = scene.abs_rect(node).unwrap()
@@ -171,7 +171,7 @@ test "host viewport resize keeps the virtual list mounted and exposes more rows"
     host.set_vlist_viewport_height(list, 0.0),
     @runtime_abi.ERR_INVALID_ARG,
   )
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   assert_eq(scene.find_by_key(9UL), node)
   assert_eq(scene.abs_rect(node).unwrap().h, 352.0)
   click_at(host.driver(), bounds.x + 10.0, bounds.y + 230.0)
@@ -211,7 +211,7 @@ test "style replacement preserves a mounted field's draft and marked input" {
   assert_eq(host.nb_rt_set_style(field, 4), @runtime_abi.OK)
   let driver = host.driver()
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   let scene = driver.scene()
   let title = scene.find_by_key(3UL)
   let input = scene.children_ids(scene.root_id())[1]
@@ -226,7 +226,7 @@ test "style replacement preserves a mounted field's draft and marked input" {
   assert_true(ime.text.contains("draft") && ime.text.contains("ni"))
   assert_false(host.register_styles([(4, dark), (-1, light)]))
   assert_true(host.register_styles([(4, dark)]))
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   assert_eq(scene.children_ids(scene.root_id())[1], input)
   assert_eq(scene.focused_id(), input)
   assert_eq(driver.ime_session(), session)
@@ -263,11 +263,11 @@ test "one style update reaches all matching columns in one pass" {
   assert_eq(host.nb_rt_vlist_set_synthetic_count(list, 2), @runtime_abi.OK)
   let driver = host.driver()
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   let before = driver.graph().total_effect_runs()
   let changed = { ..style.text, font_size_pt: 18.0, }
   assert_true(host.register_style(1, { ..style, text: changed, }))
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   let scene = driver.scene()
   let rows = scene.children_ids(scene.find_by_key(9UL))
   assert_eq(rows.length(), 2)
@@ -294,7 +294,7 @@ test "style replacement updates visible virtual rows and rows materialized durin
   assert_eq(host.mount(), @runtime_abi.OK)
   let driver = host.driver()
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   let scene = driver.scene()
   let list = scene.find_by_key(9UL)
   let row_slot = () => {
@@ -309,7 +309,7 @@ test "style replacement updates visible virtual rows and rows materialized durin
     text: { ..style.text, font_size_pt: 18.0, },
   }
   assert_true(host.register_style(0, updated))
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   assert_eq(row_slot(), original_slot)
   let (original_text, text_style) = scene.text_of(original_slot).unwrap()
   assert_eq(text_style, updated.text)
@@ -317,7 +317,7 @@ test "style replacement updates visible virtual rows and rows materialized durin
   let effects = driver.graph().total_effect_runs()
   let bounds = scene.abs_rect(list).unwrap()
   driver.push_scroll(bounds.x + 10.0, bounds.y + 10.0, 0.0, 900.0) |> ignore
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   let (scrolled_text, scrolled_style) = scene.text_of(row_slot()).unwrap()
   assert_true(scrolled_text != original_text)
   assert_eq(scrolled_style, updated.text)
@@ -325,7 +325,7 @@ test "style replacement updates visible virtual rows and rows materialized durin
   let entered = scene.children_ids(list).filter(id => !previous.contains(id))
   assert_eq(driver.graph().total_effect_runs() - effects, entered.length())
   assert_true(host.register_style(0, style))
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   assert_eq(scene.text_of(row_slot()).unwrap().1, style.text)
 }
 
@@ -348,7 +348,7 @@ test "list subscriptions update retained slots after shrink and regrowth" {
   let scene = host.driver().scene()
   fn replace(json : String) -> Array[@engine.StableId] raise {
     assert_eq(host.nb_rt_vlist_set_rows_json(list, json), @runtime_abi.OK)
-    assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+    assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
     scene.children_ids(scene.find_by_key(9UL))
   }
   fn labels(row : @engine.StableId) -> Array[String] {
@@ -420,7 +420,7 @@ test "mounted virtual rows follow selection, row keys and selected style changes
   let shaper = @engine.DeterministicMetricsShaper::new()
   let scene = host.driver().scene()
   fn check_colors(first : @nb.Color, second : @nb.Color) -> Unit raise {
-    assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+    assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
     let rows = scene.children_ids(scene.find_by_key(9UL))
     assert_eq(scene.resolved_paint(rows[0]).unwrap().bg, first)
     assert_eq(scene.resolved_paint(rows[1]).unwrap().bg, second)
@@ -457,7 +457,7 @@ test "user activation dispatch selects the named action and keeps queued order" 
   assert_eq(host.load(bundle, task_templates), @runtime_abi.OK)
   assert_eq(host.mount(), @runtime_abi.OK)
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   let driver = host.driver()
   let scene = driver.scene()
   let click = (key : UInt64) => {
@@ -472,7 +472,7 @@ test "user activation dispatch selects the named action and keeps queued order" 
   assert_eq(bundle.dispatched.map(action => action.0), ["first", "copy"])
   assert_eq(host.dispatch_pending(), 0)
   assert_eq(host.set_action_enabled(copy, false), @runtime_abi.OK)
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   click(8UL)
   assert_eq(host.dispatch_activation("copy"), 0)
   assert_eq(host.dispatch_pending(), 0)
@@ -520,7 +520,7 @@ test "all lifecycle primitives refuse re-entry from mount, flush and dispatch" {
   bundle.on_dispatch = (h, _, _) => probe("dispatch", h)
   assert_eq(host.load(bundle, task_templates), 0)
   assert_eq(host.mount(), 0)
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   let scene = host.driver().scene()
   let r = scene.abs_rect(scene.find_by_key(7UL)).unwrap()
   click_at(host.driver(), r.x + 1.0, r.y + 1.0)
@@ -563,7 +563,7 @@ test "1,000 mount/frame/dispose cycles with nested scopes, forms and lists relea
   for i in 0..<1000 {
     assert_eq(host.mount(), 0)
     assert_true(mounted.iter().all(h => h > 0))
-    assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+    assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
     assert_true(graph.live_scopes() > scopes0)
     assert_true(graph.live_subscriptions() > subs0)
     assert_true(driver.scene().live_node_count() > nodes0)
@@ -647,7 +647,7 @@ test "real row IDs follow the accepted snapshot through a replacement and NeedFu
   assert_eq(host.nb_rt_vlist_set_rows_json(vl, initial), 0)
   let driver = host.driver()
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   let scene = driver.scene()
   let r = scene.abs_rect(scene.find_by_key(9UL)).unwrap()
   let x = r.x + r.w / 2.0
@@ -658,11 +658,11 @@ test "real row IDs follow the accepted snapshot through a replacement and NeedFu
   click_at(driver, x, y)
   assert_eq(host.dispatch_pending(), 1)
   assert_true(
-    host.flush(shaper, submit=_ => NeedFull) is Frame(Staged(_), Some(NeedFull)),
+    host.flush(shaper, submit=_ => NeedFull) is Frame(Staged(NeedFull)),
   )
   click_at(driver, x, y)
   assert_eq(host.dispatch_pending(), 1)
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   click_at(driver, x, y)
   click_at(driver, x, y + 44.0)
   assert_eq(host.dispatch_pending(), 2)
@@ -677,7 +677,7 @@ test "real row IDs follow the accepted snapshot through a replacement and NeedFu
 }
 
 ///|
-test "RuntimeHost retries the identical packet and replays ordered actions only on acceptance" {
+test "RuntimeHost rejects submit writes and resolves ordered clicks against the accepted frame" {
   let forms = RecordingForms::new()
   let (host, bundle) = fixture(forms~)
   assert_eq(host.load(bundle, task_templates), 0)
@@ -692,70 +692,69 @@ test "RuntimeHost retries the identical packet and replays ordered actions only 
   let a = host.nb_rt_create_text(scope, root, 17, 0, "A", 0)
   assert_true(host.nb_rt_register_action(scope, a, "first") > 0)
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   let b = host.nb_rt_create_text(scope, root, 18, 0, "B", 0)
   assert_true(host.nb_rt_register_action(scope, b, "second") > 0)
   let vl = host.nb_rt_mount_vlist(scope, root, 19, 0, "task_row", 220.0)
   assert_true(vl > 0)
   let driver = host.driver()
   let mut packet : FixedArray[Byte]? = None
-  let mut callback_write_rc = 0
+  let mut pending_writes = []
   assert_true(
     host.flush(shaper, submit=bytes => {
       packet = Some(bytes.copy())
-      callback_write_rc = host.nb_rt_set_text(a, "re-entered")
+      pending_writes = [
+        host.nb_rt_create_box(scope, root, 20, 0, 0),
+        host.nb_rt_create_text(scope, root, 20, 0, "no", 0),
+        host.nb_rt_set_text(a, "no"),
+        host.nb_rt_set_style(a, 0),
+        host.nb_rt_set_visible(a, 0),
+        host.nb_rt_register_action(scope, a, "no"),
+        host.nb_rt_mount_vlist(scope, root, 20, 0, "task_row", 220.0),
+        host.nb_rt_vlist_set_rows_json(vl, "[]"),
+        host.nb_rt_vlist_set_synthetic_count(vl, 1),
+        host.nb_rt_vlist_set_selected(vl, "syn-0"),
+        host.nb_rt_bind_field(scope, root, form, "/title", 1),
+        host.nb_rt_bind_secret_field(scope, root, form, "/audit_note"),
+        host.nb_rt_scope_child(scope),
+        host.nb_rt_scope_dispose(child),
+        host.nb_rt_open_form("update", "rev", "{}"),
+        host.nb_rt_submit_form(form),
+        host.nb_rt_resolve_conflict(form, 1),
+        host.nb_rt_resolve_frozen(intent, 1),
+        host.nb_rt_close_form(form),
+      ]
       Retry
     })
-    is Frame(Staged(_), Some(Retry)),
+    is Frame(Staged(Retry)),
   )
-  assert_eq(callback_write_rc, -6)
-  assert_true(driver.phase() is InFlight)
+  assert_eq(pending_writes, Array::make(19, @runtime_abi.ERR_REENTRANCY))
+  assert_false(driver.is_in_frame())
   assert_eq(driver.accepted_action_count(), 1)
-  let pending_writes = [
-    host.nb_rt_create_box(scope, root, 20, 0, 0),
-    host.nb_rt_create_text(scope, root, 20, 0, "no", 0),
-    host.nb_rt_set_text(a, "no"),
-    host.nb_rt_set_style(a, 0),
-    host.nb_rt_set_visible(a, 0),
-    host.nb_rt_register_action(scope, a, "no"),
-    host.nb_rt_mount_vlist(scope, root, 20, 0, "task_row", 220.0),
-    host.nb_rt_vlist_set_rows_json(vl, "[]"),
-    host.nb_rt_vlist_set_synthetic_count(vl, 1),
-    host.nb_rt_vlist_set_selected(vl, "syn-0"),
-    host.nb_rt_bind_field(scope, root, form, "/title", 1),
-    host.nb_rt_bind_secret_field(scope, root, form, "/audit_note"),
-    host.nb_rt_scope_child(scope),
-    host.nb_rt_scope_dispose(child),
-    host.nb_rt_open_form("update", "rev", "{}"),
-    host.nb_rt_submit_form(form),
-    host.nb_rt_resolve_conflict(form, 1),
-    host.nb_rt_resolve_frozen(intent, 1),
-    host.nb_rt_close_form(form),
-  ]
-  assert_eq(pending_writes, Array::make(pending_writes.length(), -2))
   assert_eq(status_intent(host, form), intent)
   assert_eq(forms.opens, 1)
   assert_eq(forms.closes, 0)
-  let scene = driver.scene()
-  let ra = scene.abs_rect(scene.find_by_key(17UL)).unwrap()
-  let rb = scene.abs_rect(scene.find_by_key(18UL)).unwrap()
-  for r in [rb, ra, rb] {
-    click_at(driver, r.x + 1.0, r.y + 1.0)
-  }
-  assert_eq(driver.pending_input(), 6)
-  assert_eq(host.dispatch_pending(), 0)
-  let calls = host.bundle_calls()
-  let mut resent : FixedArray[Byte]? = None
+  assert_eq(host.nb_rt_set_text(a, "open"), 0)
+  let mut queued = 0
+  let mut fresh = false
   assert_true(
     host.flush(shaper, submit=bytes => {
-      resent = Some(bytes.copy())
+      fresh = bytes != packet.unwrap()
+      let scene = driver.scene()
+      let ra = scene.abs_rect(scene.find_by_key(17UL)).unwrap()
+      let rb = scene.abs_rect(scene.find_by_key(18UL)).unwrap()
+      for r in [rb, ra, rb] {
+        click_at(driver, r.x + 1.0, r.y + 1.0)
+      }
+      queued = driver.pending_input()
       Accepted
     })
-    is Frame(HeldForRetry, Some(Accepted)),
+    is Frame(Staged(Accepted)),
   )
-  assert_eq(resent.unwrap(), packet.unwrap())
-  assert_eq(host.bundle_calls(), calls)
-  assert_true(driver.phase() is Idle)
+  assert_true(fresh)
+  assert_eq(queued, 6)
+  assert_true(bundle.dispatched.is_empty())
+  assert_false(driver.is_in_frame())
   assert_eq(driver.pending_input(), 0)
   assert_eq(host.dispatch_pending(), 3)
   let gen = host.generation()
@@ -764,7 +763,7 @@ test "RuntimeHost retries the identical packet and replays ordered actions only 
     ("first", "", gen),
     ("second", "", gen),
   ])
-  assert_eq(host.nb_rt_set_text(a, "open"), 0)
+  assert_eq(host.dispatch_pending(), 0)
   assert_eq(host.nb_rt_scope_dispose(child), 0)
   assert_eq(host.nb_rt_submit_form(form), 0)
   assert_eq(host.nb_rt_close_form(form), 0)

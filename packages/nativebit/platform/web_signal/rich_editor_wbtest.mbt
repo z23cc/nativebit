@@ -35,6 +35,25 @@ fn rich_frame(
 }
 
 ///|
+fn rich_submit(
+  entry : SignalWebEntry[@runtime_abi.RuntimeHost],
+  input : () -> Unit raise,
+) -> Unit raise {
+  let d = entry.web.unwrap().driver()
+  let mut failure = None
+  let out = d.frame_ext(@engine.DeterministicMetricsShaper::new(), submit=_ => {
+    input() catch {
+      e => failure = Some(e)
+    }
+    Retry
+  })
+  if failure is Some(e) {
+    raise e
+  }
+  assert_true(out is Staged(Retry))
+}
+
+///|
 test "packed PNG paste validates byte counts and waits for the pending frame" {
   let entry = mounted_entry()
   let web = entry.web.unwrap()
@@ -55,9 +74,11 @@ test "packed PNG paste validates byte counts and waits for the pending frame" {
   entry.push_png(packed, 11)
   entry.push_png(packed, -1)
   d.scene().mark_dirty(@engine.dirty_paint)
-  rich_frame(entry, Retry)
-  entry.push_png(packed, 9)
-  assert_eq(got.length(), 0)
+  rich_submit(entry, () => {
+    entry.push_png(packed, 9)
+    assert_eq(got.length(), 0)
+  })
+  assert_eq(got.length(), 1)
   rich_frame(entry, Accepted)
   assert_eq(got, [Png(b"\x89PNG\r\n\x1a\n\xff")])
   entry.push_files("bad")
@@ -70,7 +91,7 @@ test "packed PNG paste validates byte counts and waits for the pending frame" {
 }
 
 ///|
-test "a chord of the editor behind a frame in flight is claimed at once and runs once" {
+test "an editor chord during submit is claimed at once and runs once" {
   let (entry, editor) = rich_page("abc")
   let web = entry.web.unwrap()
   let key = (vk : Int32, mods : UInt32, text : String) => {
@@ -78,15 +99,17 @@ test "a chord of the editor behind a frame in flight is claimed at once and runs
   }
   let unknown = 0x7FFF
   assert_true(editor.run(SelectAll))
-  rich_frame(entry, Retry)
-  assert_true(web.driver().phase() is InFlight)
-  assert_eq(key(unknown, @engine.mod_ctrl, "b"), 9)
-  // Nothing of the editor: the browser may take it, and has to for a paste.
-  assert_eq(key(unknown, @engine.mod_ctrl, "r"), 8)
-  assert_eq(key(unknown, @engine.mod_ctrl, "v"), 8)
-  assert_eq(key(unknown, @engine.mod_ctrl | @engine.mod_shift, "v"), 8)
-  assert_eq(key(unknown, 0U, "b"), 8)
-  assert_false(editor.style().bold)
+  rich_submit(entry, () => {
+    assert_true(web.driver().is_in_frame())
+    assert_eq(key(unknown, @engine.mod_ctrl, "b"), 9)
+    // Nothing of the editor: the browser may take it, and has to for a paste.
+    assert_eq(key(unknown, @engine.mod_ctrl, "r"), 8)
+    assert_eq(key(unknown, @engine.mod_ctrl, "v"), 8)
+    assert_eq(key(unknown, @engine.mod_ctrl | @engine.mod_shift, "v"), 8)
+    assert_eq(key(unknown, 0U, "b"), 8)
+    assert_false(editor.style().bold)
+  })
+  assert_true(editor.style().bold)
   rich_frame(entry, Accepted)
   // A second run would take the style away again.
   assert_true(editor.style().bold)
@@ -96,27 +119,30 @@ test "a chord of the editor behind a frame in flight is claimed at once and runs
 }
 
 ///|
-test "a paste behind a frame in flight keeps its place before the next key" {
+test "a paste during submit keeps its place before the next key" {
   let (entry, editor) = rich_page("abc")
   let web = entry.web.unwrap()
   assert_true(entry.takes_html())
   assert_true(editor.run(SelectAll))
   web.last_ime = web.driver().ime_model()
   let html = () => @richdoc.write_html(editor.document().to_slice())
-  let paste = () => {
+  let paste = fn(undo_twice : Bool) raise {
     web.driver().scene().mark_dirty(@engine.dirty_paint)
-    rich_frame(entry, Retry)
-    assert_true(web.driver().phase() is InFlight)
-    web.push_paste("Y", html="<b>Y</b>")
+    rich_submit(entry, () => {
+      assert_true(web.driver().is_in_frame())
+      web.push_paste("Y", html="<b>Y</b>")
+      if undo_twice {
+        let undo = @engine.mod_ctrl.reinterpret_as_int()
+        web.push_key(0x7FFF, undo, 0, 0, "z", "", 0, 0) |> ignore
+        web.push_key(0x7FFF, undo, 0, 0, "z", "", 0, 0) |> ignore
+      }
+    })
   }
-  paste()
+  paste(false)
   rich_frame(entry, Accepted)
   assert_eq(html(), "<strong>Y</strong>")
   assert_true(editor.run(SelectAll))
-  paste()
-  let undo = @engine.mod_ctrl.reinterpret_as_int()
-  web.push_key(0x7FFF, undo, 0, 0, "z", "", 0, 0) |> ignore
-  web.push_key(0x7FFF, undo, 0, 0, "z", "", 0, 0) |> ignore
+  paste(true)
   rich_frame(entry, Accepted)
   assert_eq(html(), "abc")
   // One for a field that has lost the focus meanwhile goes nowhere.
@@ -127,10 +153,11 @@ test "a paste behind a frame in flight keeps its place before the next key" {
   |> ignore
   rich_frame(entry, Accepted)
   web.driver().scene().mark_dirty(@engine.dirty_paint)
-  rich_frame(entry, Retry)
-  let tab = @engine.vk_tab.reinterpret_as_int()
-  assert_eq(web.push_key(tab, 0, 0, 0, "", "", 0, 0), 8)
-  web.push_paste("Y", html="<b>Y</b>")
+  rich_submit(entry, () => {
+    let tab = @engine.vk_tab.reinterpret_as_int()
+    assert_eq(web.push_key(tab, 0, 0, 0, "", "", 0, 0), 8)
+    web.push_paste("Y", html="<b>Y</b>")
+  })
   rich_frame(entry, Accepted)
   assert_false(entry.takes_html())
   assert_eq((html(), buffer.text()), ("abc", ""))

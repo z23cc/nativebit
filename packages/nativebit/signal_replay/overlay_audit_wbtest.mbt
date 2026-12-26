@@ -59,19 +59,15 @@ fn overlay_fixture() -> OverlayFixture {
 ///|
 /// Stages and accepts one frame; returns the accepted packet.
 fn accept_frame(d : @signal.SceneDriver) -> FixedArray[Byte] {
-  guard d.begin_frame(
-      400.0,
-      300.0,
-      1.0,
-      @nb.Color::rgb(0, 0, 0),
+  guard d.frame(
       @engine.DeterministicMetricsShaper::new(),
+      viewport_w=400.0,
+      viewport_h=300.0,
     )
-    is Staged(_) else {
+    is Staged(Accepted) else {
     abort("frame not staged")
   }
-  let bytes = d.staged_packet().unwrap().copy()
-  d.on_submit_result(Accepted)
-  bytes
+  d.staged_packet().unwrap().copy()
 }
 
 ///|

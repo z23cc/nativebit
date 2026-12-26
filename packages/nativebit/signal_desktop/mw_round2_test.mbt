@@ -80,17 +80,19 @@ test "R2-P1-1: a quit waiting behind a close vote meets the unsaved input that a
     sig3.val = m.host(w3)
   })
   let pk3 = publish_ax_and_pack(sig3.val.unwrap(), 0x20UL)
-  hold_frame(group, backend, 2U)
-  group.dispatch(batch([Events(1U, [Signal(1U, 0UL, CloseRequested)])]), _ => ())
-  group.dispatch(
-    batch([AxAction(3U, Press(pk3), rev=0U), Command(AppQuitRequested(9UL))]),
-    _ => (),
-  )
-  // A second token while one waits goes straight back.
-  group.dispatch(batch([Command(AppQuitRequested(10UL))]), _ => ())
-  assert_eq(cancelled, [10UL])
-  assert_eq(group.quit_state(), Pending(0UL))
-  backend.window(2U).unwrap().set_answer(Accepted)
+  during_submit(group, 2U, () => {
+    group.dispatch(batch([Events(1U, [Signal(1U, 0UL, CloseRequested)])]), _ => {
+      ()
+    })
+    group.dispatch(
+      batch([AxAction(3U, Press(pk3), rev=0U), Command(AppQuitRequested(9UL))]),
+      _ => (),
+    )
+    // A second token while one waits goes straight back.
+    group.dispatch(batch([Command(AppQuitRequested(10UL))]), _ => ())
+    assert_eq(cancelled, [10UL])
+    assert_eq(group.quit_state(), Pending(0UL))
+  })
   group.step_all()
   group.advance()
   assert_eq(actions3, ["press"])
@@ -111,11 +113,13 @@ test "R2-P1-1: a quit waiting behind a vote that closed every window is accepted
     m.open(one_text, primary=true) |> ignore
     m.open(one_text, on_close=() => true) |> ignore
   })
-  hold_frame(group, backend, 2U)
-  group.dispatch(batch([Events(1U, [Signal(1U, 0UL, CloseRequested)])]), _ => ())
-  group.dispatch(batch([Command(AppQuitRequested(9UL))]), _ => ())
-  assert_eq(group.quit_state(), Pending(0UL))
-  backend.window(2U).unwrap().set_answer(Accepted)
+  during_submit(group, 2U, () => {
+    group.dispatch(batch([Events(1U, [Signal(1U, 0UL, CloseRequested)])]), _ => {
+      ()
+    })
+    group.dispatch(batch([Command(AppQuitRequested(9UL))]), _ => ())
+    assert_eq(group.quit_state(), Pending(0UL))
+  })
   group.step_all()
   group.advance()
   assert_eq(group.quit_state(), Accepted(9UL))
@@ -134,22 +138,23 @@ test "R2-P1-1: a run ending during a close vote hands the waiting quit token bac
     m.open(one_text, primary=true) |> ignore
     m.open(one_text, on_close=() => true) |> ignore
   })
-  hold_frame(group, backend, 2U)
-  group.dispatch(
-    batch([
-      Events(1U, [Signal(1U, 0UL, CloseRequested)]),
-      Command(AppQuitRequested(9UL)),
-    ]),
-    _ => (),
-  )
-  assert_eq(group.quit_state(), Pending(0UL))
+  during_submit(group, 2U, () => {
+    group.dispatch(
+      batch([
+        Events(1U, [Signal(1U, 0UL, CloseRequested)]),
+        Command(AppQuitRequested(9UL)),
+      ]),
+      _ => (),
+    )
+    assert_eq(group.quit_state(), Pending(0UL))
+  })
   group.finish()
   assert_eq(cancelled, [9UL])
   assert_eq(confirmed, [])
 }
 
 ///|
-/// An unguarded primary window with a frame in flight gets a window menu command, an
+/// An unguarded primary gets a window menu command during submit, an
 /// application menu command and a toolbar action, then `trigger`; only window 2 is guarded.
 /// Returns what had run by the time window 2 was asked, and what ran in the end.
 fn unguarded_primary_commands(
@@ -177,19 +182,19 @@ fn unguarded_primary_commands(
     })
     |> ignore
   })
-  hold_frame(group, backend, 1U)
-  group.dispatch(
-    batch([
-      Command(MenuCommand(1U, 1UL, 10U)),
-      Command(MenuCommand(0U, 2UL, 20U)),
-      Command(ToolbarAction(1U, 3U)),
-      trigger,
-    ]),
-    _ => (),
-  )
-  // Window 2 is ready, but the primary still owes its commands.
-  assert_eq(at_ask, [])
-  backend.window(1U).unwrap().set_answer(Accepted)
+  during_submit(group, 1U, () => {
+    group.dispatch(
+      batch([
+        Command(MenuCommand(1U, 1UL, 10U)),
+        Command(MenuCommand(0U, 2UL, 20U)),
+        Command(ToolbarAction(1U, 3U)),
+        trigger,
+      ]),
+      _ => (),
+    )
+    // Window 2 is ready, but the primary still owes its commands.
+    assert_eq(at_ask, [])
+  })
   group.step_all()
   group.advance()
   (at_ask, ran, group)
@@ -218,7 +223,7 @@ test "R2-P1-2: an unguarded primary's commands run before its close is decided" 
 }
 
 ///|
-test "R2-P1-3: application menu commands held by a closing window move on in order" {
+test "R2-P1-3: application menu commands queued by a closing window move on in order" {
   let backend = @signal_desktop.HeadlessWindows::new()
   let app_menus = []
   let group = headless_group(backend, on_app_menu=(rev, item) => {
@@ -228,12 +233,16 @@ test "R2-P1-3: application menu commands held by a closing window move on in ord
     m.open(one_text) |> ignore
     m.open(one_text) |> ignore
   })
-  hold_frame(group, backend, 1U)
-  group.dispatch(
-    batch([Command(MenuCommand(0U, 3UL, 4U)), Command(MenuCommand(0U, 5UL, 6U))]),
-    _ => (),
-  )
-  assert_eq(app_menus, [])
+  during_submit(group, 1U, () => {
+    group.dispatch(
+      batch([
+        Command(MenuCommand(0U, 3UL, 4U)),
+        Command(MenuCommand(0U, 5UL, 6U)),
+      ]),
+      _ => (),
+    )
+    assert_eq(app_menus, [])
+  })
   group.turn(m => assert_true(m.close(1U)))
   group.advance()
   assert_eq(app_menus, [(3UL, 4U), (5UL, 6U)])
@@ -249,8 +258,9 @@ test "R2-P1-3: application menu commands are dropped with the last window" {
     app_menus.push((rev, item))
   })
   group.turn(m => m.open(one_text) |> ignore)
-  hold_frame(group, backend, 1U)
-  group.dispatch(batch([Command(MenuCommand(0U, 3UL, 4U))]), _ => ())
+  during_submit(group, 1U, () => {
+    group.dispatch(batch([Command(MenuCommand(0U, 3UL, 4U))]), _ => ())
+  })
   group.turn(m => assert_true(m.close(1U)))
   group.advance()
   group.flush()

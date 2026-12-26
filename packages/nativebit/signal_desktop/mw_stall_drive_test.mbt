@@ -176,7 +176,7 @@ test "MW-7: occluded window does not increment unaccepted submits and resets on 
 }
 
 ///|
-test "MW-8: wait_ms returns 0 when empty, min across live windows, 8 when held, and <=8 during Pending" {
+test "MW-8: wait_ms returns 0 when empty, the minimum live wait, and at most 8 during a vote or menu" {
   let backend = @signal_desktop.HeadlessWindows::new()
   let group = @signal_desktop.SignalWindowGroup::new(
     create=req => backend.create(req),
@@ -203,22 +203,12 @@ test "MW-8: wait_ms returns 0 when empty, min across live windows, 8 when held, 
   group.step_all()
   assert_eq(group.wait_ms(), idle_wait)
 
-  // Put window 1 into Retry so it is unready.
-  let win1 = backend.window(1U).unwrap()
-  win1.set_answer(Retry)
-  group.dispatch(
-    batch([Events(1U, [Signal(1U, 0UL, ViewportChanged(360, 240, 1.0))])]),
-    _ => (),
-  )
-  group.step_all()
-
-  // Pending quit (with no held menu command) keeps wait_ms() <= 8.
-  group.dispatch(batch([Command(AppQuitRequested(5UL))]), _ => ())
-  assert_eq(group.quit_state(), Pending(5UL))
-  assert_true(group.wait_ms() <= 8)
-
-  // Holding a MenuCommand in Idle (after accepting and retrying again) yields wait_ms() == 8.
-  win1.set_answer(Accepted)
+  during_submit(group, 1U, () => {
+    // Pending quit (with no held menu command) keeps wait_ms() <= 8.
+    group.dispatch(batch([Command(AppQuitRequested(5UL))]), _ => ())
+    assert_eq(group.quit_state(), Pending(5UL))
+    assert_true(group.wait_ms() <= 8)
+  })
   group.step_all()
   group.advance()
   assert_eq(group.quit_state(), Accepted(5UL))
@@ -235,15 +225,11 @@ test "MW-8: wait_ms returns 0 when empty, min across live windows, 8 when held, 
     m.open(one_text, on_menu_command=(_, _) => ()) |> ignore
     m.open(one_text) |> ignore
   })
-  backend2.window(1U).unwrap().set_answer(Retry)
-  group2.dispatch(
-    batch([Events(1U, [Signal(1U, 0UL, ViewportChanged(360, 240, 1.0))])]),
-    _ => (),
-  )
-  group2.step_all()
-  group2.dispatch(batch([Command(MenuCommand(1U, 1UL, 1U))]), _ => ())
-  assert_eq(group2.quit_state(), Idle)
-  assert_eq(group2.wait_ms(), 8)
+  during_submit(group2, 1U, () => {
+    group2.dispatch(batch([Command(MenuCommand(1U, 1UL, 1U))]), _ => ())
+    assert_eq(group2.quit_state(), Idle)
+    assert_eq(group2.wait_ms(), 8)
+  })
   group2.turn(m => assert_true(m.request_quit()))
   assert_eq(group2.wait_ms(), 0)
   group2.finish()
@@ -381,7 +367,7 @@ test "MW-8: error raised inside live-resize callback rethrows after poll and sti
       poll=(_, on_live_resize) => {
         poll_n.val += 1
         if poll_n.val == 1 {
-          // Trigger initial in-flight Retry frame (unaccepted = 1 after step_all).
+          // The first refused submit starts the stall count.
           {
             items: [
               Events(1U, [Signal(1U, 0UL, ViewportChanged(300, 200, 1.0))]),

@@ -29,6 +29,7 @@ fn ExtRecordingWindow::new(
       now: 1_000_000_000UL,
       tick: 0UL,
       expire: false,
+      during: Ref(() => ()),
     },
     can_ext,
     gen,
@@ -188,7 +189,7 @@ test "SignalWindowPort default ext methods report unsupported and enable_extende
 }
 
 ///|
-test "SignalHost routes sidecar packets to submit_ext, freezes Retry, and sends plain packets to submit" {
+test "SignalHost rebuilds sidecars after Retry and routes extended and plain submits" {
   let (mac, win, host) = ext_list_host(can_ext=true)
   assert_true(mac.enable_extended_packets())
   let driver = host.driver()
@@ -233,7 +234,6 @@ test "SignalHost routes sidecar packets to submit_ext, freezes Retry, and sends 
   assert_eq(win.base.submits, 0)
   assert_eq(win.ext_submits, [(base_bytes, sidecar_bytes, 0xAU, 5U)])
 
-  // Retry resends the exact same frozen packet and metrics_gen even after live_gen moves.
   live_gen.val = 88U
   win.base.answer = Accepted
   let r2 = mac.step_report(shaper)
@@ -241,7 +241,7 @@ test "SignalHost routes sidecar packets to submit_ext, freezes Retry, and sends 
   assert_eq(r2.submitted, Some(Accepted))
   assert_eq(win.base.submits, 0)
   assert_eq(win.ext_submits.length(), 2)
-  assert_eq(win.ext_submits[1], (base_bytes, sidecar_bytes, 0xAU, 5U))
+  assert_eq(win.ext_submits[1], (base_bytes, sidecar_bytes, 0xAU, 88U))
   assert_eq(results, [Retry, Accepted])
 
   // SignalHost::needs_frame includes ext_needs_frame, except while occluded.
@@ -325,18 +325,19 @@ test "Retry -> input 'a' -> WindowOccluded -> CloseRequested lands 'a' before on
   let driver = desktop.host.driver()
   win.answer = Retry
   desktop.handle_events([Signal(1U, 0UL, ViewportChanged(320, 500, 1.0))])
-  assert_eq(desktop.step(shaper), 1)
-  assert_true(driver.graph().is_write_gate_closed())
+  retry_with_input(desktop, win.during, shaper, () => {
+    assert_true(driver.is_in_frame())
+    desktop.handle_events([typed(session, 1UL, "a")])
+    assert_eq(driver.pending_input(), 1)
+    assert_eq(field.text(), "")
+    assert_false(desktop.quit_ready())
 
-  desktop.handle_events([typed(session, 1UL, "a")])
-  assert_eq(driver.pending_input(), 1)
-  assert_eq(field.text(), "")
-  assert_false(desktop.quit_ready())
-
-  desktop.handle_events([
-    Signal(1U, 0UL, WindowOccluded),
-    Signal(1U, 0UL, CloseRequested),
-  ])
+    desktop.handle_events([
+      Signal(1U, 0UL, WindowOccluded),
+      Signal(1U, 0UL, CloseRequested),
+    ])
+    assert_true(seen_close.is_empty())
+  })
   assert_eq(driver.pending_input(), 0)
   assert_eq(field.text(), "a")
   assert_eq(seen_close, ["a"])
@@ -353,13 +354,14 @@ test "Retry -> input 'a' -> WindowOccluded -> CloseRequested lands 'a' before on
   let driver2 = desktop2.host.driver()
   win2.answer = Retry
   desktop2.handle_events([Signal(1U, 0UL, ViewportChanged(320, 500, 1.0))])
-  assert_eq(desktop2.step(shaper), 1)
-  desktop2.handle_events([typed(session2, 1UL, "a")])
-  assert_eq(driver2.pending_input(), 1)
-  assert_false(desktop2.quit_ready())
-  assert_eq(desktop2.prepare_decision(), @runtime_abi.ERR_WRITE_GATE_CLOSED)
+  retry_with_input(desktop2, win2.during, shaper, () => {
+    desktop2.handle_events([typed(session2, 1UL, "a")])
+    assert_eq(driver2.pending_input(), 1)
+    assert_false(desktop2.quit_ready())
+    assert_eq(desktop2.prepare_decision(), @runtime_abi.ERR_REENTRANCY)
 
-  desktop2.handle_events([Signal(1U, 0UL, WindowOccluded)])
+    desktop2.handle_events([Signal(1U, 0UL, WindowOccluded)])
+  })
   assert_true(desktop2.quit_ready())
   assert_eq(driver2.pending_input(), 0)
   assert_eq(desktop2.prepare_decision(), 0)
@@ -371,7 +373,7 @@ test "Retry -> input 'a' -> WindowOccluded -> CloseRequested lands 'a' before on
 }
 
 ///|
-test "shutdown during Retry drops pending input, runs all cleanups and teardown in order, and is idempotent" {
+test "shutdown after Retry drops pending input and runs cleanup and teardown once in order" {
   let (desktop, win, field, first, _) = mac_two_fields()
   let session = focus_first(desktop, win, first)
   let shaper = @engine.DeterministicMetricsShaper::new()
@@ -403,40 +405,34 @@ test "shutdown during Retry drops pending input, runs all cleanups and teardown 
   ignore(driver.root().unwrap().append(doomed))
   child.on_cleanup(() => log.push("child_cleanup"))
 
-  // Put a frame in flight under Retry.
-  win.answer = Retry
-  desktop.handle_events([Signal(1U, 0UL, ViewportChanged(320, 500, 1.0))])
-  assert_eq(desktop.step(shaper), 1)
-  assert_true(driver.graph().is_write_gate_closed())
-  log.clear()
-
-  // Queue pending input and dispose a child scope owning a scene node while
-  // the write gate is closed: the node removal is deferred behind the gate.
-  desktop.handle_events([typed(session, 1UL, "a")])
-  assert_eq(driver.pending_input(), 1)
-  child.dispose()
-  assert_eq(driver.graph().deferred_cleanups(), 1)
-  assert_true(driver.scene().is_valid(doomed.id()))
-  assert_eq(log, ["child_cleanup"])
-
-  // Shutdown discards pending input, retires in flight (NeedFull + drains deferred
-  // node teardown), tears down the hook, closes the host (root_cleanup) and drains
-  // any remaining deferred cleanups.
-  assert_eq(desktop.shutdown(), 0)
+  let mut closed = None
+  driver.scene().mark_dirty(@engine.dirty_paint)
+  assert_true(
+    driver.frame_ext(shaper, submit=_ => {
+      driver.push_app_input(driver.root_scope(), () => {
+        child.dispose()
+        closed = Some(desktop.shutdown())
+      })
+      |> ignore
+      desktop.handle_events([typed(session, 1UL, "a")])
+      Retry
+    })
+    is Staged(Retry),
+  )
+  assert_eq(closed, Some(0))
   assert_eq(field.text(), "")
   assert_eq(driver.pending_input(), 0)
-  assert_eq(driver.graph().deferred_cleanups(), 0)
   assert_false(driver.scene().is_valid(doomed.id()))
   assert_true(driver.frame_ext_hook() is None)
-  assert_false(driver.graph().is_write_gate_closed())
+  assert_false(driver.is_in_frame())
   assert_eq(log, [
-    "child_cleanup", "on_submit:NeedFull", "teardown", "root_cleanup",
+    "on_submit:Retry", "child_cleanup", "teardown", "root_cleanup",
   ])
 
   // Second shutdown is a no-op with zero side effects.
   assert_eq(desktop.shutdown(), 0)
   assert_eq(log, [
-    "child_cleanup", "on_submit:NeedFull", "teardown", "root_cleanup",
+    "on_submit:Retry", "child_cleanup", "teardown", "root_cleanup",
   ])
 }
 
@@ -460,11 +456,14 @@ test "SignalHost narrow API: has_close_guard, quit_ready, prepare_decision, ask_
 
   plain_host.driver().scene().mark_dirty(@engine.dirty_paint)
   plain_win.answer = Retry
-  assert_eq(plain.step_report(shaper).submitted, Some(Retry))
+  retry_with_input(plain, plain_win.during, shaper, () => {
+    assert_false(plain.quit_ready())
+    assert_eq(plain.prepare_decision(), @runtime_abi.ERR_REENTRANCY)
+  })
   assert_eq(plain.unaccepted_submits(), 1)
   assert_eq(plain.last_unaccepted(), Some(Retry))
-  assert_false(plain.quit_ready())
-  assert_eq(plain.prepare_decision(), @runtime_abi.ERR_WRITE_GATE_CLOSED)
+  assert_true(plain.quit_ready())
+  assert_eq(plain.prepare_decision(), 0)
 
   plain_win.answer = NeedReshape
   assert_eq(plain.step_report(shaper).submitted, Some(NeedReshape))
@@ -530,13 +529,14 @@ test "SignalHost narrow API: has_close_guard, quit_ready, prepare_decision, ask_
   assert_eq(asks, ["Updatedあ", "Updatedあ"])
   assert_false(guarded.exit_requested())
 
-  // Pending host items (queued behind Retry) also make quit_ready false.
   win.answer = Retry
   guarded.handle_events([Signal(1U, 0UL, ViewportChanged(320, 500, 1.0))])
-  assert_eq(guarded.step(shaper), 1)
-  guarded.process(ax_batch([Command(AppQuitRequested(99UL))])) |> ignore
-  assert_false(guarded.quit_ready())
-  assert_eq(guarded.prepare_decision(), @runtime_abi.ERR_WRITE_GATE_CLOSED)
+  retry_with_input(guarded, win.during, shaper, () => {
+    guarded.process(ax_batch([Command(AppQuitRequested(99UL))])) |> ignore
+    assert_false(guarded.quit_ready())
+    assert_eq(guarded.prepare_decision(), @runtime_abi.ERR_REENTRANCY)
+  })
+  assert_eq(guarded.quit_token(), 99UL)
 
   // Group ends the run explicitly via request_exit().
   guarded.request_exit()
@@ -685,7 +685,7 @@ test "SignalHost does not submit when FrameExtHook.encode raises PacketError and
 }
 
 ///|
-test "shutdown during Retry skips pending effects before close while draining deferred teardown" {
+test "shutdown after Retry removes disposed nodes and skips pending effects before close" {
   let (desktop, win, field, first, _) = mac_two_fields()
   let driver = desktop.host.driver()
   let shaper = @engine.DeterministicMetricsShaper::new()
@@ -707,15 +707,14 @@ test "shutdown during Retry skips pending effects before close while draining de
       Some(
         @signal.FrameExtHook::new(
           on_submit=res => {
-            if res is NeedFull {
+            if res is Retry {
               let valid = driver.scene().is_valid(doomed.id())
               events.push(
-                "on_submit:NeedFull:doomed=\{valid}:effects=\{effect_runs.length()}",
+                "on_submit:Retry:doomed=\{valid}:effects=\{effect_runs.length()}",
               )
             }
           },
           teardown=() => {
-            // Runs right after retire_in_flight(replay_input=false) and before host.close().
             let valid = driver.scene().is_valid(doomed.id())
             events.push(
               "teardown:doomed=\{valid}:effects=\{effect_runs.length()}",
@@ -729,34 +728,26 @@ test "shutdown during Retry skips pending effects before close while draining de
   .scope()
   .on_cleanup(() => events.push("root_cleanup:effects=\{effect_runs.length()}"))
 
-  let session = focus_first(desktop, win, first)
+  focus_first(desktop, win, first) |> ignore
   desktop.step(shaper) |> ignore
   effect_runs.clear()
   events.clear()
 
-  // Put a frame into Retry (write gate closed).
   win.answer = Retry
   desktop.handle_events([Signal(1U, 0UL, ViewportChanged(320, 500, 1.0))])
   assert_eq(desktop.step(shaper), 1)
-  assert_true(driver.graph().is_write_gate_closed())
-
-  // While gate is closed: defer a node teardown, enqueue a reactive effect, and queue input.
+  assert_false(driver.is_in_frame())
   child.dispose()
   sig.set(42)
-  desktop.handle_events([typed(session, 1UL, "z")])
-  assert_eq(driver.graph().deferred_cleanups(), 1)
-  assert_true(driver.scene().is_valid(doomed.id()))
+  assert_false(driver.scene().is_valid(doomed.id()))
   assert_eq(effect_runs, [])
   assert_eq(field.text(), "")
 
-  // Shutdown must drain deferred node teardown without running the queued effect or input.
   assert_eq(desktop.shutdown(), 0)
   assert_eq(effect_runs, [])
   assert_eq(field.text(), "")
   assert_false(driver.scene().is_valid(doomed.id()))
-  assert_eq(driver.graph().deferred_cleanups(), 0)
   assert_eq(events, [
-    "on_submit:NeedFull:doomed=true:effects=0", "teardown:doomed=false:effects=0",
-    "root_cleanup:effects=0",
+    "on_submit:Retry:doomed=true:effects=0", "teardown:doomed=false:effects=0", "root_cleanup:effects=0",
   ])
 }

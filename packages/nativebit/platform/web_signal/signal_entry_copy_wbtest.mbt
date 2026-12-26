@@ -62,7 +62,7 @@ fn copy_page(
       }
     }),
   )
-  assert_true(page.flush() is Frame(_, Some(Accepted)))
+  assert_true(page.flush() is Frame(Staged(Accepted)))
   page
 }
 
@@ -70,12 +70,14 @@ fn copy_page(
 fn CopyPage::flush(
   self : CopyPage,
   submit~ : @engine.SubmitResult = Accepted,
+  during~ : () -> Unit = () => (),
 ) -> @runtime_abi.FlushOutcome {
   self.web
   .host()
   .flush(@engine.DeterministicMetricsShaper::new(), submit=_ => {
     // Mirror step_frame's counter at the headless submit port.
     self.web.submit_attempts += 1
+    during()
     submit
   })
 }
@@ -156,18 +158,25 @@ test "Signal entry counts submit attempts and defers a click across Retry exactl
   let page = copy_page(mounted_entry())
   let entry = page.entry
   assert_eq(entry.stat(20), 1)
-  assert_true(page.flush() is Frame(Unchanged, None))
+  assert_true(page.flush() is Frame(Unchanged))
   assert_eq(entry.stat(20), 1)
   page.web.driver().scene().mark_dirty(@engine.dirty_paint)
-  assert_true(page.flush(submit=Retry) is Frame(_, Some(Retry)))
+  let mut queued = false
+  assert_true(
+    page.flush(submit=Retry, during=() => {
+      page.click()
+      queued = page.web.driver().pending_input() > 0 && page.calls.is_empty()
+    })
+    is Frame(Staged(Retry)),
+  )
+  assert_true(queued)
   assert_eq(entry.stat(20), 2)
-  assert_eq(entry.input_settled(), 0)
-  page.click()
+  assert_eq(page.web.driver().pending_input(), 0)
   assert_true(page.calls.is_empty())
-  assert_true(page.flush(submit=Retry) is Frame(HeldForRetry, Some(Retry)))
+  assert_true(page.flush(submit=Retry) is Frame(Staged(Retry)))
   assert_eq(entry.stat(20), 3)
-  assert_true(page.calls.is_empty())
-  assert_true(page.flush() is Frame(_, Some(Accepted)))
+  assert_eq(page.calls.length(), 1)
+  assert_true(page.flush() is Frame(Staged(Accepted)))
   assert_eq(entry.stat(20), 4)
   page.flush() |> ignore
   assert_eq(page.calls.length(), 1)
@@ -218,7 +227,7 @@ test "Signal entry reports marked composition and flushes commands on commit and
   let text = @signal.TextBuffer::new(scope)
   let layout = @engine.LayoutStyle::default().with_h(Pt(24.0))
   let field = driver.mount_text_field(scope, root, 42UL, text, layout~).unwrap()
-  assert_true(page.flush() is Frame(_, Some(Accepted)))
+  assert_true(page.flush() is Frame(Staged(Accepted)))
   assert_true(driver.focus_id(field.id()))
   page.web.last_ime = driver.ime_model()
   assert_eq(entry.stat(5), 0)

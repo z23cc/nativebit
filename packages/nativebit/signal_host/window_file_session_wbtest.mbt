@@ -30,6 +30,7 @@ fn reuse_driver_host(
     now: 1_000_000_000UL,
     tick: 0UL,
     expire: false,
+    during: Ref(() => ()),
   }
   (SignalHost::new(host, win, width_pt=300.0, height_pt=500.0), win, host)
 }
@@ -131,7 +132,7 @@ test "reused driver: the closed window's dialog port is released and its late co
 
 ///|
 test "reused driver, same id: a dialog completion queued by the closed window does not complete the new request (7->7)" {
-  let (a, win, h1) = list_host(id=7U)
+  let (a, _, h1) = list_host(id=7U)
   let d = h1.driver()
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_eq(a.step(shaper), 0)
@@ -147,14 +148,23 @@ test "reused driver, same id: a dialog completion queued by the closed window do
       r => old_results.push(r),
     )
     .unwrap()
-  // Hold the frame in flight so the completion is queued, not yet applied.
-  win.answer = Retry
-  d.scene().mark_dirty(@engine.dirty_paint)
-  assert_eq(a.step(shaper), 1)
   assert_true(port1.complete_selected(old_id, ["late"]))
-  a.process(ax_batch(port1.drain_commands().map(c => Command(c)))) |> ignore
+  let mut closed = None
+  let mut queued = 0
+  d.scene().mark_dirty(@engine.dirty_paint)
+  assert_true(
+    d.frame_ext(shaper, submit=_ => {
+      d.push_app_input(d.root_scope(), () => closed = Some(a.shutdown()))
+      |> ignore
+      a.process(ax_batch(port1.drain_commands().map(c => Command(c)))) |> ignore
+      queued = d.pending_input()
+      Retry
+    })
+    is Staged(Retry),
+  )
+  assert_eq(queued, 2)
+  assert_eq(closed, Some(0))
   assert_eq(old_results, [])
-  assert_eq(a.shutdown(), 0)
 
   // Same window id again. The new port issues its request ids from 1, so
   // the new request carries the old request's numeric id; the queued late
@@ -195,14 +205,23 @@ test "reused driver, same id: a drop queued by the closed window is not replayed
   assert_true(d.on_files_dropped(d.root_scope(), paths => old_got.push(paths)))
   a.process(ax_batch([])) |> ignore
   assert_eq(win.drop_changes, [true])
-  // Hold the frame in flight so the drop is queued, not yet delivered.
-  win.answer = Retry
+  let mut closed = None
+  let mut queued = 0
   d.scene().mark_dirty(@engine.dirty_paint)
-  assert_eq(a.step(shaper), 1)
-  a.process(ax_batch([Command(FilesDropped(7U, 0.0, 0.0, ["queued-old"]))]))
-  |> ignore
+  assert_true(
+    d.frame_ext(shaper, submit=_ => {
+      d.push_app_input(d.root_scope(), () => closed = Some(a.shutdown()))
+      |> ignore
+      a.process(ax_batch([Command(FilesDropped(7U, 0.0, 0.0, ["queued-old"]))]))
+      |> ignore
+      queued = d.pending_input()
+      Retry
+    })
+    is Staged(Retry),
+  )
+  assert_eq(queued, 2)
+  assert_eq(closed, Some(0))
   assert_eq(old_got, [])
-  assert_eq(a.shutdown(), 0)
 
   let (b, win2, _) = reuse_driver_host(d, id=7U)
   b.step(shaper) |> ignore
@@ -219,7 +238,7 @@ test "reused driver, same id: a drop queued by the closed window is not replayed
 
 ///|
 test "only the mounted window snapshots pending input and only up to close" {
-  let (host, win, runtime) = list_host(id=7U)
+  let (host, _, runtime) = list_host(id=7U)
   let d = runtime.driver()
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_eq(host.step(shaper), 0)
@@ -230,28 +249,36 @@ test "only the mounted window snapshots pending input and only up to close" {
   assert_true(
     d.on_window_closing(d.root_scope(), () => {
       calls.push(if d.accepts_file_drops() { "live" } else { "close" })
-      d.on_submit_result(NeedFull)
     }),
   )
   old.dispose()
-  win.answer = Retry
+  let mut closed = None
+  let mut queued = 0
   d.scene().mark_dirty(@engine.dirty_paint)
-  assert_eq(host.step(shaper), 1)
-  host.process(
-    ax_batch([
-      Command(FilesDropped(7U, 0.0, 0.0, ["old"])),
-      Events(7U, [
-        Signal(7U, 0UL, CloseRequested),
-        Signal(7U, 1UL, AppearanceChanged(true)),
-      ]),
-      Command(AppQuitRequested(8UL)),
-      Command(FilesDropped(7U, 0.0, 0.0, ["late"])),
-    ]),
+  assert_true(
+    d.frame_ext(shaper, submit=_ => {
+      d.push_app_input(d.root_scope(), () => closed = Some(host.shutdown()))
+      |> ignore
+      host.process(
+        ax_batch([
+          Command(FilesDropped(7U, 0.0, 0.0, ["old"])),
+          Events(7U, [
+            Signal(7U, 0UL, CloseRequested),
+            Signal(7U, 1UL, AppearanceChanged(true)),
+          ]),
+          Command(AppQuitRequested(8UL)),
+          Command(FilesDropped(7U, 0.0, 0.0, ["late"])),
+        ]),
+      )
+      |> ignore
+      queued = d.pending_input()
+      Retry
+    })
+    is Staged(Retry),
   )
-  |> ignore
   assert_eq(host.quit_token(), 8UL)
-  assert_eq(d.pending_input(), 1)
-  assert_eq(host.shutdown(), 0)
+  assert_eq(queued, 2)
+  assert_eq(closed, Some(0))
   assert_eq(d.pending_input(), 0)
   assert_eq(calls, ["close"])
   let (next, _, _) = reuse_driver_host(d, id=7U)

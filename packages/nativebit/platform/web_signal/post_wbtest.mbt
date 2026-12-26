@@ -29,13 +29,25 @@ test "post and pointer actions replay in arrival order after Retry" {
   let log = []
   assert_true(driver.on_action(button, () => log.push("click")))
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(host.flush(shaper, submit=_ => Retry) is Frame(_, Some(Retry)))
-  assert_eq(entry.post(_ => log.push("before")), 1)
-  entry.push_pointer(50.0, 10.0, 0, 0, 8, 17)
-  entry.push_pointer(50.0, 10.0, 2, 0, 8, 17)
-  assert_eq(entry.post(_ => log.push("after")), 1)
-  assert_true(log.is_empty())
-  assert_true(host.flush(shaper) is Frame(_, Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
+  driver.scene().mark_dirty(@engine.dirty_paint)
+  let posted = []
+  let mut inside = false
+  assert_true(
+    host.flush(shaper, submit=_ => {
+      posted.push(entry.post(_ => log.push("before")))
+      entry.push_pointer(50.0, 10.0, 0, 0, 8, 17)
+      entry.push_pointer(50.0, 10.0, 2, 0, 8, 17)
+      posted.push(entry.post(_ => log.push("after")))
+      inside = !log.is_empty()
+      Retry
+    })
+    is Frame(Staged(Retry)),
+  )
+  assert_eq(posted, [1, 1])
+  assert_false(inside)
+  assert_eq(log, ["before", "click", "after"])
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   assert_eq(log, ["before", "click", "after"])
   assert_eq(host.close(), 0)
 }
@@ -45,13 +57,18 @@ test "reinitializing the entry discards posts waiting on the old session" {
   let entry = mounted_entry()
   let old = entry.app().unwrap()
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(old.flush(shaper, submit=_ => Retry) is Frame(_, Some(Retry)))
   let calls = []
-  assert_eq(entry.post(app => calls.push(app)), 1)
+  let mut posted = 0
+  assert_true(
+    old.flush(shaper, submit=_ => {
+      posted = entry.post(app => calls.push(app))
+      entry.in_init = true
+      Retry
+    })
+    is Frame(Staged(Retry)),
+  )
+  assert_eq(posted, 1)
   assert_true(calls.is_empty())
-  // Exercise init's session swap without linking browser submit imports in moonrun.
-  entry.in_init = true
-  old.driver().on_submit_result(UnsupportedFeature)
   assert_eq(old.dispose(old.root_scope()), 0)
   assert_eq(old.close(), 0)
   let next = mounted_entry()
@@ -67,19 +84,23 @@ test "reinitializing the entry discards posts waiting on the old session" {
 }
 
 ///|
-test "disposing without reinitializing drops a post queued during Retry" {
+test "disposing without reinitializing drops a post queued during submit" {
   let entry = mounted_entry()
   let host = entry.app().unwrap()
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(host.flush(shaper, submit=_ => Retry) is Frame(_, Some(Retry)))
   let mut calls = 0
-  assert_eq(entry.post(_ => calls += 1), 1)
-  assert_eq(calls, 0)
-  // Model release's detach and queue drain. WebTextShaper disposal imports
-  // host.release_shape, which is not available to moonrun.
-  entry.web = None
-  entry.app = None
-  host.driver().on_submit_result(UnsupportedFeature)
+  let mut posted = 0
+  // Detach without importing host.release_shape into moonrun.
+  assert_true(
+    host.flush(shaper, submit=_ => {
+      posted = entry.post(_ => calls += 1)
+      entry.web = None
+      entry.app = None
+      Retry
+    })
+    is Frame(Staged(Retry)),
+  )
+  assert_eq(posted, 1)
   assert_eq(calls, 0)
   assert_eq(host.dispose(host.root_scope()), 0)
   assert_eq(host.close(), 0)
@@ -116,9 +137,16 @@ test "browser thumb buttons bubble without primary clicks, middle clicks or late
     }),
   )
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(host.flush(shaper, submit=_ => Retry) is Frame(_, Some(Retry)))
-  assert_eq(entry.try_pointer(50, 10, 0, 3, 0, 1), 0)
-  assert_true(host.flush(shaper) is Frame(_, Some(Accepted)))
+  let mut handled = -1
+  assert_true(
+    host.flush(shaper, submit=_ => {
+      handled = entry.try_pointer(50, 10, 0, 3, 0, 1)
+      Retry
+    })
+    is Frame(Staged(Retry)),
+  )
+  assert_eq(handled, 0)
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   assert_true(log.is_empty())
   for b in [1, 3, 4, 5] {
     assert_eq(entry.try_pointer(50, 10, 0, b, 0, b), if b == 3 { 1 } else { 0 })
@@ -157,7 +185,7 @@ test "an active IME bridge still sends printable continuation keys and replays a
   assert_true(d.on_keys(root, () => r.bindings()))
   assert_true(
     host.flush(@engine.DeterministicMetricsShaper::new())
-    is Frame(_, Some(Accepted)),
+    is Frame(Staged(Accepted)),
   )
   assert_true(d.focus_id(input.id()))
   assert_true(d.ime_model() is Some({ active: true, .. }))

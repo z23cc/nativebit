@@ -61,7 +61,7 @@ test "a layered root mounts and disposes 100 times with a layer open and leaves 
   let nodes0 = driver.scene().live_node_count()
   for i in 0..<100 {
     assert_eq(host.mount(), 0)
-    assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+    assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
     assert_eq(built.val, i + 1)
     assert_true(driver.root() is Some(_))
     // The stack root, main and the open layer's nodes are all in the scene.

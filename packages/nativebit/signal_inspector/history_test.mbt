@@ -75,8 +75,7 @@ test "history: Retry and NeedFull preserve the original accepted snapshot and is
   assert_eq(insp.frames(), [first])
   assert_true(insp.snapshot().unwrap().stale)
   assert_false(insp.frame(first).unwrap().stale)
-  // Retry holds the staged packet until the host resolves it.
-  d.on_submit_result_ext(NeedFull)
+  assert_true(insp_frame(d, NeedFull))
   assert_eq(insp.frames(), [first])
   assert_true(insp_frame(d, Accepted))
   let second = d.scene().accepted_frame_id()

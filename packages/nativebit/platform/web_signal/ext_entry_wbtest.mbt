@@ -24,24 +24,19 @@ fn ext_session(
 }
 
 ///|
-/// One extended frame answered `res`; a held resend is answered too.
+/// Drive one extended frame with the given window answer.
 fn ext_step_frame(
   d : @signal.SceneDriver,
   t : UInt64,
   res : @engine.SubmitResult,
 ) -> @signal.FrameOutcome {
   d.set_frame_time_ns(t)
-  let out = d.begin_frame_ext(
-    300.0,
-    200.0,
-    1.0,
-    @nb.Color::rgb(0, 0, 0),
+  d.frame_ext(
     @engine.DeterministicMetricsShaper::new(),
+    viewport_w=300.0,
+    viewport_h=200.0,
+    submit=_ => res,
   )
-  if out is (Staged(_) | HeldForRetry) {
-    d.on_submit_result_ext(res)
-  }
-  out
 }
 
 ///|
@@ -49,22 +44,21 @@ test "an extended step reports an aborted render, errors, owed frames and a sett
   let (d, _, ext) = ext_session(0U)
   assert_true(ext_step_frame(d, 1_000UL, Accepted) is Staged(_))
   assert_false(ext.render_aborted())
-  assert_eq(ext_step_code(0, ext, d, false), 0)
-  assert_eq(ext_step_code(1, ext, d, false), 1)
-  assert_eq(ext_step_code(0, ext, d, true), 1)
-  assert_eq(ext_step_code(-2, ext, d, false), -2)
+  assert_eq(ext_step_code(0, ext, d), 0)
+  assert_eq(ext_step_code(1, ext, d), 1)
+  assert_eq(ext_step_code(-2, ext, d), -2)
   // A base packet refused with no capability left to drop ends rendering.
   d.scene().mark_dirty(@engine.dirty_paint)
   assert_true(ext_step_frame(d, 2_000UL, UnsupportedFeature) is Staged(_))
   assert_true(ext.render_aborted())
-  assert_eq(ext_step_code(0, ext, d, false), EXT_STEP_RENDER_ABORTED)
-  assert_eq(ext_step_code(1, ext, d, true), EXT_STEP_RENDER_ABORTED)
+  assert_eq(ext_step_code(0, ext, d), EXT_STEP_RENDER_ABORTED)
+  assert_eq(ext_step_code(1, ext, d), EXT_STEP_RENDER_ABORTED)
   // An error of the plain step still wins.
-  assert_eq(ext_step_code(-3, ext, d, false), -3)
+  assert_eq(ext_step_code(-3, ext, d), -3)
 }
 
 ///|
-test "a surface that moved while a frame was in flight is polled once it settles" {
+test "a surface published during submit is polled before staging the next frame" {
   let port = @engine.MockSurfacePort::new()
   let sref = port.create(100, 60)
   let (d, card, ext) = ext_session(@engine.host_cap_all)
@@ -75,30 +69,42 @@ test "a surface that moved while a frame was in flight is polled once it settles
   assert_true(ext.poll_surfaces(port))
   assert_true(ext_step_frame(d, 2_000UL, Accepted) is Staged(_))
   d.scene().mark_dirty(@engine.dirty_paint)
-  assert_true(ext_step_frame(d, 3_000UL, Retry) is Staged(_))
-  // In flight: the poll before the step and a settled poll both wait.
-  assert_true(port.publish(sref))
-  assert_false(ext.poll_surfaces(port))
-  assert_false(ext_settled_poll(ext, d, port))
-  assert_true(ext_step_frame(d, 4_000UL, Accepted) is HeldForRetry)
-  // Settled: the step owes the page one more frame for the moved surface.
-  let repoll = ext_settled_poll(ext, d, port)
-  assert_true(repoll)
-  assert_eq(ext_step_code(0, ext, d, repoll), 1)
+  let mut published = false
+  d.set_frame_time_ns(3_000UL)
+  assert_true(
+    d.frame_ext(@engine.DeterministicMetricsShaper::new(), submit=_ => {
+      published = port.publish(sref)
+      Retry
+    })
+    is Staged(Retry),
+  )
+  assert_true(published)
+  assert_true(ext.poll_surfaces(port))
   assert_true(d.needs_frame())
+  assert_true(ext_step_frame(d, 4_000UL, Accepted) is Staged(Accepted))
+  assert_false(ext.poll_surfaces(port))
+  assert_eq(ext_step_code(0, ext, d), 0)
 }
 
 ///|
-test "disposing an extended session retires its frame, drops its input and tears the extension down" {
+test "disposing an extended session after Retry drops input and tears the extension down" {
   let (d, _, ext) = ext_session(@engine.host_cap_all)
   assert_true(ext_step_frame(d, 1_000UL, Accepted) is Staged(_))
   assert_true(ext.last_accepted() is Some(_))
   d.scene().mark_dirty(@engine.dirty_paint)
-  assert_true(ext_step_frame(d, 2_000UL, Retry) is Staged(_))
-  assert_true(d.phase() is InFlight)
-  d.push_pointer(10.0, 10.0, Down, now_ns=3_000UL, seq_id=1U)
-  ext_session_teardown(d)
-  assert_false(d.phase() is InFlight)
+  let mut queued = 0
+  d.set_frame_time_ns(2_000UL)
+  assert_true(
+    d.frame_ext(@engine.DeterministicMetricsShaper::new(), submit=_ => {
+      d.push_app_input(d.root_scope(), () => ext_session_teardown(d)) |> ignore
+      d.push_pointer(10.0, 10.0, Down, now_ns=3_000UL, seq_id=1U)
+      queued = d.pending_input()
+      Retry
+    })
+    is Staged(Retry),
+  )
+  assert_eq(queued, 2)
+  assert_false(d.is_in_frame())
   assert_true(d.frame_ext_hook() is None)
   assert_true(ext.last_accepted() is None)
   assert_eq(d.discard_pending_input(), 0)

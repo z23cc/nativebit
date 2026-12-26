@@ -1,16 +1,13 @@
 ///|
 fn dev_state_frame(d : @signal.SceneDriver, ms : UInt64) -> Unit {
   d.set_frame_time(ms)
-  let out = d.begin_frame(
-    400.0,
-    400.0,
-    1.0,
-    @nb.Color::rgb(0, 0, 0),
+  d.frame(
     @engine.DeterministicMetricsShaper::new(),
+    viewport_w=400.0,
+    viewport_h=400.0,
+    clear_color=@nb.Color::rgb(0, 0, 0),
   )
-  if out is Staged(_) {
-    d.on_submit_result(Accepted)
-  }
+  |> ignore
 }
 
 ///|

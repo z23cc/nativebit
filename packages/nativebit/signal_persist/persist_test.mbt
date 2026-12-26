@@ -1,15 +1,11 @@
 ///|
 fn persist_frame(d : @signal.SceneDriver) -> Unit {
-  let out = d.begin_frame_ext(
-    400.0,
-    400.0,
-    1.0,
-    @nb.Color::rgb(0, 0, 0),
+  d.frame_ext(
     @engine.DeterministicMetricsShaper::new(),
+    viewport_w=400.0,
+    viewport_h=400.0,
   )
-  if out is Staged(_) {
-    d.on_submit_result_ext(Accepted)
-  }
+  |> ignore
 }
 
 ///|

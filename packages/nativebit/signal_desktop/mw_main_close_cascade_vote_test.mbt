@@ -133,7 +133,7 @@ test "main-close cascade vote asks every guarded window, any veto keeps all open
 }
 
 ///|
-test "main-close cascade vote waits for in-flight AuxPanel before voting, then respects veto and consent" {
+test "main-close cascade waits for AuxPanel submit and respects veto and consent" {
   let backend = @signal_desktop.HeadlessWindows::new()
   let group = headless_group(backend)
   let asked : Array[String] = []
@@ -157,17 +157,16 @@ test "main-close cascade vote waits for in-flight AuxPanel before voting, then r
     })
   })
 
-  // Hold aux_id in flight so primary CloseRequested enters a pending vote until aux settles.
-  hold_frame(group, backend, aux_id)
-  group.dispatch(
-    batch([Events(main_id, [Signal(main_id, 0UL, CloseRequested)])]),
-    _ => (),
-  )
-  assert_eq(group.quit_state(), Pending(0UL))
-  assert_eq(asked, [])
+  during_submit(group, aux_id, () => {
+    group.dispatch(
+      batch([Events(main_id, [Signal(main_id, 0UL, CloseRequested)])]),
+      _ => (),
+    )
+    assert_eq(group.quit_state(), Pending(0UL))
+    assert_eq(asked, [])
+  })
 
   // Settle aux_id -> vote runs across all three; aux vetoes -> all windows stay open.
-  backend.window(aux_id).unwrap().set_answer(Accepted)
   group.step_all()
   group.advance()
   assert_eq(asked, ["main", "peer", "aux"])

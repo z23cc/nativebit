@@ -73,18 +73,21 @@ test "A08: a window blur commits the composition once" {
 }
 
 ///|
-test "A08: behind a frame in flight, keys before the blur land and keys after it do not" {
+test "A08: during submit only keys before blur land" {
   let (mac, win, a, first, _) = mac_two_fields()
   let s = focus_first(mac, win, first)
   let shaper = @engine.DeterministicMetricsShaper::new()
   win.answer = Retry
   mac.handle_events([Scroll(1U, 0UL, None, None, true, 0U, 1.0, 1.0, 0.0, 1.0)])
-  assert_eq(mac.step(shaper), 1)
-  mac.handle_events([
-    typed(s, 1UL, "a"),
-    Signal(1U, 0UL, WindowFocusChanged(false)),
-    typed(s, 2UL, "b"),
-  ])
+  retry_with_input(mac, win.during, shaper, () => {
+    mac.handle_events([
+      typed(s, 1UL, "a"),
+      Signal(1U, 0UL, WindowFocusChanged(false)),
+      typed(s, 2UL, "b"),
+    ])
+    assert_eq(a.text(), "")
+  })
+  assert_eq(a.text(), "a")
   win.answer = Accepted
   mac.step(shaper) |> ignore
   mac.step(shaper) |> ignore
@@ -101,11 +104,13 @@ test "A08: a host edit sequence already applied is not applied again" {
   mac.handle_events([typed(s, 1UL, "X")])
   mac.step(shaper) |> ignore
   assert_eq(a.text(), "X")
-  // Behind a frame in flight the edit is queued, and its repeat is caught too.
   win.answer = Retry
   mac.handle_events([Scroll(1U, 0UL, None, None, true, 0U, 1.0, 1.0, 0.0, 1.0)])
-  mac.step(shaper) |> ignore
-  mac.handle_events([typed(s, 2UL, "Y"), typed(s, 2UL, "Y")])
+  retry_with_input(mac, win.during, shaper, () => {
+    mac.handle_events([typed(s, 2UL, "Y"), typed(s, 2UL, "Y")])
+    assert_eq(a.text(), "X")
+  })
+  assert_eq(a.text(), "XY")
   win.answer = Accepted
   mac.step(shaper) |> ignore
   mac.step(shaper) |> ignore
@@ -183,6 +188,7 @@ fn list_host(
     now: 1_000_000_000UL,
     tick: 0UL,
     expire: false,
+    during: Ref(() => ()),
   }
   let desktop = SignalHost::new(
     host,

@@ -16,21 +16,28 @@ fn headless_group(
 }
 
 ///|
-/// Puts a frame of `wid` in flight: the window answers `Retry` from now on.
-fn hold_frame(
+/// Dispatch while the window is submitting. The group can finish a pending
+/// vote or menu on the next advance, even when the window answered Retry.
+fn during_submit(
   group : @signal_desktop.SignalWindowGroup,
-  backend : @signal_desktop.HeadlessWindows,
   wid : UInt32,
+  dispatch : () -> Unit raise,
 ) -> Unit raise {
-  backend.window(wid).unwrap().set_answer(Retry)
-  group.dispatch(
-    batch([Events(wid, [Signal(wid, 0UL, ViewportChanged(320, 240, 1.0))])]),
-    _ => (),
-  )
-  group.step_all()
-  assert_true(
-    group.manager().host(wid).unwrap().host().driver().phase() is InFlight,
-  )
+  let sig = group.manager().host(wid).unwrap()
+  let d = sig.host().driver()
+  d.scene().mark_dirty(@engine.dirty_paint)
+  let mut failure = None
+  let result = d.frame_ext(@engine.DeterministicMetricsShaper::new(), submit=_ => {
+    dispatch() catch {
+      e => failure = Some(e)
+    }
+    Retry
+  })
+  if failure is Some(e) {
+    raise e
+  }
+  assert_true(result is Staged(Retry))
+  assert_false(d.is_in_frame())
 }
 
 ///|
@@ -142,17 +149,19 @@ test "P1-1: a quit arriving during a window-close vote waits behind earlier inpu
     sig3.val = m.host(w3)
   })
   let pk3 = publish_ax_and_pack(sig3.val.unwrap(), 0x20UL)
-  hold_frame(group, backend, 2U)
-  group.dispatch(batch([Events(1U, [Signal(1U, 0UL, CloseRequested)])]), _ => ())
-  assert_eq(group.quit_state(), Pending(0UL))
-  group.dispatch(
-    batch([AxAction(3U, Press(pk3), rev=0U), Command(AppQuitRequested(9UL))]),
-    _ => (),
-  )
-  // The close vote keeps going; the quit waits in line behind window 3's input.
-  assert_eq(group.quit_state(), Pending(0UL))
-  assert_eq(actions3, [])
-  backend.window(2U).unwrap().set_answer(Accepted)
+  during_submit(group, 2U, () => {
+    group.dispatch(batch([Events(1U, [Signal(1U, 0UL, CloseRequested)])]), _ => {
+      ()
+    })
+    assert_eq(group.quit_state(), Pending(0UL))
+    group.dispatch(
+      batch([AxAction(3U, Press(pk3), rev=0U), Command(AppQuitRequested(9UL))]),
+      _ => (),
+    )
+    // The close vote keeps going; the quit waits in line behind window 3's input.
+    assert_eq(group.quit_state(), Pending(0UL))
+    assert_eq(actions3, [])
+  })
   group.step_all()
   group.advance()
   // The close went through, window 3's input landed, and only then was it asked to quit.
@@ -173,10 +182,12 @@ test "P1-1: a refused window-close vote hands no token to the platform" {
     m.open(one_text, primary=true, on_close=() => true) |> ignore
     m.open(one_text, on_close=() => false) |> ignore
   })
-  hold_frame(group, backend, 2U)
-  group.dispatch(batch([Events(1U, [Signal(1U, 0UL, CloseRequested)])]), _ => ())
-  assert_eq(group.quit_state(), Pending(0UL))
-  backend.window(2U).unwrap().set_answer(Accepted)
+  during_submit(group, 2U, () => {
+    group.dispatch(batch([Events(1U, [Signal(1U, 0UL, CloseRequested)])]), _ => {
+      ()
+    })
+    assert_eq(group.quit_state(), Pending(0UL))
+  })
   group.step_all()
   group.advance()
   assert_eq(group.quit_state(), Idle)
@@ -187,7 +198,7 @@ test "P1-1: a refused window-close vote hands no token to the platform" {
 }
 
 ///|
-test "P1-2: a held menu command does not run once its window closed while unblocking" {
+test "P1-2: a queued menu command does not run after its window closes" {
   let backend = @signal_desktop.HeadlessWindows::new()
   let group = headless_group(backend)
   let menus = []
@@ -197,16 +208,18 @@ test "P1-2: a held menu command does not run once its window closed while unbloc
     })
     |> ignore
   })
-  hold_frame(group, backend, 1U)
-  group.dispatch(
-    batch([
-      Events(1U, [Signal(1U, 0UL, CloseRequested)]),
-      Command(MenuCommand(1U, 5UL, 7U)),
-      Events(1U, [Signal(1U, 0UL, WindowOccluded)]),
-    ]),
-    _ => (),
-  )
-  assert_eq(group.ids(), [1U])
+  during_submit(group, 1U, () => {
+    group.dispatch(
+      batch([
+        Events(1U, [Signal(1U, 0UL, CloseRequested)]),
+        Command(MenuCommand(1U, 5UL, 7U)),
+        Events(1U, [Signal(1U, 0UL, WindowOccluded)]),
+      ]),
+      _ => (),
+    )
+    assert_eq(group.ids(), [1U])
+  })
+  group.step_all()
   group.advance()
   assert_eq(menus, [])
   assert_eq(group.ids(), [])
@@ -349,11 +362,11 @@ test "P1-7: an application menu command waits for the primary window's input" {
     m.open(one_text, primary=true) |> ignore
     m.open(one_text) |> ignore
   })
-  hold_frame(group, backend, 1U)
-  group.dispatch(batch([Command(MenuCommand(0U, 3UL, 4U))]), _ => ())
-  group.advance()
-  assert_eq(app_menus, [])
-  backend.window(1U).unwrap().set_answer(Accepted)
+  during_submit(group, 1U, () => {
+    group.dispatch(batch([Command(MenuCommand(0U, 3UL, 4U))]), _ => ())
+    group.advance()
+    assert_eq(app_menus, [])
+  })
   group.step_all()
   group.advance()
   assert_eq(app_menus, [(3UL, 4U)])
@@ -405,14 +418,13 @@ test "P2: a direct flush inside a turn runs teardown hooks outside the turn" {
 }
 
 ///|
-test "P2: while a vote waits, a frozen window's due work does not spin the loop" {
+test "P2: while a vote waits, due work on a ready window does not spin the loop" {
   let backend = @signal_desktop.HeadlessWindows::new()
   let group = headless_group(backend)
   group.turn(m => {
     m.open(one_text, on_close=() => true) |> ignore
     m.open(one_text) |> ignore
   })
-  hold_frame(group, backend, 1U)
   let frozen = group.manager().host(2U).unwrap()
   let driver = frozen.host().driver()
   let work = @signal_work.FrameWork::install(driver).unwrap()
@@ -421,8 +433,10 @@ test "P2: while a vote waits, a frozen window's due work does not spin the loop"
     .unwrap()
   assert_true(tasks.start(1, () => (), timeout=(1UL, "late")))
   assert_eq(frozen.wait_ms(), 0)
-  group.dispatch(batch([Command(AppQuitRequested(6UL))]), _ => ())
-  assert_eq(group.quit_state(), Pending(6UL))
-  assert_eq(group.wait_ms(), 8)
+  during_submit(group, 1U, () => {
+    group.dispatch(batch([Command(AppQuitRequested(6UL))]), _ => ())
+    assert_eq(group.quit_state(), Pending(6UL))
+    assert_eq(group.wait_ms(), 8)
+  })
   group.finish()
 }

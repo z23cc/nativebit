@@ -69,7 +69,7 @@ test "MenuCommand(0) routes to on_app_menu, else primary window, else dropped" {
 }
 
 ///|
-test "MenuCommand holds behind an in-flight frame in FIFO order and sees prior input" {
+test "MenuCommand during submit sees prior input and precedes later input" {
   let backend = @signal_desktop.HeadlessWindows::new()
   let group = @signal_desktop.SignalWindowGroup::new(
     create=req => backend.create(req),
@@ -90,35 +90,24 @@ test "MenuCommand holds behind an in-flight frame in FIFO order and sees prior i
   let s1 = sig1.unwrap()
   let d1 = s1.host().driver()
   let pk1 = publish_ax_and_pack(s1, 0x20UL)
-  let win1 = backend.window(1U).unwrap()
+  during_submit(group, 1U, () => {
+    assert_true(d1.is_in_frame())
+    assert_false(s1.quit_ready())
 
-  // Put window 1 into Retry so its frame stays in flight.
-  win1.set_answer(Retry)
-  group.dispatch(
-    batch([Events(1U, [Signal(1U, 0UL, ViewportChanged(320, 240, 1.0))])]),
-    _ => (),
-  )
-  group.step_all()
-  assert_true(d1.phase() is InFlight)
-  assert_false(s1.quit_ready())
-
-  // Prior input (AxAction), then MenuCommand, then trailing input (AppearanceChanged).
-  group.dispatch(
-    batch([
-      AxAction(1U, Press(pk1), rev=0U),
-      Command(MenuCommand(1U, 7UL, 42U)),
-      Events(1U, [Signal(1U, 0UL, AppearanceChanged(true))]),
-    ]),
-    _ => (),
-  )
-  group.advance()
-  assert_eq(trace, [])
-  assert_eq(actions, [])
-  assert_false(d1.dark_appearance())
-
-  // Once the frame is accepted, advance drains in FIFO: prior action runs before menu,
-  // trailing AppearanceChanged runs after menu.
-  win1.set_answer(Accepted)
+    // Prior input (AxAction), then MenuCommand, then trailing input (AppearanceChanged).
+    group.dispatch(
+      batch([
+        AxAction(1U, Press(pk1), rev=0U),
+        Command(MenuCommand(1U, 7UL, 42U)),
+        Events(1U, [Signal(1U, 0UL, AppearanceChanged(true))]),
+      ]),
+      _ => (),
+    )
+    group.advance()
+    assert_eq(trace, [])
+    assert_eq(actions, [])
+    assert_false(d1.dark_appearance())
+  })
   group.step_all()
   group.advance()
   assert_eq(trace, ["menu:7:42:actions=1:dark=false"])
@@ -128,8 +117,7 @@ test "MenuCommand holds behind an in-flight frame in FIFO order and sees prior i
 }
 
 ///|
-test "MenuCommand held behind Retry unblocks on tail WindowOccluded, but not when followed by WindowExposed" {
-  // Case A: tail WindowOccluded retires the in-flight frame so the menu runs without livelock.
+test "a menu queued during submit runs before a trailing hide or hide and show" {
   let backend_a = @signal_desktop.HeadlessWindows::new()
   let group_a = @signal_desktop.SignalWindowGroup::new(
     create=req => backend_a.create(req),
@@ -142,28 +130,25 @@ test "MenuCommand held behind Retry unblocks on tail WindowOccluded, but not whe
     sig_a = m.host(w)
   })
   let d_a = sig_a.unwrap().host().driver()
-  let win_a = backend_a.window(1U).unwrap()
-  win_a.set_answer(Retry)
-  group_a.dispatch(
-    batch([Events(1U, [Signal(1U, 0UL, ViewportChanged(300, 200, 1.0))])]),
-    _ => (),
-  )
-  group_a.step_all()
-  assert_true(d_a.phase() is InFlight)
-  group_a.dispatch(
-    batch([
-      Command(MenuCommand(1U, 1UL, 10U)),
-      Events(1U, [Signal(1U, 0UL, WindowOccluded)]),
-    ]),
-    _ => (),
-  )
+  during_submit(group_a, 1U, () => {
+    assert_true(d_a.is_in_frame())
+    group_a.dispatch(
+      batch([
+        Command(MenuCommand(1U, 1UL, 10U)),
+        Events(1U, [Signal(1U, 0UL, WindowOccluded)]),
+      ]),
+      _ => (),
+    )
+    group_a.advance()
+    assert_eq(menu_a, [])
+    assert_false(d_a.is_occluded())
+  })
   group_a.advance()
   assert_eq(menu_a, [(1UL, 10U)])
   assert_true(d_a.is_occluded())
-  assert_true(d_a.phase() is Idle)
+  assert_false(d_a.is_in_frame())
   group_a.finish()
 
-  // Case B: WindowOccluded followed by WindowExposed keeps the frame in flight until Accepted.
   let backend_b = @signal_desktop.HeadlessWindows::new()
   let group_b = @signal_desktop.SignalWindowGroup::new(
     create=req => backend_b.create(req),
@@ -176,29 +161,22 @@ test "MenuCommand held behind Retry unblocks on tail WindowOccluded, but not whe
     sig_b = m.host(w)
   })
   let d_b = sig_b.unwrap().host().driver()
-  let win_b = backend_b.window(1U).unwrap()
-  win_b.set_answer(Retry)
-  group_b.dispatch(
-    batch([Events(1U, [Signal(1U, 0UL, ViewportChanged(300, 200, 1.0))])]),
-    _ => (),
-  )
-  group_b.step_all()
-  assert_true(d_b.phase() is InFlight)
-  group_b.dispatch(
-    batch([
-      Command(MenuCommand(1U, 2UL, 20U)),
-      Events(1U, [
-        Signal(1U, 0UL, WindowOccluded),
-        Signal(1U, 0UL, WindowExposed),
+  during_submit(group_b, 1U, () => {
+    assert_true(d_b.is_in_frame())
+    group_b.dispatch(
+      batch([
+        Command(MenuCommand(1U, 2UL, 20U)),
+        Events(1U, [
+          Signal(1U, 0UL, WindowOccluded),
+          Signal(1U, 0UL, WindowExposed),
+        ]),
       ]),
-    ]),
-    _ => (),
-  )
-  group_b.advance()
-  assert_eq(menu_b, [])
-  assert_true(d_b.phase() is InFlight)
-  win_b.set_answer(Accepted)
-  group_b.step_all()
+      _ => (),
+    )
+    group_b.advance()
+    assert_eq(menu_b, [])
+    assert_true(d_b.is_in_frame())
+  })
   group_b.advance()
   assert_eq(menu_b, [(2UL, 20U)])
   assert_false(d_b.is_occluded())
@@ -206,7 +184,7 @@ test "MenuCommand held behind Retry unblocks on tail WindowOccluded, but not whe
 }
 
 ///|
-test "MW-2: closing while Retry is in flight retires the frame, runs cleanups, releases shapes and destroys in order" {
+test "MW-2: closing during submit runs cleanups, releases shapes and destroys in order" {
   let backend = @signal_desktop.HeadlessWindows::new()
   let group = @signal_desktop.SignalWindowGroup::new(
     create=req => backend.create(req),
@@ -224,7 +202,6 @@ test "MW-2: closing while Retry is in flight retires the frame, runs cleanups, r
   })
   let s1 = sig1.unwrap()
   let d1 = s1.host().driver()
-  // Attach both scope cleanup and window-closing hook to verify teardown runs them behind Retry.
   let scope_cleaned = Ref(false)
   let driver_closing = Ref(false)
   d1
@@ -243,23 +220,18 @@ test "MW-2: closing while Retry is in flight retires the frame, runs cleanups, r
   )
 
   let win1 = backend.window(1U).unwrap()
-  win1.set_answer(Retry)
-  group.dispatch(
-    batch([Events(1U, [Signal(1U, 0UL, ViewportChanged(400, 300, 1.0))])]),
-    _ => (),
-  )
-  group.step_all()
-  assert_true(d1.phase() is InFlight)
-  assert_true(d1.graph().is_write_gate_closed())
-
-  group.turn(m => assert_true(m.close(1U)))
+  during_submit(group, 1U, () => {
+    assert_true(d1.is_in_frame())
+    group.turn(m => assert_true(m.close(1U)))
+    assert_false(scope_cleaned.val)
+    assert_false(win1.destroyed())
+  })
   group.flush()
   assert_true(scope_cleaned.val)
   assert_true(driver_closing.val)
   assert_eq(closes.val, 1)
   assert_true(s1.host().state() is Closed)
-  assert_eq(d1.graph().deferred_cleanups(), 0)
-  assert_false(d1.graph().is_write_gate_closed())
+  assert_false(d1.is_in_frame())
   assert_true(win1.destroyed())
 
   // Verify fixed order from on_closing through teardown to on_close_done.

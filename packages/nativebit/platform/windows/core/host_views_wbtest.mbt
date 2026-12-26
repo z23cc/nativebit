@@ -29,23 +29,22 @@ test "the real window stages a Win32 field and its covering frame through Signal
   let shaper = WinTextShaper::for_window(ctx, win)
   let submit = fn() raise {
     assert_true(
-      driver.begin_frame_ext(
-        Float::from_int(w) / s,
-        Float::from_int(h) / s,
-        s,
-        @nb.Color::rgb(1, 2, 3),
+      driver.frame_ext(
         shaper,
+        viewport_w=Float::from_int(w) / s,
+        viewport_h=Float::from_int(h) / s,
+        scale=s,
+        clear_color=@nb.Color::rgb(1, 2, 3),
+        submit=bytes => {
+          match driver.staged_ext_packet() {
+            Some({ base, sidecar: Some(extra), .. }) =>
+              win.submit_packet_ext(base, extra)
+            _ => win.submit_packet(bytes)
+          }
+        },
       )
-      is Staged(_),
+      is Staged(Accepted),
     )
-    let result = match driver.staged_ext_packet() {
-      Some({ base, sidecar: Some(extra), .. }) =>
-        win.submit_packet_ext(base, extra)
-      Some({ base, .. }) => win.submit_packet(base)
-      None => win.submit_packet(driver.staged_packet().unwrap())
-    }
-    driver.on_submit_result_ext(result)
-    assert_true(result is Accepted)
   }
   submit()
   assert_eq(views.state(id.unwrap()), Some(Ready))

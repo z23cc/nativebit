@@ -184,7 +184,7 @@ test "malformed rows_json returns -3 without replacing the last valid rows" {
   }
   assert_true(
     host.flush(@engine.DeterministicMetricsShaper::new())
-    is Frame(Staged(_), Some(Accepted)),
+    is Frame(Staged(Accepted)),
   )
   let scene = host.driver().scene()
   let r = scene.abs_rect(scene.find_by_key(9UL)).unwrap()

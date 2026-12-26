@@ -113,7 +113,7 @@ test "horizontal focus scope roves only while the group is bound" {
   assert_eq(host.load(bundle, palette_manifest), @runtime_abi.OK)
   assert_eq(host.mount(), @runtime_abi.OK)
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(host.flush(shaper) is Frame(_, Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   let driver = host.driver()
   let scene = driver.scene()
   let right = @signal.KeyInput::key(@engine.vk_right)
@@ -132,7 +132,7 @@ test "horizontal focus scope roves only while the group is bound" {
     host.nb_rt_bind_focus_scope(host.root_scope(), toolbar, 0),
     @runtime_abi.OK,
   )
-  assert_true(host.flush(shaper) is Frame(_, Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   assert_eq(driver.push_key(right), Unhandled)
   assert_eq(scene.focused_id(), scene.find_by_key(21UL))
 }
@@ -150,7 +150,7 @@ test "a child-owned keymap dispatches once per hit and revokes a queued hit on d
   assert_true(scope > 0)
   assert_true(host.nb_rt_bind_keymap(scope, host.root_node(), 0) > 0)
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(host.flush(shaper) is Frame(_, Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   let driver = host.driver()
   let hit = @signal.KeyInput::chord(@engine.mod_meta, 'k')
   assert_eq(driver.push_key(hit), L3)
@@ -168,7 +168,7 @@ test "a child-owned keymap dispatches once per hit and revokes a queued hit on d
   assert_eq(driver.push_key(hit), L3)
   assert_eq(host.dispatch_pending(), 0)
   assert_eq(host.stale_drops(), stale + 2)
-  assert_true(host.flush(shaper) is Frame(_, Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   assert_eq(driver.push_key(hit), Unhandled)
   assert_eq(host.dispatch_pending(), 0)
   assert_eq(host.stale_drops(), stale + 2)
@@ -191,7 +191,7 @@ test "Mod resolves to Ctrl when binding and composition consumes the same chord"
   assert_true(host.nb_rt_bind_keymap(scope, root, 0) > 0)
   assert_true(
     host.flush(@engine.DeterministicMetricsShaper::new())
-    is Frame(_, Some(Accepted)),
+    is Frame(Staged(Accepted)),
   )
   let scene = driver.scene()
   let field = scene.children_ids(scene.root_id())[0]
@@ -217,7 +217,7 @@ test "Mod resolves to Ctrl when binding and composition consumes the same chord"
 }
 
 ///|
-test "focus and keymap bindings enforce handle, node kind and write gate checks" {
+test "focus and keymap bindings check handles, node kinds and submit reentrancy" {
   let forms = ScriptedForms::new()
   let (host, bundle) = fixture(forms~)
   assert_eq(host.load(bundle, palette_manifest), @runtime_abi.OK)
@@ -285,15 +285,18 @@ test "focus and keymap bindings enforce handle, node kind and write gate checks"
   )
 
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(host.flush(shaper, submit=_ => Retry) is Frame(_, Some(Retry)))
-  assert_eq(
-    host.nb_rt_bind_keymap(right, other, 0),
-    @runtime_abi.ERR_WRITE_GATE_CLOSED,
+  let writes = []
+  assert_true(
+    host.flush(shaper, submit=_ => {
+      writes.push(host.nb_rt_bind_keymap(right, other, 0))
+      writes.push(host.nb_rt_bind_focus_scope(right, other, 0))
+      Retry
+    })
+    is Frame(Staged(Retry)),
   )
-  assert_eq(
-    host.nb_rt_bind_focus_scope(right, other, 0),
-    @runtime_abi.ERR_WRITE_GATE_CLOSED,
-  )
+  assert_eq(writes, [@runtime_abi.ERR_REENTRANCY, @runtime_abi.ERR_REENTRANCY])
+  assert_true(host.nb_rt_bind_keymap(right, other, 0) > 0)
+  assert_eq(host.nb_rt_bind_focus_scope(right, other, 0), @runtime_abi.OK)
 }
 
 ///|

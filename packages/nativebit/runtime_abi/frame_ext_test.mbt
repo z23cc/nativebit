@@ -1,5 +1,5 @@
 ///|
-test "both flush paths keep the original viewport and skip bundle work on retry" {
+test "both flush paths use the latest viewport and reject nested flushes across Retry" {
   for extended in [false, true] {
     let (host, bundle) = fixture()
     defer host.close() |> ignore
@@ -29,14 +29,16 @@ test "both flush paths keep the original viewport and skip bundle work on retry"
         host.flush(shaper, viewport_w=width, submit~)
       }
     }
-    assert_true(run(320.0) is Frame(Staged(_), Some(Retry)))
-    assert_eq(run(640.0), Frame(HeldForRetry, Some(Accepted)))
+    assert_true(run(320.0) is Frame(Staged(Retry)))
     assert_eq(widths, [320.0])
     assert_eq(host.driver().viewport().0, 320.0)
+    assert_eq(run(640.0), Frame(Staged(Accepted)))
+    assert_eq(host.driver().viewport().0, 640.0)
     assert_eq(packets.length(), 2)
-    assert_eq(packets[0], packets[1])
-    assert_true(run(640.0) is Frame(Staged(_), Some(Accepted)))
+    assert_false(physical_equal(packets[0], packets[1]))
     assert_eq(widths, [320.0, 640.0])
+    assert_true(run(800.0) is Frame(Staged(Accepted)))
+    assert_eq(widths, [320.0, 640.0, 800.0])
     let refused = @runtime_abi.FlushOutcome::Refused(
       @runtime_abi.ERR_REENTRANCY,
     )
@@ -45,7 +47,7 @@ test "both flush paths keep the original viewport and skip bundle work on retry"
 }
 
 ///|
-test "RuntimeHost::flush_ext drives FrameExtHook and freezes StagedExtPacket across Retry" {
+test "RuntimeHost::flush_ext rebuilds the extended packet with current metrics after Retry" {
   let host = @runtime_abi.RuntimeHost::new(
     @signal.SceneDriver::new(
       @signal.Graph::new(),
@@ -98,12 +100,16 @@ test "RuntimeHost::flush_ext drives FrameExtHook and freezes StagedExtPacket acr
     submitted.push((bytes, ext.sidecar, ext.required_caps, ext.metrics_gen))
     Retry
   })
-  assert_true(out1 is Frame(Staged(1), Some(Retry)))
+  assert_true(out1 is Frame(Staged(Retry)))
+  assert_eq(host.driver().staged_frames(), 1)
   assert_eq(events, ["before", "after", "encode", "submit:Retry"])
   assert_eq(submitted.length(), 1)
   assert_eq(submitted[0], (base_bytes, Some(sidecar_bytes), 0x3U, 7U))
 
-  // Retry resends the frozen packet without calling before/after/encode again.
+  let discarded = (
+    host.driver().staged_packet() is None,
+    host.driver().staged_ext_packet() is None,
+  )
   events.clear()
   live_gen.val = 99U
   let out2 = host.flush_ext(shaper, submit=bytes => {
@@ -111,11 +117,12 @@ test "RuntimeHost::flush_ext drives FrameExtHook and freezes StagedExtPacket acr
     submitted.push((bytes, ext.sidecar, ext.required_caps, ext.metrics_gen))
     Accepted
   })
-  assert_true(out2 is Frame(HeldForRetry, Some(Accepted)))
-  assert_eq(events, ["submit:Accepted"])
+  assert_true(out2 is Frame(Staged(Accepted)))
+  assert_eq(events, ["before", "after", "encode", "submit:Accepted"])
   assert_eq(submitted.length(), 2)
-  assert_eq(submitted[1], (base_bytes, Some(sidecar_bytes), 0x3U, 7U))
+  assert_eq(submitted[1], (base_bytes, Some(sidecar_bytes), 0x3U, 99U))
   assert_eq(host.close(), 0)
+  assert_eq(discarded, (true, true))
 }
 
 ///|
@@ -158,7 +165,7 @@ test "RuntimeHost::flush_ext returns EncodeFailed without submitting when FrameE
     submits.val += 1
     Accepted
   })
-  assert_eq(out1, Frame(EncodeFailed, None))
+  assert_eq(out1, Frame(EncodeFailed))
   assert_eq(submits.val, 0)
   assert_true(host.driver().staged_packet() is None)
   assert_true(host.driver().staged_ext_packet() is None)
@@ -169,7 +176,8 @@ test "RuntimeHost::flush_ext returns EncodeFailed without submitting when FrameE
     submits.val += 1
     Accepted
   })
-  assert_true(out2 is Frame(Staged(1), Some(Accepted)))
+  assert_true(out2 is Frame(Staged(Accepted)))
+  assert_eq(host.driver().staged_frames(), 1)
   assert_eq(submits.val, 1)
   assert_eq(host.close(), 0)
 }

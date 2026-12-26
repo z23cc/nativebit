@@ -13,18 +13,20 @@ test "text visits survive retry and never appear as paths" {
   let hover = win.hover.unwrap()
   win.base.answer = Retry
   d.scene().mark_dirty(@engine.dirty_paint)
-  assert_eq(host.step(shaper), 1)
-  assert_true(hover(10, 10, "text/plain"))
-  assert_false(hover(0, 0, ""))
-  assert_true(hover(10, 10, "text/plain"))
-  host.process(
-    ax_batch([
-      Command(TextDropped(2U, 10, 10, "other")),
-      Command(TextDropped(1U, 10, 10, "你好")),
-    ]),
-  )
-  |> ignore
-  assert_true(log.is_empty())
+  retry_with_input(host, win.base.during, shaper, () => {
+    assert_true(hover(10, 10, "text/plain"))
+    assert_false(hover(0, 0, ""))
+    assert_true(hover(10, 10, "text/plain"))
+    host.process(
+      ax_batch([
+        Command(TextDropped(2U, 10, 10, "other")),
+        Command(TextDropped(1U, 10, 10, "你好")),
+      ]),
+    )
+    |> ignore
+    assert_true(log.is_empty())
+  })
+  assert_eq(log.length(), 6)
   win.base.answer = Accepted
   assert_eq(host.step(shaper), 0)
   assert_true(
@@ -36,7 +38,7 @@ test "text visits survive retry and never appear as paths" {
 }
 
 ///|
-test "host decides the cursor synchronously but defers callbacks through Retry and keeps MIME for Drop" {
+test "host decides the cursor during submit and preserves MIME for the queued drop" {
   let (host, win, runtime) = ext_list_host()
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_eq(host.step(shaper), 0)
@@ -49,13 +51,15 @@ test "host decides the cursor synchronously but defers callbacks through Retry a
   let hover = win.hover.unwrap()
   win.base.answer = Retry
   d.scene().mark_dirty(@engine.dirty_paint)
-  assert_eq(host.step(shaper), 1)
-  assert_false(hover(10, 10, "p.png\u{0}image/png"))
-  assert_true(hover(10, 10, "a.txt\u{0}text/plain"))
-  assert_true(log.is_empty())
-  host.process(ax_batch([Command(FilesDropped(1U, 10, 10, ["/a.txt"]))]))
-  |> ignore
-  assert_true(log.is_empty())
+  retry_with_input(host, win.base.during, shaper, () => {
+    assert_false(hover(10, 10, "p.png\u{0}image/png"))
+    assert_true(hover(10, 10, "a.txt\u{0}text/plain"))
+    assert_true(log.is_empty())
+    host.process(ax_batch([Command(FilesDropped(1U, 10, 10, ["/a.txt"]))]))
+    |> ignore
+    assert_true(log.is_empty())
+  })
+  assert_eq(log, [Enter, Over(10, 10), Drop(10, 10, ["/a.txt"])])
   win.base.answer = Accepted
   assert_eq(host.step(shaper), 0)
   assert_eq(log, [Enter, Over(10, 10), Drop(10, 10, ["/a.txt"])])
@@ -114,18 +118,23 @@ test "callbacks update the window drop target after dispatch or Retry replay" {
       )
       .unwrap()
     assert_eq(win.drop_changes, [])
+    let complete = fn() raise {
+      assert_true(port.complete_cancelled(id))
+      desktop.process(ax_batch(port.drain_commands().map(c => Command(c))))
+      |> ignore
+    }
     if retry {
       win.answer = Retry
       d.scene().mark_dirty(@engine.dirty_paint)
-      assert_eq(desktop.step(shaper), 1)
-    }
-    assert_true(port.complete_cancelled(id))
-    desktop.process(ax_batch(port.drain_commands().map(c => Command(c))))
-    |> ignore
-    if retry {
-      assert_eq(win.drop_changes, [])
+      retry_with_input(desktop, win.during, shaper, () => {
+        complete()
+        assert_eq(win.drop_changes, [])
+      })
+      assert_eq(win.drop_changes, [true])
       win.answer = Accepted
       assert_eq(desktop.step(shaper), 0)
+    } else {
+      complete()
     }
     assert_eq(win.drop_changes, [true])
     desktop.process(ax_batch([Command(FilesDropped(win.id, 0.0, 0.0, ["a"]))]))

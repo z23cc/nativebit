@@ -159,7 +159,7 @@ test "write-only form input stays behind the secret boundary" {
   let driver = host.driver()
   let scene = driver.scene()
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   let id = scene.children_ids(scene.root_id())[0]
   let r = scene.abs_rect(id).unwrap()
   click_at(driver, r.x + 1.0, r.y + 1.0)
@@ -187,7 +187,7 @@ test "write-only form input stays behind the secret boundary" {
   )
   assert_eq(forms.values, [])
   assert_eq(forms.secret.unwrap().with_plaintext(value => value), plaintext)
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   assert_eq(scene.text_of(id).unwrap().0, "•••••••")
   let ime = driver.ime_model().unwrap()
   assert_false(ime.active)
@@ -211,7 +211,7 @@ fn only_form_field_ax_flags(host : @runtime_abi.RuntimeHost) -> UInt32 raise {
 }
 
 ///|
-test "form AX errors changed during Retry are applied and cleared after accept" {
+test "form AX errors sync after Retry and appear on acceptance" {
   let forms = RecordingForms::new()
   forms.errors = []
   let (host, bundle) = fixture(forms~)
@@ -228,16 +228,14 @@ test "form AX errors changed during Retry are applied and cleared after accept" 
   )
   assert_true(field > 0)
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(
-    host.flush(shaper, submit=_ => Retry) is Frame(Staged(_), Some(Retry)),
-  )
+  assert_true(host.flush(shaper, submit=_ => Retry) is Frame(Staged(Retry)))
   let driver = host.driver()
   let rev = driver.ax_revision()
   forms.errors = [("/title", "required"), ("/unknown", "ignored")]
   host.sync_forms()
-  assert_eq(driver.ax_revision(), rev)
+  assert_eq(driver.ax_revision(), rev + 1)
   assert_true(driver.encode_ax_packet_v7(1U) is None)
-  assert_true(host.flush(shaper) is Frame(HeldForRetry, Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   host.sync_forms()
   assert_eq(driver.ax_revision(), rev + 1)
   assert_eq(only_form_field_ax_flags(host) & 2048U, 2048U)
@@ -267,11 +265,11 @@ test "form AX checkbox tracks backend refresh on the first accepted frame" {
   let driver = host.driver()
   let scene = driver.scene()
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   assert_eq(only_form_field_ax_flags(host) & 64U, 0U)
   forms.done = "true"
   host.sync_forms()
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   let id = scene.children_ids(scene.root_id())[0]
   assert_eq(scene.text_of(id).unwrap().0, "[x]")
   assert_eq(only_form_field_ax_flags(host) & 64U, 64U)
@@ -308,7 +306,7 @@ test "a multiline field keeps line breaks, moves between lines and takes a style
   let driver = host.driver()
   let scene = driver.scene()
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   let id = scene.children_ids(scene.root_id())[0]
   assert_eq(scene.text_of(id).unwrap(), ("seed", style.text))
   let r = scene.abs_rect(id).unwrap()
@@ -328,7 +326,7 @@ test "a multiline field keeps line breaks, moves between lines and takes a style
   assert_eq(caret(), 11)
   assert_eq(host.dispatch_pending(), 0)
   assert_eq(forms.values.last(), Some(("/title", "seedone\ntwo")))
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   assert_eq(scene.text_of(id).unwrap(), ("seedone\ntwo", style.text))
 }
 
@@ -351,7 +349,7 @@ test "a text field keeps one line and, unbound, moves its caret on Up" {
   let driver = host.driver()
   let scene = driver.scene()
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   let id = scene.children_ids(scene.root_id())[0]
   let r = scene.abs_rect(id).unwrap()
   click_at(driver, r.x + 1.0, r.y + 1.0)
@@ -397,7 +395,7 @@ test "style 0 applies to a field that asks for it and leaves the others alone" {
   let scene = host.driver().scene()
   assert_true(
     host.flush(@engine.DeterministicMetricsShaper::new())
-    is Frame(Staged(_), Some(Accepted)),
+    is Frame(Staged(Accepted)),
   )
   let font = (i : Int32) => {
     let id = scene.children_ids(scene.root_id())[i]
@@ -432,7 +430,7 @@ test "composition belongs to the backend form of the live focused field" {
     .mount_text_field(root.scope(), root, 17UL, search_buffer)
     .unwrap()
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   let scene = driver.scene()
   let children = scene.children_ids(root.id())
   let focus = node => {

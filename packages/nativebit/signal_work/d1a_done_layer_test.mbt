@@ -42,16 +42,14 @@ test "帧内换层 (D1c done): a command completion that opens a layer commits, 
     ),
   )
   let shaper = @engine.DeterministicMetricsShaper::new()
-  let color = @nb.Color::rgb(0, 0, 0)
   assert_true(
     driver.frame(shaper, viewport_w=400.0, viewport_h=300.0) is Staged(_),
   )
   assert_true(work.scroll_to(scope, 11UL, 50.0, _ => open.set(true)))
   // The scroll lands after layout; its result is delivered at the next frame start.
-  assert_true(driver.begin_frame(400.0, 300.0, 1.0, color, shaper) is Staged(_))
-  driver.on_submit_result(Accepted)
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_false(open.peek())
-  assert_true(driver.begin_frame(400.0, 300.0, 1.0, color, shaper) is Staged(_))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_true(open.peek())
   let b = inner.val.unwrap()
   assert_true(scene.layer_index_of(b.id()) > 0)

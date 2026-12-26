@@ -115,9 +115,6 @@ test "MW-5: dispatch acks each batch exactly once across queueing, callbacks and
     m.open(one_text, on_close=() => true) |> ignore
   })
 
-  // Hold window 1 in flight so quit stays pending across batches.
-  let win1 = backend.window(1U).unwrap()
-  win1.set_answer(Retry)
   group.dispatch(
     {
       items: [
@@ -129,34 +126,63 @@ test "MW-5: dispatch acks each batch exactly once across queueing, callbacks and
     s => acks.push(s),
   )
   group.step_all()
-
-  // Batch 11 enters Pending(5) and queues a trailing menu command.
-  group.dispatch(
-    {
-      items: [
-        Command(AppQuitRequested(5UL)),
-        Command(MenuCommand(0U, 2UL, 10U)),
-      ],
-      max_barrier_serial: 11UL,
-    },
-    s => acks.push(s),
-  )
-  // Batch 12 arrives while Pending(5); queued and still acked immediately.
-  group.dispatch(
-    { items: [Command(MenuCommand(0U, 3UL, 11U))], max_barrier_serial: 12UL, },
-    s => acks.push(s),
-  )
-  assert_eq(acks, [10UL, 11UL, 12UL])
-  assert_eq(menu_hits, [9U])
+  during_submit(group, 1U, () => {
+    // Batch 11 enters Pending(5) and queues a trailing menu command.
+    group.dispatch(
+      {
+        items: [
+          Command(AppQuitRequested(5UL)),
+          Command(MenuCommand(0U, 2UL, 10U)),
+        ],
+        max_barrier_serial: 11UL,
+      },
+      s => acks.push(s),
+    )
+    // Batch 12 arrives while Pending(5); queued and still acked immediately.
+    group.dispatch(
+      { items: [Command(MenuCommand(0U, 3UL, 11U))], max_barrier_serial: 12UL, },
+      s => acks.push(s),
+    )
+    assert_eq(acks, [10UL, 11UL, 12UL])
+    assert_eq(menu_hits, [9U])
+  })
 
   // Resolving the quit as refused replays queued items without any extra ack.
-  win1.set_answer(Accepted)
   group.step_all()
   group.advance()
   assert_eq(cancelled, [5UL])
   assert_eq(menu_hits, [9U, 10U, 11U])
   assert_eq(acks, [10UL, 11UL, 12UL])
   group.finish()
+}
+
+///|
+/// Leave real host work ahead of a vote across separate drive polls. A toolbar
+/// action received in submit waits for the next host step to drain it.
+fn window_with_pending_action(
+  backend : @signal_desktop.HeadlessWindows,
+  req : @signal_desktop.WindowRequest,
+) -> @signal_desktop.NativeWindowOps raise {
+  let base = backend.create(req)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  {
+    ..base,
+    toolbar_action: Some(_ => ()),
+    step: sig => {
+      let report = (base.step)(sig)
+      if report is Some({ submitted: Some(Retry), .. }) {
+        let d = sig.host().driver()
+        d.scene().mark_dirty(@engine.dirty_paint)
+        d.frame_ext(shaper, submit=_ => {
+          sig.process(batch([Command(ToolbarAction(base.window_id, 1U))]))
+          |> ignore
+          Retry
+        })
+        |> ignore
+      }
+      report
+    },
+  }
 }
 
 ///|
@@ -194,7 +220,7 @@ test "MW-5: drive end-to-end acknowledges every polled batch exactly once" {
       let w1 = m.open(one_text, on_close=() => allow_w1.val)
       m.open(one_text, on_close=() => true) |> ignore
       sig1 = m.host(w1)
-      // Hold window 2 in flight on its next submit (triggered by batch 101).
+      // Keep a toolbar action ahead of the vote until the third batch.
       backend.window(2U).unwrap().set_answer(Retry)
     },
     on_turn=_ => {
@@ -206,7 +232,7 @@ test "MW-5: drive end-to-end acknowledges every polled batch exactly once" {
         allow_w1.val = true
       }
     },
-    create=req => backend.create(req),
+    create=req => window_with_pending_action(backend, req),
     poll=(_, _) => {
       let i = cursor.val
       cursor.val += 1
@@ -229,12 +255,12 @@ test "MW-5: drive end-to-end acknowledges every polled batch exactly once" {
 }
 
 ///|
-test "MW-6: Pending(t) splits same-batch FIFO, freezes ready windows, retires hidden in-flight voter, and replays tail on refusal" {
+test "MW-6: Pending splits the batch, pauses ready windows and replays input and hide on refusal" {
   let backend = @signal_desktop.HeadlessWindows::new()
   let cancelled : Array[UInt64] = []
   let acks : Array[UInt64] = []
   let group = @signal_desktop.SignalWindowGroup::new(
-    create=req => backend.create(req),
+    create=req => window_with_pending_action(backend, req),
     cancel_quit=t => cancelled.push(t),
   )
   let mut sig_a : @signal_host.SignalHost? = None
@@ -273,7 +299,7 @@ test "MW-6: Pending(t) splits same-batch FIFO, freezes ready windows, retires hi
   group.step_all()
   assert_true(sb.quit_ready())
 
-  // Put window A into Retry so A is unready while B is ready.
+  // A still owes a toolbar callback. B is ready.
   let win_a = backend.window(1U).unwrap()
   let win_b = backend.window(2U).unwrap()
   win_a.set_answer(Retry)
@@ -282,7 +308,7 @@ test "MW-6: Pending(t) splits same-batch FIFO, freezes ready windows, retires hi
     _ => (),
   )
   group.step_all()
-  assert_true(da.phase() is InFlight)
+  assert_false(da.is_in_frame())
   assert_false(sa.quit_ready())
 
   // Same batch: pre-quit B.Appearance -> Quit(7) -> B.Key('k') -> B.Close -> A.Occluded.
@@ -318,13 +344,13 @@ test "MW-6: Pending(t) splits same-batch FIFO, freezes ready windows, retires hi
   db.scene().mark_dirty(@engine.dirty_paint)
   let a_submits_before = win_a.submits()
   let b_submits_before = win_b.submits()
+  win_a.set_answer(Accepted)
   group.step_all()
   assert_eq(win_b.submits(), b_submits_before)
   assert_true(win_a.submits() > a_submits_before)
   assert_true(sb.quit_ready())
 
-  // advance() sees A.Occluded at the tail of the group queue -> retires A's in-flight frame,
-  // runs two-phase vote (A refuses, B still asked), cancels token 7, replays [B.Key, B.Close, A.Occluded].
+  // The vote runs before the queued key, close and hide.
   group.advance()
   assert_eq(cancelled, [7UL])
   assert_eq(group.quit_state(), Idle)
@@ -334,7 +360,7 @@ test "MW-6: Pending(t) splits same-batch FIFO, freezes ready windows, retires hi
   assert_eq(b_text.text(), "k")
   assert_eq(group.ids(), [1U])
   assert_true(da.is_occluded())
-  assert_true(da.phase() is Idle)
+  assert_false(da.is_in_frame())
   group.finish()
 }
 
@@ -360,8 +386,7 @@ test "MW-6: two-phase voting prepares every voter before asking any, never short
       ask_order.push("1:a1=\{actions1.length()}:a2=\{actions2.length()}")
       allow1.val
     })
-    // Window 2 has no on_close: it is never asked, but the quit would close it, so its frame
-    // in flight lands first.
+    // The unguarded window must also finish its submit before the vote.
     m.open(one_text) |> ignore
     let w3 = m.open(() => probe_host(actions=actions2), on_close=() => {
       ask_order.push("3:a1=\{actions1.length()}:a2=\{actions2.length()}")
@@ -373,29 +398,22 @@ test "MW-6: two-phase voting prepares every voter before asking any, never short
   let pk1 = publish_ax_and_pack(sig1.unwrap(), 0x20UL)
   let pk3 = publish_ax_and_pack(sig2.unwrap(), 0x20UL)
 
-  // Put unguarded window 2 into Retry: the vote waits for it.
-  let win2 = backend.window(2U).unwrap()
-  win2.set_answer(Retry)
-  group.dispatch(
-    batch([Events(2U, [Signal(2U, 0UL, ViewportChanged(250, 150, 1.0))])]),
-    _ => (),
-  )
-  group.step_all()
-  assert_false(group.manager().host(2U).unwrap().quit_ready())
+  during_submit(group, 2U, () => {
+    assert_false(group.manager().host(2U).unwrap().quit_ready())
 
-  // Queue AX actions on both guarded windows without stepping, then send Quit(5).
-  // Both prepare_decision calls must run before either ask_close.
-  group.dispatch(
-    batch([
-      AxAction(1U, Press(pk1), rev=0U),
-      AxAction(3U, Press(pk3), rev=0U),
-      Command(AppQuitRequested(5UL)),
-    ]),
-    _ => (),
-  )
-  assert_eq(ask_order, [])
-  assert_eq(group.quit_state(), Pending(5UL))
-  win2.set_answer(Accepted)
+    // Queue AX actions on both guarded windows without stepping, then send Quit(5).
+    // Both prepare_decision calls must run before either ask_close.
+    group.dispatch(
+      batch([
+        AxAction(1U, Press(pk1), rev=0U),
+        AxAction(3U, Press(pk3), rev=0U),
+        Command(AppQuitRequested(5UL)),
+      ]),
+      _ => (),
+    )
+    assert_eq(ask_order, [])
+    assert_eq(group.quit_state(), Pending(5UL))
+  })
   group.step_all()
   group.advance()
   assert_eq(ask_order, ["1:a1=1:a2=1", "3:a1=1:a2=1"])
@@ -425,29 +443,20 @@ test "MW-6: duplicate, same-pending, zero and stale quit tokens follow atomic ow
     cancel_quit=t => cancelled.push(t),
   )
   group.turn(m => m.open(one_text, on_close=() => false) |> ignore)
-  let win1 = backend.window(1U).unwrap()
-  win1.set_answer(Retry)
-  group.dispatch(
-    batch([Events(1U, [Signal(1U, 0UL, ViewportChanged(300, 200, 1.0))])]),
-    _ => (),
-  )
-  group.step_all()
-
-  // Token 0 is ignored; token 10 becomes pending; same token 10 is ignored; token 11 is cancelled.
-  group.dispatch(
-    batch([
-      Command(AppQuitRequested(0UL)),
-      Command(AppQuitRequested(10UL)),
-      Command(AppQuitRequested(10UL)),
-      Command(AppQuitRequested(11UL)),
-    ]),
-    _ => (),
-  )
-  assert_eq(group.quit_state(), Pending(10UL))
-  assert_eq(cancelled, [11UL])
-
-  // Resolve 10 as refused -> last_quit is 10; stale tokens <= 10 are immediately cancelled.
-  win1.set_answer(Accepted)
+  during_submit(group, 1U, () => {
+    // Token 0 is ignored; token 10 becomes pending; same token 10 is ignored; token 11 is cancelled.
+    group.dispatch(
+      batch([
+        Command(AppQuitRequested(0UL)),
+        Command(AppQuitRequested(10UL)),
+        Command(AppQuitRequested(10UL)),
+        Command(AppQuitRequested(11UL)),
+      ]),
+      _ => (),
+    )
+    assert_eq(group.quit_state(), Pending(10UL))
+    assert_eq(cancelled, [11UL])
+  })
   group.step_all()
   group.advance()
   assert_eq(group.quit_state(), Idle)
@@ -474,14 +483,10 @@ test "MW-6: closing the last voting window while Pending accepts and confirms th
     confirm_quit=t => confirmed_a.push(t),
   )
   group_a.turn(m => m.open(one_text, on_close=() => false) |> ignore)
-  backend_a.window(1U).unwrap().set_answer(Retry)
-  group_a.dispatch(
-    batch([Events(1U, [Signal(1U, 0UL, ViewportChanged(200, 200, 1.0))])]),
-    _ => (),
-  )
-  group_a.step_all()
-  group_a.dispatch(batch([Command(AppQuitRequested(20UL))]), _ => ())
-  assert_eq(group_a.quit_state(), Pending(20UL))
+  during_submit(group_a, 1U, () => {
+    group_a.dispatch(batch([Command(AppQuitRequested(20UL))]), _ => ())
+    assert_eq(group_a.quit_state(), Pending(20UL))
+  })
 
   group_a.turn(m => assert_true(m.close(1U)))
   group_a.flush()
@@ -503,14 +508,10 @@ test "MW-6: closing the last voting window while Pending accepts and confirms th
     m.open(one_text) |> ignore
     m.open(one_text, on_close=() => false) |> ignore
   })
-  backend_b.window(2U).unwrap().set_answer(Retry)
-  group_b.dispatch(
-    batch([Events(2U, [Signal(2U, 0UL, ViewportChanged(200, 200, 1.0))])]),
-    _ => (),
-  )
-  group_b.step_all()
-  group_b.dispatch(batch([Command(AppQuitRequested(21UL))]), _ => ())
-  assert_eq(group_b.quit_state(), Pending(21UL))
+  during_submit(group_b, 2U, () => {
+    group_b.dispatch(batch([Command(AppQuitRequested(21UL))]), _ => ())
+    assert_eq(group_b.quit_state(), Pending(21UL))
+  })
 
   group_b.turn(m => assert_true(m.close(2U)))
   group_b.flush()
@@ -567,14 +568,10 @@ test "MW-6: manager.request_quit closes without asking on_close in Idle and acce
     })
     |> ignore
   })
-  backend2.window(1U).unwrap().set_answer(Retry)
-  group2.dispatch(
-    batch([Events(1U, [Signal(1U, 0UL, ViewportChanged(240, 180, 1.0))])]),
-    _ => (),
-  )
-  group2.step_all()
-  group2.dispatch(batch([Command(AppQuitRequested(33UL))]), _ => ())
-  assert_eq(group2.quit_state(), Pending(33UL))
+  during_submit(group2, 1U, () => {
+    group2.dispatch(batch([Command(AppQuitRequested(33UL))]), _ => ())
+    assert_eq(group2.quit_state(), Pending(33UL))
+  })
 
   group2.turn(m => {
     assert_eq(m.quit_state(), Pending(33UL))
@@ -603,7 +600,7 @@ test "MW-6: error path while Pending cancels the token and teardown follows ack 
         |> ignore
         backend_err.window(1U).unwrap().set_answer(Retry)
       },
-      create=req => backend_err.create(req),
+      create=req => window_with_pending_action(backend_err, req),
       poll=(_, _) => {
         poll_count.val += 1
         if poll_count.val == 1 {

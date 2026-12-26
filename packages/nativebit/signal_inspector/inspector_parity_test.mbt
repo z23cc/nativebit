@@ -5,17 +5,12 @@ fn insp_parity_frame(
   res : @engine.SubmitResult,
 ) -> @signal.FrameOutcome {
   d.set_frame_time_ns(t)
-  let out = d.begin_frame_ext(
-    300.0,
-    200.0,
-    1.0,
-    @nb.Color::rgb(0, 0, 0),
+  d.frame_ext(
     @engine.DeterministicMetricsShaper::new(),
+    viewport_w=300.0,
+    viewport_h=200.0,
+    submit=_ => res,
   )
-  if out is Staged(_) {
-    d.on_submit_result_ext(res)
-  }
-  out
 }
 
 ///|
@@ -138,8 +133,7 @@ test "inspector_parity: pending effect & spring-only Retry mark stale with uncha
   assert_eq(s_retry.accepted_frame_id, f2)
   assert_true(s_retry.stale)
 
-  // Resolving held packet as Accepted freezes new frame and clears stale.
-  d.on_submit_result_ext(Accepted)
+  assert_true(insp_parity_frame(d, 41_000_000UL, Accepted) is Staged(Accepted))
   let f3 = d.scene().accepted_frame_id()
   assert_true(f3 > f2)
   assert_eq(insp.token(), (f3, false))

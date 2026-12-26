@@ -123,17 +123,13 @@ test "scroll clamps after layout, preserves x and reports ordered results once t
     )
   }
   let shaper = @engine.DeterministicMetricsShaper::new()
-  let color = @nb.Color::rgb(0, 0, 0)
-  assert_true(driver.begin_frame(900.0, 600.0, 1.0, color, shaper) is Staged(_))
+  assert_true(driver.frame(shaper, submit=_ => Retry) is Staged(Retry))
   assert_eq(scene.scroll_offset_d(scroll.id()), Some((0.0, 100.0)))
   assert_eq(results.length(), 0)
-  driver.on_submit_result(Retry)
-  assert_true(
-    driver.begin_frame(900.0, 600.0, 1.0, color, shaper) is HeldForRetry,
-  )
   assert_eq(copied, ["once"])
-  assert_eq(results.length(), 0)
-  driver.on_submit_result(Accepted)
+  assert_true(driver.frame(shaper) is Staged(Accepted))
+  assert_eq(results.length(), 4)
+  assert_eq(copied, ["once"])
   scene.set_scroll_offset_d(scroll.id(), 15.0, 100.0)
   assert_true(
     work.scroll_to(scope, 11UL, 40.0, result => results.push((11UL, result))),

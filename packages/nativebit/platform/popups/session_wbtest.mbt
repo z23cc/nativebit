@@ -48,42 +48,47 @@ test "only a failed popup stage moves the menu back inside the owner" {
       finish: n => finishes.push(n),
     }
     let shaper = @engine.DeterministicMetricsShaper::new()
-    fn stage() -> @engine.DecodedPacket raise {
-      assert_true(
-        d.begin_frame(140.0, 100.0, 1.0, @nb.Color::transparent(), shaper)
-        is Staged(_),
+    let mut popups = []
+    let mut submitted = None
+    fn stage(answer : @engine.SubmitResult) -> @signal.FrameOutcome {
+      d.frame(
+        shaper,
+        viewport_w=140.0,
+        viewport_h=100.0,
+        clear_color=@nb.Color::transparent(),
+        submit=bytes => {
+          submitted = Some(bytes)
+          popups = scene.popup_packets().copy()
+          session.submit(() => answer)
+        },
       )
-      @engine.decode_packet(d.staged_packet().unwrap())
     }
-    assert_true(stage().quads.is_empty())
-    let packet = scene.popup_packets()[0]
+    let result = stage(Retry)
+    assert_true(@engine.decode_packet(submitted.unwrap()).quads.is_empty())
+    let packet = popups[0]
     assert_eq(@engine.decode_packet(packet.base).header.scale_factor, 2.0)
     assert_eq(packet.map.point(200.0, 40.0), (200.0F, 40.0F))
-    let result = session.submit(() => Retry)
     if staging_ok {
-      assert_true(result is Retry)
-      d.on_submit_result(result)
+      assert_true(result is Staged(Retry))
       assert_true(finishes.is_empty())
-      assert_true(session.submit(() => Accepted) is Accepted)
-      d.on_submit_result(Accepted)
+      assert_true(stage(Accepted) is Staged(Accepted))
       assert_true(finishes == [1])
       assert_true(session.shown[0].id == packet.id)
       assert_true(session.shown[0].bounds == packet.bounds)
-      assert_true(session.submit(() => NeedReshape) is NeedReshape)
+      scene.mark_dirty(@engine.dirty_paint)
+      assert_true(stage(NeedReshape) is Staged(NeedReshape))
       assert_true(finishes == [1])
       assert_true(session.failed.is_empty())
       continue
     }
-    assert_true(result is NeedFull)
-    d.on_submit_result(result)
+    assert_true(result is Staged(NeedFull))
     assert_true(finishes == [0])
-    let inline = stage()
-    assert_true(scene.popup_packets().is_empty())
+    assert_true(stage(Accepted) is Staged(Accepted))
+    let inline = @engine.decode_packet(submitted.unwrap())
+    assert_true(popups.is_empty())
     assert_eq(inline.quads.length(), 1)
     let q = inline.quads[0]
     assert_true(q.x >= 0.0 && q.x + q.w <= 140.0)
-    assert_true(session.submit(() => Accepted) is Accepted)
-    d.on_submit_result(Accepted)
     assert_true(finishes == [0])
     assert_true(scene.is_valid(packet.id))
   }

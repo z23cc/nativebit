@@ -63,7 +63,7 @@ test "close, toolbar and quit see preceding TextBuffer edits in the same batch" 
 }
 
 ///|
-test "Retry defers close and preserves the rest of its Events only on refusal" {
+test "a close during submit preserves trailing input only on refusal" {
   for allow in [true, false] {
     let seen = []
     let (desktop, win, field, first, _) = mac_two_fields(on_close=buf => {
@@ -74,25 +74,26 @@ test "Retry defers close and preserves the rest of its Events only on refusal" {
     let shaper = @engine.DeterministicMetricsShaper::new()
     win.answer = Retry
     desktop.handle_events([Signal(1U, 0UL, ViewportChanged(320, 500, 1.0))])
-    assert_eq(desktop.step(shaper), 1)
-    desktop.process(
-      ax_batch([
-        Events(1U, [
-          typed(session, 1UL, "a"),
-          Signal(1U, 0UL, CloseRequested),
-          typed(session, 2UL, "b"),
+    retry_with_input(desktop, win.during, shaper, () => {
+      desktop.process(
+        ax_batch([
+          Events(1U, [
+            typed(session, 1UL, "a"),
+            Signal(1U, 0UL, CloseRequested),
+            typed(session, 2UL, "b"),
+          ]),
         ]),
-      ]),
-    )
-    |> ignore
-    assert_eq(seen, [])
-    assert_false(desktop.exit_requested())
-    assert_true(desktop.needs_frame())
-    assert_eq(desktop.step(shaper), 1)
-    assert_eq(seen, [])
-    assert_eq(field.text(), "")
-    win.answer = Accepted
-    assert_eq(desktop.step(shaper), 0)
+      )
+      |> ignore
+      assert_eq(seen, [])
+      assert_false(desktop.exit_requested())
+      assert_eq(field.text(), "")
+    })
+    if !allow {
+      assert_true(desktop.needs_frame())
+      win.answer = Accepted
+      assert_eq(desktop.step(shaper), 0)
+    }
     assert_eq(seen, ["a"])
     assert_eq(desktop.exit_requested(), allow)
     assert_eq(field.text(), if allow { "a" } else { "ab" })
@@ -111,23 +112,25 @@ test "Retry keeps toolbar actions in order between earlier and later input batch
   let shaper = @engine.DeterministicMetricsShaper::new()
   win.answer = Retry
   desktop.handle_events([Signal(1U, 0UL, ViewportChanged(320, 500, 1.0))])
-  assert_eq(desktop.step(shaper), 1)
-  desktop.process(
-    ax_batch([
-      Events(1U, [typed(session, 1UL, "a")]),
-      Command(ToolbarAction(1U, 2U)),
-    ]),
-  )
-  |> ignore
-  desktop.process(
-    ax_batch([
-      Events(1U, [typed(session, 2UL, "b")]),
-      Command(ToolbarAction(1U, 3U)),
-    ]),
-  )
-  |> ignore
-  assert_eq(seen, [])
-  assert_eq(field.text(), "")
+  retry_with_input(desktop, win.during, shaper, () => {
+    desktop.process(
+      ax_batch([
+        Events(1U, [typed(session, 1UL, "a")]),
+        Command(ToolbarAction(1U, 2U)),
+      ]),
+    )
+    |> ignore
+    desktop.process(
+      ax_batch([
+        Events(1U, [typed(session, 2UL, "b")]),
+        Command(ToolbarAction(1U, 3U)),
+      ]),
+    )
+    |> ignore
+    assert_eq(seen, [])
+    assert_eq(field.text(), "")
+  })
+  assert_eq(seen, [(2U, "a"), (3U, "ab")])
   win.answer = Accepted
   assert_eq(desktop.step(shaper), 0)
   assert_eq(seen, [(2U, "a"), (3U, "ab")])
@@ -135,7 +138,7 @@ test "Retry keeps toolbar actions in order between earlier and later input batch
 }
 
 ///|
-test "a refused quit behind Retry is cancelled only after acceptance" {
+test "a refused quit during submit is cancelled once on return from Retry" {
   let cancelled = []
   let mut asks = 0
   let (desktop, win, _) = list_host(
@@ -147,10 +150,13 @@ test "a refused quit behind Retry is cancelled only after acceptance" {
   )
   let shaper = @engine.DeterministicMetricsShaper::new()
   win.answer = Retry
-  assert_eq(desktop.step(shaper), 1)
-  desktop.process(ax_batch([Command(AppQuitRequested(61UL))])) |> ignore
-  assert_eq(asks, 0)
-  assert_eq(cancelled, [])
+  retry_with_input(desktop, win.during, shaper, () => {
+    desktop.process(ax_batch([Command(AppQuitRequested(61UL))])) |> ignore
+    assert_eq(asks, 0)
+    assert_eq(cancelled, [])
+  })
+  assert_eq(asks, 1)
+  assert_eq(cancelled, [61UL])
   assert_true(desktop.needs_frame())
   win.answer = Accepted
   assert_eq(desktop.step(shaper), 0)
@@ -171,10 +177,19 @@ test "shutdown cancels a queued quit or retains its token without a cancel callb
     } else {
       None
     }
-    let (desktop, win, _) = list_host(on_close=() => true, cancel_quit?=cancel)
-    win.answer = Retry
-    assert_eq(desktop.step(@engine.DeterministicMetricsShaper::new()), 1)
-    desktop.process(ax_batch([Command(AppQuitRequested(71UL))])) |> ignore
+    let (desktop, _, _) = list_host(on_close=() => true, cancel_quit?=cancel)
+    let shaper = @engine.DeterministicMetricsShaper::new()
+    assert_eq(desktop.step(shaper), 0)
+    let driver = desktop.host().driver()
+    driver.scene().mark_dirty(@engine.dirty_paint)
+    assert_true(
+      driver.frame_ext(shaper, submit=_ => {
+        desktop.process(ax_batch([Command(AppQuitRequested(71UL))])) |> ignore
+        Retry
+      })
+      is Staged(Retry),
+    )
+    assert_false(desktop.quit_ready())
     assert_eq(cancelled, [])
     assert_eq(desktop.quit_token(), 0UL)
     assert_false(desktop.exit_requested())
@@ -216,13 +231,11 @@ fn check_hidden_decision(order : HiddenDecision) -> Unit raise {
   match order {
     CloseApart => {
       desktop.handle_events([hide])
-      // Hiding immediately retired the in-flight Retry without faking Accepted.
-      assert_false(driver.graph().is_write_gate_closed())
-      assert_true(driver.staged_packet() is None)
+      assert_false(driver.is_in_frame())
+      assert_true(desktop.quit_ready())
       assert_eq(driver.accepted_frames(), accepted_before)
       assert_true(driver.is_occluded())
       desktop.handle_events([Signal(1U, 0UL, CloseRequested)])
-      // Gate is already open, so close settles immediately while still hidden.
       assert_eq(seen, [""])
       assert_true(desktop.exit_requested())
       assert_eq(win.submits, submits)
@@ -242,10 +255,9 @@ fn check_hidden_decision(order : HiddenDecision) -> Unit raise {
       )
       |> ignore
   }
-  // In every order, hiding retired the in-flight frame so the decision settled
-  // at once without waiting for exposure or sending a hidden packet.
-  assert_false(driver.graph().is_write_gate_closed())
-  assert_true(driver.staged_packet() is None)
+  // A hidden window can decide without another submit.
+  assert_false(driver.is_in_frame())
+  assert_true(desktop.quit_ready())
   assert_eq(driver.accepted_frames(), accepted_before)
   assert_eq(seen, [""])
   assert_true(desktop.exit_requested())
@@ -258,7 +270,7 @@ fn check_hidden_decision(order : HiddenDecision) -> Unit raise {
 }
 
 ///|
-test "a close behind Retry in a hidden window settles once hide retires the frame" {
+test "a hidden window decides close immediately after Retry" {
   check_hidden_decision(CloseApart)
 }
 
@@ -308,28 +320,26 @@ test "Retry + CloseRequested then WindowOccluded settles close with preceding in
       let shaper = @engine.DeterministicMetricsShaper::new()
       win.answer = Retry
       desktop.handle_events([Signal(1U, 0UL, ViewportChanged(320, 500, 1.0))])
-      assert_eq(desktop.step(shaper), 1)
-      assert_true(driver.phase() is InFlight)
-
-      desktop.handle_events([typed(session, 1UL, "a")])
-      assert_eq(field.text(), "")
-      if same_batch {
-        desktop.handle_events([
-          Signal(1U, 0UL, CloseRequested),
-          Signal(1U, 0UL, WindowOccluded),
-        ])
-      } else {
-        desktop.handle_events([Signal(1U, 0UL, CloseRequested)])
+      retry_with_input(desktop, win.during, shaper, () => {
+        assert_true(driver.is_in_frame())
+        desktop.handle_events([typed(session, 1UL, "a")])
+        assert_eq(field.text(), "")
+        if same_batch {
+          desktop.handle_events([
+            Signal(1U, 0UL, CloseRequested),
+            Signal(1U, 0UL, WindowOccluded),
+          ])
+        } else {
+          desktop.handle_events([Signal(1U, 0UL, CloseRequested)])
+          assert_eq(seen, [])
+          assert_true(driver.is_in_frame())
+          desktop.handle_events([Signal(1U, 0UL, WindowOccluded)])
+        }
         assert_eq(seen, [])
-        assert_true(driver.phase() is InFlight)
-        desktop.handle_events([Signal(1U, 0UL, WindowOccluded)])
-      }
-
-      // Decision settled immediately, saw input 'a' landed and window still visible (not occluded yet).
+      })
       assert_eq(seen, [("a", false)])
       assert_eq(field.text(), "a")
-      assert_true(driver.phase() is Idle)
-      assert_false(driver.graph().is_write_gate_closed())
+      assert_false(driver.is_in_frame())
       assert_eq(desktop.exit_requested(), allow)
       // When close was refused, the trailing WindowOccluded applied normally afterwards,
       // and subsequent steps while hidden never stall with SubmitStalled.
@@ -366,18 +376,19 @@ test "Retry + AppQuitRequested then WindowOccluded settles quit with preceding i
     let shaper = @engine.DeterministicMetricsShaper::new()
     win.answer = Retry
     desktop.handle_events([Signal(1U, 0UL, ViewportChanged(320, 500, 1.0))])
-    assert_eq(desktop.step(shaper), 1)
-    assert_true(driver.phase() is InFlight)
+    retry_with_input(desktop, win.during, shaper, () => {
+      assert_true(driver.is_in_frame())
 
-    desktop.handle_events([typed(session, 1UL, "q")])
-    desktop.process(ax_batch([Command(AppQuitRequested(77UL))])) |> ignore
-    assert_eq(seen, [])
-    assert_true(driver.phase() is InFlight)
+      desktop.handle_events([typed(session, 1UL, "q")])
+      desktop.process(ax_batch([Command(AppQuitRequested(77UL))])) |> ignore
+      assert_eq(seen, [])
+      assert_true(driver.is_in_frame())
 
-    desktop.handle_events([Signal(1U, 0UL, WindowOccluded)])
+      desktop.handle_events([Signal(1U, 0UL, WindowOccluded)])
+    })
     assert_eq(seen, [("q", false)])
     assert_eq(field.text(), "q")
-    assert_true(driver.phase() is Idle)
+    assert_false(driver.is_in_frame())
     assert_eq(desktop.exit_requested(), allow)
     assert_eq(desktop.quit_token(), if allow { 77UL } else { 0UL })
     assert_false(desktop.needs_frame())
@@ -410,18 +421,19 @@ test "Retry + ToolbarAction then WindowOccluded settles toolbar with preceding i
   let shaper = @engine.DeterministicMetricsShaper::new()
   win.answer = Retry
   desktop.handle_events([Signal(1U, 0UL, ViewportChanged(320, 500, 1.0))])
-  assert_eq(desktop.step(shaper), 1)
-  assert_true(driver.phase() is InFlight)
+  retry_with_input(desktop, win.during, shaper, () => {
+    assert_true(driver.is_in_frame())
 
-  desktop.handle_events([typed(session, 1UL, "t")])
-  desktop.process(ax_batch([Command(ToolbarAction(1U, 9U))])) |> ignore
-  assert_eq(seen, [])
-  assert_true(driver.phase() is InFlight)
+    desktop.handle_events([typed(session, 1UL, "t")])
+    desktop.process(ax_batch([Command(ToolbarAction(1U, 9U))])) |> ignore
+    assert_eq(seen, [])
+    assert_true(driver.is_in_frame())
 
-  desktop.handle_events([Signal(1U, 0UL, WindowOccluded)])
+    desktop.handle_events([Signal(1U, 0UL, WindowOccluded)])
+  })
   assert_eq(seen, [(9U, "t", false)])
   assert_eq(field.text(), "t")
-  assert_true(driver.phase() is Idle)
+  assert_false(driver.is_in_frame())
   assert_true(driver.is_occluded())
   let submits_after = win.submits
   for _ in 0..<125 {
@@ -433,7 +445,7 @@ test "Retry + ToolbarAction then WindowOccluded settles toolbar with preceding i
 }
 
 ///|
-test "Retry + waiting decision followed by WindowOccluded then WindowExposed does not retire" {
+test "a decision during submit precedes a hide and show and leaves the window exposed" {
   for kind in [0, 1, 2] {
     let closes : Array[(String, Bool)] = []
     let toolbars : Array[(UInt32, String, Bool)] = []
@@ -453,39 +465,36 @@ test "Retry + waiting decision followed by WindowOccluded then WindowExposed doe
     let shaper = @engine.DeterministicMetricsShaper::new()
     win.answer = Retry
     desktop.handle_events([Signal(1U, 0UL, ViewportChanged(320, 500, 1.0))])
-    assert_eq(desktop.step(shaper), 1)
-    assert_true(driver.phase() is InFlight)
-
-    // Queue preceding input, the waiting decision, then Occluded followed by Exposed.
-    let items : Array[@host.DispatchItem] = [
-      Events(1U, [typed(session, 1UL, "x")]),
-    ]
-    if kind == 0 {
-      items.push(Events(1U, [Signal(1U, 0UL, CloseRequested)]))
-    } else if kind == 1 {
-      items.push(Command(AppQuitRequested(88UL)))
-    } else {
-      items.push(Command(ToolbarAction(1U, 5U)))
-    }
-    items.push(
-      Events(1U, [
-        Signal(1U, 0UL, WindowOccluded),
-        Signal(1U, 0UL, WindowExposed),
-      ]),
-    )
-    desktop.process(ax_batch(items)) |> ignore
-
-    // Last visibility signal is WindowExposed: must NOT retire in-flight frame.
-    assert_true(driver.phase() is InFlight)
+    retry_with_input(desktop, win.during, shaper, () => {
+      assert_true(driver.is_in_frame())
+      // Queue preceding input, the waiting decision, then Occluded followed by Exposed.
+      let items : Array[@host.DispatchItem] = [
+        Events(1U, [typed(session, 1UL, "x")]),
+      ]
+      if kind == 0 {
+        items.push(Events(1U, [Signal(1U, 0UL, CloseRequested)]))
+      } else if kind == 1 {
+        items.push(Command(AppQuitRequested(88UL)))
+      } else {
+        items.push(Command(ToolbarAction(1U, 5U)))
+      }
+      items.push(
+        Events(1U, [
+          Signal(1U, 0UL, WindowOccluded),
+          Signal(1U, 0UL, WindowExposed),
+        ]),
+      )
+      desktop.process(ax_batch(items)) |> ignore
+      assert_false(driver.is_occluded())
+      assert_eq(field.text(), "")
+      assert_eq(closes, [])
+      assert_eq(toolbars, [])
+    })
     assert_false(driver.is_occluded())
-    assert_eq(field.text(), "")
-    assert_eq(closes, [])
-    assert_eq(toolbars, [])
-
-    // Once the frame is accepted, the decision settles normally with input landed.
+    assert_eq(field.text(), "x")
     win.answer = Accepted
     assert_eq(desktop.step(shaper), 0)
-    assert_true(driver.phase() is Idle)
+    assert_false(driver.is_in_frame())
     assert_false(driver.is_occluded())
     assert_eq(field.text(), "x")
     if kind == 2 {

@@ -461,12 +461,12 @@ test "a hit queued before its keymap was hidden stays dropped once it is shown a
   assert_eq(host.nb_rt_set_visible(box, 0), @runtime_abi.OK)
   assert_true(
     host.flush(@engine.DeterministicMetricsShaper::new())
-    is Frame(_, Some(Accepted)),
+    is Frame(Staged(Accepted)),
   )
   assert_eq(host.nb_rt_set_visible(box, 1), @runtime_abi.OK)
   assert_true(
     host.flush(@engine.DeterministicMetricsShaper::new())
-    is Frame(_, Some(Accepted)),
+    is Frame(Staged(Accepted)),
   )
   assert_eq(host.dispatch_pending(), 0)
   assert_eq(host.stale_drops(), 2)

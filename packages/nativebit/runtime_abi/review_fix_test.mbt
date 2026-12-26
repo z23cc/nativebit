@@ -125,7 +125,7 @@ test "a backend that dropped the secret clears the widget and reports false" {
   )
   assert_true(field > 0)
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   let driver = host.driver()
   click_child(host, 0)
   assert_eq(driver.push_key(@signal.KeyInput::text("pw")), L1)
@@ -244,7 +244,7 @@ test "identical status reads still reload a changed backend field" {
     0,
   )
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   let scene = host.driver().scene()
   let title = scene.children_ids(scene.root_id())[0]
   assert_eq(scene.text_of(title).unwrap().0, "seed")
@@ -253,7 +253,7 @@ test "identical status reads still reload a changed backend field" {
   assert_eq(host.nb_rt_form_status_json(form), plain)
   // Prevent flush's own sync from reloading the field and hiding a missed read.
   forms.report = { ..forms.report, dirty: true, }
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   assert_eq(scene.text_of(title).unwrap().0, "refreshed")
 }
 
@@ -282,7 +282,7 @@ test "a clean draft reloads text and check fields from the backend" {
     0,
   )
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   let driver = host.driver()
   let scene = driver.scene()
   let title = scene.children_ids(scene.root_id())[0]
@@ -291,7 +291,7 @@ test "a clean draft reloads text and check fields from the backend" {
   forms.backend["/title"] = "server"
   forms.backend["/done"] = "true"
   assert_eq(host.drain(0), 0)
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   assert_eq(scene.text_of(title).unwrap().0, "server")
   let checked = scene.text_of(done).unwrap().0
   // An edit typed but not yet forwarded is the user's: no reload over it.
@@ -301,7 +301,7 @@ test "a clean draft reloads text and check fields from the backend" {
   forms.backend["/title"] = "other"
   forms.backend["/done"] = "false"
   host.sync_forms()
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   assert_eq(scene.text_of(title).unwrap().0, "server!")
   assert_true(scene.text_of(done).unwrap().0 != checked)
   // Once forwarded, the backend holds it.
@@ -327,7 +327,7 @@ test "reloading a composing field discards the composition and its session" {
     0,
   )
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   let driver = host.driver()
   click_child(host, 0)
   let s = driver.ime_session()
@@ -338,7 +338,7 @@ test "reloading a composing field discards the composition and its session" {
   assert_eq(host.dispatch_pending(), 0)
   assert_eq(host.take_platform_actions(), [DiscardIme(s)])
   assert_false(driver.push_ime_commit("你", session=s))
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   let scene = driver.scene()
   assert_eq(
     scene.text_of(scene.children_ids(scene.root_id())[0]).unwrap().0,
@@ -368,7 +368,7 @@ test "an action node is focusable and a hidden field drops focus input" {
   )
   assert_true(field > 0)
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   let driver = host.driver()
   let scene = driver.scene()
   let save = scene.find_by_key(7UL)
@@ -392,9 +392,7 @@ test "an action node is focusable and a hidden field drops focus input" {
 }
 
 ///|
-/// P1-7: while a Retry holds the frame nothing reaches the bundle, and a
-/// failed dispatch is reported, not swallowed.
-test "dispatch and drain wait for a held frame and report bundle errors" {
+test "dispatch and drain reject submit reentrancy and report bundle errors after Retry" {
   let (host, bundle) = fixture()
   bundle.on_dispatch = (_, name, _) => if name == "bad" { -3 } else { 0 }
   assert_eq(host.load(bundle, task_templates), 0)
@@ -406,21 +404,31 @@ test "dispatch and drain wait for a held frame and report bundle errors" {
   assert_true(host.nb_rt_register_action(scope, good, "good") > 0)
   assert_true(host.nb_rt_register_action(scope, bad, "bad") > 0)
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   let driver = host.driver()
   let scene = driver.scene()
   let rg = scene.abs_rect(scene.find_by_key(7UL)).unwrap()
   let rb = scene.abs_rect(scene.find_by_key(8UL)).unwrap()
   click_at(driver, rg.x + 1.0, rg.y + 1.0)
   assert_eq(host.nb_rt_set_text(good, "Good!"), 0)
-  assert_true(host.flush(shaper, submit=_ => Retry) is Frame(_, Some(Retry)))
-  let calls = host.bundle_calls()
-  assert_eq(host.dispatch_pending(), 0)
-  assert_eq(host.drain(4), 0)
-  assert_eq(host.bundle_calls(), calls)
+  let attempts = []
+  assert_true(
+    host.flush(shaper, submit=_ => {
+      let calls = host.bundle_calls()
+      attempts.push(
+        (host.dispatch_pending(), host.drain(4), host.bundle_calls() - calls),
+      )
+      Retry
+    })
+    is Frame(Staged(Retry)),
+  )
+  assert_eq(attempts, [
+    (@runtime_abi.ERR_REENTRANCY, @runtime_abi.ERR_REENTRANCY, 0),
+  ])
   assert_true(host.needs_frame())
-  assert_true(host.flush(shaper) is Frame(_, Some(Accepted)))
   assert_eq(host.dispatch_pending(), 1)
+  assert_eq(host.dispatch_pending(), 0)
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   click_at(driver, rb.x + 1.0, rb.y + 1.0)
   click_at(driver, rg.x + 1.0, rg.y + 1.0)
   assert_eq(host.dispatch_pending(), -3)
@@ -450,10 +458,10 @@ test "an action registered from an outer scope on an inner node is refused" {
     let c = host.nb_rt_scope_child(scope)
     let n = host.nb_rt_create_text(c, root, 40 + i, 0, "row", 0)
     assert_true(host.nb_rt_register_action(c, n, "go") > 0)
-    assert_true(host.flush(shaper) is Frame(_, Some(Accepted)))
+    assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
     assert_eq(host.nb_rt_scope_dispose(c), 0)
   }
   assert_eq(host.live_handles(), baseline)
-  assert_true(host.flush(shaper) is Frame(_, Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   assert_eq(host.driver().accepted_action_count(), 0)
 }

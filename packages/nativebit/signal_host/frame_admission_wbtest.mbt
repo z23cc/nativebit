@@ -15,16 +15,16 @@ fn check_hidden_packet(retry~ : Bool) -> Unit raise {
   let accepted_before = driver.accepted_frames()
   let staged_before = driver.staged_frames()
   mac.handle_events([Signal(1U, 0UL, WindowOccluded)])
-  // Hiding retires any in-flight frame without a fake Accepted.
-  assert_false(driver.graph().is_write_gate_closed())
+  assert_false(driver.is_in_frame())
   assert_eq(driver.accepted_frames(), accepted_before)
   if retry {
-    assert_true(driver.staged_packet() is None)
+    assert_eq(mac.last_unaccepted(), Some(Retry))
+    assert_eq(driver.staged_frames(), accepted_before + 1)
   }
   let needed = mac.needs_frame()
   let code = mac.step(shaper)
   assert_eq((needed, code, win.submits), (false, -2, submits))
-  assert_false(driver.graph().is_write_gate_closed())
+  assert_false(driver.is_in_frame())
   assert_true(!mac.needs_frame())
   mac.handle_events([Signal(1U, 0UL, WindowExposed)])
   assert_true(mac.needs_frame())
@@ -32,7 +32,7 @@ fn check_hidden_packet(retry~ : Bool) -> Unit raise {
   assert_eq(win.submits, submits + 1)
   assert_eq(driver.staged_frames(), staged_before + 1)
   assert_eq(driver.accepted_frames(), accepted_before + 1)
-  assert_true(!driver.graph().is_write_gate_closed())
+  assert_false(driver.is_in_frame())
 }
 
 ///|
@@ -41,7 +41,7 @@ test "I2: hidden dirty scene waits for exposure without waking the host" {
 }
 
 ///|
-test "I2: hidden Retry retires in flight and restages on exposure without waking while hidden" {
+test "I2: after Retry a hidden window waits for exposure before restaging" {
   check_hidden_packet(retry=true)
 }
 
@@ -58,7 +58,7 @@ fn check_paused_work(occluded~ : Bool) -> Unit raise {
     win.answer = Accepted
   }
   let driver = host.driver()
-  assert_true(!driver.graph().is_write_gate_closed())
+  assert_false(driver.is_in_frame())
   let scope = driver.root_scope()
   let work = @signal_work.FrameWork::install(driver).unwrap()
   let mut ticks = 0
@@ -184,7 +184,7 @@ test "on_frame polls once per active step and otherwise leaves the host idle" {
 }
 
 ///|
-test "on_frame skips every Retry resend until the gate reopens" {
+test "on_frame runs once for each fresh attempt after Retry" {
   let (desktop, win, host) = list_host()
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_eq(desktop.step(shaper), 0)
@@ -196,15 +196,15 @@ test "on_frame skips every Retry resend until the gate reopens" {
   win.answer = Retry
   assert_eq(desktop.step(shaper), 1)
   assert_eq(polls, 1)
-  assert_true(d.graph().is_write_gate_closed())
+  assert_false(d.is_in_frame())
   assert_eq(desktop.step(shaper), 1)
-  assert_eq(polls, 1)
+  assert_eq(polls, 2)
   win.answer = Accepted
   assert_eq(desktop.step(shaper), 0)
-  assert_false(d.graph().is_write_gate_closed())
-  assert_eq(polls, 1)
+  assert_false(d.is_in_frame())
+  assert_eq(polls, 3)
   desktop.step(shaper) |> ignore
-  assert_eq(polls, 2)
+  assert_eq(polls, 4)
   assert_eq(desktop.shutdown(), 0)
 }
 

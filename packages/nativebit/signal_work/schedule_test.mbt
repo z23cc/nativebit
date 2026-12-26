@@ -1,5 +1,5 @@
 ///|
-test "frame task advances once even through Retry and pauses when occluded" {
+test "frame task advances once per frame across Retry and pauses when occluded" {
   let (driver, work) = work_fixture()
   let scope = driver.root_scope().child()
   let shaper = @engine.DeterministicMetricsShaper::new()
@@ -14,21 +14,20 @@ test "frame task advances once even through Retry and pauses when occluded" {
   )
   assert_true(driver.needs_frame())
   let color = @nb.Color::rgb(0, 0, 0)
-  assert_true(driver.begin_frame(900.0, 600.0, 1.0, color, shaper) is Staged(_))
-  driver.on_submit_result(Retry)
   assert_true(
-    driver.begin_frame(900.0, 600.0, 1.0, color, shaper) is HeldForRetry,
+    driver.frame(shaper, clear_color=color, submit=_ => Retry) is Staged(Retry),
   )
   assert_eq(remaining, 2)
-  driver.on_submit_result(Accepted)
+  assert_true(driver.frame(shaper) is Staged(Accepted))
+  assert_eq(remaining, 1)
   driver.set_occluded(true)
   assert_false(driver.needs_frame())
   driver.frame(shaper) |> ignore
-  assert_eq(remaining, 2)
+  assert_eq(remaining, 1)
   driver.set_occluded(false)
   assert_true(driver.needs_frame())
   driver.frame(shaper) |> ignore
-  assert_eq(remaining, 1)
+  assert_eq(remaining, 0)
   scope.dispose()
   assert_false(driver.needs_frame())
 }
@@ -99,20 +98,16 @@ test "stream disposal ends the batch before task polls and frame steps" {
 }
 
 ///|
-test "closing a held root drops work and retires deferred node cleanup on settlement" {
+test "closing the root after Retry drops work and removes the root" {
   let (driver, work) = work_fixture()
   let scope = driver.root_scope()
   let shaper = @engine.DeterministicMetricsShaper::new()
-  let color = @nb.Color::rgb(0, 0, 0)
-  assert_true(driver.begin_frame(900.0, 600.0, 1.0, color, shaper) is Staged(_))
+  assert_true(driver.frame(shaper, submit=_ => Retry) is Staged(Retry))
   let pending = []
   assert_true(work.copy(scope, "closed", result => pending.push(result)))
   scope.dispose()
-  assert_true(driver.graph().deferred_cleanups() > 0)
-  driver.on_submit_result(Accepted)
-  assert_true(driver.needs_frame())
+  assert_false(driver.needs_frame())
   assert_true(driver.frame(shaper) is NoRoot)
-  assert_eq(driver.graph().deferred_cleanups(), 0)
   assert_eq(pending.length(), 0)
   assert_false(driver.needs_frame())
 }

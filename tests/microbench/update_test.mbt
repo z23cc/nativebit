@@ -68,3 +68,33 @@ test "A3 single-point update on 1000 text nodes" {
   report("Signal", frames)
   report("Propagation", propagation)
 }
+
+///|
+test "one visible cell changes without full layout, focus walk or hit rebuild" {
+  for extended in [false, true] {
+    let (d, value, cell, frame, ext) = visible_cell_fixture(extended)
+    let scene = d.scene()
+    assert_true(scene.has_layer_stack())
+    let (w, h) = d.viewport()
+    let rect = scene.presented_rect(cell.id()).unwrap()
+    assert_true(rect.intersect(@nb.Rect::new(0, 0, w, h)) is Some(_))
+    let layouts = scene.layout_count()
+    let work = scene.tree_work()
+    let builds = scene.accepted_hits_rebuilds()
+    let before = d.accepted_frames()
+    for i in 1..<=3 {
+      value.set(i)
+      assert_true(frame() is Staged(Accepted))
+      assert_eq(d.accepted_frames(), before + i)
+      assert_eq(scene.text_of(cell.id()).unwrap().0, "v \{i}")
+      assert_eq(scene.presented_rect(cell.id()), Some(rect))
+      assert_eq(scene.layout_count(), layouts)
+      assert_eq(scene.tree_work(), work)
+      assert_eq(scene.accepted_hits_rebuilds(), builds)
+      if ext is Some(hook) {
+        assert_eq(hook.accepted_frames(), before + i)
+      }
+    }
+    d.root_scope().dispose()
+  }
+}

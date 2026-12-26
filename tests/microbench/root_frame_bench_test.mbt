@@ -1,7 +1,15 @@
 ///|
 /// 100 columns of 20 rows with four fixed-size text nodes per row.
 /// Update one visible cell in the first column and include the write in the timing.
-fn root_frame_bench(b : @bench.T, extended : Bool) -> Unit {
+fn visible_cell_fixture(
+  extended : Bool,
+) -> (
+  @signal.SceneDriver,
+  @signal.Signal[Int32],
+  @signal.NodeHandle,
+  () -> @signal.FrameOutcome,
+  @signal.WorkbenchExt?,
+) {
   let d = @signal.SceneDriver::new(@signal.Graph::new())
   let layout = {
     ..@engine.LayoutStyle::default().with_w(Pct(100.0)).with_h(Pct(100.0)),
@@ -10,6 +18,7 @@ fn root_frame_bench(b : @bench.T, extended : Bool) -> Unit {
   let root = d.mount_root(1UL, layout~).unwrap()
   let sc = d.root_scope()
   let n = sc.signal(0)
+  let mut cell = None
   for i in 0..<100 {
     let col = @signal.NodeHandle::box(sc, d.scene(), 0UL, layout={
       ..@engine.LayoutStyle::default(),
@@ -36,6 +45,7 @@ fn root_frame_bench(b : @bench.T, extended : Bool) -> Unit {
         )
         row.append(t) |> ignore
         if i == 0 && j == 10 && k == 2 {
+          cell = Some(t)
           t.bind_text(() => "v \{n.get()}")
         }
       }
@@ -53,6 +63,12 @@ fn root_frame_bench(b : @bench.T, extended : Bool) -> Unit {
   for _ in 0..<3 {
     frame() |> ignore
   }
+  (d, n, cell.unwrap(), frame, ext)
+}
+
+///|
+fn root_frame_bench(b : @bench.T, extended : Bool) -> Unit {
+  let (d, n, _, frame, ext) = visible_cell_fixture(extended)
   let before = d.accepted_frames()
   let mut updates = 0
   b.bench(fn() {
@@ -65,7 +81,7 @@ fn root_frame_bench(b : @bench.T, extended : Bool) -> Unit {
   if ext is Some(hook) {
     try! assert_eq(hook.accepted_frames(), d.accepted_frames())
   }
-  sc.dispose()
+  d.root_scope().dispose()
 }
 
 ///|

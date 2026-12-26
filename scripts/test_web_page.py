@@ -1,6 +1,7 @@
 """Offline WebKit and browser fixtures. The temporary certificate is trusted only by tests."""
 
 import argparse
+from collections import deque
 import http.server
 import os
 import pathlib
@@ -9,12 +10,53 @@ import subprocess
 import tempfile
 import threading
 import time
+import traceback
 from local_server import LocalServer
 import web_files
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 hits = []
 gates = {}
+
+
+class NavigationServer(LocalServer):
+    """Match the native test's uptime clock without doing I/O during the race."""
+
+    def __init__(self, handler):
+        self.connections = deque(maxlen=1024)
+        self.active = {}
+        super().__init__(handler)
+
+    def record(self, request, phase):
+        self.active[request].append((phase, time.monotonic_ns()))
+
+    def get_request(self):
+        sock, address = super().get_request()
+        events = self.active[sock] = []
+        self.connections.append((address[1], events))
+        self.record(sock, "accepted")
+        return sock, address
+
+    def finish_request(self, request, client_address):
+        # A speculative connection must never hold up accept on the server thread.
+        self.record(request, "tls-start")
+        try:
+            request.do_handshake()
+        except (ConnectionResetError, ssl.SSLError):
+            self.record(request, "tls-aborted")
+            return
+        self.record(request, "tls-ready")
+        super().finish_request(request, client_address)
+
+    def close_request(self, request):
+        super().close_request(request)
+        self.record(request, "closed")
+        del self.active[request]
+
+    def report(self):
+        # Keep port reuse and incomplete handshakes visible.
+        for port, events in self.connections.copy():
+            print("NAV server", port, *(f"{phase}={ns}" for phase, ns in events.copy()), flush=True)
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -36,6 +78,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path
+        if isinstance(self.server, NavigationServer):
+            target = path if path in ("/first", "/state/start", "/next") else "other"
+            self.server.record(self.request, f"GET:{target}")
         hits.append(path)
         # The text of /state/evil?hold=N waits for /release?hold=N. A gate stays open.
         gate = gates.setdefault(path.partition("?hold=")[2], threading.Event())
@@ -173,14 +218,19 @@ def native_environment(pinned):
     return env
 
 
-def download_control(port, tmp, env):
-    """Compare the pair with the same WebKit outside NativeBit."""
-    binary = pathlib.Path(tmp) / "download_pair"
+def control_binary(name, tmp):
+    binary = pathlib.Path(tmp) / name
     subprocess.run(
         ["xcrun", "clang", "-fobjc-arc", "-framework", "AppKit", "-framework", "WebKit",
-         "platform/macos/native/tests/download_pair.m", "-o", binary],
+         f"platform/macos/native/tests/{name}.m", "-o", binary],
         check=True, timeout=30,
     )
+    return binary
+
+
+def download_control(port, tmp, env):
+    """Compare the pair with the same WebKit outside NativeBit."""
+    binary = control_binary("download_pair", tmp)
     start = len(hits)
     run = subprocess.run([binary, str(port)], env=env, stdout=subprocess.PIPE, text=True, timeout=15)
     print(run.stdout, flush=True)
@@ -239,7 +289,7 @@ def main():
         parser.error("--pinned-webkit requires --mac")
     with (
         tempfile.TemporaryDirectory() as tmp,
-        LocalServer(Handler) as remote,
+        (NavigationServer if args.mac or args.state_only else LocalServer)(Handler) as remote,
         LocalServer(Handler) as local,
     ):
         cert = pathlib.Path(tmp) / "cert.pem"
@@ -272,7 +322,8 @@ def main():
         for server in [remote, local]:
             threading.Thread(target=server.serve_forever, daemon=True).start()
         base = f"https://127.0.0.1:{remote.server_port}"
-        if args.mac or args.state_only:
+        state_error = None
+        if isinstance(remote, NavigationServer):
             native = native_environment(args.pinned_webkit)
             if args.pinned_webkit:
                 result = download_control(remote.server_port, tmp, native)
@@ -282,20 +333,40 @@ def main():
             # moon does not see a new host library, and would run the old program again.
             for old in (ROOT / "_build/native").rglob("metal_tests*.exe"):
                 old.unlink()
-            subprocess.run(
+            remote.connections.clear()
+            state = subprocess.run(
                 ["moon", "test", "--target", "native", "-v",
                  "packages/nativebit/platform/macos/metal_tests/page_state_wbtest.mbt"],
                 env={**native, "NB_PAGE_TEST_PORT": str(remote.server_port),
                      "NB_PAGE_RELEASE": f"http://127.0.0.1:{local.server_port}/release",
                      "NB_PAGE_SEEDS": str(args.seeds), "NB_PAGE_SEED": str(args.seed)},
-                check=True,
             )
-            # Both sites count here: only the page the application speaks to hears it.
-            assert "/heard?open" in hits and "/heard?secret" not in hits, hits
-            for part in ["head", "load", "frame", "child"]:
-                assert f"/beacon/{part}?true" in hits and f"/beacon/{part}?false" not in hits, hits
-            assert "/beacon-frame?false" in hits, hits
+            try:
+                state.check_returncode()
+                # Both sites count here: only the page the application speaks to hears it.
+                assert "/heard?open" in hits and "/heard?secret" not in hits, hits
+                for part in ["head", "load", "frame", "child"]:
+                    assert f"/beacon/{part}?true" in hits and f"/beacon/{part}?false" not in hits, hits
+                assert "/beacon-frame?false" in hits, hits
+            except (subprocess.CalledProcessError, AssertionError) as error:
+                # The independent download suites must still run and can fail too.
+                state_error = error
+                traceback.print_exc()
+            if state_error or native.get("NB_PAGE_TRACE"):
+                remote.report()
+                remote.connections.clear()
+                try:
+                    binary = control_binary("navigation_control", tmp)
+                    subprocess.run([binary, str(remote.server_port)], env=native, check=True, timeout=20)
+                except (OSError, subprocess.SubprocessError) as error:
+                    print("WKWebView navigation control inconclusive", error, flush=True)
+                    if not state_error:
+                        raise
+                finally:
+                    remote.report()
             if args.state_only:
+                if state_error:
+                    raise state_error
                 return
         subprocess.run(
             [
@@ -365,6 +436,8 @@ def main():
         assert not any(x.startswith("/beacon/") and x.endswith("?web") for x in hits), hits
         if args.mac:
             check_download_pair(remote.server_port, folder, tmp, native)
+        if state_error:
+            raise state_error
 
 
 if __name__ == "__main__":

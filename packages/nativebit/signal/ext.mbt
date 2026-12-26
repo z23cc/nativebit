@@ -441,13 +441,7 @@ fn WorkbenchExt::hook(self : WorkbenchExt) -> FrameExtHook {
       (d.pictures is Some(b) && (b.needs_frame)(d, self))
     },
     encode=(w, h, scale, clear) => self.encode(w, h, scale, clear),
-    settle_accepted=(vw, vh) => {
-      d.scene.on_submit_result_presented(Accepted, vw, vh)
-      // Springs retired on this answer may have finished an exit.
-      if d.layers is Some(l) {
-        l.collect_exits()
-      }
-    },
+    stage_accepted=(vw, vh) => d.scene.stage_frame_presented(vw, vh),
     on_submit=res => self.on_submit(res),
     recover_unsupported=() => self.recover_unsupported(),
     hover=(x, y) => {

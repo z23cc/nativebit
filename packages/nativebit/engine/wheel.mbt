@@ -10,16 +10,16 @@
 /// The root of the topmost layer that shows something at the point, by the rule for a press outside
 /// of a layer (`check_outside_click_accepted`): the bare wrapper of a layer does not count. The
 /// layers stand in the root of the window, which answers for the page. Reached through
-/// `SceneColdState::wheel_root`, so that a window without layers links none of it.
+/// `SceneColdState::wheel_root`, so that a window without layers links none of it. -1 where that
+/// layer is gone and only still on screen: nothing scrolls there.
 fn Scene::layer_root_at(self : Scene, x : Float, y : Float) -> Int32 {
   if self.cold is Some(cold) {
     for i = cold.accepted_layers.length() - 1; i > 0; i = i - 1 {
       let layer = cold.accepted_layers[i]
       if (layer.flags & (layer_flag_exiting | layer_flag_passive)) == 0U &&
         layer.layer_idx >= cold.accepted_inert_floor &&
-        self.is_valid(layer.id) &&
         layer.contains(x, y) {
-        return layer.id.idx
+        return if self.is_valid(layer.id) { layer.id.idx } else { -1 }
       }
     }
   }

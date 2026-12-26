@@ -1621,6 +1621,7 @@ pub(all) struct Pose {
 
 type Scene
 pub fn Scene::abs_rect(Self, StableId) -> @nativebit.Rect?
+pub fn Scene::accept_frame(Self, StagedFrame) -> Unit
 pub fn Scene::accepted_frame_id(Self) -> UInt32
 pub fn Scene::accepted_hits_rebuilds(Self) -> UInt32
 pub fn Scene::accepted_keymap_node_count(Self) -> Int32
@@ -1679,6 +1680,7 @@ pub fn[T : TextLayoutPort] Scene::discard_if_font_epoch_moved(Self, T, UInt32, F
 pub fn Scene::discard_presented_on_refusal(Self, SubmitResult) -> Unit
 pub fn Scene::drawn_caret(Self, StableId) -> (NodeMap, @nativebit.Rect)?
 pub fn Scene::draws(Self, DrawnWatch) -> Bool
+pub fn Scene::drop_frame(Self, StagedFrame) -> Unit
 pub fn Scene::dump_tree(Self) -> String
 pub fn Scene::duplicate_key_count(Self) -> Int32
 pub fn Scene::encode(Self, Float, Float, Float, @nativebit.Color) -> FixedArray[Byte] raise PacketError
@@ -1708,6 +1710,7 @@ pub fn Scene::hit_test_accepted(Self, Float, Float, require_action? : Bool) -> S
 pub fn Scene::hit_test_accepted_ext(Self, Float, Float, require_action? : Bool) -> StableId
 pub fn Scene::hit_test_context_menu_candidates_ext(Self, Float, Float) -> Array[(StableId, Int32, Int32)]
 pub fn Scene::hovered_id(Self) -> StableId
+pub fn Scene::in_accepted_keymap(Self, StableId) -> Bool
 pub fn Scene::in_view(Self, StableId, Float, Float) -> Bool
 pub fn Scene::inert_floor(Self) -> Int32
 pub fn[T : TextLayoutPort] Scene::inline_box_rect(Self, T, StableId, Int32) -> @nativebit.Rect?
@@ -1835,6 +1838,10 @@ pub fn Scene::settled_node(Self, StableId, Float, Float) -> ShownNode?
 pub fn Scene::shaped_of(Self, StableId) -> ShapedParagraph?
 pub fn Scene::shaped_paragraph(Self, StableId) -> ShapedParagraph?
 pub fn Scene::stable_ids_in_arena_order(Self, FrameArena) -> Array[StableId]
+pub fn Scene::stage_frame(Self, Float, Float) -> StagedFrame
+pub fn Scene::stage_frame_presented(Self, Float, Float) -> StagedFrame
+pub fn Scene::stage_keymap(Self, StagedFrame) -> Unit
+pub fn Scene::stage_layer_frame(Self, Float, Float) -> StagedFrame
 pub fn Scene::stroke_at(Self, StableId, Float, Float, reach~ : Double) -> Int32?
 pub fn Scene::stroke_node_count(Self) -> Int32
 pub fn Scene::style_table_live_count(Self) -> Int32
@@ -2082,6 +2089,9 @@ pub(all) struct StableId {
 }
 pub fn StableId::invalid() -> Self
 pub fn StableId::is_present(Self) -> Bool
+
+type StagedFrame
+pub fn StagedFrame::set_control_bits(Self, StableId, UInt32, UInt32) -> Unit
 
 #derive(Eq, @debug.Debug)
 pub(all) struct StateDelta {

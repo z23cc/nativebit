@@ -110,14 +110,21 @@ fn point_in_rclip_floats(
 }
 
 ///|
-/// Hit-test presented clips, respecting press insets and barriers for action queries.
+/// Hit-test presented clips, respecting press insets and barriers for action queries. A node that is
+/// gone, on its way out or not, covers what is under it until a frame without it is shown, and is no
+/// answer itself.
 pub fn Scene::hit_test_accepted_ext(
   self : Scene,
   x_pt : Float,
   y_pt : Float,
   require_action~ : Bool = false,
 ) -> StableId {
-  self.hit_test_accepted(x_pt, y_pt, require_action~)
+  let id = self.hit_test_accepted(x_pt, y_pt, require_action~)
+  if self.is_valid(id) {
+    id
+  } else {
+    StableId::invalid()
+  }
 }
 
 ///|
@@ -141,7 +148,9 @@ pub fn Scene::hit_test_context_menu_candidates_ext(
     if !e.contains(x, y) {
       continue
     }
-    if has_stack && !self.is_node_interactive_in_stack(e.id) {
+    if has_stack &&
+      self.is_valid(e.id) &&
+      !self.is_node_interactive_in_stack(e.id) {
       continue
     }
     top_entry = Some(e)

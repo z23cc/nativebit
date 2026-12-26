@@ -1,38 +1,4 @@
 ///|
-/// Takes over the transforms of the frame, and how they turn nodes: all of them, or none where the plain
-/// encoder drew the frame, which knows of no transforms.
-fn Scene::commit_springs_accepted(self : Scene) -> Unit {
-  guard self.cold is Some(cold) else { return }
-  let presented = cold.turns.frame == self.frame_id
-  cold.accepted_turns = if presented { cold.turns } else { no_turns }
-  guard cold.springs is Some(st) else { return }
-  st.accepted_local_xforms.clear()
-  if presented {
-    for pk, xf in st.candidate_local_xforms {
-      st.accepted_local_xforms[pk] = xf
-    }
-  }
-  // Retire ONLY channels that were TerminalAwaitingAccept in this accepted candidate submission.
-  for key in st.submitted_terminal_keys {
-    if st.channel_index.get(key) is Some(idx) {
-      if st.channels[idx].phase is TerminalAwaitingAccept {
-        st.remove_channel_by_key(key)
-      }
-    }
-  }
-  st.submitted_terminal_keys.clear()
-  // Rebuild accepted_animating_xform_ids from remaining unconverged Running transform channels.
-  st.accepted_animating_xform_ids.clear()
-  for ch in st.channels {
-    if ch.phase is Running &&
-      spring_prop_is_transform(ch.prop) &&
-      self.is_valid(ch.id) {
-      st.accepted_animating_xform_ids[pack_stable_id(ch.id)] = true
-    }
-  }
-}
-
-///|
 fn Scene::discard_springs_submitted(self : Scene) -> Unit {
   match self.cold {
     Some(scold) =>
@@ -294,98 +260,12 @@ pub fn Scene::on_submit_result_presented(
     self.on_submit_result(res, viewport_w_pt, viewport_h_pt, pt_size_changed~)
     return
   }
-  self.clear_dirty(dirty_paint | dirty_scroll)
-  self.accept_presented(
-    max_f(0.0, @nb.sanitize_float(viewport_w_pt)),
-    max_f(0.0, @nb.sanitize_float(viewport_h_pt)),
-  )
+  self.accept_presented(viewport_w_pt, viewport_h_pt)
   let _ = self.refresh_hover_presented()
 }
 
 ///|
 /// Takes over all that the frame said of where things are, and drops all that the one before did.
 fn Scene::accept_presented(self : Scene, vw : Float, vh : Float) -> Unit {
-  self.commit_springs_accepted()
-  self.commit_ext_accepted()
-  let vp = @nb.Rect::new(0.0, 0.0, vw, vh)
-  let scold = self.ensure_cold()
-  let st_opt = scold.springs
-  // ADR-1 `dirty_hit` skip. Only the plain identity-transform walk is skippable: with an
-  // Overlay stack, springs or ext scissors in play the frozen entries also depend on
-  // presentation transforms and clip chains that `dirty_hit` does not track, so those keep
-  // republishing unconditionally exactly as before.
-  let gated = !scold.has_layer_stack && st_opt is None && scold.ext is None
-  let rebuild = self.promote_frame(vw, vh, gated)
-  if st_opt is Some(st) {
-    st.accepted_extra.clear()
-  }
-  let paths = if scold.ext is Some(ext) && ext.accepted_rounds.paths is Some(_) {
-    Some(ext.accepted_rounds)
-  } else {
-    None
-  }
-  let turns = scold.accepted_turns
-  if scold.has_layer_stack && self.is_valid(self.root) {
-    scold.accepted_layers.clear()
-    scold.accepted_inert_floor = scold.inert_floor
-    scold.wheel_root = Some((scene, x, y) => scene.layer_root_at(x, y))
-    for li = 0; li < scold.layers.length(); li = li + 1 {
-      let layer = scold.layers[li]
-      if !self.is_valid(layer.id) {
-        continue
-      }
-      let exiting = (layer.flags & layer_flag_exiting) != 0U
-      let hit_start = self.accepted_hits.length()
-      let clip = scold.popup_clip(layer, vp)
-      if li >= scold.inert_floor &&
-        !exiting &&
-        (layer.flags & layer_flag_passive) == 0U {
-        self.publish_node_snapshot_presented(
-          layer.id.idx,
-          0.0,
-          0.0,
-          upright,
-          clip,
-          st_opt,
-          turns,
-          paths,
-        )
-      }
-      let hit_end = self.accepted_hits.length()
-      let regions = self.collect_layer_regions(layer.id.idx, hit_start, hit_end)
-      let anchor_id = if layer.has_anchor_rect && layer.anchor.anchor_key != 0UL {
-        self.find_unique_by_key(layer.anchor.anchor_key)
-      } else {
-        StableId::invalid()
-      }
-      scold.accepted_layers.push({
-        id: layer.id,
-        layer_idx: li,
-        flags: layer.flags,
-        logical_parent_layer: layer.logical_parent_layer,
-        at: self.shown_accepted(layer.id, clip),
-        anchor_id,
-        anchor_region: self.anchor_region(layer, vp),
-        regions,
-        action_scope: layer.action_scope,
-        action_slot: layer.action_slot,
-      })
-    }
-  } else if rebuild && self.is_valid(self.root) {
-    self.publish_node_snapshot_presented(
-      self.root.idx,
-      0.0,
-      0.0,
-      upright,
-      vp,
-      st_opt,
-      turns,
-      paths,
-    )
-  }
-
-  // Freeze focused_node presented rect even if clipped outside viewport (for audit #4 & presented_rect).
-  if st_opt is Some(_) && self.is_valid(self.focused_node) {
-    self.freeze_shown(self.focused_node, vp) |> ignore
-  }
+  self.promote(self.stage_presented(vw, vh))
 }

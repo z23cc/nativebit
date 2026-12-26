@@ -157,7 +157,7 @@ priv struct SceneColdState {
   // so `inert_floor` is recomputed lazily instead of on every ordinary change.
   mut layers_dirty : Bool
   mut inert_floor : Int32
-  accepted_layers : Array[AcceptedLayerEntry]
+  mut accepted_layers : Array[AcceptedLayerEntry]
   mut accepted_inert_floor : Int32
   /// `Scene::layer_root_at`, once a frame with layers was accepted.
   mut wheel_root : ((Scene, Float, Float) -> Int32)?
@@ -167,8 +167,9 @@ priv struct SceneColdState {
   /// How the frame encoded last or next turns nodes, and how the accepted one did.
   mut turns : FrameTurns
   mut accepted_turns : FrameTurns
-  /// `Scene::accept_presented`, once an encoder with transforms ran.
+  /// `Scene::accept_presented` and `Scene::stage_presented`, once an encoder with transforms ran.
   mut accept_presented : ((Scene, Float, Float) -> Unit)?
+  mut stage_presented : ((Scene, Float, Float) -> StagedFrame)?
   // P2.11 negotiated ext state: icons, single-producer rounded clip scissors/chains, value-copied capture/latch.
   mut ext : SceneExtState?
   // P3.3b variable-height VirtualList mounted-row indexed heights (keyed by packed StableId) for audit_scene_ext.
@@ -208,6 +209,7 @@ fn SceneColdState::new() -> SceneColdState {
     turns: no_turns,
     accepted_turns: no_turns,
     accept_presented: None,
+    stage_presented: None,
     ext: None,
     var_vl_indexed_heights: Map([]),
     content_cap: None,
@@ -634,51 +636,47 @@ pub fn Scene::duplicate_key_count(self : Scene) -> Int32 {
 /// Called ONLY by `element::Runtime` immediately after `SubmitResult::Accepted`, keeping
 /// `examples/web_preview`'s `wasm-gc` call graph 100% free of keymap code.
 pub fn Scene::publish_accepted_keymap(self : Scene) -> Unit {
+  if self.next_keymap() is Some(keymap) {
+    self.install_keymap(keymap)
+  }
+}
+
+///|
+fn Scene::install_keymap(self : Scene, keymap : AcceptedKeymapSnapshot) -> Unit {
+  let scold = self.ensure_cold()
+  self.accepted_keymap_rebuilds = self.accepted_keymap_rebuilds + 1U
+  // A lost focus keeps the last published document order that had it until the next Tab. The frame
+  // still has one that was lost while the window took it.
+  if !self.focused_node.is_present() &&
+    scold.last_focus.is_present() &&
+    acc_km_entry_for(keymap, scold.last_focus) < 0 &&
+    scold.tab_anchor is None &&
+    scold.accepted_keymap is Some(old) {
+    scold.tab_anchor = Some(old.nodes)
+  }
+  scold.accepted_keymap = Some(keymap)
+}
+
+///|
+/// The keymap of the scene now, `None` where the accepted one still says the same. Takes away the mark
+/// that it changed.
+fn Scene::next_keymap(self : Scene) -> AcceptedKeymapSnapshot? {
   let scold = self.ensure_cold()
   // ADR-2: flatten only when something the snapshot captures actually moved. A pure paint
   // or shape-preserving text frame republishes nothing.
   if !self.keymap_dirty && scold.accepted_keymap is Some(_) {
-    return
+    return None
   }
   self.keymap_dirty = false
-  self.accepted_keymap_rebuilds = self.accepted_keymap_rebuilds + 1U
   let n_slots = self.slot_gen.length()
-  // A lost focus keeps the last published document order until the next Tab.
-  if !self.focused_node.is_present() &&
-    scold.last_focus.is_present() &&
-    scold.tab_anchor is None &&
-    scold.accepted_keymap is Some(old) {
-    scold.tab_anchor = Some(old.nodes)
-    scold.accepted_keymap = None
+  let snap : AcceptedKeymapSnapshot = {
+    nodes: [],
+    chords: [],
+    cmds: [],
+    entry_of_slot: Array::make(n_slots, -1),
+    gen_of_slot: Array::make(n_slots, 0U),
   }
-  let snap : AcceptedKeymapSnapshot = match scold.accepted_keymap {
-    Some(s) => {
-      s.nodes.clear()
-      s.chords.clear()
-      s.cmds.clear()
-      while s.entry_of_slot.length() < n_slots {
-        s.entry_of_slot.push(-1)
-        s.gen_of_slot.push(0U)
-      }
-      for i = 0; i < s.entry_of_slot.length(); i = i + 1 {
-        s.entry_of_slot[i] = -1
-        s.gen_of_slot[i] = 0U
-      }
-      s
-    }
-    None => {
-      let s : AcceptedKeymapSnapshot = {
-        nodes: [],
-        chords: [],
-        cmds: [],
-        entry_of_slot: Array::make(n_slots, -1),
-        gen_of_slot: Array::make(n_slots, 0U),
-      }
-      scold.accepted_keymap = Some(s)
-      s
-    }
-  }
-  guard self.is_valid(self.root) else { return }
+  guard self.is_valid(self.root) else { return Some(snap) }
   if scold.has_layer_stack {
     // Publish stack root shell and ONLY interactive layers (`li >= inert_floor && !exiting`)
     // so lower modal-inerted layers and exiting layers never leak into L3 keymap bubbling.
@@ -705,6 +703,7 @@ pub fn Scene::publish_accepted_keymap(self : Scene) -> Unit {
   } else {
     self.publish_keymap_dfs(self.root.idx, -1, scold, snap)
   }
+  Some(snap)
 }
 
 ///|

@@ -178,20 +178,31 @@ pub fn WorkbenchExt::install_host_views(
       views.shutdown()
       (base.teardown)()
     },
-    settle_accepted: Some((w, h) => {
-      // Publish focus flags before the accepted hit and accessibility snapshots.
-      if views.pending is Some(frame) {
-        for r in frame.reports {
-          views.set_focusable(
-            r,
-            inert=frame.placements.any(p => p.id == r.id && p.box.inert),
-          )
+    // A view takes focus with the frame that shows it: the frame says so when it is staged, and the
+    // live node follows when the window shows it.
+    stage_accepted: base.stage_accepted.map(stage => {
+      (w, h) => {
+        let staged = stage(w, h)
+        if views.pending is Some(frame) {
+          for r in frame.reports {
+            staged.set_control_bits(
+              r.id.node,
+              host_focus_bits,
+              host_focus_flags(r.focusable, frame.inert(r.id)),
+            )
+          }
         }
-      }
-      if base.settle_accepted is Some(settle) {
-        settle(w, h)
+        staged
       }
     }),
+    before_accept: () => {
+      if views.pending is Some(frame) {
+        for r in frame.reports {
+          views.set_focusable(r, inert=frame.inert(r.id))
+        }
+      }
+      (base.before_accept)()
+    },
     encode: (w, h, s, c) => views.encode(w, h, s, c),
   }) else {
     return None
@@ -379,22 +390,33 @@ fn HostViews::settle(self : HostViews, res : @engine.SubmitResult) -> Unit {
 }
 
 ///|
+/// The control flags of a host view that its frame decides.
+let host_focus_bits : UInt32 = @engine.ctrl_focusable | @engine.ctrl_skip_tab
+
+///|
+fn host_focus_flags(focusable : Bool, inert : Bool) -> UInt32 {
+  (if focusable { @engine.ctrl_focusable } else { 0U }) |
+  (if inert { @engine.ctrl_skip_tab } else { 0U })
+}
+
+///|
+fn HostFrame::inert(self : HostFrame, id : HostViewId) -> Bool {
+  self.placements.any(p => p.id == id && p.box.inert)
+}
+
+///|
 fn HostViews::set_focusable(
   self : HostViews,
   r : HostReport,
   inert~ : Bool = false,
 ) -> Unit {
   guard self.lookup(r.id) is Some(e) else { return }
-  e.focusable = r.state is Ready && e.reported is Ready(true)
+  // The host may have taken it back while the window drew the frame.
+  e.focusable = r.focusable && e.reported is Ready(true)
   let scene = self.ext.driver.scene
   let old = scene.declared_control_flags(r.id.node)
-  let mut flags = old & (@engine.ctrl_focusable | @engine.ctrl_skip_tab).lnot()
-  if e.focusable {
-    flags = flags | @engine.ctrl_focusable
-  }
-  if inert {
-    flags = flags | @engine.ctrl_skip_tab
-  }
+  let flags = (old & host_focus_bits.lnot()) |
+    host_focus_flags(e.focusable, inert)
   if flags != old {
     scene.set_control_flags(r.id.node, flags) |> ignore
   }

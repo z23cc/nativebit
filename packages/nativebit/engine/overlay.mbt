@@ -585,24 +585,22 @@ fn Scene::apply_layer_decls(
   }
   // Revoke accepted_hits entries belonging to newly inerted (< inert_floor) or Exiting layers
   // immediately on reconcile so Retry frames can NEVER leak wheel/hover/click/focus below a modal!
-  if !self.accepted_hits.is_empty() {
-    let mut pruned = false
-    let kept_hits : Array[AcceptedHitEntry] = []
-    for e in self.accepted_hits {
-      if self.is_node_interactive_in_stack(e.id) {
-        kept_hits.push(e)
-      } else {
-        pruned = true
-      }
-    }
-    if pruned {
-      self.accepted_hits.clear()
-      for e in kept_hits {
-        self.accepted_hits.push(e)
-      }
-      let _ = self.refresh_hover_presented()
-    }
+  // What was around a hovered node that is gone still has the look of it.
+  if self.revoke_inert_hits() ||
+    (!self.is_valid(self.hovered_node) && !self.hovered_chain.is_empty()) {
+    let _ = self.refresh_hover_presented()
   }
+}
+
+///|
+/// Takes the hit entries of layers that may take no input now. A node that is gone keeps its own: it is
+/// still on screen, and what is under it must not hear a press meant for it.
+fn Scene::revoke_inert_hits(self : Scene) -> Bool {
+  let before = self.accepted_hits.length()
+  self.accepted_hits.retain(e => {
+    !self.is_valid(e.id) || self.is_node_interactive_in_stack(e.id)
+  })
+  self.accepted_hits.length() != before
 }
 
 ///|
@@ -827,60 +825,16 @@ pub fn Scene::republish_layer_hits(
   viewport_w_pt : Float,
   viewport_h_pt : Float,
 ) -> Unit {
-  let scold = match self.cold {
-    Some(c) if c.has_layer_stack &&
-      self.is_valid(self.root) &&
-      // It published the layers already.
-      c.accept_presented is None => c
-    _ => return
+  guard self.cold is Some(cold) &&
+    cold.has_layer_stack &&
+    self.is_valid(self.root) &&
+    // It published the layers already.
+    cold.accept_presented is None else {
+    return
   }
-  self.accepted_hits.clear()
-  scold.accepted_layers.clear()
-  scold.accepted_inert_floor = scold.inert_floor
-  scold.wheel_root = Some((scene, x, y) => scene.layer_root_at(x, y))
-  let vw = max_f(0.0, @nb.sanitize_float(viewport_w_pt))
-  let vh = max_f(0.0, @nb.sanitize_float(viewport_h_pt))
-  let vp = @nb.Rect::new(0.0, 0.0, vw, vh)
-
-  for li = 0; li < scold.layers.length(); li = li + 1 {
-    let layer = scold.layers[li]
-    if !self.is_valid(layer.id) {
-      continue
-    }
-    let exiting = (layer.flags & layer_flag_exiting) != 0U
-    let r = self.rects[layer.id.idx]
-    let lrect = @nb.Rect::new(r.x, r.y, r.w, r.h)
-    let hit_start = self.accepted_hits.length()
-    if li >= scold.inert_floor &&
-      !exiting &&
-      (layer.flags & layer_flag_passive) == 0U {
-      self.publish_node_snapshot(
-        layer.id.idx,
-        0.0,
-        0.0,
-        scold.popup_clip(layer, vp),
-      )
-    }
-    let hit_end = self.accepted_hits.length()
-    let regions = self.collect_layer_regions(layer.id.idx, hit_start, hit_end)
-    let anchor_id = if layer.has_anchor_rect && layer.anchor.anchor_key != 0UL {
-      self.find_unique_by_key(layer.anchor.anchor_key)
-    } else {
-      StableId::invalid()
-    }
-    scold.accepted_layers.push({
-      id: layer.id,
-      layer_idx: li,
-      flags: layer.flags,
-      logical_parent_layer: layer.logical_parent_layer,
-      at: ShownNode::upright(lrect, scold.popup_clip(layer, vp)),
-      anchor_id,
-      anchor_region: self.anchor_region(layer, vp),
-      regions,
-      action_scope: layer.action_scope,
-      action_slot: layer.action_slot,
-    })
-  }
+  let shown = self.stage_layer_frame(viewport_w_pt, viewport_h_pt).shown
+  self.accepted_hits = shown.accepted_hits
+  self.take_layers(shown)
   let _ = self.refresh_hover_presented()
 }
 
@@ -1025,6 +979,10 @@ pub fn Scene::check_outside_click_accepted(
       continue
     }
     if !self.is_valid(al.id) {
+      // It is still on screen and covers what is under it.
+      if al.contains(x_pt, y_pt) {
+        return InsideOverlay
+      }
       continue
     }
     let live_li = self.layer_index_of(al.id)

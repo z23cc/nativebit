@@ -573,6 +573,7 @@ fn SceneColdState::begin_turns(
 ) -> Unit {
   self.turns = FrameTurns::new(frame, scale)
   self.accept_presented = Some((scene, w, h) => scene.accept_presented(w, h))
+  self.stage_presented = Some((scene, w, h) => scene.stage_presented(w, h))
 }
 
 ///|

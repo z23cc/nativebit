@@ -162,11 +162,14 @@ fn copy_actions(src : Map[UInt64, ActionEntry]) -> Map[UInt64, ActionEntry] {
 }
 
 ///|
-/// Freezes the live action table into the packet being staged, right before the
-/// window gets it.
+/// Freezes the live action table and the native keys into the packet being
+/// staged, right before the window gets it.
 fn SceneDriver::stage_actions(self : SceneDriver) -> Unit {
   if self.staged_actions_rev != self.live_actions_rev {
     self.staged_actions = copy_actions(self.live_actions)
+    if self.native is Some(h) {
+      (h.stage)()
+    }
     self.staged_actions_rev = self.live_actions_rev
   }
 }
@@ -1598,14 +1601,15 @@ fn SceneDriver::apply_key_inner(
       None =>
         if space {
           let focus = self.input_focus()
-          if self.native is Some(h) {
-            if (h.can_click)(focus) {
-              if !ev.repeat {
-                (h.run_click)(focus, None) |> ignore
-              }
-              self.log.record(L2_5)
-              return L2_5
+          // Focus may be on a button no frame has shown yet.
+          if self.native is Some(h) &&
+            self.accepted_entry(focus) is Some(_) &&
+            (h.can_click)(focus) {
+            if !ev.repeat {
+              (h.run_click)(focus, None) |> ignore
             }
+            self.log.record(L2_5)
+            return L2_5
           }
           // A focused control without an action leaves Space to its keymap.
           if self.accepted_entry(focus) is Some(e) {

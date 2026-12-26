@@ -32,7 +32,7 @@ priv struct SceneExtState {
   candidate_blurs : Array[BackdropBlur]
   mut candidate_blur_px : Int64
   mut candidate_blur_cost : BlurCost
-  accepted_blurs : Array[BackdropBlur]
+  mut accepted_blurs : Array[BackdropBlur]
   mut accepted_blur_cost : BlurCost
 }
 
@@ -397,38 +397,6 @@ fn Scene::discard_ext_candidates(self : Scene) -> Unit {
           ext.candidate_caps_used = 0U
           ext.candidate_rounds = FrameRounds::new()
           ext.reset_candidate_blurs()
-        }
-        None => ()
-      }
-    None => ()
-  }
-}
-
-///|
-fn Scene::commit_ext_accepted(self : Scene) -> Unit {
-  match self.cold {
-    Some(scold) =>
-      match scold.ext {
-        Some(ext) => {
-          for _, watch in ext.drawn {
-            watch.set_shown(self.draws(watch))
-          }
-          if ext.candidate_frame_id == self.frame_id && self.frame_id != 0U {
-            ext.shown_skipped = ext.skipped
-            ext.negotiated_caps = ext.candidate_caps_used
-          } else {
-            // This Accepted frame was encoded by plain Scene::encode (or had no valid ext encode
-            // for self.frame_id): clear accepted ext geometry so visible square geometry matches hits.
-            ext.shown_skipped = (0, 0, 0)
-            ext.negotiated_caps = host_cap_none
-            ext.candidate_rounds = FrameRounds::new()
-            ext.reset_candidate_blurs()
-          }
-          ext.accepted_rounds = ext.candidate_rounds
-          ext.candidate_rounds = FrameRounds::new()
-          ext.commit_blurs()
-          ext.candidate_frame_id = 0U
-          ext.candidate_caps_used = 0U
         }
         None => ()
       }

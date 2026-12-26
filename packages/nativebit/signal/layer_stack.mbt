@@ -155,9 +155,9 @@ priv trait LayerHooks {
   fn layout(Self, Float, Float, &@engine.TextLayoutPort) -> Unit
   /// Places the layers and runs AnchorLost callbacks; returns whether a callback ran.
   fn place(Self, Float, Float, &@engine.TextLayoutPort, Int32) -> (Bool, Int32)
-  fn accepted(Self, Float, Float) -> Unit
-  /// Queues the exiting layers whose exit finished as of the accepted frame;
-  /// `accepted` runs it, and an extension that settles springs after it again.
+  /// `Scene::stage_frame` with the layers.
+  fn stage(Self, Float, Float) -> @engine.StagedFrame
+  /// Queues the exiting layers whose exit finished as of the accepted frame.
   fn collect_exits(Self) -> Unit
   /// Returns whether the layer stack consumed the pointer event.
   fn pointer(Self, Float, Float, @engine.PointerPhase, @engine.PointerButton) -> Bool
@@ -945,12 +945,8 @@ impl LayerHooks for LayerCtl with fn place(self, vw, vh, shaper, budget) {
 }
 
 ///|
-impl LayerHooks for LayerCtl with fn accepted(self, vw, vh) {
-  let scene = self.driver.scene
-  scene.clear_dirty(@engine.dirty_paint | @engine.dirty_scroll)
-  scene.publish_accepted_snapshot(vw, vh)
-  scene.republish_layer_hits(vw, vh)
-  LayerHooks::collect_exits(self)
+impl LayerHooks for LayerCtl with fn stage(self, vw, vh) {
+  self.driver.scene.stage_layer_frame(vw, vh)
 }
 
 ///|

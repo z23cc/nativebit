@@ -388,16 +388,6 @@ fn SceneExtState::reset_candidate_blurs(self : SceneExtState) -> Unit {
 }
 
 ///|
-/// The packet of the candidates is on screen, and the host keeps their blurs and no other. With no
-/// candidates it was one without a blur.
-fn SceneExtState::commit_blurs(self : SceneExtState) -> Unit {
-  self.accepted_blurs.clear()
-  self.accepted_blurs.append(self.candidate_blurs)
-  self.accepted_blur_cost = self.candidate_blur_cost
-  self.reset_candidate_blurs()
-}
-
-///|
 fn write_blur_entry(
   buf : FixedArray[Byte],
   off : Int32,

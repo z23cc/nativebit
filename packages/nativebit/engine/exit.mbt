@@ -140,8 +140,6 @@ pub fn Glides::leave(self : Glides, id : StableId) -> Unit {
       s.clear_pointer_capture()
     }
   }
-  // A Retry can keep the old hit snapshot alive after the scope has died.
-  s.accepted_hits.retain(e => s.is_valid(e.id))
   s.refresh_hover_presented() |> ignore
   s.mark_structural_change(p)
   self.used += slots.length()

@@ -20,6 +20,10 @@
 /// A node belongs to the host or to native code, never both (`Graph::claim_node`). A handler is
 /// read as it is now: one whose scope has gone, whose node is hidden or disabled, or that left the
 /// registry is dropped and counted, and never turned into a host action.
+///
+/// Keys go by the frame the window shows, as the engine keymap does: a node hears them once a frame
+/// with it was accepted, and a registration that takes the place of another does so with the next
+/// one. What the `keys` closure of the registration in place returns is read at each press.
 
 ///|
 /// The action scope a native click is written with. The engine only asks whether a node has an
@@ -34,8 +38,9 @@ priv struct Bound[F] {
 }
 
 ///|
+/// Never changed in place: a frame holds on to the one it was staged with.
 priv struct NativeKeys {
-  mut typed : ((String) -> Bool)?
+  typed : ((String) -> Bool)?
   scope : Scope
   keys : () -> Array[(UInt32, () -> Unit)]
   repeat : (UInt32) -> Bool
@@ -44,7 +49,12 @@ priv struct NativeKeys {
 ///|
 priv struct NativeHook {
   click : Map[UInt64, Bound[() -> Unit]]
+  /// The registrations now. Presses go by those of the accepted frame.
   keys : Map[UInt64, NativeKeys]
+  /// Records `keys` for the frame being staged.
+  stage : () -> Unit
+  /// Makes the staged record the one presses go by.
+  promote : () -> Unit
   row : Map[UInt64, Bound[(Int32) -> Unit]]
   expand : Map[UInt64, Bound[(Bool) -> Unit]]
   step : Map[UInt64, Bound[(Int32) -> Unit]]
@@ -108,6 +118,16 @@ fn SceneDriver::native_dropped(self : SceneDriver) -> Bool {
 fn SceneDriver::make_native_hook(self : SceneDriver) -> NativeHook {
   let click : Map[UInt64, Bound[() -> Unit]] = Map([])
   let keys : Map[UInt64, NativeKeys] = Map([])
+  let mut staged_keys : Map[UInt64, NativeKeys] = Map([])
+  let mut shown_keys : Map[UInt64, NativeKeys] = Map([])
+  // The keys `n` takes now: those the accepted frame had, while they can still run.
+  let keys_of = (n : @engine.StableId) => {
+    match shown_keys.get(pack_id(n)) {
+      Some(nk) if self.scene.in_accepted_keymap(n) &&
+        self.native_available(n, nk.scope) => Some(nk)
+      _ => None
+    }
+  }
   let row : Map[UInt64, Bound[(Int32) -> Unit]] = Map([])
   let expand : Map[UInt64, Bound[(Bool) -> Unit]] = Map([])
   let step : Map[UInt64, Bound[(Int32) -> Unit]] = Map([])
@@ -137,7 +157,8 @@ fn SceneDriver::make_native_hook(self : SceneDriver) -> NativeHook {
   }
   let has_row = id => {
     match row.get(pack_id(id)) {
-      Some(b) => self.native_available(id, b.scope)
+      Some(b) =>
+        self.scene.in_accepted_keymap(id) && self.native_available(id, b.scope)
       None => false
     }
   }
@@ -182,8 +203,8 @@ fn SceneDriver::make_native_hook(self : SceneDriver) -> NativeHook {
   }
   // The binding of `chord` on node `n`, read now: the key list is a render-time closure.
   let find = (n : @engine.StableId, chord : UInt32) => {
-    match keys.get(pack_id(n)) {
-      Some(nk) if self.native_available(n, nk.scope) => {
+    match keys_of(n) {
+      Some(nk) => {
         let mut hit : (() -> Unit)? = None
         for entry in self.graph.untrack(nk.keys) {
           if hit is None && entry.0 == chord {
@@ -195,7 +216,7 @@ fn SceneDriver::make_native_hook(self : SceneDriver) -> NativeHook {
           None => None
         }
       }
-      _ => None
+      None => None
     }
   }
   // Runs a match once. A key held down does not repeat a binding that did not ask for it, but it is
@@ -269,6 +290,10 @@ fn SceneDriver::make_native_hook(self : SceneDriver) -> NativeHook {
     if focus.is_present() {
       walk(focus)
     }
+    // A trap that was not shown yet has nobody to answer, and still lets nothing past it.
+    if trap.is_present() && !self.scene.in_accepted_keymap(trap) {
+      return consume_only(trap)
+    }
     if trap.is_present() && !chain.contains(trap) {
       guard self.layer_ok(trap) else { return consume_only(trap) }
       walk(trap)
@@ -325,9 +350,7 @@ fn SceneDriver::make_native_hook(self : SceneDriver) -> NativeHook {
       !ev.chars.is_empty() &&
       ev.chars[0] > 32 &&
       ev.chars[0] != 127 &&
-      keys.get(pack_id(focus)) is Some(nk) &&
-      nk.typed is Some(f) &&
-      self.native_available(focus, nk.scope) &&
+      keys_of(focus) is Some({ typed: Some(f), .. }) &&
       self.focused_field() is None {
       let mut took = false
       self.invoke_app(() => took = f(ev.chars))
@@ -371,6 +394,8 @@ fn SceneDriver::make_native_hook(self : SceneDriver) -> NativeHook {
     capture,
     click,
     keys,
+    stage: () => staged_keys = keys.copy(),
+    promote: () => shown_keys = staged_keys,
     row,
     expand,
     step,
@@ -426,10 +451,31 @@ pub fn SceneDriver::on_action(
   self.watch_action(node, () => entry)
   scope.on_cleanup(() => h.click.remove(k))
   if keys is Some(f) {
-    h.keys[k] = { scope, keys: f, repeat, typed: None, }
-    scope.on_cleanup(() => h.keys.remove(k))
+    self.bind_native_keys(node, { scope, keys: f, repeat, typed: None, })
   }
   true
+}
+
+///|
+/// Puts `keys` in the slot of `node` until its scope goes. Presses find it with the next frame, which
+/// is owed as for a changed action table.
+fn SceneDriver::bind_native_keys(
+  self : SceneDriver,
+  node : NodeHandle,
+  keys : NativeKeys,
+) -> Unit {
+  let h = self.native_hook()
+  let k = pack_id(node.id())
+  if !h.keys.contains(k) {
+    node
+    .scope()
+    .on_cleanup(() => {
+      h.keys.remove(k)
+      self.live_actions_rev = self.live_actions_rev + 1
+    })
+  }
+  h.keys[k] = keys
+  self.live_actions_rev = self.live_actions_rev + 1
 }
 
 ///|
@@ -443,11 +489,8 @@ pub fn SceneDriver::on_keys(
   repeat~ : (UInt32) -> Bool = _ => false,
 ) -> Bool {
   guard self.claim_for_native(node) else { return false }
-  let h = self.native_hook()
-  let k = pack_id(node.id())
   let scope = node.scope()
-  h.keys[k] = { scope, keys, repeat, typed: None, }
-  scope.on_cleanup(() => h.keys.remove(k))
+  self.bind_native_keys(node, { scope, keys, repeat, typed: None, })
   true
 }
 
@@ -569,6 +612,6 @@ pub fn SceneDriver::on_typed(
     self.native_hook().keys.get(pack_id(node.id())) is Some(keys) else {
     return false
   }
-  keys.typed = Some(handler)
+  self.bind_native_keys(node, { ..keys, typed: Some(handler), })
   true
 }

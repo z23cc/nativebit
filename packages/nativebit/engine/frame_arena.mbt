@@ -495,7 +495,7 @@ struct Scene {
   // The live nodes whose paint asks for a blur, in view or not.
   mut blur_count : Int32
   // Frozen last-Accepted flat hit-test snapshot (published ONLY on SubmitResult::Accepted)
-  accepted_hits : Array[AcceptedHitEntry]
+  mut accepted_hits : Array[AcceptedHitEntry]
   // Cumulative `accepted_hits` rebuilds, so tests can pin the `dirty_hit` skip behaviour.
   mut accepted_hits_rebuilds : UInt32
   // Set whenever anything `publish_keymap_dfs` bakes into `AcceptedKeymapSnapshot` changes:

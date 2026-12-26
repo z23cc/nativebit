@@ -849,6 +849,18 @@ fn[X : FramePoints] SceneDriver::hand_over(
   submit : (FixedArray[Byte]) -> @engine.SubmitResult,
 ) -> @engine.SubmitResult {
   self.graph.enter()
+  // What input is resolved against once the window shows this packet, made before the window can
+  // change the tree. The scene answers for the accepted frame until then.
+  let frame = match points.stage_accepted(self) {
+    Some(f) => f
+    None =>
+      match self.layers {
+        Some(l) => l.stage(self.vw, self.vh)
+        None => self.scene.stage_frame(self.vw, self.vh)
+      }
+  }
+  self.scene.stage_keymap(frame)
+  let layer_ctl = self.layer_ctl
   // `Accepted` clears the dirt this packet draws. What a host writes from inside `submit` is not
   // in the packet, so it is told apart here and keeps asking for a frame.
   let drawn = self.scene.dirty_flags() & packet_dirt
@@ -867,33 +879,42 @@ fn[X : FramePoints] SceneDriver::hand_over(
     self.graph.report(Fault::new(ChangedInSubmit))
   }
   let late = self.scene.dirty_flags() & packet_dirt
-  self.scene.mark_dirty(
-    if res is (Accepted | UnsupportedFeature) {
-      drawn & @engine.dirty_hit
-    } else {
-      drawn
-    },
-  )
-  match (res, self.layers) {
-    (Accepted, _) if points.settle_accepted(self) => ()
-    (Accepted, Some(l)) => l.accepted(self.vw, self.vh)
-    _ => self.scene.on_submit_result(res, self.vw, self.vh)
-  }
-  self.scene.mark_dirty(late)
-  // The window shows the tree as it was before `submit` changed it. Nothing was laid out since, so
-  // what was not touched is where the window shows it. What was, is a frame ahead.
-  if changed {
-    self.scene.mark_mutated()
-    self.scene.mark_dirty(@engine.dirty_paint)
-  }
   if res is Accepted {
-    self.scene.publish_accepted_keymap()
+    points.before_accept(self)
+    self.scene.accept_frame(frame)
+    // Springs that ended with this frame may have finished an exit. The layers of another root are
+    // not in it.
+    if (layer_ctl, self.layer_ctl) is (Some(staged), Some(live)) &&
+      physical_equal(staged, live) &&
+      self.layers is Some(l) {
+      l.collect_exits()
+    }
     self.accepted_actions = self.staged_actions
     self.accepted_caret = self.staged_caret
     self.accepted = self.accepted + 1
     if self.publish is Some(p) {
       (p.promote)()
     }
+    if self.native is Some(h) {
+      (h.promote)()
+    }
+  } else {
+    self.scene.drop_frame(frame)
+    self.scene.mark_dirty(
+      if res is UnsupportedFeature {
+        drawn & @engine.dirty_hit
+      } else {
+        drawn
+      },
+    )
+    self.scene.on_submit_result(res, self.vw, self.vh)
+  }
+  self.scene.mark_dirty(late)
+  // The window shows the tree as it was before `submit` changed it. What was changed waits for the
+  // next frame.
+  if changed {
+    self.scene.mark_mutated()
+    self.scene.mark_dirty(@engine.dirty_paint)
   }
   points.on_submit(self, res)
   // A refusal the extension answered by narrowing its packet halts nothing:

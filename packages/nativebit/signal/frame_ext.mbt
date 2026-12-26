@@ -23,9 +23,12 @@
 /// - `encode` in place of `Scene::encode`; `None` encodes the base packet, and
 ///   a `PacketError` fails the frame (`EncodeFailed`) rather than sending the
 ///   base packet without its sidecar.
-/// - `settle_accepted`, when set, settles an `Accepted` answer in place of
-///   the scene's plain settle (logical hits, hover, layers), so the hook
-///   publishes the presented state once instead of correcting the logical one.
+/// - `stage_accepted`, when set, after the encode and before the window is asked:
+///   makes what input and queries are answered from once the window shows this
+///   packet, in place of the scene's plain `stage_frame` (logical hits, hover,
+///   layers). It leaves the live scene alone, for the packet may be refused.
+/// - `before_accept` on `Accepted` alone, just before that becomes the accepted
+///   frame: live writes that belong to the frame shown, and that owe no other.
 /// - `on_submit` with the window's answer to the staged packet, after the
 ///   scene applied it and an `Accepted` frame was promoted (`accepted`, the
 ///   accepted tables, `publish`), and before the input that arrived meanwhile
@@ -52,7 +55,8 @@ struct FrameExtHook {
   finish_layout : (&@engine.TextLayoutPort) -> Unit
   needs_frame : () -> Bool
   encode : (Float, Float, Float, @nb.Color) -> StagedExtPacket? raise @engine.PacketError
-  settle_accepted : ((Float, Float) -> Unit)?
+  stage_accepted : ((Float, Float) -> @engine.StagedFrame)?
+  before_accept : () -> Unit
   on_submit : (@engine.SubmitResult) -> Unit
   recover_unsupported : () -> Bool
   hover : ((Float, Float) -> Unit)?
@@ -78,7 +82,8 @@ pub fn FrameExtHook::new(
   finish_layout? : (&@engine.TextLayoutPort) -> Unit,
   needs_frame? : () -> Bool,
   encode? : (Float, Float, Float, @nb.Color) -> StagedExtPacket? raise @engine.PacketError,
-  settle_accepted? : (Float, Float) -> Unit,
+  stage_accepted? : (Float, Float) -> @engine.StagedFrame,
+  before_accept? : () -> Unit,
   on_submit? : (@engine.SubmitResult) -> Unit,
   recover_unsupported? : () -> Bool,
   hover? : (Float, Float) -> Unit,
@@ -101,7 +106,8 @@ pub fn FrameExtHook::new(
     finish_layout: finish_layout.unwrap_or(_ => ()),
     needs_frame: needs_frame.unwrap_or(() => false),
     encode: encode.unwrap_or((_, _, _, _) => None),
-    settle_accepted,
+    stage_accepted,
+    before_accept: before_accept.unwrap_or(() => ()),
     on_submit: on_submit.unwrap_or(_ => ()),
     recover_unsupported: recover_unsupported.unwrap_or(() => false),
     hover,
@@ -163,9 +169,9 @@ priv trait FramePoints {
   fn after_layout(Self, SceneDriver, &@engine.TextLayoutPort) -> Bool
   fn needs_frame(Self, SceneDriver) -> Bool
   fn encode(Self, SceneDriver, Float, Float, Float, @nb.Color) -> StagedExtPacket? raise @engine.PacketError
-  /// Settles an `Accepted` answer in the hook's place of the scene's plain
-  /// settle; `false` leaves it to the driver.
-  fn settle_accepted(Self, SceneDriver) -> Bool
+  /// The staged frame of the hook; `None` leaves it to the driver.
+  fn stage_accepted(Self, SceneDriver) -> @engine.StagedFrame?
+  fn before_accept(Self, SceneDriver) -> Unit
   fn on_submit(Self, SceneDriver, @engine.SubmitResult) -> Unit
   /// After `UnsupportedFeature`: whether the extension narrowed its packet, so
   /// the window stays live.
@@ -201,8 +207,13 @@ impl FramePoints for NoExt with fn encode(_, d, w, h, scale, clear) {
 }
 
 ///|
-impl FramePoints for NoExt with fn settle_accepted(_, _) {
-  false
+impl FramePoints for NoExt with fn stage_accepted(_, _) {
+  None
+}
+
+///|
+impl FramePoints for NoExt with fn before_accept(_, _) {
+  ()
 }
 
 ///|
@@ -308,13 +319,17 @@ pub fn SceneDriver::staged_ext_packet(self : SceneDriver) -> StagedExtPacket? {
 }
 
 ///|
-impl FramePoints for ExtSlot with fn settle_accepted(_, d) {
+impl FramePoints for ExtSlot with fn stage_accepted(_, d) {
   match d.ext {
-    Some({ settle_accepted: Some(f), .. }) => {
-      f(d.vw, d.vh)
-      true
-    }
-    _ => false
+    Some({ stage_accepted: Some(f), .. }) => Some(f(d.vw, d.vh))
+    _ => None
+  }
+}
+
+///|
+impl FramePoints for ExtSlot with fn before_accept(_, d) {
+  if d.ext is Some(h) {
+    (h.before_accept)()
   }
 }
 

@@ -35,9 +35,9 @@ priv struct SpringState {
   channel_index : Map[(UInt64, Int32), Int32]
   candidate_paints : Map[UInt64, PaintProps]
   candidate_local_xforms : Map[UInt64, TransformStyle]
-  accepted_local_xforms : Map[UInt64, TransformStyle]
-  accepted_extra : Map[UInt64, ShownNode]
-  accepted_animating_xform_ids : Map[UInt64, Bool]
+  mut accepted_local_xforms : Map[UInt64, TransformStyle]
+  mut accepted_extra : Map[UInt64, ShownNode]
+  mut accepted_animating_xform_ids : Map[UInt64, Bool]
   submitted_terminal_keys : Array[(UInt64, Int32)]
 }
 

@@ -142,7 +142,7 @@ test "a pointer press on a scrolled emoji cell leaves the grid where it was" {
 
 ///|
 test "two-row paging crosses headers and PageUp on the first page keeps grid focus" {
-  let f = layered_fx()
+  let f = fx()
   let picked = []
   f.ui.emoji_picker(
     f.scope,

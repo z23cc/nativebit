@@ -31,7 +31,7 @@ fn desk(
     ),
   )
   let layout = @engine.LayoutStyle::default().with_w(Pt(1000)).with_h(Pt(600))
-  let root = driver.mount_layered_root(1UL, layout~).unwrap()
+  let root = driver.mount_root(1UL, layout~).unwrap()
   let sc = root.scope()
   let ui = @widgets.Ui::new(driver, sc)
   let doc = sc.signal(doc)

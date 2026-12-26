@@ -1,10 +1,9 @@
 ///|
-test "popover rejects a plain root, zero key and duplicate live declaration" {
+test "popover accepts a valid key and rejects zero and duplicate live declarations" {
   fn declare_popover(f : Fx, key : UInt64) -> Bool {
     f.ui.popover(f.scope, key, f.root, () => false, (_, _) => (), _ => ())
   }
-  assert_false(declare_popover(fx(), 20UL))
-  let f = layered_fx()
+  let f = fx()
   assert_false(declare_popover(f, 0UL))
   assert_true(declare_popover(f, 20UL))
   assert_false(declare_popover(f, 20UL))
@@ -18,7 +17,7 @@ fn popover_counts(f : Fx) -> (Int32, Int32, Int32) {
 
 ///|
 test "popover mounts mixed content, restores focus on signal close and releases its owner" {
-  let f = layered_fx()
+  let f = fx()
   let opener = f.ui.button(f.scope, f.root, 10UL, () => "Open", () => ())
   f.frame()
   f.step_key(@engine.vk_tab)
@@ -89,7 +88,7 @@ fn open_popover(
   outside~ : Bool = true,
   autofocus~ : Bool = true,
 ) -> PopoverTest raise {
-  let f = layered_fx()
+  let f = fx()
   let open = f.scope.signal(false)
   let events = []
   let dismissed = []
@@ -233,7 +232,7 @@ fn sized_popover(
 
 ///|
 test "popover BottomStart tracks width and sizes to content for zero and negative widths" {
-  let f = layered_fx(w=320.0, h=240.0)
+  let f = fx(w=320.0, h=240.0)
   let width = f.scope.signal(180.0F)
   let panel = sized_popover(f, f.ui, () => width.get())
   let anchor = f.key_rect(10UL)
@@ -251,7 +250,7 @@ test "popover BottomStart tracks width and sizes to content for zero and negativ
 
 ///|
 test "popover flips above a low anchor and shrinks between viewport margins" {
-  let f = layered_fx(w=320.0, h=240.0)
+  let f = fx(w=320.0, h=240.0)
   let panel = sized_popover(f, f.ui, () => 260.0, top=196.0)
   let anchor = f.key_rect(10UL)
   let r = f.key_rect(panel.key())
@@ -271,7 +270,7 @@ test "popover flips above a low anchor and shrinks between viewport margins" {
 
 ///|
 test "popover publishes a named AX group and follows scoped palette and metrics independently" {
-  let f = layered_fx(w=320.0, h=240.0)
+  let f = fx(w=320.0, h=240.0)
   let parent = f.ui.theme()
   let source = f.scope.signal(parent)
   let child = f.ui.with_theme(f.scope.child(), () => source.get())

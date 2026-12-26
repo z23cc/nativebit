@@ -3,7 +3,7 @@
 /// command carries its primary-mod letter. Input pushed inside on_pick
 /// drains before focus returns, so deliver the pick after the closing frame.
 test "edit context menu selects, copies, cuts and pastes into the restored field" {
-  let f = layered_fx()
+  let f = fx()
   let buf = @signal.TextBuffer::new(
     f.scope,
     initial="Hello World",

@@ -2,8 +2,8 @@
 let widget_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR\x00\x00\x00\x28\x00\x00\x00\x14"
 
 ///|
-fn picture_fx() -> (Fx, @engine.MockPixelPort) {
-  let f = fx()
+fn picture_fx(w~ : Float = 480.0) -> (Fx, @engine.MockPixelPort) {
+  let f = fx(w~)
   let pixels = @engine.MockPixelPort::new()
   f.driver.set_surface_host(
     Some(@signal.SurfaceHost::new(pixels, images=@engine.MockImagePort::new())),

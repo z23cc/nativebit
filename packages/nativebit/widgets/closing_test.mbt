@@ -128,7 +128,7 @@ test "losing a secondary source cancels the whole drag" {
 
 ///|
 test "tab headers fold and move the block, tab crossings carry the new owner" {
-  let f = layered_fx(w=770.0)
+  let f = fx(w=770.0)
   let folded = f.scope.signal(false)
   let selected = f.scope.signal(1UL)
   let moves = []
@@ -193,7 +193,7 @@ test "tab headers fold and move the block, tab crossings carry the new owner" {
 
 ///|
 test "overflow exposes group names and a folding action" {
-  let f = layered_fx(w=290.0)
+  let f = fx(w=290.0)
   let folded = f.scope.signal(false)
   let groups = @widgets.TabGroups::new(
     k => if k >= 6UL { Some(80UL) } else { None },

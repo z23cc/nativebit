@@ -21,7 +21,7 @@ fn multi_fixture(
   enabled~ : Bool = true,
   options~ : Array[@widgets.SelectOption] = multi_options(),
 ) -> MultiFixture raise {
-  let f = layered_fx()
+  let f = fx()
   let selected = f.scope.signal(keys)
   let model = f.scope.signal(@widgets.SelectModel::closed())
   f.ui.multi_select(
@@ -367,7 +367,7 @@ test "a held arrow keeps stepping, and a held Return does not" {
 
 ///|
 test "two copies of each input mount together with unique keys for their parts" {
-  let f = layered_fx(h=3200.0)
+  let f = fx(h=3200.0)
   mount_input_set(f, 100UL)
   mount_input_set(f, 200UL)
   f.frame()
@@ -438,7 +438,7 @@ test "controls with keys next to each other do not share the keys of their parts
     },
   ]
   for i, mount in kinds {
-    let f = layered_fx(h=3200.0)
+    let f = fx(h=3200.0)
     for key in 100UL..<104UL {
       mount(f, key)
     }
@@ -450,7 +450,7 @@ test "controls with keys next to each other do not share the keys of their parts
 
 ///|
 test "idle inputs request neither a frame nor a wakeup" {
-  let f = layered_fx(h=1600.0)
+  let f = fx(h=1600.0)
   mount_input_set(f, 100UL)
   for now in [100UL, 120UL, 140UL, 5000UL] {
     f.driver.set_frame_time(now)
@@ -462,7 +462,7 @@ test "idle inputs request neither a frame nor a wakeup" {
 
 ///|
 test "multi select keeps missing keys out of AX and overflow and never removes them" {
-  let f = layered_fx()
+  let f = fx()
   let options = f.scope.signal([@widgets.SelectOption::new(1UL, "Lime")])
   let selected : @signal.Signal[Array[UInt64]] = f.scope.signal([1UL, 99UL])
   let changes = []
@@ -590,7 +590,7 @@ test "tag group folds chips past max lines into a count" {
 
 ///|
 test "multi select wraps chips and grows while the popup stays anchored" {
-  let f = layered_fx()
+  let f = fx()
   let selected = f.scope.signal([1UL, 2UL, 3UL])
   let model = f.scope.signal(@widgets.SelectModel::closed())
   let trigger = f.ui.multi_select(
@@ -644,7 +644,7 @@ test "backspace on the last visible chip focuses the visible one before it" {
 
 ///|
 test "wrapped multi select keeps inner space around its chips" {
-  let f = layered_fx()
+  let f = fx()
   let selected = f.scope.signal([1UL, 2UL, 3UL])
   let model = f.scope.signal(@widgets.SelectModel::closed())
   let trigger = f.ui.multi_select(

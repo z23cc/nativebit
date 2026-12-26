@@ -1,6 +1,6 @@
 ///|
 test "alert stacks three answers, ignores the scrim and returns focus after each answer" {
-  let f = layered_fx()
+  let f = fx()
   let open = f.scope.signal(false)
   let answers = []
   let opener = f.ui.button(f.scope, f.root, 10UL, () => "Delete", () => {
@@ -77,7 +77,7 @@ test "long alert answers stay inside the panel and cannot be clicked past its ed
   ]
   for w in ([640.0, 320.0] : Array[Float]) {
     for actions in [pair, single] {
-      let f = layered_fx(w~, h=480.0)
+      let f = fx(w~, h=480.0)
       let answers = []
       assert_true(
         f.ui.alert_dialog(
@@ -122,7 +122,7 @@ test "long alert answers stay inside the panel and cannot be clicked past its ed
 
 ///|
 test "alert without actions rejects the mount and leaves focus alone" {
-  let f = layered_fx()
+  let f = fx()
   let opener = f.ui.button(f.scope, f.root, 10UL, () => "Open", () => ())
   f.frame()
   f.step_key(@engine.vk_tab)
@@ -147,7 +147,7 @@ test "alert without actions rejects the mount and leaves focus alone" {
 
 ///|
 test "alert with on_dismiss closes on outside press and Escape without picking an action" {
-  let f = layered_fx()
+  let f = fx()
   let open = f.scope.signal(false)
   let answers = []
   let dismissed = Ref(0)

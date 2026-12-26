@@ -19,54 +19,50 @@ fn p33_gap(f : Fx, parent : @signal.NodeHandle, h : Float) -> Unit {
 
 ///|
 test "P33 pressing a clipped or edge-aligned button leaves it under the pointer until release" {
-  for layered in [false, true] {
-    for top in ([166.0, 180.0] : Array[Float]) {
-      let f = if layered { layered_fx() } else { fx() }
-      let page = p33_page(f)
-      p33_gap(f, page, top)
-      let n = Ref(0)
-      f.ui.button(f.scope, page, 50UL, () => "Go", () => n.val += 1) |> ignore
-      p33_gap(f, page, 400.0)
-      f.frame()
-      let button = f.key_rect(50UL)
-      assert_eq(button.y, top)
-      f.p33_click(button.x + 5.0, 198.0)
-      assert_eq(n.val, 1)
-      assert_eq(f.scene().scroll_offset_d(page.id()).unwrap().1, 0.0)
-    }
-  }
-}
-
-///|
-test "P33 pressing a partly visible list activates the original row without scrolling its parent" {
-  for layered in [false, true] {
-    let f = if layered { layered_fx() } else { fx() }
+  for top in ([166.0, 180.0] : Array[Float]) {
+    let f = fx()
     let page = p33_page(f)
-    p33_gap(f, page, 100.0)
-    let picked = []
-    let list = f.ui.list(
-      f.scope,
-      page,
-      60UL,
-      () => 50,
-      viewport_h=180.0,
-      active=f.scope.signal(-1),
-      selected=f.scope.signal(-1),
-      (_, _, _, _) => (),
-      on_activate=i => picked.push(i),
-    )
+    p33_gap(f, page, top)
+    let n = Ref(0)
+    f.ui.button(f.scope, page, 50UL, () => "Go", () => n.val += 1) |> ignore
     p33_gap(f, page, 400.0)
     f.frame()
-    let r = f.scene().abs_rect(list.row_id(1).unwrap()).unwrap()
-    f.p33_click(r.x + 5.0, r.y + r.h / 2.0)
-    assert_eq(picked, [1])
+    let button = f.key_rect(50UL)
+    assert_eq(button.y, top)
+    f.p33_click(button.x + 5.0, 198.0)
+    assert_eq(n.val, 1)
     assert_eq(f.scene().scroll_offset_d(page.id()).unwrap().1, 0.0)
   }
 }
 
 ///|
+test "P33 pressing a partly visible list activates the original row without scrolling its parent" {
+  let f = fx()
+  let page = p33_page(f)
+  p33_gap(f, page, 100.0)
+  let picked = []
+  let list = f.ui.list(
+    f.scope,
+    page,
+    60UL,
+    () => 50,
+    viewport_h=180.0,
+    active=f.scope.signal(-1),
+    selected=f.scope.signal(-1),
+    (_, _, _, _) => (),
+    on_activate=i => picked.push(i),
+  )
+  p33_gap(f, page, 400.0)
+  f.frame()
+  let r = f.scene().abs_rect(list.row_id(1).unwrap()).unwrap()
+  f.p33_click(r.x + 5.0, r.y + r.h / 2.0)
+  assert_eq(picked, [1])
+  assert_eq(f.scene().scroll_offset_d(page.id()).unwrap().1, 0.0)
+}
+
+///|
 test "P33 a modal without autofocus takes and traps the prior keyboard focus" {
-  let f = layered_fx()
+  let f = fx()
   let open = f.scope.signal(false)
   let behind = f.ui.button(f.scope, f.root, 50UL, () => "Behind", () => ())
   f.driver.show_layer(
@@ -93,34 +89,32 @@ test "P33 a modal without autofocus takes and traps the prior keyboard focus" {
 
 ///|
 test "P33 shrinking the viewport below a composing field preserves its focus and IME session" {
-  for layered in [false, true] {
-    let f = if layered { layered_fx() } else { fx() }
-    p33_gap(f, f.root, 300.0)
-    let buf = @signal.TextBuffer::new(f.scope, initial="")
-    let field = f.driver
-      .mount_text_field(f.scope, f.root, 70UL, buf, layout={
-        ..@engine.LayoutStyle::default().with_h(Pt(24.0)).with_w(Pt(100.0)),
-        flex_shrink: 0.0,
-      })
-      .unwrap()
-    f.frame()
-    assert_true(f.driver.focus_id(field.id()))
-    f.frame()
-    let session = f.driver.ime_session()
-    assert_true(f.driver.push_ime_marked("ni", session~))
-    assert_true(
-      f.driver.frame(
-        @engine.DeterministicMetricsShaper::new(),
-        viewport_w=480.0,
-        viewport_h=280.0,
-      )
-      is Staged(Accepted),
+  let f = fx()
+  p33_gap(f, f.root, 300.0)
+  let buf = @signal.TextBuffer::new(f.scope, initial="")
+  let field = f.driver
+    .mount_text_field(f.scope, f.root, 70UL, buf, layout={
+      ..@engine.LayoutStyle::default().with_h(Pt(24.0)).with_w(Pt(100.0)),
+      flex_shrink: 0.0,
+    })
+    .unwrap()
+  f.frame()
+  assert_true(f.driver.focus_id(field.id()))
+  f.frame()
+  let session = f.driver.ime_session()
+  assert_true(f.driver.push_ime_marked("ni", session~))
+  assert_true(
+    f.driver.frame(
+      @engine.DeterministicMetricsShaper::new(),
+      viewport_w=480.0,
+      viewport_h=280.0,
     )
-    assert_true(f.key_rect(70UL).y >= 280.0)
-    assert_true(f.is_focused(field))
-    assert_true(buf.is_composing())
-    assert_eq(f.driver.ime_session(), session)
-  }
+    is Staged(Accepted),
+  )
+  assert_true(f.key_rect(70UL).y >= 280.0)
+  assert_true(f.is_focused(field))
+  assert_true(buf.is_composing())
+  assert_eq(f.driver.ime_session(), session)
 }
 
 ///|

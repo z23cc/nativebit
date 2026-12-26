@@ -179,7 +179,7 @@ fn sweep_widths(from : Int32, to : Int32, step : Int32) -> Array[Float] {
 test "every folding row settles at every width of every host" {
   for index in 0..<3 {
     for kind in fold_hosts() {
-      let f = layered_fx(w=900.0)
+      let f = fx(w=900.0)
       let width = f.scope.signal((800.0 : Float))
       f.fold_case(index, f.fold_host(kind, () => width.get())) |> ignore
       f.settle_layout()
@@ -195,7 +195,7 @@ test "every folding row settles at every width of every host" {
 test "at every width of every host each item shows or is in the More menu" {
   for index in 0..<3 {
     for kind in fold_hosts() {
-      let f = layered_fx(w=900.0)
+      let f = fx(w=900.0)
       let width = f.scope.signal((800.0 : Float))
       let c = f.fold_case(index, f.fold_host(kind, () => width.get()))
       let room = (w : Float) => if kind is Beside { w - 40.0 } else { w }
@@ -234,7 +234,7 @@ test "at every width of every host each item shows or is in the More menu" {
 ///|
 test "pagination fits every host and settles at every width" {
   for kind in fold_hosts() {
-    let f = layered_fx(w=900.0)
+    let f = fx(w=900.0)
     let width = f.scope.signal((800.0 : Float))
     let host = f.fold_host(kind, () => width.get())
     f.ui.pagination(f.scope, host, 100UL, "Pages", () => 6, () => 20, _ => ())
@@ -260,7 +260,7 @@ test "pagination fits every host and settles at every width" {
 ///|
 test "a row without any width takes no press, focus or AX action" {
   for index in 0..<4 {
-    let f = layered_fx(w=900.0)
+    let f = fx(w=900.0)
     let hits = Ref(0)
     let hit = () => hits.val += 1
     let _ = f.ui.button(f.scope, f.root, 10UL, () => "Before", () => ())
@@ -343,7 +343,7 @@ fn Fx::focus_key(self : Fx, key : UInt64) -> Unit raise {
 ///|
 test "a bar as wide as its content shows what is in its middle" {
   for status in [false, true] {
-    let f = layered_fx(w=900.0)
+    let f = fx(w=900.0)
     let host = f.ui.surface(f.scope, f.root, layout={
       ..@engine.LayoutStyle::default().with_w(Pt(700.0)),
       direction: Column,

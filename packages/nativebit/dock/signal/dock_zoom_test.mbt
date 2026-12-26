@@ -1,10 +1,10 @@
 ///|
 fn zoomed_dock() -> DockHarness raise {
-  let h = DockHarness::new(layered=false)
+  let h = DockHarness::new()
   let ext = @sg.WorkbenchExt::new(h.driver)
   assert_true(ext.install())
   let scene = h.driver.scene()
-  scene.set_node_zoom(scene.root_id(), 0.5, 0.0, 0.0) |> ignore
+  assert_true(scene.set_node_zoom(h.driver.root().unwrap().id(), 0.5, 0.0, 0.0))
   h.driver.frame_ext(@engine.DeterministicMetricsShaper::new()) |> ignore
   h
 }
@@ -16,7 +16,10 @@ test "a click on the divider of a zoomed dock keeps the ratio, and a drag follow
   h.driver.push_pointer(x, y, Down)
   h.driver.push_pointer(x, y, Up)
   assert_eq(h.ratio(), 0.5)
-  let span = h.driver.scene().window_rect(h.driver.scene().root_id()).unwrap().w
+  let span = h.driver
+    .scene()
+    .window_rect(h.driver.root().unwrap().id())
+    .unwrap().w
   h.driver.push_pointer(x, y, Down)
   h.driver.push_pointer(x + span * 0.1, y, Move)
   h.driver.push_pointer(x + span * 0.1, y, Up)

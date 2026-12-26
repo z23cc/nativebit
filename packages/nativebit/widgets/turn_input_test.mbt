@@ -19,7 +19,7 @@ priv struct TurnedPage {
 
 ///|
 fn turning_fx() -> Fx {
-  let f = layered_fx()
+  let f = fx()
   f.driver.set_surface_host(
     Some(
       @signal.SurfaceHost::new(

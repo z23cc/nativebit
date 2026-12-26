@@ -1,6 +1,7 @@
 ///|
 priv struct Rig {
   driver : @signal.SceneDriver
+  root_nodes : Int32
   doc : @signal.Signal[Document]
   view : @widgets.ZoomPan
   graph : NodeGraph
@@ -30,6 +31,7 @@ fn rig(doc : Document, fitted~ : Bool = false, own~ : Bool = true) -> Rig raise 
       layout=@engine.LayoutStyle::default().with_w(Pt(1440)).with_h(Pt(900)),
     )
     .unwrap()
+  let root_nodes = driver.scene().live_node_count()
   let sc = root.scope()
   let ui = @widgets.Ui::new(driver, sc)
   let doc = sc.signal(doc)
@@ -60,7 +62,7 @@ fn rig(doc : Document, fitted~ : Bool = false, own~ : Bool = true) -> Rig raise 
     },
     layout=@engine.LayoutStyle::default().with_w(Pt(1440)).with_h(Pt(900)),
   )
-  let r : Rig = { driver, doc, view, graph, live, pressed, }
+  let r : Rig = { driver, root_nodes, doc, view, graph, live, pressed, }
   r.go()
   r
 }
@@ -265,7 +267,7 @@ test "5,000 nodes: few have widgets, whatever the scale" {
     r.center(9000, 5000, scale)
     out.push((r.live.length(), r.driver.scene().live_node_count()))
     assert_true(r.live.length() <= Mounts)
-    assert_true(r.driver.scene().live_node_count() < 8000)
+    assert_true(r.driver.scene().live_node_count() - r.root_nodes < 7999)
   }
   assert_eq(out[0].0, 0)
   assert_eq(out[1].0, 0)

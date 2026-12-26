@@ -10,7 +10,7 @@ priv struct BusyRow {
 
 ///|
 fn busy_row() -> BusyRow raise {
-  let f = layered_fx(w=340.0)
+  let f = fx(w=340.0)
   let open = f.scope.signal(None)
   let text = @signal.TextBuffer::new(f.scope, initial="a subject line")
   let value = f.scope.signal(5.0)
@@ -100,7 +100,7 @@ test "a swipe that begins on a button in the row does not press it" {
 
 ///|
 test "a full swipe has to be asked for" {
-  let f = layered_fx(w=340.0)
+  let f = fx(w=340.0)
   let open = f.scope.signal(None)
   let log : Array[UInt64] = []
   f.ui.swipe_row(

@@ -7,7 +7,7 @@ fn provider_fixture(
   @widgets.EditorAssist,
   Array[@widgets.CompletionRequest],
 ) {
-  let f = layered_fx(w=640.0, h=320.0)
+  let f = fx(w=640.0, h=320.0)
   let ed = @widgets.CodeEditor::new(f.driver, f.scope, "le", language=MoonBit)
   assist_caret(f, ed, 2)
   let requests = []

@@ -159,7 +159,7 @@ test "P33 click inside a drop zone is inert and drag prefers the nested acceptin
 
 ///|
 test "P33 Space during a pointer sort cannot strand a ghost or autoscroll timer" {
-  let f = layered_fx()
+  let f = fx()
   let moves = []
   let group = @widgets.SortGroup::new(f.scope, (a, b) => moves.push((a, b)))
   let area = f.ui.scroll_area(f.scope, f.root, 20UL, height=100.0, auto_hide=() => {
@@ -262,7 +262,7 @@ priv enum P33Teardown {
 ///|
 test "P33 removing a sortable source, list or window during drag cancels without committing" {
   for target in ([Source, List, Window] : Array[P33Teardown]) {
-    let f = layered_fx()
+    let f = fx()
     let serial = f.driver.attach_window(1U).unwrap()
     let moves = []
     let group = @widgets.SortGroup::new(f.scope, (a, b) => moves.push((a, b)))

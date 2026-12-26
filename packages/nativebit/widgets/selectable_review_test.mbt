@@ -2,7 +2,7 @@
 test "only the plain text opens the region menu, leaving controls to their own menus" {
   let results = []
   for target in ["field", "button", "text"] {
-    let f = layered_fx()
+    let f = fx()
     let area = f.ui.selectable(
       f.scope,
       f.root,
@@ -46,7 +46,7 @@ test "only the plain text opens the region menu, leaving controls to their own m
 test "dragging to an ellipsis includes the rest of the logical line without its terminator" {
   let copied = []
   for text in ["one\ntwo", "one\r\ntwo", "one two three four\nhidden"] {
-    let f = layered_fx(w=48.0)
+    let f = fx(w=48.0)
     let area = f.ui.selectable(f.scope, f.root, 10UL)
     let line = f.ui.text(
       f.scope,
@@ -70,7 +70,7 @@ test "dragging to an ellipsis includes the rest of the logical line without its 
 
 ///|
 test "vertical selection stays in its visual column across two rows of paragraphs" {
-  let f = layered_fx()
+  let f = fx()
   let area = f.ui.selectable(f.scope, f.root, 10UL)
   let cells = []
   for pair in [["left", "right"], ["lower", "other"]] {
@@ -219,7 +219,7 @@ test "keyboard selection reveals the moving end through the zoom viewport" {
 ///|
 test "double click and dragging back into the middle of an emoji take the whole character" {
   for emoji in ["👩‍💻", "🇺🇸"] {
-    let f = layered_fx()
+    let f = fx()
     let area = f.ui.selectable(f.scope, f.root, 10UL)
     let line = f.selection_line(area.node, "a " + emoji + " b")
     f.frame()
@@ -239,7 +239,7 @@ test "double click and dragging back into the middle of an emoji take the whole 
 
 ///|
 test "an editable field owns select all and shift arrows inside a selectable" {
-  let f = layered_fx()
+  let f = fx()
   let area = f.ui.selectable(f.scope, f.root, 10UL)
   f.selection_line(area.node, "outside") |> ignore
   let buffer = @signal.TextBuffer::new(f.scope, initial="edit")
@@ -268,7 +268,7 @@ test "an editable field owns select all and shift arrows inside a selectable" {
 ///|
 test "a region takes context presses on padding and skipped markers but passes a drag control to its parent" {
   for target in ["marker", "padding", "drag"] {
-    let f = layered_fx()
+    let f = fx()
     let outer = f.ui.column(f.scope, f.root)
     let area = f.ui.selectable(
       f.scope,
@@ -325,7 +325,7 @@ test "a region takes context presses on padding and skipped markers but passes a
 
 ///|
 test "the last paragraph of one column is not followed down into another column" {
-  let f = layered_fx()
+  let f = fx()
   let area = f.ui.selectable(f.scope, f.root, 10UL)
   let row = f.ui.row(f.scope, area.node, gap=32.0)
   let cells = []
@@ -347,7 +347,7 @@ test "the last paragraph of one column is not followed down into another column"
 
 ///|
 test "Shift Down steps over the stack in the adjacent cell" {
-  let f = layered_fx()
+  let f = fx()
   let area = f.ui.selectable(f.scope, f.root, 10UL)
   let top = f.ui.row(f.scope, area.node)
   let cell = (row : @signal.NodeHandle) => {
@@ -507,7 +507,7 @@ test "Shift Right reveals the caret through a zoom and a scroll area in either o
 
 ///|
 test "Shift Down that scrolls a list to its next line leaves the zoom around the list where it is" {
-  let f = layered_fx()
+  let f = fx()
   let zoom = @widgets.ZoomPan::new(f.scope, fitted=false)
   let column = (w, h) => { ..zoom_box_layout(w, h), direction: Column, }
   let lists = []

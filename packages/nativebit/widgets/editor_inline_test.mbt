@@ -1,6 +1,6 @@
 ///|
 fn inline_fixture(
-  f~ : Fx = layered_fx(w=640, h=460),
+  f~ : Fx = fx(w=640, h=460),
   source~ : String = "ab\nend",
   hints~ : () -> Array[(Int32, String)] = () => [(1, ":Int")],
   suggest~ : (@widgets.InlineRequest) -> Unit = _ => (),
@@ -78,7 +78,7 @@ test "inline source stays clean across copy, selection, find, AX, save and undo"
 
 ///|
 test "inline changes reshape the mounted field and retire the old id" {
-  let f = layered_fx(w=640, h=460)
+  let f = fx(w=640, h=460)
   let label = f.scope.signal(":Int")
   let v = inline_fixture(f~, hints=() => [(1, label.get())])
   let scene = v.f.scene()
@@ -181,7 +181,7 @@ impl @engine.TextLayoutPort for EditorShaper with fn line_spans(self, q) {
 
 ///|
 test "visual arrows cross an inline hint in a Hebrew line using only source offsets" {
-  let f = layered_fx(w=640, h=460)
+  let f = fx(w=640, h=460)
   f.driver.bind_direction(f.scope, () => Rtl)
   let v = inline_fixture(f~, source="אבג", hints=() => [(1, ":סוג")])
   assert_eq(v.projected(), "א:סוגבג")

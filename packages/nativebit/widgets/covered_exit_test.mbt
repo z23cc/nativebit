@@ -1,6 +1,6 @@
 ///|
 test "a sheet closed by the press that opens the next page still leaves and says so once" {
-  let f = layered_fx()
+  let f = fx()
   let motion = @signal.WorkbenchExt::new(f.driver)
   assert_true(motion.install())
   let open = f.scope.signal(true)
@@ -48,7 +48,7 @@ test "a sheet closed by the press that opens the next page still leaves and says
 
 ///|
 test "a page pushed from a menu outside the stack leaves focus with that menu's button" {
-  let f = layered_fx()
+  let f = fx()
   let go : Ref[() -> Unit] = Ref(() => ())
   let _ = f.ui.menu_button(
     f.scope,

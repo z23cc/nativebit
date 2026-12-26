@@ -9,7 +9,7 @@ test "the active menu row keeps every text at 4.5:1, on strong and on pale fills
     { ..dark, bg_selected: dark.bg_active, },
   ]
   for palette in palettes {
-    let f = layered_fx()
+    let f = fx()
     f.ui.set_palette(palette)
     let items = (_ : UInt64) => {
       [

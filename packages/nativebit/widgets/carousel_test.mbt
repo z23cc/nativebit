@@ -12,7 +12,7 @@ test "carousel steps wrap in both directions only when requested" {
 ///|
 test "carousel stays still by default and honours keyboard navigation at both ends" {
   for wrap in [true, false] {
-    let f = layered_fx()
+    let f = fx()
     let index = f.scope.signal(0)
     let _ = f.ui.carousel(
       f.scope,
@@ -44,7 +44,7 @@ test "carousel stays still by default and honours keyboard navigation at both en
 
 ///|
 test "carousel pauses for hover, focus and a hidden window and stops at the last slide" {
-  let f = layered_fx()
+  let f = fx()
   let index = f.scope.signal(0)
   let outside = f.ui.button(f.scope, f.root, 10UL, () => "Outside", () => ())
   let _ = f.ui.carousel(
@@ -87,7 +87,7 @@ test "carousel pauses for hover, focus and a hidden window and stops at the last
 ///|
 test "empty, single and disabled carousels ignore next and automatic changes" {
   for n in [0, 1, 3] {
-    let f = layered_fx()
+    let f = fx()
     let built : Array[Int32] = []
     let changes : Array[Int32] = []
     let _ = f.ui.carousel(
@@ -116,7 +116,7 @@ test "empty, single and disabled carousels ignore next and automatic changes" {
 
 ///|
 test "a carousel reserves horizontal drags and advances one slide on release" {
-  let f = layered_fx()
+  let f = fx()
   let index = f.scope.signal(0)
   let root = f.ui.carousel(
     f.scope,
@@ -141,7 +141,7 @@ test "a carousel reserves horizontal drags and advances one slide on release" {
 
 ///|
 test "multi-slide carousel announces range, steps by one or page and keeps mounted slides reachable by keyboard" {
-  let f = layered_fx()
+  let f = fx()
   let index = f.scope.signal(2)
   let pressed = []
   let root = f.ui.carousel(
@@ -190,7 +190,7 @@ test "multi-slide carousel announces range, steps by one or page and keeps mount
 
 ///|
 test "carousel with by_page steps by the visible count and handles hostile visible/peek values" {
-  let f = layered_fx()
+  let f = fx()
   let index = f.scope.signal(0)
   let root = f.ui.carousel(
     f.scope,

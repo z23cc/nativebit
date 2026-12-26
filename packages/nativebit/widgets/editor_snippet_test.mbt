@@ -1,6 +1,6 @@
 ///|
 test "snippet tab order, choices, mirrored defaults, Escape and final stop" {
-  let f = layered_fx(w=600, h=420)
+  let f = fx(w=600, h=420)
   let ed = @widgets.CodeEditor::new(f.driver, f.scope, "")
   let assist = @widgets.EditorAssist::new(f.scope, ed)
   let field = f.ui.code_editor(
@@ -103,7 +103,7 @@ test "snippet defaults propagate backwards and syntax escapes stay literal" {
 
 ///|
 test "IME commits at both mirrors and walking stops ends on leaving the placeholder" {
-  let f = layered_fx(w=600, h=420)
+  let f = fx(w=600, h=420)
   let ed = @widgets.CodeEditor::new(f.driver, f.scope, "abc")
   let assist = @widgets.EditorAssist::new(f.scope, ed)
   let field = f.ui.code_editor(
@@ -145,7 +145,7 @@ test "IME commits at both mirrors and walking stops ends on leaving the placehol
 ///|
 test "linked snippet stops preserve the unselected syntax and plain colors in light and dark" {
   for palette in [@widgets.Palette::light(), @widgets.Palette::dark()] {
-    let f = layered_fx(w=600, h=400)
+    let f = fx(w=600, h=400)
     f.ui.set_palette(palette)
     let sample = "[cache]\npath = /var/cache"
     let ed = @widgets.CodeEditor::new(f.driver, f.scope, sample)

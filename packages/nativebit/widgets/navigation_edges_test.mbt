@@ -1,6 +1,6 @@
 ///|
 test "F10 with a menu open by pointer closes it and still returns to the first focus" {
-  let f = layered_fx()
+  let f = fx()
   let model = menu_bar_fixture(f, Ref(0U))
   f.click_key(menu_heading(200UL))
   f.settle_layout()
@@ -17,7 +17,7 @@ test "F10 with a menu open by pointer closes it and still returns to the first f
 
 ///|
 test "F10 from another menu closes that one and returns to its opener" {
-  let f = layered_fx()
+  let f = fx()
   let _ = menu_bar_fixture(f, Ref(0U))
   let other = f.scope.signal(@widgets.MenuModel::closed())
   let _ = f.ui.menu_button(
@@ -46,7 +46,7 @@ test "F10 from another menu closes that one and returns to its opener" {
 
 ///|
 test "a carousel that wraps keeps going round by itself" {
-  let f = layered_fx()
+  let f = fx()
   let slide = f.scope.signal(0)
   let seen : Array[Int32] = []
   let _ = f.ui.carousel(
@@ -71,7 +71,7 @@ test "a carousel that wraps keeps going round by itself" {
 
 ///|
 test "a hover card does not ask to open for an anchor that is gone" {
-  let f = layered_fx()
+  let f = fx()
   let calls : Array[Bool] = []
   let owner = f.scope.child()
   let anchor = f.ui.button(owner, f.root, 10UL, () => "Name", () => ())
@@ -94,7 +94,7 @@ test "a hover card does not ask to open for an anchor that is gone" {
 ///|
 test "focus stays in the pagination when the page button under it goes" {
   for start in [5, 10] {
-    let f = layered_fx(w=900.0)
+    let f = fx(w=900.0)
     let width = f.scope.signal((800.0 : Float))
     let total = f.scope.signal(10)
     let host = f.fold_host(Fixed(Stretch), () => width.get())
@@ -128,7 +128,7 @@ test "focus stays in the pagination when the page button under it goes" {
 ///|
 test "pagination without pages names none at any width" {
   for w in ([50.0, 190.0, 800.0] : Array[Float]) {
-    let f = layered_fx(w=900.0)
+    let f = fx(w=900.0)
     let host = f.fold_host(Fixed(Stretch), () => w)
     let _ = f.ui.pagination(f.scope, host, 30UL, "Results", () => 1, () => 0, _ => {
       ()

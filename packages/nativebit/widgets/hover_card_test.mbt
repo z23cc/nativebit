@@ -21,7 +21,7 @@ fn hover_fixture(f : Fx, enabled~ : Bool = true) -> @signal.Signal[Bool] raise {
 
 ///|
 test "hover card delays opening and gives the pointer time to cross the gap" {
-  let f = layered_fx()
+  let f = fx()
   let open = hover_fixture(f)
   f.hover_key(10UL)
   f.at_ms(1010UL)
@@ -46,7 +46,7 @@ test "hover card delays opening and gives the pointer time to cross the gap" {
 
 ///|
 test "keyboard hover card leaves focus on its anchor and stays dismissed after Escape" {
-  let f = layered_fx()
+  let f = fx()
   let open = hover_fixture(f)
   f.press(@engine.vk_tab) |> ignore
   f.at_ms(1010UL)
@@ -62,7 +62,7 @@ test "keyboard hover card leaves focus on its anchor and stays dismissed after E
 
 ///|
 test "disabled hover card ignores pointer and focus" {
-  let f = layered_fx()
+  let f = fx()
   let open = hover_fixture(f, enabled=false)
   f.hover_key(10UL)
   f.press(@engine.vk_tab) |> ignore

@@ -50,7 +50,7 @@ test "a swipe menu closes when its record is replaced" {
 ///|
 test "one-sided rows keep their actions and ignore a swipe toward the absent side" {
   for side in ([@widgets.Leading, Trailing] : Array[@widgets.SwipeSide]) {
-    let f = layered_fx()
+    let f = fx()
     let open = f.scope.signal(None)
     let ran : Array[UInt64] = []
     let actions = [@widgets.SwipeAction::new("Save", id => ran.push(id))]
@@ -122,7 +122,7 @@ test "a disabled row exposes no action through its surface or menu" {
 
 ///|
 test "adjacent rows may share their action objects without sharing keys or record ids" {
-  let f = layered_fx(w=680.0)
+  let f = fx(w=680.0)
   let line = f.ui.surface(f.scope, f.root, layout={
     ..@engine.LayoutStyle::default(),
     direction: Row,

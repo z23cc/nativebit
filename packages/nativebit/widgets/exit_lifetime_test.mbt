@@ -44,6 +44,7 @@ test "exit retains strokes and the animated fill phase" {
 test "nested exits keep inner box and text in one scope and across a 30ms stagger" {
   for delay in [false, true] {
     let m = motion_fixture()
+    let baseline = m.f.scene().live_node_count()
     let sc = m.f.scope.child()
     let outer = leaving_row(m, sc, 81, 0)
     let child = if delay { sc.child() } else { sc }
@@ -66,7 +67,7 @@ test "nested exits keep inner box and text in one scope and across a 30ms stagge
     assert_eq(packet.quads.length(), 2)
     assert_true(packet.cmds.any(c => c is DrawShape(_, _, _, _, _, _, _, _)))
     motion_frame(m, dt=100000000UL)
-    assert_eq(m.f.scene().live_node_count(), 2)
+    assert_eq(m.f.scene().live_node_count(), baseline)
   }
 }
 
@@ -92,6 +93,7 @@ fn fade_canvas(
 test "exit returns the surface before detach or swap without forwarding an id" {
   for swap in [false, true] {
     let m = motion_fixture()
+    let baseline = m.f.scene().live_node_count()
     let (sc, a) = fade_canvas(m, m.f.root)
     let b = @engine.MockPixelPort::new()
     let owned = @engine.PixelPort::create(b, 60, 24).unwrap()
@@ -106,7 +108,7 @@ test "exit returns the surface before detach or swap without forwarding an id" {
       },
     )
     assert_eq(a.live_count(), 0)
-    assert_eq(m.f.scene().live_node_count(), 2)
+    assert_eq(m.f.scene().live_node_count(), baseline)
     motion_frame(m)
     assert_false(fade_packet(m).any(e => e is SurfaceQuad(_, _, _, _, _)))
     assert_true(@engine.SurfacePort::is_alive(b, owned))
@@ -118,6 +120,7 @@ test "exit returns the surface before detach or swap without forwarding an id" {
 test "occlusion retires existing exits and suppresses new ones before the window returns" {
   for before in [true, false] {
     let m = motion_fixture()
+    let baseline = m.f.scene().live_node_count()
     let (sc, pixels) = fade_canvas(m, m.f.root)
     if before {
       m.f.driver.set_occluded(true)
@@ -128,7 +131,7 @@ test "occlusion retires existing exits and suppresses new ones before the window
       m.f.driver.set_occluded(true)
     }
     assert_eq(pixels.live_count(), 0)
-    assert_eq(m.f.scene().live_node_count(), 2)
+    assert_eq(m.f.scene().live_node_count(), baseline)
     m.f.driver.set_occluded(false)
     motion_frame(m, dt=10000000000UL)
     assert_false(fade_packet(m).any(e => e is SurfaceQuad(_, _, _, _, _)))
@@ -136,22 +139,74 @@ test "occlusion retires existing exits and suppresses new ones before the window
 }
 
 ///|
-test "root disposal ends ghosts without a subsequent mount or frame" {
-  let m = motion_fixture()
-  let owner = m.f.scope.child()
-  let root = m.f.driver.mount_root_in(owner, 80UL).unwrap()
-  let (sc, pixels) = fade_canvas(m, root)
-  sc.dispose()
-  motion_frame(m)
-  owner.dispose()
-  assert_eq(m.f.scene().live_node_count(), 0)
-  assert_eq(pixels.live_count(), 0)
+priv enum CanvasTeardown {
+  DisposeOwner
+  DisposeMain
+  ReplaceRoot
+}
+
+///|
+fn check_canvas_teardown(how : CanvasTeardown) -> Unit raise {
+  for exiting in [true, false] {
+    let m = motion_fixture()
+    let driver = m.f.driver
+    let owner = driver.root_scope().child()
+    let root = driver.mount_root_in(owner, 80UL).unwrap()
+    let baseline = m.f.scene().live_node_count()
+    let (sc, pixels) = fade_canvas(m, root)
+    if exiting {
+      sc.dispose()
+      motion_frame(m)
+      assert_eq(pixels.live_count(), 1)
+      assert_eq(m.f.scene().live_node_count(), baseline + 1)
+    }
+    // Teardown must retire a running exit and prevent a live canvas starting one.
+    let replacement = match how {
+      DisposeOwner => {
+        owner.dispose()
+        None
+      }
+      DisposeMain => {
+        root.scope().dispose()
+        None
+      }
+      ReplaceRoot => Some(driver.mount_root(81UL).unwrap())
+    }
+    assert_eq(pixels.live_count(), 0)
+    assert_false(root.is_alive())
+    assert_true(sc.is_disposed())
+    if replacement is Some(next) {
+      assert_eq(m.f.scene().live_node_count(), baseline)
+      owner.dispose()
+      assert_true(next.is_alive())
+      assert_true(driver.root().unwrap().id() == next.id())
+    } else {
+      assert_true(driver.root() is None)
+      assert_eq(m.f.scene().live_node_count(), 0)
+    }
+  }
+}
+
+///|
+test "owner disposal releases exiting and live canvases without another frame" {
+  check_canvas_teardown(DisposeOwner)
+}
+
+///|
+test "main scope disposal releases exiting and live canvases without another frame" {
+  check_canvas_teardown(DisposeMain)
+}
+
+///|
+test "root replacement releases exiting and live canvases without another frame" {
+  check_canvas_teardown(ReplaceRoot)
 }
 
 ///|
 test "exit host loss after Retry releases the old owner on detach and wrap_images" {
   for wrap in [false, true] {
     let m = motion_fixture()
+    let baseline = m.f.scene().live_node_count()
     let (sc, pixels) = fade_canvas(m, m.f.root)
     sc.dispose()
     let mut live = (0, 0)
@@ -162,9 +217,9 @@ test "exit host loss after Retry releases the old owner on detach and wrap_image
       })
       is Staged(Retry),
     )
-    assert_eq(live, (1, 3))
+    assert_eq(live, (1, baseline + 1))
     assert_eq(pixels.live_count(), 1)
-    assert_eq(m.f.scene().live_node_count(), 3)
+    assert_eq(m.f.scene().live_node_count(), baseline + 1)
     // The host returns its surfaces between steps, while its context is still alive.
     if wrap {
       assert_true(m.f.driver.wrap_images(_ => @engine.MockImagePort::new()))
@@ -172,7 +227,7 @@ test "exit host loss after Retry releases the old owner on detach and wrap_image
       m.f.driver.set_surface_host(None)
     }
     assert_eq(pixels.live_count(), 0)
-    assert_eq(m.f.scene().live_node_count(), 2)
+    assert_eq(m.f.scene().live_node_count(), baseline)
     motion_frame(m)
     assert_false(fade_packet(m).any(e => e is SurfaceQuad(_, _, _, _, _)))
   }
@@ -182,6 +237,7 @@ test "exit host loss after Retry releases the old owner on detach and wrap_image
 test "teardown of the extension or driver root releases every exit" {
   for root in [true, false] {
     let m = motion_fixture()
+    let baseline = m.f.scene().live_node_count()
     let (sc, pixels) = fade_canvas(m, m.f.root)
     sc.dispose()
     motion_frame(m)
@@ -191,6 +247,6 @@ test "teardown of the extension or driver root releases every exit" {
       assert_true(m.f.driver.set_frame_ext(None))
     }
     assert_eq(pixels.live_count(), 0)
-    assert_eq(m.f.scene().live_node_count(), if root { 0 } else { 2 })
+    assert_eq(m.f.scene().live_node_count(), if root { 0 } else { baseline })
   }
 }

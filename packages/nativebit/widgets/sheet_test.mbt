@@ -1,7 +1,7 @@
 ///|
 test "sheet traps Tab, respects outside dismissal and restores the opener" {
   for dismiss_on_outside in [true, false] {
-    let f = layered_fx()
+    let f = fx()
     let open = f.scope.signal(false)
     let reasons : Array[@signal.DismissReason] = []
     let _ = f.ui.button(f.scope, f.root, 10UL, () => "Open", () => {
@@ -55,7 +55,7 @@ test "sheet traps Tab, respects outside dismissal and restores the opener" {
 ///|
 test "sheet grips dismiss outward past one third on every edge and finish once" {
   for side in ([Left, Right, Top, Bottom] : Array[@widgets.SheetSide]) {
-    let f = layered_fx()
+    let f = fx()
     let motion = @signal.WorkbenchExt::new(f.driver)
     assert_true(motion.install())
     let open = f.scope.signal(true)
@@ -133,7 +133,7 @@ test "sheet grips dismiss outward past one third on every edge and finish once" 
 
 ///|
 test "reduced motion sheet closes on Escape without waiting for a spring" {
-  let f = layered_fx()
+  let f = fx()
   let motion = @signal.WorkbenchExt::new(f.driver)
   assert_true(motion.install())
   motion.set_reduced_motion(true)

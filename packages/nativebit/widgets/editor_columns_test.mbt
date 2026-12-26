@@ -19,7 +19,7 @@ test "column selection skips folded rows, clamps short lines, respects tabs, gra
 
 ///|
 test "Shift Alt arrows carry both columns through a short line and reverse back" {
-  let f = layered_fx(w=600, h=420)
+  let f = fx(w=600, h=420)
   let ed = @widgets.CodeEditor::new(f.driver, f.scope, "abcd\nx\nwxyz")
   let assist = @widgets.EditorAssist::new(f.scope, ed)
   let field = f.ui.code_editor(
@@ -63,7 +63,7 @@ test "Shift Alt arrows carry both columns through a short line and reverse back"
 
 ///|
 test "Alt drag across a hint uses source columns without selecting the hint" {
-  let f = layered_fx(w=600, h=420)
+  let f = fx(w=600, h=420)
   let ed = @widgets.CodeEditor::new(f.driver, f.scope, "abcd\nx\nwxyz")
   let assist = @widgets.EditorAssist::new(f.scope, ed)
   assist.inline_help(hints=() => [(1, ": Type")])

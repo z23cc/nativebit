@@ -1,6 +1,6 @@
 ///|
 test "line block moves following glyphs and hit targets and retires with its line" {
-  let f = layered_fx(w=640, h=460)
+  let f = fx(w=640, h=460)
   let shaper = @engine.DeterministicMetricsShaper::new()
   fn frame() -> Unit raise {
     assert_true(f.driver.frame(shaper) is (Staged(Accepted) | Unchanged))
@@ -69,7 +69,7 @@ test "command and app removal agree on line ownership, even for CRLF and repeate
   for sep in ["\n", "\r\n"] {
     for neighbor in ["three", "two"] {
       for command in [false, true] {
-        let f = layered_fx(w=640, h=400)
+        let f = fx(w=640, h=400)
         let first = "one" + sep
         let removed = "two" + sep
         let rest = neighbor + sep + "last"
@@ -139,7 +139,7 @@ test "deleting the second of two identical lines keeps the first anchored" {
 
 ///|
 test "block moves with editor scroll and removal of final line retires it" {
-  let f = layered_fx(w=640, h=240)
+  let f = fx(w=640, h=240)
   let prefix = "source\n".repeat(60)
   let ed = @widgets.CodeEditor::new(f.driver, f.scope, prefix + "tail")
   let assist = @widgets.EditorAssist::new(f.scope, ed)

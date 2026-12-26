@@ -2,7 +2,7 @@
 test "custom picker rows retain state, page by fitted height and hit the displayed record" {
   for h in [28.0F, 52.0F] {
     for kind in 0..<3 {
-      let f = layered_fx(h=336)
+      let f = fx(h=336)
       let model = f.scope.signal(@widgets.SelectModel::closed())
       let choices = Array::makei(20, i => {
         @widgets.SelectOption::new(
@@ -151,7 +151,7 @@ test "custom picker rows retain state, page by fitted height and hit the display
 ///|
 test "custom command drawings follow checks, search and the fitted page" {
   for h in [28.0F, 52.0F] {
-    let f = layered_fx(h=360)
+    let f = fx(h=360)
     let items = Array::makei(20, i => {
       @widgets.CommandItem::new(i.reinterpret_as_uint(), "Command \{i}")
     })

@@ -21,7 +21,7 @@ test "no two parts of any two owners share a key" {
 
 ///|
 test "two folded toolbars with keys next to each other each keep their own More menu" {
-  let f = layered_fx(w=900.0)
+  let f = fx(w=900.0)
   let picked : Array[UInt64] = []
   let bar = (key : UInt64, from : UInt64) => {
     let host = f.ui.surface(f.scope, f.root, layout={

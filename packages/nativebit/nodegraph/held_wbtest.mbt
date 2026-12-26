@@ -502,20 +502,21 @@ test "a route of the app is asked again for where the nodes are, and gets an edg
 }
 
 ///|
-test "panic without a layered root" {
-  let driver = @signal.SceneDriver::new(@signal.Graph::new())
-  let root = driver.mount_root(1UL).unwrap()
-  let sc = root.scope()
-  node_editor(
-    @widgets.Ui::new(driver, sc),
-    sc,
-    root,
-    2UL,
-    () => Document::new([], []) catch { _ => abort("empty") },
-    @widgets.ZoomPan::new(sc),
-    on_edit=(_, _) => None,
-  )
-  |> ignore
+test "a mounted editor opens and dismisses its connection list" {
+  let r = keyed_desk()
+  let scene = r.driver.scene()
+  let main = r.driver.root().unwrap()
+  let count = () => scene.children_ids(scene.root_id()).length()
+  let before = count()
+  r.tap(750, 160)
+  r.type_("c")
+  assert_true(scene.active_focus_trap().is_present())
+  assert_eq(count(), before + 1)
+  r.keys([@engine.vk_escape])
+  assert_false(scene.active_focus_trap().is_present())
+  assert_eq(count(), before)
+  assert_true(r.driver.root().unwrap().id() == main.id())
+  assert_true(r.focus() == r.graph.root.id())
 }
 
 ///|
@@ -810,7 +811,7 @@ test "every edit is what the screen showed, whatever the app and the view do mea
 ///|
 test "an editor can come later, with the state of the app" {
   let driver = @signal.SceneDriver::new(@signal.Graph::new())
-  let root = driver.mount_layered_root(1UL).unwrap()
+  let root = driver.mount_root(1UL).unwrap()
   let sc = root.scope()
   let ui = @widgets.Ui::new(driver, sc)
   let keys : @signal.Signal[Array[UInt64]] = sc.signal([])

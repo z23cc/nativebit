@@ -6,7 +6,7 @@ fn rich_fx(
   pressed : Array[String],
   format~ : @engine.TextFormat = @engine.TextFormat::plain(),
 ) -> (Fx, @signal.NodeHandle) {
-  let f = layered_fx(w~)
+  let f = fx(w~)
   let node = f.ui.rich_text(
     f.scope,
     f.root,
@@ -152,7 +152,7 @@ fn Fx::check_link(
 
 ///|
 test "links follow a popover that shrinks to fit the window" {
-  let f = layered_fx(w=120.0, h=300.0)
+  let f = fx(w=120.0, h=300.0)
   let pressed = []
   let opened : Ref[@signal.NodeHandle?] = Ref(None)
   let wide = f.scope.signal(false)
@@ -206,7 +206,7 @@ test "links follow a popover that shrinks to fit the window" {
 
 ///|
 test "links follow text that a layout reader changes in the same frame" {
-  let f = layered_fx(w=400.0)
+  let f = fx(w=400.0)
   let column = f.ui.surface(f.scope, f.root, key=10UL)
   let above = f.ui.text(f.scope, column, () => "above", size=10.0, color=p => {
     p.text_primary
@@ -230,7 +230,7 @@ test "links follow text that a layout reader changes in the same frame" {
 
 ///|
 test "reactive runs add, move and remove a link with its action" {
-  let f = layered_fx(w=120.0)
+  let f = fx(w=120.0)
   let shaper = @engine.DeterministicMetricsShaper::new()
   let pressed = []
   let phase = f.scope.signal(0)
@@ -294,7 +294,7 @@ test "reactive runs add, move and remove a link with its action" {
 
 ///|
 test "a link with a key keeps its press and its focus when its text and place change" {
-  let f = layered_fx(w=200.0)
+  let f = fx(w=200.0)
   let shaper = @engine.DeterministicMetricsShaper::new()
   let pressed = []
   let phase = f.scope.signal(0)
@@ -341,7 +341,7 @@ test "a link with a key keeps its press and its focus when its text and place ch
 
 ///|
 test "a disabled link takes no input, looks disabled, and says so to assistive technology" {
-  let f = layered_fx(w=200.0)
+  let f = fx(w=200.0)
   let shaper = @engine.DeterministicMetricsShaper::new()
   let pressed = []
   let on = f.scope.signal(false)

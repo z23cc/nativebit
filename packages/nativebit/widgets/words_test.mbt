@@ -1,6 +1,6 @@
 ///|
 test "widget defaults follow language in an open palette with a pending query" {
-  let f = layered_fx()
+  let f = fx()
   let model = f.scope.signal(@widgets.CommandPaletteModel::closed())
   let de = f.scope.signal(false)
   let ui = f.ui.with_words((key, english) => {
@@ -103,7 +103,7 @@ test "a language change during a silent refresh rewords the visible status" {
 
 ///|
 test "search in an open choice uses new words and keeps its filter" {
-  let f = layered_fx()
+  let f = fx()
   let de = f.scope.signal(false)
   let ui = f.ui.with_words((_, en) => {
     if de.get() {

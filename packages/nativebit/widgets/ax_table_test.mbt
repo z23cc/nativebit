@@ -98,7 +98,7 @@ test "required accordion open header keeps runtime focus and arrow navigation" {
 
 ///|
 test "announcement serials survive retries and a modal, including hidden changes" {
-  let f = layered_fx()
+  let f = fx()
   let open = f.scope.signal(false)
   let message = f.scope.signal("Ready")
   let st = f.ui.text(f.scope, f.root, () => message.get(), size=12.0, color=p => {

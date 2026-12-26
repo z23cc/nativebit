@@ -46,7 +46,7 @@ test "focus coming back to a scrolled grid shows the cell that Return picks" {
 
 ///|
 test "a page of a grid with one row is one row" {
-  let f = layered_fx()
+  let f = fx()
   f.ui.emoji_picker(
     f.scope,
     f.root,

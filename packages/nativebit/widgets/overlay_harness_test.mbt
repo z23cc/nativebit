@@ -57,8 +57,8 @@ fn Fx::menu_rows(self : Fx) -> Array[AxView] raise {
 }
 
 ///|
-test "navigation widgets can share local ids on one layered root" {
-  let f = layered_fx()
+test "navigation widgets can share local ids on one root" {
+  let f = fx()
   let _ = f.ui.breadcrumb(
     f.scope,
     f.root,

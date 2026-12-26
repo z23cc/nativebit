@@ -23,7 +23,7 @@ fn Fx::focus_is_visible(self : Fx) -> Bool raise {
 ///|
 test "folding rows never outgrow a column of fixed width, however it aligns" {
   for align in ([Start, Center, End, Stretch] : Array[@engine.AlignItems]) {
-    let f = layered_fx(w=900.0)
+    let f = fx(w=900.0)
     let width = f.scope.signal((260.0 : Float))
     let host = f.ui.surface(f.scope, f.root)
     host.bind_layout(() => {
@@ -73,7 +73,7 @@ test "folding rows never outgrow a column of fixed width, however it aligns" {
 
 ///|
 test "a toolbar keeps one reachable Tab stop when the item last used is folded" {
-  let f = layered_fx(w=900.0)
+  let f = fx(w=900.0)
   let _ = f.ui.button(f.scope, f.root, 10UL, () => "Before", () => ())
   let (host, width) = f.resize_host(false)
   let _ = f.ui.toolbar(f.scope, host, 100UL, "Edit", [fold_items(6)])
@@ -104,7 +104,7 @@ test "a toolbar keeps one reachable Tab stop when the item last used is folded" 
 ///|
 test "making room while the overflow menu is open leaves focus on a visible control" {
   for kind in 0..<3 {
-    let f = layered_fx(w=900.0)
+    let f = fx(w=900.0)
     let (host, width) = f.resize_host(false)
     let more = match kind {
       0 => {

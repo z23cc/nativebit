@@ -25,6 +25,7 @@ fn leaving_row(
 test "exit detaches child scope, hits, AX, keys and focus immediately and keeps one shaped text" {
   let m = motion_fixture()
   let s = m.f.scene()
+  let baseline = s.live_node_count()
   let rows = []
   let show = m.f.scope.signal(true)
   let counter = m.f.scope.signal(0)
@@ -63,9 +64,9 @@ test "exit detaches child scope, hits, AX, keys and focus immediately and keeps 
   let a = glide_quads(m)[0].fill.a()
   assert_true(a == 127 || a == 128)
   motion_frame(m, dt=50_000_000UL, result=Retry)
-  assert_eq(s.live_node_count(), 4)
+  assert_eq(s.live_node_count(), baseline + 2)
   motion_frame(m, dt=0UL)
-  assert_eq(s.live_node_count(), 2)
+  assert_eq(s.live_node_count(), baseline)
   motion_idle(m)
 }
 
@@ -99,6 +100,7 @@ test "exit same key gets a fresh scope, last accepted alpha and moving box" {
 ///|
 test "exit batch of 500 stays bounded and reduced motion clears all" {
   let m = motion_fixture()
+  let baseline = m.f.scene().live_node_count()
   let keys = m.f.scope.signal(Array::makei(500, i => i.to_uint64() + 100UL))
   @signal.for_each_in(m.f.scope, m.f.root, () => keys.get(), (sc, k) => {
     leaving_row(m, sc, k, 0)
@@ -106,11 +108,11 @@ test "exit batch of 500 stays bounded and reduced motion clears all" {
   motion_frame(m)
   keys.set([])
   motion_frame(m)
-  assert_eq(m.f.scene().live_node_count(), 18)
+  assert_eq(m.f.scene().live_node_count(), baseline + 16)
   assert_eq(glide_quads(m).length(), 16)
   m.ext.set_reduced_motion(true)
   motion_frame(m)
-  assert_eq(m.f.scene().live_node_count(), 2)
+  assert_eq(m.f.scene().live_node_count(), baseline)
   assert_true(glide_quads(m).is_empty())
   motion_idle(m)
 }
@@ -119,6 +121,7 @@ test "exit batch of 500 stays bounded and reduced motion clears all" {
 test "exit releases on parent removal and direct disposal honours reduced motion" {
   for still in [false, true] {
     let m = motion_fixture(reduced=still)
+    let baseline = m.f.scene().live_node_count()
     let sc = m.node.scope().child()
     let row = leaving_row(m, sc, 30, 0)
     assert_true(m.node.append(row))
@@ -129,7 +132,7 @@ test "exit releases on parent removal and direct disposal honours reduced motion
     assert_eq(glide_quads(m).length(), if still { 0 } else { 1 })
     m.node.scope().dispose()
     motion_frame(m)
-    assert_eq(m.f.scene().live_node_count(), 1)
+    assert_eq(m.f.scene().live_node_count(), baseline - 1)
     motion_idle(m)
   }
 }

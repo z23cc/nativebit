@@ -20,7 +20,6 @@ fn RichPage::RichPage(
   image? : (@richdoc.Picture) -> @signal.ImageSource?,
   keys? : Array[(UInt32, RichAction)],
   on_link? : (@richdoc.Link) -> Unit,
-  layers~ : Bool = true,
   spell? : SpellPort,
   read_only~ : Bool = false,
 ) -> RichPage raise {
@@ -28,11 +27,7 @@ fn RichPage::RichPage(
   let layout = @engine.LayoutStyle::default()
     .with_w(Pt(480.0))
     .with_h(Pt(640.0))
-  let root = (if layers {
-    driver.mount_layered_root(1UL, layout~)
-  } else {
-    driver.mount_root(1UL, layout~)
-  }).unwrap()
+  let root = driver.mount_root(1UL, layout~).unwrap()
   driver.set_surface_host(
     Some(
       @signal.SurfaceHost::new(

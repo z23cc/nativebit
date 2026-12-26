@@ -15,7 +15,7 @@ test "stack operations preserve the root and return to existing pages without du
 
 ///|
 test "Alt Left restores the opener and its local state and disposes only the popped page" {
-  let f = layered_fx()
+  let f = fx()
   let pages = f.scope.signal([1UL])
   let disposed : Array[UInt64] = []
   let _ = f.ui.nav_stack(
@@ -61,7 +61,7 @@ test "Alt Left restores the opener and its local state and disposes only the pop
 
 ///|
 test "master and detail keep local edits across the split threshold" {
-  let f = layered_fx(w=900.0)
+  let f = fx(w=900.0)
   let width = f.scope.signal((600.0 : Float))
   let host = f.ui.surface(f.scope, f.root)
   host.bind_layout(() => {

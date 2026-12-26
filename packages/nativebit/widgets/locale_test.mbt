@@ -189,7 +189,7 @@ test "a mounted calendar follows every week origin and time segments follow the 
 
 ///|
 test "mounted picker follows the live date, range and time pattern" {
-  let f = layered_fx()
+  let f = fx()
   let tag = f.scope.signal("en-US")
   let ui = f.ui.with_locale(() => @widgets.Locale::new(tag.get()))
   let start = cal_day(10)

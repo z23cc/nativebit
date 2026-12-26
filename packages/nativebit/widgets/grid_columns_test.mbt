@@ -54,6 +54,7 @@ test "10,000 x 100,000 grid virtualizes columns, freezes ends, navigates unmount
   })
   for rtl in [false, true] {
     let f = fx(w=640.0, h=360.0)
+    let baseline = f.scene().live_node_count()
     if rtl {
       f.driver.bind_direction(f.scope, () => Rtl)
     }
@@ -94,7 +95,7 @@ test "10,000 x 100,000 grid virtualizes columns, freezes ends, navigates unmount
       features~,
     )
     f.frame()
-    assert_true(f.scene().live_node_count() < 500)
+    assert_true(f.scene().live_node_count() - baseline < 499)
     assert_false(
       f
       .scene()

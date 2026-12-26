@@ -1,6 +1,6 @@
 ///|
 test "a default popover inside a dialog takes Tab focus and restores its opener on Escape" {
-  let f = layered_fx()
+  let f = fx()
   let dialog_open = f.scope.signal(true)
   let open = f.scope.signal(false)
   assert_true(
@@ -44,7 +44,7 @@ test "a default popover inside a dialog takes Tab focus and restores its opener 
 
 ///|
 test "an open combo refits its last active option on viewport shrink and expansion without input" {
-  let f = layered_fx()
+  let f = fx()
   let options = Array::makei(8, i => {
     @widgets.SelectOption::new(i.to_uint64() + 1UL, "Fruit \{i}")
   })

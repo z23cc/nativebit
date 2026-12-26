@@ -12,7 +12,7 @@ fn words_fx(
   @signal.Signal[Array[(String, Bool)]],
   Array[String],
 ) {
-  let f = layered_fx(w=120.0)
+  let f = fx(w=120.0)
   let pressed = []
   let state = f.scope.signal(words)
   let ink = @nb.Color::rgb(1, 2, 3)
@@ -87,7 +87,7 @@ test "a link that moves to a run of equal looks is pressed at its new place" {
 ///|
 test "links stay on their text when the paragraph is laid out while scrolled" {
   let shaper = @engine.DeterministicMetricsShaper::new()
-  let f = layered_fx(w=120.0)
+  let f = fx(w=120.0)
   let more = f.scope.signal(false)
   let node = f.ui.rich_text(
     f.scope,
@@ -157,7 +157,7 @@ test "the links of a disabled paragraph or box take no input until it is enabled
 
 ///|
 test "a keyed link keeps a held press when the preceding text changes length" {
-  let f = layered_fx()
+  let f = fx()
   let prefix = f.scope.signal("old ")
   let mut calls = 0
   let node = f.ui.rich_text(

@@ -46,7 +46,7 @@ fn contrast_palettes() -> Array[@widgets.Palette] {
 ///|
 test "the active command keeps its texts readable, under the pointer too" {
   for palette in contrast_palettes() {
-    let f = layered_fx()
+    let f = fx()
     f.ui.set_palette(palette)
     let model = f.scope.signal({
       ..@widgets.CommandPaletteModel::closed(),
@@ -69,7 +69,7 @@ test "the active command keeps its texts readable, under the pointer too" {
 ///|
 test "the active suggestion of the editor keeps its text readable" {
   for palette in contrast_palettes() {
-    let f = layered_fx()
+    let f = fx()
     f.ui.set_palette(palette)
     let ed = @widgets.CodeEditor::new(f.driver, f.scope, "pr", language=MoonBit)
     assist_caret(f, ed, 2)
@@ -150,7 +150,7 @@ test "a selected grid row and a dragged card keep their text readable" {
     |> ignore
     f.frame()
     assert_eq(f.texts_on(palette.bg_selected).1, ["Row 1"])
-    let g = layered_fx()
+    let g = fx()
     g.ui.set_palette(palette)
     let group = @widgets.SortGroup::new(g.scope, (_, _) => ())
     for i, name in ["One", "Two"] {

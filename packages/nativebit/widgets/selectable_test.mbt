@@ -35,7 +35,7 @@ fn selectable_fx(
   @nb.Rect,
   @engine.DeterministicMetricsShaper,
 ) raise {
-  let f = layered_fx()
+  let f = fx()
   let area = f.ui
     .with_words(@widgets.words_for_language(() => language))
     .selectable(
@@ -170,7 +170,7 @@ test "a link click preserves selection and a drag even within the link never fol
 
 ///|
 test "controls, skipped nodes and nested regions are outside the outer selection" {
-  let f = layered_fx()
+  let f = fx()
   let outer = f.ui.selectable(f.scope, f.root, 10UL)
   f.selection_line(outer.node, "left") |> ignore
   f.ui.button(f.scope, outer.node, 11UL, () => "Ignore", () => ()) |> ignore
@@ -195,7 +195,7 @@ test "controls, skipped nodes and nested regions are outside the outer selection
 
 ///|
 test "a field inside a selectable takes focus and selects its own text" {
-  let f = layered_fx()
+  let f = fx()
   let area = f.ui.selectable(f.scope, f.root, 10UL)
   f.selection_line(area.node, "outside") |> ignore
   let buffer = @signal.TextBuffer::new(f.scope, initial="edit here")
@@ -225,7 +225,7 @@ fn Fx::drag_right(self : Fx, x : Float, y : Float) -> Unit {
 
 ///|
 test "a drag beside a selectable reaches its parent and a drag on the text stays inside" {
-  let f = layered_fx()
+  let f = fx()
   let outer = f.ui.row(f.scope, f.root)
   let phases = []
   assert_true(f.driver.on_drag(outer, e => phases.push(e.phase)))
@@ -249,7 +249,7 @@ test "a drag beside a selectable reaches its parent and a drag on the text stays
 
 ///|
 test "a control with its own drag inside a selectable keeps the press" {
-  let f = layered_fx()
+  let f = fx()
   let area = f.ui.selectable(f.scope, f.root, 10UL)
   let text = f.selection_line(area.node, "one two")
   let button = f.ui.button(f.scope, area.node, 11UL, () => "Drag", () => ())
@@ -267,7 +267,7 @@ test "a control with its own drag inside a selectable keeps the press" {
 
 ///|
 test "a click on selectable text clicks its parent but a drag selecting text does not" {
-  let f = layered_fx()
+  let f = fx()
   let outer = f.ui.column(f.scope, f.root)
   let mut clicks = 0
   assert_true(f.driver.on_action(outer, () => clicks += 1))
@@ -333,7 +333,7 @@ test "Shift arrows extend by character, word and line at the same column" {
 
 ///|
 test "Escape clears a focused selection before dismissing the dialog" {
-  let f = layered_fx()
+  let f = fx()
   let open = f.scope.signal(true)
   let area : Ref[@signal.TextRegion?] = Ref(None)
   assert_true(
@@ -370,7 +370,7 @@ test "Escape clears a focused selection before dismissing the dialog" {
 ///|
 test "a drag past the viewport scrolls on the timer until release or the last row" {
   for release in [true, false] {
-    let f = layered_fx()
+    let f = fx()
     let scroll = f.ui.scroll_area(f.scope, f.root, 10UL, height=40.0, auto_hide=() => {
       false
     })
@@ -413,7 +413,7 @@ test "a drag past the viewport scrolls on the timer until release or the last ro
 ///|
 test "drag to the end of a cut line copies the hidden text without an ellipsis" {
   for ellipsis in [true, false] {
-    let f = layered_fx(w=48.0)
+    let f = fx(w=48.0)
     let area = f.ui.selectable(f.scope, f.root, 10UL)
     let text = "one two three four"
     let line = f.ui.text(

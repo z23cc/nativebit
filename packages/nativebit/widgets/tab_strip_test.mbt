@@ -63,7 +63,7 @@ fn strip_fixture(
 
 ///|
 test "tab strip skips disabled tabs, reorders by key and focuses the caller's pick after close" {
-  let f = layered_fx()
+  let f = fx()
   let (keys, selected) = strip_fixture(f, 4, disabled=2UL)
   f.step_key(@engine.vk_tab)
   assert_true(f.on(strip_button(1UL)))
@@ -84,7 +84,7 @@ test "tab strip skips disabled tabs, reorders by key and focuses the caller's pi
 ///|
 test "a drag reorders tabs and Escape restores the original order" {
   for cancel in [false, true] {
-    let f = layered_fx()
+    let f = fx()
     let (keys, _) = strip_fixture(f, 3)
     let first = f.key_rect(strip_button(1UL))
     let second = f.key_rect(strip_button(2UL))
@@ -112,7 +112,7 @@ test "a drag reorders tabs and Escape restores the original order" {
 
 ///|
 test "focus on the overflow button goes to the selected tab when every tab fits" {
-  let f = layered_fx(w=300.0)
+  let f = fx(w=300.0)
   let (keys, _) = strip_fixture(f, 8)
   let more = @widgets.part_key(60UL, 0x54534D42UL)
   f.step_key(@engine.vk_tab)
@@ -125,7 +125,7 @@ test "focus on the overflow button goes to the selected tab when every tab fits"
 
 ///|
 test "the selected tab scrolls into view and the overflow menu reaches hidden tabs" {
-  let f = layered_fx(w=300.0)
+  let f = fx(w=300.0)
   let (keys, selected) = strip_fixture(f, 8)
   let view = f.key_rect(@widgets.part_key(60UL, 0x54535657UL))
   let visible = (k : UInt64) => {

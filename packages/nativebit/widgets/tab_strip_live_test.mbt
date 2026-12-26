@@ -38,7 +38,7 @@ fn live_tabs(count : Int32) -> Array[@widgets.StripTab] {
 
 ///|
 test "the open More menu follows the tabs and does not select one disabled since" {
-  let f = layered_fx(w=300.0)
+  let f = fx(w=300.0)
   let picked : Array[UInt64] = []
   let list = live_strip(f, live_tabs(8), picked)
   f.click_key(@widgets.part_key(60UL, 0x54534D42UL))
@@ -68,7 +68,7 @@ test "the open More menu follows the tabs and does not select one disabled since
 ///|
 test "Escape during a drag leaves the caller's own changes and refused moves alone" {
   // Nothing moved, but the app put a tab in front since the press.
-  let f = layered_fx()
+  let f = fx()
   let (keys, _) = strip_fixture(f, 3)
   let start = f.key_rect(strip_button(2UL))
   f.driver.push_pointer(start.x + 5.0, start.y + 5.0, Down)
@@ -79,7 +79,7 @@ test "Escape during a drag leaves the caller's own changes and refused moves alo
   f.settle_layout()
   assert_eq(keys.peek(), [9UL, 1UL, 2UL, 3UL])
   // The app refuses the move: there is nothing to take back.
-  let f = layered_fx()
+  let f = fx()
   let moves : Array[(UInt64, Int32)] = []
   let _ = live_strip(f, live_tabs(3), [], moves~)
   let start = f.key_rect(strip_button(1UL))
@@ -94,7 +94,7 @@ test "Escape during a drag leaves the caller's own changes and refused moves alo
 
 ///|
 test "the close button of a disabled tab does nothing and no drag starts on one" {
-  let f = layered_fx()
+  let f = fx()
   let (keys, _) = strip_fixture(f, 3, disabled=2UL)
   f.click_key(strip_close(2UL))
   f.settle_layout()
@@ -116,7 +116,7 @@ test "the close button of a disabled tab does nothing and no drag starts on one"
 ///|
 test "a tab wider than the strip keeps its close button in reach" {
   for w in ([90.0, 155.0, 200.0] : Array[Float]) {
-    let f = layered_fx(w~)
+    let f = fx(w~)
     let list = live_strip(
       f,
       [

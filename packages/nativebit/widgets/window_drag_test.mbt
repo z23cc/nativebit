@@ -1,7 +1,7 @@
 ///|
-/// A 480 x 640 layered window: a 36 pt strip marked as drag region, holding one 20 pt button.
+/// A 480 x 640 window: a 36 pt strip marked as drag region, holding one 20 pt button.
 fn bar_fx() -> (Fx, @signal.NodeHandle, @signal.NodeHandle) raise {
-  let f = layered_fx()
+  let f = fx()
   let strip = @signal.NodeHandle::box(f.scope, f.scene(), 900UL, layout={
     ..@engine.LayoutStyle::default().with_h(Pt(36.0)),
     direction: Row,
@@ -115,7 +115,7 @@ test "a second region under the title bar retains its full width" {
 
 ///|
 test "insets read before the host sets them are reactive" {
-  let f = layered_fx()
+  let f = fx()
   let seen = []
   f.scope.effect(() => seen.push(f.driver.titlebar_insets().height))
   f.win_frame()
@@ -136,7 +136,7 @@ test "insets read before the host sets them are reactive" {
 
 ///|
 test "a region marked after idle requests a frame" {
-  let f = layered_fx()
+  let f = fx()
   let strip = @signal.NodeHandle::box(f.scope, f.scene(), 900UL, layout={
     ..@engine.LayoutStyle::default().with_h(Pt(36.0)),
     flex_shrink: 0.0,
@@ -161,7 +161,7 @@ test "modal blocks drag regions" {
 
 ///|
 test "a later nested mark reclaims just its area from an earlier interactive hit" {
-  let f = layered_fx()
+  let f = fx()
   let under = @signal.NodeHandle::box(
     f.scope,
     f.scene(),

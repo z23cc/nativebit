@@ -44,7 +44,7 @@ fn first_strokes(f : Fx) -> Array[@engine.Stroke] raise {
 
 ///|
 test "B.1 visible blanks render dots and arrows as strokes only and never touch text, selection, copy or AX" {
-  let f = layered_fx(w=600, h=320)
+  let f = fx(w=600, h=320)
   install_guides_ext(f)
   let shaper = @engine.DeterministicMetricsShaper::new()
   let src = "  let\tx = 1\n\ty = 2"
@@ -104,7 +104,7 @@ test "B.1 visible blanks render dots and arrows as strokes only and never touch 
 
 ///|
 test "B.2 indent guides handle spaces, tabs, empty lines, active caret guide, soft wrap, inline blocks and fold navigator" {
-  let f = layered_fx(w=240, h=420)
+  let f = fx(w=240, h=420)
   install_guides_ext(f)
   let shaper = @engine.DeterministicMetricsShaper::new()
   let src = "fn f() {\n  if ok {\n\t\tx_long_identifier_wrapping_across_narrow_editor_width()\n\n\t\ty()\n  }\n}\n\nfn g() {\n}"
@@ -207,7 +207,7 @@ test "B.2 indent guides handle spaces, tabs, empty lines, active caret guide, so
 
 ///|
 test "B.3 column rulers align ASCII, spaces, tabs, wide CJK and emoji across metrics zoom, zoom_pan and DPI scale" {
-  let f = layered_fx(w=720, h=320)
+  let f = fx(w=720, h=320)
   install_guides_ext(f)
   let shaper = @engine.DeterministicMetricsShaper::new()
   // Every line ends at logical column 20.
@@ -291,7 +291,7 @@ test "B.3 column rulers align ASCII, spaces, tabs, wide CJK and emoji across met
 
 ///|
 test "B.4 change bars and overview marks pass WCAG contrast in both themes, defer long diffs, and jump on click or keys" {
-  let f = layered_fx(w=640, h=300)
+  let f = fx(w=640, h=300)
   install_guides_ext(f)
   let shaper = @engine.DeterministicMetricsShaper::new()
   let base = "line0\nline1\nremoved_a\nremoved_b\nkeep\nmod_old\nmid\nend\n"
@@ -413,7 +413,7 @@ test "B.4 change bars and overview marks pass WCAG contrast in both themes, defe
 
 ///|
 test "B.5 visible blanks render at the bottom of a scrolled 300-line file and across 60 visible lines of 24 leading spaces" {
-  let f1 = layered_fx(w=600, h=240)
+  let f1 = fx(w=600, h=240)
   install_guides_ext(f1)
   let shaper = @engine.DeterministicMetricsShaper::new()
   let buf300 = StringBuilder()
@@ -480,7 +480,7 @@ test "B.5 visible blanks render at the bottom of a scrolled 300-line file and ac
     }),
   )
 
-  let f2 = layered_fx(w=640, h=1400)
+  let f2 = fx(w=640, h=1400)
   install_guides_ext(f2)
   let buf60 = StringBuilder()
   let lead24 = " ".repeat(24)

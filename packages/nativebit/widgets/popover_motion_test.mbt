@@ -16,7 +16,7 @@ fn popover_motion_frame(
 
 ///|
 test "popover fade restores focus and drops hits immediately, reopening cancels the old completion" {
-  let f = layered_fx()
+  let f = fx()
   let ext = @signal.WorkbenchExt::new(f.driver)
   let open = f.scope.signal(false)
   let done = Ref(0)
@@ -107,7 +107,7 @@ test "popover fade restores focus and drops hits immediately, reopening cancels 
 
 ///|
 test "popover rejects a foreign fade driver without reserving its key" {
-  let f = layered_fx()
+  let f = fx()
   let opener = f.ui.button(f.scope, f.root, 10UL, () => "Open", () => ())
   fn declare_popover(ext : @signal.WorkbenchExt) -> Bool {
     f.ui.popover(
@@ -120,13 +120,13 @@ test "popover rejects a foreign fade driver without reserving its key" {
       fade_out=ext,
     )
   }
-  assert_false(declare_popover(@signal.WorkbenchExt::new(layered_fx().driver)))
+  assert_false(declare_popover(@signal.WorkbenchExt::new(fx().driver)))
   assert_true(declare_popover(@signal.WorkbenchExt::new(f.driver)))
 }
 
 ///|
 test "closing a fading parent immediately disables its nested popover and keeps it closed" {
-  let f = layered_fx()
+  let f = fx()
   let ext = @signal.WorkbenchExt::new(f.driver)
   let open = f.scope.signal(true)
   let child_open = f.scope.signal(true)
@@ -207,7 +207,7 @@ test "closing a fading parent immediately disables its nested popover and keeps 
 
 ///|
 fn check_popover_retargets(fade : Bool) -> Unit raise {
-  let f = layered_fx()
+  let f = fx()
   let ext = @signal.WorkbenchExt::new(f.driver)
   let fade_out = if fade { Some(ext) } else { None }
   let open = f.scope.signal(true)

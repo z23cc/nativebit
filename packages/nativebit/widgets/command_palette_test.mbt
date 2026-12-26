@@ -10,7 +10,7 @@ fn palette_items() -> Array[@widgets.CommandItem] {
 
 ///|
 test "command palette filters typed text, steps with arrows and runs on Return" {
-  let f = layered_fx()
+  let f = fx()
   let model = f.scope.signal(@widgets.CommandPaletteModel::closed())
   let ran : Array[UInt32] = []
   assert_true(
@@ -164,7 +164,7 @@ priv struct PaletteTest {
 
 ///|
 fn open_palette(rows~ : Int32 = 4) -> PaletteTest raise {
-  let f = layered_fx()
+  let f = fx()
   let model = f.scope.signal(@widgets.CommandPaletteModel::closed())
   let ran = []
   f.ui.button(f.scope, f.root, 10UL, () => "Commands", () => {
@@ -337,7 +337,7 @@ test "marked text keeps the scrolled palette selection until commit" {
 
 ///|
 test "PageDown and Down keep the active palette row fully inside a short viewport" {
-  let f = layered_fx(h=240.0)
+  let f = fx(h=240.0)
   let items = Array::makei(20, i => {
     @widgets.CommandItem::new(i.reinterpret_as_uint(), "Command \{i}")
   })
@@ -390,7 +390,7 @@ test "PageDown and Down keep the active palette row fully inside a short viewpor
 
 ///|
 test "a command can move focus away from the opener after palette dismissal" {
-  let f = layered_fx()
+  let f = fx()
   let model = f.scope.signal(@widgets.CommandPaletteModel::closed())
   let opener = f.ui.button(f.scope, f.root, 10UL, () => "Commands", () => {
     model.set(
@@ -418,7 +418,7 @@ test "a command can move focus away from the opener after palette dismissal" {
 
 ///|
 test "palette keeps the active command by id on reorder and navigation reuses the search" {
-  let f = layered_fx()
+  let f = fx()
   let model = f.scope.signal(@widgets.CommandPaletteModel::closed())
   let all = palette_items()
   let source = f.scope.signal(all)

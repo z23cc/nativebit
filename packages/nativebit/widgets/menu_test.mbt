@@ -1,19 +1,6 @@
 ///|
-fn layered_fx(w~ : Float = 480.0, h~ : Float = 640.0) -> Fx {
-  let driver = @signal.SceneDriver::new(@signal.Graph::new())
-  let root = driver
-    .mount_layered_root(
-      1UL,
-      layout=@engine.LayoutStyle::default().with_w(Pt(w)).with_h(Pt(h)),
-    )
-    .unwrap()
-  let scope = root.scope()
-  { driver, ui: @widgets.Ui::new(driver, scope), scope, root, }
-}
-
-///|
 test "menu smoke: open, step past separator and disabled, open submenu, Esc pops one, pick" {
-  let f = layered_fx()
+  let f = fx()
   let model = f.scope.signal(@widgets.MenuModel::closed())
   let picked : Array[UInt32] = []
   let items = (id : UInt64) => {
@@ -68,7 +55,7 @@ test "menu smoke: open, step past separator and disabled, open submenu, Esc pops
 
 ///|
 test "context menu smoke: right press opens at the pointer and cancels a held press" {
-  let f = layered_fx()
+  let f = fx()
   let model = f.scope.signal(@widgets.MenuModel::closed())
   let mut clicks = 0
   let items = (_ : UInt64) => [@widgets.menu_action(1UL, "Inspect", 7U)]
@@ -98,7 +85,7 @@ test "context menu smoke: right press opens at the pointer and cancels a held pr
 /// returns past it to the menu's trigger, by Return and by click alike.
 test "a dialog opened from a menu item closes back onto the menu's trigger" {
   for by_click in [false, true] {
-    let f = layered_fx()
+    let f = fx()
     let model = f.scope.signal(@widgets.MenuModel::closed())
     let open = f.scope.signal(false)
     let items = (_ : UInt64) => {
@@ -159,7 +146,7 @@ test "a dialog opened from a menu item closes back onto the menu's trigger" {
 
 ///|
 test "a menu finds a longer prefix and ignores unavailable rows" {
-  let f = layered_fx()
+  let f = fx()
   let model = f.scope.signal(@widgets.MenuModel::closed())
   let items = (_ : UInt64) => {
     [

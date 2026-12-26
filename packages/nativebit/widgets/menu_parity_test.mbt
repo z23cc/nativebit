@@ -93,7 +93,7 @@ priv struct NestedMenu {
 
 ///|
 fn nested_menu() -> NestedMenu raise {
-  let f = layered_fx()
+  let f = fx()
   let rows = f.scope.signal(nested_items(100UL))
   let items = (id : UInt64) => {
     if id == 100UL {
@@ -263,7 +263,7 @@ test "D1b3 5.1A disabled menu item rejects pointer, AX Press and active-descenda
 ///|
 /// base/popup_runtime_test: use the themed menu as the stock popup.
 test "D1b3 stock popup padding blocks background button clicks" {
-  let f = layered_fx()
+  let f = fx()
   let open = f.scope.signal(
     @widgets.menu_update(
       @widgets.MenuModel::closed(),

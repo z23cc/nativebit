@@ -1,6 +1,6 @@
 ///|
 test "tour spots the target, walks its steps and gives focus back on Escape" {
-  let f = layered_fx()
+  let f = fx()
   let first = f.ui.button(f.scope, f.root, 10UL, () => "First", () => ())
   let second = f.ui.button(f.scope, f.root, 11UL, () => "Second", () => ())
   let step = f.scope.signal(None)
@@ -44,7 +44,7 @@ fn tour_ring_key() -> UInt64 {
 
 ///|
 test "tour ring is the target grown by six, after scroll and resize" {
-  let f = layered_fx()
+  let f = fx()
   let area = f.ui.scroll_area(f.scope, f.root, 5UL, height=140.0)
   let top = f.ui.surface(f.scope, area.viewport)
   top.bind_layout(() => {
@@ -108,7 +108,7 @@ test "tour ring is the target grown by six, after scroll and resize" {
 
 ///|
 test "tour ring stays on the target in RTL and scrolls a plain panel into view" {
-  let f = layered_fx()
+  let f = fx()
   f.driver.bind_direction(f.scope, () => Rtl)
   let area = f.ui.scroll_area(f.scope, f.root, 5UL, height=120.0)
   let top = f.ui.surface(f.scope, area.viewport)
@@ -150,7 +150,7 @@ test "tour ring stays on the target in RTL and scrolls a plain panel into view" 
 
 ///|
 test "tour back skips a missing step and focus returns to where it was" {
-  let f = layered_fx()
+  let f = fx()
   let before = f.ui.button(f.scope, f.root, 12UL, () => "Before", () => ())
   let first = f.ui.button(f.scope, f.root, 10UL, () => "First", () => ())
   let gone_scope = f.scope.child()
@@ -192,7 +192,7 @@ test "tour back skips a missing step and focus returns to where it was" {
 
 ///|
 test "tour skips a step whose target is gone and ends after the last" {
-  let f = layered_fx()
+  let f = fx()
   let live = f.ui.button(f.scope, f.root, 10UL, () => "Live", () => ())
   let gone_scope = f.scope.child()
   let gone = f.ui.button(gone_scope, f.root, 11UL, () => "Gone", () => ())

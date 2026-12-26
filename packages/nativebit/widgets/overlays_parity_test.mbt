@@ -7,7 +7,7 @@ priv struct DialogTest {
 
 ///|
 fn dialog_test(outside~ : Bool = true) -> DialogTest raise {
-  let f = layered_fx(w=320.0, h=240.0)
+  let f = fx(w=320.0, h=240.0)
   let open = f.scope.signal(false)
   let events = []
   let dismissed = []
@@ -164,7 +164,7 @@ test "D1b3 5.1B4 default dialog panel stays within the viewport margins at 320pt
 ///|
 test "D1b3 5.1B4 tooltip is named, passive, and follows its anchor above or below" {
   for y in [72.0F, 0.0F] {
-    let f = layered_fx()
+    let f = fx()
     let clicks = Ref(0)
     let col = f.ui.column(f.scope, f.root, gap=48.0)
     let trigger = f.ui.button(
@@ -212,7 +212,7 @@ test "D1b3 5.1B4 tooltip is named, passive, and follows its anchor above or belo
 
 ///|
 test "D1b3 5.1B4 Escape suppresses hovered and focused tooltips without cycling" {
-  let f = layered_fx()
+  let f = fx()
   let col = f.ui.column(f.scope, f.root, gap=60.0)
   let a = f.ui.button(f.scope, col, 10UL, () => "A", () => ())
   let b = f.ui.button(f.scope, col, 11UL, () => "B", () => ())
@@ -251,7 +251,7 @@ test "D1b3 5.1B4 Escape suppresses hovered and focused tooltips without cycling"
 ///|
 test "D1b3 5.1B4 toast is a passive status and fits the bottom-right at both widths" {
   for width in [256.0F, 280.0F] {
-    let f = layered_fx(w=320.0, h=240.0)
+    let f = fx(w=320.0, h=240.0)
     let mut presses = 0
     let trigger = f.ui.button(f.scope, f.root, 10UL, () => "Repeat", () => {
       presses += 1
@@ -286,7 +286,7 @@ test "D1b3 5.1B4 toast is a passive status and fits the bottom-right at both wid
 
 ///|
 test "D1b3 5.1B4 repeating toast text with a different key changes the announcement" {
-  let f = layered_fx()
+  let f = fx()
   let key = f.scope.signal(0UL)
   let repeat_button = f.ui.button(f.scope, f.root, 10UL, () => "Repeat", () => {
     key.set(21UL)
@@ -311,7 +311,7 @@ test "D1b3 5.1B4 repeating toast text with a different key changes the announcem
 
 ///|
 test "D1b3 5.1B4 modal handoff commits composition once and rejects late input" {
-  let f = layered_fx()
+  let f = fx()
   let buf = @signal.TextBuffer::new(f.scope)
   let field = f.ui.text_input(f.scope, f.root, 10UL, buf, label="Name")
   let open = f.scope.signal(false)

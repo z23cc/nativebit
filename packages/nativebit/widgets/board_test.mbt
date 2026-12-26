@@ -168,6 +168,7 @@ test "columns move by Alt and the arrows" {
 test "many columns and cards stay virtual" {
   let measure = (n : Int32) => {
     let f = fx(w=360, h=264)
+    let baseline = f.scene().live_node_count()
     let app = board_app(
       f,
       Array::makei(n, col => {
@@ -181,7 +182,7 @@ test "many columns and cards stay virtual" {
     f.step_key(@engine.vk_space)
     f.scene().reset_measure_cache_stats()
     f.step_key(@engine.vk_end)
-    assert_true(f.scene().live_node_count() < 250)
+    assert_true(f.scene().live_node_count() - baseline < 249)
     assert_true(f.scene().is_valid(app.nodes[2000UL].id()))
     f.scene().measure_cache_stats()
   }

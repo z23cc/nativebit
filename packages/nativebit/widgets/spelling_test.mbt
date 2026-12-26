@@ -27,7 +27,7 @@ fn Fx::typo_menu(self : Fx, node : @signal.NodeHandle) -> Array[String] raise {
 ///|
 test "spelling: suggestions replace via the field, ignore and learn need explicit picks" {
   for pick in 0..<3 {
-    let f = layered_fx()
+    let f = fx()
     let buf = @signal.TextBuffer::new(f.scope, initial="teh cat")
     let node = f.ui.text_input(f.scope, f.root, 22UL, buf)
     let learned = []
@@ -71,7 +71,7 @@ test "spelling: suggestions replace via the field, ignore and learn need explici
 
 ///|
 test "spelling: one changed paragraph per tick, stale answers discarded, active spelling language" {
-  let f = layered_fx()
+  let f = fx()
   let buf = @signal.TextBuffer::new(f.scope, initial="teh\ncat", multiline=true)
   let tag = f.scope.signal("de-DE")
   let ui = f.ui.with_words(@widgets.words_for_language(() => tag.get()))
@@ -110,7 +110,7 @@ test "spelling: one changed paragraph per tick, stale answers discarded, active 
 
 ///|
 test "spelling: a focused caret suppresses the current word and late suggestions precede actions" {
-  let f = layered_fx()
+  let f = fx()
   let buf = @signal.TextBuffer::new(f.scope, initial="teh cat")
   let enabled = f.scope.signal(true)
   let node = f.ui.text_input(f.scope, f.root, 22UL, buf, enabled=() => {
@@ -148,7 +148,7 @@ test "spelling: a focused caret suppresses the current word and late suggestions
 ///|
 test "packet check: red waves only on requested words" {
   for multiline in [false, true] {
-    let f = layered_fx()
+    let f = fx()
     let buf = @signal.TextBuffer::new(
       f.scope,
       initial=if multiline { "teh\nword" } else { "teh word" },

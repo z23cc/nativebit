@@ -46,7 +46,7 @@ test "R7 PageDown and PageUp move a menu level by a page and skip rows that cann
 /// whose node that code disposed, or whose registration it replaced, does not run.
 test "R1 a context handler whose node or registration the drag's Cancel took away does not run" {
   for replace in [false, true] {
-    let f = layered_fx()
+    let f = fx()
     let sc = f.scope.child()
     let b = f.ui.button(sc, f.root, 10UL, () => "Drag", () => ())
     let events : Array[String] = []
@@ -82,35 +82,33 @@ test "R1 a context handler whose node or registration the drag's Cancel took awa
 
 ///|
 /// D1b3 review R10 (rule A): a right press routes by what the node is after the pending writes
-/// land, on a plain root as on a layered one.
-test "R10 a node disabled by a pending write takes no right press on either root" {
-  for layered in [false, true] {
-    let f = if layered { layered_fx() } else { fx() }
-    let enabled = f.scope.signal(true)
-    let n = @signal.NodeHandle::box(
-      f.scope,
-      f.scene(),
-      50UL,
-      layout=@engine.LayoutStyle::default().with_w(Pt(120.0)).with_h(Pt(40.0)),
-    )
-    assert_true(f.root.append(n))
-    n.bind_control_flags(() => {
-      if enabled.get() {
-        0U
-      } else {
-        @engine.ctrl_disabled
-      }
-    })
-    let calls = Ref(0)
-    assert_true(f.driver.on_context_menu(n, (_, _) => calls.val += 1))
-    f.frame()
-    enabled.set(false)
-    f.driver.push_pointer(20.0, 20.0, Down, button=Secondary)
-    assert_eq(calls.val, 0)
-    enabled.set(true)
-    f.driver.push_pointer(20.0, 20.0, Down, button=Secondary)
-    assert_eq(calls.val, 1)
-  }
+/// land.
+test "R10 a node disabled by a pending write takes no right press" {
+  let f = fx()
+  let enabled = f.scope.signal(true)
+  let n = @signal.NodeHandle::box(
+    f.scope,
+    f.scene(),
+    50UL,
+    layout=@engine.LayoutStyle::default().with_w(Pt(120.0)).with_h(Pt(40.0)),
+  )
+  assert_true(f.root.append(n))
+  n.bind_control_flags(() => {
+    if enabled.get() {
+      0U
+    } else {
+      @engine.ctrl_disabled
+    }
+  })
+  let calls = Ref(0)
+  assert_true(f.driver.on_context_menu(n, (_, _) => calls.val += 1))
+  f.frame()
+  enabled.set(false)
+  f.driver.push_pointer(20.0, 20.0, Down, button=Secondary)
+  assert_eq(calls.val, 0)
+  enabled.set(true)
+  f.driver.push_pointer(20.0, 20.0, Down, button=Secondary)
+  assert_eq(calls.val, 1)
 }
 
 ///|
@@ -118,7 +116,7 @@ test "R10 a node disabled by a pending write takes no right press on either root
 /// it does at once: hover and the tooltip it showed are gone.
 test "R2 a queued pointer capture cancel clears hover and the tooltip like a direct one" {
   for queued in [false, true] {
-    let f = layered_fx()
+    let f = fx()
     let b = f.ui.button(f.scope, f.root, 10UL, () => "Hover", () => ())
     f.ui.tooltip(f.scope, 20UL, b, () => "Info")
     f.frame()
@@ -165,7 +163,7 @@ fn menu_open_in(f : Fx) -> Bool raise {
 /// right press then leaves the shared model alone. A new declaration on the same target works,
 /// and the old one's late cleanup does not take it away.
 test "R4 a released context menu declaration takes its handler and leaves a new one working" {
-  let f = layered_fx()
+  let f = fx()
   let old = f.scope.child()
   let b = f.ui.button(f.scope, f.root, 10UL, () => "Target", () => ())
   let m = f.scope.signal(@widgets.MenuModel::closed())
@@ -206,7 +204,7 @@ test "R4 a released context menu declaration takes its handler and leaves a new 
 /// submenu leave, Return runs nothing and neither callback hears it; the model is left as it is.
 /// The target built again with a new declaration opens its menu as before.
 test "R20 a context menu whose target is disposed closes without a callback" {
-  let f = layered_fx()
+  let f = fx()
   let m = f.scope.signal(@widgets.MenuModel::closed())
   let picks : Array[UInt32] = []
   let closed = Ref(0)
@@ -249,15 +247,15 @@ test "R20 a context menu whose target is disposed closes without a callback" {
 }
 
 ///|
-/// D1b3 review R15 (rule J1): a menu and a toast declared for a layered root never show on the
+/// D1b3 review R15 (rule J1): a menu and a toast declared for a root never show on the
 /// root that replaces it, and the old menu's callback never runs; the new root's own declarations
 /// open as usual.
-test "R15 declarations of a replaced layered root stay off the new root" {
+test "R15 declarations of a replaced root stay off the new root" {
   let d = @signal.SceneDriver::new(@signal.Graph::new())
   let shaper = @engine.DeterministicMetricsShaper::new()
   let old = d.root_scope().child()
   let current = d.root_scope().child()
-  let main = d.mount_layered_root_in(old, 1UL).unwrap()
+  let main = d.mount_root_in(old, 1UL).unwrap()
   let ui = @widgets.Ui::new(d, old)
   let m = old.signal(@widgets.MenuModel::closed())
   let toast = old.signal(0UL)
@@ -271,7 +269,7 @@ test "R15 declarations of a replaced layered root stay off the new root" {
   )
   ui.toast(old, () => toast.get(), () => "stale toast")
   d.frame(shaper) |> ignore
-  let _ = d.mount_layered_root_in(current, 2UL).unwrap()
+  let _ = d.mount_root_in(current, 2UL).unwrap()
   d.frame(shaper) |> ignore
   assert_false(main.is_alive())
   m.set(@widgets.menu_update(m.peek(), Open(100UL), nested_items).0)

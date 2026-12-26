@@ -2,15 +2,8 @@
 /// B02: with a Select open in main and a modal on top, clicking the modal's OK runs it every time
 /// instead of the background Select's outside press taking it.
 test "rev-rebase B02: an open Select behind a modal does not swallow its click" {
-  let driver = @signal.SceneDriver::new(@signal.Graph::new())
-  let root = driver
-    .mount_layered_root(
-      1UL,
-      layout=@engine.LayoutStyle::default().with_w(Pt(480.0)).with_h(Pt(640.0)),
-    )
-    .unwrap()
-  let scope = root.scope()
-  let f : Fx = { driver, ui: @widgets.Ui::new(driver, scope), scope, root, }
+  let f = fx()
+  let { driver, scope, .. } = f
   let model = scope.signal(@widgets.SelectModel::closed())
   let trigger = make_select(f, scope.signal(31UL), model)
   let open = scope.signal(false)

@@ -33,7 +33,7 @@ fn two_rows(_ : UInt64) -> Array[@widgets.MenuItem] {
 
 ///|
 test "a menu of a covered page is gone and runs nothing until the page is back" {
-  let f = layered_fx()
+  let f = fx()
   let model = f.scope.signal(@widgets.MenuModel::closed())
   let picked : Array[UInt32] = []
   let pages = covered_stack(f, (s, body) => {
@@ -66,7 +66,7 @@ test "a menu of a covered page is gone and runs nothing until the page is back" 
 
 ///|
 test "a page opened from a menu of the page below takes the focus the menu had" {
-  let f = layered_fx()
+  let f = fx()
   let model = f.scope.signal(@widgets.MenuModel::closed())
   let go : Ref[() -> Unit] = Ref(() => ())
   let pages = covered_stack(f, (s, body) => {
@@ -88,7 +88,7 @@ test "a page opened from a menu of the page below takes the focus the menu had" 
 
 ///|
 test "a sheet of a covered page neither blocks the next page nor reports a dismissal" {
-  let f = layered_fx()
+  let f = fx()
   let motion = @signal.WorkbenchExt::new(f.driver)
   assert_true(motion.install())
   let presses = Ref(0)
@@ -138,7 +138,7 @@ test "a sheet of a covered page neither blocks the next page nor reports a dismi
 
 ///|
 test "a carousel stands still while its page is covered and goes on after" {
-  let f = layered_fx()
+  let f = fx()
   let slide = f.scope.signal(0)
   let pages = covered_stack(f, (s, body) => {
     f.ui.carousel(
@@ -172,7 +172,7 @@ test "a carousel stands still while its page is covered and goes on after" {
 ///|
 test "a menu opened in a dialog or a sheet takes the keyboard and gives it back" {
   for sheet in [false, true] {
-    let f = layered_fx()
+    let f = fx()
     let model = f.scope.signal(@widgets.MenuModel::closed())
     let picked : Array[UInt32] = []
     let open = f.scope.signal(true)

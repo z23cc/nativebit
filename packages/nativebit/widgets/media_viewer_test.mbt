@@ -1,5 +1,5 @@
 ///|
-/// A layered window with pictures, `asked` for by key when their files are.
+/// A window with pictures, `asked` for by key when their files are.
 priv struct MediaFx {
   f : Fx
   open : @signal.Signal[Bool]
@@ -18,7 +18,7 @@ fn media_fx(
   make? : (Int32) -> @widgets.MediaItem,
   dismiss_on_outside~ : Bool = true,
 ) -> MediaFx {
-  let f = layered_fx()
+  let f = fx()
   f.driver.set_surface_host(
     Some(
       @signal.SurfaceHost::new(

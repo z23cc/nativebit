@@ -9,7 +9,7 @@ test "bar balancing reserves room for the larger side at either end" {
 ///|
 test "title and status bars centre the middle until the sides need the room" {
   for title in [true, false] {
-    let f = layered_fx(w=900.0)
+    let f = fx(w=900.0)
     let (host, width) = f.resize_host(false)
     let part = (slot : @signal.NodeHandle, key : UInt64, w : Float) => {
       let _ = f.ui.surface(f.scope, slot, key~, layout={
@@ -48,7 +48,7 @@ test "title and status bars centre the middle until the sides need the room" {
 
 ///|
 test "system insets apply only in the caption band and leave full screen usable" {
-  let f = layered_fx()
+  let f = fx()
   f.driver.set_viewport(480, 640)
   let lead = f.scope.signal(0.0F)
   let gap = f.ui.surface(f.scope, f.root)
@@ -82,7 +82,7 @@ test "system insets apply only in the caption band and leave full screen usable"
 
 ///|
 test "caption buttons and toolbar actions stay outside the drag area" {
-  let f = layered_fx(w=800)
+  let f = fx(w=800)
   f.driver.set_viewport(800, 640)
   let actions = []
   f.driver.set_window_action(
@@ -141,7 +141,7 @@ test "caption buttons and toolbar actions stay outside the drag area" {
 ///|
 test "a title bar as wide as its content does not widen itself past the window edges" {
   for insets in [(0.0F, 0.0F), (0.0F, 138.0F), (78.0F, 0.0F)] {
-    let f = layered_fx()
+    let f = fx()
     f.driver.set_viewport(300, 640)
     f.driver.set_titlebar_insets({
       height: 32,

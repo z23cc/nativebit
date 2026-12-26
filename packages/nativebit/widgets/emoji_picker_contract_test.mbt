@@ -88,7 +88,7 @@ test "a short final row clamps the column then Down crosses the next heading" {
 
 ///|
 test "a rejected tone choice preserves the checked tone and the glyph" {
-  let f = layered_fx()
+  let f = fx()
   let tones : Array[@widgets.SkinTone] = []
   let names = ["original", "one", "two", "three", "four", "five"]
   let spec = @widgets.EmojiPickerSpec::new(tone_names=names, on_tone=t => {
@@ -143,7 +143,7 @@ test "a disabled picker with search text offers no AX edits or presses" {
 
 ///|
 test "two inline pickers keep search state and keys separate" {
-  let f = layered_fx(w=680.0)
+  let f = fx(w=680.0)
   let line = f.ui.surface(f.scope, f.root, layout={
     ..@engine.LayoutStyle::default(),
     direction: Row,
@@ -167,7 +167,7 @@ test "two inline pickers keep search state and keys separate" {
 
 ///|
 test "scrolling results keeps the popover anchored in every frame" {
-  let f = layered_fx()
+  let f = fx()
   f.ui.surface(
     f.scope,
     f.root,
@@ -205,7 +205,7 @@ test "scrolling results keeps the popover anchored in every frame" {
 
 ///|
 test "disposing the picker during a cell press cancels the pick" {
-  let f = layered_fx()
+  let f = fx()
   let sc = f.scope.child()
   let picked : Array[String] = []
   f.ui.emoji_picker(sc, f.root, 700UL, emoji_set, s => picked.push(s)) |> ignore
@@ -223,7 +223,7 @@ test "disposing the picker during a cell press cancels the pick" {
 
 ///|
 test "an anchor removed by a scroll effect dismisses the picker once before idle" {
-  let f = layered_fx()
+  let f = fx()
   let owner = f.scope.child()
   let anchor = f.ui.button(owner, f.root, 90UL, () => "Open", () => ())
   let list = @signal.mount_virtual_list(

@@ -1,6 +1,6 @@
 ///|
 test "context reaches both control flows, a virtual row and both kinds of layer" {
-  let f = layered_fx()
+  let f = fx()
   let sc = f.scope.child()
   let key = @signal.ContextKey::new(0)
   f.scope.provide(key, 1)

@@ -30,7 +30,7 @@ test "CalendarDate validates Gregorian leap centuries, month lengths and ISO yea
 
 ///|
 test "date picker Escape discards navigation and reopening starts from the selected date" {
-  let f = layered_fx()
+  let f = fx()
   let initial = @widgets.CalendarDate::new(2023, 12, 31).unwrap()
   let date = f.scope.signal(initial)
   let picks : Array[String] = []
@@ -75,7 +75,7 @@ test "date picker Escape discards navigation and reopening starts from the selec
 
 ///|
 test "date picker steps by day and week across February and clamps month moves" {
-  let f = layered_fx()
+  let f = fx()
   let date = f.scope.signal(@widgets.CalendarDate::new(2024, 1, 31).unwrap())
   let trigger = f.ui.date_picker(
     f.scope,
@@ -113,7 +113,7 @@ test "date picker steps by day and week across February and clamps month moves" 
 
 ///|
 test "date picker accepts both endpoints and cannot move past either bound" {
-  let f = layered_fx()
+  let f = fx()
   let min = @widgets.CalendarDate::new(2024, 2, 28).unwrap()
   let max = @widgets.CalendarDate::new(2024, 3, 1).unwrap()
   let date = f.scope.signal(@widgets.CalendarDate::new(2024, 2, 29).unwrap())
@@ -147,7 +147,7 @@ test "date picker accepts both endpoints and cannot move past either bound" {
 
 ///|
 test "disabled date picker ignores clicks and Tab skips the trigger" {
-  let f = layered_fx()
+  let f = fx()
   let date = @widgets.CalendarDate::new(2024, 6, 1).unwrap()
   let trigger = f.ui.date_picker(
     f.scope,
@@ -199,7 +199,7 @@ fn click_calendar_item(
 
 ///|
 test "date picker month buttons, disabled dates and pointer picking" {
-  let f = layered_fx()
+  let f = fx()
   let date = f.scope.signal(@widgets.CalendarDate::new(2024, 1, 31).unwrap())
   let trigger = f.ui.date_picker(
     f.scope,
@@ -225,7 +225,7 @@ test "date picker month buttons, disabled dates and pointer picking" {
 
 ///|
 test "date picker keeps keyboard navigation after paging by pointer and disposes an open layer" {
-  let f = layered_fx()
+  let f = fx()
   let owner = f.scope.child()
   let date = f.scope.signal(@widgets.CalendarDate::new(2024, 3, 31).unwrap())
   let trigger = f.ui.date_picker(
@@ -256,7 +256,7 @@ test "date picker keeps keyboard navigation after paging by pointer and disposes
 
 ///|
 test "date picker passes custom day content and AX notes to its popup calendar" {
-  let f = layered_fx()
+  let f = fx()
   let date = f.scope.signal(@widgets.CalendarDate::new(2024, 3, 10).unwrap())
   let day = @widgets.CalendarDay::new(
     (s, parent, d, foreground) => {

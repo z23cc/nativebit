@@ -20,7 +20,7 @@ fn reader(
   image? : (@markdown.Image) -> @signal.ImageSource?,
   highlight? : (@markdown.CodeBlock, @widgets.Palette) -> Array[@engine.TextRun],
 ) -> Reader raise {
-  let f = layered_fx(w~)
+  let f = fx(w~)
   if bounded || image is Some(_) {
     f.driver.set_surface_host(
       Some(

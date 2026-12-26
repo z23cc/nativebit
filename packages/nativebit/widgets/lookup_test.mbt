@@ -28,7 +28,7 @@ test "dictionary uses the selected text or the word with its own size" {
 
 ///|
 test "system dictionary accepts plain fields only" {
-  let f = layered_fx()
+  let f = fx()
   let b = @signal.TextBuffer::new(f.scope, initial="apple pie")
   let plain = f.driver.mount_text_field(f.scope, f.root, 2UL, b).unwrap()
   let secret = @signal.SecretBuffer::new(f.scope)
@@ -52,7 +52,7 @@ test "system dictionary accepts plain fields only" {
 test "the native field menu follows the language of its UI" {
   let labels = []
   for tag in ["zh-CN", "de"] {
-    let f = layered_fx()
+    let f = fx()
     let ui = f.ui.with_words(@widgets.words_for_language(() => tag))
     let b = @signal.TextBuffer::new(f.scope, initial="apple pie")
     f.driver.set_dictionary((_, _, _, _, _, label) => labels.push(label))

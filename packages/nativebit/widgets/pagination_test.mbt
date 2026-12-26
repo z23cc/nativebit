@@ -33,7 +33,7 @@ fn page_button(page : UInt64) -> UInt64 {
 
 ///|
 test "pagination roves without selecting and transfers focus at both ends" {
-  let f = layered_fx()
+  let f = fx()
   let page = f.scope.signal(3)
   let _ = f.ui.pagination(
     f.scope,
@@ -74,7 +74,7 @@ test "pagination roves without selecting and transfers focus at both ends" {
 
 ///|
 test "pagination exposes clamped page names when compact and when expanded again" {
-  let f = layered_fx(w=900.0)
+  let f = fx(w=900.0)
   let (host, width) = f.resize_host(true)
   let page = f.scope.signal(25)
   let changes : Array[Int32] = []

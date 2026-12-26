@@ -147,7 +147,7 @@ test "shortcut Backspace and Delete clear when idle or recording" {
 
 ///|
 test "Escape cancels recording before it closes the enclosing dialog" {
-  let f = layered_fx()
+  let f = fx()
   let shown = f.scope.signal(true)
   f.ui.dialog(
     f.scope,

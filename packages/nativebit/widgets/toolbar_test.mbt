@@ -10,7 +10,7 @@ test "overflow reserves More only when some buttons do not fit" {
 
 ///|
 test "toolbar is one Tab stop and remembers the last enabled item" {
-  let f = layered_fx()
+  let f = fx()
   let checked = f.scope.signal(false)
   let picked = Ref("")
   let _ = f.ui.toolbar(f.scope, f.root, 10UL, "Edit", [
@@ -48,7 +48,7 @@ test "toolbar is one Tab stop and remembers the last enabled item" {
 ///|
 test "toolbar folds the tail into More and moves focus there in a row or column" {
   for in_row in [true, false] {
-    let f = layered_fx(w=900.0)
+    let f = fx(w=900.0)
     let (host, width) = f.resize_host(in_row)
     let picked = Ref(-1)
     let items = Array::makei(6, i => {

@@ -162,17 +162,9 @@ priv enum ColorEvent {
 ///|
 fn color_fixture(
   answer~ : (@nb.Color) -> @nb.Color? = c => Some(c),
-  layered~ : Bool = false,
   w~ : Float = 480,
 ) -> ColorFixture {
-  let (f, pixels) = if layered {
-    let f = layered_fx(w~)
-    let port = @engine.MockPixelPort::new()
-    f.driver.set_surface_host(Some(@signal.SurfaceHost::new(port)))
-    (f, port)
-  } else {
-    picture_fx()
-  }
+  let (f, pixels) = picture_fx(w~)
   let events : Array[ColorEvent] = []
   let value = f.scope.signal(@nb.Color::rgb(0, 255, 0))
   let enabled = f.scope.signal(true)
@@ -1094,7 +1086,7 @@ fn ColorFixture::click_outside(self : ColorFixture) -> Unit raise {
 
 ///|
 test "outside click on color button popover saves a CSS draft before unmount" {
-  let t = color_fixture(layered=true)
+  let t = color_fixture()
   let inner = t.open_button()
   t.popover_text(part_key_of(inner, 5UL), "#ff0000")
   t.click_outside()
@@ -1134,7 +1126,7 @@ fn ColorFixture::numeric_popover(
 
 ///|
 test "first Escape in a numeric popover rolls back the preview" {
-  let t = color_fixture(layered=true)
+  let t = color_fixture()
   let initial = t.value.get()
   t.numeric_popover() |> ignore
   t.f.press(@engine.vk_escape) |> ignore
@@ -1145,7 +1137,7 @@ test "first Escape in a numeric popover rolls back the preview" {
 
 ///|
 test "outside click on a custom popover saves the numeric preview before unmount" {
-  let t = color_fixture(layered=true)
+  let t = color_fixture()
   let open = t.numeric_popover()
   t.click_outside()
   assert_false(open.get())
@@ -1156,7 +1148,7 @@ test "outside click on a custom popover saves the numeric preview before unmount
 
 ///|
 test "disabling the color button during a drag rolls back even when its panel disappears" {
-  let t = color_fixture(layered=true)
+  let t = color_fixture()
   let inner = t.open_button()
   let f = t.f
   let r = f.key_rect(part_key_of(inner, 1UL))
@@ -1174,7 +1166,7 @@ test "disabling the color button during a drag rolls back even when its panel di
 
 ///|
 test "re-enabling a color button does not reopen its popover or steal focus" {
-  let t = color_fixture(layered=true)
+  let t = color_fixture()
   let inner = t.open_button()
   let f = t.f
   t.enabled.set(false)
@@ -1190,7 +1182,7 @@ test "re-enabling a color button does not reopen its popover or steal focus" {
 ///|
 test "narrow color popovers keep the editor and its controls inside the panel" {
   for w in [220.0F, 260.0F, 300.0F] {
-    let t = color_fixture(layered=true, w~)
+    let t = color_fixture(w~)
     let f = t.f
     let button = f.ui.color_button(f.scope, f.root, 40UL, "Accent", t.picker)
     for pass in 0..<2 {
@@ -1229,7 +1221,7 @@ test "narrow color popovers keep the editor and its controls inside the panel" {
 ///|
 test "alpha false omits the Alpha control from inline and popover editors" {
   for popup in [false, true] {
-    let t = color_fixture(layered=true)
+    let t = color_fixture()
     let f = t.f
     if popup {
       let button = f.ui.color_button(

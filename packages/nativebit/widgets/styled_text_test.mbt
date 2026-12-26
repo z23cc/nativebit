@@ -1,6 +1,6 @@
 ///|
 test "shortening a file name preserves its spoken label and follows available width" {
-  let f = layered_fx(w=120)
+  let f = fx(w=120)
   let path = f.scope.signal("abcd.txt")
   let short = side => {
     f.ui.ellipsized_text(
@@ -32,7 +32,7 @@ test "shortening a file name preserves its spoken label and follows available wi
 
 ///|
 test "the control on an inline box answers pointer, keyboard and accessibility" {
-  let f = layered_fx(w=230)
+  let f = fx(w=230)
   let label = f.ui.styled_text(
     f.scope,
     f.root,

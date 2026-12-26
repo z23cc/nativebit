@@ -110,7 +110,10 @@ test "action sets are bounded and reject duplicate identities; reordering keeps 
   f.frame()
   let first = f.driver.encode_ax_publish_packet_v7(1U).unwrap().bytes
   f.driver.ax_published()
-  let second = ax_view(first).filter(r => r.label == "Action 2")[0]
+  let rows = ax_view(first)
+  let actions = rows.filter(r => r.label.has_prefix("Action "))
+  assert_eq(actions.length(), 2)
+  let second = actions.filter(r => r.label == "Action 2")[0]
   a.set([2UL, 1UL])
   f.frame()
   ignore(f.driver.encode_ax_publish_packet_v7(2U))
@@ -120,7 +123,9 @@ test "action sets are bounded and reject duplicate identities; reordering keeps 
   for items in [[2UL, 2UL], Array::makei(17, i => i.to_uint64()), []] {
     a.set(items)
     f.frame()
-    assert_eq(ax_view(f.driver.encode_ax_packet_v7(3U).unwrap()).length(), 1)
+    let invalid = ax_view(f.driver.encode_ax_packet_v7(3U).unwrap())
+    assert_eq(invalid.length(), rows.length() - actions.length())
+    assert_false(invalid.any(r => r.label.has_prefix("Action ")))
     assert_false(f.driver.push_ax_action_packed(1, second.packed, rev=1U))
   }
 }

@@ -60,7 +60,7 @@ fn swipe_text(
 ///|
 /// A list of forty records, 340 pt wide: Pin at the left, Delete and Archive at the right.
 fn swipe_fx(full_swipe~ : Bool = true) -> SwipeFx raise {
-  let f = layered_fx()
+  let f = fx()
   let open = f.scope.signal(None)
   let ids = f.scope.signal(swipe_ids)
   let enabled = f.scope.signal(true)
@@ -172,7 +172,7 @@ test "a swipe opens a side as wide as its actions and a small one goes back" {
 ///|
 test "a long label has room, in a row that is mounted open too" {
   for side in ([Leading, Trailing] : Array[@widgets.SwipeSide]) {
-    let f = layered_fx()
+    let f = fx()
     let actions = [@widgets.SwipeAction::new("Mark as unread again", _ => ())]
     f.ui.swipe_row(
       f.scope,
@@ -342,7 +342,7 @@ test "the actions of an open row are buttons, and focus is not lost with them" {
 
 ///|
 test "a row that is no button closes on a press, and a swipe eats no later key" {
-  let f = layered_fx()
+  let f = fx()
   let open = f.scope.signal(None)
   let ran : Array[UInt64] = []
   f.ui.swipe_row(
@@ -398,7 +398,7 @@ test "a disabled row does not move,and one that becomes disabled shuts" {
 ///|
 test "a row opens by gliding with motion, at once without, and then the window sleeps" {
   for reduced in [false, true] {
-    let f = layered_fx()
+    let f = fx()
     let ext = @signal.WorkbenchExt::new(f.driver)
     assert_true(ext.install())
     ext.set_reduced_motion(reduced)

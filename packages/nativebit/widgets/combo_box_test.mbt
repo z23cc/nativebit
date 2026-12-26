@@ -1,7 +1,7 @@
 ///|
 test "combo box works inside a modal dialog and in the page" {
   for in_dialog in [false, true] {
-    let f = layered_fx()
+    let f = fx()
     let model = f.scope.signal(@widgets.SelectModel::closed())
     let chosen = f.scope.signal(2UL)
     let shown = f.scope.signal(true)
@@ -185,7 +185,7 @@ fn ComboTest::check_active(
 ///|
 test "combo Return and row click pick once after focus returns, then reopen unfiltered" {
   for click in [false, true] {
-    let f = layered_fx()
+    let f = fx()
     let t = make_combo(f)
     t.open()
     t.type_text("ap")
@@ -207,7 +207,7 @@ test "combo Return and row click pick once after focus returns, then reopen unfi
 
 ///|
 test "combo Escape, Tab in either direction and outside press discard the query without picking" {
-  let f = layered_fx()
+  let f = fx()
   let t = make_combo(f)
   t.open()
   for
@@ -238,7 +238,7 @@ test "combo Escape, Tab in either direction and outside press discard the query 
 
 ///|
 test "combo skips disabled options at both page edges and in ranked matches" {
-  let f = layered_fx()
+  let f = fx()
   let t = make_combo(f, rows=2, options=[
     @widgets.SelectOption::new(1UL, "Pear"),
     @widgets.SelectOption::new(2UL, "Apple", disabled=true),
@@ -267,7 +267,7 @@ test "combo skips disabled options at both page edges and in ranked matches" {
 
 ///|
 test "combo Return leaves disabled-only and empty matches open" {
-  let f = layered_fx()
+  let f = fx()
   let t = make_combo(f, options=[
     @widgets.SelectOption::new(1UL, "Pear"),
     @widgets.SelectOption::new(2UL, "Plum", disabled=true),
@@ -290,7 +290,7 @@ test "combo Return leaves disabled-only and empty matches open" {
 
 ///|
 test "combo query edits reset a scrolled window even on Backspace to a previous query" {
-  let f = layered_fx()
+  let f = fx()
   let t = make_combo(f, rows=2)
   t.open()
   f.step_key(@engine.vk_page_down)
@@ -314,7 +314,7 @@ test "combo query edits reset a scrolled window even on Backspace to a previous 
 ///|
 test "combo keeps the committed query and scrolled row during IME insertion and replacement" {
   for replace in [false, true] {
-    let f = layered_fx()
+    let f = fx()
     let t = make_combo(f, rows=2)
     t.open()
     t.type_text("a")
@@ -349,7 +349,7 @@ test "combo keeps the committed query and scrolled row during IME insertion and 
 ///|
 test "combo follows active and selected keys through reordering, renaming and loss of the active option" {
   for remove in [false, true] {
-    let f = layered_fx()
+    let f = fx()
     let t = make_combo(f)
     t.open()
     f.step_key(@engine.vk_down)
@@ -379,7 +379,7 @@ test "combo follows active and selected keys through reordering, renaming and lo
 ///|
 test "combo Return follows the active key and a click follows the displayed row before the next frame" {
   for click in [false, true] {
-    let f = layered_fx()
+    let f = fx()
     let t = make_combo(f)
     t.open()
     f.step_key(@engine.vk_down)
@@ -409,7 +409,7 @@ test "combo caps mounted rows and keeps the active row on screen above or below 
     (240.0, true),
   ]
   for (height, above) in cases {
-    let f = layered_fx(h=height)
+    let f = fx(h=height)
     if above {
       f.ui.spacer(f.scope, f.root) |> ignore
     }
@@ -457,7 +457,7 @@ test "combo caps mounted rows and keeps the active row on screen above or below 
 
 ///|
 test "combo AX Expand and Collapse are idempotent and expose the list owner, search and option states" {
-  let f = layered_fx()
+  let f = fx()
   let t = make_combo(f)
   let trigger = f.ax_by_key(50UL)
   assert_eq(trigger.role, 18U)
@@ -494,27 +494,23 @@ test "combo AX Expand and Collapse are idempotent and expose the list owner, sea
 }
 
 ///|
-test "combo closes on disable, stays closed on re-enable and requires a layered root" {
-  for layered in [true, false] {
-    let f = if layered { layered_fx() } else { fx() }
-    let t = make_combo(f)
-    if layered {
-      t.open()
-      t.enabled.set(false)
-      f.frame()
-    }
-    assert_false(t.model.peek().open)
-    assert_false(has(f.ax_by_key(50UL).flags, ax_enabled))
-    f.click_key(50UL)
-    f.frame()
-    assert_false(t.model.peek().open)
-    if layered {
-      t.enabled.set(true)
-      f.frame()
-      assert_true(has(f.ax_by_key(50UL).flags, ax_enabled))
-      assert_false(t.model.peek().open)
-    }
-    assert_false(f.ax().any(n => n.role == 19U))
-    assert_eq(t.picks, [])
-  }
+test "combo opens, closes on disable and stays closed on re-enable" {
+  let f = fx()
+  let t = make_combo(f)
+  assert_true(has(f.ax_by_key(50UL).flags, ax_enabled))
+  t.open()
+  assert_true(f.ax().any(n => n.role == 19U))
+  t.enabled.set(false)
+  f.frame()
+  assert_false(t.model.peek().open)
+  assert_false(has(f.ax_by_key(50UL).flags, ax_enabled))
+  f.click_key(50UL)
+  f.frame()
+  assert_false(t.model.peek().open)
+  t.enabled.set(true)
+  f.frame()
+  assert_true(has(f.ax_by_key(50UL).flags, ax_enabled))
+  assert_false(t.model.peek().open)
+  assert_false(f.ax().any(n => n.role == 19U))
+  assert_eq(t.picks, [])
 }

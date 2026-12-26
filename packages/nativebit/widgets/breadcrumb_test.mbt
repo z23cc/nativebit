@@ -13,7 +13,7 @@ test "breadcrumb counts the menu width and protects the first and last parts" {
 ///|
 test "breadcrumb keeps the ends and lists only hidden ancestors in a row or column" {
   for in_row in [true, false] {
-    let f = layered_fx(w=900.0)
+    let f = fx(w=900.0)
     let (host, width) = f.resize_host(in_row)
     let opened = Ref(0UL)
     let path = Array::makei(6, i => {

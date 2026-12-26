@@ -223,7 +223,6 @@ test "hidden panels keep their place, an overflowing tab strip reveals the selec
 test "narrow sheet and one center bar reuse every panel on widening" {
   let mut width : @sg.Signal[Float]? = None
   let h = DockHarness::new(
-    layered=true,
     setup=sc => width = Some(sc.signal(480)),
     area=() => @nb.Rect::new(0, 0, width.unwrap().get(), 240),
     narrow_at=420,
@@ -254,7 +253,7 @@ test "narrow sheet and one center bar reuse every panel on widening" {
 
 ///|
 test "Shift F10 and Return split beside a group without a pointer" {
-  let h = DockHarness::new(layered=true)
+  let h = DockHarness::new()
   assert_true(h.driver.focus_id(h.ax("two", Tab(true)).id))
   h.driver.push_key(@sg.KeyInput::key(@engine.vk_f10, mods=@engine.mod_shift))
   |> ignore

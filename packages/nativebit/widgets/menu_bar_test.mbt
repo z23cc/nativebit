@@ -46,7 +46,7 @@ fn menu_bar_fixture(
 
 ///|
 test "F10 enters and leaves the menu bar and arrow keys skip disabled menus" {
-  let f = layered_fx()
+  let f = fx()
   let model = menu_bar_fixture(f, Ref(0U))
   f.step_key(@engine.vk_f10)
   assert_true(f.on(menu_heading(100UL)))
@@ -66,7 +66,7 @@ test "F10 enters and leaves the menu bar and arrow keys skip disabled menus" {
 
 ///|
 test "menu bar type ahead reaches a heading and skips a disabled row" {
-  let f = layered_fx()
+  let f = fx()
   let picked = Ref(0U)
   let _ = menu_bar_fixture(f, picked)
   f.step_key(@engine.vk_f10)
@@ -85,7 +85,7 @@ test "menu bar type ahead reaches a heading and skips a disabled row" {
 
 ///|
 test "hover switches an open menu without taking the editor's focus after a pick" {
-  let f = layered_fx()
+  let f = fx()
   let picked = Ref(0U)
   let model = menu_bar_fixture(f, picked)
   f.hover_key(menu_heading(100UL))
@@ -108,7 +108,7 @@ test "hover switches an open menu without taking the editor's focus after a pick
 
 ///|
 test "menu button supports AX expand and follows command and trigger state" {
-  let f = layered_fx()
+  let f = fx()
   let enabled = f.scope.signal(true)
   let checked = f.scope.signal(true)
   let model = f.scope.signal(@widgets.MenuModel::closed())
@@ -163,7 +163,7 @@ test "menu button supports AX expand and follows command and trigger state" {
 
 ///|
 test "lone Alt enters the bar and Alt or Escape restores the focused field" {
-  let f = layered_fx()
+  let f = fx()
   let model = menu_bar_fixture(f, Ref(0U))
   let buf = @signal.TextBuffer::new(f.scope, initial="Hello")
   let field = f.ui.text_input(f.scope, f.root, 50UL, buf, label="Text")

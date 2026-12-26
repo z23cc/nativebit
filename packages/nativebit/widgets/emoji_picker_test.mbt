@@ -52,7 +52,7 @@ fn emoji_fx(
   recents~ : Array[String] = [],
   set~ : @widgets.EmojiSet = emoji_set,
 ) -> EmojiFx raise {
-  let f = layered_fx()
+  let f = fx()
   let recents = f.scope.signal(recents)
   let tone = f.scope.signal(@widgets.Untoned)
   let enabled = f.scope.signal(true)
@@ -273,7 +273,7 @@ test "recents wait until the picker is left" {
 
 ///|
 test "inside a popover Escape empties the search first and then closes it" {
-  let f = layered_fx()
+  let f = fx()
   let open = f.scope.signal(true)
   let anchor = f.ui.button(f.scope, f.root, 90UL, () => "Emoji", () => ())
   assert_true(

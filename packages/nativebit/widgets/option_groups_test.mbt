@@ -1,6 +1,6 @@
 ///|
 test "grouped palette skips disabled groups, matches hidden words last and updates checks" {
-  let f = layered_fx()
+  let f = fx()
   let ran = []
   let model = f.scope.signal({
     ..@widgets.CommandPaletteModel::closed(),
@@ -58,7 +58,7 @@ test "grouped palette skips disabled groups, matches hidden words last and updat
 
 ///|
 test "external results retain rows during search and follow the active id" {
-  let f = layered_fx()
+  let f = fx()
   let rows = f.scope.signal(palette_items())
   let busy = f.scope.signal(false)
   let model = f.scope.signal({
@@ -103,7 +103,7 @@ test "10000 plain commands reuse the search over the same navigation" {
 
 ///|
 fn large_palette(grouped : Bool) -> Unit raise {
-  let f = layered_fx()
+  let f = fx()
   let rows = Array::makei(10000, i => {
     @widgets.CommandItem::new(i.reinterpret_as_uint(), "Item")
   })
@@ -150,7 +150,7 @@ fn large_palette(grouped : Bool) -> Unit raise {
 ///|
 test "fixed controls stay inside each picker, Tab reaches them and Escape closes" {
   for kind in 0..<3 {
-    let f = layered_fx()
+    let f = fx()
     let model = f.scope.signal(@widgets.SelectModel::closed())
     let clears = Ref(0)
     let value = f.scope.signal(0UL)

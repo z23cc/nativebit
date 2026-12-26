@@ -1,6 +1,6 @@
 ///|
 test "balanced columns expose one continuous selection and hit positions down the second column" {
-  let f = layered_fx(w=140)
+  let f = fx(w=140)
   assert_true(f.driver.surface_ext().install())
   let source = "aaaa\nbbbb\ncccc\ndddd\neeee"
   let area = f.ui.text_columns(

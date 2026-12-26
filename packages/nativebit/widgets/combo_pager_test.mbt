@@ -3,7 +3,7 @@ test "combo mouse and AX paging keep search focused and a new query resets the p
   let next = part_key_of(50UL, 0x5047444EUL)
   let previous = part_key_of(50UL, 0x50475550UL)
   for via_ax in [false, true] {
-    let f = layered_fx()
+    let f = fx()
     let t = make_combo(f, rows=2)
     fn page(key : UInt64) -> Unit raise {
       if via_ax {

@@ -1,7 +1,7 @@
 ///|
 test "popover rejects anonymous, foreign and disposed anchors without reserving its key" {
-  let f = layered_fx()
-  let other = layered_fx()
+  let f = fx()
+  let other = fx()
   let opener = f.ui.button(f.scope, f.root, 10UL, () => "Open", () => ())
   let foreign = other.ui.button(other.scope, other.root, 10UL, () => "Open", () => {
     ()

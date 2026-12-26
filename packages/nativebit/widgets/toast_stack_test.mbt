@@ -5,7 +5,7 @@ fn toast_card_key(id : UInt64) -> UInt64 {
 
 ///|
 test "a queued toast gets its full time when shown and an update restarts it" {
-  let f = layered_fx()
+  let f = fx()
   let toasts = @widgets.Toasts::new(f.scope, limit=1)
   assert_true(f.ui.toast_stack(f.scope, 70UL, toasts))
   let first = toasts.push(@widgets.ToastSpec::new("One", duration_ms=0))
@@ -36,7 +36,7 @@ test "a queued toast gets its full time when shown and an update restarts it" {
 ///|
 test "pointer, focus and an inactive window each pause the stack and preserve time left" {
   for pause in ["hover", "focus", "inactive"] {
-    let f = layered_fx()
+    let f = fx()
     let outside = f.ui.button(f.scope, f.root, 10UL, () => "Outside", () => ())
     let toasts = @widgets.Toasts::new(f.scope)
     assert_true(f.ui.toast_stack(f.scope, 70UL, toasts))
@@ -71,7 +71,7 @@ test "pointer, focus and an inactive window each pause the stack and preserve ti
 
 ///|
 test "toast progress has width and an updated AX percentage and action dismisses it" {
-  let f = layered_fx()
+  let f = fx()
   let toasts = @widgets.Toasts::new(f.scope)
   assert_true(f.ui.toast_stack(f.scope, 70UL, toasts))
   let runs = Ref(0)
@@ -109,7 +109,7 @@ test "toast progress has width and an updated AX percentage and action dismisses
 
 ///|
 test "Escape dismisses only the toast with keyboard focus" {
-  let f = layered_fx()
+  let f = fx()
   let toasts = @widgets.Toasts::new(f.scope)
   assert_true(f.ui.toast_stack(f.scope, 70UL, toasts))
   let a = toasts.push(@widgets.ToastSpec::new("One", duration_ms=0))
@@ -125,7 +125,7 @@ test "Escape dismisses only the toast with keyboard focus" {
 
 ///|
 test "a dismissed toast leaves with motion, then the gap closes" {
-  let f = layered_fx()
+  let f = fx()
   let ext = @signal.WorkbenchExt::new(f.driver)
   let toasts = @widgets.Toasts::new(f.scope)
   assert_true(f.ui.toast_stack(f.scope, 70UL, toasts, motion=ext))
@@ -156,7 +156,7 @@ test "a dismissed toast leaves with motion, then the gap closes" {
 
 ///|
 test "an update while leaving cancels the exit and the spring runs at 140 ms" {
-  let f = layered_fx()
+  let f = fx()
   let ext = @signal.WorkbenchExt::new(f.driver)
   let toasts = @widgets.Toasts::new(f.scope)
   assert_true(f.ui.toast_stack(f.scope, 70UL, toasts, motion=ext))
@@ -184,7 +184,7 @@ test "an update while leaving cancels the exit and the spring runs at 140 ms" {
 
 ///|
 test "reduced motion removes a dismissed toast at once" {
-  let f = layered_fx()
+  let f = fx()
   let ext = @signal.WorkbenchExt::new(f.driver)
   ext.set_reduced_motion(true)
   let toasts = @widgets.Toasts::new(f.scope)
@@ -200,7 +200,7 @@ test "reduced motion removes a dismissed toast at once" {
 
 ///|
 test "late toast calls are harmless after disposal" {
-  let f = layered_fx()
+  let f = fx()
   let owner = f.scope.child()
   let toasts = @widgets.Toasts::new(owner)
   assert_true(f.ui.toast_stack(owner, 70UL, toasts))

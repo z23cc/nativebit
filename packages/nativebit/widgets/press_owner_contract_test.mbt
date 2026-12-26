@@ -24,7 +24,7 @@ fn press_container(
 ///|
 test "a drag back onto the original button suppresses only that click" {
   for sortable in [false, true] {
-    let f = layered_fx()
+    let f = fx()
     let events : Array[String] = []
     let slot = press_container(f, sortable, events)
     f.ui.button(f.scope, slot, 803UL, () => "Child", () => events.push("click"))
@@ -50,7 +50,7 @@ test "a drag back onto the original button suppresses only that click" {
 
 ///|
 test "the threshold can be crossed by release alone in a draggable" {
-  let f = layered_fx()
+  let f = fx()
   let events : Array[String] = []
   let slot = press_container(f, false, events)
   f.ui.button(f.scope, slot, 803UL, () => "Child", () => events.push("click"))
@@ -65,7 +65,7 @@ test "the threshold can be crossed by release alone in a draggable" {
 ///|
 test "a field selects past its draggable or sortable container without starting a drag" {
   for sortable in [false, true] {
-    let f = layered_fx()
+    let f = fx()
     let events : Array[String] = []
     let slot = press_container(f, sortable, events)
     let text = @signal.TextBuffer::new(f.scope, initial="a long subject")
@@ -88,7 +88,7 @@ test "a field selects past its draggable or sortable container without starting 
 
 ///|
 test "dragging an unselected tab past a neighbour reorders without selecting" {
-  let f = layered_fx()
+  let f = fx()
   let (keys, selected) = strip_fixture(f, 3)
   let second = f.key_rect(strip_button(2UL))
   let third = f.key_rect(strip_button(3UL))
@@ -155,7 +155,7 @@ test "a slider keeps its drag even after crossing the full swipe threshold" {
 
 ///|
 test "Escape closes a leading side even when its only action is disabled" {
-  let f = layered_fx(w=340.0)
+  let f = fx(w=340.0)
   let open = f.scope.signal(None)
   f.ui.swipe_row(
     f.scope,

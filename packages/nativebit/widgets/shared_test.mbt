@@ -136,7 +136,7 @@ test "shared navigation push and pop match only the visible page" {
 ///|
 test "shared delivery in a dialog stays in its layer and never takes from main" {
   for cross in [false, true] {
-    let f = layered_fx()
+    let f = fx()
     let ext = @signal.WorkbenchExt::new(f.driver)
     assert_true(ext.install())
     let m = MotionFixture::{

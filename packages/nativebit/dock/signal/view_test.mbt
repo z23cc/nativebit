@@ -27,7 +27,6 @@ fn DockHarness::new(
   content? : (@widgets.Ui, @sg.Scope, @sg.NodeHandle, String) -> Unit,
   actions? : (@sg.Scope, @sg.NodeHandle, String) -> Unit,
   area? : () -> @nb.Rect,
-  layered~ : Bool = true,
   screen_origin~ : () -> (Float, Float)? = () => None,
   on_tear_out? : (String, Float, Float) -> Unit,
 ) -> DockHarness raise {
@@ -40,11 +39,7 @@ fn DockHarness::new(
   let layout = @engine.LayoutStyle::default()
     .with_w(Pt(bounds.w))
     .with_h(Pt(bounds.h))
-  let root = (if layered {
-    driver.mount_layered_root(1UL, layout~)
-  } else {
-    driver.mount_root(1UL, layout~)
-  }).unwrap()
+  let root = driver.mount_root(1UL, layout~).unwrap()
   let sc = driver.root_scope()
   if setup is Some(f) {
     f(sc)

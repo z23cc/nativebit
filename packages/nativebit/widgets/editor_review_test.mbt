@@ -1,6 +1,6 @@
 ///|
 test "blocks leave the preceding band, trailing caret and scrollable height intact" {
-  let f = layered_fx(w=640, h=400)
+  let f = fx(w=640, h=400)
   let ed = @widgets.CodeEditor::new(f.driver, f.scope, "one\ntwo\n")
   let assist = @widgets.EditorAssist::new(f.scope, ed)
   assist.block(1, 100, (_, _) => ()) |> ignore
@@ -47,7 +47,7 @@ test "plain styles gain and lose gaps, identical gap arrays keep the shape" {
 
 ///|
 test "moving the caret five times reuses code lines even with a tall block" {
-  let f = layered_fx(w=640, h=400)
+  let f = fx(w=640, h=400)
   let ed = @widgets.CodeEditor::new(
     f.driver,
     f.scope,
@@ -119,7 +119,7 @@ test "app writes are tracked before each exact command range, even in one turn" 
 
 ///|
 test "edits expire a hover delay before calling the language provider" {
-  let f = layered_fx(w=640, h=400)
+  let f = fx(w=640, h=400)
   let ed = @widgets.CodeEditor::new(f.driver, f.scope, "word")
   let calls = []
   let assist = @widgets.EditorAssist::new(f.scope, ed, hover=(at, _) => {
@@ -152,7 +152,7 @@ test "edits expire a hover delay before calling the language provider" {
 
 ///|
 test "scroll invalidates pending completion and hover, replacing text retires actions" {
-  let f = layered_fx(w=640, h=400)
+  let f = fx(w=640, h=400)
   let ed = @widgets.CodeEditor::new(f.driver, f.scope, "word\n".repeat(100))
   let requests = []
   let mut called = 0
@@ -197,7 +197,7 @@ test "scroll invalidates pending completion and hover, replacing text retires ac
 
 ///|
 test "visible diagnostics after 1024 offscreen ones emit decoration quads" {
-  let f = layered_fx(w=640, h=400)
+  let f = fx(w=640, h=400)
   let ed = @widgets.CodeEditor::new(f.driver, f.scope, "word\n".repeat(2100))
   let assist = @widgets.EditorAssist::new(f.scope, ed)
   let marks = Array::makei(2000, i => assist_issue(i * 5, i * 5 + 3))
@@ -266,7 +266,7 @@ test "whole-word rejection still finds an overlapping word and same replacements
 
 ///|
 test "caret beyond an app fold opens the navigator without folding its predecessor" {
-  let f = layered_fx(w=640, h=460)
+  let f = fx(w=640, h=460)
   let ed = @widgets.CodeEditor::new(
     f.driver,
     f.scope,

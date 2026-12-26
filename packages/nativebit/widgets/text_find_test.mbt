@@ -196,7 +196,7 @@ test "reveal scrolls sideways inside a code block" {
 
 ///|
 test "reveal reaches a scroll area outside a reader without a height" {
-  let f = layered_fx(w=480)
+  let f = fx(w=480)
   let area = f.ui.scroll_area(f.scope, f.root, 7UL, height=240)
   let view = f.ui.text_view(f.scope, area.viewport, 8UL, () => {
     Markdown("pad\n\n".repeat(24) + "target")

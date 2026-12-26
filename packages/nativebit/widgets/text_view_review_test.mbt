@@ -334,7 +334,7 @@ test "Shift Down and Up stay in the table column, even beside a wrapped header" 
 
 ///|
 fn wheel_page(mode : String) -> (Fx, @widgets.ScrollArea) raise {
-  let f = layered_fx()
+  let f = fx()
   if mode != "plain" {
     f.driver.set_surface_host(
       Some(@signal.SurfaceHost::new(@engine.MockPixelPort::new())),

@@ -268,7 +268,7 @@ test "a slider dragged to its shown midpoint at 2x commits half without moving t
 
 ///|
 test "nested zoom composes hit and AX bounds while a popover follows at normal size" {
-  let f = layered_fx()
+  let f = fx()
   f.driver.set_surface_host(
     Some(@signal.SurfaceHost::new(@engine.MockPixelPort::new())),
   )

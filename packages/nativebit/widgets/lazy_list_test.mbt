@@ -266,7 +266,7 @@ test "header keeps the focused field and its marked text when pinning and unpinn
 
 ///|
 test "a menu stays anchored to the same header across both transitions" {
-  let f = layered_fx()
+  let f = fx()
   let model = f.scope.signal(@widgets.MenuModel::closed())
   let items = (_ : UInt64) => [@widgets.menu_action(501UL, "Archive", 10U)]
   let l = f.ui.lazy_list(

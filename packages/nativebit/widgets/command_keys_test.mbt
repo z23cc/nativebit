@@ -158,7 +158,7 @@ test "a shared prefix falls back on mismatch and timeout, cancels on blur and IM
 
 ///|
 test "shortcut sheet groups, filters and records a sequence by keyboard with AX labels" {
-  let f = layered_fx()
+  let f = fx()
   let r = @widgets.CommandRegistry::new(f.scope, _ => (), driver=f.driver)
   let live = f.scope.child()
   assert_true(

@@ -111,7 +111,7 @@ test "a hidden neighbor cancels a drag and a box resize sends no value" {
 
 ///|
 test "vertical groups reserve a separator and fold excess items" {
-  let f = layered_fx(h=130)
+  let f = fx(h=130)
   let items = Array::makei(6, i => {
     @widgets.ToolbarItem::new(11UL + i.to_uint64(), "Tool " + i.to_string(), () => {
       ()
@@ -141,7 +141,7 @@ test "vertical groups reserve a separator and fold excess items" {
 ///|
 test "sheet grip snaps by key, AX and fast drag, including a single stop" {
   for one in [true, false] {
-    let f = layered_fx()
+    let f = fx()
     let mut closes = 0
     f.ui.sheet(
       f.scope,
@@ -179,7 +179,7 @@ test "sheet grip snaps by key, AX and fast drag, including a single stop" {
 ///|
 test "folded stack reveals older cards on hover or focus and waits" {
   for hover in [true, false] {
-    let f = layered_fx()
+    let f = fx()
     let stack = @widgets.Toasts::new(f.scope)
     f.ui.toast_stack(f.scope, 70UL, stack, folded=true) |> ignore
     let a = toast_card_key(
@@ -209,7 +209,7 @@ test "folded stack reveals older cards on hover or focus and waits" {
 
 ///|
 test "nested master detail exposes three columns or two successive Back actions" {
-  let f = layered_fx(w=900)
+  let f = fx(w=900)
   let width = f.scope.signal((800 : Float))
   let outer = f.ui.surface(f.scope, f.root)
   outer.bind_layout(() => {

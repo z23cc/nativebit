@@ -5,7 +5,7 @@ fn toast_action_key(id : UInt64) -> UInt64 {
 
 ///|
 test "toasts go with the scope of their list and with the stack" {
-  let f = layered_fx()
+  let f = fx()
   let runs = Ref(0)
   let spec = @widgets.ToastSpec::new(
     "Deleted",
@@ -43,7 +43,7 @@ test "toasts go with the scope of their list and with the stack" {
 test "a press on a toast runs the action it began on or nothing" {
   // Another action by the time of the release, no action, and the same one updated.
   for case in ["Send", "", "Undo"] {
-    let f = layered_fx()
+    let f = fx()
     let toasts = @widgets.Toasts::new(f.scope)
     assert_true(f.ui.toast_stack(f.scope, 70UL, toasts))
     let calls : Array[String] = []
@@ -79,7 +79,7 @@ test "a press on a toast runs the action it began on or nothing" {
 
 ///|
 test "a press let go outside the action button leaves nothing for the next one" {
-  let f = layered_fx()
+  let f = fx()
   let toasts = @widgets.Toasts::new(f.scope)
   assert_true(f.ui.toast_stack(f.scope, 70UL, toasts))
   let calls : Array[String] = []
@@ -107,7 +107,7 @@ test "a press let go outside the action button leaves nothing for the next one" 
 
 ///|
 test "the toasts that wait are bounded and those that stay outlast the others" {
-  let f = layered_fx()
+  let f = fx()
   let toasts = @widgets.Toasts::new(f.scope, limit=1)
   let sticky = @widgets.ToastSpec::new("Uploading", duration_ms=0)
   let plain = @widgets.ToastSpec::new("Saved")

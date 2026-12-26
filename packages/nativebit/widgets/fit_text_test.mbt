@@ -1,6 +1,6 @@
 ///|
 test "fit text shrinks in the first frame, stays still, and returns to full size on resize" {
-  let f = layered_fx(w=250)
+  let f = fx(w=250)
   let msg = f.scope.signal("abcdefghij")
   let make = (box : Bool, scale : Float) => {
     let layout = @engine.LayoutStyle::default().with_w(Pt(72)).with_h(Pt(30))

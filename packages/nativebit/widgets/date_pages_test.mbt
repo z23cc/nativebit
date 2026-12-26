@@ -78,7 +78,7 @@ test "month and year bounds at both ends and no selectable dates" {
 ///|
 test "a range crosses the year in both directions and the small popup fits one month" {
   for width in [(390 : Float), 800] {
-    let f = layered_fx(w=width)
+    let f = fx(w=width)
     f.driver.set_viewport(width, 640)
     let old = @widgets.DateRange::new(
       page_date(2024, 12, 31),
@@ -127,7 +127,7 @@ test "a range crosses the year in both directions and the small popup fits one m
 
 ///|
 test "date clear and presets update one trigger and reject a disabled preset" {
-  let f = layered_fx()
+  let f = fx()
   let day = page_date(2024, 2, 29)
   let current = f.scope.signal(Some(day))
   let b = f.ui.date_picker(
@@ -159,7 +159,7 @@ test "date clear and presets update one trigger and reject a disabled preset" {
 
 ///|
 test "wall time clamps only at endpoints, Apply commits once and Clear returns None" {
-  let f = layered_fx()
+  let f = fx()
   let low : @widgets.CalendarDateTime = {
     date: page_date(2024, 4, 1),
     time: @widgets.TimeOfDay::new(18, 0).unwrap(),
@@ -236,7 +236,7 @@ test "hover previews a cross-year range and a second click commits it" {
 
 ///|
 test "inverted range disables popup even with an invalid width" {
-  let f = layered_fx()
+  let f = fx()
   let b = f.ui.date_range_picker(
     f.scope,
     f.root,
@@ -290,7 +290,7 @@ test "a two-month grid has one AX sequence and keeps the cursor when the page sl
 
 ///|
 test "an empty range cannot clear twice, and Alt+Up opens both popup pages" {
-  let f = layered_fx()
+  let f = fx()
   let mut calls = 0
   let b = f.ui.date_range_picker(f.scope, f.root, 2UL, "Range", () => None, _ => {
     calls += 1
@@ -316,7 +316,7 @@ test "date-time display uses the same clock options as the segments" {
       (12, "12:09:07 PM"),
       (18, "6:09:07 PM"),
     ] {
-    let f = layered_fx()
+    let f = fx()
     let value : @widgets.CalendarDateTime = {
       date: page_date(2024, 5, 1),
       time: @widgets.TimeOfDay::new(hour, 9, second=7).unwrap(),

@@ -217,7 +217,7 @@ test "tracked marks shift across UTF-16 edits and disappear with deleted text" {
 
 ///|
 test "unmarked symbol requests from the keyboard expire on edits" {
-  let f = layered_fx(w=640, h=360)
+  let f = fx(w=640, h=360)
   let ed = @widgets.CodeEditor::new(f.driver, f.scope, "word")
   let requests = []
   let mut go = -1

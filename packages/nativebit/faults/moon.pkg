@@ -1,0 +1,5 @@
+// What the fault codes mean in words. The test kit and developer tools link it; an app and its host
+// do not, so a release build carries none of these texts.
+import {
+  "z23cc/nativebit/signal",
+}

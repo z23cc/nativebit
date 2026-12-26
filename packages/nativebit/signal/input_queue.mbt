@@ -99,7 +99,6 @@ fn SceneDriver::settle(self : SceneDriver, lifecycle : Bool) -> Unit {
   guard !self.in_frame && !self.settling else { return }
   let lifecycle = lifecycle && !self.submit_replay
   self.settling = true
-  self.graph.begin_turn()
   for _ in 0..<turn_rounds {
     self.graph.flush() |> ignore
     let more = match self.layers {
@@ -118,17 +117,27 @@ fn SceneDriver::settle(self : SceneDriver, lifecycle : Bool) -> Unit {
       break
     }
   } nobreak {
-    self.graph.report(Fault::new(TurnNeverEnds))
+    self.stop_turn()
   }
-  self.graph.end_turn()
   self.settling = false
 }
 
 ///|
-/// How many rounds a turn may take to come to rest. Each round that is not the last ran an effect
-/// or a callback, and effects have a budget of their own, so only callbacks that keep causing each
-/// other (two fields that hand the focus back and forth) reach it.
+/// How many rounds a turn may take to come to rest. A round ends with no effect waiting, so only
+/// layers, reveals and focus moves that each cause the next one (a layer whose content opens a new
+/// layer) reach it.
 let turn_rounds : Int32 = 256
+
+///|
+/// Ends a turn that does not come to rest. What it would do next is dropped until something else
+/// changes, so the window does not ask for frames without end.
+fn SceneDriver::stop_turn(self : SceneDriver) -> Unit {
+  self.graph.report(Fault::new(TurnNeverEnds))
+  self.graph.flush() |> ignore
+  if self.layers is Some(l) {
+    l.drop_pending()
+  }
+}
 
 ///|
 /// Runs application code: a callback the driver delivers, or app work started outside
@@ -144,7 +153,6 @@ pub fn SceneDriver::invoke_app(self : SceneDriver, f : () -> Unit) -> Unit {
   }
   let prior_stage = turn_stage(App)
   defer turn_stage(prior_stage) |> ignore
-  self.graph.next_turn()
   self.graph.batch(f)
   if !self.graph.is_busy() && !self.settling && !self.in_frame {
     self.settle(true)
@@ -165,7 +173,7 @@ fn SceneDriver::commit_layers_in_frame(self : SceneDriver) -> Unit {
       break
     }
   } nobreak {
-    self.graph.report(Fault::new(TurnNeverEnds))
+    self.stop_turn()
   }
 }
 
@@ -202,7 +210,7 @@ fn SceneDriver::converge_frame(
         break
       }
     } nobreak {
-      self.graph.report(Fault::new(TurnNeverEnds))
+      self.stop_turn()
     }
     if (self.scene.dirty_flags() & moved) == 0U {
       break

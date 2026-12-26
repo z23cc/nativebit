@@ -4,6 +4,7 @@ import {
   "moonbitlang/core/encoding/utf8",
   "z23cc/nativebit" @nb,
   "z23cc/nativebit/engine",
+  "z23cc/nativebit/faults",
   "z23cc/nativebit/host",
   "z23cc/nativebit/http",
   "z23cc/nativebit/signal",

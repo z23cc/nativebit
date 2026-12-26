@@ -202,6 +202,8 @@ struct SceneDriver {
   mut frame_work : &FrameWorkPort?
   /// The single input consumer is delivering (`input_queue.mbt`).
   mut consuming : Bool
+  /// A call of `frame` is on the stack, with the input it lands before and after.
+  mut framing : Bool
   /// A frame is on the stack, from its first effect to the window's answer: input waits,
   /// callbacks do not settle.
   mut in_frame : Bool
@@ -366,6 +368,7 @@ pub fn SceneDriver::new(
     keys: HostKeys::new(),
     frame_work: None,
     consuming: false,
+    framing: false,
     in_frame: false,
     submitting: false,
     settling: false,
@@ -795,9 +798,13 @@ fn[X : FramePoints] SceneDriver::run_frame(
   points : X,
   submit : (FixedArray[Byte]) -> @engine.SubmitResult,
 ) -> FrameOutcome {
-  if self.in_frame {
+  if self.framing {
     self.graph.report(Fault::new(FrameInsideFrame))
     return Unchanged
+  }
+  self.framing = true
+  defer {
+    self.framing = false
   }
   // Frame start is a consumer boundary: input still waiting lands before the frame.
   self.settle(true)
@@ -846,8 +853,29 @@ fn[X : FramePoints] SceneDriver::hand_over(
   // in the packet, so it is told apart here and keeps asking for a frame.
   let drawn = self.scene.dirty_flags() & packet_dirt
   self.scene.clear_dirty(drawn)
+  let mutated = self.scene.swap_mutated(false)
+  let hooked = self.ext is Some(_)
   self.submitting = true
-  let res = submit(bytes)
+  let answer = submit(bytes)
+  // A hook installed meanwhile did not stage this packet: it is put aside until the answer is
+  // applied.
+  let late_hook = if hooked { None } else { self.ext }
+  if !hooked {
+    self.ext = None
+  }
+  // The tree the answer is about is gone when `submit` changed it. Nobody may click, hear or type
+  // into what the window has not shown, so the frame counts as refused.
+  let res = if self.scene.swap_mutated(mutated) {
+    self.scene.swap_mutated(true) |> ignore
+    self.graph.report(Fault::new(ChangedInSubmit))
+    if answer is Accepted {
+      @engine.SubmitResult::NeedFull
+    } else {
+      answer
+    }
+  } else {
+    answer
+  }
   let late = self.scene.dirty_flags() & packet_dirt
   if !(res is (Accepted | UnsupportedFeature)) {
     self.scene.mark_dirty(drawn)
@@ -873,8 +901,21 @@ fn[X : FramePoints] SceneDriver::hand_over(
   let halt = res is UnsupportedFeature && !points.recover_unsupported(self)
   self.halted = halt
   self.refused_hits = halt
+  if !(res is Accepted) {
+    self.drop_packet()
+  }
+  if late_hook is Some(_) {
+    self.ext = late_hook
+  }
   self.submitting = false
   res
+}
+
+///|
+fn SceneDriver::drop_packet(self : SceneDriver) -> Unit {
+  self.staged_ext = None
+  self.staged_packet = None
+  self.packet_digest_valid = false
 }
 
 ///|
@@ -948,9 +989,6 @@ fn[X : FramePoints] SceneDriver::stage_frame(
     guard self.has_live_root() else { return Ended(NoRoot) }
   }
   self.tick_inertia()
-  // What the frame settles from here on is one turn. The callbacks above each had their own.
-  self.graph.begin_turn()
-  defer self.graph.end_turn()
   self.effect_runs_in_frame = self.graph.flush()
   self.commit_layers_in_frame()
   points.before_layout(self, shaper)
@@ -1142,6 +1180,10 @@ fn[X : FramePoints] SceneDriver::stage_frame(
     }
     return Ended(outcome)
   }
+  // These read application code (`bind_record_key`), so they run before the packet is made.
+  if self.publish is Some(p) {
+    (p.stage)()
+  }
   turn_stage(Paint) |> ignore
   let ext_packet = try
     points.encode(self, viewport_w, viewport_h, scale, clear_color)
@@ -1164,16 +1206,11 @@ fn[X : FramePoints] SceneDriver::stage_frame(
     None => None
   }
   guard packet is Some(bytes) else {
-    self.staged_ext = None
-    self.staged_packet = None
-    self.packet_digest_valid = false
+    self.drop_packet()
     return Ended(EncodeFailed)
   }
   self.staged_packet = Some(bytes)
   self.packet_digest_valid = false
-  if self.publish is Some(p) {
-    (p.stage)()
-  }
   self.last_scale = scale
   self.last_clear = clear_color
   self.stage_actions()
@@ -1191,8 +1228,8 @@ pub fn SceneDriver::discard_pending_input(self : SceneDriver) -> Int32 {
 }
 
 ///|
-/// The packet of the last staged frame, whatever the window answered. `None` before the first one
-/// and after an encode failure.
+/// The packet the window has, or answers to now. `None` before the first one, after a refusal and
+/// after an encode failure.
 pub fn SceneDriver::staged_packet(self : SceneDriver) -> FixedArray[Byte]? {
   self.staged_packet
 }

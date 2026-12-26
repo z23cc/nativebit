@@ -60,9 +60,8 @@ priv struct Node {
   is_effect : Bool
   mut disposed : Bool
   mut queued : Bool
-  /// How often an effect ran in the turn it last ran in (`effect_budget`).
-  mut runs : Int32
-  mut turn : UInt32
+  /// The flush that found this effect in a circle and refuses to wake it once more, `0` for none.
+  mut circling : Int32
 }
 
 ///|
@@ -82,15 +81,9 @@ fn Node::new(
     is_effect,
     disposed,
     queued: false,
-    runs: 0,
-    turn: 0U,
+    circling: 0,
   }
 }
-
-///|
-/// How often one effect may run in one turn. A chain of any length runs each of its links once, so
-/// an effect that reaches this keeps triggering itself.
-let effect_budget : Int32 = 64
 
 ///|
 struct Graph {
@@ -110,10 +103,13 @@ struct Graph {
   /// when the outermost one ends.
   mut running : Int32
   mut flush_due : Bool
-  /// A turn is what belongs together: one flush, or everything the driver settles before an input
-  /// or for a frame. An effect has a budget of runs in each (`effect_budget`).
-  mut turn : UInt32
-  mut turn_depth : Int32
+  /// The queued effect that runs now.
+  mut waker : Node?
+  /// Which effect's run woke an effect last, by the id of the woken one. Kept only while a flush
+  /// takes so long that it may never end (`Graph::find_circles`).
+  mut wakers : Map[Int32, Node]?
+  /// Effects this flush stopped waking.
+  stopped : Array[Node]
   /// Hears the faults (`on_fault`).
   mut faults : ((Fault) -> Unit)?
   /// Which binding source holds each node, per scene and by packed node id: `true` for a native
@@ -149,8 +145,9 @@ pub fn Graph::new() -> Graph {
     flushing: false,
     running: 0,
     flush_due: false,
-    turn: 0U,
-    turn_depth: 0,
+    waker: None,
+    wakers: None,
+    stopped: [],
     faults: None,
     claims: [],
     driven: false,
@@ -294,29 +291,6 @@ fn Graph::leave(self : Graph) -> Unit {
 }
 
 ///|
-/// Opens a turn, or joins the one that is open.
-fn Graph::begin_turn(self : Graph) -> Unit {
-  if self.turn_depth == 0 {
-    self.turn += 1U
-  }
-  self.turn_depth += 1
-}
-
-///|
-fn Graph::end_turn(self : Graph) -> Unit {
-  self.turn_depth -= 1
-}
-
-///|
-/// A callback the driver delivers from the middle of a turn starts a budget of its own: many of
-/// them may each wake the same effect, and none of them comes a second time.
-fn Graph::next_turn(self : Graph) -> Unit {
-  if self.turn_depth > 0 && self.running == 0 {
-    self.turn += 1U
-  }
-}
-
-///|
 /// Runs every queued effect, owner first, and reports how many bodies ran.
 ///
 /// Asked for inside an effect, a memo or a builder it returns `0` and runs when the outermost of
@@ -324,8 +298,8 @@ fn Graph::next_turn(self : Graph) -> Unit {
 /// always settles before the bind effects of the subtree it owns, so a branch that is about to be
 /// unmounted never gets to write through a handle its owner is in the middle of freeing.
 ///
-/// Every chain runs to its end. An effect that keeps waking itself is stopped alone
-/// (`FaultCode::EffectNeverEnds`), and everything else settles.
+/// Every chain runs to its end, however long it is. An effect that its own run wakes again and again
+/// is stopped alone (`FaultCode::EffectNeverEnds`), and everything else settles.
 pub fn Graph::flush(self : Graph) -> Int32 {
   if self.running > 0 && !self.flushing {
     self.flush_due = true
@@ -334,17 +308,29 @@ pub fn Graph::flush(self : Graph) -> Int32 {
   if self.batch_depth > 0 || self.flushing {
     return 0
   }
-  self.begin_turn()
   self.flushing = true
   self.flushes = self.flushes + 1
   let mut ran = 0
-  while self.pending.length() > 0 {
+  let mut round = 0
+  let mut look = circle_rounds
+  let mut born = 0
+  while true {
+    if self.pending.is_empty() {
+      guard self.stopped.pop() is Some(node) else { break }
+      node.rest()
+      continue
+    }
+    if round == look {
+      self.find_circles(born)
+      self.wakers = Some(Map([]))
+      born = self.next_id
+      look = round * 2
+    }
+    round += 1
     // A single effect is already ordered. Pop before settling so any write
     // from its body still starts a new round.
-    if self.pending.length() == 1 {
-      let node = self.pending.unsafe_pop()
-      node.queued = false
-      if node.settle() {
+    if self.pending.length() <= 1 {
+      if self.pending.pop() is Some(node) && self.run_queued(node) {
         ran = ran + 1
       }
       continue
@@ -353,25 +339,98 @@ pub fn Graph::flush(self : Graph) -> Int32 {
     self.pending.clear()
     batch.sort_by(fn(a, b) { a.id - b.id })
     for node in batch {
-      node.queued = false
-      // `settle`, not `execute`: an effect woken only because something
-      // upstream of a `Memo` changed still has to pull that memo, and skips its
-      // body entirely when the memo landed on the same value.
-      if node.settle() {
+      if self.run_queued(node) {
         ran = ran + 1
       }
     }
   }
+  self.waker = None
+  self.wakers = None
   self.effect_runs = self.effect_runs + ran
   self.flushing = false
-  self.end_turn()
   ran
+}
+
+///|
+fn Graph::run_queued(self : Graph, node : Node) -> Bool {
+  node.queued = false
+  self.waker = Some(node)
+  // `settle`, not `execute`: an effect woken only because something upstream of a `Memo` changed
+  // still has to pull that memo, and skips its body entirely when the memo landed on the same
+  // value.
+  node.settle()
+}
+
+///|
+/// How many rounds a flush takes before it is watched for a circle. It is looked at again each time
+/// the number has doubled.
+let circle_rounds : Int32 = 64
+
+///|
+/// Finds the effects that keep this flush going, from who woke whom since the last look (`wakers`).
+///
+/// A count of runs cannot tell: an effect that only reads the end of a long chain runs as often as
+/// one that wakes itself. So each waiting effect is followed back to its waker, and to the waker of
+/// that. Where such a path ends, a chain that has an end is still at work, and there is nothing to
+/// say yet. When every path comes back to where it was, nothing but circles is left, and one effect
+/// of each is not woken again. A path of effects made since the last look (`born`) that is as long
+/// as `circle_rounds` is the same mistake with a new effect in every round.
+///
+/// A flush that never ends is found at the latest when the rounds between two looks outnumber the
+/// effects.
+fn Graph::find_circles(self : Graph, born : Int32) -> Unit {
+  guard self.wakers is Some(wakers) else { return }
+  let seen : Map[Int32, Int32] = Map([])
+  let circles = []
+  let replaced = []
+  for path, start in self.pending {
+    let mut node = start
+    let mut fresh = 0
+    while seen.get(node.id) is None {
+      seen[node.id] = path
+      if node.id >= born {
+        fresh += 1
+      }
+      guard fresh < circle_rounds else {
+        replaced.push(start)
+        break
+      }
+      guard wakers.get(node.id) is Some(waker) else { return }
+      node = waker
+    } nobreak {
+      if seen.get(node.id) == Some(path) {
+        circles.push(node)
+      }
+    }
+  }
+  // The write that would close the circle finds the mark, so the fault is reported in that line.
+  for node in circles {
+    node.circling = self.flushes
+  }
+  for node in replaced {
+    self.dequeue(node)
+    self.stop(node)
+  }
+}
+
+///|
+fn Graph::stop(self : Graph, node : Node) -> Unit {
+  node.state = Dirty
+  self.stopped.push(node)
+  self.report(Fault::new(EffectNeverEnds, detail=node.id.to_uint64()))
 }
 
 ///|
 fn Graph::enqueue(self : Graph, node : Node) -> Unit {
   if node.disposed || node.queued {
     return
+  }
+  if self.flushing && node.circling == self.flushes {
+    self.stop(node)
+    return
+  }
+  if self.wakers is Some(wakers) && self.waker is Some(waker) {
+    wakers[node.id] = waker
   }
   node.queued = true
   self.pending.push(node)
@@ -415,21 +474,23 @@ fn SourceCore::notify(self : SourceCore) -> Unit {
 }
 
 ///|
-/// Whether the write that wakes this effect now is one too many (`effect_budget`). It is refused
-/// here and not when the effect would run, so that the fault is found in the write that keeps the
-/// circle going.
-fn Node::is_spent(self : Node) -> Bool {
-  let g = self.graph
-  guard g.turn_depth > 0 && self.turn == g.turn && self.runs >= effect_budget else {
-    return false
+/// Makes a stopped effect ready for the next flush. It has not seen the last change of what it
+/// reads. The memos it reads are brought up to date for it: one that is left behind would keep the
+/// next change to itself.
+fn Node::rest(self : Node) -> Unit {
+  guard !self.disposed else { return }
+  self.state = Dirty
+  for source in self.sources {
+    if source.owner is Some(owner) {
+      owner.settle() |> ignore
+    }
   }
-  g.report(Fault::new(EffectNeverEnds, detail=self.id.to_uint64()))
-  true
+  self.state = Clean
 }
 
 ///|
 fn Node::mark_dirty(self : Node) -> Unit {
-  if self.disposed || self.state is Dirty || (self.is_effect && self.is_spent()) {
+  if self.disposed || self.state is Dirty {
     return
   }
   self.state = Dirty
@@ -480,11 +541,6 @@ fn Node::execute(self : Node) -> Unit {
   self.unlink()
   self.state = Clean
   let g = self.graph
-  if self.turn != g.turn {
-    self.turn = g.turn
-    self.runs = 0
-  }
-  self.runs += 1
   g.trackers.push(Some(self))
   g.enter()
   (self.run)()

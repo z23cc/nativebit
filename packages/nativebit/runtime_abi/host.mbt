@@ -370,10 +370,17 @@ fn RuntimeHost::write_guard(self : RuntimeHost) -> Int32 {
 }
 
 ///|
+/// Whether a frame or a call of the bundle is on the stack: every lifecycle
+/// primitive answers `ERR_REENTRANCY` until it returns.
+pub fn RuntimeHost::is_busy(self : RuntimeHost) -> Bool {
+  self.in_call || self.in_frame
+}
+
+///|
 /// The guard of every lifecycle primitive: none may start inside another, or
 /// inside the frame.
 fn RuntimeHost::lifecycle_guard(self : RuntimeHost) -> Int32 {
-  if self.in_call || self.in_frame {
+  if self.is_busy() {
     ERR_REENTRANCY
   } else {
     OK

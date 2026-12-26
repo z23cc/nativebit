@@ -280,11 +280,11 @@ fn SignalWebDriver::try_scroll(
 /// marks an IME-owned event, which only `L1` may consume.
 ///
 /// Returns the tier that took it: `0`–`7` for `L0`–`L4` and `Unhandled`, `8`
-/// for a key queued behind a frame in flight. A queued Ctrl or Meta chord the
-/// last accepted keymap matches, or a key that the focused field has a meaning
-/// of its own for, returns `9`: the page claims it now, before
-/// the browser acts on it, though it is dispatched once the frame settles.
-/// Plain typing is never claimed while queued.
+/// for a key that arrived inside a frame and waits for its end. A waiting Ctrl
+/// or Meta chord the last accepted keymap matches, or a key that the focused
+/// field has a meaning of its own for, returns `9`: the page claims it now,
+/// before the browser acts on it, though it is dispatched after the frame.
+/// Plain typing is never claimed while it waits.
 ///
 /// `id_lo` and `id_hi` name the node a key pressed on the accessibility mirror is for, as
 /// `push_ax_action` does; only that node may take it (`SceneDriver::push_key`). A key from the

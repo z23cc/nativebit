@@ -133,13 +133,13 @@ pub fn StagedExtPacket::new(
 
 ///|
 /// Installs `hook` in the driver's extension slot, or empties it with `None`.
-/// A hook already there is torn down first. Refused while the window has a
-/// packet: its answer belongs to the hook that staged it.
+/// A hook already there is torn down first, and stays while the window answers
+/// a packet: the answer belongs to it.
 pub fn SceneDriver::set_frame_ext(
   self : SceneDriver,
   hook : FrameExtHook?,
 ) -> Bool {
-  guard !self.submitting else { return false }
+  guard !(self.submitting && self.ext is Some(_)) else { return false }
   if self.ext is Some(old) {
     (old.teardown)()
   }

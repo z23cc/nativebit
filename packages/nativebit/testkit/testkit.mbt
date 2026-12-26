@@ -134,6 +134,7 @@ fn make_app(
   scale : Float,
   owned : Bool,
 ) -> App {
+  driver.graph().on_fault(Some(fault => stop(driver, fault)))
   {
     driver,
     ui,
@@ -154,7 +155,8 @@ fn make_app(
 ///|
 /// Opens `build` in a window in memory at the given size and scale, on a layered root with the
 /// deterministic shaper, a manual clock and the workbench extension, and runs the first frames
-/// before returning.
+/// before returning. From here on a mistake of the app (`docs/faults.md`) stops the test at the call
+/// that made it.
 pub fn open(
   build : (@widgets.Ui, @signal.Scope, @signal.NodeHandle) -> Unit,
   width~ : Float = 480.0,

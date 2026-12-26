@@ -12,16 +12,20 @@
 /// (`docs/faults.md`).
 #derive(Eq, Hash, Debug)
 pub(all) enum FaultCode {
-  /// An effect ran 64 times in one turn and then wrote, directly or through others, what it reads.
-  /// It stays stopped until a write of a later turn.
+  /// An effect writes what it reads, directly or through others, again and again, or replaces itself
+  /// by a new one each time it runs. It is stopped alone, until something else changes what it reads.
   EffectNeverEnds
-  /// What follows a layout (`watch_layout`, `watch_window_rect`) changed that layout, 8 times in
-  /// one frame. The last layout is shown and its readers keep the value before it.
+  /// What follows a layout (`watch_layout`, `watch_window_rect`) kept changing that layout. The last
+  /// layout is shown and its readers keep the value before it.
   LayoutNeverEnds
-  /// Layers, reveals and focus kept each other busy to the end of a turn's round limit.
+  /// Layers, reveals and focus kept each other busy to the end of a turn's round limit. What was
+  /// still waiting is dropped.
   TurnNeverEnds
   /// A frame was asked for from inside a frame. The inner one does nothing.
   FrameInsideFrame
+  /// `submit` changed the tree itself, not through a signal. The frame counts as refused and the
+  /// next one shows the change.
+  ChangedInSubmit
 }
 
 ///|
@@ -32,6 +36,7 @@ pub fn FaultCode::number(self : FaultCode) -> Int32 {
     LayoutNeverEnds => 102
     TurnNeverEnds => 103
     FrameInsideFrame => 104
+    ChangedInSubmit => 105
   }
 }
 

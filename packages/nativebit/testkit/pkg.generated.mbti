@@ -48,6 +48,7 @@ pub fn App::driver(Self) -> @signal.SceneDriver
 pub fn App::drop_files(Self, Array[String]) -> Unit raise
 pub fn App::enabled(Self, Selector) -> Bool raise
 pub fn App::expanded(Self, Selector) -> Bool raise
+pub fn App::expect_fault(Self, @signal.FaultCode, () -> Unit raise) -> Unit raise
 pub fn App::focus(Self, Selector) -> Unit raise
 pub fn App::focused(Self, Selector) -> Bool raise
 pub fn App::from_driver(@signal.SceneDriver, width? : Float, height? : Float) -> Self raise

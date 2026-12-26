@@ -150,6 +150,8 @@ priv trait LayerHooks {
   fn settle_stage(Self, Bool) -> Bool
   /// Controller rows, exits or deferred work are waiting.
   fn pending(Self) -> Bool
+  /// Leaves all of that until the next change of the stack.
+  fn drop_pending(Self) -> Unit
   fn layout(Self, Float, Float, &@engine.TextLayoutPort) -> Unit
   /// Places the layers and runs AnchorLost callbacks; returns whether a callback ran.
   fn place(Self, Float, Float, &@engine.TextLayoutPort, Int32) -> (Bool, Int32)
@@ -904,6 +906,13 @@ impl LayerHooks for LayerCtl with fn settle_stage(self, lifecycle) {
 ///|
 impl LayerHooks for LayerCtl with fn pending(self) {
   self.dirty || !self.exit_done.is_empty() || !self.deferred_lost.is_empty()
+}
+
+///|
+impl LayerHooks for LayerCtl with fn drop_pending(self) {
+  self.dirty = false
+  self.exit_done.clear()
+  self.deferred_lost.clear()
 }
 
 ///|

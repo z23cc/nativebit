@@ -10,7 +10,7 @@ priv trait WatchHooks {
   /// Brings the hover and focus readers up to date; whether one changed.
   fn sync_state(Self) -> Bool
   /// Brings the layout readers up to date after layout number `pass` of a frame, from 0; whether one
-  /// changed and the frame lays out again. It says `false` for good after `layout_passes` changes.
+  /// changed and the frame lays out again. It says `false` for good once they cannot come to rest.
   fn sync_layout(Self, Int32) -> Bool
   /// A timer waits for its first frame, or is due.
   fn timers_ready(Self) -> Bool
@@ -268,9 +268,10 @@ pub fn SceneDriver::watch_focus(
 ///|
 /// The rectangle `node` was laid out at, relative to its parent; a reactive read, zero before the
 /// first layout and once the node is gone. A change reruns its readers and the layout within the
-/// same frame. What a reader changes must not change what it reads without end: after 8 layouts that
-/// each changed it, the frame shows the last one, the reader keeps the value before it, and the
-/// mistake is reported (`FaultCode::LayoutNeverEnds`).
+/// same frame, so a line of nodes that each follow the one before is in place in the frame that
+/// shows it. A node must not follow itself: when the layout does not come to rest, the frame shows
+/// the last one, the reader keeps the value before it, and the mistake is reported
+/// (`FaultCode::LayoutNeverEnds`).
 pub fn SceneDriver::watch_layout(
   self : SceneDriver,
   node : NodeHandle,
@@ -375,17 +376,20 @@ fn WatchCtl::read_layout(self : WatchCtl) -> Bool {
 }
 
 ///|
-/// How often what follows a layout may change it within one frame.
+/// How often a node may move because of its own reader within one frame, before it has to be still.
 let layout_passes : Int32 = 8
 
 ///|
+/// Watched nodes that follow each other in a line come to rest one per pass, so a line of any length
+/// has settled after as many passes as there are watches. What still moves then moves itself.
 impl WatchHooks for WatchCtl with fn sync_layout(self, pass) {
   if pass == 0 {
     self.held = false
     self.moved = @engine.StableId::invalid()
   }
   guard !self.held && self.read_layout() else { return false }
-  if pass + 1 >= layout_passes {
+  let watches = self.layouts.length() + self.window_rects.length()
+  if pass + 1 >= layout_passes + watches {
     self.held = true
     self.driver.graph.report(
       Fault::new(

@@ -224,6 +224,15 @@ pub fn Scene::is_mutated_since_accept(self : Scene) -> Bool {
 }
 
 ///|
+/// Sets what `is_mutated_since_accept` answers and returns what it was, to tell apart the changes of
+/// one stretch of time.
+pub fn Scene::swap_mutated(self : Scene, mutated : Bool) -> Bool {
+  let before = self.mutated_since_accept
+  self.mutated_since_accept = mutated
+  before
+}
+
+///|
 /// Pure read-only materialization of an immutable `InspectorSnapshot` at a clean `Accepted`
 /// boundary (`docs/phase2-p211-inspector-spec.md` §5.1).
 /// Never mutates `Scene` and never calls `ensure_cold()` / `ensure_springs()` / `ensure_ext()`.

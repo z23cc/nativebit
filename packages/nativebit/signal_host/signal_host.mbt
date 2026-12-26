@@ -1015,7 +1015,8 @@ pub const IDLE_WAIT_MS : Int32 = 250
 ///|
 /// How long the run loop may sleep: briefly with work pending, until the
 /// next AX publish is due, else a bounded idle wake so the bundle can drain
-/// asynchronous work.
+/// asynchronous work. After a submit the window did not accept, at least until
+/// `step_paced` submits again.
 pub fn SignalHost::wait_ms(self : SignalHost) -> Int32 {
   let now = self.window.now_ns()
   let wait = if self.needs_frame_at(now) {
@@ -1030,7 +1031,14 @@ pub fn SignalHost::wait_ms(self : SignalHost) -> Int32 {
     wait
   } else {
     let d = self.host.driver()
-    d.picture_wait_ms(d.work_wait_ms(now / 1_000_000UL, wait))
+    let wait = d.picture_wait_ms(d.work_wait_ms(now / 1_000_000UL, wait))
+    if self.unaccepted > 0 && now < self.retry_not_before_ns {
+      // A picture that plays asks for the next frame at once, and gets none before then.
+      let retry = (self.retry_not_before_ns - now + 999_999UL) / 1_000_000UL
+      wait.max(retry.to_int().clamp(min=1, max=IDLE_WAIT_MS))
+    } else {
+      wait
+    }
   }
 }
 
@@ -1173,10 +1181,13 @@ fn SignalHost::sync_file_drop(self : SignalHost) -> Unit {
 /// port is released), removes the frame extension, gives the surfaces of its pictures back and
 /// closes the host. Call it between steps, while the window and its context are still alive; the
 /// driver may then drive a new window. Only the first call does anything; later ones return `0`.
+/// From inside a frame or a call of the bundle it only asks the run to end (`request_exit`) and
+/// returns `@runtime_abi.ERR_REENTRANCY`: call it again once that has returned.
 pub fn SignalHost::shutdown(self : SignalHost) -> Int32 {
   guard !self.shut_down else { return 0 }
-  self.shut_down = true
   self.exit_requested = true
+  guard !self.host.is_busy() else { return @runtime_abi.ERR_REENTRANCY }
+  self.shut_down = true
   let d = self.host.driver()
   d.discard_pending_input() |> ignore
   d.take_context_menu_request() |> ignore
@@ -1455,6 +1466,8 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(
   self.sync_ime_model()
   self.host.driver().set_frame_time_ns(self.window.now_ns())
   let gen_before = self.window.metrics_gen()
+  // This frame draws what the window is now. What it becomes meanwhile is owed to the next one.
+  self.window_dirty = false
   let outcome = self.host.flush_ext(
     shaper,
     submit=bytes => self.submit(bytes),
@@ -1495,7 +1508,6 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(
   }
   self.refused = outcome is Refused(_)
   self.sync_ax(code)
-  self.window_dirty = false
   // Input replayed when the frame settled may have produced work.
   self.apply_platform_actions()
   // A decision that waited for the frame runs now, after that input.

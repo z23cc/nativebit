@@ -362,6 +362,7 @@ pub(all) enum FaultCode {
   LayoutNeverEnds
   TurnNeverEnds
   FrameInsideFrame
+  ChangedInSubmit
 }
 pub fn FaultCode::number(Self) -> Int32
 

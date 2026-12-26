@@ -150,6 +150,7 @@ pub fn RuntimeHost::driver(Self) -> @signal.SceneDriver
 pub fn[T : @engine.TextLayoutPort] RuntimeHost::flush(Self, T, submit? : (FixedArray[Byte]) -> @engine.SubmitResult, viewport_w? : Float, viewport_h? : Float, scale? : Float, clear_color? : @nativebit.Color) -> FlushOutcome
 pub fn[T : @engine.TextLayoutPort] RuntimeHost::flush_ext(Self, T, submit? : (FixedArray[Byte]) -> @engine.SubmitResult, viewport_w? : Float, viewport_h? : Float, scale? : Float, clear_color? : @nativebit.Color) -> FlushOutcome
 pub fn RuntimeHost::generation(Self) -> Int32
+pub fn RuntimeHost::is_busy(Self) -> Bool
 pub fn RuntimeHost::live_handles(Self) -> Int32
 pub fn RuntimeHost::load(Self, &BundlePort, String) -> Int32
 pub fn RuntimeHost::load_static(Self, &BundlePort) -> Int32

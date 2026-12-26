@@ -93,12 +93,14 @@ fn SceneDriver::settle(self : SceneDriver, lifecycle : Bool) -> Unit {
     self.drag_hook is Some(_) ||
     self.wheel_hook is Some(_) ||
     self.watch is Some(_) ||
-    self.context_hook is Some(_) else {
+    self.context_hook is Some(_) ||
+    self.focus_hook is Some({ wait: Some(_), .. }) else {
     return
   }
   guard !self.in_frame && !self.settling else { return }
   let lifecycle = lifecycle && !self.submit_replay
   self.settling = true
+  let mut waited = false
   for _ in 0..<turn_rounds {
     self.graph.flush() |> ignore
     let more = match self.layers {
@@ -110,10 +112,18 @@ fn SceneDriver::settle(self : SceneDriver, lifecycle : Bool) -> Unit {
     let moved = reveals && self.apply_reveals()
     // Step 3.3 (rule F3): a pointer session whose node this round made unfit for input ends.
     let dropped = self.check_pointer()
+    // So does a wait for a second stroke. Once a turn: one that starts over in its cancel, in a
+    // layer that still takes no input, ends with the next key.
+    let ended = !waited && self.check_wait()
+    waited = waited || ended
     if self.watch is Some(w) {
       w.sync_state() |> ignore
     }
-    if !more && !moved && !dropped && self.graph.pending_effects() == 0 {
+    if !more &&
+      !moved &&
+      !dropped &&
+      !ended &&
+      self.graph.pending_effects() == 0 {
       break
     }
   } nobreak {

@@ -87,7 +87,7 @@ fn SceneDriver::text_drag_at(
 /// landed in a plain text field without an explicit drag handler (rule L3). The session ends at Up, at
 /// Cancel, at any new Down, or when a check finds its node no longer fit for input (rule F3).
 priv struct PointerSession {
-  mut click : @engine.StableId
+  click : @engine.StableId
   key : UInt64?
   drag : DragSession?
   text : TextDragSession?

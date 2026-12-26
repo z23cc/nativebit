@@ -8,7 +8,7 @@ priv struct FocusHook {
   outside : Map[UInt64, () -> Bool]
   press_outside : (Float, Float) -> Bool
   after_input : () -> Unit
-  mut continuation : ((KeyInput?) -> Unit)?
+  mut wait : KeyWait?
   mut native_focus : ((Bool?, Bool) -> Unit)?
   /// Tab traversal that wrapped back onto the node it started from: focus left and came back.
   wrapped : () -> Unit
@@ -65,7 +65,7 @@ fn SceneDriver::make_focus_hook(self : SceneDriver) -> FocusHook {
     press_outside,
     after_input,
     wrapped,
-    continuation: None,
+    wait: None,
     native_focus: None,
   }
 }
@@ -129,15 +129,112 @@ fn FocusHook::sync_focus(self : FocusHook, backwards~ : Bool? = None) -> Unit {
 }
 
 ///|
+/// Where keys were heard: the root mounted then, and the layer in it. What a binding there starts
+/// (a wait for the next stroke, the strokes it gives back) is over once either may take no input.
+priv struct KeyPlace {
+  root : NodeHandle?
+  layer : @engine.StableId
+}
+
+///|
+fn SceneDriver::key_place(
+  self : SceneDriver,
+  node : @engine.StableId,
+) -> KeyPlace {
+  // With layers, the child of the stack root around the node.
+  let mut top = @engine.StableId::invalid()
+  let mut below = @engine.StableId::invalid()
+  self.scene.ax_live_is_hidden(node, p => {
+    below = top
+    top = engine_unpack(p)
+    false
+  })
+  |> ignore
+  { root: self.root, layer: if self.layers is Some(_) { below } else { top }, }
+}
+
+///|
+/// The place of the binding that runs now, else of the node that has the keys.
+fn SceneDriver::current_place(self : SceneDriver) -> KeyPlace {
+  if self.keys.place is Some(place) {
+    return place
+  }
+  let focus = self.input_focus()
+  let trap = self.scene.active_focus_trap()
+  let node = if focus.is_present() {
+    focus
+  } else if trap.is_present() {
+    trap
+  } else {
+    self.root.map_or(@engine.StableId::invalid(), r => r.id())
+  }
+  self.key_place(node)
+}
+
+///|
+fn SceneDriver::place_ok(self : SceneDriver, place : KeyPlace) -> Bool {
+  self.has_live_root() &&
+  (self.root, place.root) is (Some(now), Some(then)) &&
+  physical_equal(now, then) &&
+  self.layer_ok(place.layer)
+}
+
+///|
+/// Runs application code that answers keys heard at `place`.
+fn SceneDriver::run_at(
+  self : SceneDriver,
+  place : KeyPlace,
+  f : () -> Unit,
+) -> Unit {
+  let outer = self.keys.place
+  self.keys.place = Some(place)
+  self.invoke_app(f)
+  self.keys.place = outer
+}
+
+///|
+/// A binding that waits for one more stroke. `lease` holds its timeout.
+priv struct KeyWait {
+  place : KeyPlace
+  lease : Scope
+  run : (KeyInput?) -> Unit
+}
+
+///|
+/// Ends the wait `w` with the stroke, or with `None` for a cancel. It is gone before `run` hears
+/// of it, which may start another.
+fn SceneDriver::end_wait(
+  self : SceneDriver,
+  w : KeyWait,
+  ev : KeyInput?,
+) -> Unit {
+  w.lease.dispose()
+  self.run_at(w.place, () => (w.run)(ev))
+}
+
+///|
 fn SceneDriver::cancel_continuation(self : SceneDriver) -> Unit {
-  if self.focus_hook is Some(h) && h.continuation is Some(f) {
-    f(None)
+  if self.focus_hook is Some({ wait: Some(w), .. }) {
+    self.end_wait(w, None)
   }
 }
 
 ///|
+/// Cancels a wait whose layer lost its input, to a modal that opened or by closing itself, or
+/// whose root was replaced. Whether there was one.
+fn SceneDriver::check_wait(self : SceneDriver) -> Bool {
+  guard self.focus_hook is Some({ wait: Some(w), .. }) &&
+    !self.place_ok(w.place) else {
+    return false
+  }
+  self.end_wait(w, None)
+  true
+}
+
+///|
 /// Continue a matched on_keys binding with one stroke. Zero ends the wait
-/// without a match on blur, composition, Escape or a one-second timeout.
+/// without a match on blur, composition, Escape, a one-second timeout, or once
+/// the layer the binding is in may take no input.
 pub fn SceneDriver::continue_keys(
   self : SceneDriver,
   owner : Scope,
@@ -155,30 +252,40 @@ pub fn SceneDriver::continue_keys(
 }
 
 ///|
-/// None cancels without replay (Escape, focus change or composition).
+/// None cancels without replay (Escape, focus change, composition or a layer
+/// that lost its input).
 fn SceneDriver::wait_key(
   self : SceneDriver,
   owner : Scope,
   run : (KeyInput?) -> Unit,
   timeout : () -> Unit,
+  place~ : KeyPlace = self.current_place(),
 ) -> Unit {
   guard !owner.is_disposed() && physical_equal(owner.graph(), self.graph) else {
     return
   }
-  self.cancel_continuation()
   let h = self.focus_hook()
-  let lease = owner.child()
-  h.continuation = Some(ev => {
-    lease.dispose()
-    self.invoke_app(() => run(ev))
-  })
-  lease.on_cleanup(() => h.continuation = None)
+  let old = h.wait
+  let wait : KeyWait = { place, lease: owner.child(), run, }
+  let held = () => h.wait is Some(w) && physical_equal(w, wait)
+  h.wait = Some(wait)
+  wait.lease.on_cleanup(() => if held() { h.wait = None })
   self
-  .timer(lease, () => {
-    lease.dispose()
-    self.invoke_app(timeout)
+  .timer(wait.lease, () => {
+    // Timers run while the frame is built, before the layers this one opens are in place. The
+    // timeout takes its turn after the frame, behind a settle that ends a wait under a new modal.
+    self.pending_input.push(
+      Deliver(() => {
+        guard held() && !self.check_wait() else { return }
+        wait.lease.dispose()
+        self.run_at(place, timeout)
+      }),
+    )
   })
   .start(1000)
+  if old is Some(w) {
+    self.end_wait(w, None)
+  }
 }
 
 ///|
@@ -199,6 +306,7 @@ pub fn SceneDriver::match_keys(
   first : UInt32,
   decide : (Array[UInt32], Bool) -> Int32?,
 ) -> Unit {
+  let place = self.current_place()
   let events = []
   if self.keys.active is Some(e) {
     events.push(e)
@@ -209,13 +317,13 @@ pub fn SceneDriver::match_keys(
     let settled = timeout || self.keys.replaying || pressed.length() == 4
     if decide(pressed.copy(), settled) is Some(n) {
       if n >= 0 && n < pressed.length() {
-        let previous = self.keys.replaying
-        self.keys.replaying = true
-        defer {
-          self.keys.replaying = previous
-        }
-        for i in (n - offset).max(0)..<events.length() {
-          self.apply_key(events[i]) |> ignore
+        // The strokes given back go first in line. Each comes after a settle, so that none
+        // reaches a page that the match, or the stroke before it, covered.
+        for at, ev in events[(n - offset).max(0):] {
+          self.pending_input.insert(
+            at,
+            Deliver(() => self.replay_key(place, ev)),
+          )
         }
       }
     } else if !settled {
@@ -231,6 +339,7 @@ pub fn SceneDriver::match_keys(
           advance(false)
         },
         () => advance(true),
+        place~,
       )
     }
   }
@@ -238,7 +347,20 @@ pub fn SceneDriver::match_keys(
 }
 
 ///|
+fn SceneDriver::replay_key(
+  self : SceneDriver,
+  place : KeyPlace,
+  ev : KeyInput,
+) -> Unit {
+  guard self.place_ok(place) else { return }
+  let previous = self.keys.replaying
+  self.keys.replaying = true
+  self.apply_key(ev) |> ignore
+  self.keys.replaying = previous
+}
+
+///|
 /// Plain keydown text is needed now. The native text event will be suppressed.
 pub fn SceneDriver::waiting_for_key(self : SceneDriver) -> Bool {
-  self.focus_hook is Some(h) && h.continuation is Some(_)
+  self.focus_hook is Some({ wait: Some(w), .. }) && self.place_ok(w.place)
 }

@@ -1322,6 +1322,8 @@ fn SceneDriver::apply_key_inner(
     self.log.record(L3)
     return L3
   }
+  // Before anything below reads the focus, which the cancel may move.
+  self.check_wait() |> ignore
   // L0: there must be an accepted frame to arbitrate against, and an IME key
   // must belong to the current IME session. A plain key stamped with an
   // earlier session still routes: the host stamps every key, and one typed
@@ -1365,17 +1367,17 @@ fn SceneDriver::apply_key_inner(
     self.log.record(L1)
     return L1
   }
-  if self.focus_hook is Some(h) && h.continuation is Some(f) {
+  if self.focus_hook is Some({ wait: Some(w), .. }) && self.place_ok(w.place) {
     if !ev.repeat {
       let chord = @engine.normalize_chord(ev.key_code, ev.mods, ev.chars)
       // Modifier positions are contiguous from MetaRight through Fn. Older Web
       // hosts sent UNKNOWN_KEY without text for the same press.
       if ev.key_code == @engine.vk_escape {
-        f(None)
+        self.end_wait(w, None)
       } else if chord != 0U &&
         !(ev.key_code >= 54U && ev.key_code <= 63U) &&
         !(ev.key_code == 0x100U && ev.chars.is_empty()) {
-        f(Some(ev))
+        self.end_wait(w, Some(ev))
       }
     }
     self.log.record(L3)
@@ -1666,9 +1668,8 @@ fn SceneDriver::apply_key_inner(
       return L4
     }
     // A press held on a control is not released onto the node focus moved to, and a drag ends here.
-    self.cancel_drag() |> ignore
-    if self.native is Some(_) && self.pointer is Some(s) {
-      s.click = @engine.StableId::invalid()
+    if self.native is Some(_) || self.dragging() {
+      self.end_pointer(Cancel) |> ignore
     }
     let from = scene.focused_id()
     if self.focus_hook is Some({ rows: Some(r), .. }) && (r.tab)(backwards) {

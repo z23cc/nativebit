@@ -222,13 +222,14 @@ fn SceneDriver::make_native_hook(self : SceneDriver) -> NativeHook {
   // Runs a match once. A key held down does not repeat a binding that did not ask for it, but it is
   // still consumed, so it cannot reach an ancestor's binding in its place.
   let carry_out = (
+    n : @engine.StableId,
     repeat : Bool,
     chord : UInt32,
     nk : NativeKeys,
     f : () -> Unit,
   ) => {
     if !repeat || (nk.repeat)(chord) {
-      self.invoke_app(f)
+      self.run_at(self.key_place(n), f)
     }
     self.log.record(L3)
     true
@@ -249,7 +250,7 @@ fn SceneDriver::make_native_hook(self : SceneDriver) -> NativeHook {
       },
     )
     match find(focus, chord) {
-      Some((nk, f)) => carry_out(ev.repeat, chord, nk, f)
+      Some((nk, f)) => carry_out(focus, ev.repeat, chord, nk, f)
       None => false
     }
   }
@@ -304,7 +305,7 @@ fn SceneDriver::make_native_hook(self : SceneDriver) -> NativeHook {
     let mut stopped = false
     for n in chain {
       if find(n, chord) is Some((nk, f)) {
-        let run : () -> Bool = () => carry_out(repeat, chord, nk, f)
+        let run : () -> Bool = () => carry_out(n, repeat, chord, nk, f)
         return Some((n, false, run))
       }
       if (host_node.is_present() && n == host_node) ||
@@ -320,7 +321,7 @@ fn SceneDriver::make_native_hook(self : SceneDriver) -> NativeHook {
       !chain.contains(main) &&
       self.layer_ok(main) &&
       find(main, chord) is Some((nk, f)) {
-      let run : () -> Bool = () => carry_out(repeat, chord, nk, f)
+      let run : () -> Bool = () => carry_out(main, repeat, chord, nk, f)
       return Some((main, false, run))
     }
     match host {

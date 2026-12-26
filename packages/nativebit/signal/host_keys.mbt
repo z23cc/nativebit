@@ -73,6 +73,8 @@ priv struct HostKeys {
   /// the same batch read it.
   mut clip_batch : UInt64
   mut clip : Clip
+  /// Where the binding that runs now was heard.
+  mut place : KeyPlace?
 }
 
 ///|
@@ -87,6 +89,7 @@ fn HostKeys::new() -> HostKeys {
     read_batch: 0UL,
     clip_batch: 0UL,
     clip: Clip::text(""),
+    place: None,
   }
 }
 

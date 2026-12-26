@@ -676,7 +676,7 @@ fn SceneDriver::run_layout(
     let due = self.scene.needs_layout()
     if due {
       let shaper = self.layout_port(shaper)
-      self.scene.layout_layer_stack(self.vw, self.vh, shaper)
+      self.scene.layout(self.vw, self.vh, shaper)
       self.scene.clear_dirty(@engine.dirty_layout)
       self.layout_runs = self.layout_runs + 1
     }

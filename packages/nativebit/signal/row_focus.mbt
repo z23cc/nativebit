@@ -180,7 +180,6 @@ fn SceneDriver::follow_row(
   let after = () => {
     let focus = scene.focused_id()
     if self.publish is Some(h) &&
-      scene.in_accepted_keymap(scene.focused_id()) &&
       row(current()) is Some(r) &&
       h.keys.get(pack_id(r)) is Some(read) &&
       (h.key)(r) is Some(k) &&

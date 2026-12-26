@@ -141,7 +141,7 @@ fn SceneDriver::key_place(
   self : SceneDriver,
   node : @engine.StableId,
 ) -> KeyPlace {
-  // With layers, the child of the stack root around the node.
+  // The last ancestor is the private stack. Its child owns the binding.
   let mut top = @engine.StableId::invalid()
   let mut below = @engine.StableId::invalid()
   self.scene.ax_live_is_hidden(node, p => {
@@ -150,7 +150,7 @@ fn SceneDriver::key_place(
     false
   })
   |> ignore
-  { root: self.root, layer: if self.layers is Some(_) { below } else { top }, }
+  { root: self.root(), layer: below, }
 }
 
 ///|
@@ -166,7 +166,7 @@ fn SceneDriver::current_place(self : SceneDriver) -> KeyPlace {
   } else if trap.is_present() {
     trap
   } else {
-    self.root.map_or(@engine.StableId::invalid(), r => r.id())
+    self.root().map_or(@engine.StableId::invalid(), r => r.id())
   }
   self.key_place(node)
 }
@@ -174,7 +174,7 @@ fn SceneDriver::current_place(self : SceneDriver) -> KeyPlace {
 ///|
 fn SceneDriver::place_ok(self : SceneDriver, place : KeyPlace) -> Bool {
   self.has_live_root() &&
-  (self.root, place.root) is (Some(now), Some(then)) &&
+  (self.root(), place.root) is (Some(now), Some(then)) &&
   physical_equal(now, then) &&
   self.layer_ok(place.layer)
 }

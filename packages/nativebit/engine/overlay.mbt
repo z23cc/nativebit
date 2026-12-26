@@ -607,17 +607,6 @@ fn Scene::revoke_inert_hits(self : Scene) -> Bool {
 }
 
 ///|
-/// Same as `Scene::layout`, for callers that still name the stack.
-pub fn[T : TextLayoutPort] Scene::layout_layer_stack(
-  self : Scene,
-  viewport_w_pt : Float,
-  viewport_h_pt : Float,
-  shaper : T,
-) -> Unit {
-  self.layout(viewport_w_pt, viewport_h_pt, shaper)
-}
-
-///|
 /// Says whether the root is a layer stack. Either kind of root is placed its own way, so what was
 /// recorded for the other one is void, even at the same viewport.
 fn Scene::set_stack_root(

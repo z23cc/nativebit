@@ -297,9 +297,11 @@ test "A07: a hover after UnsupportedFeature is drawn when it shows, and only the
     let refused = win.submits
     win.answer = Accepted
     let r = driver.scene().abs_rect(first.id()).unwrap()
-    let hover = () => mac.handle_events([
-      Pointer(1U, 0UL, 0U, Move, Primary, 0U, r.x + 2.0, r.y + 2.0),
-    ])
+    let hover = () => {
+      mac.handle_events([
+        Pointer(1U, 0UL, 0U, Move, Primary, 0U, r.x + 2.0, r.y + 2.0),
+      ])
+    }
     hover()
     assert_eq(driver.scene().hovered_id(), first.id())
     assert_eq(mac.needs_frame(), shows)

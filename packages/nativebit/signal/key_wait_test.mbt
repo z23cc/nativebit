@@ -242,7 +242,7 @@ test "a wait of a root that was replaced ends and is told so once" {
   let d = f.d
   let received = []
   d.continue_keys(d.root_scope(), c => received.push(c))
-  let main = d.mount_layered_root_in(d.root_scope().child(), 9UL).unwrap()
+  let main = d.mount_root_in(d.root_scope().child(), 9UL).unwrap()
   let mut page = 0
   let x = @engine.chord_char(0U, 'x')
   assert_true(d.on_keys(main, () => [(x, () => page += 1)]))

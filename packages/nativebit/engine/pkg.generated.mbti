@@ -1736,7 +1736,6 @@ pub fn Scene::layer_index_of(Self, StableId) -> Int32
 pub fn Scene::layer_main_root(Self) -> StableId
 pub fn[T : TextLayoutPort] Scene::layout(Self, Float, Float, T) -> Unit
 pub fn Scene::layout_count(Self) -> Int32
-pub fn[T : TextLayoutPort] Scene::layout_layer_stack(Self, Float, Float, T) -> Unit
 pub fn Scene::layout_rect(Self, StableId) -> LayoutRect?
 pub fn Scene::layout_work(Self) -> (UInt64, UInt64)
 pub fn Scene::live_node_count(Self) -> Int32

@@ -39,7 +39,7 @@ test "inactive lists do not run row callbacks on frames or Tab" {
 test "a row that shows another record leaves the focus that left its list alone" {
   for frames in 0..<=2 {
     let driver = SceneDriver::new(Graph::new())
-    let root = driver.mount_layered_root(1UL).unwrap()
+    let root = driver.mount_root(1UL).unwrap()
     let scope = root.scope()
     let list = NodeHandle::box(scope, driver.scene(), 2UL)
     assert_true(root.append(list))
@@ -94,11 +94,11 @@ test "a row that shows another record leaves the focus that left its list alone"
 
 ///|
 test "a row that shows another record sends the focus to the list, unless the user moved on" {
-  for layered in [false, true] {
+  for owned in [false, true] {
     for moves in [false, true] {
       let driver = SceneDriver::new(Graph::new())
-      let root = if layered {
-        driver.mount_layered_root(1UL).unwrap()
+      let root = if owned {
+        driver.mount_root_in(driver.root_scope().child(), 1UL).unwrap()
       } else {
         driver.mount_root(1UL).unwrap()
       }

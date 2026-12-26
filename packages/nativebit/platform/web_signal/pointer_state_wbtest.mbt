@@ -1,10 +1,10 @@
 ///|
-test "a Web press is drawn, released and focused the same in either root" {
-  for layered in [false, true] {
+test "a Web press is drawn, released and focused before and after replacing the root" {
+  for replaced in [false, true] {
     let entry = mounted_entry()
     let d = entry.app().unwrap().driver()
-    let root = if layered {
-      d.mount_layered_root_in(d.root_scope().child(), 2UL).unwrap()
+    let root = if replaced {
+      d.mount_root_in(d.root_scope().child(), 2UL).unwrap()
     } else {
       d.root().unwrap()
     }

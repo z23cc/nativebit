@@ -1,7 +1,7 @@
 ///|
 test "the number of a press wraps past zero, which the scene takes for none" {
   let d = SceneDriver::new(Graph::new())
-  let main = d.mount_layered_root(1UL).unwrap()
+  let main = d.mount_root(1UL).unwrap()
   let b = NodeHandle::box(
     main.scope(),
     d.scene(),

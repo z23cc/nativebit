@@ -853,10 +853,10 @@ fn[X : FramePoints] SceneDriver::hand_over(
   // in the packet, so it is told apart here and keeps asking for a frame.
   let drawn = self.scene.dirty_flags() & packet_dirt
   self.scene.clear_dirty(drawn)
-  let mutated = self.scene.swap_mutated(false)
   let hooked = self.ext is Some(_)
+  let mut answer = @engine.SubmitResult::Retry
   self.submitting = true
-  let answer = submit(bytes)
+  let changed = self.scene.changes_in(() => answer = submit(bytes))
   // A hook installed meanwhile did not stage this packet: it is put aside until the answer is
   // applied.
   let late_hook = if hooked { None } else { self.ext }
@@ -865,14 +865,11 @@ fn[X : FramePoints] SceneDriver::hand_over(
   }
   // The tree the answer is about is gone when `submit` changed it. Nobody may click, hear or type
   // into what the window has not shown, so the frame counts as refused.
-  let res = if self.scene.swap_mutated(mutated) {
-    self.scene.swap_mutated(true) |> ignore
+  if changed {
     self.graph.report(Fault::new(ChangedInSubmit))
-    if answer is Accepted {
-      @engine.SubmitResult::NeedFull
-    } else {
-      answer
-    }
+  }
+  let res : @engine.SubmitResult = if changed && answer is Accepted {
+    NeedFull
   } else {
     answer
   }

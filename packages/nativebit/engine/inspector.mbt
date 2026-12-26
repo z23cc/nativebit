@@ -224,12 +224,17 @@ pub fn Scene::is_mutated_since_accept(self : Scene) -> Bool {
 }
 
 ///|
-/// Sets what `is_mutated_since_accept` answers and returns what it was, to tell apart the changes of
-/// one stretch of time.
-pub fn Scene::swap_mutated(self : Scene, mutated : Bool) -> Bool {
-  let before = self.mutated_since_accept
-  self.mutated_since_accept = mutated
-  before
+/// Runs `act` and says whether it changed the tree or its keymap. `mark_dirty` alone changes neither.
+pub fn Scene::changes_in(self : Scene, act : () -> Unit) -> Bool {
+  let mutated = self.mutated_since_accept
+  let keymap_dirty = self.keymap_dirty
+  self.mutated_since_accept = false
+  self.keymap_dirty = false
+  act()
+  let changed = self.mutated_since_accept || self.keymap_dirty
+  self.mutated_since_accept = self.mutated_since_accept || mutated
+  self.keymap_dirty = self.keymap_dirty || keymap_dirty
+  changed
 }
 
 ///|

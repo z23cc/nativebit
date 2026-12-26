@@ -77,7 +77,7 @@ fn SceneDriver::apply_input(self : SceneDriver, input : PendingInput) -> Unit {
 /// Makes every write so far visible before the next input reads anything: effects, then each
 /// installed stage (the layer commit and its lifecycle work, the cursor reveals, the pointer
 /// session's check). When it returns the tree is settled and input may be dispatched: a turn
-/// always ends (`effect_budget`, `turn_rounds`). Without an installed stage, a list cursor or a
+/// always ends (`Graph::find_circles`, `turn_rounds`). Without an installed stage, a list cursor or a
 /// drag or wheel binding this does nothing, so such a driver behaves exactly as before.
 ///
 /// Returns at once inside a frame, which runs stages of its own. `lifecycle` is `false` only

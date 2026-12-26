@@ -493,9 +493,14 @@ fn Node::mark_dirty(self : Node) -> Unit {
   if self.disposed || self.state is Dirty {
     return
   }
+  // An effect that is just asking its memos runs as soon as one of them has changed. Queued here it
+  // would come a second time, and look as if it had woken itself.
+  let asking = self.state is Settling
   self.state = Dirty
   if self.is_effect {
-    self.graph.enqueue(self)
+    if !asking {
+      self.graph.enqueue(self)
+    }
   } else if self.out is Some(out) {
     // A memo whose own value may change: downstream only learns that it has to
     // re-check, never that it has to re-run.

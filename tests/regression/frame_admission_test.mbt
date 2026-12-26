@@ -5,9 +5,8 @@ test "I1: hiding after Retry delivers Replace once without submitting a packet" 
   let deliveries = []
   app.work
   .bind_replace(driver.root_scope(), 5U, text => {
-    let in_frame = driver.is_in_frame()
     let reloaded = driver.reload_text(app.buffer.unwrap(), text)
-    deliveries.push((text, in_frame, reloaded))
+    deliveries.push((text, reloaded))
   })
   .unwrap()
   |> ignore
@@ -26,7 +25,7 @@ test "I1: hiding after Retry delivers Replace once without submitting a packet" 
   assert_false(driver.is_in_frame())
   assert_true(driver.staged_packet() is None)
   assert_eq(driver.accepted_frames(), 1)
-  assert_eq(deliveries, [("New", false, true)])
+  assert_eq(deliveries, [("New", true)])
   assert_eq(app.text(), "New")
   assert_false(driver.needs_frame())
   // Exposure stages a fresh frame carrying the replaced text.

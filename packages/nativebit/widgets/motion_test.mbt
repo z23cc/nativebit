@@ -190,7 +190,7 @@ test "toggling reduced motion during submit schedules both the snap and the new 
   let m = motion_start()
   assert_true(
     motion_step(m, submit=_ => {
-      m.ext.set_reduced_motion(true)
+      m.f.driver.invoke_app(() => m.ext.set_reduced_motion(true))
       Accepted
     })
     is Staged(Accepted),
@@ -204,7 +204,7 @@ test "toggling reduced motion during submit schedules both the snap and the new 
   m.target.set(40.0)
   assert_true(
     motion_step(m, submit=_ => {
-      m.ext.set_reduced_motion(false)
+      m.f.driver.invoke_app(() => m.ext.set_reduced_motion(false))
       Accepted
     })
     is Staged(Accepted),

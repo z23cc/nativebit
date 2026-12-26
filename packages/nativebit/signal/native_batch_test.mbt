@@ -86,7 +86,8 @@ test "a native handler whose scope is disposed during submit does not run on rep
     try! assert_eq(hits, 0)
     Accepted
   })
-  assert_true(result is Staged(Accepted))
+  // The window took a picture of a button that is gone.
+  assert_true(result is Staged(NeedFull))
   assert_eq(hits, 0)
   assert_eq(driver.take_actions(), [])
 }

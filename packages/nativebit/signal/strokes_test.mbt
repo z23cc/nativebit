@@ -134,8 +134,20 @@ test "a host that refuses strokes gets them as boxes in the frame after" {
   )
   let node = stroke_box(root)
   assert_true(driver.bind_strokes(node, () => [a_curve(0.0)]))
-  assert_true(canvas_frame(driver, answer=UnsupportedFeature) is Staged(_))
-  let refused = staged_quads(driver)
+  let mut refused = 0
+  assert_true(
+    driver.frame_ext(
+      @engine.DeterministicMetricsShaper::new(),
+      viewport_w=300,
+      viewport_h=200,
+      submit=bytes => {
+        refused = (try! @engine.decode_packet(bytes)).quads.length()
+        UnsupportedFeature
+      },
+    )
+    is Staged(UnsupportedFeature),
+  )
+  assert_true(driver.staged_packet() is None)
   assert_true(driver.needs_frame())
   assert_true(canvas_frame(driver) is Staged(_))
   assert_eq(staged_strokes(driver), 0)

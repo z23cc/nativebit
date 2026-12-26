@@ -146,18 +146,21 @@ test "fill loops sleep out of view, at rest and after disposal" {
 }
 
 ///|
-test "accepting a frame preserves a fill loop installed during submit" {
+test "a fill loop installed during submit runs from the frame after" {
   let (driver, root, port) = canvas_window()
   driver.set_surface_host(Some(@signal.SurfaceHost::new(port)))
   let ext = driver.surface_ext()
   let node = moving_card(root)
+  let faults = driver.record_faults()
   let result = driver.frame_ext(@engine.DeterministicMetricsShaper::new(), submit=_ => {
     try! assert_true(ext.loop_fill_phase(node, from=0, to=1, period_ms=100UL))
     Accepted
   })
-  assert_true(result is Staged(Accepted))
-  driver.set_frame_time_ns(25_000_000UL)
+  assert_true(result is Staged(NeedFull))
+  assert_eq(faults.map(f => f.code), [ChangedInSubmit])
   assert_true(driver.needs_frame())
+  assert_eq(stripe_shift(driver), 0)
+  driver.set_frame_time_ns(25_000_000UL)
   assert_eq(stripe_shift(driver), -2)
   assert_true(driver.ext_needs_frame())
 }

@@ -1,0 +1,129 @@
+package dev.nativebit.android;
+
+import android.util.Log;
+import android.view.KeyEvent;
+import dev.nativebit.android.WindowHost.Result;
+import dev.nativebit.android.WindowHost.Status;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/** The sample owns its worker state across Activity replacements. */
+public final class UiRuntime implements WindowHost.Runtime {
+    private static final AtomicInteger IDS = new AtomicInteger();
+    private static final String TAG = "NativeBitUi";
+    private static final int CREATE = 0, VIEW = 6, STEP = 7, CLOSE = 8;
+    private final int id = IDS.incrementAndGet();
+    private final AtomicInteger increments = new AtomicInteger();
+    private final AtomicInteger probe = new AtomicInteger();
+    private volatile long interval = 16_666_667;
+    private volatile float fontScale = 1;
+    private AndroidText text;
+    private boolean created;
+    private WindowHost.Submit submit;
+    private Status actual;
+
+    public void configure(float value, float refreshRate) {
+        fontScale = value;
+        if (refreshRate > 0) interval = Math.round(1_000_000_000.0 / refreshRate);
+    }
+
+    public void increment(int code) {
+        if (code != KeyEvent.KEYCODE_SPACE) probe.set(code);
+        increments.incrementAndGet();
+    }
+
+    private native long invoke(AndroidText text, int id, int op, long generation, long nanos,
+                               int[] viewport, float density, int epoch);
+
+    private void check(int op, int[] viewport, float density) {
+        if (invoke(text, id, op, 0, 0, viewport, density, text.epoch()) != 0)
+            throw new IllegalStateException("Android runtime operation " + op);
+    }
+
+    private void initialize() {
+        if (created) return;
+        System.loadLibrary("nativebit_vk");
+        try {
+            Log.i(TAG, AndroidTextCheck.run());
+        } catch (AssertionError failure) {
+            throw new IllegalStateException("Text check failed", failure);
+        }
+        text = new AndroidText();
+        check(CREATE, null, 0);
+        created = true;
+    }
+
+    private void event(int kind) {
+        initialize();
+        check(kind, null, 0);
+    }
+
+    public void cancel() { event(4); }
+    public void endIme() { event(5); }
+    private boolean visible;
+    public void occlude() { visible = false; event(1); Log.i(TAG, "hidden=" + id); }
+    public void expose() { event(2); visible = true; }
+
+    public void viewport(WindowHost.Geometry g) {
+        initialize();
+        text.configure(g.density(), fontScale);
+        check(VIEW, new int[]{g.width(), g.height(), g.left(), g.top(), g.right(), g.bottom()},
+                g.density());
+        Log.i(TAG, "viewport=" + g);
+    }
+
+    // Called synchronously by nb_ui_submit. Only the current call owns a packet.
+    private int present() {
+        if (submit == null || actual != null) throw new IllegalStateException("Invalid submit");
+        switch (probe.getAndSet(0)) {
+            case KeyEvent.KEYCODE_T -> { return 1; }
+            case KeyEvent.KEYCODE_X -> { return 4; }
+            case KeyEvent.KEYCODE_D -> {
+                Log.i(TAG, "before submit");
+                android.os.SystemClock.sleep(900);
+            }
+        }
+        actual = submit.present(-1);
+        return switch (actual) {
+            case ACCEPTED -> 0;
+            case RETRY, DEFERRED, REBUILD -> 1;
+            default -> 4;
+        };
+    }
+
+    public Result step(long generation, long nanos, WindowHost.Submit callback) {
+        initialize();
+        if (visible) {
+            for (int n = increments.getAndSet(0); n > 0; --n) event(3);
+        }
+        submit = callback;
+        actual = null;
+        try {
+            // step_paced takes a duration. Choreographer supplies an absolute timestamp.
+            long result = invoke(text, id, STEP, generation, interval, null, 0, text.epoch());
+            int code = (int) result;
+            long wait = result >> 32;
+            Status status = switch (code) {
+                case 0 -> Status.ACCEPTED;
+                case 1 -> actual == null ? Status.RETRY : actual;
+                case 2 -> Status.DEFERRED;
+                case 3 -> Status.NO_WORK;
+                default -> Status.FATAL;
+            };
+            if (actual == Status.DEVICE_LOST) status = actual;
+            Log.i(TAG, "window=" + id + " generation=" + generation + " status=" + status + " wait=" + wait);
+            return new Result(status, wait);
+        } finally {
+            submit = null;
+        }
+    }
+
+    public void shutdown() {
+        try {
+            if (created) check(CLOSE, null, 0);
+        } finally {
+            if (text != null) text.clear();
+            created = false;
+            Log.i(TAG, "shutdown=" + id);
+        }
+    }
+}

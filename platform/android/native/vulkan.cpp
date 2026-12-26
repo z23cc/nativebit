@@ -7,6 +7,8 @@
 #include <memory>
 #include <vector>
 #include "rotation.h"
+#include "ui_pipeline.h"
+#include <cmath>
 
 #ifdef NB_VULKAN_PROBE
 #include <unistd.h>
@@ -59,6 +61,7 @@ struct Renderer {
   int width{}, height{};
   unsigned turns{}, next{};
   Slot slots[2]{};
+  UiPipeline ui;
   std::vector<Image> images;
   bool outdated{}, lost{}, failed{}, inspect = true;
   int rotation = -1;
@@ -166,6 +169,7 @@ struct Renderer {
   }
 
   void clearImages() {
+    ui.release(device);
     for (auto &i : images) {
       vkDestroyFramebuffer(device, i.framebuffer, nullptr);
       vkDestroyImageView(device, i.view, nullptr);
@@ -329,7 +333,7 @@ struct Renderer {
     VkFormat selected = VK_FORMAT_UNDEFINED;
     for (auto f : formats) {
       if (f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR &&
-          (f.format == VK_FORMAT_R8G8B8A8_UNORM || f.format == VK_FORMAT_B8G8R8A8_UNORM)) {
+          (f.format == VK_FORMAT_R8G8B8A8_SRGB || f.format == VK_FORMAT_B8G8R8A8_SRGB)) {
         selected = f.format;
         break;
       }
@@ -356,6 +360,15 @@ struct Renderer {
 
   Outcome draw(int64_t packet) {
     auto &s = slots[next];
+    const UiFrame *frame = submittedFrame();
+    if (packet == -1) {
+      if (!frame) return Fatal;
+      if (frame->header.viewport_w_px != uint32_t(width) ||
+          frame->header.viewport_h_px != uint32_t(height)) return Rebuild;
+      CHECK(ui.upload(gpu, device, pass, next, *frame));
+    } else if (frame || packet < 0 || packet > 9) {
+      return Fatal;
+    }
     CHECK(vkResetCommandPool(device, s.pool, 0));
     s.submitted = false;
     s.acquiring = false;
@@ -379,7 +392,14 @@ struct Renderer {
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     CHECK(vkBeginCommandBuffer(s.commands, &begin));
     VkClearValue background{};
-    background.color = {{0.04f, 0.10f, 0.18f, 1}};
+    uint32_t clear = frame ? frame->header.clear_rgba : 0xff2e1a0a;
+    float alpha = float(clear >> 24) / 255;
+    for (int i = 0; i < 3; ++i) {
+      float c = float((clear >> (8*i)) & 255) / 255;
+      background.color.float32[i] = alpha * (c <= 0.04045f ? c / 12.92f :
+          std::pow((c + 0.055f) / 1.055f, 2.4f));
+    }
+    background.color.float32[3] = alpha;
     VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     rp.renderPass = pass;
     rp.framebuffer = image.framebuffer;
@@ -388,7 +408,9 @@ struct Renderer {
     rp.pClearValues = &background;
     vkCmdBeginRenderPass(s.commands, &rp, VK_SUBPASS_CONTENTS_INLINE);
     int x = width / 4, y = height / 4;
-    if (x && y) {
+    if (frame) {
+      ui.encode(s.commands, *frame, extent, turns, next);
+    } else if (x && y) {
       mark(s.commands, {0, 0, x, y}, 1, 0, 0);
       mark(s.commands, {width - x, 0, x, y}, 0, 1, 0);
       mark(s.commands, {0, height - y, x, y}, 0, 0, 1);

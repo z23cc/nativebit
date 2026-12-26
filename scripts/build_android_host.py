@@ -2,16 +2,15 @@
 """Compile the Android window host, run its JVM tests and package the device harness."""
 
 import hashlib
+import json
 import os
-import platform
 import subprocess
 import tempfile
 import zipfile
 from pathlib import Path
 
-from android_toolchain import (API, BUILD_TOOLS, NDK_VERSION, check_versions,
-                               verify_payload, verify_sdk)
-from build_android_spike import find_sdk
+import build_android_spike as spike
+from android_toolchain import API, verify_payload, verify_sdk
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "platform/android"
@@ -23,14 +22,14 @@ def run(*args):
 
 
 def build():
-    sdk = find_sdk()
+    lock = json.loads(spike.PATCH_LOCK.read_text(encoding="utf-8"))
+    toolchain, _ = spike.check_toolchain(lock)
     java = Path(os.environ["JAVA_HOME"]) / "bin"
-    tools = sdk / "build-tools" / BUILD_TOOLS
-    jar = sdk / f"platforms/android-{API}/android.jar"
-    ndk = Path(os.getenv("ANDROID_NDK_HOME", sdk / "ndk" / NDK_VERSION))
-    check_versions(sdk, ndk, java / "javac")
-    host = "darwin" if platform.system() == "Darwin" else "linux"
-    llvm = ndk / "toolchains/llvm/prebuilt" / f"{host}-x86_64" / "bin"
+    tools, jar = toolchain.build_tools, toolchain.android_jar
+    generated = spike.build_moonbit("experiments/android_host", "z23cc/nativebit_experiments/android_host",
+                                    ("moonbit_init", "nb_ui_create", "nb_ui_view", "nb_ui_event",
+                                     "nb_ui_step", "nb_ui_wait", "nb_ui_close"))
+    runtime = spike.prepare_runtime(lock)
     OUT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=OUT) as folder:
         work = Path(folder)
@@ -39,7 +38,7 @@ def build():
         dex.mkdir()
         compiler = [java / "javac", "--release", 17, "-encoding", "UTF-8", "-Xlint:all", "-Werror"]
         run(*compiler, "-classpath", jar, "-d", classes, *sorted((SOURCE / "java").rglob("*.java")),
-            *sorted((SOURCE / "demo").glob("*.java")))
+            *sorted((SOURCE / "demo").glob("*.java")), SOURCE / "tests/AndroidTextCheck.java")
         run(*compiler, "-classpath", classes, "-d", work / "tests", SOURCE / "tests/WindowHostTest.java")
         run(java / "java", "-ea", "-classpath", os.pathsep.join(map(str, [classes, work / "tests"])),
             "dev.nativebit.android.WindowHostTest")
@@ -51,14 +50,23 @@ def build():
         run(work / "rotation_test")
         library = "libnativebit_vk.so"
         hashes = {}
-        for abi, triple in (("arm64-v8a", "aarch64"), ("x86_64", "x86_64")):
+        for stage, defines in (("vert", ["-DNB_VERTEX"]), ("frag", [])):
+            run(toolchain.glslc, f"-fshader-stage={stage}", *defines, "--target-env=vulkan1.1",
+                "-O", "-Werror", SOURCE / "native/ui.glsl", "-mfmt=num", "-o", work / f"ui_{stage}.inc")
+        for arch in spike.ABIS:
+            abi = arch.name
             binary = work / abi / library
             binary.parent.mkdir()
-            run(llvm / f"{triple}-linux-android{API}-clang++", *flags,
-                "-Wno-missing-field-initializers", "-O2", "-fPIC", "-shared", "-static-libstdc++",
-                "-fvisibility=hidden", "-DNB_VULKAN_PROBE", "-Wl,--no-undefined",
-                "-Wl,-z,max-page-size=16384", SOURCE / "native/vulkan.cpp",
-                "-landroid", "-llog", "-lvulkan", "-o", binary)
+            cc = (*toolchain.clang(arch, False), "-I", str(spike.moon_home() / "include"),
+                  *spike.MOON_C_FLAGS, *spike.CODEGEN_FLAGS, "-fvisibility=hidden")
+            jobs = [spike.Job(src, binary.parent / (src.stem + ".o"), cc, False, "moonbit")
+                    for src in (generated, *runtime.values())]
+            spike.compile_jobs(jobs)
+            run(*toolchain.clang(arch, True), *flags, "-Wno-missing-field-initializers",
+                "-O2", "-fPIC", "-shared", *spike.LINK_FLAGS, "-fvisibility=hidden",
+                "-DNB_VULKAN_PROBE", "-I", work, "-I", ROOT / "platform/common",
+                SOURCE / "native/vulkan.cpp", SOURCE / "native/bridge.cpp", *(j.obj for j in jobs),
+                "-landroid", "-llog", "-lvulkan", "-ldl", "-lm", "-o", binary)
             hashes[abi] = hashlib.sha256(binary.read_bytes()).hexdigest()
         unsigned = work / "unsigned.apk"
         run(tools / "aapt2", "link", "-I", jar, "--manifest", SOURCE / "demo/AndroidManifest.xml",

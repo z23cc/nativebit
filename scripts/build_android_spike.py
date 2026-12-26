@@ -244,24 +244,24 @@ def prepare_runtime(lock: dict) -> dict[str, pathlib.Path]:
     return copies
 
 
-def build_moonbit() -> pathlib.Path:
+def build_moonbit(package=PACKAGE, fqn=PACKAGE_FQN, exports=MOON_EXPORTS) -> pathlib.Path:
     proc = run(["moon", "build", "--target", "native", "--release", "--deny-warn", "--output-json",
-                PACKAGE])
+                package])
     artifact = None
     for line in proc.stdout.splitlines():
         if line.startswith("{"):
             msg = json.loads(line)
-            if (msg.get("$message_type") == "artifact" and msg.get("package") == PACKAGE_FQN
+            if (msg.get("$message_type") == "artifact" and msg.get("package") == fqn
                     and msg.get("target_backend") == "native"):
                 artifact = pathlib.Path(msg["path"])
     if artifact is None:
-        raise SystemExit(f"FAIL: moon reported no native foreign library for {PACKAGE_FQN}")
+        raise SystemExit(f"FAIL: moon reported no native foreign library for {fqn}")
     c_files = sorted(artifact.parent.glob("*.c"))
     if len(c_files) != 1:
         raise SystemExit(f"FAIL: expected exactly one generated .c next to {artifact}, got {c_files}")
     generated = c_files[0]
     text = generated.read_text(encoding="utf-8")
-    for sym in MOON_EXPORTS:
+    for sym in exports:
         if not re.search(rf"\b{sym}\s*\(", text):
             raise SystemExit(f"FAIL: generated C {rel(generated)} does not define {sym}")
     print(f"MoonBit C: {rel(generated)} ({generated.stat().st_size:,} B, "

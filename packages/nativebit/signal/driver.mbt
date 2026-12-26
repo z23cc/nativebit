@@ -1007,16 +1007,11 @@ fn[X : FramePoints] SceneDriver::stage_frame(
       let auto_reveal = self.overlay_revision != revision
       // Skip a frame that settled to nothing.
       //
-      // `element::Runtime` gets away with testing `dirty_paint | dirty_scroll`
-      // alone (`runtime.mbt` §4) because its whole-tree reconcile marks paint for
-      // every change it makes. A fine-grained write does not: `set_keymap` moves
-      // only `keymap_dirty`, which no public flag reports. So the test here is the
-      // conjunction — nothing ran, nothing converged, nothing is dirty — and the
-      // encode inputs that carry no dirty bit of their own are compared directly.
+      // The scene marks keymap and focus scope writes for publication even when the
+      // pixels stay the same. Compare encode inputs without their own dirty bit here.
       // An action table that moved since it was last staged counts as a change
       // too: a `Graph::batch` that ran the payload effects before this frame
-      // leaves no effect run and no dirty bit, only a newer table. Keymap and
-      // focus-scope writes mark the scene themselves (`node.mbt`). The first
+      // leaves no effect run and no dirty bit, only a newer table. The first
       // frame never skips, and a halted one skips unless something changed.
       let settled_dirty = self.scene.dirty_flags() & self.restage_mask()
       self.scene.clear_dirty(@engine.dirty_view)

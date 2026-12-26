@@ -252,7 +252,11 @@ pub fn Scene::set_focus_scope(
   id : StableId,
   flags : UInt32,
 ) -> Bool {
-  self.set_focus_scope_from(id, flags, self.focused_node)
+  guard self.set_focus_scope_from(id, flags, self.focused_node) else {
+    return false
+  }
+  self.mark_dirty(dirty_paint)
+  true
 }
 
 ///|
@@ -328,7 +332,7 @@ pub fn Scene::set_focus_group(
 }
 
 ///|
-/// Replace this node's keymap bindings in O(1). Invalid (`0U`) chords and Tab bindings are
+/// Replace this node's keymap bindings. Invalid (`0U`) chords and Tab bindings are
 /// dropped exactly as `FrameArena::set_keymap_bindings` drops them; an empty result clears
 /// the node's entry. `chords` and `cmds` are matched pairwise up to the shorter length.
 pub fn Scene::set_keymap(
@@ -361,11 +365,16 @@ pub fn Scene::set_keymap(
       return false
     }
     scold.keymaps.remove(pk)
-    self.keymap_dirty = true
-    return true
+  } else {
+    let bindings = (out_chords, out_cmds)
+    if scold.keymaps.get(pk) == Some(bindings) {
+      return false
+    }
+    scold.keymaps[pk] = bindings
   }
-  scold.keymaps[pk] = (out_chords, out_cmds)
+  // Rebuilding a refused snapshot and asking for a new packet are separate obligations.
   self.keymap_dirty = true
+  self.mark_dirty(dirty_paint)
   true
 }
 

@@ -27,6 +27,8 @@ fn parked(i : Int32, first : Int32, end : Int32, count : Int32) -> Int32 {
 
 ///|
 priv struct RowHook {
+  remember : (Bool) -> Unit
+  displaced : () -> @engine.StableId?
   tab : (Bool) -> Bool
   reveal : () -> Unit
   after : () -> Bool
@@ -36,6 +38,44 @@ priv struct RowHook {
 priv struct RowRoute {
   hooks : Map[UInt64, RowHook]
   tab : (Bool) -> Bool
+  sync : (Bool) -> Unit
+  displaced : () -> @engine.StableId?
+}
+
+///|
+fn SceneDriver::remember_row(
+  self : SceneDriver,
+  pointer~ : Bool = false,
+) -> Unit {
+  if self.focus_hook is Some({ rows: Some(rows), .. }) {
+    (rows.sync)(pointer)
+  }
+}
+
+///|
+/// A field may outlive its record. Do not commit the old composition into its replacement.
+/// Tab still starts from that field and gets the chance to choose a new one.
+fn SceneDriver::check_row_focus(
+  self : SceneDriver,
+  tab~ : Bool = false,
+) -> Bool {
+  guard self.focus_hook is Some({ rows: Some(rows), .. }) else { return false }
+  let id = self.scene.focused_id()
+  guard (rows.displaced)() is Some(target) && self.scene.focused_id() == id else {
+    return false
+  }
+  if self.ime_owner != 0UL && self.ime_owner == pack_id(id) {
+    self.release_owner()
+  }
+  guard !tab && self.scene.focused_id() == id else { return false }
+  if !self.focus_id(target) {
+    self.scene.blur_if_focused(id)
+    self.remember_row()
+    if self.focus_hook is Some(h) {
+      h.sync_focus()
+    }
+  }
+  true
 }
 
 ///|
@@ -50,7 +90,7 @@ fn SceneDriver::row_route(self : SceneDriver) -> RowRoute {
   let active : Array[UInt64] = []
   let leaving : Array[UInt64] = []
   let mut last = @engine.StableId::invalid()
-  let sync = () => {
+  let sync = (pointer : Bool) => {
     let id = self.scene.focused_id()
     if id != last {
       last = id
@@ -67,13 +107,31 @@ fn SceneDriver::row_route(self : SceneDriver) -> RowRoute {
         false
       })
       |> ignore
+      for key in active {
+        if hooks.get(key) is Some(h) {
+          (h.remember)(pointer)
+        }
+      }
     }
+  }
+  let displaced = () => {
+    sync(false)
+    let mut target : @engine.StableId? = None
+    // Moving focus inside the loop would replace the outer lists' records.
+    if !active.is_empty() {
+      for key in active.copy() {
+        if hooks.get(key) is Some(h) && (h.displaced)() is Some(id) {
+          target = Some(id)
+        }
+      }
+    }
+    target
   }
   let ctl = self.watch_ctl()
   let mut editor = @engine.StableId::invalid()
   let mut rev = 0
   ctl.focuses.push(() => {
-    sync()
+    sync(false)
     if !active.is_empty() {
       let version = self.focused_overlay_edit().map_or(0, c => c.revision)
       if last == editor && rev != version {
@@ -89,8 +147,7 @@ fn SceneDriver::row_route(self : SceneDriver) -> RowRoute {
     false
   })
   ctl.layouts.push(() => {
-    sync()
-    let mut changed = false
+    let mut changed = self.check_row_focus()
     for key in leaving {
       if !active.contains(key) && hooks.get(key) is Some(h) {
         changed = (h.after)() || changed
@@ -105,7 +162,7 @@ fn SceneDriver::row_route(self : SceneDriver) -> RowRoute {
     changed
   })
   let tab = back => {
-    sync()
+    sync(false)
     // Ordinary visible buttons use the scene's immediate, viewport-only Tab order.
     if active.is_empty() ||
       (
@@ -128,7 +185,7 @@ fn SceneDriver::row_route(self : SceneDriver) -> RowRoute {
     }
     false
   }
-  let route : RowRoute = { hooks, tab, }
+  let route : RowRoute = { hooks, tab, sync, displaced, }
   focus.rows = Some(route)
   route
 }
@@ -175,22 +232,31 @@ fn SceneDriver::follow_row(
       show(i)
     }
   }
-  // What had the focus when its row last showed the record the window has.
-  let mut holder = @engine.StableId::invalid()
-  let after = () => {
-    let focus = scene.focused_id()
-    if self.publish is Some(h) &&
+  // A pointer chooses the record on screen. An explicit focus or Tab can already
+  // be moving to an editor for the new record, before its first frame.
+  let record = (pointer : Bool) => {
+    guard self.publish is Some(h) &&
       row(current()) is Some(r) &&
-      h.keys.get(pack_id(r)) is Some(read) &&
-      (h.key)(r) is Some(k) &&
-      read() != Some(k) {
-      // An editor the user went to since is where they want to be, whatever its row shows.
-      if focus == holder {
-        self.focus_id(fallback.unwrap_or(list).id()) |> ignore
-      }
-    } else {
-      holder = focus
+      h.keys.get(pack_id(r)) is Some(read) else {
+      return None
     }
+    let key = if pointer { (h.key)(r) } else { self.graph.untrack(read) }
+    key.map(k => (r, k))
+  }
+  let mut held : (@engine.StableId, UInt64)? = None
+  let remember = pointer => held = record(pointer)
+  let displaced = () => {
+    let live = record(false)
+    if held is None {
+      held = live
+    }
+    if live is Some(_) && held != live {
+      Some(fallback.unwrap_or(list).id())
+    } else {
+      None
+    }
+  }
+  let after = () => {
     let changed = place()
     if pending is Some((old, i, back)) {
       pending = None
@@ -207,7 +273,7 @@ fn SceneDriver::follow_row(
   }
   let hooks = self.row_route().hooks
   let id = engine_pack(list.id())
-  hooks[id] = { tab, reveal, after, }
+  hooks[id] = { tab, reveal, after, remember, displaced, }
   owner.on_cleanup(() => hooks.remove(id))
 }
 

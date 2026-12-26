@@ -200,7 +200,7 @@ pub fn SceneDriver::mount_root_in(
   self.graph.enter()
   defer self.graph.leave()
   if self.layer_ctl is Some(ctl) {
-    ctl.leave()
+    ctl.leave(replacing=true)
   }
   // A root mounted by one of the cleanups has the window, even if it is gone again.
   guard self.mounts == before && self.may_own_root(owner) else {
@@ -305,7 +305,7 @@ fn LayerCtl::outgoing(self : LayerCtl) -> Array[Scope] {
 /// cleanup may mount the next root. Then what still fades gives its pictures back, and the bound
 /// scopes, the declarations with their instances, and the stack go, in this order, without
 /// callbacks. All of that is on record in `leaving` until the last cleanup has returned.
-fn LayerCtl::leave(self : LayerCtl) -> Unit {
+fn LayerCtl::leave(self : LayerCtl, replacing~ : Bool = false) -> Unit {
   guard !self.left else { return }
   self.left = true
   let d = self.driver
@@ -317,6 +317,9 @@ fn LayerCtl::leave(self : LayerCtl) -> Unit {
   }
   d.leaving.push(self.outgoing())
   d.end_exits()
+  if replacing {
+    d.retire_wait(self.main)
+  }
   // Declarations bound to this stack go first, each retiring its layers the usual way (rule C);
   // none of them may declare again on a stack mounted later (rule J1).
   let bound = self.bound.copy()
@@ -516,6 +519,15 @@ fn LayerCtl::current(self : LayerCtl, id : @engine.StableId) -> LayerRow? {
 
 ///|
 fn LayerCtl::open(self : LayerCtl, r : LayerRow) -> Unit {
+  // Releasing the previous instance may have replaced this window or retired the declaration.
+  guard !self.left &&
+    r.live &&
+    r.want &&
+    r.inst is None &&
+    self.scope.in_live_path() &&
+    r.decl.in_live_path() else {
+    return
+  }
   let d = self.driver
   let scene = d.scene
   let scope = self.scope.child()
@@ -552,7 +564,13 @@ fn LayerCtl::open(self : LayerCtl, r : LayerRow) -> Unit {
   r.inst = Some(inst)
   d.graph.untrack(() => {
     (r.build)(scope, content)
-    if r.exit_target is Some(target) && !scope.is_disposed() {
+    if r.exit_target is Some(target) &&
+      !self.left &&
+      r.live &&
+      scope.in_live_path() &&
+      r.decl.in_live_path() &&
+      r.inst is Some(current) &&
+      physical_equal(current, inst) {
       inst.target = Some(target())
     }
   })
@@ -990,7 +1008,18 @@ fn LayerCtl::pointer(
         _ => false
       }
     // A drag owns the pointer: other nodes keep their hover and tooltips (rule F5).
-    Move if d.dragging() => false
+    Move if d.dragging() => {
+      scene.apply_pointer_ext(
+        d.press.seq,
+        Move,
+        x,
+        y,
+        preserve_focus=true,
+        hover=false,
+      )
+      |> ignore
+      false
+    }
     Move => {
       d.scene_move(x, y)
       self.sync_tooltip()

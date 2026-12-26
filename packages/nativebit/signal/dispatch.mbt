@@ -774,6 +774,7 @@ fn SceneDriver::focus_node(
     self.scene.focus_id(id, self.vw, self.vh)
   }
   guard ok else { return false }
+  self.remember_row(pointer~)
   if ringless {
     self.scene.hide_focus_ring()
   }
@@ -1079,10 +1080,14 @@ fn SceneDriver::apply_key_to(
   ev : KeyInput,
   target : @engine.StableId?,
 ) -> KeyTier {
-  match target {
+  let tier = match target {
     Some(id) if !id.is_present() || self.input_focus() != id => Unhandled
     _ => self.apply_key(ev)
   }
+  if ev.is_tab() && self.check_row_focus() {
+    self.settle(true)
+  }
+  tier
 }
 
 ///|
@@ -1376,9 +1381,7 @@ fn SceneDriver::apply_key_inner(
     return L3
   }
   // Tab hands off focus, whose IME owner commits the composition.
-  let tab_key = ev.key_code == @engine.vk_tab ||
-    ev.selector == @engine.sel_insert_tab ||
-    ev.selector == @engine.sel_insert_backtab
+  let tab_key = ev.is_tab()
   if (composing && !tab_key) || ev.synthetic_ime {
     self.log.record(L1)
     return L1
@@ -1672,9 +1675,7 @@ fn SceneDriver::apply_key_inner(
     return L3
   }
   // L4: Tab traversal inside the active focus scope.
-  if ev.key_code == @engine.vk_tab ||
-    ev.selector == @engine.sel_insert_tab ||
-    ev.selector == @engine.sel_insert_backtab {
+  if ev.is_tab() {
     let backwards = (ev.mods & @engine.mod_shift) != 0U ||
       ev.selector == @engine.sel_insert_backtab
     // A Tab that would land in a layer input may not reach yet only consumes the key;
@@ -1698,6 +1699,7 @@ fn SceneDriver::apply_key_inner(
       self.vh,
       exit_at_edge=self.tab_exit,
     )
+    self.remember_row()
     self.sync_ime_owner() |> ignore
     if !took {
       return Unhandled

@@ -460,9 +460,7 @@ fn RuntimeHost::publish_node(
     b.restore_to = focus
   }
   b.published = flags
-  // `set_focus_scope` raises only the engine's private keymap bit, so the
-  // frame is owed explicitly: an autofocus intent settles only when the
-  // frame sees `dirty_hit`.
+  // The host also invalidates hit geometry for autofocus and roving groups.
   let scope_changed = scene.set_focus_scope(id, flags & focus_scope_mask)
   let group_changed = if ((flags ^ prev) & focus_roving_horizontal) != 0U {
     let mode = if (flags & focus_roving_horizontal) != 0U {

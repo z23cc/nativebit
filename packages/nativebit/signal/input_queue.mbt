@@ -20,8 +20,25 @@ fn SceneDriver::begin_consume(self : SceneDriver, input : PendingInput) -> Bool 
   // The input holds its place before the settle runs: anything the settle's cleanups or
   // reveals push is appended behind it, as it would be on a replay.
   self.consuming = true
-  self.settle(true)
+  self.prepare_input(input)
   true
+}
+
+///|
+fn KeyInput::is_tab(self : KeyInput) -> Bool {
+  self.key_code == @engine.vk_tab ||
+  self.selector == @engine.sel_insert_tab ||
+  self.selector == @engine.sel_insert_backtab
+}
+
+///|
+fn SceneDriver::prepare_input(self : SceneDriver, input : PendingInput) -> Unit {
+  self.settle(true)
+  let tab = input is Key(ev, _) && ev.is_tab()
+  if self.check_row_focus(tab~) {
+    // Blur handlers can open a modal or replace the window before this input.
+    self.settle(true)
+  }
 }
 
 ///|
@@ -43,7 +60,7 @@ fn SceneDriver::drain_input(self : SceneDriver) -> Unit {
   self.consuming = true
   for _ in 0..<(self.pending_input.length() + turn_rounds) {
     guard !self.pending_input.is_empty() else { break }
-    self.settle(true)
+    self.prepare_input(self.pending_input[0])
     let input = self.pending_input.remove(0)
     self.apply_input(input)
   }
@@ -108,7 +125,9 @@ fn SceneDriver::settle(self : SceneDriver, lifecycle : Bool) -> Unit {
     let dropped = self.check_pointer()
     // So does a wait for a second stroke. Once a turn: one that starts over in its cancel, in a
     // layer that still takes no input, ends with the next key.
-    let ended = !waited && self.check_wait()
+    // A new root can register a wait before its first frame. Keys and timeouts
+    // still require a published layer when they actually dispatch.
+    let ended = !waited && self.check_wait(published=false)
     waited = waited || ended
     if self.watch is Some(w) {
       w.sync_state() |> ignore
@@ -241,7 +260,9 @@ fn[X : FramePoints] SceneDriver::converge(
       calm {
       continue
     }
-    if self.scene.settle_focus_scopes(self.vw, self.vh) && calm {
+    let focused = self.scene.settle_focus_scopes(self.vw, self.vh)
+    self.remember_row()
+    if focused && calm {
       // Focus scrolls what took it into view.
       turn.seen = -1
       continue

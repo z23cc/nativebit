@@ -1653,6 +1653,7 @@ pub fn Scene::ax_set_focused(Self, StableId) -> Bool
 pub fn Scene::begin_layer_handoff(Self) -> Unit
 pub fn Scene::blur_at(Self, Float, Float) -> Bool
 pub fn Scene::blur_cost(Self) -> BlurCost
+pub fn Scene::blur_if_focused(Self, StableId) -> Unit
 pub fn Scene::cancel_active_pointer_and_hover(Self) -> UInt32
 pub fn Scene::capture_inspector_report(Self, FixedArray[Byte], FixedArray[Byte], UInt32, stale? : Bool) -> (InspectorSnapshot, Array[AuditIssue])
 pub fn Scene::capture_inspector_snapshot(Self, FixedArray[Byte], FixedArray[Byte], UInt32, stale? : Bool) -> InspectorSnapshot

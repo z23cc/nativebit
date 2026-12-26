@@ -172,11 +172,18 @@ fn SceneDriver::current_place(self : SceneDriver) -> KeyPlace {
 }
 
 ///|
-fn SceneDriver::place_ok(self : SceneDriver, place : KeyPlace) -> Bool {
-  self.has_live_root() &&
-  (self.root(), place.root) is (Some(now), Some(then)) &&
-  physical_equal(now, then) &&
-  self.layer_ok(place.layer)
+fn SceneDriver::place_ok(
+  self : SceneDriver,
+  place : KeyPlace,
+  published~ : Bool = true,
+) -> Bool {
+  guard self.has_live_root() &&
+    (self.root(), place.root) is (Some(now), Some(then)) &&
+    physical_equal(now, then) else {
+    return false
+  }
+  let (accepted, live) = self.scene.layer_eligibility(place.layer)
+  live && (!published || accepted)
 }
 
 ///|
@@ -220,11 +227,34 @@ fn SceneDriver::cancel_continuation(self : SceneDriver) -> Unit {
 }
 
 ///|
+/// A replacement can happen inside submit. Deferring cancellation to input replay
+/// would run it after the owner's disposal. Detach the lease before calling out.
+fn SceneDriver::retire_wait(self : SceneDriver, root : NodeHandle) -> Unit {
+  guard self.focus_hook is Some({ wait: Some(w), .. }) &&
+    w.place.root is Some(owner) &&
+    physical_equal(owner, root) else {
+    return
+  }
+  let notify = w.lease.in_live_path()
+  w.lease.dispose()
+  guard notify else { return }
+  let outer = self.keys.place
+  self.keys.place = None
+  defer {
+    self.keys.place = outer
+  }
+  self.graph.batch(() => (w.run)(None))
+}
+
+///|
 /// Cancels a wait whose layer lost its input, to a modal that opened or by closing itself, or
 /// whose root was replaced. Whether there was one.
-fn SceneDriver::check_wait(self : SceneDriver) -> Bool {
+fn SceneDriver::check_wait(
+  self : SceneDriver,
+  published~ : Bool = true,
+) -> Bool {
   guard self.focus_hook is Some({ wait: Some(w), .. }) &&
-    !self.place_ok(w.place) else {
+    !self.place_ok(w.place, published~) else {
     return false
   }
   self.end_wait(w, None)

@@ -81,6 +81,14 @@ pub fn Scene::blur_at(self : Scene, x_pt : Float, y_pt : Float) -> Bool {
 }
 
 ///|
+/// Drop a stale focus without blurring a different control chosen in the meantime.
+pub fn Scene::blur_if_focused(self : Scene, id : StableId) -> Unit {
+  if id.is_present() && self.focused_node == id {
+    self.set_focused(StableId::invalid(), false) |> ignore
+  }
+}
+
+///|
 /// The focus stays and stops being drawn as the keyboard's.
 /// Cold Runtime-only helper — unreachable from `examples/web_preview` (0 B / 0 funcs).
 pub fn Scene::hide_focus_ring(self : Scene) -> Unit {

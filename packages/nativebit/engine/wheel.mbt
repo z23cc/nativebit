@@ -9,9 +9,9 @@
 ///|
 /// The root of the topmost layer that shows something at the point, by the rule for a press outside
 /// of a layer (`check_outside_click_accepted`): the bare wrapper of a layer does not count. The
-/// layers stand in the root of the window, which answers for the page. Reached through
-/// `SceneColdState::wheel_root`, so that a window without layers links none of it. -1 where that
-/// layer is gone and only still on screen: nothing scrolls there.
+/// page has a root of its own beside them, so what a layer on its way out still shows is not part of
+/// it. Reached through `SceneColdState::wheel_root`, so that a window without layers links none of
+/// it. -1 where that layer is gone and only still on screen: nothing scrolls there.
 fn Scene::layer_root_at(self : Scene, x : Float, y : Float) -> Int32 {
   if self.cold is Some(cold) {
     for i = cold.accepted_layers.length() - 1; i > 0; i = i - 1 {
@@ -23,7 +23,28 @@ fn Scene::layer_root_at(self : Scene, x : Float, y : Float) -> Int32 {
       }
     }
   }
-  self.root.idx
+  self.layer_main_root().idx
+}
+
+///|
+/// The root of the layer that has the wheel at a point, `None` where that layer is gone and only
+/// still on screen. Whether it takes input now is for the caller to ask.
+/// Cold Runtime-only helper — unreachable from `examples/web_preview` (0 B / 0 funcs).
+pub fn Scene::wheel_layer(
+  self : Scene,
+  x_pt : Float,
+  y_pt : Float,
+) -> StableId? {
+  let slot = match self.cold {
+    Some({ wheel_root: Some(f), .. }) =>
+      f(self, @nb.sanitize_float(x_pt), @nb.sanitize_float(y_pt))
+    _ => self.layer_main_root().idx
+  }
+  if slot < 0 {
+    None
+  } else {
+    Some({ idx: slot, gen: self.slot_gen[slot], })
+  }
 }
 
 ///|

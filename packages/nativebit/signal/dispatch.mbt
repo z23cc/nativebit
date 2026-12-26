@@ -984,8 +984,24 @@ fn SceneDriver::apply_scroll(
     return true
   }
   if self.layers is Some(l) {
-    let hit = self.hit_accepted(x, y, false)
-    if hit.is_present() && !l.eligible(hit) {
+    // By the layer the window shows there, not by the box: a list may have dropped that row since,
+    // and the wheel finds what still scrolls around it.
+    guard self.scene.wheel_layer(x, y) is Some(layer) && l.eligible(layer) else {
+      // A gesture that began before ends here, or its momentum would keep hover off for good.
+      if !(phase is None && momentum is None) {
+        self.scene.apply_scroll(
+          now_ns,
+          Cancelled,
+          None,
+          false,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+        )
+        |> ignore
+        self.drop_scroll_settled()
+      }
       return false
     }
   }

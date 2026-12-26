@@ -15,14 +15,9 @@
 /// effects return for ever. A chain has neither, however long it is, also when a run has just built
 /// it.
 ///
-/// That holds whichever run is remembered when several caused one, as long as each run counts as
-/// news once for whoever reads what it wrote. A validation can schedule more work without writing
-/// anything. The run that actually queued it is a cause too, even when no value is new.
-/// The one that is remembered is one that the effect's
-/// own last run did not lead to, when there is one: a sum that looks at its own result is woken by
-/// itself each time it is woken by a chain, and has to see the end of that chain. All the causes are
-/// known only when the run is over, because its body may bring further memos up to date, so it is
-/// chosen then.
+/// A write can pass through each memo alive at the time just once. A change is news once for
+/// each reader of that memo. A validation may queue work without writing anything, so the actual
+/// enqueue is a cause too. Each run thus has only finitely many children.
 priv struct Causes {
   /// Every run of a queued effect, the last one going on. A run is named by its place here, and its
   /// cause has a lower one. Asking the memos of an effect whether it has to run belongs to its run:
@@ -30,21 +25,23 @@ priv struct Causes {
   runs : Array[Run]
   /// What has caused the run or the memo that is worked out right now.
   mut news : News
-  /// The runs whose writes made each waiting effect and each stale memo so.
+  /// Each write records its run and the first node that did not yet exist.
+  writes : Array[(Int32, Int32)]
+  /// The writes each memo has already passed on.
+  carried : Map[Int32, Set[Int32]]
   woken_by : Map[Int32, Set[Int32]]
   /// Unlike a value's origin, an enqueue belongs to exactly one waiting turn.
   queued_by : Map[Int32, Int32]
-  /// The last turn, including validation. The same old value cannot sponsor every retry.
-  last_run : Map[Int32, Int32]
-  /// For each memo the runs behind its changes, each with the time of the change.
+  /// Each memo's changes, as (time, write).
   changes : Map[Int32, Array[(Int32, Int32)]]
   /// Counts the changes of memos.
   mut time : Int32
   /// When the body of each effect and memo last ended.
   seen : Map[Int32, Int32]
-  /// The run that the body of each effect last ran in. A new effect runs first in the run that made
-  /// it.
-  last : Map[Int32, Int32]
+  /// Running a reader need not mean it read every memo it read last time.
+  read_at : Map[Int32, Map[Int32, Int32]]
+  /// First turn of an effect, including the turn that created a new one.
+  first : Map[Int32, Int32]
   /// Nodes from this number on are new in this flush.
   first_new : Int32
   /// The effects made by the run that is going on.
@@ -70,15 +67,14 @@ priv struct Run {
   /// Whether it wrote something that is read, so that it can be a cause.
   mut wrote : Bool
   mut queued_any : Bool
-  /// The run that last asked whether this one goes back to it.
-  mut asked : Int32
 }
 
 ///|
 /// What is found to have caused a run or a new value of a memo, while that is worked out.
 priv struct News {
-  runs : Set[Int32]
-  /// Changes of memos up to this time are no news.
+  reader : Int32
+  writes : Set[Int32]
+  /// A newly created reader inherits the progress of its caller.
   since : Int32
 }
 
@@ -93,14 +89,16 @@ let self_causes : Int32 = 64
 fn Causes::new(first_new : Int32) -> Causes {
   {
     runs: [],
-    news: { runs: Set([]), since: 0, },
+    news: { reader: -1, writes: Set([]), since: 0, },
+    writes: [],
+    carried: Map([]),
     woken_by: Map([]),
     queued_by: Map([]),
-    last_run: Map([]),
     changes: Map([]),
     time: 0,
     seen: Map([]),
-    last: Map([]),
+    read_at: Map([]),
+    first: Map([]),
     first_new,
     made: [],
     births: Map([]),
@@ -116,42 +114,56 @@ fn Causes::now(self : Causes) -> Int32 {
 }
 
 ///|
-/// The runs behind the change that is being told to its readers. A write belongs to the run that is
-/// going on; the new value of a memo to what made it stale, not to whoever asks for it.
-fn Causes::behind(self : Causes, write~ : Bool) -> Set[Int32] {
-  if !write && !self.news.runs.is_empty() {
-    return self.news.runs
+/// Compute origins once per notification, shared by the change log and all readers.
+/// When a value goes round a cycle, its next trip belongs to the run that changed it.
+fn Causes::changed(
+  self : Causes,
+  owner : Node?,
+  next_id : Int32,
+  write~ : Bool,
+) -> Set[Int32] {
+  let origins = Set([])
+  if !write && owner is Some(memo) {
+    let sent = self.carried.get_or_init(memo.id, () => Set([]))
+    for id in self.news.writes {
+      if memo.id < self.writes[id].1 && !sent.contains(id) {
+        origins.insert(id)
+      }
+    }
   }
-  guard self.runs.last() is Some(run) else { return Set([]) }
-  run.wrote = true
-  Set([self.now()])
-}
-
-///|
-fn Causes::changed(self : Causes, memo : Node, write~ : Bool) -> Unit {
-  self.time += 1
-  let changes = self.changes.get_or_init(memo.id, () => [])
-  for run in self.behind(write~) {
-    changes.push((self.time, run))
+  if origins.is_empty() && self.runs.last() is Some(run) {
+    run.wrote = true
+    origins.insert(self.writes.length())
+    self.writes.push((self.now(), next_id))
   }
+  if owner is Some(memo) {
+    self.time += 1
+    let changes = self.changes.get_or_init(memo.id, () => [])
+    let sent = self.carried.get_or_init(memo.id, () => Set([]))
+    for id in origins {
+      sent.insert(id)
+      changes.push((self.time, id))
+    }
+  }
+  origins
 }
 
 ///|
 /// `node` reads something that has just changed. One that is stopped does not wait for anything.
-fn Causes::woken(self : Causes, node : Node, write~ : Bool) -> Unit {
+fn Causes::woken(self : Causes, node : Node, origins : Set[Int32]) -> Unit {
   guard !self.stopped.contains(node.id) else { return }
-  let runs = self.woken_by.get_or_init(node.id, () => Set([]))
-  for run in self.behind(write~) {
-    runs.insert(run)
+  let pending = self.woken_by.get_or_init(node.id, () => Set([]))
+  for id in origins {
+    pending.insert(id)
   }
 }
 
 ///|
 fn Causes::take(self : Causes, node : Node) -> Unit {
-  if self.woken_by.get(node.id) is Some(runs) {
+  if self.woken_by.get(node.id) is Some(writes) {
     self.woken_by.remove(node.id)
-    for run in runs {
-      self.news.runs.insert(run)
+    for id in writes {
+      self.news.writes.insert(id)
     }
   }
 }
@@ -161,10 +173,16 @@ fn Causes::take(self : Causes, node : Node) -> Unit {
 /// date while this one was running, or did not read it yet.
 fn Causes::read(self : Causes, memo : Node) -> Unit {
   guard self.changes.get(memo.id) is Some(changes) else { return }
+  let reader = self.news.reader
+  let reads = self.read_at.get_or_init(reader, () => Map([]))
+  let since = reads
+    .get(memo.id)
+    .unwrap_or(if reader < self.first_new { 0 } else { self.news.since })
+  reads[memo.id] = self.time
   for i = changes.length() - 1; i >= 0; i = i - 1 {
-    let (time, run) = changes[i]
-    guard time > self.news.since else { break }
-    self.news.runs.insert(run)
+    let (time, id) = changes[i]
+    guard time > since else { break }
+    self.news.writes.insert(id)
   }
 }
 
@@ -188,9 +206,12 @@ fn Causes::begin(self : Causes, node : Node) -> Unit {
     births: self.births.get(node.id).unwrap_or(0),
     wrote: false,
     queued_any: false,
-    asked: -1,
   })
-  self.news = { runs: Set([]), since: self.seen.get(node.id).unwrap_or(0), }
+  self.news = {
+    reader: node.id,
+    writes: Set([]),
+    since: self.seen.get(node.id).unwrap_or(0),
+  }
   self.take(node)
 }
 
@@ -205,14 +226,14 @@ fn Causes::renew(self : Causes, node : Node) -> Unit {
     Some(time) => time
     None => if node.id < self.first_new { 0 } else { asking.since }
   }
-  self.news = { runs: Set([]), since, }
+  self.news = { reader: node.id, writes: Set([]), since, }
   self.take(node)
   node.execute()
   if !node.disposed {
     self.seen[node.id] = self.time
   }
-  for run in self.news.runs {
-    asking.runs.insert(run)
+  for id in self.news.writes {
+    asking.writes.insert(id)
   }
   self.news = asking
 }
@@ -222,8 +243,7 @@ fn Causes::renew(self : Causes, node : Node) -> Unit {
 fn Causes::ran(self : Causes, node : Node) -> Unit {
   if !node.disposed {
     self.seen[node.id] = self.time
-    self.last[node.id] = self.now()
-    self.last_run[node.id] = self.now()
+    self.first.get_or_init(node.id, () => self.now()) |> ignore
   }
 }
 
@@ -238,7 +258,11 @@ fn Causes::finish(
   ran~ : Bool,
 ) -> Unit {
   let run = self.runs[self.now()]
-  run.by = self.cause(run)
+  // A passive reader cannot extend either line. Walking both on every
+  // update would make observing two independent chains quadratic.
+  if run.wrote || run.queued_any || !self.made.is_empty() {
+    run.by = self.cause(run)
+  }
   if run.by >= 0 {
     let by = self.runs[run.by]
     run.depth = by.depth + 1
@@ -247,7 +271,7 @@ fn Causes::finish(
   if ran {
     self.ran(node)
   } else if !node.disposed {
-    self.last_run[node.id] = self.now()
+    self.first.get_or_init(node.id, () => self.now()) |> ignore
   }
   if run.wrote || run.queued_any {
     self.look_back(run)
@@ -272,46 +296,56 @@ fn Causes::finish(
 }
 
 ///|
-/// One of the runs that caused the one that is over, if possible one that its effect's `last` run
-/// did not lead to.
+/// Prefer the line on which this effect appeared longer ago, or never. An
+/// unrelated validation may have run in between and is no reason to discard
+/// an input the effect is only now reading.
 fn Causes::cause(self : Causes, current : Run) -> Int32 {
-  let now = self.now()
-  let since = self.last_run.get(current.node).unwrap_or(-1)
-  let last = self.last.get(current.node).unwrap_or(-1)
+  let first = self.first.get(current.node).unwrap_or(self.now())
   let mut by = -1
-  for run in self.news.runs {
-    guard run > since && run < now else { continue }
+  for id in self.news.writes {
+    let source = self.writes[id].0
+    guard source < self.now() else { continue }
     if by < 0 {
-      by = run
-    }
-    if last < 0 ||
-      (run == current.by && self.news.runs.length() == 1) ||
-      !self.leads_back(run, last) {
-      return run
+      by = source
+    } else {
+      by = self.prefer(current.node, first, by, source)
     }
   }
-  if by < 0 || (current.by >= 0 && !self.leads_back(current.by, last)) {
+  if by < 0 {
     current.by
-  } else {
+  } else if current.by < 0 {
     by
+  } else {
+    self.prefer(current.node, first, by, current.by)
   }
 }
 
 ///|
-/// Whether run `last` is on the line up to `run`. The runs passed on the way are marked: the search
-/// ends with the first line that does not lead back, so a marked one does.
-fn Causes::leads_back(self : Causes, run : Int32, last : Int32) -> Bool {
-  let now = self.now()
-  let mut at = run
-  while at > last {
-    let run = self.runs[at]
-    if run.asked == now {
-      return true
+/// Parents always precede children. Walk the newer side until the paths
+/// meet or one encounters the reader (including its initial synchronous run).
+fn Causes::prefer(
+  self : Causes,
+  node : Int32,
+  first : Int32,
+  a : Int32,
+  b : Int32,
+) -> Int32 {
+  let mut x = a
+  let mut y = b
+  while x != y && (x >= first || y >= first) {
+    if x > y {
+      if x == first || self.runs[x].node == node {
+        return b
+      }
+      x = self.runs[x].by
+    } else {
+      if y == first || self.runs[y].node == node {
+        return a
+      }
+      y = self.runs[y].by
     }
-    run.asked = now
-    at = run.by
   }
-  at == last
+  a
 }
 
 ///|
@@ -365,11 +399,12 @@ fn Causes::stop(self : Causes, node : Node) -> Unit {
 ///|
 fn Causes::forget(self : Causes, node : Node) -> Unit {
   self.queued_by.remove(node.id)
-  self.last_run.remove(node.id)
+  self.carried.remove(node.id)
+  self.read_at.remove(node.id)
   self.woken_by.remove(node.id)
   self.changes.remove(node.id)
   self.seen.remove(node.id)
-  self.last.remove(node.id)
+  self.first.remove(node.id)
   self.births.remove(node.id)
   self.stopped.remove(node.id)
 }

@@ -1,4 +1,153 @@
 ///|
+test "a validation cannot consume an unread goal between request and reply" {
+  for response_in_memo in [false, true] {
+    for lock_mode in 0..<3 {
+      let graph = @signal.Graph::new()
+      let scope = @signal.Scope::root(graph)
+      let faults = []
+      graph.on_fault(Some(f => faults.push(f.code)))
+      let input = scope.signal(0)
+      let goal = scope.memo(() => input.get() * 2)
+      let audit = scope.signal(0)
+      scope.effect(() => audit.get() |> ignore)
+      let locked = scope.memo(() => {
+        let v = input.get()
+        if lock_mode == 2 {
+          audit.set(v)
+        }
+        v < 0
+      })
+      let requested = scope.signal(0)
+      let applied = scope.signal(0)
+      let request = () => {
+        let want = goal.peek()
+        if applied.get() != want {
+          requested.set_if_changed(want) |> ignore
+        }
+      }
+      let response = scope.memo(() => {
+        request()
+        0
+      })
+      scope.effect(() => {
+        if lock_mode > 0 && locked.get() {
+          return
+        }
+        if response_in_memo {
+          response.get() |> ignore
+        } else {
+          request()
+        }
+      })
+      scope.effect(() => applied.set_if_changed(requested.get()) |> ignore)
+      let steps = Array::makei(399, _ => scope.signal(false))
+      for i in 0..<398 {
+        scope.effect(() => {
+          if steps[i].get() {
+            if i % 2 == 0 {
+              input.set(i / 2 + 2)
+            }
+            steps[i + 1].set(true)
+          }
+        })
+      }
+      input.set(1)
+      applied.set(-1)
+      steps[0].set(true)
+      graph.flush() |> ignore
+      assert_eq(
+        (input.peek(), requested.peek(), applied.peek()),
+        (200, 400, 400),
+      )
+      assert_eq(faults, [])
+      assert_eq(graph.pending_effects(), 0)
+    }
+  }
+}
+
+///|
+test "a body that did not read the target must not discard its change" {
+  for pull_first in [false, true] {
+    let graph = @signal.Graph::new()
+    let scope = @signal.Scope::root(graph)
+    let faults = []
+    graph.on_fault(Some(f => faults.push(f.code)))
+    let input = scope.signal(0)
+    let goal = scope.memo(() => input.get() * 2)
+    if pull_first {
+      scope.effect(() => goal.get() |> ignore)
+    }
+    let request = scope.signal(0)
+    let ack = scope.signal(0)
+    let mut seen = 0
+    scope.effect(() => {
+      let s = ack.get()
+      if s % 2 == 1 {
+        request.set(s + 1)
+      } else {
+        let g = goal.peek()
+        if g != seen {
+          seen = g
+          request.set(s + 1)
+        }
+      }
+    })
+    scope.effect(() => ack.set_if_changed(request.get()) |> ignore)
+    let steps = Array::makei(399, _ => scope.signal(false))
+    for i in 0..<398 {
+      scope.effect(() => {
+        if steps[i].get() {
+          if i % 4 == 0 {
+            input.set(i / 4 + 2)
+          }
+          steps[i + 1].set(true)
+        }
+      })
+    }
+    input.set(1)
+    ack.set(2)
+    steps[0].set(true)
+    graph.flush() |> ignore
+    assert_eq(seen, 202)
+    assert_eq(faults, [])
+  }
+}
+
+///|
+test "two writes separated by a pull are distinct changes in the same turn" {
+  let graph = @signal.Graph::new()
+  let scope = @signal.Scope::root(graph)
+  let faults = []
+  graph.on_fault(Some(f => faults.push(f.code)))
+  let input = scope.signal(0)
+  let goal = scope.memo(() => input.get() * 2)
+  let mirror = scope.signal(0)
+  scope.effect(() => goal.get() |> ignore)
+  scope.effect(() => {
+    let want = goal.peek()
+    if mirror.get() != want {
+      mirror.set(want)
+    }
+  })
+  let steps = Array::makei(201, _ => scope.signal(false))
+  for i in 0..<200 {
+    scope.effect(() => {
+      if steps[i].get() {
+        input.set(-1)
+        goal.peek() |> ignore
+        input.set(i + 1)
+        steps[i + 1].set(true)
+      }
+    })
+  }
+  mirror.set(-1)
+  steps[0].set(true)
+  graph.flush() |> ignore
+  assert_eq(mirror.peek(), 400)
+  assert_eq(faults, [])
+}
+
+///|
 test "cached mutual dependency with stable outer memo" {
   // A broken cycle detector must still leave this test bounded.
   let cap = 1800
@@ -45,7 +194,7 @@ test "cached mutual dependency with stable outer memo" {
 
 ///|
 test "shared feedback stops without starving independent validation" {
-  for readers in [0, 2, 3] {
+  for readers in [0, 1, 2, 3] {
     let graph = @signal.Graph::new()
     let scope = @signal.Scope::root(graph)
     let faults = []
@@ -63,14 +212,20 @@ test "shared feedback stops without starving independent validation" {
     })
     let b = scope.memo(() => a.get())
     other = Some(b)
-    // Each reader verifies the cycle behind an unchanged value.
+    // The single reader sees flips directly. The others see a constant.
     for i in 0..<readers {
       let source = if i == 1 { a } else { b }
       let tip = scope.memo(() => {
         source.get() |> ignore
         0
       })
-      scope.effect(() => tip.get() |> ignore)
+      scope.effect(() => {
+        if readers == 1 {
+          source.get() |> ignore
+        } else {
+          tip.get() |> ignore
+        }
+      })
     }
     let steps = Array::makei(201, _ => scope.signal(false))
     let step = scope.signal(0)

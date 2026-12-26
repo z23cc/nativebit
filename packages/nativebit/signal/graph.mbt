@@ -405,10 +405,18 @@ fn SourceCore::link(self : SourceCore, observer : Node) -> Unit {
 /// Paints every reader of this source `Dirty`. `write` says that the application has set it; else it
 /// is a memo that was worked out anew.
 fn SourceCore::notify(self : SourceCore, write~ : Bool) -> Unit {
-  if self.graph.causes is Some(causes) && self.owner is Some(memo) {
-    causes.changed(memo, write~)
+  if self.graph.causes is Some(causes) {
+    if self.owner is None && self.observers.is_empty() {
+      return
+    }
+    let origins = causes.changed(self.owner, self.graph.next_id, write~)
+    for _, observer in self.observers {
+      causes.woken(observer, origins)
+      observer.mark_dirty(write~)
+    }
+  } else {
+    self.observers.each((_, observer) => observer.mark_dirty(write~))
   }
-  self.observers.each((_, observer) => observer.mark_dirty(write~))
 }
 
 ///|
@@ -417,9 +425,6 @@ fn Node::mark_dirty(self : Node, write~ : Bool) -> Unit {
   let through = write && self.open
   if self.disposed || (self.is_effect && self.open && !through) {
     return
-  }
-  if self.graph.causes is Some(causes) {
-    causes.woken(self, write~)
   }
   let before = self.state
   if before is Dirty && !through {

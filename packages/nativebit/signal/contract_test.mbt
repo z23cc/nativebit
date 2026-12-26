@@ -229,29 +229,84 @@ test "a stopped effect hears the next change, also through a memo" {
 
 ///|
 test "an effect that makes its own successor each time it runs is stopped" {
-  let (driver, root, _, clicks) = contract_window()
+  // Alone, and with an effect beside it that only reads, made before or after it.
+  for reader in [-1, 0, 1] {
+    let (driver, root, _, clicks) = contract_window()
+    let faults = driver.record_faults()
+    let sc = root.scope()
+    let token = sc.signal(0)
+    let mut runs = 0
+    letrec add = () => {
+      let mine = sc.child()
+      let start = token.peek()
+      for place in 0..<2 {
+        if place == reader {
+          mine.effect(() => token.get() |> ignore)
+        }
+        if place == 0 {
+          mine.effect(() => {
+            if token.get() != start {
+              runs += 1
+              mine.dispose()
+              add()
+              token.set(token.peek() + 1)
+            }
+          })
+        }
+      }
+    }
+    add()
+    token.set(1)
+    driver.graph().flush() |> ignore
+    assert_eq(heard(faults), [EffectNeverEnds])
+    assert_true(runs < 200)
+    assert_eq(driver.graph().pending_effects(), 0)
+    show(driver) |> ignore
+    lclick_at(driver, 5.0, 5.0)
+    assert_eq(clicks.val, 1)
+  }
+}
+
+///|
+test "an effect that wakes itself through a new effect each time is stopped" {
+  let (driver, root, _, _) = contract_window()
   let faults = driver.record_faults()
   let sc = root.scope()
-  let token = sc.signal(0)
-  letrec add = () => {
-    let mine = sc.child()
-    let start = token.peek()
-    mine.effect(() => {
-      if token.get() != start {
-        mine.dispose()
-        add()
-        token.set(token.peek() + 1)
-      }
-    })
-  }
-  add()
-  token.set(1)
+  let turn = sc.signal(0)
+  let mut runs = 0
+  sc.effect(() => {
+    runs += 1
+    let n = turn.get()
+    if n > 0 {
+      let echo = sc.signal(0)
+      sc.effect(() => if echo.get() > 0 { turn.set(n + 1) })
+      echo.set(1)
+    }
+  })
+  turn.set(1)
   driver.graph().flush() |> ignore
   assert_eq(heard(faults), [EffectNeverEnds])
+  assert_true(runs < 200)
   assert_eq(driver.graph().pending_effects(), 0)
-  show(driver) |> ignore
-  lclick_at(driver, 5.0, 5.0)
-  assert_eq(clicks.val, 1)
+}
+
+///|
+test "a chain that one run builds reaches its end, however late that run comes" {
+  let (driver, root, _, _) = contract_window()
+  let faults = driver.record_faults()
+  let sc = root.scope()
+  let first = effect_chain(sc, 64)
+  let mut second = []
+  sc.effect(() => {
+    if first[64].get() == 1 {
+      second = effect_chain(sc, 100)
+      second[0].set(1)
+    }
+  })
+  first[0].set(1)
+  driver.graph().flush() |> ignore
+  assert_eq(second[100].peek(), 1)
+  assert_eq(heard(faults), [])
 }
 
 ///|
@@ -287,6 +342,103 @@ test "a line of boxes that follow each other is in place in one frame" {
   assert_eq(widths(), Array::make(20, 50.0F))
   assert_eq(heard(faults), [])
   assert_false(driver.needs_frame())
+}
+
+///|
+test "boxes that each appear once the one before has its size are there in one frame" {
+  let (driver, root, _, _) = contract_window()
+  let faults = driver.record_faults()
+  let sc = root.scope()
+  letrec add = (n : Int32) => {
+    let box = @signal.NodeHandle::box(
+      sc,
+      driver.scene(),
+      10UL + n.to_uint64(),
+      layout=canvas_box(20.0, 4.0),
+    )
+    root.append(box) |> ignore
+    let place = driver.watch_layout(box)
+    let mut done = false
+    sc.effect(() => {
+      if place().w > 0.0 && !done && n < 40 {
+        done = true
+        add(n + 1)
+      }
+    })
+  }
+  add(1)
+  assert_true(show(driver) is Staged(Accepted))
+  assert_eq(driver.scene().children_ids(root.id()).length(), 41)
+  assert_eq(heard(faults), [])
+  assert_false(driver.needs_frame())
+}
+
+///|
+/// A layout that moves for ever is given up: `runs` counts its passes.
+fn check_layout_given_up(
+  most : Int32,
+  setup : (@signal.SceneDriver, @signal.NodeHandle, () -> Unit) -> Unit,
+) -> Unit raise {
+  let (driver, root, _, clicks) = contract_window()
+  let faults = driver.record_faults()
+  let mut runs = 0
+  setup(driver, root, () => runs += 1)
+  assert_true(show(driver) is Staged(Accepted))
+  assert_eq(heard(faults), [LayoutNeverEnds])
+  assert_true(runs <= most)
+  lclick_at(driver, 5.0, 5.0)
+  assert_eq(clicks.val, 1)
+}
+
+///|
+test "a layout that moves for ever is given up, whatever else is watched" {
+  // Other boxes that are watched and stay where they are earn it no more passes.
+  check_layout_given_up(12, (driver, root, pass) => {
+    let sc = root.scope()
+    for i in 0..<200 {
+      let still = @signal.NodeHandle::box(
+        sc,
+        driver.scene(),
+        1000UL + i.to_uint64(),
+      )
+      root.append(still) |> ignore
+      driver.watch_layout(still) |> ignore
+    }
+    let box = lbtn(driver, sc, root, 9UL, 1)
+    let place = driver.watch_layout(box)
+    box.bind_layout(() => {
+      pass()
+      canvas_box(if place().w < 60.0 { 80.0 } else { 40.0 }, 20.0)
+    })
+  })
+  // The binding makes a new watch each time it runs.
+  check_layout_given_up(80, (driver, root, pass) => {
+    let box = lbtn(driver, root.scope(), root, 9UL, 1)
+    box.bind_layout(() => {
+      pass()
+      let w = driver.watch_layout(box)().w
+      canvas_box(if w < 60.0 { 80.0 } else { 40.0 }, 20.0)
+    })
+  })
+  // A new box with a new watch in every pass.
+  check_layout_given_up(80, (driver, root, pass) => {
+    let sc = root.scope()
+    let keys = sc.signal([1UL])
+    let list = @signal.NodeHandle::box(sc, driver.scene(), 9UL)
+    root.append(list) |> ignore
+    @signal.for_each_in(sc, list, () => keys.get(), (s, k) => {
+      pass()
+      let row = @signal.NodeHandle::box(
+        s,
+        driver.scene(),
+        k,
+        layout=canvas_box(20.0, 4.0),
+      )
+      let place = driver.watch_layout(row)
+      s.effect(() => if place().w > 0.0 { keys.set([k + 1]) })
+      row
+    })
+  })
 }
 
 ///|
@@ -378,10 +530,34 @@ test "input, app code and signal writes that arrive inside submit land in order 
 }
 
 ///|
+test "a screen reader that asks inside submit hears nothing of a frame that may be refused" {
+  let (driver, root, button, _) = contract_window()
+  let words = root.scope().signal("Save")
+  let text = @signal.NodeHandle::text(root.scope(), driver.scene(), 7UL, "Save")
+  assert_true(button.append(text))
+  text.bind_text(() => words.get())
+  show(driver) |> ignore
+  assert_true(driver.encode_ax_packet_v7(1U) is Some(_))
+  words.set("Delete")
+  let mut inside : FixedArray[Byte]? = Some([])
+  let outcome = show(driver, submit=_ => {
+    inside = driver.encode_ax_packet_v7(1U)
+    Retry
+  })
+  assert_true(outcome is Staged(Retry))
+  assert_true(inside is None)
+  assert_true(driver.encode_ax_packet_v7(1U) is None)
+  show(driver) |> ignore
+  assert_true(driver.encode_ax_packet_v7(1U) is Some(_))
+}
+
+///|
 /// What a click, a key and a screen reader find must stay what the window shows when `change`
-/// changes the tree directly inside `submit`.
+/// changes the tree directly inside `submit`. The window has taken that frame, so a key waits for
+/// the next one, which runs `command`.
 fn check_change_in_submit(
   change : (@signal.SceneDriver, @signal.NodeHandle, @signal.NodeHandle) -> Unit,
+  command~ : UInt32 = 42U,
 ) -> Unit raise {
   let (driver, root, button, _) = contract_window()
   let faults = driver.record_faults()
@@ -409,10 +585,13 @@ fn check_change_in_submit(
   let ax = driver.encode_ax_packet_v7(1U)
   assert_true(ax is None || ax == spoken)
   driver.push_key(@signal.KeyInput::chord(@engine.mod_ctrl, 'k')) |> ignore
-  assert_eq(driver.take_actions(), [Command(42U, 3, 7)])
-  // The change was made late, not lost.
   assert_true(driver.needs_frame())
+  // A window too busy for the next frame still shows the one before.
+  assert_true(show(driver, submit=_ => Retry) is Staged(Retry))
+  assert_eq(driver.take_actions(), [])
+  // The change was made late, not lost.
   assert_true(show(driver) is Staged(Accepted))
+  assert_eq(driver.take_actions(), [Command(command, 3, 7)])
   assert_eq(heard(faults), [])
   assert_false(driver.needs_frame())
 }
@@ -420,7 +599,7 @@ fn check_change_in_submit(
 ///|
 test "a tree changed inside submit counts as refused until it is drawn" {
   check_change_in_submit((_, _, text) => text.bind_text(() => "Delete"))
-  check_change_in_submit((_, root, _) => {
+  check_change_in_submit(command=99U, (_, root, _) => {
     let chord = @engine.chord_char(@engine.mod_ctrl, 'k')
     root.bind_keymap(() => ([chord], [99U]), action=(3, 7)) |> ignore
   })
@@ -428,6 +607,59 @@ test "a tree changed inside submit counts as refused until it is drawn" {
   check_change_in_submit((driver, root, _) => {
     lbtn(driver, root.scope(), root, 9UL, 5) |> ignore
   })
+}
+
+///|
+test "a key pressed at a frame that submit changed runs what that frame shows" {
+  for changed in [false, true] {
+    let (driver, root, _, _) = contract_window()
+    let faults = driver.record_faults()
+    let command = root.scope().signal(42U)
+    let chord = @engine.chord_char(@engine.mod_ctrl, 'k')
+    root.bind_keymap(() => ([chord], [command.get()]), action=(3, 7)) |> ignore
+    show(driver) |> ignore
+    command.set(99U)
+    show(driver, submit=_ => {
+      if changed {
+        root.write_layout(canvas_box(222.0, 300.0)) |> ignore
+      }
+      driver.push_key(@signal.KeyInput::chord(@engine.mod_ctrl, 'k')) |> ignore
+      Accepted
+    })
+    |> ignore
+    show(driver) |> ignore
+    assert_eq(driver.take_actions(), [Command(99U, 3, 7)])
+    assert_eq(heard(faults), if changed { [ChangedInSubmit] } else { [] })
+  }
+}
+
+///|
+test "a submit that changes the tree every time does not keep the input waiting for ever" {
+  let (driver, root, _, clicks) = contract_window()
+  let faults = driver.record_faults()
+  show(driver) |> ignore
+  lclick_at(driver, 5.0, 5.0)
+  assert_eq(clicks.val, 1)
+  let mut height = 300.0F
+  let change = _ => {
+    height -= 1.0
+    root.write_layout(canvas_box(300.0, height)) |> ignore
+    @engine.SubmitResult::Accepted
+  }
+  driver.scene().mark_dirty(@engine.dirty_paint)
+  show(driver, submit=change) |> ignore
+  lclick_at(driver, 5.0, 5.0)
+  assert_eq(clicks.val, 1)
+  show(driver, submit=change) |> ignore
+  assert_eq(clicks.val, 2)
+  assert_eq(heard(faults), [ChangedInSubmit, ChangedInSubmit])
+  // Hidden meanwhile: no frame follows that input could wait for.
+  show(driver, submit=change) |> ignore
+  lclick_at(driver, 5.0, 5.0)
+  driver.set_occluded(true)
+  assert_true(driver.needs_frame())
+  assert_true(show(driver) is Unchanged)
+  assert_eq(clicks.val, 3)
 }
 
 ///|

@@ -711,7 +711,7 @@ fn audit_scene_in(
   let clip_status = audit_packet_clips(decoded, turned, issues)
   if scene.accepted_frame_id == 0U ||
     fid != scene.accepted_frame_id ||
-    scene.mutated_since_accept {
+    scene.is_mutated_since_accept() {
     let stale_na = NotApplicable("stale: scene diverged from accepted packet")
     return {
       frame_id: fid,

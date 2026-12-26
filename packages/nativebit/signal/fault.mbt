@@ -23,8 +23,8 @@ pub(all) enum FaultCode {
   TurnNeverEnds
   /// A frame was asked for from inside a frame. The inner one does nothing.
   FrameInsideFrame
-  /// `submit` changed the tree itself, not through a signal. The frame counts as refused and the
-  /// next one shows the change.
+  /// `submit` changed the tree itself, not through a signal. The frame counts as refused, and input
+  /// waits for the next one, which shows the change.
   ChangedInSubmit
 }
 

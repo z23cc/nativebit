@@ -60,8 +60,6 @@ priv struct Node {
   is_effect : Bool
   mut disposed : Bool
   mut queued : Bool
-  /// The flush that found this effect in a circle and refuses to wake it once more, `0` for none.
-  mut circling : Int32
 }
 
 ///|
@@ -81,7 +79,6 @@ fn Node::new(
     is_effect,
     disposed,
     queued: false,
-    circling: 0,
   }
 }
 
@@ -103,13 +100,8 @@ struct Graph {
   /// when the outermost one ends.
   mut running : Int32
   mut flush_due : Bool
-  /// The queued effect that runs now.
-  mut waker : Node?
-  /// Which effect's run woke an effect last, by the id of the woken one. Kept only while a flush
-  /// takes so long that it may never end (`Graph::find_circles`).
-  mut wakers : Map[Int32, Node]?
-  /// Effects this flush stopped waking.
-  stopped : Array[Node]
+  /// What caused what, kept only while a flush takes so long that it may never end.
+  mut causes : Causes?
   /// Hears the faults (`on_fault`).
   mut faults : ((Fault) -> Unit)?
   /// Which binding source holds each node, per scene and by packed node id: `true` for a native
@@ -145,9 +137,7 @@ pub fn Graph::new() -> Graph {
     flushing: false,
     running: 0,
     flush_due: false,
-    waker: None,
-    wakers: None,
-    stopped: [],
+    causes: None,
     faults: None,
     claims: [],
     driven: false,
@@ -298,8 +288,8 @@ fn Graph::leave(self : Graph) -> Unit {
 /// always settles before the bind effects of the subtree it owns, so a branch that is about to be
 /// unmounted never gets to write through a handle its owner is in the middle of freeing.
 ///
-/// Every chain runs to its end, however long it is. An effect that its own run wakes again and again
-/// is stopped alone (`FaultCode::EffectNeverEnds`), and everything else settles.
+/// Every chain runs to its end, however long it is. An effect that causes itself again and again is
+/// stopped alone (`Causes`, `FaultCode::EffectNeverEnds`), and everything else settles.
 pub fn Graph::flush(self : Graph) -> Int32 {
   if self.running > 0 && !self.flushing {
     self.flush_due = true
@@ -312,19 +302,18 @@ pub fn Graph::flush(self : Graph) -> Int32 {
   self.flushes = self.flushes + 1
   let mut ran = 0
   let mut round = 0
-  let mut look = circle_rounds
-  let mut born = 0
   while true {
     if self.pending.is_empty() {
-      guard self.stopped.pop() is Some(node) else { break }
+      guard self.causes is Some(causes) &&
+        causes.stopped.pop() is Some((node, run)) else {
+        break
+      }
+      causes.now = run
       node.rest()
       continue
     }
-    if round == look {
-      self.find_circles(born)
-      self.wakers = Some(Map([]))
-      born = self.next_id
-      look = round * 2
+    if round == patient_rounds {
+      self.causes = Some(Causes::new())
     }
     round += 1
     // A single effect is already ordered. Pop before settling so any write
@@ -344,8 +333,7 @@ pub fn Graph::flush(self : Graph) -> Int32 {
       }
     }
   }
-  self.waker = None
-  self.wakers = None
+  self.causes = None
   self.effect_runs = self.effect_runs + ran
   self.flushing = false
   ran
@@ -354,7 +342,9 @@ pub fn Graph::flush(self : Graph) -> Int32 {
 ///|
 fn Graph::run_queued(self : Graph, node : Node) -> Bool {
   node.queued = false
-  self.waker = Some(node)
+  if self.causes is Some(causes) {
+    causes.start(node)
+  }
   // `settle`, not `execute`: an effect woken only because something upstream of a `Memo` changed
   // still has to pull that memo, and skips its body entirely when the memo landed on the same
   // value.
@@ -362,75 +352,12 @@ fn Graph::run_queued(self : Graph, node : Node) -> Bool {
 }
 
 ///|
-/// How many rounds a flush takes before it is watched for a circle. It is looked at again each time
-/// the number has doubled.
-let circle_rounds : Int32 = 64
-
-///|
-/// Finds the effects that keep this flush going, from who woke whom since the last look (`wakers`).
-///
-/// A count of runs cannot tell: an effect that only reads the end of a long chain runs as often as
-/// one that wakes itself. So each waiting effect is followed back to its waker, and to the waker of
-/// that. Where such a path ends, a chain that has an end is still at work, and there is nothing to
-/// say yet. When every path comes back to where it was, nothing but circles is left, and one effect
-/// of each is not woken again. A path of effects made since the last look (`born`) that is as long
-/// as `circle_rounds` is the same mistake with a new effect in every round.
-///
-/// A flush that never ends is found at the latest when the rounds between two looks outnumber the
-/// effects.
-fn Graph::find_circles(self : Graph, born : Int32) -> Unit {
-  guard self.wakers is Some(wakers) else { return }
-  let seen : Map[Int32, Int32] = Map([])
-  let circles = []
-  let replaced = []
-  for path, start in self.pending {
-    let mut node = start
-    let mut fresh = 0
-    while seen.get(node.id) is None {
-      seen[node.id] = path
-      if node.id >= born {
-        fresh += 1
-      }
-      guard fresh < circle_rounds else {
-        replaced.push(start)
-        break
-      }
-      guard wakers.get(node.id) is Some(waker) else { return }
-      node = waker
-    } nobreak {
-      if seen.get(node.id) == Some(path) {
-        circles.push(node)
-      }
-    }
-  }
-  // The write that would close the circle finds the mark, so the fault is reported in that line.
-  for node in circles {
-    node.circling = self.flushes
-  }
-  for node in replaced {
-    self.dequeue(node)
-    self.stop(node)
-  }
-}
-
-///|
-fn Graph::stop(self : Graph, node : Node) -> Unit {
-  node.state = Dirty
-  self.stopped.push(node)
-  self.report(Fault::new(EffectNeverEnds, detail=node.id.to_uint64()))
-}
-
-///|
 fn Graph::enqueue(self : Graph, node : Node) -> Unit {
   if node.disposed || node.queued {
     return
   }
-  if self.flushing && node.circling == self.flushes {
-    self.stop(node)
+  if self.causes is Some(causes) && !causes.wakes(self, node) {
     return
-  }
-  if self.wakers is Some(wakers) && self.waker is Some(waker) {
-    wakers[node.id] = waker
   }
   node.queued = true
   self.pending.push(node)

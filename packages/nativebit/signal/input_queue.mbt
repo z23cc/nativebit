@@ -10,10 +10,7 @@
 /// Returns `false` with `input` queued.
 fn SceneDriver::begin_consume(self : SceneDriver, input : PendingInput) -> Bool {
   self.wake()
-  guard self.pending_input.is_empty() &&
-    !self.consuming &&
-    !self.in_frame &&
-    !self.graph.is_busy() else {
+  guard self.pending_input.is_empty() && self.can_consume() else {
     self.pending_input.push(input)
     return false
   }
@@ -22,6 +19,11 @@ fn SceneDriver::begin_consume(self : SceneDriver, input : PendingInput) -> Bool 
   self.consuming = true
   self.settle(true)
   true
+}
+
+///|
+fn SceneDriver::can_consume(self : SceneDriver) -> Bool {
+  !self.consuming && !self.in_frame && !self.unmatched && !self.graph.is_busy()
 }
 
 ///|
@@ -37,9 +39,7 @@ fn SceneDriver::end_consume(self : SceneDriver) -> Unit {
 /// `turn_rounds` such items the rest waits for the next step, which the driver asks for
 /// (`needs_frame`).
 fn SceneDriver::drain_input(self : SceneDriver) -> Unit {
-  guard !self.consuming && !self.in_frame && !self.graph.is_busy() else {
-    return
-  }
+  guard self.can_consume() else { return }
   self.consuming = true
   for _ in 0..<(self.pending_input.length() + turn_rounds) {
     guard !self.pending_input.is_empty() else { break }
@@ -77,7 +77,7 @@ fn SceneDriver::apply_input(self : SceneDriver, input : PendingInput) -> Unit {
 /// Makes every write so far visible before the next input reads anything: effects, then each
 /// installed stage (the layer commit and its lifecycle work, the cursor reveals, the pointer
 /// session's check). When it returns the tree is settled and input may be dispatched: a turn
-/// always ends (`Graph::find_circles`, `turn_rounds`). Without an installed stage, a list cursor or a
+/// always ends (`Causes`, `turn_rounds`). Without an installed stage, a list cursor or a
 /// drag or wheel binding this does nothing, so such a driver behaves exactly as before.
 ///
 /// Returns at once inside a frame, which runs stages of its own. `lifecycle` is `false` only

@@ -202,6 +202,9 @@ pub fn Scope::effect(self : Scope, body : () -> Unit) -> Unit {
   let node = Node::new(self.graph, is_effect=true, disposed=false)
   node.run = body
   self.nodes.push(node)
+  if self.graph.causes is Some(causes) {
+    causes.born(self.graph, node)
+  }
   node.execute()
   self.graph.effect_runs = self.graph.effect_runs + 1
 }

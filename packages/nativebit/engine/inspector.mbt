@@ -220,19 +220,21 @@ fn Scene::collect_inspector_nodes_walk(
 
 ///|
 pub fn Scene::is_mutated_since_accept(self : Scene) -> Bool {
-  self.mutated_since_accept
+  self.mutated_since_accept || self.mutated_before
 }
 
 ///|
 /// Runs `act` and says whether it changed the tree or its keymap. `mark_dirty` alone changes neither.
+/// What `act` reads of the scene is as stale as it was.
 pub fn Scene::changes_in(self : Scene, act : () -> Unit) -> Bool {
-  let mutated = self.mutated_since_accept
   let keymap_dirty = self.keymap_dirty
+  self.mutated_before = self.is_mutated_since_accept()
   self.mutated_since_accept = false
   self.keymap_dirty = false
   act()
   let changed = self.mutated_since_accept || self.keymap_dirty
-  self.mutated_since_accept = self.mutated_since_accept || mutated
+  self.mutated_since_accept = self.is_mutated_since_accept()
+  self.mutated_before = false
   self.keymap_dirty = self.keymap_dirty || keymap_dirty
   changed
 }
@@ -335,7 +337,7 @@ pub fn Scene::capture_inspector_report(
   (
     {
       accepted_frame_id: self.accepted_frame_id,
-      stale: stale || self.mutated_since_accept,
+      stale: stale || self.is_mutated_since_accept(),
       negotiated_caps,
       node_count: nodes.length(),
       hit_count: self.accepted_hits.length(),

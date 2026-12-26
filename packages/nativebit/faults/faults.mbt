@@ -31,12 +31,12 @@ pub fn explain(code : @signal.FaultCode) -> Explanation {
       )
     FrameInsideFrame =>
       (
-        "A frame was asked for inside a frame. The inner one did nothing.", "`frame`, `flush` or `step` was called from a frame hook or from `submit`.",
+        "A frame was asked for inside a frame. The inner one did nothing.", "`frame` or `frame_ext` was called from an effect, a frame hook or `submit`.",
         "Ask for the frame after the outer call has returned. A signal write is enough to make the window draw again.",
       )
     ChangedInSubmit =>
       (
-        "The tree was changed while the window was taking a frame. The frame counts as refused, because it no longer shows what a click would hit.",
+        "The tree was changed while the window was taking a frame. The frame counts as refused and input waits for the next one, because it no longer shows what a click would hit.",
         "`submit` disposed a scope, added a node or a binding, or wrote to a node directly.",
         "Do it after the frame has returned, write a signal, or wrap it in `driver.invoke_app`, which waits for the end of the frame.",
       )

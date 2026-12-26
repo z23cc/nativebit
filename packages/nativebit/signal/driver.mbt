@@ -210,6 +210,9 @@ struct SceneDriver {
   /// From handing the packet over until its answer is applied: application code waits too
   /// (`invoke_app`), and the extension slot stays with the hook that staged the packet.
   mut submitting : Bool
+  /// The window took a packet whose tree `submit` had changed, so it shows what no click or key can
+  /// be resolved against: input waits for the next frame.
+  mut unmatched : Bool
   mut settling : Bool
   /// The input that waited for the answer lands: no lifecycle work, whoever settles.
   mut submit_replay : Bool
@@ -371,6 +374,7 @@ pub fn SceneDriver::new(
     framing: false,
     in_frame: false,
     submitting: false,
+    unmatched: false,
     settling: false,
     submit_replay: false,
     layers: None,
@@ -816,6 +820,8 @@ fn[X : FramePoints] SceneDriver::run_frame(
   match staged {
     Ended(outcome) => {
       self.in_frame = false
+      // No packet follows (the window is hidden, say), so there is nothing to wait for.
+      self.unmatched = false
       self.drain_input()
       outcome
     }
@@ -864,13 +870,19 @@ fn[X : FramePoints] SceneDriver::hand_over(
     self.ext = None
   }
   // The tree the answer is about is gone when `submit` changed it. Nobody may click, hear or type
-  // into what the window has not shown, so the frame counts as refused.
+  // into what the window has not shown, so the frame counts as refused. The window has taken it all
+  // the same: input waits until it shows a frame that counts, but not for a `submit` that changes
+  // every one.
   if changed {
     self.graph.report(Fault::new(ChangedInSubmit))
   }
   let res : @engine.SubmitResult = if changed && answer is Accepted {
+    self.unmatched = !self.unmatched
     NeedFull
   } else {
+    if answer is (Accepted | UnsupportedFeature) {
+      self.unmatched = false
+    }
     answer
   }
   let late = self.scene.dirty_flags() & packet_dirt

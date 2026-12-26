@@ -30,7 +30,7 @@ sc.effect(() => total.set(total.get() + price.get())) // 读了 total 又写 tot
 let total = sc.memo(() => items.get().fold(init=0, (sum, i) => sum + i.price))
 ```
 
-框架的处理：只停这一个副作用，直到它读的东西被别处改动。其他副作用照常运行到底。链条多长都不算错：两百个副作用一个接一个地写，会全部跑完。框架判断的是谁唤醒了谁，不是运行了多少次。
+框架的处理：只停这一个副作用，直到它读的东西被别处改动。其他副作用照常运行到底。链条多长都不算错：两百个副作用一个接一个地写，会全部跑完。框架看的不是运行了多少次，而是每次运行由谁引起：一个副作用引起自己 64 次，或者新建的副作用一代接一代换了 64 代，才算停不下来。
 
 ## NB0102
 
@@ -56,11 +56,11 @@ let total = sc.memo(() => items.get().fold(init=0, (sum, i) => sum + i.price))
 
 **`FrameInsideFrame`：在一帧里又要求一帧。**
 
-原因：在副作用、帧钩子或 `submit` 里调用了 `frame`、`frame_ext`、`flush` 或 `step`。
+原因：在副作用、帧钩子或 `submit` 里调用了 `frame` 或 `frame_ext`。
 
 改法：等外层调用返回后再要。通常不用自己要：写一个信号，窗口就会重绘。
 
-框架的处理：里面那次什么也不做，返回 `Unchanged`。
+框架的处理：里面那次什么也不做，返回 `Unchanged`。宿主的 `RuntimeHost::flush` 和 `SignalHost::step` 不报这个编号，它们用返回值拒绝：前者是 `Refused(ERR_REENTRANCY)`，后者是 `-1`。
 
 ## NB0105
 
@@ -72,4 +72,4 @@ let total = sc.memo(() => items.get().fold(init=0, (sum, i) => sum + i.price))
 
 改法：等这一帧返回后再改，或者写信号，或者包在 `driver.invoke_app(() => ...)` 里。后两种都会等到这一帧结束才生效，这一帧仍然算接受。
 
-框架的处理：这一帧算作被拒绝，返回 `Staged(NeedFull)`，下一帧画出改动。这样点击、快捷键和读屏软件找到的，始终是窗口上真正显示的东西。
+框架的处理：窗口就算回答 `Accepted`，这一帧也算作被拒绝，返回 `Staged(NeedFull)`；别的回答照原样返回。下一帧画出改动，输入等到那时再处理。这样点击、快捷键和读屏软件找到的，始终是窗口上真正显示的东西。

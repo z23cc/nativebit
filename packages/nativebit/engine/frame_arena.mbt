@@ -516,6 +516,8 @@ struct Scene {
   mut accepted_viewport_w_pt : Float
   mut accepted_viewport_h_pt : Float
   mut mutated_since_accept : Bool
+  // While `changes_in` runs: the scene had changed before it.
+  mut mutated_before : Bool
   // Viewport, font epoch, pointer capture, hover/focus & scroll inertia state
   mut root : StableId
   mut frame_id : UInt32
@@ -615,6 +617,7 @@ pub fn Scene::new() -> Scene {
     accepted_viewport_w_pt: 0.0,
     accepted_viewport_h_pt: 0.0,
     mutated_since_accept: true,
+    mutated_before: false,
     root: StableId::invalid(),
     frame_id: 0U,
     font_epoch: 1U,
@@ -660,7 +663,7 @@ pub fn Scene::next_frame_id(self : Scene) -> UInt32 {
 
 ///|
 pub fn Scene::is_stale_since_accept(self : Scene) -> Bool {
-  self.accepted_frame_id == 0U || self.mutated_since_accept
+  self.accepted_frame_id == 0U || self.is_mutated_since_accept()
 }
 
 ///|

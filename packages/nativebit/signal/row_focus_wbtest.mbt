@@ -36,6 +36,63 @@ test "inactive lists do not run row callbacks on frames or Tab" {
 }
 
 ///|
+test "a row that shows another record leaves the focus that left its list alone" {
+  for frames in 0..<=2 {
+    let driver = SceneDriver::new(Graph::new())
+    let root = driver.mount_layered_root(1UL).unwrap()
+    let scope = root.scope()
+    let list = NodeHandle::box(scope, driver.scene(), 2UL)
+    assert_true(root.append(list))
+    driver.scene().set_control_flags(list.id(), @engine.ctrl_focusable)
+    |> ignore
+    let row = NodeHandle::box(scope, driver.scene(), 3UL)
+    assert_true(list.append(row))
+    let record = scope.signal(100UL)
+    assert_true(driver.bind_record_key(row, () => Some(record.get())))
+    let layout = @engine.LayoutStyle::default()
+      .with_w(Pt(80.0))
+      .with_h(Pt(20.0))
+    let inside = driver
+      .mount_text_field(scope, row, 4UL, TextBuffer::new(scope), layout~)
+      .unwrap()
+    let outside = driver
+      .mount_text_field(scope, root, 5UL, TextBuffer::new(scope), layout~)
+      .unwrap()
+    let mut shown = true
+    driver.follow_row(
+      list,
+      () => {
+        if driver.scene().focused_child(list.id()) is Some(_) {
+          0
+        } else {
+          -1
+        }
+      },
+      i => if i == 0 && shown { Some(row.id()) } else { None },
+      () => 1,
+      _ => (),
+      () => false,
+    )
+    let frame = () => {
+      driver.frame(@engine.DeterministicMetricsShaper::new()) |> ignore
+    }
+    frame()
+    assert_true(driver.focus_id(inside.id()))
+    frame()
+    assert_true(driver.focus_id(outside.id()))
+    shown = false
+    for _ in 0..<frames {
+      frame()
+    }
+    shown = true
+    record.set(200UL)
+    frame()
+    frame()
+    assert_eq(driver.scene().focused_id(), outside.id())
+  }
+}
+
+///|
 test "a row that shows another record sends the focus to the list, unless the user moved on" {
   for layered in [false, true] {
     for moves in [false, true] {

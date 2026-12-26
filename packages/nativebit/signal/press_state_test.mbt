@@ -234,6 +234,36 @@ test "a modal that opens between press and release takes the press away" {
 }
 
 ///|
+test "Tab and Space in one batch run the button they reach, and neither reaches past a modal" {
+  let f = press_fixture()
+  let d = f.d
+  let main = d.root().unwrap()
+  let mut native = 0
+  // Mounted since the last frame.
+  let fresh = box_at(d, 0x27UL, main)
+  d.scene().set_control_flags(fresh.id(), @engine.ctrl_focusable) |> ignore
+  assert_true(d.on_action(fresh, () => native += 1))
+  let tab = () => d.push_key(@signal.KeyInput::key(@engine.vk_tab)) |> ignore
+  let space = () => {
+    d.push_key(@signal.KeyInput::key(@engine.vk_space)) |> ignore
+  }
+  tab()
+  space()
+  assert_eq(invoked(d), [10])
+  tab()
+  assert_eq(d.scene().focused_id(), fresh.id())
+  space()
+  assert_eq(native, 1)
+  assert_true(lframe(d) is Staged(Accepted))
+  assert_true(d.focus_id(f.main_btn.id()))
+  d.invoke_app(() => f.open.set(true))
+  tab()
+  space()
+  assert_eq(native, 1)
+  assert_eq(invoked(d), [])
+}
+
+///|
 test "an unpublished modal keeps text and IME from the page" {
   let f = press_fixture()
   let d = f.d

@@ -932,6 +932,9 @@ fn[X : FramePoints] SceneDriver::stage_frame(
   let prior_stage = turn_stage(App)
   defer turn_stage(prior_stage) |> ignore
   guard self.has_live_root() else { return Ended(NoRoot) }
+  // What ran while the input settled counts as work of the frame, but asks for a packet only by
+  // what it left dirty.
+  let settled_runs = self.effect_runs_in_frame
   // Direction is outermost: it asks for the edges of source text, which the projection answers.
   let shaper = self.layout_port(
     match self.project_text {
@@ -979,16 +982,17 @@ fn[X : FramePoints] SceneDriver::stage_frame(
       work.after_layout(self.scene)
     }
     // How the pass ends short of encoding, `None` when it encodes.
-    let mut early : FrameOutcome? = None
-    if !self.converge(shaper, points, turn) {
-      early = Some(NoRoot)
-    } else if self.scroll_hook is Some(h) && (h.sync)(shaper) {
-      // The readers of a scroll hear of it once per frame. What they wrote comes to rest like the
-      // frame before it.
-      turn.changed = true
-      if !self.converge(shaper, points, turn) {
-        early = Some(NoRoot)
+    let mut early : FrameOutcome? = for reads = 0; ; reads = reads + 1 {
+      guard self.converge(shaper, points, turn) else { break Some(NoRoot) }
+      // The readers of a scroll hear of it once per frame, and what they wrote comes to rest like
+      // the frame before it. They hear once more when that scrolled a row it had only just built.
+      guard reads < 2 &&
+        self.scroll_hook is Some(h) &&
+        (reads == 0 || (h.strayed)()) &&
+        (h.sync)(shaper) else {
+        break None
       }
+      turn.changed = true
     }
     if early is None {
       if self.code is Some(h) {
@@ -1017,7 +1021,7 @@ fn[X : FramePoints] SceneDriver::stage_frame(
       let settled_dirty = self.scene.dirty_flags() & self.restage_mask()
       self.scene.clear_dirty(@engine.dirty_view)
       if self.staged > 0 &&
-        self.effect_runs_in_frame == 0 &&
+        self.effect_runs_in_frame == settled_runs &&
         !(self.layer_ctl is Some(ctl) && ctl.pending()) &&
         !auto_reveal &&
         self.staged_actions_rev == self.live_actions_rev &&

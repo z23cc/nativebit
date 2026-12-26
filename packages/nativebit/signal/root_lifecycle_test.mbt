@@ -397,6 +397,93 @@ test "roots that change in AnchorLost share one budget of eight a frame" {
 }
 
 ///|
+test "a layer that opens for the size of a node is in the frame that shows the size" {
+  let (d, main) = layered()
+  let s = d.root_scope()
+  let node = @signal.NodeHandle::box(s, d.scene(), 0x40UL)
+  main.append(node) |> ignore
+  let width = s.signal((50.0 : Float))
+  node.bind_layout(() => {
+    @engine.LayoutStyle::default().with_w(Pt(width.get())).with_h(Pt(20.0))
+  })
+  let size = d.watch_layout(node)
+  assert_true(
+    d.show_layer(s, () => size().w > 60.0, @signal.LayerSpec::new(0xA00UL), (
+      s,
+      mount,
+    ) => lbtn(d, s, mount, 0xA01UL, 1) |> ignore),
+  )
+  for w in ([50.0, 90.0, 50.0] : Array[Float]) {
+    width.set(w)
+    assert_true(lframe(d) is Staged(Accepted))
+    assert_eq(d.scene().find_by_key(0xA01UL).is_present(), w > 60.0)
+    assert_false(d.needs_frame())
+  }
+}
+
+///|
+test "what handlers of a layout change over and over is laid out in one frame, up to a bound" {
+  for changes in [6, 1000] {
+    let (d, main) = layered()
+    let s = d.root_scope()
+    let node = @signal.NodeHandle::box(s, d.scene(), 0x40UL)
+    main.append(node) |> ignore
+    let mut left = 0
+    assert_true(
+      d.on_layout(node, _ => {
+        guard left > 0 else { return false }
+        left -= 1
+        d
+        .scene()
+        .set_layout(
+          node.id(),
+          @engine.LayoutStyle::default()
+          .with_w(Pt(Float::from_int(10 + left)))
+          .with_h(Pt(20.0)),
+        )
+        |> ignore
+        true
+      }),
+    )
+    assert_true(lframe(d) is Staged(Accepted))
+    left = changes
+    d
+    .scene()
+    .set_layout(
+      node.id(),
+      @engine.LayoutStyle::default().with_w(Pt(5.0)).with_h(Pt(20.0)),
+    )
+    |> ignore
+    assert_true(lframe(d) is Staged(Accepted))
+    if changes == 6 {
+      assert_eq(d.scene().abs_rect(node.id()).unwrap().w, 10.0)
+      assert_false(d.needs_frame())
+    } else {
+      assert_true(left > 900)
+      assert_true(d.needs_frame())
+    }
+  }
+}
+
+///|
+test "an effect that changes nothing on screen asks for no packet" {
+  let (d, _) = layered()
+  let n = d.root_scope().signal(0)
+  let mut runs = 0
+  d
+  .root_scope()
+  .effect(() => {
+    n.get() |> ignore
+    runs += 1
+  })
+  assert_true(lframe(d) is Staged(Accepted))
+  runs = 0
+  n.set(1)
+  assert_true(lframe(d) is Unchanged)
+  assert_eq((runs, d.effect_runs_in_frame()), (1, 1))
+}
+
+///|
 test "what an AnchorLost callback resizes is followed in the frame that shows it" {
   let (d, main) = layered()
   let s = d.root_scope()

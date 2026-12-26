@@ -20,6 +20,8 @@ priv struct ScrollHook {
   mut echoes : Int32
   /// Reads the offsets and runs what follows them; whether one had changed.
   sync : (&@engine.TextLayoutPort) -> Bool
+  /// Whether something moved a node after `sync` was done with it.
+  strayed : () -> Bool
   /// A wheel or trackpad event moved a node.
   wheeled : () -> Unit
 }
@@ -250,6 +252,11 @@ pub fn SceneDriver::watch_scroll(
         groups: Map([]),
         echoes: 0,
         sync: shaper => hook is Some(h) && h.follow(self, shaper),
+        strayed: () => {
+          readers
+          .iter()
+          .any(s => self.scene.scroll_offset_d(s.node.id()) != s.left)
+        },
         wheeled: () => {
           let id = self.scene.last_scrolled()
           for s in readers {

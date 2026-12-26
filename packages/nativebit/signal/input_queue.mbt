@@ -194,6 +194,8 @@ priv struct FrameTurn {
   /// Placements left. Placing lays out a layer that has to fit the window, and what follows that
   /// layout can keep changing it.
   mut places : Int32
+  /// Rounds left that only a layout asks for, which a handler of the last one made necessary.
+  mut layouts : Int32
   /// The layout that was observed last, by `layout_runs`.
   mut seen : Int32
   /// Whether an observer had the frame laid out again.
@@ -202,7 +204,7 @@ priv struct FrameTurn {
 
 ///|
 fn FrameTurn::new() -> FrameTurn {
-  { lost: 8, reads: 0, places: 9, seen: -1, changed: false, }
+  { lost: 8, reads: 0, places: 9, layouts: 8, seen: -1, changed: false, }
 }
 
 ///|
@@ -210,6 +212,7 @@ fn FrameTurn::new() -> FrameTurn {
 fn FrameTurn::next_pass(self : FrameTurn) -> Unit {
   self.reads = 0
   self.places = 9
+  self.layouts = 8
   self.seen = -1
   self.changed = false
 }
@@ -243,8 +246,7 @@ fn[X : FramePoints] SceneDriver::converge(
       turn.seen = -1
       continue
     }
-    if (self.commit_lost_composition() || self.graph.pending_effects() > 0) &&
-      calm {
+    if (self.commit_lost_composition() || self.owes_commit()) && calm {
       continue
     }
     // The IME owner moves only once nothing before it is left to settle, so it moves once per
@@ -252,7 +254,13 @@ fn[X : FramePoints] SceneDriver::converge(
     let owner_moved = self.sync_ime_owner()
     guard self.layer_ctl is Some(ctl) else { return false }
     ctl.sync_tooltip()
-    if (owner_moved || self.graph.pending_effects() > 0) && calm {
+    if (owner_moved || self.owes_commit()) && calm {
+      continue
+    }
+    // An `on_layout` handler has changed the tree again. One that always does leaves the layout to
+    // the next frame.
+    if turn.layouts > 0 && self.scene.needs_layout() && calm {
+      turn.layouts -= 1
       continue
     }
     guard turn.places > 0 && (self.scene.dirty_flags() & moved) != 0U else {
@@ -270,6 +278,13 @@ fn[X : FramePoints] SceneDriver::converge(
     self.stop_turn()
   }
   self.has_live_root()
+}
+
+///|
+/// Whether a step of the frame left an effect to run or a layer to commit. An observer of the layout
+/// runs its effects itself, and those may have opened or closed a layer.
+fn SceneDriver::owes_commit(self : SceneDriver) -> Bool {
+  self.graph.pending_effects() > 0 || (self.layer_ctl is Some(ctl) && ctl.dirty)
 }
 
 ///|

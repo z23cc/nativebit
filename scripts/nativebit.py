@@ -208,7 +208,7 @@ def check(work: Path, project: Path) -> None:
     )
     if (project / "desktop/desktop_wbtest.mbt").is_file():
         subprocess.run(
-            ["moon", "test", "--frozen", "--target", "native", project / "desktop"],
+            ["moon", "test", "--frozen", "--deny-warn", "--target", "native", project / "desktop"],
             cwd=work,
             check=True,
         )

@@ -14,5 +14,4 @@ options(
 
 import {
   "z23cc/nativebit/engine",
-  "z23cc/nativebit" @nb,
 } for "wbtest"

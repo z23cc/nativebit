@@ -105,6 +105,12 @@ class ExplorerTests(unittest.TestCase):
         self.new_project()
         self.consumer.invoke("check")
 
+    def test_check_rejects_unused_desktop_test_import(self):
+        self.new_project()
+        with (self.project / "desktop/moon.pkg").open("a", encoding="utf-8") as manifest:
+            manifest.write('\nimport { "moonbitlang/core/queue" } for "wbtest"\n')
+        self.consumer.invoke("check", ok=False)
+
     def test_open_rejects_invalid_invocations(self):
         result = self.consumer.invoke(
             "new", "--template", "explorer", "--open", "文档 示例.txt", ok=False

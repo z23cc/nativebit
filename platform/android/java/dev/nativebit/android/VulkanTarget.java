@@ -60,22 +60,28 @@ public final class VulkanTarget implements WindowHost.ChildTarget {
     }
 
     public void release() {
-        if (renderer != 0) destroy(renderer);
+        int status = renderer == 0 ? OK : destroy(renderer);
         if (surface != null) surface.release();
         if (child != null) child.release();
         Log.i(TAG, "released");
+        if (status == DEVICE_LOST) throw new IllegalStateException("Vulkan device lost");
+        if (status != OK) throw new IllegalStateException("Vulkan retirement failed");
     }
 
-    private boolean recover() {
-        if (recovered) return false;
+    private int recover(int code) {
+        if (code != SURFACE_LOST || recovered) return code;
         recovered = true;
-        destroy(renderer);
+        int status = destroy(renderer);
         renderer = 0;
-        return true;
+        return status == OK ? REBUILD : DEVICE_LOST;
     }
 
     public Readiness prepare(Geometry g) {
-        if (renderer == 0) renderer = create(surface);
+        if (renderer == 0) {
+            long handle = create(surface);
+            if (handle == -1) throw new IllegalStateException("Vulkan device lost");
+            renderer = handle;
+        }
         if (renderer == 0) return Readiness.FATAL;
         long now = SystemClock.elapsedRealtime();
         // Count consecutive attempts only. A paused or idle window has no GPU deadline.
@@ -83,13 +89,12 @@ public final class VulkanTarget implements WindowHost.ChildTarget {
         previousPoll = now;
         if (stalledSince != 0 && now - stalledSince >= 10_000)
             throw new IllegalStateException("Vulkan stalled");
-        int code = poll(renderer, g.width(), g.height(), g.rotation());
+        int code = recover(poll(renderer, g.width(), g.height(), g.rotation()));
         if (code == BUSY || code == REBUILD || code == SURFACE_LOST) stalled();
         return switch (code) {
             case OK -> Readiness.READY;
             case BUSY -> Readiness.BUSY;
             case REBUILD -> Readiness.REBUILD;
-            case SURFACE_LOST -> recover() ? Readiness.REBUILD : Readiness.FATAL;
             case DEVICE_LOST -> throw new IllegalStateException("Vulkan device lost");
             default -> Readiness.FATAL;
         };
@@ -103,7 +108,7 @@ public final class VulkanTarget implements WindowHost.ChildTarget {
 
     public Status present(long id, Geometry g, long packet, BooleanSupplier current) {
         if (!current.getAsBoolean()) return Status.RETRY;
-        int code = draw(renderer, packet);
+        int code = recover(draw(renderer, packet));
         if (code == BUSY || code == REBUILD || code == SURFACE_LOST) stalled();
         recheck = code == SUBOPTIMAL && !suboptimal;
         suboptimal = code == SUBOPTIMAL;
@@ -113,9 +118,8 @@ public final class VulkanTarget implements WindowHost.ChildTarget {
                 stalledSince = 0;
                 yield Status.ACCEPTED;
             }
-            case BUSY -> Status.RETRY;
+            case BUSY -> Status.DEFERRED;
             case REBUILD -> Status.REBUILD;
-            case SURFACE_LOST -> recover() ? Status.REBUILD : Status.FATAL;
             case DEVICE_LOST -> Status.DEVICE_LOST;
             default -> Status.FATAL;
         };
@@ -124,5 +128,5 @@ public final class VulkanTarget implements WindowHost.ChildTarget {
     private static native long create(Surface surface);
     private static native int poll(long renderer, int width, int height, int rotation);
     private static native int draw(long renderer, long packet);
-    private static native void destroy(long renderer);
+    private static native int destroy(long renderer);
 }

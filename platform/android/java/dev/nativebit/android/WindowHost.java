@@ -205,7 +205,18 @@ public final class WindowHost {
         deactivate();
         if (face != null) {
             face.retire();
-            if (face.target instanceof ChildTarget child) loop.runtime(child::release);
+            if (face.target instanceof ChildTarget child) {
+                // Cleanup must run even after a worker fault. A loss first observed here
+                // must stop a replacement window before it can publish input.
+                loop.runtime(() -> {
+                    try {
+                        child.release();
+                    } catch (RuntimeException error) {
+                        workerFault = true;
+                        loop.main(() -> fail("Window retirement failed: " + error));
+                    }
+                });
+            }
         }
         face = null;
         geometry = null;

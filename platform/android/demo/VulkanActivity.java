@@ -28,7 +28,7 @@ public final class VulkanActivity extends NativeBitActivity {
             case KeyEvent.KEYCODE_F -> finish();
             case KeyEvent.KEYCODE_SPACE -> Log.i(TAG, "input=" + acceptsInput());
             default -> {
-                if (code < KeyEvent.KEYCODE_0 || code > KeyEvent.KEYCODE_7)
+                if (code < KeyEvent.KEYCODE_0 || code > KeyEvent.KEYCODE_9 || code == KeyEvent.KEYCODE_8)
                     return super.onKeyUp(code, event);
                 ((Model) windowRuntime()).command.set(code - KeyEvent.KEYCODE_0);
                 requestFrame();
@@ -59,6 +59,7 @@ public final class VulkanActivity extends NativeBitActivity {
             if (!visible) return new Result(Status.NO_WORK, -1);
             int probe = command.getAndSet(0);
             Status status = submit.present(probe);
+            if (status == Status.DEFERRED && probe != 0) command.compareAndSet(0, probe);
             if (status == Status.ACCEPTED) remaining--;
             if (remaining == 23 || remaining <= 0 || probe != 0 || status != Status.ACCEPTED)
                 Log.i(TAG, "generation=" + generation + " probe=" + probe + " status=" + status

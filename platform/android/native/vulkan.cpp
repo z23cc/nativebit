@@ -18,8 +18,17 @@
 
 namespace nb {
 namespace {
-enum Outcome { Ok, Busy, Rebuild, SurfaceLost, DeviceLost, Fatal };
+enum Outcome { Ok, Busy, Rebuild, SurfaceLost, DeviceLost, Fatal, Suboptimal };
 using Clock = std::chrono::steady_clock;
+
+// A failed Vulkan constructor may write an undefined value to its output.
+template<class Handle, class Create, class... Args>
+VkResult createOwned(Handle &owner, Create create, Args... args) {
+  Handle value{};
+  VkResult status = create(args..., nullptr, &value);
+  if (status == VK_SUCCESS) owner = value;
+  return status;
+}
 
 struct Slot {
   VkCommandPool pool{};
@@ -54,6 +63,9 @@ struct Renderer {
   bool outdated{}, lost{}, failed{}, inspect = true;
   int rotation = -1;
   unsigned frames{}, suboptimal{}, builds{};
+#ifdef NB_VULKAN_PROBE
+  bool loseOnRelease{};
+#endif
 
   Outcome error(VkResult r, const char *op) {
     __android_log_print(ANDROID_LOG_ERROR, "NativeBitVk", "%s result=%d", op, r);
@@ -76,10 +88,10 @@ struct Renderer {
     info.pApplicationInfo = &app;
     info.enabledExtensionCount = 2;
     info.ppEnabledExtensionNames = extensions;
-    CHECK(vkCreateInstance(&info, nullptr, &instance));
+    CHECK(createOwned(instance, vkCreateInstance, &info));
     VkAndroidSurfaceCreateInfoKHR android{VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR};
     android.window = window;
-    CHECK(vkCreateAndroidSurfaceKHR(instance, &android, nullptr, &surface));
+    CHECK(createOwned(surface, vkCreateAndroidSurfaceKHR, instance, &android));
     uint32_t count = 0;
     CHECK(vkEnumeratePhysicalDevices(instance, &count, nullptr));
     std::vector<VkPhysicalDevice> devices(count);
@@ -114,17 +126,17 @@ struct Renderer {
     di.pQueueCreateInfos = &q;
     di.enabledExtensionCount = 1;
     di.ppEnabledExtensionNames = &swap;
-    CHECK(vkCreateDevice(gpu, &di, nullptr, &device));
+    CHECK(createOwned(device, vkCreateDevice, gpu, &di));
     vkGetDeviceQueue(device, family, 0, &queue);
     VkFenceCreateInfo fence{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     VkSemaphoreCreateInfo sem{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     VkCommandPoolCreateInfo pool{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     pool.queueFamilyIndex = family;
     for (auto &s : slots) {
-      CHECK(vkCreateFence(device, &fence, nullptr, &s.rendered));
-      CHECK(vkCreateFence(device, &fence, nullptr, &s.acquired));
-      CHECK(vkCreateSemaphore(device, &sem, nullptr, &s.available));
-      CHECK(vkCreateCommandPool(device, &pool, nullptr, &s.pool));
+      CHECK(createOwned(s.rendered, vkCreateFence, device, &fence));
+      CHECK(createOwned(s.acquired, vkCreateFence, device, &fence));
+      CHECK(createOwned(s.available, vkCreateSemaphore, device, &sem));
+      CHECK(createOwned(s.pool, vkCreateCommandPool, device, &pool));
       VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
       alloc.commandPool = s.pool;
       alloc.commandBufferCount = 1;
@@ -136,14 +148,21 @@ struct Renderer {
 
   // Android queues a release operation on present. This retirement rule is Android-only.
   Outcome drain() {
-    if (lost) return DeviceLost;
+    // Device loss on present does not retire prior submissions. Even a lost
+    // device must return from indefinite waits. Only these two results retire work.
+    auto waited = [this](VkResult r) {
+      if (r == VK_ERROR_DEVICE_LOST) lost = true;
+      return r == VK_SUCCESS || r == VK_ERROR_DEVICE_LOST;
+    };
     for (auto &s : slots) {
       // Acquire can signal independently of the queue even when submit failed.
-      if (s.acquiring) CHECK(vkWaitForFences(device, 1, &s.acquired, VK_TRUE, UINT64_MAX));
-      if (s.submitted) CHECK(vkWaitForFences(device, 1, &s.rendered, VK_TRUE, UINT64_MAX));
+      if (s.acquiring && !waited(vkWaitForFences(device, 1, &s.acquired, VK_TRUE, UINT64_MAX)))
+        return Fatal;
+      if (s.submitted && !waited(vkWaitForFences(device, 1, &s.rendered, VK_TRUE, UINT64_MAX)))
+        return Fatal;
     }
-    CHECK(vkQueueWaitIdle(queue));
-    return Ok;
+    if (!waited(vkQueueWaitIdle(queue))) return Fatal;
+    return lost ? DeviceLost : Ok;
   }
 
   void clearImages() {
@@ -157,9 +176,16 @@ struct Renderer {
     pass = VK_NULL_HANDLE;
   }
 
-  ~Renderer() {
+  Outcome close() {
     if (device) {
-      if (chain) drain();
+      if (chain && drain() == Fatal) {
+        // No proof of completion. Quarantine the handles until process exit.
+        LOG("retirement failed, retaining Vulkan objects");
+        return Fatal;
+      }
+#ifdef NB_VULKAN_PROBE
+      if (loseOnRelease) lost = true;
+#endif
       clearImages();
       vkDestroySwapchainKHR(device, chain, nullptr);
       for (auto &s : slots) {
@@ -173,6 +199,7 @@ struct Renderer {
     if (surface) vkDestroySurfaceKHR(instance, surface, nullptr);
     if (instance) vkDestroyInstance(instance, nullptr);
     LOG("closed frames=%u suboptimal=%u builds=%u", frames, suboptimal, builds);
+    return lost ? DeviceLost : Ok;
   }
 
   Outcome rebuild(VkSurfaceCapabilitiesKHR caps, VkFormat selected, int w, int h) {
@@ -245,7 +272,7 @@ struct Renderer {
     rp.pAttachments = &color;
     rp.pSubpasses = &subpass;
     rp.pDependencies = &dep;
-    CHECK(vkCreateRenderPass(device, &rp, nullptr, &pass));
+    CHECK(createOwned(pass, vkCreateRenderPass, device, &rp));
     uint32_t count = 0;
     CHECK(vkGetSwapchainImagesKHR(device, chain, &count, nullptr));
     std::vector<VkImage> raw(count);
@@ -258,7 +285,7 @@ struct Renderer {
       view.viewType = VK_IMAGE_VIEW_TYPE_2D;
       view.format = format;
       view.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-      CHECK(vkCreateImageView(device, &view, nullptr, &i.view));
+      CHECK(createOwned(i.view, vkCreateImageView, device, &view));
       VkFramebufferCreateInfo fb{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
       fb.renderPass = pass;
       fb.attachmentCount = 1;
@@ -266,9 +293,9 @@ struct Renderer {
       fb.width = extent.width;
       fb.height = extent.height;
       fb.layers = 1;
-      CHECK(vkCreateFramebuffer(device, &fb, nullptr, &i.framebuffer));
+      CHECK(createOwned(i.framebuffer, vkCreateFramebuffer, device, &fb));
       VkSemaphoreCreateInfo sem{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-      CHECK(vkCreateSemaphore(device, &sem, nullptr, &i.done));
+      CHECK(createOwned(i.done, vkCreateSemaphore, device, &sem));
     }
     auto us = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start).count();
     LOG("build=%u size=%dx%d extent=%ux%u turns=%u images=%u us=%lld",
@@ -379,8 +406,6 @@ struct Renderer {
     CHECK(vkResetFences(device, 1, &s.rendered));
 #ifdef NB_VULKAN_PROBE
     if (packet == 5) return error(VK_ERROR_OUT_OF_DEVICE_MEMORY, "probe submit");
-    // Inject the status without making a healthy device skip its retirement waits.
-    if (packet == 6) { LOG("probe device lost"); return DeviceLost; }
 #endif
     CHECK(vkQueueSubmit(queue, 1, &submit, s.rendered));
     s.submitted = true;
@@ -396,6 +421,8 @@ struct Renderer {
     VkResult result = vkQueuePresentKHR(queue, &pi);
 #ifdef NB_VULKAN_PROBE
     if (packet == 7 && result == VK_SUCCESS) result = VK_ERROR_OUT_OF_DATE_KHR;
+    if (packet == 6 && result == VK_SUCCESS) result = VK_ERROR_DEVICE_LOST;
+    if (packet == 9 && result == VK_SUCCESS) loseOnRelease = true;
 #endif
     if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) return error(result, "present");
     ++frames;
@@ -411,28 +438,43 @@ struct Renderer {
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_dev_nativebit_android_VulkanTarget_create(JNIEnv *env, jclass, jobject surface) {
-  ANativeWindow *window = ANativeWindow_fromSurface(env, surface);
+  std::unique_ptr<ANativeWindow, decltype(&ANativeWindow_release)> window(
+      ANativeWindow_fromSurface(env, surface), ANativeWindow_release);
   if (!window) return 0;
-  auto renderer = std::make_unique<nb::Renderer>();
-  auto status = renderer->open(window);
-  ANativeWindow_release(window);
-  if (status != nb::Ok) return 0;
+  std::unique_ptr<nb::Renderer> renderer;
+  nb::Outcome status;
+  try {
+    renderer = std::make_unique<nb::Renderer>();
+    status = renderer->open(window.get());
+  } catch (const std::bad_alloc &) {
+    status = nb::Fatal;
+  }
+  if (status != nb::Ok) {
+    if (renderer) renderer->close();
+    return status == nb::DeviceLost ? -1 : 0;
+  }
   return reinterpret_cast<jlong>(renderer.release());
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_dev_nativebit_android_VulkanTarget_poll(JNIEnv *, jclass, jlong handle, jint w, jint h, jint rotation) {
-  return reinterpret_cast<nb::Renderer *>(handle)->poll(w, h, rotation);
+  auto *renderer = reinterpret_cast<nb::Renderer *>(handle);
+  try {
+    return renderer->poll(w, h, rotation);
+  } catch (const std::bad_alloc &) {
+    return renderer->error(VK_ERROR_OUT_OF_HOST_MEMORY, "poll");
+  }
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_dev_nativebit_android_VulkanTarget_draw(JNIEnv *, jclass, jlong handle, jlong packet) {
   auto *renderer = reinterpret_cast<nb::Renderer *>(handle);
   auto result = renderer->draw(packet);
-  return result == nb::Ok && renderer->inspect ? 6 : int(result);
+  return result == nb::Ok && renderer->inspect ? nb::Suboptimal : result;
 }
 
-extern "C" JNIEXPORT void JNICALL
+extern "C" JNIEXPORT jint JNICALL
 Java_dev_nativebit_android_VulkanTarget_destroy(JNIEnv *, jclass, jlong handle) {
-  delete reinterpret_cast<nb::Renderer *>(handle);
+  std::unique_ptr<nb::Renderer> renderer(reinterpret_cast<nb::Renderer *>(handle));
+  return renderer->close();
 }

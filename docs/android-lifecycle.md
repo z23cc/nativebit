@@ -67,7 +67,8 @@ GPU, commit and device family. Start the probe with
   build times separately. F closes the window.
 * 3 and 7 inject OUT_OF_DATE at acquire and after present. 4 injects SURFACE_LOST.
   Each must rebuild, expose and present again. 5 injects submit failure and 6 injects
-  DEVICE_LOST. Start a fresh Activity for each terminal test. Verify visible failure,
+  DEVICE_LOST after presentation. Press 9 then R to inject device loss during retirement.
+  Start a fresh Activity for each terminal test. Verify visible failure,
   input=false, release and shutdown. Fault commands use a test build define.
 * Uninstall the probe after testing. Keep both the A0.1 evidence check and the A2
   physical runs mandatory. This APK draws a diagnostic pattern only. DrawShape,

@@ -245,8 +245,7 @@ test "signal_min agent reports the preceding frame and commits the last one" {
 }
 
 ///|
-/// Signal resends the held packet and applies queued input once it settles.
-test "input in the frame after a Retry is drawn a frame later on Signal" {
+test "input after Retry is drawn on the next accepted frame on Signal" {
   let script =
     #|frame 1000000 accepted
     #|frame 2000000 retry
@@ -274,8 +273,8 @@ test "input in the frame after a Retry is drawn a frame later on Signal" {
   assert_eq(signal, [
     (Some(Accepted), 0, "Clicks: 0", false),
     (Some(Retry), 1, "Clicks: 1", true),
-    (Some(Accepted), 1, "Clicks: 1", false),
     (Some(Accepted), 2, "Clicks: 2", false),
+    (None, 2, "Clicks: 2", false),
     (None, 2, "Clicks: 2", false),
   ])
 }

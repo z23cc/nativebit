@@ -5,18 +5,13 @@ fn popover_motion_frame(
   result~ : @engine.SubmitResult = Accepted,
 ) -> Unit raise {
   f.driver.set_frame_time_ns(now)
-  let out = f.driver.begin_frame_ext(
-    480.0,
-    640.0,
-    1.0,
-    @nb.Color::rgb(0, 0, 0),
+  let out = f.driver.frame_ext(
     @engine.DeterministicMetricsShaper::new(),
+    viewport_w=480,
+    viewport_h=640,
+    submit=_ => result,
   )
-  if out is Staged(_) {
-    f.driver.on_submit_result_ext(result)
-  } else {
-    assert_true(out is Unchanged && result is Accepted)
-  }
+  assert_true(out == Staged(result) || (out is Unchanged && result is Accepted))
 }
 
 ///|
@@ -98,7 +93,8 @@ test "popover fade restores focus and drops hits immediately, reopening cancels 
   t += settle
   popover_motion_frame(f, t, result=Retry)
   assert_eq(done.val, 0)
-  f.driver.on_submit_result_ext(Accepted)
+  popover_motion_frame(f, t)
+  assert_eq(done.val, 0)
   t += tick
   popover_motion_frame(f, t)
   assert_eq(done.val, 1)

@@ -82,16 +82,14 @@ fn Fixture::tick(self : Fixture, count~ : Int32 = 1) -> Unit {
   for _ in 0..<count {
     self.now += 20UL
     self.driver.set_frame_time(self.now)
-    if self.driver.begin_frame_ext(
-        300.0,
-        200.0,
-        1.0,
-        @nb.Color::rgb(0, 0, 0),
+    ignore(
+      self.driver.frame_ext(
         @engine.DeterministicMetricsShaper::new(),
-      )
-      is Staged(_) {
-      self.driver.on_submit_result_ext(Accepted)
-    }
+        viewport_w=300,
+        viewport_h=200,
+        clear_color=@nb.Color::rgb(0, 0, 0),
+      ),
+    )
   }
 }
 

@@ -174,29 +174,33 @@ fn assert_line_edit_geometry(
       }
       Retried => {
         signal.scene().mark_dirty(@engine.dirty_paint)
-        assert_true(
-          signal.begin_frame(200.0, 200.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-          is Staged(_),
-        )
-        let pending_packet = signal.staged_packet()
         let accepted_caret = signal.ime_caret_rect()
-        let layout_before = signal.layout_runs()
-        signal.on_submit_result(Retry)
-        assert_eq(signal.push_key(write), Queued)
-        assert_eq(signal.push_key(route), Queued)
-        assert_eq(buffer.text(), seed)
-        assert_eq(signal.layout_runs(), layout_before)
-        assert_eq(signal.staged_packet(), pending_packet)
-        signal.on_submit_result(Accepted)
+        let mut layout_before = 0
+        let mut unchanged = false
+        let keys = []
+        assert_true(
+          signal.frame(shaper, submit=packet => {
+            layout_before = signal.layout_runs()
+            keys.push(signal.push_key(write))
+            keys.push(signal.push_key(route))
+            unchanged = buffer.text() == seed &&
+              signal.layout_runs() == layout_before &&
+              signal.staged_packet() == Some(packet)
+            Retry
+          })
+          is Staged(Retry),
+        )
+        assert_eq(keys, [Queued, Queued])
+        assert_true(unchanged)
         assert_eq(signal.layout_runs(), layout_before + 1)
-        assert_eq(signal.staged_packet(), pending_packet)
+        assert_true(signal.staged_packet() is None)
         assert_eq(signal.ime_caret_rect(), accepted_caret)
       }
     }
     let edit = buffer.state()
     assert_eq(edit.text, expected_text)
     assert_eq((edit.anchor, edit.focus), (expected_focus, expected_focus))
-    assert_true(signal.frame(shaper) is Staged(_))
+    assert_true(signal.frame(shaper) is Staged(Accepted))
     assert_eq(signal.ime_caret_rect().unwrap().0, expected_focus)
     assert_eq(signal.scene().text_of(field.id()).unwrap().0, expected_text)
     let caret_color = @engine.TextOverlayStyle::default().caret_color

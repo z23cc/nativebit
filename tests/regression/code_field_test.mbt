@@ -77,7 +77,7 @@ fn CodeFixture::new(
 
 ///|
 fn CodeFixture::frame(self : CodeFixture) -> Unit raise {
-  assert_true(self.driver.frame(self.shaper) is (Staged(_) | Unchanged))
+  assert_true(self.driver.frame(self.shaper) is (Staged(Accepted) | Unchanged))
 }
 
 ///|

@@ -11,7 +11,7 @@ fn multiline_gate(
   let shaper = @engine.DeterministicMetricsShaper::new()
   let forms = GateForms::new(seeds=[seed])
   let (host, _) = tsx_gate("Multiline", @engine.mod_meta, forms)
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   assert_eq(host.driver().push_key(@signal.KeyInput::key(@engine.vk_tab)), L4)
   (host, forms, shaper)
 }
@@ -24,8 +24,7 @@ fn multiline_frame(
   assert_eq(host.dispatch_pending(), 0)
   // A refused edit leaves nothing to stage.
   assert_true(
-    host.flush(shaper)
-    is (Frame(Staged(_), Some(Accepted)) | Frame(Unchanged, _)),
+    host.flush(shaper) is (Frame(Staged(Accepted)) | Frame(Unchanged)),
   )
 }
 
@@ -59,7 +58,7 @@ test "TSX multiline field keeps line breaks from the seed, a paste and a reload"
   assert_eq(forms.texts[0], "one\ntwo!a\nb")
   assert_eq(multiline_shown(host), "one\ntwo!a\nb")
   forms.texts[0] = "refresh\nline"
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   assert_eq(multiline_shown(host), "refresh\nline")
   assert_eq(multiline_text(host), "refresh\nline")
 }

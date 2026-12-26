@@ -149,22 +149,32 @@ test "root disposal ends ghosts without a subsequent mount or frame" {
 }
 
 ///|
-test "exit host loss waits for the packet and wrap_images consumes the old owner" {
+test "exit host loss after Retry releases the old owner on detach and wrap_images" {
   for wrap in [false, true] {
     let m = motion_fixture()
     let (sc, pixels) = fade_canvas(m, m.f.root)
     sc.dispose()
-    motion_frame(m, result=Retry)
+    let mut live = (0, 0)
+    assert_true(
+      motion_step(m, submit=_ => {
+        live = (pixels.live_count(), m.f.scene().live_node_count())
+        Retry
+      })
+      is Staged(Retry),
+    )
+    assert_eq(live, (1, 3))
+    assert_eq(pixels.live_count(), 1)
+    assert_eq(m.f.scene().live_node_count(), 3)
+    // The host returns its surfaces between steps, while its context is still alive.
     if wrap {
       assert_true(m.f.driver.wrap_images(_ => @engine.MockImagePort::new()))
     } else {
       m.f.driver.set_surface_host(None)
     }
-    assert_eq(pixels.live_count(), 1)
-    assert_eq(m.f.scene().live_node_count(), 3)
-    assert_true(m.f.driver.retire_in_flight())
     assert_eq(pixels.live_count(), 0)
     assert_eq(m.f.scene().live_node_count(), 2)
+    motion_frame(m)
+    assert_false(fade_packet(m).any(e => e is SurfaceQuad(_, _, _, _, _)))
   }
 }
 

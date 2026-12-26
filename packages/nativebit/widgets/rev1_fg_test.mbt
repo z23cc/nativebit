@@ -67,21 +67,7 @@ test "rev1 D03: Return preserves the held row key across a sort" {
 }
 
 ///|
-fn stage_slider_frame(f : Fx) -> Unit raise {
-  assert_true(
-    f.driver.begin_frame(
-      480.0,
-      640.0,
-      1.0,
-      @nb.Color::rgb(0, 0, 0),
-      @engine.DeterministicMetricsShaper::new(),
-    )
-    is Staged(_),
-  )
-}
-
-///|
-test "rev1 D05: slider disabled during Retry emits no updates on replay" {
+test "rev1 D05: slider disabled during submit emits no updates after Retry" {
   let f = fx()
   let enabled = f.scope.signal(true)
   let value = f.scope.signal(40.0)
@@ -105,12 +91,22 @@ test "rev1 D05: slider disabled during Retry emits no updates on replay" {
   let r = f.scene().abs_rect(node.id()).unwrap()
   let d = f.driver
   f.scene().mark_dirty(@engine.dirty_paint)
-  stage_slider_frame(f)
-  d.on_submit_result(Retry)
-  d.invoke_app(() => enabled.set(false))
-  d.push_pointer(r.x + 80, r.y + 5, Down)
-  d.push_pointer(r.x + 80, r.y + 5, Up)
-  d.on_submit_result(Accepted)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let mut during = false
+  assert_true(
+    d.frame(shaper, viewport_w=480, viewport_h=640, submit=_ => {
+      d.invoke_app(() => enabled.set(false))
+      d.push_pointer(r.x + 80, r.y + 5, Down)
+      d.push_pointer(r.x + 80, r.y + 5, Up)
+      during = enabled.peek() && updates.is_empty()
+      Retry
+    })
+    is Staged(Retry),
+  )
+  assert_true(during)
+  assert_false(enabled.peek())
+  assert_eq(d.pending_input(), 0)
+  assert_true(d.frame(shaper) is Staged(Accepted))
   assert_eq(updates, [])
 }
 
@@ -136,11 +132,21 @@ test "rev1 D06: slider uses the accepted midpoint after NeedFull" {
   assert_eq(control, 60.0)
   d.push_pointer(x, y, Cancel)
   pad.set(180.0)
-  stage_slider_frame(f)
-  assert_true(f.scene().abs_rect(slider.id()).unwrap().x > x)
-  d.push_pointer(x, y, Down)
-  d.push_pointer(x, y, Up)
-  d.on_submit_result(NeedFull)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let mut during = false
+  assert_true(
+    d.frame(shaper, viewport_w=480, viewport_h=640, submit=_ => {
+      d.push_pointer(x, y, Down)
+      d.push_pointer(x, y, Up)
+      during = f.scene().abs_rect(slider.id()).unwrap().x > x &&
+        commits.val.is_empty()
+      NeedFull
+    })
+    is Staged(NeedFull),
+  )
+  assert_true(during)
+  assert_eq(commits.val, [control])
+  assert_true(d.frame(shaper) is Staged(Accepted))
   assert_eq(commits.val, [control])
   assert_eq(value.get(), control)
 }

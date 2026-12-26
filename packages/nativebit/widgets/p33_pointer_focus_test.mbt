@@ -114,7 +114,7 @@ test "P33 shrinking the viewport below a composing field preserves its focus and
         viewport_w=480.0,
         viewport_h=280.0,
       )
-      is Staged(_),
+      is Staged(Accepted),
     )
     assert_true(f.key_rect(70UL).y >= 280.0)
     assert_true(f.is_focused(field))

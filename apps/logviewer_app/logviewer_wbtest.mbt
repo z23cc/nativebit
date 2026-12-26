@@ -99,12 +99,12 @@ test "log viewer traverses real focus targets and submits only after IME commit"
 test "log viewer reports clipboard outcomes once across retry and async completion" {
   let r = rig()
   r.search_and_next()
-  let graph = r.driver().graph()
+  let d = r.driver()
   r.push_click(r.node(role_button, "Copy line"))
-  assert_true(r.step(submit=Retry) is Frame(_, Some(Retry)))
-  assert_true(graph.is_write_gate_closed())
+  assert_true(r.step(submit=_ => Retry) is Frame(Staged(Retry)))
+  assert_true(d.needs_frame())
+  assert_eq(r.copies.length(), 1)
   r.frame()
-  assert_false(graph.is_write_gate_closed())
   assert_eq(r.copies.length(), 1)
   let first = r.state().copy_token
   let (text, done) = r.copies[0]
@@ -119,19 +119,20 @@ test "log viewer reports clipboard outcomes once across retry and async completi
   r.frame()
   let _ = r.node(role_static, "Copied")
 
-  // A reply received while the packet is held waits for a writable frame.
+  // The next step delivers the async reply even if its frame is refused too.
   r.push_click(r.node(role_button, "Copy line"))
-  assert_true(r.step(submit=Retry) is Frame(_, Some(Retry)))
+  assert_true(r.step(submit=_ => Retry) is Frame(Staged(Retry)))
   let second = r.state().copy_token
   assert_true(second > first)
   assert_eq(r.copies.length(), 2)
   assert_eq(r.copies[1].0, text)
-  assert_true(graph.is_write_gate_closed())
+  assert_eq(r.state().notice.peek(), "Copying…")
   (r.copies[1].1)(Denied)
   assert_eq(r.state().notice.peek(), "Copying…")
-  assert_true(r.step(submit=Retry) is Frame(HeldForRetry, Some(Retry)))
-  assert_true(graph.is_write_gate_closed())
-  assert_eq(r.state().notice.peek(), "Copying…")
+  assert_true(d.needs_frame())
+  assert_true(r.step(submit=_ => Retry) is Frame(Staged(Retry)))
+  assert_eq(r.state().notice.peek(), "Copy denied")
+  assert_eq(r.copies.length(), 2)
   r.frame()
   let _ = r.node(role_static, "Copy denied")
   assert_eq(r.copies.length(), 2)
@@ -332,7 +333,7 @@ fn Rig::expect_idle(self : Rig) -> Unit raise {
   let staged = d.staged_frames()
   assert_false(d.needs_frame())
   for _ in 0..<10 {
-    assert_true(self.step() is Frame(Unchanged, None))
+    assert_true(self.step() is Frame(Unchanged))
     assert_eq(d.staged_frames(), staged)
     assert_false(d.needs_frame())
   }
@@ -514,7 +515,7 @@ test "exposing the log viewer presents scroll input received while occluded" {
   assert_true(
     d.push_scroll(list.x + list.w / 2.0, list.y + list.h / 2.0, 0.0, -1800.0),
   )
-  assert_true(r.step() is Frame(Unchanged, None))
+  assert_true(r.step() is Frame(Unchanged))
   assert_eq(d.accepted_frames(), before)
   d.set_occluded(false)
   r.frame()

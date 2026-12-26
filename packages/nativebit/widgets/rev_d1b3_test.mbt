@@ -127,21 +127,27 @@ test "R2 a queued pointer capture cancel clears hover and the tooltip like a dir
     assert_true(f.scene().hovered_id().is_present())
     assert_true(f.ax().any(n => n.role == 21U))
     if queued {
+      let shaper = @engine.DeterministicMetricsShaper::new()
+      let mut hovered = false
       assert_true(
-        f.driver.begin_frame(
-          481.0,
-          640.0,
-          1.0,
-          @nb.Color::rgb(1, 1, 1),
-          @engine.DeterministicMetricsShaper::new(),
+        f.driver.frame(
+          shaper,
+          viewport_w=481,
+          viewport_h=640,
+          clear_color=@nb.Color::rgb(1, 1, 1),
+          submit=_ => {
+            f.driver.cancel_pointer_capture() |> ignore
+            hovered = f.scene().hovered_id().is_present()
+            Retry
+          },
         )
-        is Staged(_),
+        is Staged(Retry),
       )
-      f.driver.on_submit_result(Retry)
-    }
-    f.driver.cancel_pointer_capture() |> ignore
-    if queued {
-      f.driver.on_submit_result(Accepted)
+      assert_true(hovered)
+      assert_false(f.scene().hovered_id().is_present())
+      assert_true(f.driver.frame(shaper) is Staged(Accepted))
+    } else {
+      f.driver.cancel_pointer_capture() |> ignore
     }
     assert_eq(f.driver.pending_input(), 0)
     assert_false(f.scene().hovered_id().is_present())

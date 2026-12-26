@@ -28,7 +28,7 @@ test "static text reflows and keeps its logical selection and accessible reading
     for _ in 0..<3 {
       assert_true(
         driver.frame_ext(shaper, viewport_w=480, viewport_h=500)
-        is (Staged(_) | Unchanged),
+        is (Staged(Accepted) | Unchanged),
       )
     }
     let items = area.region.text_items()

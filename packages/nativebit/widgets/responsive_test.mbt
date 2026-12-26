@@ -5,7 +5,7 @@ fn Fx::responsive_frame(self : Fx, width : Float) -> Unit raise {
     viewport_w=width,
     viewport_h=640.0,
   )
-  assert_true(out is (Staged(_) | Unchanged))
+  assert_true(out is (Staged(Accepted) | Unchanged))
 }
 
 ///|

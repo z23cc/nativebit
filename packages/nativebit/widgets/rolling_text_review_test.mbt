@@ -66,16 +66,7 @@ test "a place stays as wide as the glyph that leaves it" {
   |> ignore
   let frame = (ms : UInt64) => {
     f.driver.set_frame_time_ns(ms * 1_000_000UL)
-    if f.driver.begin_frame_ext(
-        480.0,
-        640.0,
-        1.0,
-        @nb.Color::rgb(0, 0, 0),
-        shaper,
-      )
-      is Staged(_) {
-      f.driver.on_submit_result_ext(Accepted)
-    }
+    ignore(f.driver.frame_ext(shaper, viewport_w=480, viewport_h=640))
   }
   frame(1000UL)
   let scene = f.scene()

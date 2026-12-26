@@ -1,13 +1,13 @@
 ///|
-test "I1: hiding retires an in-flight Retry and lets queued Replace run without a packet" {
+test "I1: hiding after Retry delivers Replace once without submitting a packet" {
   let (replay, app) = make_p25_signal(@engine.DeterministicMetricsShaper::new())
   let driver = app.host.driver()
   let deliveries = []
   app.work
   .bind_replace(driver.root_scope(), 5U, text => {
-    let closed = driver.graph().is_write_gate_closed()
+    let in_frame = driver.is_in_frame()
     let reloaded = driver.reload_text(app.buffer.unwrap(), text)
-    deliveries.push((text, closed, reloaded))
+    deliveries.push((text, in_frame, reloaded))
   })
   .unwrap()
   |> ignore
@@ -23,9 +23,7 @@ test "I1: hiding retires an in-flight Retry and lets queued Replace run without 
     Some(Retry),
     None,
   ])
-  // Hiding retired the in-flight frame without a fake Accepted: the gate opened,
-  // the queued Replace ran on the hidden step, and no packet was submitted.
-  assert_false(driver.graph().is_write_gate_closed())
+  assert_false(driver.is_in_frame())
   assert_true(driver.staged_packet() is None)
   assert_eq(driver.accepted_frames(), 1)
   assert_eq(deliveries, [("New", false, true)])
@@ -36,7 +34,7 @@ test "I1: hiding retires an in-flight Retry and lets queued Replace run without 
     @signal_replay.replay_script(replay, "frame 4 accepted\nsignal exposed"),
     [Some(Accepted)],
   )
-  assert_false(driver.graph().is_write_gate_closed())
+  assert_false(driver.is_in_frame())
   assert_eq(driver.accepted_frames(), 2)
   assert_eq(deliveries.length(), 1)
   assert_eq(app.text(), "New")

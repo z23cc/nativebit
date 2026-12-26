@@ -142,7 +142,7 @@ fn make_combo(
       viewport_w=480.0,
       viewport_h=height,
     )
-    is Staged(_),
+    is Staged(Accepted),
   )
   { f, model, source, enabled, picks, }
 }

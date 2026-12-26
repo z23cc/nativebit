@@ -92,7 +92,8 @@ test "long alert answers stay inside the panel and cannot be clicked past its ed
       )
       let shaper = @engine.DeterministicMetricsShaper::new()
       assert_true(
-        f.driver.frame(shaper, viewport_w=w, viewport_h=480.0) is Staged(_),
+        f.driver.frame(shaper, viewport_w=w, viewport_h=480.0)
+        is Staged(Accepted),
       )
       let panel = f.key_rect(part_key_of(20UL, 0x444C475F50414E4CUL))
       let x = panel.x + panel.w + 10.0

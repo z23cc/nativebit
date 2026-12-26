@@ -67,7 +67,7 @@ test "L Tab out of a composing search field commits it before Search reads it" {
 }
 
 ///|
-test "L a Search press queued behind Retry neither commits nor loses the composition early" {
+test "L a Search press during submit commits the composition once after Retry" {
   let r = rig()
   r.click_node(role_text_field, "Search logs")
   let d = r.driver()
@@ -80,17 +80,34 @@ test "L a Search press queued behind Retry neither commits nor loses the composi
   assert_true(
     d.push_scroll(list.x + list.w / 2.0, list.y + list.h / 2.0, 0.0, 240.0),
   )
-  assert_true(r.step(submit=Retry) is Frame(_, Some(Retry)))
-  assert_true(r.state().input.is_composing())
-  r.push_click(rec)
-  assert_true(d.pending_input() > 0)
-  assert_true(r.state().input.is_composing())
-  assert_eq(r.state().input.text(), "")
-  assert_eq(r.state().input.discard_requests(), 0)
-  assert_true(r.step(submit=Retry) is Frame(HeldForRetry, Some(Retry)))
-  assert_true(r.state().input.is_composing())
-  assert_eq(r.state().input.text(), "")
-  assert_eq(hit_count(r.state()), 100000)
+  let input = r.state().input
+  let mut queued = false
+  let mut composing = false
+  let mut text = ""
+  let mut discards = -1
+  let mut hits = 0
+  assert_true(
+    r.step(submit=_ => {
+      r.push_click(rec)
+      queued = d.pending_input() > 0
+      composing = input.is_composing()
+      text = input.text()
+      discards = input.discard_requests()
+      hits = hit_count(r.state())
+      Retry
+    })
+    is Frame(Staged(Retry)),
+  )
+  assert_true(queued && composing)
+  assert_eq(text, "")
+  assert_eq(discards, 0)
+  assert_eq(hits, 100000)
+  assert_eq(d.pending_input(), 0)
+  assert_false(input.is_composing())
+  assert_eq(input.text(), "同步")
+  assert_eq(input.commits(), 1)
+  assert_true(r.step(submit=_ => Retry) is Frame(Staged(Retry)))
+  assert_eq(input.commits(), 1)
 
   r.frame()
   assert_false(r.state().input.is_composing())

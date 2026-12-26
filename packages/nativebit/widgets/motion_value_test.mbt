@@ -9,9 +9,8 @@ fn moving_value(m : MotionFixture) -> @signal.MotionValue raise {
 ///|
 fn drain_motion(m : MotionFixture) -> Unit raise {
   assert_true(m.f.driver.ext_needs_frame())
-  match motion_begin(m) {
-    Staged(_) => m.f.driver.on_submit_result_ext(Accepted)
-    Unchanged => ()
+  match motion_step(m) {
+    Staged(Accepted) | Unchanged => ()
     _ => fail("expected a visible frame")
   }
 }
@@ -44,19 +43,20 @@ test "motion interruption preserves speed for springs and coast, timed takes its
 }
 
 ///|
-test "motion Retry freezes the packet and finishes only after acceptance" {
+test "motion drops a refused packet and finishes only after acceptance" {
   let m = motion_fixture()
   let v = moving_value(m)
   let results = []
   assert_true(v.to(100, Timed(100, InOut), done=r => results.push(r)))
   motion_frame(m, dt=100_000_000UL, result=Retry)
   let d = m.f.driver
-  let packet = d.staged_packet().unwrap()
-  assert_true(motion_begin(m) is HeldForRetry)
-  assert_true(physical_equal(packet, d.staged_packet().unwrap()))
+  assert_true(d.staged_packet() is None)
+  assert_true(d.staged_ext_packet() is None)
+  let staged = d.staged_frames()
   assert_eq(motion_position(m), 0.0)
   assert_true(results.is_empty())
-  d.on_submit_result_ext(Accepted)
+  motion_frame(m)
+  assert_eq(d.staged_frames(), staged + 1)
   assert_true(results.is_empty())
   assert_eq(motion_position(m), 100.0)
   drain_motion(m)
@@ -65,7 +65,7 @@ test "motion Retry freezes the packet and finishes only after acceptance" {
 }
 
 ///|
-test "motion hidden window retires Retry and catches up exactly once" {
+test "motion catches up exactly once after Retry and a hidden interval" {
   let m = motion_fixture()
   let v = moving_value(m)
   let d = m.f.driver

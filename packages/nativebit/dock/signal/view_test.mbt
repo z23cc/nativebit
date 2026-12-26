@@ -90,7 +90,7 @@ fn DockHarness::new(
 ///|
 fn DockHarness::frame(self : DockHarness) -> Unit raise {
   let frame = self.driver.frame(@engine.DeterministicMetricsShaper::new())
-  assert_true(frame is (Staged(_) | Unchanged))
+  assert_true(frame is (Staged(Accepted) | Unchanged))
 }
 
 ///|

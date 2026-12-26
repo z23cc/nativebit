@@ -50,7 +50,7 @@ fn dialog_test(outside~ : Bool = true) -> DialogTest raise {
       viewport_w=320.0,
       viewport_h=240.0,
     )
-    is Staged(_),
+    is Staged(Accepted),
   )
   f.step_key(@engine.vk_tab)
   assert_true(f.on(10UL))
@@ -263,7 +263,7 @@ test "D1b3 5.1B4 toast is a passive status and fits the bottom-right at both wid
         viewport_w=320.0,
         viewport_h=240.0,
       )
-      is Staged(_),
+      is Staged(Accepted),
     )
     let nodes = f.ax()
     assert_eq(nodes.filter(n => n.label == "Saved").map(n => n.role), [22U])

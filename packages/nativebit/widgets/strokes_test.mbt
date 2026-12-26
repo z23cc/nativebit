@@ -77,32 +77,40 @@ test "a pointer meets the lines of the accepted frame, queued presses too" {
   let press = (y : Float) => {
     f.drag((r.x + 30.0, r.y + y), (r.x + 30.0, r.y + y))
   }
-  let start = () => {
-    f.driver.begin_frame_ext(
-      480.0,
-      640.0,
-      1.0,
-      stroke_ink,
-      @engine.DeterministicMetricsShaper::new(),
-    )
-  }
+  let shaper = @engine.DeterministicMetricsShaper::new()
   // The transparent line on top is not there to be hit.
   press(20.0)
   assert_eq(hits, [Some(0)])
   y.set(50.0)
   extra.set(true)
-  assert_true(start() is Staged(_))
-  f.driver.on_submit_result_ext(Retry)
-  press(20.0)
-  press(50.0)
-  assert_true(start() is HeldForRetry)
-  f.driver.on_submit_result_ext(NeedFull)
+  let mut during = 0
+  assert_true(
+    f.driver.frame_ext(shaper, clear_color=stroke_ink, submit=_ => {
+      press(20.0)
+      press(50.0)
+      during = hits.length()
+      Retry
+    })
+    is Staged(Retry),
+  )
+  assert_eq(during, 1)
+  assert_eq(hits, [Some(0), Some(0), None])
+  assert_true(
+    f.driver.frame_ext(shaper, clear_color=stroke_ink, submit=_ => NeedFull)
+    is Staged(NeedFull),
+  )
   // The user still sees the line at 20, the first of its list.
   assert_eq(hits, [Some(0), Some(0), None])
-  assert_true(start() is Staged(_))
-  f.driver.on_submit_result_ext(Accepted)
-  press(20.0)
-  press(50.0)
+  assert_true(
+    f.driver.frame_ext(shaper, clear_color=stroke_ink, submit=_ => {
+      press(20.0)
+      press(50.0)
+      during = hits.length()
+      Accepted
+    })
+    is Staged(Accepted),
+  )
+  assert_eq(during, 3)
   assert_eq(hits[3:].to_owned(), [None, Some(1)])
 }
 
@@ -190,7 +198,7 @@ test "strokes follow the theme and a window with nothing to draw them" {
     layout=@engine.LayoutStyle::default().with_w(Pt(90)).with_h(Pt(60)),
   )
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(f.driver.frame(shaper) is Staged(_))
+  assert_true(f.driver.frame(shaper) is Staged(Accepted))
   let shows = () => {
     let color = f.ui.palette.get().accent
     @engine.decode_packet(f.driver.staged_packet().unwrap()).quads
@@ -202,7 +210,7 @@ test "strokes follow the theme and a window with nothing to draw them" {
   let before = f.ui.palette.get().accent
   f.ui.palette.set({ ..f.ui.palette.get(), accent: @nb.Color::rgb(1, 2, 3), })
   assert_true(before != f.ui.palette.get().accent)
-  assert_true(f.driver.frame(shaper) is Staged(_))
+  assert_true(f.driver.frame(shaper) is Staged(Accepted))
   assert_true(shows())
 }
 
@@ -233,5 +241,5 @@ test "the same lines again repaint nothing" {
   assert_true(frame() is Unchanged)
   assert_eq(runs.val, 2)
   y.set(30)
-  assert_true(frame() is Staged(_))
+  assert_true(frame() is Staged(Accepted))
 }

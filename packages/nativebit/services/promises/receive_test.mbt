@@ -13,7 +13,9 @@ test "a promise is claimed on drop, delivered once per file and removed with the
     )
     .unwrap()
   node.bind_control_flags(() => @engine.ctrl_focusable)
-  assert_true(d.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_))
+  assert_true(
+    d.frame(@engine.DeterministicMetricsShaper::new()) is Staged(Accepted),
+  )
   let mut dispatch = (w : UInt32, x : Float, y : Float, k : Int64, m : Int32) => {
     ignore((w, x, y, k, m))
     false

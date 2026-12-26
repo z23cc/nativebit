@@ -166,7 +166,7 @@ test "the digest keeps text that is drawn while its node is hidden from input an
   assert_true(root.append(note))
   assert_true(driver.set_hidden(note, true))
   assert_true(
-    driver.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_),
+    driver.frame(@engine.DeterministicMetricsShaper::new()) is Staged(Accepted),
   )
   let digest = @signal_min.check_digest(driver, FixedArray::make(0, b'\x00'))
   assert_true(digest.contains("  Text \"Drawn while hidden\"\n"))

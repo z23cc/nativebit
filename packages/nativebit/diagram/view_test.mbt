@@ -39,7 +39,7 @@ fn Page::frame(p : Page) -> Unit raise {
   let d = p.ui.driver
   for _ in 0..<8 {
     let frame = d.frame_ext(p.shaper, viewport_w=480, viewport_h=640)
-    assert_true(frame is (Staged(_) | Unchanged))
+    assert_true(frame is (Staged(Accepted) | Unchanged))
     if !d.ext_needs_frame() {
       break
     }

@@ -68,7 +68,7 @@ test "drawing renders a 3008 by 1692 point window at 2x without aborting" {
     viewport_h=1692,
     scale=2,
   )
-  assert_true(out is Staged(_))
+  assert_true(out is Staged(Accepted))
   assert_eq(port.upload_count(), 1)
   let surface = ui.driver.scene().node_surface(node.id()).unwrap().surface
   assert_eq(logical, [(3008.0, 1692.0)])

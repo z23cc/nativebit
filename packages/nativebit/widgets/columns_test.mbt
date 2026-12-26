@@ -17,7 +17,7 @@ test "balanced columns expose one continuous selection and hit positions down th
   for _ in 0..<3 {
     assert_true(
       f.driver.frame_ext(shaper, viewport_w=140, viewport_h=360)
-      is (Staged(_) | Unchanged),
+      is (Staged(Accepted) | Unchanged),
     )
   }
   let items = area.region.text_items()

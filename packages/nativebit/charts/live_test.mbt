@@ -114,7 +114,7 @@ fn live_frames(keyboard : Bool) -> Unit raise {
       viewport_w=300,
       viewport_h=200,
     )
-    assert_true(out is Staged(_))
+    assert_true(out is Staged(Accepted))
     let text = "row " + row.to_string() + "/" + t.to_string()
     let shown = d
       .scene()

@@ -226,7 +226,7 @@ fn sized_popover(
       viewport_w=320.0,
       viewport_h=240.0,
     )
-    is Staged(_),
+    is Staged(Accepted),
   )
   panels[0]
 }
@@ -262,7 +262,7 @@ test "popover flips above a low anchor and shrinks between viewport margins" {
       viewport_w=168.0,
       viewport_h=240.0,
     )
-    is Staged(_),
+    is Staged(Accepted),
   )
   let narrow = f.key_rect(panel.key())
   assert_eq((narrow.x, narrow.w), (12.0, 144.0))

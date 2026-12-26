@@ -317,23 +317,30 @@ test "an editor that loses the focus keeps its composition" {
 }
 
 ///|
-test "nothing changes while a frame is in flight" {
+test "rich editor defers host input until submit returns and accepts commands after Retry" {
   let editor = rich("ab")
   let driver = editor.driver
   assert_true(editor.run(SelectAll))
-  let out = driver.begin_frame(
-    400.0,
-    300.0,
-    1.0,
-    @nb.Color::rgb(0, 0, 0),
-    @engine.DeterministicMetricsShaper::new(),
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let mut during = ""
+  assert_true(
+    driver.frame(shaper, viewport_w=400, viewport_h=300, submit=_ => {
+      editor.host([InsertText(-1, 0, "x")], ime=false)
+      during = editor.draw()
+      Retry
+    })
+    is Staged(Retry),
   )
-  assert_true(out is Staged(_))
-  assert_true(!editor.run(Delete))
-  assert_true(!editor.undo())
-  // The input of a host waits instead.
-  editor.host([InsertText(-1, 0, "x")], ime=false)
-  assert_eq(editor.draw(), "‹ab›")
-  driver.on_submit_result(Accepted)
+  assert_eq(during, "‹ab›")
   assert_eq(editor.draw(), "x|")
+  assert_true(driver.frame(shaper) is Staged(Accepted))
+  assert_eq(editor.draw(), "x|")
+  assert_true(editor.run(SelectAll))
+  driver.scene().mark_dirty(@engine.dirty_paint)
+  assert_true(driver.frame(shaper, submit=_ => Retry) is Staged(Retry))
+  assert_true(editor.run(Delete))
+  assert_eq(editor.draw(), "|")
+  assert_true(editor.undo())
+  assert_eq(editor.draw(), "‹x›")
+  assert_true(driver.frame(shaper) is Staged(Accepted))
 }

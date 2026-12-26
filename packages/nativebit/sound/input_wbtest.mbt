@@ -105,7 +105,7 @@ test "only a bound action requests input and observers see the scoped capture en
   assert_false(mic.bind_start(driver, node, max_frames=0))
   assert_true(mic.bind_start(driver, node, max_frames=123))
   assert_true(
-    driver.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_),
+    driver.frame(@engine.DeterministicMetricsShaper::new()) is Staged(Accepted),
   )
   assert_true(offered.is_empty())
   let rect = driver.scene().abs_rect(node.id()).unwrap()

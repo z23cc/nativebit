@@ -218,7 +218,7 @@ test "shared handoff measures across scroll positions and follows live scroll on
 }
 
 ///|
-test "shared target removed during Retry leaves no paint, reduced motion skips the handoff" {
+test "shared target removed after Retry leaves no paint, reduced motion skips the handoff" {
   for still in [true, false] {
     let m = motion_fixture(reduced=still)
     let keys = m.f.scope.signal([30UL])
@@ -233,10 +233,8 @@ test "shared target removed during Retry leaves no paint, reduced motion skips t
       motion_idle(m)
     } else {
       motion_frame(m, dt=50_000_000UL, result=Retry)
+      assert_eq(shared_rects(m)[0].0, 0)
       keys.set([])
-      assert_true(motion_begin(m) is HeldForRetry)
-      m.f.driver.on_submit_result_ext(Accepted)
-      assert_eq(shared_rects(m)[0].0, 60)
       motion_frame(m)
       assert_true(shared_rects(m).is_empty())
       motion_idle(m)

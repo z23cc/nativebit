@@ -26,7 +26,7 @@ fn fx(
 ///|
 fn Fx::frame(self : Fx) -> Unit raise {
   let out = self.driver.frame(@engine.DeterministicMetricsShaper::new())
-  assert_true(out is (Staged(_) | Unchanged))
+  assert_true(out is (Staged(Accepted) | Unchanged))
 }
 
 ///|

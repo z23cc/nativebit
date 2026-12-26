@@ -56,7 +56,7 @@ test "an open combo refits its last active option on viewport shrink and expansi
         viewport_w=480.0,
         viewport_h=height,
       )
-      is Staged(_),
+      is Staged(Accepted),
     )
     let m = t.model.peek()
     assert_true(m.open && f.on(combo_field))

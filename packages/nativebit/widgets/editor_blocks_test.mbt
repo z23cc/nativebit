@@ -3,7 +3,7 @@ test "line block moves following glyphs and hit targets and retires with its lin
   let f = layered_fx(w=640, h=460)
   let shaper = @engine.DeterministicMetricsShaper::new()
   fn frame() -> Unit raise {
-    assert_true(f.driver.frame(shaper) is (Staged(_) | Unchanged))
+    assert_true(f.driver.frame(shaper) is (Staged(Accepted) | Unchanged))
   }
   let ed = @widgets.CodeEditor::new(f.driver, f.scope, "one\ntwo\nthree")
   let assist = @widgets.EditorAssist::new(f.scope, ed)
@@ -154,7 +154,7 @@ test "block moves with editor scroll and removal of final line retires it" {
   // Reused shape ids must be queried through the shaper that created them.
   let shaper = @engine.DeterministicMetricsShaper::new()
   fn frame() -> Unit raise {
-    assert_true(f.driver.frame(shaper) is (Staged(_) | Unchanged))
+    assert_true(f.driver.frame(shaper) is (Staged(Accepted) | Unchanged))
   }
   frame()
   let y = f.key_rect(91UL).y

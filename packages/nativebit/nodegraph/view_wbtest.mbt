@@ -71,7 +71,7 @@ fn Rig::go(self : Rig) -> Unit raise {
   for _ in 0..<4 {
     assert_true(
       self.driver.frame_ext(shaper, viewport_w=1440, viewport_h=900)
-      is (Staged(_) | Unchanged),
+      is (Staged(Accepted) | Unchanged),
     )
   }
   assert_false(self.driver.ext_needs_frame())

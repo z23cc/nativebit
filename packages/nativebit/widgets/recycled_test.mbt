@@ -74,16 +74,13 @@ fn recycle(kind : Int32) -> Unit raise {
   }
   let step = () => {
     if kind == 2 {
-      if d.begin_frame_ext(
-          480,
-          640,
-          1,
-          @nb.Color::rgb(0, 0, 0),
+      ignore(
+        d.frame_ext(
           @engine.DeterministicMetricsShaper::new(),
-        )
-        is Staged(_) {
-        d.on_submit_result_ext(Accepted)
-      }
+          viewport_w=480,
+          viewport_h=640,
+        ),
+      )
     } else {
       d.frame(@engine.DeterministicMetricsShaper::new()) |> ignore
     }

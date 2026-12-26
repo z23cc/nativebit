@@ -94,7 +94,7 @@ fn RichPage::frame(self : RichPage) -> Unit raise {
   for _ in 0..<12 {
     match
       self.driver.frame_ext(self.shaper, viewport_w=480.0, viewport_h=640.0) {
-      Staged(_) | Unchanged => ()
+      Staged(Accepted) | Unchanged => ()
       _ => fail("frame rejected")
     }
     if !self.driver.ext_needs_frame() {
@@ -312,7 +312,7 @@ fn RichPage::quads(self : RichPage) -> Array[@engine.NbQuad] raise {
     viewport_w=480.0,
     viewport_h=640.0,
   )
-  assert_true(out is Staged(_))
+  assert_true(out is Staged(Accepted))
   @engine.decode_packet(self.driver.staged_packet().unwrap()).quads
 }
 

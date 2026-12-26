@@ -71,23 +71,19 @@ fn[T : @engine.TextLayoutPort] P31Window::frame(
 ) -> @engine.SubmitResult? {
   self.driver.set_frame_time_ns(now_ns)
   match
-    self.driver.begin_frame_ext(
-      self.w,
-      self.h,
-      1.0,
-      @nb.Color::rgb(20, 24, 34),
+    self.driver.frame_ext(
       shaper,
+      viewport_w=self.w,
+      viewport_h=self.h,
+      clear_color=@nb.Color::rgb(20, 24, 34),
+      submit=base => {
+        match self.driver.staged_ext_packet().unwrap().sidecar {
+          Some(sc) => target.submit_packet_ext(base, sc)
+          None => target.submit_packet(base)
+        }
+      },
     ) {
-    Staged(_) => {
-      let r = match self.driver.staged_ext_packet() {
-        Some({ base, sidecar: Some(sc), .. }) =>
-          target.submit_packet_ext(base, sc)
-        Some({ base, sidecar: None, .. }) => target.submit_packet(base)
-        None => return None
-      }
-      self.driver.on_submit_result_ext(r)
-      Some(r)
-    }
+    Staged(r) => Some(r)
     _ => None
   }
 }

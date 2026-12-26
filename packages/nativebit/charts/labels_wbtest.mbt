@@ -81,7 +81,9 @@ test "toggle legend focuses the row and keeps the static swatch and text as dire
     visible=() => visible.get(),
     toggle=v => visible.set(v),
   )
-  assert_true(d.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_))
+  assert_true(
+    d.frame(@engine.DeterministicMetricsShaper::new()) is Staged(Accepted),
+  )
   let scene = d.scene()
   for (row, focusable) in [(fixed, false), (toggle, true)] {
     let flags = scene.control_flags_of(row.id())

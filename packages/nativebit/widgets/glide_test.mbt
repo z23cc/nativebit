@@ -60,7 +60,7 @@ test "glide draws and resizes at the accepted sample, hits at the final layout, 
 }
 
 ///|
-test "glide Retry freezes progress and interruption resumes at the last accepted box" {
+test "glide keeps the accepted box on Retry and resumes from the next accepted sample" {
   let m = motion_fixture()
   let x = glide_node(m)
   motion_frame(m)
@@ -68,14 +68,13 @@ test "glide Retry freezes progress and interruption resumes at the last accepted
   motion_frame(m)
   motion_frame(m, dt=40_000_000UL, result=Retry)
   assert_eq(glide_quads(m)[0].x, 0)
-  assert_true(motion_begin(m, dt=30_000_000UL) is HeldForRetry)
-  m.f.driver.on_submit_result_ext(Accepted)
-  assert_eq(glide_quads(m)[0].x, 40)
+  motion_frame(m, dt=30_000_000UL)
+  assert_eq(glide_quads(m)[0].x, 70)
   x.set(160)
   motion_frame(m)
-  assert_eq(glide_quads(m)[0].x, 40)
+  assert_eq(glide_quads(m)[0].x, 70)
   motion_frame(m, dt=50_000_000UL)
-  assert_eq(glide_quads(m)[0].x, 100)
+  assert_eq(glide_quads(m)[0].x, 115)
   m.ext.set_reduced_motion(true)
   motion_frame(m)
   assert_eq(glide_quads(m)[0].x, 160)
@@ -238,16 +237,12 @@ test "glide window resize resets history and reduced motion prevents entrance" {
   m.now += 20_000_000UL
   m.f.driver.set_frame_time_ns(m.now)
   assert_true(
-    m.f.driver.begin_frame_ext(
-      520,
-      640,
-      1,
-      @nb.Color::rgb(0, 0, 0),
+    m.f.driver.frame_ext(
       @engine.DeterministicMetricsShaper::new(),
+      viewport_w=520,
     )
-    is Staged(_),
+    is Staged(Accepted),
   )
-  m.f.driver.on_submit_result_ext(Accepted)
   assert_eq(glide_quads(m)[0].x, 100)
   motion_idle(m)
   m.ext.set_reduced_motion(true)

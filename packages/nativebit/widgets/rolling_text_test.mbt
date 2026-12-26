@@ -23,18 +23,12 @@ fn roll_fx(initial : String, reduced~ : Bool = false) -> RollFx raise {
 fn RollFx::frame(self : RollFx, ms~ : UInt64 = 16UL) -> Unit raise {
   self.now += ms * 1_000_000UL
   self.f.driver.set_frame_time_ns(self.now)
-  let out = self.f.driver.begin_frame_ext(
-    480.0,
-    640.0,
-    1.0,
-    @nb.Color::rgb(0, 0, 0),
+  let out = self.f.driver.frame_ext(
     @engine.DeterministicMetricsShaper::new(),
+    viewport_w=480,
+    viewport_h=640,
   )
-  if out is Staged(_) {
-    self.f.driver.on_submit_result_ext(Accepted)
-  } else {
-    assert_true(out is Unchanged)
-  }
+  assert_true(out is (Staged(Accepted) | Unchanged))
 }
 
 ///|

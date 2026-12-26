@@ -296,9 +296,8 @@ test "code takes text alone, and a field of plain text knows no HTML" {
     abort("HTML was read for a field of plain text")
   })
   assert_true(
-    driver.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_),
+    driver.frame(@engine.DeterministicMetricsShaper::new()) is Staged(Accepted),
   )
-  driver.on_submit_result(Accepted)
   assert_true(driver.focus_id(field.id()))
   driver.push_host_key(Window, 0U, driver.primary_mod(), chars="v")
   assert_eq(buffer.text(), "a")
@@ -341,60 +340,75 @@ test "the field that takes a paste decides what is read for it" {
   chord("v", false)
   chord("v", true)
   assert_eq(took(), [])
-  let start = () => {
+  let select_plain = () => {
     assert_true(driver.focus_id(plain.id()))
     ignore(buffer.set_text("cut me"))
     chord("a", false)
-    let ground = @nb.Color::rgb(0, 0, 0)
-    ignore(driver.begin_frame_ext(480.0, 640.0, 1.0, ground, page.shaper))
-    driver.on_submit_result_ext(Retry)
-    assert_true(driver.phase() is InFlight)
-    chord("x", false)
+  }
+  fn during_submit(send : () -> Unit) -> Unit raise {
+    driver.scene().mark_dirty(@engine.dirty_paint)
+    let before = (buffer.text(), editor.markdown())
+    let mut queued = false
+    assert_true(
+      driver.frame_ext(page.shaper, submit=_ => {
+        send()
+        queued = driver.pending_input() > 0 &&
+          reads.is_empty() &&
+          (buffer.text(), editor.markdown()) == before
+        Retry
+      })
+      is Staged(Retry),
+    )
+    assert_true(queued)
+    assert_eq(driver.pending_input(), 0)
   }
   let writes = () => driver.take_clipboard_writes().map(clip => clip.text)
   // A field of plain text has no paste without formatting, so the cut stays the newest.
-  start()
-  chord("v", true)
-  driver.on_submit_result_ext(Accepted)
+  select_plain()
+  during_submit(() => {
+    chord("x", false)
+    chord("v", true)
+  })
   assert_eq((took(), writes(), buffer.text()), ([], ["cut me"], ""))
+  page.frame()
   // Its own paste reads the text alone.
   chord("v", false)
   assert_eq((took(), buffer.text()), (["text"], "old"))
   // The focus is on its way to the editor when the keys come. What it takes is the cut.
-  start()
-  page.pointer((0, 0), Down)
-  page.pointer((0, 0), Up)
-  chord("v", true)
-  driver.on_submit_result_ext(Accepted)
+  select_plain()
+  let (x, y) = page.point((0, 0))
+  during_submit(() => {
+    chord("x", false)
+    driver.push_pointer(x, y, Down, now_ns=page.now_ns)
+    driver.push_pointer(x, y, Up, now_ns=page.now_ns)
+    chord("v", true)
+  })
   assert_eq((took(), editor.markdown()), ([], "cut merich"))
   assert_eq(writes(), ["cut me"])
   // A cut in the editor itself is as new for it.
-  let hold = () => {
-    driver.scene().mark_dirty(@engine.dirty_paint)
-    let ground = @nb.Color::rgb(0, 0, 0)
-    ignore(driver.begin_frame_ext(480.0, 640.0, 1.0, ground, page.shaper))
-    driver.on_submit_result_ext(Retry)
-    assert_true(driver.phase() is InFlight)
-  }
+  page.frame()
+  assert_eq(editor.markdown(), "cut merich")
   editor.pick((0, 0), (0, 6))
-  hold()
-  chord("x", false)
-  chord("v", true)
-  driver.on_submit_result_ext(Accepted)
+  during_submit(() => {
+    chord("x", false)
+    chord("v", true)
+  })
   assert_eq((took(), writes()), ([], ["cut me"]))
   assert_eq(editor.markdown(), "cut merich")
+  page.frame()
   // The focus is on its way out of the editor, to a field that has no such paste.
   ignore(buffer.set_text("cut too"))
-  hold()
   let at = driver.scene().abs_rect(plain.id()).unwrap()
-  for phase in ([Down, Up] : Array[@engine.PointerPhase]) {
-    driver.push_pointer(at.x + 5.0, at.y + 5.0, phase, now_ns=page.now_ns)
-  }
-  chord("a", false)
-  chord("x", false)
-  chord("v", true)
-  driver.on_submit_result_ext(Accepted)
+  during_submit(() => {
+    for phase in ([Down, Up] : Array[@engine.PointerPhase]) {
+      driver.push_pointer(at.x + 5.0, at.y + 5.0, phase, now_ns=page.now_ns)
+    }
+    chord("a", false)
+    chord("x", false)
+    chord("v", true)
+  })
   assert_eq((took(), writes(), buffer.text()), ([], ["cut too"], ""))
+  page.frame()
   page.click((0, 6))
   // What the editor takes it reads as one, and without formatting the text alone.
   chord("v", false)

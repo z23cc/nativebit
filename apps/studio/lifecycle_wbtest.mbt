@@ -215,9 +215,9 @@ fn LifecycleReplay::frame(
       scale=1.0,
     )
     if require_accepted && i == 0 {
-      assert_true(outcome is Frame(Staged(_), Some(Accepted)))
+      assert_true(outcome is Frame(Staged(Accepted)))
     } else {
-      assert_true(outcome is Frame(Staged(_) | Unchanged, _))
+      assert_true(outcome is Frame(Staged(Accepted) | Unchanged))
     }
     if !driver.needs_frame() {
       break

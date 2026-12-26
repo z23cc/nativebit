@@ -430,9 +430,7 @@ async test "Studio checkpoints drafts and drains the shell while hidden without 
       let hidden_frame = fn() -> Unit raise {
         replay.now += 16_000_000UL
         studio.driver.set_frame_time_ns(replay.now)
-        assert_true(
-          replay.app.host.flush(replay.shaper) is Frame(Unchanged, None),
-        )
+        assert_true(replay.app.host.flush(replay.shaper) is Frame(Unchanged))
       }
       hidden_frame()
       assert_eq(studio.recovery.due, 0UL)
@@ -475,7 +473,7 @@ async test "Studio showing and clearing a recovery warning retains the focused e
 }
 
 ///|
-async test "Studio writes a due checkpoint via while_hidden after hiding retires a Retry frame" {
+async test "Studio writes a due checkpoint via while_hidden after Retry" {
   with_recovery_fixture((studio, path) => {
     with_recovery_session(studio, path, studio => {
       let service = @files.Service::new(studio.root)
@@ -487,10 +485,6 @@ async test "Studio writes a due checkpoint via while_hidden after hiding retires
       assert_true(replay.focus(replay.node("Code editor")))
       replay.key(7U, chars="x", interps=[InsertText(-1, 0, "x")])
       assert_true(studio.recovery.due != 0UL)
-      // The next edit's frame is answered Retry, then the window is hidden:
-      // hiding retires the in-flight frame and reopens the write gate, so the
-      // normal `while_hidden` background step writes the due checkpoint without
-      // submitting a packet.
       let driver = studio.driver
       driver.push_host_key(Window, 16U, 0U, chars="y", interps=[
         InsertText(-1, 0, "y"),
@@ -498,42 +492,39 @@ async test "Studio writes a due checkpoint via while_hidden after hiding retires
       replay.now += 16_000_000UL
       driver.set_frame_time_ns(replay.now)
       assert_true(
-        replay.app.host.flush(replay.shaper, submit=_ => Retry)
-        is Frame(Staged(_), Some(Retry)),
+        replay.app.host.flush(replay.shaper, submit=_ => {
+          driver.set_occluded(true)
+          Retry
+        })
+        is Frame(Staged(Retry)),
       )
-      driver.set_occluded(true)
-      assert_false(driver.graph().is_write_gate_closed())
+      let accepted = driver.accepted_frames()
       assert_true(driver.staged_packet() is None)
       studio.recovery.due = 1UL
       replay.now += 16_000_000UL
       driver.set_frame_time_ns(replay.now)
-      assert_true(
-        replay.app.host.flush(replay.shaper) is Frame(Unchanged, None),
-      )
-      assert_false(driver.graph().is_write_gate_closed())
+      assert_true(replay.app.host.flush(replay.shaper) is Frame(Unchanged))
+      assert_eq(driver.accepted_frames(), accepted)
       assert_eq(studio.recovery.due, 0UL)
       let saved = studio.recovery.store.unwrap().load().unwrap()
       let checkpoint : Checkpoint = @json.from_json(@json.parse(saved))
       assert_eq(checkpoint.drafts.length(), 1)
       assert_eq(checkpoint.drafts[0].path, save_test_path)
       assert_eq(checkpoint.drafts[0].text, "original\nxy")
-      assert_false(studio.checkpoint_unseen)
-
-      // Shown again, the retired frame is freshly staged and accepted.
       driver.set_occluded(false)
       replay.now += 16_000_000UL
       driver.set_frame_time_ns(replay.now)
       assert_true(
-        replay.app.host.flush(replay.shaper) is Frame(Staged(_), Some(Accepted)),
+        replay.app.host.flush(replay.shaper) is Frame(Staged(Accepted)),
       )
-      assert_false(driver.graph().is_write_gate_closed())
+      assert_eq(driver.accepted_frames(), accepted + 1)
       assert_eq(studio.documents[save_test_path].buffer.text(), "original\nxy")
     })
   })
 }
 
 ///|
-async test "Studio writes a due checkpoint while a visible window holds a Retry frame" {
+async test "Studio writes a due checkpoint while a visible window keeps answering Retry" {
   with_recovery_fixture((studio, path) => {
     with_recovery_session(studio, path, studio => {
       let service = @files.Service::new(studio.root)
@@ -545,8 +536,6 @@ async test "Studio writes a due checkpoint while a visible window holds a Retry 
       assert_true(replay.focus(replay.node("Code editor")))
       replay.key(7U, chars="x", interps=[InsertText(-1, 0, "x")])
       assert_true(studio.recovery.due != 0UL)
-      // The next edit's frame stays visible and in flight under Retry, keeping
-      // the write gate shut so background frames cannot flush the checkpoint.
       let driver = studio.driver
       driver.push_host_key(Window, 16U, 0U, chars="y", interps=[
         InsertText(-1, 0, "y"),
@@ -555,40 +544,33 @@ async test "Studio writes a due checkpoint while a visible window holds a Retry 
       driver.set_frame_time_ns(replay.now)
       assert_true(
         replay.app.host.flush(replay.shaper, submit=_ => Retry)
-        is Frame(Staged(_), Some(Retry)),
+        is Frame(Staged(Retry)),
       )
+      let accepted = driver.accepted_frames()
       studio.recovery.due = 1UL
       for _ in 0..<3 {
         replay.now += 16_000_000UL
         driver.set_frame_time_ns(replay.now)
         assert_true(
           replay.app.host.flush(replay.shaper, submit=_ => Retry)
-          is Frame(HeldForRetry, Some(Retry)),
+          is Frame(Staged(Retry)),
         )
+        assert_eq(driver.accepted_frames(), accepted)
+        assert_eq(studio.recovery.due, 0UL)
       }
-      assert_true(driver.graph().is_write_gate_closed())
-      assert_eq(studio.recovery.due, 1UL)
-
-      // The window's turn writes it anyway while the Retry frame is held.
-      studio.checkpoint_held()
       assert_eq(studio.recovery.due, 0UL)
       let saved = studio.recovery.store.unwrap().load().unwrap()
       let checkpoint : Checkpoint = @json.from_json(@json.parse(saved))
       assert_eq(checkpoint.drafts.length(), 1)
       assert_eq(checkpoint.drafts[0].path, save_test_path)
       assert_eq(checkpoint.drafts[0].text, "original\nxy")
-      assert_true(studio.checkpoint_unseen)
-
-      // Once the held Retry is accepted, the next writable frame clears checkpoint_unseen.
       replay.now += 16_000_000UL
       driver.set_frame_time_ns(replay.now)
       assert_true(
-        replay.app.host.flush(replay.shaper)
-        is Frame(HeldForRetry, Some(Accepted)),
+        replay.app.host.flush(replay.shaper) is Frame(Staged(Accepted)),
       )
+      assert_eq(driver.accepted_frames(), accepted + 1)
       replay.frame()
-      assert_false(driver.graph().is_write_gate_closed())
-      assert_false(studio.checkpoint_unseen)
       assert_eq(studio.documents[save_test_path].buffer.text(), "original\nxy")
     })
   })

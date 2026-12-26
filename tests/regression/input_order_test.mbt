@@ -1,5 +1,5 @@
 ///|
-/// Drain held packets before inspecting the final field.
+/// Allow the final edit to settle before inspecting the field.
 fn assert_replayed_field(
   script : String,
   expected : String,

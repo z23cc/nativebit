@@ -36,18 +36,18 @@ fn motion_x(initial~ : @engine.SpringInitial = None) -> @engine.SpringSpec {
 }
 
 ///|
-fn motion_begin(
+fn motion_step(
   m : MotionFixture,
   dt~ : UInt64 = 16_000_000UL,
+  submit~ : (FixedArray[Byte]) -> @engine.SubmitResult = _ => Accepted,
 ) -> @signal.FrameOutcome {
   m.now += dt
   m.f.driver.set_frame_time_ns(m.now)
-  m.f.driver.begin_frame_ext(
-    480.0,
-    640.0,
-    1.0,
-    @nb.Color::rgb(0, 0, 0),
+  m.f.driver.frame_ext(
     @engine.DeterministicMetricsShaper::new(),
+    viewport_w=480,
+    viewport_h=640,
+    submit~,
   )
 }
 
@@ -57,8 +57,7 @@ fn motion_frame(
   dt~ : UInt64 = 16_000_000UL,
   result~ : @engine.SubmitResult = Accepted,
 ) -> Unit raise {
-  assert_true(motion_begin(m, dt~) is Staged(_))
-  m.f.driver.on_submit_result_ext(result)
+  assert_eq(motion_step(m, dt~, submit=_ => result), Staged(result))
 }
 
 ///|
@@ -157,7 +156,7 @@ test "reduced motion snaps transform and opacity on the next accepted frame" {
   assert_eq(motion_position(m), 100.0)
   assert_eq(motion_alpha(m), 51)
   motion_idle(m)
-  assert_eq(motion_begin(m), Unchanged)
+  assert_eq(motion_step(m), Unchanged)
 }
 
 ///|
@@ -187,11 +186,15 @@ test "a transition declared while reduced resumes without replaying its initial 
 }
 
 ///|
-test "toggling reduced motion in flight schedules both the snap and the new baseline" {
+test "toggling reduced motion during submit schedules both the snap and the new baseline" {
   let m = motion_start()
-  assert_true(motion_begin(m) is Staged(_))
-  m.ext.set_reduced_motion(true)
-  m.f.driver.on_submit_result_ext(Accepted)
+  assert_true(
+    motion_step(m, submit=_ => {
+      m.ext.set_reduced_motion(true)
+      Accepted
+    })
+    is Staged(Accepted),
+  )
   assert_true(motion_position(m) < 100.0)
   assert_true(m.f.driver.needs_frame())
   motion_frame(m)
@@ -199,9 +202,13 @@ test "toggling reduced motion in flight schedules both the snap and the new base
   motion_idle(m)
 
   m.target.set(40.0)
-  assert_true(motion_begin(m) is Staged(_))
-  m.ext.set_reduced_motion(false)
-  m.f.driver.on_submit_result_ext(Accepted)
+  assert_true(
+    motion_step(m, submit=_ => {
+      m.ext.set_reduced_motion(false)
+      Accepted
+    })
+    is Staged(Accepted),
+  )
   assert_eq(motion_position(m), 40.0)
   assert_true(m.f.driver.needs_frame())
   motion_frame(m)
@@ -237,7 +244,7 @@ test "disposing a reduced node drops its transition and rejects new declarations
   assert_false(m.f.ui.transition(m.node, m.ext, [motion_x()]))
   m.ext.set_reduced_motion(false)
   motion_idle(m)
-  assert_eq(motion_begin(m), Unchanged)
+  assert_eq(motion_step(m), Unchanged)
 }
 
 ///|
@@ -321,7 +328,7 @@ test "a transform bound to a node of another window moves no node" {
     let before = here.ext.presented_rect(here.node).unwrap()
     bind(here, there.node)
     for m in [here, there] {
-      assert_eq(motion_begin(m), Unchanged)
+      assert_eq(motion_step(m), Unchanged)
       assert_true(m.ext.presented_rect(m.node).unwrap() == before)
     }
   }
@@ -371,10 +378,10 @@ test "setting the current reduced motion preference requests no frame" {
   motion_frame(m)
   m.ext.set_reduced_motion(false)
   motion_idle(m)
-  assert_eq(motion_begin(m), Unchanged)
+  assert_eq(motion_step(m), Unchanged)
   m.ext.set_reduced_motion(true)
   motion_frame(m)
   m.ext.set_reduced_motion(true)
   motion_idle(m)
-  assert_eq(motion_begin(m), Unchanged)
+  assert_eq(motion_step(m), Unchanged)
 }

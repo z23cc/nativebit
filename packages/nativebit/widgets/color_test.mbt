@@ -599,7 +599,7 @@ test "area uploads a new canvas only for fixed hue or physical size changes" {
       viewport_h=640,
       scale=2,
     )
-    assert_true(out is (Staged(_) | Unchanged))
+    assert_true(out is (Staged(Accepted) | Unchanged))
   }
   assert_eq(t.pixels.upload_count(), 3)
 }
@@ -1203,7 +1203,7 @@ test "narrow color popovers keep the editor and its controls inside the panel" {
           viewport_w=w,
           viewport_h=640,
         )
-        assert_true(out is (Staged(_) | Unchanged))
+        assert_true(out is (Staged(Accepted) | Unchanged))
       }
     }
     let panel = f.key_rect(

@@ -118,7 +118,7 @@ test "a scaled field selects, edits and reports its caret without panning or tog
   let frame = fn() raise {
     for _ in 0..<4 {
       let out = f.driver.frame_ext(shaper, viewport_w=480.0, viewport_h=640.0)
-      assert_true(out is (Staged(_) | Unchanged))
+      assert_true(out is (Staged(Accepted) | Unchanged))
     }
   }
   let buffer = @signal.TextBuffer::new(f.scope, initial="hello world")

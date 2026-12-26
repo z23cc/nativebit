@@ -67,7 +67,7 @@ test "crossfade resumes both accepted pictures and corners on reversal" {
   assert_eq(glide_quads(m), original)
   motion_frame(m, dt=100_000_000UL, result=Retry)
   assert_eq(glide_quads(m), original)
-  m.f.driver.on_submit_result_ext(Accepted)
+  motion_frame(m, dt=0UL)
   let middle = glide_quads(m)
   assert_eq(middle.length(), 2)
   let cmds = @engine.decode_packet(m.ext.last_accepted().unwrap().0).cmds

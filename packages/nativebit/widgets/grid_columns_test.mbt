@@ -244,7 +244,7 @@ test "neighbours at column 9,990 touch bit-for-bit at scales 1, 1.25 and 2" {
           @engine.DeterministicMetricsShaper::new(),
           scale~,
         )
-        assert_true(out is (Staged(_) | Unchanged))
+        assert_true(out is (Staged(Accepted) | Unchanged))
         let ra = f.key_rect(k_a)
         let rb = f.key_rect(k_b)
         let gap = if rtl {

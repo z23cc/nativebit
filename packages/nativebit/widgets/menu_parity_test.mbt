@@ -193,20 +193,20 @@ test "D1b3 p29 regression C Retry reorder picks the accepted item ID" {
   f.driver.push_pointer(x, y, Down)
   let rows = m.rows.peek()
   m.rows.set([rows[4], rows[1], rows[2], rows[3], rows[0]])
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let mut during = -1
   assert_true(
-    f.driver.begin_frame(
-      480.0,
-      640.0,
-      1.0,
-      @nb.Color::rgb(0, 0, 0),
-      @engine.DeterministicMetricsShaper::new(),
-    )
-    is Staged(_),
+    f.driver.frame(shaper, viewport_w=480, viewport_h=640, submit=_ => {
+      f.driver.push_pointer(x, y, Up)
+      during = m.picked.length()
+      Retry
+    })
+    is Staged(Retry),
   )
-  f.driver.on_submit_result(Retry)
-  f.driver.push_pointer(x, y, Up)
-  // Reopen the gate without promoting the reordered hit table.
-  f.driver.on_submit_result(NeedFull)
+  assert_eq(during, 0)
+  assert_eq(m.picked, [10U])
+  assert_true(f.driver.frame(shaper, submit=_ => NeedFull) is Staged(NeedFull))
+  assert_true(f.driver.frame(shaper) is Staged(Accepted))
   assert_eq(m.picked, [10U])
   assert_false(m.model.peek().is_open())
 }

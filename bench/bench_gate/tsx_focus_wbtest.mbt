@@ -142,7 +142,7 @@ test "TSX focus-keymap: Tab enters the toolbar, Right roves and Primary+Shift+S 
     defer ignore(host.close())
     let driver = host.driver()
     let scene = driver.scene()
-    assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+    assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
     let menu = scene.find_by_key(tsx_key("menu"))
     let palette = scene.find_by_key(tsx_key("palette"))
     let jump_top = scene.find_by_key(tsx_key("jump_top"))
@@ -174,7 +174,7 @@ test "TSX focus-keymap: Tab enters the toolbar, Right roves and Primary+Shift+S 
       L3,
     )
     assert_eq(host.dispatch_pending(), 1)
-    assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+    assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
     assert_eq(gate_text(host, "saves"), "saves 1")
     assert_eq(scene.focused_id(), jump_top)
   }
@@ -258,7 +258,7 @@ test "TSX cmd-palette-ime: composing blocks Mod+M, Chinese commits, Ctrl+N and R
   defer ignore(host.close())
   let driver = host.driver()
   let scene = driver.scene()
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   let editor = gate_child(host, "editor", 0)
   assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_tab)), L4)
   assert_eq(scene.focused_id(), editor)
@@ -271,7 +271,7 @@ test "TSX cmd-palette-ime: composing blocks Mod+M, Chinese commits, Ctrl+N and R
   )
   assert_eq(host.dispatch_pending(), 1)
   // The palette shows: its scope takes focus into the query field.
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   let query = gate_child(host, "palette", 0)
   let candidate = scene.find_by_key(tsx_key("candidate"))
   assert_eq(scene.focused_id(), query)
@@ -291,7 +291,7 @@ test "TSX cmd-palette-ime: composing blocks Mod+M, Chinese commits, Ctrl+N and R
       { start: 0U, len: 7U, style: @engine.clause_style_selected, },
     ]),
   )
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   let ime = driver.ime_model().unwrap()
   assert_eq((ime.text, ime.marked_start, ime.marked_len), ("liebiao", 0, 7))
   assert_eq(
@@ -316,14 +316,14 @@ test "TSX cmd-palette-ime: composing blocks Mod+M, Chinese commits, Ctrl+N and R
   assert_eq(driver.ime_session(), session)
   assert_true(driver.push_ime_commit("列表", session~))
   assert_eq(host.dispatch_pending(), 0)
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   assert_eq(forms.texts[1], "列表")
   assert_eq(driver.ime_model().unwrap().marked_len, 0)
   let keymap_hits = driver.dispatch_log().l3()
   mac.handle_events(move_down)
   assert_eq(driver.dispatch_log().l3(), keymap_hits + 1)
   assert_eq(host.dispatch_pending(), 1)
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   assert_eq(gate_text(host, "status"), "active 1 ran ")
   let enter = {
     ..@signal.KeyInput::key(@engine.vk_return),
@@ -333,7 +333,7 @@ test "TSX cmd-palette-ime: composing blocks Mod+M, Chinese commits, Ctrl+N and R
   assert_eq(driver.push_key(enter), L3)
   assert_eq(host.dispatch_pending(), 1)
   // The palette hides and hands focus back to the editor.
-  assert_true(host.flush(shaper) is Frame(Staged(_), Some(Accepted)))
+  assert_true(host.flush(shaper) is Frame(Staged(Accepted)))
   assert_eq(gate_text(host, "status"), "active 1 ran 列表中部")
   assert_eq(scene.focused_id(), editor)
   assert_true(driver.ime_session() > session)

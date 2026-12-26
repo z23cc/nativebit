@@ -64,7 +64,7 @@ test "exit detaches child scope, hits, AX, keys and focus immediately and keeps 
   assert_true(a == 127 || a == 128)
   motion_frame(m, dt=50_000_000UL, result=Retry)
   assert_eq(s.live_node_count(), 4)
-  m.f.driver.on_submit_result_ext(Accepted)
+  motion_frame(m, dt=0UL)
   assert_eq(s.live_node_count(), 2)
   motion_idle(m)
 }
@@ -167,5 +167,6 @@ test "exit subtree is unreachable by pointer even before a replacement packet is
   assert_false(hit() == node.id())
   motion_frame(m, result=Retry)
   assert_false(hit() == node.id())
-  m.f.driver.on_submit_result_ext(Accepted)
+  motion_frame(m)
+  assert_false(hit() == node.id())
 }

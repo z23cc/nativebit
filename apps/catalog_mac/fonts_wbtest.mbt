@@ -153,12 +153,15 @@ test "the atlas keeps the two rasterizations of one variable glyph" {
   defer target.destroy()
   let shaper = @mac.MacosTextShaper::new(ctx)
   assert_true(
-    d.begin_frame(200, 100, 1, @nb.Color::rgb(255, 255, 255), shaper)
-    is Staged(_),
+    d.frame(
+      shaper,
+      viewport_w=200,
+      viewport_h=100,
+      clear_color=@nb.Color::rgb(255, 255, 255),
+      submit=packet => target.submit_packet(packet),
+    )
+    is Staged(Accepted),
   )
-  let result = target.submit_packet(d.staged_packet().unwrap())
-  d.on_submit_result(result)
-  assert_eq(result, Accepted)
   target.wait_timing() |> ignore
   let pixels = target.read_all_rgba()
   let ink = left => {

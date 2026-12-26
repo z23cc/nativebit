@@ -88,7 +88,8 @@ fn EditorFixture::new(
     code_shapes: Map([]),
   }
   assert_true(
-    f.driver.frame(shaper, viewport_w=640.0, viewport_h=height) is Staged(_),
+    f.driver.frame(shaper, viewport_w=640.0, viewport_h=height)
+    is Staged(Accepted),
   )
   let box = f.scene().find_unique_by_key(part_key_of(81UL, 0x434F4445UL))
   assert_true(f.scene().is_valid(box))
@@ -97,7 +98,9 @@ fn EditorFixture::new(
 
 ///|
 fn EditorFixture::frame(self : EditorFixture) -> Unit raise {
-  assert_true(self.f.driver.frame(self.shaper) is (Staged(_) | Unchanged))
+  assert_true(
+    self.f.driver.frame(self.shaper) is (Staged(Accepted) | Unchanged),
+  )
 }
 
 ///|
@@ -540,22 +543,21 @@ test "a reload behind the history's back starts a new history" {
 }
 
 ///|
-test "code editor commands change nothing while a frame is in flight" {
+test "code editor undo and replace take effect immediately after Retry" {
   let v = EditorFixture::new("hello")
   v.click("Code editor")
   ignore(v.f.driver.push_key(@signal.KeyInput::text("!")))
   let d = v.f.driver
   assert_true(
-    d.begin_frame(640.0, 320.0, 1.0, @nb.Color::transparent(), v.shaper)
-    is Staged(_),
+    d.frame(v.shaper, clear_color=@nb.Color::transparent(), submit=_ => Retry)
+    is Staged(Retry),
   )
-  d.on_submit_result(Retry)
-  assert_false(v.ed.undo())
-  d.on_submit_result(Accepted)
   assert_eq(v.ed.text(), "!hello")
   assert_true(v.ed.can_undo())
   assert_false(v.ed.can_redo())
   assert_true(v.ed.undo())
+  assert_eq(v.ed.text(), "hello")
+  assert_true(d.frame(v.shaper) is Staged(Accepted))
   assert_eq(v.ed.text(), "hello")
   assert_true(v.ed.redo())
   assert_eq(v.ed.text(), "!hello")
@@ -564,14 +566,16 @@ test "code editor commands change nothing while a frame is in flight" {
   assert_true(v.ed.set_replacement("bb"))
   let d = v.f.driver
   assert_true(
-    d.begin_frame(640.0, 320.0, 1.0, @nb.Color::transparent(), v.shaper)
-    is Staged(_),
+    d.frame(v.shaper, clear_color=@nb.Color::transparent(), submit=_ => Retry)
+    is Staged(Retry),
   )
-  d.on_submit_result(Retry)
-  assert_false(v.ed.replace_all())
-  d.on_submit_result(Accepted)
   assert_eq(v.ed.text(), "aa")
   assert_false(v.ed.can_undo())
+  assert_true(v.ed.replace_all())
+  assert_eq(v.ed.text(), "bb")
+  assert_true(v.ed.can_undo())
+  assert_true(d.frame(v.shaper) is Staged(Accepted))
+  assert_eq(v.ed.text(), "bb")
 }
 
 ///|

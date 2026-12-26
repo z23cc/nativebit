@@ -63,7 +63,7 @@ fn Page::frame(self : Page, steps~ : Int32 = 6) -> Unit raise {
   for _ in 0..<steps {
     assert_true(
       d.frame_ext(self.shaper, viewport_w=480.0, viewport_h=640.0)
-      is (Staged(_) | Unchanged),
+      is (Staged(Accepted) | Unchanged),
     )
     if !d.ext_needs_frame() {
       break

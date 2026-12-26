@@ -215,7 +215,9 @@ test "p25 agent lines match batch replay and preserve the accepted SVG on Retry"
 
   // The next Accepted frame clears staleness.
   assert_eq(send("frame 5000000 accepted"), "ok")
-  assert_eq(send("query audit"), accepted_audit(4))
+  // Frame 4 was refused. Its replacement has its own packet ID.
+  assert_eq(send("query audit"), accepted_audit(5))
+  assert_eq(app.host.driver().accepted_frames(), 4)
   assert_true(send("query dump").contains("mutated_retry"))
   assert_eq(app.log.peek(), "mutated_retry")
 }

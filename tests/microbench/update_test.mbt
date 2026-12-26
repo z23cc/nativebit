@@ -38,14 +38,14 @@ test "A3 single-point update on 1000 text nodes" {
     node.bind_text(() => "cell \{cell.get()}")
     assert_true(root.append(node))
   }
-  assert_true(driver.frame(shaper) is Staged(_))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   let frames = []
   for i in 0..<(Warmup + Samples) {
     cells[0].set(1_000_000 + i)
     let start = @bench.monotonic_clock_start()
     let result = driver.frame(shaper)
     let dt = @bench.monotonic_clock_end(start)
-    assert_true(result is Staged(_))
+    assert_true(result is Staged(Accepted))
     assert_eq(driver.effect_runs_in_frame(), 1)
     if i >= Warmup {
       frames.push(dt)

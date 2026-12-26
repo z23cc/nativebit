@@ -110,14 +110,14 @@ fn run_lines(
 }
 
 ///|
-test "a flush refused with ERR_WRITE_GATE_CLOSED after an accepted frame is a packet failure" {
+test "a flush refused with ERR_REENTRANCY after an accepted frame is a packet failure" {
   let (replay, bundle, _) = probe_replay()
   let cursor = @signal_replay.AgentCursor::new()
   assert_eq(
     run_lines(replay, cursor, ["frame 1 accepted", "commit"]),
     "ok frame=0 result=accepted",
   )
-  bundle.flush_rc = @runtime_abi.ERR_WRITE_GATE_CLOSED
+  bundle.flush_rc = @runtime_abi.ERR_REENTRANCY
   assert_eq(
     run_lines(replay, cursor, ["frame 2 accepted", "commit"]),
     "err replay_error: packet_failed(frame=1)",

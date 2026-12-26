@@ -23,7 +23,7 @@ fn draw_frame(
     viewport_h=100,
     scale~,
   )
-  assert_true(result is (Staged(_) | Unchanged))
+  assert_true(result is (Staged(Accepted) | Unchanged))
 }
 
 ///|

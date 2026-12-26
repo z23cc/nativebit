@@ -358,7 +358,7 @@ test "PageDown and Down keep the active palette row fully inside a short viewpor
       viewport_w=480.0,
       viewport_h=240.0,
     )
-    is Staged(_),
+    is Staged(Accepted),
   )
   model.set(@widgets.command_palette_update(model.peek(), Open, items, "").0)
   f.frame()

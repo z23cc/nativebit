@@ -316,8 +316,7 @@ test "a field of a document belongs to its window and keeps its state" {
   assert_true(editor.adopt(node, 2UL))
   assert_true(driver.is_disabled_within(node))
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(driver.frame(shaper) is Staged(_))
-  driver.on_submit_result(Accepted)
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_true(!driver.focus_id(node.id()))
   editor.host([InsertText(-1, 0, "X")], ime=false)
   assert_eq(editor.draw(), "|abc")
@@ -356,9 +355,8 @@ fn written_by_ax(
   let driver = editor.driver
   before(editor)
   assert_true(
-    driver.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_),
+    driver.frame(@engine.DeterministicMetricsShaper::new()) is Staged(Accepted),
   )
-  driver.on_submit_result(Accepted)
   assert_true(driver.encode_ax_publish_packet_v7(1U) is Some(_))
   driver.ax_published()
   change(editor)

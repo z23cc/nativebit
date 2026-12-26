@@ -70,7 +70,7 @@ fn Rig::tick(self : Rig, settle~ : Bool = false) -> Unit raise {
         viewport_h=self.h,
         scale=self.scale,
       )
-    assert_true(outcome is Frame(Staged(_) | Unchanged, _))
+    assert_true(outcome is Frame(Staged(Accepted) | Unchanged))
     if !settle || !self.driver().needs_frame() {
       return
     }

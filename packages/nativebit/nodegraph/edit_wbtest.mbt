@@ -113,7 +113,7 @@ fn Desk::go(self : Desk) -> Unit raise {
   for _ in 0..<4 {
     assert_true(
       self.driver.frame_ext(shaper, viewport_w=1000, viewport_h=600)
-      is (Staged(_) | Unchanged),
+      is (Staged(Accepted) | Unchanged),
     )
   }
 }

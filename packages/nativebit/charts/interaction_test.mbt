@@ -84,7 +84,7 @@ fn settle(d : @signal.SceneDriver) -> Unit raise {
   let shaper = @engine.DeterministicMetricsShaper::new()
   for _ in 0..<4 {
     let out = d.frame_ext(shaper, viewport_w=300, viewport_h=200)
-    assert_true(out is (Staged(_) | Unchanged))
+    assert_true(out is (Staged(Accepted) | Unchanged))
     if !d.needs_frame() && !d.ext_needs_frame() {
       return
     }

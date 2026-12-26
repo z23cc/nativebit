@@ -65,16 +65,12 @@ test "upload after mount, SDR fallback, reuse, device loss, detach" {
   fill(d, root, () => LinearColor::p3(1, 0, 0))
   d.set_surface_host(Some(@signal.SurfaceHost::new(p)))
   fn frame() {
-    if d.begin_frame_ext(
-        32,
-        32,
-        1,
-        @nb.Color::rgb(0, 0, 0),
+    ignore(
+      d.frame_ext(
         @engine.DeterministicMetricsShaper::new(),
-      )
-      is Staged(_) {
-      d.on_submit_result_ext(Accepted)
-    }
+        clear_color=@nb.Color::rgb(0, 0, 0),
+      ),
+    )
   }
   frame()
   let spec = d.scene().node_surface(root.id()).unwrap()
@@ -108,16 +104,7 @@ test "decode slices, publish once between turns, cancel before and during decode
     Some(@signal.SurfaceHost::new(@engine.MockPixelPort::new())),
   )
   fn tick() {
-    if d.begin_frame_ext(
-        80,
-        80,
-        1,
-        @nb.Color::rgb(0, 0, 0),
-        @engine.DeterministicMetricsShaper::new(),
-      )
-      is Staged(_) {
-      d.on_submit_result_ext(Accepted)
-    }
+    ignore(d.frame_ext(@engine.DeterministicMetricsShaper::new()))
   }
   let mut clock = 0.0
   let mut result = None
@@ -201,17 +188,15 @@ test "tone animates one resident surface between smoothing and picture filters" 
   assert_false(scene.set_tone(node.id(), 0.0F / 0.0F, Aces))
   for gain in ([-4.0F, 1.0F, 24.0F] : Array[Float]) {
     assert_true(scene.set_tone(node.id(), gain, Reinhard))
+    let mut staged = None
     assert_true(
-      d.begin_frame_ext(
-        64,
-        64,
-        1,
-        @nb.Color::rgb(0, 0, 0),
-        @engine.DeterministicMetricsShaper::new(),
-      )
-      is Staged(_),
+      d.frame_ext(@engine.DeterministicMetricsShaper::new(), submit=_ => {
+        staged = d.staged_ext_packet()
+        Accepted
+      })
+      is Staged(Accepted),
     )
-    let packet = d.staged_ext_packet().unwrap()
+    let packet = staged.unwrap()
     let side = packet.sidecar.unwrap()
     ignore(@engine.decode_sidecar_ext(packet.base, side, packet.required_caps))
     let end = side.length()
@@ -238,7 +223,6 @@ test "tone animates one resident surface between smoothing and picture filters" 
         is None,
       )
     }
-    d.on_submit_result_ext(Accepted)
   }
   assert_eq(p.create_count(), 1)
 }

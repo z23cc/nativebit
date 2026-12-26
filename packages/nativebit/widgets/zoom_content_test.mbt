@@ -256,7 +256,7 @@ fn Fx::text_frames(
 ) -> Unit raise {
   for _ in 0..<4 {
     let out = self.driver.frame_ext(shaper, viewport_w=480.0, viewport_h=640.0)
-    assert_true(out is (Staged(_) | Unchanged))
+    assert_true(out is (Staged(Accepted) | Unchanged))
   }
 }
 
@@ -462,7 +462,7 @@ test "Tab to a text field out of view shows its caret, also with input between t
 }
 
 ///|
-test "a click that waited behind a frame in flight does not count as typing" {
+test "a click queued during submit does not count as typing" {
   let (f, _) = picture_fx()
   let shaper = @engine.DeterministicMetricsShaper::new()
   let buffer = @signal.TextBuffer::new(f.scope, initial="abcdefghijkl")
@@ -483,17 +483,16 @@ test "a click that waited behind a frame in flight does not count as typing" {
   f.text_frames(shaper)
   let before = v.offset()
   f.scene().mark_dirty(@engine.dirty_paint)
-  let out = f.driver.begin_frame_ext(
-    480.0,
-    640.0,
-    1.0,
-    @nb.Color::rgb(0, 0, 0),
-    shaper,
-  )
-  assert_true(out is Staged(_))
-  f.driver.push_pointer(60.0, 10.0, Down)
-  f.driver.push_pointer(60.0, 10.0, Up)
-  f.driver.on_submit_result_ext(Accepted)
+  let mut queued = false
+  let out = f.driver.frame_ext(shaper, submit=_ => {
+    f.driver.push_pointer(60.0, 10.0, Down)
+    f.driver.push_pointer(60.0, 10.0, Up)
+    queued = f.driver.pending_input() > 0
+    Accepted
+  })
+  assert_true(out is Staged(Accepted))
+  assert_true(queued)
+  assert_eq(f.driver.pending_input(), 0)
   f.text_frames(shaper)
   assert_true(f.on(11UL))
   assert_eq(v.offset(), before)

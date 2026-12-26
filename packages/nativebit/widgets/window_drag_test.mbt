@@ -20,7 +20,7 @@ fn Fx::win_frame(self : Fx) -> Unit raise {
     viewport_w=480.0,
     viewport_h=640.0,
   )
-  assert_true(out is (Staged(_) | Unchanged))
+  assert_true(out is (Staged(Accepted) | Unchanged))
 }
 
 ///|

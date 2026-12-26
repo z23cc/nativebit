@@ -4,16 +4,13 @@ fn skeleton_frame(
   caps~ : UInt32 = 8U,
 ) -> Array[@engine.SidecarEntry] raise {
   assert_true(
-    f.driver.begin_frame_ext(
-      480,
-      640,
-      1,
-      @nb.Color::rgb(0, 0, 0),
+    f.driver.frame_ext(
       @engine.DeterministicMetricsShaper::new(),
+      viewport_w=480,
+      viewport_h=640,
     )
-    is Staged(_),
+    is Staged(Accepted),
   )
-  f.driver.on_submit_result_ext(Accepted)
   guard f.driver.staged_ext_packet() is Some({ base, sidecar: Some(bytes), .. }) else {
     return []
   }

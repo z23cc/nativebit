@@ -81,7 +81,7 @@ test "after stepping through 30 pictures, late replies cannot replace the last o
       viewport_w=480.0,
       viewport_h=640.0,
     )
-    assert_true(out is (Staged(_) | Unchanged))
+    assert_true(out is (Staged(Accepted) | Unchanged))
     assert_eq(m.index.peek(), i)
   }
   m.frames()

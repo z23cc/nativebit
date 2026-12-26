@@ -37,7 +37,7 @@ test "paint the labels and private fonts catalogs on WARP" {
         }
       })
     }
-    assert_true(flush() is Frame(Staged(_), Some(Accepted)))
+    assert_true(flush() is Frame(Staged(Accepted)))
     if page == "fonts" {
       let mut loaded = 0
       let done = (r : @engine.FontResult) => if r is Ok(_) { loaded += 1 }

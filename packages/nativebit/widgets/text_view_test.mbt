@@ -67,7 +67,7 @@ fn Reader::frame(self : Reader) -> Unit raise {
   }
   for _ in 0..<6 {
     match d.frame_ext(self.shaper, viewport_w=480.0, viewport_h=640.0) {
-      Staged(_) => ()
+      Staged(Accepted) => ()
       Unchanged => ()
       _ => fail("frame rejected")
     }

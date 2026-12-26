@@ -33,7 +33,7 @@ fn Fx::frame_with(
   self : Fx,
   shaper : @engine.DeterministicMetricsShaper,
 ) -> Unit raise {
-  assert_true(self.driver.frame(shaper) is (Staged(_) | Unchanged))
+  assert_true(self.driver.frame(shaper) is (Staged(Accepted) | Unchanged))
 }
 
 ///|

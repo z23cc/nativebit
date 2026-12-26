@@ -44,7 +44,8 @@ test "focus-keymap: Tab roves once, Right moves inside the toolbar, and Primary+
     let palette = test_focus_box(toolbar, 4UL)
     let jump_top = test_focus_box(root, 5UL)
     assert_true(
-      driver.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_),
+      driver.frame(@engine.DeterministicMetricsShaper::new())
+      is Staged(Accepted),
     )
     let tab = @signal.KeyInput::key(@engine.vk_tab)
     assert_eq(driver.push_key(tab), L4)
@@ -105,10 +106,10 @@ test "cmd-palette-ime: composing blocks menu, Chinese commit filters, Ctrl+N and
     )
   })
   |> ignore
-  assert_true(driver.frame(shaper) is Staged(_))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   driver.push_pointer(10.0, 10.0, Down)
   driver.push_pointer(10.0, 10.0, Up)
-  assert_true(driver.frame(shaper) is Staged(_))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_eq(scene.focused_id(), editor.id())
   let editor_session = driver.ime_session()
   assert_eq(
@@ -154,7 +155,7 @@ test "cmd-palette-ime: composing blocks menu, Chinese commit filters, Ctrl+N and
     )
     .unwrap()
   let candidate = test_focus_box(panel, 5UL)
-  assert_true(driver.frame(shaper) is Staged(_))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_eq(scene.focused_id(), query.id())
   assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_tab)), L4)
   assert_eq(scene.focused_id(), candidate.id())
@@ -170,7 +171,7 @@ test "cmd-palette-ime: composing blocks menu, Chinese commit filters, Ctrl+N and
       { start: 0U, len: 7U, style: @engine.clause_style_selected, },
     ]),
   )
-  assert_true(driver.frame(shaper) is Staged(_))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_eq(buffer.text(), "")
   assert_eq(buffer.marked(), "liebiao")
   assert_eq(driver.ime_model().unwrap().text, "liebiao")
@@ -193,7 +194,7 @@ test "cmd-palette-ime: composing blocks menu, Chinese commit filters, Ctrl+N and
   assert_eq(driver.ime_session(), session)
 
   assert_true(driver.push_ime_commit("列表", session~))
-  assert_true(driver.frame(shaper) is Staged(_))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_eq(buffer.text(), "列表")
   assert_false(buffer.is_composing())
   assert_eq(driver.take_actions(), [TextEdited(4UL)])
@@ -208,7 +209,7 @@ test "cmd-palette-ime: composing blocks menu, Chinese commit filters, Ctrl+N and
   assert_eq(driver.push_key(enter), L3)
   assert_eq(driver.take_actions(), [Command(10U, 0, 1)])
   panel_scope.dispose()
-  assert_true(driver.frame(shaper) is Staged(_))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_eq(driver.take_actions(), [])
   assert_eq(scene.focused_id(), editor.id())
   assert_true(driver.ime_session() > session)

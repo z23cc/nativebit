@@ -48,12 +48,12 @@ fn Rig::state(self : Rig) -> State {
 /// One host step: dispatch queued input, then flush a frame that `submit` answers.
 fn Rig::step(
   self : Rig,
-  submit~ : @engine.SubmitResult = Accepted,
+  submit~ : (FixedArray[Byte]) -> @engine.SubmitResult = _ => Accepted,
 ) -> @runtime_abi.FlushOutcome {
   self.app.host().dispatch_pending() |> ignore
   self.app
   .host()
-  .flush(self.shaper, submit=_ => submit, viewport_w=self.w, viewport_h=self.h)
+  .flush(self.shaper, submit~, viewport_w=self.w, viewport_h=self.h)
 }
 
 ///|

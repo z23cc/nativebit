@@ -61,12 +61,12 @@ test "B.1 visible blanks render dots and arrows as strokes only and never touch 
     height=320,
     assist~,
   )
-  assert_true(f.driver.frame_ext(shaper) is Staged(_))
+  assert_true(f.driver.frame_ext(shaper) is Staged(Accepted))
   assert_eq(first_strokes(f).length(), 0)
   assert_true(f.driver.frame_ext(shaper) is Unchanged)
 
   mode.set(All)
-  assert_true(f.driver.frame_ext(shaper) is Staged(_))
+  assert_true(f.driver.frame_ext(shaper) is Staged(Accepted))
   let all_s = first_strokes(f)
   let single_dots = all_s.filter(s => s.round)
   let run_dots = all_s.filter(s => s.dash > 0.0)
@@ -77,11 +77,11 @@ test "B.1 visible blanks render dots and arrows as strokes only and never touch 
 
   mode.set(Selection)
   assist_caret(f, ed, 2)
-  assert_true(f.driver.frame_ext(shaper) is Staged(_))
+  assert_true(f.driver.frame_ext(shaper) is Staged(Accepted))
   assert_eq(first_strokes(f).length(), 0)
 
   assert_true(ed.set_selections([(0, 6)]))
-  assert_true(f.driver.frame_ext(shaper) is Staged(_))
+  assert_true(f.driver.frame_ext(shaper) is Staged(Accepted))
   let sel_s = first_strokes(f)
   assert_eq(sel_s.filter(s => s.dash > 0.0).length(), 1)
   assert_eq(sel_s.filter(s => !s.round && s.dash == 0.0).length(), 3)
@@ -98,7 +98,7 @@ test "B.1 visible blanks render dots and arrows as strokes only and never touch 
   // IME composition hides visible blanks while composing.
   ignore(f.driver.focus_id(field.id()))
   assert_true(f.driver.push_ime_marked("ni", session=f.driver.ime_session()))
-  assert_true(f.driver.frame_ext(shaper) is Staged(_))
+  assert_true(f.driver.frame_ext(shaper) is Staged(Accepted))
   assert_eq(first_strokes(f).length(), 0)
 }
 
@@ -128,7 +128,7 @@ test "B.2 indent guides handle spaces, tabs, empty lines, active caret guide, so
     })
     |> ignore
   })
-  assert_true(f.driver.frame_ext(shaper) is Staged(_))
+  assert_true(f.driver.frame_ext(shaper) is Staged(Accepted))
   let scene = f.scene()
   let sp = scene.shaped_of(field.id()).unwrap()
   let vlines = @engine.editable_visual_lines(ed.text(), sp, 14.0)
@@ -183,13 +183,13 @@ test "B.2 indent guides handle spaces, tabs, empty lines, active caret guide, so
 
   // Open fold navigator (Cmd/Ctrl+Shift+O): inner `if ok` folds -> 2 guides; Right expands -> 8 guides.
   ignore(f.driver.focus_id(field.id()))
-  assert_true(f.driver.frame_ext(shaper) is (Staged(_) | Unchanged))
+  assert_true(f.driver.frame_ext(shaper) is (Staged(Accepted) | Unchanged))
   ignore(
     f.driver.push_key(
       @signal.KeyInput::chord(f.driver.primary_mod() | @engine.mod_shift, 'o'),
     ),
   )
-  assert_true(f.driver.frame_ext(shaper) is Staged(_))
+  assert_true(f.driver.frame_ext(shaper) is Staged(Accepted))
   let count_fold_guides = () => {
     let mut n = 0
     for i, entry in guide_stroke_entries(f) {
@@ -201,7 +201,7 @@ test "B.2 indent guides handle spaces, tabs, empty lines, active caret guide, so
   }
   assert_eq(count_fold_guides(), 2)
   ignore(f.driver.push_key(@signal.KeyInput::key(@engine.vk_right)))
-  assert_true(f.driver.frame_ext(shaper) is Staged(_))
+  assert_true(f.driver.frame_ext(shaper) is Staged(Accepted))
   assert_eq(count_fold_guides(), 8)
 }
 
@@ -249,7 +249,8 @@ test "B.3 column rulers align ASCII, spaces, tabs, wide CJK and emoji across met
   }
   zp.zoom_to(1.5)
   assert_true(
-    f.driver.frame_ext(shaper, viewport_w=720.0, viewport_h=320.0) is Staged(_),
+    f.driver.frame_ext(shaper, viewport_w=720.0, viewport_h=320.0)
+    is Staged(Accepted),
   )
 
   let check_alignment = (font_sz : Float, want_sx : Float) => {
@@ -283,7 +284,7 @@ test "B.3 column rulers align ASCII, spaces, tabs, wide CJK and emoji across met
   f.ui.set_metrics({ ..@widgets.Metrics::regular(), font_size_pt: 20.0, })
   assert_true(
     f.driver.frame_ext(shaper, viewport_w=720.0, viewport_h=320.0, scale=2.0)
-    is Staged(_),
+    is Staged(Accepted),
   )
   check_alignment(20.0, 3.0)
 }
@@ -320,7 +321,7 @@ test "B.4 change bars and overview marks pass WCAG contrast in both themes, defe
 
   for pal in [@widgets.Palette::light(), @widgets.Palette::dark()] {
     f.ui.set_palette(pal)
-    assert_true(f.driver.frame_ext(shaper) is Staged(_))
+    assert_true(f.driver.frame_ext(shaper) is Staged(Accepted))
     let entries = guide_stroke_entries(f)
     assert_eq(entries.length(), 2)
     let g_strokes = entries[0].1.filter(s => s.x0 > 0.0 && s.x0 < 26.0)
@@ -358,7 +359,7 @@ test "B.4 change bars and overview marks pass WCAG contrast in both themes, defe
   let click_y = ov_rect.y + ov_rect.h * 0.72
   f.driver.push_pointer(ov_rect.x + 6.0, click_y, Down)
   f.driver.push_pointer(ov_rect.x + 6.0, click_y, Up)
-  assert_true(f.driver.frame_ext(shaper) is Staged(_))
+  assert_true(f.driver.frame_ext(shaper) is Staged(Accepted))
   assert_eq(f.focused(), field.id())
   let added_off = src.find("added_1").unwrap()
   assert_eq(ed.selection_range(), (added_off, added_off))
@@ -366,7 +367,7 @@ test "B.4 change bars and overview marks pass WCAG contrast in both themes, defe
   // Keyboard navigation on the overview slider visits changes in order.
   ignore(f.driver.focus_id(ov_id))
   ignore(f.driver.push_key(@signal.KeyInput::key(@engine.vk_home)))
-  assert_true(f.driver.frame_ext(shaper) is Staged(_))
+  assert_true(f.driver.frame_ext(shaper) is Staged(Accepted))
   let keep_off = src.find("keep").unwrap()
   assert_eq(ed.selection_range(), (keep_off, keep_off))
 
@@ -379,7 +380,7 @@ test "B.4 change bars and overview marks pass WCAG contrast in both themes, defe
       { kind: Added, start_line: 1, end_line: 99999, },
     ]),
   )
-  assert_true(f.driver.frame_ext(shaper) is Staged(_))
+  assert_true(f.driver.frame_ext(shaper) is Staged(Accepted))
 
   let chunk = "let value_line = 1234567890\n"
   let buf = StringBuilder()
@@ -390,7 +391,7 @@ test "B.4 change bars and overview marks pass WCAG contrast in both themes, defe
   f.driver.set_frame_time(1000UL)
   assert_true(ed.buffer().set_text(long_base))
   mode.set(BaseText(long_base))
-  assert_true(f.driver.frame_ext(shaper) is Staged(_))
+  assert_true(f.driver.frame_ext(shaper) is Staged(Accepted))
   let field_bars = () => {
     guide_stroke_entries(f)
     .filter(e => e.0.x < 50.0)
@@ -403,10 +404,10 @@ test "B.4 change bars and overview marks pass WCAG contrast in both themes, defe
   assist_caret(f, ed, 0)
   ignore(f.driver.push_key(@signal.KeyInput::text("// new\n")))
   f.driver.set_frame_time(1010UL)
-  assert_true(f.driver.frame_ext(shaper) is Staged(_))
+  assert_true(f.driver.frame_ext(shaper) is Staged(Accepted))
   assert_eq(field_bars(), 0)
   f.driver.set_frame_time(1160UL)
-  assert_true(f.driver.frame_ext(shaper) is Staged(_))
+  assert_true(f.driver.frame_ext(shaper) is Staged(Accepted))
   assert_true(field_bars() >= 1)
 }
 
@@ -441,7 +442,8 @@ test "B.5 visible blanks render at the bottom of a scrolled 300-line file and ac
     assist=assist1,
   )
   assert_true(
-    f1.driver.frame_ext(shaper, viewport_w=600.0, viewport_h=240.0) is Staged(_),
+    f1.driver.frame_ext(shaper, viewport_w=600.0, viewport_h=240.0)
+    is Staged(Accepted),
   )
   let sp1 = f1.scene().shaped_of(field1.id()).unwrap()
   let vlines1 = @engine.editable_visual_lines(ed1.text(), sp1, 14.0)
@@ -453,7 +455,8 @@ test "B.5 visible blanks render at the bottom of a scrolled 300-line file and ac
   let target_sy = (last_b.to_double() - oh + 20.0).max(0.0)
   f1.scene().set_scroll_offset_d(outer1, 0.0, target_sy)
   assert_true(
-    f1.driver.frame_ext(shaper, viewport_w=600.0, viewport_h=240.0) is Staged(_),
+    f1.driver.frame_ext(shaper, viewport_w=600.0, viewport_h=240.0)
+    is Staged(Accepted),
   )
   let (_, sy1) = f1.scene().scroll_offset_d(outer1).unwrap()
   assert_true(sy1 > 2000.0)
@@ -507,7 +510,7 @@ test "B.5 visible blanks render at the bottom of a scrolled 300-line file and ac
   )
   assert_true(
     f2.driver.frame_ext(shaper, viewport_w=640.0, viewport_h=1400.0)
-    is Staged(_),
+    is Staged(Accepted),
   )
   let sp2 = f2.scene().shaped_of(field2.id()).unwrap()
   let vlines2 = @engine.editable_visual_lines(ed2.text(), sp2, 14.0)

@@ -77,7 +77,7 @@ fn MediaFx::frames(self : MediaFx) -> Unit raise {
       viewport_w=self.size.0,
       viewport_h=self.size.1,
     )
-    assert_true(out is (Staged(_) | Unchanged))
+    assert_true(out is (Staged(Accepted) | Unchanged))
   }
 }
 

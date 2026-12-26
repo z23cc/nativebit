@@ -21,17 +21,12 @@ fn soft_window(
 
 ///|
 fn soft_frame(f : Fx) -> Unit raise {
-  let out = f.driver.begin_frame_ext(
-    480,
-    640,
-    1,
-    @nb.Color::rgb(0, 0, 0),
+  let out = f.driver.frame_ext(
     @engine.DeterministicMetricsShaper::new(),
+    viewport_w=480,
+    viewport_h=640,
   )
-  assert_true(out is (Staged(_) | Unchanged))
-  if out is Staged(_) {
-    f.driver.on_submit_result_ext(Accepted)
-  }
+  assert_true(out is (Staged(Accepted) | Unchanged))
 }
 
 ///|

@@ -22,10 +22,7 @@ test "missing text waits for acceptance, stays quiet during failed coverage and 
   let log = []
   m.ext.on_missing_glyphs(n, s => log.push(s)).unwrap()
   let pass = res => {
-    match d.begin_frame_ext(480, 640, 1, @nb.Color::rgb(0, 0, 0), shaper) {
-      Staged(_) | HeldForRetry => d.on_submit_result_ext(res)
-      _ => ()
-    }
+    ignore(d.frame_ext(shaper, viewport_w=480, viewport_h=640, submit=_ => res))
   }
   pass(Retry)
   assert_true(log.is_empty())

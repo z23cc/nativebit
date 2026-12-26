@@ -108,8 +108,7 @@ fn RichEditor::fixture(
   assert_true(driver.set_ax_role(node, Some(TextArea)))
   assert_true(driver.set_ax_label(node, "Notes"))
   let out = driver.frame(@engine.DeterministicMetricsShaper::new())
-  assert_true(out is Staged(_))
-  driver.on_submit_result(Accepted)
+  assert_true(out is Staged(Accepted))
   assert_true(driver.focus_id(node.id()))
   editor
 }

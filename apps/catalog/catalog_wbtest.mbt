@@ -7,9 +7,7 @@ fn catalog_frame(app : Catalog, width : Float) -> Unit raise {
     viewport_w=width,
     viewport_h=900.0,
   )
-  assert_true(
-    out is (Frame(Staged(_), Some(Accepted)) | Frame(Unchanged, None)),
-  )
+  assert_true(out is (Frame(Staged(Accepted)) | Frame(Unchanged)))
   assert_eq(host.driver().scene().duplicate_key_count(), 0)
 }
 
@@ -367,7 +365,7 @@ test "the name on the node page follows a scroll and a zoom under a pointer that
         viewport_w=960.0,
         viewport_h=900.0,
       )
-      assert_true(out is (Staged(_) | Unchanged))
+      assert_true(out is (Staged(Accepted) | Unchanged))
     }
   }
   let shows = (text : String) => {

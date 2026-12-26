@@ -19,7 +19,8 @@ test "inspector history: browse accepted frames, resume live and open Trace with
   let shaper = @engine.DeterministicMetricsShaper::new()
   let capture = fn(width : Float) -> UInt32 raise {
     assert_true(
-      d.frame_ext(shaper, viewport_w=width, viewport_h=200.0) is Staged(_),
+      d.frame_ext(shaper, viewport_w=width, viewport_h=200.0)
+      is Staged(Accepted),
     )
     d.scene().accepted_frame_id()
   }

@@ -20,7 +20,7 @@ fn Fx::picture_frames(self : Fx) -> Unit raise {
       viewport_w=480.0,
       viewport_h=640.0,
     )
-    assert_true(result is (Staged(_) | Unchanged))
+    assert_true(result is (Staged(Accepted) | Unchanged))
   }
   assert_false(self.driver.ext_needs_frame())
 }
@@ -149,7 +149,7 @@ test "an image without a size has its final one in the first settled frame" {
   )
   let shaper = @engine.DeterministicMetricsShaper::new()
   while f.driver.frame_ext(shaper, viewport_w=480.0, viewport_h=640.0)
-        is Staged(_) &&
+        is Staged(Accepted) &&
         f.driver.ext_needs_frame() {
 
   }

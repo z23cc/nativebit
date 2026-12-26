@@ -1,29 +1,708 @@
-name: phase4-probes
-
-# Bounded Wave 0 probes (W-P2 Web batch/font probe + I-P1 iOS dual-slice & Simulator probe).
-# Kept in a separate workflow from `stable_check.yml` per `docs/phase4-spec.md` §2.3 & §5 so
-# upstream toolchain drift (e.g. `env.c` SHA-256 lock on moon upgrade) never blocks Wave 1 PRs.
-on:
-  workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - "experiments/web_probe/**"
-      - "experiments/ios_probe/**"
-      - "platform/ios_probe/**"
-      - "platform/apple/**"
-      - "scripts/run_web_probe.py"
-      - "scripts/chrome_page.mjs"
-      - "scripts/build_ios_probe.py"
-      - "scripts/probe_source.py"
-      - "scripts/check_ios_admission.py"
-      - "scripts/test_check_ios_admission.py"
-      - ".github/workflows/phase4_probes.yml"
-
+name: NativeBit-candidate
+on: workflow_dispatch
 jobs:
-  web-probe:
-    name: web-probe (ubuntu-latest, Chrome + Node 24)
+  # What passed on a candidate branch or on a Mac (scripts/local_ci.py) is not repeated on main (scripts/ci_plan.py).
+  plan:
+    name: plan (ubuntu-latest)
+    runs-on: ubuntu-latest
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+      systems: ${{ steps.plan.outputs.systems }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Choose the jobs
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NB_JOBS: "macos-webkit"
+        run: python3 -B scripts/ci_plan.py
+
+  # Pure MoonBit packages run across Linux, macOS, and Windows on all targets (including wasm-gc).
+  # Note: supported_targets = "-all+native" filters by backend, not OS, so macOS-only native packages
+  # must never be included in this matrix.
+  core-check:
+    name: core-check (${{ matrix.os }})
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'core-check')
+    strategy:
+      fail-fast: false
+      matrix:
+        # From scripts/ci_plan.py. Not ubuntu-latest: gcc 15 there miscompiles release builds (IPA-CP passes 0
+        # for `n > 0 ? n : 0` when another call passes 0, gcc PR 128092). gcc 13, gcc 14 and clang are correct.
+        os: ${{ fromJSON(needs.plan.outputs.systems) }}
+    runs-on: ${{ matrix.os }}
+    continue-on-error: false
+    env:
+      CORE_PYTHON: ${{ matrix.os == 'windows-latest' && 'python' || 'python3' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Windows can deny the installer's final rename of .moon/.install/new/bin.
+      # Only the first setup attempt may fail. Never retry a build or test.
+      - &install_moonbit
+        name: Install MoonBit toolchain
+        id: moonbit_setup
+        continue-on-error: ${{ runner.os == 'Windows' }}
+        uses: &moonbit_action moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+
+      - &wait_moonbit
+        name: Wait before retrying MoonBit setup
+        if: &retry_windows_setup runner.os == 'Windows' && steps.moonbit_setup.outcome == 'failure'
+        shell: pwsh
+        run: Start-Sleep -Seconds 10
+
+      - &retry_moonbit
+        name: Retry MoonBit setup on Windows
+        if: *retry_windows_setup
+        uses: *moonbit_action
+
+      - name: moon version
+        run: moon version --all
+
+      - name: moon update
+        run: moon update
+
+      - name: format diff
+        run: |
+          moon fmt
+          git diff --exit-code
+
+      - name: Verify core semantic purity and select portable packages
+        id: pure
+        shell: bash
+        run: ${{ env.CORE_PYTHON }} scripts/check_core_semantic_purity.py --github-output "$GITHUB_OUTPUT"
+
+      - name: Check generated translations
+        # A generator that names no encoding works everywhere but on Windows.
+        env:
+          PYTHONWARNDEFAULTENCODING: "1"
+          PYTHONWARNINGS: error::EncodingWarning
+        run: |
+          ${{ env.CORE_PYTHON }} -B scripts/nativebit.py texts apps/catalog --check
+          ${{ env.CORE_PYTHON }} -B scripts/generate_words.py --check
+          ${{ env.CORE_PYTHON }} -B scripts/generate_locale.py --check
+
+      - name: Check that the math font is what its generator wrote
+        run: ${{ env.CORE_PYTHON }} -B scripts/generate_math_font.py --check
+
+      - name: moon check (pure MoonBit packages, all targets)
+        run: moon check --deny-warn --target all ${{ steps.pure.outputs.paths }}
+
+      - name: moon test (pure MoonBit packages, all targets)
+        run: moon test --target all ${{ steps.pure.outputs.tests }}
+
+      - name: Test Signal single-update allocation budget
+        if: matrix.os == 'ubuntu-24.04'
+        run: sh tests/alloc_regression/run.sh
+
+      - name: Test native frame validation and damage
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror platform/common/tests/test_packet.cpp -o "$RUNNER_TEMP/packet"
+          "$RUNNER_TEMP/packet"
+          g++ -std=c++17 -Wall -Wextra -Werror platform/windows/native/tests/test_win_damage.cpp -o "$RUNNER_TEMP/damage"
+          "$RUNNER_TEMP/damage"
+          g++ -std=c++17 -Wall -Wextra -Werror platform/windows/native/tests/test_win_web_state.cpp -o "$RUNNER_TEMP/web_state"
+          "$RUNNER_TEMP/web_state"
+
+      - name: Test Linux desktop host on Mesa
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends sway wl-clipboard xdotool openbox desktop-file-utils shared-mime-info libegl-dev libgles-dev libegl-mesa0 libgl1-mesa-dri ffmpeg pulseaudio pulseaudio-utils libsndfile1 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-pulseaudio gstreamer1.0-libav libgtk-4-dev libwebkitgtk-6.0-4 openssl adwaita-icon-theme librsvg2-common webp-pixbuf-loader libavif-gdk-pixbuf libenchant-2-2 hunspell-en-us libsecret-1-dev libsoup-3.0-dev libpoppler-glib-dev glib-networking ccache python3-gi libdbusmenu-glib-dev gnome-keyring libxtst-dev libatspi2.0-dev at-spi2-core xvfb xauth weston dbus-daemon fonts-dejavu-core fonts-noto-color-emoji
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          LC_CTYPE=C.UTF-8 CXX=/usr/lib/ccache/g++ sh scripts/test_linux_host.sh
+          sh scripts/test_linux_wayland.sh _build/linux
+          sh scripts/test_linux_promises.sh _build/linux wayland
+          python3 -B scripts/test_http_desktop.py
+          sh scripts/test_linux_images.sh _build/linux
+          moon test --target native --deny-warn packages/nativebit/platform/macos/pty packages/nativebit/platform/zone packages/nativebit/platform/stall packages/nativebit/platform/updates
+          for probe in socket tcp; do
+            g++ -O2 -Wall -Wextra -Werror -std=c++17 "platform/linux/native/tests/$probe.cpp" _build/linux/host.o _build/linux/libnb_http.a $(pkg-config --cflags --libs gtk4 pangofc libsecret-1 libsoup-3.0) -lEGL -lGLESv2 -o "_build/linux/$probe"
+            python3 -B "scripts/test_linux_$probe.py" "_build/linux/$probe"
+          done
+          # Reuse the test object for each external project in the CLI suite.
+          printf '%s\n' '#!/bin/sh' 'export LC_CTYPE=C.UTF-8' 'exec ccache g++ -Wall -Wextra -Werror -DNB_LINUX_TEST "$@"' > "$RUNNER_TEMP/nb-cxx"
+          chmod +x "$RUNNER_TEMP/nb-cxx"
+
+      - name: Compare SVG drawing with reference pictures
+        if: matrix.os == 'ubuntu-24.04'
+        run: python3 -B scripts/check_svg_suite.py
+
+      - name: Test standalone apps on all targets and probe native linking on macOS
+        shell: bash
+        run: |
+          if [ -x "$RUNNER_TEMP/nb-cxx" ]; then export CXX="$RUNNER_TEMP/nb-cxx"; fi
+          ${{ env.CORE_PYTHON }} scripts/test_nativebit.py -v
+
+      - name: Test offline SDK installation and lock recovery
+        if: matrix.os != 'macos-latest'
+        run: ${{ env.CORE_PYTHON }} -B scripts/test_package_sdk.py -k test_install -v
+
+      - name: Setup Node 24 for the process harness tests
+        if: matrix.os != 'windows-latest'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      # proc_harness is POSIX only; tests that need Chrome or sandbox-exec skip with a reason.
+      - name: Test the shared process harness and the pre-merge gate
+        if: matrix.os != 'windows-latest'
+        run: |
+          python3 -B -m unittest scripts/test_proc_harness.py -v
+          node --test scripts/test_proc_harness.mjs
+          cd scripts && python3 -B -m unittest test_ci_plan -v
+
+      - name: Verify pure package boundaries & web_preview import whitelist
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          python3 -B scripts/check_package_boundaries.py
+          python3 -B scripts/test_package_boundaries.py
+
+      - name: Verify that every fault code is documented and tested
+        if: matrix.os == 'ubuntu-24.04'
+        run: python3 -B scripts/check_faults.py
+
+      - name: Verify no zero-JS artifact reaches js_runtime (QuickJS-NG)
+        if: matrix.os == 'ubuntu-24.04'
+        run: python3 -B scripts/check_js_runtime_isolation.py
+
+      - name: Check Web preview release
+        if: matrix.os == 'ubuntu-24.04'
+        run: python3 -B scripts/check_web_preview.py
+
+      - name: Setup MSVC dev env for Windows wire-abi-parity
+        if: matrix.os == 'windows-latest'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Phase 4 W0 wire-abi-parity gate (C11 _Static_assert + offsetof + MoonBit constants)
+        run: |
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            python scripts/check_wire_abi_parity.py
+          else
+            python3 scripts/check_wire_abi_parity.py
+          fi
+        shell: bash
+
+  # The release half of core-check. Nearly all of its time goes into compiling the native tests with -O2,
+  # so those have jobs of their own.
+  core-release:
+    name: core-release (${{ matrix.os }}, ${{ matrix.part }})
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'core-release')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.plan.outputs.systems) }}
+        part: [wasm and js, native 1, native 2]
+        include:
+          - { part: wasm and js, targets: wasm wasm-gc js, tests: tests }
+          - { part: native 1, targets: native, tests: half1 }
+          - { part: native 2, targets: native, tests: half2 }
+    runs-on: ${{ matrix.os }}
+    continue-on-error: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - *install_moonbit
+      - *wait_moonbit
+      - *retry_moonbit
+
+      - name: moon update
+        run: moon update
+
+      - name: Select portable packages
+        id: pure
+        shell: bash
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/check_core_semantic_purity.py --github-output "$GITHUB_OUTPUT"
+
+      - name: moon test --release (pure MoonBit packages)
+        shell: bash
+        run: |
+          for target in ${{ matrix.targets }}; do
+            moon test --release --target "$target" ${{ steps.pure.outputs[matrix.tests] }}
+          done
+
+  # macOS runs in three jobs side by side, because everything waits for the slowest job.
+  # This one has the native host library (-fobjc-arc), its windows and the native apps.
+  macos-host:
+    name: macos-host (macos-latest)
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'macos-host')
+    runs-on: macos-latest
+    continue-on-error: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MoonBit toolchain
+        uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+
+      - name: moon version
+        run: moon version --all
+
+      - name: moon update
+        run: moon update
+
+      - name: Build libnb_host_macos.a + run Apple-shared smoke, F3 key norm & AX bridge tests (-fobjc-arc)
+        env: { NB_TEST_PANEL: "1" }
+        run: ./scripts/build_macos_host.sh --run-tests
+
+      - name: Check vector PDF output with PDFKit and PDFium
+        run: bash tests/pdf_suite/check.sh
+
+      - name: Wake services with and without a window, reveal and recycle a temporary file
+        run: python3 -B scripts/test_services_ci.py
+
+      - name: Check launch election, delivery, timeout and crash recovery
+        timeout-minutes: 3
+        run: python3 -B scripts/test_launch_ci.py
+
+      - name: Test desktop HTTP, TLS, backpressure and SSE on loopback
+        run: python3 -B scripts/test_http_desktop.py
+
+      - name: Test desktop bindings, FileInbox routing, one-shot wakeup and popup fallback
+        run: moon test --target native --deny-warn packages/nativebit/platform/macos packages/nativebit/platform/popups packages/nativebit/platform/internal/bindings
+
+      - name: Install Bun for the nb-tsx fixture compile
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+
+      - name: Build QuickJS-NG + the nb-tsx fixture and run the QuickJS runtime tests (1,000-round lifecycle)
+        run: |
+          bash packages/runtime/quickjs/build.sh
+          moon test --target native packages/runtime/quickjs
+
+      - name: Phase 4 P4.2 apple-shared-purity gate (zero AppKit + iphonesimulator -Werror)
+        run: python3 scripts/check_apple_shared_purity.py --build-iossim
+
+      - name: moon check (full macOS workspace)
+        run: moon check --deny-warn
+
+      - name: Verify SDK interfaces
+        run: |
+          moon info
+          git diff --exit-code -- '*.mbti'
+
+      - name: Native Workspace snapshots checks
+        run: moon test --target native --deny-warn packages/nativebit/platform/macos/workspace_store
+
+      - name: Native File tree and directory watches checks
+        run: moon test --target native --deny-warn packages/nativebit/platform/macos/files
+
+      - name: Native Terminal and PTY checks
+        run: moon test --target native --deny-warn packages/nativebit/platform/macos/pty examples/terminal_demo
+
+      - name: Exercise Studio with a temporary project and workspace
+        run: |
+          moon test --target native --deny-warn packages/nativebit/platform/macos/workspace_store packages/nativebit/platform/macos/lsp apps/studio
+          python3 -B scripts/test_studio.py -v
+
+      - name: moon test (macOS Metal & Phase 1 gates)
+        run: MTL_DEBUG_LAYER=1 moon test --target native packages/nativebit/platform/macos/metal_tests apps/peers
+
+      - name: moon build --release (macOS peer windows)
+        run: moon build --target native --release --strip apps/peers
+
+      - name: moon test (macOS Phase 2 workbench gates)
+        run: MTL_DEBUG_LAYER=1 moon test --target native apps/workbench
+
+      - name: moon build --release (macOS Phase 2 workbench)
+        run: moon build --target native --release --strip apps/workbench apps/workbench_gates
+
+      - name: Run the minimal Signal app's deterministic check in a macOS window
+        run: moon run --target native --release --deny-warn examples/signal_min_mac -- --check
+
+      - name: Verify AppKit error links and package the VoiceOver example
+        run: python3 -B scripts/package_macos_ax.py
+
+      - name: Upload the checked macOS accessibility example
+        uses: actions/upload-artifact@v4
+        with:
+          name: NativeBit-macos-ax-acceptance
+          path: _build/dist/NativeBit-macos-ax-acceptance.zip
+          if-no-files-found: error
+
+      - name: Check macOS benchmark recording and lifecycle rules
+        run: python3 -B -m unittest bench.test_mac_logviewer bench.test_run_bench
+
+      - name: Run Phase 3 PR CI deterministic benchmark & all 13 --script gates
+        run: python3 bench/run_bench.py --mode ci --skip-wasm
+
+      - name: Verify the native Explorer
+        run: python3 -B scripts/test_explorer.py -v
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      # The menu of Chrome sends a paste without formatting only on macOS. This is the real clipboard of the machine.
+      - name: Check who gets a paste in WebKit and Chromium
+        run: |
+          npm ci --prefix bench/web --ignore-scripts --no-audit --no-fund
+          PLAYWRIGHT_SKIP_BROWSER_GC=1 bench/web/node_modules/.bin/playwright install chromium webkit
+          node bench/web/verify_clipboard.mjs
+          NB_TEST_PANEL=1 node bench/web/verify_sound.mjs
+
+  # The SDK archive, the command line and the packaging tools.
+  macos-tools:
+    name: macos-tools (macos-latest)
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'macos-tools')
+    runs-on: macos-latest
+    continue-on-error: false
+    env:
+      NATIVEBIT_BROWSER: webkit
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MoonBit toolchain
+        uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+
+      - name: moon version
+        run: moon version --all
+
+      - name: moon update
+        run: moon update
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install the pinned browsers
+        run: |
+          npm ci --prefix bench/web --ignore-scripts --no-audit --no-fund
+          PLAYWRIGHT_SKIP_BROWSER_GC=1 bench/web/node_modules/.bin/playwright install chromium webkit
+
+      - name: Verify the source SDK and rebuild from a read-only copy
+        run: |
+          python3 -B scripts/test_package_sdk.py -v
+          python3 -B scripts/test_sdk_cli.py -v
+          cd _build/dist
+          shasum -a 256 nativebit-sdk-*.zip install-sdk.pyz | tee SHA256SUMS
+
+      - name: Upload the tested source SDK and offline installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: NativeBit-source-sdk
+          path: |
+            _build/dist/nativebit-sdk-*.zip
+            _build/dist/install-sdk.pyz
+            _build/dist/SHA256SUMS
+          if-no-files-found: error
+
+      - name: Test preview tooling and device evidence validation
+        run: |
+          python3 -B scripts/test_collect_preview.py -v
+          python3 -B scripts/test_dev_nativebit.py -v
+          python3 -B scripts/test_dev_state.py -v
+          python3 -B scripts/test_package_app.py -v
+          python3 -B scripts/test_updates.py -v
+          python3 -B scripts/test_bundle.py -v
+          moon test --target native --deny-warn packages/nativebit/platform/updates packages/nativebit/platform/entropy packages/nativebit/platform/stall
+          cc -Wall -Wextra -Werror platform/common/tests/test_stall.c -o _build/test_stall && _build/test_stall
+          python3 -B scripts/test_android_lifecycle.py -v
+          python3 -B scripts/test_check_ios_admission.py -v
+          python3 -B scripts/test_device_evidence.py -v
+
+      - name: Test Windows library build isolation
+        run: python3 -B scripts/test_build_windows_host.py -v
+
+      - name: Verify UI replay, visual diffs and CLI output protection
+        run: |
+          node --test scripts/test_ui_actions.mjs scripts/test_ui_visual.mjs
+          node --test scripts/test_http_group.mjs
+          python3 -B scripts/test_ui_cli.py -v
+          out="$(mktemp -d)"
+          python3 -B scripts/nativebit.py new "$out/Counter"
+          python3 -B scripts/nativebit.py snapshot "$out/Counter" --target macos --size 640x480 --out "$out/native.png"
+          test -s "$out/native.png"
+
+  # The browser checks of web-chromium in WebKit.
+  macos-webkit:
+    name: macos-webkit (macos-latest)
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'macos-webkit')
+    runs-on: macos-latest
+    continue-on-error: false
+    env:
+      # web-chromium has the other half.
+      NATIVEBIT_BROWSER: webkit
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MoonBit toolchain
+        uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+
+      - name: moon version
+        run: moon version --all
+
+      - name: moon update
+        run: moon update
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install the pinned browsers
+        run: |
+          npm ci --prefix bench/web --ignore-scripts --no-audit --no-fund
+          PLAYWRIGHT_SKIP_BROWSER_GC=1 bench/web/node_modules/.bin/playwright install chromium webkit
+
+      - name: Check the Web adapters with fakes
+        run: |
+          # Every adapter in platform/web with a test of its own name, so that a new one needs no line here.
+          for file in platform/web/*.mjs; do
+            test="platform/web/js/test_$(basename "$file")"
+            if [ -f "$test" ]; then echo "$test"; node "$test"; fi
+          done
+
+      - name: Check WebSocket delivery in WebKit
+        run: python3 -B scripts/test_http_desktop.py --socket-web
+
+      - name: Verify the WebKit textarea fallback with pinned Playwright
+        run: |
+          python3 -B scripts/test_web_workbench.py
+          python3 scripts/build_web_workbench.py --package
+
+      - name: Check DOM views beneath the canvas in WebKit
+        run: node bench/web/verify_views.mjs
+
+      - name: Verify URL history, deep links and unsaved changes
+        run: python3 -B scripts/test_history.py
+
+      - name: Check embedded Web apps inside an article
+        run: node bench/web/verify_embed.mjs
+
+      - name: Type into the fields of the canvas and of the mirror
+        run: node bench/web/verify_typing.mjs
+
+      - name: Decode the catalog video in WebKit
+        run: node bench/web/verify_video.mjs
+
+      - name: Decode and mix short clips offline
+        run: node bench/web/verify_sound.mjs
+
+      - name: Compare effects with the CPU version in WebKit
+        run: node bench/web/verify_effects.mjs
+
+      - name: Make pictures smaller and export a node
+        run: node bench/web/verify_pictures.mjs
+
+      - name: Verify Explorer reads, sorting, drag, resize and clipboard in WebKit
+        env:
+          NATIVEBIT_TEST_WEB: "1"
+        run: |
+          node platform/web/js/test_explorer_files.mjs
+          node --test platform/web/js/test_hardware.mjs
+          python3 -B scripts/test_explorer.py ExplorerTests.test_web_explorer -v
+
+      - name: Check streamed OPFS files in WebKit
+        run: |
+          node bench/web/test_files.mjs
+          node bench/web/test_page_input.mjs
+          node bench/web/test_web_page.mjs
+
+      - name: Test the Signal counter, gallery and log viewer in WebKit
+        env:
+          NATIVEBIT_TEST_WEB: "1"
+        run: >-
+          python3 scripts/test_nativebit.py NativeBitTests.test_web_counter
+          NativeBitTests.test_web_dev_recovery
+          NativeBitTests.test_web_gallery NativeBitTests.test_web_logviewer -v
+
+      - name: Draw SVG images in Chromium and WebKit
+        run: node bench/web/verify_svg_images.mjs
+
+      - name: Check sandboxed pages and offscreen WKWebView on loopback
+        run: python3 -B scripts/test_web_page.py --mac
+
+      - name: Upload tested Web workbench for Safari acceptance
+        uses: actions/upload-artifact@v4
+        with:
+          name: NativeBit-web-acceptance
+          path: _build/dist/NativeBit-web-acceptance.zip
+          if-no-files-found: error
+
+  # Phase 4 P4.0c Windows x64 MSVC + headless D3D11 WARP probe (`docs/phase4-spec.md` §2.3 W-P1).
+  windows-warp-probe:
+    name: windows-warp-probe (windows-latest)
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'windows-warp-probe')
+    runs-on: windows-latest
+    continue-on-error: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - *install_moonbit
+      - *wait_moonbit
+      - *retry_moonbit
+
+      - name: Setup x64 MSVC dev env
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: moon update
+        run: moon update
+
+      - name: Build & run headless D3D11 WARP probe (MSVC cl.exe + deterministic double-run)
+        run: python scripts/build_win_warp_probe.py --compiler cl
+
+  # Phase 4 P4.1 Windows x64 single-window flagship host & workbench (`docs/phase4-spec.md` §3.1).
+  windows-host:
+    name: windows-host (windows-latest)
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'windows-host')
+    runs-on: windows-latest
+    continue-on-error: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - *install_moonbit
+      - *wait_moonbit
+      - *retry_moonbit
+
+      - name: Setup x64 MSVC dev env
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: moon update
+        run: moon update
+
+      - name: Check update resources and the shared P-256 fixture
+        run: |
+          $env:MOON_CC = "cl"
+          python -B scripts/test_updates.py -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B scripts/test_bundle.py -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          moon test --target native --deny-warn packages/nativebit/platform/updates packages/nativebit/platform/entropy packages/nativebit/platform/stall
+
+      - name: Exercise ConPTY startup, resize, exit and teardown under load
+        timeout-minutes: 3
+        run: |
+          $env:MOON_CC = "cl"
+          moon test --target native --deny-warn packages/nativebit/platform/windows/pty packages/nativebit/platform/zone
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cl /nologo /W4 /WX tests/services/zone.c /Fe:zone.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .\zone.exe
+
+      - name: Check desktop benchmark and acceptance kit invariants
+        run: python scripts/test_windows_acceptance.py
+
+      - name: Build Windows host, test D3D11/DirectWrite/Shell/TSF/UIA and smoke the extracted kit
+        env: { NB_TEST_PANEL: "1" }
+        run: python scripts/build_windows_host.py --package
+
+      - name: Wake services with and without a window, reveal and recycle a temporary file
+        run: python -B scripts/test_services_ci.py
+
+      - name: Check launch election, delivery, timeout and crash recovery
+        timeout-minutes: 3
+        run: python -B scripts/test_launch_ci.py
+
+      - name: Test WinHTTP, TLS, backpressure and SSE on loopback
+        run: |
+          $env:MOON_CC = "cl"
+          python -B scripts/test_http_desktop.py
+
+      - name: Paint the labels and fonts catalogs with WARP
+        run: |
+          $env:MOON_CC = "cl"
+          $env:NB_FONTS_PNG = Join-Path $PWD "_build/windows/fonts.png"
+          $env:NB_LABELS_PNG = Join-Path $PWD "_build/windows/labels.png"
+          moon test --target native --deny-warn apps/workbench_win/labels_wbtest.mbt
+
+      - name: Upload the WARP host view picture
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-host-views
+          path: |
+            _build/windows/views.bmp
+            _build/windows/type.bmp
+            _build/windows/labels.png
+            _build/windows/fonts.png
+          if-no-files-found: error
+
+      - name: Open WebView2 profiles with and without the loader
+        timeout-minutes: 5
+        run: python -u scripts/test_web_loader.py
+
+      - name: Check WebPage against real WebView2 pages on loopback and WARP
+        timeout-minutes: 12
+        env:
+          NB_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: python -u scripts/test_win_web_page.py
+
+      - name: Upload the WebView2 pictures
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-web-page
+          path: _build/windows/page-*.bmp
+          if-no-files-found: error
+
+      - name: Exchange messages, close and reopen Win32 peers on WARP
+        timeout-minutes: 3
+        run: |
+          $env:MOON_CC = "cl"
+          moon run --target native --release --deny-warn apps/peers_win -- --smoke
+
+      - name: Smoke the minimal Signal app on WARP (first frame, keys, IME composition, NBAX v5, close)
+        timeout-minutes: 3
+        run: |
+          $env:MOON_CC = "cl"
+          moon run --target native --release --deny-warn examples/signal_min_win -- --ci-smoke
+
+      - name: Upload Windows x64 acceptance kit
+        uses: actions/upload-artifact@v4
+        with:
+          name: NativeBit-windows-x64-acceptance
+          path: _build/dist/NativeBit-windows-x64-acceptance.zip
+          if-no-files-found: error
+
+  # New apps from the templates, outside the checkout, with MSVC.
+  windows-templates:
+    name: windows-templates (windows-latest)
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'windows-templates')
+    runs-on: windows-latest
+    continue-on-error: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - *install_moonbit
+      - *wait_moonbit
+      - *retry_moonbit
+
+      - name: Setup x64 MSVC dev env
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: moon update
+        run: moon update
+
+      - name: Check standalone source updates and invalid window sizes with x64 MSVC
+        run: |
+          Get-Command cl.exe -ErrorAction Stop
+          if ($env:VSCMD_ARG_TGT_ARCH -ne 'x64') { throw "Expected x64 MSVC" }
+          python scripts/test_nativebit.py -v NativeBitTests.test_probe_uses_current_source NativeBitTests.test_run_rejects_invalid_size NativeBitTests.test_windows_warp_counter
+
+      - name: Test the Windows template verifier
+        run: python -B scripts/test_windows_templates_unit.py -v
+
+      - name: Link external templates with x64 MSVC Release and smoke the counter on WARP
+        run: python -B scripts/test_windows_templates.py
+
+  # Phase 4 P4.3 production Web host (`platform/web/` + `apps/web_workbench/`, `docs/phase4-spec.md` §4.1).
+  web-workbench:
+    name: web-workbench (ubuntu-latest, Chrome + Node 24)
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'web-workbench')
     runs-on: ubuntu-latest
     continue-on-error: false
     steps:
@@ -40,43 +719,140 @@ jobs:
       - name: moon update
         run: moon update
 
-      - name: moon check & unit tests (experiments/web_probe)
+      - name: moon check (packages/nativebit/platform/web_core, packages/nativebit/platform/web_signal & apps/web_workbench, wasm-gc)
         run: |
-          moon check --deny-warn --target wasm-gc experiments/web_probe
-          moon check --deny-warn --target wasm experiments/web_probe
-          moon check --deny-warn --target wasm-gc experiments/web_probe/browser
-          moon test --target wasm-gc -p z23cc/nativebit_experiments/web_probe
+          # One package per line, so that two branches can each add one.
+          pkgs="
+            packages/nativebit/platform/web_core
+            packages/nativebit/platform/web_signal
+            packages/nativebit/platform/web_http
+            packages/nativebit/platform/web_sound
+            packages/nativebit/platform/web_hardware
+            packages/nativebit/platform/web_services/files
+            packages/nativebit/platform/web_services/clipboard
+            packages/nativebit/platform/web_services/history
+            packages/nativebit/platform/web_services/spelling
+            packages/nativebit/platform/web_services/gamepad
+            packages/nativebit/platform/web_services/shrink
+            tests/history_web
+            tests/embed_web
+            tests/http_web
+            tests/http_web/socket
+            apps/web_workbench
+          "
+          moon check --deny-warn --target wasm-gc $pkgs
+          # Native is the canonical backend. Compare Wasm-GC's generated interfaces explicitly.
+          moon info --target wasm-gc $pkgs
+          for pkg in $pkgs; do
+            id=$(PYTHONPATH=scripts python3 -c 'from repo_layout import package_id; import sys; print(package_id(sys.argv[1]))' "$pkg")
+            diff -u "$pkg/pkg.generated.mbti" "_build/wasm-gc/debug/check/$id/${pkg##*/}.mbti"
+          done
 
-      - name: Run W-P2 Web batch bridge & headless Chrome font-epoch probe
+      - name: Build web_workbench, enforce cold-download budget & run headless Chrome E2E
         run: |
           CHROME_BIN="$(command -v google-chrome || command -v chromium-browser || command -v chromium)"
           echo "Using Chrome: ${CHROME_BIN}"
-          CHROME_PATH="${CHROME_BIN}" python3 scripts/run_web_probe.py
+          node scripts/test_ui_tree.mjs "${CHROME_BIN}"
+          node scripts/test_web_line_breaks.mjs "${CHROME_BIN}"
+          npm ci --prefix bench/web --ignore-scripts --no-audit --no-fund
+          CHROME_PATH="${CHROME_BIN}" python3 scripts/build_web_workbench.py
 
-  ios-probe:
-    name: ios-probe (macos-latest, dual-slice + iOS Simulator)
-    runs-on: macos-latest
+      - name: Install Bun for the nb-tsx fixture compile
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+
+      - name: Check text input across a change of focus
+        run: node bench/web/verify_focus.mjs
+
+  # The browser checks of macos-webkit in Chromium.
+  web-chromium:
+    name: web-chromium (ubuntu-latest, Playwright)
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.jobs), 'web-chromium')
+    runs-on: ubuntu-latest
     continue-on-error: false
+    env:
+      NATIVEBIT_BROWSER: chromium
+      NATIVEBIT_TEST_WEB: "1"
     steps:
       - uses: actions/checkout@v4
+
+      - name: Setup Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
 
       - name: Install MoonBit toolchain
         uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
 
-      - name: moon version & Xcode/Simulator inventory
-        run: |
-          moon version --all
-          xcodebuild -version
-          xcrun simctl list runtimes
-
       - name: moon update
         run: moon update
 
-      - name: moon check (experiments/ios_probe)
-        run: moon check --deny-warn --target native experiments/ios_probe
+      - name: Install the pinned Chromium
+        run: |
+          npm ci --prefix bench/web --ignore-scripts --no-audit --no-fund
+          bench/web/node_modules/.bin/playwright install --with-deps chromium
 
-      - name: iOS admission validator unit tests
-        run: python3 scripts/test_check_ios_admission.py -v
+      - name: Verify the workbench and its textarea fallback
+        run: python3 scripts/build_web_workbench.py --cross-browser
 
-      - name: Build dual-slice iOS probe & run on real iOS Simulator (--run-sim --require-sim)
-        run: python3 scripts/build_ios_probe.py --run-sim --require-sim
+      - name: Compare a packaged first frame with the live Web app
+        run: |
+          # Ubuntu lets only installed browsers build a sandbox. This one is unpacked by Playwright.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          export NATIVEBIT_CHROMIUM="$(node -p "require('./bench/web/node_modules/playwright').chromium.executablePath()")"
+          python3 -B scripts/test_first_frame.py -v
+
+      - name: Check streamed OPFS files in Chromium
+        run: |
+          node bench/web/test_files.mjs
+          node bench/web/test_page_input.mjs
+          node bench/web/test_web_page.mjs
+
+      - name: Check byte HTTP streams in Chromium
+        run: |
+          node --test scripts/test_http_group.mjs
+          python3 -B scripts/test_http_desktop.py --socket-web
+
+      - name: Check DOM views beneath the canvas
+        run: node bench/web/verify_views.mjs
+
+      - name: Verify URL history, deep links and unsaved changes
+        run: python3 -B scripts/test_history.py
+
+      - name: Check embedded Web apps inside an article
+        run: node bench/web/verify_embed.mjs
+
+      - name: Check who gets a paste
+        run: node bench/web/verify_clipboard.mjs
+
+      - name: Type into the fields of the canvas and of the mirror
+        run: node bench/web/verify_typing.mjs
+
+      - name: Check sandboxed pages on loopback
+        run: python3 -B scripts/test_web_page.py
+
+      - name: Check the camera with Chromium's fake device and permission UI
+        run: node bench/web/verify_camera.mjs
+
+      - name: Decode the catalog video
+        run: node bench/web/verify_video.mjs
+
+      - name: Decode and mix short clips offline
+        run: node bench/web/verify_sound.mjs
+
+      - name: Compare effects with the CPU version
+        run: node bench/web/verify_effects.mjs
+
+      - name: Make pictures smaller and export a node
+        run: node bench/web/verify_pictures.mjs
+
+      - name: Verify Explorer
+        run: python3 -B scripts/test_explorer.py ExplorerTests.test_web_explorer -v
+
+      - name: Test the Signal counter, gallery and log viewer
+        run: >-
+          python3 scripts/test_nativebit.py NativeBitTests.test_web_counter
+          NativeBitTests.test_web_dev_recovery
+          NativeBitTests.test_web_gallery NativeBitTests.test_web_logviewer -v

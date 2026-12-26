@@ -15,9 +15,7 @@ fn contract_window() -> (
     viewport_w=300.0,
     viewport_h=300.0,
   )
-  let root = driver
-    .mount_layered_root(1UL, layout=canvas_box(300.0, 300.0))
-    .unwrap()
+  let root = driver.mount_root(1UL, layout=canvas_box(300.0, 300.0)).unwrap()
   let clicks = Ref(0)
   let button = @signal.NodeHandle::box(
     root.scope().child(),

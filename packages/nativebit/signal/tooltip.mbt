@@ -74,7 +74,7 @@ fn LayerCtl::dismiss_tooltip(self : LayerCtl) -> Bool {
 }
 
 ///|
-impl LayerHooks for LayerCtl with fn sync_tooltip(self) {
+fn LayerCtl::sync_tooltip(self : LayerCtl) -> Unit {
   guard self.rows.iter().any(r => r.tip_anchor != 0UL) ||
     self.tip_shown.peek() != 0UL else {
     return
@@ -111,7 +111,7 @@ impl LayerHooks for LayerCtl with fn sync_tooltip(self) {
           Some(r) => r.w > 0.0 && r.h > 0.0
           None => false
         }
-        if LayerHooks::eligible(self, a) &&
+        if self.eligible(a) &&
           (scene.control_flags_of(a) & @engine.ctrl_disabled) == 0U &&
           !d.is_hidden(a) &&
           sized {

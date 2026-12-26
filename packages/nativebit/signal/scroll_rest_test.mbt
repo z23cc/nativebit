@@ -215,7 +215,7 @@ test "a jump made by an effect that reads the offset is read back, rows and all"
 ///|
 test "a layer stays at its anchor when a scroll in it is read for the first time" {
   let (_, driver) = sig_driver()
-  let root = driver.mount_layered_root(1UL, layout=sig_root_layout()).unwrap()
+  let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
   let owner = driver.root_scope()
   let box = (sc : @signal.Scope, key : UInt64, h : Float) => {
     @signal.NodeHandle::box(sc, driver.scene(), key, layout={

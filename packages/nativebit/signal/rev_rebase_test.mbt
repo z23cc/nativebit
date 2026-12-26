@@ -168,9 +168,9 @@ test "rev-rebase B04: Esc in a non-modal layer dismisses it, not main's Esc" {
 }
 
 ///|
-/// B05: a host-only app keeps entry timing: an ordinary write that disables a button after the
-/// frame does not land before the click on the direct, Accepted and NeedFull paths.
-test "rev-rebase B05: host-only ordinary write keeps entry timing" {
+/// B05: an ordinary write that disables a button after the frame lands before the click, whichever
+/// way that comes: direct, or queued by a window that answers Accepted or NeedFull.
+test "rev-rebase B05: an ordinary write lands before the next input" {
   for mode in [0, 1, 2] {
     let (_, d) = sig_driver()
     let root = d.mount_root(1UL, layout=sig_root_layout()).unwrap()
@@ -202,7 +202,7 @@ test "rev-rebase B05: host-only ordinary write keeps entry timing" {
       off.set(true)
       lclick(d, b)
     }
-    assert_eq(invoked(d).length(), 1)
+    assert_eq(invoked(d), [])
   }
 }
 

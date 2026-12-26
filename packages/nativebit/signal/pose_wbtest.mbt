@@ -3,7 +3,7 @@ test "scroll drives poses in depth order with matching hits and AX even under re
   let c = scroll_case()
   c.ext.set_host_caps(@engine.host_cap_all)
   let s = c.d.scene
-  assert_true(s.set_perspective(s.root_id(), 600))
+  assert_true(s.set_perspective(c.d.root().unwrap().id(), 600))
   let link = c.ext
     .scroll_value(
       c.d.root_scope,

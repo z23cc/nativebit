@@ -22,7 +22,7 @@ fn zoom_box(w : Float, h : Float) -> @engine.LayoutStyle {
 fn zoom_fx(zoom : () -> (Double, Double, Double)) -> ZoomFx {
   let driver = @signal.SceneDriver::new(@signal.Graph::new())
   let root = driver
-    .mount_layered_root(1UL, layout={
+    .mount_root(1UL, layout={
       ..zoom_box(480.0, 320.0),
       pad_l: 40.0,
       pad_t: 30.0,

@@ -96,10 +96,11 @@ test "a button on a text comes after it for readers, and is in the names around 
   d.frame(@engine.DeterministicMetricsShaper::new()) |> ignore
   let nodes = ax_view(d.encode_ax_packet_v7(1U).unwrap()).0
   assert_eq(nodes.map(n => (n.parent, n.label)), [
-    (-1, "see \u{FFFC} me"),
-    (0, "see \u{FFFC}"),
-    (0, "me"),
-    (2, "me"),
+    (-1, ""),
+    (0, "see \u{FFFC} me"),
+    (1, "see \u{FFFC}"),
+    (1, "me"),
+    (3, "me"),
   ])
 }
 

@@ -29,7 +29,7 @@ fn check_replaced_root(extended~ : Bool) -> Unit raise {
   let driver = submit_window(extended~)
   let faults = driver.record_faults()
   let owner = driver.root_scope().child()
-  let old = driver.mount_layered_root_in(owner, 1UL).unwrap()
+  let old = driver.mount_root_in(owner, 1UL).unwrap()
   let chord = @engine.chord_char(@engine.mod_ctrl, 'k')
   let key = @signal.KeyInput::chord(@engine.mod_ctrl, 'k')
   assert_true(old.bind_keymap(() => ([chord], [12U]), action=(3, 7)))
@@ -38,9 +38,7 @@ fn check_replaced_root(extended~ : Bool) -> Unit raise {
   let result = submit_frame(driver, extended~, submit=_ => {
     driver.push_key(key) |> ignore
     owner.dispose()
-    let root = driver
-      .mount_layered_root_in(driver.root_scope().child(), 2UL)
-      .unwrap()
+    let root = driver.mount_root_in(driver.root_scope().child(), 2UL).unwrap()
     try! assert_true(root.bind_keymap(() => ([chord], [777U]), action=(3, 7)))
     Accepted
   })
@@ -56,7 +54,7 @@ fn check_replaced_root(extended~ : Bool) -> Unit raise {
 }
 
 ///|
-test "a queued chord cannot pass from a disposed layered root to its replacement" {
+test "a queued chord cannot pass from a disposed root to its replacement" {
   check_replaced_root(extended=false)
 }
 
@@ -169,7 +167,7 @@ test "replacing a native shortcut in submit changes its handler only when shown"
 }
 
 ///|
-test "a replacement plain root cannot receive a queued native shortcut" {
+test "a replacement root cannot receive a queued native shortcut" {
   let driver = submit_window(extended=false)
   let faults = driver.record_faults()
   let owner = driver.root_scope().child()

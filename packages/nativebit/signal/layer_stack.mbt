@@ -111,16 +111,25 @@ priv struct LayerRow {
 }
 
 ///|
+/// The one controller of a mounted window: the private stack root, `main` as its first child, and the
+/// layers above. `SceneDriver.layer_ctl` holds it from the mount until the root goes; a window
+/// without one is unmounted.
 priv struct LayerCtl {
   driver : SceneDriver
+  /// The scope the root was mounted into. It and `scope` each hold this controller as their
+  /// `Scope.window` until the root goes.
+  owner : Scope
   root : NodeHandle
   main : NodeHandle
   /// Owns everything the stack itself holds: the stack root and `main` nodes, the tooltip
   /// signal and every instance scope. Instances hang here rather than under their owner
   /// because `Scope::dispose` tears children down before it runs the owner's cleanups:
   /// under the owner, the focused node and its restore record would be gone before
-  /// `retire` could take the handoff snapshot. `detach` disposes it whole.
+  /// `retire` could take the handoff snapshot. `leave` disposes it whole.
   scope : Scope
+  /// The root is going or gone: nothing of this controller may touch the scene any more, which
+  /// can show another root already.
+  mut left : Bool
   rows : Array[LayerRow]
   mut dirty : Bool
   /// A focus handoff snapshot was taken and the next layer sync consumes it.
@@ -137,139 +146,108 @@ priv struct LayerCtl {
   /// Tooltips: anchor key shown, anchors suppressed by Cancel until hover and focus leave.
   tip_shown : Signal[UInt64]
   tip_suppressed : Array[UInt64]
-  /// Scopes from `layer_scope`, disposed first when the stack detaches (rule J1).
+  /// Scopes from `layer_scope`, disposed first when the root goes (rule J1).
   bound : Array[Scope]
 }
 
 ///|
-/// The layer stack's hooks into the driver. Installed only by `mount_layered_root`, so a
-/// driver that never mounts a layered root links none of the layer code.
-priv trait LayerHooks {
-  /// Commits the controller and, when `lifecycle`, consumes exit completions and
-  /// deferred AnchorLost work. Returns whether it ran anything.
-  fn settle_stage(Self, Bool) -> Bool
-  /// Controller rows, exits or deferred work are waiting.
-  fn pending(Self) -> Bool
-  /// Leaves all of that until the next change of the stack.
-  fn drop_pending(Self) -> Unit
-  fn layout(Self, Float, Float, &@engine.TextLayoutPort) -> Unit
-  /// Places the layers and runs AnchorLost callbacks; returns whether a callback ran.
-  fn place(Self, Float, Float, &@engine.TextLayoutPort, Int32) -> (Bool, Int32)
-  /// `Scene::stage_frame` with the layers.
-  fn stage(Self, Float, Float) -> @engine.StagedFrame
-  /// Queues the exiting layers whose exit finished as of the accepted frame.
-  fn collect_exits(Self) -> Unit
-  /// Returns whether the layer stack consumed the pointer event.
-  fn pointer(Self, Float, Float, @engine.PointerPhase, @engine.PointerButton) -> Bool
-  /// Routes a Cancel key. Returns whether a layer took it.
-  fn cancel(Self, UInt32) -> Bool
-  /// Both sides of R3: the node's layer was published eligible and still is.
-  fn eligible(Self, @engine.StableId) -> Bool
-  /// A modal is live but not yet published: only Cancel may reach anything.
-  fn keys_blocked(Self) -> Bool
-  fn sync_tooltip(Self) -> Unit
-  /// Another root replaces the stack root.
-  fn detach(Self) -> Unit
-  /// Whether `detach` would dispose this scope: it lies in the stack's own scope.
-  fn holds(Self, Scope) -> Bool
-  /// Whether Tab may move focus: its candidate, if any, passes both sides of R3.
-  fn tab_ok(Self, Bool, Float, Float) -> Bool
-}
-
-///|
-/// Called before any mount replaces the root: a layer controller does not outlive its
-/// stack root. Goes through the hooks so a driver without layers links none of it.
-fn SceneDriver::detach_layers(self : SceneDriver) -> Unit {
-  if self.layers is Some(l) {
-    l.detach()
-  }
-}
-
-///|
-/// A child of `owner` that lives no longer than the layered root mounted now (rule J1): it is
+/// A child of `owner` that lives no longer than the root mounted now (rule J1): it is
 /// disposed when that root is replaced or taken down, before the root's layers go. A control that
 /// declares layers as its state changes (a menu, a toast) declares them in this scope, so it
 /// never declares on a later root and stops listening with the root it was built for; a later
-/// root declares its own. `None` without a layered root, for a disposed owner and for one of
-/// another graph.
+/// root declares its own. `None` while nothing is mounted, for an owner that is disposed or about to
+/// be, and for one of another window.
 pub fn SceneDriver::layer_scope(self : SceneDriver, owner : Scope) -> Scope? {
-  guard self.layer_ctl is Some(ctl) else { return None }
-  guard !owner.is_disposed() && physical_equal(owner.graph(), self.graph) else {
+  guard self.layer_ctl is Some(ctl) &&
+    physical_equal(owner.graph(), self.graph) &&
+    owner.in_live_path() &&
+    !self.is_leaving(owner) else {
     return None
   }
   let s = owner.child()
   ctl.bound.push(s)
-  s.on_cleanup(() => {
-    if ctl.bound.search_by(b => physical_equal(b, s)) is Some(i) {
-      ctl.bound.remove(i) |> ignore
-    }
-  })
+  s.on_cleanup(() => forget(ctl.bound, s))
   Some(s)
 }
 
 ///|
-/// Mounts the layered root: a private stack root whose first child is `main`, which is
-/// returned and becomes `root()`. Layers declared with `show_layer`, `tooltip` and
-/// `dialog` stack above it. Refused once a root exists.
-pub fn SceneDriver::mount_layered_root(
-  self : SceneDriver,
-  key : UInt64,
-  layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
-  focus_scope_flags~ : UInt32 = 0U,
-) -> NodeHandle? {
-  guard self.root is None && self.layer_ctl is None else { return None }
-  self
-  .install_layer_stack(self.root_scope.child(), key, layout, focus_scope_flags)
-  .map(ctl => ctl.main)
-}
-
-///|
-/// `mount_layered_root`, but the stack belongs to `owner`, as `mount_root_in`'s root does, and it
-/// replaces whatever root is mounted: what a host that mounts and disposes an application many
-/// times needs. Disposing `owner` takes the stack down by the whole-stack `retire` before any of
-/// its nodes go; a later root is never touched by it. Refused for a disposed scope or one of
-/// another graph, and for a scope inside the stack being replaced.
-pub fn SceneDriver::mount_layered_root_in(
+/// Mounts the window's root: a node of the driver's own that fills the window, with the root
+/// returned here as its first child and every layer (`show_layer`, `tooltip`, `dialog`) above it.
+/// The driver owns the root's `Clip`.
+///
+/// The root replaces the one mounted before and goes with `owner`, or with its own `scope()`,
+/// which is made here and holds nothing of a later root. What went with a root is gone before the
+/// next is in place: its layers, its `layer_scope`s and what was still fading out. Until the next
+/// mount `root` is `None` and `frame` answers `NoRoot`.
+///
+/// Refused, with the root there is left as it was, for an owner that is disposed or lies in a scope
+/// that is, for one of another window, and for one that goes with a root that is mounted or going.
+/// `None` also when a cleanup of the old root disposed `owner` or mounted a root of its own.
+///
+/// Only this path may declare a focus trap, because only the application owns
+/// the window's keyboard containment.
+pub fn SceneDriver::mount_root_in(
   self : SceneDriver,
   owner : Scope,
   key : UInt64,
   layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
   focus_scope_flags~ : UInt32 = 0U,
 ) -> NodeHandle? {
-  guard !owner.is_disposed() && physical_equal(owner.graph(), self.graph) else {
+  guard self.may_own_root(owner) else { return None }
+  guard self.build_stack(owner, key, layout) is Some(next) else { return None }
+  let before = self.mounts
+  // What the cleanups write runs its effects once there is a root again.
+  self.graph.enter()
+  defer self.graph.leave()
+  if self.layer_ctl is Some(ctl) {
+    ctl.leave()
+  }
+  // A root mounted by one of the cleanups has the window, even if it is gone again.
+  guard self.mounts == before && self.may_own_root(owner) else {
+    next.scope.dispose()
     return None
   }
-  guard !(self.layers is Some(l) && l.holds(owner)) else { return None }
-  self.detach_layers()
-  guard self.install_layer_stack(owner.child(), key, layout, focus_scope_flags)
-    is Some(ctl) else {
-    return None
+  self.mounts = before + 1U
+  self.scene.set_root_node(next.root.id()) |> ignore
+  if focus_scope_flags != 0U {
+    self.scene.set_focus_scope(next.main.id(), focus_scope_flags) |> ignore
   }
-  // `Scope::dispose` takes children last-made first and runs cleanups after them, so this
-  // child of `owner` goes before the stack's own scope while every layer node is still alive.
-  owner
-  .child()
-  .on_cleanup(() => {
-    if self.layer_ctl is Some(c) && physical_equal(c, ctl) {
-      LayerHooks::detach(ctl)
-    }
-    if self.root is Some(r) && physical_equal(r, ctl.main) {
-      self.root = None
-    }
-  })
-  Some(ctl.main)
+  self.layer_ctl = Some(next)
+  owner.window = Some(next)
+  next.scope.window = Some(next)
+  self.scene.mark_dirty(@engine.dirty_view)
+  next.commit() |> ignore
+  Some(next.main)
 }
 
 ///|
-/// Builds the stack root and `main` in `scope`, makes the stack root the scene root and installs
-/// its controller. `scope` is disposed when the stack cannot be built.
-fn SceneDriver::install_layer_stack(
+/// Whether something of this window may be put under `scope`: every scope around it is live, and
+/// none of them goes with a root that is being taken down.
+fn SceneDriver::may_hold(self : SceneDriver, scope : Scope) -> Bool {
+  self.owns_scope(scope) && !self.is_leaving(scope)
+}
+
+///|
+fn SceneDriver::is_leaving(self : SceneDriver, scope : Scope) -> Bool {
+  self.leaving.iter().any(set => set.iter().any(s => scope.within(s)))
+}
+
+///|
+fn SceneDriver::may_own_root(self : SceneDriver, owner : Scope) -> Bool {
+  self.may_hold(owner) &&
+  !(self.layer_ctl is Some(ctl) &&
+  ctl.outgoing().iter().any(s => owner.within(s)))
+}
+
+///|
+/// The stack root and `main` in a scope of their own under `owner`. The scene shows none of it yet.
+fn SceneDriver::build_stack(
   self : SceneDriver,
-  scope : Scope,
+  owner : Scope,
   key : UInt64,
   layout : @engine.LayoutStyle,
-  focus_scope_flags : UInt32,
 ) -> LayerCtl? {
+  let scope = owner.child()
   let stack = NodeHandle::box(
     scope,
     self.scene,
@@ -286,15 +264,13 @@ fn SceneDriver::install_layer_stack(
     scope.dispose()
     return None
   }
-  self.scene.set_root_node(stack.id()) |> ignore
-  if focus_scope_flags != 0U {
-    self.scene.set_focus_scope(main.id(), focus_scope_flags) |> ignore
-  }
-  let ctl : LayerCtl = {
+  Some({
     driver: self,
+    owner,
     root: stack,
     main,
     scope,
+    left: false,
     rows: [],
     dirty: true,
     handoff_open: false,
@@ -307,26 +283,69 @@ fn SceneDriver::install_layer_stack(
     tip_shown: scope.signal(0UL),
     tip_suppressed: [],
     bound: [],
-  }
-  self.root = Some(main)
-  self.layer_ctl = Some(ctl)
-  self.layers = Some(ctl as &LayerHooks)
-  // The controller holds the driver that holds it, which reference counting never frees.
-  scope.on_cleanup(() => {
-    if self.layer_ctl is Some(c) && physical_equal(c, ctl) {
-      self.layers = None
-      self.layer_ctl = None
-    }
   })
-  self.scene.mark_dirty(@engine.dirty_view)
-  ctl.commit() |> ignore
-  Some(ctl)
+}
+
+///|
+/// The scopes that go with the root, each with all below it.
+fn LayerCtl::outgoing(self : LayerCtl) -> Array[Scope] {
+  let out = [self.scope]
+  out.append(self.bound)
+  for r in self.rows {
+    out.push(r.decl)
+  }
+  out
+}
+
+///|
+/// Takes the root down, once, whoever asks: another mount, or the disposal of `owner` or of the
+/// stack's own scope, which run it from `Scope.window` before anything of theirs is torn down.
+///
+/// The driver lets go of the controller first, so no cleanup finds it, no fade starts on it, and a
+/// cleanup may mount the next root. Then what still fades gives its pictures back, and the bound
+/// scopes, the declarations with their instances, and the stack go, in this order, without
+/// callbacks. All of that is on record in `leaving` until the last cleanup has returned.
+fn LayerCtl::leave(self : LayerCtl) -> Unit {
+  guard !self.left else { return }
+  self.left = true
+  let d = self.driver
+  d.layer_ctl = None
+  for s in [self.owner, self.scope] {
+    if s.window is Some(ctl) && physical_equal(ctl, self) {
+      s.window = None
+    }
+  }
+  d.leaving.push(self.outgoing())
+  d.end_exits()
+  // Declarations bound to this stack go first, each retiring its layers the usual way (rule C);
+  // none of them may declare again on a stack mounted later (rule J1).
+  let bound = self.bound.copy()
+  self.bound.clear()
+  for s in bound {
+    s.dispose()
+  }
+  // Releasing an instance can dispose the owner of another row: retire nothing twice.
+  let rows = self.rows.copy()
+  self.rows.clear()
+  for r in rows {
+    r.live = false
+  }
+  for r in rows {
+    r.decl.dispose()
+    self.release(r)
+  }
+  self.exit_done.clear()
+  self.deferred_lost.clear()
+  // Returns at once when it is this scope that is being disposed: its own disposal does the rest,
+  // and what lies in it is refused as an owner from here on.
+  self.scope.dispose()
+  d.leaving.pop() |> ignore
 }
 
 ///|
 /// Declares a layer owned by `owner`: open while `when()` holds, built by `build` into a
-/// content node each time it opens. Returns `false` (and declares nothing) without a
-/// layered root, for a scope this driver does not own, for key `0`, or for a key another
+/// content node each time it opens. Returns `false` (and declares nothing) while
+/// nothing is mounted, for a scope this driver does not own or that goes with an old root, for key `0`, or for a key another
 /// live declaration uses. For an exit phase, supply `exit_target` to wait only for that node's springs. It is read once after each build.
 /// While `owner` is not shown (`Scope::show_while`) the layer is taken down without an exit or a
 /// callback, and built again when it is, if `when()` still holds.
@@ -381,7 +400,7 @@ fn LayerCtl::add_row(
   exit_target? : () -> @engine.StableId,
 ) -> Bool {
   let d = self.driver
-  guard d.owns_scope(owner) else { return false }
+  guard d.may_hold(owner) else { return false }
   guard spec.key != 0UL &&
     spec.key != self.main.key() &&
     !self.rows.iter().any(r => r.spec.key == spec.key) else {
@@ -389,7 +408,7 @@ fn LayerCtl::add_row(
   }
   if self.has_exits {
     for parent in self.rows {
-      if parent.inst is Some(i) && i.exiting && owner.within_layer(i.scope) {
+      if parent.inst is Some(i) && i.exiting && owner.within(i.scope) {
         return false
       }
     }
@@ -447,7 +466,10 @@ fn LayerCtl::open_handoff(self : LayerCtl) -> Unit {
 fn LayerCtl::release(self : LayerCtl, r : LayerRow) -> Unit {
   guard r.inst is Some(i) else { return }
   r.inst = None
-  self.open_handoff()
+  // Once the root goes the focus in the scene is another root's.
+  if !self.left {
+    self.open_handoff()
+  }
   i.scope.dispose()
 }
 
@@ -463,57 +485,6 @@ fn LayerCtl::retire(self : LayerCtl, r : LayerRow) -> Unit {
     self.rows.remove(i) |> ignore
   }
   self.dirty = true
-}
-
-///|
-/// Takes the controller off the driver when another root replaces the stack root: the
-/// whole-stack `retire`, without callbacks or a handoff snapshot. Each declaration's
-/// effect and teardown go with its `decl` scope, unhooking it from its owner, and the
-/// stack's own scope takes the instances, the stack root, `main` and the tooltip signal.
-/// Nothing stays registered on a long-lived owner or on the driver's root scope.
-/// Afterwards `show_layer` refuses.
-impl LayerHooks for LayerCtl with fn detach(self) {
-  let d = self.driver
-  // Declarations bound to this stack go first, each retiring its layers the usual way (rule C);
-  // none of them may declare again on a stack mounted later (rule J1).
-  let bound = self.bound.copy()
-  self.bound.clear()
-  for s in bound {
-    s.dispose()
-  }
-  // Releasing an instance can dispose the owner of another row: retire nothing twice.
-  let rows = self.rows.copy()
-  self.rows.clear()
-  for r in rows {
-    r.live = false
-  }
-  for r in rows {
-    r.decl.dispose()
-    if r.inst is Some(i) {
-      r.inst = None
-      i.scope.dispose()
-    }
-  }
-  self.exit_done.clear()
-  self.deferred_lost.clear()
-  self.scope.dispose()
-  d.layers = None
-  d.layer_ctl = None
-}
-
-///|
-fn Scope::within_layer(self : Scope, root : Scope) -> Bool {
-  for cursor = Some(self); cursor is Some(s); cursor = s.parent {
-    if physical_equal(s, root) {
-      return true
-    }
-  }
-  false
-}
-
-///|
-impl LayerHooks for LayerCtl with fn holds(self, scope) {
-  scope.within_layer(self.scope)
 }
 
 ///|
@@ -596,7 +567,9 @@ fn LayerCtl::commit(self : LayerCtl) -> Bool {
   let d = self.driver
   let scene = d.scene
   self.dirty = false
-  guard self.root.is_alive() && self.main.is_alive() else { return false }
+  guard !self.left && self.root.is_alive() && self.main.is_alive() else {
+    return false
+  }
   // A flush asked for by a layer's `build` could close that layer under it.
   d.graph.enter()
   defer d.graph.leave()
@@ -607,6 +580,8 @@ fn LayerCtl::commit(self : LayerCtl) -> Bool {
   }
   // A release can retire other rows (a declaration owned by released content).
   for r in self.rows.copy() {
+    // What a layer builds or lets go of may mount another root: this one is done then.
+    guard !self.left else { return true }
     guard r.live else { continue }
     match r.inst {
       None => if r.want { self.open(r) }
@@ -624,7 +599,7 @@ fn LayerCtl::commit(self : LayerCtl) -> Bool {
             // Nested declarations own sibling layers. Retain only the closing
             // panel's physical content, never its interactive descendants.
             for child in self.rows.copy() {
-              if child.live && child.owner.within_layer(i.scope) {
+              if child.live && child.owner.within(i.scope) {
                 child.decl.dispose()
               }
             }
@@ -634,6 +609,7 @@ fn LayerCtl::commit(self : LayerCtl) -> Bool {
         }
     }
   }
+  guard !self.left else { return true }
   let order = self.ordered()
   let ids = [self.main.id()]
   for entry in order {
@@ -894,34 +870,39 @@ fn LayerCtl::lifecycle(self : LayerCtl) -> Bool {
 }
 
 ///|
-impl LayerHooks for LayerCtl with fn settle_stage(self, lifecycle) {
+fn LayerCtl::settle_stage(self : LayerCtl, lifecycle : Bool) -> Bool {
   let committed = self.commit()
   let ran = lifecycle && self.lifecycle()
+  // Another root is there now, whose controller has the next round.
+  guard !self.left else { return true }
   // Derived from focus, hover and anchors, whichever of them moved since: reselected on
   // every round. A changed pick queues an effect, which brings the settle round back.
-  LayerHooks::sync_tooltip(self)
+  self.sync_tooltip()
   committed || ran || self.dirty
 }
 
 ///|
-impl LayerHooks for LayerCtl with fn pending(self) {
+fn LayerCtl::pending(self : LayerCtl) -> Bool {
   self.dirty || !self.exit_done.is_empty() || !self.deferred_lost.is_empty()
 }
 
 ///|
-impl LayerHooks for LayerCtl with fn drop_pending(self) {
+fn LayerCtl::drop_pending(self : LayerCtl) -> Unit {
   self.dirty = false
   self.exit_done.clear()
   self.deferred_lost.clear()
 }
 
 ///|
-impl LayerHooks for LayerCtl with fn layout(self, vw, vh, shaper) {
-  self.driver.scene.layout_layer_stack(vw, vh, shaper)
-}
-
-///|
-impl LayerHooks for LayerCtl with fn place(self, vw, vh, shaper, budget) {
+fn LayerCtl::place(
+  self : LayerCtl,
+  vw : Float,
+  vh : Float,
+  shaper : &@engine.TextLayoutPort,
+  budget : Int32,
+) -> (Bool, Int32) {
+  // The window has nothing to place over `main`, whose place is its layout's.
+  guard self.committed.length() > 1 else { return (false, budget) }
   let lost = self.driver.scene.place_overlay_layers(
     vw,
     vh,
@@ -930,6 +911,8 @@ impl LayerHooks for LayerCtl with fn place(self, vw, vh, shaper, budget) {
   let mut left = budget
   let mut ran = false
   for item in lost {
+    // A callback changed the root. What the rest of these layers lost is nothing to the new one.
+    guard !self.left else { break }
     let id = item.0
     if left > 0 {
       left = left - 1
@@ -945,12 +928,7 @@ impl LayerHooks for LayerCtl with fn place(self, vw, vh, shaper, budget) {
 }
 
 ///|
-impl LayerHooks for LayerCtl with fn stage(self, vw, vh) {
-  self.driver.scene.stage_layer_frame(vw, vh)
-}
-
-///|
-impl LayerHooks for LayerCtl with fn collect_exits(self) {
+fn LayerCtl::collect_exits(self : LayerCtl) -> Unit {
   guard self.has_exits else { return }
   let exits = self.driver.scene.completed_exit_layers(exit_target=id => {
     if self.find(id) is Some(r) && r.inst is Some(inst) {
@@ -968,7 +946,13 @@ impl LayerHooks for LayerCtl with fn collect_exits(self) {
 }
 
 ///|
-impl LayerHooks for LayerCtl with fn pointer(self, x, y, phase, button) {
+fn LayerCtl::pointer(
+  self : LayerCtl,
+  x : Float,
+  y : Float,
+  phase : @engine.PointerPhase,
+  button : @engine.PointerButton,
+) -> Bool {
   let d = self.driver
   let scene = d.scene
   // A Secondary press outside a dismissible layer closes it, and one under a modal is blocked;
@@ -1009,7 +993,7 @@ impl LayerHooks for LayerCtl with fn pointer(self, x, y, phase, button) {
     Move if d.dragging() => false
     Move => {
       d.scene_move(x, y)
-      LayerHooks::sync_tooltip(self)
+      self.sync_tooltip()
       false
     }
     _ => false
@@ -1017,7 +1001,7 @@ impl LayerHooks for LayerCtl with fn pointer(self, x, y, phase, button) {
 }
 
 ///|
-impl LayerHooks for LayerCtl with fn cancel(self, chord) {
+fn LayerCtl::cancel(self : LayerCtl, chord : UInt32) -> Bool {
   let d = self.driver
   let scene = d.scene
   if self.dismiss_tooltip() {
@@ -1038,9 +1022,7 @@ impl LayerHooks for LayerCtl with fn cancel(self, chord) {
     }
     // The topmost published layer that handles Cancel takes it, even when it has
     // since closed: nothing below it receives the key before the next `Accepted`.
-    guard li >= floor &&
-      self.current(id) is Some(_) &&
-      LayerHooks::eligible(self, id) else {
+    guard li >= floor && self.current(id) is Some(_) && self.eligible(id) else {
       return true
     }
     let f = scene.focused_id()
@@ -1074,18 +1056,23 @@ impl LayerHooks for LayerCtl with fn cancel(self, chord) {
 }
 
 ///|
-impl LayerHooks for LayerCtl with fn eligible(self, id) {
+fn LayerCtl::eligible(self : LayerCtl, id : @engine.StableId) -> Bool {
   let (accepted, live) = self.driver.scene.layer_eligibility(id)
   accepted && live
 }
 
 ///|
-impl LayerHooks for LayerCtl with fn tab_ok(self, backwards, vw, vh) {
+fn LayerCtl::tab_ok(
+  self : LayerCtl,
+  backwards : Bool,
+  vw : Float,
+  vh : Float,
+) -> Bool {
   let c = self.driver.scene.tab_candidate(backwards, vw, vh)
-  !c.is_present() || LayerHooks::eligible(self, c)
+  !c.is_present() || self.eligible(c)
 }
 
 ///|
-impl LayerHooks for LayerCtl with fn keys_blocked(self) {
+fn LayerCtl::keys_blocked(self : LayerCtl) -> Bool {
   self.driver.scene.unpublished_modal() is Some(_)
 }

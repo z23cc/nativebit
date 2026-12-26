@@ -142,6 +142,7 @@ test "for_each_in preserves surviving scopes and bindings and remounts cleared k
   let (graph, driver) = sig_driver()
   let scene = driver.scene()
   let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
+  let (bare_nodes, bare_scopes) = (scene.live_node_count(), graph.live_scopes())
   let owner = driver.root_scope()
   let keys = owner.signal([1UL, 2UL, 3UL])
   let label = owner.signal("before")
@@ -179,16 +180,16 @@ test "for_each_in preserves surviving scopes and bindings and remounts cleared k
   assert_eq(children, [first[0], added, first[1]])
   assert_eq(scene.text_of(added).unwrap().0, "after 4")
   assert_eq(built, [1UL, 2UL, 3UL, 4UL])
-  assert_eq(scene.live_node_count(), 4)
-  assert_eq(graph.live_scopes(), 4)
+  assert_eq(scene.live_node_count(), bare_nodes + 3)
+  assert_eq(graph.live_scopes(), bare_scopes + 3)
   assert_false(scene.is_valid(first[2]))
   assert_true(third_scope.is_disposed())
 
   keys.set([])
   graph.flush() |> ignore
   assert_eq(scene.children_ids(root.id()), [])
-  assert_eq(scene.live_node_count(), 1)
-  assert_eq(graph.live_scopes(), 1)
+  assert_eq(scene.live_node_count(), bare_nodes)
+  assert_eq(graph.live_scopes(), bare_scopes)
   assert_eq(graph.live_subscriptions(), 1)
   assert_true(first_scope.is_disposed())
   assert_true(second_scope.is_disposed())
@@ -206,7 +207,7 @@ test "for_each_in preserves surviving scopes and bindings and remounts cleared k
   }
   assert_false(physical_equal(first_scope, scopes[1UL]))
   assert_false(physical_equal(second_scope, scopes[2UL]))
-  assert_eq(scene.live_node_count(), 4)
+  assert_eq(scene.live_node_count(), bare_nodes + 3)
 }
 
 ///|
@@ -398,7 +399,7 @@ test "admit_proposal rejects privileges atomically and replaces only admitted sc
     assert_eq(scene.overflow_of(scene.root_id()), Some(Clip))
     assert_eq(scene.validate_keymap_owners(), [])
     assert_eq(scene.inert_floor(), 0)
-    assert_false(scene.has_layer_stack())
+    assert_eq(scene.children_ids(scene.root_id()), [root.id()])
   }
   assert_true(driver.revoke_proposal())
   assert_eq(scene.live_node_count(), before)

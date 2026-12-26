@@ -86,7 +86,12 @@ struct SceneDriver {
   root_scope : Scope
   lists : Array[VirtualListHandle]
   rejections : Array[RejectReason]
-  mut root : NodeHandle?
+  /// The mounted window (`layer_stack.mbt`); `None` before the first mount and once its root has gone.
+  mut layer_ctl : LayerCtl?
+  /// How many roots were installed so far, for a mount to see that another came in between.
+  mut mounts : UInt32
+  /// The scopes of the roots being taken down, the outermost first.
+  leaving : Array[Array[Scope]]
   mut vw : Float
   mut vh : Float
   mut titlebar : Signal[TitlebarInsets]?
@@ -215,9 +220,6 @@ struct SceneDriver {
   mut settling : Bool
   /// The input that waited for the answer lands: no lifecycle work, whoever settles.
   mut submit_replay : Bool
-  /// The layer stack's hooks, installed by `mount_layered_root` (`layer_stack.mbt`).
-  mut layers : &LayerHooks?
-  mut layer_ctl : LayerCtl?
   /// The current window's file events (`file_dialog.mbt`, rule K).
   mut files : FileSession
   /// The serial of the last window session.
@@ -288,7 +290,9 @@ pub fn SceneDriver::new(
     root_scope,
     lists: [],
     rejections: [],
-    root: None,
+    layer_ctl: None,
+    mounts: 0U,
+    leaving: [],
     vw: viewport_w,
     vh: viewport_h,
     titlebar: None,
@@ -376,8 +380,6 @@ pub fn SceneDriver::new(
     submitting: false,
     settling: false,
     submit_replay: false,
-    layers: None,
-    layer_ctl: None,
     files: FileSession::new(0UL),
     file_serial: 0UL,
     frame_ns: 0UL,
@@ -574,75 +576,20 @@ pub fn SceneDriver::rejections(self : SceneDriver) -> Array[RejectReason] {
 }
 
 ///|
-/// Mounts the trusted root and takes ownership of its `Clip`.
-///
-/// Only this path may declare a focus trap, because only the application owns
-/// the window's keyboard containment.
+/// `mount_root_in` for a root that lives as long as the driver, or until the next mount.
 pub fn SceneDriver::mount_root(
   self : SceneDriver,
   key : UInt64,
   layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
   focus_scope_flags~ : UInt32 = 0U,
 ) -> NodeHandle? {
-  self.end_exits()
-  self.detach_layers()
-  let node = NodeHandle::box(self.root_scope, self.scene, key, layout={
-    ..layout,
-    overflow: Clip,
-  })
-  node.lock_clip()
-  self.scene.set_root_node(node.id()) |> ignore
-  if focus_scope_flags != 0U {
-    self.scene.set_focus_scope(node.id(), focus_scope_flags) |> ignore
-  }
-  self.root = Some(node)
-  self.scene.mark_dirty(@engine.dirty_view)
-  Some(node)
+  self.mount_root_in(self.root_scope, key, layout~, focus_scope_flags~)
 }
 
 ///|
-/// `mount_root`, but the root belongs to `owner` instead of the driver's own
-/// scope: disposing `owner` unmounts the root and leaves nothing behind on the
-/// driver, which is what a host that mounts and disposes an application many
-/// times needs. Until the next mount, `frame` reports `NoRoot`.
-pub fn SceneDriver::mount_root_in(
-  self : SceneDriver,
-  owner : Scope,
-  key : UInt64,
-  layout~ : @engine.LayoutStyle = @engine.LayoutStyle::default(),
-  focus_scope_flags~ : UInt32 = 0U,
-) -> NodeHandle? {
-  guard !owner.is_disposed() && physical_equal(owner.graph(), self.graph) else {
-    return None
-  }
-  // The new root may not belong to the layer stack it replaces: detaching would take it
-  // down with the stack. Refused before anything changes.
-  guard !(self.layers is Some(l) && l.holds(owner)) else { return None }
-  self.end_exits()
-  self.detach_layers()
-  let node = NodeHandle::box(owner, self.scene, key, layout={
-    ..layout,
-    overflow: Clip,
-  })
-  node.lock_clip()
-  self.scene.set_root_node(node.id()) |> ignore
-  if focus_scope_flags != 0U {
-    self.scene.set_focus_scope(node.id(), focus_scope_flags) |> ignore
-  }
-  self.root = Some(node)
-  self.scene.mark_dirty(@engine.dirty_view)
-  owner.on_cleanup(() => {
-    if self.root is Some(r) && physical_equal(r, node) {
-      self.root = None
-      self.end_exits()
-    }
-  })
-  Some(node)
-}
-
-///|
+/// What `mount_root` returned, while it is mounted.
 pub fn SceneDriver::root(self : SceneDriver) -> NodeHandle? {
-  self.root
+  self.layer_ctl.map(ctl => ctl.main)
 }
 
 ///|
@@ -729,10 +676,7 @@ fn SceneDriver::run_layout(
     let due = self.scene.needs_layout()
     if due {
       let shaper = self.layout_port(shaper)
-      match self.layers {
-        Some(l) => l.layout(self.vw, self.vh, shaper)
-        None => self.scene.layout(self.vw, self.vh, shaper)
-      }
+      self.scene.layout_layer_stack(self.vw, self.vh, shaper)
       self.scene.clear_dirty(@engine.dirty_layout)
       self.layout_runs = self.layout_runs + 1
     }
@@ -811,6 +755,7 @@ fn[X : FramePoints] SceneDriver::run_frame(
   defer {
     self.framing = false
   }
+  self.effect_runs_in_frame = 0
   // Frame start is a consumer boundary: input still waiting lands before the frame.
   self.settle(true)
   self.drain_input()
@@ -858,11 +803,7 @@ fn[X : FramePoints] SceneDriver::hand_over(
   // change the tree. The scene answers for the accepted frame until then.
   let frame = match points.stage_accepted(self) {
     Some(f) => f
-    None =>
-      match self.layers {
-        Some(l) => l.stage(self.vw, self.vh)
-        None => self.scene.stage_frame(self.vw, self.vh)
-      }
+    None => self.scene.stage_layer_frame(self.vw, self.vh)
   }
   self.scene.stage_keymap(frame)
   self.keys.tab_target = @engine.StableId::invalid()
@@ -891,9 +832,8 @@ fn[X : FramePoints] SceneDriver::hand_over(
     // Springs that ended with this frame may have finished an exit. The layers of another root are
     // not in it.
     if (layer_ctl, self.layer_ctl) is (Some(staged), Some(live)) &&
-      physical_equal(staged, live) &&
-      self.layers is Some(l) {
-      l.collect_exits()
+      physical_equal(staged, live) {
+      live.collect_exits()
     }
     self.accepted_actions = self.staged_actions
     self.accepted_caret = self.staged_caret
@@ -1018,14 +958,15 @@ fn[X : FramePoints] SceneDriver::stage_frame(
     guard self.has_live_root() else { return Ended(NoRoot) }
   }
   self.tick_inertia()
-  self.effect_runs_in_frame = self.graph.flush()
-  self.commit_layers_in_frame()
+  self.effect_runs_in_frame += self.graph.flush()
+  self.commit_layers_in_frame() |> ignore
   points.before_layout(self, shaper)
   // Every shaping step of the frame is one pass, run at most three times: a
   // pass that saw the font epoch move is discarded and shaped again, and one
   // that never holds still leaves the frame on screen and layout owed.
   let shown = self.overlay_revision
   let caret = self.staged_caret
+  let turn = FrameTurn::new()
   let early = for attempt = 0; attempt < 3; attempt = attempt + 1 {
     let before = shaper.font_epoch()
     // Another window may have reset the shared font table since this scene
@@ -1037,61 +978,19 @@ fn[X : FramePoints] SceneDriver::stage_frame(
     if self.frame_work is Some(work) {
       work.after_layout(self.scene)
     }
-    let mut converged = false
-    if points.after_layout(self, shaper) {
-      converged = true
-    }
-    if self.watch is Some(w) {
-      for pass = 0; w.sync_layout(pass); pass = pass + 1 {
-        self.flush_and_layout(shaper)
-        converged = true
-      }
-    }
-    for list in self.lists {
-      if list.converge() > 0 {
-        converged = true
-      }
-    }
-    if converged {
-      self.flush_and_layout(shaper)
-    }
-    // A cursor set before the list had a height scrolls now.
-    if self.apply_reveals() {
-      self.flush_and_layout(shaper)
-    }
-    // `settle_focus_scopes` walks the whole tree for the innermost active trap on
-    // every call, so a frame that changed no structure, no focus scope and no hit
-    // field has nothing for it to find. `dirty_hit` is the honest trigger:
-    // `mark_structural_change` sets it for every attach, detach and focus-scope
-    // write, including the removal of the focused node itself.
     // How the pass ends short of encoding, `None` when it encodes.
     let mut early : FrameOutcome? = None
-    if self.layers is Some(_) {
-      if !self.converge_frame(shaper) {
+    if !self.converge(shaper, points, turn) {
+      early = Some(NoRoot)
+    } else if self.scroll_hook is Some(h) && (h.sync)(shaper) {
+      // The readers of a scroll hear of it once per frame. What they wrote comes to rest like the
+      // frame before it.
+      turn.changed = true
+      if !self.converge(shaper, points, turn) {
         early = Some(NoRoot)
-      }
-    } else {
-      let focus_relevant = self.staged == 0 ||
-        (self.scene.dirty_flags() & (@engine.dirty_view | @engine.dirty_hit)) !=
-        0U ||
-        self.scene.has_layer_stack()
-      if focus_relevant && self.scene.settle_focus_scopes(self.vw, self.vh) {
-        self.run_layout(shaper)
-      }
-      // A focus scope that moved focus moved the IME owner too: the composition
-      // it left is discarded, and that edit has to be in this packet.
-      if self.sync_ime_owner() {
-        self.flush_and_layout(shaper)
       }
     }
     if early is None {
-      if self.scroll_hook is Some(h) && (h.sync)(shaper) {
-        // That layout put the layers back at the origin. A lost anchor waits for the next settle.
-        if self.layers is Some(l) {
-          l.place(self.vw, self.vh, shaper, 0) |> ignore
-        }
-        converged = true
-      }
       if self.code is Some(h) {
         (h.stage)(shaper)
       }
@@ -1119,10 +1018,10 @@ fn[X : FramePoints] SceneDriver::stage_frame(
       self.scene.clear_dirty(@engine.dirty_view)
       if self.staged > 0 &&
         self.effect_runs_in_frame == 0 &&
-        !(self.layers is Some(l) && l.pending()) &&
+        !(self.layer_ctl is Some(ctl) && ctl.pending()) &&
         !auto_reveal &&
         self.staged_actions_rev == self.live_actions_rev &&
-        !converged &&
+        !turn.changed &&
         !points.needs_frame(self) &&
         scale == self.last_scale &&
         clear_color == self.last_clear &&
@@ -1196,6 +1095,7 @@ fn[X : FramePoints] SceneDriver::stage_frame(
     // A discarded pass showed nothing: the next one reveals the caret again.
     self.overlay_revision = shown
     self.staged_caret = caret
+    turn.next_pass()
     if self.code is Some(h) {
       (h.rewind)()
     }

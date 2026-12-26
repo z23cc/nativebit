@@ -143,15 +143,9 @@ pub fn SceneDriver::timer(
 }
 
 ///|
-/// Whether the owner and every scope around it are live. A scope is marked disposed before its
-/// children and cleanups go, one by one, and any of those may draw a frame.
+/// Any cleanup of a scope around the owner may draw a frame.
 fn Timer::is_live(self : Timer) -> Bool {
-  for cursor = Some(self.owner); cursor is Some(s); cursor = s.parent {
-    if s.disposed {
-      return false
-    }
-  }
-  true
+  self.owner.in_live_path()
 }
 
 ///|

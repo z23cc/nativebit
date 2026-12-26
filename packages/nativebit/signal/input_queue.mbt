@@ -75,41 +75,35 @@ fn SceneDriver::apply_input(self : SceneDriver, input : PendingInput) -> Unit {
 
 ///|
 /// Makes every write so far visible before the next input reads anything: effects, then each
-/// installed stage (the layer commit and its lifecycle work, the cursor reveals, the pointer
+/// stage (the layer commit and its lifecycle work, the cursor reveals, the pointer
 /// session's check). When it returns the tree is settled and input may be dispatched: a turn
-/// always ends (`Causes`, `turn_rounds`). Without an installed stage, a list cursor or a
-/// drag or wheel binding this does nothing, so such a driver behaves exactly as before.
+/// always ends (`Causes`, `turn_rounds`). It is the same whether or not
+/// the window has any layer.
 ///
 /// Returns at once inside a frame, which runs stages of its own. `lifecycle` is `false` only
 /// for the settle right after a submit result, so exit completions registered by that
 /// `Accepted` are consumed at the next external input or frame start, never inside the commit
 /// that found them.
 fn SceneDriver::settle(self : SceneDriver, lifecycle : Bool) -> Unit {
-  let reveals = !self.cursors.is_empty()
-  // A context menu routes by what the node is now: its pending writes land first (rule A).
-  guard self.layers is Some(_) ||
-    reveals ||
-    self.lock is Some(_) ||
-    self.drag_hook is Some(_) ||
-    self.wheel_hook is Some(_) ||
-    self.watch is Some(_) ||
-    self.context_hook is Some(_) ||
-    self.focus_hook is Some({ wait: Some(_), .. }) else {
-    return
-  }
   guard !self.in_frame && !self.settling else { return }
   let lifecycle = lifecycle && !self.submit_replay
   self.settling = true
   let mut waited = false
   for _ in 0..<turn_rounds {
-    self.graph.flush() |> ignore
-    let more = match self.layers {
-      Some(hooks) => hooks.settle_stage(lifecycle)
+    if self.graph.pending_effects() > 0 {
+      let ran = self.graph.flush()
+      // What waited for the frame to start is part of its work.
+      if self.framing && !self.submit_replay {
+        self.effect_runs_in_frame += ran
+      }
+    }
+    let more = match self.layer_ctl {
+      Some(ctl) => ctl.settle_stage(lifecycle)
       None => false
     }
     // Step 3.2 (rule D): a cursor row waiting to be revealed scrolls now, read as it is after
     // every write so far; the rows that scroll in are built by the next round's flush.
-    let moved = reveals && self.apply_reveals()
+    let moved = !self.cursors.is_empty() && self.apply_reveals()
     // Step 3.3 (rule F3): a pointer session whose node this round made unfit for input ends.
     let dropped = self.check_pointer()
     // So does a wait for a second stroke. Once a turn: one that starts over in its cancel, in a
@@ -144,7 +138,7 @@ let turn_rounds : Int32 = 256
 fn SceneDriver::stop_turn(self : SceneDriver) -> Unit {
   self.graph.report(Fault::new(TurnNeverEnds))
   self.graph.flush() |> ignore
-  if self.layers is Some(l) {
+  if self.layer_ctl is Some(l) {
     l.drop_pending()
   }
 }
@@ -172,11 +166,11 @@ pub fn SceneDriver::invoke_app(self : SceneDriver, f : () -> Unit) -> Unit {
 
 ///|
 /// The layer commit inside a frame, where `settle` does not run: apply the
-/// controller and the effects its builds queued until both are quiet.
-fn SceneDriver::commit_layers_in_frame(self : SceneDriver) -> Unit {
-  guard self.layers is Some(l) else { return }
+/// controller and the effects its builds queued until both are quiet. `false` when
+/// they would not come to rest and were stopped.
+fn SceneDriver::commit_layers_in_frame(self : SceneDriver) -> Bool {
   for _ in 0..<turn_rounds {
-    let committed = l.settle_stage(false)
+    let committed = self.layer_ctl is Some(ctl) && ctl.settle_stage(false)
     let ran = self.graph.flush()
     self.effect_runs_in_frame = self.effect_runs_in_frame + ran
     if !committed && ran == 0 {
@@ -184,58 +178,137 @@ fn SceneDriver::commit_layers_in_frame(self : SceneDriver) -> Unit {
     }
   } nobreak {
     self.stop_turn()
+    return false
   }
+  true
 }
 
 ///|
-/// The frame's convergence point for everything derived from the tree, focus and hover
-/// (§6.1 steps 3–5, rule A): commit (with the tooltip pick), layout, focus scopes, a
-/// composition its field lost to a modal, and the tooltip pick again, repeated while any
-/// step left a write behind; the IME owner moves once the round is quiet; then placement. An AnchorLost callback sends the frame back through the same loop. A step
-/// is never skipped because the caller "did nothing": an IME handoff that commits text an
-/// effect reads, or a focus move that changes the tooltip, is a write like any other. The
-/// frame shares one budget of 8 AnchorLost callbacks; results beyond it wait in
-/// `deferred_lost` for the next settle. Returns `false` when a callback took the root down.
-fn SceneDriver::converge_frame(
+/// How far a frame has come to rest (`SceneDriver::converge`).
+priv struct FrameTurn {
+  /// AnchorLost callbacks the frame may still run. The rest wait for the next settle.
+  mut lost : Int32
+  // The rest is of one shaping pass.
+  /// How often the layout readers asked for another layout.
+  mut reads : Int32
+  /// Placements left. Placing lays out a layer that has to fit the window, and what follows that
+  /// layout can keep changing it.
+  mut places : Int32
+  /// The layout that was observed last, by `layout_runs`.
+  mut seen : Int32
+  /// Whether an observer had the frame laid out again.
+  mut changed : Bool
+}
+
+///|
+fn FrameTurn::new() -> FrameTurn {
+  { lost: 8, reads: 0, places: 9, seen: -1, changed: false, }
+}
+
+///|
+/// Starts another shaping pass of the same frame.
+fn FrameTurn::next_pass(self : FrameTurn) -> Unit {
+  self.reads = 0
+  self.places = 9
+  self.seen = -1
+  self.changed = false
+}
+
+///|
+/// Brings all that a frame derives from the tree to rest: effects and the layer commit, layout and
+/// who observes it, the lists, focus, the composition and the owner of the IME, the tooltip, and the
+/// place of the layers. A step that leaves a write, a layer or a layout behind sends the frame back to
+/// the first one, so the frame shows a state no step has yet to see.
+///
+/// Every step may run application code, which may mount another root. Nothing is kept from one step to
+/// the next but `turn`, so the frame goes on with the root there is then. `false` when there is none.
+fn[X : FramePoints] SceneDriver::converge(
   self : SceneDriver,
   shaper : &@engine.TextLayoutPort,
+  points : X,
+  turn : FrameTurn,
 ) -> Bool {
-  guard self.layers is Some(l) else { return true }
   let moved = @engine.dirty_hit | @engine.dirty_scroll | @engine.dirty_view
-  let mut budget = 8
-  for _ in 0..<9 {
-    for _ in 0..<turn_rounds {
-      self.commit_layers_in_frame()
-      self.run_layout(shaper)
-      if self.scene.settle_focus_scopes(self.vw, self.vh) {
-        self.run_layout(shaper)
-      }
-      // The IME owner moves only once nothing is left to settle, so it moves once per
-      // frame, to the final focus.
-      let held = self.commit_lost_composition()
-      let quiet = !held && self.graph.pending_effects() == 0
-      let moved = quiet && self.sync_ime_owner()
-      l.sync_tooltip()
-      if quiet && !moved && self.graph.pending_effects() == 0 {
-        break
-      }
-    } nobreak {
-      self.stop_turn()
-    }
-    if (self.scene.dirty_flags() & moved) == 0U {
-      break
-    }
-    let (before, _) = self.scene.layout_work()
-    let (ran, left) = l.place(self.vw, self.vh, shaper, budget)
-    budget = left
+  for _ in 0..<turn_rounds {
+    let calm = self.commit_layers_in_frame()
     guard self.has_live_root() else { return false }
-    // Placing lays a layer out again when it has to fit the window.
-    let grew = self.layout_hook is Some(h) &&
-      self.scene.layout_work().0 != before &&
-      (h.run)(true)
-    if !ran && !grew {
+    self.run_layout(shaper)
+    if turn.seen != self.layout_runs &&
+      self.observe_layout(shaper, points, turn) &&
+      calm {
+      continue
+    }
+    if self.scene.settle_focus_scopes(self.vw, self.vh) && calm {
+      // Focus scrolls what took it into view.
+      turn.seen = -1
+      continue
+    }
+    if (self.commit_lost_composition() || self.graph.pending_effects() > 0) &&
+      calm {
+      continue
+    }
+    // The IME owner moves only once nothing before it is left to settle, so it moves once per
+    // frame, to the final focus.
+    let owner_moved = self.sync_ime_owner()
+    guard self.layer_ctl is Some(ctl) else { return false }
+    ctl.sync_tooltip()
+    if (owner_moved || self.graph.pending_effects() > 0) && calm {
+      continue
+    }
+    guard turn.places > 0 && (self.scene.dirty_flags() & moved) != 0U else {
       break
+    }
+    turn.places -= 1
+    let (before, _) = self.scene.layout_work()
+    let (ran, left) = ctl.place(self.vw, self.vh, shaper, turn.lost)
+    turn.lost = left
+    let grew = self.scene.layout_work().0 != before &&
+      self.layout_hook is Some(h) &&
+      (h.run)(true)
+    guard (ran || grew) && calm else { break }
+  } nobreak {
+    self.stop_turn()
+  }
+  self.has_live_root()
+}
+
+///|
+/// Shows a new layout to who follows it, then gives the lists the rows it has room for. Whether the
+/// lists had it laid out again, which nobody has seen then.
+fn[X : FramePoints] SceneDriver::observe_layout(
+  self : SceneDriver,
+  shaper : &@engine.TextLayoutPort,
+  points : X,
+  turn : FrameTurn,
+) -> Bool {
+  if points.after_layout(self, shaper) {
+    turn.changed = true
+  }
+  while self.watch is Some(w) && w.sync_layout(turn.reads) {
+    turn.reads += 1
+    self.flush_and_layout(shaper)
+    turn.changed = true
+  }
+  turn.seen = self.layout_runs
+  let mut again = false
+  if !self.lists.is_empty() {
+    // Building a row may take a list away.
+    for list in self.lists.copy() {
+      if !list.owner().is_disposed() && list.converge() > 0 {
+        again = true
+      }
+    }
+    if again {
+      self.flush_and_layout(shaper)
+    }
+    // A cursor set before the list had a height scrolls now.
+    if self.apply_reveals() {
+      self.flush_and_layout(shaper)
+      again = true
     }
   }
-  true
+  if again {
+    turn.changed = true
+  }
+  again
 }

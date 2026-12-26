@@ -281,7 +281,7 @@ pub fn SceneDriver::needs_frame(self : SceneDriver) -> Bool {
         (self.frame_work_ready() || self.graph.pending_effects() > 0)
       )
   }
-  (self.layers is Some(l) && l.pending()) ||
+  (self.layer_ctl is Some(l) && l.pending()) ||
   !self.pending_input.is_empty() ||
   !self.outbox.is_empty() ||
   (
@@ -544,11 +544,11 @@ fn SceneDriver::owner_focus(self : SceneDriver) -> @engine.StableId {
 }
 
 ///|
-/// Whether the layer stack lets input reach `id` (R3); always without one.
+/// Whether the layers let input reach `id` (R3); never while nothing is mounted.
 fn SceneDriver::layer_ok(self : SceneDriver, id : @engine.StableId) -> Bool {
-  match self.layers {
+  match self.layer_ctl {
     Some(l) => l.eligible(id)
-    None => true
+    None => false
   }
 }
 
@@ -672,7 +672,7 @@ fn SceneDriver::sync_ime_owner(self : SceneDriver) -> Bool {
 /// once, to the settled focus (`sync_ime_owner`), and focus stops in between open no
 /// session of their own. Returns whether it committed anything.
 fn SceneDriver::commit_lost_composition(self : SceneDriver) -> Bool {
-  guard self.layers is Some(l) && self.ime_owner != 0UL else { return false }
+  guard self.layer_ctl is Some(l) && self.ime_owner != 0UL else { return false }
   let f = self.owner_focus()
   guard !f.is_present() || pack_id(f) != self.ime_owner else { return false }
   let old = unpack_id(self.ime_owner)
@@ -906,7 +906,7 @@ fn SceneDriver::apply_pointer(
   if button is Primary && phase is Down {
     self.end_pointer(Cancel) |> ignore
   }
-  if self.layers is Some(l) && l.pointer(x, y, phase, button) {
+  if self.layer_ctl is Some(l) && l.pointer(x, y, phase, button) {
     return
   }
   if button is Secondary && phase is Down {
@@ -983,7 +983,7 @@ fn SceneDriver::apply_scroll(
   if self.lock is Some(lock) && (lock.wheel)(dx, dy) {
     return true
   }
-  if self.layers is Some(l) {
+  if self.layer_ctl is Some(l) {
     // By the layer the window shows there, not by the box: a list may have dropped that row since,
     // and the wheel finds what still scrolls around it.
     guard self.scene.wheel_layer(x, y) is Some(layer) && l.eligible(layer) else {
@@ -1407,7 +1407,7 @@ fn SceneDriver::apply_key_inner(
     self.log.record(L1)
     return L1
   }
-  if self.layers is Some(l) {
+  if self.layer_ctl is Some(l) {
     // A host may deliver Cmd+. as a plain chord with no selector.
     let chord = @engine.normalize_chord(ev.key_code, ev.mods, ev.chars)
     let cancel = !ev.repeat &&
@@ -1679,7 +1679,7 @@ fn SceneDriver::apply_key_inner(
       ev.selector == @engine.sel_insert_backtab
     // A Tab that would land in a layer input may not reach yet only consumes the key;
     // the frame settles focus.
-    if self.layers is Some(l) && !l.tab_ok(backwards, self.vw, self.vh) {
+    if self.layer_ctl is Some(l) && !l.tab_ok(backwards, self.vw, self.vh) {
       self.log.record(L4)
       return L4
     }
@@ -1704,7 +1704,7 @@ fn SceneDriver::apply_key_inner(
     }
     if from != scene.focused_id() {
       if !self.submit_replay &&
-        self.root is Some(root) &&
+        self.root() is Some(root) &&
         scene.in_accepted_keymap(root.id()) {
         self.keys.tab_target = scene.focused_id()
       }

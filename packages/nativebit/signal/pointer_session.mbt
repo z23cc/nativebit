@@ -412,10 +412,6 @@ fn SceneDriver::apply_pointer_inner(
       }
     }
     Move => {
-      // A layered root tracks hover in its layer hook. A drag owns the pointer (rule F5).
-      if self.layers is None && !self.dragging() {
-        self.scene_move(x, y)
-      }
       if self.pointer is Some({ text: Some(ts), .. }) {
         guard !self.check_pointer() else { return }
         self.extend_text_selection(ts, x, y)

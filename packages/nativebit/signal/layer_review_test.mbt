@@ -220,7 +220,7 @@ test "R06: disposing A's owner while opening B still restores focus to the opene
 }
 
 ///|
-test "R10: replacing the layered root detaches the layer stack; show_layer refuses" {
+test "R10: replacing the root takes its layers down, and the new root has layers of its own" {
   let (d, main) = layered()
   let s = d.root_scope()
   lbtn(d, s, main, 10UL, 10) |> ignore
@@ -234,25 +234,30 @@ test "R10: replacing the layered root detaches the layer stack; show_layer refus
   assert_true(d.scene().find_by_key(40UL).is_present())
   let r = d.mount_root_in(s.child(), 2UL).unwrap()
   let btn = lbtn(d, s, r, 20UL, 20)
+  let modal = s.signal(false)
   let ok = d.show_layer(
     s,
-    () => true,
+    () => modal.get(),
     @signal.LayerSpec::new(30UL, modal=true),
     (sc, m) => lbtn(d, sc, m, 31UL, 31) |> ignore,
   )
-  assert_false(ok)
-  assert_false(
+  assert_true(ok)
+  assert_true(
     d.tooltip(s, 50UL, 20UL, (sc, m) => {
       m.append(@signal.NodeHandle::text(sc, d.scene(), 51UL, "tip")) |> ignore
     }),
   )
   assert_true(lframe(d) is Staged(_))
-  assert_false(d.scene().has_layer_stack())
   assert_false(d.scene().find_by_key(40UL).is_present())
   assert_false(d.needs_frame())
-  // The new root takes input as a plain root.
   lclick(d, btn)
   assert_eq(invoked(d), [20])
+  modal.set(true)
+  assert_true(lframe(d) is Staged(_))
+  lclick(d, btn)
+  assert_eq(invoked(d), [])
+  lclick_at(d, 200.0, 150.0)
+  assert_eq(invoked(d), [31])
 }
 
 ///|
@@ -457,14 +462,14 @@ test "R08: the hover an Accepted frame restores after a modal closes shows the t
 }
 
 ///|
-test "N01: switching between a layered root and app roots keeps the graph flat" {
+test "N01: switching between a driver root and app roots keeps the graph flat" {
   let d = @signal.SceneDriver::new(@signal.Graph::new())
   let s = d.root_scope()
   let show = s.signal(true)
   let reads = Ref(0)
   let mut first = (-1, -1)
   for i in 1..<=100 {
-    assert_true(d.mount_layered_root(1UL) is Some(_))
+    assert_true(d.mount_root(1UL) is Some(_))
     assert_true(
       d.show_layer(
         s,
@@ -522,8 +527,9 @@ test "N02: a new root owned inside the layer stack is refused and the stack stay
   assert_true(d.scene().find_by_key(11UL).is_present())
   assert_true(d.scene().has_layer_stack())
   // A root owned outside the stack still replaces it.
-  assert_true(d.mount_root_in(s.child(), 13UL) is Some(_))
-  assert_false(d.scene().has_layer_stack())
+  let next = d.mount_root_in(s.child(), 13UL).unwrap()
+  assert_eq(d.scene().children_ids(d.scene().root_id()), [next.id()])
+  assert_false(d.scene().find_by_key(11UL).is_present())
 }
 
 ///|

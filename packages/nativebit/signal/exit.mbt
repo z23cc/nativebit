@@ -48,9 +48,9 @@ fn WorkbenchExt::register_exit(
     if !d.is_occluded() &&
       d.workbench is Some(current) &&
       physical_equal(self, current) &&
-      d.root is Some(root) &&
-      root.is_alive() &&
-      !d.root_scope.is_disposed() &&
+      // A node of the root shown now, not of one that is going.
+      d.has_live_root() &&
+      d.scene.layer_index_of(id) >= 0 &&
       (shared || !self.reduced_motion()) {
       g.leave(id)
     }

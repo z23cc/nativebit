@@ -16,7 +16,7 @@ fn review_rounded_fixture(
     .with_w(Pt(200.0))
     .with_h(Pt(200.0))
   let root = if layered {
-    driver.mount_layered_root(0UL, layout~).unwrap()
+    driver.mount_root(0UL, layout~).unwrap()
   } else {
     driver.mount_root(0UL, layout~).unwrap()
   }
@@ -61,7 +61,7 @@ fn review_rest_hover(layered : Bool) -> (Bool, Int32, Bool, Bool) {
     .with_w(Pt(300.0))
     .with_h(Pt(200.0))
   let root = if layered {
-    d.mount_layered_root(1UL, layout~).unwrap()
+    d.mount_root(1UL, layout~).unwrap()
   } else {
     d.mount_root(1UL, layout~).unwrap()
   }

@@ -264,7 +264,7 @@ fn SceneDriver::apply_cancel_capture(self : SceneDriver) -> Bool {
 /// The pointer side of `cancel_pointer_capture`, without the settle.
 fn SceneDriver::release_pointer(self : SceneDriver) -> Unit {
   // A primary Cancel ends the session and any sequence the layer stack swallows.
-  if self.layers is Some(l) {
+  if self.layer_ctl is Some(l) {
     l.pointer(0.0, 0.0, Cancel, Primary) |> ignore
   }
   self.end_pointer(Cancel) |> ignore

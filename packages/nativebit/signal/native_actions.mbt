@@ -284,7 +284,7 @@ fn SceneDriver::make_native_hook(self : SceneDriver) -> NativeHook {
       }
       Some((n, false, run))
     }
-    let main = match self.root {
+    let main = match self.root() {
       Some(r) => r.id()
       None => @engine.StableId::invalid()
     }

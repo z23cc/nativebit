@@ -996,8 +996,6 @@ pub fn SceneDriver::mark_link(Self, NodeHandle) -> Bool
 pub fn SceneDriver::match_keys(Self, Scope, UInt32, (Array[UInt32], Bool) -> Int32?) -> Unit
 pub fn SceneDriver::minimize_window(Self) -> Bool
 pub fn SceneDriver::mount_code_field(Self, Scope, NodeHandle, UInt64, TextBuffer, style? : @engine.TextStyle, layout? : @engine.LayoutStyle, paint? : @engine.PaintStyle, code? : () -> Array[@engine.TextRun], line_numbers? : () -> @nativebit.Color, tab_inserts? : Bool, on_edit_op? : (@engine.EditOp) -> Unit, keys? : () -> Array[(UInt32, () -> Unit)]) -> (NodeHandle, NodeHandle)?
-pub fn SceneDriver::mount_layered_root(Self, UInt64, layout? : @engine.LayoutStyle, focus_scope_flags? : UInt32) -> NodeHandle?
-pub fn SceneDriver::mount_layered_root_in(Self, Scope, UInt64, layout? : @engine.LayoutStyle, focus_scope_flags? : UInt32) -> NodeHandle?
 pub fn SceneDriver::mount_root(Self, UInt64, layout? : @engine.LayoutStyle, focus_scope_flags? : UInt32) -> NodeHandle?
 pub fn SceneDriver::mount_root_in(Self, Scope, UInt64, layout? : @engine.LayoutStyle, focus_scope_flags? : UInt32) -> NodeHandle?
 pub fn SceneDriver::mount_secret_field(Self, Scope, NodeHandle, UInt64, SecretBuffer, style? : @engine.TextStyle, layout? : @engine.LayoutStyle, paint? : @engine.PaintStyle) -> NodeHandle?

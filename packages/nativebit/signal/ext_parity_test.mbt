@@ -246,7 +246,7 @@ test "ext_parity: exiting layer exit collected on spring-terminal Accepted and l
     viewport_h=200.0,
   )
   let main_root = driver
-    .mount_layered_root(
+    .mount_root(
       1UL,
       layout=@engine.LayoutStyle::default().with_w(Pt(300.0)).with_h(Pt(200.0)),
     )
@@ -645,7 +645,7 @@ test "ext_parity: rounded-clip presented hover matches host_caps (corner rejecte
     viewport_h=200.0,
   )
   let root = driver
-    .mount_layered_root(
+    .mount_root(
       1UL,
       layout=@engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(200.0)),
     )
@@ -698,7 +698,7 @@ test "ext_parity: rounded clip survives Retry and gates press, focus and click l
     viewport_h=200.0,
   )
   let root = driver
-    .mount_layered_root(
+    .mount_root(
       1UL,
       layout=@engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(200.0)),
     )

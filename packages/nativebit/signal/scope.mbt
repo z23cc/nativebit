@@ -17,6 +17,9 @@ struct Scope {
   mut parent : Scope?
   mut context_parent : Scope?
   mut departure : (() -> Unit)?
+  /// The root mounted into this scope, or the one this scope is the stack of. It goes first when the
+  /// scope is disposed, and takes itself out of here when it goes otherwise.
+  mut window : LayerCtl?
   mut disposed : Bool
   mut shown : (() -> Bool)?
   mut providers : Map[UInt64, () -> Unit]?
@@ -33,6 +36,7 @@ pub fn Scope::root(graph : Graph) -> Scope {
     parent: None,
     context_parent: None,
     departure: None,
+    window: None,
     disposed: false,
     shown: None,
     providers: None,
@@ -57,6 +61,7 @@ pub fn Scope::child(self : Scope) -> Scope {
       parent: None,
       context_parent: None,
       departure: None,
+      window: None,
       disposed: true,
       shown: None,
       providers: None,
@@ -70,6 +75,7 @@ pub fn Scope::child(self : Scope) -> Scope {
     parent: Some(self),
     context_parent: Some(self),
     departure: None,
+    window: None,
     disposed: false,
     shown: None,
     providers: None,
@@ -117,6 +123,29 @@ pub fn Scope::owns(self : Scope, scope : Scope) -> Bool {
 }
 
 ///|
+/// Whether this scope and every one around it are live. A scope is marked disposed before its
+/// children and cleanups go, one by one.
+fn Scope::in_live_path(self : Scope) -> Bool {
+  for cursor = Some(self); cursor is Some(s); cursor = s.parent {
+    if s.disposed {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// Whether this scope is `outer` or lies in it.
+fn Scope::within(self : Scope, outer : Scope) -> Bool {
+  for cursor = Some(self); cursor is Some(s); cursor = s.parent {
+    if physical_equal(s, outer) {
+      return true
+    }
+  }
+  false
+}
+
+///|
 pub fn Scope::child_count(self : Scope) -> Int32 {
   self.children.length()
 }
@@ -147,6 +176,9 @@ pub fn Scope::dispose(self : Scope) -> Unit {
     return
   }
   self.disposed = true
+  if self.window is Some(ctl) {
+    ctl.leave()
+  }
   self.depart()
   self.graph.live_scopes = self.graph.live_scopes - 1
   // Unlink from the parent before anything else, so a parent that outlives many

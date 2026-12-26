@@ -120,7 +120,7 @@ fn SceneDriver::listeners(self : SceneDriver) -> InputListeners {
         let id = self.hit_accepted(x, y, false)
         if id.is_present() &&
           !self.is_hidden(id) &&
-          !(self.layers is Some(l) && !l.eligible(id)) {
+          !(self.layer_ctl is Some(l) && !l.eligible(id)) {
           let callbacks = []
           self.scene.ax_live_is_hidden(id, key => {
             if listeners.navigation.get(key) is Some(f) {
@@ -136,7 +136,7 @@ fn SceneDriver::listeners(self : SceneDriver) -> InputListeners {
         let id = self.hit_accepted(x, y, true)
         if listeners.aux.get(pack_id(id)) is Some(f) &&
           !self.is_hidden(id) &&
-          !(self.layers is Some(l) && !l.eligible(id)) {
+          !(self.layer_ctl is Some(l) && !l.eligible(id)) {
           f()
         }
       }

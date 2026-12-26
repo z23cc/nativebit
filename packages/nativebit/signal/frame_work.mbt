@@ -167,5 +167,5 @@ pub fn SceneDriver::owns_scope(self : SceneDriver, scope : Scope) -> Bool {
 
 ///|
 fn SceneDriver::has_live_root(self : SceneDriver) -> Bool {
-  self.root is Some(_) && !self.root_scope.is_disposed()
+  self.layer_ctl is Some(_) && !self.root_scope.is_disposed()
 }

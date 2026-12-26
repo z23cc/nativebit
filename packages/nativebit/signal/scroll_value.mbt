@@ -219,7 +219,7 @@ fn MotionBook::stage_scroll(
   }
   if changed {
     d.run_layout(shaper)
-    if d.layers is Some(l) {
+    if d.layer_ctl is Some(l) {
       l.place(d.vw, d.vh, shaper, 0) |> ignore
     }
   }

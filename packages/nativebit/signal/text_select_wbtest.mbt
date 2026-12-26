@@ -2,7 +2,7 @@
 test "selection hooks are lazy, region state goes with its owner and the painter with the window" {
   let d = SceneDriver::new(Graph::new())
   let root = d
-    .mount_layered_root(
+    .mount_root(
       1UL,
       layout=@engine.LayoutStyle::default().with_w(Pt(100.0)).with_h(Pt(80.0)),
     )

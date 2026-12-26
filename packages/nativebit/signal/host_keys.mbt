@@ -58,6 +58,8 @@ let plain_key : KeyOrigin = { batch: 0UL, paste: None, types: true, }
 priv struct HostKeys {
   mut replaying : Bool
   mut active : KeyInput?
+  /// A native control reached by Tab since the last submission.
+  mut tab_target : @engine.StableId
   /// The IME session whose host edits `ack_seq` counts, and the highest edit
   /// sequence the driver applied in it.
   mut ack_session : UInt32
@@ -78,6 +80,7 @@ fn HostKeys::new() -> HostKeys {
   {
     replaying: false,
     active: None,
+    tab_target: @engine.StableId::invalid(),
     ack_session: 0U,
     ack_seq: 0UL,
     running: (0U, 0UL),

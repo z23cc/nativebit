@@ -1601,9 +1601,13 @@ fn SceneDriver::apply_key_inner(
       None =>
         if space {
           let focus = self.input_focus()
-          // Focus may be on a button no frame has shown yet.
+          // Tab can reach a newly mounted switch before the next frame. A
+          // programmatic focus change during submit grants no such activation.
           if self.native is Some(h) &&
-            self.accepted_entry(focus) is Some(_) &&
+            (
+              self.accepted_entry(focus) is Some(_) ||
+              focus == self.keys.tab_target
+            ) &&
             (h.can_click)(focus) {
             if !ev.repeat {
               (h.run_click)(focus, None) |> ignore
@@ -1659,6 +1663,11 @@ fn SceneDriver::apply_key_inner(
       return Unhandled
     }
     if from != scene.focused_id() {
+      if !self.submit_replay &&
+        self.root is Some(root) &&
+        scene.in_accepted_keymap(root.id()) {
+        self.keys.tab_target = scene.focused_id()
+      }
       self.select_on_entry()
     }
     if self.focus_hook is Some(h) &&

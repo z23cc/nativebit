@@ -860,6 +860,7 @@ fn[X : FramePoints] SceneDriver::hand_over(
       }
   }
   self.scene.stage_keymap(frame)
+  self.keys.tab_target = @engine.StableId::invalid()
   let layer_ctl = self.layer_ctl
   // `Accepted` clears the dirt this packet draws. What a host writes from inside `submit` is not
   // in the packet, so it is told apart here and keeps asking for a frame.

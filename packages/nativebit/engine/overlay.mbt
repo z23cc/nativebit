@@ -398,7 +398,7 @@ fn Scene::sync_overlay_after_reconcile(
   }
   if !is_stack {
     scold.layers.clear()
-    scold.has_layer_stack = false
+    self.set_stack_root(scold, false)
     scold.inert_floor = 0
     return
   }
@@ -456,7 +456,7 @@ fn Scene::apply_layer_decls(
     )
   }
   scold.layers.clear()
-  scold.has_layer_stack = true
+  self.set_stack_root(scold, true)
   let mut sc_child = self.first_child[self.root.idx]
   let mut floor = 0
   let mut layer_idx = 0
@@ -604,36 +604,41 @@ fn Scene::revoke_inert_hits(self : Scene) -> Bool {
 }
 
 ///|
-/// Specialized layout entry for an ordered `layer_stack` (`docs/phase2-batch2-spec.md` §2.3):
-/// - Stack root is fixed to `(0, 0, vw, vh)`.
-/// - Child 0 (`main`) runs the EXACT original root sizing (`layout_sized_root`), guaranteeing
-///   identical Auto/Fixed/Pct sizing and zero remounts when overlays open/close.
-/// - Children `1..k` run Pass #1 intrinsic layout inside `(vw, vh)`; final placement & bounded
-///   Pass #2 (`<= 2` passes per layer) execute in `place_overlay_layers` after scroll/VL convergence.
+/// Same as `Scene::layout`, for callers that still name the stack.
 pub fn[T : TextLayoutPort] Scene::layout_layer_stack(
   self : Scene,
   viewport_w_pt : Float,
   viewport_h_pt : Float,
   shaper : T,
 ) -> Unit {
-  if !self.has_layer_stack() {
-    self.layout(viewport_w_pt, viewport_h_pt, shaper)
-    return
+  self.layout(viewport_w_pt, viewport_h_pt, shaper)
+}
+
+///|
+/// Says whether the root is a layer stack. Either kind of root is placed its own way, so what was
+/// recorded for the other one is void, even at the same viewport.
+fn Scene::set_stack_root(
+  self : Scene,
+  scold : SceneColdState,
+  stacked : Bool,
+) -> Unit {
+  guard scold.has_layer_stack != stacked else { return }
+  scold.has_layer_stack = stacked
+  if stacked {
+    scold.stack_layout = Some(Scene::finish_stack_layout)
   }
-  self.mutated_since_accept = true
-  self.sync_font_epoch(shaper)
-  self.flush_stale_shapes(shaper)
-  guard self.is_valid(self.root) else { return }
-  self.force_relayout_queue()
-  self.layout_passes += 1
-  // Rewrites every layer rect, so the frozen hit snapshot must be rebuilt.
-  self.dirty = self.dirty | dirty_hit
-  let vw = max_f(0.0, @nb.sanitize_float(viewport_w_pt))
-  let vh = max_f(0.0, @nb.sanitize_float(viewport_h_pt))
+  if self.is_valid(self.root) {
+    self.measure_cache[self.root.idx] = MeasureCache2::empty()
+    self.dirty = self.dirty | dirty_layout
+  }
+}
+
+///|
+/// The part of a full pass that only a layer stack has, after its children were placed: the root's
+/// own rect, and the natural size of each layer that `place_overlay_layers` starts from.
+fn Scene::finish_stack_layout(self : Scene, vw : Float, vh : Float) -> Unit {
   let root = self.root.idx
-  self.measure_cache[root].placed_nodes = 0UL
-  // ADR-3: this pass places the root's children through `layout_sized_root`, which never
-  // runs `layout_box`'s placement loop, so nothing here re-records how they are ordered.
+  // No `layout_box` ran for the root, so nothing recorded how its children are ordered (ADR-3).
   self.children_y_sorted[root] = false
   self.rects[root] = {
     x: 0.0,
@@ -645,20 +650,20 @@ pub fn[T : TextLayoutPort] Scene::layout_layer_stack(
   }
   self.scroll_x[root] = 0.0
   self.scroll_y[root] = 0.0
+  // A placement complete at this viewport, as `layout_box` records one, so that `layout` can answer
+  // a local change in place. No pass ever reuses the root itself, hence no real count.
+  let cache = self.measure_cache[root]
+  cache.placed_nodes = 1UL
+  cache.placed_pct_w = vw
+  cache.placed_pct_h = vh
+  guard self.cold is Some(scold) else { return }
   let mut c = self.first_child[root]
-  let mut li = 0
-  while c >= 0 {
-    self.layout_sized_root(c, vw, vh, shaper)
-    match self.cold {
-      Some(scold) if li < scold.layers.length() => {
-        let lr = self.rects[c]
-        scold.layers[li].intrinsic_w = lr.w
-        scold.layers[li].intrinsic_h = lr.h
-      }
-      _ => ()
-    }
+  for layer in scold.layers {
+    guard c >= 0 else { break }
+    let r = self.rects[c]
+    layer.intrinsic_w = r.w
+    layer.intrinsic_h = r.h
     c = self.next_sibling[c]
-    li = li + 1
   }
 }
 
@@ -679,16 +684,17 @@ pub fn[T : TextLayoutPort] Scene::place_overlay_layers(
   }
   let vw = max_f(0.0, @nb.sanitize_float(viewport_w_pt))
   let vh = max_f(0.0, @nb.sanitize_float(viewport_h_pt))
-  self.measure_cache[self.root.idx].placed_nodes = 0UL
-  // Anchored layers move on scroll-only frames too, so every placement pass republishes.
-  self.dirty = self.dirty | dirty_hit
   let vp = @nb.Rect::new(0.0, 0.0, vw, vh)
 
+  // Also drops the pictures and planes of popups that are gone, so it runs without layers too.
   let floor = if desktop_popups() {
     scold.popup_floor()
   } else {
     scold.layers.length()
   }
+  guard scold.layers.length() > 1 else { return lost }
+  // Anchored layers move on scroll-only frames too, so every placement pass republishes.
+  self.dirty = self.dirty | dirty_hit
   for li = 1; li < scold.layers.length(); li = li + 1 {
     let layer = scold.layers[li]
     if !self.is_valid(layer.id) {
@@ -749,7 +755,7 @@ pub fn[T : TextLayoutPort] Scene::place_overlay_layers(
     }
     let vw = vp.w
     let vh = vp.h
-    // Pass #1 intrinsic size (saved from layout_layer_stack so scroll-only frames can also
+    // Pass #1 intrinsic size (saved from the full pass so scroll-only frames can also
     // expand a previously constrained popover back up when scrolling frees viewport space).
     let r1 = self.rects[slot]
     let base_w = if layer.intrinsic_w > 0.0 || layer.intrinsic_h > 0.0 {

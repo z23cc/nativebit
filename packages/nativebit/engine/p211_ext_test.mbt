@@ -722,7 +722,7 @@ test "p211_rounded_overlay_outside_click_skips_wrapper_and_survives_compaction_r
   let a1 = build(false)
   scene.reconcile_with_springs(a1)
   scene.sync_cold_after_reconcile(a1, @engine.StableId::invalid())
-  scene.layout_layer_stack(300.0, 200.0, shaper)
+  scene.layout(300.0, 200.0, shaper)
   let _ = scene.encode_ext(
     300.0,
     200.0,
@@ -1092,7 +1092,7 @@ test "p211_scroll_ext_icon_color_spring_and_inspector_modal_exiting_pick" {
 
   s3.reconcile_with_springs(a3)
   s3.sync_cold_after_reconcile(a3, @engine.StableId::invalid())
-  s3.layout_layer_stack(200.0, 200.0, shaper)
+  s3.layout(200.0, 200.0, shaper)
   let (b3, sc3, _) = s3.encode_ext(
     200.0,
     200.0,

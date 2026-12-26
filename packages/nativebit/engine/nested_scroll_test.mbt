@@ -22,12 +22,8 @@ fn publish_wheel(arena : @engine.FrameArena, ext : Bool) -> Wheel raise {
   let shaper = @engine.DeterministicMetricsShaper::new()
   scene.reconcile_with_springs(arena)
   scene.sync_cold_after_reconcile(arena, @engine.StableId::invalid())
-  if scene.has_layer_stack() {
-    scene.layout_layer_stack(160.0, 160.0, shaper)
-    scene.place_overlay_layers(160.0, 160.0, shaper) |> ignore
-  } else {
-    scene.layout(160.0, 160.0, shaper)
-  }
+  scene.layout(160.0, 160.0, shaper)
+  scene.place_overlay_layers(160.0, 160.0, shaper) |> ignore
   let bg = @nb.Color::rgb(0, 0, 0)
   if ext {
     scene.encode_ext(160.0, 160.0, 1.0, bg, @engine.host_cap_all) |> ignore

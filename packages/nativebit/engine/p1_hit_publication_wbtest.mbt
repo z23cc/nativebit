@@ -215,8 +215,16 @@ test "P1 presented hit gate rebuilds paint-only frames with Overlay, springs or 
     match feature {
       Overlay => {
         arena.set_layer_stack_root(root)
+        let layer = arena.push_box(
+          root,
+          3UL,
+          p1_hit_size(20.0, 20.0),
+          None,
+          0,
+          3,
+        )
         arena.set_overlay_layer(
-          child,
+          layer,
           layer_flag_layer,
           0UL,
           AnchorSpec::centered(),
@@ -235,11 +243,16 @@ test "P1 presented hit gate rebuilds paint-only frames with Overlay, springs or 
     if feature is Overlay {
       let shaper = DeterministicMetricsShaper::new()
       scene.clear_dirty(dirty_hit)
-      scene.layout_layer_stack(100.0, 80.0, shaper)
+      scene.layout(100.0, 80.0, shaper)
       assert_eq(scene.dirty_flags() & dirty_hit, dirty_hit)
       scene.clear_dirty(dirty_hit | dirty_layout)
       assert_true(scene.place_overlay_layers(100.0, 80.0, shaper).is_empty())
+      // An overlay follows an anchor that only scrolled, so placing one always publishes again.
       assert_eq(scene.dirty_flags() & dirty_hit, dirty_hit)
+      scene.clear_dirty(dirty_hit)
+      scene.layout(100.0, 80.0, shaper)
+      assert_eq(scene.dirty_flags() & dirty_hit, 0U)
+      scene.mark_dirty(dirty_hit)
     }
     p1_hit_expect(scene, true, true, "initial presented snapshot")
     let before = scene.accepted_hits_rebuilds()

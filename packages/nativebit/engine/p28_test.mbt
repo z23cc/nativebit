@@ -201,7 +201,7 @@ test "p28: audit #5 OverlayPenetration dual-path Hard & duplicate key Warn" {
   let pf = scene.focused_id()
   scene.reconcile(arena)
   scene.sync_cold_after_reconcile(arena, pf)
-  scene.layout_layer_stack(400.0, 300.0, shaper)
+  scene.layout(400.0, 300.0, shaper)
   let _ = scene.place_overlay_layers(400.0, 300.0, shaper)
   let _ = scene.settle_focus_scopes(400.0, 300.0)
   let pkt = scene.encode(400.0, 300.0, 1.0, @nb.Color::rgb(0, 0, 0))

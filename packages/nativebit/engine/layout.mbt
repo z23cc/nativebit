@@ -643,8 +643,12 @@ pub fn Scene::content_size(self : Scene) -> (Float, Float)? {
 }
 
 ///|
-/// Run M1.1 single-line border-box Flexbox layout for the entire `Scene`
-/// inside `(viewport_w_pt, viewport_h_pt)` using `shaper`.
+/// The one layout entry: places the whole `Scene` inside `(viewport_w_pt, viewport_h_pt)`.
+///
+/// A plain root is sized and placed by its own style. A layer stack root fills the viewport and each
+/// of its children is sized as a root of its own, so `main` keeps what a plain root would get. An
+/// overlay gets its natural size here, and `place_overlay_layers` limits and moves it once scrolling
+/// and virtual lists have settled.
 pub fn[T : TextLayoutPort] Scene::layout(
   self : Scene,
   viewport_w_pt : Float,
@@ -684,12 +688,25 @@ pub fn[T : TextLayoutPort] Scene::layout(
   // A full pass rewrites every rect, scroll clamp and content extent that
   // `AcceptedHitEntry` freezes, so the frozen snapshot must be rebuilt.
   self.dirty = self.dirty | dirty_hit
-  if self.cold is Some(c) && c.content_cap is Some((cap_w, cap_h)) {
+  let stacked = self.cold is Some({ has_layer_stack: true, .. })
+  let mut slot = if stacked {
+    self.first_child[self.root.idx]
+  } else {
+    self.root.idx
+  }
+  if slot >= 0 && self.cold is Some(c) && c.content_cap is Some((cap_w, cap_h)) {
     c.content_size = Some(
-      self.measure_node(self.root.idx, cap_w, cap_h, -1.0, -1.0, shaper),
+      self.measure_node(slot, cap_w, cap_h, -1.0, -1.0, shaper),
     )
   }
-  self.layout_sized_root(self.root.idx, vw, vh, shaper)
+  // A plain root has no sibling.
+  while slot >= 0 {
+    self.layout_sized_root(slot, vw, vh, shaper)
+    slot = self.next_sibling[slot]
+  }
+  if stacked && self.cold is Some({ stack_layout: Some(finish), .. }) {
+    finish(self, vw, vh)
+  }
   self.clear_all_layout_dirty()
 }
 

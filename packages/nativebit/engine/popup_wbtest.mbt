@@ -67,7 +67,7 @@ fn popup_draw(
   scene : Scene,
 ) -> (FixedArray[Byte], FixedArray[Byte], UInt32) raise {
   let shaper = DeterministicMetricsShaper::new()
-  scene.layout_layer_stack(100.0, 80.0, shaper)
+  scene.layout(100.0, 80.0, shaper)
   assert_true(scene.place_overlay_layers(100.0, 80.0, shaper).is_empty())
   scene.encode_ext(
     100.0,

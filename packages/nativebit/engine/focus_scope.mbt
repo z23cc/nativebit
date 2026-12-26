@@ -152,6 +152,8 @@ priv struct SceneColdState {
   mut dup_key_count : Int32
   // P2.8: Ordered Overlay stack state (strictly zero bytes in web_preview.wasm).
   mut has_layer_stack : Bool
+  /// `Scene::finish_stack_layout`, once a stack was declared. Scenes without one link none of it.
+  mut stack_layout : ((Scene, Float, Float) -> Unit)?
   layers : Array[LiveLayerEntry]
   // Set when a node owning a layer entry was released outside `sync_overlay_after_reconcile`,
   // so `inert_floor` is recomputed lazily instead of on every ordinary change.
@@ -198,6 +200,7 @@ fn SceneColdState::new() -> SceneColdState {
     key_dups: Map([]),
     dup_key_count: 0,
     has_layer_stack: false,
+    stack_layout: None,
     layers: [],
     layers_dirty: false,
     inert_floor: 0,

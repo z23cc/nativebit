@@ -336,47 +336,62 @@ test "ADR-3: reconciling children in reverse order retires the recorded order" {
 }
 
 ///|
-/// `layout_layer_stack` places the root's children through `layout_sized_root`, which never
-/// runs `layout_box`'s placement loop, so nothing in that pass re-records the order. It is
+/// A layer stack places the root's children through `layout_sized_root`, which never runs
+/// `layout_box`'s placement loop, so the order a plain root recorded has to go. It is
 /// also the net under `place_overlay_layers`, which can `continue` past a layer with a lost
 /// anchor before reaching its own retire.
 test "ADR-3: the layer stack pass retires the root's recorded order" {
   let scene = Scene::new()
-  let arena = FrameArena::new()
   let shaper = DeterministicMetricsShaper::new()
-  let root = arena.push_box(
-    -1,
-    1UL,
-    { ..cull_fixed(64.0, 64.0), direction: Column, overflow: Clip, },
-    None,
-    -1,
-    -1,
-  )
-  let _ = arena.push_box(
-    root,
-    2UL,
-    cull_fixed(64.0, 8.0),
-    Some(cull_fill()),
-    -1,
-    -1,
-  )
-  let layer = arena.push_box(
-    root,
-    3UL,
-    { ..cull_fixed(16.0, 16.0), margin_t: 68.0, },
-    Some(cull_fill()),
-    -1,
-    -1,
-  )
-  arena.set_layer_stack_root(root)
-  arena.set_overlay_layer(layer, layer_flag_modal, 0UL, AnchorSpec::centered())
-  arena.set_root(root)
-  let pf = scene.focused_id()
-  scene.reconcile(arena)
-  scene.sync_cold_after_reconcile(arena, pf)
-  scene.layout(64.0, 64.0, shaper)
-  assert_true(scene.children_y_sorted[scene.root_id().idx])
+  let show = (stack : Bool) => {
+    let arena = FrameArena::new()
+    let root = arena.push_box(
+      -1,
+      1UL,
+      { ..cull_fixed(64.0, 64.0), direction: Column, overflow: Clip, },
+      None,
+      -1,
+      -1,
+    )
+    let _ = arena.push_box(
+      root,
+      2UL,
+      cull_fixed(64.0, 8.0),
+      Some(cull_fill()),
+      -1,
+      -1,
+    )
+    let layer = arena.push_box(
+      root,
+      3UL,
+      { ..cull_fixed(16.0, 16.0), margin_t: 68.0, },
+      Some(cull_fill()),
+      -1,
+      -1,
+    )
+    if stack {
+      arena.set_layer_stack_root(root)
+      arena.set_overlay_layer(
+        layer,
+        layer_flag_modal,
+        0UL,
+        AnchorSpec::centered(),
+      )
+    }
+    arena.set_root(root)
+    let pf = scene.focused_id()
+    scene.reconcile(arena)
+    scene.sync_cold_after_reconcile(arena, pf)
+    scene.layout(64.0, 64.0, shaper)
+  }
+  show(false)
+  let root = scene.root_id()
+  assert_true(scene.children_y_sorted[root.idx])
   // The layer stack pass alone, with no `place_overlay_layers` after it.
-  scene.layout_layer_stack(64.0, 64.0, shaper)
-  assert_false(scene.children_y_sorted[scene.root_id().idx])
+  show(true)
+  assert_eq(scene.root_id(), root)
+  assert_false(scene.children_y_sorted[root.idx])
+  let culled = cull_read_all(scene)
+  cull_disable_early_outs(scene)
+  assert_eq(culled.quads, cull_read_all(scene).quads)
 }

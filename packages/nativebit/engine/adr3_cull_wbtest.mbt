@@ -681,50 +681,65 @@ test "ADR-3: a cross-axis overflowing child stays below its line" {
 /// viewport.
 test "ADR-3: an anchored overlay layer retires the stale sibling order" {
   let scene = Scene::new()
-  let arena = FrameArena::new()
   let shaper = DeterministicMetricsShaper::new()
-  let root = arena.push_box(
-    -1,
-    1UL,
-    { ..cull_fixed(64.0, 64.0), direction: Column, overflow: Clip, },
-    None,
-    -1,
-    -1,
-  )
-  let _ = arena.push_box(
-    root,
-    2UL,
-    cull_fixed(64.0, 8.0),
-    Some(cull_fill()),
-    -1,
-    -1,
-  )
-  // The sibling the break stops at: `layout_box` puts it past the clip and nothing moves it.
-  let _ = arena.push_box(
-    root,
-    3UL,
-    { ..cull_fixed(64.0, 8.0), margin_t: 68.0, },
-    Some(cull_fill()),
-    -1,
-    -1,
-  )
-  let layer = arena.push_box(
-    root,
-    4UL,
-    { ..cull_fixed(16.0, 16.0), margin_t: 16.0, },
-    Some(cull_fill()),
-    -1,
-    -1,
-  )
-  arena.set_layer_stack_root(root)
-  arena.set_overlay_layer(layer, layer_flag_modal, 0UL, AnchorSpec::centered())
-  arena.set_root(root)
-  let pf = scene.focused_id()
-  scene.reconcile(arena)
-  scene.sync_cold_after_reconcile(arena, pf)
-  scene.layout(64.0, 64.0, shaper)
+  let show = (stack : Bool) => {
+    let arena = FrameArena::new()
+    let root = arena.push_box(
+      -1,
+      1UL,
+      { ..cull_fixed(64.0, 64.0), direction: Column, overflow: Clip, },
+      None,
+      -1,
+      -1,
+    )
+    let _ = arena.push_box(
+      root,
+      2UL,
+      cull_fixed(64.0, 8.0),
+      Some(cull_fill()),
+      -1,
+      -1,
+    )
+    // The sibling the break stops at: `layout_box` puts it past the clip and nothing moves it.
+    let _ = arena.push_box(
+      root,
+      3UL,
+      { ..cull_fixed(64.0, 8.0), margin_t: 68.0, },
+      Some(cull_fill()),
+      -1,
+      -1,
+    )
+    let layer = arena.push_box(
+      root,
+      4UL,
+      { ..cull_fixed(16.0, 16.0), margin_t: 16.0, },
+      Some(cull_fill()),
+      -1,
+      -1,
+    )
+    if stack {
+      arena.set_layer_stack_root(root)
+      arena.set_overlay_layer(
+        layer,
+        layer_flag_modal,
+        0UL,
+        AnchorSpec::centered(),
+      )
+    }
+    arena.set_root(root)
+    let pf = scene.focused_id()
+    scene.reconcile(arena)
+    scene.sync_cold_after_reconcile(arena, pf)
+    scene.layout(64.0, 64.0, shaper)
+  }
+  show(false)
   assert_true(scene.children_y_sorted[scene.root_id().idx])
-  scene.layout_layer_stack(64.0, 64.0, shaper)
+  // Below the root's clip, where the order just recorded lets the break stop.
+  assert_eq(
+    scene.layout_rect(scene.children_ids(scene.root_id())[2]).unwrap().y,
+    100.0,
+  )
+  show(true)
   let _ = scene.place_overlay_layers(64.0, 64.0, shaper)
   let layer_id = scene.children_ids(scene.root_id())[2]
   let placed = scene.layout_rect(layer_id).unwrap()

@@ -25,6 +25,8 @@ extern NSView *nb_views_content(int64_t, uint64_t);
 @property BOOL plain; // A reload as a load of the same address, see `carries:`.
 @property WKBackForwardListItem *item;
 @property BOOL started, queued, asked, repeats;
+@property(strong) NSObject *recheck;
+@property int recoveryMs;
 @property int open; // Sent, but WebKit has not asked yet.
 @property int number; // Tells the document one Back from the next.
 @end
@@ -178,7 +180,8 @@ static BOOL fragment(NSString *from, NSString *to) {
   if (_closed) return;
   if ([key isEqual:@"title"] && !_web.hidden) _document.title = _web.title;
   if ([key isEqual:@"URL"]) [self readLocation];
-  if (!_web.loading) [self send];
+  if (!_web.loading && (_pending.kind != Initial || _pending.html ||
+      [key isEqual:@"loading"] || fragment(_document.url, _pending.url))) [self checkRequest];
   [self wake];
 }
 // Provisional URLs mask changes in the old document. Observe its DOM only
@@ -224,12 +227,30 @@ static BOOL fragment(NSString *from, NSString *to) {
     ![[list.backList arrayByAddingObjectsFromArray:list.forwardList] containsObject:item];
   return _pending.kind == Initial && [_pending.url isEqual:url.absoluteString] && fragment(_document.url, _pending.url);
 }
-// WebKit can drop a request before it starts and need not tell. So whatever may
-// have done that sends it again, once a turn. Only the last one sent starts.
+// A refused page action can displace an app load without a failure callback.
+// It can also race a live process swap. Give that attempt a chance to start
+// before replacing it. Further notifications must not push the deadline out.
+- (void)checkRequest {
+  NbLoad *load = _pending;
+  if (![self waiting] || load.queued) return;
+  if (load.kind != Initial || !load.navigation || load.html || fragment(_document.url, load.url))
+    return [self send];
+  if (load.recheck) return;
+  NSObject *ticket = load.recheck = [NSObject new];
+  int delay = load.recoveryMs ?: 50;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)delay * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    if (self.pending != load || load.recheck != ticket || ![self waiting]) return;
+    load.recheck = nil;
+    load.recoveryMs = MIN(1000, delay * 2);
+    [self send];
+  });
+}
+
 - (void)send {
   NbLoad *load = _pending;
   if (![self waiting] || load.queued) return;
   if ([self arrived]) return [self finish:NoError];
+  load.recheck = nil;
   load.queued = YES;
   void (^go)(void) = ^{
     load.queued = load.asked = NO;
@@ -395,7 +416,7 @@ static BOOL fragment(NSString *from, NSString *to) {
     }];
   if (_closed || !action.targetFrame || action.shouldPerformDownload) {
     [self blocked:action.shouldPerformDownload ? Download : Popup];
-    if (action.targetFrame.mainFrame) [self send];
+    if (action.targetFrame.mainFrame) [self checkRequest];
     return decide(NO);
   }
   if (!action.targetFrame.mainFrame) {
@@ -423,9 +444,14 @@ static BOOL fragment(NSString *from, NSString *to) {
     return decide(NO);
   }
   if ([self waiting]) {
-    if (!own || load.asked) { [self send]; return decide(NO); }
+    if (!own || load.asked) { [self checkRequest]; return decide(NO); }
     load.asked = YES;
-    if ([_pending.approved isEqual:url]) return decide(YES);
+    if ([_pending.approved isEqual:url]) {
+      // This policy question arrived after the interference. A delayed
+      // answer to an earlier question would not prove the same thing.
+      load.recheck = nil;
+      return decide(YES);
+    }
     // Sent again before the application answered.
     if (_question) { _question.resolve(NO); _question = nil; }
   } else if (own) return decide(NO);
@@ -486,7 +512,10 @@ static BOOL fragment(NSString *from, NSString *to) {
   // stopLoading can come too late for a request that is about to start.
   if (navigation == _ended.navigation && !_pending.kind) return [web stopLoading];
   // A grant need not result in a navigation (e.g. two clicks in one task).
-  if (_pending.navigation == navigation) _pending.started = YES;
+  if (_pending.navigation == navigation) {
+    _pending.recheck = nil;
+    _pending.started = YES;
+  }
   if (![self waiting]) {
     _started = navigation;
     _named = key(web.URL.absoluteString);

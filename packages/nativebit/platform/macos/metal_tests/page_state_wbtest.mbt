@@ -341,7 +341,11 @@ test "a refused link does not end a request that has not started" {
           eval_page(script)
           let start = @macos_host.host_now_ns()
           j.until("\{command} \{turns} \{script}", () => !j.page.state().loading)
-          assert_true(@macos_host.host_now_ns() - start < 5000000000UL)
+          let elapsed = @macos_host.host_now_ns() - start
+          assert_true(
+            elapsed < 5000000000UL,
+            msg="\{command} turns=\{turns} elapsed_ns=\{elapsed} \{script}",
+          )
           j.pump(50)
           j.truth(command)
           assert_eq(j.page.state().url.split("#").to_array()[0], end)
@@ -880,4 +884,50 @@ test "a later no for the same request address revokes a queued yes" {
     assert_true(j.page.state().pending is None)
     assert_true(j.page.state().error is Some(Denied))
   })
+}
+
+///|
+test "a burst of refused links cannot starve a cross-site load" {
+  judge(j => {
+    j.go(j.a + "/state/start")
+    nb_page_probe(8) |> ignore
+    let end = j.b + "/state/recover"
+    let start = @macos_host.host_now_ns()
+    assert_true(j.page.load(end))
+    let burst =
+      #|{const a=document.createElement('a');a.href='/NO-burst';document.body.append(a);
+      #| let left=12;const tick=()=>{a.click();if(--left)setTimeout(tick,10)};tick()}
+    eval_page(burst)
+    j.until("recover", () => !j.page.state().loading)
+    assert_true(@macos_host.host_now_ns() - start < 5000000000UL)
+    j.truth("recover")
+    assert_eq(j.page.state().url, end)
+    assert_eq(j.asked.filter(url => url == end), [end])
+  })
+}
+
+///|
+test "a competing link cannot restart a stopped or replaced load" {
+  for replace in [false, true] {
+    judge(j => {
+      let base = j.a + "/state/start"
+      let newer = j.a + "/state/replaced"
+      j.go(base)
+      assert_true(j.page.load(j.b + "/state/stop?wait=400"))
+      eval_page(
+        "{const a=document.createElement('a');a.href='/NO-stop';document.body.append(a);a.click()}",
+      )
+      j.pump(10)
+      if replace {
+        j.go(newer)
+      } else {
+        j.page.stop()
+      }
+      j.pump(500)
+      j.truth("retired")
+      assert_false(j.page.state().loading)
+      assert_eq(j.page.state().url, if replace { newer } else { base })
+      assert_true(j.page.state().pending is None)
+    })
+  }
 }

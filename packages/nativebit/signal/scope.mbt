@@ -203,8 +203,11 @@ pub fn Scope::effect(self : Scope, body : () -> Unit) -> Unit {
   node.run = body
   self.nodes.push(node)
   if self.graph.causes is Some(causes) {
-    causes.born(self.graph, node)
+    causes.made.push(node)
+    node.execute()
+    causes.ran(node)
+  } else {
+    node.execute()
   }
-  node.execute()
   self.graph.effect_runs = self.graph.effect_runs + 1
 }

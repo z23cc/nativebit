@@ -27,7 +27,7 @@ pub fn[T : Eq] WritableMemo::set(self : WritableMemo[T], value : T) -> Unit {
   // Settle first, including before the first read, to track the current inputs.
   if !memo.node.disposed && memo.peek() != value {
     memo.cached = Some(value)
-    memo.out.notify()
+    memo.out.notify(write=true)
   }
 }
 

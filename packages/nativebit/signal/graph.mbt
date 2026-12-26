@@ -60,6 +60,9 @@ priv struct Node {
   is_effect : Bool
   mut disposed : Bool
   mut queued : Bool
+  /// The next write still counts, although the node is stale already: an effect that was stopped
+  /// waits for one, a memo has not told its readers of one yet. The new value of a memo is no write.
+  mut open : Bool
 }
 
 ///|
@@ -79,6 +82,7 @@ fn Node::new(
     is_effect,
     disposed,
     queued: false,
+    open: false,
   }
 }
 
@@ -305,17 +309,9 @@ pub fn Graph::flush(self : Graph) -> Int32 {
   self.flushes = self.flushes + 1
   let mut ran = 0
   let mut round = 0
-  while true {
-    if self.pending.is_empty() {
-      guard self.causes is Some(causes) && causes.stopped.pop() is Some(node) else {
-        break
-      }
-      causes.asking = node.id
-      node.rest()
-      continue
-    }
+  while !self.pending.is_empty() {
     if round == patient_rounds {
-      self.causes = Some(Causes::new())
+      self.causes = Some(Causes::new(self.next_id))
     }
     round += 1
     // A single effect is already ordered. Pop before settling so any write
@@ -335,7 +331,10 @@ pub fn Graph::flush(self : Graph) -> Int32 {
       }
     }
   }
-  self.causes = None
+  if self.causes is Some(causes) {
+    self.causes = None
+    causes.reopen()
+  }
   self.effect_runs = self.effect_runs + ran
   self.flushing = false
   ran
@@ -344,13 +343,16 @@ pub fn Graph::flush(self : Graph) -> Int32 {
 ///|
 fn Node::run_queued(self : Node) -> Bool {
   self.queued = false
-  if self.graph.causes is Some(causes) {
-    causes.asking = self.id
-  }
   // `settle`, not `execute`: an effect woken only because something upstream of a `Memo` changed
   // still has to pull that memo, and skips its body entirely when the memo landed on the same
   // value.
-  self.settle()
+  guard !self.disposed && self.graph.causes is Some(causes) else {
+    return self.settle()
+  }
+  causes.begin(self)
+  let ran = self.settle()
+  causes.finish(self.graph, self, ran~)
+  ran
 }
 
 ///|
@@ -397,67 +399,68 @@ fn SourceCore::link(self : SourceCore, observer : Node) -> Unit {
 }
 
 ///|
-/// Paints every reader of this source `Dirty`.
-fn SourceCore::notify(self : SourceCore) -> Unit {
-  let memo = self.owner is Some(_)
-  self.observers.each((_, observer) => observer.mark_dirty(memo~))
-}
-
-///|
-/// Makes a stopped effect ready for the next flush. It has not seen the last change of what it
-/// reads. The memos it reads are brought up to date for it: one that is left behind would keep the
-/// next change to itself.
-fn Node::rest(self : Node) -> Unit {
-  guard !self.disposed else { return }
-  self.state = Dirty
-  for source in self.sources {
-    if source.owner is Some(owner) {
-      owner.settle() |> ignore
-    }
+/// Paints every reader of this source `Dirty`. `write` says that the application has set it; else it
+/// is a memo that was worked out anew.
+fn SourceCore::notify(self : SourceCore, write~ : Bool) -> Unit {
+  if self.graph.causes is Some(causes) && self.owner is Some(memo) {
+    causes.changed(memo, write~)
   }
-  self.state = Clean
+  self.observers.each((_, observer) => observer.mark_dirty(write~))
 }
 
 ///|
 /// A signal, or a memo, that `self` reads has changed.
-fn Node::mark_dirty(self : Node, memo~ : Bool) -> Unit {
-  if self.disposed {
+fn Node::mark_dirty(self : Node, write~ : Bool) -> Unit {
+  let through = write && self.open
+  if self.disposed || (self.is_effect && self.open && !through) {
     return
   }
   if self.graph.causes is Some(causes) {
-    causes.woken(self, memo~)
+    causes.woken(self, write~)
   }
-  if self.state is Dirty {
+  let before = self.state
+  if before is Dirty && !through {
     return
   }
+  self.state = Dirty
   // An effect that is just asking its memos runs as soon as one of them has changed. Queued here it
   // would come a second time, and look as if it had woken itself.
-  let asking = self.state is Settling
-  self.state = Dirty
-  if self.is_effect {
-    if !asking {
-      self.graph.enqueue(self)
-    }
-  } else if self.out is Some(out) {
-    // A memo whose own value may change: downstream only learns that it has to
-    // re-check, never that it has to re-run.
-    for _, observer in out.observers {
-      observer.mark_check()
-    }
+  if !(self.is_effect && before is Settling) {
+    self.pass_on(write~, before)
   }
 }
 
 ///|
-fn Node::mark_check(self : Node) -> Unit {
-  if self.disposed || !(self.state is Clean) {
+/// Something further up has changed.
+fn Node::mark_check(self : Node, write~ : Bool) -> Unit {
+  let before = self.state
+  if self.disposed || !(before is Clean || (write && self.open)) {
     return
   }
-  self.state = Check
+  if before is Clean {
+    self.state = Check
+  }
+  self.pass_on(write~, before)
+}
+
+///|
+/// `self` has become stale, or a write goes through it once more. An effect is queued. Of a memo the
+/// own value may change: downstream only learns that it has to re-check, never that it has to
+/// re-run.
+fn Node::pass_on(self : Node, write~ : Bool, before : NodeState) -> Unit {
   if self.is_effect {
+    self.open = false
     self.graph.enqueue(self)
-  } else if self.out is Some(out) {
+    return
+  }
+  if write {
+    self.open = false
+  } else if before is Clean {
+    self.open = true
+  }
+  if self.out is Some(out) {
     for _, observer in out.observers {
-      observer.mark_check()
+      observer.mark_check(write~)
     }
   }
 }
@@ -482,6 +485,7 @@ fn Node::execute(self : Node) -> Unit {
   }
   self.unlink()
   self.state = Clean
+  self.open = false
   let g = self.graph
   g.trackers.push(Some(self))
   g.enter()
@@ -498,7 +502,8 @@ fn Node::run_again(self : Node) -> Unit {
   match self.graph.causes {
     None => self.execute()
     Some(causes) if self.is_effect => {
-      causes.start(self)
+      // What its memos have added while it asked them. What the body writes is for the next run.
+      causes.take(self)
       self.execute()
     }
     Some(causes) => causes.renew(self)
@@ -540,6 +545,7 @@ fn Node::settle(self : Node) -> Bool {
         true
       } else {
         self.state = Clean
+        self.open = false
         false
       }
     }
@@ -555,6 +561,9 @@ fn Node::dispose(self : Node) -> Unit {
   }
   self.disposed = true
   self.graph.dequeue(self)
+  if self.graph.causes is Some(causes) {
+    causes.forget(self)
+  }
   self.unlink()
   if self.out is Some(out) {
     self.graph.subscriptions = self.graph.subscriptions - out.observers.length()

@@ -61,7 +61,7 @@ pub fn[T] Signal::subscriber_count(self : Signal[T]) -> Int32 {
 pub fn[T] Signal::set(self : Signal[T], value : T) -> Unit {
   self.value = value
   self.writes = self.writes + 1
-  self.core.notify()
+  self.core.notify(write=true)
 }
 
 ///|
@@ -125,7 +125,7 @@ pub fn[T : Eq] Scope::memo(self : Scope, compute : () -> T) -> Memo[T] {
     if changed {
       // Only a real change reaches the readers, and it reaches them as `Dirty`
       // rather than `Check`, which is what ends a diamond's re-check walk.
-      out.notify()
+      out.notify(write=false)
     }
   }
   // The node is owned by the scope so `dispose` releases both directions of its
@@ -154,6 +154,9 @@ pub fn[T] Memo::get(self : Memo[T]) -> T {
 /// a dead memo is strange, but it must not be fatal.
 pub fn[T] Memo::peek(self : Memo[T]) -> T {
   self.node.settle() |> ignore
+  if self.out.graph.causes is Some(causes) {
+    causes.read(self.node)
+  }
   match self.cached {
     Some(v) => v
     None => {

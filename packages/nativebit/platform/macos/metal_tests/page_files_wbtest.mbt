@@ -390,6 +390,38 @@ test "a denied download and an allowed link keep their own addresses in one scri
 }
 
 ///|
+test "two same-origin frames offer their own downloads together" {
+  with_files("frames", (j, _, got) => {
+    let script =
+      #|{
+      #|  const frame = document.createElement('iframe')
+      #|  document.body.append(frame)
+      #|  for (const [doc, id] of [[document, 'parent'], [frame.contentDocument, 'child']]) {
+      #|    const a = doc.createElement('a')
+      #|    a.href = location.origin + '/d/plain?' + id
+      #|    a.download = id + '.txt'
+      #|    doc.body.append(a)
+      #|    a.click()
+      #|  }
+      #|}
+    eval_page(script)
+    j.until("frames", () => got.length() == 2)
+    let asked = j.asked[1:].to_owned()
+    assert_eq(asked.length(), 2)
+    assert_eq(j.kinds[1:].to_owned(), [Link, Link])
+    let offers = got.map(d => (d.url, d.name))
+    for id in ["parent", "child"] {
+      let url = j.a + "/d/plain?" + id
+      assert_true(asked.contains(url))
+      assert_true(offers.contains((url, id + ".txt")))
+    }
+    assert_eq(got[0].state.peek(), Asking)
+    assert_eq(got[1].state.peek(), Asking)
+    got.each(d => d.cancel())
+  })
+}
+
+///|
 test "a page without a handler asks the server for no file" {
   if page_file(6, "") == "" {
     return

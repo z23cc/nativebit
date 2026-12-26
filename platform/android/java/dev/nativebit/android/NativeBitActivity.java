@@ -2,12 +2,14 @@ package dev.nativebit.android;
 
 import android.app.Activity;
 import android.graphics.Insets;
+import android.hardware.display.DisplayManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
 import android.util.Log;
 import android.view.Choreographer;
+import android.view.Display;
 import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
@@ -59,6 +61,16 @@ public abstract class NativeBitActivity extends Activity implements SurfaceHolde
     private int width;
     private int height;
 
+    // A half-turn can leave the Surface dimensions and all Insets unchanged.
+    private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
+        public void onDisplayAdded(int id) {}
+        public void onDisplayRemoved(int id) {}
+        public void onDisplayChanged(int id) {
+            Display display = view == null ? null : view.getDisplay();
+            if (display != null && display.getDisplayId() == id) updateViewport();
+        }
+    };
+
     /** Construct a detached adapter only. Initialize the engine on its first worker call. */
     protected abstract WindowHost.Runtime createRuntime();
 
@@ -83,6 +95,7 @@ public abstract class NativeBitActivity extends Activity implements SurfaceHolde
             return value;
         });
         setContentView(view);
+        getSystemService(DisplayManager.class).registerDisplayListener(displayListener, ProcessLoop.INSTANCE.ui);
         view.requestApplyInsets();
     }
 
@@ -105,6 +118,7 @@ public abstract class NativeBitActivity extends Activity implements SurfaceHolde
     }
 
     @Override protected void onDestroy() {
+        if (view != null) getSystemService(DisplayManager.class).unregisterDisplayListener(displayListener);
         if (window.owner == this) window.owner = null;
         window.host.destroy(binding, isChangingConfigurations());
         super.onDestroy();

@@ -194,16 +194,19 @@ public final class WindowHost {
         geometry = next;
         if (next == null || !next.valid()) {
             deactivate();
-        } else {
-            if (lease != null) {
-                input = false;
-                lease.revoke(false);
-                lease = null;
-                dispatch(runtime::cancel);
-            }
-            activate();
+            settle();
+            return;
         }
-        settle();
+        if (lease != null) {
+            input = false;
+            lease.revoke(false);
+            lease = null;
+            // The system is waiting for this Surface, even when its viewport changes.
+            pending.addAll(0, drawing);
+            drawing.clear();
+            dispatch(runtime::cancel);
+        }
+        activate();
     }
 
     private void activate() {
@@ -244,8 +247,10 @@ public final class WindowHost {
             if (ticket != timer || closed || failed) return;
             if (result.status == Status.FATAL) {
                 fail("Hidden runtime step failed");
-            } else if (result.waitMs >= 0 || result.status == Status.DEFERRED) {
-                loop.later(Math.max(1, result.waitMs), () -> {
+            } else if (result.waitMs >= 0 || result.status == Status.DEFERRED
+                    || result.status == Status.RETRY) {
+                long delay = result.waitMs < 0 ? 16 : Math.max(1, result.waitMs);
+                loop.later(delay, () -> {
                     if (ticket == timer) dispatch(() -> hiddenStep(ticket, generation));
                 });
             }
@@ -292,7 +297,7 @@ public final class WindowHost {
         pending = new ArrayList<>();
         dispatch(() -> {
             if (active.revoked) {
-                loop.main(() -> complete(active, null, expose));
+                loop.main(() -> complete(active, null, expose, null));
                 return;
             }
             if (expose) runtime.expose();
@@ -304,7 +309,7 @@ public final class WindowHost {
                 submit.open = false;
             }
             Result checked = submit.checked(result);
-            loop.main(() -> complete(active, checked, expose));
+            loop.main(() -> complete(active, checked, expose, submit.error));
         });
     }
 
@@ -313,13 +318,21 @@ public final class WindowHost {
         final Thread owner = Thread.currentThread();
         boolean open = true;
         Status actual;
+        String error;
 
         Submission(Lease lease) { this.lease = lease; }
 
         public Status present(long packet) {
             if (Thread.currentThread() != owner || !open || actual != null)
                 throw new IllegalStateException("Submit outside synchronous step");
-            actual = lease.present(packet);
+            try {
+                actual = lease.present(packet);
+            } catch (RuntimeException targetFailure) {
+                // A lost platform target only faults this lease. Complete on the UI thread
+                // so a concurrent rebind can discard the failure just like a late success.
+                error = targetFailure.getClass().getSimpleName();
+                actual = Status.FATAL;
+            }
             return actual;
         }
 
@@ -332,7 +345,7 @@ public final class WindowHost {
         }
     }
 
-    private void complete(Lease active, Result result, boolean exposed) {
+    private void complete(Lease active, Result result, boolean exposed, String error) {
         busy = false;
         if (active != lease) {
             schedule();
@@ -343,7 +356,7 @@ public final class WindowHost {
         switch (result.status) {
             case FATAL -> {
                 drawing = finished;
-                fail("Window submission failed");
+                fail(error == null ? "Window submission failed" : "Window submission failed: " + error);
                 return;
             }
             case ACCEPTED -> input = true;

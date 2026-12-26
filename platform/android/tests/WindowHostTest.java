@@ -81,6 +81,7 @@ public final class WindowHostTest {
         long generation;
         long presented;
         Status answer = Status.ACCEPTED;
+        Status hiddenAnswer = Status.NO_WORK;
         Status submitted;
         boolean skipSubmit;
         long waitMs = -1;
@@ -98,7 +99,7 @@ public final class WindowHostTest {
             if (hidden) {
                 events.add("hidden");
                 check(submit.present(42) == Status.RETRY, "Hidden step could submit");
-                return new Result(Status.NO_WORK, waitMs);
+                return new Result(hiddenAnswer, waitMs);
             }
             generation = id;
             events.add("step");
@@ -318,6 +319,68 @@ public final class WindowHostTest {
         settled(done, "first", "later", "reentrant");
     }
 
+    private static void redrawAcrossGeometry(boolean retry) {
+        Probe p = visible();
+        List<String> done = new ArrayList<>();
+        String first = retry ? "retry" : "drawing";
+        p.host.redraw(p.binding, p.surface, () -> done.add(first));
+        if (retry) {
+            p.answer = Status.RETRY;
+            p.frame();
+            p.answer = Status.ACCEPTED;
+        } else {
+            p.beforeCompletion();
+        }
+        p.expect("present");
+        check(p.submitted == (retry ? Status.RETRY : Status.ACCEPTED), "Wrong old frame result");
+        p.host.redraw(p.binding, p.surface, () -> done.add("pending"));
+        p.host.changed(p.binding, p.surface, KEYBOARD);
+        check(done.isEmpty(), "Geometry change settled redraws: " + done);
+        p.loop.drain();
+        check(done.isEmpty(), "Old completion settled redraws: " + done);
+        p.events.clear();
+        p.beforeCompletion();
+        p.expect("present");
+        check(done.isEmpty() && KEYBOARD.equals(p.viewport) && p.presented == p.surface,
+                "Redraws must wait for acceptance of the new viewport");
+        p.loop.drain();
+        settled(done, first, "pending");
+        p.host.removed(p.binding, p.surface);
+        p.loop.drain();
+        settled(done, first, "pending");
+    }
+
+    private static void presentException(boolean rebind) {
+        Probe p = visible();
+        List<String> done = new ArrayList<>();
+        p.access = () -> {
+            p.events.add("target failure");
+            throw new IllegalArgumentException("Surface lost");
+        };
+        p.host.redraw(p.binding, p.surface, () -> done.add("failed frame"));
+        p.beforeCompletion();
+        p.expect("target failure");
+        check(p.failures.isEmpty(), "Target failure bypassed main completion");
+        if (rebind) {
+            long next = p.host.bind();
+            p.access = () -> {};
+            long face = p.host.created(next, p);
+            p.host.changed(next, face, SCREEN);
+            p.host.resume(next);
+            p.loop.drain();
+            p.expect("cancel", "endIme", "occlude");
+            p.frame();
+            check(p.failures.isEmpty() && p.host.acceptsInput(next) && p.presented == face,
+                    "Old target failure disabled the new binding");
+        } else {
+            p.loop.drain();
+            check(p.submitted == Status.FATAL && !p.input() && p.failures.size() == 1,
+                    "Current target exception did not become a fatal submission");
+            p.expect("cancel", "endIme", "occlude");
+        }
+        settled(done, "failed frame");
+    }
+
     private static void redrawOutcomes() {
         Probe p = new Probe();
         p.ready();
@@ -397,6 +460,23 @@ public final class WindowHostTest {
         check(p.input() && p.generation != old, "Resume reused old scheduling generation");
     }
 
+    private static void hiddenRetryWithoutDeadline() {
+        Probe p = new Probe();
+        p.hiddenAnswer = Status.RETRY;
+        p.waitMs = -1;
+        p.loop.drain();
+        p.expect("occlude", "hidden");
+        check(!p.loop.timers.isEmpty() && p.loop.timers.element().delay() > 0,
+                "Hidden retry without a deadline needs a delayed wakeup");
+        p.events.clear();
+        p.hiddenAnswer = Status.NO_WORK;
+        p.loop.timers.remove().wake().run();
+        p.loop.drain();
+        p.expect("hidden");
+        check(p.loop.timers.isEmpty() && p.loop.frames.isEmpty() && p.failures.isEmpty(),
+                "Hidden idle step without a deadline did not stop");
+    }
+
     public static void main(String[] args) throws Exception {
         removeDuringLayout();
         removeDuringAccess();
@@ -404,10 +484,15 @@ public final class WindowHostTest {
         replaceSurface();
         activityHandoff();
         redrawBuckets();
+        redrawAcrossGeometry(false);
+        redrawAcrossGeometry(true);
+        presentException(true);
+        presentException(false);
         redrawOutcomes();
         acceptanceRequiresSubmission();
         idleWakeup();
         hiddenDispatch();
+        hiddenRetryWithoutDeadline();
         System.out.println("WindowHostTest passed");
     }
 }

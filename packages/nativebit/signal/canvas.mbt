@@ -397,23 +397,3 @@ fn Scope::computation(self : Scope) -> Node {
   }
   node
 }
-
-///|
-/// Whether `settle` would run the body, pulling the memos it reads to find out.
-fn Node::is_stale(self : Node) -> Bool {
-  if self.state is Check {
-    self.state = Settling
-    for source in self.sources.copy() {
-      if source.owner is Some(owner) {
-        owner.settle() |> ignore
-      }
-      if self.state is Dirty {
-        break
-      }
-    }
-    if self.state is Settling {
-      self.state = Clean
-    }
-  }
-  self.state is Dirty
-}

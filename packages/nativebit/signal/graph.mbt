@@ -518,38 +518,39 @@ fn Node::run_again(self : Node) -> Unit {
 /// source whose value actually changed repaints `self` `Dirty`, so a diamond
 /// recomputes its tip exactly once and never on a stale half-update.
 fn Node::settle(self : Node) -> Bool {
-  if self.disposed {
-    return false
-  }
-  match self.state {
-    Clean => false
-    Dirty => {
-      self.run_again()
-      true
+  guard self.is_stale() else { return false }
+  self.run_again()
+  true
+}
+
+///|
+/// Resolve a check without running the reader. Draw computations also use this
+/// to decide whether a new frame is due.
+fn Node::is_stale(self : Node) -> Bool {
+  guard !self.disposed else { return false }
+  guard self.state is Check else { return self.state is Dirty }
+  self.state = Settling
+  for source in self.sources.copy() {
+    if source.owner is Some(owner) {
+      owner.settle() |> ignore
     }
-    Settling => false
-    Check => {
-      self.state = Settling
-      for source in self.sources.copy() {
-        if source.owner is Some(owner) {
-          owner.settle() |> ignore
-        }
-        // An upstream memo that really changed repaints us `Dirty` from inside
-        // its own recompute, which ends the walk early.
-        if self.state is Dirty {
-          break
-        }
-      }
-      if self.state is Dirty {
-        self.run_again()
-        true
-      } else {
-        self.state = Clean
-        self.open = false
-        false
-      }
+    if self.state is Dirty {
+      return !self.disposed
     }
   }
+  // A later memo can write an earlier one's input without changing its own
+  // value. Check the whole set after the walk. A Settling ancestor is still
+  // on the stack and will pass on any outstanding change itself.
+  for source in self.sources {
+    if source.owner is Some(owner) && owner.state is (Dirty | Check) {
+      self.state = Check
+      self.pass_on(write=true, Settling)
+      return false
+    }
+  }
+  self.state = Clean
+  self.open = false
+  false
 }
 
 ///|

@@ -607,7 +607,7 @@ fn check_change_in_submit(
   for extended in [false, true] {
     let (driver, root, button, clicks) = contract_window()
     if extended {
-      @signal.WorkbenchExt::new(driver) |> ignore
+      assert_true(@signal.WorkbenchExt::new(driver).install())
     }
     let faults = driver.record_faults()
     let text = @signal.NodeHandle::text(
@@ -631,6 +631,9 @@ fn check_change_in_submit(
     assert_eq(outcome, Staged(Accepted))
     assert_eq(heard(faults), [ChangedInSubmit])
     assert_eq(driver.accepted_frames(), first + 1)
+    if extended {
+      assert_eq(driver.surface_ext().accepted_frames(), first + 1)
+    }
     let ax = driver.encode_ax_packet_v7(1U)
     assert_true(ax is None || ax == spoken)
     driver.push_key(@signal.KeyInput::chord(@engine.mod_ctrl, 'k')) |> ignore

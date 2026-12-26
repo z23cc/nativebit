@@ -1,12 +1,12 @@
 ///|
-fn submit_window(extended~ : Bool) -> @signal.SceneDriver {
+fn submit_window(extended~ : Bool) -> @signal.SceneDriver raise {
   let driver = @signal.SceneDriver::new(
     @signal.Graph::new(),
     viewport_w=300,
     viewport_h=200,
   )
   if extended {
-    @signal.WorkbenchExt::new(driver) |> ignore
+    assert_true(@signal.WorkbenchExt::new(driver).install())
   }
   driver
 }
@@ -261,4 +261,128 @@ test "a key rebound during submit keeps its old command through Retry" {
     assert_eq(driver.take_actions(), [Command(99U, 3, 7)])
     assert_eq(heard(faults), [])
   }
+}
+
+///|
+test "Tab reaches a host view on its first accepted frame but not after Retry" {
+  let f = fake_views()
+  let view = f.add(f.root.scope(), f.root, 2UL)
+  let tab = @signal.KeyInput::key(@engine.vk_tab)
+  assert_true(canvas_frame(f.d, answer=Retry) is Staged(Retry))
+  assert_eq(
+    f.d.scene().control_flags_of(view.id()) & @engine.ctrl_focusable,
+    0U,
+  )
+  f.d.push_key(tab) |> ignore
+  assert_false(f.d.scene().focused_id() == view.id())
+  assert_true(canvas_frame(f.d) is Staged(Accepted))
+  f.d.push_key(tab) |> ignore
+  assert_eq(f.d.scene().focused_id(), view.id())
+}
+
+///|
+test "a host view can decline focus during its first submit" {
+  let f = fake_views()
+  let view = f.add(f.root.scope(), f.root, 2UL)
+  let outcome = show(f.d, submit=_ => {
+    try! assert_true(f.views.report(f.made[0], Ready(false)))
+    Accepted
+  })
+  assert_true(outcome is Staged(Accepted))
+  assert_eq(
+    f.d.scene().control_flags_of(view.id()) & @engine.ctrl_focusable,
+    0U,
+  )
+  f.d.push_key(@signal.KeyInput::key(@engine.vk_tab)) |> ignore
+  assert_false(f.d.scene().focused_id() == view.id())
+}
+
+///|
+fn submit_focus_target(
+  driver : @signal.SceneDriver,
+  parent : @signal.NodeHandle,
+  key : UInt64,
+  x : Float,
+) -> @signal.NodeHandle raise {
+  let node = @signal.NodeHandle::box(
+    parent.scope().child(),
+    driver.scene(),
+    key,
+    layout=canvas_box(50, 40).with_absolute(top=Pt(0), left=Pt(x)),
+  )
+  assert_true(parent.append(node))
+  assert_true(
+    driver.scene().set_control_flags(node.id(), @engine.ctrl_focusable),
+  )
+  node
+}
+
+///|
+test "Tab continues past a focused node removed during submit" {
+  for extended in [false, true] {
+    for another_frame in [false, true] {
+      let driver = submit_window(extended~)
+      let scene = driver.scene()
+      let root = driver.mount_root(1UL, layout=canvas_box(300, 200)).unwrap()
+      submit_focus_target(driver, root, 2UL, 0) |> ignore
+      let middle = @signal.NodeHandle::box(root.scope(), scene, 3UL)
+      assert_true(root.append(middle))
+      let last = submit_focus_target(driver, root, 4UL, 100)
+      assert_true(submit_frame(driver, extended~) is Staged(Accepted))
+      // Only the candidate frame knows where this new tab stop belongs.
+      let current = submit_focus_target(driver, middle, 5UL, 50)
+      scene.layout(300, 200, @engine.DeterministicMetricsShaper::new())
+      assert_true(scene.focus_id(current.id(), 300, 200))
+      let result = submit_frame(driver, extended~, submit=_ => {
+        current.scope().dispose()
+        Accepted
+      })
+      assert_true(result is Staged(Accepted))
+      assert_false(scene.focused_id().is_present())
+      if another_frame {
+        assert_true(submit_frame(driver, extended~) is Staged(Accepted))
+      }
+      driver.push_key(@signal.KeyInput::key(@engine.vk_tab)) |> ignore
+      assert_eq(scene.focused_id(), last.id())
+    }
+  }
+}
+
+///|
+test "Retry preserves the accepted transform and a late write waits one more frame" {
+  let driver = submit_window(extended=true)
+  let ext = driver.surface_ext()
+  let root = driver.mount_root(1UL, layout=canvas_box(300, 200)).unwrap()
+  let button = submit_focus_target(driver, root, 2UL, 0)
+  let mut hits = 0
+  assert_true(driver.on_action(button, () => hits += 1))
+  let x = root.scope().signal(0.0F)
+  ext.bind_transform(button, () => {
+    ..@engine.TransformStyle::default(),
+    translate_x_pt: x.get(),
+  })
+  let shown_x = () => driver.scene().presented_rect(button.id()).unwrap().x
+  assert_true(submit_frame(driver, extended=true) is Staged(Accepted))
+  assert_eq(ext.accepted_frames(), 1)
+  x.set(100)
+  assert_true(
+    submit_frame(driver, extended=true, submit=_ => Retry) is Staged(Retry),
+  )
+  assert_eq(ext.accepted_frames(), 1)
+  assert_eq(shown_x(), 0)
+  lclick_at(driver, 5, 5)
+  assert_eq(hits, 1)
+  lclick_at(driver, 105, 5)
+  assert_eq(hits, 1)
+  let result = submit_frame(driver, extended=true, submit=_ => {
+    x.set(200)
+    Accepted
+  })
+  assert_true(result is Staged(Accepted))
+  assert_eq(shown_x(), 100)
+  lclick_at(driver, 105, 5)
+  assert_eq(hits, 2)
+  assert_true(submit_frame(driver, extended=true) is Staged(Accepted))
+  assert_eq(shown_x(), 200)
+  assert_eq(ext.accepted_frames(), 3)
 }

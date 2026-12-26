@@ -223,7 +223,7 @@ test "p25 agent lines match batch replay and preserve the accepted SVG on Retry"
 }
 
 ///|
-test "p25 Signal audit_overlay_not_applicable_before_p28" {
+test "p25 Signal audits overlay penetration with only the main layer" {
   let (replay, _) = make_p25_signal(@engine.DeterministicMetricsShaper::new())
   assert_eq(@signal_replay.replay_script(replay, "frame 1000 accepted"), [
     Some(Accepted),
@@ -232,7 +232,8 @@ test "p25 Signal audit_overlay_not_applicable_before_p28" {
   assert_eq(rep.stale, false)
   assert_eq(rep.hard_count(), 0)
   assert_eq(rep.warn_count(), 0)
-  assert_true(rep.overlay_status is NotApplicable(_))
+  assert_true(replay.signal_host().host().driver().scene().has_layer_stack())
+  assert_true(rep.overlay_status is Pass)
 }
 
 ///|

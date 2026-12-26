@@ -31,7 +31,7 @@ fn stale_audit(frame : Int32) -> String {
 
 ///|
 fn accepted_audit(frame : Int32) -> String {
-  "ok audit frame=\{frame} stale=false hard=0 warn=0 clip=pass interactive=pass text=pass focus=pass overlay=na packet=pass"
+  "ok audit frame=\{frame} stale=false hard=0 warn=0 clip=pass interactive=pass text=pass focus=pass overlay=pass packet=pass"
 }
 
 ///|

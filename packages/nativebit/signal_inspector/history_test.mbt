@@ -33,6 +33,16 @@ fn history_fixture(
 }
 
 ///|
+fn history_box(
+  snapshot : @engine.InspectorSnapshot,
+) -> @engine.InspectorNode raise {
+  guard snapshot.nodes.filter(node => node.key == 2UL) is [box] else {
+    fail("expected one focusable box with key 2")
+  }
+  box
+}
+
+///|
 test "history: clean on-demand capture records once, disable and teardown release it" {
   let (d, insp, _) = history_fixture()
   assert_false(insp.is_capturing())
@@ -83,12 +93,15 @@ test "history: Retry and NeedFull preserve the original accepted snapshot and is
   assert_eq(insp.frames(), [first, second])
   let old = insp.frame(first).unwrap()
   assert_eq(old.accepted_frame_id, first)
-  assert_eq(old.nodes[1].layout_rect.h, 0.0)
-  assert_eq(insp.frame(second).unwrap().nodes[1].layout_rect.h, 10.0)
+  let before = history_box(old)
+  let after = history_box(insp.frame(second).unwrap())
+  assert_eq(before.id, after.id)
+  assert_eq(before.layout_rect.h, 0.0)
+  assert_eq(after.layout_rect.h, 10.0)
   let issues = insp.issues(first)
   assert_eq(issues.length(), 1)
   assert_true(issues[0].check is InteractiveGeometry)
-  assert_true(issues[0].node == Some(old.nodes[1].id))
+  assert_eq(issues[0].node, Some(before.id))
   assert_true(insp.issues(second).is_empty())
   insp.frames().clear()
   old.nodes.clear()
@@ -118,7 +131,7 @@ test "history: only the latest eight accepted frames remain in capture order" {
   for i in 2..<10 {
     let snap = insp.frame(ids[i]).unwrap()
     assert_eq(snap.accepted_frame_id, ids[i])
-    assert_eq(snap.nodes[1].layout_rect.h, Float::from_int(i))
+    assert_eq(history_box(snap).layout_rect.h, Float::from_int(i))
   }
 }
 

@@ -241,7 +241,7 @@ test "signal_min agent reports the preceding frame and commits the last one" {
   assert_min_final(signal_snapshot(app, None))
   let audit = @signal_replay.eval_agent_line(replay, cursor, "query audit")
   assert_true(audit.contains("stale=false hard=0 warn=0"), msg=audit)
-  assert_true(audit.contains("overlay=na packet=pass"), msg=audit)
+  assert_true(audit.contains("overlay=pass packet=pass"), msg=audit)
 }
 
 ///|

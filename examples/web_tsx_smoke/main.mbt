@@ -67,8 +67,10 @@ pub fn smoke_copied() -> Int32 {
 ///|
 #export_name("smoke_copy_point")
 pub fn smoke_copy_point() -> String {
-  let scene = driver.host().driver().scene()
-  for node in scene.children_ids(scene.root_id()) {
+  let app = driver.host().driver()
+  guard app.root() is Some(main) else { return "" }
+  let scene = app.scene()
+  for node in scene.children_ids(main.id()) {
     if scene.text_of(node) is Some(("Copy text", _)) &&
       scene.presented_rect(node) is Some(rect) {
       return "\{rect.x + rect.w / 2.0},\{rect.y + rect.h / 2.0}"

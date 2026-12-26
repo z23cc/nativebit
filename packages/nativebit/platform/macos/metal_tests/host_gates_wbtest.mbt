@@ -856,7 +856,7 @@ test "M1.1 Exit Gate 5: C->MoonBit binary event ring parity, monotonic clock, an
     assert_eq(state.clicks.peek(), 2)
     assert_eq(state.selected.peek(), 3)
     let scene = rt.driver.scene()
-    let root_children = scene.children_ids(scene.root_id())
+    let root_children = scene.children_ids(rt.driver.root().unwrap().id())
     assert_eq(root_children.length(), 2)
     assert_eq(scene.scroll_offset(root_children[1]), Some((0.0, 140.0)))
     let dump = scene.dump_tree()

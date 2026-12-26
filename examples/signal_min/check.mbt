@@ -591,15 +591,16 @@ pub fn check_digest(d : @signal.SceneDriver, ax : FixedArray[Byte]) -> String {
   let tree = StringBuilder()
   let visible = StringBuilder()
   let (vw, vh) = d.viewport()
-  let scene = d.scene()
-  walk(
-    d,
-    scene.root_id(),
-    0,
-    Some({ x: 0.0, y: 0.0, w: vw, h: vh, }),
-    tree,
-    visible,
-  )
+  if d.root() is Some(main) {
+    walk(
+      d,
+      main.id(),
+      0,
+      Some({ x: 0.0, y: 0.0, w: vw, h: vh, }),
+      tree,
+      visible,
+    )
+  }
   let out = StringBuilder()
   out.write_string("[tree]\n")
   out.write_string(tree.to_string())

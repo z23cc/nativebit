@@ -114,7 +114,8 @@ let external_title : String = "x".repeat(33_000)
 /// The fixture encodes external values and error relations for the browser AX smoke test.
 fn encode_ax(driver : @signal.SceneDriver) -> @host.AxEncodedPacket? {
   let scene = driver.scene()
-  let children = scene.children_ids(scene.root_id())
+  guard driver.root() is Some(main) else { return None }
+  let children = scene.children_ids(main.id())
   guard children is [_, title, secret, checkbox, ..] else { return None }
   guard (scene.presented_rect(title), scene.presented_rect(secret))
     is (Some(title_rect), Some(secret_rect)) else {

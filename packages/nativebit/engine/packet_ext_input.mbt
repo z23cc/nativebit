@@ -86,6 +86,7 @@ pub fn Scene::blur_at(self : Scene, x_pt : Float, y_pt : Float) -> Bool {
 pub fn Scene::hide_focus_ring(self : Scene) -> Unit {
   if self.focus_visible {
     self.focus_visible = false
+    self.mark_dirty(dirty_paint)
     self.sync_id_and_mark_paint(self.focused_node) |> ignore
   }
 }

@@ -69,6 +69,8 @@ fn Scene::staged(
       )
     }
   }
+  // The staged copy owns this mark. A new write, even to the same node, belongs to the next frame.
+  self.clear_dirty(dirty_hit)
   { shown, rebuilt, scrolls, keymap: None, commit, hover, }
 }
 
@@ -153,7 +155,7 @@ pub fn Scene::stage_layer_frame(
   let (shown, rebuild) = self.staging(
     viewport_w_pt,
     viewport_h_pt,
-    self.shows_main_alone(live),
+    live.shows_nodes_flat() && self.shows_main_alone(live),
   )
   guard rebuild else {
     return self.staged(shown, false, _ => (), s => s.settle_layer_hover())
@@ -432,7 +434,7 @@ pub fn Scene::accept_frame(self : Scene, frame : StagedFrame) -> Unit {
 /// `accept_frame` without the look for what is under the pointer now.
 fn Scene::promote(self : Scene, frame : StagedFrame) -> Unit {
   let shown = frame.shown
-  self.clear_dirty(dirty_paint | dirty_scroll | dirty_hit)
+  self.clear_dirty(dirty_paint | dirty_scroll)
   self.accepted_hits = shown.accepted_hits
   if frame.rebuilt {
     self.accepted_hits_rebuilds += 1U
@@ -473,9 +475,9 @@ fn Scene::take_layers(self : Scene, shown : Scene) -> Unit {
 }
 
 ///|
-/// The window does not show `frame`. The scene has given nothing up for it but the mark that its keymap
-/// changed.
+/// Restore the staged hit and keymap marks without losing writes made after staging.
 pub fn Scene::drop_frame(self : Scene, frame : StagedFrame) -> Unit {
+  self.dirty = self.dirty | (frame.shown.dirty & dirty_hit)
   if frame.keymap is Some(_) {
     self.keymap_dirty = true
   }

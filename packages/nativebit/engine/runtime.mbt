@@ -102,16 +102,12 @@ fn Scene::is_in_hovered_chain(self : Scene, id : StableId) -> Bool {
 }
 
 ///|
-fn Scene::compute_slot_state_mask(self : Scene, slot : Int32) -> UInt32 {
-  if slot < 0 || slot >= self.alive.length() || !self.alive[slot] {
-    return state_none
-  }
-  let flags = self.control_flags[slot]
+fn Scene::compute_slot_state_mask(self : Scene, id : StableId) -> UInt32 {
+  let flags = self.control_flags[id.idx]
   // Spec §2.3: DISABLED is the sole behavior gate; never sets HOVER / ACTIVE / FOCUS_VISIBLE.
   if (flags & ctrl_disabled) != 0U {
     return state_disabled
   }
-  let id : StableId = { idx: slot, gen: self.slot_gen[slot], }
   let mut mask = state_none
   if !self.is_hover_suppressed() && self.is_in_hovered_chain(id) {
     mask = mask | state_hover
@@ -133,7 +129,8 @@ fn Scene::sync_slot_state_and_resolve(self : Scene, slot : Int32) -> Bool {
     return false
   }
   let old_mask = self.state_masks[slot]
-  let new_mask = self.compute_slot_state_mask(slot)
+  let id : StableId = { idx: slot, gen: self.slot_gen[slot], }
+  let new_mask = self.compute_slot_state_mask(id)
   let old_props = self.resolved_paints[slot]
   let new_props = resolve_paint_props(
     self.paints[slot],
@@ -150,9 +147,7 @@ fn Scene::sync_slot_state_and_resolve(self : Scene, slot : Int32) -> Bool {
   (
     new_mask != old_mask &&
     self.cold is Some({ springs: Some(st), .. }) &&
-    st.xform_deltas.contains(
-      pack_stable_id({ idx: slot, gen: self.slot_gen[slot], }),
-    )
+    (st.has_state_transform)(id)
   )
 }
 
@@ -229,8 +224,10 @@ fn Scene::set_hovered(self : Scene, next : StableId) -> Bool {
 
 ///|
 fn Scene::set_focused(self : Scene, next : StableId, visible : Bool) -> Bool {
+  let present = next.is_present()
+  let show = present && visible
   // An accepted pointer hit can predate a disable in the same event batch.
-  if next.is_present() &&
+  if present &&
     (
       !self.is_valid(next) ||
       (self.control_flags[next.idx] & (ctrl_disabled | ctrl_focusable)) !=
@@ -238,30 +235,31 @@ fn Scene::set_focused(self : Scene, next : StableId, visible : Bool) -> Bool {
     ) {
     return false
   }
-  if next.is_present() {
+  if present {
     if self.cold is Some(c) {
       c.tab_anchor = None
       c.last_focus = next
       c.pending_focus = StableId::invalid()
     }
   }
-  if self.focused_node == next && self.focus_visible == visible {
+  let prev = self.focused_node
+  let moved = prev != next
+  if !moved && self.focus_visible == show {
     return false
   }
-  let prev = self.focused_node
-  if prev.is_present() && !next.is_present() && self.cold is Some(c) {
+  if prev.is_present() && !present && self.cold is Some(c) {
     c.last_focus = StableId::invalid()
   }
-  if prev != next {
+  if moved {
     self.mutated_since_accept = true
   }
   // The ring coming, going or moving is a change of the window's own, even where nothing is drawn
   // for it: the host reads the new focus with the frame.
-  if self.focus_visible || (visible && next.is_present()) {
+  if self.focus_visible || show {
     self.mark_dirty(dirty_paint)
   }
   self.focused_node = next
-  self.focus_visible = visible && next.is_present()
+  self.focus_visible = show
   let c1 = self.sync_id_and_mark_paint(prev)
   let c2 = self.sync_id_and_mark_paint(next)
   c1 || c2
@@ -412,6 +410,7 @@ pub fn Scene::apply_key(
       }
     }
   } else {
+    self.focus_walks += 1U
     self.collect_focusable_slots(
       self.root.idx,
       0.0,

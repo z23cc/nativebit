@@ -688,24 +688,26 @@ pub fn[T : TextLayoutPort] Scene::layout(
   // A full pass rewrites every rect, scroll clamp and content extent that
   // `AcceptedHitEntry` freezes, so the frozen snapshot must be rebuilt.
   self.dirty = self.dirty | dirty_hit
-  let stacked = self.cold is Some({ has_layer_stack: true, .. })
-  let mut slot = if stacked {
-    self.first_child[self.root.idx]
-  } else {
-    self.root.idx
-  }
-  if slot >= 0 && self.cold is Some(c) && c.content_cap is Some((cap_w, cap_h)) {
-    c.content_size = Some(
-      self.measure_node(slot, cap_w, cap_h, -1.0, -1.0, shaper),
-    )
+  let mut slot = self.root.idx
+  let mut finish : ((Scene, Float, Float) -> Unit)? = None
+  if self.cold is Some(c) {
+    if c.has_layer_stack {
+      slot = self.first_child[slot]
+      finish = c.stack_layout
+    }
+    if slot >= 0 && c.content_cap is Some((cap_w, cap_h)) {
+      c.content_size = Some(
+        self.measure_node(slot, cap_w, cap_h, -1.0, -1.0, shaper),
+      )
+    }
   }
   // A plain root has no sibling.
   while slot >= 0 {
     self.layout_sized_root(slot, vw, vh, shaper)
     slot = self.next_sibling[slot]
   }
-  if stacked && self.cold is Some({ stack_layout: Some(finish), .. }) {
-    finish(self, vw, vh)
+  if finish is Some(place_stack) {
+    place_stack(self, vw, vh)
   }
   self.clear_all_layout_dirty()
 }

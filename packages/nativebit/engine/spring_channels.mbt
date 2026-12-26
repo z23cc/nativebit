@@ -28,6 +28,8 @@ priv struct SpringState {
   mut hover_latched_logical_rect : @nb.Rect?
   base_xforms : Map[UInt64, TransformStyle]
   xform_deltas : Map[UInt64, Array[TransformDelta]]
+  // Keep the transform map lookup out of hosts that never install spring state.
+  has_state_transform : (StableId) -> Bool
   specs : Map[UInt64, Array[SpringSpec]]
   prev_logical_paint : Map[UInt64, PaintProps]
   prev_logical_xform : Map[UInt64, TransformStyle]
@@ -43,6 +45,7 @@ priv struct SpringState {
 
 ///|
 fn SpringState::new() -> SpringState {
+  let deltas : Map[UInt64, Array[TransformDelta]] = Map([])
   {
     last_seen_gen: [],
     exit_done_dispatched: Map([]),
@@ -50,7 +53,8 @@ fn SpringState::new() -> SpringState {
     hover_latched_region: None,
     hover_latched_logical_rect: None,
     base_xforms: Map([]),
-    xform_deltas: Map([]),
+    xform_deltas: deltas,
+    has_state_transform: id => deltas.contains(pack_stable_id(id)),
     specs: Map([]),
     prev_logical_paint: Map([]),
     prev_logical_xform: Map([]),
@@ -300,8 +304,14 @@ fn Scene::effective_logical_xform(
     None => TransformStyle::default()
   }
   match st.xform_deltas.get(pk) {
-    Some(deltas) =>
-      resolve_transform_style(base, deltas, self.compute_slot_state_mask(slot))
+    Some(deltas) => {
+      let mask = if slot >= 0 && slot < self.alive.length() && self.alive[slot] {
+        self.compute_slot_state_mask({ idx: slot, gen: self.slot_gen[slot], })
+      } else {
+        state_none
+      }
+      resolve_transform_style(base, deltas, mask)
+    }
     None => base.sanitize()
   }
 }

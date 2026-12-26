@@ -30,7 +30,10 @@ fn Scene::is_relayout_boundary(self : Scene, slot : Int32) -> Bool {
     self.first_child[slot] < 0 &&
     !(parent >= 0 && self.layouts[parent].align_items is Baseline)
   } else {
-    st.overflow is Clip && self.measure_cache[slot].placed_nodes != 0UL
+    // A stack's children are independent roots, never items of a local flex box.
+    st.overflow is Clip &&
+    self.measure_cache[slot].placed_nodes != 0UL &&
+    !(slot == self.root.idx && self.cold is Some({ has_layer_stack: true, .. }))
   }
 }
 
@@ -187,8 +190,7 @@ fn[T : TextLayoutPort] Scene::flush_relayout_boundaries(
 
 ///|
 /// Hand every queued boundary to a full pass by invalidating its ancestor chain, which the
-/// boundary route deliberately skipped. Used by layout entries that cannot run the in-place
-/// re-placement themselves (the ordered Overlay stack).
+/// boundary route deliberately skipped.
 fn Scene::force_relayout_queue(self : Scene) -> Unit {
   for i = 0; i < self.relayout_leaves.length(); i = i + 1 {
     let slot = self.relayout_leaves[i]

@@ -134,6 +134,85 @@ test "a mirror sees both causes after another reader settles the outer memo" {
 }
 
 ///|
+test "a fresh memo cannot turn an old change into a new cause on every run" {
+  for keep in [false, true] {
+    let graph = @signal.Graph::new()
+    let scope = @signal.Scope::root(graph)
+    let faults = []
+    graph.on_fault(Some(f => faults.push(f.code)))
+    let input = scope.signal(0)
+    let copy = scope.memo(() => input.get())
+    let step = scope.signal(0)
+    scope.effect(() => copy.get() |> ignore)
+    let mut runs = 0
+    scope.effect(() => {
+      let n = step.get()
+      if n > 0 && n < 5000 {
+        runs += 1
+        if n == 100 {
+          input.set(7)
+        }
+        let child = scope.child()
+        child.memo(() => copy.get()).get() |> ignore
+        if !keep {
+          child.dispose()
+        }
+        step.set(n + 1)
+      }
+    })
+    step.set(1)
+    graph.flush() |> ignore
+    assert_eq(input.peek(), 7)
+    assert_true(runs < 400)
+    assert_eq(faults, [EffectNeverEnds])
+    assert_eq(graph.pending_effects(), 0)
+  }
+}
+
+///|
+test "a mirror sees a memo change that another reader pulled" {
+  for fresh in [false, true] {
+    let graph = @signal.Graph::new()
+    let scope = @signal.Scope::root(graph)
+    let faults = []
+    graph.on_fault(Some(f => faults.push(f.code)))
+    let input = scope.signal(0)
+    let twice = scope.memo(() => input.get() * 2)
+    let mirror = scope.signal(0)
+    scope.effect(() => twice.get() |> ignore)
+    scope.effect(() => {
+      let value = if fresh {
+        let child = scope.child()
+        let out = child.memo(() => twice.get()).get()
+        child.dispose()
+        out
+      } else {
+        twice.peek()
+      }
+      if mirror.get() != value {
+        mirror.set(value)
+      }
+    })
+    let steps = Array::makei(201, _ => scope.signal(0))
+    for i in 0..<200 {
+      scope.effect(() => {
+        if steps[i].get() > 0 {
+          input.set(i + 1)
+          steps[i + 1].set(1)
+        }
+      })
+    }
+    // Start both together. Only its own writes wake the mirror after this.
+    mirror.set(-1)
+    steps[0].set(1)
+    graph.flush() |> ignore
+    assert_eq((input.peek(), mirror.peek()), (200, 400))
+    assert_eq(faults, [])
+    assert_eq(graph.pending_effects(), 0)
+  }
+}
+
+///|
 test "a memo returning a constant still accounts for writes during validation" {
   let (driver, root, _, _) = contract_window()
   let faults = driver.record_faults()

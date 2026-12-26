@@ -115,7 +115,7 @@ QuickJS 只链接进选择使用它的可执行文件和该包自己的测试。
 | 共享包、原生宿主、浏览器 | [测试命令](development.md#commands)、[平台覆盖范围](platforms.md)、[四模板与 RequestLab 构建记录](phase7.md#74-本地验证记录) |
 | Web | [预览器与工作台体积](benchmarks.md#web-size-budgets)、[浏览器回放和日志基准](../bench/web/README.md)、[Safari 验收包](web-acceptance.md)、[早期桥接探针](probes/p40c-web-probe-report.md) |
 | 桌面 | [Windows x64 验收](windows-acceptance.md)、[Electron 对照](../bench/electron-baseline/README.md)、[历史样本](phase3-benchmark-report.md)与[优化决策](phase3-gate-decisions.md) |
-| 移动端 | [iOS 签名设备](probes/p40c-ios-probe-report.md#74-真机复测入口)、[Android 窗口](probes/p45-android-vulkan-spike-report.md#8-phase-5-准入验证)、[Android 文本](probes/p45-android-text-route-report.md)、[离线证据汇总及 Safari 检查](device-evidence.md) |
+| 移动端 | [iOS 签名设备](probes/p40c-ios-probe-report.md#74-真机复测入口)、[Android 宿主生命周期](android-lifecycle.md)、[Android 窗口探针](probes/p45-android-vulkan-spike-report.md#8-phase-5-准入验证)、[Android 文本](probes/p45-android-text-route-report.md)、[离线证据汇总及 Safari 检查](device-evidence.md) |
 
 ## 分阶段规范
 

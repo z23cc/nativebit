@@ -47,3 +47,6 @@ jobs:
 
       - name: Build and verify the dual-ABI window and text APKs
         run: python3 scripts/android_admission.py --bundle _build/android36 build
+
+      - name: Exercise the window lifecycle and build the device harness
+        run: python3 scripts/build_android_host.py

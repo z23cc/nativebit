@@ -1,0 +1,149 @@
+package dev.nativebit.android;
+
+import android.app.Activity;
+import android.graphics.Insets;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.Looper;
+import android.util.Log;
+import android.view.Choreographer;
+import android.view.Surface;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.view.WindowInsets;
+import android.widget.TextView;
+
+import java.util.function.LongConsumer;
+
+/** Android 16 shell. Runtime objects belong to the logical window, never the Activity. */
+public abstract class NativeBitActivity extends Activity implements SurfaceHolder.Callback2 {
+    private static final class ProcessLoop implements WindowHost.Loop {
+        static final ProcessLoop INSTANCE = new ProcessLoop();
+        final Handler ui = new Handler(Looper.getMainLooper());
+        final Handler worker;
+
+        private ProcessLoop() {
+            HandlerThread thread = new HandlerThread("NativeBit");
+            thread.start();
+            worker = new Handler(thread.getLooper());
+        }
+
+        public void runtime(Runnable task) { worker.post(task); }
+        public void main(Runnable task) { ui.post(task); }
+        public void later(long delayMs, Runnable task) { ui.postDelayed(task, delayMs); }
+        public void vsync(LongConsumer task) {
+            Choreographer.getInstance().postFrameCallback(task::accept);
+        }
+    }
+
+    private static final class Window {
+        final WindowHost host;
+        NativeBitActivity owner;
+        String fault;
+
+        Window(WindowHost.Runtime runtime) {
+            host = new WindowHost(ProcessLoop.INSTANCE, runtime, message -> {
+                fault = message;
+                Log.e("NativeBit", message);
+                if (owner != null) owner.showFailure(message);
+            });
+        }
+    }
+
+    private Window window;
+    private SurfaceView view;
+    private WindowInsets insets;
+    private long binding;
+    private long surface;
+    private int width;
+    private int height;
+
+    /** Construct a detached adapter only. Initialize the engine on its first worker call. */
+    protected abstract WindowHost.Runtime createRuntime();
+
+    /** Must not retain the Activity. Access Surface only during synchronous presentation. */
+    protected abstract WindowHost.Target createTarget(Surface surface);
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        Window retained = (Window) getLastNonConfigurationInstance();
+        window = retained != null ? retained : new Window(createRuntime());
+        binding = window.host.bind();
+        window.owner = this;
+        if (window.fault != null) {
+            showFailure(window.fault);
+            return;
+        }
+        view = new SurfaceView(this);
+        view.getHolder().addCallback(this);
+        view.setOnApplyWindowInsetsListener((v, value) -> {
+            insets = value;
+            updateViewport();
+            return value;
+        });
+        setContentView(view);
+        view.requestApplyInsets();
+    }
+
+    private void showFailure(String message) {
+        TextView error = new TextView(this);
+        error.setText(message);
+        setContentView(error);
+    }
+
+    @Override public final Object onRetainNonConfigurationInstance() { return window; }
+
+    @Override protected void onResume() {
+        super.onResume();
+        window.host.resume(binding);
+    }
+
+    @Override protected void onPause() {
+        window.host.pause(binding);
+        super.onPause();
+    }
+
+    @Override protected void onDestroy() {
+        if (window.owner == this) window.owner = null;
+        window.host.destroy(binding, isChangingConfigurations());
+        super.onDestroy();
+    }
+
+    @Override public final void surfaceCreated(SurfaceHolder holder) {
+        width = height = 0;
+        surface = window.host.created(binding, createTarget(holder.getSurface()));
+    }
+
+    @Override public final void surfaceChanged(SurfaceHolder holder, int format, int w, int h) {
+        width = w;
+        height = h;
+        updateViewport();
+    }
+
+    private void updateViewport() {
+        if (surface == 0 || insets == null || view.getDisplay() == null) return;
+        Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+        int ime = insets.getInsets(WindowInsets.Type.ime()).bottom;
+        float density = getResources().getDisplayMetrics().density;
+        window.host.changed(binding, surface, new WindowHost.Geometry(width, height, density,
+                view.getDisplay().getRotation(), safe.left, safe.top, safe.right, safe.bottom, ime));
+    }
+
+    @Override public final void surfaceRedrawNeededAsync(SurfaceHolder holder, Runnable done) {
+        window.host.redraw(binding, surface, done);
+    }
+
+    @Override public final void surfaceRedrawNeeded(SurfaceHolder holder) {
+        window.host.redraw(binding, surface, () -> {});
+    }
+
+    @Override public final void surfaceDestroyed(SurfaceHolder holder) {
+        long old = surface;
+        surface = 0;
+        window.host.removed(binding, old);
+    }
+
+    protected final boolean acceptsInput() { return window.host.acceptsInput(binding); }
+    protected final void requestFrame() { window.host.requestFrame(binding); }
+}

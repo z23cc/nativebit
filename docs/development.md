@@ -115,6 +115,7 @@ python3 scripts/build_android_text_spike.py --build-only
 python3 scripts/test_android_lifecycle.py
 python3 scripts/test_build_android_text_spike.py
 python3 scripts/test_android_admission.py
+python3 scripts/build_android_host.py
 ```
 
 On a dedicated, unlocked emulator or test device without the debug probes installed, run the two APKs separately. Add `--serial` with the adb serial if multiple devices are connected.
@@ -124,7 +125,7 @@ python3 scripts/build_android_spike.py --run-emu --lifecycle 100
 python3 scripts/build_android_text_spike.py --run-emu
 ```
 
-For hardware validation, follow the [Android 16 two-device procedure](device-evidence.md#android-16) and the [signed iOS device procedure](probes/p40c-ios-probe-report.md#74-真机复测入口) on a 120 Hz device. The Android verdict is independent of iOS.
+For the separate Activity and Surface lifecycle harness, see [Android window ownership](android-lifecycle.md). For hardware validation, follow the [Android 16 two-device procedure](device-evidence.md#android-16) and the [signed iOS device procedure](probes/p40c-ios-probe-report.md#74-真机复测入口) on a 120 Hz device. The Android verdict is independent of iOS.
 
 ## Package Layout
 

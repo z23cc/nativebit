@@ -1,0 +1,47 @@
+# Android 16 窗口生命周期
+
+A1 负责 Activity、Surface、几何、重绘与运行时的交接。验收用可控的呈现端。A2 才接入 Vulkan 交换链，真实应用仍须接通 MoonBit 的 SignalHost 和文本路径。沿用 [Android 16 双 GPU 验收](device-evidence.md#android-16)，模拟器和可控呈现端都不能代替 Mali 或 Adreno 真机。
+
+## 所有权
+
+进程只创建一条运行时线程。每个逻辑窗口有独立的运行时对象和调度状态。配置重建只传递逻辑窗口，不保留 Activity、View、旧 Surface 或旧输入快照。新 Activity 绑定后，旧 Activity 的暂停、销毁和帧完成都无权改变新绑定。最终关闭在串行运行时队列上执行一次。进程死亡不承诺恢复未保存的状态。
+
+主线程接收系统回调、合并帧请求、控制输入许可。窗口从遮挡开始。恢复、Surface 可用、有效尺寸、密度和 Insets 齐备时，运行时依序收到 ViewportChanged、WindowExposed，再尝试完整提交。每次换面、可见性恢复或几何变更都重新授权。相同尺寸也必须重画。只有当前代呈现成功且完成通知返回主线程后才开放输入。
+
+## 同步边界
+
+[Surface 销毁回调](https://developer.android.com/reference/android/view/SurfaceHolder.Callback#surfaceDestroyed(android.view.SurfaceHolder)) 返回前必须结束对旧面的访问。主线程先撤销新访问资格，再排空当前访问并完成必要解绑。布局、帧编码、应用逻辑、GPU 完成等待都不得进入这个临界区。撤销不能等运行时队列里的任务。进入临界区的原生操作不能反向等待主线程。
+
+暂停或撤销先关闭输入。运行时清理按取消接触、结束 IME、遮挡的顺序执行，控制消息不经过普通输入门槛。旧帧在访问 Surface 前和完成发布时分别复核授权。帧被拒绝时保留重绘需求，禁止靠排队成功开启输入。驱动阻塞仍是 A2 需要实测的风险，超时不能当作解绑已完成。
+
+[异步重绘请求](https://developer.android.com/reference/android/view/SurfaceHolder.Callback2) 由主线程按帧归集。帧开始后新增的请求属于下一帧。成功、终止失败、替换及销毁均须恰好结算一次。先摘下待结算列表，再通知调用者，防止回调重入影响下一代。
+
+## 设计评审后的约束
+
+1. 每次绑定、每次 surfaceCreated 和每个有效视口都取得独立身份。Surface 对象可能复用。onDestroy 主动撤销本次绑定，迟到的 surfaceDestroyed 对本代清理幂等。新绑定接手前先排空旧绑定。只在 isChangingConfigurations 为真时保留窗口。
+2. 尺寸、方向、密度或 Insets 更新只切换几何代，取消指针捕获并使旧命中无效。有效几何之间的切换不解绑 Surface、不结束 IME、不遮挡。暂停、换面、销毁才完整撤销。几何或可见期切换都会改变传给 step_paced 的调度代号。
+3. 运行时在 step 内同步调用提交端，提交端在同一把锁内检查代号并完成受限操作。主线程先标记代号失效，再取锁排空并直接解绑。只允许受信的平台代码访问面。运行时完成后，主线程再次检查身份。新窗口先进入遮挡，取消和遮挡之后无面也执行 step 以派发动作和清空队列。
+4. 无法绘制时收到的系统重绘立即结算。可画时主动发曝光。Accepted 以真实同步提交为前提。Retry、Deferred 和仍欠整帧的 NoWork 保留请求并重新唤醒。Fatal 关闭输入并报告故障。空闲按运行时给出的等待时间唤醒。
+5. 验证覆盖布局阻塞两秒时撤销、已进入访问区时销毁、进入前失效、Activity 交错与最终关闭、输入法改变几何、等大换面、分帧重绘和隐藏时继续派发。受控设备测试直接访问 Surface，避免 SurfaceHolder 自带的锁掩盖竞态。
+
+## 验证
+
+按[开发指南](development.md)配置 JDK 21 和 Android 16 工具链，执行 `python3 scripts/build_android_host.py`。它会在 JVM 上运行可控时序测试，再生成单独的调试 APK。测试端用 Canvas 纯色帧验证真实 Surface 的交接，日志中的帧数属于逻辑窗口。
+
+在一台已解锁、没有预装 `dev.nativebit.lifecycle` 的测试设备上执行以下命令。多设备时指定 ANDROID_SERIAL。
+
+```sh
+adb install _build/android_host/NativeBitLifecycle.apk
+activity=dev.nativebit.lifecycle/.LifecycleActivity
+adb shell am start -W -n "$activity"
+adb shell input keyevent KEYCODE_S
+# 在 layout_begin 之后两秒内触发同尺寸重建
+adb shell input keyevent KEYCODE_R
+# 新面有 ACCEPTED 之后再检查输入和关闭
+adb shell input keyevent KEYCODE_SPACE
+adb shell input keyevent KEYCODE_F
+adb logcat -d -s NativeBitLifecycle:I
+adb uninstall dev.nativebit.lifecycle
+```
+
+检查同一进程的日志。new_window 和 shutdown 各一次。旧代 retire 与 pause_ms 应在 layout_end 前，旧提交返回 RETRY。新面代号变化，窗口帧计数延续，输入检查返回 true。记录的 pause_ms 是整个暂停回调耗时，不能据此推断 Vulkan 呈现期间的撤销耗时。

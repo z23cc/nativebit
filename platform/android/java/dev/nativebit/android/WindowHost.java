@@ -1,0 +1,394 @@
+package dev.nativebit.android;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.function.Consumer;
+import java.util.function.LongConsumer;
+
+/** One logical window. Entry points and completions run on the UI thread. */
+public final class WindowHost {
+    public record Geometry(int width, int height, float density, int rotation,
+                           int left, int top, int right, int bottom, int imeBottom) {
+        boolean valid() {
+            return width > 0 && height > 0 && density > 0 && Float.isFinite(density);
+        }
+    }
+
+    public enum Status { ACCEPTED, RETRY, DEFERRED, NO_WORK, FATAL }
+    public record Result(Status status, long waitMs) {}
+
+    public interface Loop {
+        void runtime(Runnable task);
+        void main(Runnable task);
+        void vsync(LongConsumer task);
+        void later(long delayMs, Runnable task);
+    }
+
+    /** Borrowed only for the duration of step, like the native packet passed to present. */
+    public interface Submit {
+        Status present(long packet);
+    }
+
+    public interface Runtime {
+        void cancel();
+        void endIme();
+        void occlude();
+        void viewport(Geometry geometry);
+        void expose();
+        Result step(long generation, long frameNanos, Submit submit);
+        void shutdown();
+    }
+
+    /** Platform operations only. Never call app code or wait for UI or GPU completion here. */
+    public interface Target {
+        Status present(long surface, Geometry geometry, long packet);
+        void retire(long surface);
+    }
+
+    private static final class Face {
+        final long id;
+        final Target target;
+        boolean retired;
+
+        Face(long id, Target target) {
+            this.id = id;
+            this.target = target;
+        }
+
+        synchronized void retire() {
+            if (!retired) {
+                retired = true;
+                target.retire(id);
+            }
+        }
+    }
+
+    private static final class Lease {
+        final long generation;
+        final Face face;
+        final Geometry geometry;
+        volatile boolean revoked;
+
+        Lease(long generation, Face face, Geometry geometry) {
+            this.generation = generation;
+            this.face = face;
+            this.geometry = geometry;
+        }
+
+        void revoke(boolean retire) {
+            revoked = true;
+            // Close before draining so a queued presenter cannot barge in.
+            synchronized (face) {
+                if (retire) face.retire();
+            }
+        }
+
+        Status present(long packet) {
+            synchronized (face) {
+                if (revoked) return Status.RETRY;
+                return face.target.present(face.id, geometry, packet);
+            }
+        }
+    }
+
+    private final Loop loop;
+    private final Runtime runtime;
+    private final Consumer<String> failure;
+    private long sequence, binding, timer;
+    private boolean resumed, closed, failed, input, scheduled, requested, busy, full;
+    private boolean workerFault; // Worker thread only.
+    private Face face;
+    private Geometry geometry;
+    private Lease lease;
+    private List<Runnable> pending = new ArrayList<>();
+    private List<Runnable> drawing = new ArrayList<>();
+
+    public WindowHost(Loop loop, Runtime runtime, Consumer<String> failure) {
+        this.loop = loop;
+        this.runtime = runtime;
+        this.failure = failure;
+        hide(false);
+    }
+
+    private void dispatch(Runnable task) {
+        loop.runtime(() -> {
+            if (workerFault) return;
+            try {
+                task.run();
+            } catch (RuntimeException error) {
+                workerFault = true;
+                loop.main(() -> fail("Window runtime failed: " + error));
+            }
+        });
+    }
+
+    public long bind() {
+        if (closed) throw new IllegalStateException("Window already closed");
+        long next = ++sequence;
+        detach(next, false);
+        return next;
+    }
+
+    private boolean current(long id) {
+        return id != 0 && binding == id;
+    }
+
+    private boolean owns(long id, long surface) {
+        return current(id) && face != null && face.id == surface;
+    }
+
+    public void destroy(long id, boolean changingConfigurations) {
+        if (current(id)) detach(0, !changingConfigurations);
+    }
+
+    private void detach(long next, boolean finish) {
+        binding = next;
+        resumed = false;
+        closed = finish;
+        dropFace();
+        if (finish) {
+            timer++;
+            loop.runtime(runtime::shutdown);
+        }
+        settle();
+    }
+
+    public void resume(long id) {
+        if (!current(id) || resumed) return;
+        resumed = true;
+        activate();
+    }
+
+    public void pause(long id) {
+        if (!current(id) || !resumed) return;
+        resumed = false;
+        deactivate();
+        settle();
+    }
+
+    public long created(long id, Target target) {
+        if (!current(id)) return 0;
+        dropFace();
+        long surface = ++sequence;
+        face = new Face(surface, Objects.requireNonNull(target));
+        settle();
+        return surface;
+    }
+
+    public void removed(long id, long surface) {
+        if (!owns(id, surface)) return; // Already drained by destroy, rebind or replacement.
+        dropFace();
+        settle();
+    }
+
+    private void dropFace() {
+        deactivate();
+        if (face != null) face.retire();
+        face = null;
+        geometry = null;
+    }
+
+    public void changed(long id, long surface, Geometry next) {
+        if (!owns(id, surface) || Objects.equals(geometry, next)) return;
+        geometry = next;
+        if (next == null || !next.valid()) {
+            deactivate();
+        } else {
+            if (lease != null) {
+                input = false;
+                lease.revoke(false);
+                lease = null;
+                dispatch(runtime::cancel);
+            }
+            activate();
+        }
+        settle();
+    }
+
+    private void activate() {
+        if (!resumed || face == null || geometry == null || !geometry.valid() || failed) return;
+        timer++;
+        face.retired = false;
+        lease = new Lease(++sequence, face, geometry);
+        Geometry viewport = geometry;
+        dispatch(() -> runtime.viewport(viewport));
+        full = true;
+        requestFrame(binding);
+    }
+
+    private void deactivate() {
+        if (lease == null) return;
+        input = requested = full = false;
+        lease.revoke(true);
+        lease = null;
+        hide(true);
+    }
+
+    private void hide(boolean cancel) {
+        long ticket = ++timer;
+        long generation = ++sequence;
+        dispatch(() -> {
+            if (cancel) {
+                runtime.cancel();
+                runtime.endIme();
+            }
+            runtime.occlude();
+            hiddenStep(ticket, generation);
+        });
+    }
+
+    private void hiddenStep(long ticket, long generation) {
+        Result result = runtime.step(generation, System.nanoTime(), packet -> Status.RETRY);
+        loop.main(() -> {
+            if (ticket != timer || closed || failed) return;
+            if (result.status == Status.FATAL) {
+                fail("Hidden runtime step failed");
+            } else if (result.waitMs >= 0 || result.status == Status.DEFERRED) {
+                loop.later(Math.max(1, result.waitMs), () -> {
+                    if (ticket == timer) dispatch(() -> hiddenStep(ticket, generation));
+                });
+            }
+        });
+    }
+
+    public boolean acceptsInput(long id) {
+        return current(id) && input;
+    }
+
+    public void redraw(long id, long surface, Runnable done) {
+        if (!owns(id, surface) || lease == null) {
+            done.run();
+            return;
+        }
+        pending.add(done);
+        full = true;
+        requestFrame(id);
+    }
+
+    public void requestFrame(long id) {
+        if (!current(id) || lease == null) return;
+        timer++;
+        requested = true;
+        schedule();
+    }
+
+    private void schedule() {
+        if (requested && !busy && !scheduled && lease != null) {
+            scheduled = true;
+            loop.vsync(this::tick);
+        }
+    }
+
+    private void tick(long nanos) {
+        scheduled = false;
+        Lease active = lease;
+        if (active == null || !requested || busy) return;
+        busy = true;
+        requested = false;
+        boolean expose = full;
+        full = false;
+        drawing = pending;
+        pending = new ArrayList<>();
+        dispatch(() -> {
+            if (active.revoked) {
+                loop.main(() -> complete(active, null, expose));
+                return;
+            }
+            if (expose) runtime.expose();
+            Submission submit = new Submission(active);
+            Result result;
+            try {
+                result = runtime.step(active.generation, nanos, submit);
+            } finally {
+                submit.open = false;
+            }
+            Result checked = submit.checked(result);
+            loop.main(() -> complete(active, checked, expose));
+        });
+    }
+
+    private static final class Submission implements Submit {
+        final Lease lease;
+        final Thread owner = Thread.currentThread();
+        boolean open = true;
+        Status actual;
+
+        Submission(Lease lease) { this.lease = lease; }
+
+        public Status present(long packet) {
+            if (Thread.currentThread() != owner || !open || actual != null)
+                throw new IllegalStateException("Submit outside synchronous step");
+            actual = lease.present(packet);
+            return actual;
+        }
+
+        Result checked(Result result) {
+            if (result.status == Status.ACCEPTED && actual != Status.ACCEPTED
+                    || actual != null && actual != result.status) {
+                return new Result(Status.FATAL, -1);
+            }
+            return result;
+        }
+    }
+
+    private void complete(Lease active, Result result, boolean exposed) {
+        busy = false;
+        if (active != lease) {
+            schedule();
+            return;
+        }
+        List<Runnable> finished = drawing;
+        drawing = new ArrayList<>();
+        switch (result.status) {
+            case FATAL -> {
+                drawing = finished;
+                fail("Window submission failed");
+                return;
+            }
+            case ACCEPTED -> input = true;
+            case RETRY, DEFERRED, NO_WORK -> {
+                if (exposed || result.status != Status.NO_WORK) {
+                    finished.addAll(pending);
+                    pending = finished;
+                    full |= exposed;
+                    if (requested || result.waitMs <= 0) requested = true;
+                    else wake(result.waitMs);
+                    schedule();
+                    return;
+                }
+            }
+        }
+        if (!requested && result.waitMs >= 0) wake(result.waitMs);
+        schedule();
+        finish(finished);
+    }
+
+    private void wake(long delay) {
+        long ticket = ++timer;
+        if (delay == 0) requested = true;
+        else loop.later(delay, () -> {
+            if (timer == ticket) requestFrame(binding);
+        });
+    }
+
+    private void fail(String message) {
+        if (failed || closed) return;
+        failed = true;
+        deactivate();
+        settle();
+        failure.accept(message);
+    }
+
+    private void settle() {
+        List<Runnable> all = drawing;
+        all.addAll(pending);
+        drawing = new ArrayList<>();
+        pending = new ArrayList<>();
+        finish(all);
+    }
+
+    private static void finish(List<Runnable> callbacks) {
+        for (Runnable callback : callbacks) callback.run();
+    }
+}

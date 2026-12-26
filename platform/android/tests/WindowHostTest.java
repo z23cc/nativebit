@@ -1,0 +1,413 @@
+package dev.nativebit.android;
+
+import dev.nativebit.android.WindowHost.Geometry;
+import dev.nativebit.android.WindowHost.Result;
+import dev.nativebit.android.WindowHost.Status;
+import dev.nativebit.android.WindowHost.Submit;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.function.LongConsumer;
+
+public final class WindowHostTest {
+    private static final Geometry SCREEN = new Geometry(800, 600, 2, 0, 0, 24, 0, 12, 0);
+    private static final Geometry KEYBOARD = new Geometry(800, 600, 2, 0, 0, 24, 0, 12, 250);
+
+    private static void check(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
+    }
+
+    private static void settled(List<String> done, String... expected) {
+        check(done.size() == expected.length && done.containsAll(List.of(expected)),
+                "Expected one completion each for " + List.of(expected) + ", got " + done);
+    }
+
+    private static final class Loop implements WindowHost.Loop {
+        final Queue<Runnable> runtime = new ConcurrentLinkedQueue<>();
+        final Queue<Runnable> main = new ConcurrentLinkedQueue<>();
+        final Queue<LongConsumer> frames = new ArrayDeque<>();
+        final Queue<Timer> timers = new ArrayDeque<>();
+        long nanos;
+
+        record Timer(long delay, Runnable wake) {}
+
+        public void runtime(Runnable task) { runtime.add(task); }
+        public void main(Runnable task) { main.add(task); }
+        public void vsync(LongConsumer task) { frames.add(task); }
+        public void later(long delayMs, Runnable task) { timers.add(new Timer(delayMs, task)); }
+
+        void drain() {
+            for (int i = 0; i < 100; i++) {
+                Runnable task = runtime.poll();
+                if (task == null) task = main.poll();
+                if (task == null) return;
+                task.run();
+            }
+            throw new AssertionError("Queue never idled");
+        }
+
+        void tick() {
+            drain();
+            check(!frames.isEmpty(), "No frame scheduled");
+            nanos += 16_666_667;
+            var callbacks = new ArrayList<>(frames);
+            frames.clear();
+            for (LongConsumer callback : callbacks) callback.accept(nanos);
+        }
+
+        void wake(long delay) {
+            check(!timers.isEmpty() && timers.element().delay() == delay, "Wrong wakeup delay");
+            timers.remove().wake().run();
+            drain();
+        }
+    }
+
+    private static final class Probe implements WindowHost.Runtime, WindowHost.Target {
+        final Loop loop = new Loop();
+        final List<String> events = new CopyOnWriteArrayList<>();
+        final List<Long> retired = new ArrayList<>();
+        final List<String> failures = new ArrayList<>();
+        final WindowHost host = new WindowHost(loop, this, failures::add);
+        final long binding = host.bind();
+        final long surface = host.created(binding, this);
+        Geometry viewport;
+        boolean hidden;
+        long generation;
+        long presented;
+        Status answer = Status.ACCEPTED;
+        Status submitted;
+        boolean skipSubmit;
+        long waitMs = -1;
+        Runnable layout = () -> {};
+        Runnable access = () -> {};
+
+        public void cancel() { events.add("cancel"); }
+        public void endIme() { events.add("endIme"); }
+        public void occlude() { hidden = true; events.add("occlude"); }
+        public void viewport(Geometry value) { viewport = value; events.add("viewport"); }
+        public void expose() { hidden = false; events.add("expose"); }
+        public void shutdown() { events.add("shutdown"); }
+
+        public Result step(long id, long frameNanos, Submit submit) {
+            if (hidden) {
+                events.add("hidden");
+                check(submit.present(42) == Status.RETRY, "Hidden step could submit");
+                return new Result(Status.NO_WORK, waitMs);
+            }
+            generation = id;
+            events.add("step");
+            layout.run();
+            if (skipSubmit || answer == Status.DEFERRED || answer == Status.NO_WORK)
+                return new Result(answer, waitMs);
+            submitted = submit.present(42);
+            return new Result(submitted, waitMs);
+        }
+
+        public Status present(long id, Geometry geometry, long packet) {
+            check(geometry.equals(viewport) && packet == 42, "Wrong viewport or packet");
+            access.run();
+            presented = id;
+            events.add("present");
+            return answer;
+        }
+
+        public void retire(long id) {
+            retired.add(id);
+            events.add("retire");
+        }
+
+        void ready() {
+            host.resume(binding);
+            host.changed(binding, surface, SCREEN);
+            loop.drain();
+            check(!input(), "Viewport alone opened input");
+        }
+
+        boolean input() { return host.acceptsInput(binding); }
+
+        void frame() {
+            loop.tick();
+            loop.drain();
+        }
+
+        void beforeCompletion() {
+            loop.tick();
+            while (!loop.runtime.isEmpty()) loop.runtime.remove().run();
+            check(!loop.main.isEmpty(), "Missing frame completion");
+        }
+
+        void expect(String... sequence) {
+            int index = 0;
+            for (String event : events) {
+                if (index < sequence.length && sequence[index].equals(event)) index++;
+            }
+            check(index == sequence.length, "Expected " + List.of(sequence) + ", got " + events);
+        }
+    }
+
+    private static Probe visible() {
+        Probe p = new Probe();
+        p.ready();
+        p.beforeCompletion();
+        check(p.presented == p.surface && !p.input(), "Input must wait for main completion");
+        p.loop.drain();
+        p.expect("occlude", "hidden", "viewport", "expose", "step", "present");
+        check(p.input(), "Accepted first frame did not open input");
+        p.events.clear();
+        return p;
+    }
+
+    private static boolean await(CountDownLatch latch, long millis) {
+        try {
+            return latch.await(millis, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(interrupted);
+        }
+    }
+
+    private static FutureTask<Void> startFrame(Probe p, CountDownLatch entered) {
+        p.host.requestFrame(p.binding);
+        p.loop.tick();
+        var worker = new FutureTask<Void>(() -> {
+            while (!p.loop.runtime.isEmpty()) p.loop.runtime.remove().run();
+            return null;
+        });
+        Thread thread = new Thread(worker, "WindowHostTest-runtime");
+        thread.setDaemon(true);
+        thread.start();
+        check(await(entered, 5000), "Runtime did not reach the barrier");
+        return worker;
+    }
+
+    private static void removeDuringLayout() throws Exception {
+        Probe p = visible();
+        CountDownLatch entered = new CountDownLatch(1);
+        p.layout = () -> {
+            entered.countDown();
+            await(new CountDownLatch(1), 2000);
+            p.events.add("layout finished");
+        };
+        FutureTask<Void> frame = startFrame(p, entered);
+        long start = System.nanoTime();
+        p.host.removed(p.binding, p.surface);
+        check(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(1), "Removal waited on layout");
+        check(!p.input() && p.retired.equals(List.of(p.surface)), "Removal did not revoke immediately");
+        frame.get(5, TimeUnit.SECONDS);
+        p.loop.drain();
+        p.expect("retire", "layout finished", "cancel", "endIme", "occlude", "hidden");
+        check(p.submitted == Status.RETRY && !p.events.contains("present") && !p.input(),
+                "Revoked frame entered the target or reopened input");
+    }
+
+    private static void removeDuringAccess() throws Exception {
+        Probe p = visible();
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch removing = new CountDownLatch(1);
+        CountDownLatch returned = new CountDownLatch(1);
+        p.access = () -> {
+            entered.countDown();
+            check(await(removing, 5000), "Removal never started");
+            check(!await(returned, 200), "Removal returned inside target access");
+        };
+        FutureTask<Void> frame = startFrame(p, entered);
+        removing.countDown();
+        p.host.removed(p.binding, p.surface);
+        returned.countDown();
+        check(p.retired.equals(List.of(p.surface)), "Removal returned before retire");
+        frame.get(5, TimeUnit.SECONDS);
+        p.loop.drain();
+        p.expect("present", "retire");
+        check(!p.input(), "Late successful completion reopened input");
+    }
+
+    private static void keyboardGeometry() {
+        Probe p = visible();
+        long old = p.generation;
+        p.host.changed(p.binding, p.surface, KEYBOARD);
+        check(!p.input(), "IME resize kept stale hit targets");
+        p.beforeCompletion();
+        check(!p.input() && p.generation != old && KEYBOARD.equals(p.viewport), "Stale geometry");
+        p.loop.drain();
+        p.expect("cancel", "viewport", "expose", "step", "present");
+        check(p.input() && p.retired.isEmpty() && !p.events.contains("endIme")
+                && !p.events.contains("occlude"), "IME resize interrupted editing");
+    }
+
+    private static void replaceSurface() {
+        Probe p = visible();
+        long old = p.generation;
+        List<String> done = new ArrayList<>();
+        p.host.redraw(p.binding, p.surface, () -> done.add("drawing"));
+        p.beforeCompletion();
+        p.host.redraw(p.binding, p.surface, () -> done.add("pending"));
+        long next = p.host.created(p.binding, p);
+        check(next != p.surface && p.retired.equals(List.of(p.surface)), "Reused surface identity");
+        settled(done, "drawing", "pending");
+        p.host.changed(p.binding, next, SCREEN);
+        p.host.removed(p.binding, p.surface);
+        p.loop.drain();
+        check(!p.input(), "Old frame completion authorized replacement");
+        p.events.clear();
+        p.frame();
+        p.expect("expose", "step", "present");
+        check(p.generation != old && p.presented == next && p.input(), "No equal-size repaint");
+        settled(done, "drawing", "pending");
+    }
+
+    private static void activityHandoff() {
+        Probe p = visible();
+        p.host.requestFrame(p.binding);
+        p.beforeCompletion();
+        long second = p.host.bind();
+        check(second != p.binding && p.retired.equals(List.of(p.surface)), "Binding not drained");
+        long surface = p.host.created(second, p);
+        p.host.changed(second, surface, SCREEN);
+        p.host.resume(second);
+        p.host.pause(p.binding);
+        p.host.destroy(p.binding, false);
+        p.host.removed(p.binding, p.surface);
+        p.loop.drain();
+        check(!p.input() && !p.host.acceptsInput(second), "Old completion crossed bindings");
+        p.frame();
+        check(p.host.acceptsInput(second) && p.presented == surface, "Stale activity detached successor");
+        p.host.destroy(second, true);
+        p.host.removed(second, surface);
+        p.loop.drain();
+        check(!p.events.contains("shutdown") && p.retired.equals(List.of(p.surface, surface)),
+                "Configuration change closed window or leaked surface");
+        long last = p.host.bind();
+        long face = p.host.created(last, p);
+        p.host.resume(last);
+        p.host.changed(last, face, SCREEN);
+        p.frame();
+        check(p.host.acceptsInput(last), "Retained window did not resume");
+        p.events.clear();
+        List<Long> done = new ArrayList<>();
+        p.host.redraw(last, face, () -> done.add(face));
+        p.host.destroy(last, false);
+        p.host.destroy(last, false);
+        p.host.removed(last, face);
+        check(!p.host.acceptsInput(last) && !p.events.contains("shutdown"), "Synchronous shutdown");
+        p.loop.drain();
+        p.expect("retire", "cancel", "endIme", "occlude", "hidden", "shutdown");
+        check(p.events.stream().filter("shutdown"::equals).count() == 1
+                && p.retired.equals(List.of(p.surface, surface, face))
+                && done.equals(List.of(face)), "Final cleanup must run once");
+    }
+
+    private static void redrawBuckets() {
+        Probe p = visible();
+        List<String> done = new ArrayList<>();
+        p.host.redraw(p.binding, p.surface, () -> {
+            done.add("first");
+            p.host.redraw(p.binding, p.surface, () -> done.add("reentrant"));
+        });
+        p.loop.tick();
+        p.host.redraw(p.binding, p.surface, () -> done.add("later"));
+        check(done.isEmpty(), "Redraw settled on scheduling");
+        p.loop.drain();
+        check(done.equals(List.of("first")), "Frame consumed later redraws");
+        p.frame();
+        settled(done, "first", "later", "reentrant");
+    }
+
+    private static void redrawOutcomes() {
+        Probe p = new Probe();
+        p.ready();
+        List<String> done = new ArrayList<>();
+        p.host.redraw(p.binding, p.surface, () -> done.add("retry"));
+        for (Status status : List.of(Status.RETRY, Status.DEFERRED, Status.NO_WORK)) {
+            p.events.clear();
+            p.answer = status;
+            p.frame();
+            p.expect("expose", "step");
+            check(done.isEmpty() && !p.input() && p.failures.isEmpty(), "Premature success: " + status);
+        }
+        p.answer = Status.ACCEPTED;
+        p.frame();
+        check(done.equals(List.of("retry")) && p.input(), "Redraw not retained until acceptance");
+        p.answer = Status.FATAL;
+        p.host.redraw(p.binding, p.surface, () -> done.add("fatal"));
+        p.beforeCompletion();
+        p.host.redraw(p.binding, p.surface, () -> done.add("pending"));
+        p.loop.drain();
+        check(!p.input() && p.failures.size() == 1, "Fatal did not close input and report");
+        settled(done, "retry", "fatal", "pending");
+        p.host.destroy(p.binding, false);
+        p.loop.drain();
+        settled(done, "retry", "fatal", "pending");
+    }
+
+    private static void acceptanceRequiresSubmission() {
+        Probe p = new Probe();
+        p.ready();
+        p.skipSubmit = true;
+        p.frame();
+        check(!p.input(), "Accepted without a synchronous submission opened input");
+    }
+
+    private static void idleWakeup() {
+        Probe p = visible();
+        p.answer = Status.NO_WORK;
+        p.waitMs = 51;
+        p.host.requestFrame(p.binding);
+        p.frame();
+        check(p.input() && p.loop.frames.isEmpty(), "Idle window did not wait");
+        p.answer = Status.ACCEPTED;
+        p.waitMs = -1;
+        p.loop.wake(51);
+        p.frame();
+        p.expect("step", "step", "present");
+    }
+
+    private static void hiddenDispatch() {
+        Probe p = new Probe();
+        p.loop.drain();
+        p.expect("occlude", "hidden");
+        p.host.resume(p.binding);
+        p.host.changed(p.binding, p.surface, new Geometry(0, 0, 2, 0, 0, 0, 0, 0, 0));
+        p.loop.drain();
+        check(!p.input() && p.loop.frames.isEmpty(), "Invalid size activated window");
+        List<Long> done = new ArrayList<>();
+        p.host.redraw(p.binding, p.surface, () -> done.add(p.surface));
+        check(done.equals(List.of(p.surface)), "Undrawable redraw did not settle immediately");
+        p.host.changed(p.binding, p.surface, SCREEN);
+        p.frame();
+        long old = p.generation;
+        p.events.clear();
+        p.waitMs = 37;
+        p.host.pause(p.binding);
+        check(!p.input(), "Pause left input open");
+        p.loop.drain();
+        p.expect("cancel", "endIme", "occlude", "hidden");
+        p.events.clear();
+        p.waitMs = -1;
+        p.loop.wake(37);
+        p.expect("hidden");
+        check(!p.events.contains("present"), "Hidden wakeup touched surface");
+        p.host.resume(p.binding);
+        p.frame();
+        check(p.input() && p.generation != old, "Resume reused old scheduling generation");
+    }
+
+    public static void main(String[] args) throws Exception {
+        removeDuringLayout();
+        removeDuringAccess();
+        keyboardGeometry();
+        replaceSurface();
+        activityHandoff();
+        redrawBuckets();
+        redrawOutcomes();
+        acceptanceRequiresSubmission();
+        idleWakeup();
+        hiddenDispatch();
+        System.out.println("WindowHostTest passed");
+    }
+}

@@ -5,6 +5,7 @@ import android.os.SystemClock;
 import android.util.Log;
 import android.view.KeyEvent;
 import android.view.Surface;
+import android.view.SurfaceControl;
 
 import dev.nativebit.android.NativeBitActivity;
 import dev.nativebit.android.WindowHost;
@@ -70,7 +71,7 @@ public final class LifecycleActivity extends NativeBitActivity {
         }
     }
 
-    @Override protected WindowHost.Target createTarget(Surface surface) {
+    @Override protected WindowHost.Target createTarget(Surface surface, SurfaceControl parent) {
         return new CanvasTarget(surface);
     }
 

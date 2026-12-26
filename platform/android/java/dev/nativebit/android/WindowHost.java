@@ -3,6 +3,7 @@ package dev.nativebit.android;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.LongConsumer;
 
@@ -15,7 +16,8 @@ public final class WindowHost {
         }
     }
 
-    public enum Status { ACCEPTED, RETRY, DEFERRED, NO_WORK, FATAL }
+    public enum Status { ACCEPTED, RETRY, DEFERRED, NO_WORK, REBUILD, DEVICE_LOST, FATAL }
+    public enum Readiness { READY, BUSY, REBUILD, FATAL }
     public record Result(Status status, long waitMs) {}
 
     public interface Loop {
@@ -40,18 +42,30 @@ public final class WindowHost {
         void shutdown();
     }
 
-    /** Platform operations only. Never call app code or wait for UI or GPU completion here. */
-    public interface Target {
-        Status present(long surface, Geometry geometry, long packet);
+    public sealed interface Endpoint permits Target, ChildTarget {
         void retire(long surface);
+    }
+
+    /** Direct holder access. The UI must drain this operation before returning. */
+    public non-sealed interface Target extends Endpoint {
+        Status present(long surface, Geometry geometry, long packet);
+    }
+
+    /** A private child survives detach until the serial worker releases it. */
+    public non-sealed interface ChildTarget extends Endpoint {
+        void resize(Geometry geometry);
+        Readiness prepare(Geometry geometry);
+        default boolean needsRecheck() { return false; }
+        Status present(long surface, Geometry geometry, long packet, BooleanSupplier current);
+        void release();
     }
 
     private static final class Face {
         final long id;
-        final Target target;
+        final Endpoint target;
         boolean retired;
 
-        Face(long id, Target target) {
+        Face(long id, Endpoint target) {
             this.id = id;
             this.target = target;
         }
@@ -80,14 +94,19 @@ public final class WindowHost {
             revoked = true;
             // Close before draining so a queued presenter cannot barge in.
             synchronized (face) {
-                if (retire) face.retire();
+                if (retire && face.target instanceof Target) face.retire();
             }
         }
 
         Status present(long packet) {
+            if (face.target instanceof ChildTarget child) {
+                if (revoked) return Status.RETRY;
+                Status status = child.present(face.id, geometry, packet, () -> !revoked);
+                return revoked && status != Status.DEVICE_LOST ? Status.RETRY : status;
+            }
             synchronized (face) {
                 if (revoked) return Status.RETRY;
-                return face.target.present(face.id, geometry, packet);
+                return ((Target) face.target).present(face.id, geometry, packet);
             }
         }
     }
@@ -167,7 +186,7 @@ public final class WindowHost {
         settle();
     }
 
-    public long created(long id, Target target) {
+    public long created(long id, Endpoint target) {
         if (!current(id)) return 0;
         dropFace();
         long surface = ++sequence;
@@ -184,7 +203,10 @@ public final class WindowHost {
 
     private void dropFace() {
         deactivate();
-        if (face != null) face.retire();
+        if (face != null) {
+            face.retire();
+            if (face.target instanceof ChildTarget child) loop.runtime(child::release);
+        }
         face = null;
         geometry = null;
     }
@@ -215,6 +237,14 @@ public final class WindowHost {
         face.retired = false;
         lease = new Lease(++sequence, face, geometry);
         Geometry viewport = geometry;
+        if (face.target instanceof ChildTarget child) {
+            try {
+                child.resize(viewport);
+            } catch (RuntimeException error) {
+                fail("Cannot attach Vulkan layer: " + error);
+                return;
+            }
+        }
         dispatch(() -> runtime.viewport(viewport));
         full = true;
         requestFrame(binding);
@@ -245,7 +275,7 @@ public final class WindowHost {
         Result result = runtime.step(generation, System.nanoTime(), packet -> Status.RETRY);
         loop.main(() -> {
             if (ticket != timer || closed || failed) return;
-            if (result.status == Status.FATAL) {
+            if (result.status == Status.FATAL || result.status == Status.DEVICE_LOST) {
                 fail("Hidden runtime step failed");
             } else if (result.waitMs >= 0 || result.status == Status.DEFERRED
                     || result.status == Status.RETRY) {
@@ -300,6 +330,18 @@ public final class WindowHost {
                 loop.main(() -> complete(active, null, expose, null));
                 return;
             }
+            if (active.face.target instanceof ChildTarget child) {
+                Readiness ready = child.prepare(active.geometry);
+                if (ready != Readiness.READY || active.revoked) {
+                    Status status = switch (ready) {
+                        case BUSY, READY -> Status.DEFERRED;
+                        case REBUILD -> Status.REBUILD;
+                        case FATAL -> Status.FATAL;
+                    };
+                    loop.main(() -> complete(active, new Result(status, -1), expose, null));
+                    return;
+                }
+            }
             if (expose) runtime.expose();
             Submission submit = new Submission(active);
             Result result;
@@ -309,6 +351,11 @@ public final class WindowHost {
                 submit.open = false;
             }
             Result checked = submit.checked(result);
+            if (checked.status == Status.ACCEPTED && active.face.target instanceof ChildTarget child
+                    && child.needsRecheck() && (checked.waitMs < 0 || checked.waitMs > 16)) {
+                loop.main(() -> complete(active, new Result(Status.ACCEPTED, 16), expose, null));
+                return;
+            }
             loop.main(() -> complete(active, checked, expose, submit.error));
         });
     }
@@ -337,6 +384,7 @@ public final class WindowHost {
         }
 
         Result checked(Result result) {
+            if (actual == Status.DEVICE_LOST) return new Result(actual, -1);
             if (result.status == Status.ACCEPTED && actual != Status.ACCEPTED
                     || actual != null && actual != result.status) {
                 return new Result(Status.FATAL, -1);
@@ -347,6 +395,10 @@ public final class WindowHost {
 
     private void complete(Lease active, Result result, boolean exposed, String error) {
         busy = false;
+        if (result != null && result.status == Status.DEVICE_LOST) {
+            fail("Vulkan device lost");
+            return;
+        }
         if (active != lease) {
             schedule();
             return;
@@ -360,7 +412,11 @@ public final class WindowHost {
                 return;
             }
             case ACCEPTED -> input = true;
-            case RETRY, DEFERRED, NO_WORK -> {
+            case RETRY, DEFERRED, REBUILD, NO_WORK -> {
+                if (result.status == Status.REBUILD) {
+                    input = false;
+                    full = true;
+                }
                 if (exposed || result.status != Status.NO_WORK) {
                     finished.addAll(pending);
                     pending = finished;

@@ -11,6 +11,7 @@ import android.util.Log;
 import android.view.Choreographer;
 import android.view.Display;
 import android.view.Surface;
+import android.view.SurfaceControl;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.WindowInsets;
@@ -41,10 +42,12 @@ public abstract class NativeBitActivity extends Activity implements SurfaceHolde
 
     private static final class Window {
         final WindowHost host;
+        final WindowHost.Runtime runtime;
         NativeBitActivity owner;
         String fault;
 
         Window(WindowHost.Runtime runtime) {
+            this.runtime = runtime;
             host = new WindowHost(ProcessLoop.INSTANCE, runtime, message -> {
                 fault = message;
                 Log.e("NativeBit", message);
@@ -75,7 +78,7 @@ public abstract class NativeBitActivity extends Activity implements SurfaceHolde
     protected abstract WindowHost.Runtime createRuntime();
 
     /** Must not retain the Activity. Access Surface only during synchronous presentation. */
-    protected abstract WindowHost.Target createTarget(Surface surface);
+    protected abstract WindowHost.Endpoint createTarget(Surface surface, SurfaceControl parent);
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -126,7 +129,7 @@ public abstract class NativeBitActivity extends Activity implements SurfaceHolde
 
     @Override public final void surfaceCreated(SurfaceHolder holder) {
         width = height = 0;
-        surface = window.host.created(binding, createTarget(holder.getSurface()));
+        surface = window.host.created(binding, createTarget(holder.getSurface(), view.getSurfaceControl()));
     }
 
     @Override public final void surfaceChanged(SurfaceHolder holder, int format, int w, int h) {
@@ -160,4 +163,5 @@ public abstract class NativeBitActivity extends Activity implements SurfaceHolde
 
     protected final boolean acceptsInput() { return window.host.acceptsInput(binding); }
     protected final void requestFrame() { window.host.requestFrame(binding); }
+    protected final WindowHost.Runtime windowRuntime() { return window.runtime; }
 }

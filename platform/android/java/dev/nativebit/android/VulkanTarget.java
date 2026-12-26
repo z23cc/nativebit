@@ -1,0 +1,128 @@
+package dev.nativebit.android;
+
+import android.os.SystemClock;
+import android.util.Log;
+import android.view.Surface;
+import android.view.SurfaceControl;
+
+import dev.nativebit.android.WindowHost.Geometry;
+import dev.nativebit.android.WindowHost.Readiness;
+import dev.nativebit.android.WindowHost.Status;
+
+import java.util.function.BooleanSupplier;
+
+/** One private compositor layer per SurfaceView face. Native state is worker-only. */
+public final class VulkanTarget implements WindowHost.ChildTarget {
+    private static final String TAG = "NativeBitVk";
+    private static final int OK = 0, BUSY = 1, REBUILD = 2, SURFACE_LOST = 3, DEVICE_LOST = 4;
+    static { System.loadLibrary("nativebit_vk"); }
+
+    private SurfaceControl parent;
+    private SurfaceControl child;
+    private Surface surface;
+    private int width, height;
+    private long renderer;
+    private static final int SUBOPTIMAL = 6;
+    private boolean recovered, recheck, suboptimal;
+    private long stalledSince;
+    private long previousPoll;
+
+    public VulkanTarget(SurfaceControl parent) { this.parent = parent; }
+
+    public void resize(Geometry g) {
+        if (width == g.width() && height == g.height()) return;
+        if (child == null) {
+            child = new SurfaceControl.Builder().setName("NativeBit Vulkan").setParent(parent)
+                    .setBufferSize(g.width(), g.height()).setOpaque(true).build();
+            parent = null;
+            surface = new Surface(child);
+            try (var tx = new SurfaceControl.Transaction()) {
+                tx.setLayer(child, 1).setVisibility(child, true).apply();
+            }
+        } else {
+            try (var tx = new SurfaceControl.Transaction()) {
+                tx.setBufferSize(child, g.width(), g.height()).apply();
+            }
+        }
+        width = g.width();
+        height = g.height();
+    }
+
+    public void retire(long id) {
+        long start = SystemClock.elapsedRealtimeNanos();
+        parent = null;
+        if (child != null) {
+            try (var tx = new SurfaceControl.Transaction()) {
+                tx.setVisibility(child, false).reparent(child, null).apply();
+            }
+        }
+        Log.i(TAG, "detach=" + id + " us=" + (SystemClock.elapsedRealtimeNanos() - start) / 1000);
+    }
+
+    public void release() {
+        if (renderer != 0) destroy(renderer);
+        if (surface != null) surface.release();
+        if (child != null) child.release();
+        Log.i(TAG, "released");
+    }
+
+    private boolean recover() {
+        if (recovered) return false;
+        recovered = true;
+        destroy(renderer);
+        renderer = 0;
+        return true;
+    }
+
+    public Readiness prepare(Geometry g) {
+        if (renderer == 0) renderer = create(surface);
+        if (renderer == 0) return Readiness.FATAL;
+        long now = SystemClock.elapsedRealtime();
+        // Count consecutive attempts only. A paused or idle window has no GPU deadline.
+        if (now - previousPoll > 1000) stalledSince = 0;
+        previousPoll = now;
+        if (stalledSince != 0 && now - stalledSince >= 10_000)
+            throw new IllegalStateException("Vulkan stalled");
+        int code = poll(renderer, g.width(), g.height(), g.rotation());
+        if (code == BUSY || code == REBUILD || code == SURFACE_LOST) stalled();
+        return switch (code) {
+            case OK -> Readiness.READY;
+            case BUSY -> Readiness.BUSY;
+            case REBUILD -> Readiness.REBUILD;
+            case SURFACE_LOST -> recover() ? Readiness.REBUILD : Readiness.FATAL;
+            case DEVICE_LOST -> throw new IllegalStateException("Vulkan device lost");
+            default -> Readiness.FATAL;
+        };
+    }
+
+    private void stalled() {
+        if (stalledSince == 0) stalledSince = SystemClock.elapsedRealtime();
+    }
+
+    public boolean needsRecheck() { return recheck; }
+
+    public Status present(long id, Geometry g, long packet, BooleanSupplier current) {
+        if (!current.getAsBoolean()) return Status.RETRY;
+        int code = draw(renderer, packet);
+        if (code == BUSY || code == REBUILD || code == SURFACE_LOST) stalled();
+        recheck = code == SUBOPTIMAL && !suboptimal;
+        suboptimal = code == SUBOPTIMAL;
+        return switch (code) {
+            case OK, SUBOPTIMAL -> {
+                recovered = false;
+                stalledSince = 0;
+                yield Status.ACCEPTED;
+            }
+            case BUSY -> Status.RETRY;
+            case REBUILD -> Status.REBUILD;
+            case SURFACE_LOST -> recover() ? Status.REBUILD : Status.FATAL;
+            case DEVICE_LOST -> Status.DEVICE_LOST;
+            default -> Status.FATAL;
+        };
+    }
+
+    private static native long create(Surface surface);
+    private static native int poll(long renderer, int width, int height, int rotation);
+    private static native int draw(long renderer, long packet);
+    private static native void destroy(long renderer);
+}

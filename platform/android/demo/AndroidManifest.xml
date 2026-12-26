@@ -2,6 +2,8 @@
     package="dev.nativebit.lifecycle" android:versionCode="1" android:versionName="1">
     <application android:theme="@android:style/Theme.Material.NoActionBar"
         android:label="NativeBit Lifecycle" android:allowBackup="false">
+        <activity android:name=".VulkanActivity" android:exported="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"/>
         <activity android:name=".LifecycleActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>

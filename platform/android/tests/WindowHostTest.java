@@ -1,6 +1,7 @@
 package dev.nativebit.android;
 
 import dev.nativebit.android.WindowHost.Geometry;
+import dev.nativebit.android.WindowHost.Readiness;
 import dev.nativebit.android.WindowHost.Result;
 import dev.nativebit.android.WindowHost.Status;
 import dev.nativebit.android.WindowHost.Submit;
@@ -13,6 +14,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 import java.util.function.LongConsumer;
 
 public final class WindowHostTest {
@@ -75,7 +78,8 @@ public final class WindowHostTest {
         final List<String> failures = new ArrayList<>();
         final WindowHost host = new WindowHost(loop, this, failures::add);
         final long binding = host.bind();
-        final long surface = host.created(binding, this);
+        final Child child = new Child();
+        final long surface;
         Geometry viewport;
         boolean hidden;
         long generation;
@@ -87,6 +91,48 @@ public final class WindowHostTest {
         long waitMs = -1;
         Runnable layout = () -> {};
         Runnable access = () -> {};
+
+        Probe() { this(false); }
+
+        Probe(boolean useChild) {
+            surface = host.created(binding, useChild ? child : this);
+        }
+
+        private final class Child implements WindowHost.ChildTarget {
+            final Thread ui = Thread.currentThread();
+            Geometry size;
+            Readiness readiness = Readiness.READY;
+            Function<BooleanSupplier, Status> draw = current -> answer;
+
+            public void resize(Geometry geometry) {
+                check(Thread.currentThread() == ui, "Child resized off UI");
+                size = geometry;
+                events.add("resize");
+            }
+
+            public Readiness prepare(Geometry geometry) {
+                check(geometry.equals(size) && geometry.equals(viewport), "Unprepared child size");
+                events.add("prepare");
+                return readiness;
+            }
+
+            public Status present(long id, Geometry geometry, long packet, BooleanSupplier current) {
+                check(id == surface && geometry.equals(viewport) && packet == 42, "Wrong child packet");
+                check(current.getAsBoolean(), "Child entered without a current lease");
+                events.add("child present");
+                return draw.apply(current);
+            }
+
+            public void retire(long id) {
+                check(Thread.currentThread() == ui && id == surface, "Wrong child detach");
+                Probe.this.retire(id);
+            }
+
+            public void release() {
+                check(Thread.currentThread() != ui, "Child released on UI");
+                events.add("release");
+            }
+        }
 
         public void cancel() { events.add("cancel"); }
         public void endIme() { events.add("endIme"); }
@@ -176,6 +222,12 @@ public final class WindowHostTest {
     private static FutureTask<Void> startFrame(Probe p, CountDownLatch entered) {
         p.host.requestFrame(p.binding);
         p.loop.tick();
+        FutureTask<Void> worker = startWorker(p);
+        check(await(entered, 5000), "Runtime did not reach the barrier");
+        return worker;
+    }
+
+    private static FutureTask<Void> startWorker(Probe p) {
         var worker = new FutureTask<Void>(() -> {
             while (!p.loop.runtime.isEmpty()) p.loop.runtime.remove().run();
             return null;
@@ -183,7 +235,6 @@ public final class WindowHostTest {
         Thread thread = new Thread(worker, "WindowHostTest-runtime");
         thread.setDaemon(true);
         thread.start();
-        check(await(entered, 5000), "Runtime did not reach the barrier");
         return worker;
     }
 
@@ -477,6 +528,149 @@ public final class WindowHostTest {
                 "Hidden idle step without a deadline did not stop");
     }
 
+    private static Probe visibleChild() {
+        Probe p = new Probe(true);
+        p.ready();
+        p.frame();
+        p.expect("resize", "viewport", "prepare", "step", "child present");
+        check(p.input(), "Child never opened input");
+        p.events.clear();
+        return p;
+    }
+
+    private enum Stop { BEFORE_ACQUIRE, AFTER_ACQUIRE, AFTER_SUBMIT }
+
+    private static void revokeChild(Stop stop, boolean loseDevice) throws Exception {
+        Probe p = visibleChild();
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch detached = new CountDownLatch(1);
+        p.child.draw = current -> {
+            if (stop != Stop.BEFORE_ACQUIRE) p.events.add("acquire");
+            if (stop == Stop.AFTER_SUBMIT) p.events.add("submit");
+            entered.countDown();
+            check(await(detached, 5000), "UI waited on private present at " + stop);
+            check(!current.getAsBoolean(), "Stale child lease at " + stop);
+            if (stop == Stop.BEFORE_ACQUIRE) return Status.RETRY;
+            // Acquired images still go through submission and private presentation.
+            if (stop == Stop.AFTER_ACQUIRE) p.events.add("submit");
+            p.events.add("finish present");
+            return loseDevice ? Status.DEVICE_LOST : Status.ACCEPTED;
+        };
+        List<String> done = new ArrayList<>();
+        p.host.redraw(p.binding, p.surface, () -> done.add("old"));
+        FutureTask<Void> frame = startFrame(p, entered);
+        long next = 0;
+        try {
+            if (loseDevice) {
+                next = p.host.bind();
+                long surface = p.host.created(next, p);
+                p.host.changed(next, surface, SCREEN);
+                p.host.resume(next);
+                p.host.redraw(next, surface, () -> done.add("new"));
+            } else {
+                p.host.removed(p.binding, p.surface);
+            }
+            check(!p.input() && p.retired.equals(List.of(p.surface))
+                    && !p.events.contains("release"), "Detach must precede worker cleanup");
+            settled(done, "old");
+        } finally {
+            detached.countDown();
+        }
+        frame.get(5, TimeUnit.SECONDS);
+        p.loop.drain();
+        switch (stop) {
+            case BEFORE_ACQUIRE -> p.expect("child present", "retire", "release");
+            case AFTER_ACQUIRE -> p.expect("acquire", "retire", "submit", "finish present", "release");
+            case AFTER_SUBMIT -> p.expect("acquire", "submit", "retire", "finish present", "release");
+        }
+        if (loseDevice) {
+            check(p.submitted == Status.DEVICE_LOST && p.failures.size() == 1,
+                    "Rebinding masked device loss");
+            settled(done, "old", "new");
+            p.host.pause(next);
+            p.host.resume(next);
+            p.loop.drain();
+            if (!p.loop.frames.isEmpty()) p.frame();
+            check(!p.host.acceptsInput(next) && p.presented == 0 && p.failures.size() == 1,
+                    "Device loss did not keep the successor closed");
+        } else {
+            check(p.submitted == Status.RETRY && !p.input() && p.failures.isEmpty(),
+                    "Revoked child accepted at " + stop);
+            settled(done, "old");
+        }
+    }
+
+    private static void childLifetime(boolean workerFault) throws Exception {
+        Probe p = visibleChild();
+        p.host.pause(p.binding);
+        p.loop.drain();
+        check(!p.input(), "Paused child kept input");
+        p.host.resume(p.binding);
+        p.beforeCompletion();
+        check(!p.input(), "Resume authorized input before repaint");
+        p.loop.drain();
+        p.expect("occlude", "viewport", "expose", "step", "child present");
+        check(p.input() && p.retired.isEmpty() && !p.events.contains("release"),
+                "Pause detached the child");
+        if (workerFault) {
+            p.layout = () -> { throw new IllegalStateException("runtime fault"); };
+            p.host.requestFrame(p.binding);
+            p.frame();
+            check(!p.input() && p.failures.size() == 1, "Worker fault went unreported");
+        }
+        p.host.destroy(p.binding, false);
+        p.host.removed(p.binding, p.surface);
+        check(p.retired.equals(List.of(p.surface)) && !p.events.contains("release")
+                && !p.events.contains("shutdown"), "Expected synchronous detach only");
+        startWorker(p).get(5, TimeUnit.SECONDS);
+        p.expect("retire", "release", "shutdown");
+        p.loop.drain();
+        check(p.events.stream().filter("release"::equals).count() == 1, "Duplicate release");
+    }
+
+    private static void busyChild() {
+        Probe p = new Probe(true);
+        p.ready();
+        List<String> done = new ArrayList<>();
+        p.host.redraw(p.binding, p.surface, () -> done.add("redraw"));
+        p.child.readiness = Readiness.BUSY;
+        p.frame();
+        p.expect("prepare");
+        check(!p.events.contains("step") && !p.input() && done.isEmpty()
+                && p.loop.frames.size() == 1, "Busy child consumed work or missed vsync");
+        p.events.clear();
+        p.child.readiness = Readiness.READY;
+        p.beforeCompletion();
+        p.expect("prepare", "expose", "step", "child present");
+        check(!p.input() && done.isEmpty(), "Busy redraw settled before main completion");
+        p.loop.drain();
+        check(p.input(), "Ready child did not recover");
+        settled(done, "redraw");
+    }
+
+    private static void rebuildChild(boolean duringPrepare, boolean redraw) {
+        Probe p = visibleChild();
+        List<String> done = new ArrayList<>();
+        if (duringPrepare) p.child.readiness = Readiness.REBUILD;
+        else p.answer = Status.REBUILD;
+        if (redraw) p.host.redraw(p.binding, p.surface, () -> done.add("redraw"));
+        else p.host.requestFrame(p.binding); // Must force exposure even without a system redraw.
+        p.frame();
+        p.expect("prepare");
+        check(p.events.contains("step") != duringPrepare && !p.input() && p.failures.isEmpty(),
+                "Wrong rebuild handling: " + p.events);
+        check(done.isEmpty(), "Rebuild consumed the redraw");
+        p.events.clear();
+        p.child.readiness = Readiness.READY;
+        p.answer = Status.ACCEPTED;
+        p.beforeCompletion();
+        p.expect("prepare", "expose", "step", "child present");
+        check(!p.input() && done.isEmpty(), "Rebuild accepted before main completion");
+        p.loop.drain();
+        check(p.input(), "Rebuilt child did not reopen input");
+        if (redraw) settled(done, "redraw");
+    }
+
     public static void main(String[] args) throws Exception {
         removeDuringLayout();
         removeDuringAccess();
@@ -493,6 +687,14 @@ public final class WindowHostTest {
         idleWakeup();
         hiddenDispatch();
         hiddenRetryWithoutDeadline();
+        for (Stop stop : Stop.values()) revokeChild(stop, false);
+        revokeChild(Stop.AFTER_SUBMIT, true);
+        childLifetime(false);
+        childLifetime(true);
+        busyChild();
+        rebuildChild(true, false);
+        rebuildChild(false, false);
+        rebuildChild(false, true);
         System.out.println("WindowHostTest passed");
     }
 }

@@ -24,6 +24,55 @@ A1 负责 Activity、Surface、几何、重绘与运行时的交接。验收用�
 4. 无法绘制时收到的系统重绘立即结算。可画时主动发曝光。Accepted 以真实同步提交为前提。Retry、Deferred 和仍欠整帧的 NoWork 保留请求并重新唤醒。Fatal 关闭输入并报告故障。空闲按运行时给出的等待时间唤醒。
 5. 验证覆盖布局阻塞两秒时撤销、已进入访问区时销毁、进入前失效、Activity 交错与最终关闭、输入法改变几何、等大换面、分帧重绘和隐藏时继续派发。受控设备测试直接访问 Surface，避免 SurfaceHolder 自带的锁掩盖竞态。
 
+## A2 Vulkan ownership after design review
+
+1. A direct Canvas target still holds the Face lock during holder access. Vulkan gets a private
+   [Surface](https://developer.android.com/reference/android/view/Surface#Surface(android.view.SurfaceControl))
+   on a child SurfaceControl. Only the UI handles the parent, child size, visibility and detach.
+   No Vulkan call may hold the Face lock. Removal submits a detach transaction before returning.
+   It never waits for SurfaceFlinger or GPU completion.
+2. Check the lease before acquire. Once acquired, finish submission and presentation on the
+   private child even if revoked. Suppress stale acceptance and input. A geometry change can
+   leave one old frame visible until the next full redraw. Track acquire completion separately
+   so a failed submit can retire the entire chain without waiting on an unsent render fence.
+3. Pause revokes input and drawing but keeps the child and its last image. Only removal,
+   replacement or final detach retires the child. Queue release directly on the serial worker
+   after in-flight work and before shutdown, even if the runtime failed.
+
+Poll two frame slots before starting runtime work. Use FIFO, zero-timeout acquire, one render
+semaphore per image and one acquire semaphore per slot. Recheck surface capabilities after
+SUBOPTIMAL and on size or transform changes. Use the actual Vulkan transform for
+[pre-rotation](https://developer.android.com/games/optimize/vulkan-prerotation).
+Queue idle is restricted to Android retirement on the worker. This relies on the Android
+queue release operation and has [no portable WSI guarantee](https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html).
+Require separate physical Adreno and Mali runs for this path. The original probe cannot admit A2.
+
+### Run the Vulkan probe
+
+Build with `python3 -B scripts/build_android_host.py`. Install the same signed
+`_build/android_host/NativeBitLifecycle.apk` on both phones. Use a test device with no
+existing `dev.nativebit.lifecycle` package. Record the installed APK hash, API, page size,
+GPU, commit and device family. Start the probe with
+`adb shell am start -W -n dev.nativebit.lifecycle/.VulkanActivity`. Read
+`adb logcat -b main -s NativeBitVk:I NativeBit:E` and send keys with
+`adb shell input keyevent KEYCODE_L` while the probe has focus.
+
+* P, L, U and V request portrait, landscape and their reverse orientations.
+  Verify actual viewport rotations, final swapchain transforms and screen pixels. Read
+  red and green above blue and yellow. Sample 15% from each edge. The parent SurfaceView does not
+  contain the child pixels. A transform hint can lag the first resize.
+* 1 and 2 hold the worker for 1.5 seconds after acquire or after submit. Press R during
+  the hold. Run five of each. Expect detach before RETRY, release before the next
+  successful frame, and SPACE to report input=true after repaint. Record detach and
+  build times separately. F closes the window.
+* 3 and 7 inject OUT_OF_DATE at acquire and after present. 4 injects SURFACE_LOST.
+  Each must rebuild, expose and present again. 5 injects submit failure and 6 injects
+  DEVICE_LOST. Start a fresh Activity for each terminal test. Verify visible failure,
+  input=false, release and shutdown. Fault commands use a test build define.
+* Uninstall the probe after testing. Keep both the A0.1 evidence check and the A2
+  physical runs mandatory. This APK draws a diagnostic pattern only. DrawShape,
+  SignalHost, text and actual device loss remain outside this check.
+
 ## 验证
 
 按[开发指南](development.md)配置 JDK 21 和 Android 16 工具链，执行 `python3 scripts/build_android_host.py`。它会在 JVM 上运行可控时序测试，再生成单独的调试 APK。测试端用 Canvas 纯色帧验证真实 Surface 的交接，日志中的帧数属于逻辑窗口。

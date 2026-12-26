@@ -327,6 +327,14 @@ test "a link that asks for a download needs a permission of its own" {
     Judge::link("/d/plain?2")
     Judge::link("/d/plain?3")
     j.until("both", () => got.length() == 2)
+    let urls = got.map(d => d.url)
+    let asked = j.asked[1:].to_owned()
+    assert_eq(j.kinds[1:].to_owned(), [Link, Link])
+    assert_eq(asked.length(), 2)
+    for path in ["/d/plain?2", "/d/plain?3"] {
+      assert_true(asked.contains(j.a + path))
+      assert_true(urls.contains(j.a + path))
+    }
     got.each(d => d.cancel())
     got.clear()
     for
@@ -350,6 +358,34 @@ test "a link that asks for a download needs a permission of its own" {
     assert_eq(j.kinds.last(), Some(Link))
     assert_eq(j.asked.last(), Some(j.a + "/d/name?0&1"))
     got[0].cancel()
+  })
+}
+
+///|
+test "a denied download and an allowed link keep their own addresses in one script" {
+  with_files("mixed", (j, folder, got) => {
+    let denied = "/d/NO-mixed"
+    let allowed = "/d/plain?mixed"
+    let script =
+      $|for (const path of ['\{denied}', '\{allowed}']) {
+      #|  const a = document.createElement('a')
+      #|  a.href = path
+      #|  a.download = ''
+      #|  document.body.append(a)
+      #|  a.click()
+      #|}
+    eval_page(script)
+    j.until("mixed", () => got.length() == 1 && j.asked.length() >= 3)
+    let file = got[0]
+    assert_eq(file.url, j.a + allowed)
+    assert_eq(file.state.peek(), Asking)
+    assert_true(file.save(folder + "/allowed"))
+    j.ends(file, Done)
+    assert_eq(page_file(1, folder + "/allowed"), "new")
+    assert_eq(got.length(), 1)
+    assert_eq(j.asked[1:].to_owned(), [j.a + denied, j.a + allowed])
+    assert_eq(j.kinds[1:].to_owned(), [Link, Link])
+    assert_eq(j.page.state().url, j.a + "/base")
   })
 }
 

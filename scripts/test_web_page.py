@@ -267,6 +267,8 @@ def main():
                 check=True,
             )
             asked = hits[last:]
+            for path in ("/d/plain?2", "/d/plain?3", "/d/plain?mixed"):
+                assert asked.count(path) == 1, asked
             scripts = len(hits)
             subprocess.run(
                 ["moon", "test", "--target", "native", "-v",

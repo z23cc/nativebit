@@ -190,3 +190,17 @@ npm ci --prefix bench/webkit --ignore-scripts --no-audit --no-fund
 PLAYWRIGHT_SKIP_BROWSER_GC=1 node bench/webkit/node_modules/playwright-core/cli.js install webkit
 python3 -B scripts/test_web_page.py --mac --pinned-webkit
 ```
+
+### 定位 macOS 上的导航停顿
+
+在应用调用 `load()` 的同一轮，旧页面仍可能发起跳转。一次应用请求可能对应多次 WebKit 发送。只有带有同一个 `WKNavigation` 标识的开始、提交或失败回调才能直接归到那次发送。策略询问中的地址相同，不能证明它属于最新一次发送。加载开始后，静默本身不能触发补发。已收到取消或需要替换请求的情况按上面的规则处理。
+
+用 `NB_PAGE_TRACE=1 python3 -B scripts/test_web_page.py --mac --state-only` 查看时序。页面状态组失败时，脚本也会自动输出回环连接记录，并单独运行一个不链接 NativeBit 的 `WKWebView` 对照。对照在同一轮安排跨站加载和 `location.hash='z'`，不做补发。它只提供定位线索，不会抵消原用例的失败。完整的 `--mac` 检查会继续运行下载验收。
+
+离屏用例默认在失败或单段耗时超过 1 秒时输出 `PAGE` 记录。1 秒只决定是否输出日志。原来的 5 秒断言仍从脚本提交后算到加载结束，`PAGE` 的 `elapsed_ns` 则包含整段操作和后续核对。分析时将事件偏移加到 `begin_ns` 上，再和 `NAV server` 的单调时钟纳秒值对照。CI 打印日志的时间不能用于计算网络耗时。
+
+同一次应用请求用 `load` 标识，每次发送返回的导航对象用 `nav` 标识，`q` 配对策略询问和答复。`pending` 只记录回调发生时应用正在等的导航。值为 0 表示该字段没有标识。若 `dropped` 非零，末尾事件没有完整记录。
+
+- 先看应用发出命令、真正发送、策略答复和主线程处理事件之间的间隔。
+- 再看 `NAV server` 中各条连接的接入、TLS 握手和 `GET:/next`，与宿主的证书质询、导航开始和提交时间对照。网络进程和应用进程各自报告事件，GET 可能先于应用收到开始回调。
+- 只有握手、没有 GET 的连接可能是预连接。没有第二个 GET 也不能排除请求在发送到服务器前就被取消。不要把端口或日志相邻顺序当作导航标识。

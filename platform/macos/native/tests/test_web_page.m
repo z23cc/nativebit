@@ -6,6 +6,7 @@
 #include <mach/mach.h>
 #include <signal.h>
 #include <sys/stat.h>
+#import "page_trace.h"
 
 static WKWebView *probe;
 static int launches;
@@ -25,6 +26,7 @@ static pid_t process;
 
 static void challenge(id self, SEL sel, WKWebView *web, NSURLAuthenticationChallenge *c,
                       void (^done)(NSURLSessionAuthChallengeDisposition, NSURLCredential *)) {
+  if (self == trace.page) recordPage("challenge", nil, 0, 0);
   if (web != probe && getenv("NB_PAGE_SEEDS"))
     [web.configuration.userContentController addScriptMessageHandler:[PageGesture new] name:@"gesture"];
   probe = web;
@@ -49,6 +51,7 @@ static void (*commit)(id, SEL, WKWebView *, WKNavigation *);
 static int commits, falseAddresses;
 static int strays; // Commits next to a request that is not theirs.
 static void didCommit(id self, SEL sel, WKWebView *web, WKNavigation *nav) {
+  if (self == trace.page) recordPage("commit", nav, 0, 0);
   checkWebKit(web);
   if (nav != [self valueForKeyPath:@"pending.navigation"]) strays++;
   commit(self, sel, web, nav);
@@ -67,6 +70,7 @@ static void didCommit(id self, SEL sel, WKWebView *web, WKNavigation *nav) {
 static void (*respond)(id, SEL, WKWebView *, WKNavigationResponse *, id);
 static NSString *held;
 static void didRespond(id self, SEL sel, WKWebView *web, WKNavigationResponse *r, id done) {
+  if (self == trace.page) recordPage("response", nil, 0, r.forMainFrame);
   respond(self, sel, web, r, done);
   if ([r.response.URL.query hasPrefix:@"hold="]) held = [r.response.URL.query copy];
 }
@@ -91,6 +95,7 @@ int32_t nb_page_test_port(void) {
 }
 void nb_page_eval(const uint16_t *text, int count) {
   @autoreleasepool {
+    if (trace.begin) recordPage("script", nil, 0, 0);
     [probe evaluateJavaScript:[NSString stringWithCharacters:text length:count] completionHandler:nil];
   }
 }

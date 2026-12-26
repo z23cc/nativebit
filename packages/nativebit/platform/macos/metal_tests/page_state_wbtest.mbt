@@ -9,7 +9,22 @@ extern "C" fn page_seed() -> Int32 = "nb_page_seed"
 extern "C" fn page_location(out : FixedArray[UInt16], cap : Int32) -> Int32 = "nb_page_location"
 
 ///|
+extern "C" fn page_trace_begin(
+  script : Int32,
+  turns : Int32,
+  command : Int32,
+  part : Int32,
+) -> Unit = "nb_page_trace_begin"
+
+///|
+extern "C" fn page_trace_poll(start : UInt64) -> Unit = "nb_page_trace_poll"
+
+///|
+extern "C" fn page_trace_close(passed : Bool) -> Unit = "nb_page_trace_close"
+
+///|
 priv struct Judge {
+  trace : Bool
   page : @signal.WebPage
   a : String
   b : String
@@ -22,7 +37,11 @@ priv struct Judge {
 fn Judge::pump(j : Judge, ms : Int32) -> Unit raise {
   let end = @macos_host.host_now_ns() + ms.to_uint64() * 1000000UL
   while @macos_host.host_now_ns() < end {
+    let start = if j.trace { @macos_host.host_now_ns() } else { 0UL }
     let batch = j.ctx.poll_dispatch(wait_ms=4)
+    if j.trace {
+      page_trace_poll(start)
+    }
     j.ctx.ack_barrier(batch.max_barrier_serial)
   }
 }
@@ -72,6 +91,7 @@ fn Judge::go(j : Judge, address : String) -> Unit raise {
 ///|
 fn judge(
   body : (Judge) -> Unit raise,
+  trace~ : Bool = false,
   messages~ : Bool = true,
   scripts~ : Bool = true,
   swipe~ : Bool = false,
@@ -120,9 +140,12 @@ fn judge(
   |> ignore
   let false_before = nb_page_probe(9)
   let commits = nb_page_probe(10)
-  body({ page, a, b, asked, kinds, ctx, })
+  let mut passed = false
+  defer (if trace { page_trace_close(passed) })
+  body({ page, a, b, asked, kinds, ctx, trace, })
   assert_true(nb_page_probe(10) > commits)
   assert_eq(nb_page_probe(9), false_before)
+  passed = true
 }
 
 ///|
@@ -321,12 +344,15 @@ test "a load() that is stopped does not start later" {
 test "a refused link does not end a request that has not started" {
   let link = "{const a=document.createElement('a');a.href='/NO';document.body.append(a);a.click()}"
   let download = "{const a=document.createElement('a');a.href='/file';a.download='f';document.body.append(a);a.click()}"
-  for script in [link, download, "location.hash='z'"] {
-    judge(j => {
+  for script_id, script in [link, download, "location.hash='z'"] {
+    judge(trace=true, j => {
       for turns in 0..<3 {
-        for command in ["load", "back", "reload"] {
+        for command_id, command in ["load", "back", "reload"] {
+          page_trace_begin(script_id, turns, command_id, 0)
           j.go(j.b + "/first")
+          page_trace_begin(script_id, turns, command_id, 1)
           j.go(j.a + "/state/start")
+          page_trace_begin(script_id, turns, command_id, 2)
           let asked = j.asked.length()
           let (sent, end) = match command {
             "load" => (j.page.load(j.b + "/next"), j.b + "/next")

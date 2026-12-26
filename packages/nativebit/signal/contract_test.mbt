@@ -601,7 +601,7 @@ test "a screen reader that asks inside submit hears nothing of a frame that may 
 /// the change is drawn by the next one, and a screen reader hears nothing new in between.
 fn check_change_in_submit(
   change : (@signal.SceneDriver, @signal.NodeHandle, @signal.NodeHandle) -> Unit,
-  command~ : UInt32 = 42U,
+  next_command~ : UInt32 = 42U,
 ) -> Unit raise {
   // Once through the extension that turns and fades nodes, and once without.
   for extended in [false, true] {
@@ -634,7 +634,7 @@ fn check_change_in_submit(
     let ax = driver.encode_ax_packet_v7(1U)
     assert_true(ax is None || ax == spoken)
     driver.push_key(@signal.KeyInput::chord(@engine.mod_ctrl, 'k')) |> ignore
-    assert_eq(driver.take_actions(), [Command(command, 3, 7)])
+    assert_eq(driver.take_actions(), [Command(42U, 3, 7)])
     lclick_at(driver, 5.0, 5.0)
     assert_eq(clicks.val, 1)
     // The change was made late, not lost.
@@ -643,14 +643,16 @@ fn check_change_in_submit(
     assert_true(driver.encode_ax_packet_v7(1U) is Some(_))
     assert_eq(heard(faults), [])
     assert_false(driver.needs_frame())
+    driver.push_key(@signal.KeyInput::chord(@engine.mod_ctrl, 'k')) |> ignore
+    assert_eq(driver.take_actions(), [Command(next_command, 3, 7)])
   }
 }
 
 ///|
 test "a tree changed inside submit is drawn by the next frame" {
   check_change_in_submit((_, _, text) => text.bind_text(() => "Delete"))
-  // A key that submit itself gave another command runs that one.
-  check_change_in_submit(command=99U, (_, root, _) => {
+  // The new command takes effect with the frame that shows the change.
+  check_change_in_submit(next_command=99U, (_, root, _) => {
     let chord = @engine.chord_char(@engine.mod_ctrl, 'k')
     root.bind_keymap(() => ([chord], [99U]), action=(3, 7)) |> ignore
   })

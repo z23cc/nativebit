@@ -24,6 +24,7 @@ test "A3 single-point update on 1000 text nodes" {
       overflow: Clip,
     })
     .unwrap()
+  let mounted = driver.scene().live_node_count()
   let cells = Array(capacity=Nodes)
   for i in 0..<Nodes {
     let cell = scope.signal(i)
@@ -51,7 +52,7 @@ test "A3 single-point update on 1000 text nodes" {
       frames.push(dt)
     }
   }
-  assert_eq(driver.scene().live_node_count(), Nodes + 1)
+  assert_eq(driver.scene().live_node_count(), mounted + Nodes)
   let propagation = []
   for i in 0..<(Warmup + Samples) {
     let start = @bench.monotonic_clock_start()

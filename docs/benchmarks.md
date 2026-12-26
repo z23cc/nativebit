@@ -95,6 +95,20 @@ moon bench --target native --release packages/nativebit/engine/frame_bench_test.
 
 The fourth case includes both reconciliation and layout. It alternates two prebuilt trees of 128 keyed rows, each with an empty child, shifting the key range by one. On an M5 Max with MoonBit 0.1.20261207, the median of five native Release run means was 39.28 µs at `c6e9224` and 24.99 µs at `00df894` with the same benchmark file. This synthetic case excludes text shaping, drawing and presentation.
 
+## One visible text update
+
+Run `python3 -B bench/compare_root_frames.py` from a checkout with commit
+`9263c3bd7` available locally. The script puts the same [benchmark](../tests/microbench/root_frame_bench_test.mbt)
+in an archive of that revision and the current workspace, then alternates the
+two builds for five rounds with the same MoonBit toolchain and wasm-gc release settings.
+
+Each frame updates the third text cell in row 11 of the first column. The tree
+has 100 columns, 20 rows per column and four fixed-size text cells per row.
+Timing starts at the signal write and includes acceptance by the in-memory host.
+The benchmark verifies one accepted frame per update. It excludes native drawing.
+The ordinary frame must take at most twice the median of the five baseline run
+means. The script reports the same measurement with `WorkbenchExt` installed separately.
+
 ## Web size budgets
 
 Release measurements of 25 December 2026, with every component of the [parity table](parity.md) merged, cover two Web builds. The [preview](../examples/web_preview/) tracks dead code elimination. The [workbench](../apps/web_workbench/) includes the browser host, text input and accessibility.

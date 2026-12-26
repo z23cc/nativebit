@@ -278,6 +278,46 @@ test "R1S66: an external batch opening a modal blocks the very next click and wh
 }
 
 ///|
+test "a wheel over a row rebuilt since the last frame scrolls, and a modal still blocks it" {
+  let (d, main) = layered()
+  let scope = d.root_scope()
+  let scroller = @signal.NodeHandle::box(scope, d.scene(), 0x20UL, layout={
+    ..@engine.LayoutStyle::default().with_w(Pt(200.0)).with_h(Pt(100.0)),
+    overflow: Clip,
+  })
+  assert_true(main.append(scroller))
+  let row = (key : UInt64) => {
+    let s = scope.child()
+    let btn = lbtn(d, s, scroller, key, 10)
+    btn.write_layout(
+      @engine.LayoutStyle::default()
+      .with_w(Pt(180.0))
+      .with_h(Pt(400.0))
+      .with_min_h(Pt(400.0)),
+    )
+    |> ignore
+    s
+  }
+  let first = row(0x21UL)
+  let open = scope.signal(false)
+  popover(d, 0xC00UL, open, [], modal=true, (s, m) => {
+    lbtn(d, s, m, 0xC01UL, 50) |> ignore
+  })
+  assert_true(lframe(d) is Staged(_))
+  first.dispose()
+  let second = row(0x22UL)
+  assert_true(d.push_scroll(20.0, 20.0, 0.0, 30.0))
+  assert_true(lframe(d) is Staged(_))
+  assert_eq(d.scene().scroll_offset(scroller.id()), Some((0.0, 30.0)))
+  second.dispose()
+  row(0x23UL) |> ignore
+  open.set(true)
+  assert_false(d.push_scroll(20.0, 20.0, 0.0, 30.0))
+  assert_true(lframe(d) is Staged(_))
+  assert_eq(d.scene().scroll_offset(scroller.id()), Some((0.0, 30.0)))
+}
+
+///|
 test "R1S80: with the pointer resting on main, an open modal settles to Unchanged and stops waking" {
   let f = modal_fixture()
   let d = f.d

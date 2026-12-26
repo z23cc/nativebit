@@ -246,6 +246,70 @@ test "a memo returning a constant still accounts for writes during validation" {
 }
 
 ///|
+test "a constant memo writing its own source stops and hears the next input" {
+  let graph = @signal.Graph::new()
+  let scope = @signal.Scope::root(graph)
+  let faults = []
+  graph.on_fault(Some(f => faults.push(f.code)))
+  let x = scope.signal(0)
+  let constant = scope.memo(() => {
+    let n = x.get()
+    if n > 0 && n < 5000 {
+      x.set(n + 1)
+    }
+    0
+  })
+  let mut runs = 0
+  scope.effect(() => {
+    constant.get() |> ignore
+    runs += 1
+  })
+  x.set(1)
+  graph.flush() |> ignore
+  assert_true(x.peek() < 5000)
+  assert_eq(faults, [EffectNeverEnds])
+  assert_eq(graph.pending_effects(), 0)
+  let stopped = runs
+  x.set(-1)
+  graph.flush() |> ignore
+  assert_eq(runs, stopped + 1)
+  assert_eq(graph.pending_effects(), 0)
+  assert_eq(faults, [EffectNeverEnds])
+}
+
+///|
+test "two writes by a memo settle without rerunning its reader for equal values" {
+  let graph = @signal.Graph::new()
+  let scope = @signal.Scope::root(graph)
+  let faults = []
+  graph.on_fault(Some(f => faults.push(f.code)))
+  let x = scope.signal(0)
+  let memo = scope.memo(() => {
+    let n = x.get()
+    if n == 1 || n == 2 {
+      x.set(n + 1)
+    }
+    if n < 0 {
+      n
+    } else {
+      0
+    }
+  })
+  let seen = []
+  scope.effect(() => seen.push(memo.get()))
+  x.set(1)
+  graph.flush() |> ignore
+  assert_eq(x.peek(), 3)
+  assert_eq(seen, [0])
+  assert_eq(graph.pending_effects(), 0)
+  x.set(-1)
+  graph.flush() |> ignore
+  assert_eq(seen, [0, -1])
+  assert_eq(graph.pending_effects(), 0)
+  assert_eq(faults, [])
+}
+
+///|
 test "writing before reading a memo of the same signal still counts as feedback" {
   let (driver, root, _, _) = contract_window()
   let faults = driver.record_faults()

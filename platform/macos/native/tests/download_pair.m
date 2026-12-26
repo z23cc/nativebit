@@ -1,6 +1,7 @@
-// Standalone control for a failed same-frame test. No NativeBit code is linked.
+// Standalone control for the same-frame test. No NativeBit code is linked.
 #import <AppKit/AppKit.h>
 #import <WebKit/WebKit.h>
+#import "check_webkit.h"
 
 typedef void (^Decision)(WKNavigationActionPolicy);
 
@@ -12,6 +13,7 @@ typedef void (^Decision)(WKNavigationActionPolicy);
 
 @implementation Pair
 - (void)webView:(WKWebView *)web didFinishNavigation:(WKNavigation *)nav {
+  checkWebKit(web);
   for (NSString *key in @[@"control-2", @"control-3"]) {
     NSString *js = [NSString stringWithFormat:
       @"{const a=document.createElement('a');a.href='/d/plain?%@';"

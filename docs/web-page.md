@@ -132,6 +132,7 @@ let page = @signal.WebPage::new(
 - 每个页面最多同时有 4 个下载，还没答复的也算在内。用不到的文件请调用 `cancel()`，否则会一直占着名额。
 - 在尚未包含[下载策略修复](https://github.com/WebKit/WebKit/commit/f3f75e999f1d)的 macOS WebKit 上，同一框架的新请求可能取消前一个待答复的下载。连续触发两个 `download` 链接时，`allow` 可能收到两次询问，`on_download` 却只收到第二个文件。能控制网页时，可等第一个文件交给应用后再触发下一个链接，两个文件仍可同时保存。跨框架并发下载不受这一限制。
 - macOS 验收要求同一框架连续点击后两个文件都交给应用并保存成功，每个地址只请求一次。跨框架并发也必须交付两个文件。WebKit 版本号仅用于诊断。若同框架验收失败，测试脚本会另用原生 `WKWebView` 对照，结果不改变验收结论。
+- CI 分别在系统 WebKit 和锁定的 WebKit 上执行相同的严格验收，两者都要通过。后者使用 Playwright 提供的 WebKit.framework，和系统发布版可能有差异。框架只在测试进程中切换，发布的应用始终使用系统 WebKit。
 - `cancel()` 或关闭页面时，文件若已放到正式位置就会保留，状态是 `Done`。
 - macOS 和 Windows 保存的文件带有系统的“来自互联网”标记。macOS 同时记下来源地址，私密会话也一样。Windows 的标记由 WebView2 写入，私密会话不记来源地址。不支持这种标记的磁盘上照常保存，但没有标记。
 
@@ -179,3 +180,11 @@ pub fn loaded(key : Int, generation : Int) -> Unit {
 - 浏览器按来源隔离，不能用来源区分同一站点的不同路径，所以没有按来源放宽权限的消息通道。
 
 用 `python3 -B scripts/test_web_page.py` 运行本地 HTTPS 和内联文档测试，macOS 加 `--mac` 检查离屏 WKWebView。这些测试只连接回环地址。Windows 的配对测试仅在 GitHub 托管的临时运行器上执行，必要时在测试期间信任当次生成的回环叶证书，结束后按指纹删除并检查。用 `python3 -B scripts/test_web_page.py --state-only --seed 1 --seeds 200` 重放离屏导航测试。每个种子有六步，每步在事件处理后核对页面实际地址与 `state().url`。
+
+在已安装浏览器测试依赖的 Mac 上，可单独复现锁定版本的检查。运行时缺失、实际加载路径不匹配或原生对照未派发两份下载都会使检查失败。
+
+```sh
+npm ci --prefix bench/webkit --ignore-scripts --no-audit --no-fund
+PLAYWRIGHT_SKIP_BROWSER_GC=1 node bench/webkit/node_modules/playwright-core/cli.js install webkit
+python3 -B scripts/test_web_page.py --mac --pinned-webkit
+```

@@ -1,6 +1,7 @@
 // Linked only into metal_tests. Trust the ephemeral loopback certificate only there.
 #import <AppKit/AppKit.h>
 #import <WebKit/WebKit.h>
+#import "check_webkit.h"
 #import <objc/runtime.h>
 #include <mach/mach.h>
 #include <signal.h>
@@ -48,6 +49,7 @@ static void (*commit)(id, SEL, WKWebView *, WKNavigation *);
 static int commits, falseAddresses;
 static int strays; // Commits next to a request that is not theirs.
 static void didCommit(id self, SEL sel, WKWebView *web, WKNavigation *nav) {
+  checkWebKit(web);
   if (nav != [self valueForKeyPath:@"pending.navigation"]) strays++;
   commit(self, sel, web, nav);
   commits++;

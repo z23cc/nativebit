@@ -159,8 +159,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 raise
 
 
-def download_control(port, tmp):
-    """Compare the failed pair with the same system WebKit outside NativeBit."""
+def native_environment(pinned):
+    env = os.environ.copy()
+    for key in ("DYLD_FRAMEWORK_PATH", "DYLD_LIBRARY_PATH", "NB_TEST_WEBKIT_ROOT"):
+        env.pop(key, None)
+    if pinned:
+        script = "require('./bench/webkit/node_modules/playwright-core').webkit.executablePath()"
+        launcher = subprocess.check_output(["node", "-p", script], text=True, cwd=ROOT).strip()
+        root = pathlib.Path(launcher).resolve(strict=True).parent
+        if root.name != "webkit-2413" or not (root / "WebKit.framework/WebKit").is_file():
+            raise RuntimeError(f"Expected the pinned WebKit 2413 framework in {root}")
+        env.update(DYLD_FRAMEWORK_PATH=str(root), DYLD_LIBRARY_PATH=str(root), NB_TEST_WEBKIT_ROOT=str(root))
+    return env
+
+
+def download_control(port, tmp, env):
+    """Compare the pair with the same WebKit outside NativeBit."""
     binary = pathlib.Path(tmp) / "download_pair"
     subprocess.run(
         ["xcrun", "clang", "-fobjc-arc", "-framework", "AppKit", "-framework", "WebKit",
@@ -168,7 +182,7 @@ def download_control(port, tmp):
         check=True, timeout=30,
     )
     start = len(hits)
-    run = subprocess.run([binary, str(port)], stdout=subprocess.PIPE, text=True, timeout=15)
+    run = subprocess.run([binary, str(port)], env=env, stdout=subprocess.PIPE, text=True, timeout=15)
     print(run.stdout, flush=True)
     run.check_returncode()
 
@@ -189,13 +203,13 @@ def download_control(port, tmp):
     return "inconclusive"
 
 
-def check_download_pair(port, folder, tmp):
+def check_download_pair(port, folder, tmp, env):
     start = len(hits)
     try:
         subprocess.run(
             ["moon", "test", "--target", "native", "-v",
              "packages/nativebit/platform/macos/metal_tests/page_pair_wbtest.mbt"],
-            env={**os.environ, "NB_PAGE_TEST_PORT": str(port), "NB_PAGE_FOLDER": str(folder)},
+            env={**env, "NB_PAGE_TEST_PORT": str(port), "NB_PAGE_FOLDER": str(folder)},
             check=True,
         )
         requests = hits[start:]
@@ -207,7 +221,7 @@ def check_download_pair(port, folder, tmp):
     except (subprocess.CalledProcessError, AssertionError, OSError):
         print("Failed same-frame requests", hits[start:], flush=True)
         try:
-            print("WKWebView control", download_control(port, tmp), flush=True)
+            print("WKWebView control", download_control(port, tmp, env), flush=True)
         except (OSError, UnicodeError, subprocess.SubprocessError) as error:
             print("WKWebView control inconclusive", error, flush=True)
         raise
@@ -216,10 +230,13 @@ def check_download_pair(port, folder, tmp):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--mac", action="store_true")
+    parser.add_argument("--pinned-webkit", action="store_true", help="Run WKWebView with the locked test framework")
     parser.add_argument("--state-only", action="store_true")
     parser.add_argument("--seeds", type=int, default=4)
     parser.add_argument("--seed", type=int, default=1)
     args = parser.parse_args()
+    if args.pinned_webkit and not args.mac:
+        parser.error("--pinned-webkit requires --mac")
     with (
         tempfile.TemporaryDirectory() as tmp,
         LocalServer(Handler) as remote,
@@ -256,6 +273,11 @@ def main():
             threading.Thread(target=server.serve_forever, daemon=True).start()
         base = f"https://127.0.0.1:{remote.server_port}"
         if args.mac or args.state_only:
+            native = native_environment(args.pinned_webkit)
+            if args.pinned_webkit:
+                result = download_control(remote.server_port, tmp, native)
+                if result != "both dispatched":
+                    raise RuntimeError(f"Pinned WKWebView control: {result}")
             subprocess.run(["bash", "scripts/build_macos_host.sh"], check=True)
             # moon does not see a new host library, and would run the old program again.
             for old in (ROOT / "_build/native").rglob("metal_tests*.exe"):
@@ -263,7 +285,7 @@ def main():
             subprocess.run(
                 ["moon", "test", "--target", "native", "-v",
                  "packages/nativebit/platform/macos/metal_tests/page_state_wbtest.mbt"],
-                env={**os.environ, "NB_PAGE_TEST_PORT": str(remote.server_port),
+                env={**native, "NB_PAGE_TEST_PORT": str(remote.server_port),
                      "NB_PAGE_RELEASE": f"http://127.0.0.1:{local.server_port}/release",
                      "NB_PAGE_SEEDS": str(args.seeds), "NB_PAGE_SEED": str(args.seed)},
                 check=True,
@@ -306,7 +328,7 @@ def main():
                     "native",
                     "packages/nativebit/platform/macos/metal_tests/remote_page_wbtest.mbt",
                 ],
-                env={**os.environ, "NB_PAGE_TEST_PORT": str(remote.server_port)},
+                env={**native, "NB_PAGE_TEST_PORT": str(remote.server_port)},
                 check=True,
             )
             last = len(hits)
@@ -315,7 +337,7 @@ def main():
             subprocess.run(
                 ["moon", "test", "--target", "native", "-v",
                  "packages/nativebit/platform/macos/metal_tests/page_files_wbtest.mbt"],
-                env={**os.environ, "NB_PAGE_TEST_PORT": str(remote.server_port),
+                env={**native, "NB_PAGE_TEST_PORT": str(remote.server_port),
                      "NB_PAGE_FOLDER": str(folder),
                      "NB_PAGE_RELEASE": f"http://127.0.0.1:{local.server_port}/release"},
                 check=True,
@@ -328,7 +350,7 @@ def main():
             subprocess.run(
                 ["moon", "test", "--target", "native", "-v",
                  "packages/nativebit/platform/macos/metal_tests/page_script_wbtest.mbt"],
-                env={**os.environ, "NB_PAGE_TEST_PORT": str(remote.server_port),
+                env={**native, "NB_PAGE_TEST_PORT": str(remote.server_port),
                      "NB_PAGE_RELEASE": f"http://127.0.0.1:{local.server_port}/release"},
                 check=True,
             )
@@ -342,7 +364,7 @@ def main():
         assert not any(x.startswith(("/leak", "/popup")) for x in hits), hits
         assert not any(x.startswith("/beacon/") and x.endswith("?web") for x in hits), hits
         if args.mac:
-            check_download_pair(remote.server_port, folder, tmp)
+            check_download_pair(remote.server_port, folder, tmp, native)
 
 
 if __name__ == "__main__":

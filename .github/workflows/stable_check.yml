@@ -521,8 +521,21 @@ jobs:
       - name: Draw SVG images in Chromium and WebKit
         run: node bench/web/verify_svg_images.mjs
 
-      - name: Check sandboxed pages and offscreen WKWebView on loopback
-        run: python3 -B scripts/test_web_page.py --mac
+      - name: Install the pinned WKWebView test framework
+        run: |
+          npm ci --prefix bench/webkit --ignore-scripts --no-audit --no-fund
+          PLAYWRIGHT_SKIP_BROWSER_GC=1 node bench/webkit/node_modules/playwright-core/cli.js install webkit
+
+      - name: Check sandboxed pages and offscreen WKWebView on both runtimes
+        run: |
+          status=0
+          echo "::group::System WKWebView"
+          python3 -B scripts/test_web_page.py --mac || status=1
+          echo "::endgroup::"
+          echo "::group::Pinned WKWebView"
+          python3 -B scripts/test_web_page.py --mac --pinned-webkit || status=1
+          echo "::endgroup::"
+          exit "$status"
 
       - name: Upload tested Web workbench for Safari acceptance
         uses: actions/upload-artifact@v4

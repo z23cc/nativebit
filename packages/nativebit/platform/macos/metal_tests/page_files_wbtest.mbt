@@ -323,37 +323,6 @@ test "a link that asks for a download needs a permission of its own" {
     let file = next([("/d/hop?1", Link), ("/d/name?0&1", Redirect)])
     assert_eq(file.url, j.a + "/d/name?0&1")
     file.cancel()
-    // Before WebKit f3f75e999f1d, one frame could replace its pending policy listener.
-    let build = page_file(7, "")
-    let single = build.has_prefix("21625.")
-    println("Same-frame download test on WebKit \{build}")
-    Judge::link("/d/plain?2", name="first.txt")
-    Judge::link("/d/plain?3", name="last.txt")
-    let first = j.a + "/d/plain?2"
-    let last = j.a + "/d/plain?3"
-    j.until("same frame", () => {
-      got.length() == 2 || (single && got.any(d => d.url == last))
-    })
-    let asked = j.asked[1:].to_owned()
-    assert_eq(j.kinds[1:].to_owned(), [Link, Link])
-    assert_eq(asked.length(), 2)
-    assert_true(asked.contains(first))
-    assert_true(asked.contains(last))
-    let offers = got.map(d => (d.url, d.name))
-    assert_true(offers.contains((last, "last.txt")))
-    if !single || offers.length() != 1 {
-      assert_true(offers.contains((first, "first.txt")))
-    }
-    for file in got {
-      assert_eq(file.state.peek(), Asking)
-      assert_true(file.save(folder + "/" + file.name))
-    }
-    for file in got {
-      j.ends(file, Done)
-      assert_eq(page_file(1, folder + "/" + file.name), "new")
-    }
-    assert_eq(got.length(), offers.length())
-    got.clear()
     for
       (path, error) in [
         ("/d/NO-link", @signal.WebError::Denied),

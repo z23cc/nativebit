@@ -159,6 +159,60 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 raise
 
 
+def download_control(port, tmp):
+    """Compare the failed pair with the same system WebKit outside NativeBit."""
+    binary = pathlib.Path(tmp) / "download_pair"
+    subprocess.run(
+        ["xcrun", "clang", "-fobjc-arc", "-framework", "AppKit", "-framework", "WebKit",
+         "platform/macos/native/tests/download_pair.m", "-o", binary],
+        check=True, timeout=30,
+    )
+    start = len(hits)
+    run = subprocess.run([binary, str(port)], stdout=subprocess.PIPE, text=True, timeout=15)
+    print(run.stdout, flush=True)
+    run.check_returncode()
+
+    def events(prefix):
+        return [line.removeprefix(prefix) for line in run.stdout.splitlines() if line.startswith(prefix)]
+
+    policies = events("policy ")
+    paths = [path for path in hits[start:] if path.startswith("/d/plain?control-")]
+    print("Control requests", paths, flush=True)
+    downloads = sorted(events("download "))
+    responses = sorted(events("response "))
+    requests = sorted(path.partition("?")[2] for path in paths)
+    if policies == ["control-2", "control-3"] and downloads == responses == requests:
+        if downloads == policies:
+            return "both dispatched"
+        if downloads == ["control-3"]:
+            return "only the last dispatched"
+    return "inconclusive"
+
+
+def check_download_pair(port, folder, tmp):
+    start = len(hits)
+    try:
+        subprocess.run(
+            ["moon", "test", "--target", "native", "-v",
+             "packages/nativebit/platform/macos/metal_tests/page_pair_wbtest.mbt"],
+            env={**os.environ, "NB_PAGE_TEST_PORT": str(port), "NB_PAGE_FOLDER": str(folder)},
+            check=True,
+        )
+        requests = hits[start:]
+        if any(requests.count(path) != 1 for path in ("/d/plain?2", "/d/plain?3")):
+            raise AssertionError(requests)
+        for name in ("first.txt", "last.txt"):
+            if (folder / "pair" / name).read_bytes() != b"new":
+                raise AssertionError(name)
+    except (subprocess.CalledProcessError, AssertionError, OSError):
+        print("Failed same-frame requests", hits[start:], flush=True)
+        try:
+            print("WKWebView control", download_control(port, tmp), flush=True)
+        except (OSError, UnicodeError, subprocess.SubprocessError) as error:
+            print("WKWebView control inconclusive", error, flush=True)
+        raise
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--mac", action="store_true")
@@ -267,11 +321,7 @@ def main():
                 check=True,
             )
             asked = hits[last:]
-            # The first same-frame link can be superseded on older WebKit.
-            # Every offered download must match exactly one request and saved file.
-            assert asked.count("/d/plain?2") == int((folder / "links/first.txt").is_file()), asked
-            for path in ("/d/plain?3", "/d/plain?mixed"):
-                assert asked.count(path) == 1, asked
+            assert asked.count("/d/plain?mixed") == 1, asked
             for path in ("/d/plain?parent", "/d/plain?child"):
                 assert asked.count(path) == 1, asked
             scripts = len(hits)
@@ -291,6 +341,8 @@ def main():
             ), seen
         assert not any(x.startswith(("/leak", "/popup")) for x in hits), hits
         assert not any(x.startswith("/beacon/") and x.endswith("?web") for x in hits), hits
+        if args.mac:
+            check_download_pair(remote.server_port, folder, tmp)
 
 
 if __name__ == "__main__":

@@ -35,7 +35,7 @@ test "a wheel handler hears modifiers, yields a plain wheel to a scroller inside
 }
 
 ///|
-test "a wheel behind a frame in flight keeps its modifiers" {
+test "a wheel queued during submit keeps its modifiers" {
   let f = zoom_fx(() => (1.0, 0.0, 0.0))
   let heard = []
   f.driver.on_wheel(f.page, e => {
@@ -45,19 +45,14 @@ test "a wheel behind a frame in flight keeps its modifiers" {
   |> ignore
   f.frame()
   f.driver.scene().mark_dirty(@engine.dirty_paint)
-  let out = f.driver.begin_frame_ext(
-    480.0,
-    320.0,
-    1.0,
-    @nb.Color::rgb(0, 0, 0),
-    f.shaper,
-  )
-  assert_true(out is Staged(_))
-  assert_false(
-    f.driver.push_scroll(50.0, 40.0, 0.0, 5.0, mods=@engine.mod_meta),
-  )
-  assert_true(heard.is_empty())
-  f.driver.on_submit_result_ext(Accepted)
+  let out = f.driver.frame_ext(f.shaper, viewport_w=480, viewport_h=320, submit=_ => {
+    try! assert_false(
+      f.driver.push_scroll(50.0, 40.0, 0.0, 5.0, mods=@engine.mod_meta),
+    )
+    try! assert_true(heard.is_empty())
+    Accepted
+  })
+  assert_true(out is Staged(Accepted))
   assert_eq(heard, [@engine.mod_meta])
 }
 

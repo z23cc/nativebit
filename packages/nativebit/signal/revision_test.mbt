@@ -1,7 +1,5 @@
 ///|
-/// Regressions for the review round: the committed-state class, the write-gate
-/// class, the disposed-object class, and the per-frame cost of a frame that
-/// changes nothing.
+/// Regressions for committed state, frame boundaries, disposed objects and idle frames.
 
 // ------------------------------------------------- committed VirtualList state
 
@@ -35,16 +33,16 @@ test "shrinking a scrolled list clamps the bucket instead of being refused" {
     },
   )
   driver.track_virtual_list(list)
-  assert_true(driver.frame(shaper) is Staged(1))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_true(list.reveal_row(99))
-  assert_true(driver.frame(shaper) is Staged(2))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_eq(list.rendered_bucket(), 20)
   assert_eq(scene.virtual_list_state(list.id()).unwrap().1, 100)
 
   // 75 lands inside `(bucket * stride - overscan, bucket * stride]`, which is
   // exactly the band that used to come back as `BucketWindowMismatch`.
   total.set(75)
-  assert_true(driver.frame(shaper) is Staged(3))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_eq(list.last_defect(), None)
   assert_eq(scene.virtual_list_state(list.id()).unwrap().1, 75)
   assert_eq(list.validate(), [])
@@ -100,13 +98,12 @@ test "a refused window commit rolls its newly built rows back" {
   assert_eq(graph.live_subscriptions(), subs_before)
 }
 
-// ----------------------------------------------------------------- write gate
+// ----------------------------------------------------------- frame boundaries
 
 ///|
-/// P0-2①: `frame()` used to settle unconditionally, so calling it during a
-/// `Retry` accepted the packet the host had just refused.
 test "frame() does not settle a frame it did not stage" {
-  let (graph, driver) = sig_driver()
+  let (_, driver) = sig_driver()
+  let faults = driver.record_faults()
   let shaper = @engine.DeterministicMetricsShaper::new()
   let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
   let leaf = @signal.NodeHandle::text(
@@ -116,29 +113,31 @@ test "frame() does not settle a frame it did not stage" {
     "x",
   )
   root.append(leaf) |> ignore
-  assert_true(driver.frame(shaper) is Staged(1))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_eq(driver.accepted_frames(), 1)
 
   // Stage a second frame and have the host refuse it.
   root.scene().mark_dirty(@engine.dirty_paint)
-  assert_true(
-    driver.begin_frame(300.0, 400.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-    is Staged(2),
-  )
-  driver.on_submit_result(Retry)
-  assert_true(driver.phase() is InFlight)
-  let accepted_before = driver.accepted_frames()
-  assert_true(driver.frame(shaper) is HeldForRetry)
-  assert_true(driver.phase() is InFlight)
-  assert_eq(driver.accepted_frames(), accepted_before)
-  assert_true(graph.is_write_gate_closed())
+  let result = driver.frame(shaper, viewport_w=300, viewport_h=400, submit=bytes => {
+    try! assert_true(driver.is_in_frame())
+    try! assert_eq(driver.frame(shaper), Unchanged)
+    try! assert_true(driver.is_in_frame())
+    try! assert_eq(driver.staged_packet(), Some(bytes))
+    try! assert_eq(driver.accepted_frames(), 1)
+    Retry
+  })
+  assert_true(result is Staged(Retry))
+  assert_eq(faults.map(f => f.code), [FrameInsideFrame])
+  assert_false(driver.is_in_frame())
+  assert_eq(driver.accepted_frames(), 1)
+  assert_eq(driver.staged_frames(), 2)
+  assert_true(driver.frame(shaper) is Staged(Accepted))
+  assert_eq(driver.accepted_frames(), 2)
 }
 
 ///|
-/// P0-2②: every imperative `Scene` mutator refuses while a frame is in flight,
-/// so nothing outside the effect queue can tear it either.
-test "imperative mutators refuse while a frame is in flight" {
-  let (graph, driver) = sig_driver()
+test "imperative changes after Retry reach the next frame" {
+  let (_, driver) = sig_driver()
   let scene = driver.scene()
   let shaper = @engine.DeterministicMetricsShaper::new()
   let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
@@ -165,58 +164,48 @@ test "imperative mutators refuse while a frame is in flight" {
     driver.admit_proposal(root, @signal.ProposalSpec::benign(9UL, ["p"])),
     [],
   )
-  assert_true(driver.frame(shaper) is Staged(1))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_true(
-    driver.begin_frame(300.0, 400.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-    is Staged(2),
+    driver.frame(shaper, viewport_w=300, viewport_h=400, submit=_ => Retry)
+    is Staged(Retry),
   )
-  driver.on_submit_result(Retry)
-  assert_true(graph.is_write_gate_closed())
-  // The host scrolled the list it is holding, so a bucket is owed. Converging it
-  // now would move rows inside a packet that has already been encoded.
+  assert_false(driver.is_in_frame())
   assert_true(scene.reveal_virtual_list_row(list.id(), 900))
   assert_true(scene.virtual_list_needs_bucket(list.id()) is Some(_))
-  let tree = scene.dump_tree()
-  let nodes = scene.live_node_count()
   let bucket = list.rendered_bucket()
+  assert_true(list.converge() > 0)
+  assert_true(list.rendered_bucket() != bucket)
+  assert_true(list.reveal_row(500))
+  assert_true(list.set_viewport_h(600.0))
+  assert_true(driver.revoke_proposal())
+  assert_false(driver.has_proposal())
+  let nodes = scene.live_node_count()
+  let tree = scene.dump_tree()
   let spare = @signal.NodeHandle::text(owner, scene, 77UL, "spare")
-
-  assert_false(driver.revoke_proposal())
-  assert_true(driver.has_proposal())
-  assert_false(root.append(spare))
-  // A layout that really differs: `set_layout` answers `false` for an unchanged
-  // one on its own, which would hide the gate rather than exercise it.
-  assert_false(
+  assert_eq(scene.dump_tree(), tree)
+  assert_true(root.append(spare))
+  assert_true(scene.live_node_count() > nodes)
+  assert_true(
     root.write_layout(
       @engine.LayoutStyle::default().with_w(Pt(321.0)).with_h(Pt(654.0)),
     ),
   )
-  assert_false(list.reveal_row(500))
-  assert_eq(list.converge(), 0)
-  assert_eq(list.rendered_bucket(), bucket)
-  assert_false(list.set_viewport_h(600.0))
-  assert_true(driver.mount_root(2UL) is None)
   assert_eq(
     driver.admit_proposal(root, @signal.ProposalSpec::benign(10UL, ["q"])),
-    [FrameInFlight],
+    [],
   )
-  // A detached allocation is allowed — nothing reaches the tree until a guarded
-  // attach — so the submitted tree is byte-identical either way.
-  assert_eq(scene.dump_tree(), tree)
-
-  driver.on_submit_result(Accepted)
-  assert_false(graph.is_write_gate_closed())
-  assert_true(list.converge() > 0)
-  assert_true(list.rendered_bucket() != bucket)
-  assert_true(root.append(spare))
-  assert_true(scene.live_node_count() > nodes)
+  assert_true(driver.frame(shaper) is Staged(Accepted))
+  assert_true(driver.has_proposal())
+  assert_true(list.row_id(500) is Some(_))
+  assert_true(scene.abs_rect(spare.id()) is Some(_))
+  assert_true(driver.mount_root(2UL) is Some(_))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
+  assert_eq(driver.root().unwrap().key(), 2UL)
 }
 
 ///|
-/// A cleanup cannot simply be refused — that leaks the node — so it is deferred
-/// and drained at the top of the next open frame.
-test "teardown during a frame in flight is deferred, not dropped" {
-  let (graph, driver) = sig_driver()
+test "teardown after Retry removes the node immediately and exactly once" {
+  let (_, driver) = sig_driver()
   let scene = driver.scene()
   let shaper = @engine.DeterministicMetricsShaper::new()
   let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
@@ -224,24 +213,18 @@ test "teardown during a frame in flight is deferred, not dropped" {
   let branch = owner.child()
   let leaf = @signal.NodeHandle::text(branch, scene, 21UL, "doomed")
   root.append(leaf) |> ignore
-  assert_true(driver.frame(shaper) is Staged(1))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   let nodes = scene.live_node_count()
   scene.mark_dirty(@engine.dirty_paint)
   assert_true(
-    driver.begin_frame(300.0, 400.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-    is Staged(2),
+    driver.frame(shaper, viewport_w=300, viewport_h=400, submit=_ => Retry)
+    is Staged(Retry),
   )
-  driver.on_submit_result(Retry)
-
   branch.dispose()
-  // The node is still in the tree the host is holding, but the removal is owed.
-  assert_true(scene.is_valid(leaf.id()))
-  assert_eq(graph.deferred_cleanups(), 1)
-  assert_eq(scene.live_node_count(), nodes)
-
-  driver.on_submit_result(Accepted)
-  assert_true(driver.frame(shaper) is Staged(3))
-  assert_eq(graph.deferred_cleanups(), 0)
+  assert_false(scene.is_valid(leaf.id()))
+  assert_eq(scene.live_node_count(), nodes - 1)
+  assert_true(driver.frame(shaper) is Staged(Accepted))
+  assert_eq(driver.staged_frames(), 3)
   assert_false(scene.is_valid(leaf.id()))
   assert_eq(scene.live_node_count(), nodes - 1)
 }
@@ -268,7 +251,7 @@ test "a frame that changes nothing is skipped instead of encoded" {
   )
   leaf.bind_text(() => label.get())
   root.append(leaf) |> ignore
-  assert_true(driver.frame(shaper) is Staged(1))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   let digest = driver.staged_packet_digest()
   let len = driver.staged_packet_len()
 
@@ -276,23 +259,23 @@ test "a frame that changes nothing is skipped instead of encoded" {
   assert_true(driver.frame(shaper) is Unchanged)
   assert_eq(driver.staged_frames(), 1)
   assert_eq(driver.unchanged_frames(), 1)
-  assert_true(driver.phase() is Idle)
+  assert_false(driver.is_in_frame())
   // The packet the host already holds is still the staged one.
   assert_eq(driver.staged_packet_digest(), digest)
   assert_eq(driver.staged_packet_len(), len)
 
   // A real write stages again.
   label.set("b")
-  assert_true(driver.frame(shaper) is Staged(2))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_true(driver.staged_packet_digest() != digest)
   assert_eq(scene.text_of(leaf.id()).unwrap().0, "b")
 
   // So does a change to an encode input that carries no dirty bit.
   assert_true(driver.frame(shaper) is Unchanged)
-  assert_true(driver.frame(shaper, scale=2.0) is Staged(3))
+  assert_true(driver.frame(shaper, scale=2.0) is Staged(Accepted))
   assert_true(
     driver.frame(shaper, scale=2.0, clear_color=@nb.Color::rgb(9, 9, 9))
-    is Staged(4),
+    is Staged(Accepted),
   )
 }
 
@@ -342,18 +325,18 @@ test "gating the focus settle still restores focus on unmount" {
   scene.set_control_flags(keeper.id(), @engine.ctrl_focusable) |> ignore
   scene.set_action(keeper.id(), 0, 1) |> ignore
   root.append(keeper) |> ignore
-  assert_true(driver.frame(shaper) is Staged(1))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_eq(scene.focused_id(), keeper.id())
 
   // Open the branch: its own autofocus takes focus off `keeper`.
   show.set(true)
-  assert_true(driver.frame(shaper) is Staged(2))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_eq(scene.focused_id(), branch_ids[0])
 
   // Close it again. The restore target is queued by the unmount, so focus comes
   // back only if the gated settle still runs on this frame.
   show.set(false)
-  assert_true(driver.frame(shaper) is Staged(3))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_eq(scene.focused_id(), keeper.id())
   assert_true(scene.is_valid(scene.focused_id()))
   assert_eq(graph.live_scopes() >= 1, true)
@@ -512,7 +495,7 @@ test "admit_proposal refuses a bad parent without disturbing the live one" {
   let shaper = @engine.DeterministicMetricsShaper::new()
   let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
   let owner = driver.root_scope()
-  assert_true(driver.frame(shaper) is Staged(1))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_eq(
     driver.admit_proposal(root, @signal.ProposalSpec::benign(1UL, ["live"])),
     [],
@@ -557,7 +540,7 @@ test "a proposal moved to another parent leaves no stale id behind" {
   let host_b = @signal.NodeHandle::box(owner, scene, 52UL)
   root.append(host_a) |> ignore
   root.append(host_b) |> ignore
-  assert_true(driver.frame(shaper) is Staged(1))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
 
   assert_eq(
     driver.admit_proposal(host_a, @signal.ProposalSpec::benign(60UL, ["a"])),
@@ -575,7 +558,7 @@ test "a proposal moved to another parent leaves no stale id behind" {
   for id in scene.children_ids(host_b.id()) {
     assert_true(scene.is_valid(id))
   }
-  assert_true(driver.frame(shaper) is Staged(2))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_eq(scene.children_ids(host_a.id()), [])
 
   // The region the proposal left must also be gone from the parent's own slot
@@ -643,7 +626,7 @@ test "a VirtualList container refuses outside structure and layout writes" {
     },
   )
   driver.track_virtual_list(list)
-  assert_true(driver.frame(shaper) is Staged(1))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_true(list.node().is_virtual_list())
   let rows_before = list.mounted_rows()
   let intruder = @signal.NodeHandle::text(owner, scene, 99UL, "intruder")
@@ -658,7 +641,7 @@ test "a VirtualList container refuses outside structure and layout writes" {
 
   // The handle is the one writer that may grow it, and the window follows.
   assert_true(list.set_viewport_h(600.0))
-  assert_true(driver.frame(shaper) is Staged(2))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_eq(list.validate(), [])
   assert_true(list.mounted_rows() > rows_before)
   let (first, end) = list.window()
@@ -695,10 +678,10 @@ test "a disposed VirtualList unregisters itself from the driver" {
   // Registering twice must not converge it twice.
   driver.track_virtual_list(list)
   assert_eq(driver.tracked_virtual_lists(), 1)
-  assert_true(driver.frame(shaper) is Staged(1))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   holder.dispose()
   assert_eq(driver.tracked_virtual_lists(), 0)
-  assert_true(driver.frame(shaper) is Staged(2))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
 }
 
 ///|
@@ -729,7 +712,7 @@ test "an unchanged key order does not reach replace_children" {
       )
     },
   )
-  assert_true(driver.frame(shaper) is Staged(1))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   let children = scene.children_ids(root.id())
   assert_eq(children.length(), 3)
   let layouts = driver.layout_runs()

@@ -13,12 +13,18 @@ fn check_queued_drag(remove~ : Bool) -> Unit raise {
   assert_true(lframe(d) is Staged(_))
   let r = d.scene().abs_rect(node.id()).unwrap()
   d.scene().mark_dirty(@engine.dirty_paint)
-  assert_true(lstage(d) is Staged(_))
-  d.on_submit_result(Retry)
-  d.invoke_app(() => if remove { sc.dispose() } else { off.set(true) })
-  d.push_pointer(r.x + 3, r.y + 3, Down)
-  d.push_pointer(r.x + 3, r.y + 3, Up)
-  d.on_submit_result(Accepted)
+  let result = lframe(d, submit=_ => {
+    d.invoke_app(() => if remove { sc.dispose() } else { off.set(true) })
+    d.push_pointer(r.x + 3, r.y + 3, Down)
+    d.push_pointer(r.x + 3, r.y + 3, Up)
+    Retry
+  })
+  assert_true(result is Staged(Retry))
+  if remove {
+    assert_eq(lframe(d), NoRoot)
+  } else {
+    assert_true(lframe(d) is Staged(Accepted))
+  }
   assert_eq(log.val.length(), 0)
 }
 

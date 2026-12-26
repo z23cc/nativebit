@@ -78,7 +78,7 @@ test "render_aborted: mid-render UnsupportedFeature after Accepted leaves no hal
   tx.set(50.0)
   assert_true(ext_frame(driver, 2_000_000UL, UnsupportedFeature) is Staged(_))
   assert_true(ext.render_aborted())
-  assert_true(driver.phase() is Idle)
+  assert_false(driver.is_in_frame())
   assert_false(driver.needs_frame())
   assert_false(driver.ext_needs_frame())
   // Zero half-committed state: Frame 1 remains authoritative in every observable field.
@@ -107,7 +107,7 @@ test "render_aborted: mid-render UnsupportedFeature after Accepted leaves no hal
 }
 
 ///|
-test "render_aborted: Retry and retire_in_flight leave no half-committed state and next Accepted recovers" {
+test "render_aborted: Retry and NeedFull leave no half-committed state and next Accepted recovers" {
   let (driver, _root, card, bg, tx) = abort_test_fixture(rounded=true)
   let ext = @signal.WorkbenchExt::new(driver, host_caps=@engine.host_cap_all)
   ext.bind_transform(card, () => {
@@ -123,11 +123,11 @@ test "render_aborted: Retry and retire_in_flight leave no half-committed state a
   assert_eq(caps1, @engine.host_cap_rounded_clip)
   assert_eq(ext.presented_rect(card).unwrap().x, (0.0 : Float))
 
-  // Frame 2: Mutate and answer Retry -> frame held in flight with zero leaked state.
+  // The window still shows the first frame after a refusal.
   bg.set(@nb.Color::rgb(40, 200, 80))
   tx.set(60.0)
-  assert_true(ext_frame(driver, 2_000_000UL, Retry) is Staged(_))
-  assert_true(driver.phase() is InFlight)
+  assert_true(ext_frame(driver, 2_000_000UL, Retry) is Staged(Retry))
+  assert_false(driver.is_in_frame())
   assert_false(ext.render_aborted())
   assert_eq(driver.scene().accepted_frame_id(), 1U)
   assert_eq(ext.accepted_frames(), 1)
@@ -137,38 +137,21 @@ test "render_aborted: Retry and retire_in_flight leave no half-committed state a
   assert_eq(caps_retry, caps1)
   assert_eq(ext.presented_rect(card).unwrap().x, (0.0 : Float))
 
-  // Attempting another begin_frame_ext while held returns HeldForRetry without overwriting state.
-  let held = driver.begin_frame_ext(
-    300.0,
-    200.0,
-    1.0,
-    @nb.Color::rgb(0, 0, 0),
-    @engine.DeterministicMetricsShaper::new(),
-  )
-  assert_true(held is HeldForRetry)
-  assert_eq(driver.scene().accepted_frame_id(), 1U)
-  assert_eq(ext.presented_rect(card).unwrap().x, (0.0 : Float))
-
-  // Resolving the held frame as Accepted commits Frame 2 cleanly.
-  driver.on_submit_result_ext(Accepted)
-  assert_true(driver.phase() is Idle)
-  assert_eq(driver.scene().accepted_frame_id(), 2U)
+  assert_true(ext_frame(driver, 2_500_000UL, Accepted) is Staged(Accepted))
+  assert_false(driver.is_in_frame())
+  assert_eq(driver.scene().accepted_frame_id(), 3U)
   assert_eq(ext.accepted_frames(), 2)
   assert_eq(ext.presented_rect(card).unwrap().x, (60.0 : Float))
 
-  // Frame 3: Retry then retire_in_flight aborts the in-flight frame without committing Frame 3,
-  // and the subsequent frame recovers cleanly.
   tx.set(90.0)
-  assert_true(ext_frame(driver, 3_000_000UL, Retry) is Staged(_))
-  assert_true(driver.phase() is InFlight)
-  assert_true(driver.retire_in_flight())
-  assert_true(driver.phase() is Idle)
-  assert_eq(driver.scene().accepted_frame_id(), 2U)
+  assert_true(ext_frame(driver, 3_000_000UL, NeedFull) is Staged(NeedFull))
+  assert_false(driver.is_in_frame())
+  assert_eq(driver.scene().accepted_frame_id(), 3U)
   assert_eq(ext.accepted_frames(), 2)
   assert_eq(ext.presented_rect(card).unwrap().x, (60.0 : Float))
 
   assert_true(ext_frame(driver, 4_000_000UL, Accepted) is Staged(_))
-  assert_eq(driver.scene().accepted_frame_id(), 4U)
+  assert_eq(driver.scene().accepted_frame_id(), 5U)
   assert_eq(ext.accepted_frames(), 3)
   assert_eq(ext.presented_rect(card).unwrap().x, (90.0 : Float))
 }

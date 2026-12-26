@@ -155,35 +155,38 @@ test "a canvas bound in a window at rest asks for the frame that draws it" {
   )
   assert_true(root.append(node))
   assert_eq(loop_at(driver, 1000UL), -1)
-  // While a frame is in flight, too.
-  for in_flight in [false, true] {
+  for refused in [false, true] {
     let before = port.upload_count()
-    if in_flight {
+    if refused {
       driver.scene().mark_dirty(@engine.dirty_paint)
       assert_true(canvas_frame(driver, answer=Retry) is Staged(_))
     }
     driver.bind_canvas(node, size => size.buffer())
-    if in_flight {
-      driver.on_submit_result_ext(Accepted)
-    }
     assert_eq(loop_at(driver, 1000UL), -1)
     assert_eq(port.upload_count(), before + 1)
   }
 }
 
 ///|
-test "a canvas loop owes nothing while its frame is in flight" {
+test "a canvas loop keeps its next tick due across a refusal without drawing twice" {
   let (driver, root, port) = canvas_window()
   driver.set_surface_host(Some(@signal.SurfaceHost::new(port)))
-  looping_canvas(driver, root, []) |> ignore
+  let phases = []
+  looping_canvas(driver, root, phases) |> ignore
   loop_at(driver, 1000UL) |> ignore
   driver.set_frame_time_ns(1_040_000_000UL)
-  assert_true(canvas_frame(driver, answer=Retry) is Staged(_))
-  driver.set_frame_time_ns(2_000_000_000UL)
-  assert_eq(driver.picture_wait_ms(-1), -1)
-  assert_eq(driver.picture_wait_ms(8), 8)
-  driver.on_submit_result_ext(Accepted)
+  let result = driver.frame_ext(@engine.DeterministicMetricsShaper::new(), submit=_ => {
+    try! assert_eq((phases.length(), port.upload_count()), (2, 2))
+    driver.set_frame_time_ns(2_000_000_000UL)
+    try! assert_eq(driver.picture_wait_ms(-1), 0)
+    try! assert_eq(driver.picture_wait_ms(8), 0)
+    try! assert_eq((phases.length(), port.upload_count()), (2, 2))
+    Retry
+  })
+  assert_true(result is Staged(Retry))
   assert_eq(driver.picture_wait_ms(8), 0)
+  assert_true(canvas_frame(driver) is Staged(Accepted))
+  assert_eq((phases.length(), port.upload_count()), (3, 3))
 }
 
 ///|

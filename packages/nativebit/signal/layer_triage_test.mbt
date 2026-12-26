@@ -168,8 +168,8 @@ test "R1S23: Esc reaches a modal not yet published; background IME and paste are
 }
 
 ///|
-test "R1S23 replay: background paste and IME queued while the modal opens in flight are refused" {
-  for accepted in [true, false] {
+test "R1S23 replay: background paste and IME queued during a modal opening are refused" {
+  for answer in [@engine.SubmitResult::Accepted, Retry, NeedFull] {
     let (d, main) = layered()
     let scope = d.root_scope()
     let (buf, field) = field_in(d, main, 0xF1UL)
@@ -182,12 +182,14 @@ test "R1S23 replay: background paste and IME queued while the modal opens in fli
     lclick(d, field)
     let session = d.ime_session()
     d.scene().mark_dirty(@engine.dirty_paint)
-    assert_true(lstage(d) is Staged(_))
-    d.on_submit_result(Retry)
-    open.set(true)
-    assert_true(d.push_paste("p"))
-    ignore(d.push_ime_commit("q", session~))
-    d.on_submit_result(if accepted { Accepted } else { NeedFull })
+    let result = lframe(d, submit=_ => {
+      open.set(true)
+      try! assert_true(d.push_paste("p"))
+      ignore(d.push_ime_commit("q", session~))
+      try! assert_eq(buf.text(), "")
+      answer
+    })
+    assert_eq(result, Staged(answer))
     assert_eq(buf.text(), "")
     assert_eq(d.scene().focused_id(), field.id())
     assert_eq(d.pending_input(), 0)
@@ -476,11 +478,13 @@ test "R1E66/E144: an exit stays auditable when the submit returns and is release
   assert_true(lframe(d) is Staged(_))
   let wrapper = d.scene().find_by_key(0xA00UL)
   open.set(false)
-  assert_true(lstage(d) is Staged(_))
+  let result = lframe(d, submit=_ => {
+    // Replay must leave exit completion to the next external input.
+    d.push_pointer(1.0, 290.0, Move)
+    Accepted
+  })
+  assert_true(result is Staged(Accepted))
   let bytes = d.staged_packet().unwrap().copy()
-  // A queued input replays inside the submit; it must not consume the exit either.
-  d.push_pointer(1.0, 290.0, Move)
-  d.on_submit_result(Accepted)
   assert_eq(done, 0)
   assert_true(d.scene().is_valid(wrapper))
   let report = @engine.audit_scene(d.scene(), bytes)
@@ -699,8 +703,8 @@ test "跨帧放置: a ten-layer anchor chain losing its first anchor closes over
 }
 
 ///|
-test "Retry 层序: a modal committed on reopen blocks the replayed wheel and outside click" {
-  for accepted in [true, false] {
+test "a modal opened during submit blocks the replayed wheel and outside click" {
+  for answer in [@engine.SubmitResult::Accepted, Retry, NeedFull] {
     let (d, main) = layered()
     let scope = d.root_scope()
     let scroller = @signal.NodeHandle::box(scope, d.scene(), 0x20UL, layout={
@@ -742,15 +746,16 @@ test "Retry 层序: a modal committed on reopen blocks the replayed wheel and ou
     )
     assert_true(lframe(d) is Staged(_))
     d.scene().mark_dirty(@engine.dirty_paint)
-    assert_true(lstage(d) is Staged(_))
-    d.on_submit_result(Retry)
     let b_before = d.scene().layer_index_of(d.scene().find_by_key(0xB00UL))
-    // In the same in-flight batch A closes and the modal opens: B shifts down a slot.
-    a_open.set(false)
-    m_open.set(true)
-    ignore(d.push_scroll(20.0, 20.0, 0.0, 30.0))
-    lclick_at(d, 20.0, 50.0)
-    d.on_submit_result(if accepted { Accepted } else { NeedFull })
+    let result = lframe(d, submit=_ => {
+      // Closing A and opening the modal shifts B down a slot.
+      a_open.set(false)
+      m_open.set(true)
+      ignore(d.push_scroll(20.0, 20.0, 0.0, 30.0))
+      lclick_at(d, 20.0, 50.0)
+      answer
+    })
+    assert_eq(result, Staged(answer))
     assert_eq(d.scene().scroll_offset(scroller.id()), Some((0.0, 0.0)))
     assert_eq(dismissed, [])
     let b_after = d.scene().layer_index_of(d.scene().find_by_key(0xB00UL))
@@ -803,7 +808,7 @@ test "R1F1/F2: the dialog port is fixed by the first request; late completions d
 }
 
 ///|
-test "R1E66 variant: a replayed Esc that runs app code inside the submit still leaves the exit alone" {
+test "R1E66 variant: app code run by a replayed Esc leaves the exit alone" {
   let (d, main) = layered()
   let scope = d.root_scope()
   lbtn(d, scope, main, 0x10UL, 10) |> ignore
@@ -827,9 +832,13 @@ test "R1E66 variant: a replayed Esc that runs app code inside the submit still l
   assert_true(lframe(d) is Staged(_))
   let wrapper = d.scene().find_by_key(0xA00UL)
   a_open.set(false)
-  assert_true(lstage(d) is Staged(_))
-  assert_eq(d.push_key(esc()), Queued)
-  d.on_submit_result(Accepted)
+  let result = lframe(d, submit=_ => {
+    try! assert_eq(d.push_key(esc()), Queued)
+    try! assert_eq(dismissed, [])
+    try! assert_eq(done, 0)
+    Accepted
+  })
+  assert_true(result is Staged(Accepted))
   assert_eq(dismissed, [0xB00UL])
   assert_eq(done, 0)
   assert_true(d.scene().is_valid(wrapper))

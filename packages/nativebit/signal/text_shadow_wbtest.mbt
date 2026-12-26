@@ -12,9 +12,13 @@ test "binding text shadows installs the surface extension even without pictures"
   )
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_true(
-    d.begin_frame_ext(300, 200, 1, @nb.Color::transparent(), shaper)
-    is Staged(_),
+    d.frame_ext(
+      shaper,
+      viewport_w=300,
+      viewport_h=200,
+      clear_color=@nb.Color::transparent(),
+    )
+    is Staged(Accepted),
   )
-  d.on_submit_result_ext(Accepted)
   assert_eq(d.workbench.unwrap().accepted_caps, @engine.host_cap_visual)
 }

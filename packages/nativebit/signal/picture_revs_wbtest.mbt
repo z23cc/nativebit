@@ -29,10 +29,7 @@ test "a revision key goes with its surface, though nobody polls" {
     d.set_frame_time_ns(i.to_uint64() * 40_000_000UL)
     // One reason for a frame is enough: a page then asks for no other.
     let shaper = @engine.DeterministicMetricsShaper::new()
-    let clear = @nb.Color::rgb(0, 0, 0)
-    if d.begin_frame_ext(300, 200, 1, clear, shaper) is Staged(_) {
-      d.on_submit_result_ext(Accepted)
-    }
+    ignore(d.frame_ext(shaper))
   }
   for i in 1..<=200 {
     frame(i)
@@ -70,10 +67,7 @@ test "a node that stops showing a shared image leaves the other one's key" {
     let shaper = @engine.DeterministicMetricsShaper::new()
     let mut frames = 0
     while frames < 9 && (d.needs_frame() || d.ext_needs_frame()) {
-      if d.begin_frame_ext(300, 200, 1, @nb.Color::rgb(0, 0, 0), shaper)
-        is Staged(_) {
-        d.on_submit_result_ext(Accepted)
-      }
+      ignore(d.frame_ext(shaper))
       frames += 1
     }
     frames

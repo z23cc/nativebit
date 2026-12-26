@@ -76,13 +76,12 @@ test "trace records queued input once against the newly accepted frame" {
   let previous = driver.scene().accepted_frame_id()
   driver.scene().mark_dirty(@engine.dirty_paint)
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(
-    driver.begin_frame(300.0, 400.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-    is Staged(_),
-  )
-  click_node(driver, field)
-  assert_eq(trace.events(), [])
-  driver.on_submit_result(Accepted)
+  let result = driver.frame(shaper, viewport_w=300, viewport_h=400, submit=_ => {
+    click_node(driver, field)
+    try! assert_eq(trace.events(), [])
+    Accepted
+  })
+  assert_true(result is Staged(Accepted))
   let current = driver.scene().accepted_frame_id()
   assert_true(current > previous)
   assert_trace_at(trace, field, [PointerDown, PointerUp])

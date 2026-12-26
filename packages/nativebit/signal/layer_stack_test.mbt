@@ -36,22 +36,15 @@ fn lbtn(
 }
 
 ///|
-fn lframe(d : @signal.SceneDriver) -> @signal.FrameOutcome {
+fn lframe(
+  d : @signal.SceneDriver,
+  submit~ : (FixedArray[Byte]) -> @engine.SubmitResult = _ => Accepted,
+) -> @signal.FrameOutcome {
   d.frame(
     @engine.DeterministicMetricsShaper::new(),
     viewport_w=400.0,
     viewport_h=300.0,
-  )
-}
-
-///|
-fn lstage(d : @signal.SceneDriver) -> @signal.FrameOutcome {
-  d.begin_frame(
-    400.0,
-    300.0,
-    1.0,
-    @nb.Color::rgb(0, 0, 0),
-    @engine.DeterministicMetricsShaper::new(),
+    submit~,
   )
 }
 
@@ -161,7 +154,7 @@ test "S1: a modal autofocuses, blocks main, closes on Esc and restores focus" {
 
 ///|
 test "FIFO: input an effect pushes while queued input replays lands after it (ABC)" {
-  for accepted in [true, false] {
+  for answer in [@engine.SubmitResult::Accepted, Retry, NeedFull] {
     let (d, main) = layered()
     let scope = d.root_scope()
     let buf = @signal.TextBuffer::new(scope)
@@ -185,18 +178,20 @@ test "FIFO: input an effect pushes while queued input replays lands after it (AB
     lclick(d, field)
     assert_eq(d.scene().focused_id(), field.id())
     d.scene().mark_dirty(@engine.dirty_paint)
-    assert_true(lstage(d) is Staged(_))
-    let bytes = d.staged_packet().unwrap().copy()
-    d.on_submit_result(Retry)
-    assert_eq(d.push_key(@signal.KeyInput::text("a")), Queued)
-    assert_eq(d.push_key(@signal.KeyInput::text("b")), Queued)
-    d.on_submit_result(Retry)
-    assert_eq(d.staged_packet().unwrap(), bytes)
-    assert_eq(buf.text(), "")
-    d.on_submit_result(if accepted { Accepted } else { NeedFull })
+    let result = lframe(d, submit=_ => {
+      try! assert_eq(d.push_key(@signal.KeyInput::text("a")), Queued)
+      try! assert_eq(d.push_key(@signal.KeyInput::text("b")), Queued)
+      try! assert_eq(buf.text(), "")
+      try! assert_eq(pushes, 0)
+      answer
+    })
+    assert_eq(result, Staged(answer))
     assert_eq(buf.text(), "abc")
     assert_eq(pushes, 1)
     assert_eq(d.pending_input(), 0)
+    assert_true(lframe(d) is Staged(Accepted))
+    assert_eq(buf.text(), "abc")
+    assert_eq(pushes, 1)
   }
 }
 

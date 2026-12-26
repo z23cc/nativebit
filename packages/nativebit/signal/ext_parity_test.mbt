@@ -167,9 +167,7 @@ test "ext_parity: 120Hz springs, mid-flight retarget continuity, config swap, an
   t = t_done + 8_000_000UL
   assert_true(ext_frame(driver, t, Retry) is Staged(_))
   assert_true((ext.presented_rect(card).unwrap().w - 80.0).abs() < 0.01)
-  // Retry keeps frame InFlight; accepting the held packet updates presented_rect.
-  assert_true(ext_frame(driver, t + 8_000_000UL, Accepted) is HeldForRetry)
-  driver.on_submit_result_ext(Accepted)
+  assert_true(ext_frame(driver, t + 8_000_000UL, Accepted) is Staged(Accepted))
   assert_true((ext.presented_rect(card).unwrap().w - 150.0).abs() < 0.01)
 
   // Opacity & TextColor springs run and settle cleanly.
@@ -213,7 +211,7 @@ test "ext_parity: occluded window pauses springs and exposed first frame does no
   assert_true(ext_frame(driver, t, Retry) is Staged(_))
   assert_true(driver.scene().has_active_springs())
 
-  // Window occluded: retires in-flight Retry, does NOT advance springs, ext_needs_frame == false.
+  // Occlusion pauses springs and suppresses frame demand.
   driver.set_occluded(true)
   assert_false(driver.ext_needs_frame())
   t = t + 8_000_000UL
@@ -332,12 +330,12 @@ test "ext_parity: exiting layer exit collected on spring-terminal Accepted and l
   assert_true(driver.scene().has_active_springs())
   assert_eq(exit_done.val, 0)
 
-  // At terminal time the host first asks for the same packet again; the
-  // resent packet's Accepted still retires the spring and collects the exit once.
+  // A refused terminal pose cannot retire the spring or collect the exit.
   t = t + 5_000_000_000UL
   assert_true(ext_frame(driver, t, Retry) is Staged(_))
   assert_eq(exit_done.val, 0)
-  driver.on_submit_result_ext(Accepted)
+  assert_true(ext_frame(driver, t, Accepted) is Staged(Accepted))
+  assert_eq(exit_done.val, 0)
   // Next frame boundary drains the queued exit_done callback exactly once.
   t = t + 8_000_000UL
   ignore(ext_frame(driver, t, Accepted))
@@ -630,17 +628,11 @@ test "ext_parity: hook encode raising PacketError yields EncodeFailed and never 
     None
   })
   assert_true(driver.set_frame_ext(Some(hook)))
-  let outcome = driver.begin_frame_ext(
-    300.0,
-    200.0,
-    1.0,
-    @nb.Color::rgb(0, 0, 0),
-    @engine.DeterministicMetricsShaper::new(),
-  )
+  let outcome = driver.frame_ext(@engine.DeterministicMetricsShaper::new())
   assert_eq(outcome, EncodeFailed)
   assert_true(driver.staged_packet() is None)
   assert_true(driver.staged_ext_packet() is None)
-  assert_true(driver.phase() is Idle)
+  assert_false(driver.is_in_frame())
   assert_eq(driver.staged_frames(), 0)
   assert_true(driver.set_frame_ext(None))
 }
@@ -680,11 +672,7 @@ test "ext_parity: rounded-clip presented hover matches host_caps (corner rejecte
 
   let shaper = @engine.DeterministicMetricsShaper::new()
   driver.set_frame_time_ns(1_000_000UL)
-  assert_true(
-    driver.begin_frame_ext(200.0, 200.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-    is Staged(_),
-  )
-  driver.on_submit_result_ext(Accepted)
+  assert_true(driver.frame_ext(shaper) is Staged(Accepted))
   assert_true(ext.last_accepted() is Some((_, Some(_), _)))
 
   // Corner (2, 2) lies outside radius=24 -> not hovered; center (50, 50) -> hovered.
@@ -696,11 +684,7 @@ test "ext_parity: rounded-clip presented hover matches host_caps (corner rejecte
   // Downgrade to base-only (host_cap_none): corner (2, 2) becomes hoverable (visual == hit parity).
   ext.set_host_caps(@engine.host_cap_none)
   driver.set_frame_time_ns(3_000_000UL)
-  assert_true(
-    driver.begin_frame_ext(200.0, 200.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-    is Staged(_),
-  )
-  driver.on_submit_result_ext(Accepted)
+  assert_true(driver.frame_ext(shaper) is Staged(Accepted))
   assert_true(ext.last_accepted() is Some((_, None, 0U)))
   driver.push_pointer(2.0, 2.0, Move, now_ns=3_100_000UL)
   assert_eq(driver.scene().hovered_id(), btn.id())
@@ -740,13 +724,9 @@ test "ext_parity: rounded clip survives Retry and gates press, focus and click l
   assert_true(ext.install())
   let shaper = @engine.DeterministicMetricsShaper::new()
   driver.set_frame_time_ns(1_000_000UL)
-  assert_true(
-    driver.begin_frame_ext(200.0, 200.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-    is Staged(_),
-  )
-  // The host asks for the same frozen packet again, then accepts it.
-  driver.on_submit_result_ext(Retry)
-  driver.on_submit_result_ext(Accepted)
+  assert_true(driver.frame_ext(shaper, submit=_ => Retry) is Staged(Retry))
+  assert_true(ext.last_accepted() is None)
+  assert_true(driver.frame_ext(shaper) is Staged(Accepted))
   assert_true(ext.last_accepted() is Some((_, Some(_), _)))
   driver.push_pointer(2.0, 2.0, Move, now_ns=2_000_000UL)
   assert_true(driver.scene().hovered_id() != btn.id())

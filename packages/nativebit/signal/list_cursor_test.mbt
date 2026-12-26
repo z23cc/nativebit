@@ -107,7 +107,7 @@ test "the cursor reads as the last write held inside the rows, without rewriting
 }
 
 ///|
-test "a cursor set during Retry is due and revealed once Accepted reopens the gate" {
+test "a cursor set after Retry is due and revealed in the next frame" {
   let (driver, list, _) = virtual_list_fixture()
   let shaper = @engine.DeterministicMetricsShaper::new()
   for _ in 0..<3 {
@@ -115,16 +115,14 @@ test "a cursor set during Retry is due and revealed once Accepted reopens the ga
   }
   driver.scene().mark_dirty(@engine.dirty_paint)
   assert_true(
-    driver.begin_frame(300.0, 400.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-    is Staged(_),
+    driver.frame(shaper, viewport_w=300, viewport_h=400, submit=_ => Retry)
+    is Staged(Retry),
   )
-  driver.on_submit_result(Retry)
   driver.set_list_cursor(list, 500)
-  driver.on_submit_result(Accepted)
   // R2: the host frames only when `needs_frame` says so.
   let due = driver.needs_frame()
   if due {
-    driver.frame(shaper) |> ignore
+    assert_true(driver.frame(shaper) is Staged(Accepted))
   }
   assert_true(due)
   assert_eq(driver.list_cursor(list), 500)

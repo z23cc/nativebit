@@ -293,7 +293,7 @@ test "disposing a composing field asks the host to discard its session once" {
 }
 
 ///|
-test "SceneDriver holds retry bytes, keeps the accepted action table and replays input in order" {
+test "SceneDriver replays input in order against the accepted action table after Retry" {
   let (driver, buf, node) = field_fixture()
   let shaper = @engine.DeterministicMetricsShaper::new()
   let scope = driver.root_scope()
@@ -302,50 +302,53 @@ test "SceneDriver holds retry bytes, keeps the accepted action table and replays
   assert_true(driver.root().unwrap().append(action))
   assert_true(driver.register_action(action, 55, payload=() => payload.get()))
   assert_true(driver.frame(shaper) is Staged(_))
-  let stage = () => {
-    driver.begin_frame(300.0, 400.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-  }
   payload.set("next")
-  assert_true(stage() is Staged(_))
-  let bytes = driver.staged_packet().unwrap().copy()
   let r = driver.scene().abs_rect(action.id()).unwrap()
   let click = () => {
     driver.push_pointer(r.x + 1.0, r.y + 1.0, Down)
     driver.push_pointer(r.x + 1.0, r.y + 1.0, Up)
   }
-  driver.on_submit_result(Retry)
-  assert_true(driver.phase() is InFlight)
-  assert_true(driver.graph().is_write_gate_closed())
-  assert_false(driver.register_action(action, 56))
-  assert_false(
-    action.write_layout(@engine.LayoutStyle::default().with_h(Pt(80.0))),
-  )
-  click()
-  assert_eq(driver.take_actions(), [])
-  assert_true(stage() is HeldForRetry)
-  assert_eq(driver.staged_packet().unwrap(), bytes)
-  driver.on_submit_result(NeedFull)
+  let refused = driver.frame(shaper, viewport_w=300, viewport_h=400, submit=bytes => {
+    try! assert_true(driver.is_in_frame())
+    try! assert_eq(driver.staged_packet().unwrap(), bytes)
+    click()
+    try! assert_eq(driver.take_actions(), [])
+    Retry
+  })
+  assert_true(refused is Staged(Retry))
+  let dropped = driver.staged_packet() is None
   assert_eq(driver.take_actions(), [Invoke(55, "accepted", action.key())])
   assert_true(driver.scene().try_restore_focus(node.id(), 300.0, 400.0))
-  assert_true(stage() is Staged(_))
-  driver.on_submit_result(Retry)
-  assert_eq(driver.push_key(@signal.KeyInput::text("c")), Queued)
-  assert_eq(
-    driver.push_key(@signal.KeyInput::selector(@engine.sel_move_left)),
-    Queued,
-  )
-  assert_eq(driver.push_key(@signal.KeyInput::text("d")), Queued)
-  assert_eq(driver.pending_input(), 3)
-  assert_eq(buf.text(), "ab")
-  driver.on_submit_result(Accepted)
+  let edited = driver.frame(shaper, submit=_ => {
+    try! assert_eq(driver.push_key(@signal.KeyInput::text("c")), Queued)
+    try! assert_eq(
+      driver.push_key(@signal.KeyInput::selector(@engine.sel_move_left)),
+      Queued,
+    )
+    try! assert_eq(driver.push_key(@signal.KeyInput::text("d")), Queued)
+    try! assert_eq(driver.pending_input(), 3)
+    try! assert_eq(buf.text(), "ab")
+    Retry
+  })
+  assert_true(edited is Staged(Retry))
   assert_eq(driver.pending_input(), 0)
   assert_eq(buf.text(), "abdc")
   assert_eq(driver.take_actions(), [
     TextEdited(node.key()),
     TextEdited(node.key()),
   ])
+  assert_true(
+    action.write_layout(@engine.LayoutStyle::default().with_h(Pt(80.0))),
+  )
+  assert_true(driver.frame(shaper) is Staged(Accepted))
+  assert_eq(buf.text(), "abdc")
   click()
   assert_eq(driver.take_actions(), [Invoke(55, "next", action.key())])
+  assert_true(driver.register_action(action, 56))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
+  click()
+  assert_eq(driver.take_actions(), [Invoke(56, "", action.key())])
+  assert_true(dropped)
 }
 
 ///|

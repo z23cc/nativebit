@@ -26,7 +26,7 @@ fn RestFx::step(self : RestFx, ms : UInt64) -> Unit raise {
   self.ms += ms
   self.driver.set_frame_time_ns(self.ms * 1_000_000UL)
   match self.driver.frame(@engine.DeterministicMetricsShaper::new()) {
-    Staged(_) => self.driver.on_submit_result(Accepted)
+    Staged(Accepted) => ()
     r => assert_true(r is Unchanged)
   }
 }
@@ -244,10 +244,7 @@ test "a layer stays at its anchor when a scroll in it is read for the first time
   )
   |> ignore
   for _ in 0..<3 {
-    let out = driver.frame(@engine.DeterministicMetricsShaper::new())
-    if out is Staged(_) {
-      driver.on_submit_result(Accepted)
-    }
+    ignore(driver.frame(@engine.DeterministicMetricsShaper::new()))
     let r = driver.scene().abs_rect(driver.scene().find_unique_by_key(21UL))
     assert_true(r is Some(r) && r.y >= 80.0 && r.w == 90.0)
   }

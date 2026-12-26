@@ -31,13 +31,16 @@ test "rev-rebase B01: input pushed during the pre-input settle queues behind it"
     lclick(d, field)
     if replay {
       d.scene().mark_dirty(@engine.dirty_paint)
-      assert_true(lstage(d) is Staged(_))
-      d.on_submit_result(Retry)
-    }
-    raw.set(500)
-    d.push_key(@signal.KeyInput::text("a")) |> ignore
-    if replay {
-      d.on_submit_result(Accepted)
+      let result = lframe(d, submit=_ => {
+        raw.set(500)
+        try! assert_eq(d.push_key(@signal.KeyInput::text("a")), Queued)
+        try! assert_eq(buf.text(), "")
+        Retry
+      })
+      assert_true(result is Staged(Retry))
+    } else {
+      raw.set(500)
+      d.push_key(@signal.KeyInput::text("a")) |> ignore
     }
     assert_true(queued)
     assert_eq(inside, "")
@@ -184,13 +187,20 @@ test "rev-rebase B05: host-only ordinary write keeps entry timing" {
     lframe(d) |> ignore
     if mode > 0 {
       d.scene().mark_dirty(@engine.dirty_paint)
-      assert_true(lstage(d) is Staged(_))
-      d.on_submit_result(Retry)
-    }
-    off.set(true)
-    lclick(d, b)
-    if mode > 0 {
-      d.on_submit_result(if mode == 1 { Accepted } else { NeedFull })
+      let answer : @engine.SubmitResult = if mode == 1 {
+        Accepted
+      } else {
+        NeedFull
+      }
+      let result = lframe(d, submit=_ => {
+        off.set(true)
+        lclick(d, b)
+        answer
+      })
+      assert_eq(result, Staged(answer))
+    } else {
+      off.set(true)
+      lclick(d, b)
     }
     assert_eq(invoked(d).length(), 1)
   }

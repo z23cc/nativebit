@@ -336,15 +336,14 @@ test "R03: an IME commit that changes the layer decision is staged in the same f
   lclick(d, field)
   assert_true(d.push_ime_marked("中", session=d.ime_session()))
   submit.set(true)
-  assert_true(
-    d.begin_frame(400.0, 300.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-    is Staged(_),
-  )
-  assert_eq(buf.text(), "中")
-  assert_false(d.scene().find_by_key(10UL).is_present())
-  assert_true(d.scene().find_by_key(20UL).is_present())
-  assert_eq(d.scene().focused_id(), d.scene().find_by_key(21UL))
-  d.on_submit_result(Accepted)
+  let result = d.frame(shaper, viewport_w=400, viewport_h=300, submit=_ => {
+    try! assert_eq(buf.text(), "中")
+    try! assert_false(d.scene().find_by_key(10UL).is_present())
+    try! assert_true(d.scene().find_by_key(20UL).is_present())
+    try! assert_eq(d.scene().focused_id(), d.scene().find_by_key(21UL))
+    Accepted
+  })
+  assert_true(result is Staged(Accepted))
   assert_false(d.scene().is_stale_since_accept())
 }
 
@@ -647,10 +646,12 @@ test "rev-2 IME: focus stops on the way to the final dialog open no session of t
     let ss = d.ime_session()
     assert_true(d.push_ime_marked("中", session=ss))
     submit.set(true)
-    assert_true(lstage(d) is Staged(_))
-    assert_eq(buf.text(), "中")
-    assert_eq(d.scene().focused_id(), d.scene().find_by_key(21UL))
-    d.on_submit_result(Accepted)
+    let result = lframe(d, submit=_ => {
+      try! assert_eq(buf.text(), "中")
+      try! assert_eq(d.scene().focused_id(), d.scene().find_by_key(21UL))
+      Accepted
+    })
+    assert_true(result is Staged(Accepted))
     let discards = d.take_actions().filter(x => x is DiscardIme(_))
     assert_eq(discards.length(), 1)
     assert_eq(d.ime_session(), ss + 1U)

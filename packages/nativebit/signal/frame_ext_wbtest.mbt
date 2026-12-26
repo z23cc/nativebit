@@ -82,37 +82,32 @@ test "discarded font epoch passes rewind staged_caret for TextField and CodeFiel
         layout=@engine.LayoutStyle::default().with_w(Pt(120.0)).with_h(Pt(28.0)),
       )
       .unwrap()
-    assert_true(driver.frame(shaper) is Staged(1))
+    assert_true(driver.frame(shaper) is Staged(Accepted))
     assert_eq(driver.staged_caret, None)
 
     // Focus and edit field, then drift 3 times -> nobreak returns Unchanged and rewinds staged_caret to None.
     assert_true(driver.focus_id(field.id()))
     assert_true(buf.insert_text("a"))
     shaper.bump_every_shape = true
-    assert_eq(
-      driver.begin_frame(200.0, 80.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper),
-      Unchanged,
-    )
+    assert_eq(driver.frame(shaper), Unchanged)
     assert_eq(driver.staged_caret, None)
 
     // Stabilize: frame 2 stages and sets staged_caret at pos 1.
     shaper.bump_every_shape = false
-    assert_true(driver.frame(shaper) is Staged(2))
+    assert_true(driver.frame(shaper) is Staged(Accepted))
     let caret_at_1 = driver.staged_caret
     assert_true(caret_at_1 is Some(_))
 
     // Edit text so caret moves right, then drift 3 times -> staged_caret stays at caret_at_1.
     assert_true(buf.insert_text("hello world"))
     shaper.bump_every_shape = true
-    assert_eq(
-      driver.begin_frame(200.0, 80.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper),
-      Unchanged,
-    )
+    assert_eq(driver.frame(shaper), Unchanged)
     assert_eq(driver.staged_caret, caret_at_1)
 
     // Next stable frame updates staged_caret to the new caret position.
     shaper.bump_every_shape = false
-    assert_true(driver.frame(shaper) is Staged(3))
+    assert_true(driver.frame(shaper) is Staged(Accepted))
+    assert_eq(driver.staged_frames(), 3)
     assert_true(driver.staged_caret is Some(_))
     assert_true(driver.staged_caret != caret_at_1)
   }
@@ -134,28 +129,26 @@ test "discarded font epoch passes rewind staged_caret for TextField and CodeFiel
     )
     .unwrap(),
   )
-  assert_true(driver.frame(shaper) is Staged(1))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_eq(driver.push_key(KeyInput::key(@engine.vk_tab)), L4)
-  assert_true(driver.frame(shaper) is Staged(2))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   let caret_before = driver.staged_caret
   assert_true(caret_before is Some(_))
 
   assert_true(buf.insert_text("1\n2\n3\n4\n5"))
   shaper.bump_every_shape = true
-  assert_eq(
-    driver.begin_frame(160.0, 60.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper),
-    Unchanged,
-  )
+  assert_eq(driver.frame(shaper), Unchanged)
   assert_eq(driver.staged_caret, caret_before)
 
   shaper.bump_every_shape = false
-  assert_true(driver.frame(shaper) is Staged(3))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
+  assert_eq(driver.staged_frames(), 3)
   assert_true(driver.staged_caret is Some(_))
   assert_true(driver.staged_caret != caret_before)
 }
 
 ///|
-test "set_occluded without layers runs on_submit(NeedFull), deferred cleanup, then input replay in order" {
+test "hiding during submit without layers runs on_submit before queued cleanup and input" {
   let driver = SceneDriver::new(
     Graph::new(),
     viewport_w=200.0,
@@ -183,23 +176,20 @@ test "set_occluded without layers runs on_submit(NeedFull), deferred cleanup, th
   )
   assert_true(driver.on_action(btn, () => events.push("input_action")))
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(driver.frame_ext(shaper) is Staged(1))
+  assert_true(driver.frame_ext(shaper) is Staged(Accepted))
   let rect = driver.scene().abs_rect(btn.id()).unwrap()
 
-  // Put frame 2 in flight under Retry (no layers).
+  let child = root.scope().child()
+  child.on_cleanup(() => events.push("cleanup"))
   driver.scene().mark_dirty(@engine.dirty_paint)
-  assert_true(
-    driver.begin_frame_ext(200.0, 100.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-    is Staged(2),
-  )
-  driver.on_submit_result_ext(Retry)
-
-  // Queue a deferred cleanup behind the closed write gate and a pointer click on btn.
-  driver.graph().run_or_defer(() => events.push("deferred_cleanup"))
-  driver.push_pointer(rect.x + 5.0, rect.y + 5.0, Down, now_ns=10UL)
-  driver.push_pointer(rect.x + 5.0, rect.y + 5.0, Up, now_ns=11UL)
-  assert_eq(events, [])
-
-  driver.set_occluded(true)
-  assert_eq(events, ["on_submit:NeedFull", "deferred_cleanup", "input_action"])
+  let result = driver.frame_ext(shaper, submit=_ => {
+    driver.invoke_app(() => child.dispose())
+    driver.push_pointer(rect.x + 5.0, rect.y + 5.0, Down, now_ns=10UL)
+    driver.push_pointer(rect.x + 5.0, rect.y + 5.0, Up, now_ns=11UL)
+    driver.set_occluded(true)
+    try! assert_eq(events, [])
+    NeedFull
+  })
+  assert_true(result is Staged(NeedFull))
+  assert_eq(events, ["on_submit:NeedFull", "cleanup", "input_action"])
 }

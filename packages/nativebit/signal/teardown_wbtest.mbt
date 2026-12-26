@@ -20,20 +20,6 @@ test "last scope releases the graph queue after flush and cancellation" {
 }
 
 ///|
-test "deferred cleanup drops its closure storage after draining" {
-  let graph = Graph::new()
-  let seen = []
-  graph.write_gate_closed = true
-  graph.run_or_defer(() => seen.push(1))
-  graph.run_or_defer(() => seen.push(2))
-  assert_eq(graph.drain_deferred(), 0)
-  graph.write_gate_closed = false
-  assert_eq(graph.drain_deferred(), 2)
-  assert_eq(seen, [1, 2])
-  assert_eq(graph.deferred.capacity(), 0)
-}
-
-///|
 test "last native binding releases the scene claim storage" {
   let graph = Graph::new()
   let driver = SceneDriver::new(graph)

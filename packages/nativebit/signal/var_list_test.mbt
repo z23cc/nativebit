@@ -45,16 +45,7 @@ fn var_fixture(n : Int32, h : (Int32) -> Float) -> VarFixture {
 
 ///|
 fn var_frame(f : VarFixture) -> Unit {
-  let out = f.driver.begin_frame_ext(
-    400.0,
-    400.0,
-    1.0,
-    @nb.Color::rgb(0, 0, 0),
-    @engine.DeterministicMetricsShaper::new(),
-  )
-  if out is Staged(_) {
-    f.driver.on_submit_result_ext(Accepted)
-  }
+  ignore(f.driver.frame_ext(@engine.DeterministicMetricsShaper::new()))
 }
 
 ///|

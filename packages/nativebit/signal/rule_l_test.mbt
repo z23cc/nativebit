@@ -47,14 +47,9 @@ fn rule_l_x_for_offset(
 ) -> Float raise {
   let (n, n2) = buffer.selection()
   assert_eq((n, n2), (buffer.text().length(), buffer.text().length()))
-  let (w, h) = driver.viewport()
   let step = (sel : UInt32) => {
     driver.push_key(@signal.KeyInput::selector(sel)) |> ignore
-    assert_true(
-      driver.begin_frame(w, h, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-      is Staged(_),
-    )
-    driver.on_submit_result(Accepted)
+    assert_true(driver.frame(shaper) is Staged(Accepted))
   }
   let end = buffer.text().length()
   for _ in target..<end {

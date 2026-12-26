@@ -61,15 +61,15 @@ fn ScrollCase::draw(
   scale~ : Float = 1,
   result~ : @engine.SubmitResult = Accepted,
 ) -> Unit raise {
-  let r = self.d.begin_frame_ext(
-    200,
-    200,
-    scale,
-    @nb.Color::transparent(),
+  let r = self.d.frame_ext(
     @engine.DeterministicMetricsShaper::new(),
+    viewport_w=200,
+    viewport_h=200,
+    scale~,
+    clear_color=@nb.Color::transparent(),
+    submit=_ => result,
   )
-  guard r is Staged(_) else { fail("expected staged frame") }
-  self.d.on_submit_result_ext(result)
+  assert_eq(r, Staged(result))
 }
 
 ///|
@@ -136,7 +136,7 @@ test "difference integrates accepted jumps, reverses immediately and reports cro
   c.draw(result=Retry)
   assert_eq(v.get(), 0.0)
   assert_true(events.is_empty())
-  c.d.on_submit_result_ext(Accepted)
+  c.draw()
   assert_eq(v.get(), 60.0)
   c.scroll.set_offset(0, 445)
   c.draw()

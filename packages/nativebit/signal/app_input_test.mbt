@@ -29,21 +29,21 @@ test "Retry replays app input between earlier and later pointer actions" {
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_true(driver.frame(shaper) is Staged(_))
   driver.scene().mark_dirty(@engine.dirty_paint)
-  assert_true(
-    driver.begin_frame(300.0, 400.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-    is Staged(_),
-  )
-  driver.on_submit_result(Retry)
-  click_node(driver, node)
-  assert_true(
-    driver.push_app_input(owner, () => {
-      log.push(1)
-      value.set(2)
-    }),
-  )
-  click_node(driver, node)
-  assert_true(log.is_empty())
-  driver.on_submit_result(Accepted)
+  let result = driver.frame(shaper, viewport_w=300, viewport_h=400, submit=_ => {
+    click_node(driver, node)
+    try! assert_true(
+      driver.push_app_input(owner, () => {
+        log.push(1)
+        value.set(2)
+      }),
+    )
+    click_node(driver, node)
+    try! assert_true(log.is_empty())
+    Retry
+  })
+  assert_true(result is Staged(Retry))
+  assert_eq(log, [0, 1, 2])
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_eq(log, [0, 1, 2])
 }
 

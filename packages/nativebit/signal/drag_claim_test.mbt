@@ -71,9 +71,7 @@ fn assert_or_abort(ok : Bool) -> Unit {
 ///|
 fn ClaimFx::frame(self : ClaimFx) -> Unit {
   for _ in 0..<3 {
-    if self.driver.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_) {
-      self.driver.on_submit_result(Accepted)
-    }
+    ignore(self.driver.frame(@engine.DeterministicMetricsShaper::new()))
   }
 }
 

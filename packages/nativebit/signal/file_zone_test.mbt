@@ -1,12 +1,16 @@
 ///|
 test "a rejected file never replays a released Web key to a new receiver" {
   let (d, _, scope) = native_fixture()
-  assert_true(lstage(d) is Staged(_))
-  d.on_submit_result(Retry)
-  assert_false(d.push_file_drag(5, 5, "a.png\u{0}image/png", paths=["paste:1"]))
   let log = []
+  let result = lframe(d, submit=_ => {
+    try! assert_false(
+      d.push_file_drag(5, 5, "a.png\u{0}image/png", paths=["paste:1"]),
+    )
+    Retry
+  })
+  assert_true(result is Staged(Retry))
   assert_true(d.on_files_dropped(scope, files => log.push(files)))
-  d.on_submit_result(Accepted)
+  assert_true(lframe(d) is Staged(Accepted))
   assert_true(log.is_empty())
 }
 

@@ -287,15 +287,15 @@ fn edit_then_delete_wrapped_line(retry : Bool) -> String raise {
   )
   if retry {
     driver.scene().mark_dirty(@engine.dirty_paint)
-    assert_true(
-      driver.begin_frame(32.0, 600.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-      is Staged(_),
-    )
-    driver.on_submit_result(Retry)
-    assert_eq(driver.push_key(write), Queued)
-    assert_eq(driver.push_key(delete), Queued)
+    let result = driver.frame(shaper, submit=_ => {
+      try! assert_eq(driver.push_key(write), Queued)
+      try! assert_eq(driver.push_key(delete), Queued)
+      try! assert_eq(buffer.text(), "abcdefghijkl")
+      Retry
+    })
+    assert_true(result is Staged(Retry))
     assert_eq(buffer.text(), "abcdefghijkl")
-    driver.on_submit_result(Accepted)
+    assert_true(driver.frame(shaper) is Staged(Accepted))
   } else {
     assert_eq(driver.push_key(write), L1)
     assert_eq(driver.push_key(delete), L1)
@@ -354,10 +354,10 @@ test "first TextField mounted inside a frame effect sets input_shaper for line d
     })
     let shaper = @engine.DeterministicMetricsShaper::new()
     // Frame 1 has zero text fields.
-    assert_true(driver.frame(shaper) is Staged(1))
+    assert_true(driver.frame(shaper) is Staged(Accepted))
     // Frame 2 mounts the first multiline field inside its effect pass.
     editing.set(true)
-    assert_true(driver.frame(shaper) is Staged(2))
+    assert_true(driver.frame(shaper) is Staged(Accepted))
     let buf = buf_ref.val.unwrap()
     assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_tab)), L4)
     assert_true(driver.ime_owner_id() is Some(_))
@@ -403,9 +403,9 @@ test "first TextField mounted inside a frame effect sets input_shaper for line d
     }
   })
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(driver.frame(shaper) is Staged(1))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   show.set(true)
-  assert_true(driver.frame(shaper) is Staged(2))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   let buf = buf_ref.val.unwrap()
   assert_true(driver.focus_id(node_ref.val.unwrap().id()))
   assert_eq(
@@ -457,10 +457,10 @@ fn mount_swapped_field(
     )
   })
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(driver.frame(shaper) is Staged(1))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   // Switch document: old scope disposes (text_fields hits 0) and mounts replacement in frame 2.
   doc.set(1)
-  assert_true(driver.frame(shaper) is Staged(2))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_true(driver.focus_id(node.val.unwrap().id()))
   (driver, buf, node)
 }

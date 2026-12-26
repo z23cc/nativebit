@@ -135,8 +135,8 @@ test "shared shaper epoch bump reshapes a clean second window without leaks or d
   let (driver_a, node_a, _) = make_text_window(10UL, "Window A")
   let (driver_b, node_b, _) = make_text_window(20UL, "Window B")
 
-  assert_true(driver_a.frame(shaper) is Staged(1))
-  assert_true(driver_b.frame(shaper) is Staged(1))
+  assert_true(driver_a.frame(shaper) is Staged(Accepted))
+  assert_true(driver_b.frame(shaper) is Staged(Accepted))
   let a1 = driver_a.scene().shaped_of(node_a.id()).unwrap()
   let b1 = driver_b.scene().shaped_of(node_b.id()).unwrap()
   assert_eq((a1.font_epoch, b1.font_epoch), (1U, 1U))
@@ -144,14 +144,14 @@ test "shared shaper epoch bump reshapes a clean second window without leaks or d
 
   // Window A bumps the shared font table (as on NeedReshape) and redraws.
   assert_eq(shaper.inner.bump_font_epoch(), 2U)
-  assert_true(driver_a.frame(shaper) is Staged(2))
+  assert_true(driver_a.frame(shaper) is Staged(Accepted))
   let a2 = driver_a.scene().shaped_of(node_a.id()).unwrap()
   assert_eq(a2.font_epoch, 2U)
   assert_true(a2.shape_id != a1.shape_id)
 
   // Window B has no local mutations or dirty flags, yet reshapes against epoch 2.
   assert_eq(driver_b.scene().dirty_flags(), 0U)
-  assert_true(driver_b.frame(shaper) is Staged(2))
+  assert_true(driver_b.frame(shaper) is Staged(Accepted))
   let b2 = driver_b.scene().shaped_of(node_b.id()).unwrap()
   assert_eq(b2.font_epoch, 2U)
   assert_true(b2.shape_id != b1.shape_id)
@@ -188,20 +188,13 @@ test "three consecutive font epoch drifts exit Unchanged, keep dirty_layout and 
   )
   shaper.bump_every_shape = true
 
-  let outcome = driver.begin_frame_ext(
-    200.0,
-    80.0,
-    1.0,
-    @nb.Color::rgb(0, 0, 0),
-    shaper,
-  )
+  let outcome = driver.frame_ext(shaper)
   assert_eq(outcome, Unchanged)
   assert_eq(passes.val, 3)
   assert_true(shaper.shape_calls > 0)
   assert_eq(driver.staged_frames(), 0)
   assert_true(driver.staged_packet() is None)
-  assert_true(driver.phase() is Idle)
-  assert_false(driver.graph().is_write_gate_closed())
+  assert_false(driver.is_in_frame())
   assert_true((driver.scene().dirty_flags() & @engine.dirty_layout) != 0U)
   assert_true(driver.needs_frame())
   assert_eq(shaper.live_current_epoch_shapes(), [])
@@ -211,7 +204,7 @@ test "three consecutive font epoch drifts exit Unchanged, keep dirty_layout and 
   // Once the epoch settles, the next frame stages cleanly against the latest epoch.
   shaper.bump_every_shape = false
   passes.val = 0
-  assert_true(driver.frame_ext(shaper) is Staged(1))
+  assert_true(driver.frame_ext(shaper) is Staged(Accepted))
   assert_eq(passes.val, 1)
   let sp = driver.scene().shaped_of(node.id()).unwrap()
   assert_eq(sp.font_epoch, shaper.inner.current_font_epoch())
@@ -251,14 +244,14 @@ test "mid-pass font epoch bump never releases an earlier-epoch shape on a siblin
   ignore(root.append(n1))
   ignore(root.append(n2))
 
-  assert_true(driver.frame(shaper) is Staged(1))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_eq(shaper.shape_calls, 2)
 
   // Both text nodes reshape on frame 2; the first shape call bumps the epoch mid-pass.
   t1.set("first-2")
   t2.set("second-2")
   shaper.bump_on_call = 3
-  assert_true(driver.frame(shaper) is Staged(2))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_eq(shaper.stale_releases, [])
   assert_eq(shaper.double_releases, [])
   let s1 = driver.scene().shaped_of(n1.id()).unwrap()
@@ -289,7 +282,7 @@ test "double mid-pass epoch jump with reverse-order node retirement releases onl
   ignore(root.append(n2))
 
   // Frame 1 at epoch 1: both nodes shaped (calls 1 & 2).
-  assert_true(driver.frame_ext(shaper) is Staged(1))
+  assert_true(driver.frame_ext(shaper) is Staged(Accepted))
   assert_eq(shaper.shape_calls, 2)
 
   // Frame 2 first pass bumps on every shape call:
@@ -316,7 +309,7 @@ test "double mid-pass epoch jump with reverse-order node retirement releases onl
   driver.scene().set_text(n1.id(), "a2") |> ignore
   driver.scene().set_text(n2.id(), "b2") |> ignore
   shaper.bump_every_shape = true
-  assert_true(driver.frame_ext(shaper) is Staged(2))
+  assert_true(driver.frame_ext(shaper) is Staged(Accepted))
 
   let latest = shaper.inner.current_font_epoch()
   assert_true(latest >= 3U)
@@ -369,9 +362,9 @@ fn make_narrow_plain_field() -> (
       layout=@engine.LayoutStyle::default().with_w(Pt(40.0)).with_h(Pt(28.0)),
     )
     .unwrap()
-  assert_true(driver.frame(shaper) is Staged(1))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_tab)), L4)
-  assert_true(driver.frame(shaper) is Staged(2))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_eq(driver.scene().scroll_offset(field.id()), Some((0.0, 0.0)))
   (driver, field, shaper)
 }
@@ -390,7 +383,7 @@ test "plain TextField preserves caret auto-reveal across single and three-drift 
     chars=typed_long,
     interps=[InsertText(-1, 0, typed_long)],
   )
-  assert_true(driver_ok.frame(shaper_ok) is Staged(3))
+  assert_true(driver_ok.frame(shaper_ok) is Staged(Accepted))
   let (sx_ok, _) = driver_ok.scene().scroll_offset(field_ok.id()).unwrap()
   assert_true(sx_ok > 0.0)
 
@@ -406,7 +399,7 @@ test "plain TextField preserves caret auto-reveal across single and three-drift 
     interps=[InsertText(-1, 0, typed_long)],
   )
   shaper1.bump_on_call = shaper1.shape_calls + 1
-  assert_true(driver1.frame(shaper1) is Staged(3))
+  assert_true(driver1.frame(shaper1) is Staged(Accepted))
   let (sx1, _) = driver1.scene().scroll_offset(field1.id()).unwrap()
   assert_eq(sx1, sx_ok)
   assert_eq(shaper1.stale_releases, [])
@@ -424,14 +417,12 @@ test "plain TextField preserves caret auto-reveal across single and three-drift 
     interps=[InsertText(-1, 0, typed_long)],
   )
   shaper3.bump_every_shape = true
-  assert_eq(
-    driver3.begin_frame(200.0, 80.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper3),
-    Unchanged,
-  )
+  assert_eq(driver3.frame(shaper3), Unchanged)
   shaper3.bump_every_shape = false
   // Reset scroll offset back to 0 to prove the next frame actually runs auto-reveal.
   driver3.scene().set_scroll_offset(field3.id(), 0.0, 0.0)
-  assert_true(driver3.frame(shaper3) is Staged(3))
+  assert_true(driver3.frame(shaper3) is Staged(Accepted))
+  assert_eq(driver3.staged_frames(), 3)
   let (sx3, _) = driver3.scene().scroll_offset(field3.id()).unwrap()
   assert_eq(sx3, sx_ok)
   assert_eq(shaper3.stale_releases, [])
@@ -465,9 +456,9 @@ fn make_short_code_field() -> (
     )
     .unwrap(),
   )
-  assert_true(driver.frame(shaper) is Staged(1))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_tab)), L4)
-  assert_true(driver.frame(shaper) is Staged(2))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   let box_id = driver.scene().find_by_key(73UL)
   assert_eq(driver.scene().scroll_offset(box_id), Some((0.0, 0.0)))
   (driver, buf, box_id, shaper)
@@ -489,7 +480,7 @@ test "CodeField preserves caret auto-reveal and reveal_selection across single a
     interps=[InsertText(-1, 0, lines)],
   )
   assert_true(driver_ok.reveal_selection(buf_ok))
-  assert_true(driver_ok.frame(shaper_ok) is Staged(3))
+  assert_true(driver_ok.frame(shaper_ok) is Staged(Accepted))
   let (_, sy_ok) = driver_ok.scene().scroll_offset(box_ok).unwrap()
   assert_true(sy_ok > 0.0)
 
@@ -509,7 +500,7 @@ test "CodeField preserves caret auto-reveal and reveal_selection across single a
       assert_true(driver1.reveal_selection(buf1))
     }
     shaper1.bump_on_call = shaper1.shape_calls + 1
-    assert_true(driver1.frame(shaper1) is Staged(3))
+    assert_true(driver1.frame(shaper1) is Staged(Accepted))
     let (_, sy1) = driver1.scene().scroll_offset(box1).unwrap()
     assert_eq(sy1, sy_ok)
     assert_eq(shaper1.stale_releases, [])
@@ -532,13 +523,11 @@ test "CodeField preserves caret auto-reveal and reveal_selection across single a
       assert_true(driver3.reveal_selection(buf3))
     }
     shaper3.bump_every_shape = true
-    assert_eq(
-      driver3.begin_frame(160.0, 60.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper3),
-      Unchanged,
-    )
+    assert_eq(driver3.frame(shaper3), Unchanged)
     shaper3.bump_every_shape = false
     driver3.scene().set_scroll_offset(box3, 0.0, 0.0)
-    assert_true(driver3.frame(shaper3) is Staged(3))
+    assert_true(driver3.frame(shaper3) is Staged(Accepted))
+    assert_eq(driver3.staged_frames(), 3)
     let (_, sy3) = driver3.scene().scroll_offset(box3).unwrap()
     assert_eq(sy3, sy_ok)
     assert_eq(shaper3.stale_releases, [])

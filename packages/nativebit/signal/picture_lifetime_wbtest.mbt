@@ -12,10 +12,14 @@ test "a thousand canvas and animation mounts release their nodes, tickets and su
   let gif = b"GIF89a\x02\x00\x01\x00\x00\x00\x00" + frame + frame + b"\x3b"
   let shaper = @engine.DeterministicMetricsShaper::new()
   let step = fn() {
-    if driver.begin_frame_ext(80.0, 40.0, 1.0, @nb.Color::transparent(), shaper)
-      is Staged(_) {
-      driver.on_submit_result_ext(Accepted)
-    }
+    ignore(
+      driver.frame_ext(
+        shaper,
+        viewport_w=80,
+        viewport_h=40,
+        clear_color=@nb.Color::transparent(),
+      ),
+    )
   }
   let layout = @engine.LayoutStyle::default().with_w(Pt(8.0)).with_h(Pt(4.0))
   let initial = root.scope().child_count()

@@ -158,10 +158,11 @@ test "a busy upload followed by Retry and NeedFull keeps the same drawing" {
   assert_true(canvas_frame(driver) is Staged(_))
   assert_eq(pixels.upload_count(), 0)
   assert_true(driver.ext_needs_frame())
-  assert_true(canvas_frame(driver, answer=Retry) is Staged(_))
-  assert_true(canvas_frame(driver) is HeldForRetry)
-  driver.on_submit_result_ext(NeedFull)
-  assert_true(canvas_frame(driver) is Staged(_))
+  for answer in [@engine.SubmitResult::Retry, Retry, NeedFull] {
+    assert_eq(canvas_frame(driver, answer~), Staged(answer))
+    assert_eq((draws.val, pixels.upload_count()), (1, 1))
+  }
+  assert_true(canvas_frame(driver) is Staged(Accepted))
   assert_eq((draws.val, pixels.upload_count()), (1, 1))
   let first = driver.scene().node_surface(node.id()).unwrap().surface
   assert_eq(

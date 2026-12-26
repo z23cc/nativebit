@@ -49,23 +49,25 @@ test "Retry replays clicks, drops, keys and dialog completions in arrival order"
   assert_true(d.on_files_dropped(scope, paths => log.push(paths[0])))
   assert_true(lframe(d) is Staged(_))
   d.scene().mark_dirty(@engine.dirty_paint)
-  assert_true(lstage(d) is Staged(_))
-  d.on_submit_result(Retry)
-  lclick(d, node)
-  let paths = ["a"]
-  assert_true(d.push_files_dropped(paths))
-  paths[0] = "changed"
-  assert_eq(d.push_key(@signal.KeyInput::chord(0U, 'k')), Queued)
-  assert_true(port.complete_selected(id, ["picked"]))
-  for cmd in port.drain_commands() {
-    if cmd is DialogCompleted(req, result) {
-      assert_true(d.push_dialog_completed(req, result))
+  let result = lframe(d, submit=_ => {
+    lclick(d, node)
+    let paths = ["a"]
+    try! assert_true(d.push_files_dropped(paths))
+    paths[0] = "changed"
+    try! assert_eq(d.push_key(@signal.KeyInput::chord(0U, 'k')), Queued)
+    try! assert_true(port.complete_selected(id, ["picked"]))
+    for cmd in port.drain_commands() {
+      if cmd is DialogCompleted(req, result) {
+        try! assert_true(d.push_dialog_completed(req, result))
+      }
     }
-  }
-  assert_true(d.push_files_dropped(["b"]))
-  d.on_submit_result(Retry)
-  assert_eq(log, [])
-  d.on_submit_result(Accepted)
+    try! assert_true(d.push_files_dropped(["b"]))
+    try! assert_eq(log, [])
+    Retry
+  })
+  assert_true(result is Staged(Retry))
+  assert_eq(log, ["click", "a", "key", "dialog", "b"])
+  assert_true(lframe(d) is Staged(Accepted))
   assert_eq(log, ["click", "a", "key", "dialog", "b"])
   assert_eq(d.pending_input(), 0)
 }
@@ -87,12 +89,18 @@ test "a queued drop resolves its receiver after earlier input replaces or remove
       |> ignore
     }),
   )
-  assert_true(lstage(d) is Staged(_))
-  d.on_submit_result(Retry)
-  lclick(d, node)
-  assert_true(d.push_files_dropped(["new"]))
-  assert_true(d.push_files_dropped(["unclaimed"]))
-  d.on_submit_result(Accepted)
+  assert_true(lframe(d) is Staged(Accepted))
+  d.scene().mark_dirty(@engine.dirty_paint)
+  let result = lframe(d, submit=_ => {
+    lclick(d, node)
+    try! assert_true(d.push_files_dropped(["new"]))
+    try! assert_true(d.push_files_dropped(["unclaimed"]))
+    try! assert_eq(log, [])
+    Retry
+  })
+  assert_true(result is Staged(Retry))
+  assert_eq(log, ["new"])
+  assert_true(lframe(d) is Staged(Accepted))
   assert_eq(log, ["new"])
   assert_false(d.accepts_file_drops())
   assert_eq(d.pending_input(), 0)

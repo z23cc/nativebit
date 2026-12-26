@@ -1,7 +1,7 @@
 ///|
 /// Core gates for the fine-grained reactive frontend: dependency isolation,
 /// glitch-free derivation, zero-leak teardown, order-preserving control flow,
-/// the atomic `VirtualList` window and the `Accepted` / `Retry` write gate.
+/// the atomic `VirtualList` window and frame submission.
 
 ///|
 fn sig_driver() -> (@signal.Graph, @signal.SceneDriver) {
@@ -134,7 +134,7 @@ test "show_in holds its place between static siblings and leaks nothing" {
     assert_eq(graph.live_subscriptions(), base_subs)
     assert_eq(graph.live_scopes(), base_scopes)
   }
-  assert_true(driver.frame(shaper) is Staged(1))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
 }
 
 ///|
@@ -226,11 +226,11 @@ test "a bound text edit is one slot write, not a tree rebuild" {
   )
   leaf.bind_text(() => label.get())
   root.append(leaf) |> ignore
-  assert_true(driver.frame(shaper) is Staged(1))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   let hits_before = scene.accepted_hits_rebuilds()
   let layouts_before = driver.layout_runs()
   label.set("alpha edited into a much longer label")
-  assert_true(driver.frame(shaper) is Staged(2))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_eq(
     scene.text_of(leaf.id()).unwrap().0,
     "alpha edited into a much longer label",
@@ -243,7 +243,7 @@ test "a bound text edit is one slot write, not a tree rebuild" {
 }
 
 ///|
-test "repeated Retry keeps the staged packet frozen until queued effects can merge" {
+test "repeated Retry restages the latest writes and merges effects once per turn" {
   let (graph, driver) = sig_driver()
   let scene = driver.scene()
   let shaper = @engine.DeterministicMetricsShaper::new()
@@ -258,52 +258,51 @@ test "repeated Retry keeps the staged packet frozen until queued effects can mer
     text
   })
   assert_true(root.append(leaf))
-  let begin = () => {
-    driver.begin_frame(300.0, 400.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-  }
-  assert_true(begin() is Staged(1))
-  let digest = driver.staged_packet_digest()
-  let packet_len = driver.staged_packet_len()
-  assert_true(packet_len > 0)
-  let tree = scene.dump_tree()
   let late_values : Array[(Int32, String)] = []
-  assert_eq(graph.pending_effects(), 0)
+  let mut digest = 0UL
   for round in 1..<4 {
-    driver.on_submit_result(Retry)
-    assert_true(driver.phase() is InFlight)
-    assert_true(graph.is_write_gate_closed())
-    label.set("queued \{round}")
-    owner.effect(() => late_values.push((round, label.get())))
-    assert_eq(graph.pending_effects(), round + 1)
-    assert_eq(graph.flush(), 0)
-    assert_true(begin() is HeldForRetry)
-    assert_eq(driver.held_frames(), round)
-    assert_eq(driver.staged_frames(), 1)
+    let result = driver.frame(shaper, viewport_w=300, viewport_h=400, submit=bytes => {
+      try! assert_true(driver.is_in_frame())
+      try! assert_true(bytes.length() > 0)
+      try! assert_eq(driver.staged_packet_len(), bytes.length())
+      let tree = scene.dump_tree()
+      let current = driver.staged_packet_digest()
+      try! assert_true(current != digest)
+      digest = current
+      driver.invoke_app(() => {
+        label.set("intermediate")
+        label.set("queued \{round}")
+        owner.effect(() => late_values.push((round, label.get())))
+      })
+      try! assert_eq(graph.flush(), 0)
+      try! assert_eq(rendered.length(), round)
+      try! assert_eq(scene.dump_tree(), tree)
+      try! assert_eq(driver.staged_packet_digest(), current)
+      Retry
+    })
+    assert_true(result is Staged(Retry))
+    assert_false(driver.is_in_frame())
+    assert_eq(driver.staged_frames(), round)
     assert_eq(driver.accepted_frames(), 0)
-    assert_eq(graph.pending_effects(), round + 1)
-    assert_eq(rendered, ["before"])
-    assert_eq(late_values, [])
-    assert_eq(scene.text_of(leaf.id()).unwrap().0, "before")
-    assert_eq(scene.dump_tree(), tree)
-    assert_eq(driver.staged_packet_digest(), digest)
-    assert_eq(driver.staged_packet_len(), packet_len)
+    assert_eq(graph.pending_effects(), 0)
+    assert_eq(scene.text_of(leaf.id()).unwrap().0, "queued \{round}")
   }
-
-  driver.on_submit_result(Accepted)
-  assert_true(driver.phase() is Idle)
-  assert_false(graph.is_write_gate_closed())
+  assert_eq(rendered, ["before", "queued 1", "queued 2", "queued 3"])
+  assert_eq(late_values, [
+    (1, "queued 1"),
+    (2, "queued 2"),
+    (1, "queued 2"),
+    (3, "queued 3"),
+    (1, "queued 3"),
+    (2, "queued 3"),
+  ])
+  assert_true(driver.frame(shaper) is Staged(Accepted))
+  assert_eq(driver.staged_frames(), 4)
   assert_eq(driver.accepted_frames(), 1)
-  assert_eq(scene.dump_tree(), tree)
-  assert_eq(graph.pending_effects(), 4)
-  assert_true(begin() is Staged(2))
-  assert_eq(graph.pending_effects(), 0)
-  assert_eq(driver.effect_runs_in_frame(), 4)
   assert_eq(scene.text_of(leaf.id()).unwrap().0, "queued 3")
-  assert_eq(rendered, ["before", "queued 3"])
-  assert_eq(late_values, [(1, "queued 3"), (2, "queued 3"), (3, "queued 3")])
   assert_true(driver.staged_packet_digest() != digest)
-  driver.on_submit_result(Accepted)
-  assert_eq(driver.accepted_frames(), 2)
+  assert_eq(rendered.length(), 4)
+  assert_eq(late_values.length(), 6)
 }
 
 ///|
@@ -312,7 +311,7 @@ test "admit_proposal rejects privileges atomically and replaces only admitted sc
   let scene = driver.scene()
   let shaper = @engine.DeterministicMetricsShaper::new()
   let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
-  assert_true(driver.frame(shaper) is Staged(1))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   let before = scene.live_node_count()
   let tree = scene.dump_tree()
   let scopes = graph.live_scopes()
@@ -408,28 +407,26 @@ test "admit_proposal rejects privileges atomically and replaces only admitted sc
 }
 
 ///|
-test "a proposal is refused outright while a frame is in flight" {
+test "a proposal queued during submit is admitted once after Retry" {
   let (_, driver) = sig_driver()
   let scene = driver.scene()
   let shaper = @engine.DeterministicMetricsShaper::new()
   let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
-  assert_true(
-    driver.begin_frame(300.0, 400.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-    is Staged(1),
-  )
   let before = scene.live_node_count()
-  let tree = scene.dump_tree()
-  assert_eq(
-    driver.admit_proposal(root, @signal.ProposalSpec::benign(300UL, ["a", "b"])),
-    [FrameInFlight],
-  )
-  assert_eq(scene.live_node_count(), before)
-  assert_eq(scene.dump_tree(), tree)
-  driver.on_submit_result(Accepted)
-  assert_eq(
-    driver.admit_proposal(root, @signal.ProposalSpec::benign(300UL, ["a", "b"])),
-    [],
-  )
+  let spec = @signal.ProposalSpec::benign(300UL, ["a", "b"])
+  let result = driver.frame(shaper, viewport_w=300, viewport_h=400, submit=_ => {
+    let tree = scene.dump_tree()
+    driver.invoke_app(() => {
+      try! assert_false(driver.is_in_frame())
+      try! assert_eq(driver.admit_proposal(root, spec), [])
+    })
+    try! assert_eq(scene.live_node_count(), before)
+    try! assert_eq(scene.dump_tree(), tree)
+    Retry
+  })
+  assert_true(result is Staged(Retry))
+  assert_eq(scene.live_node_count(), before + 3)
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_eq(scene.live_node_count(), before + 3)
 }
 
@@ -449,14 +446,14 @@ test "bind_keymap installs an action before publishing each reactive binding" {
   )
   |> ignore
   assert_eq(scene.validate_keymap_owners(), [])
-  assert_true(driver.frame(shaper) is Staged(1))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_eq(
     scene.resolve_keymap_dispatch(@engine.vk_f2),
     Command(root.id(), 3, 7, 41U),
   )
 
   binding.set((@engine.vk_f3, 42U))
-  assert_true(driver.frame(shaper) is Staged(2))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_eq(scene.validate_keymap_owners(), [])
   assert_eq(scene.resolve_keymap_dispatch(@engine.vk_f2), NoMatch)
   assert_eq(

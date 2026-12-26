@@ -48,18 +48,17 @@ test "production field paints caret selection and marked underline, and commits 
     ),
     L1,
   )
-  let (w, h) = driver.viewport()
-  assert_true(
-    driver.begin_frame(w, h, 1.0, @nb.Color::rgb(0, 0, 0), shaper) is Staged(_),
-  )
-  assert_eq(field_packet_quads(driver).map(q => q.fill), [
-    style.selection_bg,
-    style.caret_color,
-  ])
+  let result = driver.frame(shaper, submit=_ => {
+    try! assert_eq(field_packet_quads(driver).map(q => q.fill), [
+      style.selection_bg,
+      style.caret_color,
+    ])
+    try! assert_eq(driver.ime_caret_rect(), Some(first))
+    Retry
+  })
+  assert_true(result is Staged(Retry))
   assert_eq(driver.ime_caret_rect(), Some(first))
-  driver.on_submit_result(Retry)
-  assert_eq(driver.ime_caret_rect(), Some(first))
-  driver.on_submit_result(Accepted)
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   let selected = driver.ime_caret_rect().unwrap()
   assert_eq(selected.0, 2)
   assert_true(selected.1.x < first.1.x)

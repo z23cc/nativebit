@@ -200,16 +200,15 @@ test "NBAX v5 describes only an accepted tree, and never a secret's plaintext" {
   assert_true(@host.decode_nbax_v7(bytes) is Ok(_))
   assert_false(ax_bytes_contain(bytes, "hunter2"))
   assert_eq(secret.with_plaintext(p => p), "hunter2")
-  // A scene changed since accept, or a frame in flight, has no tree to tell.
+  // A changed title cannot be published until the window accepts it.
   driver.scene().set_text(title.id(), "Tasks (1)") |> ignore
   assert_true(driver.encode_ax_packet_v7(2U) is None)
   assert_true(
-    driver.begin_frame(300.0, 400.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-    is Staged(_),
+    driver.frame(shaper, viewport_w=300, viewport_h=400, submit=_ => Retry)
+    is Staged(Retry),
   )
-  driver.on_submit_result(Retry)
   assert_true(driver.encode_ax_packet_v7(2U) is None)
-  driver.on_submit_result(Accepted)
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   let (after, _) = ax_view(driver.encode_ax_packet_v7(0U).unwrap())
   assert_eq(after[ax_find(after, title.id())].label, "Tasks (1)")
 }
@@ -317,17 +316,18 @@ test "NBAX v5 drops hidden subtrees and annotations die with their scope" {
   assert_true(ax_find(inner_hidden, panel.id()) >= 0)
   assert_eq(ax_find(inner_hidden, inner.id()), -1)
   assert_true(driver.set_hidden(nested, false))
-  // Refused while a frame is in flight.
   assert_true(
-    driver.begin_frame(300.0, 400.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-    is Staged(_),
+    driver.frame(shaper, viewport_w=300, viewport_h=400, submit=_ => Retry)
+    is Staged(Retry),
   )
-  driver.on_submit_result(Retry)
-  assert_false(driver.set_ax_label(inner, "nope"))
-  driver.on_submit_result(Accepted)
+  assert_true(driver.set_ax_label(inner, "updated"))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
+  let (updated, _) = ax_view(driver.encode_ax_packet_v7(0U).unwrap())
+  assert_eq(updated[ax_find(updated, inner.id())].label, "updated")
   let rev = driver.ax_revision()
   child.dispose()
-  assert_eq(driver.ax_revision(), rev + 1)
+  // Both the panel and the inner label belong to the disposed scope.
+  assert_eq(driver.ax_revision(), rev + 2)
 }
 
 ///|
@@ -346,14 +346,16 @@ test "NBAX v5 suppresses the accepted frame when replay applies a deferred text 
   assert_true(driver.scene().try_restore_focus(field.id(), 300.0, 400.0))
   assert_true(driver.scene().set_text(label.id(), "Renamed"))
   assert_true(
-    driver.begin_frame(300.0, 400.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-    is Staged(_),
+    driver.frame(shaper, viewport_w=300, viewport_h=400, submit=_ => Retry)
+    is Staged(Retry),
   )
-  driver.on_submit_result(Retry)
-  driver.push_key(@signal.KeyInput::text("deferred")) |> ignore
-  assert_eq(buffer.text(), "")
-  assert_true(driver.encode_ax_packet_v7(1U) is None)
-  driver.on_submit_result(Accepted)
+  let result = driver.frame(shaper, viewport_w=300, viewport_h=400, submit=_ => {
+    try! assert_eq(driver.push_key(@signal.KeyInput::text("deferred")), Queued)
+    try! assert_eq(buffer.text(), "")
+    try! assert_true(driver.encode_ax_packet_v7(1U) is None)
+    Accepted
+  })
+  assert_true(result is Staged(Accepted))
   assert_eq(buffer.text(), "deferred")
   if driver.encode_ax_packet_v7(2U) is Some(bytes) {
     let (nodes, _) = ax_view(bytes)
@@ -417,15 +419,15 @@ test "AX actions by NBAX packed id press, wait out a Retry, and refuse stale ids
   assert_true(driver.take_actions() == [Invoke(7, "", 3UL)])
   // In flight, the action waits and lands once the frame settles.
   driver.scene().set_text(save.id(), "Save!") |> ignore
-  assert_true(
-    driver.begin_frame(300.0, 400.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-    is Staged(_),
-  )
-  driver.on_submit_result(Retry)
-  assert_true(driver.push_ax_action_packed(1, packed))
-  assert_eq(driver.take_actions(), [])
-  driver.on_submit_result(Accepted)
+  let result = driver.frame(shaper, viewport_w=300, viewport_h=400, submit=_ => {
+    try! assert_true(driver.push_ax_action_packed(1, packed))
+    try! assert_eq(driver.take_actions(), [])
+    Retry
+  })
+  assert_true(result is Staged(Retry))
   assert_true(driver.take_actions() == [Invoke(7, "", 3UL)])
+  assert_true(driver.frame(shaper) is Staged(Accepted))
+  assert_eq(driver.take_actions(), [])
   assert_false(driver.push_ax_action_packed(1, packed + (1UL << 32)))
 }
 

@@ -68,19 +68,17 @@ test "under reduced motion a flip fades for 100 ms and then stops" {
   )
   let draw = () => {
     d.scene.mark_dirty(@engine.dirty_paint)
-    guard d.begin_frame_ext(
-        200,
-        200,
-        1,
-        @nb.Color::transparent(),
+    guard d.frame_ext(
         @engine.DeterministicMetricsShaper::new(),
+        viewport_w=200,
+        viewport_h=200,
+        clear_color=@nb.Color::transparent(),
       )
-      is Staged(_) else {
+      is Staged(Accepted) else {
       fail("no frame")
     }
     let bytes = d.staged_ext_packet().unwrap().base
     let q = @engine.decode_packet(bytes).quads
-    d.on_submit_result_ext(Accepted)
     if q.is_empty() {
       0U
     } else {

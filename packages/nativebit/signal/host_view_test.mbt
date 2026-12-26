@@ -63,7 +63,7 @@ fn FakeViews::add(
 }
 
 ///|
-test "host retries freeze the packet and table, refusal keeps the old scene" {
+test "host refusal preserves the accepted scene and restages current placements" {
   let f = fake_views()
   let a = f.add(f.root.scope(), f.root, 2UL)
   let scale = f.root.scope().signal(1.0)
@@ -72,26 +72,32 @@ test "host retries freeze the packet and table, refusal keeps the old scene" {
   let first = f.views.accepted().unwrap()
   assert_eq(first.placements[0].box.bounds.w, 40.0)
   scale.set(1.5)
-  assert_true(canvas_frame(f.d, answer=Retry) is Staged(_))
-  let held = f.views.staged().unwrap()
-  let packet = f.d.staged_ext_packet().unwrap()
-  let decoded = @engine.decode_packet(packet.base)
-  assert_eq(held.metrics_gen, 9U)
-  assert_eq(held.frame_id, decoded.header.frame_id)
-  let box = held.placements[0].box
-  assert_eq(box.bounds.w, 60.0)
-  assert_eq(box.zoom, 1.5)
-  assert_true(decoded.cmds[box.command] is DrawQuadRange(_, 1U))
-  scale.set(2.0)
-  assert_true(canvas_frame(f.d) is HeldForRetry)
-  assert_true(physical_equal(f.views.staged().unwrap(), held))
-  assert_true(
-    physical_equal(f.d.staged_ext_packet().unwrap().base, packet.base),
-  )
-  f.d.on_submit_result_ext(NeedFull)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let result = f.d.frame_ext(shaper, submit=bytes => {
+    let staged = f.views.staged().unwrap()
+    let packet = f.d.staged_ext_packet().unwrap()
+    let decoded = try! @engine.decode_packet(packet.base)
+    try! assert_eq(packet.base, bytes)
+    try! assert_eq(staged.metrics_gen, 9U)
+    try! assert_eq(staged.frame_id, decoded.header.frame_id)
+    let box = staged.placements[0].box
+    try! assert_eq(box.bounds.w, 60.0)
+    try! assert_eq(box.zoom, 1.5)
+    try! assert_true(decoded.cmds[box.command] is DrawQuadRange(_, 1U))
+    Retry
+  })
+  assert_true(result is Staged(Retry))
   assert_true(f.views.staged() is None)
   assert_eq(f.views.accepted().unwrap().frame_id, first.frame_id)
-  canvas_frame(f.d) |> ignore
+  scale.set(2.0)
+  let second = f.d.frame_ext(shaper, submit=_ => {
+    try! assert_eq(f.views.staged().unwrap().placements[0].box.bounds.w, 80.0)
+    NeedFull
+  })
+  assert_true(second is Staged(NeedFull))
+  assert_true(f.views.staged() is None)
+  assert_eq(f.views.accepted().unwrap().frame_id, first.frame_id)
+  assert_true(canvas_frame(f.d) is Staged(Accepted))
   assert_eq(f.views.accepted().unwrap().placements[0].box.bounds.w, 80.0)
 }
 
@@ -109,20 +115,29 @@ test "a picture in a window with a host view is painted in the frame that places
     layout=canvas_box(8, 8),
   )
   assert_true(f.root.append(node))
+  let paints = Ref(0)
   f.d.bind_canvas(node, size => {
+    paints.val += 1
     level.get() |> ignore
     size.buffer()
   })
-  assert_true(canvas_frame(f.d, answer=Retry) is Staged(_))
-  assert_eq(port.upload_count(), 1)
-  assert_true(f.d.scene().node_surface(node.id()) is Some(_))
-  let table = f.views.staged().unwrap()
-  let packet = @engine.decode_packet(f.d.staged_ext_packet().unwrap().base)
-  assert_eq(table.frame_id, packet.header.frame_id)
-  assert_true(
-    packet.cmds[table.placements[0].box.command] is DrawQuadRange(_, 1U),
-  )
-  f.d.on_submit_result_ext(Accepted)
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let result = f.d.frame_ext(shaper, submit=_ => {
+    try! assert_eq(port.upload_count(), 1)
+    try! assert_true(f.d.scene().node_surface(node.id()) is Some(_))
+    let table = f.views.staged().unwrap()
+    let packet = try! @engine.decode_packet(
+      f.d.staged_ext_packet().unwrap().base,
+    )
+    try! assert_eq(table.frame_id, packet.header.frame_id)
+    try! assert_true(
+      packet.cmds[table.placements[0].box.command] is DrawQuadRange(_, 1U),
+    )
+    Retry
+  })
+  assert_true(result is Staged(Retry))
+  assert_true(canvas_frame(f.d) is Staged(Accepted))
+  assert_eq((paints.val, port.upload_count()), (1, 1))
   level.set(8)
   canvas_frame(f.d) |> ignore
   assert_eq(port.upload_count(), 2)
@@ -216,10 +231,13 @@ test "an unmounted view stops callbacks before the covering frame releases it" {
   assert_true(f.views.with_live(first, () => scope.dispose()))
   assert_false(f.views.with_live(first, () => abort("stale")))
   assert_true(f.destroyed.is_empty())
-  canvas_frame(f.d, answer=Retry) |> ignore
-  assert_eq(f.views.staged().unwrap().placements.length(), 0)
+  let result = f.d.frame_ext(@engine.DeterministicMetricsShaper::new(), submit=_ => {
+    try! assert_eq(f.views.staged().unwrap().placements.length(), 0)
+    Retry
+  })
+  assert_true(result is Staged(Retry))
   assert_true(f.destroyed.is_empty())
-  f.d.on_submit_result_ext(Accepted)
+  assert_true(canvas_frame(f.d) is Staged(Accepted))
   assert_eq(f.destroyed, [first])
   f.add(f.root.scope(), f.root, 2UL) |> ignore
   assert_true(first != f.made[1])
@@ -277,7 +295,7 @@ test "unsupported factory and an unused host hook keep ordinary opaque bytes" {
       Some({ ..@engine.PaintStyle::default(), bg: @nb.Color::rgb(24, 32, 64), })
     })
     parent.append(leaf) |> ignore
-    canvas_frame(d, answer=Retry) |> ignore
+    canvas_frame(d) |> ignore
     if d.staged_ext_packet() is Some(packet) {
       (packet.base, packet.sidecar)
     } else {
@@ -339,13 +357,16 @@ test "asynchronous readiness crosses refusal but cannot revive an unmounted view
 }
 
 ///|
-test "readiness cannot punch a hole through a packet held for retry" {
+test "readiness reported during submit leaves the current placeholder intact" {
   let f = fake_views(initial=Creating)
   f.add(f.root.scope(), f.root, 2UL) |> ignore
-  canvas_frame(f.d, answer=Retry) |> ignore
-  assert_true(f.views.report(f.made[0], Ready(false)))
-  assert_true(f.views.staged().unwrap().placements.is_empty())
-  f.d.on_submit_result_ext(Accepted)
+  let result = f.d.frame_ext(@engine.DeterministicMetricsShaper::new(), submit=_ => {
+    try! assert_true(f.views.report(f.made[0], Ready(false)))
+    try! assert_true(f.views.staged().unwrap().placements.is_empty())
+    Accepted
+  })
+  assert_true(result is Staged(Accepted))
+  assert_true(f.views.accepted().unwrap().placements.is_empty())
   assert_eq(f.views.state(f.made[0]), Some(Creating))
   assert_true(f.d.ext_needs_frame())
   canvas_frame(f.d) |> ignore
@@ -373,7 +394,7 @@ test "only accepted visibility and window hiding change suspension" {
   visible.set(false)
   canvas_frame(f.d, answer=Retry) |> ignore
   assert_eq(f.changes, [])
-  f.d.on_submit_result_ext(NeedFull)
+  assert_true(canvas_frame(f.d, answer=NeedFull) is Staged(NeedFull))
   assert_eq(f.changes, [])
   canvas_frame(f.d) |> ignore
   assert_eq(f.views.state(f.made[0]), Some(Suspended))
@@ -388,7 +409,7 @@ test "only accepted visibility and window hiding change suspension" {
   f.d.set_occluded(false)
   canvas_frame(f.d, answer=Retry) |> ignore
   assert_eq(f.changes, [true, false, true])
-  f.d.on_submit_result_ext(Accepted)
+  assert_true(canvas_frame(f.d) is Staged(Accepted))
   assert_eq(f.changes, [true, false, true, false])
   n.bind_layout(() => canvas_box(0.0, 0.0))
   canvas_frame(f.d) |> ignore
@@ -591,11 +612,21 @@ test "a modal or dismissing menu takes the whole press above the main view" {
     let before = f.views.accepted().unwrap().placements[0]
     assert_true(before.contains(8, 8))
     open.set(true)
-    canvas_frame(f.d, answer=Retry) |> ignore
+    let result = f.d.frame_ext(
+      @engine.DeterministicMetricsShaper::new(),
+      viewport_w=300,
+      viewport_h=200,
+      submit=_ => {
+        try! assert_true(f.views.staged().unwrap().placements[0].box.inert)
+        try! assert_false(
+          f.views.staged().unwrap().placements[0].contains(8, 8),
+        )
+        Retry
+      },
+    )
+    assert_true(result is Staged(Retry))
     assert_true(f.views.accepted().unwrap().placements[0].contains(8, 8))
-    assert_true(f.views.staged().unwrap().placements[0].box.inert)
-    assert_false(f.views.staged().unwrap().placements[0].contains(8, 8))
-    f.d.on_submit_result_ext(Accepted)
+    assert_true(canvas_frame(f.d) is Staged(Accepted))
     assert_false(f.views.accepted().unwrap().placements[0].contains(8, 8))
     if !modal {
       lclick_at(f.d, 8, 8)
@@ -613,7 +644,7 @@ test "a ready view behind its first placeholder sleeps but a failed factory neve
   let n = f.add(f.root.scope(), f.root, 2UL)
   canvas_frame(f.d, answer=Retry) |> ignore
   assert_eq(f.changes, [])
-  f.d.on_submit_result_ext(Accepted)
+  assert_true(canvas_frame(f.d) is Staged(Accepted))
   assert_eq(f.changes, [true])
   n.bind_paint(() => {
     Some({ ..@engine.PaintStyle::default(), bg: @nb.Color::rgb(1, 2, 3), })
@@ -720,7 +751,7 @@ test "a delayed ready while hidden sleeps until a placement is accepted" {
   f.d.set_occluded(false)
   canvas_frame(f.d, answer=Retry) |> ignore
   assert_eq(f.changes, [true])
-  f.d.on_submit_result_ext(Accepted)
+  assert_true(canvas_frame(f.d) is Staged(Accepted))
   assert_eq(f.changes, [true, false])
 }
 

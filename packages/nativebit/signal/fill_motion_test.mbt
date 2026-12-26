@@ -80,7 +80,7 @@ test "a host that refuses a fill is sent the flat box once and nothing after" {
     driver.surface_ext().loop_fill_phase(node, from=0, to=1, period_ms=100UL),
   )
   assert_true(canvas_frame(driver, answer=UnsupportedFeature) is Staged(_))
-  assert_false(driver.phase() is InFlight)
+  assert_false(driver.is_in_frame())
   assert_true(driver.needs_frame())
   assert_true(canvas_frame(driver) is Staged(_))
   assert_true(
@@ -146,23 +146,16 @@ test "fill loops sleep out of view, at rest and after disposal" {
 }
 
 ///|
-test "accepting a frame preserves a fill loop installed in flight" {
+test "accepting a frame preserves a fill loop installed during submit" {
   let (driver, root, port) = canvas_window()
   driver.set_surface_host(Some(@signal.SurfaceHost::new(port)))
   let ext = driver.surface_ext()
   let node = moving_card(root)
-  assert_true(
-    driver.begin_frame_ext(
-      300,
-      200,
-      1,
-      @nb.Color::rgb(0, 0, 0),
-      @engine.DeterministicMetricsShaper::new(),
-    )
-    is Staged(_),
-  )
-  assert_true(ext.loop_fill_phase(node, from=0, to=1, period_ms=100UL))
-  driver.on_submit_result_ext(Accepted)
+  let result = driver.frame_ext(@engine.DeterministicMetricsShaper::new(), submit=_ => {
+    try! assert_true(ext.loop_fill_phase(node, from=0, to=1, period_ms=100UL))
+    Accepted
+  })
+  assert_true(result is Staged(Accepted))
   driver.set_frame_time_ns(25_000_000UL)
   assert_true(driver.needs_frame())
   assert_eq(stripe_shift(driver), -2)

@@ -98,17 +98,10 @@ fn var_parity_fx(
 
 ///|
 fn var_parity_frame(f : VarParityFx) -> @signal.FrameOutcome {
-  let out = f.driver.begin_frame_ext(
-    400.0,
-    400.0,
-    1.0,
-    @nb.Color::rgb(0, 0, 0),
+  f.driver.frame_ext(
     @engine.DeterministicMetricsShaper::new(),
+    viewport_h=400.0,
   )
-  if out is Staged(_) {
-    f.driver.on_submit_result_ext(Accepted)
-  }
-  out
 }
 
 ///|

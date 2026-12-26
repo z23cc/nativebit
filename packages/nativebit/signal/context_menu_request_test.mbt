@@ -51,12 +51,9 @@ test "on_context_menu keeps its two-argument form and also records the seq" {
 }
 
 ///|
-test "on_context_menu_with_seq refuses while a frame is in flight" {
+test "on_context_menu_with_seq can register immediately after a refusal" {
   let (d, main) = layered()
-  assert_true(lstage(d) is Staged(_))
-  assert_true(d.graph().is_write_gate_closed())
-  assert_false(d.on_context_menu_with_seq(main, (_, _, _) => ()))
-  d.on_submit_result(Accepted)
+  assert_true(lframe(d, submit=_ => Retry) is Staged(Retry))
   assert_true(d.on_context_menu_with_seq(main, (_, _, _) => ()))
 }
 
@@ -145,37 +142,41 @@ test "take_context_menu_request is None without a request and consumes exactly o
 }
 
 ///|
-test "take_context_menu_request returns None and keeps the request while a frame is in flight" {
+test "take_context_menu_request keeps the newest request during submit" {
   let (d, _) = layered()
-  assert_true(lstage(d) is Staged(_))
-  assert_true(d.graph().is_write_gate_closed())
-  assert_true(
-    d.request_context_menu(menu_bytes(1), 4.0, 5.0, trigger_seq_id=11U),
-  )
-  assert_eq(d.take_context_menu_request(), None)
-  assert_eq(d.take_context_menu_request(), None)
-  // A newer request during the frame replaces the old one, and is still kept.
-  assert_true(
-    d.request_context_menu(menu_bytes(2), 6.0, 7.0, trigger_seq_id=12U),
-  )
-  assert_eq(d.take_context_menu_request(), None)
-  d.on_submit_result(Accepted)
-  assert_false(d.graph().is_write_gate_closed())
+  let result = lframe(d, submit=_ => {
+    try! assert_true(d.is_in_frame())
+    try! assert_true(
+      d.request_context_menu(menu_bytes(1), 4.0, 5.0, trigger_seq_id=11U),
+    )
+    try! assert_eq(d.take_context_menu_request(), None)
+    try! assert_eq(d.take_context_menu_request(), None)
+    try! assert_true(
+      d.request_context_menu(menu_bytes(2), 6.0, 7.0, trigger_seq_id=12U),
+    )
+    try! assert_eq(d.take_context_menu_request(), None)
+    Accepted
+  })
+  assert_true(result is Staged(Accepted))
+  assert_false(d.is_in_frame())
   assert_eq(d.take_context_menu_request(), Some(menu_req(2, 6.0, 7.0, 12U)))
   assert_eq(d.take_context_menu_request(), None)
 }
 
 ///|
-test "a Retry-ed frame keeps the request until the frame is finally accepted" {
+test "a context menu request is available once after Retry" {
   let (d, _) = layered()
-  assert_true(lstage(d) is Staged(_))
-  assert_true(
-    d.request_context_menu(menu_bytes(1), 4.0, 5.0, trigger_seq_id=11U),
-  )
-  d.on_submit_result(Retry)
-  assert_eq(d.take_context_menu_request(), None)
-  d.on_submit_result(Accepted)
+  let result = lframe(d, submit=_ => {
+    try! assert_true(
+      d.request_context_menu(menu_bytes(1), 4.0, 5.0, trigger_seq_id=11U),
+    )
+    try! assert_eq(d.take_context_menu_request(), None)
+    Retry
+  })
+  assert_true(result is Staged(Retry))
   assert_eq(d.take_context_menu_request(), Some(menu_req(1, 4.0, 5.0, 11U)))
+  assert_true(lframe(d) is Staged(Accepted))
+  assert_eq(d.take_context_menu_request(), None)
 }
 
 ///|
@@ -211,17 +212,21 @@ test "without taking the request the same press does click, so the cancel is wha
 }
 
 ///|
-test "a take refused by a frame in flight does not cancel the pointer" {
+test "a take refused during submit does not cancel the pointer" {
   let (d, main) = layered()
   let button = lbtn(d, main.scope(), main, 2UL, 10)
   assert_true(lframe(d) is Staged(_))
   let r = d.scene().abs_rect(button.id()).unwrap()
   let (x, y) = (r.x + 2.0, r.y + 2.0)
   d.push_pointer(x, y, Down)
-  assert_true(lstage(d) is Staged(_))
-  assert_true(d.request_context_menu(menu_bytes(1), x, y, trigger_seq_id=4U))
-  assert_eq(d.take_context_menu_request(), None)
-  d.on_submit_result(Accepted)
+  let result = lframe(d, submit=_ => {
+    try! assert_true(
+      d.request_context_menu(menu_bytes(1), x, y, trigger_seq_id=4U),
+    )
+    try! assert_eq(d.take_context_menu_request(), None)
+    Accepted
+  })
+  assert_true(result is Staged(Accepted))
   // The press survived the refused take, so its release still clicks.
   d.push_pointer(x, y, Up)
   assert_eq(invoked(d), [10])

@@ -35,7 +35,7 @@ fn ListsFx::step(self : ListsFx) -> Unit raise {
   self.ms += 16UL
   self.driver.set_frame_time_ns(self.ms * 1_000_000UL)
   match self.driver.frame(@engine.DeterministicMetricsShaper::new()) {
-    Staged(_) => self.driver.on_submit_result(Accepted)
+    Staged(Accepted) => ()
     r => assert_true(r is Unchanged)
   }
 }

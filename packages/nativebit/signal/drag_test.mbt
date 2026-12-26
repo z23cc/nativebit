@@ -260,17 +260,15 @@ test "Retry replays Down against the accepted hit area and freezes that rect thr
       @engine.LayoutStyle::default().with_w(Pt(20.0)).with_h(Pt(30.0)),
     ),
   )
-  let (w, h) = d.viewport()
-  assert_true(
-    d.begin_frame(w, h, 1.0, @nb.Color::rgb(0, 0, 0), shaper) is Staged(_),
-  )
+  let result = d.frame(shaper, submit=_ => {
+    d.push_pointer(x, y, Down)
+    try! assert_eq(d.pending_input(), 1)
+    try! assert_true(log.val.is_empty())
+    Retry
+  })
+  assert_true(result is Staged(Retry))
   let staged = d.scene().abs_rect(node.id()).unwrap()
   assert_true(staged.x + staged.w < x)
-  d.on_submit_result(Retry)
-  d.push_pointer(x, y, Down)
-  assert_eq(d.pending_input(), 1)
-  assert_true(log.val.is_empty())
-  d.on_submit_result(NeedFull)
   assert_eq(drag_phases(log), [Down])
   assert_eq(log.val[0].rect, shown)
   assert_true(d.frame(shaper) is Staged(_))
@@ -434,15 +432,11 @@ test "a tracked drop zone follows accepted frames without becoming a drag source
   assert_false(d.dragging())
   d.push_pointer(shown.x + 2.0, shown.y + 2.0, Up)
   assert_true(node.write_layout(field_layout()))
-  let (w, h) = d.viewport()
-  assert_true(
-    d.begin_frame(w, h, 1.0, @nb.Color::rgb(0, 0, 0), shaper) is Staged(_),
-  )
+  assert_true(d.frame(shaper, submit=_ => Retry) is Staged(Retry))
   let resized = d.scene().abs_rect(node.id()).unwrap()
   assert_true(resized != shown)
-  d.on_submit_result(Retry)
   assert_eq(bounds(), Some(shown))
-  d.on_submit_result(Accepted)
+  assert_true(d.frame(shaper) is Staged(Accepted))
   assert_eq(bounds(), Some(resized))
   assert_true(d.set_hidden(node, true))
   assert_eq(bounds(), None)

@@ -46,12 +46,14 @@ test "viewport menu remains in the owner focus order and its picture survives un
   assert_eq(invoked(d), [12])
   d.push_key(esc()) |> ignore
   assert_false(open.peek())
-  assert_true(lstage(d) is Staged(_))
-  let last = scene.popup_packets()[0]
-  assert_eq(first.id, last.id)
-  assert_true(last.passive)
-  assert_eq(first.bounds, last.bounds)
-  d.on_submit_result(Accepted)
+  let result = lframe(d, submit=_ => {
+    let last = scene.popup_packets()[0]
+    try! assert_eq(first.id, last.id)
+    try! assert_true(last.passive)
+    try! assert_eq(first.bounds, last.bounds)
+    Accepted
+  })
+  assert_true(result is Staged(Accepted))
   assert_eq(done, 0)
   assert_eq(scene.focused_id(), button.id())
   ignore(lframe(d))

@@ -250,7 +250,7 @@ test "an AX SetValue over a composition discards it and moves the session" {
 
 ///|
 /// P0-4: whether a frame is owed is read off the driver's state.
-test "needs_frame reports in-flight frames, queued input, actions and effects" {
+test "needs_frame reports refusals, queued input, actions and effects" {
   let (_, driver) = sig_driver()
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_false(driver.needs_frame())
@@ -268,17 +268,17 @@ test "needs_frame reports in-flight frames, queued input, actions and effects" {
   label.set("b")
   assert_true(driver.needs_frame())
   assert_true(
-    driver.begin_frame(300.0, 400.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-    is Staged(_),
+    driver.frame(shaper, viewport_w=300, viewport_h=400, submit=_ => Retry)
+    is Staged(Retry),
   )
-  // In flight, then input queued behind a Retry.
   assert_true(driver.needs_frame())
-  driver.on_submit_result(Retry)
-  click_node(driver, node)
-  assert_true(driver.pending_input() > 0)
-  assert_true(driver.needs_frame())
-  // The replayed click leaves an action the host has not taken.
-  driver.on_submit_result(Accepted)
+  let result = driver.frame(shaper, submit=_ => {
+    click_node(driver, node)
+    try! assert_true(driver.pending_input() > 0)
+    try! assert_true(driver.needs_frame())
+    Accepted
+  })
+  assert_true(result is Staged(Accepted))
   assert_eq(driver.pending_input(), 0)
   assert_true(driver.needs_frame())
   assert_eq(driver.take_actions(), [Invoke(3, "", node.key())])

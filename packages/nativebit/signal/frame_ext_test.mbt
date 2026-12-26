@@ -6,7 +6,7 @@ test "panic SceneDriver::new rejects a Graph that already has a driver" {
 }
 
 ///|
-test "panic begin_frame rejects a driver with a FrameExtHook installed" {
+test "panic frame rejects a driver with a FrameExtHook installed" {
   let driver = @signal.SceneDriver::new(
     @signal.Graph::new(),
     viewport_w=200.0,
@@ -15,11 +15,11 @@ test "panic begin_frame rejects a driver with a FrameExtHook installed" {
   ignore(driver.mount_root(1UL).unwrap())
   assert_true(driver.set_frame_ext(Some(@signal.FrameExtHook::new())))
   let shaper = @engine.DeterministicMetricsShaper::new()
-  ignore(driver.begin_frame(200.0, 100.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper))
+  ignore(driver.frame(shaper))
 }
 
 ///|
-test "set_occluded retires an in-flight Retry without faking Accepted and exposure restages" {
+test "hiding during submit preserves the last accepted actions and exposure restages" {
   let driver = @signal.SceneDriver::new(
     @signal.Graph::new(),
     viewport_w=200.0,
@@ -38,17 +38,14 @@ test "set_occluded retires an in-flight Retry without faking Accepted and exposu
     .unwrap()
   let shaper = @engine.DeterministicMetricsShaper::new()
 
-  // Idle retire does nothing.
-  assert_false(driver.retire_in_flight())
-
   // Frame 1 accepted; focus the text field.
-  assert_true(driver.frame(shaper) is Staged(1))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_eq(driver.accepted_frames(), 1)
   assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_tab)), L4)
-  assert_true(driver.frame(shaper) is Staged(2))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   assert_eq(driver.accepted_frames(), 2)
 
-  // Stage frame 3 with a fresh action node and a child-owned node, then answer Retry so it stays in flight.
+  // A button first seen in the refused packet must not become clickable.
   let clicked = Ref(0)
   let child = root.scope().child()
   let doomed = @signal.NodeHandle::text(child, driver.scene(), 21UL, "doomed")
@@ -61,39 +58,28 @@ test "set_occluded retires an in-flight Retry without faking Accepted and exposu
   )
   ignore(root.append(btn))
   assert_true(driver.register_action(btn, 77))
-  assert_true(
-    driver.begin_frame(200.0, 100.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-    is Staged(3),
-  )
-  driver.on_submit_result(Retry)
-  assert_true(driver.phase() is InFlight)
-  assert_true(driver.graph().is_write_gate_closed())
-  assert_true(driver.staged_packet() is Some(_))
-
-  // While InFlight, dispose the child scope (scene node removal is deferred while gate is closed)
-  // and push pending input.
+  let result = driver.frame(shaper, submit=bytes => {
+    try! assert_true(driver.is_in_frame())
+    try! assert_eq(driver.staged_packet(), Some(bytes))
+    driver.push_host_key(
+      Window,
+      0U,
+      0U,
+      session=driver.ime_session(),
+      seq=1UL,
+      chars="a",
+      interps=[InsertText(-1, 0, "a")],
+    )
+    try! assert_eq(driver.pending_input(), 1)
+    try! assert_eq(buffer.text(), "")
+    driver.set_occluded(true)
+    Retry
+  })
+  assert_true(result is Staged(Retry))
+  assert_false(driver.is_in_frame())
   child.dispose()
-  assert_eq(driver.graph().deferred_cleanups(), 1)
-  assert_true(driver.scene().is_valid(doomed.id()))
-  driver.push_host_key(
-    Window,
-    0U,
-    0U,
-    session=driver.ime_session(),
-    seq=1UL,
-    chars="a",
-    interps=[InsertText(-1, 0, "a")],
-  )
-  assert_eq(driver.pending_input(), 1)
-  assert_eq(buffer.text(), "")
-
-  // Hiding retires the in-flight frame without faking Accepted.
-  driver.set_occluded(true)
-  assert_true(driver.phase() is Idle)
-  assert_false(driver.graph().is_write_gate_closed())
   assert_eq(driver.accepted_frames(), 2)
-  assert_true(driver.staged_packet() is None)
-  assert_eq(driver.graph().deferred_cleanups(), 0)
+  let dropped = driver.staged_packet() is None
   assert_false(driver.scene().is_valid(doomed.id()))
   assert_eq(driver.pending_input(), 0)
   assert_eq(buffer.text(), "a")
@@ -110,26 +96,21 @@ test "set_occluded retires an in-flight Retry without faking Accepted and exposu
   assert_eq(clicked.val, 0)
 
   // While hidden, no packet is staged.
-  assert_eq(
-    driver.begin_frame(200.0, 100.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper),
-    Unchanged,
-  )
-  assert_true(driver.staged_packet() is None)
+  assert_eq(driver.frame(shaper), Unchanged)
+  let hidden_empty = driver.staged_packet() is None
 
-  // Exposure owes and stages a fresh frame (Staged(4), not HeldForRetry).
+  // Exposure owes a fresh frame.
   driver.set_occluded(false)
   assert_true(driver.needs_frame())
-  assert_true(
-    driver.begin_frame(200.0, 100.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-    is Staged(4),
-  )
-  driver.on_submit_result(Accepted)
+  assert_true(driver.frame(shaper) is Staged(Accepted))
+  assert_eq(driver.staged_frames(), 4)
   assert_eq(driver.accepted_frames(), 3)
-  assert_false(driver.graph().is_write_gate_closed())
+  assert_false(driver.is_in_frame())
+  assert_true(dropped && hidden_empty)
 }
 
 ///|
-test "FrameExtHook lifecycle: order, after_layout cap, needs_frame, frozen encode, on_submit timing, retire and teardown" {
+test "FrameExtHook lifecycle: order, after_layout cap, needs_frame, re-encode, on_submit timing, hide and teardown" {
   let driver = @signal.SceneDriver::new(
     @signal.Graph::new(),
     viewport_w=240.0,
@@ -231,7 +212,7 @@ test "FrameExtHook lifecycle: order, after_layout cap, needs_frame, frozen encod
         (
           tag,
           driver.accepted_frames(),
-          driver.graph().is_write_gate_closed(),
+          driver.is_in_frame(),
           driver.pending_input(),
           buffer.text(),
         ),
@@ -247,7 +228,7 @@ test "FrameExtHook lifecycle: order, after_layout cap, needs_frame, frozen encod
   // 1. frame_ext runs before_layout -> after_layout (with rerun) -> encode -> on_submit(Accepted).
   after_mode.val = 1
   after_calls.val = 0
-  assert_true(driver.frame_ext(shaper) is Staged(1))
+  assert_true(driver.frame_ext(shaper) is Staged(Accepted))
   assert_eq(events, [
     "before_layout", "after_layout", "after_layout", "after_layout_saw:from_after_layout",
     "encode", "on_submit:Accepted",
@@ -263,11 +244,11 @@ test "FrameExtHook lifecycle: order, after_layout cap, needs_frame, frozen encod
   assert_eq(p1.required_caps, 0x5U)
   assert_eq(p1.metrics_gen, 10U)
 
-  // Focus text field so we can verify on_submit runs BEFORE gate reopen & drain_input.
+  // Focus the field so on_submit can observe input before replay.
   assert_eq(driver.push_key(@signal.KeyInput::key(@engine.vk_tab)), L4)
   after_mode.val = 0
   need.val = false
-  assert_true(driver.frame_ext(shaper) is Staged(2))
+  assert_true(driver.frame_ext(shaper) is Staged(Accepted))
 
   // 2. Clean scene with needs_frame=false skips as Unchanged; needs_frame=true stages.
   assert_false(driver.ext_needs_frame())
@@ -280,79 +261,77 @@ test "FrameExtHook lifecycle: order, after_layout cap, needs_frame, frozen encod
   after_calls.val = 0
   live_gen.val = 42U
   let encode_before = encode_calls.val
-  assert_true(
-    driver.begin_frame_ext(240.0, 120.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-    is Staged(3),
-  )
-  assert_eq(after_calls.val, 2)
-  assert_eq(encode_calls.val, encode_before + 1)
-
-  // 4. set_frame_ext is refused while InFlight without tearing down hook1.
-  events.clear()
-  assert_false(driver.set_frame_ext(None))
-  assert_true(driver.frame_ext_hook() is Some(_))
-  assert_eq(events, [])
-
-  // 5. Retry keeps staged_ext_packet frozen (no re-encode, metrics_gen stays 42).
-  driver.on_submit_result_ext(Retry)
-  live_gen.val = 99U
-  assert_eq(
-    driver.begin_frame_ext(240.0, 120.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper),
-    HeldForRetry,
-  )
-  assert_eq(encode_calls.val, encode_before + 1)
-  guard driver.staged_ext_packet() is Some(frozen) else {
-    fail("expected frozen StagedExtPacket on Retry")
-  }
-  assert_eq(frozen.metrics_gen, 42U)
-  assert_eq(frozen.sidecar, Some(custom_sidecar))
-
-  // 6. Push pending input while InFlight; on_submit(Accepted) sees accepted already
-  //    incremented, write gate STILL closed, and pending input NOT yet landed.
-  driver.push_host_key(
-    Window,
-    0U,
-    0U,
-    session=driver.ime_session(),
-    seq=1UL,
-    chars="z",
-    interps=[InsertText(-1, 0, "z")],
-  )
-  assert_eq(driver.pending_input(), 1)
   on_submit_snapshots.clear()
-  driver.on_submit_result_ext(Accepted)
+  let refused = driver.frame_ext(shaper, submit=bytes => {
+    try! assert_eq(after_calls.val, 2)
+    try! assert_eq(encode_calls.val, encode_before + 1)
+    let packet = driver.staged_ext_packet().unwrap()
+    try! assert_eq(packet.base, bytes)
+    try! assert_eq(packet.metrics_gen, 42U)
+    try! assert_eq(packet.sidecar, Some(custom_sidecar))
+    // The answer belongs to the hook that encoded the packet.
+    events.clear()
+    try! assert_false(driver.set_frame_ext(None))
+    try! assert_true(driver.frame_ext_hook() is Some(_))
+    try! assert_eq(events, [])
+    Retry
+  })
+  assert_true(refused is Staged(Retry))
+  assert_eq(events, ["on_submit:Retry"])
+  assert_eq(on_submit_snapshots, [("Retry", 2, true, 0, "")])
+  let dropped = driver.staged_ext_packet() is None &&
+    driver.staged_packet() is None
+
+  // A new encode samples current metrics. Promotion precedes on_submit and replay follows it.
+  live_gen.val = 99U
+  on_submit_snapshots.clear()
+  let accepted = driver.frame_ext(shaper, submit=_ => {
+    try! assert_eq(encode_calls.val, encode_before + 2)
+    let packet = driver.staged_ext_packet().unwrap()
+    try! assert_eq(packet.metrics_gen, 99U)
+    try! assert_eq(packet.sidecar, Some(custom_sidecar))
+    driver.push_host_key(
+      Window,
+      0U,
+      0U,
+      session=driver.ime_session(),
+      seq=1UL,
+      chars="z",
+      interps=[InsertText(-1, 0, "z")],
+    )
+    try! assert_eq(driver.pending_input(), 1)
+    Accepted
+  })
+  assert_true(accepted is Staged(Accepted))
   assert_eq(on_submit_snapshots, [("Accepted", 3, true, 1, "")])
-  // Immediately after on_submit_result_ext returns, gate is open and "z" landed.
-  assert_false(driver.graph().is_write_gate_closed())
+  assert_false(driver.is_in_frame())
   assert_eq(driver.pending_input(), 0)
   assert_eq(buffer.text(), "z")
 
-  // 7. encode returning None falls back to Scene::encode and clears staged_ext_packet.
+  // A base fallback still delivers the window's answer once when hidden.
   after_mode.val = 0
   use_ext_encode.val = false
-  assert_true(
-    driver.begin_frame_ext(240.0, 120.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-    is Staged(4),
-  )
-  assert_true(driver.staged_packet() is Some(_))
-  assert_true(driver.staged_ext_packet() is None)
-
-  // 8. retire_in_flight / set_occluded(true) notifies on_submit(NeedFull), NOT teardown,
-  //    and leaves hook installed; ext_needs_frame is false while occluded.
-  events.clear()
-  driver.on_submit_result_ext(Retry)
-  events.clear()
-  driver.set_occluded(true)
+  let hidden = driver.frame_ext(shaper, submit=_ => {
+    try! assert_true(driver.staged_packet() is Some(_))
+    try! assert_true(driver.staged_ext_packet() is None)
+    events.clear()
+    driver.set_occluded(true)
+    try! assert_eq(events, [])
+    NeedFull
+  })
+  assert_true(hidden is Staged(NeedFull))
+  assert_eq(driver.staged_frames(), 5)
   assert_eq(events, ["on_submit:NeedFull"])
   assert_true(driver.frame_ext_hook() is Some(_))
   assert_true(driver.staged_ext_packet() is None)
   assert_false(driver.ext_needs_frame())
 
-  // 9. set_frame_ext(None) while Idle tears down hook1 and empties the slot.
+  // Removing the hook tears it down once.
   events.clear()
   assert_true(driver.set_frame_ext(None))
   assert_eq(events, ["teardown:1"])
   assert_true(driver.frame_ext_hook() is None)
+  assert_true(dropped)
   assert_false(driver.ext_needs_frame())
 }
 
@@ -379,24 +358,18 @@ test "halted driver suppresses ext_needs_frame and ExtSlot frame demand until wo
   )
   assert_true(driver.ext_needs_frame())
   assert_true(
-    driver.begin_frame_ext(200.0, 100.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-    is Staged(1),
+    driver.frame_ext(shaper, submit=_ => UnsupportedFeature)
+    is Staged(UnsupportedFeature),
   )
   assert_eq(encode_calls.val, 1)
-  // UnsupportedFeature halts the driver.
-  driver.on_submit_result_ext(UnsupportedFeature)
   assert_false(driver.ext_needs_frame())
   assert_false(driver.needs_frame())
-  // ExtSlot::needs_frame stays false while halted, so begin_frame_ext skips as Unchanged.
-  assert_eq(
-    driver.begin_frame_ext(200.0, 100.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper),
-    Unchanged,
-  )
+  assert_eq(driver.frame_ext(shaper), Unchanged)
   assert_eq(encode_calls.val, 1)
   // Input wakes the driver, restoring ext_needs_frame and staging the next frame.
   driver.push_pointer(10.0, 10.0, Move, now_ns=1UL)
   assert_true(driver.ext_needs_frame())
-  assert_true(driver.frame_ext(shaper) is Staged(2))
+  assert_true(driver.frame_ext(shaper) is Staged(Accepted))
   assert_eq(encode_calls.val, 2)
 }
 
@@ -441,20 +414,17 @@ test "FrameExtHook.encode raising PacketError returns EncodeFailed without base 
   )
 
   // Raising PacketError fails encoding instead of falling back to Scene::encode.
-  assert_eq(
-    driver.begin_frame_ext(200.0, 100.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper),
-    EncodeFailed,
-  )
+  assert_eq(driver.frame_ext(shaper), EncodeFailed)
   assert_true(driver.staged_packet() is None)
   assert_true(driver.staged_ext_packet() is None)
-  assert_true(driver.phase() is Idle)
+  assert_false(driver.is_in_frame())
   assert_eq(driver.staged_frames(), 0)
   assert_eq(submits, [])
 
   // Returning None still falls back to Scene::encode for the base packet.
   mode.val = 1
   driver.scene().mark_dirty(@engine.dirty_paint)
-  assert_true(driver.frame_ext(shaper) is Staged(1))
+  assert_true(driver.frame_ext(shaper) is Staged(Accepted))
   assert_true(driver.staged_packet() is Some(_))
   assert_true(driver.staged_ext_packet() is None)
   assert_eq(submits, [Accepted])
@@ -462,14 +432,14 @@ test "FrameExtHook.encode raising PacketError returns EncodeFailed without base 
   // Returning Some(StagedExtPacket) stages cleanly on the next frame.
   mode.val = 2
   driver.scene().mark_dirty(@engine.dirty_paint)
-  assert_true(driver.frame_ext(shaper) is Staged(2))
+  assert_true(driver.frame_ext(shaper) is Staged(Accepted))
   assert_true(driver.staged_packet() is Some(_))
   assert_true(driver.staged_ext_packet() is Some(_))
   assert_eq(submits, [Accepted, Accepted])
 }
 
 ///|
-test "set_occluded without layers drains deferred teardown before replaying pending input" {
+test "hiding without layers settles queued teardown before the next click" {
   let driver = @signal.SceneDriver::new(
     @signal.Graph::new(),
     viewport_w=200.0,
@@ -488,43 +458,38 @@ test "set_occluded without layers drains deferred teardown before replaying pend
   ignore(root.append(btn))
   let shaper = @engine.DeterministicMetricsShaper::new()
   let seen_valid_during_input = Ref(true)
-  let seen_deferred_during_input = Ref(-1)
+  let cleanups = Ref(0)
+  child.on_cleanup(() => cleanups.val += 1)
   let clicked = Ref(0)
   assert_true(
     driver.on_action(btn, () => {
       clicked.val += 1
       seen_valid_during_input.val = driver.scene().is_valid(doomed.id())
-      seen_deferred_during_input.val = driver.graph().deferred_cleanups()
+      try! assert_eq(cleanups.val, 1)
     }),
   )
-  assert_true(driver.frame(shaper) is Staged(1))
+  assert_true(driver.frame(shaper) is Staged(Accepted))
   let rect = driver.scene().abs_rect(btn.id()).unwrap()
 
-  // Put frame 2 in flight under Retry (no layers installed).
   driver.scene().mark_dirty(@engine.dirty_paint)
-  assert_true(
-    driver.begin_frame(200.0, 100.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-    is Staged(2),
-  )
-  driver.on_submit_result(Retry)
-
-  // Dispose child (node removal deferred behind closed gate), then queue click on btn.
-  child.dispose()
-  assert_eq(driver.graph().deferred_cleanups(), 1)
-  assert_true(driver.scene().is_valid(doomed.id()))
-  driver.push_pointer(rect.x + 5.0, rect.y + 5.0, Down, now_ns=10UL)
-  driver.push_pointer(rect.x + 5.0, rect.y + 5.0, Up, now_ns=11UL)
-
-  // Hiding retires the in-flight frame: deferred cleanup runs before pending input replays.
-  driver.set_occluded(true)
+  let result = driver.frame(shaper, submit=_ => {
+    driver.invoke_app(() => child.dispose())
+    try! assert_true(driver.scene().is_valid(doomed.id()))
+    driver.push_pointer(rect.x + 5.0, rect.y + 5.0, Down, now_ns=10UL)
+    driver.push_pointer(rect.x + 5.0, rect.y + 5.0, Up, now_ns=11UL)
+    driver.set_occluded(true)
+    try! assert_eq(clicked.val, 0)
+    Retry
+  })
+  assert_true(result is Staged(Retry))
   assert_eq(clicked.val, 1)
   assert_false(seen_valid_during_input.val)
-  assert_eq(seen_deferred_during_input.val, 0)
+  assert_eq(cleanups.val, 1)
   assert_false(driver.scene().is_valid(doomed.id()))
 }
 
 ///|
-test "retire_in_flight(replay_input=false) drains deferred teardown without landing pending input or effects" {
+test "a refusal settles teardown, effects and key input only after the answer" {
   let driver = @signal.SceneDriver::new(
     @signal.Graph::new(),
     viewport_w=200.0,
@@ -555,47 +520,42 @@ test "retire_in_flight(replay_input=false) drains deferred teardown without land
   )
 
   let shaper = @engine.DeterministicMetricsShaper::new()
-  assert_true(driver.frame_ext(shaper) is Staged(1))
+  assert_true(driver.frame_ext(shaper) is Staged(Accepted))
   assert_true(driver.focus_id(field.id()))
-  assert_true(driver.frame_ext(shaper) is Staged(2))
+  assert_true(driver.frame_ext(shaper) is Staged(Accepted))
   effect_runs.clear()
   submits.clear()
 
-  // Put frame 3 into Retry so write gate is closed.
   driver.scene().mark_dirty(@engine.dirty_paint)
-  assert_true(
-    driver.begin_frame_ext(200.0, 100.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-    is Staged(3),
-  )
-  driver.on_submit_result_ext(Retry)
-  assert_true(driver.graph().is_write_gate_closed())
-
-  // Queue deferred node removal, pending effect, and pending key input.
-  child.dispose()
-  sig.set(99)
-  driver.push_host_key(
-    Window,
-    0U,
-    0U,
-    session=driver.ime_session(),
-    seq=1UL,
-    chars="x",
-    interps=[InsertText(-1, 0, "x")],
-  )
-  assert_eq(driver.graph().deferred_cleanups(), 1)
-  assert_eq(driver.pending_input(), 1)
-  assert_eq(effect_runs, [])
-  assert_eq(buf.text(), "")
-
-  // Retire without replay: NeedFull delivered, gate opened, deferred teardown ran,
-  // but neither pending input nor pending effect ran.
-  assert_true(driver.retire_in_flight(replay_input=false))
-  assert_eq(submits, [Retry, NeedFull])
-  assert_true(driver.phase() is Idle)
-  assert_false(driver.graph().is_write_gate_closed())
-  assert_eq(driver.graph().deferred_cleanups(), 0)
+  let result = driver.frame_ext(shaper, submit=_ => {
+    driver.invoke_app(() => {
+      child.dispose()
+      sig.set(99)
+    })
+    driver.push_host_key(
+      Window,
+      0U,
+      0U,
+      session=driver.ime_session(),
+      seq=1UL,
+      chars="x",
+      interps=[InsertText(-1, 0, "x")],
+    )
+    try! assert_eq(driver.pending_input(), 2)
+    try! assert_eq(effect_runs, [])
+    try! assert_eq(buf.text(), "")
+    try! assert_true(driver.scene().is_valid(doomed.id()))
+    NeedFull
+  })
+  assert_true(result is Staged(NeedFull))
+  assert_eq(submits, [NeedFull])
+  assert_false(driver.is_in_frame())
   assert_false(driver.scene().is_valid(doomed.id()))
-  assert_eq(buf.text(), "")
-  assert_eq(driver.pending_input(), 1)
-  assert_eq(effect_runs, [])
+  assert_eq(buf.text(), "x")
+  assert_eq(driver.pending_input(), 0)
+  assert_eq(effect_runs, [99])
+  assert_true(driver.frame_ext(shaper) is Staged(Accepted))
+  assert_eq(submits, [NeedFull, Accepted])
+  assert_eq(effect_runs, [99])
+  assert_eq(buf.text(), "x")
 }

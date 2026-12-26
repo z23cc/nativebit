@@ -27,17 +27,12 @@ fn ext_frame(
   res : @engine.SubmitResult,
 ) -> @signal.FrameOutcome {
   driver.set_frame_time_ns(t)
-  let out = driver.begin_frame_ext(
-    300.0,
-    200.0,
-    1.0,
-    @nb.Color::rgb(0, 0, 0),
+  driver.frame_ext(
     @engine.DeterministicMetricsShaper::new(),
+    viewport_w=300,
+    viewport_h=200,
+    submit=_ => res,
   )
-  if out is Staged(_) {
-    driver.on_submit_result_ext(res)
-  }
-  out
 }
 
 ///|

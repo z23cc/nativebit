@@ -62,7 +62,7 @@ test "a host payload that updates cannot be taken over by a native registration"
 }
 
 ///|
-test "a native handler whose scope goes while a frame is in flight does not run on replay" {
+test "a native handler whose scope is disposed during submit does not run on replay" {
   let (_, driver) = sig_driver()
   let root = driver.mount_root(1UL, layout=sig_root_layout()).unwrap()
   let sc = driver.root_scope().child()
@@ -77,17 +77,16 @@ test "a native handler whose scope goes while a frame is in flight does not run 
   assert_true(driver.on_action(node, () => hits += 1))
   let shaper = @engine.DeterministicMetricsShaper::new()
   assert_true(driver.frame(shaper) is Staged(_))
-  // The next frame stays in flight: the pointer waits for its result.
   driver.scene().mark_dirty(@engine.dirty_paint)
-  assert_true(
-    driver.begin_frame(300.0, 400.0, 1.0, @nb.Color::rgb(0, 0, 0), shaper)
-    is Staged(_),
-  )
-  let r = driver.scene().abs_rect(node.id()).unwrap()
-  driver.push_pointer(r.x + 2.0, r.y + 2.0, Down)
-  driver.push_pointer(r.x + 2.0, r.y + 2.0, Up)
-  sc.dispose()
-  driver.on_submit_result(Accepted)
+  let result = driver.frame(shaper, viewport_w=300, viewport_h=400, submit=_ => {
+    let r = driver.scene().abs_rect(node.id()).unwrap()
+    driver.push_pointer(r.x + 2.0, r.y + 2.0, Down)
+    driver.push_pointer(r.x + 2.0, r.y + 2.0, Up)
+    sc.dispose()
+    try! assert_eq(hits, 0)
+    Accepted
+  })
+  assert_true(result is Staged(Accepted))
   assert_eq(hits, 0)
   assert_eq(driver.take_actions(), [])
 }

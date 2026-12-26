@@ -25,17 +25,13 @@ fn canvas_frame(
   scale~ : Float = 1.0,
   answer~ : @engine.SubmitResult = Accepted,
 ) -> @signal.FrameOutcome {
-  let out = driver.begin_frame_ext(
-    300.0,
-    200.0,
-    scale,
-    @nb.Color::rgb(0, 0, 0),
+  driver.frame_ext(
     @engine.DeterministicMetricsShaper::new(),
+    viewport_w=300,
+    viewport_h=200,
+    scale~,
+    submit=_ => answer,
   )
-  if out is Staged(_) {
-    driver.on_submit_result_ext(answer)
-  }
-  out
 }
 
 ///|

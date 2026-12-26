@@ -152,19 +152,20 @@ test "a control that lost an ability answers no AX request for it, queued or not
   offer_publish(driver, node, 1U) |> ignore
   assert_true(driver.push_ax_action(6, node.key()))
   assert_eq(calls, ["step 1"])
-  // While a frame is in flight every request waits; the first one takes the slider away.
-  let staged = driver.begin_frame(
-    300.0,
-    400.0,
-    1.0,
-    @nb.Color::rgb(0, 0, 0),
+  // All three requests wait during submit. The first takes the slider away.
+  let staged = driver.frame(
     @engine.DeterministicMetricsShaper::new(),
+    viewport_w=300,
+    viewport_h=400,
+    submit=_ => {
+      try! assert_true(driver.push_ax_action(1, other.key()))
+      try! assert_true(driver.push_ax_action(6, node.key()))
+      try! assert_true(driver.push_ax_action(8, node.key(), position=1.0))
+      try! assert_eq(calls, ["step 1"])
+      Accepted
+    },
   )
-  assert_true(staged is Staged(_))
-  assert_true(driver.push_ax_action(1, other.key()))
-  assert_true(driver.push_ax_action(6, node.key()))
-  assert_true(driver.push_ax_action(8, node.key(), position=1.0))
-  driver.on_submit_result(Accepted)
+  assert_true(staged is Staged(Accepted))
   assert_eq(calls, ["step 1"])
   assert_false(driver.push_ax_action(7, node.key()))
   // The same for a branch that became a leaf.
@@ -251,17 +252,18 @@ test "a Disclosure works through either handler" {
     )
     // Two requests for one state that wait for the same frame open it once.
     calls.clear()
-    let staged = driver.begin_frame(
-      300.0,
-      400.0,
-      1.0,
-      @nb.Color::rgb(0, 0, 0),
+    let staged = driver.frame(
       @engine.DeterministicMetricsShaper::new(),
+      viewport_w=300,
+      viewport_h=400,
+      submit=_ => {
+        try! assert_true(ask(4))
+        try! assert_true(ask(4))
+        try! assert_false(open.peek())
+        Accepted
+      },
     )
-    assert_true(staged is Staged(_))
-    assert_true(ask(4))
-    assert_true(ask(4))
-    driver.on_submit_result(Accepted)
+    assert_true(staged is Staged(Accepted))
     assert_true(open.peek())
     if shape == 1 {
       assert_eq(calls, ["click"])
@@ -370,22 +372,22 @@ test "a key for one node is taken only while that node has the input focus" {
   )
   assert_eq(text.state(), state)
   // Focus and key wait for the same frame: the key follows the focus it was sent after.
-  let staged = driver.begin_frame(
-    300.0,
-    400.0,
-    1.0,
-    @nb.Color::rgb(0, 0, 0),
+  let staged = driver.frame(
     @engine.DeterministicMetricsShaper::new(),
+    viewport_w=300,
+    viewport_h=400,
+    submit=_ => {
+      let backspace = @signal.KeyInput::selector(@engine.sel_delete_backward)
+      let space = @signal.KeyInput::key(@engine.vk_space)
+      try! assert_true(driver.push_ax_action(2, hidden.key()))
+      try! assert_eq(driver.push_key(backspace, target=hidden.id()), Queued)
+      try! assert_true(driver.push_ax_action(2, shown.key()))
+      try! assert_eq(driver.push_key(backspace, target=shown.id()), Queued)
+      try! assert_eq(driver.push_key(space, target=shown.id()), Queued)
+      Accepted
+    },
   )
-  assert_true(staged is Staged(_))
-  let backspace = @signal.KeyInput::selector(@engine.sel_delete_backward)
-  let space = @signal.KeyInput::key(@engine.vk_space)
-  assert_true(driver.push_ax_action(2, hidden.key()))
-  assert_eq(driver.push_key(backspace, target=hidden.id()), Queued)
-  assert_true(driver.push_ax_action(2, shown.key()))
-  assert_eq(driver.push_key(backspace, target=shown.id()), Queued)
-  assert_eq(driver.push_key(space, target=shown.id()), Queued)
-  driver.on_submit_result(Accepted)
+  assert_true(staged is Staged(Accepted))
   assert_eq(text.state(), state)
   assert_eq(toggles, 1)
 }

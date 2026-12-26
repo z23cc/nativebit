@@ -29,21 +29,20 @@ test "the grant separates queued buttons and wheels, all relative motion survive
     ),
   )
   d.scene().mark_dirty(@engine.dirty_paint)
-  assert_true(
-    d.begin_frame_ext(480, 320, 1, @nb.Color::rgb(0, 0, 0), f.shaper)
-    is Staged(_),
-  )
-  d.push_pointer(50, 40, Down)
-  d.push_scroll(50, 40, 0, 4) |> ignore
-  d.push_pointer(0, 0, Down, mods=0x8000U, seq_id=token.val)
-  d.push_pointer(500, 400, Down)
-  d.push_scroll(500, 400, 0, 7) |> ignore
-  for _ in 0..<100 {
-    d.push_pointer(3, 1, Move, mods=0x8000U, seq_id=token.val)
-  }
-  d.push_pointer(111, 222, Move)
-  assert_eq(motion.val, 0)
-  d.on_submit_result_ext(Accepted)
+  let result = d.frame_ext(f.shaper, viewport_w=480, viewport_h=320, submit=_ => {
+    d.push_pointer(50, 40, Down)
+    d.push_scroll(50, 40, 0, 4) |> ignore
+    d.push_pointer(0, 0, Down, mods=0x8000U, seq_id=token.val)
+    d.push_pointer(500, 400, Down)
+    d.push_scroll(500, 400, 0, 7) |> ignore
+    for _ in 0..<100 {
+      d.push_pointer(3, 1, Move, mods=0x8000U, seq_id=token.val)
+    }
+    d.push_pointer(111, 222, Move)
+    try! assert_eq(motion.val, 0)
+    Accepted
+  })
+  assert_true(result is Staged(Accepted))
   assert_eq(motion.val, 300)
   assert_true(buttons == [Down])
   assert_true(d.try_navigation(1, 1, Back, 99U, 0U))

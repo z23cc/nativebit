@@ -55,7 +55,7 @@ flowchart TD
 | 匹配子节点 | 通过稳定键维护列表行和控件身份，避免仅因位置变化而重新挂载。 |
 | 布局 | 场景对齐发现结构、几何或文本度量变化时置 `dirty_layout`。单纯换色可以跳过布局。窗口尺寸等外部变化也可以直接请求布局。 |
 | 编码 | [编码器](../packages/nativebit/engine/packet.mbt) 用同一组相交边界生成裁剪指令和子树裁剪范围。矩形计算透明度后再判定可见性，按画序合批。 |
-| 提交 | [运行时](../packages/nativebit/signal/driver.mbt) 按需提交完整的可见帧指令。`Accepted` 后发布对应几何。`Retry` 保留重试需求。扩展能力不支持或图标失效时可降级或刷新后有限重试。 |
+| 提交 | [运行时](../packages/nativebit/signal/driver.mbt) 按需提交完整的可见帧指令。一次 `frame` 调用包含排版、提交和处理回答，返回时整帧已经结束。`Accepted` 后发布对应几何。被拒绝的帧直接丢弃，点击和读屏仍以窗口上的画面为准，下一帧用最新状态重画。扩展能力不支持或图标失效时可降级或刷新后有限重试。 |
 
 这里的增量优化发生在调度、场景复用、布局和可见性处理。NBFP 包仍描述本帧可见内容。默认渲染不依赖上一帧的像素，也没有按脏矩形向宿主发送差量包。[128 行微基准](../packages/nativebit/engine/frame_bench_test.mbt) 分别测量场景匹配与编码，计时范围见[基准记录](benchmarks.md#engine-cpu-cost)。
 
@@ -72,7 +72,7 @@ flowchart TD
 | 路径 | 文件从哪里来 | 结果如何进入应用 |
 |---|---|---|
 | macOS、Windows x64 | [桌面适配器](../templates/explorer/desktop/session.mbt.in)处理 `--open`、Recent，以及[窗口](../templates/explorer/desktop/window.mbt.in)上系统选择器和拖放交来的文件。每批由原生线程按顺序读取 | 适配器在有工作时登记 `FrameWork::on_frame`，每帧轮询一次，空闲时不请求帧。选择器和拖放的结果经驱动的输入队列按到达顺序交给 `deliver` |
-| Web | [导入器](../templates/explorer/web/files.mjs.in)把用户选择或拖入的文件交给模块 Worker。启动失败时用 FileReader | [SignalWebEntry::post](../packages/nativebit/platform/web_signal/post.mbt) 把回调排进驱动的输入队列，成功后由 JS 唤醒。回调排在先到的输入之后，写门关闭时等待 |
+| Web | [导入器](../templates/explorer/web/files.mjs.in)把用户选择或拖入的文件交给模块 Worker。启动失败时用 FileReader | [SignalWebEntry::post](../packages/nativebit/platform/web_signal/post.mbt) 把回调排进驱动的输入队列，成功后由 JS 唤醒。回调排在先到的输入之后，在一帧里到达时等这一帧结束 |
 
 选择器结果和拖放都绑定到本窗口，与按键走同一条输入队列，所以拖入后紧接着按 Esc 可以取消新导入。等待用户操作时适配器不请求帧，系统可以休眠。后台读取进行中，宿主按帧任务的就绪条件缩短等待。
 

@@ -3,3 +3,7 @@
 import {
   "z23cc/nativebit/signal",
 }
+
+import {
+  "z23cc/nativebit/engine",
+} for "test"

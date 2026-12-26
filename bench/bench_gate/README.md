@@ -119,8 +119,8 @@ screen with nb-tsx, which runs `bun check` first, into
 `--impl tsx` loads the bundle into QuickJS-NG and mounts it on a
 `runtime_abi.RuntimeHost`. Each step writes the host input, runs
 `dispatch_pending` and `drain`, then calls `flush`. `flush` runs the bundle's
-flush, then `begin_frame`, submit and `on_submit_result`, and passes the
-host's submit result back.
+flush, then one `frame` with the host's `submit`, and passes the host's
+submit result back.
 
 - The mount root is each screen's root box, so node counts match Signal.
 - Data stays on the host. It sets W2 and W6 rows as the synthetic count and

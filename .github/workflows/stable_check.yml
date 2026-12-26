@@ -166,6 +166,10 @@ jobs:
           python3 -B scripts/check_package_boundaries.py
           python3 -B scripts/test_package_boundaries.py
 
+      - name: Verify that every fault code is documented and tested
+        if: matrix.os == 'ubuntu-24.04'
+        run: python3 -B scripts/check_faults.py
+
       - name: Verify no zero-JS artifact reaches js_runtime (QuickJS-NG)
         if: matrix.os == 'ubuntu-24.04'
         run: python3 -B scripts/check_js_runtime_isolation.py

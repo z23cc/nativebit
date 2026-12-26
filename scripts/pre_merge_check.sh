@@ -95,6 +95,9 @@ compile() {
   if [[ -f "$ROOT/scripts/check_package_boundaries.py" ]]; then
     python3 -B "$ROOT/scripts/check_package_boundaries.py"
   fi
+  if [[ -f "$ROOT/scripts/check_faults.py" ]]; then
+    python3 -B "$ROOT/scripts/check_faults.py"
+  fi
   if [[ -f "$ROOT/scripts/check_js_runtime_isolation.py" ]]; then
     python3 -B "$ROOT/scripts/check_js_runtime_isolation.py"
   fi

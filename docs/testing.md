@@ -34,6 +34,25 @@ test "adds a todo" {
 
 读取：`texts()`、`text_of`、`value_of`、`enabled`、`checked`、`selected`、`expanded`、`focused`、`bounds`、`count`、`clipboard()`、`status_messages()`（状态节点宣布给读屏的文字）、`dialog_requests()` 与 `answer_dialog(paths)`。
 
+## 应用写错了
+
+副作用一直触发自己、布局停不下来，这类错误在窗口里往往看不出来。测试工具包会在出错的那次调用上停下测试，打印原因和改法：
+
+```text
+testkit: NB0101 An effect keeps triggering itself. It is stopped until something else changes what it reads.
+  Cause: It writes a signal that it also reads, directly or through another effect or a memo, or it creates its own successor each time it runs.
+  Fix: Derive the value with `memo` instead of writing it, read with `peek` what must not run the effect again, or write only when the value really differs.
+  More: docs/faults.md#nb0101
+```
+
+下面的调用栈指到出错的那一行。全部编号见[错误码](faults.md)。
+
+专门测错误的用例，把出错的步骤包起来。这个错误没有出现，或者出现了别的错误，测试都会失败：
+
+```moonbit
+app.expect_fault(EffectNeverEnds, () => app.press(Role(Button, "Go")))
+```
+
 ## 时间
 
 时钟是手动的，只按测试的说法走，任何机器上帧数都相同。`run_for(ms)` 以 16 毫秒一帧推进，定时器和动画按到期顺序运行；`skip(ms)` 一次跳过去再收尾。`wait_for` / `wait_gone` 边推进时钟边找，默认上限 2000 毫秒，从不用真实时间。

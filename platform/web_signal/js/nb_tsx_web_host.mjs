@@ -295,7 +295,7 @@ export async function startTsxApp(canvas, mirror, wasmURL, {
     try {
       const demand = session.step(...lastSize);
       if (demand < 0) reportError(Object.assign(new Error("TSX step refused (" + demand + ")"), { code: demand }));
-      if (demand >= 0 && session.stat(3) !== 1) input.frameSettled();
+      if (demand >= 0) input.frameSettled();
       if (demand > 0 || more) wake();
     } catch (error) {
       if (!session.recoverableError) {

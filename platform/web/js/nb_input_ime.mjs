@@ -32,7 +32,7 @@ const CLIP = "nb_wb_push_clip";
 const MAX_HTML = 2000000;
 const UNKNOWN_KEY = 0x100;
 // What a push that returns its key tier reports for a keymap hit, and for a
-// chord queued behind a frame in flight that the accepted keymap matches.
+// chord that waits for the end of a frame and that the accepted keymap matches.
 const KEYMAP_TIER = 5;
 // The field with the focus took it as one of the clipboard.
 const FIELD_TIER = 3;
@@ -432,8 +432,8 @@ export function createInput(canvas, send, {
     barePaste = !!(mods & 10) && !!(mods & 1) && phase !== 1 && shortcut === "v";
 
     if (phase === 1 || composing) return;
-    // The app's keymap took the key, or will once the frame in flight
-    // settles: the browser must not act on it too.
+    // The app's keymap took the key, or will after the frame it came in:
+    // the browser must not act on it too.
     if (tier === KEYMAP_TIER || tier === QUEUED_KEYMAP_TIER || code === "Tab") {
       if (tier !== UNHANDLED_TIER) event.preventDefault();
       return;

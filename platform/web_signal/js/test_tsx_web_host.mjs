@@ -68,8 +68,10 @@ function headlessImports() {
     shapes.set(++id, { text, metrics: packBytesU16(bytes), unit: size / 2 });
     return id;
   }
-  return {
+  const host = {
     shapes, presented, ax, ime, discarded, copied,
+    // Runs while the window has a frame.
+    during: undefined,
     set submit(value) { submit = value; },
     imports: {
       shape_paragraph: shape, shape_styled: shape,
@@ -99,10 +101,12 @@ function headlessImports() {
       submit_frame_ext(packed, len) {
         const frame = decodeFrame(unpackU16Bytes(packed, len));
         presented.push({ packed, frame, submit });
+        host.during?.();
         return submit;
       },
     },
   };
+  return host;
 }
 
 async function verifyWasm({ bytes, templatesJson, bundle }) {
@@ -192,20 +196,32 @@ async function verifyWasm({ bytes, templatesJson, bundle }) {
     assert.equal(step(), 1);
     assert.equal(session.stat(3), 1);
     assert.equal(host.ax.length, axCount);
-    const staged = host.presented.at(-1).packed;
-    assert.equal(session.exports.nb_rt_set_visible(node, 1), -2, "retry keeps the gate closed");
-    // Behind the frame in flight a chord the accepted keymap matches is
-    // claimed at once (9); plain typing and an unbound chord are only queued.
+    // A refused frame holds nothing up: the next step draws the newest state.
     actions.length = 0;
-    assert.equal(session.push("push_key", 0x100, 2, 0, 0, "s", ""), 9);
-    assert.equal(session.push("push_key", 0x100, 2, 0, 0, "q", ""), 8);
-    assert.equal(session.push("push_key", 0x100, 0, 0, 0, "k", ""), 8);
+    assert.equal(session.push("push_key", 0x100, 2, 0, 0, "s", ""), 5);
+    assert.equal(session.push("push_key", 0x100, 2, 0, 0, "q", ""), 7);
     host.submit = 0;
     step();
-    assert.equal(host.presented.at(-1).packed, staged);
+    assert.equal(host.ax.length, ++axCount);
+    assert.deepEqual(actions, [["save", "", 1]]);
+    actions.length = 0;
+
+    // Inside a frame a chord the accepted keymap matches is claimed at once (9);
+    // plain typing and an unbound chord only wait for its end.
+    const tiers = [];
+    host.during = () => {
+      host.during = undefined;
+      for (const [mods, char] of [[2, "s"], [2, "q"], [0, "k"]]) {
+        tiers.push(session.exports.nb_tsx_push_key(0x100, mods, 0, 0, char, "", 0, 0));
+      }
+      tiers.push(session.exports.nb_rt_set_visible(node, 1));
+    };
+    session.push("push_scroll", 12, 12, 0, 40, 0, 0, 0, 5050);
+    step();
+    assert.deepEqual(tiers, [9, 8, 8, -6]);
     assert.equal(host.ax.length, ++axCount);
     step();
-    assert.deepEqual(actions, [["save", "", 1], ["plain_k", "", 1]], "queued keys dispatch once the frame settles");
+    assert.deepEqual(actions, [["save", "", 1], ["plain_k", "", 1]], "waiting keys dispatch after the frame");
     actions.length = 0;
 
     host.submit = 3;
@@ -268,7 +284,7 @@ async function verifyWasm({ bytes, templatesJson, bundle }) {
     step();
     assert.equal(status().secret_has_value, false);
 
-    // A paste queued behind a focus change on Retry must not edit the next owner.
+    // A paste behind a focus change after Retry must not edit the next owner.
     host.submit = 1;
     session.push("push_scroll", 12, 12, 0, 40, 0, 0, 0, 5200);
     assert.equal(step(), 1);
@@ -320,7 +336,7 @@ async function verifyWasm({ bytes, templatesJson, bundle }) {
         ...options, onEvent: ({ data }) => delivered.push(data),
         backoffMs: [5000],
       });
-      // Wait for the server's frame to be queued before the in-flight frame reopens.
+      // A refused frame does not hold back what the server sent.
       const next = open({});
       const queued = session.enqueue(() => delivered.push("job"));
       assert(queued);
@@ -338,11 +354,11 @@ async function verifyWasm({ bytes, templatesJson, bundle }) {
       cancelled.close();
       await cancelled.done;
       step();
-      assert.deepEqual(delivered, ["job"], "drain waits for Retry to settle");
+      assert.deepEqual(delivered, ["job", "updated"], "cancelled queued callback was dropped");
       host.submit = 0;
       step();
       step();
-      assert.deepEqual(delivered, ["job", "updated"], "cancelled queued callback was dropped");
+      assert.deepEqual(delivered, ["job", "updated"]);
       next.close();
       await next.done;
     });

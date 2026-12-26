@@ -130,7 +130,7 @@ int32_t nb_page_probe(int32_t op) {
 }
 
 // 0 lists a folder, 1 reads a file, 2 tells whether it has the mark of the web, 3 makes a file,
-// 4 a folder, 5 lets the server go on, 6 names the folder for the files of the test.
+// 4 a folder, 5 lets the server go on, 6 names the test folder, 7 reads the loaded WebKit build.
 int32_t nb_page_file(int32_t op, const uint16_t *text, int count, uint16_t *out, int cap) {
   @autoreleasepool {
     NSString *path = [NSString stringWithCharacters:text length:count], *answer = @"";
@@ -149,6 +149,8 @@ int32_t nb_page_file(int32_t op, const uint16_t *text, int count, uint16_t *out,
     if (op == 5) [NSData dataWithContentsOfURL:[NSURL URLWithString:[NSString stringWithFormat:@"%s?step=%@",
       getenv("NB_PAGE_RELEASE"), path]]];
     if (op == 6) answer = @(getenv("NB_PAGE_FOLDER") ?: "");
+    if (op == 7) answer = [[NSBundle bundleForClass:NSClassFromString(@"WKWebView")]
+      objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"";
     int n = (int)MIN(answer.length, (NSUInteger)cap);
     [answer getCharacters:out range:NSMakeRange(0, n)];
     return n;

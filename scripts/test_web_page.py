@@ -267,7 +267,10 @@ def main():
                 check=True,
             )
             asked = hits[last:]
-            for path in ("/d/plain?2", "/d/plain?3", "/d/plain?mixed"):
+            # The first same-frame link can be superseded on older WebKit.
+            # Every offered download must match exactly one request and saved file.
+            assert asked.count("/d/plain?2") == int((folder / "links/first.txt").is_file()), asked
+            for path in ("/d/plain?3", "/d/plain?mixed"):
                 assert asked.count(path) == 1, asked
             for path in ("/d/plain?parent", "/d/plain?child"):
                 assert asked.count(path) == 1, asked

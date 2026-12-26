@@ -112,7 +112,6 @@ pub fn[A] SignalWebEntry::finish_copy(Self[A], Int32, Int32, Int32, Int32) -> Un
 pub fn[A] SignalWebEntry::font_ready(Self[A]) -> Unit
 pub fn[A] SignalWebEntry::full_screen(Self[A]) -> Bool raise @signal_desktop.WindowError
 pub fn[A] SignalWebEntry::init(Self[A], Float, Float, Float, Int32, Int32, () -> A raise) -> Int32
-pub fn[A] SignalWebEntry::input_settled(Self[A]) -> Int32
 pub fn[A] SignalWebEntry::needs_frame(Self[A]) -> Int32
 pub fn[A] SignalWebEntry::new((A) -> @runtime_abi.RuntimeHost) -> Self[A]
 pub fn[A] SignalWebEntry::post(Self[A], (A) -> Unit) -> Int32

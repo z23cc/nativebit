@@ -168,7 +168,7 @@ test "nb-tsx keymap enters QuickJS once on a hit and zero times on a miss" {
   let bundle = load_fixture(host)
   assert_eq(host.load(bundle, bundle.row_templates_json()), @runtime_abi.OK)
   assert_eq(host.mount(), @runtime_abi.OK)
-  assert_true(step(host) is Frame(_, Some(Accepted)))
+  assert_true(step(host) is Frame(Staged(Accepted)))
   let driver = host.driver()
   let before = bundle.js_entries()
   assert_eq(
@@ -182,7 +182,7 @@ test "nb-tsx keymap enters QuickJS once on a hit and zero times on a miss" {
   assert_eq(host.dispatch_pending(), 1)
   assert_eq(host.dispatch_pending(), 0)
   assert_eq(bundle.js_entries(), before + 1L)
-  assert_true(step(host) is Frame(_, Some(Accepted)))
+  assert_true(step(host) is Frame(Staged(Accepted)))
   assert_true(find_text(host, t => t == "Selected by keymap") is Some(_))
   assert_eq(host.close(), @runtime_abi.OK)
 }
@@ -201,7 +201,7 @@ test "nb-tsx bundle: 240 scroll frames enter no JS, a row click enters once with
   assert_eq(host.load(bundle, templates), @runtime_abi.OK)
   assert_true(host.templates() is Some(t) && t.find("task_row") is Some(_))
   assert_eq(host.mount(), @runtime_abi.OK)
-  assert_true(step(host) is Frame(_, Some(Accepted)))
+  assert_true(step(host) is Frame(Staged(Accepted)))
   assert_eq(host.state(), Mounted)
   assert_eq(forms.opened, 1)
   // Switch the list to 100,000 synthetic rows through the real `stress`
@@ -209,8 +209,8 @@ test "nb-tsx bundle: 240 scroll frames enter no JS, a row click enters once with
   let button = find_text(host, t => t == "100k").unwrap()
   let br = button.presented_rect
   click(host, br.x + br.w / 2.0, br.y + br.h / 2.0)
-  assert_true(step(host) is Frame(_, Some(Accepted)))
-  assert_true(step(host) is Frame(_, _))
+  assert_true(step(host) is Frame(Staged(Accepted)))
+  assert_true(step(host) is Frame(_))
   let scene = host.driver().scene()
   let list = scene
     .collect_ax_scene_nodes()
@@ -228,7 +228,7 @@ test "nb-tsx bundle: 240 scroll frames enter no JS, a row click enters once with
   let mut accepted = 0
   for _ in 0..<240 {
     host.driver().push_scroll(cx, cy, 0.0, 120.0) |> ignore
-    if step(host) is Frame(_, Some(Accepted)) {
+    if step(host) is Frame(Staged(Accepted)) {
       accepted = accepted + 1
     }
   }
@@ -252,7 +252,7 @@ test "nb-tsx bundle: 240 scroll frames enter no JS, a row click enters once with
   let before_flush = bundle.js_entries()
   assert_true(
     host.flush(@engine.DeterministicMetricsShaper::new())
-    is Frame(_, Some(Accepted)),
+    is Frame(Staged(Accepted)),
   )
   assert_eq(bundle.js_entries() - before_flush, 1L)
   assert_eq(
@@ -268,7 +268,7 @@ test "nb-tsx bundle: 240 scroll frames enter no JS, a row click enters once with
   )
   forms.conflict = true
   let before_status = bundle.js_entries()
-  assert_true(step(host) is Frame(_, Some(Accepted)))
+  assert_true(step(host) is Frame(Staged(Accepted)))
   assert_eq(bundle.js_entries() - before_status, 1L)
   assert_true(
     find_text(host, t => t == "Reload Server") is Some(n) &&
@@ -306,7 +306,7 @@ test "nb-tsx bundle: 100 mount/frame/dispose rounds leave no handles and no grow
   let mut live_at_99 = 0L
   for round in 0..<100 {
     assert_eq(host.mount(), @runtime_abi.OK)
-    assert_true(step(host) is Frame(_, Some(Accepted)))
+    assert_true(step(host) is Frame(Staged(Accepted)))
     assert_true(host.live_handles() > 0)
     assert_eq(host.dispose(host.root_scope()), @runtime_abi.OK)
     assert_eq(host.live_handles(), 0)
@@ -359,7 +359,7 @@ test "nb-tsx bundle: 1000 mount/dispose rounds return handles, scene and heap to
   let samples : Array[Int64] = []
   for _ in 0..<1000 {
     assert_eq(host.mount(), @runtime_abi.OK)
-    assert_true(step(host) is Frame(_, Some(Accepted)))
+    assert_true(step(host) is Frame(Staged(Accepted)))
     assert_true(host.live_handles() > 0)
     assert_eq(host.dispose(host.root_scope()), @runtime_abi.OK)
     assert_eq(host.live_handles(), 0)

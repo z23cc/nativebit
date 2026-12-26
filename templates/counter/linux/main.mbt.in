@@ -12,7 +12,7 @@ fn run() -> Unit raise {
       viewport_w=@@NB_WIDTH@@.0,
       viewport_h=@@NB_HEIGHT@@.0,
     )
-    guard frame is Frame(_, Some(Accepted)) else {
+    guard frame is Frame(Staged(Accepted)) else {
       fail(@debug.to_string(frame))
     }
     @@NB_LINUX_PROBE@@

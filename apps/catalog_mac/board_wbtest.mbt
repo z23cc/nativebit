@@ -46,6 +46,9 @@ test "the board shows its destination while the source is still held" {
         viewport_h=720,
       )
       |> ignore
+      // The four windows share one GPU queue; a full one refuses the next frame, and a press only
+      // reaches what a window has shown.
+      target.wait_timing() |> ignore
     }
     flush()
     flush()

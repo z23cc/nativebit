@@ -299,7 +299,7 @@ fn flush_session(session : Launch, app : @app.Explorer) -> Unit raise {
     app.host().dispatch_pending() |> ignore
     assert_true(
       app.host().flush(shaper, viewport_w=1100.0, viewport_h=740.0)
-      is Frame(Staged(_) | Unchanged, _),
+      is Frame(Staged(Accepted) | Unchanged),
     )
     if !session.wants_poll(app.state()) &&
       @app.frame_task(app.state()) is None &&

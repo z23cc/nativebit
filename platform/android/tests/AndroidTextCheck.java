@@ -101,6 +101,20 @@ public final class AndroidTextCheck {
             float width = shape(text, paragraph, WIDE)[2];
             float[] wrapped = shape(text, paragraph, width / 3);
             check(wrapped[4] > 1, "Narrow paragraph did not wrap");
+            float solid = shape(text, "A", WIDE)[2];
+            for (String suffix : new String[]{"   ", "\u3000", "\u2003 "}) {
+                float[] padded = shape(text, "A" + suffix, WIDE);
+                check(Math.abs(padded[2] - solid) < .01f, "Wrapped width includes hanging spaces");
+                check(text.caret((int) padded[0], 0, 1 + suffix.length()) > solid,
+                        "Trailing space caret was lost");
+            }
+            check(text.shape("A   ", 24, WIDE, new int[]{16, 0})[2] > solid,
+                    "No-wrap width lost trailing spaces");
+            check(shape(text, "A\u2007", WIDE)[2] > solid, "Figure space should not hang");
+            float rtlWidth = shape(text, "אב", WIDE)[2];
+            float[] rtlPadded = shape(text, "אב   ", WIDE);
+            check(Math.abs(rtlPadded[2] - rtlWidth) < .01f
+                    && text.caret((int) rtlPadded[0], 0, 5) < 0, "RTL trailing spaces");
 
             int styled = (int) text.shape("A\n🌿\nB", 24, WIDE, new int[]{3, 0})[0];
             int[] top = text.raster(styled, 0, DENSITY);
@@ -119,6 +133,7 @@ public final class AndroidTextCheck {
                 check(text.epoch() == epoch, "Style rejection changed the epoch");
             }
 
+            text.accepted();
             int scaled = text.configure(DENSITY, 1.5f);
             check(scaled > epoch && scaled == text.epoch(), "Font scale did not advance epoch");
             float[] larger = shape(text, PLAIN, WIDE);
@@ -129,6 +144,12 @@ public final class AndroidTextCheck {
             check(text.raster(id, 0, DENSITY) == null, "Released shape still rasterizes");
             pixels(text, (int) larger[0], false);
             check(text.configure(3, 1.5f) > scaled, "Density did not advance epoch");
+            check(text.raster((int) larger[0], 0, DENSITY) == null
+                    && text.raster(mixed, 0, DENSITY) != null, "Superseded epoch lifetime");
+            int current = (int) shape(text, PLAIN, WIDE)[0];
+            text.accepted();
+            check(text.raster(mixed, 0, DENSITY) == null && text.raster(current, 0, 3) != null,
+                    "Old shapes survived an accepted epoch");
             return "AndroidText OK lines=" + (int) wrapped[4] + " clusters=" + clusters.length;
         } finally {
             text.clear();

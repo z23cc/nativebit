@@ -34,6 +34,7 @@ final class AndroidText {
     private int liveUnits;
     private int nextId = 1;
     private int epoch = 1;
+    private int acceptedEpoch;
     private float density = 1;
     private float fontScale = 1;
 
@@ -46,6 +47,8 @@ final class AndroidText {
                 && fontScale > 0, "Invalid text configuration");
         if (density != this.density || fontScale != this.fontScale) {
             require(epoch < EXACT, "Font epoch exhausted");
+            // A second change can supersede an epoch before any frame uses it.
+            discardExcept(acceptedEpoch);
             this.density = density;
             this.fontScale = fontScale;
             epoch++;
@@ -55,6 +58,20 @@ final class AndroidText {
 
     int epoch() {
         return epoch;
+    }
+
+    void accepted() {
+        if (acceptedEpoch == epoch) return;
+        // NeedReshape forgets old IDs without sending release callbacks.
+        acceptedEpoch = epoch;
+        discardExcept(epoch);
+    }
+
+    private void discardExcept(int keep) {
+        for (int i = shapes.size() - 1; i >= 0; --i) {
+            int owner = shapes.valueAt(i).epoch;
+            if (owner != keep) release(shapes.keyAt(i), owner);
+        }
     }
 
     private static Typeface face(int bits) {
@@ -91,7 +108,14 @@ final class AndroidText {
         final float origin, width;
         float cachedScale;
 
-        Line(StaticLayout layout, int index, boolean wrap) {
+        // Match nb_blank_hangs, including its non-breaking space exceptions.
+        private static boolean hangs(char c) {
+            return c == ' ' || (c >= 9 && c <= 13) || c == 0x1680
+                    || (c >= 0x2000 && c <= 0x200b && c != 0x2007)
+                    || c == 0x2028 || c == 0x2029 || c == 0x205f || c == 0x3000;
+        }
+
+        Line(StaticLayout layout, int index, boolean wrap, float[] bounds) {
             start = layout.getLineStart(index);
             int limit = layout.getLineEnd(index);
             CharSequence text = layout.getText();
@@ -100,7 +124,13 @@ final class AndroidText {
                 if (limit > start && text.charAt(limit - 1) == '\r') limit--;
             }
             end = limit;
-            width = wrap ? layout.getLineMax(index) : layout.getLineWidth(index);
+            float measured = layout.getLineWidth(index);
+            if (wrap) {
+                for (int i = end - 1; i >= start && hangs(text.charAt(i)); --i) {
+                    measured -= bounds[i * 4 + 2] - bounds[i * 4];
+                }
+            }
+            width = Math.max(0, measured);
             origin = layout.getParagraphDirection(index) < 0 ? layout.getWidth() - width : 0;
         }
     }
@@ -118,10 +148,10 @@ final class AndroidText {
             this.layout = layout;
             pad = layout.getPaint().getTextSize();
             lines = new Line[count];
-            for (int i = 0; i < count; i++) lines[i] = new Line(layout, i, wrap);
             // Android supplies visual extents, including both sides of a bidi boundary.
             bounds = new float[4 * text.length()];
             if (!text.isEmpty()) layout.fillCharacterBounds(0, text.length(), bounds, 0);
+            for (int i = 0; i < count; i++) lines[i] = new Line(layout, i, wrap, bounds);
             BreakIterator it = BreakIterator.getCharacterInstance(Locale.ROOT);
             it.setText(text);
             int[] offsets = new int[text.length() + 1];

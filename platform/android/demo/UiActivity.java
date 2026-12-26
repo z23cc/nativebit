@@ -24,7 +24,7 @@ public final class UiActivity extends NativeBitActivity {
     @Override protected WindowHost.Runtime createRuntime() { return new UiRuntime(); }
 
     @Override protected WindowHost.Endpoint createTarget(Surface ignored, SurfaceControl parent) {
-        return new VulkanTarget(parent);
+        return new VulkanTarget(parent, ((UiRuntime) windowRuntime())::afterUpload);
     }
 
     @Override public boolean onKeyUp(int code, KeyEvent event) {

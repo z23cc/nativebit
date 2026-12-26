@@ -39,21 +39,22 @@ impl @runtime_abi.BundlePort for App with fn mount(self, _, _) {
     size : Float,
     weight : @engine.FontWeight,
     color : @nb.Color,
+    fixed : Bool,
   ) -> @signal.NodeHandle {
     let style = {
       ..@engine.TextStyle::default().with_format(weight~),
       font_size_pt: size,
       color,
-      wrap: false,
+      wrap: !fixed,
     }
-    let node = @signal.NodeHandle::text(
-      scope,
-      scene,
-      key,
-      value,
-      style~,
-      layout=base.with_h(Pt(size * 1.5)),
-    )
+    let node = @signal.NodeHandle::text(scope, scene, key, value, style~, layout={
+      ..base.with_min_h(Pt(size * 1.5)),
+      flex_shrink: if fixed {
+        0.0
+      } else {
+        1.0
+      },
+    })
     if !parent.append(node) {
       valid = false
     }
@@ -66,35 +67,40 @@ impl @runtime_abi.BundlePort for App with fn mount(self, _, _) {
     101UL,
     {
       ..base.with_min_w(Pt(216.0)),
-      pad_l: 18.0,
-      pad_r: 18.0,
-      pad_t: 18.0,
-      pad_b: 18.0,
-      gap: 10.0,
+      pad_l: 14.0,
+      pad_r: 14.0,
+      pad_t: 12.0,
+      pad_b: 12.0,
+      gap: 8.0,
     },
     teal,
   )
-  label(hero, 102UL, "拾光   /   NativeBit", 14.0, Semibold, mint) |> ignore
-  label(hero, 103UL, "今日清单", 30.0, Bold, white) |> ignore
+  label(hero, 102UL, "拾光 / NativeBit", 14.0, Semibold, mint, false)
+  |> ignore
+  label(hero, 103UL, "今日清单", 26.0, Bold, white, false) |> ignore
   panel(hero, 104UL, base.with_h(Pt(6.0)), @nb.Color::rgba(176, 240, 209, 128))
   |> ignore
   let button = panel(
     hero,
     105UL,
-    { ..base.with_h(Pt(46.0)), align_items: Center, justify_content: Center, },
+    {
+      ..base.with_min_h(Pt(46.0)),
+      align_items: Center,
+      justify_content: Center,
+    },
     mint,
   )
   let counter = scope.signal(0)
   self.count = Some(counter)
-  let title = label(button, 106UL, "", 16.0, Semibold, ink)
-  title.bind_text(() => "专注  \{counter.get()} 次     ＋ 记录")
+  let title = label(button, 106UL, "", 16.0, Semibold, ink, false)
+  title.bind_text(() => "专注 \{counter.get()} 次  ＋")
   guard self.driver.on_action(button, () => counter.set(counter.get() + 1)) else {
     return -1
   }
   let tasks = panel(
     page,
     107UL,
-    { ..base, flex_grow: 1.0, gap: 8.0, },
+    { ..base, flex_grow: 1.0, gap: 6.0, },
     @nb.Color::rgb(248, 247, 239),
   )
   for
@@ -106,29 +112,42 @@ impl @runtime_abi.BundlePort for App with fn mount(self, _, _) {
       tasks,
       key,
       {
-        ..base.with_h(Pt(48.0)),
+        ..base.with_min_h(Pt(48.0)),
         direction: Row,
         align_items: Center,
-        pad_l: 14.0,
-        gap: 14.0,
+        pad_l: 10.0,
+        gap: 10.0,
       },
       white,
     )
-    label(row, key + 1UL, "0\{i+1}", 13.0, Bold, teal) |> ignore
-    label(row, key + 2UL, task, 16.0, Medium, ink) |> ignore
+    label(row, key + 1UL, "0\{i+1}", 13.0, Bold, teal, true) |> ignore
+    label(row, key + 2UL, task, 16.0, Medium, ink, false) |> ignore
   }
-  label(tasks, 120UL, "随手记", 14.0, Semibold, teal) |> ignore
+  let note = panel(
+    tasks,
+    119UL,
+    self.note_layout,
+    @nb.Color::rgb(248, 247, 239),
+  )
+  self.note = Some(note)
+  label(note, 120UL, "随手记", 14.0, Semibold, teal, true) |> ignore
   let buffer = @signal.TextBuffer::new(
     scope,
     initial="给今天留一点空白",
   )
   guard self.driver.mount_text_field(
       scope,
-      tasks,
+      note,
       121UL,
       buffer,
       style={ ..@engine.TextStyle::default(), font_size_pt: 16.0, color: ink, },
-      layout={ ..base.with_h(Pt(44.0)), pad_l: 12.0, pad_t: 8.0, },
+      layout={
+        ..base.with_min_h(Pt(44.0)),
+        pad_l: 12.0,
+        pad_t: 6.0,
+        pad_b: 6.0,
+        flex_grow: 1.0,
+      },
       paint=fill(@nb.Color::rgb(226, 238, 230)),
     )
     is Some(_) &&

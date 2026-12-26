@@ -3,6 +3,8 @@ priv struct App {
   driver : @signal.SceneDriver
   mut layout : @engine.LayoutStyle
   mut page : @signal.NodeHandle?
+  mut note_layout : @engine.LayoutStyle
+  mut note : @signal.NodeHandle?
   mut count : @signal.Signal[Int32]?
 }
 
@@ -25,6 +27,8 @@ pub fn create(id : Int32) -> Int32 {
     driver,
     layout: @engine.LayoutStyle::default(),
     page: None,
+    note_layout: @engine.LayoutStyle::default(),
+    note: None,
     count: None,
   }
   let runtime = @runtime_abi.RuntimeHost::new(
@@ -54,7 +58,26 @@ pub fn view(
     return 6
   }
   let wide = width - left - right > height - top - bottom
-  let margin : Float = if wide { 12.0 } else { 18.0 }
+  let short = wide && Float::from_int(height - top - bottom) / scale < 300.0
+  let margin : Float = if short { 4.0 } else if wide { 12.0 } else { 18.0 }
+  s.app.note_layout = {
+    ..@engine.LayoutStyle::default(),
+    direction: if short {
+      Row
+    } else {
+      Column
+    },
+    align_items: if short {
+      Center
+    } else {
+      Stretch
+    },
+    gap: 6.0,
+    flex_shrink: 0.0,
+  }
+  if s.app.note is Some(note) {
+    note.write_layout(s.app.note_layout) |> ignore
+  }
   s.app.layout = {
     ..@engine.LayoutStyle::default(),
     flex_grow: 1.0,

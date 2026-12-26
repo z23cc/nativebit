@@ -86,9 +86,13 @@ are outside this rendering check.
 * The process worker initializes MoonBit once. Each retained window owns a SignalHost,
   SceneDriver and AndroidText cache. On resize the window converts safe insets from
   pixels to points once. A density or font-scale change advances the text epoch.
-  Old shapes stay live until their matching release.
+  Keep the last accepted epoch during a configuration change. On the next accepted
+  frame retire obsolete shapes, including cached rasters. NeedReshape drops those IDs
+  without individual release callbacks. A further configuration change discards any
+  superseded epoch that never reached acceptance.
 * Each step borrows a single JNI context. The MoonBit submit callback validates the
-  packet and copies clipped quads and line rasters before entering Vulkan. The Java
+  packet and copies clipped quads and line rasters before entering Vulkan. After pipeline
+  creation and upload, recheck the lease before acquiring an image. The Java
   callback synchronously submits the current frame. It never passes a pointer as a
   probe command. Unhandled NBEX features and invalid packets fail the frame.
 * SignalHost receives Accepted, Retry or UnsupportedFeature. WindowHost keeps the
@@ -113,9 +117,9 @@ only while UiActivity has focus. Uninstall the test APK after the run.
 1. Check AndroidText OK, then ACCEPTED with wait=-1. Check that the foreground has
    no periodic steps. SPACE increments the counter. T increments and refuses one
    submission. Expect RETRY then ACCEPTED on the same generation without a second key.
-2. D increments and holds the worker for 900 ms before submission. Send R during
-   the hold. Expect detach, RETRY, release and a new accepted generation that shows
-   the increment exactly once.
+2. D increments and holds the worker for 900 ms after upload. Send R during
+   the hold. Expect detach, "revoked before acquire", RETRY, release and a new
+   accepted generation that shows the increment exactly once.
 3. Capture P, L, U and V. Verify viewport rotations 0 through 3, the light heading,
    dark text on white, green leaf, accented Latin and text field. The 128/255 mint
    strip over the teal panel should read RGB (129, 182, 159) within three levels.
@@ -123,6 +127,10 @@ only while UiActivity has focus. Uninstall the test APK after the run.
 4. Go Home. Check for a hidden turn with wait=-1 and no periodic steps. Resume and
    check the counter. X injects UnsupportedFeature at the submit callback. Expect
    one visible terminal error and no retry loop. F closes the window once.
+5. On a dedicated emulator, exercise a 280 by 640 point viewport at 200% font scale
+   and rotate it. Verify both digits on each row stay together and all eight note
+   characters remain above the navigation bar. Restore the original emulator settings.
+   The worker also checks epoch retirement and wrapped versus unwrapped space widths.
 
 An emulator run exercises integration only. Each physical GPU must pass this path
 in addition to A0.1 and A2 before admission.

@@ -27,7 +27,14 @@ public final class VulkanTarget implements WindowHost.ChildTarget {
     private long stalledSince;
     private long previousPoll;
 
-    public VulkanTarget(SurfaceControl parent) { this.parent = parent; }
+    private final Runnable afterUpload;
+
+    public VulkanTarget(SurfaceControl parent) { this(parent, null); }
+
+    public VulkanTarget(SurfaceControl parent, Runnable afterUpload) {
+        this.parent = parent;
+        this.afterUpload = afterUpload;
+    }
 
     public void resize(Geometry g) {
         if (width == g.width() && height == g.height()) return;
@@ -108,7 +115,16 @@ public final class VulkanTarget implements WindowHost.ChildTarget {
 
     public Status present(long id, Geometry g, long packet, BooleanSupplier current) {
         if (!current.getAsBoolean()) return Status.RETRY;
-        int code = recover(draw(renderer, packet));
+        int code = packet == -1 ? recover(upload(renderer)) : OK;
+        if (code == OK) {
+            if (packet == -1 && afterUpload != null) afterUpload.run();
+            // Pipeline creation and atlas writes can outlive the current lease.
+            if (!current.getAsBoolean()) {
+                Log.i(TAG, "revoked before acquire");
+                return Status.RETRY;
+            }
+            code = recover(draw(renderer, packet));
+        }
         if (code == BUSY || code == REBUILD || code == SURFACE_LOST) stalled();
         recheck = code == SUBOPTIMAL && !suboptimal;
         suboptimal = code == SUBOPTIMAL;
@@ -127,6 +143,7 @@ public final class VulkanTarget implements WindowHost.ChildTarget {
 
     private static native long create(Surface surface);
     private static native int poll(long renderer, int width, int height, int rotation);
+    private static native int upload(long renderer);
     private static native int draw(long renderer, long packet);
     private static native int destroy(long renderer);
 }

@@ -4,6 +4,7 @@ import android.util.Log;
 import android.view.KeyEvent;
 import dev.nativebit.android.WindowHost.Result;
 import dev.nativebit.android.WindowHost.Status;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** The sample owns its worker state across Activity replacements. */
@@ -12,8 +13,8 @@ public final class UiRuntime implements WindowHost.Runtime {
     private static final String TAG = "NativeBitUi";
     private static final int CREATE = 0, VIEW = 6, STEP = 7, CLOSE = 8;
     private final int id = IDS.incrementAndGet();
-    private final AtomicInteger increments = new AtomicInteger();
-    private final AtomicInteger probe = new AtomicInteger();
+    private final ConcurrentLinkedQueue<Integer> commands = new ConcurrentLinkedQueue<>();
+    private int command;
     private volatile long interval = 16_666_667;
     private volatile float fontScale = 1;
     private AndroidText text;
@@ -27,8 +28,7 @@ public final class UiRuntime implements WindowHost.Runtime {
     }
 
     public void increment(int code) {
-        if (code != KeyEvent.KEYCODE_SPACE) probe.set(code);
-        increments.incrementAndGet();
+        commands.add(code);
     }
 
     private native long invoke(AndroidText text, int id, int op, long generation, long nanos,
@@ -71,16 +71,21 @@ public final class UiRuntime implements WindowHost.Runtime {
         Log.i(TAG, "viewport=" + g);
     }
 
+    public void afterUpload() {
+        if (command == KeyEvent.KEYCODE_D) {
+            command = KeyEvent.KEYCODE_SPACE;
+            Log.i(TAG, "before submit after upload");
+            android.os.SystemClock.sleep(900);
+        }
+    }
+
     // Called synchronously by nb_ui_submit. Only the current call owns a packet.
     private int present() {
         if (submit == null || actual != null) throw new IllegalStateException("Invalid submit");
-        switch (probe.getAndSet(0)) {
-            case KeyEvent.KEYCODE_T -> { return 1; }
-            case KeyEvent.KEYCODE_X -> { return 4; }
-            case KeyEvent.KEYCODE_D -> {
-                Log.i(TAG, "before submit");
-                android.os.SystemClock.sleep(900);
-            }
+        if (command == KeyEvent.KEYCODE_X) return 4;
+        if (command == KeyEvent.KEYCODE_T) {
+            command = KeyEvent.KEYCODE_SPACE;
+            return 1;
         }
         actual = submit.present(-1);
         return switch (actual) {
@@ -92,8 +97,12 @@ public final class UiRuntime implements WindowHost.Runtime {
 
     public Result step(long generation, long nanos, WindowHost.Submit callback) {
         initialize();
-        if (visible) {
-            for (int n = increments.getAndSet(0); n > 0; --n) event(3);
+        if (visible && command == 0) {
+            Integer next = commands.poll();
+            if (next != null) {
+                command = next;
+                event(3);
+            }
         }
         submit = callback;
         actual = null;
@@ -110,6 +119,11 @@ public final class UiRuntime implements WindowHost.Runtime {
                 default -> Status.FATAL;
             };
             if (actual == Status.DEVICE_LOST) status = actual;
+            if (status == Status.ACCEPTED && actual == Status.ACCEPTED) {
+                text.accepted();
+                command = 0;
+                if (!commands.isEmpty()) wait = 0;
+            }
             Log.i(TAG, "window=" + id + " generation=" + generation + " status=" + status + " wait=" + wait);
             return new Result(status, wait);
         } finally {

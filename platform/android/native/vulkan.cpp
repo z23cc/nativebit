@@ -358,17 +358,19 @@ struct Renderer {
     vkCmdClearAttachments(cmd, 1, &a, 1, &region);
   }
 
+  Outcome upload() {
+    const UiFrame *frame = submittedFrame();
+    if (!frame) return Fatal;
+    if (frame->header.viewport_w_px != uint32_t(width) ||
+        frame->header.viewport_h_px != uint32_t(height)) return Rebuild;
+    CHECK(ui.upload(gpu, device, pass, next, *frame));
+    return Ok;
+  }
+
   Outcome draw(int64_t packet) {
     auto &s = slots[next];
     const UiFrame *frame = submittedFrame();
-    if (packet == -1) {
-      if (!frame) return Fatal;
-      if (frame->header.viewport_w_px != uint32_t(width) ||
-          frame->header.viewport_h_px != uint32_t(height)) return Rebuild;
-      CHECK(ui.upload(gpu, device, pass, next, *frame));
-    } else if (frame || packet < 0 || packet > 9) {
-      return Fatal;
-    }
+    if (frame ? packet != -1 : (packet < 0 || packet > 9)) return Fatal;
     CHECK(vkResetCommandPool(device, s.pool, 0));
     s.submitted = false;
     s.acquiring = false;
@@ -485,6 +487,16 @@ Java_dev_nativebit_android_VulkanTarget_poll(JNIEnv *, jclass, jlong handle, jin
     return renderer->poll(w, h, rotation);
   } catch (const std::bad_alloc &) {
     return renderer->error(VK_ERROR_OUT_OF_HOST_MEMORY, "poll");
+  }
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_dev_nativebit_android_VulkanTarget_upload(JNIEnv *, jclass, jlong handle) {
+  auto *renderer = reinterpret_cast<nb::Renderer *>(handle);
+  try {
+    return renderer->upload();
+  } catch (const std::bad_alloc &) {
+    return renderer->error(VK_ERROR_OUT_OF_HOST_MEMORY, "upload");
   }
 }
 

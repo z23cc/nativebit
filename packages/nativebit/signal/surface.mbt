@@ -213,6 +213,7 @@ pub fn WorkbenchExt::bind_surface(
   compute : () -> @engine.SurfaceSpec?,
 ) -> Unit {
   let scene = self.driver.scene
+  guard physical_equal(scene, node.scene()) else { return }
   let id = node.id()
   node
   .scope()
@@ -232,6 +233,7 @@ pub fn WorkbenchExt::bind_icon(
   compute : () -> (@engine.IconSource, @nb.Color)?,
 ) -> Unit {
   let scene = self.driver.scene
+  guard physical_equal(scene, node.scene()) else { return }
   let id = node.id()
   node
   .scope()

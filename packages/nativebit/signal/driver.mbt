@@ -657,7 +657,9 @@ pub fn SceneDriver::track_virtual_list(
   cursor? : Signal[Int32],
 ) -> Unit {
   let owner = list.owner()
-  guard !owner.is_disposed() else { return }
+  guard physical_equal(self.scene, list.scene) && !owner.is_disposed() else {
+    return
+  }
   let k = pack_id(list.id())
   let rec = match self.cursor_rec(list) {
     Some(rec) => rec

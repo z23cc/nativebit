@@ -487,3 +487,29 @@ test "touch directions come from the winning drag without sending a press" {
   assert_eq(called.val, 0)
   assert_false(d.dragging())
 }
+
+///|
+test "a drag without reserved axes defers touch for the accepted record" {
+  let (d, node, sc) = native_fixture()
+  let record = sc.signal(7UL)
+  node.bind_paint(() => {
+    let v = record.get().to_int()
+    Some({ ..@engine.PaintStyle::default(), bg: @nb.Color::rgb(v, v, v), })
+  })
+  assert_true(d.bind_record_key(node, () => Some(record.get())))
+  assert_true(d.on_drag(node, _ => ()))
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(d.frame(shaper) is Staged(_))
+  let r = d.scene().abs_rect(node.id()).unwrap()
+  let hit = () => d.touch_target(r.x + 4, r.y + 4)
+  let first = hit()
+  assert_eq(first.axes, 0)
+  assert_true(first.defer_press)
+  record.set(8UL)
+  assert_eq(hit(), first)
+  assert_true(d.frame(shaper) is Staged(_))
+  let next = hit()
+  assert_eq(next.axes, 0)
+  assert_true(next.defer_press)
+  assert_true(next != first)
+}

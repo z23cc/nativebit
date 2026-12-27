@@ -772,16 +772,21 @@ public final class WindowHostTest {
         p.press(id);
     }
 
-    private static void rebuildDuringTouch() {
+    private static void rebuildDuringTouch(boolean queueRelease) {
         TouchProbe p = new TouchProbe();
         p.ready();
         p.frame();
         p.press(p.binding);
         p.answer = Status.REBUILD;
         p.host.requestFrame(p.binding);
-        p.frame();
+        p.loop.tick();
+        // The worker observes REBUILD before the main thread gets its completion.
+        if (queueRelease) check(p.host.touch(p.binding, UP), "Release was not queued");
+        p.loop.drain();
         check(!p.host.touch(p.binding, UP), "Rebuild admitted touch");
         p.expectCancelled();
+        check(p.events.stream().filter("cancel"::equals).count() == 1,
+                "Rebuild cancelled touch more than once: " + p.events);
         p.answer = Status.ACCEPTED;
         p.frame();
         p.press(p.binding);
@@ -791,7 +796,8 @@ public final class WindowHostTest {
         touchAdmission();
         touchQueueOverflow();
         for (Interruption interruption : Interruption.values()) queuedTouch(interruption);
-        rebuildDuringTouch();
+        rebuildDuringTouch(false);
+        rebuildDuringTouch(true);
         removeDuringLayout();
         removeDuringAccess();
         keyboardGeometry();

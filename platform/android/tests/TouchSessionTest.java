@@ -110,6 +110,16 @@ public final class TouchSessionTest {
                 "Drag changed press sequence: " + t.events);
     }
 
+    private static void reservedDragOnUp() {
+        Trace t = new Trace(1);
+        t.one(Action.DOWN, 20, 40);
+        t.one(Action.UP, 45, 40);
+        t.expect(Kind.DOWN, Kind.MOVE, Kind.UP);
+        Event move = t.events.get(1);
+        check(move.x == 45 && move.y == 40 && move.seq == t.events.get(0).seq
+                && move.seq == t.last(Kind.UP).seq, "Missing final drag position: " + t.events);
+    }
+
     private static void staleRelease() {
         Trace t = new Trace(0);
         t.one(Action.DOWN, 20, 50);
@@ -235,6 +245,7 @@ public final class TouchSessionTest {
         scroll(false, 1);
         reservedDrag(true);
         reservedDrag(false);
+        reservedDragOnUp();
         staleRelease();
         twoFingerTap();
         pinch();

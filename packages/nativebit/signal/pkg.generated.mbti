@@ -895,6 +895,7 @@ pub fn SceneDriver::accepts_file_drops(Self) -> Bool
 pub fn SceneDriver::accepts_shortcut(Self, Bool) -> Bool
 pub fn SceneDriver::admit_proposal(Self, NodeHandle, ProposalSpec) -> Array[RejectReason]
 pub fn SceneDriver::adopt_text_target(Self, NodeHandle, UInt64, TextTarget) -> Bool
+pub fn SceneDriver::apply_ime_snapshot(Self, ImeModel, ImeModel) -> Bool
 pub fn SceneDriver::attach_window(Self, UInt32) -> UInt64?
 pub fn SceneDriver::ax_expired(Self) -> Unit
 pub fn SceneDriver::ax_published(Self) -> Unit

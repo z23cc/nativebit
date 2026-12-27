@@ -19,6 +19,7 @@ public final class ImeConnectionCheck {
 
     private static final class Probe implements ImeConnection.Listener {
         private int publications;
+        private int selections;
         private ImeState.Model latest;
         private int start = -1;
         private int end = -1;
@@ -29,6 +30,7 @@ public final class ImeConnectionCheck {
         }
 
         @Override public void selection(int start, int end, int from, int to) {
+            selections++;
             this.start = start;
             this.end = end;
         }
@@ -83,6 +85,32 @@ public final class ImeConnectionCheck {
         input.closeConnection();
     }
 
+    private static void spaceAfterRegion(View view) {
+        Probe probe = new Probe();
+        InputConnection input = new ImeConnection(view, model("hello", 5, -1, -1), probe);
+        int before = probe.selections;
+        check(input.setComposingRegion(0, 5), "Mark existing word");
+        check(probe.selections == before, "Marking a region notified selection");
+        check(probe.publications == 0, "Marking a region published text");
+        check(input.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SPACE)),
+                "Hardware space");
+        input.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_SPACE));
+        probe.expect(1, model("hello ", 6, -1, -1), "Append space after marked word");
+        input.closeConnection();
+    }
+
+    private static void closeOpenBatch(View view) {
+        Probe probe = new Probe();
+        InputConnection input = new ImeConnection(view, model("", 0, -1, -1), probe);
+        check(input.beginBatchEdit(), "Begin batch before close");
+        check(input.commitText("X", 1), "Commit inside open batch");
+        check(probe.publications == 0, "Published before close");
+        input.closeConnection();
+        probe.expect(1, model("X", 1, -1, -1), "Flush batch on close");
+        input.closeConnection();
+        check(probe.publications == 1, "Repeated close republished batch");
+    }
+
     private static void selectionAndClose(View view) {
         Probe probe = new Probe();
         InputConnection input = new ImeConnection(view, model("A😀B", 4, -1, -1), probe);
@@ -105,6 +133,8 @@ public final class ImeConnectionCheck {
         deleteAroundComposition(view, false);
         deleteAroundComposition(view, true);
         reconversion(view);
+        spaceAfterRegion(view);
+        closeOpenBatch(view);
         selectionAndClose(view);
         return "ImeConnection OK";
     }

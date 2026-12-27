@@ -1,9 +1,12 @@
 package dev.nativebit.android;
 
+import dev.nativebit.android.ImeState.Change;
 import dev.nativebit.android.ImeState.Edit;
 import dev.nativebit.android.ImeState.Model;
 import dev.nativebit.android.ImeState.Update;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
 
 public final class ImeStateTest {
     private static final Model INITIAL = new Model(7, "ab", 2, 2, -1, -1);
@@ -20,11 +23,13 @@ public final class ImeStateTest {
         final ArrayDeque<Update> updates = new ArrayDeque<>();
         final long epoch;
 
-        Trace() {
-            state.observe(INITIAL, false, null);
+        Trace() { this(INITIAL); }
+
+        Trace(Model field) {
+            state.observe(field, false, null);
             state.attach(updates::add);
             Update initial = take();
-            check(initial.seq() == 0 && INITIAL.equals(initial.model()), "Initial binding");
+            check(initial.seq() == 0 && field.equals(initial.model()), "Initial binding");
             epoch = initial.epoch();
         }
 
@@ -91,6 +96,41 @@ public final class ImeStateTest {
         check(t.updates.isEmpty(), "Filtered edit left its successor live");
     }
 
+    private static void queuedAfterFilter(boolean externalSelection) {
+        Model digits = new Model(7, "12", 2, 2, -1, -1);
+        Model invalid = new Model(7, "12x", 3, 3, -1, -1);
+        Model queued = new Model(7, "12x3", 4, 4, -1, -1);
+        Trace t = new Trace(digits);
+        Edit first = new Edit(t.epoch, 1, digits, invalid, List.of(new Change(invalid, 2, 2, true)));
+        Edit second = new Edit(t.epoch, 2, invalid, queued, List.of(new Change(queued, 3, 3, true)));
+        List<Change> requests = new ArrayList<>();
+        t.state.apply(first, change -> {
+            requests.add(change);
+            return digits;
+        });
+        check(requests.equals(first.changes()), "Rejected character did not reach filter");
+        check(digits.equals(t.take().model()), "Filter result was not published");
+        if (externalSelection) {
+            Model selected = new Model(7, "12", 1, 1, -1, -1);
+            t.state.observe(selected, false, null);
+            t.resetTo(selected);
+            t.state.apply(second, change -> {
+                throw new AssertionError("Queued insertion crossed an external selection");
+            });
+            check(t.updates.isEmpty(), "Stale insertion disturbed external selection");
+            return;
+        }
+        requests.clear();
+        t.state.apply(second, change -> {
+            requests.add(change);
+            return change.after();
+        });
+        Model accepted = new Model(7, "123", 3, 3, -1, -1);
+        check(requests.equals(List.of(new Change(accepted, 2, 2, true))),
+                "Queued digit was not inserted at the corrected caret");
+        check(accepted.equals(t.take().model()), "Rebased insertion was not published");
+    }
+
     private static void rebind() {
         Trace t = new Trace();
         t.acknowledge(new Edit(t.epoch, 1, INITIAL, FIRST));
@@ -129,6 +169,8 @@ public final class ImeStateTest {
         externalSelection();
         filtered(INITIAL);
         filtered(new Model(7, "ABC", 3, 3, -1, -1));
+        queuedAfterFilter(false);
+        queuedAfterFilter(true);
         rebind();
         invalidEdits();
         System.out.println("ImeStateTest passed");

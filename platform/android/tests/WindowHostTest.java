@@ -20,6 +20,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.LongConsumer;
 
@@ -799,7 +800,7 @@ public final class WindowHostTest {
     private static final Model FIRST = new Model(7, "a", 1, 1, -1, -1);
     private static final Model SECOND = new Model(7, "ab", 2, 2, -1, -1);
 
-    private static final class EditorProbe extends Probe implements WindowHost.EditorRuntime {
+    private static class EditorProbe extends Probe implements WindowHost.EditorRuntime {
         final ImeState state = new ImeState();
         final Queue<Update> updates = new ArrayDeque<>();
         int disconnects;
@@ -824,11 +825,13 @@ public final class WindowHostTest {
         void attach(long id) {
             host.editor(id, new WindowHost.Editor() {
                 public void update(Update update) { updates.add(update); }
-                public void disconnect() {
-                    disconnects++;
-                    // The view flushes its open batch synchronously during disconnect.
+                public void beforeTouch() {
                     if (batch != null) host.edit(id, batch);
                     batch = null;
+                }
+                public void disconnect() {
+                    disconnects++;
+                    beforeTouch();
                 }
             });
         }
@@ -893,7 +896,147 @@ public final class WindowHostTest {
                 "Restored editor could not edit after " + interruption);
     }
 
+    private static final long BUTTON = 0x1_0000_0007L, FIELD = 0x2_0000_0008L;
+    private static final AxSnapshot TREE = new AxSnapshot(37, 9, -1, List.of(
+            new AxSnapshot.Node(BUTTON, -1, 2, 0, 0, 10, 10, "", "", 0, 0, 5),
+            new AxSnapshot.Node(FIELD, -1, 3, 0, 10, 10, 10, "", "", 0, 0, 9)));
+
+    private static final class AxProbe extends EditorProbe implements WindowHost.AxRuntime,
+            WindowHost.AxClient {
+        Consumer<AxSnapshot> receiver;
+        Geometry published;
+        int publications, clears, actions;
+
+        AxProbe() {
+            host.accessibility(binding, this);
+            check(receiver == null, "AX subscribed outside the worker queue");
+            layout = () -> {
+                check(receiver != null, "Missing AX receiver");
+                receiver.accept(TREE);
+            };
+        }
+
+        public void accessibility(Consumer<AxSnapshot> next) { receiver = next; }
+        public void update(AxSnapshot snapshot, Geometry geometry) {
+            check(TREE.equals(snapshot), "Wrong AX snapshot");
+            publications++;
+            published = geometry;
+        }
+        public void clear() {
+            clears++;
+            published = null;
+        }
+        public void axAction(int revision, long packedId, int kind) {
+            check(revision == TREE.rev() && packedId == (kind == 1 ? BUTTON : FIELD),
+                    "AX action lost its revision or packed ID");
+            actions++;
+            events.add("ax" + kind);
+        }
+        boolean press(long id) { return host.axAction(id, TREE.rev(), BUTTON, 1); }
+    }
+
+    private static void axPublication() {
+        AxProbe p = new AxProbe();
+        p.host.changed(p.binding, p.surface, KEYBOARD);
+        p.beforeCompletion();
+        check(p.publications == 0, "AX published outside the main queue");
+        p.loop.main.remove().run();
+        check(KEYBOARD.equals(p.published) && !p.input() && !p.press(p.binding),
+                "First AX tree lost or actionable before frame completion");
+        p.loop.drain();
+        check(p.input() && p.publications == 1, "AX completion changed the first tree");
+
+        var receiver = p.receiver;
+        int clears = p.clears;
+        p.host.focus(p.binding, false);
+        p.frame();
+        check(receiver == p.receiver && p.publications == 2 && p.clears == clears,
+                "Focus loss interrupted AX publication");
+        p.host.pause(p.binding);
+        check(p.published == null && p.clears == clears + 1 && !p.press(p.binding),
+                "Hidden window retained AX targets");
+        p.loop.drain();
+        check(p.receiver == null, "Hidden window retained AX subscription");
+        p.host.resume(p.binding);
+        p.frame();
+        check(p.publications == 3 && KEYBOARD.equals(p.published), "Resume lost AX");
+    }
+
+    private enum AxChange { GEOMETRY, DISABLE, REBIND }
+
+    private static void staleAx(AxChange change) {
+        AxProbe p = new AxProbe();
+        long id = p.binding;
+        p.frame();
+        p.host.requestFrame(id);
+        p.beforeCompletion();
+        check(p.press(id), "AX action was not queued");
+        // Leave a publication on main and an action on the worker across the change.
+        switch (change) {
+            case GEOMETRY -> p.host.changed(id, p.surface, KEYBOARD);
+            case DISABLE -> {
+                p.host.accessibility(id, null);
+                check(p.published == null && !p.press(id), "Disabled AX still active");
+                p.host.accessibility(id, p);
+            }
+            case REBIND -> {
+                id = p.host.bind();
+                check(p.published == null, "Rebind retained AX targets");
+                p.host.accessibility(id, p);
+                p.host.changed(id, p.host.created(id, p), SCREEN);
+                p.host.resume(id);
+                p.host.accessibility(p.binding, null);
+            }
+        }
+        p.loop.drain();
+        check(p.publications == 1 && p.actions == 0, "Stale AX work survived " + change);
+        p.frame();
+        Geometry expected = change == AxChange.GEOMETRY ? KEYBOARD : SCREEN;
+        check(p.publications == 2 && expected.equals(p.published), "Missing tree after " + change);
+        if (change == AxChange.REBIND) check(!p.press(p.binding), "Old binding queued AX");
+        check(p.press(id), "Current AX action rejected after " + change);
+        p.loop.drain();
+        check(p.actions == 1 && p.failures.isEmpty(), "AX did not recover after " + change);
+    }
+
+    private static void axActions() {
+        AxProbe p = new AxProbe();
+        p.frame();
+        long id = p.binding;
+        p.batch = new Edit(p.expectUpdate(0, EMPTY), 1, EMPTY, FIRST);
+        check(!p.host.axAction(id, 0, BUTTON, 1) && !p.host.axAction(id, TREE.rev(), 0, 1)
+                && !p.host.axAction(id, TREE.rev(), FIELD, 4) && p.batch != null,
+                "Invalid AX action queued or flushed the editor");
+        check(p.press(id) && p.host.axAction(id, TREE.rev(), FIELD, 2)
+                && p.host.axAction(id, TREE.rev(), FIELD, 3), "Valid AX action rejected");
+        check(p.actions == 0 && p.batch == null, "AX bypassed the worker or left an open batch");
+        p.loop.drain();
+        p.expect("edit1", "ax1", "ax2", "ax3");
+        check(p.actions == 3 && p.disconnects == 0, "AX duplicated an action or detached IME");
+        p.expectUpdate(1, FIRST);
+    }
+
+    private static void rebuildDuringAx() {
+        AxProbe p = new AxProbe();
+        p.frame();
+        p.answer = Status.REBUILD;
+        p.host.requestFrame(p.binding);
+        p.loop.tick();
+        check(p.press(p.binding), "AX action not queued behind pending frame");
+        p.loop.drain();
+        check(p.actions == 0 && !p.press(p.binding), "Rebuild admitted AX action");
+        p.answer = Status.ACCEPTED;
+        p.frame();
+        check(p.press(p.binding), "Rebuild permanently blocked AX");
+        p.loop.drain();
+        check(p.actions == 1, "AX action lost after rebuild");
+    }
+
     public static void main(String[] args) throws Exception {
+        axPublication();
+        for (AxChange change : AxChange.values()) staleAx(change);
+        axActions();
+        rebuildDuringAx();
         touchAdmission();
         touchQueueOverflow();
         for (Interruption interruption : Interruption.values()) queuedTouch(interruption);

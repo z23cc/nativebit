@@ -1489,6 +1489,7 @@ fn[T : TextLayoutPort] visual_line_spans(
 /// current shaped paragraph, optionally auto-reveals the caret via `apply_scroll_request`
 /// (ONLY when `auto_reveal == true`, never fighting user scrolling), stores the overlay on
 /// `Scene.text_overlays`, and returns single-source viewport-space `CaretGeometry`.
+/// Auto-reveal stays inside the field unless the caller also requests ancestor scrolling.
 pub fn[T : TextLayoutPort] Scene::apply_text_edit_overlay(
   self : Scene,
   outer_id : StableId,
@@ -1499,6 +1500,7 @@ pub fn[T : TextLayoutPort] Scene::apply_text_edit_overlay(
   viewport_w_pt : Float,
   viewport_h_pt : Float,
   shaper : T,
+  reveal_ancestors~ : Bool = false,
 ) -> CaretGeometry? {
   guard self.is_valid(outer_id) else { return None }
   let tid = if self.kinds[outer_id.idx] is Text &&
@@ -1654,7 +1656,7 @@ pub fn[T : TextLayoutPort] Scene::apply_text_edit_overlay(
     let _ = self.apply_scroll_request(outer_id, sx, sy)
     // A soft keyboard can clip the list around a field that already fits
     // its own caret. Reveal the line, even when the field exceeds the list.
-    if tid == outer_id {
+    if reveal_ancestors && tid == outer_id {
       let (x, y) = self.effective_scroll(outer_slot)
       self.reveal_focus(outer_id, caret={
         ..local_caret,

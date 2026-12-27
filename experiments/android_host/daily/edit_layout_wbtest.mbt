@@ -122,3 +122,39 @@ test "daily note edits wrap vertically without changing columns across resizes" 
     check_daily_edit_layout(121UL, 119UL, factor)
   }
 }
+
+///|
+test "already-open keyboard switching focus to partly clipped daily field" {
+  let (app, host) = load().unwrap()
+  let text = @engine.DeterministicMetricsShaper::new()
+  let driver = host.driver()
+  let scene = driver.scene()
+  app.insets(width_px=320, 1, 0, 24, 0, 24)
+  assert_eq(host.mount(), 0)
+  let viewport = app.ui.unwrap().viewport.id()
+  let flush = () => host.flush(text, viewport_w=320, viewport_h=500)
+  assert_true(flush() is Frame(Staged(Accepted)))
+  assert_true(driver.focus_id(scene.find_by_key(121UL)))
+  assert_true(flush() is Frame(Staged(Accepted)))
+  app.insets(width_px=320, 1, 0, 24, 0, 330)
+  driver.request_caret_reveal()
+  assert_true(flush() is Frame(Staged(Accepted)))
+  assert_true(driver.ime_caret_visible())
+  let view = scene.window_rect(viewport).unwrap()
+  let target = scene.find_by_key(112UL)
+  let r = scene.window_rect(target).unwrap()
+  assert_true(app.scroll(r.y - view.y + 28.0))
+  assert_true(flush() is Frame(Staged(Accepted)))
+  let clipped = scene.window_rect(target).unwrap()
+  let x = clipped.x + 22.0
+  let y = view.y + 6.0
+  assert_eq(scene.hit_test_accepted_ext(x, y), target)
+  driver.push_pointer(x, y, Down)
+  driver.push_pointer(x, y, Up)
+  assert_true(flush() is Frame(Staged(Accepted)))
+  assert_eq(driver.ime_owner_id(), Some(target))
+  let (_, caret) = driver.ime_caret_rect().unwrap()
+  assert_true(driver.ime_caret_visible())
+  assert_true(caret.y + caret.h > view.y)
+  assert_eq(host.close(), 0)
+}

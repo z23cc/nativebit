@@ -1,8 +1,10 @@
 ///|
 /// Re-run scroll reveal after an inset change even if the caret did not move.
 pub fn SceneDriver::request_caret_reveal(self : SceneDriver) -> Unit {
-  if self.focused_overlay_edit() is Some(_) {
-    self.overlay_revision = None
+  if self.focused_overlay_edit() is Some(overlay) {
+    self.overlay_revision = Some(
+      RevealRequested(self.ime_session, overlay.text),
+    )
     self.wake()
   }
 }

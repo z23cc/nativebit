@@ -375,6 +375,9 @@ fn SceneDriver::apply_pointer_inner(
         self.layer_ok(target) &&
         self.scene.focused_id() == target &&
         drag_asked is None {
+        if self.ime_owner == pack_id(target) {
+          self.request_caret_reveal()
+        }
         self.press_text_field(target, x, y)
       } else {
         None

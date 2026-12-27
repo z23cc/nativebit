@@ -80,6 +80,29 @@ pub fn ProposalSpec::benign(key : UInt64, rows : Array[String]) -> ProposalSpec 
 pub let proposal_node_budget : Int32 = 64
 
 ///|
+/// Restoring focus can replace the IME session without moving the caret.
+/// Only edits in the same field or an explicit viewport request may move
+/// a scroll container outside the editor.
+#derive(Eq)
+priv enum OverlayRevision {
+  Shown(UInt32, @engine.StableId, Int32, Int32)
+  RevealRequested(UInt32, @engine.StableId)
+}
+
+///|
+fn OverlayRevision::reveal_ancestors(
+  self : OverlayRevision,
+  next : OverlayRevision,
+) -> Bool {
+  guard next is Shown(session, field, version, focus) else { return false }
+  match self {
+    Shown(_, id, prior, caret) =>
+      id == field && (prior != version || caret != focus)
+    RevealRequested(owner, id) => owner == session && id == field
+  }
+}
+
+///|
 struct SceneDriver {
   scene : @engine.Scene
   graph : Graph
@@ -180,7 +203,7 @@ struct SceneDriver {
   mut ime_session : UInt32
   /// Packed id of the field that owns the IME, `0` for none.
   mut ime_owner : UInt64
-  mut overlay_revision : (UInt32, Int32, Int32)?
+  mut overlay_revision : OverlayRevision?
   mut staged_caret : (UInt32, @engine.CaretGeometry)?
   mut accepted_caret : (UInt32, @engine.CaretGeometry)?
   /// Roots of hidden subtrees: nothing under them takes focus or input.
@@ -1001,8 +1024,13 @@ fn[X : FramePoints] SceneDriver::stage_frame(
       let next_overlay = self.focused_overlay_edit()
       // Like Elm's edit generation, preserve reveal on a batch of edits that
       // returns the caret to its old state. The session detects a new focus owner.
-      let revision = next_overlay.map(overlay => {
-        (self.ime_session, overlay.revision, overlay.edit.focus)
+      let revision : OverlayRevision? = next_overlay.map(overlay => {
+        Shown(
+          self.ime_session,
+          overlay.text,
+          overlay.revision,
+          overlay.edit.focus,
+        )
       })
       let auto_reveal = self.overlay_revision != revision
       // Skip a frame that settled to nothing.
@@ -1050,6 +1078,9 @@ fn[X : FramePoints] SceneDriver::stage_frame(
           self.vw,
           self.vh,
           shaper,
+          reveal_ancestors=shown is Some(previous) &&
+            revision is Some(next) &&
+            previous.reveal_ancestors(next),
         )
         if auto_reveal {
           caret = self.scene.apply_text_edit_overlay(

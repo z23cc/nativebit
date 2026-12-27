@@ -19,7 +19,6 @@ layout(push_constant, std430) uniform Draw {
 } pc;
 
 #ifdef NB_VERTEX
-layout(location=0) out vec2 position;
 void main() {
     vec2 lo = pc.rect.xy;
     vec2 hi = lo + pc.rect.zw;
@@ -28,8 +27,8 @@ void main() {
         lo += min(vec2(0),vec2(pc.dx,pc.dy)) - pad;
         hi += max(vec2(0),vec2(pc.dx,pc.dy)) + pad;
     }
-    position = vec2((gl_VertexIndex & 1) == 0 ? lo.x : hi.x,
-                    (gl_VertexIndex & 2) == 0 ? lo.y : hi.y);
+    vec2 position = vec2((gl_VertexIndex & 1) == 0 ? lo.x : hi.x,
+                         (gl_VertexIndex & 2) == 0 ? lo.y : hi.y);
     vec2 p = position * 2.0 / pc.viewport - 1.0;
     if (pc.turns == 1u) p = vec2(-p.y,p.x);
     if (pc.turns == 2u) p = -p;
@@ -37,9 +36,17 @@ void main() {
     gl_Position = vec4(p,0,1);
 }
 #else
-layout(location=0) in vec2 position;
 layout(location=0) out vec4 outColor;
 layout(std430,set=0,binding=0) readonly buffer Atlas { uint pixels[]; };
+
+// Invert the swapchain preTransform at the pixel center. Interpolating UI
+// coordinates across triangles changes edge coverage when the axes swap.
+vec2 logicalCenter(vec2 p) {
+    if (pc.turns == 1u) return vec2(p.y, pc.viewport.y - p.x);
+    if (pc.turns == 2u) return pc.viewport - p;
+    if (pc.turns == 3u) return vec2(pc.viewport.x - p.y, p.x);
+    return p;
+}
 
 vec3 linearize(vec3 c) {
     return mix(c / 12.92,pow((c + 0.055) / 1.055,vec3(2.4)),greaterThan(c,vec3(0.04045)));
@@ -55,6 +62,7 @@ float edge(vec2 p, vec2 halfSize) {
     return min(max(d.x,d.y),0) + length(max(d,vec2(0))) - r;
 }
 void main() {
+    vec2 position = logicalCenter(gl_FragCoord.xy);
     if (pc.kind != 0u) {
         uvec2 size = uvec2(pc.rect.zw);
         uvec2 xy = uvec2(clamp(floor(position-pc.rect.xy),vec2(0),pc.rect.zw-1));

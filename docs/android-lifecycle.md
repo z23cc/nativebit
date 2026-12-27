@@ -102,6 +102,11 @@ The build also runs the shared Flex scroll checks and the fixed-seed layout base
   creation and upload, recheck the lease before acquiring an image. The Java
   callback synchronously submits the current frame. It never passes a pointer as a
   probe command. Unhandled NBEX features and invalid packets fail the frame.
+* Vertex positions and scissors rotate into the swapchain by its actual preTransform.
+  The fragment shader applies the inverse to gl_FragCoord.xy, in physical pixels.
+  Both edge coverage and atlas indexing use that logical pixel center. Interpolating
+  positions across a triangle made edge coverage depend on the rotation, even for
+  integer rectangles. A pixel center is already offset by half a pixel.
 * SignalHost receives Accepted, Retry or UnsupportedFeature. WindowHost keeps the
   actual presenter result, including Deferred, Rebuild and DeviceLost. A paced step
   uses the display interval in nanoseconds. Idle returns -1. A hidden mounted window
@@ -112,6 +117,29 @@ The build also runs the shared Flex scroll checks and the fixed-seed layout base
   The shader converts encoded colors to linear light before premultiplied blending
   into an sRGB target. Ellipsis, custom spacing, app fonts, inline boxes, different
   run sizes and run colors are unsupported.
+
+### GPU rotation check
+
+Run the following on each physical Adreno and Mali device with ANDROID_SERIAL
+set. The build emits a standalone test for each ABI using the same UiPipeline
+and SPIR-V as the APK. Readback and synchronous queue waits stay in this test.
+
+```sh
+(
+  set -eu
+  abi=$(adb shell getprop ro.product.cpu.abi | tr -d '\r')
+  probe="/data/local/tmp/nativebit-rotation-$$"
+  trap 'adb shell rm -f "$probe"' EXIT
+  adb push "_build/android_host/rotation_gpu-$abi" "$probe"
+  adb shell "chmod 700 $probe && $probe"
+)
+```
+
+The test draws a fixed scene to an sRGB image, copies its RGBA bytes to host
+memory and maps each pixel back to logical order. Require zero differing pixels
+in all nine comparisons against the unrotated output. Record the GPU name and
+the matching APK and probe digests. Run the window checks separately to cover
+WSI and composition.
 
 ### Device checks
 
@@ -132,8 +160,9 @@ only while UiActivity has focus. Uninstall the test APK after the run.
    strip over the teal panel should read RGB (129, 182, 159) within three levels.
    Locate the checklist from the note panel bounds. Both panels can fit side by
    side even in portrait. Compare app pixels with matching safe insets and record
-   the swapchain preTransform. Keep the first capture after rotation separate from
-   any repeat after Surface recreation.
+   the swapchain preTransform. Check the first accepted frame after rotation and
+   again after R recreates the Surface. Compare the same orientation and safe
+   area byte for byte. A matching repeat cannot erase a first-frame mismatch.
 4. Go Home. Check for a hidden turn with wait=-1 and no periodic steps. Resume and
    check the counter. X injects UnsupportedFeature at the submit callback. Expect
    one visible terminal error and no retry loop. F closes the window once.

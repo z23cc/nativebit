@@ -60,6 +60,11 @@ def build():
             abi = arch.name
             binary = work / abi / library
             binary.parent.mkdir()
+            # Use the same two SPIR-V modules as the APK, without adding readback to WSI.
+            run(*toolchain.clang(arch, True), *flags, "-Wno-missing-field-initializers",
+                "-O2", "-fPIE", "-pie", *spike.LINK_FLAGS, "-I", work,
+                "-I", ROOT / "platform/common", "-I", SOURCE / "native",
+                SOURCE / "tests/rotation_gpu.cpp", "-lvulkan", "-o", work / abi / "rotation_gpu")
             cc = (*toolchain.clang(arch, False), "-I", str(spike.moon_home() / "include"),
                   *spike.MOON_C_FLAGS, *spike.CODEGEN_FLAGS, "-fvisibility=hidden")
             jobs = [spike.Job(src, binary.parent / (src.stem + ".o"), cc, False, "moonbit")
@@ -92,6 +97,8 @@ def build():
         run(tools / "zipalign", "-c", "-P", "16", "4", signed)
         verify_sdk(subprocess.check_output([tools / "aapt2", "dump", "badging", signed], text=True))
         verify_payload(signed, library, hashes)
+        for arch in spike.ABIS:
+            (work / arch.name / "rotation_gpu").replace(OUT / f"rotation_gpu-{arch.name}")
         signed.replace(OUT / signed.name)
         print("ANDROID_HOST_BUILD_OK", OUT / signed.name)
 

@@ -8,9 +8,34 @@ import dev.nativebit.android.WindowHost.Result;
 import dev.nativebit.android.WindowHost.Status;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 /** The sample owns its worker state across Activity replacements. */
-public final class UiRuntime implements WindowHost.EditorRuntime {
+public final class UiRuntime implements WindowHost.AxRuntime {
+    private Consumer<AxSnapshot> receiver;
+
+    public void accessibility(Consumer<AxSnapshot> receiver) {
+        this.receiver = receiver;
+        event(receiver == null ? 11 : 10);
+        Log.i(TAG, "ax active=" + (receiver != null));
+    }
+
+    private boolean publishAx(byte[] bytes, int revision) {
+        if (receiver == null) return false;
+        AxSnapshot snapshot = AxSnapshot.decode(bytes, revision);
+        receiver.accept(snapshot);
+        Log.i(TAG, "ax revision=" + revision + " nodes=" + snapshot.nodes().size());
+        return true;
+    }
+
+    private native int action(AndroidText text, int id, int epoch, int revision, long packedId, int kind);
+
+    public void axAction(int revision, long packedId, int kind) {
+        int result = action(text, id, text.epoch(), revision, packedId, kind);
+        if (result == 0) observe();
+        else Log.w(TAG, "AX action refused");
+    }
+
     private final ImeState ime = new ImeState();
     private ImeState.Model editor;
     private ImeState.Caret caret;

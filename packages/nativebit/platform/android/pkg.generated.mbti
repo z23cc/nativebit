@@ -11,12 +11,14 @@ import {
 
 // Types and methods
 type Window
+pub fn Window::accessibility(Self, Bool) -> Unit
+pub fn Window::ax_action(Self, UInt32, UInt64, Int32) -> Int32
 pub fn Window::close(Self) -> Int32
 pub fn Window::edit(Self, UInt32, String, Int32, Int32, Int32, Int32, Int32, Int32) -> Int32
 pub fn Window::expose(Self, Bool) -> Unit
 pub fn Window::new(Int32, @runtime_abi.RuntimeHost) -> Self?
 pub fn Window::step(Self, UInt32, UInt64) -> Int32
-pub fn Window::sync_editor(Self, Bool, Bool, Float, Float) -> Unit
+pub fn Window::sync_editor(Self, Bool, Bool, Float, Float, show_owner? : UInt64) -> Unit
 pub fn Window::touch(Self, Int32, UInt32, UInt64, Float, Float, Float, Float) -> Int32
 pub fn Window::viewport(Self, Int32, Int32, Float, UInt32) -> Unit
 pub fn Window::wait_ms(Self) -> Int32

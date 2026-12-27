@@ -33,7 +33,7 @@ def build():
     generated = spike.build_moonbit("experiments/android_host", "z23cc/nativebit_experiments/android_host",
                                     ("moonbit_init", "nb_ui_create", "nb_ui_view", "nb_ui_event",
                                      "nb_ui_step", "nb_ui_wait", "nb_ui_close", "nb_ui_scroll", "nb_ui_touch",
-                                     "nb_ui_edit"))
+                                     "nb_ui_edit", "nb_ui_ax_action"))
     runtime = spike.prepare_runtime(lock)
     OUT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=OUT) as folder:

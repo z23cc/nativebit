@@ -22,7 +22,7 @@ pub fn Window::touch(
   dx : Float,
   dy : Float,
 ) -> Int32 {
-  guard self.visible &&
+  guard self.port.visible &&
     seq != 0U &&
     x.is_finite() &&
     y.is_finite() &&

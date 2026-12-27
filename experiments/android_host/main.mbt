@@ -69,6 +69,18 @@ pub fn scroll(id : Int32, delta_pt : Float) -> Int32 {
 }
 
 ///|
+#export_name("nb_ui_ax_action")
+pub fn ax_action(
+  id : Int32,
+  rev : UInt32,
+  packed : UInt64,
+  kind : Int32,
+) -> Int32 {
+  guard sessions.get(id) is Some(s) else { return 6 }
+  s.window.ax_action(rev, packed, kind)
+}
+
+///|
 #export_name("nb_ui_event")
 pub fn event(id : Int32, kind : Int32) -> Int32 {
   guard sessions.get(id) is Some(s) else { return 6 }
@@ -80,6 +92,7 @@ pub fn event(id : Int32, kind : Int32) -> Int32 {
     5 =>
       s.app.driver().push_ime_unmark(session=s.app.driver().ime_session())
       |> ignore
+    10 | 11 => s.window.accessibility(kind == 10)
     _ => return 6
   }
   s.window.sync_editor(false, false, 0, 0)

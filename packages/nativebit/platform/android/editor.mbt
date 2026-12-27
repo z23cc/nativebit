@@ -23,6 +23,7 @@ pub fn Window::sync_editor(
   tap : Bool,
   x : Float,
   y : Float,
+  show_owner~ : UInt64 = 0UL,
 ) -> Unit {
   let driver = self.host.host().driver()
   let next = driver.ime_model()
@@ -34,8 +35,19 @@ pub fn Window::sync_editor(
     }
     return
   }
-  let show = tap &&
-    driver.ime_owner_id() == Some(driver.scene().hit_test_accepted_ext(x, y))
+  let show = (
+      show_owner != 0UL &&
+      driver.ime_owner_id() is Some(owner) &&
+      (
+        (owner.gen.to_uint64() << 32) |
+        owner.idx.reinterpret_as_uint().to_uint64()
+      ) ==
+      show_owner
+    ) ||
+    (
+      tap &&
+      driver.ime_owner_id() == Some(driver.scene().hit_test_accepted_ext(x, y))
+    )
   if !changed && !accepted && !show {
     return
   }

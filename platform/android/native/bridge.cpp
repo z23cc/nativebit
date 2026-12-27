@@ -15,6 +15,7 @@ int32_t nb_ui_edit(int32_t, uint32_t, uint16_t *, int32_t, int32_t, int32_t, int
 int32_t nb_ui_create(int32_t);
 int32_t nb_ui_view(int32_t, int32_t, int32_t, float, int32_t, int32_t, int32_t, int32_t, uint32_t);
 int32_t nb_ui_event(int32_t, int32_t);
+int32_t nb_ui_ax_action(int32_t, uint32_t, uint64_t, int32_t);
 int32_t nb_ui_scroll(int32_t, float);
 int32_t nb_ui_touch(int32_t, int32_t, uint32_t, uint64_t, float, float, float, float);
 int32_t nb_ui_step(int32_t, uint32_t, uint64_t);
@@ -306,6 +307,37 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_nativebit_android_UiRuntime_applyEdit
   return call.fault ? 6 : result;
 }
 
+// Accessibility publication has its own retry policy. A refused tree must
+// not turn an already presented frame into a failed render.
+extern "C" int32_t nb_ui_publish_ax(const uint8_t *data, int32_t size, uint32_t rev) {
+  if (!active || active->fault || !data || size < 32 || size > 16777216) return 0;
+  auto env = active->env;
+  auto runtime = env->GetObjectClass(active->owner);
+  auto method = runtime ? env->GetMethodID(runtime, "publishAx", "([BI)Z") : nullptr;
+  auto bytes = method ? env->NewByteArray(size) : nullptr;
+  if (bytes) {
+    env->SetByteArrayRegion(bytes, 0, size, reinterpret_cast<const jbyte *>(data));
+    if (!env->ExceptionCheck()) {
+      auto ok = env->CallBooleanMethod(active->owner, method, bytes, jint(rev));
+      if (!env->ExceptionCheck()) return ok == JNI_TRUE;
+    }
+  }
+  if (env->ExceptionCheck()) env->ExceptionClear();
+  __android_log_print(ANDROID_LOG_WARN, "NativeBitUi", "AX snapshot refused");
+  return 0;
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_dev_nativebit_android_UiRuntime_action(
+    JNIEnv *env, jobject owner, jobject text, jint id, jint epoch, jint revision,
+    jlong packed, jint kind) {
+  Call call{env, owner, text, id, epoch};
+  if (active || !call.bind()) return 6;
+  active = &call;
+  int result = nb_ui_ax_action(id, uint32_t(revision), uint64_t(packed), kind);
+  active = nullptr;
+  return call.fault ? 6 : result;
+}
+
 extern "C" JNIEXPORT jint JNICALL Java_dev_nativebit_android_UiRuntime_input(
     JNIEnv *env, jobject owner, jobject text, jint id, jint epoch, jint kind, jint seq,
     jlong ns, jfloat x, jfloat y, jfloat dx, jfloat dy) {
@@ -327,7 +359,7 @@ extern "C" JNIEXPORT jlong JNICALL Java_dev_nativebit_android_UiRuntime_invoke(
   if (!initialized) { moonbit_init(); initialized = true; }
   int status = 6, wait = 0;
   if (op == 0) status = nb_ui_create(id);
-  else if (op >= 1 && op <= 5) status = nb_ui_event(id, op);
+  else if ((op >= 1 && op <= 5) || op == 10 || op == 11) status = nb_ui_event(id, op);
   else if (op == 6 && viewport && env->GetArrayLength(viewport) == 6) {
     jint v[6];
     env->GetIntArrayRegion(viewport, 0, 6, v);

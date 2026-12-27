@@ -16,6 +16,9 @@ extern "C" fn send(
 priv struct Port {
   id : UInt32
   mut epoch : UInt32
+  mut visible : Bool
+  mut subscribed : Bool
+  mut reset_ax : Bool
 }
 
 ///|
@@ -102,18 +105,28 @@ impl @signal_host.SignalWindowPort for Port with fn read_clipboard(_) {
 }
 
 ///|
-impl @signal_host.SignalWindowPort for Port with fn ax_active(_) {
-  false
+impl @signal_host.SignalWindowPort for Port with fn ax_active(self) {
+  self.visible && self.subscribed
 }
 
 ///|
-impl @signal_host.SignalWindowPort for Port with fn ax_expire(_, _) {
-  false
+impl @signal_host.SignalWindowPort for Port with fn ax_expire(self, _) {
+  let reset = self.reset_ax
+  self.reset_ax = false
+  reset
 }
 
 ///|
-impl @signal_host.SignalWindowPort for Port with fn publish_ax(_, _, _) {
-  false
+#borrow(bytes)
+extern "C" fn send_ax(
+  bytes : FixedArray[Byte],
+  size : Int32,
+  rev : UInt32,
+) -> Int32 = "nb_ui_publish_ax"
+
+///|
+impl @signal_host.SignalWindowPort for Port with fn publish_ax(_, bytes, rev) {
+  send_ax(bytes, bytes.length(), rev) == 1
 }
 
 ///|
@@ -121,7 +134,6 @@ struct Window {
   port : Port
   host : @signal_host.SignalHost
   shaper : @bindings.TextShaper
-  mut visible : Bool
   mut held : HeldTouch?
   mut editor : @signal.ImeModel?
 }
@@ -129,14 +141,19 @@ struct Window {
 ///|
 pub fn Window::new(id : Int32, runtime : @runtime_abi.RuntimeHost) -> Window? {
   guard id != 0 else { return None }
-  let port = Port::{ id: id.reinterpret_as_uint(), epoch: 0U, }
+  let port = Port::{
+    id: id.reinterpret_as_uint(),
+    epoch: 0U,
+    visible: false,
+    subscribed: false,
+    reset_ax: false,
+  }
   let host = @signal_host.SignalHost::new(runtime, port)
   host.enable_extended_packets() |> ignore
   Some({
     port,
     host,
     shaper: @bindings.TextShaper::new(() => id.to_int64()),
-    visible: false,
     held: None,
     editor: None,
   })
@@ -162,8 +179,55 @@ pub fn Window::viewport(
 
 ///|
 pub fn Window::expose(self : Window, visible : Bool) -> Unit {
-  self.visible = visible
+  self.port.visible = visible
   self.notify(if visible { WindowExposed } else { WindowOccluded })
+}
+
+///|
+pub fn Window::accessibility(self : Window, enabled : Bool) -> Unit {
+  self.port.subscribed = enabled
+  // A new lease can replace a subscriber between two otherwise idle turns.
+  self.port.reset_ax = true
+}
+
+///|
+pub fn Window::ax_action(
+  self : Window,
+  rev : UInt32,
+  packed : UInt64,
+  kind : Int32,
+) -> Int32 {
+  guard self.port.visible &&
+    self.port.subscribed &&
+    rev != 0U &&
+    packed != 0UL &&
+    kind >= 1 &&
+    kind <= 3 else {
+    return 1
+  }
+  self.host.process({
+    items: [
+      AxAction(
+        self.port.id,
+        if kind == 1 {
+          Press(packed)
+        } else {
+          Focus(packed)
+        },
+        rev~,
+      ),
+    ],
+    max_barrier_serial: 0UL,
+  })
+  |> ignore
+  self.sync_editor(
+    false,
+    false,
+    0,
+    0,
+    show_owner=if kind == 3 { packed } else { 0UL },
+  )
+  0
 }
 
 ///|
@@ -173,8 +237,8 @@ pub fn Window::step(
   frame_ns : UInt64,
 ) -> Int32 {
   // Occluded turns drain pending actions without submitting or mounting a new root.
-  if self.visible {
-    guard self.host.needs_frame() else { return 3 }
+  if self.port.visible {
+    guard self.port.reset_ax || self.host.needs_frame() else { return 3 }
   } else if self.host.host().driver().root() is None {
     return 3
   }
@@ -198,7 +262,7 @@ pub fn Window::step(
 
 ///|
 pub fn Window::wait_ms(self : Window) -> Int32 {
-  if self.visible && self.host.has_deadline() {
+  if self.port.visible && self.host.has_deadline() {
     self.host.wait_ms()
   } else {
     -1

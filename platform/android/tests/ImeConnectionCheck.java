@@ -1,0 +1,111 @@
+package dev.nativebit.android;
+
+import android.text.TextUtils;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.inputmethod.InputConnection;
+
+/** Debug APK checks run on the UI thread with a disposable view. */
+public final class ImeConnectionCheck {
+    private ImeConnectionCheck() {}
+
+    private static void check(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
+    }
+
+    private static ImeState.Model model(String text, int caret, int from, int to) {
+        return new ImeState.Model(7, text, caret, caret, from, to);
+    }
+
+    private static final class Probe implements ImeConnection.Listener {
+        private int publications;
+        private ImeState.Model latest;
+        private int start = -1;
+        private int end = -1;
+
+        @Override public void publish(ImeState.Model next) {
+            publications++;
+            latest = next;
+        }
+
+        @Override public void selection(int start, int end, int from, int to) {
+            this.start = start;
+            this.end = end;
+        }
+
+        @Override public void done() {
+            throw new AssertionError("Unexpected editor action");
+        }
+
+        void expect(int count, ImeState.Model expected, String step) {
+            check(publications == count, step + " publication count");
+            check(expected.equals(latest), step + " published model");
+        }
+    }
+
+    private static void composition(View view) {
+        Probe probe = new Probe();
+        InputConnection input = new ImeConnection(view, model("AB", 1, -1, -1), probe);
+        check(input.beginBatchEdit(), "Begin outer batch");
+        check(input.setComposingText("zhong", 1), "Start composition");
+        check(input.beginBatchEdit(), "Begin inner batch");
+        check(input.setComposingText("中文", 1), "Update composition");
+        input.endBatchEdit();
+        check(probe.publications == 0, "Published before outer batch ended");
+        check(input.setSelection(2, 2), "Move caret inside composition");
+        input.endBatchEdit();
+        probe.expect(1, model("A中文B", 2, 1, 3), "Nested batch");
+        check(input.finishComposingText(), "Finish composition");
+        probe.expect(2, model("A中文B", 2, -1, -1), "Finish at middle caret");
+        input.closeConnection();
+    }
+
+    private static void deleteAroundComposition(View view, boolean codePoints) {
+        Probe probe = new Probe();
+        InputConnection input = new ImeConnection(view, model("A😀中文😀B", 4, 3, 5), probe);
+        // Both deletions should remove exactly the two emoji outside the marked range.
+        String step = codePoints ? "Code point deletion" : "UTF-16 deletion";
+        check(codePoints ? input.deleteSurroundingTextInCodePoints(1, 1)
+                : input.deleteSurroundingText(2, 2), step);
+        probe.expect(1, model("A中文B", 2, 1, 3), step);
+        check(input.commitText("中", 1), "Commit candidate");
+        probe.expect(2, model("A中B", 2, -1, -1), "Replace marked range");
+        input.closeConnection();
+    }
+
+    private static void reconversion(View view) {
+        Probe probe = new Probe();
+        InputConnection input = new ImeConnection(view, model("A中文B", 4, -1, -1), probe);
+        check(input.setComposingRegion(1, 3), "Mark existing range");
+        check(probe.publications == 0, "Published local composing region");
+        check(input.commitText("汉字", 1), "Commit reconversion");
+        probe.expect(1, model("A汉字B", 3, -1, -1), "Reconversion");
+        input.closeConnection();
+    }
+
+    private static void selectionAndClose(View view) {
+        Probe probe = new Probe();
+        InputConnection input = new ImeConnection(view, model("A😀B", 4, -1, -1), probe);
+        check(input.setSelection(1, 3), "Select emoji");
+        check(probe.start == 1 && probe.end == 3, "Selection callback");
+        check(TextUtils.equals("😀", input.getSelectedText(0)), "Selected range");
+        int before = probe.publications;
+        check(input.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL)), "DEL");
+        input.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL));
+        probe.expect(before + 1, model("AB", 1, -1, -1), "Delete selection");
+        input.closeConnection();
+        check(!input.commitText("X", 1), "Stale commit accepted");
+        check(!input.setComposingText("X", 1), "Stale composition accepted");
+        check(!input.deleteSurroundingText(1, 0), "Stale deletion accepted");
+        probe.expect(before + 1, model("AB", 1, -1, -1), "Closed connection");
+    }
+
+    public static String run(View view) {
+        composition(view);
+        deleteAroundComposition(view, false);
+        deleteAroundComposition(view, true);
+        reconversion(view);
+        selectionAndClose(view);
+        return "ImeConnection OK";
+    }
+}

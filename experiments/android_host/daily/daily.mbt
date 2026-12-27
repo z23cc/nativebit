@@ -72,8 +72,10 @@ fn mount_page(
   }
   let page = panel(root, 100UL, layout, @nb.Color::rgb(248, 247, 239))
   let gutter = 8.0F
-  // Only the viewport has a height budget. Wrap whole panels at their measured
-  // widths and let each take its full line height, including wrapped text.
+  // Flex packs panels using their preferred widths, then shares spare space.
+  // Editable text only contributes height once its line width is known.
+  let hero_width = 224.0F
+  let tasks_width = 280.0F
   let viewport = panel(
     page,
     108UL,
@@ -92,7 +94,7 @@ fn mount_page(
     viewport,
     101UL,
     {
-      ..base,
+      ..base.with_w(Pt(hero_width)),
       flex_grow: 1.0,
       pad_l: gutter,
       pad_r: gutter,
@@ -149,9 +151,17 @@ fn mount_page(
   let tasks = panel(
     viewport,
     107UL,
-    { ..base, flex_grow: 2.0, gap: 6.0, },
+    { ..base.with_w(Pt(tasks_width)), flex_grow: 2.0, gap: 6.0, },
     @nb.Color::rgb(248, 247, 239),
   )
+  fn editor_layout(preferred : Float) -> @engine.LayoutStyle {
+    {
+      ..base.with_w(Pt(preferred)).with_min_h(Pt(44.0)).with_min_w(Pt(44.0)),
+      flex_grow: 1.0,
+      pad_t: 4.0,
+      pad_b: 4.0,
+    }
+  }
   for
     i, task in [
       "晨间散步   🌿", "整理 Design 笔记", "去 café 读书",
@@ -181,14 +191,13 @@ fn mount_page(
           color: ink,
           wrap: true,
         },
-        layout=base.with_min_h(Pt(44.0)).with_min_w(Pt(44.0)),
+        layout=editor_layout(44.0),
       )
       is Some(_) else {
       return None
     }
   }
-  // The row owns the fill. Growing the field during measurement would claim
-  // the full available width before the parent can decide where to wrap.
+  // Wrap the label and editor only if the label leaves too little typing room.
   let note = panel(
     tasks,
     119UL,
@@ -214,11 +223,7 @@ fn mount_page(
       121UL,
       buffer,
       style={ ..@engine.TextStyle::default(), font_size_pt: 16.0, color: ink, },
-      layout={
-        ..base.with_min_h(Pt(44.0)).with_min_w(Pt(44.0)),
-        pad_t: 4.0,
-        pad_b: 4.0,
-      },
+      layout=editor_layout(112.0),
     )
     is Some(_) &&
     valid else {

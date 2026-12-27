@@ -158,8 +158,8 @@ only while UiActivity has focus. Uninstall the test APK after the run.
 3. Capture P, L, U and V. Verify viewport rotations 0 through 3, the light heading,
    dark text on white, green leaf, accented Latin and text field. The 128/255 mint
    strip over the teal panel should read RGB (129, 182, 159) within three levels.
-   Locate the checklist from the note panel bounds. Both panels can fit side by
-   side even in portrait. Compare app pixels with matching safe insets and record
+   Locate the checklist from the note panel bounds. The panels share a row when
+   the inner width reaches 512 pt. Compare app pixels with matching safe insets and record
    the swapchain preTransform. Check the first accepted frame after rotation and
    again after R recreates the Surface. Compare the same orientation and safe
    area byte for byte. A matching repeat cannot erase a first-frame mismatch.
@@ -232,6 +232,9 @@ in addition to A0.1 and A2 before admission.
    没有提交渲染帧时仍要确认。
 3. 失焦、暂停、换面和重绑关闭连接，已提交的编辑按队列顺序先于结束组合处理。
    键盘 Insets 只改变可用空间。底部取系统栏和键盘的较大值。
+   示例页边距按窗口宽度计算。扣除安全区和页边距后，概览与任务栏按
+   224 pt 和 280 pt 的首选宽度分栏，间隔 8 pt。可用宽度不足 512 pt 时上下排列。
+   输入框先分配行宽，再测量换行高度。编辑可以推低后续行，不改变栏宽和分栏。
    编辑或视口变化后，把光标所在行滚动到外层可见区域一次。用户仍能手动滚走。
    光标坐标来自同一会话已接受的画面，换算到屏幕坐标时只乘一次密度。
 4. 点击编辑框主动请求键盘。按返回键隐藏后，再点同一位置也可重开。
@@ -244,6 +247,8 @@ in addition to A0.1 and A2 before admission.
 * 调试包中按 F2，通过当前连接批量输入拼音、提交带 Emoji 的候选、按码点删除
   Emoji，再组合并结束第二个字。应收到五个连续的 `exact=true`，画面增加“中文”。
   此项验证连接与渲染链路，系统输入法的候选栏选词需要单独实测。
+* 比较键盘打开、编辑、收起和重开时的随手记边界。窗口宽度不变时左右边界应一致。
+  内容未换行且无需滚动时，上边界也应一致。输入长文本时检查换行和光标可见性。
 * 通过返回键收起键盘并重开，确认字段会话未变。换到任务行后会话应改变。
   输入 frx 并删除末字，确认只在任务行中增加 fr。完成后键盘收起，窗口回到空闲。
 * Adreno、Mali 真机分别记录上述结果。16 KiB 页模拟器是补充验证。

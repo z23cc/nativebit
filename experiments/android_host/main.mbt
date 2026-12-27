@@ -34,7 +34,7 @@ pub fn view(
   guard sessions.get(id) is Some(s) && width > 0 && height > 0 && scale > 0.0 else {
     return 6
   }
-  s.app.insets(height, scale, left, top, right, bottom)
+  s.app.insets(width_px=width, scale, left, top, right, bottom)
   s.window.viewport(width, height, scale, epoch)
   0
 }

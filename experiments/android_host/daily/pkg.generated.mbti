@@ -15,7 +15,7 @@ pub fn load() -> (App, @runtime_abi.RuntimeHost)?
 type App
 pub fn App::driver(Self) -> @signal.SceneDriver
 pub fn App::increment(Self) -> Bool
-pub fn App::insets(Self, Int32, Float, Int32, Int32, Int32, Int32) -> Unit
+pub fn App::insets(Self, width_px~ : Int32, Float, Int32, Int32, Int32, Int32) -> Unit
 pub fn App::scroll(Self, Float) -> Bool
 
 // Type aliases

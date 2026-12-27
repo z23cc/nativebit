@@ -30,15 +30,18 @@ pub fn App::driver(self : App) -> @signal.SceneDriver {
 ///|
 pub fn App::insets(
   self : App,
-  height : Int32,
+  width_px~ : Int32,
   scale : Float,
   left : Int32,
   top : Int32,
   right : Int32,
   bottom : Int32,
 ) -> Unit {
-  let room = Float::from_int(height - top - bottom) / scale
-  let margin = (room / 55.0).clamp(min=4.0, max=18.0)
+  // The keyboard changes the bottom clip, never the page's horizontal budget.
+  let margin = (Float::from_int(width_px) / scale / 50.0).clamp(
+    min=4.0,
+    max=12.0,
+  )
   self.layout = {
     ..page_layout(),
     pad_l: Float::from_int(left) / scale + margin,

@@ -68,6 +68,9 @@ test "daily layout wraps whole panels, preserves line heights and clamps scroll 
         (258.0F, 570.0F),
         (190.0F, 260.0F),
         (360.0F, 160.0F),
+        (511.0F, 480.0F),
+        (512.0F, 480.0F),
+        (513.0F, 480.0F),
         (900.0F, 700.0F),
       ] {
       assert_true(
@@ -75,9 +78,9 @@ test "daily layout wraps whole panels, preserves line heights and clamps scroll 
       )
       let hero = rect(101UL)
       let list = rect(107UL)
-      if w >= 632 {
+      if w >= 512 {
         assert_true(hero.x + hero.w <= list.x)
-      } else if w <= 258 {
+      } else {
         assert_true(hero.y + hero.h <= list.y)
       }
       for
@@ -131,7 +134,7 @@ test "insets before and after mount use the same point space as scrolling" {
     base: @engine.DeterministicMetricsShaper::new(),
     factor: 2.0,
   }
-  app.insets(536, 2.0, 0, 48, 0, 48)
+  app.insets(width_px=400, 2.0, 0, 48, 0, 48)
   assert_eq(host.mount(), 0)
   let viewport = app.ui.unwrap().viewport.id()
   let scene = host.driver().scene()
@@ -143,7 +146,7 @@ test "insets before and after mount use the same point space as scrolling" {
   assert_eq((v.x, v.y, v.w, v.h), (4.0, 28.0, 192.0, 212.0))
   assert_true(app.scroll(50.0))
   assert_eq(scene.scroll_offset_d(viewport), Some((0.0, 50.0)))
-  app.insets(1400, 2.0, 32, 40, 0, 40)
+  app.insets(width_px=1800, 2.0, 32, 40, 0, 40)
   assert_true(
     host.flush(text, viewport_w=900, viewport_h=700, scale=2)
     is Frame(Staged(Accepted)),
@@ -162,7 +165,7 @@ test "keyboard insets reveal a stationary caret through the list exactly once" {
   let text = @engine.DeterministicMetricsShaper::new()
   let driver = host.driver()
   let scene = driver.scene()
-  app.insets(640, 1, 0, 24, 0, 24)
+  app.insets(width_px=320, 1, 0, 24, 0, 24)
   assert_eq(host.mount(), 0)
   let viewport = app.ui.unwrap().viewport.id()
   let flush = () => host.flush(text, viewport_w=320, viewport_h=640)
@@ -170,13 +173,16 @@ test "keyboard insets reveal a stationary caret through the list exactly once" {
   assert_true(driver.focus_id(scene.find_by_key(121UL)))
   assert_true(flush() is Frame(Staged(Accepted)))
   let session = driver.ime_session()
-  app.insets(640, 1, 0, 24, 0, 330)
+  let initial = scene.layout_rect(viewport).unwrap()
+  app.insets(width_px=320, 1, 0, 24, 0, 330)
   driver.request_caret_reveal()
   assert_true(flush() is Frame(Staged(Accepted)))
   assert_eq(driver.ime_session(), session)
   let (_, caret) = driver.ime_caret_rect().unwrap()
   assert_true(driver.ime_caret_visible())
   let view = scene.window_rect(viewport).unwrap()
+  assert_eq((view.x, view.y, view.w), (initial.x, initial.y, initial.w))
+  assert_true((view.h - (initial.h - 306.0)).abs() < 0.01)
   assert_true(caret.y >= view.y && caret.y + caret.h <= view.y + view.h)
   assert_true(scene.scroll_offset_d(viewport).unwrap().1 > 0.0)
   assert_true(app.scroll(-1000))

@@ -122,6 +122,13 @@ public final class AxSnapshotTest {
         reject("forward parent", profile().putInt(FIELD + 8, 3));
         reject("unsupported TextArea", profile().putInt(FIELD + 12, 4));
         reject("unknown role", profile().putInt(BUTTON + 12, 99));
+        int headingLevel = HEADER + RECORD + 60;
+        for (int level : new int[] {1, 2}) {
+            AxSnapshot snapshot = AxSnapshot.decode(profile().putInt(headingLevel, level).array(), REV);
+            if (snapshot.nodes().get(1).role() != 34) throw new AssertionError("Heading level " + level);
+        }
+        reject("negative heading level", profile().putInt(headingLevel, -1));
+        reject("zero heading level", profile().putInt(headingLevel, 0));
         reject("NaN x", profile().putFloat(FIELD + 16, Float.NaN));
         reject("infinite y", profile().putFloat(FIELD + 20, Float.NEGATIVE_INFINITY));
         reject("negative width", profile().putFloat(FIELD + 24, -1));

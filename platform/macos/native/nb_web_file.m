@@ -1,6 +1,8 @@
 #import "nb_web_file.h"
 #import <AppKit/AppKit.h>
 #include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 @interface NbNumbered : NSObject
 @property int number;
@@ -22,6 +24,129 @@
 @property int numbers;
 @end
 
+// Each WebKit destination has its own parent, even when a cancelled download's
+// visible .nbpart name is immediately reused. Only this object owns the handles.
+@interface NbFileStage : NSObject {
+  int _parent, _outer, _attempt;
+  NSString *_target, *_outerName, *_attemptName;
+}
+@property(readonly) NSURL *destination;
+- (instancetype)initWithPath:(NSString *)path overwrite:(BOOL)overwrite;
+- (BOOL)publish:(BOOL)overwrite url:(NSString *)url bytes:(int64_t *)bytes;
+- (void)retire;
+@end
+
+static void cleanupError(const char *operation, int error) {
+  NSLog(@"NativeBit download cleanup failed (%s, errno %d)", operation, error);
+}
+
+static BOOL sameEntry(int parent, const char *name, int fd) {
+  struct stat held, current;
+  if (fstat(fd, &held) || fstatat(parent, name, &current, AT_SYMLINK_NOFOLLOW)) return NO;
+  if (held.st_dev == current.st_dev && held.st_ino == current.st_ino) return YES;
+  errno = ESTALE;
+  return NO;
+}
+
+static int createDirectory(int parent, NSString *name) {
+  const char *entry = name.fileSystemRepresentation;
+  if (mkdirat(parent, entry, 0700)) return -1;
+  int fd = openat(parent, entry, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC, 0);
+  if (fd < 0) {
+    int error = errno;
+    if (unlinkat(parent, entry, AT_REMOVEDIR) && errno != ENOENT) cleanupError("rollback", errno);
+    errno = error;
+  }
+  return fd;
+}
+
+static void removeDirectory(int parent, NSString *name, int fd, BOOL hasData) {
+  const char *entry = name.fileSystemRepresentation;
+  // WebKit may create data at any time after its destination reply. Retire
+  // an empty directory atomically, without a check-then-remove window.
+  if (sameEntry(parent, entry, fd) && !unlinkat(parent, entry, AT_REMOVEDIR)) return;
+  if (errno == ENOENT) return;
+  if (!hasData || (errno != ENOTEMPTY && errno != EEXIST)) {
+    cleanupError("remove directory", errno);
+    return;
+  }
+  if (unlinkat(fd, "data", 0) && errno != ENOENT) cleanupError("remove data", errno);
+  if ((!sameEntry(parent, entry, fd) || unlinkat(parent, entry, AT_REMOVEDIR)) && errno != ENOENT)
+    cleanupError("remove directory", errno);
+}
+
+@implementation NbFileStage
+- (instancetype)initWithPath:(NSString *)path overwrite:(BOOL)overwrite {
+  if (!(self = [super init])) return nil;
+  _parent = _outer = _attempt = -1;
+  NSString *base = path.stringByDeletingLastPathComponent;
+  _target = path.lastPathComponent;
+  _parent = openat(AT_FDCWD, base.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+  if (_parent < 0) return nil;
+  struct stat info;
+  if (!fstatat(_parent, _target.fileSystemRepresentation, &info, AT_SYMLINK_NOFOLLOW)) {
+    if (!overwrite || S_ISDIR(info.st_mode)) return nil;
+  } else if (errno != ENOENT) return nil;
+
+  _outerName = [_target stringByAppendingString:@".nbpart"];
+  _outer = createDirectory(_parent, _outerName);
+  if (_outer < 0 && errno == EEXIST) {
+    // Preserve any existing file or directory, including a previous crash.
+    _outerName = [_outerName stringByAppendingString:NSUUID.UUID.UUIDString];
+    _outer = createDirectory(_parent, _outerName);
+  }
+  if (_outer < 0) return nil;
+  _attemptName = NSUUID.UUID.UUIDString;
+  _attempt = createDirectory(_outer, _attemptName);
+  if (_attempt < 0) return nil;
+  NSString *folder = [[base stringByAppendingPathComponent:_outerName] stringByAppendingPathComponent:_attemptName];
+  NSString *part = [folder stringByAppendingPathComponent:@"data"];
+  if (!part.fileSystemRepresentation || strlen(part.fileSystemRepresentation) >= PATH_MAX) return nil;
+  _destination = [NSURL fileURLWithPath:part isDirectory:NO];
+  return self;
+}
+- (void)retire {
+  if (_attempt >= 0) {
+    removeDirectory(_outer, _attemptName, _attempt, YES);
+    close(_attempt);
+    _attempt = -1;
+  }
+  if (_outer >= 0) {
+    removeDirectory(_parent, _outerName, _outer, NO);
+    close(_outer);
+    _outer = -1;
+  }
+  if (_parent >= 0) { close(_parent); _parent = -1; }
+}
+- (void)dealloc { [self retire]; }
+- (BOOL)publish:(BOOL)overwrite url:(NSString *)url bytes:(int64_t *)bytes {
+  const char *target = _target.fileSystemRepresentation;
+  struct stat info;
+  if (!sameEntry(_parent, _outerName.fileSystemRepresentation, _outer) ||
+      !sameEntry(_outer, _attemptName.fileSystemRepresentation, _attempt) ||
+      fstatat(_attempt, "data", &info, AT_SYMLINK_NOFOLLOW) || !S_ISREG(info.st_mode)) return NO;
+  // A file system that cannot keep the mark still gets the file, as in a browser.
+  [_destination setResourceValue:@{
+    (__bridge id)kLSQuarantineTypeKey: (__bridge id)kLSQuarantineTypeWebDownload,
+    (__bridge id)kLSQuarantineDataURLKey: [NSURL URLWithString:url],
+  } forKey:NSURLQuarantinePropertiesKey error:nil];
+  int failed = overwrite ? renameat(_attempt, "data", _parent, target)
+                         : renameatx_np(_attempt, "data", _parent, target, RENAME_EXCL);
+  if (failed && !overwrite && errno == ENOTSUP) {
+    // A volume without exclusive rename still needs a reservation we own.
+    int own = openat(_parent, target, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+    if (own >= 0) {
+      if (sameEntry(_parent, target, own)) failed = renameat(_attempt, "data", _parent, target);
+      if (failed && sameEntry(_parent, target, own) && unlinkat(_parent, target, 0))
+        cleanupError("remove reservation", errno);
+      close(own);
+    }
+  }
+  *bytes = info.st_size;
+  return !failed;
+}
+@end
+
 // `place` is set as long as WebKit waits for one. The bytes go into a folder of our
 // own beside the target, since WebKit refuses a file that exists.
 @interface NbFile : NbNumbered <WKDownloadDelegate>
@@ -29,37 +154,38 @@
 @property WKDownload *download;
 @property NSProgress *progress;
 @property(copy) void (^place)(NSURL *);
-@property NSString *url, *name, *target, *folder;
+@property NSString *url, *name;
+@property NbFileStage *stage;
 @property int64_t total, bytes;
 @property int end; // -1 while it runs.
 @property BOOL offered, dirty, over, overwrite;
 @end
 @implementation NbFile
-- (NSString *)part { return [_folder stringByAppendingPathComponent:@"data"]; }
 - (void)observeValueForKeyPath:(NSString *)key ofObject:(id)obj change:(NSDictionary *)changes context:(void *)ctx {
-  if (_over || !_folder) return;
+  if (_over || !_stage) return;
   _bytes = _progress.completedUnitCount;
   _dirty = YES;
   _owner.wake();
 }
-// Nothing of WebKit reaches this file after this.
+// Stop delegate and progress callbacks before replying to WebKit.
 - (void)leave {
   _over = YES;
   _download.delegate = nil;
   [_progress removeObserver:self forKeyPath:@"completedUnitCount"];
   _progress = nil;
-  if (_folder) { unlink(self.part.fileSystemRepresentation); rmdir(_folder.fileSystemRepresentation); }
 }
 - (void)stop {
   if (_over) return;
   [self leave];
   if (_place) _place(nil);
   _place = nil;
-  [_download cancel:^(__unused NSData *rest) {}];
+  [_download cancel:nil];
+  [_stage retire];
 }
 - (void)finish:(End)end {
   if (_over) return;
   [self leave];
+  [_stage retire];
   if (_offered) { _end = end; _dirty = YES; _owner.wake(); return; }
   // The application has not heard of it yet. The list may hold the last reference.
   NbFiles *owner = _owner;
@@ -67,21 +193,13 @@
   owner.blocked(end);
 }
 - (BOOL)save:(NSString *)path overwrite:(BOOL)overwrite {
-  struct stat info;
   if (!_place || !path.isAbsolutePath || [path hasSuffix:@"/"]) return NO;
-  if (!lstat(path.fileSystemRepresentation, &info) && (!overwrite || S_ISDIR(info.st_mode))) return NO;
-  // One that was left behind by a crash does not block the name.
-  for (int i = 0; !_folder && i < 10; i++) {
-    NSString *folder = [NSString stringWithFormat:i ? @"%@.nbpart%d" : @"%@.nbpart", path, i];
-    if (!mkdir(folder.fileSystemRepresentation, 0700)) _folder = folder;
-    else if (errno != EEXIST) return NO;
-  }
-  if (!_folder) return NO;
-  _target = path;
+  _stage = [[NbFileStage alloc] initWithPath:path overwrite:overwrite];
+  if (!_stage) return NO;
   _overwrite = overwrite;
   void (^place)(NSURL *) = _place;
   _place = nil;
-  place([NSURL fileURLWithPath:self.part isDirectory:NO]);
+  place(_stage.destination);
   return YES;
 }
 - (void)download:(WKDownload *)download decideDestinationUsingResponse:(NSURLResponse *)response
@@ -115,24 +233,9 @@
   [self finish:LoadFailed];
 }
 - (void)downloadDidFinish:(WKDownload *)download {
-  if (_over || !_folder) return;
-  const char *part = self.part.fileSystemRepresentation, *target = _target.fileSystemRepresentation;
-  struct stat info;
-  if (stat(part, &info)) return [self finish:LoadFailed];
-  // A file system that cannot keep the mark still gets the file, as in a browser.
-  [[NSURL fileURLWithPath:self.part] setResourceValue:@{
-    (__bridge id)kLSQuarantineTypeKey: (__bridge id)kLSQuarantineTypeWebDownload,
-    (__bridge id)kLSQuarantineDataURLKey: [NSURL URLWithString:_url],
-  } forKey:NSURLQuarantinePropertiesKey error:nil];
-  int failed = _overwrite ? rename(part, target) : renamex_np(part, target, RENAME_EXCL);
-  if (failed && !_overwrite && errno == ENOTSUP) {
-    // This volume cannot do that in one step. An empty file of our own keeps the name.
-    int own = open(target, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
-    if (own >= 0) { close(own); failed = rename(part, target); }
-    if (own >= 0 && failed) unlink(target);
-  }
-  _bytes = info.st_size;
-  [self finish:failed ? LoadFailed : NoError];
+  if (_over || !_stage) return;
+  BOOL saved = [_stage publish:_overwrite url:_url bytes:&_bytes];
+  [self finish:saved ? NoError : LoadFailed];
 }
 @end
 

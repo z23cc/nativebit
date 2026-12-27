@@ -402,9 +402,17 @@ def main():
                 env={**native, "NB_PAGE_TEST_PORT": str(remote.server_port)},
                 check=True,
             )
-            last = len(hits)
+            seen = hits[first:]
             folder = pathlib.Path(tmp) / "files"
             folder.mkdir()
+            # Keep both download suites mandatory even if one of them fails.
+            pair_error = None
+            try:
+                check_download_pair(remote.server_port, folder, tmp, native)
+            except (subprocess.SubprocessError, AssertionError, OSError) as error:
+                pair_error = error
+                traceback.print_exc()
+            last = len(hits)
             subprocess.run(
                 ["moon", "test", "--target", "native", "-v",
                  "packages/nativebit/platform/macos/metal_tests/page_files_wbtest.mbt"],
@@ -427,15 +435,14 @@ def main():
             )
             assert not [x for x in hits[scripts:] if x.startswith("/heard?mark/state")], hits[scripts:]
             assert not [x for x in asked if "NO" in x or "unwanted" in x], asked
-            seen = hits[first:last]
             assert seen.count("/interrupted") == 2, seen
             assert "/start" in seen and not set(seen).intersection(
                 {"/denied", "/file", "/closed", "/expired"}
             ), seen
         assert not any(x.startswith(("/leak", "/popup")) for x in hits), hits
         assert not any(x.startswith("/beacon/") and x.endswith("?web") for x in hits), hits
-        if args.mac:
-            check_download_pair(remote.server_port, folder, tmp, native)
+        if args.mac and pair_error:
+            raise pair_error
         if state_error:
             raise state_error
 

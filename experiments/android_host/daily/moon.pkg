@@ -6,3 +6,7 @@ import {
 }
 
 supported_targets = "-all+native"
+
+import {
+  "z23cc/nativebit/host",
+} for "wbtest"

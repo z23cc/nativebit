@@ -107,6 +107,7 @@ fn mount_page(
   label(hero, 102UL, "拾光 / NativeBit", 14.0, Semibold, mint, false)
   |> ignore
   let heading = label(hero, 103UL, "今日清单", 26.0, Bold, white, false)
+  guard driver.set_ax_role(heading, Some(Heading(1))) else { return None }
   let mut size = 26.0
   let mut saved = size
   guard driver.on_pinch(viewport, e => {
@@ -193,7 +194,8 @@ fn mount_page(
         },
         layout=editor_layout(44.0),
       )
-      is Some(_) else {
+      is Some(field) &&
+      driver.set_ax_label(field, "任务 \{i+1}") else {
       return None
     }
   }
@@ -225,7 +227,8 @@ fn mount_page(
       style={ ..@engine.TextStyle::default(), font_size_pt: 16.0, color: ink, },
       layout=editor_layout(112.0),
     )
-    is Some(_) &&
+    is Some(field) &&
+    driver.set_ax_label(field, "随手记") &&
     valid else {
     return None
   }

@@ -28,7 +28,7 @@
 // visible .nbpart name is immediately reused. Only this object owns the handles.
 @interface NbFileStage : NSObject {
   int _parent, _outer, _attempt;
-  NSString *_target, *_outerName, *_attemptName;
+  NSString *_base, *_target, *_outerName, *_attemptName;
 }
 @property(readonly) NSURL *destination;
 - (instancetype)initWithPath:(NSString *)path overwrite:(BOOL)overwrite;
@@ -40,10 +40,14 @@ static void cleanupError(const char *operation, int error) {
   NSLog(@"NativeBit download cleanup failed (%s, errno %d)", operation, error);
 }
 
+static BOOL sameFile(struct stat a, struct stat b) {
+  return a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+}
+
 static BOOL sameEntry(int parent, const char *name, int fd) {
   struct stat held, current;
   if (fstat(fd, &held) || fstatat(parent, name, &current, AT_SYMLINK_NOFOLLOW)) return NO;
-  if (held.st_dev == current.st_dev && held.st_ino == current.st_ino) return YES;
+  if (sameFile(held, current)) return YES;
   errno = ESTALE;
   return NO;
 }
@@ -75,13 +79,30 @@ static void removeDirectory(int parent, NSString *name, int fd, BOOL hasData) {
     cleanupError("remove directory", errno);
 }
 
+static BOOL emptyReservation(int parent, const char *name, struct stat reserved) {
+  struct stat current;
+  return !fstatat(parent, name, &current, AT_SYMLINK_NOFOLLOW) &&
+      sameFile(reserved, current) && current.st_size == 0;
+}
+
 @implementation NbFileStage
+- (BOOL)atDestination {
+  struct stat selected, held;
+  return !stat(_base.fileSystemRepresentation, &selected) && !fstat(_parent, &held) &&
+      sameFile(selected, held) &&
+      (_outer < 0 || sameEntry(_parent, _outerName.fileSystemRepresentation, _outer)) &&
+      sameEntry(_outer < 0 ? _parent : _outer, _attemptName.fileSystemRepresentation, _attempt);
+}
 - (instancetype)initWithPath:(NSString *)path overwrite:(BOOL)overwrite {
   if (!(self = [super init])) return nil;
   _parent = _outer = _attempt = -1;
-  NSString *base = path.stringByDeletingLastPathComponent;
+  if (!path.fileSystemRepresentation || strlen(path.fileSystemRepresentation) >= PATH_MAX) return nil;
+  _base = path.stringByDeletingLastPathComponent;
   _target = path.lastPathComponent;
-  _parent = openat(AT_FDCWD, base.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+  // Saving needs search permission, even when listing the folder is forbidden.
+  _parent = openat(AT_FDCWD, _base.fileSystemRepresentation, O_SEARCH | O_CLOEXEC, 0);
+  if (_parent < 0 && (errno == EINVAL || errno == ENOTSUP))
+    _parent = openat(AT_FDCWD, _base.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
   if (_parent < 0) return nil;
   struct stat info;
   if (!fstatat(_parent, _target.fileSystemRepresentation, &info, AT_SYMLINK_NOFOLLOW)) {
@@ -89,25 +110,37 @@ static void removeDirectory(int parent, NSString *name, int fd, BOOL hasData) {
   } else if (errno != ENOENT) return nil;
 
   _outerName = [_target stringByAppendingString:@".nbpart"];
-  _outer = createDirectory(_parent, _outerName);
-  if (_outer < 0 && errno == EEXIST) {
-    // Preserve any existing file or directory, including a previous crash.
-    _outerName = [_outerName stringByAppendingString:NSUUID.UUID.UUIDString];
-    _outer = createDirectory(_parent, _outerName);
-  }
-  if (_outer < 0) return nil;
   _attemptName = NSUUID.UUID.UUIDString;
-  _attempt = createDirectory(_outer, _attemptName);
-  if (_attempt < 0) return nil;
-  NSString *folder = [[base stringByAppendingPathComponent:_outerName] stringByAppendingPathComponent:_attemptName];
+  NSString *container = [_base stringByAppendingPathComponent:_outerName];
+  if (container.fileSystemRepresentation &&
+      strlen(container.fileSystemRepresentation) + 1 + _attemptName.length + sizeof("/data") <= PATH_MAX) {
+    _outer = createDirectory(_parent, _outerName);
+    if (_outer < 0 && errno != EEXIST) return nil;
+  }
+  if (_outer < 0) {
+    // An occupied or oversized wrapper must not cost the caller filename bytes.
+    // Keep a fresh private parent for data even at the path length limit.
+    container = _base;
+    size_t fixed = strlen(container.fileSystemRepresentation) + 1 + sizeof("/data");
+    if (fixed + 8 > PATH_MAX) return nil;
+    NSString *suffix = fixed + 8 + strlen(".nbpart") <= PATH_MAX ? @".nbpart" : @"";
+    fixed += suffix.length;
+    char name[23] = {0};
+    const char alphabet[] = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    for (size_t i = 0; i < sizeof(name) - 1 && fixed + i < PATH_MAX; i++)
+      name[i] = alphabet[arc4random_uniform(sizeof(alphabet) - 1)];
+    _attemptName = [[NSString stringWithUTF8String:name] stringByAppendingString:suffix];
+  }
+  _attempt = createDirectory(_outer < 0 ? _parent : _outer, _attemptName);
+  if (_attempt < 0 || ![self atDestination]) return nil;
+  NSString *folder = [container stringByAppendingPathComponent:_attemptName];
   NSString *part = [folder stringByAppendingPathComponent:@"data"];
-  if (!part.fileSystemRepresentation || strlen(part.fileSystemRepresentation) >= PATH_MAX) return nil;
   _destination = [NSURL fileURLWithPath:part isDirectory:NO];
   return self;
 }
 - (void)retire {
   if (_attempt >= 0) {
-    removeDirectory(_outer, _attemptName, _attempt, YES);
+    removeDirectory(_outer < 0 ? _parent : _outer, _attemptName, _attempt, YES);
     close(_attempt);
     _attempt = -1;
   }
@@ -121,25 +154,32 @@ static void removeDirectory(int parent, NSString *name, int fd, BOOL hasData) {
 - (void)dealloc { [self retire]; }
 - (BOOL)publish:(BOOL)overwrite url:(NSString *)url bytes:(int64_t *)bytes {
   const char *target = _target.fileSystemRepresentation;
-  struct stat info;
-  if (!sameEntry(_parent, _outerName.fileSystemRepresentation, _outer) ||
-      !sameEntry(_outer, _attemptName.fileSystemRepresentation, _attempt) ||
-      fstatat(_attempt, "data", &info, AT_SYMLINK_NOFOLLOW) || !S_ISREG(info.st_mode)) return NO;
+  struct stat info, staged;
+  NSURL *source = url.length ? [NSURL URLWithString:url] : nil;
+  if (!source || ![self atDestination] ||
+      fstatat(_attempt, "data", &info, AT_SYMLINK_NOFOLLOW) || !S_ISREG(info.st_mode) ||
+      lstat(_destination.fileSystemRepresentation, &staged) || !sameFile(info, staged)) return NO;
   // A file system that cannot keep the mark still gets the file, as in a browser.
   [_destination setResourceValue:@{
     (__bridge id)kLSQuarantineTypeKey: (__bridge id)kLSQuarantineTypeWebDownload,
-    (__bridge id)kLSQuarantineDataURLKey: [NSURL URLWithString:url],
+    (__bridge id)kLSQuarantineDataURLKey: source,
   } forKey:NSURLQuarantinePropertiesKey error:nil];
+  if (![self atDestination] || fstatat(_attempt, "data", &staged, AT_SYMLINK_NOFOLLOW) ||
+      !sameFile(info, staged)) return NO;
   int failed = overwrite ? renameat(_attempt, "data", _parent, target)
                          : renameatx_np(_attempt, "data", _parent, target, RENAME_EXCL);
   if (failed && !overwrite && errno == ENOTSUP) {
     // A volume without exclusive rename still needs a reservation we own.
     int own = openat(_parent, target, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
     if (own >= 0) {
-      if (sameEntry(_parent, target, own)) failed = renameat(_attempt, "data", _parent, target);
-      if (failed && sameEntry(_parent, target, own) && unlinkat(_parent, target, 0))
-        cleanupError("remove reservation", errno);
+      // Some shares refuse both replacement and rollback on an open file.
+      struct stat reserved;
+      int error = fstat(own, &reserved);
       close(own);
+      if (error || !emptyReservation(_parent, target, reserved)) return NO;
+      if ([self atDestination]) failed = renameat(_attempt, "data", _parent, target);
+      if (failed && emptyReservation(_parent, target, reserved) && unlinkat(_parent, target, 0))
+        cleanupError("remove reservation", errno);
     }
   }
   *bytes = info.st_size;

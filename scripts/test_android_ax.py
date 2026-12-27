@@ -97,6 +97,26 @@ class AndroidAxTests(unittest.TestCase):
                                   log + "\n" + invalid + "\n" + FRAME, turn)
             self.assertRaises(ValueError, ax.service_result, OUTPUT, log + "\n" + view, turn)
 
+    def test_floating_cannot_substitute_for_docked(self):
+        result = OUTPUT.replace("AX_SERVICE_OK", "AX_FLOATING_ACTIONS_OK")
+        view = (VIEWPORT.replace("1080, height=2400", "2400, height=1080")
+                .replace("rotation=0", "rotation=3"))
+        floating = view.replace("720", "0")
+        log = "\n".join((EDITOR, floating, FRAME))
+        self.assertEqual(ax.service_result(result, log, 3, floating=True), 0)
+        self.assertRaises(ValueError, ax.service_result, OUTPUT, log, 3)
+        self.assertRaises(ValueError, ax.service_result, result, log, 3)
+        self.assertRaises(ValueError, ax.service_result, OUTPUT, log, 3, floating=True)
+        for invalid in (log.replace("true", "false"), log.replace("rotation=3", "rotation=1"),
+                        log.replace(floating, view), log.replace(FRAME, ""), log + "\n" + view,
+                        log + "\neditor session=0", log + "\nAX action refused"):
+            self.assertRaises(ValueError, ax.service_result, result, invalid, 3, floating=True)
+        self.assertIsNone(ax.viewport_frame(log, 3, editing=True))
+        self.assertIsNone(ax.viewport_frame(log + "\n" + view, 3, editing=True))
+        transition = "\n".join((log, view, FRAME))
+        self.assertEqual(ax.viewport_frame(transition, 3, editing=True), 720)
+        self.assertRaises(ValueError, ax.service_result, result, transition, 3, floating=True)
+
     def test_rejects_partial_or_failed_instrumentation(self):
         for output in (
             RESULT, CODE, OUTPUT.replace("AX_SERVICE_OK", "AX_SERVICE_OKAY"),

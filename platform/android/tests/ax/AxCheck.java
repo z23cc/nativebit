@@ -18,7 +18,12 @@ import static android.view.accessibility.AccessibilityNodeInfo.*;
 public final class AxCheck extends Instrumentation {
     private UiAutomation service;
 
-    @Override public void onCreate(Bundle arguments) { start(); }
+    private boolean floating;
+
+    @Override public void onCreate(Bundle arguments) {
+        floating = arguments != null && "floating".equals(arguments.getString("ime"));
+        start();
+    }
 
     private AccessibilityNodeInfo find(AccessibilityNodeInfo node, Predicate<AccessibilityNodeInfo> test) {
         if (node == null || !"dev.nativebit.lifecycle".contentEquals(node.getPackageName())) return null;
@@ -68,6 +73,23 @@ public final class AxCheck extends Instrumentation {
     }
 
     private boolean keyboardVisible() {
+        if (floating) {
+            // Some IMEs draw their floating controls in a popup outside TYPE_INPUT_METHOD.
+            // Read only the two visibility flags. Never retain or log the IME dump.
+            boolean shown = false, view = false;
+            try (var input = new android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                        service.executeShellCommand("dumpsys input_method"));
+                    var lines = new java.io.BufferedReader(new java.io.InputStreamReader(input))) {
+                for (String line; (line = lines.readLine()) != null;) {
+                    String flags = " " + line.trim() + " ";
+                    if (flags.contains(" mInputShown=true ")) shown = true;
+                    if (flags.contains(" mIsInputViewShown=true ")) view = true;
+                }
+            } catch (java.io.IOException failure) {
+                throw new AssertionError("cannot read IME visibility");
+            }
+            return shown && view;
+        }
         return service.getWindows().stream().anyMatch(
                 w -> w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD);
     }
@@ -103,11 +125,17 @@ public final class AxCheck extends Instrumentation {
         settle(down ? "scroll down" : "scroll up");
     }
 
-    private void editAndScroll(AccessibilityNodeInfo field) {
+    private void editAndScroll(AccessibilityNodeInfo field, android.graphics.Rect before) {
         long deadline = SystemClock.uptimeMillis() + 5000;
         while (!keyboardVisible() && SystemClock.uptimeMillis() < deadline) SystemClock.sleep(50);
         settle("editor click");
-        var editor = setText(await("focused note", n -> n.equals(field) && n.isFocused()), "今🙂天");
+        var focused = await("focused note", n -> n.equals(field) && n.isFocused());
+        if (floating) {
+            android.graphics.Rect after = new android.graphics.Rect();
+            focused.getBoundsInScreen(after);
+            require(!before.isEmpty() && before.equals(after), "floating IME moved the field");
+        }
+        var editor = setText(focused, "今🙂天");
         Bundle selection = new Bundle();
         selection.putInt(ACTION_ARGUMENT_SELECTION_START_INT, 1);
         selection.putInt(ACTION_ARGUMENT_SELECTION_END_INT, 3);
@@ -146,9 +174,11 @@ public final class AxCheck extends Instrumentation {
         await("read without editing", n -> n.equals(field) && n.isAccessibilityFocused() && !n.isFocused());
         require(field.performAction(ACTION_FOCUS), "editor focus");
         await("input focus", n -> n.equals(field) && n.isFocused());
+        android.graphics.Rect before = new android.graphics.Rect();
+        field.getBoundsInScreen(before);
         click(field, "request keyboard");
         await("counter unchanged", n -> n.equals(button) && "专注 1 次  ＋".equals(String.valueOf(n.getText())));
-        editAndScroll(field);
+        editAndScroll(field, before);
     }
 
     @Override public void onStart() {
@@ -156,7 +186,7 @@ public final class AxCheck extends Instrumentation {
         service = getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
         try {
             check();
-            report.putString("result", "AX_SERVICE_OK");
+            report.putString("result", floating ? "AX_FLOATING_ACTIONS_OK" : "AX_SERVICE_OK");
             finish(Activity.RESULT_OK, report);
         } catch (AssertionError failure) {
             report.putString("failed", failure.getMessage());

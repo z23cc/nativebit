@@ -47,7 +47,7 @@ VIEWPORT = re.compile(
 ACCEPTED = re.compile(r"window=\d+ generation=\d+ status=ACCEPTED wait=-?\d+")
 
 
-def viewport_frame(log, rotation, *, editing):
+def viewport_frame(log, rotation, *, editing, floating=False):
     # A new viewport invalidates any earlier accepted frame, including one before rotation.
     ready = not editing
     inset = None
@@ -64,7 +64,10 @@ def viewport_frame(log, rotation, *, editing):
             w, h, turn, top, bottom, visible, ime = match.groups()
             if int(turn) != rotation or (int(w) > int(h)) != bool(rotation % 2):
                 continue
-            if editing:
+            if editing and floating:
+                if visible == "true" and int(ime) == 0 and int(bottom) < int(h) - int(top):
+                    inset = 0
+            elif editing:
                 if visible == "true" and int(bottom) < int(ime) < int(h) - int(top):
                     inset = int(ime)
             elif visible == "false" and int(ime) == 0:
@@ -74,13 +77,15 @@ def viewport_frame(log, rotation, *, editing):
     return inset if accepted else None
 
 
-def service_result(output, log, rotation=0):
+def service_result(output, log, rotation=0, *, floating=False):
     healthy(log)
     lines = [s.strip() for s in output.splitlines() if s.strip()]
-    require(lines == ["INSTRUMENTATION_RESULT: result=AX_SERVICE_OK", "INSTRUMENTATION_CODE: -1"],
+    expected = "AX_FLOATING_ACTIONS_OK" if floating else "AX_SERVICE_OK"
+    require(lines == [f"INSTRUMENTATION_RESULT: result={expected}", "INSTRUMENTATION_CODE: -1"],
             "AX instrumentation did not confirm successful actions")
-    inset = viewport_frame(log, rotation, editing=True)
-    require(inset is not None, f"No accepted frame with a docked IME at rotation {rotation}")
+    inset = viewport_frame(log, rotation, editing=True, floating=floating)
+    mode = "floating" if floating else "docked"
+    require(inset is not None, f"No accepted frame with a {mode} IME at rotation {rotation}")
     return inset
 
 
@@ -111,7 +116,7 @@ def tree(xml):
     return int(rotation)
 
 
-def run(serial, directory):
+def run(serial, directory, *, with_floating=False):
     def adb(*args):
         try:
             result = subprocess.run(["adb", "-s", serial, *args], capture_output=True, text=True, timeout=120)
@@ -195,44 +200,67 @@ def run(serial, directory):
         previous = logs()
         time.sleep(.7)
         require("status=" not in log_delta(previous), "Idle sample kept rendering")
-        def exercise(rotation):
+
+        def exercise(rotation, *, floating=False):
             foreground()
             previous = logs()
-            output = shell("am", "instrument", "-w", CHECK + "/.AxCheck")
+            mode = "floating" if floating else "docked"
+            print(f"Checking {mode} IME at rotation {rotation}", flush=True)
+            output = shell("am", "instrument", "-w", "-e", "ime", mode, CHECK + "/.AxCheck")
             # Instrumentation has finished. Only delivery of the frame log can lag.
             deadline = time.monotonic() + 8
             while True:
                 delta = log_delta(previous)
-                if ("result=AX_SERVICE_OK" not in output or time.monotonic() >= deadline
-                        or viewport_frame(delta, rotation, editing=True) is not None):
+                if ("INSTRUMENTATION_CODE: -1" not in output or time.monotonic() >= deadline
+                        or viewport_frame(delta, rotation, editing=True, floating=floating) is not None):
                     break
                 time.sleep(.1)
-            inset = service_result(output, delta, rotation)
+            inset = service_result(output, delta, rotation, floating=floating)
             foreground()
             require(shell("pidof", APP) == pid, "Sample restarted")
             healthy(logs())
             require(accessibility() == "0", "Accessibility remained active")
             return inset
 
+        def landscape_pass(*, floating):
+            nonlocal pid
+            landscape = {}
+            for rotation, key in ((1, "L"), (3, "V")):
+                # The counter and editor must start fresh. Rotate only the sample Activity.
+                require("Status: ok" in shell("am", "start", "-S", "-W", "-n", APP + "/.UiActivity"),
+                        "Relaunch failed")
+                pid = shell("pidof", APP)
+                require(pid.isdigit(), "No unique sample process")
+                foreground()
+                shell("input", "keyevent", "KEYCODE_" + key)
+                deadline = time.monotonic() + 10
+                while viewport_frame(logs(), rotation, editing=False) is None:
+                    require(time.monotonic() < deadline, f"No accepted landscape frame at rotation {rotation}")
+                    time.sleep(.1)
+                landscape[str(rotation)] = exercise(rotation, floating=floating)
+            return landscape
+
         inset = exercise(portrait)
-        landscape = {}
-        for rotation, key in ((1, "L"), (3, "V")):
-            # The counter and editor must start fresh. Rotate only the sample Activity.
-            require("Status: ok" in shell("am", "start", "-S", "-W", "-n", APP + "/.UiActivity"),
-                    "Relaunch failed")
-            pid = shell("pidof", APP)
-            require(pid.isdigit(), "No unique sample process")
-            foreground()
-            shell("input", "keyevent", "KEYCODE_" + key)
-            deadline = time.monotonic() + 10
-            while viewport_frame(logs(), rotation, editing=False) is None:
-                require(time.monotonic() < deadline, f"No accepted landscape frame at rotation {rotation}")
-                time.sleep(.1)
-            landscape[str(rotation)] = exercise(rotation)
+        extra = {}
+        if with_floating:
+            extra["floatingInsetsPx"] = landscape_pass(floating=True)
+            print("Switch the floating keyboard to docked now. Keep the sample open.", flush=True)
+            deadline = time.monotonic() + 240
+            while True:
+                require(shell("pidof", APP) == pid, "Sample restarted during docking")
+                current = logs()
+                healthy(current)
+                docked = viewport_frame(current, 3, editing=True)
+                if docked is not None:
+                    extra["transitionInsetPx"] = docked
+                    break
+                require(time.monotonic() < deadline, "No docked frame after floating IME")
+                time.sleep(.5)
+        landscape = landscape_pass(floating=False)
     require(accessibility() == "0", "Accessibility state changed")
     return dict(apks=hashes, api=api, pageSize=int(shell("getconf", "PAGE_SIZE")),
                 publications=observations, keyboardInsetPx=inset, landscapeInsetsPx=landscape,
-                result="AX_SERVICE_OK")
+                result="AX_SERVICE_OK", **extra)
 
 
 if __name__ == "__main__":
@@ -240,9 +268,11 @@ if __name__ == "__main__":
     parser.add_argument("--serial", required=True)
     parser.add_argument("--directory", type=Path, default=OUT)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--with-floating", action="store_true",
+                        help="Also check floating landscape IME, then wait for manual docking")
     args = parser.parse_args()
     require(not args.output.exists(), "Choose a new report path")
-    evidence = run(args.serial, args.directory)
+    evidence = run(args.serial, args.directory, with_floating=args.with_floating)
     with args.output.open("x") as stream:
         json.dump(evidence, stream, indent=2)
         stream.write("\n")

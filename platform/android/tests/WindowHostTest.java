@@ -819,6 +819,8 @@ public final class WindowHostTest {
         }
 
         public void touch(Sample sample) { throw new AssertionError("Unexpected touch"); }
+        Geometry insets;
+        public void imeInsets(Geometry snapshot) { insets = snapshot; }
         public ImeState ime() { return state; }
         public void edit(Edit edit) {
             events.add("edit" + edit.seq());
@@ -853,9 +855,14 @@ public final class WindowHostTest {
         Geometry floating = new Geometry(800, 600, 2, 0, 0, 24, 0, 12, true, 0);
         check(floating.contentBottomInset() == 12 && KEYBOARD.contentBottomInset() == 250,
                 "Navigation and IME insets must not stack");
+        long generation = p.generation;
         p.host.changed(p.binding, p.surface, floating);
+        p.loop.drain();
+        check(floating.equals(p.insets) && p.input(), "Lost visible IME with zero bottom inset");
+        check(p.loop.frames.isEmpty() && p.events.isEmpty(), "Floating IME forced layout or cancel");
+        p.host.requestFrame(p.binding);
         p.frame();
-        check(p.viewport.equals(floating) && p.input(), "Lost visible IME with zero bottom inset");
+        check(p.generation == generation && p.viewport.equals(SCREEN), "Floating IME resized the scene");
         p.host.changed(p.binding, p.surface, KEYBOARD);
         check(!p.input() && !p.host.touch(p.binding, DOWN), "Insets kept stale touch targets");
         p.host.edit(p.binding, new Edit(epoch, 1, EMPTY, FIRST));
@@ -1069,6 +1076,27 @@ public final class WindowHostTest {
         check(p.actions == 4 && p.clicked.isEmpty(), "Scroll or edit reported a click");
     }
 
+    private static void floatingDuringAx() {
+        AxProbe p = new AxProbe(true);
+        p.frame();
+        long generation = p.generation;
+        var receiver = p.receiver;
+        Geometry floating = new Geometry(800, 600, 2, 0, 0, 24, 0, 12, true, 0);
+        check(p.host.axAction(p.binding, TREE.rev(), FIELD, 3), "Click not queued");
+        p.host.changed(p.binding, p.surface, floating);
+        p.frame();
+        check(p.actions == 1 && p.clicked.remove() == FIELD && p.published.equals(floating)
+                && p.receiver == receiver && p.generation == generation, "IME lost queued AX input");
+        p.host.changed(p.binding, p.surface, SCREEN);
+        p.loop.drain();
+        check(p.input() && p.receiver == receiver && p.disconnects == 0
+                && !p.events.contains("cancel"), "Floating keyboard dismissal invalidated input");
+        p.host.changed(p.binding, p.surface, KEYBOARD);
+        check(!p.input(), "Docking retained stale hit targets");
+        p.frame();
+        check(p.input() && p.generation != generation && p.disconnects == 0, "Docking lost IME");
+    }
+
     private static void lateTransformDuringAx() {
         AxProbe p = new AxProbe(true);
         p.frame();
@@ -1109,6 +1137,7 @@ public final class WindowHostTest {
         for (AxChange change : AxChange.values()) staleAx(change);
         axActions();
         editsAndPages();
+        floatingDuringAx();
         lateTransformDuringAx();
         rebuildDuringAx();
         touchAdmission();

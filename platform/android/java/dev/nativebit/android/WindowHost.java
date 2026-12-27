@@ -15,6 +15,12 @@ public final class WindowHost {
         // A floating IME can be visible without reserving the bottom of the window.
         public int contentBottomInset() { return Math.max(bottom, imeBottom); }
 
+        boolean sameViewport(Geometry other) {
+            return width == other.width && height == other.height && density == other.density
+                    && rotation == other.rotation && left == other.left && top == other.top
+                    && right == other.right && contentBottomInset() == other.contentBottomInset();
+        }
+
         boolean valid() {
             return width > 0 && height > 0 && density > 0 && Float.isFinite(density);
         }
@@ -52,6 +58,7 @@ public final class WindowHost {
 
     interface EditorRuntime extends TouchRuntime {
         ImeState ime();
+        void imeInsets(Geometry snapshot);
         void edit(ImeState.Edit edit);
     }
 
@@ -104,7 +111,7 @@ public final class WindowHost {
         dispatch(() -> sink.accessibility(snapshot -> loop.main(() -> {
             // The first tree can arrive before complete opens the input gate.
             if (current(id) && token == axToken && active == lease && !active.revoked) {
-                axClient.update(snapshot, active.geometry);
+                axClient.update(snapshot, geometry);
             }
         })));
     }
@@ -380,6 +387,12 @@ public final class WindowHost {
     public void changed(long id, long surface, Geometry next) {
         if (!owns(id, surface) || Objects.equals(geometry, next)) return;
         geometry = next;
+        // A floating keyboard can appear or move without changing hit targets.
+        // Keep the render lease, queued input and editor connection in that case.
+        if (lease != null && next != null && lease.geometry.sameViewport(next)) {
+            if (runtime instanceof EditorRuntime sink) dispatch(() -> sink.imeInsets(next));
+            return;
+        }
         if (next == null || !next.valid()) {
             deactivate();
             settle();

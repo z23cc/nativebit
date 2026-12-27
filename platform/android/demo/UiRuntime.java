@@ -205,6 +205,10 @@ public final class UiRuntime implements WindowHost.AxRuntime {
         text.configure(g.density(), fontScale);
         check(VIEW, new int[]{g.width(), g.height(), g.left(), g.top(), g.right(), bottom},
                 g.density());
+        imeInsets(g);
+    }
+
+    @Override public void imeInsets(WindowHost.Geometry g) {
         Log.i(TAG, "viewport=" + g);
     }
 

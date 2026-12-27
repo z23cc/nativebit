@@ -132,6 +132,18 @@ public final class ImeConnectionCheck {
     }
 
     private static void ranges(View view) {
+        for (boolean full : new boolean[] {true, false}) {
+            Probe capture = new Probe();
+            String base = full ? "1234" : "12";
+            ImeConnection marked = new ImeConnection(view, model(base, base.length(), -1, -1), capture);
+            check(marked.setComposingText(full ? "5" : "q", 1), "Separate composition");
+            int end = full ? 0 : 1;
+            check(marked.replaceText(0, end, full ? "9" : "x", 1, null), "Replace outside mark");
+            capture.expect(2, model(full ? "912345" : "x2q", 1, -1, -1), "Replace outside mark");
+            check(capture.edits.size() == 1 && capture.edits.get(0).start() == 0
+                    && capture.edits.get(0).end() == end, "Lost separate range");
+            marked.closeConnection();
+        }
         Probe probe = new Probe();
         ImeConnection input = new ImeConnection(view, model("12", 2, -1, -1), probe);
         check(input.replaceText(0, 2, "1x", 1, null), "Explicit replacement");

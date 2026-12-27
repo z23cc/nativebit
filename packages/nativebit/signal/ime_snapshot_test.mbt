@@ -202,3 +202,85 @@ test "IME snapshot reports processed on filter refusal and reconciles a filtered
   assert_true(b.undo())
   assert_eq(d.ime_model(), Some(before))
 }
+
+///|
+test "IME insertion before a full field reserves the unchanged digits when finishing a mark" {
+  let (d, b, _) = snapshot_field("1234", filter=digits_only)
+  let initial = d.ime_model().unwrap()
+  assert_true(d.push_ime_marked("5", session=initial.session))
+  let before = d.ime_model().unwrap()
+  assert_eq(before.text, "12345")
+  let after = { ..initial, text: "912345", sel_start: 1, }
+  assert_true(
+    d.apply_ime_snapshot(before, after, replace_start=0, replace_end=0),
+  )
+  assert_eq(d.ime_model().unwrap().text, "1234")
+  assert_false(b.is_composing())
+  assert_false(b.can_undo())
+  assert_eq(d.take_actions(), [])
+}
+
+///|
+test "IME refusal preserves the replaced digit when a separate mark is also refused" {
+  let (d, b, _) = snapshot_field("12", filter=digits_only)
+  let initial = d.ime_model().unwrap()
+  assert_true(d.push_ime_marked("q", session=initial.session))
+  let before = d.ime_model().unwrap()
+  assert_eq(before.text, "12q")
+  let after = { ..initial, text: "x2q", sel_start: 1, }
+  assert_true(
+    d.apply_ime_snapshot(before, after, replace_start=0, replace_end=1),
+  )
+  assert_eq(d.ime_model().unwrap().text, "12")
+  assert_false(b.is_composing())
+  assert_false(b.can_undo())
+  assert_eq(d.take_actions(), [])
+}
+
+///|
+test "IME filters the whole explicit replacement even when it shares a prefix" {
+  let (d, b, node) = snapshot_field("12", filter=digits_only)
+  let before = d.ime_model().unwrap()
+  let after = { ..before, text: "1x", sel_start: 2, }
+  assert_true(
+    d.apply_ime_snapshot(before, after, replace_start=0, replace_end=2),
+  )
+  assert_eq(d.ime_model(), Some({ ..before, text: "1", sel_start: 1, }))
+  assert_eq(b.rejected(), 1)
+  assert_eq(d.take_actions(), [TextEdited(node.key())])
+  assert_true(b.undo())
+  assert_eq(d.ime_model(), Some(before))
+}
+
+///|
+test "IME validates the UTF-16 replacement range and both unchanged sides before editing" {
+  let (d, b, node) = snapshot_field("a😀b")
+  let before = d.ime_model().unwrap()
+  let after = { ..before, text: "aXb", sel_start: 2, }
+  for
+    (start, end) in [(-1, 3), (1, -1), (-2, -2), (3, 1), (1, 5), (2, 3), (1, 2)] {
+    assert_false(
+      d.apply_ime_snapshot(before, after, replace_start=start, replace_end=end),
+    )
+    assert_eq(d.ime_model(), Some(before))
+  }
+  for text in ["zXb", "aXz"] {
+    assert_false(
+      d.apply_ime_snapshot(
+        before,
+        { ..after, text, },
+        replace_start=1,
+        replace_end=3,
+      ),
+    )
+    assert_eq(d.ime_model(), Some(before))
+  }
+  assert_false(b.is_dirty())
+  assert_false(b.can_undo())
+  assert_eq(d.take_actions(), [])
+  assert_true(
+    d.apply_ime_snapshot(before, after, replace_start=1, replace_end=3),
+  )
+  assert_eq(d.ime_model(), Some(after))
+  assert_eq(d.take_actions(), [TextEdited(node.key())])
+}

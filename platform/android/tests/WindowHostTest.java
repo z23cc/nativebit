@@ -1,5 +1,7 @@
 package dev.nativebit.android;
 
+import dev.nativebit.android.TouchSession.Action;
+import dev.nativebit.android.TouchSession.Sample;
 import dev.nativebit.android.WindowHost.Geometry;
 import dev.nativebit.android.WindowHost.Readiness;
 import dev.nativebit.android.WindowHost.Result;
@@ -71,7 +73,7 @@ public final class WindowHostTest {
         }
     }
 
-    private static final class Probe implements WindowHost.Runtime, WindowHost.Target {
+    private static class Probe implements WindowHost.Runtime, WindowHost.Target {
         final Loop loop = new Loop();
         final List<String> events = new CopyOnWriteArrayList<>();
         final List<Long> retired = new ArrayList<>();
@@ -671,7 +673,101 @@ public final class WindowHostTest {
         if (redraw) settled(done, "redraw");
     }
 
+    private static final Sample DOWN = new Sample(Action.DOWN, 10, 7, 40, 30, -1, 0, 0, 8, 0, 0);
+    private static final Sample UP = new Sample(Action.UP, 20, 7, 40, 30, -1, 0, 0, 8, 0, 0);
+
+    private static final class TouchProbe extends Probe implements WindowHost.TouchRuntime {
+        final List<Sample> samples = new ArrayList<>();
+
+        public void touch(Sample sample) { samples.add(sample); }
+
+        void press(long id) {
+            int previous = samples.size();
+            check(host.touch(id, DOWN), "Rejected touch on accepted frame");
+            check(samples.size() == previous, "Touch bypassed the runtime queue");
+            loop.drain();
+            check(samples.size() == previous + 1 && DOWN.equals(samples.get(previous)),
+                    "Wrong touch delivery: " + samples);
+            events.clear();
+        }
+
+        void expectCancelled() {
+            loop.drain();
+            check(samples.equals(List.of(DOWN)), "Stale touch reached runtime: " + samples);
+            check(events.contains("cancel") && failures.isEmpty(), "Missing cancellation: " + events);
+        }
+    }
+
+    private static void touchAdmission() {
+        Probe plain = visible();
+        check(!plain.host.touch(plain.binding, DOWN), "Runtime without touch accepted input");
+        TouchProbe p = new TouchProbe();
+        p.ready();
+        p.beforeCompletion();
+        check(!p.host.touch(p.binding, DOWN), "Touch admitted before main completion");
+        p.loop.drain();
+        check(p.samples.isEmpty(), "Rejected touch was queued");
+        p.press(p.binding);
+        p.host.focus(p.binding, false);
+        check(!p.host.touch(p.binding, UP), "Unfocused touch admitted");
+        p.host.requestFrame(p.binding);
+        p.frame();
+        check(!p.host.touch(p.binding, DOWN), "Frame acceptance overrode lost focus");
+        p.expectCancelled();
+    }
+
+    private enum Interruption { FOCUS, PAUSE, GEOMETRY, REBIND }
+
+    private static void queuedTouch(Interruption interruption) {
+        TouchProbe p = new TouchProbe();
+        p.ready();
+        p.frame();
+        long id = p.binding;
+        p.press(id);
+        check(p.host.touch(id, UP), "Could not queue release");
+        switch (interruption) {
+            case FOCUS -> p.host.focus(id, false);
+            case PAUSE -> p.host.pause(id);
+            case GEOMETRY -> p.host.changed(id, p.surface, KEYBOARD);
+            case REBIND -> id = p.host.bind();
+        }
+        check(!p.host.touch(id, DOWN), "Touch admitted after " + interruption);
+        // Regaining focus before the worker runs must not revive the old release.
+        if (interruption == Interruption.FOCUS) p.host.focus(id, true);
+        p.expectCancelled();
+        if (interruption == Interruption.REBIND) {
+            long surface = p.host.created(id, p);
+            p.host.changed(id, surface, SCREEN);
+        }
+        p.host.resume(id);
+        p.host.requestFrame(id);
+        p.frame();
+        if (interruption == Interruption.REBIND) {
+            p.host.focus(p.binding, false);
+            check(!p.host.touch(p.binding, UP), "Old binding accepted touch");
+        }
+        p.press(id);
+    }
+
+    private static void rebuildDuringTouch() {
+        TouchProbe p = new TouchProbe();
+        p.ready();
+        p.frame();
+        p.press(p.binding);
+        p.answer = Status.REBUILD;
+        p.host.requestFrame(p.binding);
+        p.frame();
+        check(!p.host.touch(p.binding, UP), "Rebuild admitted touch");
+        p.expectCancelled();
+        p.answer = Status.ACCEPTED;
+        p.frame();
+        p.press(p.binding);
+    }
+
     public static void main(String[] args) throws Exception {
+        touchAdmission();
+        for (Interruption interruption : Interruption.values()) queuedTouch(interruption);
+        rebuildDuringTouch();
         removeDuringLayout();
         removeDuringAccess();
         keyboardGeometry();

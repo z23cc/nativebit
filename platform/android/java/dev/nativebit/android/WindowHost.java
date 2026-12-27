@@ -47,6 +47,52 @@ public final class WindowHost {
         void touch(TouchSession.Sample sample);
     }
 
+    interface EditorRuntime extends TouchRuntime {
+        ImeState ime();
+        void edit(ImeState.Edit edit);
+    }
+
+    interface Editor {
+        void update(ImeState.Update update);
+        void disconnect();
+    }
+
+    private Editor editor;
+    private long attachment;
+    private boolean connected;
+
+    void editor(long id, Editor client) {
+        if (current(id)) editor = client;
+    }
+
+    private void connect() {
+        if (connected || editor == null || !focused || lease == null ||
+                !(runtime instanceof EditorRuntime sink)) return;
+        connected = true;
+        long token = ++attachment;
+        dispatch(() -> sink.ime().attach(update -> loop.main(() -> {
+            if (token == attachment && connected) editor.update(update);
+        })));
+    }
+
+    private void disconnect() {
+        if (!connected) return;
+        editor.disconnect(); // Publish the open batch before the worker's endIme.
+        connected = false;
+        attachment++;
+        dispatch(() -> ((EditorRuntime) runtime).ime().attach(null));
+    }
+
+    void edit(long id, ImeState.Edit edit) {
+        if (!connected || !current(id)) return;
+        dispatch(() -> ((EditorRuntime) runtime).edit(edit));
+        requestFrame(id);
+    }
+
+    boolean currentCaret(long id, long generation) {
+        return current(id) && lease != null && lease.generation == generation && input;
+    }
+
     public sealed interface Endpoint permits Target, ChildTarget {
         void retire(long surface);
     }
@@ -172,6 +218,8 @@ public final class WindowHost {
     }
 
     private void detach(long next, boolean finish) {
+        disconnect();
+        editor = null;
         binding = next;
         resumed = false;
         closed = finish;
@@ -269,11 +317,13 @@ public final class WindowHost {
             }
         }
         dispatch(() -> runtime.viewport(viewport));
+        connect();
         full = true;
         requestFrame(binding);
     }
 
     private void deactivate() {
+        disconnect();
         if (lease == null) return;
         input = requested = full = false;
         stream = false;
@@ -319,6 +369,12 @@ public final class WindowHost {
     public void focus(long id, boolean value) {
         if (!current(id) || focused == value) return;
         focused = value;
+        if (value) connect();
+        else if (connected) {
+            disconnect();
+            dispatch(runtime::endIme);
+            requestFrame(id);
+        }
         if (!value && input) {
             interruptTouch();
             requestFrame(id);

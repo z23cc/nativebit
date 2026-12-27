@@ -92,7 +92,8 @@ public abstract class NativeBitActivity extends Activity implements SurfaceHolde
             showFailure(window.fault);
             return;
         }
-        view = new SurfaceView(this);
+        view = window.runtime instanceof WindowHost.EditorRuntime
+                ? new EditorView(this, window.host, binding) : new SurfaceView(this);
         if (window.runtime instanceof WindowHost.TouchRuntime) {
             touch = new TouchInput(window.host, binding, ViewConfiguration.get(this));
             view.setOnTouchListener(touch);
@@ -104,6 +105,7 @@ public abstract class NativeBitActivity extends Activity implements SurfaceHolde
             return value;
         });
         setContentView(view);
+        if (view instanceof EditorView) view.requestFocus();
         getSystemService(DisplayManager.class).registerDisplayListener(displayListener, ProcessLoop.INSTANCE.ui);
         view.requestApplyInsets();
     }

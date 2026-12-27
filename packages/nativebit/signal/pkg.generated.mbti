@@ -1065,6 +1065,7 @@ pub fn SceneDriver::register_action(Self, NodeHandle, Int32, payload? : () -> St
 pub fn SceneDriver::register_font(Self, Array[@engine.FontFace], done~ : (Result[@engine.FontFamily, @engine.FontError]) -> Unit) -> Unit
 pub fn SceneDriver::rejections(Self) -> Array[RejectReason]
 pub fn SceneDriver::reload_text(Self, TextBuffer, String) -> Bool
+pub fn SceneDriver::request_caret_reveal(Self) -> Unit
 pub fn SceneDriver::request_context_menu(Self, FixedArray[Byte], Float, Float, trigger_seq_id? : UInt32) -> Bool
 pub fn SceneDriver::request_copy(Self, String, (ClipboardResult) -> Unit) -> Unit
 pub fn SceneDriver::reserve_promises(Self, NodeHandle) -> Scope?

@@ -4,9 +4,12 @@
 #include <android/log.h>
 #include <jni.h>
 #include <ctime>
+#include <algorithm>
 
 extern "C" {
 void moonbit_init();
+uint16_t *moonbit_make_string_raw(int32_t);
+int32_t nb_ui_edit(int32_t, uint32_t, uint16_t *, int32_t, int32_t, int32_t, int32_t);
 int32_t nb_ui_create(int32_t);
 int32_t nb_ui_view(int32_t, int32_t, int32_t, float, int32_t, int32_t, int32_t, int32_t, uint32_t);
 int32_t nb_ui_event(int32_t, int32_t);
@@ -23,7 +26,7 @@ struct Call {
   jobject owner, text;
   jint id, epoch;
   bool fault{};
-  jmethodID present{}, shape{}, raster{}, release{}, caret{}, hit{}, spans{};
+  jmethodID present{}, model{}, shape{}, raster{}, release{}, caret{}, hit{}, spans{};
   jfloatArray lines{};
   uint32_t shapeId{};
   const nb::UiFrame *frame{};
@@ -41,6 +44,8 @@ struct Call {
     auto runtime = env->GetObjectClass(owner);
     if (!ok()) return false;
     present = env->GetMethodID(runtime, "present", "()I");
+    if (!ok()) return false;
+    model = env->GetMethodID(runtime, "model", "(ILjava/lang/String;IIIIIFFF)V");
     if (!ok()) return false;
     auto cls = env->GetObjectClass(text);
     if (!ok()) return false;
@@ -265,6 +270,36 @@ int32_t nb_host_shape_line_spans(int64_t id, uint32_t sid, int line, int start, 
   int pairs = c.env->GetArrayLength(spans) / 2;
   if (capacity > 0) c.env->GetFloatArrayRegion(spans, 0, 2 * std::min(pairs, capacity), out);
   return c.ok() ? pairs : -1;
+}
+
+extern "C" void nb_ui_model(uint32_t session, const uint16_t *value, int length,
+                            int start, int end, int from, int to, int show,
+                            float x, float y, float height) {
+  if (!active || active->fault) return;
+  auto &c = *active;
+  jstring text = c.env->NewString(value, length);
+  if (!c.ok()) return;
+  c.env->CallVoidMethod(c.owner, c.model, jint(session), text, start, end, from, to, show, x, y, height);
+  c.ok();
+  c.env->DeleteLocalRef(text);
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_dev_nativebit_android_UiRuntime_applyEdit(
+    JNIEnv *env, jobject owner, jobject text, jint id, jint epoch, jint session,
+    jstring value, jint start, jint end, jint from, jint to) {
+  Call call{env, owner, text, id, epoch};
+  if (active || !call.bind()) return 6;
+  jsize length = env->GetStringLength(value);
+  if (!call.ok()) return 6;
+  auto chars = env->GetStringChars(value, nullptr);
+  if (!call.ok() || !chars) return 6;
+  auto copy = moonbit_make_string_raw(length);
+  std::copy_n(chars, length, copy);
+  env->ReleaseStringChars(value, chars);
+  active = &call;
+  int result = nb_ui_edit(id, uint32_t(session), copy, start, end, from, to);
+  active = nullptr;
+  return call.fault ? 6 : result;
 }
 
 extern "C" JNIEXPORT jint JNICALL Java_dev_nativebit_android_UiRuntime_input(

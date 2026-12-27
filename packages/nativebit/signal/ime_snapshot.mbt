@@ -1,4 +1,13 @@
 ///|
+/// Re-run scroll reveal after an inset change even if the caret did not move.
+pub fn SceneDriver::request_caret_reveal(self : SceneDriver) -> Unit {
+  if self.focused_overlay_edit() is Some(_) {
+    self.overlay_revision = None
+    self.wake()
+  }
+}
+
+///|
 /// Processes a full shown-text update between turns for a plain single-line
 /// field. A stale, malformed or busy request returns false and is never queued.
 /// Read ime_model() back even on success: input policy can correct or refuse

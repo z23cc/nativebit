@@ -14,6 +14,7 @@ import dev.nativebit.android.WindowHost;
 public final class UiActivity extends NativeBitActivity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        android.util.Log.i("NativeBitUi", dev.nativebit.android.ImeConnectionCheck.run(new android.view.View(this)));
         int bars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                 | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
         getWindow().getInsetsController().setSystemBarsAppearance(bars, bars);

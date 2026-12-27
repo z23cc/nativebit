@@ -10,7 +10,43 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** The sample owns its worker state across Activity replacements. */
-public final class UiRuntime implements WindowHost.TouchRuntime {
+public final class UiRuntime implements WindowHost.EditorRuntime {
+    private final ImeState ime = new ImeState();
+    private ImeState.Model editor;
+    private ImeState.Caret caret;
+    private boolean show;
+    private long frameGeneration;
+
+    public ImeState ime() { return ime; }
+
+    private native int applyEdit(AndroidText text, int id, int epoch, int session, String value,
+                                 int start, int end, int from, int to);
+
+    private void model(int session, String value, int start, int end, int from, int to,
+                       int keyboard, float x, float y, float height) {
+        editor = session == 0 ? null : new ImeState.Model(session, value, start, end, from, to);
+        show = keyboard != 0;
+        caret = height <= 0 ? null : new ImeState.Caret(frameGeneration,
+                x * density, y * density, (y + height) * density);
+        if (show) Log.i(TAG, "editor session=" + session);
+    }
+
+    private void observe() {
+        ime.observe(editor, show, caret);
+        show = false;
+        caret = null;
+    }
+
+    public void edit(ImeState.Edit edit) {
+        ime.edit(edit, next -> {
+            int result = applyEdit(text, id, text.epoch(), next.session(), next.text(),
+                    next.start(), next.end(), next.from(), next.to());
+            if (result != 0 && result != 1) throw new IllegalStateException("IME bridge failure");
+            Log.i(TAG, "edit session=" + next.session() + " seq=" + edit.seq()
+                    + " exact=" + next.equals(editor) + " marked=" + (next.from() >= 0));
+            return editor;
+        });
+    }
     private static final AtomicInteger IDS = new AtomicInteger();
     private static final String TAG = "NativeBitUi";
     private static final int CREATE = 0, VIEW = 6, STEP = 7, CLOSE = 8, SCROLL = 9;
@@ -57,6 +93,7 @@ public final class UiRuntime implements WindowHost.TouchRuntime {
             default -> { }
         }
         int result = input(text, id, text.epoch(), kind.code, seq, ns, x / density, y / density, dx, dy);
+        observe();
         if (result < 0 || result > 3) throw new IllegalStateException("Android touch " + kind);
         switch (kind) {
             case MOVE, SCROLL_MOVE, FLING_MOVE -> { }
@@ -99,6 +136,7 @@ public final class UiRuntime implements WindowHost.TouchRuntime {
     private void check(int op, int[] viewport, float value) {
         if (invoke(text, id, op, 0, 0, viewport, value, text.epoch()) != 0)
             throw new IllegalStateException("Android runtime operation " + op);
+        observe();
     }
 
     private void initialize() {
@@ -132,9 +170,10 @@ public final class UiRuntime implements WindowHost.TouchRuntime {
     public void viewport(WindowHost.Geometry g) {
         initialize();
         density = g.density();
-        pagePixels = Math.max(0, g.height() - g.top() - g.bottom()) * 0.75f;
+        int bottom = Math.max(g.bottom(), g.imeBottom());
+        pagePixels = Math.max(0, g.height() - g.top() - bottom) * 0.75f;
         text.configure(g.density(), fontScale);
-        check(VIEW, new int[]{g.width(), g.height(), g.left(), g.top(), g.right(), g.bottom()},
+        check(VIEW, new int[]{g.width(), g.height(), g.left(), g.top(), g.right(), bottom},
                 g.density());
         Log.i(TAG, "viewport=" + g);
     }
@@ -181,7 +220,9 @@ public final class UiRuntime implements WindowHost.TouchRuntime {
         actual = null;
         try {
             // step_paced takes a duration. Choreographer supplies an absolute timestamp.
+            frameGeneration = generation;
             long result = invoke(text, id, STEP, generation, interval, null, 0, text.epoch());
+            observe();
             int code = (int) result;
             long wait = result >> 32;
             Status status = switch (code) {

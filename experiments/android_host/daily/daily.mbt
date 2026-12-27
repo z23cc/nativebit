@@ -170,7 +170,11 @@ fn mount_page(
       white,
     )
     label(row, key + 1UL, "0\{i+1}", 13.0, Bold, teal, true) |> ignore
-    label(row, key + 2UL, task, 16.0, Medium, ink, false) |> ignore
+    guard driver.mount_text_field(
+        scope, row, key + 2UL, @signal.TextBuffer::new(scope, initial=task),
+        style={ ..@engine.TextStyle::default().with_format(weight=Medium), font_size_pt: 16.0, color: ink, wrap: true, },
+        layout=base.with_min_h(Pt(44.0)).with_min_w(Pt(44.0)),
+      ) is Some(_) else { return None }
   }
   // The row owns the fill. Growing the field during measurement would claim
   // the full available width before the parent can decide where to wrap.
@@ -199,7 +203,7 @@ fn mount_page(
       121UL,
       buffer,
       style={ ..@engine.TextStyle::default(), font_size_pt: 16.0, color: ink, },
-      layout={ ..base.with_min_h(Pt(44.0)), pad_t: 4.0, pad_b: 4.0, },
+      layout={ ..base.with_min_h(Pt(44.0)).with_min_w(Pt(44.0)), pad_t: 4.0, pad_b: 4.0, },
     )
     is Some(_) &&
     valid else {

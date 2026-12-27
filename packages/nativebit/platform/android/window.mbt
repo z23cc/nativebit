@@ -123,6 +123,7 @@ struct Window {
   shaper : @bindings.TextShaper
   mut visible : Bool
   mut held : HeldTouch?
+  mut editor : @signal.ImeModel?
 }
 
 ///|
@@ -137,6 +138,7 @@ pub fn Window::new(id : Int32, runtime : @runtime_abi.RuntimeHost) -> Window? {
     shaper: @bindings.TextShaper::new(() => id.to_int64()),
     visible: false,
     held: None,
+    editor: None,
   })
 }
 
@@ -154,6 +156,7 @@ pub fn Window::viewport(
   epoch : UInt32,
 ) -> Unit {
   self.port.epoch = epoch
+  self.host.host().driver().request_caret_reveal()
   self.notify(ViewportChanged(width, height, scale))
 }
 

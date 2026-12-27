@@ -52,7 +52,9 @@ pub fn touch(
   dy : Float,
 ) -> Int32 {
   guard sessions.get(id) is Some(s) else { return 6 }
-  s.window.touch(kind, seq, ns, x, y, dx, dy)
+  let result = s.window.touch(kind, seq, ns, x, y, dx, dy)
+  s.window.sync_editor(false, kind == 2, x, y)
+  result
 }
 
 ///|
@@ -80,6 +82,7 @@ pub fn event(id : Int32, kind : Int32) -> Int32 {
       |> ignore
     _ => return 6
   }
+  s.window.sync_editor(false, false, 0, 0)
   0
 }
 
@@ -87,7 +90,9 @@ pub fn event(id : Int32, kind : Int32) -> Int32 {
 #export_name("nb_ui_step")
 pub fn step(id : Int32, generation : UInt32, nanos : UInt64) -> Int32 {
   guard sessions.get(id) is Some(s) else { return 6 }
-  s.window.step(generation, nanos)
+  let code = s.window.step(generation, nanos)
+  s.window.sync_editor(code == 0, false, 0, 0)
+  code
 }
 
 ///|
@@ -103,4 +108,19 @@ pub fn close(id : Int32) -> Int32 {
   guard sessions.get(id) is Some(s) else { return 6 }
   sessions.remove(id)
   s.window.close()
+}
+
+///|
+#export_name("nb_ui_edit")
+pub fn edit(
+  id : Int32,
+  session : UInt32,
+  text : String,
+  start : Int32,
+  end : Int32,
+  from : Int32,
+  to : Int32,
+) -> Int32 {
+  guard sessions.get(id) is Some(s) else { return 6 }
+  s.window.edit(session, text, start, end, from, to)
 }

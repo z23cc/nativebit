@@ -60,14 +60,17 @@ fn Scene::reveal_focus(
   self : Scene,
   id : StableId,
   tab~ : Bool = false,
+  caret? : @nb.Rect,
 ) -> Unit {
   let mut id = id
+  let mut target = caret
   let mut i = self.parents[id.idx]
   while i >= 0 {
     if self.is_zoomed(i) && self.parents[i] >= 0 {
       // Whoever zooms it pans to the node; from here out the box it is shown in counts.
       i = self.parents[i]
       id = { idx: i, gen: self.slot_gen[i], }
+      target = None
       i = self.parents[i]
       continue
     }
@@ -75,7 +78,11 @@ fn Scene::reveal_focus(
       self.layouts[i].overflow is Clip &&
       self.text_slot[i] != id.idx {
       let parent : StableId = { idx: i, gen: self.slot_gen[i], }
-      if self.rect_within(id, parent) is Some(r) {
+      if self.rect_within(id, parent) is Some(box) {
+        let r = match target {
+          Some(c) => { ..c, x: box.x + c.x, y: box.y + c.y, }
+          None => box
+        }
         let dx = focus_shift(r.x, r.w, self.rects[i].w)
         let dy = focus_shift(r.y, r.h, self.rects[i].h)
         if dx != 0.0 || dy != 0.0 {

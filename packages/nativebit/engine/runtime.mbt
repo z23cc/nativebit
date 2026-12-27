@@ -1652,6 +1652,16 @@ pub fn[T : TextLayoutPort] Scene::apply_text_edit_overlay(
       sy = cy1 - obw.to_double() - vis_h + pad_margin_y
     }
     let _ = self.apply_scroll_request(outer_id, sx, sy)
+    // A soft keyboard can clip the list around a field that already fits
+    // its own caret. Reveal the line, even when the field exceeds the list.
+    if tid == outer_id {
+      let (x, y) = self.effective_scroll(outer_slot)
+      self.reveal_focus(outer_id, caret={
+        ..local_caret,
+        x: Float::from_double(cx0 - x),
+        y: Float::from_double(cy0 - y),
+      })
+    }
   }
 
   // 5. Store pure-data TextOverlay for encode_node

@@ -27,6 +27,7 @@ def build():
     java = Path(os.environ["JAVA_HOME"]) / "bin"
     tools, jar = toolchain.build_tools, toolchain.android_jar
     run("moon", "test", "--target", "native", "experiments/android_host/daily",
+        "packages/nativebit/signal/ime_snapshot_test.mbt",
         "packages/nativebit/engine/flex_scroll_test.mbt",
         "packages/nativebit/engine/layout_diff_wbtest.mbt")
     generated = spike.build_moonbit("experiments/android_host", "z23cc/nativebit_experiments/android_host",

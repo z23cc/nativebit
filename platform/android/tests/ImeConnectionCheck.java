@@ -108,4 +108,19 @@ public final class ImeConnectionCheck {
         selectionAndClose(view);
         return "ImeConnection OK";
     }
+
+    /** Send a deterministic batch through the attached editor, including the real worker. */
+    public static void replay(View view) {
+        ImeConnection input = ((EditorView) view).current();
+        check(input.beginBatchEdit(), "Live batch");
+        check(input.setComposingText("zh", 1), "Live preedit");
+        check(input.setComposingText("zhong", 1), "Live update");
+        input.endBatchEdit();
+        check(input.commitText("中😀", 1), "Live commit");
+        check(input.deleteSurroundingTextInCodePoints(1, 0), "Live delete");
+        check(input.setComposingText("文", 1), "Live mark");
+        check(input.finishComposingText(), "Live finish");
+        check(TextUtils.equals("中文", input.getTextBeforeCursor(2, 0)), "Live result");
+        android.util.Log.i("NativeBitUi", "IME replay sent");
+    }
 }

@@ -155,3 +155,31 @@ test "insets before and after mount use the same point space as scrolling" {
   assert_eq(host.close(), 0)
   assert_false(app.scroll(1.0))
 }
+
+///|
+test "keyboard insets reveal a stationary caret through the list exactly once" {
+  let (app, host) = load().unwrap()
+  let text = @engine.DeterministicMetricsShaper::new()
+  let driver = host.driver()
+  let scene = driver.scene()
+  app.insets(640, 1, 0, 24, 0, 24)
+  assert_eq(host.mount(), 0)
+  let viewport = app.ui.unwrap().viewport.id()
+  let flush = () => host.flush(text, viewport_w=320, viewport_h=640)
+  assert_true(flush() is Frame(Staged(Accepted)))
+  assert_true(driver.focus_id(scene.find_by_key(121UL)))
+  assert_true(flush() is Frame(Staged(Accepted)))
+  let session = driver.ime_session()
+  app.insets(640, 1, 0, 24, 0, 330)
+  driver.request_caret_reveal()
+  assert_true(flush() is Frame(Staged(Accepted)))
+  assert_eq(driver.ime_session(), session)
+  let (_, caret) = driver.ime_caret_rect().unwrap()
+  let view = scene.window_rect(viewport).unwrap()
+  assert_true(caret.y >= view.y && caret.y + caret.h <= view.y + view.h)
+  assert_true(scene.scroll_offset_d(viewport).unwrap().1 > 0.0)
+  assert_true(app.scroll(-1000))
+  assert_true(flush() is Frame(Staged(Accepted)))
+  assert_eq(scene.scroll_offset_d(viewport).unwrap().1, 0.0)
+  assert_eq(host.close(), 0)
+}

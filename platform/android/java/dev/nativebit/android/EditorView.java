@@ -76,7 +76,8 @@ final class EditorView extends SurfaceView implements WindowHost.Editor, ImeConn
 
     @Override public boolean onCheckIsTextEditor() { return model != null; }
 
-    private ImeConnection current() {
+    ImeConnection current() {
+        if (model == null) throw new IllegalStateException("No editor");
         if (connection == null || !connection.open()) connection = new ImeConnection(this, model, this);
         return connection;
     }

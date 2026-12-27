@@ -30,6 +30,11 @@ public final class UiActivity extends NativeBitActivity {
 
     @Override public boolean onKeyUp(int code, KeyEvent event) {
         switch (code) {
+            case KeyEvent.KEYCODE_F2 -> {
+                android.view.View focused = getCurrentFocus();
+                if (focused != null && focused.onCheckIsTextEditor())
+                    dev.nativebit.android.ImeConnectionCheck.replay(focused);
+            }
             case KeyEvent.KEYCODE_P -> setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
             case KeyEvent.KEYCODE_L -> setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
             case KeyEvent.KEYCODE_U -> setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT);

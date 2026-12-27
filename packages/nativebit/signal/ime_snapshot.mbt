@@ -12,10 +12,14 @@ pub fn SceneDriver::request_caret_reveal(self : SceneDriver) -> Unit {
 /// field. A stale, malformed or busy request returns false and is never queued.
 /// Read ime_model() back even on success: input policy can correct or refuse
 /// the proposed text. Only uncommitted text belongs in the marked range.
+/// Supply both ends of the replaced half-open UTF-16 range in before.text
+/// for an explicit edit. Otherwise replacements target the mark or selection.
 pub fn SceneDriver::apply_ime_snapshot(
   self : SceneDriver,
   before : ImeModel,
   after : ImeModel,
+  replace_start~ : Int32 = -1,
+  replace_end~ : Int32 = -1,
 ) -> Bool {
   guard self.pending_input.is_empty() &&
     !self.consuming &&
@@ -28,7 +32,8 @@ pub fn SceneDriver::apply_ime_snapshot(
   }
   guard before.session == after.session &&
     before.valid_snapshot() &&
-    after.valid_snapshot() else {
+    after.valid_snapshot() &&
+    before.snapshot_edit(after, replace_start, replace_end) is Some(edit) else {
     return false
   }
   // Reserve the consumer as in begin_consume, without its queue fallback.
@@ -54,7 +59,7 @@ pub fn SceneDriver::apply_ime_snapshot(
     }
   }
   self.edit_field(field, _ => {
-    b.install_snapshot(before, after)
+    b.install_snapshot(before, after, edit)
     true
   })
 }
@@ -121,44 +126,93 @@ fn ImeModel::keeps_middle(self : ImeModel, next : ImeModel) -> Bool {
 }
 
 ///|
-/// Locate the replacement in shown coordinates. Bound the common ends at
-/// both marks so a finish in place still offers the entire run to the policy.
-fn TextBuffer::snapshot_bounds(
-  self : TextBuffer,
+priv enum SnapshotEdit {
+  KeepMiddle
+  Replace(Int32, Int32, Int32)
+}
+
+///|
+/// Matching characters can belong to the replacement. Never shrink the range
+/// by taking a common prefix or suffix of the two displayed strings.
+fn ImeModel::snapshot_edit(
+  self : ImeModel,
   next : ImeModel,
-) -> (Int32, Int32, Int32) {
-  let prev = self.state
-  let old = prev.text
-  let text = next.text
-  if !prev.has_marked() &&
-    next.marked_len == 0 &&
-    edit_bounds(prev, {
-      ..@engine.TextEditState::new(text~),
-      focus: next.sel_start,
-    })
-    is Some(bounds) {
-    return bounds
+  replace_start : Int32,
+  replace_end : Int32,
+) -> SnapshotEdit? {
+  let (start, end) = if replace_start == -1 && replace_end == -1 {
+    if (
+        self.text == next.text &&
+        self.marked_start == next.marked_start &&
+        self.marked_len == next.marked_len
+      ) ||
+      self.keeps_middle(next) {
+      return Some(KeepMiddle)
+    }
+    if self.marked_len > 0 {
+      (self.marked_start, self.marked_start + self.marked_len)
+    } else {
+      (self.sel_start, self.sel_start + self.sel_len)
+    }
+  } else {
+    guard replace_start >= 0 &&
+      replace_start <= replace_end &&
+      replace_end <= self.text.length() &&
+      @engine.align_utf16_down(self.text, replace_start) == replace_start &&
+      @engine.align_utf16_down(self.text, replace_end) == replace_end else {
+      return None
+    }
+    (replace_start, replace_end)
   }
-  let mut start = 0
-  let mut e = old.length()
-  let mut end = text.length()
-  while start < e &&
-        start < end &&
-        start != prev.marked_start &&
-        start != next.marked_start &&
-        old[start] == text[start] {
-    start += 1
+  let tail = self.text.length() - end
+  let inserted_end = next.text.length() - tail
+  guard start <= inserted_end &&
+    (
+      next.marked_len == 0 ||
+      (next.marked_start == start && next.marked_len == inserted_end - start)
+    ) &&
+    same_units(self.text, 0, next.text, 0, start) &&
+    same_units(self.text, end, next.text, inserted_end, tail) else {
+    return None
   }
-  start = @engine.align_utf16_down(text, start)
-  while e > start &&
-        end > start &&
-        e != prev.marked_start + prev.marked_len &&
-        end != next.marked_start + next.marked_len &&
-        old[e - 1] == text[end - 1] {
-    e -= 1
-    end -= 1
+  Some(Replace(start, end, inserted_end))
+}
+
+///|
+/// Project a selection boundary through one admitted run. Within a run the
+/// filter can only drop characters or truncate, so match retained scalars
+/// in order, without running the policy again.
+fn snapshot_position(
+  pos : Int32,
+  shown : String,
+  start : Int32,
+  end : Int32,
+  actual : String,
+  from : Int32,
+  to : Int32,
+) -> Int32 {
+  if pos <= start {
+    return from - (start - pos)
   }
-  (start, @engine.align_utf16_up(old, e), @engine.align_utf16_up(text, end))
+  if pos >= end {
+    return to + (pos - end)
+  }
+  if end - start == to - from {
+    return from + (pos - start)
+  }
+  let prefix = @engine.sanitize_single_line(
+    shown.unsafe_substring(start~, end=pos),
+  )
+  let mut at = from
+  for ch in prefix {
+    if at == to {
+      break
+    }
+    if actual.get_char(at) == Some(ch) {
+      at = @engine.next_code_point(actual, at)
+    }
+  }
+  at
 }
 
 ///|
@@ -166,18 +220,14 @@ fn TextBuffer::install_snapshot(
   self : TextBuffer,
   before : ImeModel,
   after : ImeModel,
+  edit : SnapshotEdit,
 ) -> Unit {
-  if before == after {
-    return
-  }
   let a = after.sel_start
   let f = a + after.sel_len
-  if before.keeps_middle(after) ||
-    (
-      before.text == after.text &&
-      before.marked_start == after.marked_start &&
-      before.marked_len == after.marked_len
-    ) {
+  guard edit is Replace(start, end, inserted_end) else {
+    if before == after {
+      return
+    }
     let replaced = self.replaced
     self.install({
       ..self.state,
@@ -194,87 +244,104 @@ fn TextBuffer::install_snapshot(
     }
     return
   }
-  let (start, old_end, end) = self.snapshot_bounds(after)
-  let limit = self.filter.max_utf16_len.max(
-    before.text.length() - before.marked_len,
-  )
-  let pass = self.filter.admission(limit - start - (after.text.length() - end))
-  let ms = after.marked_start
-  let me = ms + after.marked_len
-  // Splitting the one pass at selection boundaries maps arbitrary carets
-  // through dropped characters, truncation and single-line normalization.
-  let cuts = [a, f, ms, me, end]
-  cuts.sort()
-  let out = StringBuilder()
-  let mut pos = start
-  let mut size = start
-  let mut anchor = a
-  let mut focus = f
-  let mut mark = -1
-  let mut marked = ""
-  for cut in cuts {
-    if cut <= pos || cut > end {
-      continue
-    }
-    let composing = pos >= ms && pos < me
-    // A selection boundary inside CRLF must not turn one break into two.
-    let skip_lf = pos > start &&
-      pos != ms &&
-      pos != me &&
-      after.text[pos - 1] == 13 &&
-      after.text[pos] == 10
-    let piece = @engine.sanitize_single_line(
-      after.text.unsafe_substring(
-        start=if skip_lf { pos + 1 } else { pos },
-        end=cut,
-      ),
-    )
-    if composing {
-      if pos == ms {
-        mark = size
-      }
-      marked = marked + piece
-      size += piece.length()
-    } else {
-      let kept = pass.take(piece)
-      out.write_string(kept)
-      size += kept.length()
-    }
-    if a >= cut {
-      anchor = size + (a - cut)
-    }
-    if f >= cut {
-      focus = size + (f - cut)
-    }
-    pos = cut
-  }
-  self.rejected += pass.rejected
-  let kept = out.to_string()
-  if before.marked_len == 0 &&
-    after.marked_len == 0 &&
-    start < end &&
-    kept.is_empty() {
-    // A wholly refused insertion leaves the original selection intact.
+  let raw = after.text.unsafe_substring(start~, end=inserted_end)
+  let mark = after.marked_len > 0
+  if a == inserted_end && a == f && !mark {
+    self.commit_range(raw, start, end - start) |> ignore
     return
   }
-  let base = @engine.TextEditState::new(
-    text=after.text.unsafe_substring(start=0, end=start) +
-      kept +
-      after.text.unsafe_substring(start=end, end=after.text.length()),
-  )
-  let next = if mark >= 0 {
-    base.apply_set_marked_text(mark, 0, 0, 0, marked, [])
-  } else {
-    if before.marked_len > 0 {
-      self.commits += 1
+  // A snapshot may put the caret anywhere, including outside a composition.
+  // Use the buffer's plan and install the requested selection with the text.
+  let typed = @engine.sanitize_single_line(raw)
+  let offered = self.plan(start, end, typed, mark)
+  let ms = before.marked_start
+  let me = ms + before.marked_len
+  // As in TextBuffer::edit, a refused replacement removes only the
+  // overlap with the old composition, preserving any committed selection.
+  let (lo, hi) = if !mark &&
+    !typed.is_empty() &&
+    offered.kept.is_empty() &&
+    !offered.cut {
+    if before.marked_len == 0 {
+      self.rejected += offered.rejected
+      return
     }
-    base
+    let left = start.max(ms)
+    let right = end.min(me)
+    if left < right {
+      (left, right)
+    } else {
+      (start, start)
+    }
+  } else {
+    (start, end)
+  }
+  let plan = if lo == start && hi == end {
+    offered
+  } else {
+    self.plan(lo, hi, typed, false)
+  }
+  let base = @engine.TextEditState::new(text=plan.text)
+  let next = if mark {
+    base.apply_set_marked_text(plan.at, 0, 0, 0, plan.kept, [])
+  } else {
+    base.apply_insert_text(plan.at, 0, plan.kept)
+  }
+  let retained_end = plan.at + plan.kept.length()
+  fn project(pos : Int32) -> Int32 {
+    // Only the pieces of the previous composition outside the replacement
+    // can have shrunk on either side. All intervening committed text is fixed.
+    if pos < start {
+      if plan.at == lo {
+        return pos
+      }
+      let stop = me.min(lo)
+      return snapshot_position(
+        pos,
+        before.text,
+        ms,
+        stop,
+        next.text,
+        ms,
+        stop - (lo - plan.at),
+      )
+    }
+    if pos > inserted_end {
+      let old = end + (pos - inserted_end)
+      if before.text.length() - hi == next.text.length() - retained_end {
+        return retained_end + (old - hi)
+      }
+      let from = ms.max(hi)
+      let tail = before.text.length() - me
+      return snapshot_position(
+        old,
+        before.text,
+        from,
+        me,
+        next.text,
+        retained_end + (from - hi),
+        next.text.length() - tail,
+      )
+    }
+    snapshot_position(
+      pos,
+      after.text,
+      start,
+      inserted_end,
+      next.text,
+      plan.at,
+      retained_end,
+    )
   }
   let replaced = if before.marked_len > 0 {
     self.replaced
   } else {
-    Some((start, old_end))
+    Some((start, end))
   }
-  self.install({ ..next, anchor, focus, }) |> ignore
+  self.rejected += plan.rejected
+  if before.marked_len > 0 && !mark {
+    self.commits += 1
+  }
+  self.install({ ..next, anchor: project(a), focus: project(f), }) |> ignore
   self.replaced = replaced
 }

@@ -1138,6 +1138,7 @@ pub fn SceneDriver::titlebar_insets(Self) -> TitlebarInsets
 pub fn SceneDriver::toggle_maximize_window(Self) -> Bool
 pub fn SceneDriver::tooltip(Self, Scope, UInt64, UInt64, (Scope, NodeHandle) -> Unit, placement? : @engine.Placement, gap_pt? : Float) -> Bool
 pub fn SceneDriver::touch_axes(Self, Float, Float) -> Int32
+pub fn SceneDriver::touch_target(Self, Float, Float) -> TouchTarget
 pub fn SceneDriver::track_drag_bounds(Self, NodeHandle) -> () -> @nativebit.Rect?
 pub fn SceneDriver::track_peer_drag(Self, (Int32, UInt32, Float, Float) -> Unit) -> Bool
 pub fn SceneDriver::track_virtual_list(Self, VirtualListHandle, cursor? : Signal[Int32]) -> Unit
@@ -1451,6 +1452,13 @@ pub(all) struct TitlebarInsets {
   height : Float
   safe_left : Float
   safe_right : Float
+}
+
+#derive(Eq, @debug.Debug)
+pub struct TouchTarget {
+  axes : Int32
+  defer_press : Bool
+  // private fields
 }
 
 #derive(Eq, @debug.Debug)

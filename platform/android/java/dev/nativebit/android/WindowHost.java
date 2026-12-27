@@ -88,6 +88,7 @@ public final class WindowHost {
         final Face face;
         final Geometry geometry;
         volatile boolean revoked;
+        volatile boolean inputBlocked;
 
         Lease(long generation, Face face, Geometry geometry) {
             this.generation = generation;
@@ -312,7 +313,7 @@ public final class WindowHost {
     }
 
     public boolean acceptsInput(long id) {
-        return current(id) && input && focused;
+        return current(id) && input && focused && !lease.inputBlocked;
     }
 
     public void focus(long id, boolean value) {
@@ -331,7 +332,8 @@ public final class WindowHost {
     }
 
     public boolean touch(long id, TouchSession.Sample sample) {
-        if (!current(id) || !input || !(runtime instanceof TouchRuntime sink)) return false;
+        Lease active = lease;
+        if (!current(id) || !input || active.inputBlocked || !(runtime instanceof TouchRuntime sink)) return false;
         // In split screen a new press may itself be what gives us focus.
         if (!stream && sample.action() != TouchSession.Action.DOWN) return false;
         // A stalled worker must not accumulate an unbounded MotionEvent history.
@@ -352,7 +354,7 @@ public final class WindowHost {
         queued.incrementAndGet();
         dispatch(() -> {
             queued.decrementAndGet();
-            if (ticket == inputEpoch) sink.touch(sample);
+            if (ticket == inputEpoch && !active.inputBlocked) sink.touch(sample);
         });
         requestFrame(id);
         return true;
@@ -405,6 +407,7 @@ public final class WindowHost {
                         case REBUILD -> Status.REBUILD;
                         case FATAL -> Status.FATAL;
                     };
+                    if (status == Status.REBUILD || status == Status.FATAL) active.inputBlocked = true;
                     loop.main(() -> complete(active, new Result(status, -1), expose, null));
                     return;
                 }
@@ -418,6 +421,9 @@ public final class WindowHost {
                 submit.open = false;
             }
             Result checked = submit.checked(result);
+            // Queued input can run before main receives this completion.
+            if (checked.status == Status.REBUILD || checked.status == Status.FATAL
+                    || checked.status == Status.DEVICE_LOST) active.inputBlocked = true;
             if (checked.status == Status.ACCEPTED && active.face.target instanceof ChildTarget child
                     && child.needsRecheck() && (checked.waitMs < 0 || checked.waitMs > 16)) {
                 loop.main(() -> complete(active, new Result(Status.ACCEPTED, 16), expose, null));
@@ -478,7 +484,10 @@ public final class WindowHost {
                 fail(error == null ? "Window submission failed" : "Window submission failed: " + error);
                 return;
             }
-            case ACCEPTED -> input = true;
+            case ACCEPTED -> {
+                active.inputBlocked = false;
+                input = true;
+            }
             case RETRY, DEFERRED, REBUILD, NO_WORK -> {
                 if (result.status == Status.REBUILD) {
                     input = false;

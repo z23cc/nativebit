@@ -316,6 +316,61 @@ pub fn SceneDriver::track_window_bounds(
 }
 
 ///|
+/// Identity of the displayed content that would receive a touch. A reused row
+/// can retain its node ID while changing the record its action would affect.
+#derive(Eq, Debug)
+pub struct TouchTarget {
+  axes : Int32
+  defer_press : Bool
+  priv top : @engine.StableId
+  priv action : @engine.StableId
+  priv action_key : UInt64?
+  priv drag : @engine.StableId
+  priv record : UInt64?
+}
+
+///|
+pub fn SceneDriver::touch_target(
+  self : SceneDriver,
+  x : Float,
+  y : Float,
+) -> TouchTarget {
+  let top = self.hit_accepted(x, y, false)
+  let action = self.hit_accepted(x, y, true)
+  let action_key = match self.publish {
+    Some(p) if action.is_present() => (p.key)(action)
+    _ => None
+  }
+  let field = top.is_present() && self.field_claims(self.focus_target(top))
+  if self.drag_hook is Some(hook) &&
+    (hook.start)(x, y, 0UL, 0U) is Some(s) &&
+    hook.handlers.get(pack_id(s.id)) is Some((_, axes)) {
+    return {
+      axes,
+      defer_press: true,
+      top,
+      action,
+      action_key,
+      drag: s.id,
+      record: s.record,
+    }
+  }
+  {
+    axes: 0,
+    defer_press: field || self.ime_owner_id() is Some(_),
+    top,
+    action,
+    action_key,
+    drag: @engine.StableId::invalid(),
+    record: if top.is_present() {
+      self.record_around(top)
+    } else {
+      None
+    },
+  }
+}
+
+///|
 /// The touch axes of the innermost eligible drag at the press point, in
 /// window coordinates (bit 0 horizontal, bit 1 vertical). No press is sent.
 pub fn SceneDriver::touch_axes(

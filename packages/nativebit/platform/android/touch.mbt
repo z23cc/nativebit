@@ -4,7 +4,8 @@ priv struct HeldTouch {
   ns : UInt64
   x : Float
   y : Float
-  target : @engine.StableId
+  target : @signal.TouchTarget
+  mut invalid : Bool
 }
 
 ///|
@@ -39,20 +40,12 @@ pub fn Window::touch(
         2 => Up
         _ => Cancel
       }
-      let scene = driver.scene()
       if phase is Down {
-        let axes = driver.touch_axes(x, y)
-        let target = scene.hit_test_accepted_ext(x, y)
-        let editable = target.is_present() &&
-          (
-            scene.control_flags_of(target) &
-            (@engine.ctrl_editable_text | @engine.ctrl_text_input)
-          ) !=
-          0U
+        let target = driver.touch_target(x, y)
         // Cancel cannot undo an editor focus change or a widget's drag callback.
-        if axes != 0 || editable || driver.ime_owner_id() is Some(_) {
-          self.held = Some({ seq, ns, x, y, target, })
-          return axes
+        if target.defer_press {
+          self.held = Some({ seq, ns, x, y, target, invalid: false, })
+          return target.axes
         }
       } else if self.held is Some(press) {
         guard seq == press.seq else { return 0 }
@@ -60,7 +53,9 @@ pub fn Window::touch(
           self.held = None
           return 0
         }
-        if scene.hit_test_accepted_ext(press.x, press.y) != press.target {
+        if press.invalid ||
+          driver.touch_target(press.x, press.y) != press.target {
+          press.invalid = true
           if phase is Up {
             self.held = None
           }

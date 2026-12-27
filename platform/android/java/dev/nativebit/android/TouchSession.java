@@ -101,6 +101,8 @@ public final class TouchSession {
             int axis = Math.abs(x - startX) > Math.abs(y - startY) ? 1 : 2;
             if ((axes & axis) != 0) {
                 state = State.DRAG;
+                // A swipe row claims its press on Move, even when only the lift crossed slop.
+                if (s.action == Action.UP) pointer(Kind.MOVE, s.ns);
             } else {
                 if (state == State.PRESS) pointer(Kind.CANCEL, s.ns);
                 state = State.SCROLL;

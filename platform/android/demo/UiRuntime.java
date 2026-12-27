@@ -30,10 +30,11 @@ public final class UiRuntime implements WindowHost.AxRuntime {
 
     private native int action(AndroidText text, int id, int epoch, int revision, long packedId, int kind);
 
-    public void axAction(int revision, long packedId, int kind) {
+    public boolean axAction(int revision, long packedId, int kind) {
         int result = action(text, id, text.epoch(), revision, packedId, kind);
         if (result == 0) observe();
         else Log.w(TAG, "AX action refused");
+        return result == 0;
     }
 
     private final ImeState ime = new ImeState();

@@ -64,6 +64,7 @@ pub fn[T : @engine.TextLayoutPort] SignalHost::step(Self, T) -> Int32
 pub fn[T : @engine.TextLayoutPort] SignalHost::step_paced(Self, T, generation~ : UInt32, frame_ns~ : UInt64) -> StepReport?
 pub fn[T : @engine.TextLayoutPort] SignalHost::step_report(Self, T) -> StepReport
 pub fn SignalHost::titlebar_insets(Self) -> (Float, Float)
+pub fn SignalHost::try_ax_action(Self, @host.AxAction, rev~ : UInt32) -> Bool
 pub fn SignalHost::unaccepted_submits(Self) -> Int32
 pub fn SignalHost::viewport_pt(Self) -> (Float, Float)
 pub fn SignalHost::viewport_seq(Self) -> UInt32

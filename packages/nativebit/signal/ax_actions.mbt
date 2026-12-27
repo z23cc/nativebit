@@ -289,6 +289,7 @@ pub fn SceneDriver::push_ax_action(
 /// `push_ax_action` for a node named the way an NBAX packet names it: by its
 /// `packed_id`, the engine's `(gen << 32) | idx`. This is what a native AX
 /// bridge hands back. A stale generation names no node.
+/// With immediate, reject busy input instead of acknowledging a queued action.
 pub fn SceneDriver::push_ax_action_packed(
   self : SceneDriver,
   kind : Int32,
@@ -297,7 +298,9 @@ pub fn SceneDriver::push_ax_action_packed(
   position? : Float,
   span? : (Int32, Int32),
   rev~ : UInt32 = 0U,
+  immediate~ : Bool = false,
 ) -> Bool {
+  guard !immediate || self.can_apply_now() else { return false }
   guard self.ax_offer(packed_id, rev, sets_value=kind == AX_SET_VALUE)
     is Some(offer) else {
     return false
@@ -313,7 +316,7 @@ pub fn SceneDriver::push_ax_action_packed(
     position,
     span,
   }
-  guard self.begin_consume(Ax(request)) else { return true }
+  guard self.begin_consume(Ax(request)) else { return !immediate }
   let result = self.apply_ax(request)
   self.end_consume()
   result

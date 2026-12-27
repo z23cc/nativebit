@@ -23,15 +23,7 @@ pub fn SceneDriver::apply_ime_snapshot(
   replace_start~ : Int32 = -1,
   replace_end~ : Int32 = -1,
 ) -> Bool {
-  guard self.pending_input.is_empty() &&
-    !self.consuming &&
-    !self.framing &&
-    !self.in_frame &&
-    !self.settling &&
-    !self.submitting &&
-    !self.graph.is_busy() else {
-    return false
-  }
+  guard self.can_apply_now() else { return false }
   guard before.session == after.session &&
     before.valid_snapshot() &&
     after.valid_snapshot() &&

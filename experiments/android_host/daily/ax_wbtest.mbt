@@ -56,3 +56,41 @@ test "daily publishes named editors and routes press and focus from accepted NBA
   assert_eq(focused.nodes[focused.focused_idx].packed_id, note.packed_id)
   assert_eq(host.close(), 0)
 }
+
+///|
+test "mobile AX bounds follow the accepted viewport inside system insets" {
+  let (app, host) = load().unwrap()
+  let text = @engine.DeterministicMetricsShaper::new()
+  let d = host.driver()
+  let scene = d.scene()
+  app.insets(width_px=800, 2, 0, 24, 0, 336)
+  assert_eq(host.mount(), 0)
+  let flush = () => host.flush(text, viewport_w=400, viewport_h=300, scale=2.0)
+  assert_true(flush() is Frame(Staged(Accepted)))
+  let viewport = scene.window_rect(app.ui.unwrap().viewport.id()).unwrap()
+  let field = scene.find_by_key(112UL)
+  let before = scene.window_rect(field).unwrap()
+  fn task(rev : UInt32, clipped : Bool) -> @nb.Rect raise {
+    let packet = d
+      .encode_ax_publish_packet_v7(rev, visible_bounds=clipped)
+      .unwrap()
+    let tree = @host.decode_nbax_v7(packet.bytes).unwrap()
+    guard tree.nodes.iter().find_first(n => n.label == "任务 1") is Some(node) else {
+      fail("missing task")
+    }
+    d.ax_published()
+    node.rect
+  }
+  assert_true(app.scroll(before.y - viewport.y + before.h - 10))
+  assert_true(flush() is Frame(Staged(Accepted)))
+  let part = task(1U, true)
+  assert_true((part.y - viewport.y).abs() < 0.01)
+  assert_true((part.h - 10).abs() < 0.01)
+  assert_true(app.scroll(14))
+  assert_true(flush() is Frame(Staged(Accepted)))
+  let full = task(2U, false)
+  assert_true(full.y + full.h > 12 && full.y + full.h < viewport.y)
+  let hidden = task(3U, true)
+  assert_true(hidden.h == 0 || hidden.w == 0)
+  assert_eq(host.close(), 0)
+}

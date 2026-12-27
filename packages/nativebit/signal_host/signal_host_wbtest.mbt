@@ -1285,3 +1285,28 @@ test "SignalHost paces AX publishes, republishes a dropped cache, and idles on a
   assert_true(ax_node_by(last_ax(win), n => n.label == "Saved") >= 0)
   assert_eq(host.close(), 0)
 }
+
+///|
+test "immediate AX actions confirm execution and never replay a busy request" {
+  let (mac, win, bundle, _, host) = ax_form_host()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_eq(mac.step(shaper), 0)
+  let tree = last_ax(win)
+  let save = tree.nodes[ax_node_by(tree, n => n.label == "Save")].packed_id
+  assert_false(mac.try_ax_action(Press(save), rev=0U))
+  assert_false(mac.try_ax_action(Press(save), rev=tree.rev + 1U))
+  assert_false(mac.try_ax_action(Press(save + (1UL << 32)), rev=tree.rev))
+  mac.handle_events([Signal(1U, win.now, WindowExposed)])
+  win.answer = Retry
+  retry_with_input(mac, win.during, shaper, () => {
+    assert_false(mac.try_ax_action(Press(save), rev=tree.rev))
+    assert_eq(host.driver().pending_input(), 0)
+  })
+  win.answer = Accepted
+  assert_eq(mac.step(shaper), 0)
+  assert_true(bundle.dispatched.is_empty())
+  assert_true(mac.try_ax_action(Press(save), rev=tree.rev))
+  mac.step(shaper) |> ignore
+  assert_eq(bundle.dispatched, ["save"])
+  assert_eq(host.close(), 0)
+}

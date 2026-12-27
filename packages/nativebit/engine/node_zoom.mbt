@@ -395,14 +395,28 @@ fn Scene::shown_accepted(
 ///|
 /// The box in the window of a node that the last accepted frame has no hit entry of: a clip cut it
 /// away, or its layer takes no input.
-fn Scene::unlisted_rect(self : Scene, id : StableId) -> @nb.Rect {
+fn Scene::unlisted_rect(
+  self : Scene,
+  id : StableId,
+  visible_bounds~ : Bool = false,
+) -> @nb.Rect {
   let n = if self.cold is Some({ springs: Some(st), .. }) &&
     st.accepted_extra.get(pack_stable_id(id)) is Some(n) {
     n
   } else {
-    self.shown_accepted(id, @nb.Rect::zero())
+    let vp = @nb.Rect::new(
+      0,
+      0,
+      self.accepted_viewport_w_pt,
+      self.accepted_viewport_h_pt,
+    )
+    self.shown_accepted(id, vp)
   }
-  n.window_rect()
+  if visible_bounds {
+    n.visible_rect().unwrap_or(@nb.Rect::zero())
+  } else {
+    n.window_rect()
+  }
 }
 
 ///|

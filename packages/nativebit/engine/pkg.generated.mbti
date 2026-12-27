@@ -1667,7 +1667,7 @@ pub fn Scene::clear_all_text_overlays(Self) -> Unit
 pub fn Scene::clear_dirty(Self, UInt32) -> Unit
 pub fn Scene::clear_hover_latch(Self) -> Unit
 pub fn Scene::clear_text_overlay(Self, StableId) -> Unit
-pub fn Scene::collect_ax_scene_nodes(Self) -> Array[AxSceneNode]
+pub fn Scene::collect_ax_scene_nodes(Self, visible_bounds? : Bool) -> Array[AxSceneNode]
 pub fn Scene::collect_var_vl_ids(Self) -> Array[StableId]
 pub fn Scene::collect_virtual_list_ids(Self) -> Array[StableId]
 pub fn Scene::completed_exit_layers(Self, exit_target? : (StableId) -> StableId?) -> Array[(StableId, Int32, Int32)]

@@ -1,4 +1,16 @@
 ///|
+/// Requests requiring an immediate result cannot fall back to queued input.
+fn SceneDriver::can_apply_now(self : SceneDriver) -> Bool {
+  self.pending_input.is_empty() &&
+  !self.consuming &&
+  !self.framing &&
+  !self.in_frame &&
+  !self.settling &&
+  !self.submitting &&
+  !self.graph.is_busy()
+}
+
+///|
 /// The single consumer of discrete input.
 ///
 /// Every discrete input (pointer, wheel, key, IME, paste, AX, dialog completion) either

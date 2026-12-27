@@ -602,7 +602,10 @@ fn ax_join_label(acc : String, piece : String) -> String {
 /// was accepted (a field edited by input that landed on accept, say): only an
 /// accepted tree is ever described. `lower` turns a role into the one the
 /// packet's version can carry.
-fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
+fn SceneDriver::ax_records(
+  self : SceneDriver,
+  visible_bounds~ : Bool = false,
+) -> (Array[AxRec], Int32, Bool)? {
   let scene = self.scene
   guard scene.accepted_frame_id() > 0U &&
     !scene.is_mutated_since_accept() &&
@@ -610,7 +613,7 @@ fn SceneDriver::ax_records(self : SceneDriver) -> (Array[AxRec], Int32, Bool)? {
     self.pending_input.is_empty() else {
     return None
   }
-  let raw = scene.collect_ax_scene_nodes()
+  let raw = scene.collect_ax_scene_nodes(visible_bounds~)
   let m = raw.length()
   let fid = scene.focused_id()
   let focused_pk = if fid.is_present() { engine_pack(fid) } else { 0UL }
@@ -1168,8 +1171,9 @@ pub fn SceneDriver::encode_ax_publish_packet_v7(
   self : SceneDriver,
   rev : UInt32,
   baseline~ : Bool = false,
+  visible_bounds~ : Bool = false,
 ) -> @host.AxEncodedPacket? {
-  ax_publish_packet(self.encode_ax(rev, baseline~))
+  ax_publish_packet(self.encode_ax(rev, baseline~, visible_bounds~))
 }
 
 ///|
@@ -1192,9 +1196,11 @@ fn SceneDriver::encode_ax(
   self : SceneDriver,
   rev : UInt32,
   baseline~ : Bool = false,
+  visible_bounds~ : Bool = false,
   prepare? : (AxRec) -> Int32,
 ) -> (FixedArray[Byte], UInt32)? {
-  guard self.ax_records() is Some((nodes, focused_idx, tree_truncated)) else {
+  guard self.ax_records(visible_bounds~)
+    is Some((nodes, focused_idx, tree_truncated)) else {
     return None
   }
   let n = nodes.length()

@@ -954,7 +954,7 @@ pub fn SceneDriver::drop_path(Self, Float, Float) -> Array[@engine.StableId]
 pub fn SceneDriver::effect_runs_in_frame(Self) -> Int32
 pub fn SceneDriver::enable_virtual_text(Self) -> Unit
 pub fn SceneDriver::encode_ax_packet_v7(Self, UInt32) -> FixedArray[Byte]?
-pub fn SceneDriver::encode_ax_publish_packet_v7(Self, UInt32, baseline? : Bool) -> @host.AxEncodedPacket?
+pub fn SceneDriver::encode_ax_publish_packet_v7(Self, UInt32, baseline? : Bool, visible_bounds? : Bool) -> @host.AxEncodedPacket?
 pub fn SceneDriver::encode_ax_text_v1(Self, UInt32, Bool, (UInt32, AxText) -> Bool) -> FixedArray[Byte]?
 pub fn SceneDriver::export_scope(Self, Scope) -> Scope?
 pub fn SceneDriver::expose_shortcuts(Self, NodeHandle, (UInt32) -> String) -> Bool
@@ -1045,7 +1045,7 @@ pub fn SceneDriver::push_alt_release(Self) -> Unit
 pub fn SceneDriver::push_app_input(Self, Scope, () -> Unit) -> Bool
 pub fn SceneDriver::push_appearance(Self, Bool) -> Unit
 pub fn SceneDriver::push_ax_action(Self, Int32, UInt64, value? : String, position? : Float, rev? : UInt32) -> Bool
-pub fn SceneDriver::push_ax_action_packed(Self, Int32, UInt64, value? : String, position? : Float, span? : (Int32, Int32), rev? : UInt32) -> Bool
+pub fn SceneDriver::push_ax_action_packed(Self, Int32, UInt64, value? : String, position? : Float, span? : (Int32, Int32), rev? : UInt32, immediate? : Bool) -> Bool
 pub fn SceneDriver::push_clip_data(Self, UInt32, ClipData) -> Unit
 pub fn SceneDriver::push_dialog_completed(Self, UInt64, @host.DialogResult) -> Bool
 pub fn SceneDriver::push_file_drag(Self, Float, Float, String, paths? : Array[String]) -> Bool

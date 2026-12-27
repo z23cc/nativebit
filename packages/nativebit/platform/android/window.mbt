@@ -125,6 +125,18 @@ extern "C" fn send_ax(
 ) -> Int32 = "nb_ui_publish_ax"
 
 ///|
+impl @signal_host.SignalWindowPort for Port with fn encode_ax(
+  _,
+  driver,
+  rev,
+  baseline,
+) {
+  driver
+  .encode_ax_publish_packet_v7(rev, baseline~, visible_bounds=true)
+  .map(p => p.bytes)
+}
+
+///|
 impl @signal_host.SignalWindowPort for Port with fn publish_ax(_, bytes, rev) {
   send_ax(bytes, bytes.length(), rev) == 1
 }
@@ -205,21 +217,16 @@ pub fn Window::ax_action(
     kind <= 3 else {
     return 1
   }
-  self.host.process({
-    items: [
-      AxAction(
-        self.port.id,
-        if kind == 1 {
-          Press(packed)
-        } else {
-          Focus(packed)
-        },
-        rev~,
-      ),
-    ],
-    max_barrier_serial: 0UL,
-  })
-  |> ignore
+  guard self.host.try_ax_action(
+    if kind == 1 {
+      Press(packed)
+    } else {
+      Focus(packed)
+    },
+    rev~,
+  ) else {
+    return 1
+  }
   self.sync_editor(
     false,
     false,

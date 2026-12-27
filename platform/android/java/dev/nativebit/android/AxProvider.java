@@ -159,6 +159,15 @@ final class AxProvider extends AccessibilityNodeProvider implements WindowHost.A
         view.getParent().requestSendAccessibilityEvent(view, event);
     }
 
+    @Override public void clicked(long packedId) {
+        for (Item item : items.values()) {
+            if (item.node().id() == packedId) {
+                send(item.id(), TYPE_VIEW_CLICKED);
+                return;
+            }
+        }
+    }
+
     private void setFocus(int id) {
         if (focused == id) return;
         int old = focused;

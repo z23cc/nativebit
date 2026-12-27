@@ -54,11 +54,12 @@ public final class WindowHost {
 
     interface AxRuntime extends EditorRuntime {
         void accessibility(Consumer<AxSnapshot> receiver);
-        void axAction(int revision, long packedId, int kind);
+        boolean axAction(int revision, long packedId, int kind);
     }
 
     interface AxClient {
         void update(AxSnapshot snapshot, Geometry geometry);
+        void clicked(long packedId);
         void clear();
     }
 
@@ -100,6 +101,7 @@ public final class WindowHost {
         Lease active = lease;
         Object token = axToken;
         if (!current(id) || !input || active.inputBlocked || token == null
+                || (kind != 1 && (!focused || !connected))
                 || revision <= 0 || revision > 0x3fffffff || packedId == 0
                 || kind < 1 || kind > 3 || queued.get() >= INPUT_LIMIT) return false;
         long ticket = inputEpoch;
@@ -108,7 +110,12 @@ public final class WindowHost {
         dispatch(() -> {
             queued.decrementAndGet();
             if (ticket == inputEpoch && token == axToken && !active.revoked && !active.inputBlocked) {
-                ((AxRuntime) runtime).axAction(revision, packedId, kind);
+                boolean applied = ((AxRuntime) runtime).axAction(revision, packedId, kind);
+                if (applied && kind != 2) loop.main(() -> {
+                    if (current(id) && token == axToken && ticket == inputEpoch
+                            && active == lease && !active.revoked && !active.inputBlocked)
+                        axClient.clicked(packedId);
+                });
             }
         });
         requestFrame(id);

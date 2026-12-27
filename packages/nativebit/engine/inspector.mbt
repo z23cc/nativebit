@@ -429,6 +429,7 @@ fn Scene::collect_ax_scene_nodes_walk(
   accepted_inert_floor : Int32,
   hit_by_pk : Map[UInt64, AcceptedHitEntry],
   out : Array[AxSceneNode],
+  visible_bounds : Bool,
 ) -> Unit {
   if slot < 0 || slot >= self.alive.length() || !self.alive[slot] {
     return
@@ -439,8 +440,10 @@ fn Scene::collect_ax_scene_nodes_walk(
   let exiting = has_stack && li >= 0 && self.is_layer_idx_exiting(li)
   let inert = has_stack && li >= 0 && li < accepted_inert_floor
   let presented_rect = match hit_by_pk.get(pk) {
+    Some(e) if visible_bounds =>
+      e.shown().visible_rect().unwrap_or(@nb.Rect::zero())
     Some(e) => e.shown().window_rect()
-    None => self.unlisted_rect(id)
+    None => self.unlisted_rect(id, visible_bounds~)
   }
   let kind = self.kinds[slot]
   let text = if kind is Text { self.texts[slot] } else { "" }
@@ -462,7 +465,7 @@ fn Scene::collect_ax_scene_nodes_walk(
   let mut c = self.first_child[slot]
   while c >= 0 {
     self.collect_ax_scene_nodes_walk(
-      c, my_idx, has_stack, accepted_inert_floor, hit_by_pk, out,
+      c, my_idx, has_stack, accepted_inert_floor, hit_by_pk, out, visible_bounds,
     )
     c = self.next_sibling[c]
   }
@@ -471,7 +474,11 @@ fn Scene::collect_ax_scene_nodes_walk(
 ///|
 /// Read-only accepted DFS snapshot of scene nodes for `element/` AX tree building.
 /// Never mutates `Scene` and never allocates `SceneColdState`.
-pub fn Scene::collect_ax_scene_nodes(self : Scene) -> Array[AxSceneNode] {
+/// With visible_bounds, intersect boxes with the accepted frame’s ancestor clips.
+pub fn Scene::collect_ax_scene_nodes(
+  self : Scene,
+  visible_bounds~ : Bool = false,
+) -> Array[AxSceneNode] {
   let hit_by_pk : Map[UInt64, AcceptedHitEntry] = Map([])
   for e in self.accepted_hits {
     hit_by_pk[pack_stable_id(e.id)] = e
@@ -491,6 +498,7 @@ pub fn Scene::collect_ax_scene_nodes(self : Scene) -> Array[AxSceneNode] {
       accepted_inert_floor,
       hit_by_pk,
       out,
+      visible_bounds,
     )
   }
   out

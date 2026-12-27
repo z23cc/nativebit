@@ -888,24 +888,54 @@ fn SignalHost::apply_item(self : SignalHost, item : @host.DispatchItem) -> Unit 
       d.invoke_app(() => run(wid, rev, item_id))
     }
     Command(_) => ()
-    AxAction(_, action, rev~) => {
-      self.refused = false
-      match action {
-        Press(pk) => d.push_ax_action_packed(1, pk, rev~) |> ignore
-        Focus(pk) => d.push_ax_action_packed(2, pk, rev~) |> ignore
-        SetValue(pk, value) =>
-          d.push_ax_action_packed(3, pk, rev~, value~) |> ignore
-        Expand(pk) => d.push_ax_action_packed(4, pk, rev~) |> ignore
-        Collapse(pk) => d.push_ax_action_packed(5, pk, rev~) |> ignore
-        Increment(pk) => d.push_ax_action_packed(6, pk, rev~) |> ignore
-        Decrement(pk) => d.push_ax_action_packed(7, pk, rev~) |> ignore
-        SetRange(pk, position) =>
-          d.push_ax_action_packed(8, pk, rev~, position~) |> ignore
-        TextRange(pk, kind, a, b) =>
-          d.push_ax_action_packed(kind, pk, rev~, span=(a, b)) |> ignore
-      }
-    }
+    AxAction(_, action, rev~) =>
+      self.dispatch_ax(action, rev, immediate=false) |> ignore
   }
+}
+
+///|
+fn SignalHost::dispatch_ax(
+  self : SignalHost,
+  action : @host.AxAction,
+  rev : UInt32,
+  immediate~ : Bool,
+) -> Bool {
+  let d = self.host.driver()
+  self.refused = false
+  match action {
+    Press(pk) => d.push_ax_action_packed(1, pk, rev~, immediate~)
+    Focus(pk) => d.push_ax_action_packed(2, pk, rev~, immediate~)
+    SetValue(pk, value) =>
+      d.push_ax_action_packed(3, pk, rev~, value~, immediate~)
+    Expand(pk) => d.push_ax_action_packed(4, pk, rev~, immediate~)
+    Collapse(pk) => d.push_ax_action_packed(5, pk, rev~, immediate~)
+    Increment(pk) => d.push_ax_action_packed(6, pk, rev~, immediate~)
+    Decrement(pk) => d.push_ax_action_packed(7, pk, rev~, immediate~)
+    SetRange(pk, position) =>
+      d.push_ax_action_packed(8, pk, rev~, position~, immediate~)
+    TextRange(pk, kind, a, b) =>
+      d.push_ax_action_packed(kind, pk, rev~, span=(a, b), immediate~)
+  }
+}
+
+///|
+/// Dispatch a single AX request between turns. A busy or stale action must
+/// never produce a platform click confirmation or run later.
+pub fn SignalHost::try_ax_action(
+  self : SignalHost,
+  action : @host.AxAction,
+  rev~ : UInt32,
+) -> Bool {
+  guard rev != 0U && !self.exit_requested && self.pending.is_empty() else {
+    return false
+  }
+  let prior_stage = @signal.turn_stage(Input)
+  defer @signal.turn_stage(prior_stage) |> ignore
+  let applied = self.dispatch_ax(action, rev, immediate=true)
+  if applied {
+    self.finish_dispatch()
+  }
+  applied
 }
 
 ///|
@@ -1144,12 +1174,17 @@ pub fn SignalHost::process(
     self.pending.push(Item(item))
   }
   self.drain_pending()
+  self.finish_dispatch()
+  batch.max_barrier_serial
+}
+
+///|
+fn SignalHost::finish_dispatch(self : SignalHost) -> Unit {
   if !self.exit_requested {
     self.host.driver().flush_commands() |> ignore
   }
   self.sync_file_drop()
   self.drain_context_menu()
-  batch.max_barrier_serial
 }
 
 ///|

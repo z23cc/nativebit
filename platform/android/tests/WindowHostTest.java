@@ -926,11 +926,17 @@ public final class WindowHostTest {
             clears++;
             published = null;
         }
-        public void axAction(int revision, long packedId, int kind) {
+        final Queue<Long> clicked = new ArrayDeque<>();
+        boolean apply = true;
+
+        public void clicked(long packedId) { clicked.add(packedId); }
+
+        public boolean axAction(int revision, long packedId, int kind) {
             check(revision == TREE.rev() && packedId == (kind == 1 ? BUTTON : FIELD),
                     "AX action lost its revision or packed ID");
             actions++;
             events.add("ax" + kind);
+            return apply;
         }
         boolean press(long id) { return host.axAction(id, TREE.rev(), BUTTON, 1); }
     }
@@ -952,6 +958,13 @@ public final class WindowHostTest {
         p.frame();
         check(receiver == p.receiver && p.publications == 2 && p.clears == clears,
                 "Focus loss interrupted AX publication");
+        check(!p.host.axAction(p.binding, TREE.rev(), FIELD, 3)
+                && !p.host.axAction(p.binding, TREE.rev(), FIELD, 2),
+                "Disconnected editor accepted an AX keyboard or focus request");
+        p.host.focus(p.binding, true);
+        check(p.host.axAction(p.binding, TREE.rev(), FIELD, 3), "Editor did not reconnect");
+        p.loop.drain();
+        check(p.clicked.size() == 1 && p.clicked.remove() == FIELD, "Reconnected click lost");
         p.host.pause(p.binding);
         check(p.published == null && p.clears == clears + 1 && !p.press(p.binding),
                 "Hidden window retained AX targets");
@@ -989,7 +1002,7 @@ public final class WindowHostTest {
             }
         }
         p.loop.drain();
-        check(p.publications == 1 && p.actions == 0, "Stale AX work survived " + change);
+        check(p.publications == 1 && p.actions == 0 && p.clicked.isEmpty(), "Stale AX work survived " + change);
         p.frame();
         Geometry expected = change == AxChange.GEOMETRY ? KEYBOARD : SCREEN;
         check(p.publications == 2 && expected.equals(p.published), "Missing tree after " + change);
@@ -1012,8 +1025,14 @@ public final class WindowHostTest {
         check(p.actions == 0 && p.batch == null, "AX bypassed the worker or left an open batch");
         p.loop.drain();
         p.expect("edit1", "ax1", "ax2", "ax3");
+        check(p.clicked.size() == 2 && p.clicked.remove() == BUTTON && p.clicked.remove() == FIELD,
+                "Expected one confirmation per click, none for focus");
         check(p.actions == 3 && p.disconnects == 0, "AX duplicated an action or detached IME");
         p.expectUpdate(1, FIRST);
+        p.apply = false;
+        check(p.press(id), "Failed to queue rejected action");
+        p.loop.drain();
+        check(p.clicked.isEmpty(), "Refused action emitted click");
     }
 
     private static void rebuildDuringAx() {

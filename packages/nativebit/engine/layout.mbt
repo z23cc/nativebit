@@ -42,6 +42,12 @@ fn min_f(a : Float, b : Float) -> Float {
 }
 
 ///|
+/// Keep the array bounds check in one place across the layout passes on wasm-gc.
+fn Scene::layout_at(self : Scene, slot : Int32) -> LayoutStyle {
+  self.layouts[slot]
+}
+
+///|
 /// Compute border-box inner insets `(pl, pr, pt, pb, pad_h, pad_v)` identically for both
 /// `measure_node` and `layout_box` so floating-point associativity matches bit-for-bit.
 fn box_edges(st : LayoutStyle) -> (Float, Float, Float, Float, Float, Float) {
@@ -468,7 +474,7 @@ fn[T : TextLayoutPort] Scene::measure_node(
   }
   self.measure_misses = self.measure_misses + 1
 
-  let st = self.layouts[slot]
+  let st = self.layout_at(slot)
   let (_, _, _, _, pad_h, pad_v) = box_edges(st)
 
   let requested = resolve_dim(st.w(), pct_w)
@@ -531,7 +537,7 @@ fn[T : TextLayoutPort] Scene::measure_node(
           !(ratio > 0 && clamped_eh is Some(_)) &&
           !(forced_w >= 0 &&
           parent >= 0 &&
-          self.layouts[parent].grid.tracks is Some(_)) {
+          self.layout_at(parent).grid.tracks is Some(_)) {
           -1
         } else {
           inner_avail_w
@@ -748,7 +754,7 @@ fn[T : TextLayoutPort] Scene::layout_box(
   cache.floating = None
   let before = self.layout_computed + self.layout_reused
   self.layout_computed += 1UL
-  let st = self.layouts[slot]
+  let st = self.layout_at(slot)
   let (_, pr, _, pb, pad_h, pad_v) = box_edges(st)
   let inner_w = max_f(0.0, w - pad_h)
   let inner_h = max_f(0.0, h - pad_v)
@@ -790,7 +796,7 @@ fn[T : TextLayoutPort] Scene::layout_box(
     let parent = self.parents[slot]
     let child_pct_w : Float = if resolve_dim(st.w(), pct_w) is None &&
       !(st.grid.aspect > 0 && resolve_dim(st.h(), pct_h) is Some(_)) &&
-      !(parent >= 0 && self.layouts[parent].grid.tracks is Some(_)) {
+      !(parent >= 0 && self.layout_at(parent).grid.tracks is Some(_)) {
       -1.0
     } else {
       inner_w
@@ -909,7 +915,7 @@ fn[T : TextLayoutPort] Scene::flex_layout(
   auto_h : Bool,
   shaper : T,
 ) -> (Float, Float) {
-  let st = self.layouts[slot]
+  let st = self.layout_at(slot)
   let is_row = st.direction is Row
   let inner_main = if is_row { inner_w } else { inner_h }
   let inner_cross = if is_row { inner_h } else { inner_w }
@@ -918,7 +924,7 @@ fn[T : TextLayoutPort] Scene::flex_layout(
   let wrap = (is_row || st.grid.column_wrap) && st.flex_wrap && inner_main >= 0
   let children : Array[Int32] = []
   for c = self.first_child[slot]; c >= 0; c = self.next_sibling[c] {
-    if self.layouts[c].grid.absolute is Some(a) {
+    if self.layout_at(c).grid.absolute is Some(a) {
       if place {
         self.measure_cache[slot].floating = Some(a)
       }
@@ -932,7 +938,7 @@ fn[T : TextLayoutPort] Scene::flex_layout(
   let main_margin = FixedArray::make(n, 0.0F)
   let cross_margin = FixedArray::make(n, 0.0F)
   for i, ch in children {
-    let cst = self.layouts[ch]
+    let cst = self.layout_at(ch)
     let mh = @nb.sanitize_float(cst.margin_l) + @nb.sanitize_float(cst.margin_r)
     let mv = @nb.sanitize_float(cst.margin_t) + @nb.sanitize_float(cst.margin_b)
     let (cw, ct) = self.measure_node(
@@ -1021,7 +1027,7 @@ fn[T : TextLayoutPort] Scene::flex_layout(
         if wrap && end > start && next > inner_main + 0.015625F {
           break
         }
-        let cst = self.layouts[children[end]]
+        let cst = self.layout_at(children[end])
         resolved_main_sum = next
         line_cross = max_f(line_cross, final_cross[end] + cross_margin[end])
         grow += max_f(0, @nb.sanitize_float(cst.flex_grow))
@@ -1041,7 +1047,7 @@ fn[T : TextLayoutPort] Scene::flex_layout(
         line_cross = 0
         for i in start..<end {
           let ch = children[i]
-          let cst = self.layouts[ch]
+          let cst = self.layout_at(ch)
           let mut m = final_main[i]
           if free > 0 && grow > 0 {
             m += free * (max_f(0, @nb.sanitize_float(cst.flex_grow)) / grow)
@@ -1109,7 +1115,7 @@ fn[T : TextLayoutPort] Scene::flex_layout(
         let mut descent = 0.0F
         for i in start..<end {
           let child = children[i]
-          let cs = self.layouts[child]
+          let cs = self.layout_at(child)
           if cs.align_self is Auto {
             let b = if self.kinds[child] is Text {
               let (_, _, top, _, pad, _) = box_edges(cs)
@@ -1188,7 +1194,7 @@ fn[T : TextLayoutPort] Scene::flex_layout(
     let mut cursor_main = start_offset
     for i = start; i < end; i = i + 1 {
       let ch = children[i]
-      let cst = self.layouts[ch]
+      let cst = self.layout_at(ch)
       let ml = @nb.sanitize_float(cst.margin_l)
       let mr = @nb.sanitize_float(cst.margin_r)
       let mt = @nb.sanitize_float(cst.margin_t)

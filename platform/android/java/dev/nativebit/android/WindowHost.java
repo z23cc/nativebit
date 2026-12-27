@@ -53,6 +53,7 @@ public final class WindowHost {
     }
 
     interface Editor {
+        default void beforeTouch() {}
         void update(ImeState.Update update);
         void disconnect();
     }
@@ -392,6 +393,8 @@ public final class WindowHost {
         if (!current(id) || !input || active.inputBlocked || !(runtime instanceof TouchRuntime sink)) return false;
         // In split screen a new press may itself be what gives us focus.
         if (!stream && sample.action() != TouchSession.Action.DOWN) return false;
+        if (connected && (sample.action() == TouchSession.Action.DOWN
+                || sample.action() == TouchSession.Action.UP)) editor.beforeTouch();
         // A stalled worker must not accumulate an unbounded MotionEvent history.
         if (queued.get() >= 256) {
             if (!overloaded) {

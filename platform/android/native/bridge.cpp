@@ -9,7 +9,9 @@
 extern "C" {
 void moonbit_init();
 uint16_t *moonbit_make_string_raw(int32_t);
-int32_t nb_ui_edit(int32_t, uint32_t, uint16_t *, int32_t, int32_t, int32_t, int32_t);
+void moonbit_decref(void *);
+int32_t nb_ui_edit(int32_t, uint32_t, uint16_t *, int32_t, int32_t, int32_t, int32_t,
+                   int32_t, int32_t);
 int32_t nb_ui_create(int32_t);
 int32_t nb_ui_view(int32_t, int32_t, int32_t, float, int32_t, int32_t, int32_t, int32_t, uint32_t);
 int32_t nb_ui_event(int32_t, int32_t);
@@ -286,7 +288,7 @@ extern "C" void nb_ui_model(uint32_t session, const uint16_t *value, int length,
 
 extern "C" JNIEXPORT jint JNICALL Java_dev_nativebit_android_UiRuntime_applyEdit(
     JNIEnv *env, jobject owner, jobject text, jint id, jint epoch, jint session,
-    jstring value, jint start, jint end, jint from, jint to) {
+    jstring value, jint start, jint end, jint from, jint to, jint replaceStart, jint replaceEnd) {
   Call call{env, owner, text, id, epoch};
   if (active || !call.bind()) return 6;
   jsize length = env->GetStringLength(value);
@@ -297,7 +299,9 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_nativebit_android_UiRuntime_applyEdit
   std::copy_n(chars, length, copy);
   env->ReleaseStringChars(value, chars);
   active = &call;
-  int result = nb_ui_edit(id, uint32_t(session), copy, start, end, from, to);
+  int result = nb_ui_edit(id, uint32_t(session), copy, start, end, from, to, replaceStart, replaceEnd);
+  // The generated export borrows its string on both success and refusal.
+  moonbit_decref(copy);
   active = nullptr;
   return call.fault ? 6 : result;
 }

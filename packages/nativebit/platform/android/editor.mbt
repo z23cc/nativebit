@@ -53,11 +53,8 @@ pub fn Window::sync_editor(
     m.sel_start + m.sel_len,
     m.marked_start,
     m.marked_start + m.marked_len,
-    if show {
-      1
-    } else {
-      0
-    },
+    (if show { 1 } else { 0 }) +
+    (if accepted && driver.ime_caret_visible() { 2 } else { 0 }),
     left,
     top,
     height,
@@ -73,18 +70,25 @@ pub fn Window::edit(
   end : Int32,
   from : Int32,
   to : Int32,
+  replace_start : Int32,
+  replace_end : Int32,
 ) -> Int32 {
   let driver = self.host.host().driver()
   let applied = self.editor is Some(before) &&
-    driver.apply_ime_snapshot(before, {
-      active: true,
-      session,
-      text,
-      sel_start: start,
-      sel_len: end - start,
-      marked_start: from,
-      marked_len: to - from,
-    })
+    driver.apply_ime_snapshot(
+      before,
+      {
+        active: true,
+        session,
+        text,
+        sel_start: start,
+        sel_len: end - start,
+        marked_start: from,
+        marked_len: to - from,
+      },
+      replace_start~,
+      replace_end~,
+    )
   self.sync_editor(false, false, 0, 0)
   if applied {
     0

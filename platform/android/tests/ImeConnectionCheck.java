@@ -24,7 +24,10 @@ public final class ImeConnectionCheck {
         private int start = -1;
         private int end = -1;
 
-        @Override public void publish(ImeState.Model next) {
+        private java.util.List<ImeState.Change> edits;
+
+        @Override public void batch(ImeState.Model next, java.util.List<ImeState.Change> changes) {
+            edits = changes;
             publications++;
             latest = next;
         }
@@ -128,7 +131,23 @@ public final class ImeConnectionCheck {
         probe.expect(before + 1, model("AB", 1, -1, -1), "Closed connection");
     }
 
+    private static void ranges(View view) {
+        Probe probe = new Probe();
+        ImeConnection input = new ImeConnection(view, model("12", 2, -1, -1), probe);
+        check(input.replaceText(0, 2, "1x", 1, null), "Explicit replacement");
+        probe.expect(1, model("1x", 2, -1, -1), "Keep common prefix in replacement");
+        check(probe.edits.size() == 1 && probe.edits.get(0).start() == 0
+                && probe.edits.get(0).end() == 2, "Lost replacement bounds");
+        check(input.setComposingText("helo", 1), "Create composing word");
+        check(input.reconcileSelection(model("1xhelo", 4, 2, 6)), "Move inside composition");
+        check(probe.publications == 2 && probe.start == 4 && probe.end == 4, "Selection echoed");
+        check(input.sendKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_L)), "Insert in word");
+        probe.expect(3, model("1xhello", 5, -1, -1), "Keep composing word");
+        input.closeConnection();
+    }
+
     public static String run(View view) {
+        ranges(view);
         composition(view);
         deleteAroundComposition(view, false);
         deleteAroundComposition(view, true);

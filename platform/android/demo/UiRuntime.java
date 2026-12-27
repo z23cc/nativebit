@@ -20,14 +20,14 @@ public final class UiRuntime implements WindowHost.EditorRuntime {
     public ImeState ime() { return ime; }
 
     private native int applyEdit(AndroidText text, int id, int epoch, int session, String value,
-                                 int start, int end, int from, int to);
+                                 int start, int end, int from, int to, int replaceStart, int replaceEnd);
 
     private void model(int session, String value, int start, int end, int from, int to,
                        int keyboard, float x, float y, float height) {
         editor = session == 0 ? null : new ImeState.Model(session, value, start, end, from, to);
-        show = keyboard != 0;
+        show = (keyboard & 1) != 0;
         caret = height <= 0 ? null : new ImeState.Caret(frameGeneration,
-                x * density, y * density, (y + height) * density);
+                x * density, y * density, (y + height) * density, (keyboard & 2) != 0);
         if (show) Log.i(TAG, "editor session=" + session);
     }
 
@@ -38,9 +38,10 @@ public final class UiRuntime implements WindowHost.EditorRuntime {
     }
 
     public void edit(ImeState.Edit edit) {
-        ime.edit(edit, next -> {
+        ime.apply(edit, change -> {
+            var next = change.after();
             int result = applyEdit(text, id, text.epoch(), next.session(), next.text(),
-                    next.start(), next.end(), next.from(), next.to());
+                    next.start(), next.end(), next.from(), next.to(), change.start(), change.end());
             if (result != 0 && result != 1) throw new IllegalStateException("IME bridge failure");
             Log.i(TAG, "edit session=" + next.session() + " seq=" + edit.seq()
                     + " exact=" + next.equals(editor) + " marked=" + (next.from() >= 0));

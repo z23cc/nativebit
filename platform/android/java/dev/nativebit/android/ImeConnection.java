@@ -8,11 +8,14 @@ import android.view.View;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.TextAttribute;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.BooleanSupplier;
 
 /** Main-thread mirror. No IME query or edit waits for a render turn. */
 final class ImeConnection extends BaseInputConnection {
     interface Listener {
-        void publish(ImeState.Model next);
+        void batch(ImeState.Model next, List<ImeState.Change> changes);
         void selection(int start, int end, int from, int to);
         void done();
         default void anchor() {}
@@ -21,6 +24,8 @@ final class ImeConnection extends BaseInputConnection {
     private final Listener listener;
     private final Editable buffer;
     private ImeState.Model sent;
+    private final List<ImeState.Change> pending = new ArrayList<>();
+    private boolean mutating;
     private int depth;
     private boolean localRegion, closed, monitor;
 
@@ -49,8 +54,29 @@ final class ImeConnection extends BaseInputConnection {
         return depth != 0;
     }
 
-    private void flush() {
-        if (closed || depth != 0) return;
+    private boolean mutate(int start, int end, boolean relative, BooleanSupplier action) {
+        if (mutating) return action.getAsBoolean();
+        mutating = true;
+        try {
+            return action.getAsBoolean();
+        } finally {
+            mutating = false;
+            capture(start, end, relative);
+        }
+    }
+
+    private boolean replace(boolean insertion, BooleanSupplier action) {
+        int from = getComposingSpanStart(buffer), to = getComposingSpanEnd(buffer);
+        if (from < 0 || from >= to) {
+            from = sent.start();
+            to = sent.end();
+        } else insertion = false;
+        localRegion = false;
+        return mutate(from, to, insertion && from == to, action);
+    }
+
+    private void capture(int start, int end, boolean relative) {
+        if (closed || mutating) return;
         int a = Selection.getSelectionStart(buffer), b = Selection.getSelectionEnd(buffer);
         int from = getComposingSpanStart(buffer), to = getComposingSpanEnd(buffer);
         if (from >= to) from = to = -1;
@@ -59,10 +85,38 @@ final class ImeConnection extends BaseInputConnection {
         var next = new ImeState.Model(sent.session(), buffer.toString(), Math.min(a,b),
                 Math.max(a,b), localRegion ? -1 : from, localRegion ? -1 : to);
         if (!sent.equals(next)) {
+            // Repeated preedit updates in one batch replace the same run.
+            if (from >= 0 && start == sent.from() && end == sent.to() && !pending.isEmpty()) {
+                var last = pending.get(pending.size() - 1);
+                if (last.start() >= 0 && last.after().from() >= 0) {
+                    pending.remove(pending.size() - 1);
+                    start = last.start();
+                    end = last.end();
+                }
+            }
             sent = next;
-            listener.publish(next);
+            pending.add(new ImeState.Change(next, start, end, relative));
         }
-        if (!closed) listener.selection(a, b, from, to);
+        flush();
+    }
+
+    private void flush() {
+        if (closed || depth != 0 || mutating || pending.isEmpty()) return;
+        List<ImeState.Change> changes = List.copyOf(pending);
+        pending.clear();
+        listener.batch(sent, changes);
+        if (!closed) listener.selection(Selection.getSelectionStart(buffer), Selection.getSelectionEnd(buffer),
+                getComposingSpanStart(buffer), getComposingSpanEnd(buffer));
+    }
+
+    boolean reconcileSelection(ImeState.Model next) {
+        if (closed || next == null || !pending.isEmpty() || next.session() != sent.session()
+                || !next.text().equals(sent.text()) || next.from() != sent.from() || next.to() != sent.to())
+            return false;
+        sent = next;
+        Selection.setSelection(buffer, next.start(), next.end());
+        listener.selection(next.start(), next.end(), getComposingSpanStart(buffer), getComposingSpanEnd(buffer));
+        return true;
     }
 
     void drain() {
@@ -74,7 +128,14 @@ final class ImeConnection extends BaseInputConnection {
 
     @Override public void closeConnection() {
         if (closed) return;
+        drain();
+        invalidate();
+    }
+
+    void invalidate() {
+        if (closed) return;
         closed = true;
+        pending.clear();
         depth = 0;
         super.closeConnection();
     }
@@ -92,47 +153,48 @@ final class ImeConnection extends BaseInputConnection {
     @Override public boolean setSelection(int start, int end) {
         if (closed || start < 0 || end < 0 || start > buffer.length() || end > buffer.length()) return false;
         Selection.setSelection(buffer, start, end);
-        flush();
+        capture(-1, -1, false);
         return true;
     }
 
     @Override public boolean setComposingRegion(int start, int end) {
         if (closed) return false;
         localRegion = sent.from() < 0 || start != sent.from() || end != sent.to();
-        return super.setComposingRegion(start, end);
+        return mutate(-1, -1, false, () -> super.setComposingRegion(start, end));
     }
 
     @Override public boolean finishComposingText() {
         if (closed) return false;
         localRegion = false;
-        return super.finishComposingText();
+        return mutate(-1, -1, false, super::finishComposingText);
     }
 
     @Override public boolean commitText(CharSequence value, int cursor) {
         if (closed) return false;
-        localRegion = false;
-        return super.commitText(value, cursor);
+        return replace(cursor == 1 && value.length() > 0, () -> super.commitText(value, cursor));
     }
 
     @Override public boolean setComposingText(CharSequence value, int cursor) {
         if (closed) return false;
-        localRegion = false;
-        return super.setComposingText(value, cursor);
+        return replace(false, () -> super.setComposingText(value, cursor));
     }
 
     @Override public boolean replaceText(int start, int end, CharSequence value, int cursor, TextAttribute attr) {
         if (closed) return false;
         localRegion = false;
-        return super.replaceText(start, end, value, cursor, attr);
+        return mutate(Math.min(start, end), Math.max(start, end), false,
+                () -> super.replaceText(start, end, value, cursor, attr));
     }
 
     @Override public boolean deleteSurroundingText(int left, int right) {
         if (closed || left < 0 || right < 0) return false;
-        return super.deleteSurroundingText(Math.min(buffer.length(), left), Math.min(buffer.length(), right));
+        return mutate(-1, -1, false, () -> super.deleteSurroundingText(
+                Math.min(buffer.length(), left), Math.min(buffer.length(), right)));
     }
 
     @Override public boolean deleteSurroundingTextInCodePoints(int left, int right) {
-        return !closed && left >= 0 && right >= 0 && super.deleteSurroundingTextInCodePoints(left, right);
+        return !closed && left >= 0 && right >= 0 &&
+                mutate(-1, -1, false, () -> super.deleteSurroundingTextInCodePoints(left, right));
     }
 
     @Override public boolean performEditorAction(int action) {
@@ -154,11 +216,11 @@ final class ImeConnection extends BaseInputConnection {
             return false;
         if (key.getAction() != KeyEvent.ACTION_DOWN) return true;
         if (enter) return performEditorAction(EditorInfo.IME_ACTION_DONE);
-        if (!erase && !arrow) return commitText(new String(Character.toChars(ch)), 1);
 
         beginBatchEdit();
         try {
             finishComposingText();
+            if (!erase && !arrow) return commitText(new String(Character.toChars(ch)), 1);
             int a = Selection.getSelectionStart(buffer), b = Selection.getSelectionEnd(buffer);
             if (erase && a != b) return commitText("", 1);
             boolean left = code == KeyEvent.KEYCODE_DEL || code == KeyEvent.KEYCODE_DPAD_LEFT;
@@ -168,7 +230,10 @@ final class ImeConnection extends BaseInputConnection {
                 breaks.setText(buffer.toString());
                 pos = left ? breaks.preceding(pos) : breaks.following(pos);
             }
-            if (erase) buffer.delete(Math.min(pos,b), Math.max(pos,b));
+            if (erase) {
+                buffer.delete(Math.min(pos,b), Math.max(pos,b));
+                capture(Math.min(pos,b), Math.max(pos,b), false);
+            }
             else setSelection(pos, pos);
             return true;
         } finally {

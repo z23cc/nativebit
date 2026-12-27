@@ -2046,6 +2046,14 @@ fn SceneDriver::focused_overlay_edit(self : SceneDriver) -> TextCaret? {
 }
 
 ///|
+/// Whether clipping left a visible insertion marker in the accepted frame.
+pub fn SceneDriver::ime_caret_visible(self : SceneDriver) -> Bool {
+  self.accepted_caret is Some((session, caret)) &&
+  session == self.ime_session &&
+  caret.visible
+}
+
+///|
 /// The caret rectangle encoded in the last accepted frame for this IME session.
 pub fn SceneDriver::ime_caret_rect(self : SceneDriver) -> (Int32, @nb.Rect)? {
   guard self.accepted_caret is Some((session, caret)) &&

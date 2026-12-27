@@ -120,7 +120,9 @@ pub fn edit(
   end : Int32,
   from : Int32,
   to : Int32,
+  replace_start : Int32,
+  replace_end : Int32,
 ) -> Int32 {
   guard sessions.get(id) is Some(s) else { return 6 }
-  s.window.edit(session, text, start, end, from, to)
+  s.window.edit(session, text, start, end, from, to, replace_start, replace_end)
 }

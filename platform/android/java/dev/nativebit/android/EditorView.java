@@ -33,10 +33,14 @@ final class EditorView extends SurfaceView implements WindowHost.Editor, ImeConn
         ImeConnection old = connection;
         connection = null;
         if (old != null) {
-            if (drain) old.drain();
-            old.closeConnection();
+            if (drain) old.closeConnection();
+            else old.invalidate();
         }
         anchorRequested = false;
+    }
+
+    @Override public void beforeTouch() {
+        if (connection != null) connection.drain();
     }
 
     @Override public void disconnect() {
@@ -47,27 +51,29 @@ final class EditorView extends SurfaceView implements WindowHost.Editor, ImeConn
 
     @Override public void update(ImeState.Update update) {
         if (update.epoch() < epoch) return;
-        if (epoch != update.epoch()) {
-            boolean restart = model != null || update.model() != null;
-            close(false);
+        boolean reset = epoch != update.epoch();
+        if (reset) {
             epoch = update.epoch();
             confirmed = sent = update.seq();
+        } else {
+            confirmed = Math.max(confirmed, update.seq());
+        }
+        if (reset || (confirmed == sent && !java.util.Objects.equals(model, update.model()))) {
+            boolean restart = model != null || update.model() != null;
             model = update.model();
             caret = null;
-            if (restart) {
+            if (restart && (connection == null || !connection.reconcileSelection(model))) {
+                close(false);
                 if (model == null) done();
                 imm.restartInput(this);
             }
-        } else {
-            confirmed = Math.max(confirmed, update.seq());
-            if (confirmed < sent) return;
         }
         if (model == null) return;
         if (update.show() && hasWindowFocus()) {
             requestFocus();
             imm.showSoftInput(this, 0);
         }
-        if (update.caret() != null) {
+        if (confirmed == sent && update.caret() != null) {
             caret = update.caret();
             if (connection != null && (anchorRequested || connection.monitoring()))
                 postOnAnimation(this::anchor);
@@ -94,7 +100,7 @@ final class EditorView extends SurfaceView implements WindowHost.Editor, ImeConn
         return current();
     }
 
-    @Override public void publish(ImeState.Model next) {
+    @Override public void batch(ImeState.Model next, java.util.List<ImeState.Change> changes) {
         if (model == null) return;
         if (sent - confirmed >= 128) {
             // Reconcile at the FIFO barrier instead of growing an unbounded queue.
@@ -103,7 +109,7 @@ final class EditorView extends SurfaceView implements WindowHost.Editor, ImeConn
             model = null;
             return;
         }
-        host.edit(binding, new ImeState.Edit(epoch, ++sent, model, next));
+        host.edit(binding, new ImeState.Edit(epoch, ++sent, model, next, changes));
         model = next;
         caret = null;
     }
@@ -126,7 +132,8 @@ final class EditorView extends SurfaceView implements WindowHost.Editor, ImeConn
         var builder = new CursorAnchorInfo.Builder().setMatrix(matrix)
                 .setSelectionRange(model.start(), model.end())
                 .setInsertionMarkerLocation(caret.x(), caret.top(), Float.NaN, caret.bottom(),
-                        CursorAnchorInfo.FLAG_HAS_VISIBLE_REGION);
+                        caret.visible() ? CursorAnchorInfo.FLAG_HAS_VISIBLE_REGION
+                                : CursorAnchorInfo.FLAG_HAS_INVISIBLE_REGION);
         if (model.from() >= 0)
             builder.setComposingText(model.from(), model.text().substring(model.from(), model.to()));
         imm.updateCursorAnchorInfo(this, builder.build());

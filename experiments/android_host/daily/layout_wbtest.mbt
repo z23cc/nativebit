@@ -175,11 +175,13 @@ test "keyboard insets reveal a stationary caret through the list exactly once" {
   assert_true(flush() is Frame(Staged(Accepted)))
   assert_eq(driver.ime_session(), session)
   let (_, caret) = driver.ime_caret_rect().unwrap()
+  assert_true(driver.ime_caret_visible())
   let view = scene.window_rect(viewport).unwrap()
   assert_true(caret.y >= view.y && caret.y + caret.h <= view.y + view.h)
   assert_true(scene.scroll_offset_d(viewport).unwrap().1 > 0.0)
   assert_true(app.scroll(-1000))
   assert_true(flush() is Frame(Staged(Accepted)))
   assert_eq(scene.scroll_offset_d(viewport).unwrap().1, 0.0)
+  assert_false(driver.ime_caret_visible())
   assert_eq(host.close(), 0)
 }

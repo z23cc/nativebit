@@ -40,6 +40,22 @@ pub fn view(
 }
 
 ///|
+#export_name("nb_ui_touch")
+pub fn touch(
+  id : Int32,
+  kind : Int32,
+  seq : UInt32,
+  ns : UInt64,
+  x : Float,
+  y : Float,
+  dx : Float,
+  dy : Float,
+) -> Int32 {
+  guard sessions.get(id) is Some(s) else { return 6 }
+  s.window.touch(kind, seq, ns, x, y, dx, dy)
+}
+
+///|
 #export_name("nb_ui_scroll")
 pub fn scroll(id : Int32, delta_pt : Float) -> Int32 {
   guard sessions.get(id) is Some(s) else { return 6 }

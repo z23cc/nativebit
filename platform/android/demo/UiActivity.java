@@ -2,9 +2,7 @@ package dev.nativebit.lifecycle;
 
 import android.content.pm.ActivityInfo;
 import android.os.Bundle;
-import android.view.GestureDetector;
 import android.view.KeyEvent;
-import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.SurfaceControl;
 import android.view.WindowInsetsController;
@@ -14,8 +12,6 @@ import dev.nativebit.android.VulkanTarget;
 import dev.nativebit.android.WindowHost;
 
 public final class UiActivity extends NativeBitActivity {
-    private GestureDetector gestures;
-
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         int bars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
@@ -23,24 +19,9 @@ public final class UiActivity extends NativeBitActivity {
         getWindow().getInsetsController().setSystemBarsAppearance(bars, bars);
         ((UiRuntime) windowRuntime()).configure(getResources().getConfiguration().fontScale,
                 getDisplay().getRefreshRate());
-        gestures = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
-            @Override public boolean onDown(MotionEvent event) { return acceptsInput(); }
-
-            @Override public boolean onScroll(MotionEvent start, MotionEvent end, float dx, float dy) {
-                if (!acceptsInput()) return false;
-                ((UiRuntime) windowRuntime()).scroll(dy);
-                requestFrame();
-                return true;
-            }
-        });
-        gestures.setIsLongpressEnabled(false);
     }
 
-    @Override public boolean onTouchEvent(MotionEvent event) {
-        return gestures.onTouchEvent(event) || super.onTouchEvent(event);
-    }
-
-    @Override protected WindowHost.Runtime createRuntime() { return new UiRuntime(); }
+    @Override protected WindowHost.Runtime createRuntime() { return new UiRuntime(getApplicationContext()); }
 
     @Override protected WindowHost.Endpoint createTarget(Surface ignored, SurfaceControl parent) {
         return new VulkanTarget(parent, ((UiRuntime) windowRuntime())::afterUpload);
@@ -54,6 +35,9 @@ public final class UiActivity extends NativeBitActivity {
             case KeyEvent.KEYCODE_V -> setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE);
             case KeyEvent.KEYCODE_R -> recreate();
             case KeyEvent.KEYCODE_F -> finish();
+            case KeyEvent.KEYCODE_M, KeyEvent.KEYCODE_C, KeyEvent.KEYCODE_J, KeyEvent.KEYCODE_B -> {
+                if (acceptsInput()) new TouchReplay(this).run(code);
+            }
             case KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_PAGE_DOWN -> {
                 if (acceptsInput()) {
                     ((UiRuntime) windowRuntime()).page(code == KeyEvent.KEYCODE_PAGE_DOWN);

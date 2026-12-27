@@ -3,6 +3,7 @@ package dev.nativebit.android;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.LongConsumer;
@@ -40,6 +41,10 @@ public final class WindowHost {
         void expose();
         Result step(long generation, long frameNanos, Submit submit);
         void shutdown();
+    }
+
+    public interface TouchRuntime extends Runtime {
+        void touch(TouchSession.Sample sample);
     }
 
     public sealed interface Endpoint permits Target, ChildTarget {
@@ -117,6 +122,9 @@ public final class WindowHost {
     private long sequence, binding, timer;
     private boolean resumed, closed, failed, input, scheduled, requested, busy, full;
     private boolean workerFault; // Worker thread only.
+    private boolean focused = true, overloaded, stream;
+    private volatile long inputEpoch;
+    private final AtomicInteger queued = new AtomicInteger();
     private Face face;
     private Geometry geometry;
     private Lease lease;
@@ -146,6 +154,7 @@ public final class WindowHost {
         if (closed) throw new IllegalStateException("Window already closed");
         long next = ++sequence;
         detach(next, false);
+        focused = true;
         return next;
     }
 
@@ -232,6 +241,8 @@ public final class WindowHost {
         }
         if (lease != null) {
             input = false;
+            stream = false;
+            inputEpoch++;
             lease.revoke(false);
             lease = null;
             // The system is waiting for this Surface, even when its viewport changes.
@@ -264,6 +275,8 @@ public final class WindowHost {
     private void deactivate() {
         if (lease == null) return;
         input = requested = full = false;
+        stream = false;
+        inputEpoch++;
         lease.revoke(true);
         lease = null;
         hide(true);
@@ -299,7 +312,50 @@ public final class WindowHost {
     }
 
     public boolean acceptsInput(long id) {
-        return current(id) && input;
+        return current(id) && input && focused;
+    }
+
+    public void focus(long id, boolean value) {
+        if (!current(id) || focused == value) return;
+        focused = value;
+        if (!value && input) {
+            interruptTouch();
+            requestFrame(id);
+        }
+    }
+
+    private void interruptTouch() {
+        stream = false;
+        inputEpoch++;
+        if (runtime instanceof TouchRuntime) dispatch(runtime::cancel);
+    }
+
+    public boolean touch(long id, TouchSession.Sample sample) {
+        if (!current(id) || !input || !(runtime instanceof TouchRuntime sink)) return false;
+        // In split screen a new press may itself be what gives us focus.
+        if (!stream && sample.action() != TouchSession.Action.DOWN) return false;
+        // A stalled worker must not accumulate an unbounded MotionEvent history.
+        if (queued.get() >= 256) {
+            if (!overloaded) {
+                overloaded = true;
+                interruptTouch();
+                requestFrame(id);
+            }
+            return false;
+        }
+        overloaded = false;
+        stream = switch (sample.action()) {
+            case UP, LIFT, CANCEL -> false;
+            default -> true;
+        };
+        long ticket = inputEpoch;
+        queued.incrementAndGet();
+        dispatch(() -> {
+            queued.decrementAndGet();
+            if (ticket == inputEpoch) sink.touch(sample);
+        });
+        requestFrame(id);
+        return true;
     }
 
     public void redraw(long id, long surface, Runnable done) {
@@ -426,6 +482,7 @@ public final class WindowHost {
             case RETRY, DEFERRED, REBUILD, NO_WORK -> {
                 if (result.status == Status.REBUILD) {
                     input = false;
+                    interruptTouch();
                     full = true;
                 }
                 if (exposed || result.status != Status.NO_WORK) {

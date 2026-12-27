@@ -80,8 +80,8 @@ Build with the locked MoonBit runtime, JDK 21 and the Android toolchain above.
 `python3 -B scripts/build_android_host.py` builds the MoonBit foreign library from
 `experiments/android_host`, embeds both SPIR-V stages and checks the signed APK.
 `UiActivity` is the launcher. The Canvas and Vulkan probes remain separate activities.
-The sample uses a key to change the counter. Vertical drag and Page Up/Down scroll
-the sample. General pointer routing, IME editing, clipboard and accessibility remain
+The counter accepts touch and the diagnostic keys. Page Up/Down remain available
+for repeatable scroll checks. IME editing, clipboard and accessibility remain
 outside this rendering check.
 
 The APK and the native layout tests both load the daily bundle through RuntimeHost.
@@ -176,6 +176,44 @@ only while UiActivity has focus. Uninstall the test APK after the run.
 
 An emulator run exercises integration only. Each physical GPU must pass this path
 in addition to A0.1 and A2 before admission.
+
+## A4 触摸输入与手势仲裁
+
+设计评审以 A3 的已提交画面为准。主线程如果直接判定滚动，就看不到
+`SceneDriver.touch_axes` 声明的拖动方向。若同步向运行时查询，GPU 或布局
+阻塞又会拖住主线程。因此 SurfaceView 只采样，逻辑窗口的串行运行时负责判定。
+
+1. [MotionEvent](https://developer.android.com/reference/android/view/MotionEvent)
+   的索引可以变。按 pointer ID 关联两指，复制历史和当前采样、单调时间、系统
+   touch slop 与速度。坐标以 View 左上角为原点，传入场景时只除一次密度。
+   Insets 已体现在布局中，Vulkan 预旋转不改变输入坐标。
+2. 当前绑定和已接受的几何共同授权。失焦、重建交换链和撤销几何使
+   排队中的旧样本失效，已经开始处理的手势在串行队列上取消。取消独立于
+   GPU 是否有空闲帧。分屏窗口的新 DOWN 可先于焦点恢复，旧序列不能续接。
+3. 主指按下时从已显示的场景取拖动轴。越过阈值时由较大的位移轴决定归属，
+   相等取纵轴。保留轴继续拖动，其他方向先取消按压再滚动。滚动以按下点
+   为锚，传入手指位移的反向增量。惯性由 Android 单独积分，首个点按只刹车，
+   同一指继续移动仍可开始新滚动。阈值内的释放沿用按下位置，避免轻抖选字。
+4. 第二指终止单指操作。双指用中点、距离比和逆时针角度增量。任一指离开
+   即结束，第三指、系统取消或 ID 异常均取消。余指不继承按压。
+5. 拖动节点与编辑框的按下回调延至确定拖动或点按后再分发，期间保留原始位置、
+   时间与命中身份。旧目标消失时不把点击转给新节点。运行时最多排队 256 个
+   样本，超限取消整段，避免只丢掉抬手。按派发顺序处理采样，抬手时间早于
+   最后一个重采样点时沿用后者的时间。
+
+### 设备核验
+
+在两台真机上分别运行同一个签名 APK。记录摘要、设备 GPU、系统和页大小。
+启动 UiActivity，等待当前代 ACCEPTED。观察 NativeBitUi 日志和应用区域截图。
+
+* 在四个方向上点按计数按钮，每次只增加一次。按住后重建，释放旧按压不得计数。
+* 竖屏按 B 把示例 Surface 缩到 200 × 280 dp。在按钮上快速向上滑动，确认
+  CANCEL 先于 SCROLL_BEGIN，抬手后 SCROLL_END、FLING_BEGIN、FLING_END
+  依次到达，页面移动且计数不变。再次按 B 恢复，等待画面空闲。
+* 竖屏按 C、J、M，经 View 重放带两个不同 ID 且索引交换的 MotionEvent。
+  C 为带取消标记的抬指，J 为第三指介入，两者均应撤销缩放。M 正常抬指后
+  标题放大，计数不变。此重放不测触控硬件，另用两根手指做真实缩放。
+* 模拟器只补充 16 KiB 页覆盖。没有 Mali 真机记录时不能通过 A4 正式准入。
 
 ## 验证
 

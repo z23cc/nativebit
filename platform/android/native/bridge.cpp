@@ -11,6 +11,7 @@ int32_t nb_ui_create(int32_t);
 int32_t nb_ui_view(int32_t, int32_t, int32_t, float, int32_t, int32_t, int32_t, int32_t, uint32_t);
 int32_t nb_ui_event(int32_t, int32_t);
 int32_t nb_ui_scroll(int32_t, float);
+int32_t nb_ui_touch(int32_t, int32_t, uint32_t, uint64_t, float, float, float, float);
 int32_t nb_ui_step(int32_t, uint32_t, uint64_t);
 int32_t nb_ui_wait(int32_t);
 int32_t nb_ui_close(int32_t);
@@ -264,6 +265,17 @@ int32_t nb_host_shape_line_spans(int64_t id, uint32_t sid, int line, int start, 
   int pairs = c.env->GetArrayLength(spans) / 2;
   if (capacity > 0) c.env->GetFloatArrayRegion(spans, 0, 2 * std::min(pairs, capacity), out);
   return c.ok() ? pairs : -1;
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_dev_nativebit_android_UiRuntime_input(
+    JNIEnv *env, jobject owner, jobject text, jint id, jint epoch, jint kind, jint seq,
+    jlong ns, jfloat x, jfloat y, jfloat dx, jfloat dy) {
+  Call call{env, owner, text, id, epoch};
+  if (active || !call.bind()) return 6;
+  active = &call;
+  int result = nb_ui_touch(id, kind, uint32_t(seq), uint64_t(ns), x, y, dx, dy);
+  active = nullptr;
+  return call.fault ? 6 : result;
 }
 
 extern "C" JNIEXPORT jlong JNICALL Java_dev_nativebit_android_UiRuntime_invoke(

@@ -122,6 +122,7 @@ struct Window {
   host : @signal_host.SignalHost
   shaper : @bindings.TextShaper
   mut visible : Bool
+  mut held : HeldTouch?
 }
 
 ///|
@@ -135,6 +136,7 @@ pub fn Window::new(id : Int32, runtime : @runtime_abi.RuntimeHost) -> Window? {
     host,
     shaper: @bindings.TextShaper::new(() => id.to_int64()),
     visible: false,
+    held: None,
   })
 }
 

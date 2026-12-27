@@ -14,6 +14,7 @@ import android.view.Surface;
 import android.view.SurfaceControl;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
+import android.view.ViewConfiguration;
 import android.view.WindowInsets;
 import android.widget.TextView;
 
@@ -58,6 +59,7 @@ public abstract class NativeBitActivity extends Activity implements SurfaceHolde
 
     private Window window;
     private SurfaceView view;
+    private TouchInput touch;
     private WindowInsets insets;
     private long binding;
     private long surface;
@@ -91,6 +93,10 @@ public abstract class NativeBitActivity extends Activity implements SurfaceHolde
             return;
         }
         view = new SurfaceView(this);
+        if (window.runtime instanceof WindowHost.TouchRuntime) {
+            touch = new TouchInput(window.host, binding, ViewConfiguration.get(this));
+            view.setOnTouchListener(touch);
+        }
         view.getHolder().addCallback(this);
         view.setOnApplyWindowInsetsListener((v, value) -> {
             insets = value;
@@ -121,7 +127,16 @@ public abstract class NativeBitActivity extends Activity implements SurfaceHolde
         window.host.resume(binding);
     }
 
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (touch != null) {
+            if (!focused) touch.clear();
+            window.host.focus(binding, focused);
+        }
+    }
+
     @Override protected void onPause() {
+        if (touch != null) touch.clear();
         window.host.pause(binding);
         super.onPause();
     }

@@ -104,7 +104,30 @@ fn mount_page(
   )
   label(hero, 102UL, "拾光 / NativeBit", 14.0, Semibold, mint, false)
   |> ignore
-  label(hero, 103UL, "今日清单", 26.0, Bold, white, false) |> ignore
+  let heading = label(hero, 103UL, "今日清单", 26.0, Bold, white, false)
+  let mut size = 26.0
+  let mut saved = size
+  guard driver.on_pinch(viewport, e => {
+    match e.phase {
+      Began => saved = size
+      Changed => size = (size * e.factor).clamp(min=18.0, max=42.0)
+      Cancelled => size = saved
+      Ended => return true
+      Smart => size = 26.0
+    }
+    if !(e.phase is Began) {
+      scene.set_text_style(heading.id(), {
+        ..@engine.TextStyle::default().with_format(weight=Bold),
+        font_size_pt: Float::from_double(size),
+        color: white,
+        wrap: true,
+      })
+      |> ignore
+    }
+    true
+  }) else {
+    return None
+  }
   panel(hero, 104UL, base.with_h(Pt(6.0)), @nb.Color::rgba(176, 240, 209, 128))
   |> ignore
   let button = panel(

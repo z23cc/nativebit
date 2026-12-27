@@ -1,6 +1,8 @@
 package dev.nativebit.android;
 
+import android.content.Context;
 import android.util.Log;
+import android.widget.OverScroller;
 import android.view.KeyEvent;
 import dev.nativebit.android.WindowHost.Result;
 import dev.nativebit.android.WindowHost.Status;
@@ -8,7 +10,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** The sample owns its worker state across Activity replacements. */
-public final class UiRuntime implements WindowHost.Runtime {
+public final class UiRuntime implements WindowHost.TouchRuntime {
     private static final AtomicInteger IDS = new AtomicInteger();
     private static final String TAG = "NativeBitUi";
     private static final int CREATE = 0, VIEW = 6, STEP = 7, CLOSE = 8, SCROLL = 9;
@@ -24,6 +26,53 @@ public final class UiRuntime implements WindowHost.Runtime {
     private boolean created;
     private WindowHost.Submit submit;
     private Status actual;
+    private final TouchSession gestures = new TouchSession(this::send);
+    private final OverScroller scroller;
+    private int lastX, lastY;
+
+    public UiRuntime(Context application) {
+        scroller = new OverScroller(application);
+    }
+
+    private native int input(AndroidText text, int id, int epoch, int kind, int seq, long ns,
+                             float x, float y, float dx, float dy);
+
+    public void touch(TouchSession.Sample sample) {
+        gestures.sample(sample);
+    }
+
+    private int send(TouchSession.Kind kind, int seq, long ns, float x, float y, float dx, float dy) {
+        switch (kind) {
+            case FLING_BEGIN -> {
+                lastX = lastY = 0;
+                scroller.fling(0, 0, Math.round(dx), Math.round(dy), Integer.MIN_VALUE,
+                        Integer.MAX_VALUE, Integer.MIN_VALUE, Integer.MAX_VALUE);
+                dx = dy = 0;
+            }
+            case FLING_END -> scroller.forceFinished(true);
+            case SCROLL_BEGIN, SCROLL_MOVE, FLING_MOVE -> {
+                dx /= density;
+                dy /= density;
+            }
+            default -> { }
+        }
+        int result = input(text, id, text.epoch(), kind.code, seq, ns, x / density, y / density, dx, dy);
+        if (result < 0 || result > 3) throw new IllegalStateException("Android touch " + kind);
+        switch (kind) {
+            case MOVE, SCROLL_MOVE, FLING_MOVE -> { }
+            default -> Log.i(TAG, "touch=" + kind + " seq=" + seq + " result=" + result);
+        }
+        return result;
+    }
+
+    private void advanceMomentum() {
+        if (!gestures.flinging()) return;
+        scroller.computeScrollOffset();
+        int x = scroller.getCurrX(), y = scroller.getCurrY();
+        gestures.momentum(System.nanoTime(), x - lastX, y - lastY, scroller.isFinished());
+        lastX = x;
+        lastY = y;
+    }
 
     public void configure(float value, float refreshRate) {
         fontScale = value;
@@ -34,12 +83,8 @@ public final class UiRuntime implements WindowHost.Runtime {
         commands.add(code);
     }
 
-    public synchronized void scroll(float pixels) {
-        pendingPixels += pixels;
-    }
-
-    public void page(boolean down) {
-        scroll(down ? pagePixels : -pagePixels);
+    public synchronized void page(boolean down) {
+        pendingPixels += down ? pagePixels : -pagePixels;
     }
 
     private synchronized float takeScroll() {
@@ -74,7 +119,11 @@ public final class UiRuntime implements WindowHost.Runtime {
         check(kind, null, 0);
     }
 
-    public void cancel() { takeScroll(); event(4); }
+    public void cancel() {
+        gestures.cancel(System.nanoTime());
+        takeScroll();
+        event(4);
+    }
     public void endIme() { event(5); }
     private boolean visible;
     public void occlude() { visible = false; event(1); Log.i(TAG, "hidden=" + id); }
@@ -117,6 +166,7 @@ public final class UiRuntime implements WindowHost.Runtime {
     public Result step(long generation, long nanos, WindowHost.Submit callback) {
         initialize();
         if (visible) {
+            advanceMomentum();
             float pixels = takeScroll();
             if (pixels != 0) check(SCROLL, null, pixels / density);
         }
@@ -147,6 +197,7 @@ public final class UiRuntime implements WindowHost.Runtime {
                 command = 0;
                 if (!commands.isEmpty()) wait = 0;
             }
+            if (gestures.flinging()) wait = 0;
             Log.i(TAG, "window=" + id + " generation=" + generation + " status=" + status + " wait=" + wait);
             return new Result(status, wait);
         } finally {

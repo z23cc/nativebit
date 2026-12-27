@@ -31,7 +31,7 @@ def build():
         "packages/nativebit/engine/layout_diff_wbtest.mbt")
     generated = spike.build_moonbit("experiments/android_host", "z23cc/nativebit_experiments/android_host",
                                     ("moonbit_init", "nb_ui_create", "nb_ui_view", "nb_ui_event",
-                                     "nb_ui_step", "nb_ui_wait", "nb_ui_close", "nb_ui_scroll"))
+                                     "nb_ui_step", "nb_ui_wait", "nb_ui_close", "nb_ui_scroll", "nb_ui_touch"))
     runtime = spike.prepare_runtime(lock)
     OUT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=OUT) as folder:
@@ -42,9 +42,10 @@ def build():
         compiler = [java / "javac", "--release", 17, "-encoding", "UTF-8", "-Xlint:all", "-Werror"]
         run(*compiler, "-classpath", jar, "-d", classes, *sorted((SOURCE / "java").rglob("*.java")),
             *sorted((SOURCE / "demo").glob("*.java")), SOURCE / "tests/AndroidTextCheck.java")
-        run(*compiler, "-classpath", classes, "-d", work / "tests", SOURCE / "tests/WindowHostTest.java")
-        run(java / "java", "-ea", "-classpath", os.pathsep.join(map(str, [classes, work / "tests"])),
-            "dev.nativebit.android.WindowHostTest")
+        for suite in ("WindowHostTest", "TouchSessionTest"):
+            run(*compiler, "-classpath", classes, "-d", work / "tests", SOURCE / f"tests/{suite}.java")
+            run(java / "java", "-ea", "-classpath", os.pathsep.join(map(str, [classes, work / "tests"])),
+                f"dev.nativebit.android.{suite}")
         run(tools / "d8", "--release", "--min-api", API, "--lib", jar, "--output", dex,
             *sorted(classes.rglob("*.class")))
         flags = ["-std=c++17", "-Wall", "-Wextra", "-Werror"]

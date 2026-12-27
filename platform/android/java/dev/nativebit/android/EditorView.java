@@ -4,13 +4,16 @@ import android.content.Context;
 import android.graphics.Matrix;
 import android.text.InputType;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.SurfaceView;
+import android.view.accessibility.AccessibilityNodeProvider;
 import android.view.inputmethod.CursorAnchorInfo;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 
 final class EditorView extends SurfaceView implements WindowHost.Editor, ImeConnection.Listener {
+    private final AxProvider provider;
     private final WindowHost host;
     private final long binding;
     private final InputMethodManager imm;
@@ -25,8 +28,28 @@ final class EditorView extends SurfaceView implements WindowHost.Editor, ImeConn
         this.host = host;
         this.binding = binding;
         imm = context.getSystemService(InputMethodManager.class);
+        provider = new AxProvider(this, host, binding);
+        setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
         setFocusableInTouchMode(true);
         host.editor(binding, this);
+    }
+
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        provider.attach();
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        provider.detach();
+        super.onDetachedFromWindow();
+    }
+
+    @Override public AccessibilityNodeProvider getAccessibilityNodeProvider() {
+        return provider;
+    }
+
+    @Override public boolean dispatchHoverEvent(MotionEvent event) {
+        return provider.hover(event) || super.dispatchHoverEvent(event);
     }
 
     private void close(boolean drain) {

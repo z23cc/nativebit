@@ -69,6 +69,30 @@ void nb_stall_tick(void) {
 #endif
 }
 
+// Native and MoonBit tests wait on the same live claim. The deadline
+// bounds a dead watcher, independently of the stall detection threshold.
+int nb_stall_wait_for_report(void) {
+    int64_t deadline=now_ms()+2000;
+    do {
+        int64_t t=load_word(ticket);
+        if (t<=0) return 0;
+        if (t&7) return (int)(t&7);
+        nb_stall_tick();
+    } while (now_ms()<deadline);
+    return 0;
+}
+
+// The ticket must be read before the clock. A new turn may begin while
+// sampling, so only a successful claim can publish this observation.
+static int sample_stage(Samples *p,int64_t t,int64_t now,int64_t *from) {
+    *from=due(p,t>>8,now,limit_ms);
+    if (!t || (t&7) || *from<0) return 0;
+    int s=current();
+    if (s<1 || s>5) return 0;
+    int64_t report=(*from<<8)|(t&248)|s;
+    return claim(ticket,t,report) ? s : 0;
+}
+
 static THREAD monitor(void *unused) {
     (void)unused;
     Samples p={now_ms(),0};
@@ -76,14 +100,9 @@ static THREAD monitor(void *unused) {
         nb_stall_tick();
         int64_t t=load_word(ticket);
         if (t<0) break;
-        int64_t now=now_ms(), from=due(&p,t>>8,now,limit_ms);
-        if (!t || (t&7) || from<0) continue;
-        int s=current();
-        if (s<1 || s>5) continue;
-        // Publish the observed start (excluding process pauses) and stage
-        // only if the same turn is still running.
-        int64_t report=(from<<8)|(t&248)|s;
-        if (claim(ticket,t,report)) {
+        int64_t now=now_ms(), from;
+        int s=sample_stage(&p,t,now,&from);
+        if (s) {
             fprintf(stderr,"NB_UI_STALL stage=%s at_ms=%lld elapsed_ms=%lld\n",
                     names[s],(long long)now,(long long)(now-from));
             fflush(stderr);

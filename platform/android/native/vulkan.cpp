@@ -20,7 +20,7 @@
 
 namespace nb {
 namespace {
-enum Outcome { Ok, Busy, Rebuild, SurfaceLost, DeviceLost, Fatal, Suboptimal };
+enum Outcome { Ok, Busy, Rebuild, SurfaceLost, DeviceLost, Fatal, Suboptimal, Repaint };
 using Clock = std::chrono::steady_clock;
 
 // A failed Vulkan constructor may write an undefined value to its output.
@@ -322,6 +322,7 @@ struct Renderer {
     // per frame. A change of transform can arrive after the resize callback.
     if (chain && !outdated && !inspect && w == width && h == height && rotation == orientation)
       return Ok;
+    bool sameOrientation = rotation == orientation;
     rotation = orientation;
     inspect = false;
     VkSurfaceCapabilitiesKHR caps{};
@@ -342,7 +343,12 @@ struct Renderer {
     if (!chain || outdated || width != w || height != h ||
         transform != caps.currentTransform || format != selected) {
       bool replacing = chain != VK_NULL_HANDLE;
+      // The compositor may report pre-rotation after the first frame. Only the
+      // buffer mapping changes in this case. Hit targets still use the same lease.
+      bool transformOnly = replacing && !outdated && sameOrientation && width == w &&
+                           height == h && format == selected && transform != caps.currentTransform;
       Outcome status = rebuild(caps, selected, w, h);
+      if (status == Ok && transformOnly) return Repaint;
       if (status == Ok && replacing) return Rebuild;
       return status;
     }

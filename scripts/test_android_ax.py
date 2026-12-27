@@ -14,7 +14,7 @@ OUTPUT = f"{RESULT}\n{CODE}\n"
 EDITOR = "editor session=19"
 VIEWPORT = (
     "viewport=Geometry[width=1080, height=2400, density=3.0, rotation=0, "
-    "left=0, top=90, right=0, bottom=60, imeBottom=720]"
+    "left=0, top=90, right=0, bottom=60, imeVisible=true, imeBottom=720]"
 )
 FRAME = "window=1 generation=3 status=ACCEPTED wait=0"
 SERVICE_LOG = "\n".join((EDITOR, VIEWPORT, FRAME))
@@ -79,6 +79,23 @@ class AndroidAxTests(unittest.TestCase):
         ):
             with self.subTest(lines=lines):
                 self.assertRaises(ValueError, ax.service_result, OUTPUT, "\n".join(lines))
+
+    def test_landscape_requires_matching_docked_ime_and_accepted_geometry(self):
+        for turn in (1, 3):
+            view = (VIEWPORT.replace("1080, height=2400", "2400, height=1080")
+                    .replace("rotation=0", f"rotation={turn}"))
+            closed = view.replace("true", "false").replace("720", "0")
+            self.assertIsNone(ax.viewport_frame(closed, turn, editing=False))
+            self.assertEqual(ax.viewport_frame(closed + "\n" + FRAME, turn, editing=False), 0)
+            log = "\n".join((EDITOR, view, FRAME))
+            self.assertEqual(ax.service_result(OUTPUT, log, turn), 720)
+            self.assertRaises(ValueError, ax.service_result, OUTPUT, log, 4 - turn)
+            for invalid in (view.replace("true", "false"), view.replace("720", "0"),
+                            view.replace("720", "60"), view.replace("720", "990"),
+                            view.replace("2400", "800"), VIEWPORT, closed):
+                self.assertRaises(ValueError, ax.service_result, OUTPUT,
+                                  log + "\n" + invalid + "\n" + FRAME, turn)
+            self.assertRaises(ValueError, ax.service_result, OUTPUT, log + "\n" + view, turn)
 
     def test_rejects_partial_or_failed_instrumentation(self):
         for output in (

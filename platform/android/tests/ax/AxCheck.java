@@ -72,13 +72,13 @@ public final class AxCheck extends Instrumentation {
                 w -> w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD);
     }
 
-    private void settle() {
+    private void settle(String stage) {
         try {
             service.waitForIdle(500, 5000);
         } catch (TimeoutException timeout) {
-            throw new AssertionError("unstable accessibility tree");
+            throw new AssertionError(stage + " unstable accessibility tree");
         }
-        require(keyboardVisible(), "keyboard hidden");
+        require(keyboardVisible(), stage + " keyboard hidden");
     }
 
     private AccessibilityNodeInfo setText(AccessibilityNodeInfo field, String value) {
@@ -100,13 +100,13 @@ public final class AxCheck extends Instrumentation {
         var event = act(host, direction(host, down), null, AccessibilityEvent.TYPE_VIEW_SCROLLED,
                 down ? "scroll down" : "scroll up");
         require(down ? event.getScrollDeltaY() > 0 : event.getScrollDeltaY() < 0, "scroll delta");
-        settle();
+        settle(down ? "scroll down" : "scroll up");
     }
 
     private void editAndScroll(AccessibilityNodeInfo field) {
         long deadline = SystemClock.uptimeMillis() + 5000;
         while (!keyboardVisible() && SystemClock.uptimeMillis() < deadline) SystemClock.sleep(50);
-        settle();
+        settle("editor click");
         var editor = setText(await("focused note", n -> n.equals(field) && n.isFocused()), "今🙂天");
         Bundle selection = new Bundle();
         selection.putInt(ACTION_ARGUMENT_SELECTION_START_INT, 1);
@@ -119,7 +119,7 @@ public final class AxCheck extends Instrumentation {
         require(!editor.performAction(ACTION_SET_SELECTION, selection), "split surrogate accepted");
 
         setText(editor, "记".repeat(180));
-        settle();
+        settle("long text");
         // Revealing the caret can already have scrolled the host to the bottom.
         var host = await("scroll host", AccessibilityNodeInfo::isScrollable);
         var ancestor = field.getParent();

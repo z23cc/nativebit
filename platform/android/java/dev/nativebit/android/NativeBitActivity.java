@@ -167,7 +167,8 @@ public abstract class NativeBitActivity extends Activity implements SurfaceHolde
         int ime = insets.getInsets(WindowInsets.Type.ime()).bottom;
         float density = getResources().getDisplayMetrics().density;
         window.host.changed(binding, surface, new WindowHost.Geometry(width, height, density,
-                view.getDisplay().getRotation(), safe.left, safe.top, safe.right, safe.bottom, ime));
+                view.getDisplay().getRotation(), safe.left, safe.top, safe.right, safe.bottom,
+                insets.isVisible(WindowInsets.Type.ime()), ime));
     }
 
     @Override public final void surfaceRedrawNeededAsync(SurfaceHolder holder, Runnable done) {

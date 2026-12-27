@@ -40,24 +40,47 @@ def publication(log):
     return int(match[1]), int(match[2])
 
 
-def service_result(output, log):
+VIEWPORT = re.compile(
+    r"viewport=Geometry\[width=(\d+), height=(\d+), density=[\d.]+, rotation=([0-3]), "
+    r"left=\d+, top=(\d+), right=\d+, bottom=(\d+), imeVisible=(true|false), imeBottom=(\d+)\]"
+)
+ACCEPTED = re.compile(r"window=\d+ generation=\d+ status=ACCEPTED wait=-?\d+")
+
+
+def viewport_frame(log, rotation, *, editing):
+    # A new viewport invalidates any earlier accepted frame, including one before rotation.
+    ready = not editing
+    inset = None
+    accepted = False
+    for line in log.splitlines():
+        if line.startswith("editor session="):
+            ready = editing and bool(re.fullmatch(r"editor session=[1-9]\d*", line))
+            inset, accepted = None, False
+        elif line.startswith("viewport="):
+            inset, accepted = None, False
+            match = VIEWPORT.fullmatch(line)
+            if not ready or not match:
+                continue
+            w, h, turn, top, bottom, visible, ime = match.groups()
+            if int(turn) != rotation or (int(w) > int(h)) != bool(rotation % 2):
+                continue
+            if editing:
+                if visible == "true" and int(bottom) < int(ime) < int(h) - int(top):
+                    inset = int(ime)
+            elif visible == "false" and int(ime) == 0:
+                inset = 0
+        elif inset is not None and ACCEPTED.fullmatch(line):
+            accepted = True
+    return inset if accepted else None
+
+
+def service_result(output, log, rotation=0):
     healthy(log)
     lines = [s.strip() for s in output.splitlines() if s.strip()]
     require(lines == ["INSTRUMENTATION_RESULT: result=AX_SERVICE_OK", "INSTRUMENTATION_CODE: -1"],
             "AX instrumentation did not confirm successful actions")
-    inset = 0
-    accepted = False
-    editing = False
-    for line in log.splitlines():
-        if line.startswith("editor session="):
-            editing = bool(re.fullmatch(r"editor session=[1-9]\d*", line))
-            inset, accepted = 0, False
-        elif editing and line.startswith("viewport="):
-            match = re.search(r"\bimeBottom=(\d+)\]$", line)
-            inset, accepted = int(match[1]) if match else 0, False
-        elif inset and re.fullmatch(r"window=\d+ generation=\d+ status=ACCEPTED wait=-?\d+", line):
-            accepted = True
-    require(accepted, "No accepted frame with a visible keyboard after editor click")
+    inset = viewport_frame(log, rotation, editing=True)
+    require(inset is not None, f"No accepted frame with a docked IME at rotation {rotation}")
     return inset
 
 
@@ -67,7 +90,8 @@ def tree(xml):
     except ET.ParseError:
         raise ValueError("Invalid accessibility dump") from None
 
-    require(root.get("rotation") in ("0", "2"), "Keep the test phone upright in portrait")
+    rotation = root.get("rotation", "")
+    require(rotation in ("0", "2"), "Keep the test phone upright in portrait")
 
     def visible(node):
         if node.get("package") != APP or node.get("visible-to-user") == "false":
@@ -84,6 +108,7 @@ def tree(xml):
                 for n in nodes), "Missing visible heading")
     require(roles.count("android.widget.EditText") == 4 and roles.count("android.widget.Button") == 1,
             "Expected four visible fields and one counter in portrait")
+    return int(rotation)
 
 
 def run(serial, directory):
@@ -149,13 +174,17 @@ def run(serial, directory):
             require(time.monotonic() < deadline, "No accepted initial frame")
             time.sleep(.1)
         observations = []
+        portrait = 0
         for _ in range(2):
             foreground()
             previous = logs()
             path = "/data/local/tmp/nativebit-" + uuid4().hex + ".xml"
             try:
                 shell("uiautomator", "dump", path)
-                tree(adb("exec-out", "cat", path))
+                turn = tree(adb("exec-out", "cat", path))
+                if observations:
+                    require(turn == portrait, "Device rotated between subscriptions")
+                portrait = turn
             finally:
                 shell("rm", "-f", path)
             time.sleep(.5)
@@ -166,24 +195,44 @@ def run(serial, directory):
         previous = logs()
         time.sleep(.7)
         require("status=" not in log_delta(previous), "Idle sample kept rendering")
-        foreground()
-        previous = logs()
-        output = shell("am", "instrument", "-w", CHECK + "/.AxCheck")
-        deadline = time.monotonic() + 8
-        while True:
-            try:
-                inset = service_result(output, log_delta(previous))
-                break
-            except ValueError:
-                if time.monotonic() >= deadline:
-                    raise
+        def exercise(rotation):
+            foreground()
+            previous = logs()
+            output = shell("am", "instrument", "-w", CHECK + "/.AxCheck")
+            # Instrumentation has finished. Only delivery of the frame log can lag.
+            deadline = time.monotonic() + 8
+            while True:
+                delta = log_delta(previous)
+                if ("result=AX_SERVICE_OK" not in output or time.monotonic() >= deadline
+                        or viewport_frame(delta, rotation, editing=True) is not None):
+                    break
                 time.sleep(.1)
-        foreground()
-        require(shell("pidof", APP) == pid, "Sample restarted")
-        healthy(logs())
+            inset = service_result(output, delta, rotation)
+            foreground()
+            require(shell("pidof", APP) == pid, "Sample restarted")
+            healthy(logs())
+            require(accessibility() == "0", "Accessibility remained active")
+            return inset
+
+        inset = exercise(portrait)
+        landscape = {}
+        for rotation, key in ((1, "L"), (3, "V")):
+            # The counter and editor must start fresh. Rotate only the sample Activity.
+            require("Status: ok" in shell("am", "start", "-S", "-W", "-n", APP + "/.UiActivity"),
+                    "Relaunch failed")
+            pid = shell("pidof", APP)
+            require(pid.isdigit(), "No unique sample process")
+            foreground()
+            shell("input", "keyevent", "KEYCODE_" + key)
+            deadline = time.monotonic() + 10
+            while viewport_frame(logs(), rotation, editing=False) is None:
+                require(time.monotonic() < deadline, f"No accepted landscape frame at rotation {rotation}")
+                time.sleep(.1)
+            landscape[str(rotation)] = exercise(rotation)
     require(accessibility() == "0", "Accessibility state changed")
     return dict(apks=hashes, api=api, pageSize=int(shell("getconf", "PAGE_SIZE")),
-                publications=observations, keyboardInsetPx=inset, result="AX_SERVICE_OK")
+                publications=observations, keyboardInsetPx=inset, landscapeInsetsPx=landscape,
+                result="AX_SERVICE_OK")
 
 
 if __name__ == "__main__":

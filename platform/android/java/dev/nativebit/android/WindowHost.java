@@ -11,14 +11,17 @@ import java.util.function.LongConsumer;
 /** One logical window. Entry points and completions run on the UI thread. */
 public final class WindowHost {
     public record Geometry(int width, int height, float density, int rotation,
-                           int left, int top, int right, int bottom, int imeBottom) {
+                           int left, int top, int right, int bottom, boolean imeVisible, int imeBottom) {
+        // A floating IME can be visible without reserving the bottom of the window.
+        public int contentBottomInset() { return Math.max(bottom, imeBottom); }
+
         boolean valid() {
             return width > 0 && height > 0 && density > 0 && Float.isFinite(density);
         }
     }
 
     public enum Status { ACCEPTED, RETRY, DEFERRED, NO_WORK, REBUILD, DEVICE_LOST, FATAL }
-    public enum Readiness { READY, BUSY, REBUILD, FATAL }
+    public enum Readiness { READY, REPAINT, BUSY, REBUILD, FATAL }
     public record Result(Status status, long waitMs) {}
 
     public interface Loop {
@@ -553,20 +556,20 @@ public final class WindowHost {
                 loop.main(() -> complete(active, null, expose, null));
                 return;
             }
-            if (active.face.target instanceof ChildTarget child) {
-                Readiness ready = child.prepare(active.geometry);
-                if (ready != Readiness.READY || active.revoked) {
-                    Status status = switch (ready) {
-                        case BUSY, READY -> Status.DEFERRED;
-                        case REBUILD -> Status.REBUILD;
-                        case FATAL -> Status.FATAL;
-                    };
-                    if (status == Status.REBUILD || status == Status.FATAL) active.inputBlocked = true;
-                    loop.main(() -> complete(active, new Result(status, -1), expose, null));
-                    return;
-                }
+            Readiness ready = active.face.target instanceof ChildTarget target
+                    ? target.prepare(active.geometry) : Readiness.READY;
+            boolean redraw = expose || ready == Readiness.REPAINT;
+            if ((ready != Readiness.READY && ready != Readiness.REPAINT) || active.revoked) {
+                Status status = switch (ready) {
+                    case BUSY, READY, REPAINT -> Status.DEFERRED;
+                    case REBUILD -> Status.REBUILD;
+                    case FATAL -> Status.FATAL;
+                };
+                if (status == Status.REBUILD || status == Status.FATAL) active.inputBlocked = true;
+                loop.main(() -> complete(active, new Result(status, -1), redraw, null));
+                return;
             }
-            if (expose) runtime.expose();
+            if (redraw) runtime.expose();
             Submission submit = new Submission(active);
             Result result;
             try {
@@ -580,10 +583,10 @@ public final class WindowHost {
                     || checked.status == Status.DEVICE_LOST) active.inputBlocked = true;
             if (checked.status == Status.ACCEPTED && active.face.target instanceof ChildTarget child
                     && child.needsRecheck() && (checked.waitMs < 0 || checked.waitMs > 16)) {
-                loop.main(() -> complete(active, new Result(Status.ACCEPTED, 16), expose, null));
+                loop.main(() -> complete(active, new Result(Status.ACCEPTED, 16), redraw, null));
                 return;
             }
-            loop.main(() -> complete(active, checked, expose, submit.error));
+            loop.main(() -> complete(active, checked, redraw, submit.error));
         });
     }
 

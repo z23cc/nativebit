@@ -99,7 +99,7 @@ final class AxProvider extends AccessibilityNodeProvider implements WindowHost.A
                 (int) Math.ceil((node.x() + node.width()) * d),
                 (int) Math.ceil((node.y() + node.height()) * d));
         if (node.width() == 0 || node.height() == 0 || !rect.intersect(g.left(), g.top(),
-                g.width() - g.right(), g.height() - Math.max(g.bottom(), g.imeBottom())))
+                g.width() - g.right(), g.height() - g.contentBottomInset()))
             rect.setEmpty();
         return rect;
     }

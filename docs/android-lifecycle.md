@@ -43,6 +43,12 @@ Poll two frame slots before starting runtime work. Use FIFO, zero-timeout acquir
 semaphore per image and one acquire semaphore per slot. Recheck surface capabilities after
 SUBOPTIMAL and on size or transform changes. Use the actual Vulkan transform for
 [pre-rotation](https://developer.android.com/games/optimize/vulkan-prerotation).
+If the compositor changes only the pre-rotation hint after the first frame, a successful
+swapchain replacement requests a full repaint on the current lease. The logical size,
+display rotation and format must still match. This preserves pending editor focus and
+clicks. An out-of-date swapchain, surface loss or a real viewport change still blocks
+stale input until the replacement frame is accepted.
+
 Queue idle is restricted to Android retirement on the worker. This relies on the Android
 queue release operation and has [no portable WSI guarantee](https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html).
 Require separate physical Adreno and Mali runs for this path. The original probe cannot admit A2.
@@ -292,11 +298,22 @@ Android 返回的布尔值只表示动作已入队。服务应等目标虚拟节
 `TYPE_VIEW_TEXT_CHANGED`、`TYPE_VIEW_TEXT_SELECTION_CHANGED` 或宿主的
 滚动事件，再读取新状态。编辑和翻页都不发送点击回执。
 
+### 输入法窗口与遮挡
+
+同一次 WindowInsets 回调分别采集输入法可见性和底部占位。浮动键盘可能可见但
+没有底部占位。布局和无障碍裁剪都取安全区与 IME 底部占位的较大值，避免重复
+扣除导航栏。可见性或占位变化时保留编辑会话，重新确认几何和命中区域。
+
+排查横屏时先看编辑焦点及虚拟节点点击回执，再看输入法窗口、应用收到的
+Insets 和后续提交帧。系统记录一次显示请求完成，不能证明输入框仍有焦点，
+也不能证明键盘停靠在窗口底部。
+
 ### 系统服务验收
 
 按[开发指南](development.md)配置 JDK 21、`ANDROID_HOME` 和 Android 16
 工具链，确保 `adb` 在 PATH 中。用没有同名包、没有启用无障碍服务的测试设备。
-保持解锁、竖屏、默认字体，四个输入框都应可见。确保点击输入框能弹出软键盘。
+保持解锁、竖屏、默认字体，四个输入框都应可见。用自然方向为竖屏的手机，
+确保三个方向都能弹出停靠式软键盘。浮动键盘不能作为底部避让的通过证据。
 将 `ANDROID_SERIAL` 设为目标设备序列号，为每次验收指定新的报告路径。
 
 ```sh
@@ -308,8 +325,10 @@ python3 -B scripts/android_ax.py --serial "$ANDROID_SERIAL" --output _build/andr
 第一条命令在离线样例上验证判定规则。最后一条命令校验两个 APK 的签名和包名，
 安装后比对设备上的 SHA-256。设备弹出安装提示时逐个确认。脚本先检查两次独立
 订阅和空闲状态，再让独立测试进程通过 UiAutomation 操作前台示例。它不启用
-TalkBack，退出时卸载本次安装的包。通过后输出 `AX_SERVICE_OK`，报告只保留
-包摘要、API、内存页大小、订阅版本和节点数、键盘高度及结果。真机型号和 GPU
+TalkBack。竖屏完成后，脚本分别重启示例，用示例快捷键 L、V 请求 90° 和
+270°，不改设备旋转设置。每轮等目标方向的初始帧提交后再执行同一套系统服务
+操作。退出时卸载本次安装的包。三个方向全部通过后输出 `AX_SERVICE_OK`，报告只保留
+包摘要、API、内存页大小、订阅版本和节点数、各方向键盘底部占位及结果。真机型号和 GPU
 需在验收记录中另行注明，模拟器不能替代真机。
 
 单独排查操作链路时，可在空白设备上手动执行以下命令。
@@ -324,7 +343,9 @@ adb shell am instrument -w dev.nativebit.axcheck/.AxCheck
 确认出现 `result=AX_SERVICE_OK` 和 `INSTRUMENTATION_CODE: -1`。用例从
 计数为 0 的新实例开始，验证标题、按钮身份、一次点击、朗读和编辑焦点
 分离，以及按钮和输入框各自发送的点击事件及其来源。另查 `NativeBitUi` 的 `editor session=` 和
-其后 `imeBottom` 大于零的视口及对应的 `ACCEPTED` 帧。手动检查键盘实际可见。
+其后同方向的视口以及该视口对应的 `ACCEPTED` 帧。要求 `imeVisible=true`，
+`imeBottom` 超过安全区底部且留有可用高度。后续视口会使之前的帧证据失效。
+手动检查键盘实际可见。
 验收前后检查系统无障碍设置，保持原样。
 应用空闲时，在没有常驻服务的设备上调用两次 `uiautomator dump`，每次
 应只发布一个新版本，停用后回到空闲。不要归档含用户内容的原始树。

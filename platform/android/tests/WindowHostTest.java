@@ -25,8 +25,8 @@ import java.util.function.Function;
 import java.util.function.LongConsumer;
 
 public final class WindowHostTest {
-    private static final Geometry SCREEN = new Geometry(800, 600, 2, 0, 0, 24, 0, 12, 0);
-    private static final Geometry KEYBOARD = new Geometry(800, 600, 2, 0, 0, 24, 0, 12, 250);
+    private static final Geometry SCREEN = new Geometry(800, 600, 2, 0, 0, 24, 0, 12, false, 0);
+    private static final Geometry KEYBOARD = new Geometry(800, 600, 2, 0, 0, 24, 0, 12, true, 250);
 
     private static void check(boolean condition, String message) {
         if (!condition) throw new AssertionError(message);
@@ -493,7 +493,7 @@ public final class WindowHostTest {
         p.loop.drain();
         p.expect("occlude", "hidden");
         p.host.resume(p.binding);
-        p.host.changed(p.binding, p.surface, new Geometry(0, 0, 2, 0, 0, 0, 0, 0, 0));
+        p.host.changed(p.binding, p.surface, new Geometry(0, 0, 2, 0, 0, 0, 0, 0, false, 0));
         p.loop.drain();
         check(!p.input() && p.loop.frames.isEmpty(), "Invalid size activated window");
         List<Long> done = new ArrayList<>();
@@ -806,7 +806,10 @@ public final class WindowHostTest {
         int disconnects;
         Edit batch;
 
-        EditorProbe() {
+        EditorProbe() { this(false); }
+
+        EditorProbe(boolean childTarget) {
+            super(childTarget);
             state.observe(EMPTY, false, null);
             attach(binding);
             ready();
@@ -847,6 +850,12 @@ public final class WindowHostTest {
     private static void editorInsets() {
         EditorProbe p = new EditorProbe();
         long epoch = p.expectUpdate(0, EMPTY);
+        Geometry floating = new Geometry(800, 600, 2, 0, 0, 24, 0, 12, true, 0);
+        check(floating.contentBottomInset() == 12 && KEYBOARD.contentBottomInset() == 250,
+                "Navigation and IME insets must not stack");
+        p.host.changed(p.binding, p.surface, floating);
+        p.frame();
+        check(p.viewport.equals(floating) && p.input(), "Lost visible IME with zero bottom inset");
         p.host.changed(p.binding, p.surface, KEYBOARD);
         check(!p.input() && !p.host.touch(p.binding, DOWN), "Insets kept stale touch targets");
         p.host.edit(p.binding, new Edit(epoch, 1, EMPTY, FIRST));
@@ -907,7 +916,10 @@ public final class WindowHostTest {
         Geometry published;
         int publications, clears, actions;
 
-        AxProbe() {
+        AxProbe() { this(false); }
+
+        AxProbe(boolean childTarget) {
+            super(childTarget);
             host.accessibility(binding, this);
             check(receiver == null, "AX subscribed outside the worker queue");
             layout = () -> {
@@ -1057,6 +1069,25 @@ public final class WindowHostTest {
         check(p.actions == 4 && p.clicked.isEmpty(), "Scroll or edit reported a click");
     }
 
+    private static void lateTransformDuringAx() {
+        AxProbe p = new AxProbe(true);
+        p.frame();
+        long generation = p.generation;
+        p.events.clear();
+        p.child.readiness = Readiness.REPAINT;
+        p.host.requestFrame(p.binding);
+        p.loop.tick();
+        check(p.host.axAction(p.binding, TREE.rev(), FIELD, 2), "Focus not queued");
+        p.loop.drain();
+        check(p.actions == 1 && p.input() && p.generation == generation
+                && !p.events.contains("cancel"), "Transform-only repaint dropped editor focus");
+        p.expect("prepare", "expose", "step", "child present", "ax2");
+        p.child.readiness = Readiness.READY;
+        check(p.host.axAction(p.binding, TREE.rev(), FIELD, 3), "Keyboard click not queued");
+        p.loop.drain();
+        check(p.actions == 2 && p.clicked.remove() == FIELD, "Missing field click");
+    }
+
     private static void rebuildDuringAx() {
         AxProbe p = new AxProbe();
         p.frame();
@@ -1078,6 +1109,7 @@ public final class WindowHostTest {
         for (AxChange change : AxChange.values()) staleAx(change);
         axActions();
         editsAndPages();
+        lateTransformDuringAx();
         rebuildDuringAx();
         touchAdmission();
         touchQueueOverflow();

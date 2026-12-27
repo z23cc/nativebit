@@ -22,7 +22,7 @@ public final class VulkanTarget implements WindowHost.ChildTarget {
     private Surface surface;
     private int width, height;
     private long renderer;
-    private static final int SUBOPTIMAL = 6;
+    private static final int SUBOPTIMAL = 6, REPAINT = 7;
     private boolean recovered, recheck, suboptimal;
     private long stalledSince;
     private long previousPoll;
@@ -100,6 +100,7 @@ public final class VulkanTarget implements WindowHost.ChildTarget {
         if (code == BUSY || code == REBUILD || code == SURFACE_LOST) stalled();
         return switch (code) {
             case OK -> Readiness.READY;
+            case REPAINT -> Readiness.REPAINT;
             case BUSY -> Readiness.BUSY;
             case REBUILD -> Readiness.REBUILD;
             case DEVICE_LOST -> throw new IllegalStateException("Vulkan device lost");

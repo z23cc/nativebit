@@ -200,7 +200,7 @@ public final class UiRuntime implements WindowHost.AxRuntime {
     public void viewport(WindowHost.Geometry g) {
         initialize();
         density = g.density();
-        int bottom = Math.max(g.bottom(), g.imeBottom());
+        int bottom = g.contentBottomInset();
         pagePixels = Math.max(0, g.height() - g.top() - bottom) * 0.75f;
         text.configure(g.density(), fontScale);
         check(VIEW, new int[]{g.width(), g.height(), g.left(), g.top(), g.right(), bottom},

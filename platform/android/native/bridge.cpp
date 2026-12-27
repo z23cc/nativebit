@@ -10,6 +10,7 @@ void moonbit_init();
 int32_t nb_ui_create(int32_t);
 int32_t nb_ui_view(int32_t, int32_t, int32_t, float, int32_t, int32_t, int32_t, int32_t, uint32_t);
 int32_t nb_ui_event(int32_t, int32_t);
+int32_t nb_ui_scroll(int32_t, float);
 int32_t nb_ui_step(int32_t, uint32_t, uint64_t);
 int32_t nb_ui_wait(int32_t);
 int32_t nb_ui_close(int32_t);
@@ -267,7 +268,7 @@ int32_t nb_host_shape_line_spans(int64_t id, uint32_t sid, int line, int start, 
 
 extern "C" JNIEXPORT jlong JNICALL Java_dev_nativebit_android_UiRuntime_invoke(
     JNIEnv *env, jobject owner, jobject text, jint id, jint op, jlong generation, jlong nanos,
-    jintArray viewport, jfloat density, jint epoch) {
+    jintArray viewport, jfloat value, jint epoch) {
   Call call{env, owner, text, id, epoch};
   if (active || !call.bind()) return 6;
   active = &call;
@@ -279,11 +280,12 @@ extern "C" JNIEXPORT jlong JNICALL Java_dev_nativebit_android_UiRuntime_invoke(
   else if (op == 6 && viewport && env->GetArrayLength(viewport) == 6) {
     jint v[6];
     env->GetIntArrayRegion(viewport, 0, 6, v);
-    if (call.ok()) status = nb_ui_view(id, v[0], v[1], density, v[2], v[3], v[4], v[5], epoch);
+    if (call.ok()) status = nb_ui_view(id, v[0], v[1], value, v[2], v[3], v[4], v[5], epoch);
   } else if (op == 7) {
     status = nb_ui_step(id, uint32_t(generation), nanos);
     wait = nb_ui_wait(id);
   } else if (op == 8) status = nb_ui_close(id);
+  else if (op == 9) status = nb_ui_scroll(id, value);
   active = nullptr;
   return call.fault ? 6 : jlong((uint64_t(uint32_t(wait)) << 32) | uint32_t(status));
 }

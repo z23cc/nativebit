@@ -26,9 +26,12 @@ def build():
     toolchain, _ = spike.check_toolchain(lock)
     java = Path(os.environ["JAVA_HOME"]) / "bin"
     tools, jar = toolchain.build_tools, toolchain.android_jar
+    run("moon", "test", "--target", "native", "experiments/android_host/daily",
+        "packages/nativebit/engine/flex_scroll_test.mbt",
+        "packages/nativebit/engine/layout_diff_wbtest.mbt")
     generated = spike.build_moonbit("experiments/android_host", "z23cc/nativebit_experiments/android_host",
                                     ("moonbit_init", "nb_ui_create", "nb_ui_view", "nb_ui_event",
-                                     "nb_ui_step", "nb_ui_wait", "nb_ui_close"))
+                                     "nb_ui_step", "nb_ui_wait", "nb_ui_close", "nb_ui_scroll"))
     runtime = spike.prepare_runtime(lock)
     OUT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=OUT) as folder:

@@ -1,8 +1,5 @@
 import {
-  "z23cc/nativebit" @nb,
-  "z23cc/nativebit/engine",
-  "z23cc/nativebit/runtime_abi",
-  "z23cc/nativebit/signal",
+  "z23cc/nativebit_experiments/android_host/daily",
   "z23cc/nativebit/platform/android",
 }
 

@@ -80,8 +80,15 @@ Build with the locked MoonBit runtime, JDK 21 and the Android toolchain above.
 `python3 -B scripts/build_android_host.py` builds the MoonBit foreign library from
 `experiments/android_host`, embeds both SPIR-V stages and checks the signed APK.
 `UiActivity` is the launcher. The Canvas and Vulkan probes remain separate activities.
-The sample uses a key to change the counter. Touch, IME editing, clipboard and accessibility
-are outside this rendering check.
+The sample uses a key to change the counter. Vertical drag and Page Up/Down scroll
+the sample. General pointer routing, IME editing, clipboard and accessibility remain
+outside this rendering check.
+
+The APK and the native layout tests both load the daily bundle through RuntimeHost.
+Its viewport-sized root gives the growing page a definite height. A plain auto-sized
+root can collapse the scroll viewport to zero and make the whole content height
+scrollable. Assert the root and viewport dimensions before checking scroll offsets.
+The build also runs the shared Flex scroll checks and the fixed-seed layout baseline.
 
 * The process worker initializes MoonBit once. Each retained window owns a SignalHost,
   SceneDriver and AndroidText cache. On resize the window converts safe insets from
@@ -123,13 +130,19 @@ only while UiActivity has focus. Uninstall the test APK after the run.
 3. Capture P, L, U and V. Verify viewport rotations 0 through 3, the light heading,
    dark text on white, green leaf, accented Latin and text field. The 128/255 mint
    strip over the teal panel should read RGB (129, 182, 159) within three levels.
-   Compare app pixels across opposite orientations with matching safe insets.
+   Locate the checklist from the note panel bounds. Both panels can fit side by
+   side even in portrait. Compare app pixels with matching safe insets and record
+   the swapchain preTransform. Keep the first capture after rotation separate from
+   any repeat after Surface recreation.
 4. Go Home. Check for a hidden turn with wait=-1 and no periodic steps. Resume and
    check the counter. X injects UnsupportedFeature at the submit callback. Expect
    one visible terminal error and no retry loop. F closes the window once.
 5. On a dedicated emulator, exercise a 280 by 640 point viewport at 200% font scale
    and rotate it. Verify both digits on each row stay together and all eight note
-   characters remain above the navigation bar. Restore the original emulator settings.
+   characters remain above the navigation bar. At the same font scale, capture
+   900 by 700, shrink to 200 by 320, drag and page to the end, then return to
+   900 by 700. Compare the app pixels with the initial large viewport once the
+   insets match. Restore the original emulator settings.
    The worker also checks epoch retirement and wrapped versus unwrapped space widths.
 
 An emulator run exercises integration only. Each physical GPU must pass this path

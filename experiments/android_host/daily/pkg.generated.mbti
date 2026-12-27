@@ -1,0 +1,23 @@
+// Generated file, DON'T EDIT IT
+package "z23cc/nativebit_experiments/android_host/daily"
+
+import {
+  "z23cc/nativebit/runtime_abi",
+  "z23cc/nativebit/signal",
+}
+
+// Values
+pub fn load() -> (App, @runtime_abi.RuntimeHost)?
+
+// Errors
+
+// Types and methods
+type App
+pub fn App::driver(Self) -> @signal.SceneDriver
+pub fn App::increment(Self) -> Bool
+pub fn App::insets(Self, Int32, Float, Int32, Int32, Int32, Int32) -> Unit
+pub fn App::scroll(Self, Float) -> Bool
+
+// Type aliases
+
+// Traits

@@ -4,8 +4,18 @@ fn fill(bg : @nb.Color) -> @engine.PaintStyle {
 }
 
 ///|
-impl @runtime_abi.BundlePort for App with fn mount(self, _, _) {
-  guard self.driver.root() is Some(root) else { return -1 }
+priv struct Mounted {
+  page : @signal.NodeHandle
+  viewport : @signal.NodeHandle
+  count : @signal.Signal[Int32]
+}
+
+///|
+fn mount_page(
+  driver : @signal.SceneDriver,
+  layout : @engine.LayoutStyle,
+) -> Mounted? {
+  guard driver.root() is Some(root) else { return None }
   let scope = root.scope()
   let scene = root.scene()
   let teal = @nb.Color::rgb(12, 72, 68)
@@ -60,17 +70,34 @@ impl @runtime_abi.BundlePort for App with fn mount(self, _, _) {
     }
     node
   }
-  let page = panel(root, 100UL, self.layout, @nb.Color::rgb(248, 247, 239))
-  self.page = Some(page)
-  let hero = panel(
+  let page = panel(root, 100UL, layout, @nb.Color::rgb(248, 247, 239))
+  let gutter = 8.0F
+  // Only the viewport has a height budget. Wrap whole panels at their measured
+  // widths and let each take its full line height, including wrapped text.
+  let viewport = panel(
     page,
+    108UL,
+    {
+      ..base.with_h(Pt(0.0)),
+      flex_grow: 1.0,
+      direction: Row,
+      flex_wrap: true,
+      align_items: Start,
+      overflow: Clip,
+      gap: gutter,
+    },
+    @nb.Color::rgb(248, 247, 239),
+  )
+  let hero = panel(
+    viewport,
     101UL,
     {
-      ..base.with_min_w(Pt(216.0)),
-      pad_l: 14.0,
-      pad_r: 14.0,
-      pad_t: 12.0,
-      pad_b: 12.0,
+      ..base,
+      flex_grow: 1.0,
+      pad_l: gutter,
+      pad_r: gutter,
+      pad_t: 10.0,
+      pad_b: 10.0,
       gap: 8.0,
     },
     teal,
@@ -91,16 +118,15 @@ impl @runtime_abi.BundlePort for App with fn mount(self, _, _) {
     mint,
   )
   let counter = scope.signal(0)
-  self.count = Some(counter)
   let title = label(button, 106UL, "", 16.0, Semibold, ink, false)
   title.bind_text(() => "专注 \{counter.get()} 次  ＋")
-  guard self.driver.on_action(button, () => counter.set(counter.get() + 1)) else {
-    return -1
+  guard driver.on_action(button, () => counter.set(counter.get() + 1)) else {
+    return None
   }
   let tasks = panel(
-    page,
+    viewport,
     107UL,
-    { ..base, flex_grow: 1.0, gap: 6.0, },
+    { ..base, flex_grow: 2.0, gap: 6.0, },
     @nb.Color::rgb(248, 247, 239),
   )
   for
@@ -123,36 +149,38 @@ impl @runtime_abi.BundlePort for App with fn mount(self, _, _) {
     label(row, key + 1UL, "0\{i+1}", 13.0, Bold, teal, true) |> ignore
     label(row, key + 2UL, task, 16.0, Medium, ink, false) |> ignore
   }
+  // The row owns the fill. Growing the field during measurement would claim
+  // the full available width before the parent can decide where to wrap.
   let note = panel(
     tasks,
     119UL,
-    self.note_layout,
-    @nb.Color::rgb(248, 247, 239),
+    {
+      ..base,
+      direction: Row,
+      flex_wrap: true,
+      align_items: Center,
+      pad_l: gutter,
+      pad_r: gutter,
+      gap: 6.0,
+    },
+    @nb.Color::rgb(226, 238, 230),
   )
-  self.note = Some(note)
-  label(note, 120UL, "随手记", 14.0, Semibold, teal, true) |> ignore
+  label(note, 120UL, "随手记", 14.0, Semibold, teal, false) |> ignore
   let buffer = @signal.TextBuffer::new(
     scope,
     initial="给今天留一点空白",
   )
-  guard self.driver.mount_text_field(
+  guard driver.mount_text_field(
       scope,
       note,
       121UL,
       buffer,
       style={ ..@engine.TextStyle::default(), font_size_pt: 16.0, color: ink, },
-      layout={
-        ..base.with_min_h(Pt(44.0)),
-        pad_l: 12.0,
-        pad_t: 6.0,
-        pad_b: 6.0,
-        flex_grow: 1.0,
-      },
-      paint=fill(@nb.Color::rgb(226, 238, 230)),
+      layout={ ..base.with_min_h(Pt(44.0)), pad_t: 4.0, pad_b: 4.0, },
     )
     is Some(_) &&
     valid else {
-    return -1
+    return None
   }
-  0
+  Some({ page, viewport, count: counter, })
 }

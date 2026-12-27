@@ -11,10 +11,13 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class UiRuntime implements WindowHost.Runtime {
     private static final AtomicInteger IDS = new AtomicInteger();
     private static final String TAG = "NativeBitUi";
-    private static final int CREATE = 0, VIEW = 6, STEP = 7, CLOSE = 8;
+    private static final int CREATE = 0, VIEW = 6, STEP = 7, CLOSE = 8, SCROLL = 9;
     private final int id = IDS.incrementAndGet();
     private final ConcurrentLinkedQueue<Integer> commands = new ConcurrentLinkedQueue<>();
     private int command;
+    private float pendingPixels;
+    private float density;
+    private volatile float pagePixels;
     private volatile long interval = 16_666_667;
     private volatile float fontScale = 1;
     private AndroidText text;
@@ -31,11 +34,25 @@ public final class UiRuntime implements WindowHost.Runtime {
         commands.add(code);
     }
 
-    private native long invoke(AndroidText text, int id, int op, long generation, long nanos,
-                               int[] viewport, float density, int epoch);
+    public synchronized void scroll(float pixels) {
+        pendingPixels += pixels;
+    }
 
-    private void check(int op, int[] viewport, float density) {
-        if (invoke(text, id, op, 0, 0, viewport, density, text.epoch()) != 0)
+    public void page(boolean down) {
+        scroll(down ? pagePixels : -pagePixels);
+    }
+
+    private synchronized float takeScroll() {
+        float pixels = pendingPixels;
+        pendingPixels = 0;
+        return pixels;
+    }
+
+    private native long invoke(AndroidText text, int id, int op, long generation, long nanos,
+                               int[] viewport, float value, int epoch);
+
+    private void check(int op, int[] viewport, float value) {
+        if (invoke(text, id, op, 0, 0, viewport, value, text.epoch()) != 0)
             throw new IllegalStateException("Android runtime operation " + op);
     }
 
@@ -57,7 +74,7 @@ public final class UiRuntime implements WindowHost.Runtime {
         check(kind, null, 0);
     }
 
-    public void cancel() { event(4); }
+    public void cancel() { takeScroll(); event(4); }
     public void endIme() { event(5); }
     private boolean visible;
     public void occlude() { visible = false; event(1); Log.i(TAG, "hidden=" + id); }
@@ -65,6 +82,8 @@ public final class UiRuntime implements WindowHost.Runtime {
 
     public void viewport(WindowHost.Geometry g) {
         initialize();
+        density = g.density();
+        pagePixels = Math.max(0, g.height() - g.top() - g.bottom()) * 0.75f;
         text.configure(g.density(), fontScale);
         check(VIEW, new int[]{g.width(), g.height(), g.left(), g.top(), g.right(), g.bottom()},
                 g.density());
@@ -97,6 +116,10 @@ public final class UiRuntime implements WindowHost.Runtime {
 
     public Result step(long generation, long nanos, WindowHost.Submit callback) {
         initialize();
+        if (visible) {
+            float pixels = takeScroll();
+            if (pixels != 0) check(SCROLL, null, pixels / density);
+        }
         if (visible && command == 0) {
             Integer next = commands.poll();
             if (next != null) {

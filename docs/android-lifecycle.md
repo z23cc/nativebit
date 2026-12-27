@@ -274,14 +274,29 @@ SignalHost 已接受画面的 NBAX v7 快照。每次订阅都会使旧快照失
 
 ### 系统服务验收
 
-使用只装测试应用的设备，确保没有同名包。执行
-`python3 -B scripts/build_android_host.py`，在竖屏、默认字体、所有字段都
-可见的窗口上运行下列命令。多设备时设置 `ANDROID_SERIAL`。第二个 APK 是
-独立的测试进程，使用系统 UiAutomation 接口读取前台示例。
+按[开发指南](development.md)配置 JDK 21、`ANDROID_HOME` 和 Android 16
+工具链，确保 `adb` 在 PATH 中。用没有同名包、没有启用无障碍服务的测试设备。
+保持解锁、竖屏、默认字体，四个输入框都应可见。确保点击输入框能弹出软键盘。
+将 `ANDROID_SERIAL` 设为目标设备序列号，为每次验收指定新的报告路径。
 
 ```sh
-adb install _build/android_host/NativeBitLifecycle.apk
-adb install _build/android_host/NativeBitAxCheck.apk
+python3 -B scripts/test_android_ax.py
+python3 -B scripts/build_android_host.py
+python3 -B scripts/android_ax.py --serial "$ANDROID_SERIAL" --output _build/android_host/ax.json
+```
+
+第一条命令在离线样例上验证判定规则。最后一条命令校验两个 APK 的签名和包名，
+安装后比对设备上的 SHA-256。设备弹出安装提示时逐个确认。脚本先检查两次独立
+订阅和空闲状态，再让独立测试进程通过 UiAutomation 操作前台示例。它不启用
+TalkBack，退出时卸载本次安装的包。通过后输出 `AX_SERVICE_OK`，报告只保留
+包摘要、API、内存页大小、订阅版本和节点数、键盘高度及结果。真机型号和 GPU
+需在验收记录中另行注明，模拟器不能替代真机。
+
+单独排查操作链路时，可在空白设备上手动执行以下命令。
+
+```sh
+adb install -R _build/android_host/NativeBitLifecycle.apk
+adb install -R _build/android_host/NativeBitAxCheck.apk
 adb shell am start -W -n dev.nativebit.lifecycle/.UiActivity
 adb shell am instrument -w dev.nativebit.axcheck/.AxCheck
 ```
@@ -289,7 +304,8 @@ adb shell am instrument -w dev.nativebit.axcheck/.AxCheck
 确认出现 `result=AX_SERVICE_OK` 和 `INSTRUMENTATION_CODE: -1`。用例从
 计数为 0 的新实例开始，验证标题、按钮身份、一次点击、朗读和编辑焦点
 分离，以及按钮和输入框各自发送的点击事件及其来源。另查 `NativeBitUi` 的 `editor session=` 和
-实际键盘可见性。执行验收前后各检查一次系统无障碍设置，保持原样。
+其后 `imeBottom` 大于零的视口及对应的 `ACCEPTED` 帧。手动检查键盘实际可见。
+验收前后检查系统无障碍设置，保持原样。
 应用空闲时，在没有常驻服务的设备上调用两次 `uiautomator dump`，每次
 应只发布一个新版本，停用后回到空闲。不要归档含用户内容的原始树。
 

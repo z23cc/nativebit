@@ -1,0 +1,143 @@
+"""Check Android accessibility evidence offline, without adb or an SDK."""
+
+import unittest
+
+import android_ax as ax
+
+
+ACTIVE = "ax active=true"
+SNAPSHOT = "ax revision=37 nodes=12"
+INACTIVE = "ax active=false"
+RESULT = "INSTRUMENTATION_RESULT: result=AX_SERVICE_OK"
+CODE = "INSTRUMENTATION_CODE: -1"
+OUTPUT = f"{RESULT}\n{CODE}\n"
+EDITOR = "editor session=19"
+VIEWPORT = (
+    "viewport=Geometry[width=1080, height=2400, density=3.0, rotation=0, "
+    "left=0, top=90, right=0, bottom=60, imeBottom=720]"
+)
+FRAME = "window=1 generation=3 status=ACCEPTED wait=0"
+SERVICE_LOG = "\n".join((EDITOR, VIEWPORT, FRAME))
+PACKAGE = "dev.nativebit.lifecycle"
+
+
+def node(widget, text, clickable="true"):
+    return (
+        f'<node package="{PACKAGE}" class="android.widget.{widget}" text="{text}" '
+        f'clickable="{clickable}" bounds="[10,20][300,80]"/>'
+    )
+
+
+HEADING = node("TextView", "今日清单", "false")
+FIELDS = [node("EditText", f"private-value-{i}") for i in range(4)]
+BUTTON = node("Button", "专注 0 次  ＋")
+
+
+def dump(*nodes):
+    return (
+        f'<hierarchy rotation="0"><node package="{PACKAGE}" class="android.view.ViewGroup" '
+        'bounds="[0,0][1080,2400]">' + "".join(nodes) + "</node></hierarchy>"
+    )
+
+
+class AndroidAxTests(unittest.TestCase):
+    def test_one_publication_during_subscription(self):
+        log = "\n".join((ACTIVE, FRAME, SNAPSHOT, INACTIVE))
+        self.assertEqual(ax.publication(log), (37, 12))
+
+    def test_rejects_missing_repeated_or_misordered_events(self):
+        events = [ACTIVE, SNAPSHOT, INACTIVE]
+        for i, event in enumerate(events):
+            for copies in (0, 2):
+                with self.subTest(event=event, copies=copies):
+                    lines = events[:i] + [event] * copies + events[i + 1:]
+                    self.assertRaises(ValueError, ax.publication, "\n".join(lines))
+        for lines in ((SNAPSHOT, ACTIVE, INACTIVE), (ACTIVE, INACTIVE, SNAPSHOT)):
+            with self.subTest(lines=lines):
+                self.assertRaises(ValueError, ax.publication, "\n".join(lines))
+
+    def test_rejects_invalid_revision_or_node_count(self):
+        for revision, count in ((0, 12), (-1, 12), (37, 0), (37, -1), (37, "12x")):
+            with self.subTest(revision=revision, count=count):
+                log = f"{ACTIVE}\nax revision={revision} nodes={count}\n{INACTIVE}"
+                self.assertRaises(ValueError, ax.publication, log)
+
+    def test_service_requires_an_accepted_frame_after_keyboard_opens(self):
+        log = "\n".join((FRAME, EDITOR, VIEWPORT.replace("720", "0"), FRAME, VIEWPORT, FRAME))
+        self.assertEqual(ax.service_result(OUTPUT, log), 720)
+        for lines in (
+            (VIEWPORT, FRAME),
+            ("editor session=0", VIEWPORT, FRAME),
+            (VIEWPORT, EDITOR, FRAME),
+            (EDITOR, VIEWPORT.replace("720", "0"), FRAME),
+            (EDITOR, "imeBottom=720", FRAME),
+            (EDITOR, FRAME, VIEWPORT),
+            (EDITOR, VIEWPORT, "status=ACCEPTED"),
+            (EDITOR, VIEWPORT, FRAME.replace("ACCEPTED", "RETRY")),
+            (EDITOR, VIEWPORT, FRAME, "editor session=20"),
+            (EDITOR, VIEWPORT, FRAME, VIEWPORT.replace("720", "0")),
+        ):
+            with self.subTest(lines=lines):
+                self.assertRaises(ValueError, ax.service_result, OUTPUT, "\n".join(lines))
+
+    def test_rejects_partial_or_failed_instrumentation(self):
+        for output in (
+            RESULT, CODE, OUTPUT.replace("AX_SERVICE_OK", "AX_SERVICE_OKAY"),
+            OUTPUT.replace("-1", "-10"), "echo " + OUTPUT,
+            OUTPUT + "INSTRUMENTATION_FAILED: process crashed\n",
+            OUTPUT + "INSTRUMENTATION_RESULT: failed=editor focus\n",
+        ):
+            with self.subTest(output=output):
+                self.assertRaises(ValueError, ax.service_result, output, SERVICE_LOG)
+
+    def test_failures_invalidate_otherwise_good_logs(self):
+        for failure in ("AX action refused", FRAME.replace("ACCEPTED", "FATAL")):
+            with self.subTest(failure=failure):
+                log = f"{ACTIVE}\n{SNAPSHOT}\n{INACTIVE}\n{failure}"
+                self.assertRaises(ValueError, ax.publication, log)
+                self.assertRaises(
+                    ValueError, ax.service_result, OUTPUT, SERVICE_LOG + "\n" + failure
+                )
+
+    def test_tree_counts_only_visible_clickable_app_controls(self):
+        foreign = (FIELDS[0] + BUTTON).replace(PACKAGE, PACKAGE + ".other")
+        ax.tree(dump(HEADING, *FIELDS, BUTTON, foreign))
+        hidden = HEADING.replace("/>", ' visible-to-user="false"/>')
+        cases = {
+            "wrong title": (HEADING.replace("今日清单", "昨日清单"), *FIELDS, BUTTON),
+            "title in field": (node("EditText", "今日清单"), *FIELDS[1:], BUTTON),
+            "hidden heading": (hidden, *FIELDS, BUTTON),
+            "empty bounds": (HEADING.replace("[300,80]", "[10,80]"), *FIELDS, BUTTON),
+            "foreign heading": (HEADING.replace(PACKAGE, PACKAGE + ".other"), *FIELDS, BUTTON),
+            "foreign field": (HEADING, *FIELDS[1:], BUTTON, foreign),
+            "foreign button": (HEADING, *FIELDS, foreign),
+            "extra button": (HEADING, *FIELDS, BUTTON, BUTTON),
+            "extra field": (HEADING, *FIELDS, FIELDS[0], BUTTON),
+            "inert field": (HEADING, *FIELDS[1:], FIELDS[0].replace("true", "false"), BUTTON),
+            "inert button": (HEADING, *FIELDS, BUTTON.replace("true", "false")),
+        }
+        for name, nodes in cases.items():
+            with self.subTest(case=name):
+                self.assertRaises(ValueError, ax.tree, dump(*nodes))
+
+    def test_errors_do_not_echo_field_names_values_or_raw_evidence(self):
+        field = FIELDS[0].replace("/>", ' resource-id="private-name" hint="随手记"/>')
+        malformed = dump(HEADING, field, *FIELDS[1:], BUTTON) + "private-raw"
+        failed = "INSTRUMENTATION_RESULT: failed=private-raw"
+        cases = {
+            "missing nodes": lambda: ax.tree(dump(HEADING, field)),
+            "malformed XML": lambda: ax.tree(malformed),
+            "publication": lambda: ax.publication("private-raw AX action refused"),
+            "instrumentation": lambda: ax.service_result(failed, SERVICE_LOG),
+            "keyboard": lambda: ax.service_result(OUTPUT, "private-raw"),
+        }
+        for name, check in cases.items():
+            with self.subTest(case=name):
+                with self.assertRaises(ValueError) as error:
+                    check()
+                for secret in ("private-name", "随手记", "private-value", "今日清单", "private-raw"):
+                    self.assertNotIn(secret, str(error.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

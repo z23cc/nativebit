@@ -984,8 +984,8 @@ fn[T : TextLayoutPort] Scene::flex_layout(
   let mut breadth = 0.0F
   // Reverse wrapping distributes leftover space across lines after flexing their children.
   let flip = wrap && place && st.grid.flip
-  let lines : FixedArray[(Int32, Float, Float, Float)]? = if flip {
-    Some(FixedArray::make(n, (0, 0, 0, 0)))
+  let lines : FixedArray[(Int32, Float, Float, Float, Bool)]? = if flip {
+    Some(FixedArray::make(n, (0, 0, 0, 0, false)))
   } else {
     None
   }
@@ -1001,8 +1001,10 @@ fn[T : TextLayoutPort] Scene::flex_layout(
     }
     let mut line_cross = 0.0F
     let mut baseline = 0.0F
+    let mut fits_main = false
     if take >= 0 && lines is Some(ls) {
-      let (last, width, cross, base) = ls[take]
+      let (last, width, cross, base, fits) = ls[take]
+      fits_main = fits
       end = last
       resolved_main_sum = width
       line_cross = cross + extra
@@ -1032,6 +1034,10 @@ fn[T : TextLayoutPort] Scene::flex_layout(
       if (place && !wrap) ||
         (flex && (place || (is_row && inner_w >= 0 && (auto_h || wrap)))) {
         resolved_main_sum = gap * Float::from_int(end - start - 1)
+        // Keep the gaps-first sum for layout. The placement cursor adds gaps
+        // between siblings, so the two Float sums can differ by a rounding step.
+        fits_main = place && st.overflow is Clip && flex
+        let mut cursor = 0.0F
         line_cross = 0
         for i in start..<end {
           let ch = children[i]
@@ -1040,13 +1046,25 @@ fn[T : TextLayoutPort] Scene::flex_layout(
           if free > 0 && grow > 0 {
             m += free * (max_f(0, @nb.sanitize_float(cst.flex_grow)) / grow)
           } else if free < 0 && shrink > 0 {
-            m = max_f(
-              0,
-              m -
-              -free *
-              (max_f(0, @nb.sanitize_float(cst.flex_shrink)) * m / shrink),
-            )
+            m -= -free *
+              (max_f(0, @nb.sanitize_float(cst.flex_shrink)) * m / shrink)
           }
+          // Negative margins can let an earlier sibling protrude.
+          if fits_main {
+            fits_main = if is_row {
+              cst.margin_l >= 0 && cst.margin_r >= 0
+            } else {
+              cst.margin_t >= 0 && cst.margin_b >= 0
+            }
+          }
+          // Close only an overshooting flexible end. Leave fixed sizes intact.
+          if fits_main &&
+            i == end - 1 &&
+            m != final_main[i] &&
+            cursor + m + main_margin[i] > inner_main {
+            m = inner_main - cursor - main_margin[i]
+          }
+          let share = m
           m = cst.limit(
             is_row,
             m,
@@ -1056,6 +1074,11 @@ fn[T : TextLayoutPort] Scene::flex_layout(
               child_pct_h
             },
           )
+          if fits_main {
+            // A min/max bound can leave genuine overflow after distribution.
+            fits_main = m == share
+            cursor = cursor + m + main_margin[i] + gap
+          }
           if is_row &&
             (m - final_main[i]).abs() > 0.001F &&
             cst.h() is Auto &&
@@ -1127,7 +1150,7 @@ fn[T : TextLayoutPort] Scene::flex_layout(
         breadth += line_cross
         start = end
         if lines is Some(ls) {
-          ls[count] = (end, resolved_main_sum, line_cross, baseline)
+          ls[count] = (end, resolved_main_sum, line_cross, baseline, fits_main)
           count += 1
           if end == n {
             extra = max_f(0, inner_cross - breadth) / Float::from_int(count)
@@ -1229,8 +1252,14 @@ fn[T : TextLayoutPort] Scene::flex_layout(
         y_sorted = false
       }
       prev_top = placed.y
-      max_right = max_f(max_right, placed.x + placed.w + mr)
-      max_bottom = max_f(max_bottom, placed.y + placed.h + mb)
+      // The viewport already includes every fully distributed line, even
+      // when the last child is fixed. Always account for cross-axis overflow.
+      if !fits_main || !is_row || placed.x != cx || placed.w != cw {
+        max_right = max_f(max_right, placed.x + placed.w + mr)
+      }
+      if !fits_main || is_row || placed.y != cy || placed.h != ch_h {
+        max_bottom = max_f(max_bottom, placed.y + placed.h + mb)
+      }
       cursor_main = cursor_main + m + main_margin[i] + gap + extra_gap
     }
 

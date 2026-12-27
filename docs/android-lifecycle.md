@@ -253,6 +253,46 @@ in addition to A0.1 and A2 before admission.
   输入 frx 并删除末字，确认只在任务行中增加 fr。完成后键盘收起，窗口回到空闲。
 * Adreno、Mali 真机分别记录上述结果。16 KiB 页模拟器是补充验证。
 
+## A6 无障碍树和操作
+
+Android 通过 `AccessibilityManager` 订阅当前窗口。工作线程在可见时发布
+SignalHost 已接受画面的 NBAX v7 快照。每次订阅都会使旧快照失效，即使
+应用空闲也会重新发布一次。隐藏、解绑或停用时释放订阅和界面上的树。
+窗口失焦可以保留树。仅尺寸变化时，保留原有节点的无障碍焦点，替换快照后
+按新密度和安全区域裁剪边界。旧窗口和旧订阅投递的回调不再生效。
+
+当前支持分组、标题、静态文本、按钮和单行输入框。无障碍焦点和悬停在
+界面线程处理。点击按钮和聚焦输入框时，先提交未结束的 IME 批次，再按
+当前订阅、输入代次和窗口许可排队。SignalHost 按原快照版本和节点身份
+校验操作。点击输入框还会对匹配的编辑会话请求键盘。安全字段不向服务
+提供文本和选区。日志只记录订阅状态、版本和节点数。
+
+### 系统服务验收
+
+使用只装测试应用的设备，确保没有同名包。执行
+`python3 -B scripts/build_android_host.py`，在竖屏、默认字体、所有字段都
+可见的窗口上运行下列命令。多设备时设置 `ANDROID_SERIAL`。第二个 APK 是
+独立的测试进程，使用系统 UiAutomation 接口读取前台示例。
+
+```sh
+adb install _build/android_host/NativeBitLifecycle.apk
+adb install _build/android_host/NativeBitAxCheck.apk
+adb shell am start -W -n dev.nativebit.lifecycle/.UiActivity
+adb shell am instrument -w dev.nativebit.axcheck/.AxCheck
+```
+
+确认出现 `result=AX_SERVICE_OK` 和 `INSTRUMENTATION_CODE: -1`。用例从
+计数为 0 的新实例开始，验证标题、按钮身份、一次点击、朗读和编辑焦点
+分离，以及输入框接受点击。另查 `NativeBitUi` 的 `editor session=` 和
+实际键盘可见性。执行验收前后各检查一次系统无障碍设置，保持原样。
+应用空闲时，在没有常驻服务的设备上调用两次 `uiautomator dump`，每次
+应只发布一个新版本，停用后回到空闲。不要归档含用户内容的原始树。
+
+还需在 Adreno 和 Mali 真机上用同一签名示例手动验证 TalkBack 朗读、
+触摸探索、双击、键盘弹出和旋转。自动化不替代这项准入。当前未提供
+无障碍滚动操作、设置文本、设置选区和按粒度移动，屏幕外的内容可能
+需要先手动滚动。完成验收后卸载本次安装的两个测试包。
+
 ## 验证
 
 按[开发指南](development.md)配置 JDK 21 和 Android 16 工具链，执行 `python3 scripts/build_android_host.py`。它会在 JVM 上运行可控时序测试，再生成单独的调试 APK。测试端用 Canvas 纯色帧验证真实 Surface 的交接，日志中的帧数属于逻辑窗口。

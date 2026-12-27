@@ -21,6 +21,24 @@ def run(*args):
     subprocess.run([str(arg) for arg in args], check=True)
 
 
+def build_ax_check(work, compiler, tools, jar, key):
+    source = SOURCE / "tests/ax"
+    classes, dex = work / "ax-classes", work / "ax-dex"
+    dex.mkdir()
+    run(*compiler, "-classpath", jar, "-d", classes, source / "AxCheck.java")
+    run(tools / "d8", "--release", "--min-api", API, "--lib", jar, "--output", dex,
+        *sorted(classes.rglob("*.class")))
+    unsigned, signed = work / "ax-unsigned.apk", work / "NativeBitAxCheck.apk"
+    run(tools / "aapt2", "link", "-I", jar, "--manifest", source / "AndroidManifest.xml",
+        "--min-sdk-version", API, "--target-sdk-version", API, "-o", unsigned)
+    with zipfile.ZipFile(unsigned, "a", compression=zipfile.ZIP_DEFLATED) as apk:
+        apk.write(dex / "classes.dex", "classes.dex")
+    run(tools / "apksigner", "sign", "--ks", key, "--ks-pass", "pass:android",
+        "--v4-signing-enabled", "false", "--out", signed, unsigned)
+    run(tools / "apksigner", "verify", signed)
+    signed.replace(OUT / signed.name)
+
+
 def build():
     lock = json.loads(spike.PATCH_LOCK.read_text(encoding="utf-8"))
     toolchain, _ = spike.check_toolchain(lock)
@@ -101,6 +119,7 @@ def build():
         run(tools / "zipalign", "-c", "-P", "16", "4", signed)
         verify_sdk(subprocess.check_output([tools / "aapt2", "dump", "badging", signed], text=True))
         verify_payload(signed, library, hashes)
+        build_ax_check(work, compiler, tools, jar, key)
         for arch in spike.ABIS:
             (work / arch.name / "rotation_gpu").replace(OUT / f"rotation_gpu-{arch.name}")
         signed.replace(OUT / signed.name)

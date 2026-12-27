@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.nativebit.axcheck">
+    <application android:allowBackup="false" android:label="NativeBit AX check"/>
+    <instrumentation android:name=".AxCheck" android:targetPackage="dev.nativebit.axcheck"/>
+</manifest>

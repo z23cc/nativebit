@@ -45,7 +45,7 @@ def build():
         run(*compiler, "-classpath", jar, "-d", classes, *sorted((SOURCE / "java").rglob("*.java")),
             *sorted((SOURCE / "demo").glob("*.java")), SOURCE / "tests/AndroidTextCheck.java",
             SOURCE / "tests/ImeConnectionCheck.java")
-        for suite in ("WindowHostTest", "TouchSessionTest", "ImeStateTest"):
+        for suite in ("WindowHostTest", "TouchSessionTest", "ImeStateTest", "AxSnapshotTest"):
             run(*compiler, "-classpath", classes, "-d", work / "tests", SOURCE / f"tests/{suite}.java")
             run(java / "java", "-ea", "-classpath", os.pathsep.join(map(str, [classes, work / "tests"])),
                 f"dev.nativebit.android.{suite}")

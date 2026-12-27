@@ -52,6 +52,69 @@ public final class WindowHost {
         void edit(ImeState.Edit edit);
     }
 
+    interface AxRuntime extends EditorRuntime {
+        void accessibility(Consumer<AxSnapshot> receiver);
+        void axAction(int revision, long packedId, int kind);
+    }
+
+    interface AxClient {
+        void update(AxSnapshot snapshot, Geometry geometry);
+        void clear();
+    }
+
+    private AxClient axClient;
+    private volatile Object axToken;
+
+    void accessibility(long id, AxClient client) {
+        if (!current(id) || axClient == client) return;
+        clearAx();
+        axClient = client;
+        if (lease != null && client != null) {
+            subscribeAx();
+            requestFrame(id);
+        }
+    }
+
+    private void subscribeAx() {
+        if (axClient == null || !(runtime instanceof AxRuntime sink)) return;
+        long id = binding;
+        Lease active = lease;
+        Object token = new Object();
+        axToken = token;
+        dispatch(() -> sink.accessibility(snapshot -> loop.main(() -> {
+            // The first tree can arrive before complete opens the input gate.
+            if (current(id) && token == axToken && active == lease && !active.revoked) {
+                axClient.update(snapshot, active.geometry);
+            }
+        })));
+    }
+
+    private void clearAx() {
+        if (axToken == null) return;
+        axToken = null;
+        dispatch(() -> ((AxRuntime) runtime).accessibility(null));
+        axClient.clear();
+    }
+
+    boolean axAction(long id, int revision, long packedId, int kind) {
+        Lease active = lease;
+        Object token = axToken;
+        if (!current(id) || !input || active.inputBlocked || token == null
+                || revision <= 0 || revision > 0x3fffffff || packedId == 0
+                || kind < 1 || kind > 3 || queued.get() >= INPUT_LIMIT) return false;
+        long ticket = inputEpoch;
+        if (connected) editor.beforeTouch();
+        queued.incrementAndGet();
+        dispatch(() -> {
+            queued.decrementAndGet();
+            if (ticket == inputEpoch && token == axToken && !active.revoked && !active.inputBlocked) {
+                ((AxRuntime) runtime).axAction(revision, packedId, kind);
+            }
+        });
+        requestFrame(id);
+        return true;
+    }
+
     interface Editor {
         default void beforeTouch() {}
         void update(ImeState.Update update);
@@ -172,6 +235,7 @@ public final class WindowHost {
     private boolean workerFault; // Worker thread only.
     private boolean focused = true, overloaded, stream;
     private volatile long inputEpoch;
+    private static final int INPUT_LIMIT = 256;
     private final AtomicInteger queued = new AtomicInteger();
     private Face face;
     private Geometry geometry;
@@ -225,6 +289,7 @@ public final class WindowHost {
         resumed = false;
         closed = finish;
         dropFace();
+        axClient = null;
         if (finish) {
             timer++;
             loop.runtime(runtime::shutdown);
@@ -318,12 +383,14 @@ public final class WindowHost {
             }
         }
         dispatch(() -> runtime.viewport(viewport));
+        subscribeAx();
         connect();
         full = true;
         requestFrame(binding);
     }
 
     private void deactivate() {
+        clearAx();
         disconnect();
         if (lease == null) return;
         input = requested = full = false;
@@ -396,7 +463,7 @@ public final class WindowHost {
         if (connected && (sample.action() == TouchSession.Action.DOWN
                 || sample.action() == TouchSession.Action.UP)) editor.beforeTouch();
         // A stalled worker must not accumulate an unbounded MotionEvent history.
-        if (queued.get() >= 256) {
+        if (queued.get() >= INPUT_LIMIT) {
             if (!overloaded) {
                 overloaded = true;
                 interruptTouch();

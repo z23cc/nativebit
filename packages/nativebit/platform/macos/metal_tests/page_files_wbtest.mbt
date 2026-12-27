@@ -171,6 +171,24 @@ test "a broken or cancelled download leaves nothing behind" {
 }
 
 ///|
+test "closing immediately after save keeps the original file" {
+  with_files("close immediately", (j, folder, got) => {
+    let path = folder + "/old"
+    page_file(3, path) |> ignore
+    let file = j.fetch(got, "/d/pieces?close-immediately")
+    assert_true(file.save(path, overwrite=true))
+    j.page.close()
+    assert_eq(file.state.peek(), Failed(Cancelled))
+    assert_eq(page_file(0, folder), "old")
+    assert_eq(page_file(1, path), "old")
+    j.pump(400)
+    assert_eq(file.state.peek(), Failed(Cancelled))
+    assert_eq(page_file(0, folder), "old")
+    assert_eq(page_file(1, path), "old")
+  })
+}
+
+///|
 test "a page that closes ends its downloads" {
   with_files("closed", (j, folder, got) => {
     let asking = j.fetch(got, "/d/pieces?closed1")

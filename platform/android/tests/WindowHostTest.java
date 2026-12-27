@@ -1,5 +1,8 @@
 package dev.nativebit.android;
 
+import dev.nativebit.android.ImeState.Edit;
+import dev.nativebit.android.ImeState.Model;
+import dev.nativebit.android.ImeState.Update;
 import dev.nativebit.android.TouchSession.Action;
 import dev.nativebit.android.TouchSession.Sample;
 import dev.nativebit.android.WindowHost.Geometry;
@@ -792,6 +795,104 @@ public final class WindowHostTest {
         p.press(p.binding);
     }
 
+    private static final Model EMPTY = new Model(7, "", 0, 0, -1, -1);
+    private static final Model FIRST = new Model(7, "a", 1, 1, -1, -1);
+    private static final Model SECOND = new Model(7, "ab", 2, 2, -1, -1);
+
+    private static final class EditorProbe extends Probe implements WindowHost.EditorRuntime {
+        final ImeState state = new ImeState();
+        final Queue<Update> updates = new ArrayDeque<>();
+        int disconnects;
+        Edit batch;
+
+        EditorProbe() {
+            state.observe(EMPTY, false, null);
+            attach(binding);
+            ready();
+            frame();
+            check(input(), "Editor window did not open touch input");
+            events.clear();
+        }
+
+        public void touch(Sample sample) { throw new AssertionError("Unexpected touch"); }
+        public ImeState ime() { return state; }
+        public void edit(Edit edit) {
+            events.add("edit" + edit.seq());
+            state.edit(edit, model -> model);
+        }
+
+        void attach(long id) {
+            host.editor(id, new WindowHost.Editor() {
+                public void update(Update update) { updates.add(update); }
+                public void disconnect() {
+                    disconnects++;
+                    // The view flushes its open batch synchronously during disconnect.
+                    if (batch != null) host.edit(id, batch);
+                    batch = null;
+                }
+            });
+        }
+
+        long expectUpdate(long seq, Model model) {
+            check(updates.size() == 1, "Expected one editor update, got " + updates.size());
+            Update update = updates.remove();
+            check(update.seq() == seq && model.equals(update.model()), "Wrong editor snapshot");
+            return update.epoch();
+        }
+    }
+
+    private static void editorInsets() {
+        EditorProbe p = new EditorProbe();
+        long epoch = p.expectUpdate(0, EMPTY);
+        p.host.changed(p.binding, p.surface, KEYBOARD);
+        check(!p.input() && !p.host.touch(p.binding, DOWN), "Insets kept stale touch targets");
+        p.host.edit(p.binding, new Edit(epoch, 1, EMPTY, FIRST));
+        p.loop.drain();
+        check(!p.input() && p.expectUpdate(1, FIRST) == epoch, "Resize blocked editing");
+        p.frame();
+        check(p.input() && p.disconnects == 0 && p.updates.isEmpty()
+                && !p.events.contains("endIme"), "Insets restarted the editor");
+    }
+
+    private static void editorInterruption(Interruption interruption) {
+        EditorProbe p = new EditorProbe();
+        long id = p.binding;
+        long epoch = p.expectUpdate(0, EMPTY);
+        p.host.edit(id, new Edit(epoch, 1, EMPTY, FIRST));
+        // Leave the first acknowledgement on the main queue until after reconnection.
+        while (!p.loop.runtime.isEmpty()) p.loop.runtime.remove().run();
+        check(!p.loop.main.isEmpty(), "Missing pending editor callback");
+        p.batch = new Edit(epoch, 2, FIRST, SECOND);
+        switch (interruption) {
+            case FOCUS -> p.host.focus(id, false);
+            case PAUSE -> p.host.pause(id);
+            case REBIND -> id = p.host.bind();
+            case GEOMETRY -> throw new AssertionError("Insets must keep the editor");
+        }
+        check(p.disconnects == 1, "Missing disconnect on " + interruption);
+        p.host.edit(p.binding, new Edit(epoch, 3, SECOND, EMPTY));
+        if (interruption == Interruption.REBIND) {
+            p.attach(id);
+            long surface = p.host.created(id, p);
+            p.host.changed(id, surface, SCREEN);
+        }
+        if (interruption == Interruption.FOCUS) p.host.focus(id, true);
+        else p.host.resume(id);
+        p.loop.drain();
+        List<String> edits = p.events.stream()
+                .filter(event -> event.startsWith("edit") || event.equals("endIme")).toList();
+        check(edits.equals(List.of("edit1", "edit2", "endIme")),
+                "Wrong edit order on " + interruption + ": " + edits);
+        long next = p.expectUpdate(0, SECOND);
+        check(next != epoch, "Restored editor reused the old epoch");
+        Edit resumed = new Edit(next, 1, SECOND, EMPTY);
+        if (interruption == Interruption.REBIND) p.host.edit(p.binding, resumed);
+        p.host.edit(id, resumed);
+        p.loop.drain();
+        check(p.expectUpdate(1, EMPTY) == next && p.failures.isEmpty(),
+                "Restored editor could not edit after " + interruption);
+    }
+
     public static void main(String[] args) throws Exception {
         touchAdmission();
         touchQueueOverflow();
@@ -801,6 +902,10 @@ public final class WindowHostTest {
         removeDuringLayout();
         removeDuringAccess();
         keyboardGeometry();
+        editorInsets();
+        editorInterruption(Interruption.FOCUS);
+        editorInterruption(Interruption.PAUSE);
+        editorInterruption(Interruption.REBIND);
         replaceSurface();
         activityHandoff();
         redrawBuckets();

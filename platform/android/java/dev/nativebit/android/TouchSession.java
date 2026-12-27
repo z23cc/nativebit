@@ -174,6 +174,11 @@ public final class TouchSession {
         }
     }
 
+    boolean preparePage(long ns) {
+        if (flinging()) cancel(ns);
+        return state == State.IDLE;
+    }
+
     public boolean flinging() { return state == State.FLING; }
 
     public void momentum(long ns, int dx, int dy, boolean done) {

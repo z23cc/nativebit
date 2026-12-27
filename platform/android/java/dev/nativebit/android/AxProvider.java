@@ -1,6 +1,7 @@
 package dev.nativebit.android;
 
 import android.graphics.Rect;
+import dev.nativebit.android.WindowHost.AxCommand;
 import android.os.Bundle;
 import android.view.MotionEvent;
 import android.view.accessibility.AccessibilityEvent;
@@ -44,6 +45,7 @@ final class AxProvider extends AccessibilityNodeProvider implements WindowHost.A
     private final long binding;
     private final AccessibilityManager manager;
     private boolean attached, enabled;
+    private int scrollY, maxY;
     private int nextId = 1, revision, focused, hovered, input;
     private Map<Integer, Item> items = Map.of();
     private List<Integer> roots = List.of();
@@ -84,6 +86,7 @@ final class AxProvider extends AccessibilityNodeProvider implements WindowHost.A
         items = Map.of();
         roots = List.of();
         snapshot = null;
+        scrollY = maxY = 0;
         geometry = null;
         revision = input = NONE;
         if (changed) contentChanged();
@@ -104,7 +107,14 @@ final class AxProvider extends AccessibilityNodeProvider implements WindowHost.A
     @Override public void update(AxSnapshot tree, WindowHost.Geometry g) {
         if (!enabled) return;
         revision = tree.rev();
-        if (snapshot != null && g.equals(geometry) && snapshot.nodes().equals(tree.nodes())) return;
+        int y = Math.round(tree.scrollY() * g.density());
+        int limit = Math.round(tree.maxY() * g.density());
+        if (snapshot != null && g.equals(geometry) && scrollY == y && maxY == limit
+                && snapshot.nodes().equals(tree.nodes())) return;
+        int delta = snapshot == null ? 0 : y - Math.round(snapshot.scrollY() * g.density());
+        scrollY = y;
+        maxY = limit;
+        Map<Integer, Item> oldItems = items;
         Map<Long, Integer> previous = new HashMap<>();
         for (Item item : items.values()) previous.put(item.node().id(), item.id());
         Map<Integer, Item> current = new LinkedHashMap<>();
@@ -134,6 +144,26 @@ final class AxProvider extends AccessibilityNodeProvider implements WindowHost.A
         roots = top;
         contentChanged();
         if (input != oldInput) send(input, TYPE_VIEW_FOCUSED);
+        if (delta != 0 && view.getParent() != null) {
+            AccessibilityEvent e = new AccessibilityEvent(TYPE_VIEW_SCROLLED);
+            e.setSource(view);
+            e.setPackageName(view.getContext().getPackageName());
+            e.setClassName("android.widget.ScrollView");
+            e.setScrollable(maxY > 0);
+            e.setScrollY(scrollY);
+            e.setMaxScrollY(maxY);
+            e.setScrollDeltaY(delta);
+            view.getParent().requestSendAccessibilityEvent(view, e);
+        }
+        for (Item item : items.values()) {
+            Item old = oldItems.get(item.id());
+            if (old == null || !old.field() || !item.field() || old.has(SECURE) || item.has(SECURE)) continue;
+            AxSnapshot.Node a = old.node(), b = item.node();
+            boolean changed = !a.value().equals(b.value());
+            if (changed) send(item.id(), TYPE_VIEW_TEXT_CHANGED, a.value());
+            if (a.start() != b.start() || a.length() != b.length())
+                send(item.id(), TYPE_VIEW_TEXT_SELECTION_CHANGED);
+        }
     }
 
     private void contentChanged() {
@@ -147,6 +177,10 @@ final class AxProvider extends AccessibilityNodeProvider implements WindowHost.A
     }
 
     private void send(int id, int type) {
+        send(id, type, null);
+    }
+
+    private void send(int id, int type, String before) {
         Item item = items.get(id);
         if (!enabled || item == null || view.getParent() == null) return;
         AccessibilityEvent event = new AccessibilityEvent(type);
@@ -154,6 +188,20 @@ final class AxProvider extends AccessibilityNodeProvider implements WindowHost.A
         event.setPackageName(view.getContext().getPackageName());
         event.setClassName(item.widget());
         event.setEnabled(item.has(ENABLED));
+        if (!item.has(SECURE) && (type == TYPE_VIEW_TEXT_CHANGED || type == TYPE_VIEW_TEXT_SELECTION_CHANGED)) {
+            AxSnapshot.Node node = item.node();
+            event.getText().add(node.value());
+            if (before != null) {
+                event.setBeforeText(before);
+                event.setFromIndex(0);
+                event.setRemovedCount(before.length());
+                event.setAddedCount(node.value().length());
+            } else {
+                event.setFromIndex(node.start());
+                event.setToIndex(node.start() + node.length());
+                event.setItemCount(node.value().length());
+            }
+        }
         event.setPassword(item.has(SECURE));
         event.setAccessibilityDataSensitive(item.has(SECURE));
         view.getParent().requestSendAccessibilityEvent(view, event);
@@ -206,6 +254,18 @@ final class AxProvider extends AccessibilityNodeProvider implements WindowHost.A
         if (id == HOST_VIEW_ID) {
             AccessibilityNodeInfo info = new AccessibilityNodeInfo(view);
             view.onInitializeAccessibilityNodeInfo(info);
+            if (maxY > 0) {
+                info.setClassName("android.widget.ScrollView");
+                info.setScrollable(true);
+                if (scrollY < maxY) {
+                    info.addAction(AccessibilityAction.ACTION_SCROLL_FORWARD);
+                    info.addAction(AccessibilityAction.ACTION_SCROLL_DOWN);
+                }
+                if (scrollY > 0) {
+                    info.addAction(AccessibilityAction.ACTION_SCROLL_BACKWARD);
+                    info.addAction(AccessibilityAction.ACTION_SCROLL_UP);
+                }
+            }
             for (int root : roots) info.addChild(view, root);
             return info;
         }
@@ -240,6 +300,10 @@ final class AxProvider extends AccessibilityNodeProvider implements WindowHost.A
             info.setPassword(item.has(SECURE));
             info.setAccessibilityDataSensitive(item.has(SECURE));
             if (!item.has(SECURE)) {
+                if (visible && item.field()) {
+                    info.addAction(AccessibilityAction.ACTION_SET_TEXT);
+                    info.addAction(AccessibilityAction.ACTION_SET_SELECTION);
+                }
                 info.setText(node.value());
                 info.setTextSelection(node.start(), node.start() + node.length());
             }
@@ -263,7 +327,13 @@ final class AxProvider extends AccessibilityNodeProvider implements WindowHost.A
     }
 
     @Override public boolean performAction(int id, int action, Bundle args) {
-        if (id == HOST_VIEW_ID) return view.performAccessibilityAction(action, args);
+        if (id == HOST_VIEW_ID) {
+            boolean forward = action == ACTION_SCROLL_FORWARD || action == AccessibilityAction.ACTION_SCROLL_DOWN.getId();
+            boolean backward = action == ACTION_SCROLL_BACKWARD || action == AccessibilityAction.ACTION_SCROLL_UP.getId();
+            if (!forward && !backward) return view.performAccessibilityAction(action, args);
+            if (!view.isShown() || (forward ? scrollY >= maxY : scrollY <= 0)) return false;
+            return host.axAction(binding, revision, 0, forward ? AxCommand.FORWARD : AxCommand.BACKWARD);
+        }
         Item item = items.get(id);
         if (item == null) return false;
         if (action == ACTION_CLEAR_ACCESSIBILITY_FOCUS && id == focused) {
@@ -274,6 +344,24 @@ final class AxProvider extends AccessibilityNodeProvider implements WindowHost.A
         if (action == ACTION_ACCESSIBILITY_FOCUS && id != focused && item.readable()) {
             setFocus(id);
             return true;
+        }
+        if (action == ACTION_SET_TEXT || action == ACTION_SET_SELECTION) {
+            if (!item.field() || item.has(SECURE)) return false;
+            AxSnapshot.Node node = item.node();
+            AxCommand command;
+            if (action == ACTION_SET_TEXT) {
+                CharSequence value = args == null ? null : args.getCharSequence(ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE);
+                if (value != null && value.length() > 32768) return false;
+                command = new AxCommand(AxCommand.SET_TEXT, value == null ? "" : value.toString(), 0, 0);
+            } else {
+                int start = args == null ? node.start() : args.getInt(ACTION_ARGUMENT_SELECTION_START_INT, -1);
+                int end = args == null ? start : args.getInt(ACTION_ARGUMENT_SELECTION_END_INT, -1);
+                if (start < 0 || end < start || end > node.value().length()
+                        || AxSnapshot.splitsPair(node.value(), start) || AxSnapshot.splitsPair(node.value(), end))
+                    return false;
+                command = new AxCommand(AxCommand.SELECT, null, start, end);
+            }
+            return host.axAction(binding, revision, node.id(), command);
         }
         int kind = switch (action) {
             case ACTION_CLICK -> item.button() ? 1 : item.field() ? 3 : 0;

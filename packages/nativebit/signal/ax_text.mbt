@@ -265,6 +265,41 @@ fn SceneDriver::ax_move_text(
   id : @engine.StableId,
   r : AxRequest,
 ) -> Bool {
+  if r.kind == 9 && r.offer.inline_value is Some(published) {
+    let value = r.offer.selection_value.unwrap_or(published)
+    guard r.span is Some((a, b)) &&
+      a >= 0 &&
+      b >= a &&
+      b <= value.length() &&
+      self.fields.get(pack_id(id)) is Some(Plain(buffer, _) as field) &&
+      buffer.state.text == value else {
+      return false
+    }
+    let mut i = 0
+    for end in [a, b] {
+      while i < end {
+        i = @graphemes.next_boundary(value, i)
+      }
+      guard i == end else { return false }
+    }
+    // Verify the exact replacement before unmark can change history or emit an edit.
+    if buffer.is_composing() {
+      let run = buffer.marked()
+      let start = buffer.state.marked_start
+      guard (buffer.multiline || @engine.sanitize_single_line(run) == run) &&
+        buffer.plan(start, start + buffer.state.marked_len, run, false).kept ==
+        run else {
+        return false
+      }
+    }
+    return self.edit_field(field, _ => {
+      if buffer.is_composing() {
+        buffer.unmark() |> ignore
+      }
+      buffer.install(buffer.state.apply_pointer_range((a, a), (b, b))) |> ignore
+      true
+    })
+  }
   guard r.offer.doc is Some(doc) &&
     r.span is Some((a, b)) &&
     self.fields.get(pack_id(id)) is Some(Plain(buffer, key)) &&

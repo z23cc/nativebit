@@ -15,7 +15,7 @@ int32_t nb_ui_edit(int32_t, uint32_t, uint16_t *, int32_t, int32_t, int32_t, int
 int32_t nb_ui_create(int32_t);
 int32_t nb_ui_view(int32_t, int32_t, int32_t, float, int32_t, int32_t, int32_t, int32_t, uint32_t);
 int32_t nb_ui_event(int32_t, int32_t);
-int32_t nb_ui_ax_action(int32_t, uint32_t, uint64_t, int32_t);
+int32_t nb_ui_ax_action(int32_t, uint32_t, uint64_t, int32_t, uint16_t *, int32_t, int32_t);
 int32_t nb_ui_scroll(int32_t, float);
 int32_t nb_ui_touch(int32_t, int32_t, uint32_t, uint64_t, float, float, float, float);
 int32_t nb_ui_step(int32_t, uint32_t, uint64_t);
@@ -309,16 +309,16 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_nativebit_android_UiRuntime_applyEdit
 
 // Accessibility publication has its own retry policy. A refused tree must
 // not turn an already presented frame into a failed render.
-extern "C" int32_t nb_ui_publish_ax(const uint8_t *data, int32_t size, uint32_t rev) {
+extern "C" int32_t nb_ui_publish_ax(const uint8_t *data, int32_t size, uint32_t rev, float y, float limit) {
   if (!active || active->fault || !data || size < 32 || size > 16777216) return 0;
   auto env = active->env;
   auto runtime = env->GetObjectClass(active->owner);
-  auto method = runtime ? env->GetMethodID(runtime, "publishAx", "([BI)Z") : nullptr;
+  auto method = runtime ? env->GetMethodID(runtime, "publishAx", "([BIFF)Z") : nullptr;
   auto bytes = method ? env->NewByteArray(size) : nullptr;
   if (bytes) {
     env->SetByteArrayRegion(bytes, 0, size, reinterpret_cast<const jbyte *>(data));
     if (!env->ExceptionCheck()) {
-      auto ok = env->CallBooleanMethod(active->owner, method, bytes, jint(rev));
+      auto ok = env->CallBooleanMethod(active->owner, method, bytes, jint(rev), y, limit);
       if (!env->ExceptionCheck()) return ok == JNI_TRUE;
     }
   }
@@ -329,11 +329,20 @@ extern "C" int32_t nb_ui_publish_ax(const uint8_t *data, int32_t size, uint32_t 
 
 extern "C" JNIEXPORT jint JNICALL Java_dev_nativebit_android_UiRuntime_action(
     JNIEnv *env, jobject owner, jobject text, jint id, jint epoch, jint revision,
-    jlong packed, jint kind) {
+    jlong packed, jint kind, jstring value, jint start, jint end) {
   Call call{env, owner, text, id, epoch};
-  if (active || !call.bind()) return 6;
+  if (active || !value || !call.bind()) return 6;
+  jsize length = env->GetStringLength(value);
+  if (!call.ok() || length > 32768) return 6;
+  auto copy = moonbit_make_string_raw(length);
+  if (length) env->GetStringRegion(value, 0, length, copy);
+  if (!call.ok()) {
+    moonbit_decref(copy);
+    return 6;
+  }
   active = &call;
-  int result = nb_ui_ax_action(id, uint32_t(revision), uint64_t(packed), kind);
+  int result = nb_ui_ax_action(id, uint32_t(revision), uint64_t(packed), kind, copy, start, end);
+  moonbit_decref(copy);
   active = nullptr;
   return call.fault ? 6 : result;
 }

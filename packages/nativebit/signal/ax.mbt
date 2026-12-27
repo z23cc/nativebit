@@ -1172,8 +1172,20 @@ pub fn SceneDriver::encode_ax_publish_packet_v7(
   rev : UInt32,
   baseline~ : Bool = false,
   visible_bounds~ : Bool = false,
+  inline_edits~ : Bool = false,
 ) -> @host.AxEncodedPacket? {
-  ax_publish_packet(self.encode_ax(rev, baseline~, visible_bounds~))
+  if !inline_edits {
+    return ax_publish_packet(self.encode_ax(rev, baseline~, visible_bounds~))
+  }
+  ax_publish_packet(
+    self.encode_ax(rev, baseline~, visible_bounds~, prepare=node => {
+      if self.fields.get(pack_id(engine_unpack(node.packed_id)))
+        is Some(Plain(_, _)) {
+        self.ax_staged.nodes[node.packed_id].inline_value = Some(node.value)
+      }
+      0
+    }),
+  )
 }
 
 ///|

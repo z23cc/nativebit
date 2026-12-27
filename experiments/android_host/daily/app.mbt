@@ -112,3 +112,8 @@ impl @runtime_abi.BundlePort for App with fn mount(self, _, _) {
     -1
   }
 }
+
+///|
+pub fn App::scroll_view(self : App) -> @engine.StableId? {
+  self.ui.map(ui => ui.viewport.id())
+}

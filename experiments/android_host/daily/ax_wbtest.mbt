@@ -94,3 +94,39 @@ test "mobile AX bounds follow the accepted viewport inside system insets" {
   assert_true(hidden.h == 0 || hidden.w == 0)
   assert_eq(host.close(), 0)
 }
+
+///|
+test "AX pages require acknowledged metrics and stop at the viewport edges" {
+  let (app, host) = load().unwrap()
+  let text = @engine.DeterministicMetricsShaper::new()
+  let d = host.driver()
+  app.insets(width_px=800, 2, 0, 24, 0, 336)
+  assert_eq(host.mount(), 0)
+  fn publish(rev : UInt32) -> Unit raise {
+    assert_true(
+      host.flush(text, viewport_w=400, viewport_h=300, scale=2.0)
+      is Frame(Staged(Accepted)),
+    )
+    d
+    .encode_ax_publish_packet_v7(rev, visible_bounds=true, inline_edits=true)
+    .unwrap()
+    |> ignore
+    d.ax_published()
+  }
+  publish(1U)
+  let id = app.scroll_view().unwrap()
+  let offset = () => d.scene().scroll_offset_d(id).unwrap().1
+  assert_false(d.try_ax_scroll(1U, id, false))
+  d.encode_ax_publish_packet_v7(2U, visible_bounds=true).unwrap() |> ignore
+  assert_false(d.try_ax_scroll(2U, id, true))
+  assert_true(d.try_ax_scroll(1U, id, true))
+  assert_true(offset() > 0)
+  assert_false(d.try_ax_scroll(1U, id, true))
+  publish(3U)
+  assert_false(d.try_ax_scroll(1U, id, false))
+  assert_true(d.try_ax_scroll(3U, id, false))
+  assert_eq(offset(), 0.0)
+  d.ax_expired()
+  assert_false(d.try_ax_scroll(3U, id, true))
+  assert_eq(host.close(), 0)
+}

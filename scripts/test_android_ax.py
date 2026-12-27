@@ -120,6 +120,11 @@ class AndroidAxTests(unittest.TestCase):
             with self.subTest(case=name):
                 self.assertRaises(ValueError, ax.tree, dump(*nodes))
 
+    def test_landscape_does_not_count_as_portrait_even_when_all_fields_fit(self):
+        xml = dump(HEADING, *FIELDS, BUTTON)
+        for rotation in (1, 3):
+            self.assertRaises(ValueError, ax.tree, xml.replace('rotation="0"', f'rotation="{rotation}"'))
+
     def test_errors_do_not_echo_field_names_values_or_raw_evidence(self):
         field = FIELDS[0].replace("/>", ' resource-id="private-name" hint="随手记"/>')
         malformed = dump(HEADING, field, *FIELDS[1:], BUTTON) + "private-raw"

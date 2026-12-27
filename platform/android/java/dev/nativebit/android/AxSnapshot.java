@@ -9,11 +9,17 @@ import java.util.HashSet;
 import java.util.List;
 
 /** The inline, extension-free subset of Signal NBAX v7. */
-record AxSnapshot(int rev, int frame, int focus, List<Node> nodes) {
+record AxSnapshot(int rev, int frame, int focus, List<Node> nodes, float scrollY, float maxY) {
+    AxSnapshot(int rev, int frame, int focus, List<Node> nodes) {
+        this(rev, frame, focus, nodes, 0, 0);
+    }
+
     record Node(long id, int parent, int role, float x, float y, float width, float height,
                 String label, String value, int start, int length, int flags) {}
 
     AxSnapshot {
+        if (!Float.isFinite(scrollY) || !Float.isFinite(maxY) || scrollY < 0 || scrollY > maxY)
+            throw new IllegalArgumentException("Invalid scroll range");
         nodes = List.copyOf(nodes);
     }
 
@@ -24,6 +30,10 @@ record AxSnapshot(int rev, int frame, int focus, List<Node> nodes) {
     private static final int INVALID = 2048, CURRENT = 0x1c000, SECURE = 0x40000, NAMED = 0x200000;
 
     static AxSnapshot decode(byte[] packet, int expectedRev) {
+        return decode(packet, expectedRev, 0, 0);
+    }
+
+    static AxSnapshot decode(byte[] packet, int expectedRev, float scrollY, float maxY) {
         if (packet == null || packet.length < HEADER || packet.length > 16_777_216) {
             throw new IllegalArgumentException("Invalid NBAX size");
         }
@@ -98,7 +108,7 @@ record AxSnapshot(int rev, int frame, int focus, List<Node> nodes) {
             nodes.add(new Node(id, parent, role, x, y, width, height,
                     label, value, start, length, flags));
         }
-        return new AxSnapshot(rev, frame, focus, nodes);
+        return new AxSnapshot(rev, frame, focus, nodes, scrollY, maxY);
     }
 
     private static int allowedFlags(int role) {
@@ -126,7 +136,7 @@ record AxSnapshot(int rev, int frame, int focus, List<Node> nodes) {
         }
     }
 
-    private static boolean splitsPair(String value, int index) {
+    static boolean splitsPair(String value, int index) {
         return index < value.length() && Character.isLowSurrogate(value.charAt(index));
     }
 }

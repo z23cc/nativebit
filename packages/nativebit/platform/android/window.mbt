@@ -19,6 +19,9 @@ priv struct Port {
   mut visible : Bool
   mut subscribed : Bool
   mut reset_ax : Bool
+  scroll_view : () -> @engine.StableId?
+  mut staged : (@engine.StableId, Float, Float)?
+  mut published : (UInt32, @engine.StableId)?
 }
 
 ///|
@@ -122,23 +125,48 @@ extern "C" fn send_ax(
   bytes : FixedArray[Byte],
   size : Int32,
   rev : UInt32,
+  y : Float,
+  limit : Float,
 ) -> Int32 = "nb_ui_publish_ax"
 
 ///|
 impl @signal_host.SignalWindowPort for Port with fn encode_ax(
-  _,
+  self,
   driver,
   rev,
   baseline,
 ) {
-  driver
-  .encode_ax_publish_packet_v7(rev, baseline~, visible_bounds=true)
-  .map(p => p.bytes)
+  guard driver.encode_ax_publish_packet_v7(
+      rev,
+      baseline~,
+      visible_bounds=true,
+      inline_edits=true,
+    )
+    is Some(packet) else {
+    return None
+  }
+  let scene = driver.scene()
+  self.staged = if (self.scroll_view)() is Some(id) &&
+    scene.accepted_node(id) is Some(node) &&
+    node.visible_rect() is Some(_) &&
+    scene.scroll_offset_d(id) is Some((_, y)) {
+    let (_, limit) = scene.scroll_limits(id)
+    Some((id, Float::from_double(y), Float::from_double(limit)))
+  } else {
+    None
+  }
+  Some(packet.bytes)
 }
 
 ///|
-impl @signal_host.SignalWindowPort for Port with fn publish_ax(_, bytes, rev) {
-  send_ax(bytes, bytes.length(), rev) == 1
+impl @signal_host.SignalWindowPort for Port with fn publish_ax(self, bytes, rev) {
+  let (y, limit) = match self.staged {
+    Some((_, y, limit)) => (y, limit)
+    None => (0.0F, 0.0F)
+  }
+  guard send_ax(bytes, bytes.length(), rev, y, limit) == 1 else { return false }
+  self.published = self.staged.map(s => (rev, s.0))
+  true
 }
 
 ///|
@@ -151,7 +179,11 @@ struct Window {
 }
 
 ///|
-pub fn Window::new(id : Int32, runtime : @runtime_abi.RuntimeHost) -> Window? {
+pub fn Window::new(
+  id : Int32,
+  runtime : @runtime_abi.RuntimeHost,
+  scroll_view~ : () -> @engine.StableId? = () => None,
+) -> Window? {
   guard id != 0 else { return None }
   let port = Port::{
     id: id.reinterpret_as_uint(),
@@ -159,6 +191,9 @@ pub fn Window::new(id : Int32, runtime : @runtime_abi.RuntimeHost) -> Window? {
     visible: false,
     subscribed: false,
     reset_ax: false,
+    scroll_view,
+    staged: None,
+    published: None,
   }
   let host = @signal_host.SignalHost::new(runtime, port)
   host.enable_extended_packets() |> ignore
@@ -200,6 +235,7 @@ pub fn Window::accessibility(self : Window, enabled : Bool) -> Unit {
   self.port.subscribed = enabled
   // A new lease can replace a subscriber between two otherwise idle turns.
   self.port.reset_ax = true
+  self.port.published = None
 }
 
 ///|
@@ -208,24 +244,33 @@ pub fn Window::ax_action(
   rev : UInt32,
   packed : UInt64,
   kind : Int32,
+  value : String,
+  start : Int32,
+  end : Int32,
 ) -> Int32 {
   guard self.port.visible &&
     self.port.subscribed &&
-    rev != 0U &&
-    packed != 0UL &&
-    kind >= 1 &&
-    kind <= 3 else {
+    !self.port.reset_ax &&
+    rev != 0U else {
     return 1
   }
-  guard self.host.try_ax_action(
-    if kind == 1 {
-      Press(packed)
-    } else {
-      Focus(packed)
-    },
-    rev~,
-  ) else {
-    return 1
+  if kind is (6 | 7) {
+    guard packed == 0UL &&
+      self.port.published is Some((stamp, id)) &&
+      stamp == rev &&
+      (self.port.scroll_view)() == Some(id) &&
+      self.host.try_ax_scroll(rev, id, kind == 6) else {
+      return 1
+    }
+    return 0
+  }
+  guard packed != 0UL else { return 1 }
+  let applied = match kind {
+    1 => self.host.try_ax_action(Press(packed), rev~)
+    2 | 3 => self.host.try_ax_action(Focus(packed), rev~)
+    4 => self.host.try_ax_action(SetValue(packed, value), rev~)
+    5 => self.host.try_ax_action(TextRange(packed, 9, start, end), rev~)
+    _ => false
   }
   self.sync_editor(
     false,
@@ -234,7 +279,11 @@ pub fn Window::ax_action(
     0,
     show_owner=if kind == 3 { packed } else { 0UL },
   )
-  0
+  if applied {
+    0
+  } else {
+    1
+  }
 }
 
 ///|

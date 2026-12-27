@@ -67,6 +67,8 @@ def tree(xml):
     except ET.ParseError:
         raise ValueError("Invalid accessibility dump") from None
 
+    require(root.get("rotation") in ("0", "2"), "Keep the test phone upright in portrait")
+
     def visible(node):
         if node.get("package") != APP or node.get("visible-to-user") == "false":
             return False

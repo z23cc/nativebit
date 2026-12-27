@@ -954,7 +954,7 @@ pub fn SceneDriver::drop_path(Self, Float, Float) -> Array[@engine.StableId]
 pub fn SceneDriver::effect_runs_in_frame(Self) -> Int32
 pub fn SceneDriver::enable_virtual_text(Self) -> Unit
 pub fn SceneDriver::encode_ax_packet_v7(Self, UInt32) -> FixedArray[Byte]?
-pub fn SceneDriver::encode_ax_publish_packet_v7(Self, UInt32, baseline? : Bool, visible_bounds? : Bool) -> @host.AxEncodedPacket?
+pub fn SceneDriver::encode_ax_publish_packet_v7(Self, UInt32, baseline? : Bool, visible_bounds? : Bool, inline_edits? : Bool) -> @host.AxEncodedPacket?
 pub fn SceneDriver::encode_ax_text_v1(Self, UInt32, Bool, (UInt32, AxText) -> Bool) -> FixedArray[Byte]?
 pub fn SceneDriver::export_scope(Self, Scope) -> Scope?
 pub fn SceneDriver::expose_shortcuts(Self, NodeHandle, (UInt32) -> String) -> Bool
@@ -1147,6 +1147,7 @@ pub fn SceneDriver::track_peer_drag(Self, (Int32, UInt32, Float, Float) -> Unit)
 pub fn SceneDriver::track_virtual_list(Self, VirtualListHandle, cursor? : Signal[Int32]) -> Unit
 pub fn SceneDriver::track_window_bounds(Self, NodeHandle) -> () -> @engine.ShownNode?
 pub fn SceneDriver::tracked_virtual_lists(Self) -> Int32
+pub fn SceneDriver::try_ax_scroll(Self, UInt32, @engine.StableId, Bool) -> Bool
 pub fn SceneDriver::try_navigation(Self, Float, Float, @engine.PointerButton, UInt32, UInt32) -> Bool
 pub fn SceneDriver::unchanged_frames(Self) -> Int32
 pub fn SceneDriver::unlock_pointer(Self) -> Unit

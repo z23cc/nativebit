@@ -20,6 +20,10 @@ priv struct AxBinding {
 ///|
 priv struct AxOffer {
   mut doc : AxText?
+  // An opt-in inline publisher has no external AxText document.
+  mut inline_value : String?
+  // The accepted edit may authorize a follow-up selection, never a second write.
+  mut selection_value : String?
   binding : AxBinding
   /// One bit per request kind, `1 << kind`.
   can : UInt32
@@ -235,7 +239,15 @@ fn SceneDriver::stage_ax_offers(
       Some(old) if old.text.0 == text => old.text
       _ => (text, rev)
     }
-    offers[node.packed_id] = { binding, can: node.can, since, text, doc: None, }
+    offers[node.packed_id] = {
+      binding,
+      can: node.can,
+      since,
+      text,
+      doc: None,
+      inline_value: None,
+      selection_value: None,
+    }
   }
   self.ax_staged = { rev, nodes: offers, serial, statuses, }
 }
@@ -305,7 +317,11 @@ pub fn SceneDriver::push_ax_action_packed(
     is Some(offer) else {
     return false
   }
-  if kind is (9 | 10) && rev != self.ax_acked.rev {
+  if (
+      kind is (9 | 10) ||
+      (kind == AX_SET_VALUE && offer.inline_value is Some(_))
+    ) &&
+    rev != self.ax_acked.rev {
     return false
   }
   let request : AxRequest = {
@@ -367,6 +383,12 @@ fn SceneDriver::ax_clicks(self : SceneDriver, id : @engine.StableId) -> Bool {
 fn SceneDriver::apply_ax(self : SceneDriver, request : AxRequest) -> Bool {
   guard self.ax_stands(request) else { return false }
   let id = engine_unpack(request.id)
+  if request.kind == AX_SET_VALUE && request.offer.inline_value is Some(value) {
+    guard self.fields.get(pack_id(id)) is Some(Plain(b, _)) &&
+      b.state.text == value else {
+      return false
+    }
+  }
   if self.trace is Some(t) {
     (t.node)(Ax, id)
   }
@@ -376,8 +398,17 @@ fn SceneDriver::apply_ax(self : SceneDriver, request : AxRequest) -> Bool {
     (AX_PRESS, _) => self.ax_press(id)
     (AX_FOCUS, _) => self.focus_node(id)
     (9 | 10, _) => self.ax_move_text(id, request)
-    (AX_SET_VALUE, _) =>
-      self.ax_set_value(id, request.value, request.offer.text.0)
+    (AX_SET_VALUE, _) => {
+      let applied = self.ax_set_value(id, request.value, request.offer.text.0)
+      // A following selection may arrive before the next throttled publication.
+      if applied &&
+        request.offer.inline_value is Some(_) &&
+        self.fields.get(pack_id(id)) is Some(Plain(b, _)) &&
+        b.state.text == request.value {
+        request.offer.selection_value = Some(request.value)
+      }
+      applied
+    }
     (AX_EXPAND, _) => self.ax_expand(id, true)
     (AX_COLLAPSE, _) => self.ax_expand(id, false)
     (AX_INCREMENT, Some(h)) => (h.run_step)(id, 1)
@@ -470,4 +501,39 @@ fn SceneDriver::ax_set_value(
       Doc(t, _) => (t.replace)(value, text)
     }
   })
+}
+
+///|
+/// Page the host's designated viewport only while the published layout still stands.
+pub fn SceneDriver::try_ax_scroll(
+  self : SceneDriver,
+  rev : UInt32,
+  id : @engine.StableId,
+  forward : Bool,
+) -> Bool {
+  guard rev != 0U &&
+    rev == self.ax_acked.rev &&
+    self.can_apply_now() &&
+    self.graph.pending_effects() == 0 &&
+    !self.scene.is_mutated_since_accept() &&
+    self.scene.accepted_node(id) is Some(shown) &&
+    shown.visible_rect() is Some(rect) &&
+    self.scene.scroll_offset_d(id) is Some((x, y)) &&
+    self.layer_ok(id) else {
+    return false
+  }
+  let page = rect.h.to_double() * 0.9
+  let changed = self.scene.apply_scroll_request(
+    id,
+    x,
+    if forward {
+      y + page
+    } else {
+      y - page
+    },
+  )
+  if changed {
+    self.wake()
+  }
+  changed
 }

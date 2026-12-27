@@ -13,7 +13,10 @@ let sessions : Map[Int32, Session] = Map([])
 pub fn create(id : Int32) -> Int32 {
   guard id != 0 && !sessions.contains(id) else { return 6 }
   guard @daily.load() is Some((app, runtime)) else { return 6 }
-  guard @android.Window::new(id, runtime) is Some(window) else { return 6 }
+  guard @android.Window::new(id, runtime, scroll_view=() => app.scroll_view())
+    is Some(window) else {
+    return 6
+  }
   sessions[id] = { app, window, }
   0
 }
@@ -75,9 +78,12 @@ pub fn ax_action(
   rev : UInt32,
   packed : UInt64,
   kind : Int32,
+  value : String,
+  start : Int32,
+  end : Int32,
 ) -> Int32 {
   guard sessions.get(id) is Some(s) else { return 6 }
-  s.window.ax_action(rev, packed, kind)
+  s.window.ax_action(rev, packed, kind, value, start, end)
 }
 
 ///|

@@ -20,18 +20,21 @@ public final class UiRuntime implements WindowHost.AxRuntime {
         Log.i(TAG, "ax active=" + (receiver != null));
     }
 
-    private boolean publishAx(byte[] bytes, int revision) {
+    private boolean publishAx(byte[] bytes, int revision, float y, float limit) {
         if (receiver == null) return false;
-        AxSnapshot snapshot = AxSnapshot.decode(bytes, revision);
+        AxSnapshot snapshot = AxSnapshot.decode(bytes, revision, y, limit);
         receiver.accept(snapshot);
         Log.i(TAG, "ax revision=" + revision + " nodes=" + snapshot.nodes().size());
         return true;
     }
 
-    private native int action(AndroidText text, int id, int epoch, int revision, long packedId, int kind);
+    private native int action(AndroidText text, int id, int epoch, int revision, long packedId,
+                              int kind, String value, int start, int end);
 
-    public boolean axAction(int revision, long packedId, int kind) {
-        int result = action(text, id, text.epoch(), revision, packedId, kind);
+    public boolean axAction(int revision, long packedId, WindowHost.AxCommand command) {
+        if (command.scroll() && !gestures.preparePage(System.nanoTime())) return false;
+        int result = action(text, id, text.epoch(), revision, packedId, command.kind(),
+                command.text() == null ? "" : command.text(), command.start(), command.end());
         if (result == 0) observe();
         else Log.w(TAG, "AX action refused");
         return result == 0;

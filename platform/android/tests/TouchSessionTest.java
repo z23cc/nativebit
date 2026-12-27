@@ -217,6 +217,19 @@ public final class TouchSessionTest {
         return t;
     }
 
+    private static void pageDuringGesture() {
+        Trace t = new Trace(0);
+        t.one(Action.DOWN, 20, 100);
+        check(!t.session.preparePage(t.next()), "Page stole a press");
+        t.one(Action.MOVE, 20, 60);
+        t.session.sample(new Sample(Action.UP, t.next(), 7, 20, 40, -1, 0, 0, 8, 0, -2000));
+        t.last(Kind.FLING_BEGIN);
+        t.events.clear();
+        check(t.session.preparePage(t.next()) && !t.session.flinging(), "Page failed to brake");
+        t.session.momentum(t.next(), 0, 10, false);
+        t.expect(Kind.FLING_END);
+    }
+
     private static void flingBrake() {
         Trace t = brake();
         t.one(Action.UP, 20, 40);
@@ -251,6 +264,7 @@ public final class TouchSessionTest {
         pinch();
         cancelGestures();
         resampledMoveBeforeUp();
+        pageDuringGesture();
         flingBrake();
         dragAfterBrake();
         System.out.println("TouchSessionTest passed");

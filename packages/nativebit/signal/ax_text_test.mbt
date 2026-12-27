@@ -195,3 +195,62 @@ test "desktop AX reveals a line without moving selection" {
   assert_true(docs[1].boxes[0] > 0)
   assert_eq(fx.buffer.selection(), sel)
 }
+
+///|
+test "inline AX guards stale text and validates graphemes before editing" {
+  let (_, d) = sig_driver()
+  let root = d.mount_root(1UL, layout=sig_root_layout()).unwrap()
+  let s = root.scope()
+  let b = @signal.TextBuffer::new(s, initial="中文")
+  let f = d.mount_text_field(s, root, 2UL, b, layout=ax_row()).unwrap()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  let pk = (f.id().gen.to_uint64() << 32) |
+    f.id().idx.reinterpret_as_uint().to_uint64()
+  let select = (a, b) => {
+    d.push_ax_action_packed(9, pk, rev=7U, span=(a, b), immediate=true)
+  }
+  let write = v => {
+    d.push_ax_action_packed(3, pk, rev=7U, value=v, immediate=true)
+  }
+  assert_true(b.set_marked("新"))
+  assert_true(d.frame(shaper) is Staged(_))
+  d.encode_ax_publish_packet_v7(7U, inline_edits=true).unwrap() |> ignore
+  d.ax_published()
+  assert_false(d.push_ax_action_packed(3, pk, rev=6U, value="old"))
+  assert_true(write("é🙂中"))
+  assert_false(b.is_composing())
+  assert_false(write("过期"))
+  assert_false(select(0, 1))
+  assert_false(select(2, 3))
+  assert_false(select(2, 6))
+  assert_true(select(2, 4))
+  assert_eq(b.selected_text(), "🙂")
+  assert_true(b.commit("家"))
+  assert_false(select(0, 2))
+  assert_false(write("stale"))
+  assert_eq(b.state().text, "é家中")
+}
+
+///|
+test "a refused AX selection cannot commit a partially admitted composition" {
+  let (_, d) = sig_driver()
+  let root = d.mount_root(1UL, layout=sig_root_layout()).unwrap()
+  let s = root.scope()
+  let b = @signal.TextBuffer::new(s, initial="12", filter={
+    ..@signal.InputFilterSpec::default(),
+    max_utf16_len: 3,
+  })
+  let f = d.mount_text_field(s, root, 2UL, b, layout=ax_row()).unwrap()
+  let pk = (f.id().gen.to_uint64() << 32) |
+    f.id().idx.reinterpret_as_uint().to_uint64()
+  assert_true(b.set_marked("中文"))
+  assert_true(d.frame(@engine.DeterministicMetricsShaper::new()) is Staged(_))
+  d.encode_ax_publish_packet_v7(1U, inline_edits=true).unwrap() |> ignore
+  d.ax_published()
+  let before = b.state()
+  assert_false(
+    d.push_ax_action_packed(9, pk, rev=1U, span=(0, 1), immediate=true),
+  )
+  assert_eq(b.commits(), 0)
+  assert_eq(b.state(), before)
+}

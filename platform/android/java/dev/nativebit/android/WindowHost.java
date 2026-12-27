@@ -52,9 +52,25 @@ public final class WindowHost {
         void edit(ImeState.Edit edit);
     }
 
+    record AxCommand(int kind, String text, int start, int end) {
+        static final int SET_TEXT = 4, SELECT = 5, FORWARD = 6, BACKWARD = 7;
+        boolean scroll() { return kind == FORWARD || kind == BACKWARD; }
+        boolean valid(long id) {
+            if (scroll() != (id == 0)) return false;
+            return switch (kind) {
+                case 1, 2, 3, FORWARD, BACKWARD -> text == null && start == 0 && end == 0;
+                case SELECT -> text == null && start >= 0 && start <= end && end <= 32768;
+                case SET_TEXT -> start == 0 && end == 0 && text != null && text.length() <= 32768
+                        && text.codePoints().noneMatch(c -> (c >= 0xd800 && c <= 0xdfff)
+                                || c == 0 || c == '\r' || c == '\n');
+                default -> false;
+            };
+        }
+    }
+
     interface AxRuntime extends EditorRuntime {
         void accessibility(Consumer<AxSnapshot> receiver);
-        boolean axAction(int revision, long packedId, int kind);
+        boolean axAction(int revision, long packedId, AxCommand command);
     }
 
     interface AxClient {
@@ -98,20 +114,25 @@ public final class WindowHost {
     }
 
     boolean axAction(long id, int revision, long packedId, int kind) {
+        return axAction(id, revision, packedId, new AxCommand(kind, null, 0, 0));
+    }
+
+    boolean axAction(long id, int revision, long packedId, AxCommand command) {
+        int kind = command.kind();
         Lease active = lease;
         Object token = axToken;
         if (!current(id) || !input || active.inputBlocked || token == null
-                || (kind != 1 && (!focused || !connected))
-                || revision <= 0 || revision > 0x3fffffff || packedId == 0
-                || kind < 1 || kind > 3 || queued.get() >= INPUT_LIMIT) return false;
+                || (kind != 1 && !command.scroll() && (!focused || !connected))
+                || revision <= 0 || revision > 0x3fffffff
+                || !command.valid(packedId) || queued.get() >= INPUT_LIMIT) return false;
         long ticket = inputEpoch;
         if (connected) editor.beforeTouch();
         queued.incrementAndGet();
         dispatch(() -> {
             queued.decrementAndGet();
             if (ticket == inputEpoch && token == axToken && !active.revoked && !active.inputBlocked) {
-                boolean applied = ((AxRuntime) runtime).axAction(revision, packedId, kind);
-                if (applied && kind != 2) loop.main(() -> {
+                boolean applied = ((AxRuntime) runtime).axAction(revision, packedId, command);
+                if (applied && (kind == 1 || kind == 3)) loop.main(() -> {
                     if (current(id) && token == axToken && ticket == inputEpoch
                             && active == lease && !active.revoked && !active.inputBlocked)
                         axClient.clicked(packedId);

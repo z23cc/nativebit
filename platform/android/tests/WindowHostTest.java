@@ -931,8 +931,9 @@ public final class WindowHostTest {
 
         public void clicked(long packedId) { clicked.add(packedId); }
 
-        public boolean axAction(int revision, long packedId, int kind) {
-            check(revision == TREE.rev() && packedId == (kind == 1 ? BUTTON : FIELD),
+        public boolean axAction(int revision, long packedId, WindowHost.AxCommand command) {
+            int kind = command.kind();
+            check(revision == TREE.rev() && packedId == (command.scroll() ? 0 : kind == 1 ? BUTTON : FIELD),
                     "AX action lost its revision or packed ID");
             actions++;
             events.add("ax" + kind);
@@ -1035,6 +1036,27 @@ public final class WindowHostTest {
         check(p.clicked.isEmpty(), "Refused action emitted click");
     }
 
+    private static void editsAndPages() {
+        AxProbe p = new AxProbe();
+        p.frame();
+        long id = p.binding;
+        int rev = TREE.rev();
+        check(!p.host.axAction(id, rev, FIELD, new WindowHost.AxCommand(4, "\ud800", 0, 0))
+                && !p.host.axAction(id, rev, FIELD, new WindowHost.AxCommand(5, null, 2, 1))
+                && !p.host.axAction(id, rev, FIELD, 6), "Invalid AX payload");
+        check(p.host.axAction(id, rev, FIELD, new WindowHost.AxCommand(4, "今日", 0, 0))
+                && p.host.axAction(id, rev, FIELD, new WindowHost.AxCommand(5, null, 1, 2)),
+                "Valid AX edits refused");
+        p.loop.drain();
+        p.expect("ax4", "ax5");
+        p.host.focus(id, false);
+        p.loop.drain();
+        check(p.host.axAction(id, rev, 0, 6) && p.host.axAction(id, rev, 0, 7),
+                "Scrolling depends on IME");
+        p.loop.drain();
+        check(p.actions == 4 && p.clicked.isEmpty(), "Scroll or edit reported a click");
+    }
+
     private static void rebuildDuringAx() {
         AxProbe p = new AxProbe();
         p.frame();
@@ -1055,6 +1077,7 @@ public final class WindowHostTest {
         axPublication();
         for (AxChange change : AxChange.values()) staleAx(change);
         axActions();
+        editsAndPages();
         rebuildDuringAx();
         touchAdmission();
         touchQueueOverflow();

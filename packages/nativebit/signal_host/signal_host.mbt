@@ -1654,3 +1654,14 @@ pub fn SignalHost::has_deadline(self : SignalHost) -> Bool {
   let d = self.host.driver()
   d.picture_wait_ms(d.work_wait_ms(now / 1_000_000UL, -1)) >= 0
 }
+
+///|
+pub fn SignalHost::try_ax_scroll(
+  self : SignalHost,
+  rev : UInt32,
+  id : @engine.StableId,
+  forward : Bool,
+) -> Bool {
+  guard !self.exit_requested && self.pending.is_empty() else { return false }
+  self.host.driver().try_ax_scroll(rev, id, forward)
+}

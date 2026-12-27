@@ -1,5 +1,6 @@
 package dev.nativebit.axcheck;
 
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.Activity;
 import android.app.Instrumentation;
 import android.app.UiAutomation;
@@ -7,6 +8,7 @@ import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityWindowInfo;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Predicate;
 
@@ -53,7 +55,86 @@ public final class AxCheck extends Instrumentation {
         }
     }
 
+    private AccessibilityEvent act(AccessibilityNodeInfo node, AccessibilityAction action,
+            Bundle args, int eventType, String stage) {
+        require(node.getActionList().contains(action), stage + " unavailable");
+        try {
+            return service.executeAndWaitForEvent(
+                    () -> require(node.performAction(action.getId(), args), stage),
+                    e -> e.getEventType() == eventType && node.equals(e.getSource()), 5000);
+        } catch (TimeoutException timeout) {
+            throw new AssertionError(stage + " missing event");
+        }
+    }
+
+    private boolean keyboardVisible() {
+        return service.getWindows().stream().anyMatch(
+                w -> w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD);
+    }
+
+    private void settle() {
+        try {
+            service.waitForIdle(500, 5000);
+        } catch (TimeoutException timeout) {
+            throw new AssertionError("unstable accessibility tree");
+        }
+        require(keyboardVisible(), "keyboard hidden");
+    }
+
+    private AccessibilityNodeInfo setText(AccessibilityNodeInfo field, String value) {
+        Bundle args = new Bundle();
+        args.putCharSequence(ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value);
+        act(field, AccessibilityAction.ACTION_SET_TEXT, args,
+                AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED, "set text");
+        return await("text readback", n -> n.equals(field) && n.isFocused()
+                && value.equals(String.valueOf(n.getText())));
+    }
+
+    private static AccessibilityAction direction(AccessibilityNodeInfo host, boolean down) {
+        var action = down ? AccessibilityAction.ACTION_SCROLL_DOWN : AccessibilityAction.ACTION_SCROLL_UP;
+        if (host.getActionList().contains(action)) return action;
+        return down ? AccessibilityAction.ACTION_SCROLL_FORWARD : AccessibilityAction.ACTION_SCROLL_BACKWARD;
+    }
+
+    private void scroll(AccessibilityNodeInfo host, boolean down) {
+        var event = act(host, direction(host, down), null, AccessibilityEvent.TYPE_VIEW_SCROLLED,
+                down ? "scroll down" : "scroll up");
+        require(down ? event.getScrollDeltaY() > 0 : event.getScrollDeltaY() < 0, "scroll delta");
+        settle();
+    }
+
+    private void editAndScroll(AccessibilityNodeInfo field) {
+        long deadline = SystemClock.uptimeMillis() + 5000;
+        while (!keyboardVisible() && SystemClock.uptimeMillis() < deadline) SystemClock.sleep(50);
+        settle();
+        var editor = setText(await("focused note", n -> n.equals(field) && n.isFocused()), "今🙂天");
+        Bundle selection = new Bundle();
+        selection.putInt(ACTION_ARGUMENT_SELECTION_START_INT, 1);
+        selection.putInt(ACTION_ARGUMENT_SELECTION_END_INT, 3);
+        act(editor, AccessibilityAction.ACTION_SET_SELECTION, selection,
+                AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED, "select emoji");
+        editor = await("UTF-16 selection", n -> n.equals(field) && n.isFocused()
+                && n.getTextSelectionStart() == 1 && n.getTextSelectionEnd() == 3);
+        selection.putInt(ACTION_ARGUMENT_SELECTION_END_INT, 2);
+        require(!editor.performAction(ACTION_SET_SELECTION, selection), "split surrogate accepted");
+
+        setText(editor, "记".repeat(180));
+        settle();
+        // Revealing the caret can already have scrolled the host to the bottom.
+        var host = await("scroll host", AccessibilityNodeInfo::isScrollable);
+        var ancestor = field.getParent();
+        while (ancestor != null && !host.equals(ancestor)) ancestor = ancestor.getParent();
+        require(ancestor != null, "scroll source outside note hierarchy");
+        boolean down = host.getActionList().contains(direction(host, true));
+        scroll(host, down);
+        scroll(await("reverse scroll", n -> n.equals(host) && n.isScrollable()
+                && n.getActionList().contains(direction(n, !down))), !down);
+    }
+
     private void check() {
+        var info = service.getServiceInfo();
+        info.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+        service.setServiceInfo(info);
         await("heading", n -> n.isHeading() && "今日清单".equals(String.valueOf(n.getText())));
         var button = await("counter", n -> n.isClickable() && "专注 0 次  ＋".equals(String.valueOf(n.getText())));
         require(button.performAction(ACTION_ACCESSIBILITY_FOCUS), "reader focus");
@@ -67,6 +148,7 @@ public final class AxCheck extends Instrumentation {
         await("input focus", n -> n.equals(field) && n.isFocused());
         click(field, "request keyboard");
         await("counter unchanged", n -> n.equals(button) && "专注 1 次  ＋".equals(String.valueOf(n.getText())));
+        editAndScroll(field);
     }
 
     @Override public void onStart() {

@@ -2,7 +2,7 @@
 package "z23cc/nativebit_experiments/android_host"
 
 // Values
-pub fn ax_action(Int32, UInt32, UInt64, Int32) -> Int32
+pub fn ax_action(Int32, UInt32, UInt64, Int32, String, Int32, Int32) -> Int32
 
 pub fn close(Int32) -> Int32
 

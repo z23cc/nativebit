@@ -2,6 +2,7 @@
 package "z23cc/nativebit_experiments/android_host/daily"
 
 import {
+  "z23cc/nativebit/engine",
   "z23cc/nativebit/runtime_abi",
   "z23cc/nativebit/signal",
 }
@@ -17,6 +18,7 @@ pub fn App::driver(Self) -> @signal.SceneDriver
 pub fn App::increment(Self) -> Bool
 pub fn App::insets(Self, width_px~ : Int32, Float, Int32, Int32, Int32, Int32) -> Unit
 pub fn App::scroll(Self, Float) -> Bool
+pub fn App::scroll_view(Self) -> @engine.StableId?
 
 // Type aliases
 

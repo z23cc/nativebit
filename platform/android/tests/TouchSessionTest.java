@@ -54,11 +54,11 @@ public final class TouchSessionTest {
     private static void tapAndCancel() {
         Trace t = new Trace(0);
         t.one(Action.DOWN, 20, 40);
-        t.one(Action.UP, 22, 41);
+        t.one(Action.UP, 27, 40);
         t.expect(Kind.DOWN, Kind.UP);
         Event down = t.events.get(0);
         Event up = t.last(Kind.UP);
-        check(down.seq != 0 && down.seq == up.seq && up.ns == t.ns && up.x == 22 && up.y == 41,
+        check(down.seq != 0 && down.seq == up.seq && up.ns == t.ns && up.x == 20 && up.y == 40,
                 "Wrong tap identity or coordinates: " + t.events);
         t.one(Action.DOWN, 20, 40);
         int seq = t.last(Kind.DOWN).seq;
@@ -177,7 +177,25 @@ public final class TouchSessionTest {
         t.expect(Kind.DOWN, Kind.CANCEL, Kind.PINCH_BEGIN, Kind.PINCH_MOVE, Kind.PINCH_CANCEL);
     }
 
-    private static void flingBrake() {
+    private static void resampledMoveBeforeUp() {
+        Trace t = new Trace(0);
+        t.one(Action.DOWN, 20, 100);
+        t.one(Action.MOVE, 20, 60);
+        t.one(Action.MOVE, 20, 40);
+        long previous = t.last(Kind.SCROLL_MOVE).ns;
+        t.events.clear();
+        // Android can resample the last MOVE a millisecond past the physical UP.
+        t.session.sample(new Sample(Action.UP, t.ns - 1_000_000, 7, 20, 35, -1, 0, 0, 8, 0, 0));
+        t.last(Kind.SCROLL_END);
+        for (Event e : t.events) {
+            check(e.kind == Kind.SCROLL_MOVE || e.kind == Kind.SCROLL_END,
+                    "Interrupted release: " + t.events);
+            check(e.ns >= previous, "Time went backwards at release: " + t.events);
+            previous = e.ns;
+        }
+    }
+
+    private static Trace brake() {
         Trace t = new Trace(0);
         t.one(Action.DOWN, 20, 100);
         t.one(Action.MOVE, 20, 60);
@@ -186,11 +204,28 @@ public final class TouchSessionTest {
         t.events.clear();
         t.one(Action.DOWN, 20, 40);
         t.expect(Kind.FLING_END);
+        return t;
+    }
+
+    private static void flingBrake() {
+        Trace t = brake();
         t.one(Action.UP, 20, 40);
         t.expect(Kind.FLING_END);
         t.one(Action.DOWN, 20, 40);
         t.one(Action.UP, 20, 40);
         t.expect(Kind.FLING_END, Kind.DOWN, Kind.UP);
+    }
+
+    private static void dragAfterBrake() {
+        Trace t = brake();
+        t.one(Action.MOVE, 20, 15);
+        t.one(Action.UP, 20, 15);
+        check(t.events.size() >= 3 && t.events.get(1).kind == Kind.SCROLL_BEGIN,
+                "Brake did not turn directly into scroll: " + t.events);
+        t.last(Kind.SCROLL_END);
+        for (int i = 2; i < t.events.size() - 1; i++) {
+            check(t.events.get(i).kind == Kind.SCROLL_MOVE, "Unexpected brake event: " + t.events);
+        }
     }
 
     public static void main(String[] args) {
@@ -204,7 +239,9 @@ public final class TouchSessionTest {
         twoFingerTap();
         pinch();
         cancelGestures();
+        resampledMoveBeforeUp();
         flingBrake();
+        dragAfterBrake();
         System.out.println("TouchSessionTest passed");
     }
 }

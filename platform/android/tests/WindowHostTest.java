@@ -48,7 +48,8 @@ public final class WindowHostTest {
         public void later(long delayMs, Runnable task) { timers.add(new Timer(delayMs, task)); }
 
         void drain() {
-            for (int i = 0; i < 100; i++) {
+            // Allow a full 256-sample touch queue and the cancellation behind it.
+            for (int i = 0; i < 512; i++) {
                 Runnable task = runtime.poll();
                 if (task == null) task = main.poll();
                 if (task == null) return;
@@ -709,11 +710,33 @@ public final class WindowHostTest {
         check(p.samples.isEmpty(), "Rejected touch was queued");
         p.press(p.binding);
         p.host.focus(p.binding, false);
-        check(!p.host.touch(p.binding, UP), "Unfocused touch admitted");
-        p.host.requestFrame(p.binding);
-        p.frame();
-        check(!p.host.touch(p.binding, DOWN), "Frame acceptance overrode lost focus");
+        check(!p.host.touch(p.binding, UP), "Old release survived focus loss");
         p.expectCancelled();
+        // A fresh press can give the window focus before another frame is presented.
+        p.press(p.binding);
+        p.host.focus(p.binding, true);
+        check(p.host.touch(p.binding, UP), "Focus gain interrupted the new press");
+        p.loop.drain();
+        check(p.samples.equals(List.of(DOWN, DOWN, UP)), "Missing fresh gesture: " + p.samples);
+    }
+
+    private static void touchQueueOverflow() {
+        TouchProbe p = new TouchProbe();
+        p.ready();
+        p.frame();
+        p.press(p.binding);
+        for (int i = 0; i < 256; i++) {
+            Sample move = new Sample(Action.MOVE, 11 + i, 7, 40 + i, 30, -1, 0, 0, 8, 0, 0);
+            check(p.host.touch(p.binding, move), "Queue rejected sample " + (i + 1));
+        }
+        Sample overflow = new Sample(Action.MOVE, 267, 7, 296, 30, -1, 0, 0, 8, 0, 0);
+        check(!p.host.touch(p.binding, overflow), "Queue admitted sample 257");
+        p.expectCancelled();
+        check(!p.host.touch(p.binding, UP), "Overflow left old stream open");
+        p.press(p.binding);
+        check(p.host.touch(p.binding, UP), "Queue did not recover after overflow");
+        p.loop.drain();
+        check(p.samples.equals(List.of(DOWN, DOWN, UP)), "Wrong recovery: " + p.samples);
     }
 
     private enum Interruption { FOCUS, PAUSE, GEOMETRY, REBIND }
@@ -731,9 +754,9 @@ public final class WindowHostTest {
             case GEOMETRY -> p.host.changed(id, p.surface, KEYBOARD);
             case REBIND -> id = p.host.bind();
         }
-        check(!p.host.touch(id, DOWN), "Touch admitted after " + interruption);
         // Regaining focus before the worker runs must not revive the old release.
         if (interruption == Interruption.FOCUS) p.host.focus(id, true);
+        else check(!p.host.touch(id, DOWN), "Touch admitted after " + interruption);
         p.expectCancelled();
         if (interruption == Interruption.REBIND) {
             long surface = p.host.created(id, p);
@@ -744,7 +767,7 @@ public final class WindowHostTest {
         p.frame();
         if (interruption == Interruption.REBIND) {
             p.host.focus(p.binding, false);
-            check(!p.host.touch(p.binding, UP), "Old binding accepted touch");
+            check(!p.host.touch(p.binding, DOWN), "Old binding accepted touch");
         }
         p.press(id);
     }
@@ -766,6 +789,7 @@ public final class WindowHostTest {
 
     public static void main(String[] args) throws Exception {
         touchAdmission();
+        touchQueueOverflow();
         for (Interruption interruption : Interruption.values()) queuedTouch(interruption);
         rebuildDuringTouch();
         removeDuringLayout();

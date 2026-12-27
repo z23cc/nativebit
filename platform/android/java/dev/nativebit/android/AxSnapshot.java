@@ -19,6 +19,7 @@ record AxSnapshot(int rev, int frame, int focus, List<Node> nodes) {
 
     private static final int HEADER = 32;
     private static final int RECORD = 72;
+    private static final int HEADING = 34;
     private static final int ENABLED = 1, FOCUSED = 2, PRESS = 4, SETTABLE = 8, INLINE = 16;
     private static final int INVALID = 2048, CURRENT = 0x1c000, SECURE = 0x40000, NAMED = 0x200000;
 
@@ -53,6 +54,9 @@ record AxSnapshot(int rev, int frame, int focus, List<Node> nodes) {
             long id = data.getLong(base);
             int parent = data.getInt(base + 8);
             int role = data.getInt(base + 12);
+            if (role == HEADING && data.getInt(base + 60) < 1) {
+                throw new IllegalArgumentException("Invalid NBAX heading level");
+            }
             if (id == 0 || !ids.add(id) || parent < -1 || parent >= i) {
                 throw new IllegalArgumentException("Invalid NBAX identity or parent");
             }
@@ -104,7 +108,7 @@ record AxSnapshot(int rev, int frame, int focus, List<Node> nodes) {
             case 2 -> common | CURRENT | NAMED; // Button
             case 3 -> common | INVALID | SECURE; // TextField
             case 5 -> common | CURRENT; // StaticText
-            case 34 -> ENABLED; // Heading
+            case HEADING -> ENABLED;
             default -> throw new IllegalArgumentException("Unsupported NBAX role");
         };
     }

@@ -99,3 +99,100 @@ test "continued typing reveals the caret through a manually scrolled ancestor" {
   assert_true(d.scene().scroll_offset_d(f.port.id()).unwrap().1 < 64)
   assert_true(d.ime_caret_visible())
 }
+
+///|
+test "typed on the first frame of showing a field" {
+  let f = CaretScroll::new()
+  f.scroll_away()
+  let d = f.driver
+  assert_true(d.set_hidden(f.field, true))
+  assert_true(d.frame(f.shaper) is Staged(Accepted))
+  assert_true(d.set_hidden(f.field, false))
+  assert_eq(d.push_key(@signal.KeyInput::text("b")), L1)
+  assert_true(d.frame(f.shaper) is Staged(Accepted))
+  assert_true(d.ime_caret_visible())
+}
+
+///|
+test "typed in reactivated window" {
+  let f = CaretScroll::new()
+  f.scroll_away()
+  let d = f.driver
+  d.push_window_focus(false)
+  assert_true(d.frame(f.shaper) is Staged(Accepted))
+  d.push_window_focus(true)
+  assert_eq(d.push_key(@signal.KeyInput::text("b")), L1)
+  assert_true(d.frame(f.shaper) is Staged(Accepted))
+  assert_true(d.ime_caret_visible())
+}
+
+///|
+test "oversize field first edit with wrapping" {
+  let (_, d) = sig_driver()
+  let root = d.mount_root(1UL, layout=sig_root_layout()).unwrap()
+  let scope = root.scope()
+  let scene = d.scene()
+  let row = @engine.LayoutStyle::default().with_w(Pt(160))
+  let port = @signal.NodeHandle::box(scope, scene, 2UL, layout={
+    ..row.with_h(Pt(80)),
+    direction: Column,
+    overflow: Clip,
+  })
+  assert_true(root.append(port))
+  let field = d
+    .mount_text_field(
+      scope,
+      port,
+      3UL,
+      @signal.TextBuffer::new(scope, multiline=true),
+      layout={ ..row.with_h(Pt(220)), flex_shrink: 0, },
+    )
+    .unwrap()
+  let shaper = @engine.DeterministicMetricsShaper::new()
+  assert_true(d.frame(shaper) is Staged(Accepted))
+  assert_true(d.focus_id(field.id()))
+  assert_eq(d.push_key(@signal.KeyInput::text("a\nb\nc\nd\ne\nf\ng\nh")), L1)
+  assert_true(d.frame(shaper) is Staged(Accepted))
+  assert_true(d.ime_caret_visible())
+}
+
+///|
+priv struct RevealAfterLayout {
+  d : @signal.SceneDriver
+}
+
+///|
+impl @signal.FrameWorkPort for RevealAfterLayout with fn ready(_, _, _) {
+  true
+}
+
+///|
+impl @signal.FrameWorkPort for RevealAfterLayout with fn deadline(_) {
+  None
+}
+
+///|
+impl @signal.FrameWorkPort for RevealAfterLayout with fn before_frame(_, _, _) {
+  true
+}
+
+///|
+impl @signal.FrameWorkPort for RevealAfterLayout with fn after_layout(self, _) {
+  self.d.request_caret_reveal()
+}
+
+///|
+impl @signal.FrameWorkPort for RevealAfterLayout with fn flush_commands(_) {
+  true
+}
+
+///|
+test "a viewport reveal issued after layout" {
+  let f = CaretScroll::new()
+  f.scroll_away()
+  let d = f.driver
+  let p : RevealAfterLayout = { d, }
+  assert_true(d.install_frame_work(p))
+  assert_true(d.frame(f.shaper) is Staged(Accepted))
+  assert_true(d.ime_caret_visible())
+}

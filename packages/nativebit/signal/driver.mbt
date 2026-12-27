@@ -85,6 +85,7 @@ pub let proposal_node_budget : Int32 = 64
 /// a scroll container outside the editor.
 #derive(Eq)
 priv enum OverlayRevision {
+  Activated(@engine.StableId, Int32, Int32)
   Shown(UInt32, @engine.StableId, Int32, Int32)
   RevealRequested(UInt32, @engine.StableId)
 }
@@ -96,7 +97,7 @@ fn OverlayRevision::reveal_ancestors(
 ) -> Bool {
   guard next is Shown(session, field, version, focus) else { return false }
   match self {
-    Shown(_, id, prior, caret) =>
+    Activated(id, prior, caret) | Shown(_, id, prior, caret) =>
       id == field && (prior != version || caret != focus)
     RevealRequested(owner, id) => owner == session && id == field
   }
@@ -990,7 +991,6 @@ fn[X : FramePoints] SceneDriver::stage_frame(
   // Every shaping step of the frame is one pass, run at most three times: a
   // pass that saw the font epoch move is discarded and shaped again, and one
   // that never holds still leaves the frame on screen and layout owed.
-  let shown = self.overlay_revision
   let caret = self.staged_caret
   let turn = FrameTurn::new()
   let early = for attempt = 0; attempt < 3; attempt = attempt + 1 {
@@ -1017,11 +1017,14 @@ fn[X : FramePoints] SceneDriver::stage_frame(
       }
       turn.changed = true
     }
+    let mut prior_overlay = self.overlay_revision
     if early is None {
       if self.code is Some(h) {
         (h.stage)(shaper)
       }
       let next_overlay = self.focused_overlay_edit()
+      // Convergence can change the owner or request reveal after layout.
+      prior_overlay = self.overlay_revision
       // Like Elm's edit generation, preserve reveal on a batch of edits that
       // returns the caret to its old state. The session detects a new focus owner.
       let revision : OverlayRevision? = next_overlay.map(overlay => {
@@ -1032,7 +1035,7 @@ fn[X : FramePoints] SceneDriver::stage_frame(
           overlay.edit.focus,
         )
       })
-      let auto_reveal = self.overlay_revision != revision
+      let auto_reveal = prior_overlay != revision
       // Skip a frame that settled to nothing.
       //
       // The scene marks keymap and focus scope writes for publication even when the
@@ -1078,7 +1081,7 @@ fn[X : FramePoints] SceneDriver::stage_frame(
           self.vw,
           self.vh,
           shaper,
-          reveal_ancestors=shown is Some(previous) &&
+          reveal_ancestors=prior_overlay is Some(previous) &&
             revision is Some(next) &&
             previous.reveal_ancestors(next),
         )
@@ -1123,7 +1126,7 @@ fn[X : FramePoints] SceneDriver::stage_frame(
       break early
     }
     // A discarded pass showed nothing: the next one reveals the caret again.
-    self.overlay_revision = shown
+    self.overlay_revision = prior_overlay
     self.staged_caret = caret
     turn.next_pass()
     if self.code is Some(h) {

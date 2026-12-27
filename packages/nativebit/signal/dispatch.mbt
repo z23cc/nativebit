@@ -657,6 +657,13 @@ fn SceneDriver::sync_ime_owner(self : SceneDriver) -> Bool {
     self.ime_session = self.ime_session + 1U
   }
   self.ime_owner = next
+  // Capture the starting caret before the first edit of this session, even
+  // if the field was absent from the previous frame.
+  if self.fields.get(next) is Some(Plain(buffer, _)) {
+    self.overlay_revision = Some(
+      Activated(f, buffer.version.peek(), buffer.state.focus),
+    )
+  }
   // A field has a selection of its own.
   if next != 0UL && self.selecting is Some(h) {
     (h.end)()
